@@ -157,7 +157,8 @@ const (
 	LeaseRevoking LeaseStatus = "revoking"
 )
 
-// GrantReason (stream.json GrantReason).
+// GrantReason (stream.json GrantReason). return_to_laptop and mode_change, here and in RevokeReason,
+// come only from a router older than D-450.
 type GrantReason string
 
 const (
@@ -378,12 +379,18 @@ type SessionSummary struct {
 	// RegisteredByDeviceID is the device whose session.register created the session; empty for
 	// sessions created with session.create (modes.md §5.3 rule c).
 	RegisteredByDeviceID string `json:"registeredByDeviceId,omitempty"`
-	// CanSwitchToLaptop: the session stays on the cloud machine and a bring-back ("Switch to
-	// laptop") would move it to its home laptop now (modes.md §4.1, D-129); absent: false.
+	// CanSwitchToLaptop: the session's place is the cloud machine and a bring-back ("Switch to
+	// laptop") would move it to its present home laptop now (modes.md §4.1); absent: false.
 	CanSwitchToLaptop *bool `json:"canSwitchToLaptop,omitempty"`
+	// ContinueOn is, while the session is paused, the other device that would take it now (run-on,
+	// modes.md §4.1, D-452); empty: none.
+	ContinueOn string `json:"continueOn,omitempty"`
 	// SwitchAtTurnEnd: a move to the laptop waits for the running reply to end (a pending turn_end
-	// revoke with reason bring_back or return_to_laptop); absent: false.
+	// revoke with reason bring_back); absent: false.
 	SwitchAtTurnEnd *bool `json:"switchAtTurnEnd,omitempty"`
+	// MoveAtTurnEnd is the device the owner picked, while that move waits for the running reply to
+	// end (a pending turn_end revoke, modes.md §4.1); empty: none.
+	MoveAtTurnEnd string `json:"moveAtTurnEnd,omitempty"`
 	// CanSetAgentMode: POST /v1/sessions/{id}/agent-mode would be taken now (D-143); absent: false.
 	CanSetAgentMode *bool `json:"canSetAgentMode,omitempty"`
 	// WantedAgentModeID is the mode the owner picked that no agent runs in yet: it is applied when

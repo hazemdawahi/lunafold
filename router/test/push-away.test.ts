@@ -102,7 +102,8 @@ describe("two computers", () => {
 
 describe("what rang does not ring again when the connection comes back", () => {
   for (const [way, away] of WAYS) {
-    for (const mode of ["laptop", "auto"] as const) {
+    // Where new sessions start says nothing about this one (modes.md §1): it waits for its computer.
+    for (const mode of ["laptop", "cloud"] as const) {
       it(`mode ${mode}: a plan that waits in a terminal, ${way}`, async () => {
         await bed.mode(mode);
         await newDaemon();
@@ -110,7 +111,7 @@ describe("what rang does not ring again when the connection comes back", () => {
         await s.start();
         await s.state("awaiting_permission", { terminalAsk: "plan" });
         expect(says(await bed.later(DELAY))).toEqual(["Claude asks about its plan."]);
-        expect(await away(async () => expect((await s.view()).state).toBe(mode === "laptop" ? "paused" : "awaiting_permission"))).toEqual([]);
+        expect(await away(async () => expect((await s.view()).state).toBe("paused"))).toEqual([]);
         await comesBack([s]);
         expect((await s.view()).state).toBe("awaiting_permission");
         expect(await over(MIN)).toEqual([]);

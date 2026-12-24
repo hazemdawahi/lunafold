@@ -274,9 +274,8 @@ export async function newSessionAsksOnce(page: Page, mock: MockClient): Promise<
   expect((await sent(mock)).filter((s) => s !== "yes: options")).toEqual(["verify", "start in auto"]);
 }
 
-/** Accept edits where the laptop would run the new session: the router asks for the passkey, unless the yes stands. */
+/** Accept edits where the laptop runs the new session, awake or not: the router asks for the passkey, unless the yes stands. */
 export async function newSessionOnTheLaptop(page: Page, mock: MockClient): Promise<void> {
-  await mock.patchDevice("laptop", { presence: "online" });
   await openSignedIn(page, mock, "/#/sessions");
   const start = async () => {
     await page.getByRole("button", { name: "New session" }).click();
@@ -284,12 +283,16 @@ export async function newSessionOnTheLaptop(page: Page, mock: MockClient): Promi
     await sheet.getByLabel("Permission mode").selectOption("acceptEdits");
     await sheet.getByRole("button", { name: "Start session" }).click();
   };
-  await start();
-  await expect(passkeySheet(page)).toHaveAccessibleDescription(/^Start this session\./);
-  await page.keyboard.press("Escape");
-  await expect(passkeySheet(page)).toHaveCount(0);
-  await expect(page.getByRole("dialog", { name: "New session" })).toBeVisible();
-  await page.keyboard.press("Escape");
+  for (const presence of ["sleeping", "online"]) {
+    await mock.patchDevice("laptop", { presence });
+    await start();
+    await expect(passkeySheet(page)).toHaveAccessibleDescription(/^Start this session\./);
+    await page.keyboard.press("Escape");
+    await expect(passkeySheet(page)).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: "New session" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "New session" })).toHaveCount(0);
+  }
   await mock.ownerYes();
   await start();
   await expect(page).toHaveURL(/#\/s\/[0-9a-f-]{36}$/, { timeout: 15_000 });

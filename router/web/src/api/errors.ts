@@ -107,8 +107,6 @@ export function describeError(e: unknown): string {
       return "This session is open in a terminal on your laptop. Type there, or close the terminal.";
     case "laptop_not_present":
       return "Your laptop is not awake and online.";
-    case "mode_forbids":
-      return `The current mode (${String(d.mode ?? "")}) does not allow this.`;
     case "state_unavailable":
       return "This session's state is only on your laptop, which is offline.";
     case "machine_busy":
@@ -130,7 +128,7 @@ export function describeError(e: unknown): string {
     case "already_resolved":
       return "Already answered.";
     case "input_closed":
-      return "This request was closed when the session moved.";
+      return "This question was closed when the reply stopped.";
     case "expired":
       return "This request expired.";
     case "code_invalid":

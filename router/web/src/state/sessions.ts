@@ -1,4 +1,4 @@
-import type { DeploymentStatus, PausedReason, ErrorReason, SessionState, SessionSummary } from "../contract.ts";
+import type { DeploymentStatus, PausedReason, ErrorReason, SessionRequest, SessionState, SessionSummary } from "../contract.ts";
 
 export type SessionMap = Readonly<Record<string, SessionSummary>>;
 
@@ -63,12 +63,26 @@ export const STATE_LABEL: Record<SessionState, string> = {
 /** How Claude signs in on the machine that runs a session (agents.md §3.10). */
 const SIGN_IN = "For a server, run `lunafold agent login claude --on user@server` on your computer. On a computer, run `claude` there.";
 
+/**
+ * `handoff` is a move only while the old holder still has the session; else it starts where it is (modes.md §3.1), also
+ * when it gets an agent for the mode the owner picked (§6.1).
+ */
+export function stateLabel(s: Pick<SessionSummary, "state"> & Partial<Pick<SessionSummary, "lease" | "wantedAgentModeId">>): string {
+  if (s.state !== "handoff" || s.lease?.status === "revoking") return STATE_LABEL[s.state] ?? s.state;
+  return s.wantedAgentModeId ? "Changing mode" : "Starting";
+}
+
+/** A move waits for the running reply to end (stream.md §7.1): the session reads `handoff`, and the reply goes on. */
+export function movesAtTurnEnd(s: Partial<Pick<SessionSummary, "moveAtTurnEnd" | "switchAtTurnEnd">>): boolean {
+  return s.switchAtTurnEnd === true || s.moveAtTurnEnd !== undefined;
+}
+
 /** Owner-facing text for modes.md §3.2 reasons; unknown values fall back to the raw code. */
 export const PAUSED_TEXT: Record<PausedReason, string> = {
-  laptop_away: "Laptop mode: waiting for your laptop to wake up.",
+  laptop_away: "Your laptop is asleep or offline. Open it, and this session goes on.",
   machine_not_configured: "No cloud machine is set up.",
   machine_start_failed: "The cloud machine failed to start. Retry when ready.",
-  machine_offline: "Your own machine is not connected.",
+  machine_offline: "The cloud machine is off or not connected. This session waits for it.",
   agent_auth_missing: `Claude is not signed in on this session's machine. ${SIGN_IN}`,
   state_unavailable: "This session's state is only on your laptop, which is offline or could not send it. Retry once it is online.",
   open_in_stale_terminal: "Open in a terminal on your laptop that Lunafold cannot drive. Close that terminal to continue.",
@@ -82,7 +96,7 @@ export const PAUSED_TEXT: Record<PausedReason, string> = {
 export const ERROR_TEXT: Record<ErrorReason, string> = {
   resume_failed: "Claude could not resume the session.",
   session_not_found: "Claude does not know this session any more.",
-  sync_timeout: "The files did not arrive in time for the handoff.",
+  sync_timeout: "The files did not arrive in time.",
   agent_start_failed: "Claude failed to start.",
   agent_crashed: "Claude crashed and could not restart.",
   install_failed: "The cloud machine could not install Claude Code or its ACP adapter from npm. Retry in a few minutes.",
@@ -118,6 +132,14 @@ export function sessionTitle(s: Pick<SessionSummary, "title" | "cwd" | "sessionI
 /** A session that waits for the owner: a question of its agent, here or in its terminal, or its folder's trust (D-348). */
 export function needsOwner(s: Pick<SessionSummary, "pendingInputs" | "pausedReason" | "terminalAsk">): boolean {
   return s.pendingInputs > 0 || s.terminalAsk !== undefined || s.pausedReason === "trust_needed";
+}
+
+/** The pauses that only the owner ends, as they ring (push.md §1); any other ends once the session's device is there. */
+const OWNER_PAUSES: readonly PausedReason[] = ["trust_needed", "agent_auth_missing", "machine_start_failed", "space_too_large", "budget_exceeded"];
+
+/** A new session that waits for the owner, or that failed and that he has not closed yet; else it waits for its device. */
+export function requestNeedsOwner(r: Pick<SessionRequest, "state" | "pausedReason">): boolean {
+  return r.state === "failed" || (OWNER_PAUSES as readonly (string | null)[]).includes(r.pausedReason);
 }
 
 /** The paused reasons an owner retry clears (modes.md §3.3); the router answers any other `409 invalid_state`. */

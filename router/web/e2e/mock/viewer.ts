@@ -205,7 +205,7 @@ export class Viewers {
     this.topic("sessions", { type: "sessions.changed", sessions: [summary(detail)], removed: [] });
   }
 
-  /** The requests that wait for the owner to trust their folder, whenever that list changed (stream.md §6). */
+  /** The requests that wait, whenever that list changed (stream.md §6). */
   requestsChanged(): void {
     this.topic("sessions", { type: "sessions.changed", sessions: [], removed: [], requests: waitingRequests(this.state()) });
   }
@@ -245,7 +245,7 @@ export class Viewers {
   }
 }
 
-const waitingRequests = (st: State) => [...st.requests.values()].filter((r) => r.pausedReason === "trust_needed");
+const waitingRequests = (st: State) => [...st.requests.values()].filter((r) => r.pausedReason !== null);
 
 const DETAIL_ONLY = ["queue", "permissions", "elicitations", "currentTurn", "agentModes", "availableCommands", "configOptions", "trust"];
 

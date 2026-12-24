@@ -460,6 +460,7 @@ open for it end, and never those of the other kind.
 | Sessions: new, prompt, cancel, answers, retry, agent mode, PATCH | no | no | yes (on a laptop, `allow_*` answers and a mode that approves by itself: step-up, or the owner's yes; `OWNER_YES_MODES` anywhere: the owner's yes, §4.5; a prompt that changes plugins or Claude's settings: step-up) | yes (`OWNER_YES_MODES`: only while the owner's yes stands) | no |
 | Sessions and session requests: trust the folder | no | no | yes (step-up) | no | no |
 | Sessions: bring back | its own home sessions (§4.3) | no | yes | yes | no |
+| Sessions: run on a device (`run-on`, files-api.md §10.7) | no | no | yes | yes | no |
 | Mode: change | yes | no | yes | yes | no |
 | Settings: change; passkeys: delete; web sessions: revoke | no | no | yes (step-up; `newSessionModes` alone: only for a mode that approves by itself, and not with the owner's yes, §4.4) | no (SEC-5); passkeys: delete with a recovery admin token (§6) | no |
 | The owner's yes: give | no | no | yes (a passkey assertion of its own, §4.5) | no | no |

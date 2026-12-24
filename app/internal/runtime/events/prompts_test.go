@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -28,7 +29,46 @@ func TestPromptIDSurvivesARestart(t *testing.T) {
 	if d.PromptID == nil || *d.PromptID != "prm_1" {
 		t.Fatalf("prompt id %v after a restart; want prm_1", d.PromptID)
 	}
-	if id, ok := New(Config{StateDir: dir}).takePrompt("s", "do the thing"); ok {
+	if id := New(Config{StateDir: dir}).promptOf("s", "do the thing", nil); id != "" {
 		t.Fatalf("prompt %s filled in again by a third process", id)
+	}
+}
+
+// A copy that did not reach the router, since the lease was lost before, is sent again under the next lease of the same
+// device (D-450). It has its prompt's id then too, each of two prompts with the same words its own.
+func TestACopyThatWasNotSentKeepsItsPromptID(t *testing.T) {
+	dir := t.TempDir()
+	r := testrouter.New()
+	s := New(Config{Router: r, StateDir: dir})
+	s.SetTurnPrompt("s", "prm_1", "go on")
+	s.SetTurnPrompt("s", "prm_2", "go on")
+	var evs []contract.CanonicalEventInput
+	for _, key := range []string{"msg:u1", "msg:u2", "msg:u3"} {
+		u, _ := json.Marshal(map[string]any{"sessionUpdate": "user_message_chunk", "content": map[string]any{"type": "text", "text": "go on"}})
+		ev, _ := contract.NewEvent(key, 1, &contract.AcpUpdateData{Update: u, Source: "transcript"})
+		evs = append(evs, ev)
+	}
+	r.SetRespond(func(contract.Message) (any, error) { return nil, contract.NewError(contract.CodeStaleEpoch, "lost") })
+	if _, err := s.Canonical(context.Background(), "s", 1, evs); !contract.IsCode(err, contract.CodeStaleEpoch) {
+		t.Fatalf("err %v", err)
+	}
+	r.SetRespond(seqResponder())
+	if _, err := s.Canonical(context.Background(), "s", 2, evs); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, ev := range testrouter.OfType[*contract.SessionEventsMsg](r)[1].Events {
+		var d contract.AcpUpdateData
+		_ = json.Unmarshal(ev.Data, &d)
+		if d.PromptID == nil {
+			d.PromptID = new(string)
+		}
+		got = append(got, *d.PromptID)
+	}
+	if want := []string{"prm_1", "prm_2", ""}; !slices.Equal(got, want) {
+		t.Fatalf("prompt ids %q, want %q", got, want)
+	}
+	if id := New(Config{StateDir: dir}).promptOf("s", "go on", nil); id != "" {
+		t.Fatalf("prompt %s still waits for its copy", id)
 	}
 }

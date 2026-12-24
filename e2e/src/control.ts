@@ -81,10 +81,6 @@ export class ControlClient {
     return this.call("POST", "/v1/sync/flush", { namespace }, 120_000);
   }
 
-  setMode(mode: "auto" | "laptop" | "cloud"): Promise<{ mode: string; changedAt: number }> {
-    return this.call("PUT", "/v1/mode", { mode });
-  }
-
   /** Simulated power event; resolves once the daemon handled it (for will_sleep: released and flushed). */
   power(event: PowerEvent): Promise<unknown> {
     return this.call("POST", "/v1/test/power", { event }, 120_000);

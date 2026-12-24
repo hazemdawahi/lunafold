@@ -102,7 +102,7 @@ const recoverCost = ", and every earlier device token, web session and app passw
 func notSetUp(m contract.MachineStatus) string {
 	switch m.Provider {
 	case "none":
-		return "this deployment has no cloud machine, so sessions pause while the laptop sleeps"
+		return "this deployment has no cloud machine: while the laptop sleeps, its sessions wait"
 	case "own":
 		return "the Linux machine has not enrolled: run the command setup printed on it; once its code is used or expired, " +
 			"`lunafold setup --recover` makes a new one" + recoverCost

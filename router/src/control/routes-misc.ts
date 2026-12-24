@@ -1,5 +1,5 @@
 // Devices, enrollment, machine, settings, mode, status and health (files-api.md §12–§14).
-import { DEFAULTS, type Mode, type SettingsPatch } from "../../../contracts/ts/src/index.ts";
+import { DEFAULTS, type SettingsPatch } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import { DAY_MS } from "../lib/clock.ts";
 import { DEVICE_NAME, bodyOf, forbid, invalid, isAdmin, isDevice, isWeb, notFound, optBool, optStr, queryInt, reply, requireStepUp, route, str, type Req, type Route } from "./http.ts";
@@ -153,9 +153,7 @@ function machineStart(req: Req) {
 function machineStop(req: Req) {
   const force = optBool(bodyOf(req), "force") === true;
   const out = req.app.machine.stop(req.at, force);
-  // modes.md §4.1: the owner's stop ends every stay, or the next prompt would start the machine again.
-  req.app.sessions.endStays(req.at);
-  req.app.sessions.evaluateAll(req.at);
+  req.app.sessions.markAll(); // what needs the machine waits for it from now on (modes.md §8)
   req.app.statusChanged();
   return reply(202, out);
 }
@@ -230,7 +228,7 @@ function getMode(req: Req) {
 function putMode(req: Req) {
   const mode = bodyOf(req)["mode"];
   if (mode !== "auto" && mode !== "laptop" && mode !== "cloud") throw invalid("mode", "enum");
-  return reply(200, req.app.changeMode(mode as Mode, req.at));
+  return reply(200, req.app.changeMode(mode === "auto" ? "laptop" : mode, req.at));
 }
 
 function status(req: Req) {

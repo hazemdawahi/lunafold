@@ -2,7 +2,8 @@
 // sockets: what the passkey signs and which answer counts; what every device gets, checked as a device checks it, for each
 // kind of key; the owner's pick (modes.md §6.1), which only his two routes make and a grant names, and what ends it; what
 // the yes spares him on a laptop; taking it back; the default for new sessions; and a recovery. One deployment for the
-// file: the tests run in order, and each block sets the yes and the deployment mode it needs.
+// file: the tests run in order, and each block sets the yes and the stored mode it needs, which says where a new session
+// starts (modes.md §1). Only a pick moves one that is there already.
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -15,7 +16,7 @@ import type { Env } from "../src/env.ts";
 import { setClock } from "../src/lib/clock.ts";
 import { base64url, fromBase64url, sha256Hex } from "../src/lib/crypto.ts";
 import { SoftAuthenticator, WEBCRYPTO, type Alg } from "./helpers/authenticator.ts";
-import { ORIGIN, bootstrap, call, cookieOf, device, fails, giveYes, key, ok, stepUp, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
+import { ORIGIN, bootstrap, call, cookieOf, device, fails, giveYes, key, ok, runOn, stepUp, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
 
 const BYPASS = "bypassPermissions";
 const OPTIONS = "/v1/auth/login/options";
@@ -91,13 +92,23 @@ const events = async (): Promise<string[]> => (await status()).warnings.filter((
 const runIn = (mode: "auto" | "laptop" | "cloud") => ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode }));
 const patch = (body: Json, who = phone) => call("PATCH", "/v1/settings", { cookie: who.cookie }, body);
 
-const start = (agentModeId: string, who = phone) =>
-  call("POST", "/v1/sessions", { cookie: who.cookie }, { idempotencyKey: key(++n), agent: "claude", spaceId: dep.space.spaceId, cwd: "", prompt: null, agentModeId });
+/** A new session, on the device that is named or where the stored mode says. */
+const start = (agentModeId: string, who = phone, on?: "laptop" | "machine") =>
+  call("POST", "/v1/sessions", { cookie: who.cookie }, { idempotencyKey: key(++n), agent: "claude", spaceId: dep.space.spaceId, cwd: "", prompt: null, agentModeId, deviceId: on && dep[on].device.deviceId });
 const setMode = (sid: string, agentModeId: string, who = phone) => call("POST", `/v1/sessions/${sid}/agent-mode`, { cookie: who.cookie }, { agentModeId });
 const session = (sid: string): Promise<Json> => ok(call("GET", `/v1/sessions/${sid}`, { cookie: web.cookie }));
+/** The owner picks where the session at rest runs from now on. The laptop is granted it at once. */
+const pick = (sid: string, to: "laptop" | "machine") => ok(runOn(phone, sid, dep[to].device.deviceId), 202);
 const say = (sid: string, text = "go on") => call("POST", `/v1/sessions/${sid}/prompt`, { cookie: phone.cookie }, { idempotencyKey: key(++n), content: [{ type: "text", text }] });
 
 const withApp = <T>(fn: (app: App) => T): Promise<T> => runInDurableObject(env.CONTROL.getByName("control"), (instance: Control) => fn((instance as unknown as { app: App }).app));
+/** A session or request that ran on the machine and goes on on the laptop with no pick: an older router leaves such ones. */
+const leftByOlderRouter = (id: string) =>
+  withApp((app) => {
+    const s = app.sessions.get(id)!;
+    delete s.staysInCloud;
+    app.sessions.evaluate(s, Date.now());
+  });
 
 // -- a device ---------------------------------------------------------------------------------------
 
@@ -407,9 +418,9 @@ describe("the owner's pick (modes.md §6.1)", () => {
     await release(laptop, sid, msg.lease.epoch);
     expect(await round(sid)).toEqual([BYPASS, undefined]);
 
-    await runIn("cloud");
+    await pick(sid, "machine");
     expect(await round(sid, machine)).toEqual([BYPASS, undefined]);
-    await runIn("laptop");
+    await pick(sid, "laptop");
     await reply(sid);
     laptop = (await device(dep.laptop.token, "laptop", CAN)).peer;
     expect(await round(sid)).toEqual([BYPASS, undefined]);
@@ -461,9 +472,9 @@ describe("the owner's pick (modes.md §6.1)", () => {
     // The next reply from the web asks, on the cloud machine for commands alone (D-343), and the session says so at rest.
     // So the owner's tap on the mode is a pick again.
     expect((await session(terminal)).agentModeId).toBe("default");
-    await runIn("cloud");
+    await pick(terminal, "machine");
     expect((await session(terminal)).agentModeId).toBe("acceptEdits");
-    await runIn("laptop");
+    await pick(terminal, "laptop");
     await noPick(terminal);
     expect((await ok(setMode(terminal, BYPASS), 202)).session.agentModeId).toBe(BYPASS);
     expect(await round(terminal)).toEqual([BYPASS, BYPASS]);
@@ -579,13 +590,17 @@ describe("the owner's pick (modes.md §6.1)", () => {
   it("goes to no device that does not check the yes itself: it would take the mode on the router's word (D-379)", async () => {
     const sid = await inBypass();
     laptop = (await device(dep.laptop.token, "laptop", { capabilities: ["acp", "agent_mode"] })).peer;
-    for (const res of [start(BYPASS), setMode(sid, "auto")]) expect((await fails(res, 422, "invalid_request")).details).toMatchObject({ field: "agentModeId", reason: "device_outdated" });
+    const outdated = async (res: Promise<Response>) => expect((await fails(res, 422, "invalid_request")).details).toMatchObject({ field: "agentModeId", reason: "device_outdated" });
+    for (const res of [start(BYPASS), setMode(sid, "auto")]) await outdated(res);
+    await acked(laptop, { type: "presence.sleeping", reason: "user" });
+    await outdated(start(BYPASS)); // it would wait for this laptop
+    await acked(laptop, { type: "presence.awake" });
     expect(await round(sid)).toEqual([undefined, "default"]);
     // So does a request that waited for another device.
     await runIn("cloud");
     const { requestId } = await create(BYPASS, machine);
     await needTrust(machine, requestId);
-    await runIn("laptop");
+    await leftByOlderRouter(requestId);
     const msg = await take(laptop, requestId, "session.create");
     expect(msg.agentModeId).toBe("default");
     await release(laptop, await register(laptop, { requestId }), msg.lease.epoch);
@@ -607,17 +622,16 @@ describe("the owner's pick (modes.md §6.1)", () => {
   });
 
   it("made for the cloud machine that ran the session goes along to a laptop only when the owner moves the session", async () => {
-    /** A session that the machine ran in Bypass permissions, picked there. It stays there in auto mode (D-129). */
+    /** A session that the machine ran in Bypass permissions, picked there. */
     const made = async (): Promise<string> => {
-      await runIn("cloud");
       const msg = await create(BYPASS, machine);
       const sid = await register(machine, { requestId: msg.requestId });
       await report(machine, sid, msg.lease.epoch, "idle");
       await release(machine, sid, msg.lease.epoch);
-      await runIn("auto");
       expect((await session(sid)).agentModeId).toBe(BYPASS);
       return sid;
     };
+    await runIn("cloud");
     const switched = await made();
     await ok(call("POST", `/v1/sessions/${switched}/bring-back`, { cookie: phone.cookie }, {}), 202);
     const grant = await take(laptop, switched, "lease.granted");
@@ -626,18 +640,20 @@ describe("the owner's pick (modes.md §6.1)", () => {
     await release(laptop, switched, grant.lease.epoch);
     expect(await round(switched)).toEqual([BYPASS, undefined]);
 
-    const all = await made();
-    await runIn("laptop"); // moves every session
-    expect((await session(all)).agentModeId).toBe(BYPASS);
-    expect(await round(all)).toEqual([BYPASS, undefined]);
+    const moved = await made();
+    await pick(moved, "laptop");
+    expect((await session(moved)).agentModeId).toBe(BYPASS);
+    expect(await round(moved)).toEqual([BYPASS, undefined]);
 
-    // The machine goes away by itself, and the laptop would go on: they show the mode that asks, and go on in it.
+    // The machine goes away by itself: they wait for it, in their mode.
     const [rest, asked, planned] = [await made(), await made(), await made()];
-    await runIn("cloud");
     await ok(setMode(planned, "plan"), 202);
     expect(await round(planned, machine)).toEqual([BYPASS, "plan"]);
-    await runIn("auto");
+    await runIn("laptop");
     await acked(machine, { type: "presence.sleeping", reason: "shutdown" });
+    for (const sid of [rest, asked]) expect(await session(sid)).toMatchObject({ agentModeId: BYPASS, where: "cloud" });
+    // Where the laptop goes on with them and he did not say so, they show the mode that asks, and go on in it.
+    for (const sid of [rest, asked, planned]) await leftByOlderRouter(sid);
     for (const sid of [rest, asked]) expect(await session(sid)).toMatchObject({ agentModeId: "default" });
     // The pick stays behind, his own Plan over it does not: the session shows it, and goes on in it. The grant names it as
     // the wish: the laptop would go on in the mode of the transcript else.
@@ -705,7 +721,7 @@ describe("what a laptop asks for (auth.md §4.4, D-378)", () => {
       const msg = await create("acceptEdits", machine, who);
       expect(msg.agentModeId).toBe("acceptEdits");
       await needTrust(machine, msg.requestId);
-      await runIn("laptop");
+      await leftByOlderRouter(msg.requestId);
       const moved = await take(laptop, msg.requestId, "session.create");
       expect(moved.agentModeId, who === phone ? "no step-up" : "a step-up").toBe(mode);
       const sid = await register(laptop, { requestId: msg.requestId });
@@ -721,13 +737,13 @@ describe("what a laptop asks for (auth.md §4.4, D-378)", () => {
       await report(machine, sid, msg.lease.epoch, "idle");
       await release(machine, sid, msg.lease.epoch);
       expect(await round(sid, machine), "the machine goes on in the mode").toEqual([undefined, undefined]);
-      await runIn("laptop");
+      await pick(sid, "laptop");
       expect(await round(sid), who === phone ? "no step-up" : "a step-up").toEqual([undefined, set]);
       expect((await session(sid)).agentModeId).toBe(set ?? "acceptEdits");
       // It left the laptop in that mode, so it may come back in it.
-      await runIn("cloud");
+      await pick(sid, "machine");
       expect(await round(sid, machine)).toEqual([undefined, undefined]);
-      await runIn("laptop");
+      await pick(sid, "laptop");
       expect(await round(sid)).toEqual([undefined, undefined]);
     }
   });
@@ -740,7 +756,7 @@ describe("what a laptop asks for (auth.md §4.4, D-378)", () => {
       await report(machine, sid, msg.lease.epoch, "idle");
       await release(machine, sid, msg.lease.epoch);
       await round(sid, machine, (epoch) => inMode(machine, sid, epoch, mode)); // the prompt itself ran in Accept edits
-      await runIn("laptop");
+      await pick(sid, "laptop");
       const named = async () => {
         const { epoch, granted, set } = await reply(sid);
         await release(laptop, sid, epoch);
@@ -751,7 +767,7 @@ describe("what a laptop asks for (auth.md §4.4, D-378)", () => {
     }
   });
 
-  it("the passkey also while no device can run the session, since a laptop may be the first, unless all runs in the cloud", async () => {
+  it("the passkey also while the laptop is away, since it runs the session later; for the cloud machine none, away or not", async () => {
     machine = (await device(dep.machine.token, "machine", { ...CAN, agents: [{ agent: "claude", kind: "none" }] })).peer;
     await acked(laptop, { type: "presence.sleeping", reason: "user" });
     for (const mode of ["laptop", "auto"] as const) {
@@ -763,6 +779,11 @@ describe("what a laptop asks for (auth.md §4.4, D-378)", () => {
     expect(await ok(start("acceptEdits"), 202)).toMatchObject({ state: "pending", pausedReason: "agent_auth_missing" });
     machine = (await device(dep.machine.token, "machine", CAN)).peer;
     await acked(laptop, { type: "presence.awake" });
+    // The device that he picks counts, whatever the stored mode says.
+    await fails(start("acceptEdits", phone, "laptop"), 403, "step_up_required");
+    await runIn("laptop");
+    const { requestId } = await ok(start("acceptEdits", phone, "machine"), 202);
+    expect((await take(machine, requestId, "session.create")).agentModeId).toBe("acceptEdits");
   });
 });
 

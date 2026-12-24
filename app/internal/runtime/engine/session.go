@@ -164,8 +164,9 @@ func (s *session) restsLocked() bool {
 	return s.phase == phaseReady && s.turn == nil && s.detect == nil && !s.replacing
 }
 
-// finish ends the session locally (after release or loss).
-func (s *session) finish() {
+// finish ends the session locally (after release or loss). flushed: all of its transcript is at the router, so no
+// delivered prompt waits for its copy any more. Else the copies go up when the session goes on here (D-450).
+func (s *session) finish(flushed bool) {
 	s.mu.Lock()
 	s.phase = phaseDone
 	s.stopIdleLocked()
@@ -173,7 +174,9 @@ func (s *session) finish() {
 	s.takesWork()
 	s.cancel()
 	s.doneOnce.Do(func() { close(s.done) }) // a loss can end a session whose fenced lease is being released
-	s.e.d.Events.SetTurnPrompt(s.id, "", "")
+	if flushed {
+		s.e.d.Events.SetTurnPrompt(s.id, "", "")
+	}
 	s.e.d.Events.DropEphemeral(s.id)
 	s.e.dropSession(s)
 }
@@ -694,8 +697,12 @@ func (s *session) sendState() {
 	}
 }
 
+// setState sets what sendState reports next. The idle of a turn that ended does not replace the state of
+// a prompt that came meanwhile and runs.
 func (s *session) setState(st contract.HolderState) {
 	s.mu.Lock()
-	s.state = st
+	if st != contract.HolderIdle || s.turn == nil {
+		s.state = st
+	}
 	s.mu.Unlock()
 }

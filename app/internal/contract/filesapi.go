@@ -219,6 +219,9 @@ type CreateSessionRequest struct {
 	Cwd            string               `json:"cwd"`
 	Prompt         []PromptContentBlock `json:"prompt"`
 	AgentModeID    *string              `json:"agentModeId,omitzero"`
+	// DeviceID is where the session starts, and runs until the owner picks another device (D-452);
+	// empty: what the stored mode says.
+	DeviceID string `json:"deviceId,omitempty"`
 }
 
 // SessionRequest is a web session-creation request (files-api.md §10.3).
@@ -230,6 +233,9 @@ type SessionRequest struct {
 	Error        *ErrorBody    `json:"error"`
 	CreatedAt    int64         `json:"createdAt"`
 	UpdatedAt    int64         `json:"updatedAt"`
+	// SpaceID and Cwd: where the session starts (D-453); empty and nil from an older router.
+	SpaceID string  `json:"spaceId,omitempty"`
+	Cwd     *string `json:"cwd,omitempty"`
 	// Trust is set while the request waits for the owner to trust its folder (pausedReason trust_needed, D-344).
 	Trust *TrustCard `json:"trust,omitempty"`
 }
@@ -310,7 +316,14 @@ type BringBackRequest struct {
 	When string `json:"when,omitempty"`
 }
 
-// Bring-back timings: now stops a running reply on the cloud machine and continues it on the laptop;
+// RunOnRequest is the body of POST /v1/sessions/{id}/run-on: the owner picks the device the session
+// runs on (modes.md §4.1, D-452). When is BringBackNow or BringBackTurnEnd (also when absent).
+type RunOnRequest struct {
+	DeviceID string `json:"deviceId"`
+	When     string `json:"when,omitempty"`
+}
+
+// Timings of a pick: now stops a running reply where it runs and continues it on the picked device;
 // turn_end lets the reply finish there first (now when no reply runs).
 const (
 	BringBackNow     = "now"

@@ -154,12 +154,12 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       settings: () => this.settings(),
       fence: (sid) => {
         const s = this.sessions.get(sid);
-        if (s === null) return { epoch: 0, holderDeviceId: null, lastHolderDeviceId: null };
+        if (s === null) return { epoch: 0, holderDeviceId: null, granted: false, lastHolderDeviceId: null };
         const l = s.lease;
         return {
           epoch: s.epoch,
-          // A granted (not yet acked) lease admits no session-state writes (modes.md §5.3 rule a).
-          holderDeviceId: l === null ? null : l.status === "granted" ? "" : l.holderDeviceId,
+          holderDeviceId: l?.holderDeviceId ?? null,
+          granted: l?.status === "granted",
           lastHolderDeviceId: s.epoch === 0 ? (s.registeredByDeviceId ?? "") : (s.lastHolderDeviceId ?? ""),
         };
       },
@@ -277,7 +277,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     return this.devices.view(d, presence);
   }
 
-  // -- settings and mode (config.md §6, modes.md §9) -----------------------------------------------
+  // -- settings and mode (config.md §6, modes.md §1) -----------------------------------------------
 
   settings(): Settings {
     return this.settingsStore.get();
@@ -305,13 +305,12 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     return { mode: this.settings().mode, changedAt: this.db.getMeta<number>("mode_changed_at") ?? this.deployment()?.createdAt ?? 0 };
   }
 
+  /** Where a new session starts that names no device. It moves none (D-451). */
   changeMode(mode: Mode, at: number): { mode: Mode; changedAt: number } {
     if (this.settings().mode === mode) return this.modeView();
     this.settingsStore.update({ mode });
     this.db.setMeta("mode_changed_at", at);
     this.settingsChanged();
-    this.sessions.onModeChange(at);
-    this.sessions.evaluateAll(at);
     this.statusChanged();
     return this.modeView();
   }

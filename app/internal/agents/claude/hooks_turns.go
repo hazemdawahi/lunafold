@@ -25,8 +25,7 @@ func GuardElsewhere(device, sessionID string) string {
 }
 
 // GuardCloud is the text when the cloud machine has the session (lease_held with holderKind machine,
-// also a session that stays there with no lease, D-129). It says "on", not "running": the machine may
-// be stopped.
+// also with no lease held, modes.md §1). It says "on", not "running": the machine may be stopped.
 func GuardCloud(sessionID string) string {
 	return "Lunafold: this session is on the cloud machine. To switch it to this laptop, use \"Switch to laptop\" on the web page, or exit and run \"lunafold claude --resume " +
 		sessionID + "\"."
@@ -45,8 +44,8 @@ func GuardReturning(device string) string {
 	return "Lunafold: this session continued on " + device + "; continuing here with its work."
 }
 
-// GuardCloudMode is the text in cloud mode.
-const GuardCloudMode = "Lunafold is in cloud mode, so sessions run on the cloud machine. Use the web page, or run \"lunafold mode auto\"."
+// GuardCloudMode is the text for mode_forbids, which only a router older than D-451 sends.
+const GuardCloudMode = "Lunafold is in cloud mode, so sessions run on the cloud machine. Use the web page, or run \"lunafold mode laptop\"."
 
 func replyJSON(v any) contract.HookReply {
 	raw, err := contract.Marshal(v)

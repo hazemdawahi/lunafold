@@ -175,24 +175,32 @@ func (s *Sink) savePromptsLocked() {
 	}
 }
 
-// takePrompt removes and returns the oldest pending prompt of sid whose text is text. The event
-// text is already redacted (SEC-2): a prompt carrying a secret matches redacted.
-func (s *Sink) takePrompt(sid, text string) (string, bool) {
+// promptOf returns the oldest pending prompt of sid whose text is text and that none of used is, "" when
+// there is none. The event text is already redacted (SEC-2): a prompt carrying a secret matches redacted.
+func (s *Sink) promptOf(sid, text string, used []string) string {
 	s.mu.Lock()
 	ps := slices.Clone(s.prompts[sid])
 	s.mu.Unlock()
 	r := s.cfg.Redact
 	i := slices.IndexFunc(ps, func(p promptRef) bool {
-		return text == p.text || (r != nil && r.Text != nil && text == r.Text(p.text))
+		return !slices.Contains(used, p.id) && (text == p.text || (r != nil && r.Text != nil && text == r.Text(p.text)))
 	})
 	if i < 0 {
-		return "", false
+		return ""
 	}
+	return ps[i].id
+}
+
+// copiesSent ends the wait of the prompts ids: the router has their transcript copies. A copy that did not get
+// there is sent again, under a new lease when this one was lost.
+func (s *Sink) copiesSent(sid string, ids []string) {
 	s.mu.Lock()
-	s.prompts[sid] = slices.DeleteFunc(s.prompts[sid], func(p promptRef) bool { return p.id == ps[i].id })
-	s.savePromptsLocked()
-	s.mu.Unlock()
-	return ps[i].id, true
+	defer s.mu.Unlock()
+	n := len(s.prompts[sid])
+	s.prompts[sid] = slices.DeleteFunc(s.prompts[sid], func(p promptRef) bool { return slices.Contains(ids, p.id) })
+	if len(s.prompts[sid]) < n {
+		s.savePromptsLocked()
+	}
 }
 
 // waitDrivable returns nil when events of sid may be sent now: it waits while the lease is
@@ -291,12 +299,13 @@ func (s *Sink) Canonical(ctx context.Context, sid string, epoch int64, evs []con
 		return nil, nil
 	}
 	prepared := make([]contract.CanonicalEventInput, 0, len(evs))
+	prompts := make([]string, 0, len(evs)) // whose copy each event is, "" for none
 	for _, ev := range evs {
-		p, err := s.prepare(ctx, sid, ev)
+		p, id, err := s.prepare(ctx, sid, ev, prompts)
 		if err != nil {
 			return nil, err
 		}
-		prepared = append(prepared, p)
+		prepared, prompts = append(prepared, p), append(prompts, id)
 	}
 	s.endTerminal(sid, epoch, evs)
 	seqs := make([]int64, 0, len(prepared))
@@ -322,26 +331,27 @@ func (s *Sink) Canonical(ctx context.Context, sid string, epoch int64, evs []con
 			}
 		}
 		seqs = append(seqs, out.Seqs...)
+		s.copiesSent(sid, prompts[start:end])
 		start = end
 	}
 	return seqs, nil
 }
 
 // prepare redacts, fills the prompt id and offloads one event, recomputing contentHash when the
-// data changed.
-func (s *Sink) prepare(ctx context.Context, sid string, ev contract.CanonicalEventInput) (contract.CanonicalEventInput, error) {
+// data changed. It returns the prompt id it filled in; used are those that earlier events got.
+func (s *Sink) prepare(ctx context.Context, sid string, ev contract.CanonicalEventInput, used []string) (_ contract.CanonicalEventInput, prompt string, _ error) {
 	data := ev.Data
 	changed := false
 	if d, ok := s.redactData(ev.Type, data); ok {
 		data, changed = d, true
 	}
 	if ev.Type == contract.EventACPUpdate {
-		if d, ok := s.fillPromptID(sid, data); ok {
-			data, changed = d, true
+		if d, id := s.fillPromptID(sid, data, used); id != "" {
+			data, prompt, changed = d, id, true
 		}
 	}
 	if d, ok, err := s.offload(ctx, data); err != nil {
-		return ev, err
+		return ev, "", err
 	} else if ok {
 		data, changed = d, true
 	}
@@ -349,13 +359,13 @@ func (s *Sink) prepare(ctx context.Context, sid string, ev contract.CanonicalEve
 		ev.Data = data
 		ev.ContentHash = contract.SHA256Hex(data)
 	}
-	return ev, nil
+	return ev, prompt, nil
 }
 
-func (s *Sink) fillPromptID(sid string, data json.RawMessage) (json.RawMessage, bool) {
+func (s *Sink) fillPromptID(sid string, data json.RawMessage, used []string) (_ json.RawMessage, prompt string) {
 	var d contract.AcpUpdateData
 	if json.Unmarshal(data, &d) != nil || d.PromptID != nil {
-		return nil, false
+		return nil, ""
 	}
 	var u struct {
 		SessionUpdate string `json:"sessionUpdate"`
@@ -365,18 +375,18 @@ func (s *Sink) fillPromptID(sid string, data json.RawMessage) (json.RawMessage, 
 		} `json:"content"`
 	}
 	if json.Unmarshal(d.Update, &u) != nil || u.SessionUpdate != "user_message_chunk" {
-		return nil, false
+		return nil, ""
 	}
-	id, ok := s.takePrompt(sid, u.Content.Text)
-	if !ok {
-		return nil, false
+	id := s.promptOf(sid, u.Content.Text, used)
+	if id == "" {
+		return nil, ""
 	}
 	d.PromptID = &id
 	out, err := contract.Marshal(&d)
 	if err != nil {
-		return nil, false
+		return nil, ""
 	}
-	return out, true
+	return out, id
 }
 
 // State implements contract.EventSink.

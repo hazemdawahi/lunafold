@@ -206,7 +206,7 @@ describe("SessionScreen live reply, working line and mode (docs/LAUNCH.md items 
     expect(root!.querySelector('[data-slot="mode-label"]')!.textContent).toBe("Mode: Plan");
     // It gets another agent for the pick and goes nowhere, so its state does not say that it moves.
     expect(root!.querySelector("header")!.textContent).toContain("Changing mode");
-    await changed({ canSetAgentMode: undefined, state: "handoff", agentModeId: "acceptEdits" });
+    await changed({ canSetAgentMode: undefined, state: "handoff", agentModeId: "acceptEdits", lease: { ...running.lease, status: "revoking" } });
     expect(root!.querySelector("header")!.textContent).toContain("Moving");
   });
 
@@ -334,6 +334,9 @@ describe("SessionScreen Switch to laptop (modes.md §4.1, D-129)", () => {
     await show({ ...busy, state: "handoff", lease: revoking, canSwitchToLaptop: undefined, switchAtTurnEnd: true } as unknown as SessionDetail);
     expect(banner()?.textContent).toContain("Moving to your laptop when this reply ends.");
     expect(banner()?.textContent).not.toContain("Moving the session");
+    // The reply goes on meanwhile, so what Claude does and Stop stay.
+    expect(root!.querySelector('[data-slot="working-line"]')?.getAttribute("data-kind")).toBe("thinking");
+    expect(root!.querySelector('button[aria-label="Stop the reply"]')).not.toBeNull();
     await tap(banner(), "Stop and switch now");
     expect(dialog()?.getAttribute("aria-label")).toBe("Stop and switch now?");
     expect(dialog()?.textContent).toContain("The reply stops on the cloud machine and continues on your laptop.");
@@ -341,15 +344,31 @@ describe("SessionScreen Switch to laptop (modes.md §4.1, D-129)", () => {
     expect(sent).toEqual([{ when: "now" }]);
   });
 
-  it("a move names where the session goes, also while the side it leaves still holds the lease", async () => {
+  it("a paused session on the cloud machine offers the laptop where a retry does not help", async () => {
+    await show({ ...idle, state: "paused", pausedReason: "machine_offline" } as unknown as SessionDetail);
+    expect(banner()?.textContent).toContain("Paused. The cloud machine is off or not connected. This session waits for it.");
+    await tap(banner(), "Switch to laptop");
+    await tap(dialog(), "Switch");
+    expect(sent).toEqual([{ when: "turn_end" }]);
+    await push({ state: "paused", pausedReason: "machine_start_failed", canSwitchToLaptop: true });
+    expect(buttons(banner()).map((b) => b.textContent)).toEqual(["Retry"]);
+    await push({ state: "paused", pausedReason: "laptop_away", where: "laptop" });
+    expect(banner()?.textContent).toBe("Paused. Your laptop is asleep or offline. Open it, and this session goes on.");
+  });
+
+  it("says that a session moves only while the side it leaves still has it, else that it starts there", async () => {
+    const chip = () => root!.querySelector('[data-slot="screen-header"] [data-slot="badge"]')?.textContent;
     await show({ ...idle, state: "handoff", canSwitchToLaptop: undefined, lease: revoking } as unknown as SessionDetail);
-    expect(banner()?.textContent).toBe("Moving the session to your laptop…");
+    expect([banner()?.textContent, chip()]).toEqual(["Moving the session to your laptop…", "Moving"]);
     await push({ state: "handoff", where: "laptop", lease: { ...detail.lease, holderDeviceId: LAPTOP, status: "granted" } });
-    expect(banner()?.textContent).toBe("Moving the session to your laptop…");
+    expect([banner()?.textContent, chip()]).toEqual(["Starting on your laptop…", "Starting"]);
     await push({ state: "handoff", where: "laptop", lease: { ...detail.lease, holderDeviceId: LAPTOP, status: "revoking" } });
     expect(banner()?.textContent).toBe("Moving the session to the cloud machine…");
-    await push({ state: "handoff", where: "cloud", lease: { ...detail.lease, status: "granted" } });
-    expect(banner()?.textContent).toBe("Moving the session to the cloud machine…");
+    await push({ state: "handoff", where: "laptop", lease: { ...detail.lease, holderDeviceId: LAPTOP, status: "revoking" }, moveAtTurnEnd: detail.lease!.holderDeviceId });
+    expect(banner()?.textContent).toBe("Moving to the cloud machine when this reply ends.");
+    // The whole start of a stopped cloud machine.
+    await push({ state: "handoff", where: "cloud", lease: null });
+    expect([banner()?.textContent, chip()]).toEqual(["Starting on the cloud machine…", "Starting"]);
   });
 });
 

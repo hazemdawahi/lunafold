@@ -1,4 +1,5 @@
-// Step 3a: where sessions continue while the Mac sleeps (machine.md §3, §6), and how Claude signs in there (step 4).
+// Step 3a: the machine the owner can move a session to, where it goes on while the Mac sleeps (machine.md §3, §6), and
+// how Claude signs in there (step 4).
 import { type Ctx, persist } from "../context.ts";
 import { SetupError } from "../errors.ts";
 import { validateSshHost } from "../io/tools.ts";
@@ -20,11 +21,11 @@ export async function machineChoice(ctx: Ctx): Promise<void> {
     provider =
       opts.machine ??
       (await io.prompt.select<MachineChoice>(
-        opts.recover ? "Which cloud machine does this deployment use?" : "Where should sessions continue while this Mac sleeps?",
+        opts.recover ? "Which cloud machine does this deployment use?" : "Where should sessions continue when you move them off this Mac?",
         [
           { value: "fly", label: "A Fly.io machine, started only when needed (about $0.04 per running hour)" },
           { value: "own", label: "My own always-on Linux machine with Docker" },
-          { value: "none", label: "No cloud machine: sessions pause while the Mac sleeps" },
+          { value: "none", label: "No cloud machine: sessions wait while the Mac sleeps" },
         ],
         provider ?? "fly",
       ));

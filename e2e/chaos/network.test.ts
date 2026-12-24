@@ -4,13 +4,13 @@
 // fault, checks it landed there, and checks the invariants after recovery: no lost or partial file, every event once
 // and in order on every side, one runner, convergence.
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Binaries } from "../src/binaries.ts";
 import { harnessEnv } from "../src/paths.ts";
 import type { CanonicalEvent } from "../src/phone.ts";
-import { agentText, findTranscript, localTree, renderMap, routerTree, sameTree, sha256, step, treeString, unmatchedViewerPrompts, waitForSameFiles } from "../src/scenario.ts";
+import { agentText, continueOnMachine, findTranscript, localTree, renderMap, routerTree, sameTree, sha256, step, treeString, unmatchedViewerPrompts, waitForSameFiles } from "../src/scenario.ts";
 import type { Stack } from "../src/stack.ts";
 import { scenarioGate } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
@@ -20,6 +20,7 @@ import { idempotencyKey } from "../src/http.ts";
 import { Viewer } from "../src/viewer.ts";
 import { DavClient } from "../src/webdav.ts";
 import { createSessionOn, KeptConnection, lastContiguousSeq, OFFLINE_AFTER_MS, promptVia, useNetworkRig, viewerVia, waitSession, waitTurnEnded, waitTurnStarted } from "./lib/network-stack.ts";
+import { expectCleanFor, localUnder, makeWorld, tickName, ticksIn, ticksPrompt, writesIn } from "./lib/power-world.ts";
 import type { LinkInfo } from "./lib/proxy.ts";
 
 const env = harnessEnv();
@@ -101,12 +102,10 @@ describe.skipIf(gate.binaries === null)("chaos network: the laptop's link to the
     return { promptId: prompt.promptId, turnId: String(started.data.turnId), epoch: Number(started.epoch) };
   }
 
-  it("setup: the phone starts a session on the laptop, mode auto", async () => {
+  it("setup: the phone starts a session on the laptop", async () => {
     const { stack: s } = rig();
     const laptopId = s.boot.laptop.device.deviceId;
     await s.viewer(["sessions", "status"]);
-    const mode = (await s.phone.web<{ mode: string }>("GET", "/v1/mode")).body.mode;
-    if (mode !== "auto") await s.phone.setMode("auto");
     await waitFor("laptop presence online", async () => ((await s.phone.devices()).find((d) => d.deviceId === laptopId)?.presence === "online" ? true : undefined), { timeoutMs: 30_000 });
     sessionId = await createSessionOn(s.phone, s.space.spaceId, "fake:write notes/start.md the session starts\nfake:echo ready", laptopId);
     await s.viewers[0]?.subscribeSession(sessionId, 0);
@@ -378,11 +377,14 @@ describe.skipIf(gate.binaries === null)("chaos network: the laptop's link to the
         console.log(`[e2e] N11: ${((upBytes() - before) / big.length).toFixed(2)} times the file sent up`);
         expect(upBytes() - before, "bytes sent up").toBeLessThan(1.3 * big.length);
       });
+      expect(sha256(await s.phone.download(s.spaceNs, path, 180_000)), "the router's copy").toBe(sha256(big));
     } finally {
       laptopProxy.setFlow("both", { mode: "pass" });
+      // The next cases download every file of the space at each look (routerTree), each within 30 s: this one goes.
+      rmSync(join(laptop.spacePath, path), { force: true });
+      await waitFor("the file is gone from the router", async () => ((await s.phone.tree(s.spaceNs)).has(path) ? undefined : true), { timeoutMs: SYNC_MS, intervalMs: 500 });
     }
-    expect(sha256(await s.phone.download(s.spaceNs, path)), "the router's copy").toBe(sha256(big));
-  }, 480_000); // the 6 minute wait above, the idle wait before it and the download after it: past the suite's 5 minutes
+  }, 660_000); // the 6 minute wait above, the idle wait before it, the download and the delete: past the suite's 5 minutes
 
   it("N5: the phone's viewer socket is reset, stalled and half-open mid-turn; it resumes from its cursor with no gap and no duplicate; a prompt whose answer is cut runs once", async () => {
     const { stack: s, phoneProxy } = rig();
@@ -481,7 +483,44 @@ describe.skipIf(gate.binaries === null)("chaos network: the laptop's link to the
     });
   });
 
-  it("N2: the laptop loses its network longer than the lease mid-turn (auto); the machine takes over, the laptop comes back without a second runner", async () => {
+  it("N2a: the laptop loses its network longer than the lease mid-turn and nobody picks another machine; the reply goes on there, with every step and every file it had", async () => {
+    const w = await makeWorld(rig().stack);
+    const { laptop, laptopId, phone, provider } = w;
+    const dir = "n2a";
+    const mine = join(laptop.spacePath, "notes/start.md");
+    const starts = () => provider.requests.filter((r) => r.path === "/start").length;
+    const written = () => ticksIn(localUnder(laptop.spacePath, dir), dir).regular;
+    const before = starts();
+    const turn = await step("a turn that writes a file a second runs on the laptop", "daemon, fake agent", () => startLaptopTurn(ticksPrompt(dir, 120, 1_000), `${dir}/${tickName(1)}`));
+    const cut = await step("the network goes off: the reply stops at the laptop's own fence, the session waits for it, and the owner edits a file", "self-fence and expiry (modes.md §5.5), D-450", async () => {
+      await laptop.control.network(false);
+      await waitSession(phone, sessionId, "the session waits for the laptop", (ss) => ss.lease === null && ss.pausedReason === "laptop_away", DEFAULTS.leaseTtlMs + 30_000);
+      const last = written().at(-1);
+      await sleep(3_000);
+      expect(written().at(-1), "the reply has stopped").toBe(last);
+      writeFileSync(mine, "edited while offline");
+      return last;
+    });
+    await step("the network comes back: the laptop goes on by itself", "D-450; state.md §8.2, §13.4", async () => {
+      await laptop.control.network(true);
+      await laptop.waitConnected();
+      await waitSession(phone, sessionId, "the reply went on on the laptop", (ss) => ss.state === "idle" && ss.lastHolderDeviceId === laptopId && ss.epoch > turn.epoch, 90_000);
+      expect((await phone.allEvents(sessionId)).some((e) => e.type === "turn.started" && e.deviceId === laptopId && e.data.source === "continuation"), "a continuation on the laptop").toBe(true);
+      expect(starts(), "no machine was started for it").toBe(before);
+    });
+    await step("nothing of the reply or of the owner's work is lost, doubled or a conflict", "A1, A2, router", async () => {
+      const files = await laptopAndRouterAgree();
+      const ticks = ticksIn(files, dir);
+      expect([ticks.regular, ticks.bad], "every file the reply wrote").toEqual([Array.from({ length: cut ?? 0 }, (_, i) => i + 1), []]);
+      expect(writesIn(findTranscript(laptop.claudeConfigDir, sessionId) as string, dir), "the conversation knows every write").toEqual(ticks.regular);
+      expect(readFileSync(mine, "utf8")).toBe("edited while offline");
+      await expectCleanFor(w, dir, sessionId, [files]);
+      await expectCleanFor(w, "notes", sessionId, [files]);
+      await expectSessionLogClean();
+    });
+  });
+
+  it("N2: the laptop loses its network longer than the lease mid-turn; the owner taps Continue before the lease has run out, the machine goes on once it has, the laptop comes back without a second runner", async () => {
     const { stack: s } = rig();
     const laptop = s.laptop;
     const runner = s.runner;
@@ -489,6 +528,8 @@ describe.skipIf(gate.binaries === null)("chaos network: the laptop's link to the
     const laptopId = s.boot.laptop.device.deviceId;
     const machineId = s.machine.device.deviceId;
     const machineRoot = runner.spaceRoot(s.space.davName);
+    const cutByRouter = (events: CanonicalEvent[]) => turnSpans(events).filter((t) => t.deviceId === laptopId && t.endedBy === "router").map((t) => t.turnId);
+    const cutBefore = cutByRouter(await s.phone.allEvents(sessionId)); // N2a's
     const turn = await step("a long turn runs on the laptop and its first file reached the router", "daemon, A1", async () => {
       const t = await startLaptopTurn("fake:write notes/n2-before.md before the long drop\nfake:sleep 50000\nfake:write notes/n2-late.md the fenced turn must never write this\nfake:echo n2 never", "notes/n2-before.md");
       await waitFor("n2-before.md reached the router", async () => ((await s.phone.tree(s.spaceNs)).has("notes/n2-before.md") ? true : undefined), { timeoutMs: SYNC_MS, intervalMs: 250 });
@@ -500,7 +541,10 @@ describe.skipIf(gate.binaries === null)("chaos network: the laptop's link to the
       await laptop.control.network(false);
       return at;
     });
-    await step("the router expires the lease and the machine continues the session", "modes.md §5.5 expiry, §8 pre-start; handoff.md §4", async () => {
+    await step("the session waits for the laptop and the owner taps Continue; the router expires the lease, then the machine goes on", "modes.md §4.1 (run-on, D-452), §5.5 expiry; handoff.md §4", async () => {
+      await continueOnMachine(s.phone, sessionId, machineId);
+      const tapped = await s.phone.session(sessionId);
+      expect([(tapped.lease as { holderDeviceId?: string } | null)?.holderDeviceId, tapped.epoch], "tapped while the laptop's lease still stands").toEqual([laptopId, turn.epoch]);
       await waitSession(s.phone, sessionId, "the session continued on the machine", (ss) => ss.where === "cloud" && ss.lastHolderDeviceId === machineId && ss.state === "idle", 150_000);
       const events = await s.phone.allEvents(sessionId);
       const ended = events.find((e) => e.type === "turn.ended" && e.data.turnId === turn.turnId);
@@ -521,12 +565,12 @@ describe.skipIf(gate.binaries === null)("chaos network: the laptop's link to the
       await waitFor("laptop presence online", async () => ((await s.phone.devices()).find((d) => d.deviceId === laptopId)?.presence === "online" ? true : undefined), { timeoutMs: 30_000 });
       const st = await laptop.control.status();
       expect(st.leases.filter((l) => l.sessionId === sessionId && l.epoch <= turn.epoch), "the laptop holds no old lease").toEqual([]);
-      // D-129 (modes.md §4.1): the machine ran the session, so it stays there with the laptop back; nothing moves it.
+      // D-450 (modes.md §1): the owner put the session there, so it stays with the laptop back; nothing moves it.
       const ss = await waitSession(s.phone, sessionId, "the session stays on the machine and offers Switch to laptop", (x) => x.canSwitchToLaptop === true && x.where === "cloud", 30_000);
       expect(ss.epoch, "a new epoch").toBeGreaterThan(turn.epoch);
       expect(ss.lastHolderDeviceId, "the machine holds or last held the session").toBe(machineId);
     });
-    await step("Switch to laptop, then the next prompt runs on the laptop", "bring-back (handoff.md §6, D-129), modes.md §4", async () => {
+    await step("Switch to laptop, then the next prompt runs on the laptop", "bring-back (handoff.md §6), modes.md §4", async () => {
       const res = await s.phone.switchToLaptop(sessionId, "turn_end");
       expect(res.status, "Switch to laptop is accepted").toBe(202);
       const { prompt } = await s.phone.prompt(sessionId, "fake:write notes/n2-back.md back on the laptop\nfake:echo n2 back");
@@ -548,8 +592,7 @@ describe.skipIf(gate.binaries === null)("chaos network: the laptop's link to the
       );
       expectContiguousSeqs(events);
       expectNoDuplicateInserts(events);
-      const spans = turnSpans(events);
-      expect(spans.filter((t) => t.deviceId === laptopId && t.endedBy === "router").map((t) => t.turnId), "turns the router cut").toEqual([turn.turnId]);
+      expect(cutByRouter(events), "turns the router cut").toEqual([...cutBefore, turn.turnId]);
       expectPromptsRanOnce(events, prompts);
       const v = s.viewers[0];
       if (v === undefined) throw new Error("no viewer");
@@ -572,10 +615,8 @@ describe.skipIf(gate.binaries === null)("chaos network: the laptop's link to the
     if (runner === null || laptop === null) throw new Error("no devices");
     const machineId = s.machine.device.deviceId;
     const machineRoot = runner.spaceRoot(s.space.davName);
-    await step("mode cloud: the session runs on the machine", "modes.md §9", async () => {
-      await s.phone.setMode("cloud");
-    });
-    const turn = await step("a streaming turn runs on the machine", "runner, fake agent", async () => {
+    const turn = await step("the owner picks the machine; a streaming turn runs there", "run-on (modes.md §4.1, D-452); runner, fake agent", async () => {
+      await s.phone.runOn(sessionId, machineId);
       const { prompt } = await s.phone.prompt(sessionId, "fake:write notes/n6-before.md before the reset\nfake:stream 24 250\nfake:write notes/n6-after.md after the reset\nfake:echo n6 done");
       prompts.push(prompt.promptId);
       const started = await waitTurnStarted(s.phone, sessionId, prompt.promptId, 90_000);
@@ -631,8 +672,8 @@ describe.skipIf(gate.binaries === null)("chaos network: the laptop's link to the
     const laptopId = s.boot.laptop.device.deviceId;
     const machineId = s.machine.device.deviceId;
     const machineRoot = runner.spaceRoot(s.space.davName);
-    const turn = await step("mode cloud: a turn runs on the machine", "runner, fake agent", async () => {
-      if ((await s.phone.web<{ mode: string }>("GET", "/v1/mode")).body.mode !== "cloud") await s.phone.setMode("cloud");
+    const turn = await step("a turn runs on the machine", "run-on (modes.md §4.1); runner, fake agent", async () => {
+      await s.phone.runOn(sessionId, machineId);
       const { prompt } = await s.phone.prompt(sessionId, "fake:write notes/n10-before.md before the handoff\nfake:sleep 8000\nfake:write notes/n10-after.md after the reset\nfake:echo n10 done");
       prompts.push(prompt.promptId);
       const started = await waitTurnStarted(s.phone, sessionId, prompt.promptId, 90_000);
@@ -640,9 +681,7 @@ describe.skipIf(gate.binaries === null)("chaos network: the laptop's link to the
       await waitFor("the turn wrote its first file on the machine", () => (localTree(machineRoot).has("notes/n10-before.md") ? true : undefined), { timeoutMs: 30_000, intervalMs: 50 });
       return { turnId: String(started.data.turnId), epoch: Number(started.epoch) };
     });
-    const resetAt = await step("mode auto with the laptop present: the session stays on the machine; Switch to laptop when the reply ends revokes the busy machine at its end; mid-handoff, every machine link gets an RST", "modes.md §4.1 (D-129: cloud → auto moves nothing), handoff.md §6 (bring-back when: turn_end); proxy", async () => {
-      await s.phone.setMode("auto");
-      // D-129: the machine ran the session, so cloud → auto moves nothing; it keeps its lease while the reply runs.
+    const resetAt = await step("the session stays on the machine with the laptop present; Switch to laptop when the reply ends revokes the busy machine at its end; mid-handoff, every machine link gets an RST", "modes.md §1 (D-450), handoff.md §6 (bring-back when: turn_end); proxy", async () => {
       const stays = await waitSession(s.phone, sessionId, "the session stays on the machine and offers Switch to laptop", (x) => x.canSwitchToLaptop === true && x.where === "cloud", 15_000);
       const held = stays.lease as { status?: string; holderDeviceId?: string } | null;
       expect([held?.status, held?.holderDeviceId], "no revoke: the machine keeps the session").toEqual(["active", machineId]);
@@ -713,8 +752,8 @@ describe.skipIf(gate.binaries === null)("chaos network: the laptop's link to the
     const laptopId = s.boot.laptop.device.deviceId;
     const machineId = s.machine.device.deviceId;
     const machineRoot = runner.spaceRoot(s.space.davName);
-    const turn = await step("mode cloud: a long turn runs on the machine", "runner, fake agent", async () => {
-      if ((await s.phone.web<{ mode: string }>("GET", "/v1/mode")).body.mode !== "cloud") await s.phone.setMode("cloud");
+    const turn = await step("a long turn runs on the machine", "run-on (modes.md §4.1); runner, fake agent", async () => {
+      await s.phone.runOn(sessionId, machineId);
       const { prompt } = await s.phone.prompt(sessionId, "fake:write notes/n10b-before.md before the switch\nfake:sleep 30000\nfake:write notes/n10b-late.md the switch cut the reply before this\nfake:echo n10b done");
       prompts.push(prompt.promptId);
       const started = await waitTurnStarted(s.phone, sessionId, prompt.promptId, 90_000);
@@ -722,8 +761,7 @@ describe.skipIf(gate.binaries === null)("chaos network: the laptop's link to the
       await waitFor("the turn wrote its first file on the machine", () => (localTree(machineRoot).has("notes/n10b-before.md") ? true : undefined), { timeoutMs: 30_000, intervalMs: 50 });
       return { turnId: String(started.data.turnId), epoch: Number(started.epoch), seq: started.seq };
     });
-    await step("mode auto: the session stays; Switch to laptop now revokes the busy machine; right after, every machine link gets an RST", "modes.md §4.1 (D-129), handoff.md §6 (bring-back when: now), §12; proxy", async () => {
-      await s.phone.setMode("auto");
+    await step("the session stays there; Switch to laptop now revokes the busy machine; right after, every machine link gets an RST", "modes.md §1 (D-450), handoff.md §6 (bring-back when: now), §12; proxy", async () => {
       await waitSession(s.phone, sessionId, "the session stays on the busy machine and offers Switch to laptop", (x) => x.canSwitchToLaptop === true && x.where === "cloud" && x.state === "running", 15_000);
       const res = await s.phone.switchToLaptop(sessionId, "now");
       expect(res.status, "Switch to laptop is accepted").toBe(202);
@@ -771,12 +809,10 @@ describe.skipIf(gate.binaries === null)("chaos network: machine start failures a
   let sessionId = "";
   const prompts: string[] = [];
 
-  it("setup: a session on the laptop, mode auto", async () => {
+  it("setup: a session on the laptop", async () => {
     const { stack: s } = rig();
     const laptopId = s.boot.laptop.device.deviceId;
     await s.viewer(["sessions", "status"]);
-    const mode = (await s.phone.web<{ mode: string }>("GET", "/v1/mode")).body.mode;
-    if (mode !== "auto") await s.phone.setMode("auto");
     await waitFor("laptop presence online", async () => ((await s.phone.devices()).find((d) => d.deviceId === laptopId)?.presence === "online" ? true : undefined), { timeoutMs: 30_000 });
     sessionId = await createSessionOn(s.phone, s.space.spaceId, "fake:echo ready", laptopId);
     await s.viewers[0]?.subscribeSession(sessionId, 0);
@@ -793,7 +829,7 @@ describe.skipIf(gate.binaries === null)("chaos network: machine start failures a
 
     await step("crash while booting: the first start exits 1 before any hello; the router retries and the prompt runs once", "handoff.md §8, modes.md §8 (machineStartRetryDelaysMs), machine.md §3.4 machine_crashed", async () => {
       provider.crashNextStarts = 1;
-      await s.phone.setMode("cloud");
+      expect((await s.phone.runOn(sessionId, machineId)).status, "the owner picks the machine").toBe(202);
       const { prompt } = await s.phone.prompt(sessionId, "fake:write notes/n8-a.md on the machine after a crash\nfake:echo n8a done");
       prompts.push(prompt.promptId);
       const errors = new Set<string>();
@@ -824,7 +860,7 @@ describe.skipIf(gate.binaries === null)("chaos network: machine start failures a
       const { prompt } = await s.phone.prompt(sessionId, "fake:write notes/n8-b.md after the provider was fixed\nfake:echo n8b done");
       prompts.push(prompt.promptId);
       const paused = await waitSession(s.phone, sessionId, "the session pauses with machine_start_failed", (ss) => ss.state === "paused" && ss.pausedReason === "machine_start_failed", 150_000);
-      expect(paused.queueLength, "the prompt is kept").toBe(1);
+      expect([paused.queueLength, paused.continueOn], "the prompt is kept, and the page offers the laptop, which takes nothing by itself").toEqual([1, s.boot.laptop.device.deviceId]);
       const m = await s.phone.machine();
       expect([m.state, m.lastError?.code], "the phone shows why").toEqual(["failed", "provider_error"]);
       expect(starts() - before, "the first start and machineStartRetryDelaysMs retries").toBe(1 + DEFAULTS.machineStartRetryDelaysMs.length);
@@ -842,7 +878,6 @@ describe.skipIf(gate.binaries === null)("chaos network: machine start failures a
       expectContiguousSeqs(all);
       expectNoDuplicateInserts(all);
       turnSpans(all);
-      await s.phone.setMode("auto");
     });
   });
 

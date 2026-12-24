@@ -60,7 +60,7 @@
         "origin_mismatch", "csrf_required", "space_not_allowed", "read_only", "too_many_entries", "not_found",
         "session_not_found", "method_not_allowed", "conflict", "stale_epoch", "lease_held", "mode_forbids",
         "mass_delete_guard", "case_conflict", "dir_not_empty", "parent_missing", "already_exists", "already_bootstrapped",
-        "already_resolved", "invalid_state", "open_in_terminal", "queue_full", "laptop_not_present", "state_unavailable",
+        "already_resolved", "invalid_state", "open_in_terminal", "queue_full", "laptop_not_present", "machine_unavailable", "state_unavailable",
         "machine_not_configured", "machine_always_on", "machine_busy", "machine_lease_conflict", "feed_expired",
         "events_purged", "expired", "precondition_failed", "too_large", "zip_too_large", "unsupported_media_type",
         "range_not_satisfiable", "invalid_request", "idempotency_mismatch", "digest_mismatch", "never_synced_path",

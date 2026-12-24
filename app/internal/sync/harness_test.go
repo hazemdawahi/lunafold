@@ -440,6 +440,18 @@ type device struct {
 	onLook func()
 }
 
+// lost reports a lost lease of a session in cwd as the runtime does when another device had the session
+// since. A second call with the same lastAck is the second report of that lease.
+func (d *device) lost(cwd string, lastAck, until time.Time) {
+	d.lostOf("a session", cwd, lastAck, until)
+}
+
+func (d *device) lostOf(session, cwd string, lastAck, until time.Time) {
+	l := contract.LostLease{SessionID: session, Epoch: lastAck.UnixNano(), SpaceID: testNS, Cwd: cwd, LastAck: lastAck, Until: until}
+	d.s.OnLeaseLost(l)
+	d.s.SettleLoss(l.SessionID, l.Epoch, false)
+}
+
 func (c *cluster) device(name string, kind contract.DeviceKind, opts ...deviceOption) *device {
 	c.t.Helper()
 	cfg := deviceConfig{debounce: 20 * time.Millisecond, rescan: time.Hour, rules: allowLists{}}

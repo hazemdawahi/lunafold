@@ -94,7 +94,8 @@ func (s *Sync) goesOn(sid string, epoch int64) bool {
 // uploadSession commits the session's changed files under epoch: the transcript always, the rest
 // of the resume set when scope is set, the lazy set with scopeFull (at most lazyBudget bytes when
 // lazyBudget > 0). flush waits for the end of an open compaction (handoff.md R4). A stale_epoch
-// refusal sends the files to a conflict branch and re-materializes.
+// refusal sends the files to a conflict branch and re-materializes, unless this device has the
+// session again (state.md §13.4).
 func (s *Sync) uploadSession(ctx context.Context, sid string, epoch int64, scope string, lazyBudget int64,
 	flush bool) error {
 	files, err := s.adapter.StateMap(ctx, sid)
@@ -172,6 +173,9 @@ func (s *Sync) uploadSession(ctx context.Context, sid string, epoch int64, scope
 			}
 			err = s.commit(ctx, puts, map[string]int64{sid: epoch}, &contract.CommitOptions{AutoParents: &auto}, "")
 		}
+	}
+	if isStale(err) && s.hasAgain(sid, epoch, err) {
+		return err // the files go up under the new lease (PrepareSession or the next pass)
 	}
 	if isStale(err) {
 		r.Fenced, r.FencedEpoch = true, epoch

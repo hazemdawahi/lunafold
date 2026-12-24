@@ -36,15 +36,40 @@ export const REQUIRED_TEST_HOOKS: Record<string, string> = {
 };
 
 export async function ensureBinaries(env: HarnessEnv): Promise<Binaries> {
-  let dir = env.binDir;
-  if (dir === null) {
-    dir = join(env.stateDir, "bin");
-    mkdirSync(dir, { recursive: true });
-    const app = join(REPO_ROOT, "app");
-    const tags = env.goTags.trim() === "" ? [] : ["-tags", env.goTags];
-    await run("go", ["build", ...tags, "-o", join(dir, "lunafold"), "./cmd/lunafold"], { cwd: app, timeout: 600_000 });
-    await run("go", ["build", "-o", join(dir, "fake-acp-agent"), "./cmd/fake-acp-agent"], { cwd: app, timeout: 600_000 });
+  if (env.binDir !== null) return binariesIn(env.binDir);
+  return build(env, join(REPO_ROOT, "app"), join(env.stateDir, "bin"));
+}
+
+/**
+ * The binaries of an earlier release, built from its tag in this clone: an older device beside today's hub, which has to
+ * keep working (contracts/README.md §2). Null when the clone does not hold the tag (a shallow one).
+ */
+export async function releaseBinaries(env: HarnessEnv, tag: string): Promise<Binaries | null> {
+  const dir = join(env.stateDir, `release-${tag}`);
+  mkdirSync(dir, { recursive: true });
+  const tar = join(dir, "app.tar");
+  try {
+    await run("git", ["archive", "--output", tar, tag, "app"], { cwd: REPO_ROOT });
+  } catch {
+    return null;
   }
+  await run("tar", ["-xf", tar, "-C", dir]);
+  const b = await build(env, join(dir, "app"), join(dir, "bin"));
+  // As for today's binaries (scenarioGate): a daemon without every test switch would reach the login Keychain.
+  const missing = missingNeeds(b);
+  if (missing.length > 0) throw new Error(`the release ${tag} cannot run here, it misses: ${missing.join("; ")}`);
+  return b;
+}
+
+async function build(env: HarnessEnv, app: string, dir: string): Promise<Binaries> {
+  mkdirSync(dir, { recursive: true });
+  const tags = env.goTags.trim() === "" ? [] : ["-tags", env.goTags];
+  await run("go", ["build", ...tags, "-o", join(dir, "lunafold"), "./cmd/lunafold"], { cwd: app, timeout: 600_000 });
+  await run("go", ["build", "-o", join(dir, "fake-acp-agent"), "./cmd/fake-acp-agent"], { cwd: app, timeout: 600_000 });
+  return binariesIn(dir);
+}
+
+async function binariesIn(dir: string): Promise<Binaries> {
   const lunafold = join(dir, "lunafold");
   const fakeAgent = join(dir, "fake-acp-agent");
   for (const p of [lunafold, fakeAgent]) if (!existsSync(p)) throw new Error(`missing binary ${p}`);

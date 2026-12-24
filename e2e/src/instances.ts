@@ -102,6 +102,13 @@ export class Laptop {
     return runOnce(this.o.binaries.lunafold, args, this.env(), "", this.o.dir);
   }
 
+  /** The same for a command that must work: what it prints on stdout. Any exit code but 0 throws. */
+  async cliOk(...args: string[]): Promise<string> {
+    const r = await this.cli(...args);
+    if (r.code !== 0) throw new Error(`lunafold ${args.join(" ")} failed (${r.code}): ${r.stderr}`);
+    return r.stdout;
+  }
+
   /** `lunafold keychain set device-token` with the token on stdin, as setup does (config.md §2), into the test store. */
   async storeToken(token: string): Promise<void> {
     const r = await runOnce(this.o.binaries.lunafold, ["keychain", "set", "device-token"], this.env(), `${token}\n`, this.o.dir);

@@ -181,7 +181,7 @@ func newRig(t *testing.T, args ...string) *rig {
 	g := &rig{d: &fakeDaemon{events: make(chan [2]string, 16), drop: make(chan error, 1)}, out: &syncBuffer{}, err: &syncBuffer{}, in: inW}
 	g.o = Options{Args: args, Claude: script, Daemon: g.d, DeviceID: "dev_laptop", DeviceName: "Mac", In: inR, Out: g.out, Err: g.err,
 		Cwd: dir, PID: os.Getpid(), Env: append(os.Environ(), fakeEnv+"=1"), ExitWait: 5 * time.Second,
-		InterruptGrace: 100 * time.Millisecond, ComeBackWait: 5 * time.Second, ComeBackPoll: 10 * time.Millisecond, RetryEvery: 10 * time.Millisecond}
+		ComeBackWait: 5 * time.Second, ComeBackPoll: 10 * time.Millisecond, RetryEvery: 10 * time.Millisecond}
 	return g
 }
 
@@ -368,9 +368,9 @@ func TestStaleStopWithoutRestartPrintsTheStaleText(t *testing.T) {
 	}
 }
 
-// In laptop mode after a sleep no other device ran the session: the return's stop says so
-// (holderName ""), and the texts name no device instead of the cloud machine of the sleep's
-// lease_lost; a later stop without a name keeps that (agents.md §4.4).
+// After a sleep no other device ran the session: the return's stop says so (holderName ""), and the
+// texts name no device instead of the cloud machine of an earlier lease_lost; a later stop without a
+// name keeps that (agents.md §4.4).
 func TestReturnNamesNoDeviceWhenNoneRanTheSession(t *testing.T) {
 	g := newRig(t, "--resume", "ses_13")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -416,18 +416,22 @@ func TestHangupEndsClaudeAndUnregisters(t *testing.T) {
 	}
 }
 
-func TestInterruptTypesEscThenSIGINT(t *testing.T) {
+// A reply that is stopped (a sleep, a pick of another device) leaves the terminal's claude running (D-454): Esc alone,
+// since claude ends on a SIGINT from outside.
+func TestInterruptTypesEscAndClaudeRunsOn(t *testing.T) {
 	g := newRig(t)
 	done := g.run(context.Background())
 	waitText(t, g.out, "READY", 1)
 	g.d.send(contract.WrapperEventInterrupt, contract.WrapperInterruptEvent{SessionID: "ses_3"})
-	if code := exitOf(t, done); code != 130 {
+	waitText(t, g.out, "BYTE:1b", 1)
+	select {
+	case code := <-done:
 		t.Fatalf("exit %d %q", code, g.out.String())
+	case <-time.After(300 * time.Millisecond):
 	}
-	out := g.out.String()
-	esc, sig := strings.Index(out, "BYTE:1b"), strings.Index(out, "SIG:interrupt")
-	if esc < 0 || sig < esc {
-		t.Fatalf("output %q", out)
+	g.type_(t, "q")
+	if code := exitOf(t, done); code != 3 || strings.Contains(g.out.String(), "SIG:") {
+		t.Fatalf("exit %d %q, want claude's own exit and no signal", code, g.out.String())
 	}
 }
 

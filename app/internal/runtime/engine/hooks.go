@@ -53,6 +53,7 @@ func (e *Engine) RequestLease(ctx context.Context, sid string, kind contract.Run
 	if cur, ok := e.d.Leases.Lease(sid); !ok || cur.Epoch != l.Epoch {
 		e.d.Leases.GrantSince(l, at)
 	}
+	e.settleBy(sid, l.Epoch, false)
 	if kind == contract.RunnerTUI {
 		if known := e.setTerminal(sid, place{}, reason == "tui_prompt"); !known {
 			e.kickRegistrations() // they name the session's folder, which a lost lease needs (terminalLoss)
@@ -211,12 +212,12 @@ func (e *Engine) tuiContinuation(sid string, reason contract.ContinuationReason)
 	return c
 }
 
-// releaseTUI releases a terminal lease and tells attached wrappers the session left.
+// releaseTUI releases a terminal lease and tells attached wrappers when the session left or its reply was cut.
 func (e *Engine) releaseTUI(l contract.Lease, reason contract.ContinuationReason, budget time.Duration) {
 	cont := e.tuiContinuation(l.SessionID, reason)
 	e.releaseBare(l, cont, "", budget)
 	e.forgetTUI(l.SessionID)
-	e.wrappers.onLeaseLost(l.SessionID, string(reason))
+	e.wrappers.onLeaseLost(l.SessionID, string(reason), cont.Needed)
 }
 
 // waitTUITurn waits until the terminal turn ended; false when the revoke was cancelled or the
@@ -364,10 +365,10 @@ func (e *Engine) answerHook(sid string, epoch int64, requestID string, answer []
 }
 
 // heldMeanwhile is the holderName of a return's stops (agents.md §4.4): "" when this device held the
-// session last, so no other device ran it since (laptop mode after a sleep) and the texts name none;
+// session last, so no other device ran it since (after a sleep) and the texts name none;
 // nil when another did, so the wrapper names the device of its last lease_lost.
 func heldMeanwhile(m *contract.LeaseGrantedMsg, me string) *string {
-	if p := m.Session.LastHolderDeviceID; p != nil && *p == me {
+	if heldLast(m.Session, me) {
 		none := ""
 		return &none
 	}

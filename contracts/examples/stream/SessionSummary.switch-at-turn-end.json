@@ -36,5 +36,6 @@
   "usage": { "used": 53210, "size": 200000, "costUsd": 0.42 },
   "agentModeId": "default",
   "registeredByDeviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
-  "switchAtTurnEnd": true
+  "switchAtTurnEnd": true,
+  "moveAtTurnEnd": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d"
 }

@@ -311,7 +311,7 @@ func (s *session) handle(ctx context.Context, name contract.WrapperEventName, da
 		var ev contract.WrapperLeaseLostEvent
 		if json.Unmarshal(data, &ev) == nil {
 			holder := ev.HolderName
-			if ev.Holder == "" { // no device took the session (laptop mode, D-128)
+			if ev.Holder == "" { // no other device has the session (D-454)
 				holder = ""
 			} else if holder == "" {
 				holder = cloudMachine
@@ -323,7 +323,7 @@ func (s *session) handle(ctx context.Context, name contract.WrapperEventName, da
 		}
 	case contract.WrapperEventInterrupt:
 		if c := s.current(); c != nil {
-			c.interrupt(ctx, s.o.InterruptGrace)
+			c.write([]byte{0x1b}) // Esc, claude's interrupt key; never SIGINT, which ends claude (config.md §3)
 		}
 	case contract.WrapperEventStop:
 		var ev contract.WrapperStopEvent
@@ -341,9 +341,9 @@ func (s *session) handle(ctx context.Context, name contract.WrapperEventName, da
 
 // stop ends claude and keeps the terminal with the guard text (CR-5, agents.md §4.4); a later
 // restart starts claude again. Reason "return" announces that restart (the session comes back
-// here), so its text says so instead of telling the user to exit. Reason "in_cloud" (the session
-// stays on the cloud machine, D-129) asks whether to switch it to this laptop; any later stop or
-// restart ends that question.
+// here), so its text says so instead of telling the user to exit. Reason "in_cloud" (the owner put
+// the session on the cloud machine, D-129) asks whether to switch it to this laptop; any later stop
+// or restart ends that question.
 func (s *session) stop(ctx context.Context, ev contract.WrapperStopEvent) {
 	if c := s.current(); c != nil {
 		c.terminate(s.o.ExitWait)
@@ -370,6 +370,7 @@ func (s *session) stop(ctx context.Context, ev contract.WrapperStopEvent) {
 	if ev.Reason == "in_cloud" {
 		end = make(chan struct{})
 		s.switchEnd = end
+		s.holder = nil // the cloud machine, for the texts after this one
 	}
 	s.mu.Unlock()
 	switch ev.Reason {

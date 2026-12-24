@@ -19,8 +19,9 @@ const STOP_TEXT: Record<string, string> = {
   cancelled: "Cancelled",
   error: "Stopped by an error",
   interrupted: "Interrupted",
-  handoff: "Stopped for the move",
-  lease_lost: "The runner lost the session",
+  // A move, a sleep or a drain cut it (stream.md §8.5).
+  handoff: "Stopped",
+  lease_lost: "Stopped: the machine went offline",
   unknown: "Turn ended",
 };
 
@@ -132,7 +133,7 @@ export function ChatBlock({ b, sessionId, session }: { b: ViewBlock; sessionId: 
     case "turn_start":
       return (
         <div data-slot="chat-note" className={NOTE}>
-          Continuing after a move
+          Going on
         </div>
       );
     case "turn_end": {
@@ -151,7 +152,7 @@ export function ChatBlock({ b, sessionId, session }: { b: ViewBlock; sessionId: 
       const where = b.data.to.where === "cloud" ? "the cloud machine" : "your laptop";
       return (
         <div data-slot="chat-note" className={cn(NOTE, "flex items-center gap-3 before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border")}>
-          {b.data.from?.deviceId === b.data.to.deviceId ? `Resumed on ${where}` : `Moved to ${where}`}
+          {b.data.from && b.data.from.deviceId !== b.data.to.deviceId ? `Moved to ${where}` : `Resumed on ${where}`}
         </div>
       );
     }

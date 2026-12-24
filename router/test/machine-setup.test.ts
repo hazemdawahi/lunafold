@@ -23,7 +23,6 @@ const stub = () => env.CONTROL.getByName("control");
 const inApp = <T>(fn: (app: App) => T) => runInDurableObject(stub(), async (instance: Control) => fn((instance as unknown as { app: App }).app));
 const machine = () => ok(call("GET", "/v1/machine", { cookie: web.cookie }));
 const request = (id: string) => ok(call("GET", `/v1/session-requests/${id}`, { cookie: web.cookie }));
-const setMode = (mode: "auto" | "laptop" | "cloud") => ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode }));
 const starts = () => fake.calls.filter((c) => c === "start").length;
 const slowWarnings = async () => ((await ok(call("GET", "/v1/status", { cookie: web.cookie }))).warnings as Json[]).filter((w) => w.code === "machine_setup_slow");
 /** When the Durable Object's alarm is set to run next. */
@@ -66,20 +65,20 @@ async function pass(peer: Peer, ms: number): Promise<void> {
   }
 }
 
-/** No runner, laptop mode (nothing wants the machine), and the machine `stopped`. */
+/** No runner, no session that wants the machine, and the machine `stopped`. */
 async function stopped(): Promise<void> {
   for (const p of open.splice(0)) p.close();
-  await setMode("laptop");
-  await advance(DEFAULTS.offlineAfterMs + 1);
-  await until(async () => (await machine()).state === "stopped", "machine stopped");
+  await until(async () => {
+    await advance(DEFAULTS.offlineAfterMs + 1);
+    return (await machine()).state === "stopped";
+  }, "machine stopped");
 }
 
 const start = () => ok(call("POST", "/v1/machine/start", { cookie: web.cookie }, {}), 202);
 
-/** A session started from the phone in cloud mode: it wants the machine until `end` answers its `session.create`. */
-async function newSession(): Promise<{ requestId: string; end: (peer: Peer) => Promise<void> }> {
-  await setMode("cloud");
-  const body = { idempotencyKey: key(++k), agent: "claude", spaceId: dep.space.spaceId, cwd: "", prompt: [{ type: "text", text: "go" }] };
+/** A session started from the phone on the machine: it wants the machine until `end` answers its `session.create`. */
+async function newSession(on: Json = { deviceId: dep.machine.device.deviceId }): Promise<{ requestId: string; end: (peer: Peer) => Promise<void> }> {
+  const body = { idempotencyKey: key(++k), agent: "claude", spaceId: dep.space.spaceId, cwd: "", ...on, prompt: [{ type: "text", text: "go" }] };
   const created = await ok(call("POST", "/v1/sessions", { cookie: web.cookie }, body), 202);
   const requestId = created.requestId as string;
   return {
@@ -232,7 +231,6 @@ describe("a runner lost during its set-up (modes.md §8, D-134)", () => {
   });
 
   it("stops the machine when no session wants it", async () => {
-    await setMode("laptop");
     const before = starts();
     await start();
     await until(async () => starts() === before + 1, "provider start");
@@ -252,7 +250,9 @@ describe("own machine (modes.md §8, machine.md §6)", () => {
     await inApp((app) => void Object.defineProperty(app.machine, "kind", { get: () => "own", configurable: true }));
     try {
       const calls = fake.calls.length;
-      const session = await newSession();
+      // An older page names no device: with the stored mode `cloud` its session waits for the machine (modes.md §1).
+      await ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode: "cloud" }));
+      const session = await newSession({});
       expect((await request(session.requestId)).pausedReason).toBe("machine_offline");
       const r = await runner("running");
       expect(await machine()).toMatchObject({ provider: "own", state: "starting", settingUp: true, alwaysOn: true });

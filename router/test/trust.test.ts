@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FakeMachineProvider } from "../../contracts/ts/src/machine-provider.ts";
 import { setProviderFactory } from "../src/control/provider.ts";
-import { bootstrap, call, device, fails, key, ok, sleep, stepUp, viewer, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
+import { bootstrap, call, device, fails, key, ok, runOn, sleep, stepUp, viewer, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
 
 let dep: Deployment;
 let web: Web;
@@ -30,7 +30,6 @@ beforeAll(async () => {
   dep = await bootstrap("fly");
   web = await webLogin(dep.admin.token);
   spaceId = dep.space.spaceId;
-  await mode("laptop");
   const changes = FOLDERS.map((path) => ({ op: "mkdir", path, base: { absent: true }, mtimeMs: 1_765_000_000_000 }));
   await ok(call("POST", `/v1/ns/${spaceId}/commit`, { token: dep.laptop.token }, { idempotencyKey: nextKey(), changes, options: { autoParents: true } }));
   laptop = (await device(dep.laptop.token, "laptop", { capabilities: ["acp", "agent_mode"] })).peer;
@@ -43,17 +42,17 @@ afterAll(() => {
   setProviderFactory(null);
 });
 
-const mode = (m: "laptop" | "cloud"): Promise<Json> => ok(call("PUT", "/v1/mode", { token: dep.laptop.token }, { mode: m }));
 const request = (id: string): Promise<Json> => ok(call("GET", `/v1/session-requests/${id}`, { cookie: web.cookie }));
 const session = (id: string): Promise<Json> => ok(call("GET", `/v1/sessions/${id}`, { cookie: web.cookie }));
 const tap = async (id: string, listedAt?: unknown) => call("POST", `/v1/session-requests/${id}/trust`, { cookie: web.cookie }, { listedAt: listedAt ?? (await request(id)).trust?.listedAt ?? 0 });
-const start = (cwd: string, text?: string) =>
-  call("POST", "/v1/sessions", { cookie: web.cookie }, { idempotencyKey: nextKey(), agent: "claude", spaceId, cwd, prompt: text === undefined ? null : [{ type: "text", text }] });
+const start = (cwd: string, text?: string, deviceId: string = dep.laptop.device.deviceId) =>
+  call("POST", "/v1/sessions", { cookie: web.cookie }, { idempotencyKey: nextKey(), agent: "claude", spaceId, cwd, deviceId, prompt: text === undefined ? null : [{ type: "text", text }] });
 const say = (sid: string, text: string) => call("POST", `/v1/sessions/${sid}/prompt`, { cookie: web.cookie }, { idempotencyKey: nextKey(), content: [{ type: "text", text }] });
 
-/** POST /v1/sessions in `cwd`; returns the `session.create` that `peer` received, acked. */
+/** POST /v1/sessions in `cwd` on `peer`'s device; returns the `session.create` that `peer` received, acked. */
 async function create(cwd: string, peer = laptop): Promise<Json> {
-  return received((await ok(start(cwd), 202)).requestId, peer);
+  const { deviceId } = (peer === laptop ? dep.laptop : dep.machine).device;
+  return received((await ok(start(cwd, undefined, deviceId), 202)).requestId, peer);
 }
 
 async function received(requestId: string, peer = laptop): Promise<Json> {
@@ -244,7 +243,6 @@ describe("records (D-345, D-349)", () => {
   it("a machine takes what a laptop listed, a laptop never what a machine listed", async () => {
     const [local, remote] = [item("mcp", "local", 80), item("mcp", "remote", 81)];
     await register("7b4c1d5e-6f7a-4b8c-9d0e-1f2a3b4c5d63", "t7", { trust: { items: [local], agentTrusted: true } });
-    await mode("cloud");
     const onMachine = await create("t7", machine);
     expect(onMachine.trust.items).toContain(local.digest);
     expect(onMachine.trust.known).toBe(true);
@@ -253,21 +251,34 @@ describe("records (D-345, D-349)", () => {
     await ok(tap(onMachine.requestId));
     expect((await received(onMachine.requestId, machine)).trust.items).toContain(remote.digest);
     await register("7b4c1d5e-6f7a-4b8c-9d0e-1f2a3b4c5d64", "t7", { requestId: onMachine.requestId, trust: { items: [local, remote], agentTrusted: false } }, machine);
-    await mode("laptop");
     const onLaptop = await create("t7");
     expect(onLaptop.trust.items).toContain(local.digest);
     expect(onLaptop.trust.items).not.toContain(remote.digest);
   });
 
-  it("a request that waits on one device goes to the other when that one runs it", async () => {
-    await mode("cloud");
-    const msg = await create("t8", machine);
-    await refuse(msg, [item("hooks", "Stop", 90)], machine);
-    expect((await request(msg.requestId)).pausedReason).toBe("trust_needed");
-    await mode("laptop");
-    const again = await received(msg.requestId);
-    expect(again.cwd).toBe("t8");
-    expect((await request(msg.requestId)).trust).toBeUndefined();
+  it("a session that waits on one device goes to the other when the owner picks that one", async () => {
+    const sid = "8c5d2e6f-7a8b-4c9d-8e0f-2a3b4c5d6e82";
+    await register(sid, "t8");
+    await ok(say(sid, "go"), 202);
+    await needTrust(await granted(sid), [item("hooks", "Stop", 90)]);
+    const waits = await session(sid);
+    expect([waits.pausedReason, waits.trust?.cwd, waits.continueOn]).toEqual(["trust_needed", "t8", dep.machine.device.deviceId]);
+    await ok(runOn(web, sid, dep.machine.device.deviceId), 202);
+    expect((await granted(sid, machine)).session.cwd).toBe("t8");
+    expect((await session(sid)).trust).toBeUndefined();
+  });
+
+  it("a session that waits on a laptop that was removed goes to the next one, which lists the folder on its own disk", async () => {
+    const second = await ok(call("POST", "/v1/devices", { token: dep.admin.token }, { kind: "laptop", name: "Second" }), 201);
+    const { peer } = await device(second.token, "laptop", { capabilities: ["acp", "agent_mode"] });
+    const sid = "8c5d2e6f-7a8b-4c9d-8e0f-2a3b4c5d6e84";
+    await register(sid, "t8", {}, peer);
+    await ok(say(sid, "go"), 202);
+    await needTrust(await granted(sid, peer), [item("hooks", "Stop", 91)], peer);
+    expect((await session(sid)).pausedReason).toBe("trust_needed");
+    await ok(call("DELETE", `/v1/devices/${second.device.deviceId}`, { token: dep.admin.token }), 204);
+    expect((await granted(sid)).lease.holderDeviceId).toBe(dep.laptop.device.deviceId);
+    expect((await session(sid)).trust).toBeUndefined();
   });
 });
 

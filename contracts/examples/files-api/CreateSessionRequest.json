@@ -4,5 +4,6 @@
   "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
   "cwd": "lunafold",
   "prompt": [{ "type": "text", "text": "Fix the sync debounce so bursts still flush" }],
-  "agentModeId": "plan"
+  "agentModeId": "plan",
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d"
 }

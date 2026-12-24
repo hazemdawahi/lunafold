@@ -2,15 +2,16 @@
 // fake ACP agent. A folder whose own files hold a hook and an MCP server waits for the owner's tap with a passkey and
 // starts no agent; the tap starts it; a second session there asks nothing; a changed hook asks again and names it; a
 // folder that Claude Code trusts on the laptop (its own trust, written by this test into the laptop instance's
-// `<home>/.claude.json`, never the owner's) asks nothing. With a new hook in the folder when the lid closes, the reply
-// that was cut goes on at the server and one line names the hook, and a prompt to a session at rest waits for the tap.
+// `<home>/.claude.json`, never the owner's) asks nothing. With a new hook in the folder when the lid closes and the owner
+// taps Continue, the reply that was cut goes on at the server and one line names the hook, and a prompt to a session at
+// rest waits for the tap on the hook.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { harnessEnv } from "../src/paths.ts";
 import type { Phone, SessionRequest, TrustCard } from "../src/phone.ts";
-import { agentText, eventsOf, step } from "../src/scenario.ts";
+import { agentText, continueOnMachine, eventsOf, step } from "../src/scenario.ts";
 import { startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { waitFor } from "../src/wait.ts";
@@ -152,7 +153,8 @@ describe.skipIf(gate.binaries === null)("folder trust: one tap for a folder's ow
       await laptop.control.network(false);
     });
 
-    await step("the reply goes on at the server without a question; one line names the hook", "lease.granted with a continuation, notice:trust (engine trust.go noteTrust, D-345)", async () => {
+    await step("after Continue the reply goes on at the server without a question; one line names the hook", "run-on (D-452); lease.granted with a continuation, notice:trust (engine trust.go noteTrust, D-345)", async () => {
+      await continueOnMachine(phone, second, machineId);
       await waitFor("the reply went on at the server", async () => (await phone.allEvents(second)).find((e) => e.type === "turn.started" && e.deviceId === machineId && e.data.source === "continuation"), { timeoutMs: HANDOFF_MS });
       const lines = await waitFor("the line", async () => {
         const found = (await phone.allEvents(second)).filter((e) => e.eventKey.startsWith("notice:trust:"));
@@ -161,8 +163,9 @@ describe.skipIf(gate.binaries === null)("folder trust: one tap for a folder's ow
       expect(lines.map((e) => [e.deviceId, e.data.update])).toEqual([[machineId, { sessionUpdate: "notice", severity: "info", title: "New in this folder", description: "1 hook (PreToolUse)." }]]);
     });
 
-    await step("a prompt to a session at rest waits there for the tap, then runs", "session.trust_needed, paused(trust_needed), POST /v1/sessions/{id}/trust (D-348)", async () => {
+    await step("after Continue a prompt to a session at rest waits there for the tap on the hook, then runs", "run-on (D-452); session.trust_needed, paused(trust_needed), POST /v1/sessions/{id}/trust (D-348)", async () => {
       const { prompt } = await phone.prompt(sessionId, "fake:echo hello from the server");
+      await continueOnMachine(phone, sessionId, machineId);
       const waiting = await waitFor("the session waits for trust", async (seen) => {
         const ss = await phone.session(sessionId);
         seen.value = ss;

@@ -160,9 +160,9 @@ func TestInCloudStopAfterTheInputEndedKeepsIt(t *testing.T) {
 	}
 }
 
-// The stay ends without the owner (the machine stopped by itself, D2 d): the daemon's return brings
-// the session back into the terminal that asks, the question ends, and what is typed next goes to
-// claude.
+// The owner switches the session to this laptop somewhere else, such as on the web page: the daemon's
+// return brings it back into the terminal that asks, the question ends, and what is typed next goes
+// to claude.
 func TestRestartEndsTheSwitchQuestion(t *testing.T) {
 	sw := &switches{}
 	g := terminalRig(t, "ses_23", sw)

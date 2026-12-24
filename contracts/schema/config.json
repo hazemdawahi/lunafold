@@ -255,7 +255,7 @@
         "sessionId": { "$ref": "common.json#/$defs/SessionId" },
         "reason": { "enum": ["kind_switch", "lease_lost", "stale", "return", "in_cloud"] },
         "holderName": {
-          "description": "With reasons return and stale: the device that ran the session since this terminal had it, named by the guard text; empty when none did (laptop mode after a sleep), and the text names no device. Absent: the device the last lease_lost named (agents.md §4.4)",
+          "description": "With reasons return and stale: the device that ran the session since this terminal had it, named by the guard text; empty when none did (after a sleep), and the text names no device. Absent: the device the last lease_lost named (agents.md §4.4)",
           "type": "string"
         },
         "busy": {
@@ -273,7 +273,7 @@
         "sessionId": { "$ref": "common.json#/$defs/SessionId" },
         "holder": {
           "$ref": "common.json#/$defs/DeviceKind",
-          "description": "The kind of the device that took the session, named by holderName; absent (holderName empty) when no device did (laptop mode), and the banner names none (D-128)"
+          "description": "The kind of the other device that has the session now, named by holderName; absent (holderName empty) when none has: a reply was cut, and the session goes on in this terminal by itself (D-454)"
         },
         "holderName": { "type": "string" },
         "reason": { "type": "string" }

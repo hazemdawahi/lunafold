@@ -63,7 +63,7 @@ test("a mode picked while no device holds the session shows as chosen and applie
   await modeWithTheNextMessage(page, mock);
 });
 
-test("the passkey is asked by the device that would run the session: an idle cloud session that runs next on the laptop", async ({ page, mock }) => {
+test("the passkey is asked by the device that would run the session: one that never ran, which runs next on its laptop", async ({ page, mock }) => {
   await modeAsksByTheRunner(page, mock);
 });
 

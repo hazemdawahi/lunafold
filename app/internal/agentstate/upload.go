@@ -268,16 +268,10 @@ func (s *Sync) branch(ctx context.Context, sessionID string, files map[string]*c
 	if err := s.commit(ctx, puts, nil, &contract.CommitOptions{AutoParents: &auto}, "conflict branch"); err != nil {
 		return err
 	}
-	devID := ""
-	if s.deps.Router != nil {
-		if w, ok := s.deps.Router.Welcome(); ok {
-			devID = w.DeviceID
-		}
-	}
 	w := contract.Warning{Code: contract.WarnConflictBranch,
 		Message: "This device's copy of a session diverged; it was saved as a conflict branch.",
 		Details: map[string]any{"sessionId": sessionID, "path": root}}
-	if devID != "" {
+	if devID := s.lastWelcome().DeviceID; devID != "" {
 		w.DeviceID = &devID
 	}
 	s.warn(w)
@@ -287,4 +281,18 @@ func (s *Sync) branch(ctx context.Context, sessionID string, files map[string]*c
 // isStale reports a stale_epoch or not_lease_holder refusal.
 func isStale(err error) bool {
 	return contract.IsCode(err, contract.CodeStaleEpoch) || contract.IsCode(err, contract.CodeNotLeaseHolder)
+}
+
+// hasAgain reports whether err refused a commit under epoch because this device itself has the session again: it
+// holds a newer lease, or the refusal names it as the holder, since its grant is on its way.
+func (s *Sync) hasAgain(sessionID string, epoch int64, err error) bool {
+	if e, held := s.leases.Held(sessionID); held && e > epoch {
+		return true
+	}
+	var ce *contract.Error
+	if !errors.As(err, &ce) {
+		return false
+	}
+	holder, _ := ce.Details["holderDeviceId"].(string)
+	return holder != "" && holder == s.lastWelcome().DeviceID
 }

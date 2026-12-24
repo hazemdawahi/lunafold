@@ -153,6 +153,34 @@ func TestSessionStateSendsStayInOrder(t *testing.T) {
 	}
 }
 
+// A prompt that comes while the router has yet to ack the end of the turn before it runs at once, and
+// "running" is what the router is left with: the older turn's idle does not take its place.
+func TestPromptAtTheEndOfATurnStaysRunning(t *testing.T) {
+	h := newHarness(t)
+	h.ready(sidA, 2)
+	var once sync.Once
+	acked := make(chan struct{})
+	h.on(contract.TypeSessionEvents, func(m contract.Message) (any, error) {
+		if evs := m.(*contract.SessionEventsMsg).Events; evs[len(evs)-1].Type == contract.EventTurnEnded {
+			once.Do(func() {
+				if _, err := h.prompt(sidA, 2, "prm_2", "fake:sleep 600000"); err != nil {
+					t.Errorf("the second prompt: %v", err)
+				}
+				settle()
+				close(acked)
+			})
+		}
+		return nil, nil
+	})
+	h.mustPrompt(sidA, 2, "prm_1", "fake:echo hi")
+	h.waitFor("the second turn", func([]contract.Message) bool { return len(h.eventsOf(sidA, contract.EventTurnStarted)) == 2 })
+	<-acked
+	settle()
+	h.waitState(sidA, contract.HolderRunning)
+	h.mustAck(&contract.SessionCancelMsg{SessionID: sidA, Epoch: 2, Reason: "owner"})
+	h.waitState(sidA, contract.HolderIdle)
+}
+
 // Permission relay (stream.md §10): requested → answered → the agent gets the outcome; answers
 // are idempotent on requestId and unknown ids are refused.
 func TestPermissionRelay(t *testing.T) {

@@ -275,6 +275,47 @@ func TestSessionCreateRepeatWhileCreating(t *testing.T) {
 	}
 }
 
+// modes.md §5.4: a sleep gives the request back while its agent is prepared. The attempt goes on under the lease that the
+// router sends after the wake (D-405), once, and a request the owner cancelled meanwhile never runs.
+func TestSessionCreateGivenBackWhileCreating(t *testing.T) {
+	for _, cancelled := range []bool{true, false} {
+		release := make(chan struct{})
+		h := newHarness(t, func(d *Deps) {
+			d.Prepare = func(context.Context) error {
+				<-release
+				return nil
+			}
+		})
+		h.mustAck(h.createMsg("req_8", "", "hi"))
+		h.waitFor("the request's lease", func([]contract.Message) bool { _, ok := h.leases.Held("req_8"); return ok })
+		h.e.Sleep(contract.ContinuationSleep, "system_sleep", 20*time.Second)
+		h.waitRelease("req_8")
+		h.e.Wake(true)
+		if !cancelled {
+			again := h.createMsg("req_8", "", "hi")
+			again.Lease.Epoch = 2
+			h.mustAck(again)
+		}
+		close(release)
+		if cancelled {
+			h.waitFor("the end of the attempt", func([]contract.Message) bool { return !h.e.creatingNow("req_8") })
+			if a, r, f := h.spawns(), len(h.registrations()), len(h.createFailures()); a != 0 || r != 0 || f != 0 {
+				t.Fatalf("a cancelled request: %d agents, %d registrations, %d failures", a, r, f)
+			}
+			continue
+		}
+		h.waitFor("registered", func([]contract.Message) bool { return len(h.registrations()) == 1 })
+		sid := h.registrations()[0].Session.SessionID
+		h.waitEvent(sid, contract.EventTurnEnded, nil)
+		if ep, ok := h.leases.Held(sid); !ok || ep != 2 {
+			t.Fatalf("the session runs under epoch %d (%v), want 2", ep, ok)
+		}
+		if a, p, f := h.spawns(), h.received(0, "session/prompt"), len(h.createFailures()); a != 1 || p != 1 || f != 0 {
+			t.Fatalf("%d agents, %d prompts, %d failures; want one agent and its one prompt", a, p, f)
+		}
+	}
+}
+
 func TestSessionCreateSessionNewFails(t *testing.T) {
 	h := newHarness(t)
 	h.script = func(p *fakes.Process) {

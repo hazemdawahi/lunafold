@@ -183,7 +183,7 @@ describe("prompt queue (modes.md §7, files-api.md §10.6)", () => {
   });
 });
 
-describe("cancel, bring back and retry (files-api.md §10.7)", () => {
+describe("cancel, picks and retry (files-api.md §10.7)", () => {
   it("answers per the route table", async () => {
     const sid = "a1a1a1a1-0000-4000-8000-000000000005";
     const { peer, epoch } = await holder(sid);
@@ -199,16 +199,25 @@ describe("cancel, bring back and retry (files-api.md §10.7)", () => {
     await peer.request({ type: "session.state", sessionId: sid, epoch, state: "idle" });
     await peer.request({ type: "presence.sleeping", reason: "user" });
     await fails(post("bring-back"), 409, "laptop_not_present");
+    const laptopId = dep.laptop.device.deviceId as string;
+    const runOn = (body: unknown) => call("POST", sessionPath(sid, "/run-on"), { cookie: web.cookie }, body);
+    await fails(runOn({ deviceId: laptopId }), 409, "laptop_not_present");
     await peer.request({ type: "presence.awake" });
+    // The stored mode forbids nothing (D-451).
     await ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode: "cloud" }));
-    await fails(post("bring-back"), 409, "mode_forbids");
-    await ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode: "auto" }));
-    // `when` is "now" or "turn_end" (no body or no `when`: now); anything else is a bad field.
+    expect(await ok(post("bring-back"))).toEqual({ changed: false });
+    await ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode: "laptop" }));
+    // `when` is "now" or "turn_end" (no body or no `when`: now, for run-on turn_end); anything else is a bad field.
     const bringBack = (body: unknown) => call("POST", sessionPath(sid, "/bring-back"), { cookie: web.cookie }, body);
-    for (const when of ["later", null, 1]) expect((await fails(bringBack({ when }), 422, "invalid_request")).details).toEqual({ field: "when", reason: "enum" });
+    for (const when of ["later", null, 1]) {
+      expect((await fails(bringBack({ when }), 422, "invalid_request")).details).toEqual({ field: "when", reason: "enum" });
+      expect((await fails(runOn({ deviceId: laptopId, when }), 422, "invalid_request")).details).toEqual({ field: "when", reason: "enum" });
+    }
+    for (const deviceId of [undefined, 7, "", "dev_unknown"]) expect((await fails(runOn({ deviceId }), 422, "invalid_request")).details).toEqual({ field: "deviceId", reason: "unknown" });
     expect(await ok(bringBack({ when: "turn_end" }))).toEqual({ changed: false });
-    // A session that stays on the cloud machine with no lease (modes.md §4.1) is switched: 202, and the laptop is
-    // granted it with reason bring_back; the switch ends the stay.
+    expect(await ok(runOn({ deviceId: laptopId }))).toEqual({ changed: false });
+    // A session whose place is the cloud machine, with no lease (modes.md §4.1), is switched: 202, and the laptop is
+    // granted it with reason bring_back.
     const released = { needed: false, reason: "none", turnState: "idle" };
     const resumeFrom = { agentSeq: 0, spaceSeqs: {}, transcript: null };
     expect((await peer.request({ type: "lease.release", sessionId: sid, epoch, continuation: released, resumeFrom })).type).toBe("ack");

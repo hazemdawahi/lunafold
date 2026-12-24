@@ -10,11 +10,12 @@
 // shows it.
 //
 // - M1 Killed, and it goes on where it was: the laptop loses power and starts again, the agents crash, the hub dies.
-// - M2 The lid closes, the server loses power, Switch to laptop: that takes along what was picked on the server too.
-// - M3 Gone for good: a laptop that never heard the last picks; then the server, and the laptop goes on by itself. It
-//   keeps what was picked for it and asks in what was picked for the server.
-// - M4 The yes ends while the laptop is off with its own record of it: nothing runs unasked again, there neither. Cloud
-//   and laptop mode move the sessions.
+// - M2 The lid closes and he continues on the server, the server loses power, Switch to laptop: that takes along what was
+//   picked on the server too.
+// - M3 Gone for good: a laptop that never heard the last picks, so he continues on the server; then the server, and he
+//   continues on the laptop, which goes on in what was picked on the server as well.
+// - M4 The yes ends while the laptop is off with its own record of it: nothing runs unasked again, there neither. He moves
+//   the sessions in the middle of a reply, there and back.
 //
 // Not covered: the real Claude Code; a session in a terminal (test/tui-return.test.ts); a laptop that has no network
 // when the yes ends, which hears of it at its next contact (D-373); one that was frozen in the middle of a reply
@@ -26,7 +27,7 @@ import { describe, expect, it } from "vitest";
 import { OWNER_YES_MODES } from "../../contracts/ts/src/index.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { ManagedProcess } from "../src/proc.ts";
-import { eventsOf, findTranscript, step } from "../src/scenario.ts";
+import { continueOnMachine, eventsOf, findTranscript, step } from "../src/scenario.ts";
 import { startStack, type Stack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { waitFor } from "../src/wait.ts";
@@ -80,7 +81,6 @@ describe.skipIf(gate.binaries === null)("the permission modes after every kill a
   recoverAfterFailure(stack, {
     then: async (s) => {
       if ((await s.phone.machine()).state !== "ready") await s.phone.machineAction("start", {}, [200, 202, 409]);
-      await s.phone.setMode("auto");
     },
   });
 
@@ -95,9 +95,9 @@ describe.skipIf(gate.binaries === null)("the permission modes after every kill a
         return seen.value === "online" || undefined;
       }, { timeoutMs: HANDOFF_MS });
     return {
-      s, laptop, provider, phone, online,
+      s, laptop, provider, phone, online, deviceOf,
 
-      /** The laptop is awake and has the project, sessions go to it first, and the yes stands. */
+      /** The laptop is awake and has the project, and the yes stands. */
       ready: async () => {
         await online("laptop");
         const project = join(laptop.spacePath, PROJECT);
@@ -106,20 +106,19 @@ describe.skipIf(gate.binaries === null)("the permission modes after every kill a
           writeFileSync(join(project, "CLAUDE.md"), "Answer in one line.\n");
         }
         await waitFor("the hub to have the project", async () => (await phone.tree(s.space.spaceId)).has(`${PROJECT}/CLAUDE.md`) || undefined, { timeoutMs: HANDOFF_MS });
-        await phone.setMode("auto");
         if ((await phone.status()).ownerYes === undefined) await phone.giveYes();
       },
 
       /**
-       * A new session in each of `modes`, where sessions start now, one after another: each start makes its device renew
-       * all its leases, and it would give up one whose session the hub has not registered yet. The first one in Auto mode
-       * waits until he trusts the project, whose instructions its second model reads as his word (D-379): one tap, on the
-       * laptop or on the server, is for both.
+       * A new session on `side` in each of `modes`, one after another: each start makes its device renew all its leases,
+       * and it would give up one whose session the hub has not registered yet. The first one in Auto mode waits until he
+       * trusts the project, whose instructions its second model reads as his word (D-379): one tap, on the laptop or on
+       * the server, is for both.
        */
-      open: async (modes: string[]): Promise<Session[]> => {
+      open: async (modes: string[], side: Side): Promise<Session[]> => {
         const made: Session[] = [];
         for (const mode of modes) {
-          const { requestId } = await phone.createSession(s.space.spaceId, "fake:echo hello", PROJECT, mode);
+          const { requestId } = await phone.createSession(s.space.spaceId, "fake:echo hello", PROJECT, mode, deviceOf[side]);
           const id = await waitFor(`a session in ${mode} to start`, async (seen) => {
             const r = await phone.sessionRequest(requestId);
             seen.value = r;
@@ -213,7 +212,7 @@ describe.skipIf(gate.binaries === null)("the permission modes after every kill a
   it("M1 power loss on the laptop, a crash of the agents, a dead hub: each session goes on there in its mode", async () => {
     const w = world();
     await w.ready();
-    const all = await w.open(MODES);
+    const all = await w.open(MODES, "laptop");
     await step("the laptop loses power in the middle of a reply and starts again", "owner.json and pickedModeId (modes.md §6.1); hello of a new instance (§2)", async () => {
       await w.busy(all, "laptop");
       const cut = Date.now();
@@ -239,15 +238,16 @@ describe.skipIf(gate.binaries === null)("the permission modes after every kill a
   it("M2 the lid closes, the server loses power, Switch to laptop: each session goes on in its mode", async () => {
     const w = world();
     await w.ready();
-    const all = await w.open(MODES);
-    await step("the lid closes in the middle of a reply", "lease.granted pickedModeId to the server, which checks the yes itself (D-372, D-374)", async () => {
+    const all = await w.open(MODES, "laptop");
+    await step("the lid closes in the middle of a reply, and he continues on the server", "lease.granted pickedModeId to the server, which checks the yes itself (D-372, D-374)", async () => {
       await w.busy(all, "laptop");
       const cut = Date.now();
       await w.sleep();
+      for (const x of all) await continueOnMachine(w.phone, x.id, w.deviceOf.server);
       await w.goesOn(all, "server", cut);
     });
-    await step("the server loses power in the middle of a reply and starts again", "the runner's owner.json; a crash ends no stay (modes.md §4.1)", async () => {
-      all.push(...(await w.open([...OWNER_YES_MODES]))); // picked on the server
+    await step("the server loses power in the middle of a reply and starts again", "the runner's owner.json; a crash moves nothing (modes.md §1)", async () => {
+      all.push(...(await w.open([...OWNER_YES_MODES], "server"))); // picked on the server
       await w.busy(all, "server");
       const cut = Date.now();
       await w.killServer();
@@ -263,10 +263,10 @@ describe.skipIf(gate.binaries === null)("the permission modes after every kill a
     });
   }, 600_000);
 
-  it("M3 a device goes away for good: the last pick counts though it never heard it, and the laptop by itself asks in what was picked on the server", async () => {
+  it("M3 a device goes away for good: the last pick counts though it never heard it, and what was picked on the server goes along to the laptop that he picks", async () => {
     const w = world();
     await w.ready();
-    const all = await w.open([BYPASS, "acceptEdits", "default", "acceptEdits", "auto", BYPASS]);
+    const all = await w.open([BYPASS, "acceptEdits", "default", "acceptEdits", "auto", BYPASS], "laptop");
     await step("the laptop loses power, and he picks other modes meanwhile", "agent-mode while the dead holder's lease lasts: the wish goes with the next grant (files-api.md §10.9, D-378)", async () => {
       await w.busy(all, "laptop");
       const cut = Date.now();
@@ -276,18 +276,25 @@ describe.skipIf(gate.binaries === null)("the permission modes after every kill a
         expect((await w.phone.setAgentMode(x.id, mode)).status).toBe(202);
         x.mode = mode;
       }
+      for (const x of all) await continueOnMachine(w.phone, x.id, w.deviceOf.server, EXPIRY_MS);
       await w.goesOn(all, "server", cut);
     });
-    await step("the server goes away for good while the laptop is awake", "carryModes: a pick made for the server stays behind (D-374)", async () => {
-      const there = await w.open([...OWNER_YES_MODES]);
-      all.push(...there);
+    await step("the server goes away for good while the laptop is awake, and he continues there", "carryModes: his own move takes along what he picked on the server (D-374)", async () => {
+      all.push(...(await w.open([...OWNER_YES_MODES], "server")));
       await w.laptop.start();
       await w.online("laptop");
       await w.busy(all, "server");
       const cut = Date.now();
       w.provider.refuseStart = NO_START;
       await w.killServer();
-      for (const x of there) x.mode = "default";
+      for (const x of all) {
+        await waitFor(`the session in ${x.mode} to wait and offer the laptop`, async (seen) => {
+          const ss = await w.phone.session(x.id);
+          seen.value = [ss.state, ss.pausedReason, ss.continueOn];
+          return ss.state === "paused" && ss.pausedReason === "machine_start_failed" && ss.continueOn === w.deviceOf.laptop ? true : undefined;
+        }, { timeoutMs: EXPIRY_MS + HANDOFF_MS });
+        expect((await w.phone.runOn(x.id, w.deviceOf.laptop)).status).toBe(202);
+      }
       await w.goesOn(all, "laptop", cut);
       w.provider.refuseStart = null;
     });
@@ -298,11 +305,11 @@ describe.skipIf(gate.binaries === null)("the permission modes after every kill a
     await w.startServer(); // M3 left it dead
     await w.online("server");
     await w.ready();
-    const all = await w.open(MODES);
-    await step("cloud mode takes them to the server in the middle of a reply", "PUT /v1/mode, revoke mode_change (modes.md §9)", async () => {
+    const all = await w.open(MODES, "laptop");
+    await step("he moves them to the server in the middle of a reply", "run-on now, revoke owner (modes.md §4.1, D-452)", async () => {
       await w.busy(all, "laptop");
       const cut = Date.now();
-      await w.phone.setMode("cloud");
+      for (const x of all) expect((await w.phone.runOn(x.id, w.deviceOf.server, "now")).status).toBe(202);
       await w.goesOn(all, "server", cut);
     });
     await step("he takes the yes back during a reply on the server, with the laptop off", "DELETE /v1/owner-yes; Engine.EndYes (D-373)", async () => {
@@ -314,7 +321,7 @@ describe.skipIf(gate.binaries === null)("the permission modes after every kill a
       await w.answer(all);
       await w.goesOn(all, "server", cut);
     });
-    await step("laptop mode takes them to the laptop, whose own record still has the yes when it starts", "welcome owner endedAt (stream.md §5); a mode that rested on the yes ends too (D-378)", async () => {
+    await step("he moves them to the laptop, whose own record still has the yes when it starts", "welcome owner endedAt (stream.md §5); a mode that rested on the yes ends too (D-378)", async () => {
       const record = join(w.laptop.home, ".lunafold", "state", "owner.json");
       expect(existsSync(record) && (JSON.parse(readFileSync(record, "utf8")) as { yes: unknown }).yes).toBeTruthy();
       await w.laptop.start();
@@ -322,7 +329,7 @@ describe.skipIf(gate.binaries === null)("the permission modes after every kill a
       await w.busy(all, "server");
       for (const x of all) if (x.mode === "acceptEdits") x.mode = "default"; // a laptop asks the passkey for it again
       const cut = Date.now();
-      await w.phone.setMode("laptop");
+      for (const x of all) expect((await w.phone.switchToLaptop(x.id, "now")).status).toBe(202);
       await w.goesOn(all, "laptop", cut);
     });
   }, 600_000);

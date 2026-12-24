@@ -306,10 +306,8 @@ func (s *session) endTurn(t *turn, stop string, err error) {
 		leaves = s.leavesLocked()
 		s.mu.Unlock()
 	}
+	s.setState(contract.HolderIdle)
 	s.mu.Lock()
-	if s.turn == nil { // else the next prompt came in while turn.ended was on its way, and its turn runs
-		s.state = contract.HolderIdle
-	}
 	s.restarts = 0
 	s.grantCont = nil // a turn ran to its end: the granted continuation is done (CR-18 release)
 	s.mu.Unlock()

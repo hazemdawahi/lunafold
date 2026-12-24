@@ -239,7 +239,7 @@ describe("buildChat", () => {
   });
 
   it("hides the transcript copy of a continuation prompt (same text, once)", () => {
-    const text = "Lunafold moved this session from your laptop to the cloud. Continue where you left off.";
+    const text = "Lunafold stopped your last turn before it ended, and now continues this session on your laptop.";
     const blocks = chat([turnStarted(1, "t1", "continuation", [{ type: "text", text }]), userChunk(2, "u1", text, null), userChunk(3, "u2", text, null)]);
     expect(kinds(blocks)).toEqual(["user", "user"]);
     expect((blocks[0] as Extract<ViewBlock, { kind: "user" }>).source).toBe("continuation");
@@ -248,7 +248,7 @@ describe("buildChat", () => {
 
   describe("a move that cuts a turn (handoff.md §2.1)", () => {
     const prompt = [{ type: "text", text: "write the notes, then sleep" }];
-    const resume = "Lunafold moved this session from your laptop to the cloud machine while you were working, and your last turn was interrupted.";
+    const resume = "Lunafold stopped your last turn before it ended, and now continues this session on the cloud machine.";
     const keys = (blocks: ViewBlock[]) => blocks.map((b) => `${b.kind}:${b.kind === "turn_end" ? b.data.stopReason : b.key}`);
 
     it("ends the cut turn once after its last record, hides the cut's interrupt marker and marks the move once", () => {

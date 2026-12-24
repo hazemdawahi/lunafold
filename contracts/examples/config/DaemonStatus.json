@@ -2,7 +2,7 @@
   "version": "0.1.0",
   "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
   "router": { "connected": true, "lastConnectedAt": 1797427805000, "lastError": null },
-  "mode": "auto",
+  "mode": "laptop",
   "awake": true,
   "spaces": [
     {

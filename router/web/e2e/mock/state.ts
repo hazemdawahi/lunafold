@@ -260,7 +260,7 @@ function sessions(): Map<string, SessionDetail> {
   const paused = { ...clone(pausedSummary), queue: [], permissions: [], elicitations: [], currentTurn: null, agentModes: null, availableCommands: null, configOptions: null } as unknown as SessionDetail;
   const errored = { ...base, sessionId: S_ERROR, title: "Upgrade the dependencies", lastSeq: 1, lastActivityAt: T0 - 600_000, queue: [], permissions: [], elicitations: [], currentTurn: null, agentModes: null, availableCommands: null, configOptions: null } as unknown as SessionDetail;
   const long = { ...base, sessionId: S_LONG, title: "Long refactor", state: "idle", errorReason: null, errorMessage: undefined, where: "cloud", lastSeq: 450, lastActivityAt: T0 - 900_000, queue: [], permissions: [], elicitations: [], currentTurn: null, agentModes: null, availableCommands: null, configOptions: null } as unknown as SessionDetail;
-  // modes.md §4.1: the main session stays on the cloud machine while the laptop is awake; its page offers the switch.
+  // modes.md §4.1: the owner put the main session on the cloud machine and the laptop is awake; its page offers the switch.
   main.canSwitchToLaptop = true;
   return new Map([main, elicit, laptop, paused, errored, long].map((s) => [s.sessionId, s]));
 }

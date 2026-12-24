@@ -325,9 +325,9 @@ describe.skipIf(gate.binaries === null)("conflicts while the sides cannot sync (
   });
 });
 
-/** Starts a session from the phone and waits until its first turn ended on `deviceId`. */
+/** Starts a session on `deviceId` from the phone and waits until its first turn ended there. */
 async function sessionTurn(w: World, prompt: string, deviceId: string): Promise<string> {
-  const req = await w.phone.createSession(w.s.space.spaceId, prompt);
+  const req = await w.phone.createSession(w.s.space.spaceId, prompt, "", undefined, deviceId);
   const id = await waitFor(
     "the session request is created",
     async (seen) => {
@@ -492,27 +492,22 @@ describe.skipIf(gate.binaries === null)("mass deletes around the guard threshold
   });
 
   it("D6 the agent on the machine deletes 51 files (held, rejected: restored), then 50 (applied, restored)", async () => {
-    await w.phone.setMode("cloud");
-    try {
-      const known = await allGuardIds(w);
-      const sessionId = await step("the agent removes m/a (51 files) in a turn on the machine", "runner ACP with the fake agent", () => sessionTurn(w, "fake:rm m/a\nfake:echo removed m/a on the machine", w.machineId));
-      const g = await newPendingGuard(w, known);
-      expect(g).toMatchObject({ reason: "client_batch_threshold", deleteCount: 51, principal: { kind: "device", id: w.machineId } });
-      expect(holdsExactly(await routerIds(w, "m"), "m", pool.files)).toBe(true);
-      expect(existsSync(local(w.laptopRoot, "m/a/a000.txt"))).toBe(true);
-      expect((await rejectGuard(w, g.confirmationId)).state).toBe("rejected");
-      await poolEverywhere("D6 rejected: the machine restores m/a");
-      const before = await allGuardIds(w);
-      await w.phone.prompt(sessionId, "fake:rm m/b\nfake:echo removed m/b on the machine");
-      await turnEnded(w, sessionId, w.machineId, 2);
-      await converged(w, "D6 m/b deleted", (t) => holdsExactly(t, "m", without("m/b")));
-      expect([...(await allGuardIds(w))].filter((id) => !before.has(id))).toEqual([]);
-      const del = await deletedUnder(w, "m/b");
-      await restoreBefore(w, "m/b", Math.max(...del.map((d) => d.deletedSeq)), true);
-      await poolEverywhere("D6 m/b restored");
-    } finally {
-      await w.phone.setMode("auto");
-    }
+    const known = await allGuardIds(w);
+    const sessionId = await step("the agent removes m/a (51 files) in a turn on the machine", "a new session's deviceId (files-api.md §10.3); runner ACP with the fake agent", () => sessionTurn(w, "fake:rm m/a\nfake:echo removed m/a on the machine", w.machineId));
+    const g = await newPendingGuard(w, known);
+    expect(g).toMatchObject({ reason: "client_batch_threshold", deleteCount: 51, principal: { kind: "device", id: w.machineId } });
+    expect(holdsExactly(await routerIds(w, "m"), "m", pool.files)).toBe(true);
+    expect(existsSync(local(w.laptopRoot, "m/a/a000.txt"))).toBe(true);
+    expect((await rejectGuard(w, g.confirmationId)).state).toBe("rejected");
+    await poolEverywhere("D6 rejected: the machine restores m/a");
+    const before = await allGuardIds(w);
+    await w.phone.prompt(sessionId, "fake:rm m/b\nfake:echo removed m/b on the machine");
+    await turnEnded(w, sessionId, w.machineId, 2);
+    await converged(w, "D6 m/b deleted", (t) => holdsExactly(t, "m", without("m/b")));
+    expect([...(await allGuardIds(w))].filter((id) => !before.has(id))).toEqual([]);
+    const del = await deletedUnder(w, "m/b");
+    await restoreBefore(w, "m/b", Math.max(...del.map((d) => d.deletedSeq)), true);
+    await poolEverywhere("D6 m/b restored");
     expect(await trackedFiles(w)).toBe(120);
     expect(await guardList(w, "pending")).toEqual([]);
   });

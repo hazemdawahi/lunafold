@@ -712,7 +712,7 @@ func TestStopForGoodEndsAnAgentThatIsStarting(t *testing.T) {
 
 // At the self-fence the reply of a wrapped terminal is interrupted, once, and the banner says why (modes.md
 // §5.5, D-402): 15 s later another machine may run the session. The loss that follows interrupts nothing
-// again, and a lease the welcome still lists goes back with the cut reply, to go on where it stopped.
+// again and says nothing new, and a lease the welcome still lists goes back with the cut reply, to go on where it stopped.
 func TestTheCutInterruptsAWrappedTerminal(t *testing.T) {
 	for _, listed := range []bool{false, true} {
 		name := "then lost"
@@ -767,9 +767,12 @@ func TestTheCutInterruptsAWrappedTerminal(t *testing.T) {
 			}
 			h.welcomeWith()
 			h.advance(20*time.Second, 250*time.Millisecond)
-			take(1)
-			if want := []string{string(contract.WrapperEventLeaseLost)}; !slices.Equal(got, want) {
-				t.Fatalf("at the loss after the fence the terminal got %v, want %v", got, want)
+			if _, held := h.leases.Lease(sidA); held {
+				t.Fatal("the lease is not lost")
+			}
+			take(0)
+			if len(got) != 0 {
+				t.Fatalf("at the loss after the fence the terminal got %v, want nothing", got)
 			}
 		})
 	}

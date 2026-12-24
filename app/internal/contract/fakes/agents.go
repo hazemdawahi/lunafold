@@ -6,7 +6,6 @@ import (
 	"io"
 	"slices"
 	"sync"
-	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -40,8 +39,11 @@ type Syncer struct {
 	lockChanges []contract.LockChangedMsg
 	paused      map[string]string
 	rescans     []string
-	// LeaseLost records OnLeaseLost calls.
-	LeaseLost []LeaseLostCall
+	// LeaseLost records the OnLeaseLost calls (Losses), settled the SettleLoss calls (Settles). left are the losses of an
+	// earlier process (Leave).
+	LeaseLost []contract.LostLease
+	settled   []SettledLoss
+	left      []contract.LostLease
 }
 
 var _ contract.Syncer = (*Syncer)(nil)
@@ -223,18 +225,78 @@ func (s *Syncer) Apply(_ context.Context, ns string) (int64, error) {
 }
 
 // OnLeaseLost records the call.
-func (s *Syncer) OnLeaseLost(spaceID, cwd string, lastAck, until time.Time) {
+func (s *Syncer) OnLeaseLost(l contract.LostLease) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.LeaseLost = append(s.LeaseLost, LeaseLostCall{SpaceID: spaceID, Cwd: cwd, LastAck: lastAck, Until: until})
+	s.LeaseLost = append(s.LeaseLost, l)
 }
 
-// LeaseLostCall is one recorded Syncer.OnLeaseLost call.
+// Leave adds a loss that an earlier process left.
+func (s *Syncer) Leave(l contract.LostLease) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.left = append(s.left, l)
+}
+
+// OpenLosses are the left and the recorded losses that no SettleLoss has named yet.
+func (s *Syncer) OpenLosses() []contract.LostLease {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []contract.LostLease
+	for _, l := range append(slices.Clone(s.left), s.LeaseLost...) {
+		same := func(o contract.LostLease) bool { return o.SessionID == l.SessionID && o.Epoch == l.Epoch }
+		if len(s.settledLocked(l)) == 0 && !slices.ContainsFunc(out, same) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// SettleLoss records the call.
+func (s *Syncer) SettleLoss(sessionID string, epoch int64, kept bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.settled = append(s.settled, SettledLoss{SessionID: sessionID, Epoch: epoch, Kept: kept})
+}
+
+// Settles are the SettleLoss calls so far.
+func (s *Syncer) Settles() []SettledLoss {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.settled)
+}
+
+func (s *Syncer) settledLocked(l contract.LostLease) (kept []bool) {
+	for _, c := range s.settled {
+		if c.SessionID == l.SessionID && c.Epoch == l.Epoch {
+			kept = append(kept, c.Kept)
+		}
+	}
+	return kept
+}
+
+// Losses are the OnLeaseLost calls so far.
+func (s *Syncer) Losses() []LeaseLostCall {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]LeaseLostCall, len(s.LeaseLost))
+	for i, l := range s.LeaseLost {
+		out[i] = LeaseLostCall{LostLease: l, Settled: s.settledLocked(l)}
+	}
+	return out
+}
+
+// LeaseLostCall is one recorded Syncer.OnLeaseLost call; Settled are the SettleLoss calls for its lease so far.
 type LeaseLostCall struct {
-	SpaceID, Cwd string
-	LastAck      time.Time
-	// Until is zero while the agent may still write.
-	Until time.Time
+	contract.LostLease
+	Settled []bool
+}
+
+// SettledLoss is one recorded Syncer.SettleLoss call.
+type SettledLoss struct {
+	SessionID string
+	Epoch     int64
+	Kept      bool
 }
 
 // Heads returns the highest hinted seq per namespace.

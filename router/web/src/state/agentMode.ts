@@ -101,7 +101,7 @@ export function modeChangeProblem(e: unknown): string | null {
   if (isApiError(e, "invalid_state")) {
     switch (e.details.state) {
       case "handoff":
-        return "The session is moving. Pick the mode again once it has arrived.";
+        return "The session is starting or moving. Pick the mode again in a moment.";
       case "paused":
         return "The session is paused. Its mode can change once it runs again.";
       case "error":

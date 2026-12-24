@@ -67,7 +67,7 @@ describe("the move to a bucket", () => {
     const step = advance(1500);
     while (!held.here) await sleep(1);
     await save("meanwhile.txt", 3000);
-    expect((await ok(call("PUT", "/v1/mode", laptop(), { mode: "auto" }))).mode).toBe("auto");
+    expect((await ok(call("PUT", "/v1/mode", laptop(), { mode: "cloud" }))).mode).toBe("cloud");
     (await device(hub.dep.laptop.token, "laptop")).peer.close();
     held.open = true;
     await step;

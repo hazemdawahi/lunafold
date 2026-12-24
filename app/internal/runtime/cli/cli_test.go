@@ -263,8 +263,14 @@ func TestDaemonCommandsEndToEnd(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(contract.ModeResponse{Mode: contract.ModeCloud, ChangedAt: 1})
 	})
 	r.router.Handle("GET /v1/sessions", func(w http.ResponseWriter, req *http.Request) {
-		title := "Fix the build"
-		_ = json.NewEncoder(w).Encode(contract.SessionsPage{Sessions: []contract.SessionSummary{{SessionID: "ses_1", State: contract.SessionState("idle"), Title: &title}}})
+		title, away, off := "Fix the build", contract.PausedLaptopAway, contract.PausedMachineOffline
+		_ = json.NewEncoder(w).Encode(contract.SessionsPage{Sessions: []contract.SessionSummary{
+			{SessionID: "ses_1", State: contract.StateIdle, Title: &title},
+			{SessionID: "ses_2", State: contract.StateHandoff, Lease: &contract.Lease{Status: contract.LeaseRevoking}},
+			{SessionID: "ses_3", State: contract.StateHandoff},
+			{SessionID: "ses_4", State: contract.StatePaused, PausedReason: &away},
+			{SessionID: "ses_5", State: contract.StatePaused, PausedReason: &off},
+		}})
 	})
 	r.router.Handle("POST /v1/guards/{id}/reject", func(w http.ResponseWriter, req *http.Request) {
 		if req.PathValue("id") != "gc_1" || !strings.HasPrefix(req.Header.Get("Authorization"), "Bearer lfd_") {
@@ -282,20 +288,23 @@ func TestDaemonCommandsEndToEnd(t *testing.T) {
 	if code != 0 || json.Unmarshal([]byte(out), &st) != nil || !st.Router.Connected || st.Version != "0.1.0" {
 		t.Fatalf("status: %d %s", code, out)
 	}
-	if code, out, _ := r.run(t, "", "status"); code != 0 || !strings.Contains(out, "router: connected") {
+	if code, out, _ := r.run(t, "", "status"); code != 0 || !strings.Contains(out, "router: connected") || strings.Contains(out, "mode") {
 		t.Fatalf("status text: %s", out)
 	}
-	if code, out, _ := r.run(t, "", "mode"); code != 0 || out != "auto\n" {
-		t.Fatalf("mode: %d %q", code, out)
+	if code, out, note := r.run(t, "", "mode"); code != 0 || out != "laptop\n" || note != modeNote+"\n" {
+		t.Fatalf("mode: %d %q %q", code, out, note)
 	}
-	if code, out, _ := r.run(t, "", "mode", "cloud"); code != 0 || out != "mode: cloud\n" {
-		t.Fatalf("set mode: %d %q", code, out)
+	if code, out, note := r.run(t, "", "mode", "cloud"); code != 0 || out != "mode: cloud\n" || note != modeNote+"\n" {
+		t.Fatalf("set mode: %d %q %q", code, out, note)
 	}
 	if code, _, _ := r.run(t, "", "mode", "turbo"); code != exitUsage {
 		t.Fatalf("bad mode: %d", code)
 	}
-	if code, out, _ := r.run(t, "", "sessions"); code != 0 || !strings.Contains(out, "ses_1") || !strings.Contains(out, "Fix the build") {
-		t.Fatalf("sessions: %q", out)
+	code, out, _ = r.run(t, "", "sessions")
+	for _, want := range []string{"ses_1  idle ", "Fix the build", "ses_2  moving ", "ses_3  starting ", "ses_4  waits for the laptop ", "ses_5  waits for the cloud machine "} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Fatalf("sessions: %q, want %q", out, want)
+		}
 	}
 	cli, adapter := "2.1.347", contract.ClaudeAgentAcpVersion
 	r.adapter.Auth = contract.AgentAuthStatus{Agent: "claude", OK: true, CLIVersion: &cli, AdapterVersion: &adapter}

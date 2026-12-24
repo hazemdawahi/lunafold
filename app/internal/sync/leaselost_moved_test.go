@@ -18,10 +18,10 @@ import (
 // its place, and the folder at the new one is another project. What a person moves once the run is over is an ordinary
 // move, and the project goes along (§4.1).
 
-// lose tells d that it lost the lease of a session in root.
+// lose tells d that it lost the lease of a session in root, which another device had since, and waits until d knows.
 func (d *device) lose(root string, lastAck, until time.Time) {
 	d.t.Helper()
-	d.s.OnLeaseLost(testNS, root, lastAck, until)
+	d.lost(root, lastAck, until)
 	d.onEngine(func(context.Context, *engine) error { return nil })
 }
 

@@ -2,6 +2,8 @@ package agentstate_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -88,36 +90,53 @@ func TestFlushThenPrepareOnTheNewHolder(t *testing.T) {
 	}
 }
 
+// noted false: the power went after the router took the upload and before this device noted its version.
 func TestPrepareCommitsAStrictExtensionAsLastHolder(t *testing.T) {
-	ctx := context.Background()
-	w := newWorld()
-	lap := w.device(t, contract.DeviceLaptop, laptopID, "MacBook", "dev/app")
-	w.storage.SetSessionLease(sid, 1, laptopID, "", "")
-	lap.leases.Grant(sid, 1)
-	l1 := prompt(t, "u1", lap.space, 1, "one")
-	lap.writeTranscript(t, l1)
-	res, err := lap.s.FlushSession(ctx, sid, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w.storage.SetSessionLease(sid, 1, "", laptopID, "")
-	lap.leases.Release(sid)
-	l2 := reply(t, "a1", "msg_1", lap.space, 2, text("two"))
-	lap.appendTranscript(t, l2)
+	for _, noted := range []bool{true, false} {
+		ctx := context.Background()
+		w := newWorld()
+		lap := w.device(t, contract.DeviceLaptop, laptopID, "MacBook", "dev/app")
+		w.storage.SetSessionLease(sid, 1, laptopID, "", "")
+		lap.leases.Grant(sid, 1)
+		l1 := prompt(t, "u1", lap.space, 1, "one")
+		lap.writeTranscript(t, l1)
+		lap.run(t)
+		notes := filepath.Join(lap.state, "agentstate", "state.json")
+		before, err := os.ReadFile(notes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l2 := reply(t, "a1", "msg_1", lap.space, 2, text("two"))
+		lap.appendTranscript(t, l2)
+		res, err := lap.s.FlushSession(ctx, sid, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.storage.SetSessionLease(sid, 1, "", laptopID, "")
+		lap.leases.Release(sid)
+		l3 := reply(t, "a2", "msg_2", lap.space, 3, text("three"))
+		lap.appendTranscript(t, l3)
+		if !noted {
+			if err := os.WriteFile(notes, before, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			lap.restart(t)
+		}
 
-	w.storage.SetSessionLease(sid, 2, laptopID, "", "")
-	lap.leases.Grant(sid, 2)
-	if err := lap.s.PrepareSession(ctx, sid, 2, contract.ResumeFrom{AgentSeq: res.AgentSeq, Transcript: res.Transcript}, true); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := w.stored(t, transcriptLP); got != lap.logical(t, l1+l2) {
-		t.Fatalf("extension not committed: %q", got)
-	}
-	if b := w.storedUnder(t, "conflicts/"); len(b) != 0 {
-		t.Fatalf("unexpected conflict branch %v", b)
-	}
-	if got := lap.readTranscript(t); got != l1+l2 {
-		t.Fatal("local transcript changed")
+		w.storage.SetSessionLease(sid, 2, laptopID, "", "")
+		lap.leases.Grant(sid, 2)
+		if err := lap.s.PrepareSession(ctx, sid, 2, contract.ResumeFrom{AgentSeq: res.AgentSeq, Transcript: res.Transcript}, true); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := w.stored(t, transcriptLP); got != lap.logical(t, l1+l2+l3) {
+			t.Fatalf("noted %v: extension not committed: %q", noted, got)
+		}
+		if b := w.storedUnder(t, "conflicts/"); len(b) != 0 {
+			t.Fatalf("noted %v: unexpected conflict branch %v", noted, b)
+		}
+		if got := lap.readTranscript(t); got != l1+l2+l3 {
+			t.Fatalf("noted %v: local transcript changed", noted)
+		}
 	}
 }
 
@@ -181,7 +200,11 @@ func TestFlushNeverSplitsACompaction(t *testing.T) {
 	l1 := prompt(t, "u1", lap.space, 1, "long task")
 	l2 := reply(t, "a1", "msg_1", lap.space, 2, text("working"))
 	boundary := compactBoundary(t, "cb1", lap.space, 3)
-	lap.writeTranscript(t, l1, l2, boundary)
+	lap.writeTranscript(t, l1, l2)
+	if err := lap.s.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	lap.appendTranscript(t, boundary)
 
 	done := make(chan error, 1)
 	go func() {
@@ -196,6 +219,18 @@ func TestFlushNeverSplitsACompaction(t *testing.T) {
 	}
 	if w.clock.Now().Sub(t0) < 5*time.Second {
 		t.Fatalf("flush waited only %v", w.clock.Now().Sub(t0))
+	}
+	// A pass that waited behind the flush runs before the release, and one after it while no other device got the
+	// session: both leave the open compaction out too.
+	for _, when := range []string{"before the release", "after it"} {
+		if err := lap.s.RunOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := w.stored(t, transcriptLP); got != lap.logical(t, l1+l2) {
+			t.Fatalf("a pass %s stored the open compaction: %q", when, got)
+		}
+		lap.leases.Release(sid)
+		w.storage.SetSessionLease(sid, 1, "", laptopID, "")
 	}
 
 	summary := compactSummary(t, "cs1", lap.space, 4)

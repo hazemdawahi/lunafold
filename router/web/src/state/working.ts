@@ -1,5 +1,6 @@
 import type { SessionSummary } from "../contract.ts";
 import type { ViewBlock } from "./chatView.ts";
+import { movesAtTurnEnd } from "./sessions.ts";
 import type { LiveActivity } from "./timeline.ts";
 
 // The working line under the last message (docs/LAUNCH.md item 10): what the agent is doing now. It reads only what the
@@ -34,11 +35,14 @@ function toolTitle(b: ToolBlock): string {
   return typeof title === "string" && title ? title : "Tool";
 }
 
-export function workingNow(session: Pick<SessionSummary, "state" | "kind" | "terminalAsk"> | null, blocks: ViewBlock[], activity: LiveActivity | null, terminalLines = false): Working | null {
+type Now = Pick<SessionSummary, "state" | "kind" | "terminalAsk"> & Partial<Pick<SessionSummary, "pendingInputs" | "moveAtTurnEnd" | "switchAtTurnEnd">>;
+
+export function workingNow(session: Now | null, blocks: ViewBlock[], activity: LiveActivity | null, terminalLines = false): Working | null {
   if (!session) return null;
-  if (session.state === "awaiting_permission") return { kind: session.terminalAsk ? "waiting_in_terminal" : "waiting" };
-  // Idle, paused, error and a move have their own banners.
-  if (session.state !== "running") return null;
+  const leaves = movesAtTurnEnd(session);
+  if (session.state === "awaiting_permission" || (leaves && (session.pendingInputs || session.terminalAsk))) return { kind: session.terminalAsk ? "waiting_in_terminal" : "waiting" };
+  // Idle, paused, error and a move have their own banners. A reply that a move waits for still runs.
+  if (session.state !== "running" && !leaves) return null;
   if (activity?.kind === "message") return { kind: "writing" };
   if (activity?.kind === "thought") return { kind: "thinking" };
   if (activity?.kind === "tool") {

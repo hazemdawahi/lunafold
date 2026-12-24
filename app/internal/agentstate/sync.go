@@ -91,8 +91,8 @@ type Sync struct {
 	wake     chan struct{}
 	stopped  chan struct{} // closed when the loop of Start has ended
 
-	// name is the device name of the last welcome, still used while the socket is down.
-	name atomic.Pointer[string]
+	// welcome is the last welcome: this device's name and id, still used while the socket is down.
+	welcome atomic.Pointer[contract.DeviceWelcomeMsg]
 
 	// changedDirs are the device folders whose entries were changed since the last save, by the
 	// directory they live under (noteChanged, flushChanged).
@@ -237,7 +237,7 @@ func (s *Sync) RunOnce(ctx context.Context) error {
 	if err := s.ready(); err != nil {
 		return err
 	}
-	s.noteName()
+	s.lastWelcome()
 	var errs []error
 	now := s.clock.Now()
 	// sync.head hints drive pulls; a full pull every FullRescanIntervalS covers lost hints

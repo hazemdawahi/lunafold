@@ -272,7 +272,7 @@ func TestVerifyLeaseLostGitEditsUseConflictBranches(t *testing.T) {
 	w := objectID("stale alpha work")
 	a.writeObject(w)
 	a.write(".git/refs/heads/main", w+"\n")
-	a.s.OnLeaseLost(testNS, "", lastAck, time.Now())
+	a.lost("", lastAck, time.Now())
 	a.flush()
 	a.flush()
 	noConflictNamesInGit(t, c, a)

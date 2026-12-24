@@ -16,7 +16,7 @@ const HARNESS_PASSWORD = "lfp-fake-test-0000-0000-0000-0000-0000";
 
 const PRINCIPAL: AppPasswordPrincipal = { kind: "app_password", id: "apw_harness", name: "Harness", spaces: null, readOnly: false };
 const SETTINGS: Settings = {
-  mode: "auto",
+  mode: "laptop",
   pathMode: "mirror",
   sessionRecentDays: DEFAULTS.sessionRecentDays,
   massDeleteMinFiles: DEFAULTS.massDeleteMinFiles,

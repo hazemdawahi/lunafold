@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { SessionSummary, TerminalAsk } from "../src/contract.ts";
+import type { TerminalAsk } from "../src/contract.ts";
 import { buildChat, type ViewBlock } from "../src/state/chatView.ts";
 import { Timeline } from "../src/state/timeline.ts";
 import { workingNow, WORKING_TEXT } from "../src/state/working.ts";
@@ -8,7 +8,7 @@ import { acp, agentChunk, chunkEph, eph, turnStarted } from "./helpers/events.ts
 // The working line (docs/LAUNCH.md item 10): what the agent is doing now, from the session's state, the newest live
 // update and the chat's blocks.
 
-type S = Pick<SessionSummary, "state" | "kind" | "terminalAsk">;
+type S = NonNullable<Parameters<typeof workingNow>[0]>;
 const running: S = { state: "running", kind: "acp" };
 const prompt = turnStarted(1, "trn_1", "viewer", [{ type: "text", text: "Fix the tests" }], "prm_1");
 
@@ -92,7 +92,16 @@ describe("workingNow", () => {
   it("says so when only the session's terminal takes the answer, whatever it asks (push.md §4)", () => {
     for (const terminalAsk of ["permission", "question", "plan", "brand_new"] as TerminalAsk[]) {
       expect(line({ state: "awaiting_permission", kind: "tui", terminalAsk }, timeline(prompt))).toEqual({ kind: "waiting_in_terminal" });
+      // The reply that a move waits for asks there, too.
+      expect(line({ state: "handoff", kind: "tui", moveAtTurnEnd: "dev_1", terminalAsk }, timeline(prompt))).toEqual({ kind: "waiting_in_terminal" });
     }
+  });
+
+  it("goes on while a move waits for the reply to end, also with a question open", () => {
+    const t = timeline(prompt);
+    t.addEphemeral([eph(1, { sessionUpdate: "tool_call", toolCallId: "toolu_1", title: "go test ./...", status: "pending" })]);
+    expect(line({ state: "handoff", kind: "acp", moveAtTurnEnd: "dev_1" }, t)).toEqual({ kind: "tool", title: "go test ./..." });
+    expect(line({ state: "handoff", kind: "acp", switchAtTurnEnd: true, pendingInputs: 1 }, t)).toEqual({ kind: "waiting" });
   });
 
   it("goes back to thinking when the canonical message replaces the live text", () => {

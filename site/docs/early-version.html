@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=ba689a7243" defer></script>
+  <script src="/docs/docs.js?v=7cffeedabf" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -131,9 +131,9 @@ Drive. For a server, replace <code>--machine none</code> with <code class="docs-
 <h2 id="how-it-works-today">How it works today <a class="docs-anchor" href="#how-it-works-today" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li>Start Claude with <code>lunafold claude</code> in your folder, so it can move. On a server, its Auto mode becomes Accept edits.</li>
-<li>By default (<code>lunafold mode auto</code>) a running session moves to your server when your Mac sleeps. An idle one stays.</li>
-<li>Back at your Mac, tap <strong>Switch to laptop</strong> in the web app or run <code class="docs-wrap">lunafold bring-back &lt;sessionId&gt;</code>. Not in Cloud mode.</li>
-<li><code>lunafold mode laptop</code> keeps sessions on your Mac, <code>lunafold mode cloud</code> on your server. The web app can switch too.</li>
+<li>Your Mac&#39;s sessions wait while it sleeps, and go on when it wakes. The web app can&#39;t move one to your server yet.</li>
+<li><code>lunafold mode cloud</code> makes the web app start new sessions on your server, <code>lunafold mode laptop</code> on your Mac.</li>
+<li>To bring a session to your Mac, tap <strong>Switch to laptop</strong> in the web app, or run <code class="docs-wrap">lunafold bring-back &lt;sessionId&gt;</code>.</li>
 <li>Your phone can&#39;t send prompts to a session that&#39;s open in a terminal. A question waits 1 hour for your answer.</li>
 <li>What Claude runs in the background ends soon after its reply. A command with a log file and <code>&amp;</code> at its end goes on.</li>
 <li>On your server, ask Claude to install what the project needs, such as <code>node_modules/</code>. It can&#39;t install system packages.</li>

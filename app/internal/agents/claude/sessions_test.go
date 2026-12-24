@@ -274,22 +274,23 @@ func TestContinuationPrompt(t *testing.T) {
 	var seamLaptop, seamMachine contract.AgentAdapter = laptop.a, machine.a
 	ctx := context.Background()
 	const noTranscript = "0b7c2a4e-1111-4222-8333-944455556666"
-	base := "Lunafold moved this session from the cloud machine to your laptop while you were working, and your last turn was interrupted. Check the current state of the files, then continue the task from where you left off. If it was already finished, say so briefly."
+	base := "Lunafold stopped your last turn before it ended, and now continues this session on your laptop. Check the current state of the files, then continue the task from where you left off. If it was already finished, say so briefly."
 	if got := seamLaptop.ContinuationPrompt(ctx, noTranscript, contract.Continuation{TurnState: contract.TurnMidTurn}); got != base {
 		t.Fatalf("laptop prompt %q", got)
 	}
-	perm := "Lunafold moved this session from your laptop to the cloud machine while you were working, and your last turn was interrupted. A permission request you made was cancelled; ask again if you still need it. Check the current state of the files, then continue the task from where you left off. If it was already finished, say so briefly."
+	perm := "Lunafold stopped your last turn before it ended, and now continues this session on the cloud machine. A permission request you made was cancelled; ask again if you still need it. Check the current state of the files, then continue the task from where you left off. If it was already finished, say so briefly."
 	if got := seamMachine.ContinuationPrompt(ctx, noTranscript, contract.Continuation{TurnState: contract.TurnAwaitingPermission}); got != perm {
 		t.Fatalf("machine prompt %q", got)
 	}
-	again := strings.Replace(perm, "moved this session from your laptop to the cloud machine", "restarted this session", 1)
+	again := strings.Replace(perm, "stopped your last turn before it ended, and now continues this session on the cloud machine.",
+		"restarted this session while you were working, and your last turn was interrupted.", 1)
 	if got := seamMachine.ContinuationPrompt(ctx, noTranscript, contract.Continuation{Reason: contract.ContinuationAgentRestarted, TurnState: contract.TurnAwaitingPermission}); got != again {
 		t.Fatalf("prompt for another agent %q", got)
 	}
 	incomplete := false
 	got := seamLaptop.ContinuationPrompt(ctx, noTranscript, contract.Continuation{TurnState: contract.TurnMidTurn, SpaceComplete: &incomplete,
 		PendingPaths: []string{"a.go", "b/c.go"}})
-	if !strings.Contains(got, " These files may not have their latest changes from the cloud machine: a.go, b/c.go. Check") {
+	if !strings.Contains(got, " These files may not have their latest changes: a.go, b/c.go. Check") {
 		t.Fatalf("pending paths %q", got)
 	}
 	// stopped subagents from the cut turn

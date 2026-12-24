@@ -20,7 +20,7 @@ const FAILED: SessionRequest = {
   createdAt: 1_797_431_400_000,
   updatedAt: 1_797_431_405_000,
 };
-const ASKED: SessionRequest = { ...FAILED, requestId: "req_01mb2k7q4r8s9t0v1w2x3y4z5d", state: "pending", pausedReason: "trust_needed", error: null, trust: { spaceId: "spc_1", cwd: "docs", listedAt: 7, groups: [], changes: [] } };
+const ASKED: SessionRequest = { ...FAILED, requestId: "req_01mb2k7q4r8s9t0v1w2x3y4z5d", state: "pending", pausedReason: "trust_needed", error: null, spaceId: "spc_1", cwd: "docs", trust: { spaceId: "spc_1", cwd: "docs", listedAt: 7, groups: [], changes: [] } };
 
 let root: HTMLElement;
 let calls: string[];
@@ -96,15 +96,17 @@ describe("a new session that could not start", () => {
     expect(root.querySelector('[data-slot="request-row"] [data-tone]')!.textContent).toBe("Needs you");
   });
 
-  it("one whose server is offline is in no list: closed, it comes back by itself, once, when it needs its owner", async () => {
+  it("one whose server is offline waits in the list as paused: closed, it comes back by itself, once, when it needs its owner", async () => {
     const waits: SessionRequest = { ...ASKED, pausedReason: "machine_offline", trust: undefined };
     answer = () => json(200, waits);
+    const list = (requests: SessionRequest[]) => onViewerMessage({ v: 1, ts: 1, type: "sessions.changed", sessions: [], removed: [], requests });
+    list([waits]);
     render(<NewSessionSheet asked={waits} onClose={() => undefined} />, root);
     button(dialog()!, "Close").click();
-    render(null, root);
+    render(<SessionsScreen />, root);
     await later(20);
     expect(app.get().openRequest).toBeNull();
-    const list = (requests: SessionRequest[]) => onViewerMessage({ v: 1, ts: 1, type: "sessions.changed", sessions: [], removed: [], requests });
+    expect([...root.querySelectorAll('[data-slot="request-row"]')].map((row) => [row.closest("section")?.dataset.slot, row.querySelector("[data-tone]")?.textContent])).toEqual([["sessions-recent", "Paused"]]);
     list([ASKED]);
     expect(app.get().openRequest).toEqual(ASKED);
     app.set({ openRequest: null });

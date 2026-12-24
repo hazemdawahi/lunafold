@@ -110,6 +110,9 @@ func (e *Engine) onGranted(_ context.Context, m *contract.LeaseGrantedMsg) (any,
 		return nil, nil // sent again
 	}
 	lastEpoch, wasLast := e.d.Leases.LastHolder(l.SessionID)
+	if own, ok := e.d.Leases.Lease(l.SessionID); ok && own.Epoch < l.Epoch {
+		lastEpoch, wasLast = own.Epoch, true // the grant came before the ack of this device's own release
+	}
 	if !e.d.Leases.Grant(l) {
 		return nil, e.endedLease(l.SessionID)
 	}
@@ -119,6 +122,11 @@ func (e *Engine) onGranted(_ context.Context, m *contract.LeaseGrantedMsg) (any,
 		e.d.Leases.Released(l.SessionID, l.Epoch)
 		go e.refuseGrant(l, m, nil)
 		return nil, nil
+	}
+	last := heldLast(m.Session, e.deviceID())
+	e.settleBy(l.SessionID, l.Epoch, last)
+	if !last {
+		e.d.Events.SetTurnPrompt(l.SessionID, "", "") // the conversation is another device's by now
 	}
 	if l.Kind == contract.RunnerTUI {
 		e.onTUIGrant(m, wasLast && lastEpoch > 0)
@@ -310,12 +318,13 @@ func (e *Engine) OnConnError(err *contract.Error) {
 func (e *Engine) onLeaseChange(c contract.LeaseChange) {
 	switch c.Kind {
 	case contract.LeaseChangeLost:
+		cut := e.replyCut(c.SessionID)
 		e.forgetTUI(c.SessionID)
-		e.wrappers.onLeaseLost(c.SessionID, "lease_lost")
+		e.wrappers.onLeaseLost(c.SessionID, "lease_lost", cut)
 		e.kickStatus()
 	case contract.LeaseChangeFenced:
 		if e.d.Leases.Fenced(c.SessionID) {
-			e.wrappers.onLeaseLost(c.SessionID, "self_fence")
+			e.wrappers.onLeaseLost(c.SessionID, "self_fence", e.replyCut(c.SessionID))
 		}
 		e.kickStatus()
 	case contract.LeaseChangeResumed:

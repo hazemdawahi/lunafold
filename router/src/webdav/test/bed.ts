@@ -71,7 +71,7 @@ export class Bed {
       ...(opts.ingestChunkBytes !== undefined ? { ingestChunkBytes: opts.ingestChunkBytes } : {}),
     });
     this.settings = {
-      mode: "auto",
+      mode: "laptop",
       pathMode: "mirror",
       sessionRecentDays: DEFAULTS.sessionRecentDays,
       massDeleteMinFiles: DEFAULTS.massDeleteMinFiles,

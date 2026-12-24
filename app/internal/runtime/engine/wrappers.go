@@ -397,22 +397,22 @@ func (w *Wrappers) interrupt(sid string) int {
 	return w.push(sid, WrapperEvent{Name: contract.WrapperEventInterrupt, Data: contract.WrapperInterruptEvent{SessionID: sid}})
 }
 
-// onLeaseLost shows the lease_lost banner in wrapped TUIs of sid: it names the device HolderOf
-// names, none (no holder) when HolderOf names none (D-128), the cloud machine without HolderOf.
-func (w *Wrappers) onLeaseLost(sid, reason string) {
+// onLeaseLost shows the lease_lost banner in wrapped TUIs of sid (D-454): it names the other device
+// that has the session now (HolderOf). When none has, the session goes on here by itself, so the
+// terminal is told only when a reply was cut.
+func (w *Wrappers) onLeaseLost(sid, reason string, cut bool) {
 	if !w.attached(sid) {
 		return
 	}
-	holder, name := contract.DeviceMachine, "the cloud machine"
+	ev := contract.WrapperLeaseLostEvent{SessionID: sid, Reason: reason}
 	if f := w.e.d.HolderOf; f != nil {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(w.e.runCtx()), 5*time.Second)
-		holder, name = f(ctx, sid)
+		ev.Holder, ev.HolderName = f(ctx, sid)
 		cancel()
-		if holder == "" {
-			name = ""
-		}
 	}
-	w.push(sid, WrapperEvent{Name: contract.WrapperEventLeaseLost, Data: contract.WrapperLeaseLostEvent{SessionID: sid, Holder: holder, HolderName: name, Reason: reason}})
+	if ev.Holder != "" || cut {
+		w.push(sid, WrapperEvent{Name: contract.WrapperEventLeaseLost, Data: ev})
+	}
 }
 
 // stopChildren ends the claude child of every wrapper that has sid open and waits up to

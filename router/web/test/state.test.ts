@@ -445,8 +445,8 @@ describe("sessions snapshot marker (stream.md §6)", () => {
   });
 });
 
-describe("requests that wait for their folder's trust (stream.md §6, D-344)", () => {
-  const r = (requestId: string) => ({ requestId }) as unknown as SessionRequest;
+describe("requests that wait (stream.md §6, D-344)", () => {
+  const r = (requestId: string, pausedReason = "trust_needed") => ({ requestId, pausedReason }) as unknown as SessionRequest;
   const push = (requests?: SessionRequest[]) => onViewerMessage({ v: 1, type: "sessions.changed", ts: 1, sessions: [], removed: [], ...(requests ? { requests } : {}) });
   const state = () => [app.get().requests.map((x) => x.requestId), app.get().openRequest?.requestId ?? null];
   afterEach(() => app.set({ requests: [], openRequest: null }));
@@ -474,11 +474,36 @@ describe("requests that wait for their folder's trust (stream.md §6, D-344)", (
   });
 
   it("leaves one in the list whose reason the sheet had shown, and opens it for one that it had not", () => {
-    push([{ ...r("req_1"), pausedReason: "agent_auth_missing" }]);
+    push([r("req_1", "agent_auth_missing")]);
     leaveRequest("req_1", "agent_auth_missing");
     expect(state()).toEqual([["req_1"], null]);
     leaveRequest("req_1", "machine_offline");
     expect(state()).toEqual([["req_1"], "req_1"]);
+  });
+
+  it("leaves a request in the list once its sheet said for what it waits, and opens it for a reason not read yet", () => {
+    push([r("req_1", "laptop_away")]);
+    leaveRequest("req_1", "laptop_away");
+    expect(state()).toEqual([["req_1"], null]);
+    push([r("req_1")]);
+    leaveRequest("req_1", "laptop_away");
+    expect(state()).toEqual([["req_1"], "req_1"]);
+  });
+
+  it("brings back one left waiting for its device once it needs the owner, not before", () => {
+    push([r("req_1", "machine_offline")]);
+    leaveRequest("req_1", "machine_offline");
+    leaveRequest("req_2", "laptop_away"); // the sheet's own poll was faster than the list
+    push([r("req_1", "machine_offline"), r("req_2", "laptop_away")]);
+    expect(state()).toEqual([["req_1", "req_2"], null]);
+    push([r("req_1", "agent_auth_missing"), r("req_2", "laptop_away")]);
+    expect(state()).toEqual([["req_1", "req_2"], "req_1"]);
+    app.set({ openRequest: null });
+    push([r("req_1", "agent_auth_missing"), { ...r("req_2"), state: "failed", pausedReason: null }]);
+    expect(state()).toEqual([["req_1", "req_2"], "req_2"]);
+    app.set({ openRequest: null });
+    push([r("req_1", "agent_auth_missing")]);
+    expect(state()).toEqual([["req_1"], null]);
   });
 });
 

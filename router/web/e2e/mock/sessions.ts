@@ -24,22 +24,10 @@ function emit(st: State, viewers: Viewers, id: string, type: string, eventKey: s
   return e;
 }
 
-/**
- * Whether a laptop would apply a mode change, as the router's `agentModeRunner` decides it (files-api.md §10.9): the
- * device that holds the session, or with none the one the next prompt would run on (`desired`, modes.md §4). A
- * session that stays on the cloud machine runs there; else laptop mode, or auto mode with the laptop online, takes
- * it to the laptop.
- */
-function runsOnLaptop(st: State, s: Detail): boolean {
-  if (s.lease !== null) return s.where === "laptop";
-  if (st.status.mode === "auto" && s.where === "cloud" && s.canSwitchToLaptop === true) return false;
-  return startsOnLaptop(st);
-}
+const LAPTOP = "dev_01m2h6rpe8nq3q1hhw4qwhkr9d";
 
-/** Whether a new session would start on the laptop now. */
-function startsOnLaptop(st: State): boolean {
-  return st.status.mode !== "cloud" && st.devices.some((d) => d.kind === "laptop" && d.presence === "online" && !d.revokedAt);
-}
+/** Whether a new session starts on the laptop: where the stored mode says, whether that laptop is awake or not (modes.md §1). */
+const startsOnLaptop = (st: State): boolean => st.status.mode !== "cloud";
 
 export const asksFirst = (mode: string) => (ASK_FIRST_AGENT_MODES as readonly string[]).includes(mode);
 const needsYes = (mode: string | null) => (OWNER_YES_MODES as readonly (string | null)[]).includes(mode);
@@ -158,11 +146,10 @@ function moveToLaptop(st: State, viewers: Viewers, s: Detail): void {
   const turn = s.currentTurn;
   const asked = turn !== null && cutTurn(st, viewers, s, turn.turnId);
   const epoch = s.epoch + 1;
-  const laptop = "dev_01m2h6rpe8nq3q1hhw4qwhkr9d";
   const from = { deviceId: s.lastHolderDeviceId ?? "dev_01m3f0e8y8fyaaajtar921sh8d", where: "cloud" };
-  emit(st, viewers, s.sessionId, "handoff", `handoff:${epoch}`, { from, to: { deviceId: laptop, where: "laptop" }, epoch, reason: "bring_back", continued: turn !== null });
-  const lease = s.lease ? { ...s.lease, holderDeviceId: laptop, epoch, status: "active", grantedAt: Date.now(), expiresAt: Date.now() + 60_000 } : null;
-  changed(st, viewers, s, { state: "idle", where: "laptop", epoch, lease, lastHolderDeviceId: laptop, currentTurn: null, canSwitchToLaptop: undefined, switchAtTurnEnd: undefined } as Partial<Detail>);
+  emit(st, viewers, s.sessionId, "handoff", `handoff:${epoch}`, { from, to: { deviceId: LAPTOP, where: "laptop" }, epoch, reason: "bring_back", continued: turn !== null });
+  const lease = s.lease ? { ...s.lease, holderDeviceId: LAPTOP, epoch, status: "active", grantedAt: Date.now(), expiresAt: Date.now() + 60_000 } : null;
+  changed(st, viewers, s, { state: "idle", where: "laptop", epoch, lease, lastHolderDeviceId: LAPTOP, currentTurn: null, canSwitchToLaptop: undefined, switchAtTurnEnd: undefined } as Partial<Detail>);
   // A pick made without the laptop's step-up does not follow the session there; the laptop applies any other.
   const wish = perState(wishes, st).get(s.sessionId);
   if (wish && !wish.laptopOk) {
@@ -171,7 +158,7 @@ function moveToLaptop(st: State, viewers: Viewers, s: Detail): void {
   } else if (wish && lease) answerWish(st, viewers, s);
   if (!turn) return;
   const permission = asked ? " A permission request you made was cancelled; ask again if you still need it." : "";
-  const text = `Lunafold moved this session from the cloud machine to your laptop while you were working, and your last turn was interrupted.${permission} Check the current state of the files, then continue the task from where you left off. If it was already finished, say so briefly.`;
+  const text = `Lunafold stopped your last turn before it ended, and now continues this session on your laptop.${permission} Check the current state of the files, then continue the task from where you left off. If it was already finished, say so briefly.`;
   runTurn(st, viewers, s, null, text, "continuation");
 }
 
@@ -307,7 +294,9 @@ function start(st: State, viewers: Viewers, req: { state: string; sessionId: str
     spaceId,
     projectId: projectIdOf(st, viewers, spaceId, cwd),
     state: "idle",
-    where: "cloud",
+    ...(startsOnLaptop(st)
+      ? { where: "laptop", canSwitchToLaptop: undefined, runnerDeviceId: LAPTOP, lastHolderDeviceId: LAPTOP, lease: base.lease && { ...base.lease, holderDeviceId: LAPTOP } }
+      : { where: "cloud" }),
     agentModeId: body.agentModeId ?? "default",
     canSetAgentMode: true,
     queue: [],
@@ -362,7 +351,7 @@ export function sessionsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, v
     }
     const now = Date.now();
     const requestId = `req_${ulid(now)}`;
-    const req = { requestId, state: "pending", pausedReason: null as string | null, sessionId: null as string | null, error: null, createdAt: now, updatedAt: now } as {
+    const req = { requestId, state: "pending", pausedReason: null as string | null, sessionId: null as string | null, error: null, createdAt: now, updatedAt: now, spaceId: space!.id, cwd } as {
       requestId: string;
       state: string;
       pausedReason: string | null;
@@ -370,6 +359,8 @@ export function sessionsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, v
       error: null;
       createdAt: number;
       updatedAt: number;
+      spaceId: string;
+      cwd: string;
       trust?: TrustCard;
     };
     st.requests.set(requestId, req as never);
@@ -554,9 +545,10 @@ export function sessionsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, v
     if (offered.length > 0 && !offered.includes(mode) && !needsYes(mode)) fail(422, "invalid_request", { field: "agentModeId", reason: "not_offered" });
     if (s.canSetAgentMode !== true) fail(409, "invalid_state", { state: s.state });
     // A mode that approves by itself is a standing allow: on the laptop it needs the step-up of an allow answer there,
-    // or the owner's yes (D-378).
+    // or the owner's yes (D-378). The laptop applies it unless the session is on the cloud machine; `none` is a laptop's
+    // session that never ran.
     const granted = asksFirst(mode) || st.status.ownerYes !== undefined;
-    if (runsOnLaptop(st, s) && !granted) requireApproveStepUp(ws);
+    if (s.where !== "cloud" && !granted) requireApproveStepUp(ws);
     const laptopOk = granted || (ws?.stepUpAt != null && Date.now() - ws.stepUpAt <= D.stepUpApproveMaxAgeMs);
     wantMode(st, viewers, s, mode, laptopOk);
     return ok({ session: summary(s) }, 202);

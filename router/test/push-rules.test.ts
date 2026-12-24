@@ -4,7 +4,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { ProviderError } from "../../contracts/ts/src/machine-provider.ts";
-import { call, key, ok, sleep, stepUp, type Json } from "./helpers/client.ts";
+import { call, key, ok, runOn, sleep, stepUp, type Json } from "./helpers/client.ts";
 import { expectFits, inApp, MIN, PushBed, type Got, type Held } from "./helpers/push.ts";
 
 const DELAY = DEFAULTS.notifyDelayMs;
@@ -21,6 +21,9 @@ const says = (got: Got[]) => got.map((g) => g.says);
 const web = () => ({ cookie: bed.web.cookie });
 const last = async () => (await bed.status()).last;
 const laptopId = () => bed.dep.laptop.device.deviceId;
+const machineId = () => bed.dep.machine.device.deviceId;
+/** The owner picks the device the session runs on. */
+const pick = (s: Held, deviceId: string, when?: "now" | "turn_end") => ok(runOn(bed.web, s.id, deviceId, when), 202);
 const prompt = (s: Held, text = "go on") => ok(call("POST", `/v1/sessions/${s.id}/prompt`, web(), { idempotencyKey: nextKey(), content: [{ type: "text", text }] }), 202);
 const answer = (s: Held, id: string) => ok(call("POST", `/v1/sessions/${s.id}/permissions/${id}`, web(), { outcome: { outcome: "selected", optionId: "no" } }));
 const newSession = () => ok(call("POST", "/v1/sessions", web(), { idempotencyKey: nextKey(), agent: "claude", spaceId: bed.dep.space.spaceId, cwd: "", prompt: [{ type: "text", text: "hi" }] }), 202);
@@ -65,6 +68,25 @@ describe("what rings (push.md §1)", () => {
       await answer(s, id);
       expect((await last()).path).toBeNull();
       await s.state("running");
+    }
+  });
+
+  it("a terminal's question once, also while the owner's pick of another device waits for the end of its reply", async () => {
+    await bed.connect("machine");
+    for (const pickedFirst of [true, false]) {
+      const s = await bed.session(TERMINAL);
+      await s.start();
+      if (pickedFirst) await pick(s, machineId());
+      await s.state("awaiting_permission", { terminalAsk: "question" });
+      const got = pickedFirst ? [] : await bed.later(DELAY);
+      if (!pickedFirst) await pick(s, machineId());
+      expect(await s.view()).toMatchObject({ state: "handoff", moveAtTurnEnd: machineId(), terminalAsk: "question" });
+      expect(says([...got, ...(await bed.later(DELAY)), ...(await bed.later(MIN))])).toEqual(["Claude asks you a question."]);
+      await s.state("running");
+      expect((await s.view()).terminalAsk).toBeUndefined();
+      expect(await bed.rings()).toEqual({});
+      await s.end();
+      await s.release({ reason: "owner" });
     }
   });
 
@@ -381,11 +403,13 @@ describe("what rings (push.md §1)", () => {
     await s.end("error", "agent_auth_failed");
     await s.release();
     await prompt(s);
-    await bed.mode("laptop");
+    await pick(s, laptopId());
     await status(server, false);
     await status(bed.laptop, true);
     expect((await s.view()).pausedReason).toBeNull();
     await granted(s);
+    expect(await bed.later(DELAY)).toEqual([]);
+    expect(await bed.rings()).toEqual({});
   });
 
   it("a sign-in that the device lacks", async () => {
@@ -395,11 +419,12 @@ describe("what rings (push.md §1)", () => {
     await prompt(s);
     expect((await s.view()).pausedReason).toBe("agent_auth_missing");
     expect(await bed.later(DELAY)).toMatchObject([{ title: "shop on Test MacBook", says: "Claude needs you to sign in." }]);
-    // The title names the machine to sign in on, which is not where the session ran last.
-    await bed.connect("machine", { agents: [{ agent: "claude", kind: "none", ok: false }] });
+    // The title names the machine to sign in on, which is not where the session ran last. It was signed in at the pick.
+    const server = await bed.connect("machine");
     const t = await bed.session();
     await t.release();
-    await bed.mode("cloud");
+    await pick(t, machineId());
+    await status(server, false, "none");
     await prompt(t);
     expect((await bed.later(DELAY)).filter((g) => g.navigate.endsWith(t.id))).toMatchObject([{ title: "shop on cloud", says: "Claude needs you to sign in." }]);
   });
@@ -614,12 +639,12 @@ describe("what rings (push.md §1)", () => {
   });
 
   it("a server that did not start, as that failure and not as a computer that sleeps", async () => {
-    await bed.mode("auto");
     const s = await bed.session();
     await s.start();
     bed.provider.start = () => Promise.reject(new ProviderError("provider_auth_failed", "the key is wrong"));
     await bed.laptop.request({ type: "presence.sleeping", reason: "system_sleep", flushBudgetMs: 4500 });
     await s.release({ needed: true, reason: "sleep", turnState: "mid_turn", fromDeviceId: laptopId() });
+    await pick(s, machineId()); // "Continue on" the server
     const got: Got[] = [];
     for (let i = 0; i < 12; i++) got.push(...(await bed.later(10_000)));
     expect((await s.view()).pausedReason).toBe("machine_start_failed");
@@ -1166,11 +1191,11 @@ describe("a computer that left a reply unfinished (push.md §3)", () => {
   });
 
   it("a session that goes on elsewhere rings nothing", async () => {
-    await bed.mode("auto");
     const machine = await bed.connect("machine");
     const s = await bed.session();
     await s.start();
     await lidCloses(s);
+    await pick(s, machineId());
     const grant = await machine.wait((m: Json) => m.type === "lease.granted" && m.lease.sessionId === s.id, "the grant");
     machine.send({ type: "ack", replyTo: grant.id });
     await machine.request({ type: "session.state", sessionId: s.id, epoch: grant.lease.epoch, state: "running" });
@@ -1179,9 +1204,9 @@ describe("a computer that left a reply unfinished (push.md §3)", () => {
   });
 
   it("a session that would go on elsewhere and cannot rings as that failure alone", async () => {
-    await bed.mode("auto");
     const s = await bed.session();
     await s.start();
+    await pick(s, machineId(), "turn_end"); // the lid closes first, and the server has used up its day meanwhile
     await inApp((app) => app.run(() => app.machine.addApiCost(DEFAULTS.apiSpendDailyMaxUsd + 1, bed.clock.t)));
     await lidCloses(s);
     expect((await s.view()).pausedReason).toBe("budget_exceeded");
@@ -1222,6 +1247,20 @@ describe("a computer that left a reply unfinished (push.md §3)", () => {
     const got = await bed.later(DELAY);
     await inApp((app) => void delete (app.machine as unknown as Json).kind);
     expect(got).toMatchObject([{ title: "cloud", says: "The server cannot be reached. 2 replies wait there." }]);
+  });
+
+  it("a server that its owner stops rings nothing, though a reply waits there", async () => {
+    const machine = await bed.connect("machine");
+    const s = await bed.session({ peer: machine });
+    await s.start();
+    await ok(call("POST", "/v1/machine/stop", web(), { force: true }), 202);
+    await machine.next("device.drain");
+    await s.release({ needed: true, reason: "shutdown", turnState: "mid_turn", fromDeviceId: machineId() });
+    machine.close();
+    await sleep(50);
+    expect((await s.view()).pausedReason).toBe("machine_offline");
+    expect([...(await bed.later(AFTER)), ...(await bed.later(DELAY))]).toEqual([]);
+    expect(await bed.rings()).toEqual({});
   });
 
   it("a server that is shut down in order says so, and rings a minute later unless it is back", async () => {

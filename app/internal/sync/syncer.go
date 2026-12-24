@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	gosync "sync"
 	"time"
 
@@ -358,16 +359,61 @@ func (s *Syncer) Apply(ctx context.Context, ns string) (int64, error) {
 	return received(seq), err
 }
 
-// OnLeaseLost keeps what a lost run changed under cwd after lastAck and up to until out of the
-// ordinary commits (state.md §8.2, loss); a zero until says that its agent may still write.
-func (s *Syncer) OnLeaseLost(spaceID, cwd string, lastAck, until time.Time) {
-	if e := s.engine(spaceID); e != nil {
+// OnLeaseLost holds what is in the session's folder until SettleLoss (state.md §8.2, loss); a zero
+// Until says that the agent may still write.
+func (s *Syncer) OnLeaseLost(l contract.LostLease) {
+	e := s.engine(l.SpaceID)
+	if e == nil {
+		return
+	}
+	r := loss{Root: lostRoot(l.Cwd), Session: l.SessionID, Epoch: l.Epoch, LastAck: l.LastAck.UnixNano()}
+	if !l.Until.IsZero() {
+		r.Until = l.Until.UnixNano()
+	}
+	e.mu.Lock()
+	kept, settled := e.settledLosses[r.key()]
+	if kept {
+		e.mu.Unlock()
+		return // the agent is gone now; the folder is an ordinary one already
+	}
+	e.lostReports = append(e.lostReports, r)
+	if !settled && !slices.ContainsFunc(e.openLosses, func(o contract.LostLease) bool { return keyOf(o) == r.key() }) {
+		e.openLosses = append(e.openLosses, l)
+	}
+	if e.lossCut != nil {
+		e.lossCut(errGiveWay)
+	}
+	e.mu.Unlock()
+	e.postFirst(func(context.Context) { e.takeLosses() })
+}
+
+func keyOf(l contract.LostLease) lossKey { return lossKey{l.SessionID, l.Epoch} }
+
+// OpenLosses are the lost leases that wait to hear who had their session since, of every space.
+func (s *Syncer) OpenLosses() []contract.LostLease {
+	var out []contract.LostLease
+	for _, e := range s.sortedEngines() {
 		e.mu.Lock()
-		e.lostReports = append(e.lostReports, loss{Root: lostRoot(cwd), LastAck: lastAck.UnixNano(), at: e.clock().Now(), until: until})
-		if e.lossCut != nil {
-			e.lossCut(errGiveWay)
+		out = append(out, e.openLosses...)
+		e.mu.Unlock()
+	}
+	return out
+}
+
+// SettleLoss ends that wait (state.md §8.2). A lease that does not wait changes nothing.
+func (s *Syncer) SettleLoss(sessionID string, epoch int64, kept bool) {
+	k := lossKey{sessionID, epoch}
+	for _, e := range s.sortedEngines() {
+		e.mu.Lock()
+		n := len(e.openLosses)
+		e.openLosses = slices.DeleteFunc(e.openLosses, func(o contract.LostLease) bool { return keyOf(o) == k })
+		open := len(e.openLosses) < n
+		if open {
+			e.settledLosses[k] = kept
 		}
 		e.mu.Unlock()
-		e.postFirst(func(context.Context) { e.takeLosses() })
+		if open {
+			e.postFirst(func(context.Context) { e.settle(k, kept) })
+		}
 	}
 }

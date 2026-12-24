@@ -446,7 +446,7 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 		e.sendRelease(s.id, epoch, cont, rf, start, budget)
 	}
 	e.d.Leases.Released(s.id, epoch)
-	s.finish()
+	s.finish(flushErr == nil)
 }
 
 // agentStopMax is the longest R2 and R3 take: the cancel, the exit, then SIGKILL after the kill
@@ -576,7 +576,7 @@ func (s *session) stopDriving(fenced bool) {
 		return
 	case s.phase == phaseFenced:
 		s.mu.Unlock()
-		s.finish()
+		s.finish(false)
 		return
 	}
 	t, ap := s.turn, s.agent
@@ -610,7 +610,7 @@ func (s *session) stopDriving(fenced bool) {
 			ap.cancelling.Unlock()
 		}
 		if !fenced {
-			s.finish()
+			s.finish(false)
 		}
 		s.e.stopAgents(s.e.agentsOf(s.id, s))
 	}()
@@ -634,10 +634,12 @@ func (s *session) doReleaseFenced() {
 		cont = *c
 	}
 	rf := s.e.appliedFrom(s.spaceID)
+	flushed := false
 	if s.e.agentsGone(s.id, nil, time.Time{}) && s.e.d.Agent != nil {
 		// What the agent said since the last answer of the router goes up first: the next holder gets the
 		// session the moment the release is there, and refuses it from this device then.
 		flush, err := s.e.d.Agent.FlushSession(context.WithoutCancel(s.e.runCtx()), s.id, epoch)
+		flushed = err == nil
 		if err != nil {
 			s.e.log.Warn("session flush failed", "sessionId", s.id, "code", string(contract.CodeOf(err)))
 		} else if flush.AgentSeq > 0 {
@@ -646,7 +648,7 @@ func (s *session) doReleaseFenced() {
 	}
 	s.e.sendRelease(s.id, epoch, cont, rf, s.e.now(), 0)
 	s.e.d.Leases.Released(s.id, epoch)
-	s.finish()
+	s.finish(flushed)
 }
 
 // appliedFrom builds a ResumeFrom from what this device applied (no new commits).
@@ -674,6 +676,9 @@ func (e *Engine) releaseBare(l contract.Lease, cont contract.Continuation, space
 			_, _ = e.d.Syncer.Flush(ctx, spaceID)
 		}
 		flush, err := e.d.Agent.FlushSession(ctx, l.SessionID, l.Epoch)
+		if err == nil {
+			e.registerSession(ctx, l.SessionID) // the new stateSync, before the release (doRelease)
+		}
 		cancel()
 		rf := e.appliedFrom(spaceID)
 		if err == nil && flush.AgentSeq > 0 {

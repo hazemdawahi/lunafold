@@ -7,7 +7,7 @@
   "state": "paused",
   "pausedReason": "state_unavailable",
   "errorReason": null,
-  "where": "none",
+  "where": "cloud",
   "kind": null,
   "runnerDeviceId": null,
   "lease": null,

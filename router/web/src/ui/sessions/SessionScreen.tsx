@@ -8,7 +8,7 @@ import { app } from "../../state/app.ts";
 import type { ViewBlock } from "../../state/chatView.ts";
 import { docParam, docRefOf } from "../../state/docLinks.ts";
 import { openSession } from "../../state/sessionDeps.ts";
-import { canRetry, errorText, newKeyCommand, pausedText, sessionTitle } from "../../state/sessions.ts";
+import { canRetry, errorText, movesAtTurnEnd, newKeyCommand, pausedText, sessionTitle } from "../../state/sessions.ts";
 import { useStore } from "../../state/store.ts";
 import { trustText, trustTitle } from "../../state/trustCard.ts";
 import { workingNow } from "../../state/working.ts";
@@ -69,6 +69,12 @@ function TrustQuestion({ sessionId, card }: { sessionId: string; card: TrustCard
 function StateBanner({ s }: { s: SessionSummary }) {
   const status = useStore(app, (st) => st.status);
   const machineStopped = status?.machine.state === "stopped";
+  const toLaptop =
+    s.canSwitchToLaptop === true ? (
+      <ActionButton className={BANNER_BUTTON} onClick={() => switchToLaptop(s)}>
+        Switch to laptop
+      </ActionButton>
+    ) : null;
   if (s.state === "paused") {
     return (
       <Banner
@@ -79,7 +85,9 @@ function StateBanner({ s }: { s: SessionSummary }) {
             <ActionButton className={BANNER_BUTTON} onClick={() => retrySession(s.sessionId)}>
               Retry
             </ActionButton>
-          ) : null
+          ) : (
+            toLaptop
+          )
         }
       >
         <strong className="font-semibold">Paused.</strong> {pausedText(s.pausedReason, newKeyCommand(s, status))}
@@ -117,23 +125,16 @@ function StateBanner({ s }: { s: SessionSummary }) {
       </Banner>
     );
   }
+  if (movesAtTurnEnd(s)) return <Banner tone="info">Moving to the cloud machine when this reply ends.</Banner>;
   if (s.state === "handoff") {
-    // While the lease is revoked, `where` still names the side the session leaves (handoff.md §2).
-    const to = s.lease?.status === "revoking" ? (s.where === "cloud" ? "laptop" : s.where === "laptop" ? "cloud" : s.where) : s.where;
-    return <Banner tone="info">Moving the session{to === "cloud" ? " to the cloud machine" : to === "laptop" ? " to your laptop" : ""}…</Banner>;
+    // While the lease is revoked, `where` still names the side the session leaves (handoff.md §2); else it starts there.
+    if (s.lease?.status === "revoking") return <Banner tone="info">Moving the session to {s.where === "cloud" ? "your laptop" : "the cloud machine"}…</Banner>;
+    return <Banner tone="info">Starting on {s.where === "cloud" ? "the cloud machine" : "your laptop"}…</Banner>;
   }
   // modes.md §4.1 (D-129): the session stays on the cloud machine until the owner switches it.
-  if (s.canSwitchToLaptop === true && (s.state === "idle" || isTurnRunning(s))) {
+  if (toLaptop && (s.state === "idle" || isTurnRunning(s))) {
     return (
-      <Banner
-        tone="info"
-        role="status"
-        actions={
-          <ActionButton className={BANNER_BUTTON} onClick={() => switchToLaptop(s)}>
-            Switch to laptop
-          </ActionButton>
-        }
-      >
+      <Banner tone="info" role="status" actions={toLaptop}>
         <strong className="font-semibold">{isTurnRunning(s) ? "Working on the cloud machine." : "On the cloud machine."}</strong> It stays there until you switch it to your laptop.
         {machineStopped ? " The cloud machine is stopped; your next prompt starts it." : null}
       </Banner>

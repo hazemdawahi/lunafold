@@ -668,8 +668,8 @@ func continuation(t *testing.T, open Open) {
 	no := false
 	prompt := d.Adapter.ContinuationPrompt(t.Context(), sid, contract.Continuation{Needed: true, TurnState: contract.TurnAwaitingPermission,
 		SpaceComplete: &no, PendingPaths: []string{"src/cart.ts"}})
-	for _, want := range []string{"Lunafold moved this session from the cloud machine to your laptop while you were working, and your last turn was interrupted.",
-		"A permission request you made was cancelled", "latest changes from the cloud machine: src/cart.ts.", "continue the task from where you left off"} {
+	for _, want := range []string{"Lunafold stopped your last turn before it ended, and now continues this session on your laptop.",
+		"A permission request you made was cancelled", "latest changes: src/cart.ts.", "continue the task from where you left off"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the continuation prompt lacks %q: %s", want, prompt)
 		}

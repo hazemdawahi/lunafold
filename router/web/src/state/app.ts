@@ -5,7 +5,7 @@ import { authApi, sessionsApi, statusApi } from "../api/routes.ts";
 import { browserEnv, viewerUrl, ViewerClient, type ConnState } from "../api/viewer.ts";
 import { serverClock } from "../lib/clock.ts";
 import { installPush, look, screenNow } from "./push.ts";
-import { applySessionsChanged, mergeSessionsPage, SessionsSnapshot, type SessionMap } from "./sessions.ts";
+import { applySessionsChanged, mergeSessionsPage, requestNeedsOwner, SessionsSnapshot, type SessionMap } from "./sessions.ts";
 import { createStore, Emitter } from "./store.ts";
 
 export type Theme = "auto" | "light" | "dark";
@@ -25,9 +25,9 @@ export interface AppState {
   status: DeploymentStatus | null;
   sessions: SessionMap;
   sessionsLoaded: boolean;
-  /** Session requests that wait for the owner, as for a folder's trust or a sign-in, or failed (`sessions.changed.requests`). */
+  /** Session requests that wait, for the owner (a folder's trust, a sign-in) or for their device, or failed (`sessions.changed.requests`). */
   requests: SessionRequest[];
-  /** The one of them whose question is open: the shell shows its sheet, whatever the screen. */
+  /** The one of them whose sheet is open, whatever the screen. */
   openRequest: SessionRequest | null;
   toasts: Toast[];
   theme: Theme;
@@ -104,23 +104,27 @@ export function getViewer(): ViewerClient | null {
   return viewer;
 }
 
-/** Requests whose sheet was closed while they were starting. */
-const leftStarting = new Set<string>();
+/** Requests whose sheet was closed before they needed the owner, with what it said they wait for: null while they started. */
+const left = new Map<string, SessionRequest["pausedReason"]>();
 
 /**
- * The New session sheet closed before the session was there: if its request then needs the owner, or fails, the sheet
- * opens by itself, once. One that needs him already stays in the list when that is for the reason the sheet showed
- * (`told`), and opens at once when he has not read it yet.
+ * The New session sheet closed before the session was there: if its request then waits, for the owner or for its device,
+ * or fails, the sheet opens by itself, once. One that waits already stays in the list when that is for the reason the sheet
+ * showed (`told`), and opens at once when he has not read it yet. One left waiting for its device comes back when it needs
+ * the owner.
  */
 export function leaveRequest(requestId: string, told: SessionRequest["pausedReason"] = null): void {
   const waiting = app.get().requests.find((r) => r.requestId === requestId);
-  if (!waiting) leftStarting.add(requestId);
-  else if (told === null || waiting.pausedReason !== told) app.set({ openRequest: waiting });
+  if (waiting && (told === null || waiting.pausedReason !== told)) app.set({ openRequest: waiting });
+  else if (!waiting || !requestNeedsOwner(waiting)) left.set(requestId, told);
 }
 
 function requestsChanged(requests: SessionRequest[]): void {
-  const left = requests.find((r) => leftStarting.delete(r.requestId));
-  app.set((s) => ({ requests, openRequest: s.openRequest ?? left ?? null }));
+  const back = requests.find((r) => {
+    const told = left.get(r.requestId);
+    return told !== undefined && (told === null || (r.pausedReason !== told && requestNeedsOwner(r))) && left.delete(r.requestId);
+  });
+  app.set((s) => ({ requests, openRequest: s.openRequest ?? back ?? null }));
 }
 
 export function onViewerMessage(msg: RouterToViewerMsg): void {
@@ -187,7 +191,7 @@ function stopViewer(): void {
 
 export function signedOut(): void {
   stopViewer();
-  leftStarting.clear();
+  left.clear();
   app.set({ auth: "signed_out", me: null, stepUpAt: null, status: null, sessions: {}, sessionsLoaded: false, requests: [], openRequest: null });
 }
 

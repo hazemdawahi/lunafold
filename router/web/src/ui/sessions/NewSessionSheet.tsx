@@ -84,7 +84,7 @@ export function NewSessionSheet({ onClose, defaultSpaceId, asked }: { onClose():
   }, [request, onClose]);
 
   // What the owner is asked, or that it still starts. Closed during the start, in any way, the sheet comes back by itself
-  // when the request needs him. One that says for what already waits in the list, where closing leaves it (leaveRequest()).
+  // when the request waits or fails. One that says for what already waits in the list, where closing leaves it (leaveRequest()).
   const card = request?.state === "pending" && request.pausedReason === "trust_needed" ? (request.trust ?? null) : null;
   const waiting = !!request && !card && (request.state === "pending" || request.state === "starting");
   const left = useRef<SessionRequest | null>(null);
@@ -196,11 +196,15 @@ export function NewSessionSheet({ onClose, defaultSpaceId, asked }: { onClose():
               <span aria-hidden="true" className="flex h-6 shrink-0 items-center">
                 <Spinner />
               </span>
-              <span>{request.state === "pending" ? (request.pausedReason ? pausedText(request.pausedReason) : "Waiting for a runner…") : "Starting the agent…"}</span>
+              <span>{request.state === "pending" ? (request.pausedReason ? pausedText(request.pausedReason) : "Starting…") : "Starting the agent…"}</span>
             </p>
           )}
           {error ? <Notice tone="error">{error}</Notice> : null}
-          {waiting ? <p className="text-[13px] leading-5 text-muted-foreground">The session opens here when it is ready. You can close this; it keeps starting and shows up in the list.</p> : null}
+          {waiting ? (
+            <p className="text-[13px] leading-5 text-muted-foreground">
+              {request.pausedReason ? "You can close this. It waits in the list, and starts when it can." : "The session opens here when it is ready. You can close this; it keeps starting and shows up in the list."}
+            </p>
+          ) : null}
         </div>
         <ModalActions className="md:flex-row">
           {request.state === "pending" ? (

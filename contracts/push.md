@@ -88,13 +88,14 @@ Lunafold has no quiet hours: the phone has them.
 - `presence.sleeping` from a laptop with a reply running or a question open: one ring of kind `asleep` for the
   computer, `notifySleepAfterMs` later. So does a `lease.release` whose `continuation` is `needed` for `sleep` or
   `shutdown`, from a laptop that is not awake or from a server: the announcement can overtake the first state of a
-  reply, and a server that is shut down in order says nothing else.
+  reply, and a server that is shut down in order says nothing else. One that the owner stops or resizes himself
+  (`device.drain`, modes.md §8) rings nothing.
 - A lease that expires during a reply (modes.md §5.5), or with a prompt that the device has taken, of a laptop or a
   server: the device was silent for `leaseTtlMs` already, so the ring comes `notifyDelayMs` later.
 - `presence.awake` or a `hello` of that device closes it: a lid that opened again rings nothing.
 - When it is due it rings only for sessions that still wait: `pendingContinuation.needed` from that device, cut since
-  the ring came, and state `paused` with a reason that §1 does not list. A session that moved, or goes on elsewhere by
-  itself, rings nothing.
+  the ring came, and state `paused` with a reason that §1 does not list: since nothing moves a session by itself
+  (modes.md §1), that is every reply cut there. One that the owner picked another machine for, or stopped, rings nothing.
 
 ## 4. What devices and pages report
 

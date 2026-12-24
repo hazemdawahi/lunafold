@@ -6,7 +6,7 @@ import { sessionsApi } from "../../api/routes.ts";
 import { relativeTime } from "../../lib/format.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { app, loadSessions } from "../../state/app.ts";
-import { mergeSessionsPage, needsOwner, sessionTitle, sortedSessions, STATE_LABEL } from "../../state/sessions.ts";
+import { mergeSessionsPage, needsOwner, requestNeedsOwner, sessionTitle, sortedSessions, STATE_LABEL } from "../../state/sessions.ts";
 import { useStore } from "../../state/store.ts";
 import { ActionButton, Spinner, useAsync } from "../kit.tsx";
 import { useNow, useSpaces } from "../hooks.ts";
@@ -109,13 +109,14 @@ function SessionRow({ s, now, spaceName }: { s: SessionSummary; now: number; spa
 }
 
 /**
- * A new session that waits for the owner (files-api.md §10.3), as for a folder's trust or a sign-in, or that could not
- * start: the line opens the question, or what is wrong.
+ * A new session that waits (files-api.md §10.3), for the owner, as for a folder's trust or a sign-in, or for its device,
+ * or that could not start: the line opens the question, or what is wrong.
  */
 function RequestRow({ r, now, spaceName }: { r: SessionRequest; now: number; spaceName: string | null }) {
-  const place = r.trust?.cwd || spaceName;
+  const place = r.cwd || spaceName;
   const asked = relativeTime(r.updatedAt, Math.max(now, r.updatedAt));
-  const [tone, state] = r.state === "failed" ? (["red", STATE_LABEL.error] as const) : (["gold", STATE_LABEL.awaiting_permission] as const);
+  const [tone, state] =
+    r.state === "failed" ? (["red", STATE_LABEL.error] as const) : requestNeedsOwner(r) ? (["gold", STATE_LABEL.awaiting_permission] as const) : (["muted", STATE_LABEL.paused] as const);
   return (
     <button type="button" data-slot="request-row" className={cn(ROW, "w-full text-left")} onClick={() => app.set({ openRequest: r })}>
       <span className="flex min-w-0 flex-1 items-center gap-3">
@@ -200,10 +201,12 @@ export function SessionsScreen() {
   const [spaceId, setSpaceId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const list = useMemo(() => sortedSessions(sessions, { archived: false, spaceId }), [sessions, spaceId]);
-  const asked = useStore(app, (s) => s.requests).filter((r) => spaceId === null || r.trust?.spaceId === spaceId);
+  const requests = useStore(app, (s) => s.requests).filter((r) => spaceId === null || r.spaceId === spaceId);
+  const asked = requests.filter(requestNeedsOwner);
   const waiting = list.filter((s) => needsOwner(s) || s.state === "awaiting_permission");
   const rest = list.filter((s) => !waiting.includes(s));
   const spaceName = (id: string) => (spaces.length > 1 ? (spaces.find((x) => x.spaceId === id)?.name ?? null) : null);
+  const requestRow = (r: SessionRequest) => <RequestRow key={r.requestId} r={r} now={now} spaceName={spaces.find((x) => x.spaceId === r.spaceId)?.name ?? null} />;
   const pick = "min-h-9 rounded-full border px-3.5 text-sm font-medium transition-colors aria-pressed:border-transparent aria-pressed:bg-primary aria-pressed:text-primary-foreground";
 
   return (
@@ -253,7 +256,7 @@ export function SessionsScreen() {
             <Hint>
               <Spinner />
             </Hint>
-          ) : list.length + asked.length === 0 ? (
+          ) : list.length + requests.length === 0 ? (
             <Hint>
               No sessions yet.
               <div className="mt-4">
@@ -266,9 +269,7 @@ export function SessionsScreen() {
                 <section data-slot="sessions-waiting" className="flex flex-col gap-2">
                   <SectionTitle gold>Needs your answer</SectionTitle>
                   <div data-slot="session-list" className={cn(LIST, "@2xl:border-amber-600/35 dark:@2xl:border-brand-gold/35")}>
-                    {asked.map((r) => (
-                      <RequestRow key={r.requestId} r={r} now={now} spaceName={spaces.find((x) => x.spaceId === r.trust?.spaceId)?.name ?? null} />
-                    ))}
+                    {asked.map(requestRow)}
                     {waiting.map((s) => (
                       <SessionRow key={s.sessionId} s={s} now={now} spaceName={spaceName(s.spaceId)} />
                     ))}
@@ -284,10 +285,11 @@ export function SessionsScreen() {
                   </p>
                 </section>
               )}
-              {rest.length ? (
+              {rest.length + requests.length > asked.length ? (
                 <section data-slot="sessions-recent" className="flex flex-col gap-2">
                   <SectionTitle className={waiting.length + asked.length ? undefined : "hidden @2xl:block"}>Recent</SectionTitle>
                   <div data-slot="session-list" className={LIST}>
+                    {requests.filter((r) => !requestNeedsOwner(r)).map(requestRow)}
                     {rest.map((s) => (
                       <SessionRow key={s.sessionId} s={s} now={now} spaceName={spaceName(s.spaceId)} />
                     ))}

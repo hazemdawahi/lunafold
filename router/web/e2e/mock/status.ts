@@ -108,7 +108,7 @@ export function statusRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, vie
       return ok({ mode: st.status.mode, changedAt: st.modeChangedAt });
     case "PUT /v1/mode": {
       if (!MODES.includes(String(body.mode))) fail(422, "invalid_request", { field: "mode" });
-      st.status.mode = body.mode as DeploymentStatus["mode"];
+      st.status.mode = body.mode === "cloud" ? "cloud" : "laptop"; // `auto` reads as `laptop` (modes.md §1)
       st.status.settings.mode = st.status.mode;
       st.modeChangedAt = Date.now();
       push(st, viewers);

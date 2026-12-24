@@ -34,7 +34,6 @@ beforeAll(async () => {
   setClock(() => clock.t);
   dep = await bootstrap("none");
   web = await webLogin(dep.admin.token);
-  await ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode: "auto" }));
 });
 
 afterAll(() => {

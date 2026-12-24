@@ -214,6 +214,42 @@ func TestStaleEpochGoesToConflictBranchAndRematerializes(t *testing.T) {
 	}
 }
 
+// A commit that waited under the old epoch is refused once this device has the session back (state.md §13.4, D-450).
+// Nobody else had it: no conflict branch, and the last steps go up under the new lease, whether its grant is here
+// already or still on its way.
+func TestStaleEpochAfterTheSessionCameBackKeepsTheLastSteps(t *testing.T) {
+	ctx := context.Background()
+	for _, here := range []bool{true, false} {
+		w := newWorld()
+		lap := w.device(t, contract.DeviceLaptop, laptopID, "MacBook", "dev/app")
+		start := prompt(t, "u1", lap.space, 1, "start")
+		lap.writeTranscript(t, start)
+		w.storage.SetSessionLease(sid, 1, laptopID, "", "")
+		lap.leases.Grant(sid, 1)
+		lap.run(t)
+
+		last := reply(t, "a2", "msg_2", lap.space, 4, text("the last step"))
+		lap.appendTranscript(t, last)
+		w.storage.SetSessionLease(sid, 2, laptopID, "", "")
+		if here {
+			lap.leases.Grant(sid, 2)
+		}
+		if _, err := lap.s.FlushSession(ctx, sid, 1); !contract.IsCode(err, contract.CodeStaleEpoch) {
+			t.Fatalf("grant here %v: flush under epoch 1 = %v, want stale_epoch", here, err)
+		}
+		lap.leases.Grant(sid, 2)
+		if err := lap.s.PrepareSession(ctx, sid, 2, contract.ResumeFrom{}, true); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := w.stored(t, transcriptLP); got != lap.logical(t, start+last) || lap.readTranscript(t) != start+last {
+			t.Fatalf("grant here %v: stored %q, local %q", here, got, lap.readTranscript(t))
+		}
+		if b := w.storedUnder(t, "conflicts/"); len(b) != 0 || len(lap.s.Warnings()) != 0 {
+			t.Fatalf("grant here %v: branches %v, warnings %+v", here, b, lap.s.Warnings())
+		}
+	}
+}
+
 // A released holder's copy that it already synced is not a local change: once another device extended
 // the transcript under a newer epoch, the old holder neither commits it again (stale_epoch) nor
 // branches it, and it materializes the newer transcript (state.md §13.3, §13.4).

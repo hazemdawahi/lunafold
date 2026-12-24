@@ -9,7 +9,6 @@ import {
   type ErrorBody,
   type Lease,
   type LeaseRenewal,
-  type Mode,
   type ResumeFrom,
 } from "../../../../contracts/ts/src/index.ts";
 import { FilesError, validatePath } from "../../../../contracts/ts/src/files-service.ts";
@@ -98,6 +97,7 @@ function activate(ss: Sessions, s: SessionRec, c: Conn, at: number): void {
   l.status = "active";
   l.expiresAt = at + DEFAULTS.leaseTtlMs;
   l.grantMsgId = null;
+  s.nextGrantReason = null;
   s.lastHolderDeviceId = c.device.deviceId;
   s.holderInstanceId = c.instanceId;
   s.mayStillRun = null;
@@ -170,6 +170,7 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
     s.lastHolderDeviceId = d.deviceId;
     s.holderInstanceId = req.holderInstanceId ?? c.instanceId;
     s.homeLaptopId = req.homeLaptopId;
+    s.staysInCloud = req.staysInCloud === true;
     s.resumeFrom = req.resumeFrom;
     s.agentModeId = req.request.agentModeId ?? DEFAULT_SESSION_MODE; // the mode session.create named (D-341)
     s.pickedModeId = needsYes(s.agentModeId) ? s.agentModeId : null; // picked in New session (D-374)
@@ -192,7 +193,7 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
     throw badMessage("session.sessionId");
   }
   s ??= newSessionRec(sessionId, at, { registeredByDeviceId: d.deviceId, createdAt: createdAt ?? null });
-  if (created && d.kind === "laptop") s.homeLaptopId = d.deviceId;
+  if (created) ss.put(s, d); // it runs where it started (modes.md §1)
   const newFolder = ss.projects.rehome(s, created, spaceId, cwd, startCwd, at);
   s.agent = agent;
   s.spaceId = spaceId;
@@ -214,7 +215,6 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
     const a = attached as { wrapped: boolean; pid?: unknown };
     const same = s.attached?.deviceId === d.deviceId;
     s.attached = { deviceId: d.deviceId, kind: "tui", wrapped: a.wrapped, since: same ? s.attached!.since : at, pid: typeof a.pid === "number" ? a.pid : null };
-    if (d.kind === "laptop") s.homeLaptopId = d.deviceId;
   } else if (s.attached?.deviceId === d.deviceId) {
     s.attached = null;
     if (s.stickyPause === "open_in_stale_terminal") s.stickyPause = null;
@@ -248,8 +248,8 @@ export function onState(ss: Sessions, c: Conn, m: Record<string, unknown>, at: n
   // push.md §4: only with awaiting_permission, and a value this router does not know counts as a permission.
   const ask = state === "awaiting_permission" ? m["terminalAsk"] : undefined;
   s.terminalAsk = ask === undefined || ask === null ? null : ask === "question" || ask === "plan" ? ask : "permission";
-  // modes.md §4.1 (D-129): the machine runs the session under its own lease and no move is pending, so the session
-  // stays there. A state sent during a switch's revoke must not set it again, or the switch would go back to the machine.
+  // modes.md §4.1: a session that an older router gave the machine has its place there too. A state sent during a pick's
+  // revoke must not set it, or the pick would go back to the machine.
   if (c.device.kind === "machine" && s.lease !== null && s.lease.revoke === null) s.staysInCloud = true;
   const snap = m["snapshot"];
   if (isRecord(snap)) {
@@ -346,7 +346,7 @@ export function onEphemeral(ss: Sessions, c: Conn, m: Record<string, unknown>, a
 
 // -- leases -------------------------------------------------------------------------------------
 
-export function onLeaseRequest(ss: Sessions, c: Conn, m: Record<string, unknown>, at: number, mode: Mode, holderKind: (id: string) => string | null): { lease: Lease } {
+export function onLeaseRequest(ss: Sessions, c: Conn, m: Record<string, unknown>, at: number, holderKind: (id: string) => string | null): { lease: Lease } {
   const id = sid(m);
   const kind = m["kind"];
   if (kind !== "tui" && kind !== "acp") throw badMessage("kind");
@@ -355,20 +355,20 @@ export function onLeaseRequest(ss: Sessions, c: Conn, m: Record<string, unknown>
   const s = known(ss, id);
   const d = c.device;
   const tui = reason === "tui_prompt" || reason === "tui_started";
-  if (tui ? mode === "cloud" || d.kind !== "laptop" : (d.kind === "laptop" && mode === "cloud") || (d.kind === "machine" && mode === "laptop")) {
-    throw new FilesError("mode_forbids", "the deployment mode does not allow this device to run the session", { mode });
-  }
+  if (tui && d.kind !== "laptop") throw new FilesError("forbidden", "only a laptop's terminal asks for a session", { required: ["laptop"] });
   const l = s.lease;
   // Its holder, or the device whose process may still run it (modes.md §5.6).
   const holder = l !== null && l.holderDeviceId !== d.deviceId ? l.holderDeviceId : ss.waitsFor(s, d.deviceId, c.instanceId, at);
   if (holder !== null) throw new FilesError("lease_held", "another device holds the session", { holderDeviceId: holder, holderKind: holderKind(holder) });
-  // modes.md §4.1: a session that stays on the machine is held there even while no device holds its lease; the
-  // owner's "Switch to laptop" (bring-back) moves it.
-  const stay = l === null && d.kind === "laptop" ? ss.stayHolder(s, at) : null;
-  if (stay !== null) throw new FilesError("lease_held", "the session stays on the cloud machine until the owner switches it", { holderDeviceId: stay.deviceId, holderKind: "machine" });
+  const sameInstance = s.holderInstanceId === null || s.holderInstanceId === c.instanceId;
+  if (l !== null && l.kind === kind && l.status !== "granted" && sameInstance) return { lease: leaseView(s)! };
+  // modes.md §6: only a pick moves a session between laptop and machine, and no request undoes one that is on its way. A
+  // laptop takes a session of another laptop, since the owner sits at it; no server takes one of another server (§2).
+  const place = ss.place(s);
+  if (place !== null && place.deviceId !== d.deviceId && !(place.kind === "laptop" && d.kind === "laptop")) {
+    throw new FilesError("lease_held", "the session stays where the owner put it", { holderDeviceId: place.deviceId, holderKind: place.kind });
+  }
   if (l !== null) {
-    const sameInstance = s.holderInstanceId === null || s.holderInstanceId === c.instanceId;
-    if (l.kind === kind && l.status !== "granted" && sameInstance) return { lease: leaseView(s)! };
     if (l.kind !== kind && ss.busy(s)) throw new FilesError("lease_held", "the session is busy under another runner kind", { holderDeviceId: d.deviceId, holderKind: d.kind });
     // Kind switch while idle (or a stale grant): end the old lease, grant a new epoch (modes.md §5.2 item 7).
     ss.withdrawGrant(s, at, false);
@@ -446,13 +446,20 @@ export function onRelease(ss: Sessions, c: Conn, m: Record<string, unknown>, at:
   } else {
     s.resumeFrom = maxResume(s.resumeFrom ?? ss.heads(s), ss.heads(s));
   }
+  if (l.kind === "acp" && s.currentTurn !== null) {
+    // The holder cut this reply and could not say so (handoff.md §2.1 R2).
+    const { turnId } = s.currentTurn;
+    ss.emit(s, "turn.ended", `turn:${turnId}:end`, { turnId, stopReason: "handoff", error: null }, at);
+  }
   ss.closeInputs(s);
   ss.requeueDelivering(s, c.device.deviceId);
   ss.dropOutboxWhere(c.device.deviceId, (o) => o["sessionId"] === id && o["epoch"] === epoch);
+  if (l.status === "granted") s.nextGrantReason = null; // an answer to the grant, like its ack
   s.lease = null;
   s.holderReported = false;
   s.holderState = null;
   s.holderInstanceId = null;
+  if (s.request?.state === "starting") s.request.state = "pending"; // as in expire()
   ss.touch(s, at);
   ss.evaluate(s, at);
   return {};
@@ -511,6 +518,15 @@ export function onAck(ss: Sessions, c: Conn, sent: OutMsg, at: number): FilesErr
       if (s?.request?.state === "created") return null;
       return staleEpoch(s, lease.sessionId);
     }
+    case "lease.revoke": {
+      const s = ss.get(String(sent["sessionId"]));
+      const l = s?.lease;
+      if (s != null && l?.revoke != null && l.epoch === sent["epoch"] && l.revoke.when === sent["when"]) {
+        l.revoke.heardAt = at;
+        ss.touch(s, at);
+      }
+      return null;
+    }
     case "session.prompt": {
       const s = ss.get(String(sent["sessionId"]));
       const promptId = (sent["prompt"] as { promptId?: string }).promptId;
@@ -545,9 +561,11 @@ export function onRefused(ss: Sessions, c: Conn, sent: OutMsg, error: { code?: u
     const lease = sent["lease"] as Lease;
     const s = ss.get(lease.sessionId);
     if (s?.lease?.epoch !== lease.epoch || s.lease.status !== "granted") return;
+    const stale = error.code === "stale_epoch";
+    if (!stale) s.nextGrantReason = null; // an answer to the grant, like its ack
     ss.withdrawGrant(s, at, false);
     // modes.md §5.4 (D-404): the device ended that epoch already. The next one is above all it knows, and goes out now.
-    if (error.code !== "stale_epoch") return;
+    if (!stale) return;
     const current = isRecord(error.details) ? error.details["currentEpoch"] : undefined;
     if (typeof current === "number" && Number.isSafeInteger(current)) s.epoch = Math.max(s.epoch, current);
     ss.touch(s, at);

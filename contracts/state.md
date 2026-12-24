@@ -733,49 +733,57 @@ A remote change whose write fails never makes a device ask the router for the sa
 - **Nothing forgotten.** A retry of waiting changes that ends early (the router away, a caller that gave up) keeps
   every change it did not get to; AppliedSeq never passes one of them.
 
-### 8.2 Edits after an involuntary lease loss (CR-7, D-407)
+### 8.2 Edits after an involuntary lease loss (CR-7, D-407, D-450)
 
 Space files are not epoch-fenced. When a device loses a session lease involuntarily (expiry, self-fence, superseded)
-while a turn runs, what the agent writes after the last acknowledged renew (`lastAck`) belongs to a run that no longer
-has the session: it becomes conflict copies, and the next holder's versions stay current. What a person changes is an
-ordinary edit, in the same folder and offline too. Time tells the two apart: the lost run is over once its agent is
-gone. `Syncer.OnLeaseLost(spaceId, cwd, lastAck, until)` reports the loss (modes.md §5.5 says when):
+while a turn runs, what the agent writes after the last acknowledged renew (`lastAck`) belongs to a run that may no
+longer have the session. If another device had the session since, the run's late changes become conflict copies, and
+that device's versions stay current. If none had it, they are the only version there is and go up like any edit
+(D-450): so it is after a sleep or a lost connection, since nothing moves a session by itself. What a person changes is
+an ordinary edit in both cases, in the same folder and offline too. Time tells the two apart: the lost run is over once
+its agent is gone. `Syncer.OnLeaseLost({sessionId, epoch, spaceId, cwd, lastAck, until})` reports the loss, and
+`Syncer.SettleLoss(sessionId, epoch, kept)` says whether the session stayed here (modes.md §5.5 says when):
 
-1. **`until` is zero: the agent may still write.** Until step 3 is done the device commits nothing below the session's
-   cwd, nor for the cwd itself (a delete of a folder above it waits too). It renames, restores and deletes nothing there
-   either, so the folder stays as it is, also while the router is away. Remote changes there wait as well, and hold the
-   applied position. A folder that moved (§4.1) from or to a place in or above the cwd is not named yet.
+1. **`until` is zero: the agent may still write.** Until step 3 or 4 is done the device commits nothing below the
+   session's cwd, nor for the cwd itself (a delete of a folder above it waits too). It renames, restores and deletes
+   nothing there either, so the folder stays as it is, also while the router is away. Remote changes there wait as well,
+   and hold the applied position. A folder that moved (§4.1) from or to a place in or above the cwd is not named yet.
 2. **`until` is set: the agent was gone then.** The device scans the folder at once, which ends a background round that
    runs, and notes which files that it knows are missing: those deletes are the lost run's, unless the file watcher
    reported them by `lastAck` already. It also notes the known folders in whose place another one is since `lastAck`:
    the lost run put it there. A loss that comes with `until` right away starts here.
-3. **Once the router answers, after the pull:** each change below the cwd that was made after `lastAck` and up to
-   `until` becomes a conflict copy, each delete noted in step 2 is undone, and warning `lease_lost_edits {spaceId, cwd,
-   paths}` names them. The mtime tells when a file was written. A file that is older but new at its path was moved
-   there: the change time of the file, or of a new folder above it, tells when. The device puts the router's versions
-   in place at once. Everything else is ordinary and goes up: an edit or a new file after `until`, a delete after
-   step 2.
+3. **`kept` is true: no other device had the session since.** The loss is over at once, also while the agent still
+   stops. Everything in the folder is ordinary and goes up, with its deletes and moves: nothing is copied or undone, and
+   there is no warning. A report of the same lease that comes later changes nothing.
+4. **`kept` is false: another device had it, or nobody can tell.** Once the agent is gone, after a pull: each change
+   below the cwd that was made after `lastAck` and up to `until` becomes a conflict copy, each delete noted in step 2 is
+   undone, and warning `lease_lost_edits {spaceId, cwd, paths}` names them. The mtime tells when a file was written. A
+   file that is older but new at its path was moved there: the change time of the file, or of a new folder above it,
+   tells when. The device puts the router's versions in place at once. Everything else is ordinary and goes up: an edit
+   or a new file after `until`, a delete after step 2.
 
-A loss is kept with the device's sync state, so a restarted device goes on with it. One that was killed while it undid
-the run knows the conflict copies it made by their names: it copies none of them again, and puts back what they are
-copies of. One without `until` ends at the start of the new process, since the agent ended with the old one. Voluntary
-releases (handoff.md §2.1) commit normally before the release. A device fences every overdue lease before it commits
-space changes (modes.md §5.5).
+A loss is kept with the device's sync state, with its session and epoch, so a restarted device goes on with it and asks
+again who had the session. One that was killed while it undid the run knows the conflict copies it made by their names:
+it copies none of them again, and puts back what they are copies of. One without `until` ends at the start of the new
+process, since the agent ended with the old one. One that names no session, as an older program kept it, counts as step
+4. Voluntary releases (handoff.md §2.1) commit normally before the release. A device fences every overdue lease before
+it commits space changes (modes.md §5.5).
 
-**Folders that moved** (§4.1). What the lost run did to folders is undone like its deletes, since the next holder works
-at the old place. A folder that it renamed or moved is back there and keeps its project. What lies at the new place is
-the run's copy: its files below the cwd are conflict copies, and a repository in it is a project of its own. Another
-folder that the run put in the place of a known one counts as that one: what was in it comes back, and the run's files
-are conflict copies. Two moves are ordinary, and the project goes along: one that a person made after `until`, and one
-into the cwd from outside of it, of whose files only those that the run wrote are conflict copies. Where a person moved
-a folder to a place that the run had emptied or replaced, nothing of the one before it comes back in between its files.
+**Folders that moved** (§4.1). In step 4, what the lost run did to folders is undone like its deletes, since the other
+device worked at the old place. A folder that it renamed or moved is back there and keeps its project. What lies at the
+new place is the run's copy: its files below the cwd are conflict copies, and a repository in it is a project of its
+own. Another folder that the run put in the place of a known one counts as that one: what was in it comes back, and the
+run's files are conflict copies. Two moves are ordinary, and the project goes along: one that a person made after
+`until`, and one into the cwd from outside of it, of whose files only those that the run wrote are conflict copies.
+Where a person moved a folder to a place that the run had emptied or replaced, nothing of the one before it comes back
+in between its files.
 
-**A repository is judged as one.** Inside `.git` the §12 rules apply instead of conflict copies. When git wrote `HEAD`,
-the index or the checked out branch after `until`, the person went on with git, and his commits build on what the lost
-run committed. Then nothing of that `.git` is taken back, and no file whose content the index names, nor the old name of
-one that it has under another: put back, they would be changes that undo the run's commits. The same holds for the files
-of a repository whose `.git` is above the session's cwd, since nothing there is taken back. A repository that the run
-moved is judged where it is now; its old place comes back all the same.
+**A repository is judged as one**, in step 4 too. Inside `.git` the §12 rules apply instead of conflict copies. When git
+wrote `HEAD`, the index or the checked out branch after `until`, the person went on with git, and his commits build on
+what the lost run committed. Then nothing of that `.git` is taken back, and no file whose content the index names, nor
+the old name of one that it has under another: put back, they would be changes that undo the run's commits. The same
+holds for the files of a repository whose `.git` is above the session's cwd, since nothing there is taken back. A
+repository that the run moved is judged where it is now; its old place comes back all the same.
 
 **What a disk forgot, or a drive took along** (§9), was not deleted by the run, and a look during which a drive went or
 came says nothing. In a folder that is filled again no path has a record yet. There the router's versions that wait for
@@ -790,12 +798,12 @@ more: then nothing new in its folder is set aside, and on a laptop nothing new t
 The lines that the run added stay in force on a laptop, as its own copy, until that review, since a secret that the run
 wrote may stay only because of them. A rule file in a folder that only the run has stays in its place.
 
-Six limits. A file that the lost run changed before `until` and a person after it goes up as the person's edit; one that
-he only moved is still the run's, a conflict copy at its new path. A program that the agent left running writes ordinary
-edits after `until`. The seam carries no session id, so what a second session in the same folder writes up to `until`
-counts as the lost run's. A delete by the lost run is undone also where it was committed, so the file is there again,
-untracked. What the run did on a drive that is away while the loss is handled counts as a person's when the drive is
-back. A server has no own copy of a rule file: what only the run's rules kept there goes up once they are undone.
+Six limits of step 4. A file that the lost run changed before `until` and a person after it goes up as the person's
+edit; one that he only moved is still the run's, a conflict copy at its new path. A program that the agent left running
+writes ordinary edits after `until`. Time cannot tell two sessions in one folder apart: what the second one writes up to
+`until` counts as the lost run's. A delete by the lost run is undone also where it was committed, so the file is there
+again, untracked. What the run did on a drive that is away while the loss is handled counts as a person's when the drive
+is back. A server has no own copy of a rule file: what only the run's rules kept there goes up once they are undone.
 
 ## 9. Mass-delete guard
 
@@ -1315,7 +1323,8 @@ the files it misses (§13.6).
 
 A commit touching `sessions/<sid>/**` must carry `epochs[<sid>]` = the session's current epoch, and the committing
 device must be the lease holder, or — while no lease is held — the last holder (`lastHolderDeviceId`). Otherwise
-`409 stale_epoch` `{sessionId, currentEpoch, holderDeviceId}`. The device then:
+`409 stale_epoch` `{sessionId, currentEpoch, holderDeviceId}`, which also names a device that has not taken its grant
+yet. The device then:
 
 1. commits its divergent files to `conflicts/sessions/<sid>/<deviceName>-<UTC YYYYMMDDTHHMMSSZ>/<path under sessions/<sid>/>`
    (no epoch needed; `<deviceName>` is the name in the device's latest `welcome`, also while it is disconnected,
@@ -1325,7 +1334,8 @@ device must be the lease holder, or — while no lease is held — the last hold
 
 A device commits a session file only when its local copy differs from the copy it last synced. A local copy equal to
 that copy while the stored version has moved on (another holder continued the session) has nothing to upload: the
-device materializes the newer version (§13.3) and makes no conflict branch.
+device materializes the newer version (§13.3) and makes no conflict branch. Nor does it make one when the refusal comes
+since the device itself has the session again under a newer epoch: its files go up under that one (D-450).
 
 ### 13.5 Config-class filters (D-138, D-139)
 
@@ -1819,10 +1829,10 @@ Every session belongs to one project: `projectId` of its summary (stream.md §7.
 
 **A session whose folder moved** (D-387). Claude keeps a session under the folder it ran in, so a session stays at the
 old path when its project moves. While its `cwd` is not in the index and its project has moved away from there, a prompt
-is refused with `409 folder_moved {projectId, from, to}` (files-api.md §10.6): its agent would start in an empty folder
-at the old path. `from` and `to` are the former and the present root of the project. A folder project that lies in a
-repository now (§17.1) counts here itself: they are its own, and `projectId` is the repository, as in the session's
-summary.
+is refused with `409 folder_moved {projectId, from, to}` (files-api.md §10.6), and so is a pick of another device
+(§10.7 there): its agent would start in an empty folder at the old path. `from` and `to` are the former and the present
+root of the project. A folder project that lies in a repository now (§17.1) counts here itself: they are its own, and
+`projectId` is the repository, as in the session's summary.
 
 ### 17.5 The list
 

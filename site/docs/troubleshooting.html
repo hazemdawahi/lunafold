@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=ba689a7243" defer></script>
+  <script src="/docs/docs.js?v=7cffeedabf" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -105,14 +105,15 @@ Open a new terminal, or use <code>~/.lunafold/bin/lunafold</code>.</p>
 <div class="docs-code docs-one"><pre tabindex="0"><code class="language-sh">lunafold doctor
 </code></pre><button class="docs-copy" type="button">Copy</button></div>
 <h2 id="a-session-is-paused">A session is paused <a class="docs-anchor" href="#a-session-is-paused" aria-label="Link to this heading">#</a></h2>
-<p>The web app says why. Fix the cause, then tap <strong>Retry</strong>.</p>
+<p>The web app says why. Fix the cause. If you see <strong>Retry</strong>, tap it.</p>
 <div class="docs-table">
 <table>
 <thead>
 <tr><th>The web app says</th><th>Do this</th></tr>
 </thead>
 <tbody>
-<tr><td>&quot;Your own machine is not connected.&quot;</td><td>Check your server, as below</td></tr>
+<tr><td>&quot;Your laptop is asleep or offline.&quot;</td><td>Open it: the session goes on by itself</td></tr>
+<tr><td>&quot;The cloud machine is off or not connected.&quot;</td><td>Check your server, as below</td></tr>
 <tr><td>&quot;Claude is not signed in&quot; or &quot;Claude could not sign in&quot; on this session&#39;s machine</td><td>For a server, run <code class="docs-wrap">lunafold agent login claude <span>--on</span> user@host</code> on your computer. On a computer, run <code>claude</code> there</td></tr>
 <tr><td>&quot;Anthropic refused the API key on this session&#39;s machine.&quot;</td><td>Run <code class="docs-wrap">lunafold agent auth set <span>--ssh</span> user@host <span>--now</span></code> on your computer, and paste a new key</td></tr>
 <tr><td>&quot;Today&#39;s cloud budget is used up&quot;</td><td>Wait until midnight UTC, or raise <strong>API spend</strong> in the web app&#39;s settings</td></tr>

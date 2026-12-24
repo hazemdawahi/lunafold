@@ -63,7 +63,7 @@ Options:
   --worker-name <name>   the hub's name in your account
   --domain <host>        the hub's address on a domain of yours in that account
   --storage r2|s3        how the hub reaches R2: directly (default), or its S3 API
-  --machine fly|own|none where sessions go on while this computer sleeps
+  --machine fly|own|none a machine you can move sessions to
   --fly-plan free|paid   your Fly plan
   --region <code>        the Fly region (default: the nearest)
   --own-host <ssh host>  your own server, over SSH

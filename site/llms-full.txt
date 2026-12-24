@@ -24,6 +24,7 @@ and never print a secret.
   works now.
 - [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md) says what runs today, and what doesn't. Read it before you tell a person to
   run anything.
+- Nothing moves a session by itself. One on a sleeping computer waits, and goes on when the computer wakes.
 - Every page is also Markdown at its address plus `.md`, and the code is the last word.
 
 ## Run freely
@@ -311,9 +312,9 @@ node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app --machine none
 ## How it works today
 
 - Start Claude with `lunafold claude` in your folder, so it can move. On a server, its Auto mode becomes Accept edits.
-- By default (`lunafold mode auto`) a running session moves to your server when your Mac sleeps. An idle one stays.
-- Back at your Mac, tap **Switch to laptop** in the web app or run `lunafold bring-back <sessionId>`. Not in Cloud mode.
-- `lunafold mode laptop` keeps sessions on your Mac, `lunafold mode cloud` on your server. The web app can switch too.
+- Your Mac's sessions wait while it sleeps, and go on when it wakes. The web app can't move one to your server yet.
+- `lunafold mode cloud` makes the web app start new sessions on your server, `lunafold mode laptop` on your Mac.
+- To bring a session to your Mac, tap **Switch to laptop** in the web app, or run `lunafold bring-back <sessionId>`.
 - Your phone can't send prompts to a session that's open in a terminal. A question waits 1 hour for your answer.
 - What Claude runs in the background ends soon after its reply. A command with a log file and `&` at its end goes on.
 - On your server, ask Claude to install what the project needs, such as `node_modules/`. It can't install system packages.
@@ -957,11 +958,12 @@ lunafold doctor
 
 ## A session is paused
 
-The web app says why. Fix the cause, then tap **Retry**.
+The web app says why. Fix the cause. If you see **Retry**, tap it.
 
 | The web app says | Do this |
 | --- | --- |
-| "Your own machine is not connected." | Check your server, as below |
+| "Your laptop is asleep or offline." | Open it: the session goes on by itself |
+| "The cloud machine is off or not connected." | Check your server, as below |
 | "Claude is not signed in" or "Claude could not sign in" on this session's machine | For a server, run `lunafold agent login claude --on user@host` on your computer. On a computer, run `claude` there |
 | "Anthropic refused the API key on this session's machine." | Run `lunafold agent auth set --ssh user@host --now` on your computer, and paste a new key |
 | "Today's cloud budget is used up" | Wait until midnight UTC, or raise **API spend** in the web app's settings |

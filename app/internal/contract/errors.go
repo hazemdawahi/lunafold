@@ -39,6 +39,7 @@ const (
 	CodeOpenInTerminal              ErrorCode = "open_in_terminal"
 	CodeQueueFull                   ErrorCode = "queue_full"
 	CodeLaptopNotPresent            ErrorCode = "laptop_not_present"
+	CodeMachineUnavailable          ErrorCode = "machine_unavailable"
 	CodeStateUnavailable            ErrorCode = "state_unavailable"
 	CodeMachineNotConfigured        ErrorCode = "machine_not_configured"
 	CodeMachineAlwaysOn             ErrorCode = "machine_always_on"
@@ -141,6 +142,7 @@ var ErrorCodes = map[ErrorCode]ErrorInfo{
 	CodeFolderMoved:                 {409, false},
 	CodeQueueFull:                   {409, false},
 	CodeLaptopNotPresent:            {409, true},
+	CodeMachineUnavailable:          {409, true},
 	CodeStateUnavailable:            {409, true},
 	CodeMachineNotConfigured:        {409, false},
 	CodeMachineAlwaysOn:             {409, false},

@@ -225,6 +225,8 @@ type Loss struct {
 	Runner contract.RunnerKind
 	// LastAck is the wall time of the lease's last ok renew or grant ack (Syncer.OnLeaseLost).
 	LastAck time.Time
+	// Replaced: by LoseAll. The router's word on who had the session since does not count (D-450).
+	Replaced bool
 }
 
 // OnLoss calls fn for every self-fence and every involuntary loss before any watcher hears of it
@@ -568,7 +570,9 @@ func (m *Manager) LoseAll() {
 	var lost []*loss
 	m.mu.Lock()
 	for sid, e := range m.leases {
-		lost = append(lost, m.endLocked(sid, e, contract.LeaseChangeLost))
+		l := m.endLocked(sid, e, contract.LeaseChangeLost)
+		l.Replaced = true
+		lost = append(lost, l)
 	}
 	if len(lost) > 0 {
 		m.saveLocked()

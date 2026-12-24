@@ -36,9 +36,9 @@ node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app --machine none
 ## How it works today
 
 - Start Claude with `lunafold claude` in your folder, so it can move. On a server, its Auto mode becomes Accept edits.
-- By default (`lunafold mode auto`) a running session moves to your server when your Mac sleeps. An idle one stays.
-- Back at your Mac, tap **Switch to laptop** in the web app or run `lunafold bring-back <sessionId>`. Not in Cloud mode.
-- `lunafold mode laptop` keeps sessions on your Mac, `lunafold mode cloud` on your server. The web app can switch too.
+- Your Mac's sessions wait while it sleeps, and go on when it wakes. The web app can't move one to your server yet.
+- `lunafold mode cloud` makes the web app start new sessions on your server, `lunafold mode laptop` on your Mac.
+- To bring a session to your Mac, tap **Switch to laptop** in the web app, or run `lunafold bring-back <sessionId>`.
 - Your phone can't send prompts to a session that's open in a terminal. A question waits 1 hour for your answer.
 - What Claude runs in the background ends soon after its reply. A command with a log file and `&` at its end goes on.
 - On your server, ask Claude to install what the project needs, such as `node_modules/`. It can't install system packages.

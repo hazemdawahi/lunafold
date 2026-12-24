@@ -5,8 +5,9 @@
 // was given back, and a laptop that lost power in such a turn left the router, and the machine that continued, with
 // the conversation as of the first sleep. Since D-146 a lease right after the laptop's own needs no preparation.
 //
-// T2 is a terminal's reply that a network cut leaves without its lease, beside one from the phone (state.md §8.2, D-407,
-// D-408): the file sync takes the late files of both for conflict copies and what a person does then for his own.
+// T2 is a terminal's reply that a network cut leaves without its lease, beside two from the phone (state.md §8.2, D-407,
+// D-408): once the owner continued a session on the machine, the file sync takes its late files for conflict copies and
+// what a person does then for his own. Of the session that waited for the laptop, nothing becomes a copy (D-450).
 //
 // Both tests play the terminal themselves, as the real Claude Code does it (claude-state.md §3, §4; agents.md §4.1): it
 // writes the live-session registry file with its own pid, calls `lunafold hook <Event>` as its child (the hook's
@@ -19,12 +20,12 @@ import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Laptop } from "../src/instances.ts";
 import { harnessEnv } from "../src/paths.ts";
-import { agentText, CONFLICT_COPY, findTranscript, sha256, step } from "../src/scenario.ts";
+import { agentText, CONFLICT_COPY, continueOnMachine, findTranscript, sha256, step } from "../src/scenario.ts";
 import { startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
 import { killLaptop } from "./lib/power-faults.ts";
-import { EXPIRY_MS, HANDOFF_MS, laptopPresent, machineUp, makeWorld, sameUnder, setMode, settled, summary, SYNC_MS, warnings } from "./lib/power-world.ts";
+import { EXPIRY_MS, HANDOFF_MS, laptopPresent, machineUp, makeWorld, sameUnder, settled, summary, SYNC_MS, warnings } from "./lib/power-world.ts";
 import { agentsOf } from "./lib/sessions-faults.ts";
 
 const env = harnessEnv();
@@ -110,48 +111,60 @@ class Terminal {
 describe.skipIf(gate.binaries === null)("chaos terminal: a plain claude in a terminal of the laptop", () => {
   const stack = useStack(() => startStack({ env, binaries: gate.binaries }));
 
-  it("T2 the network is gone past the lease in the middle of a terminal's reply and of one from the phone: their late files are conflict copies, a person's edits are not", async () => {
+  it("T2 the network is gone past the lease in the middle of a terminal's reply and of two from the phone: the late files of those the machine went on with are conflict copies, a person's edits and the third one's are not", async () => {
     const w = await makeWorld(stack());
     const { laptop, phone } = w;
-    const dirs = ["t2-terminal", "t2-phone"];
+    const fromPhone = ["t2-phone", "t2-waits"];
+    const dirs = ["t2-terminal", ...fromPhone];
     const at = (dir: string, name: string) => join(laptop.spacePath, dir, name);
     for (const dir of dirs) {
       mkdirSync(join(laptop.spacePath, dir));
       for (const name of ["edited.txt", "deleted.txt"]) writeFileSync(at(dir, name), "before\n");
     }
     await machineUp(w);
-    await setMode(w, "auto");
     await laptopPresent(w);
     for (const dir of dirs) await sameUnder(w, dir);
     const t = new Terminal(laptop, gate.binaries!.lunafold, "t2-terminal");
     try {
-      const sid = await step("two replies run on the laptop, one of them in a terminal", "agents.md §4.1 hooks; router prompt delivery", async () => {
+      const [sid, waits] = await step("three replies run on the laptop, one of them in a terminal", "agents.md §4.1 hooks; router prompt delivery", async () => {
         await t.start();
         await t.turn("build it", "working on it", false);
-        const { requestId } = await phone.createSession(w.s.space.spaceId, "fake:write first.txt first\nfake:sleep 25000\nfake:write late.txt late\nfake:sleep 120000", "t2-phone");
-        await waitFor("the phone's reply wrote its first file", () => (existsSync(at("t2-phone", "first.txt")) ? true : undefined), { timeoutMs: 60_000, intervalMs: 50 });
-        await sameUnder(w, "t2-phone");
-        return (await phone.sessionRequest(requestId)).sessionId!;
-      });
-      await step("the network goes, both write one more file, and the leases run out", "modes.md §5.5 (self-fence); test hook network", async () => {
+        await waitFor("the hub has the terminal's conversation: the machine can go on with it without the laptop", async (seen) => {
+          const ss = await phone.session(t.sid) as { stateSync?: string };
+          seen.value = ss;
+          return ss.stateSync !== undefined && ss.stateSync !== "metadata" ? true : undefined;
+        }, { timeoutMs: SYNC_MS });
+        const requests = [];
+        for (const dir of fromPhone) requests.push(await phone.createSession(w.s.space.spaceId, "fake:write first.txt first\nfake:sleep 25000\nfake:write late.txt late\nfake:sleep 120000", dir));
+        for (const dir of fromPhone) {
+          await waitFor(`the reply in ${dir} wrote its first file`, () => (existsSync(at(dir, "first.txt")) ? true : undefined), { timeoutMs: 60_000, intervalMs: 50 });
+          await sameUnder(w, dir);
+        }
+        return Promise.all(requests.map(async (r) => (await phone.sessionRequest(r.requestId)).sessionId!));
+      }) as [string, string];
+      await step("the network goes, each writes one more file, and the leases run out", "modes.md §5.5 (self-fence); test hook network", async () => {
         await laptop.control.network(false);
-        expect(existsSync(at("t2-phone", "late.txt")), "the late file comes after the cut").toBe(false);
+        for (const dir of fromPhone) expect(existsSync(at(dir, "late.txt")), "the late file comes after the cut").toBe(false);
         await sleep(1000);
         writeFileSync(at("t2-terminal", "late.txt"), "late");
         await waitFor("the laptop stopped its agent", () => (agentsOf(laptop.daemon).length === 0 ? true : undefined), { timeoutMs: 90_000 });
         await sleep(8000); // a terminal's reply that nobody can interrupt counts as over acpCancelWaitMs later
       });
-      await step("a person goes on by hand while the machine takes the phone's session", "handoff.md §4", async () => {
+      await step("a person goes on by hand and continues two of the sessions on the machine", "handoff.md §4; modes.md §4.1 (run-on, D-452)", async () => {
         for (const dir of dirs) {
+          expect(readFileSync(at(dir, "late.txt"), "utf8")).toBe("late");
           for (const name of ["edited.txt", "new.txt"]) writeFileSync(at(dir, name), "by hand\n");
           rmSync(at(dir, "deleted.txt"));
         }
-        await settled(w, sid, "cloud", EXPIRY_MS + HANDOFF_MS);
+        for (const id of [sid, t.sid]) await continueOnMachine(phone, id, w.machineId, EXPIRY_MS);
+        for (const id of [sid, t.sid]) await settled(w, id, "cloud", HANDOFF_MS);
+        const left = await summary(w, waits);
+        expect([left.state, left.pausedReason, left.where], "the third one waits for the laptop").toEqual(["paused", "laptop_away", "laptop"]);
       });
-      await step("back online: the person's changes are everywhere, each late file is one conflict copy", "state.md §8.2 (D-407, D-408)", async () => {
+      await step("back online: the person's changes are everywhere, each late file of the two is one conflict copy", "state.md §8.2 (D-407, D-408)", async () => {
         await laptop.control.network(true);
         await laptop.waitConnected();
-        for (const dir of dirs) {
+        for (const dir of ["t2-terminal", "t2-phone"]) {
           await waitFor(`the laptop names the late file of ${dir}`, async (seen) => {
             seen.value = (await warnings(w)).filter((x) => x.code === "lease_lost_edits");
             return (seen.value as { details?: { cwd?: string } }[]).find((x) => x.details?.cwd === dir);
@@ -166,19 +179,28 @@ describe.skipIf(gate.binaries === null)("chaos terminal: a plain claude in a ter
           expect(files.get(`${dir}/edited.txt`)).toBe(sha256("by hand\n"));
         }
       });
+      await step("the third one goes on on the laptop, and its late file is a file like any other", "modes.md §1, §5.5 (D-450)", async () => {
+        await settled(w, waits, "laptop");
+        const files = await waitFor("its files are everywhere", async () => {
+          const f = await sameUnder(w, "t2-waits");
+          return f.has("t2-waits/late.txt") && f.has("t2-waits/new.txt") && !f.has("t2-waits/deleted.txt") ? f : undefined;
+        }, { timeoutMs: SYNC_MS });
+        expect([...files].sort()).toEqual([["edited", "by hand\n"], ["first", "first"], ["late", "late"], ["new", "by hand\n"]].map(([name, text]) => [`t2-waits/${name}.txt`, sha256(text!)]));
+        const told = (await warnings(w)).filter((x) => x.code === "lease_lost_edits") as { details?: { cwd?: string } }[];
+        expect(told.filter((x) => x.details?.cwd === "t2-waits"), "and no warning").toEqual([]);
+      });
     } finally {
       t.close();
       await laptop.control.network(true);
     }
   });
 
-  it("T3 a terminal session after one sleep, then power loss mid-turn: the machine continues with every turn", async () => {
+  it("T3 a terminal session after one sleep, then power loss mid-turn: after one Continue the machine goes on with every turn", async () => {
     const bin = gate.binaries;
     if (bin === null) throw new Error("no binaries");
     const w = await makeWorld(stack());
     const { laptop, phone } = w;
     await machineUp(w);
-    await setMode(w, "auto");
     await laptopPresent(w);
     const t = new Terminal(laptop, bin.lunafold);
     const first = `first turn ${randomUUID().slice(0, 8)}`;
@@ -231,7 +253,8 @@ describe.skipIf(gate.binaries === null)("chaos terminal: a plain claude in a ter
         t.close();
       });
 
-      await step("the machine continues, and its conversation holds both terminal turns", "modes.md §5 (lease expiry, continuation); handoff.md §2.2 A2, A3", async () => {
+      await step("the session waits for the laptop; after one Continue the machine goes on, and its conversation holds both terminal turns", "modes.md §4.1 (run-on, D-452), §5 (lease expiry, continuation); handoff.md §2.2 A2, A3", async () => {
+        await continueOnMachine(phone, t.sid, w.machineId);
         await waitFor("the session continued on the machine", async (seen) => {
           const ss = await summary(w, t.sid);
           seen.value = ss;

@@ -78,7 +78,7 @@ func commands() map[string]command {
 		"daemon":     {"daemon [start [--quiet]|stop]", runDaemon},
 		"runner":     {"runner [health]", runRunner},
 		"status":     {"status [--watch] [--json]", runStatus},
-		"mode":       {"mode [auto|laptop|cloud]", runMode},
+		"mode":       {"mode [laptop|cloud]", runMode},
 		"machine":    {"machine [status|start|stop|size [small|medium|large]] [--yes] [--json]", runMachine},
 		"machines":   {"machines [--json]", runMachines},
 		"sessions":   {"sessions [--json]", runSessions},

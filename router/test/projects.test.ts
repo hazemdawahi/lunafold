@@ -13,7 +13,7 @@ import { joinPath, nameOf, parentOf } from "../src/control/files/tree.ts";
 import { DAY_MS, HOUR_MS, setClock } from "../src/lib/clock.ts";
 import { sha256Hex } from "../src/lib/crypto.ts";
 import { blobStore, setBlobStoreForTests } from "../src/lib/store.ts";
-import { bootstrap, call, device, fails, key, ok, sleep, stepUp, viewer, webLogin, type Deployment, type Json, type Peer, type Web, type Who } from "./helpers/client.ts";
+import { bootstrap, call, device, fails, key, ok, runOn, sleep, stepUp, viewer, webLogin, type Deployment, type Json, type Peer, type Web, type Who } from "./helpers/client.ts";
 import { Computer, type Op } from "./helpers/computer.ts";
 
 const clock = { t: Date.now() };
@@ -654,6 +654,43 @@ describe("the folder of a session (state.md §17.4)", () => {
     dev.c.mkdir("app/src");
     await dev.sync();
     await ok(prompt(s), 202);
+  });
+
+  it("refuses to take a session to another device once its project moved away, and changes nothing (D-452)", async () => {
+    const dev = await Linked.open();
+    dev.c.repo("app");
+    await dev.sync();
+    const [here, there] = [await dev.claude("app"), await dev.claude("app")];
+    const projectId = await dev.id("app");
+    const first = dep.laptop.device.deviceId;
+    const [other, token] = await withApp(async (app) => {
+      const { deviceId } = app.devices.create("laptop", "Studio PC", clock.t);
+      return [deviceId, await app.auth.issueDeviceToken(deviceId, clock.t)];
+    });
+    const { peer: studio } = await device(token!, "laptop");
+    await withApp((app) => {
+      for (const id of [here, there]) {
+        const s = app.sessions.get(id)!;
+        s.stateSync = "full"; // each can go on on both
+        app.sessions.put(s, app.devices.get(id === there ? other! : first)!);
+        app.sessions.touch(s, clock.t);
+      }
+    });
+    const placed = () => withApp((app) => [here, there].map((id) => app.sessions.place(app.sessions.get(id)!)?.deviceId));
+    dev.c.mv("app", "app2");
+    await dev.sync();
+    for (const [id, deviceId] of [[here, other!], [there, first]] as const) {
+      expect((await fails(runOn(web, id, deviceId), 409, "folder_moved")).details).toEqual({ projectId, from: "app", to: "app2" });
+    }
+    // Where it is, it may stay: that is no other folder for its agent.
+    expect(await ok(call("POST", `/v1/sessions/${here}/bring-back`, { cookie: web.cookie }, {}))).toEqual({ changed: false });
+    expect(await ok(runOn(web, there, other!))).toEqual({ changed: false });
+    expect(await placed()).toEqual([first, other]);
+    dev.c.repo("app");
+    await dev.sync();
+    await ok(runOn(web, there, first), 202);
+    expect(await placed()).toEqual([first, first]);
+    studio.close();
   });
 
   it("keeps a project that is gone in the list while a session that is not archived belongs to it", async () => {

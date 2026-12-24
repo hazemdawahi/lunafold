@@ -301,7 +301,7 @@ func New(cfg Config) (*Node, error) {
 		StateDir: cfg.StateDir, Spaces: cfg.Spaces, SpawnOptions: n.spawnOptions, Prepare: cfg.Prepare, SpaceCheck: cfg.SpaceCheck,
 		RemoteModes: cfg.RemoteModes, Covers: n.covers, YesUnknown: n.yesUnknown,
 		Settings: n.Settings, SetOnline: n.WS.SetOnline, Storage: n.Storage, HolderOf: n.holderOf,
-		Sessions: n.API.ListSessions, OwnerIdle: cfg.OwnerIdle, Warnings: cfg.Warnings, AgentWarnings: cfg.AgentWarnings, Timing: cfg.Timing,
+		Sessions: n.API.ListSessions, Session: n.API.Session, OwnerIdle: cfg.OwnerIdle, Warnings: cfg.Warnings, AgentWarnings: cfg.AgentWarnings, Timing: cfg.Timing,
 		Hints: cfg.Hints, Hardware: n.hardware.Load, DiskFree: func() *int64 { return hardware.FreeDisk(n.diskFolder()) }})
 	n.WS.Handle(contract.TypeSettingsChanged, n.onSettingsChanged)
 	if changed := cfg.OnValuesChanged; changed != nil {
@@ -355,7 +355,7 @@ func wrap(what string, err error) error {
 }
 
 func defaultSettings() contract.Settings {
-	return contract.Settings{Mode: contract.ModeAuto, PathMode: contract.PathModeMirror,
+	return contract.Settings{Mode: contract.ModeLaptop, PathMode: contract.PathModeMirror,
 		AwaitingInputMaxS: contract.AwaitingInputMaxS, TurnMaxDurationS: contract.TurnMaxDurationS}
 }
 

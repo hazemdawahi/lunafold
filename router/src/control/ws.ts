@@ -204,29 +204,15 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
       if (reason !== "system_sleep" && reason !== "shutdown" && reason !== "user") throw badMessage("reason");
       app.run(() => {
         if (d.kind === "machine") {
-          if (reason === "shutdown" && isTheMachine(app, d)) {
-            // modes.md §4.1, §8 (D-129): only the idle exit, sent while the machine is ready, is the machine stopping
-            // by itself. The runner sends the same message at every SIGTERM: during a drain or stop the router started
-            // (the owner's stop or resize) and at an own machine's restart; those end no stay.
-            const idleExit = !app.machine.isOwn() && app.machine.state(at) === "ready";
-            app.machine.onRunnerShutdown(at);
-            if (idleExit) {
-              // Every stay ends; a session open in a `lunafold claude` terminal on the awake home laptop comes back
-              // into it (returnToTerminal).
-              ss.endStays(at);
-              ss.evaluateAll(at);
-            }
-          }
+          // The idle exit, or the runner's SIGTERM: its sessions keep their place (modes.md §8).
+          if (reason === "shutdown" && isTheMachine(app, d)) app.machine.onRunnerShutdown(at);
           return;
         }
         d.awake = false;
         d.ownerActive = false;
         d.sleepDeadline = sleepDeadline(at, m["flushBudgetMs"]);
         app.devices.save(d);
-        const busy = onSleeping(ss, d, at);
-        if (busy) app.notify.cut(d.deviceId, at + DEFAULTS.notifySleepAfterMs, at);
-        // modes.md §8: in auto mode a busy laptop going to sleep pre-starts the machine.
-        if (busy && app.settings().mode === "auto") app.machine.ensureStarted(at);
+        if (onSleeping(ss, d, at)) app.notify.cut(d.deviceId, at + DEFAULTS.notifySleepAfterMs, at);
         ss.evaluateAll(at);
         app.statusChanged();
       });
@@ -267,15 +253,17 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
       app.run(() => deviceStatus(app, d, m["status"], at));
       return;
     case "lease.request":
-      return ack(app, ws, needId(id), app.run(() => onLeaseRequest(ss, c, m, at, app.settings().mode, (hid) => app.devices.get(hid)?.kind ?? null)));
+      return ack(app, ws, needId(id), app.run(() => onLeaseRequest(ss, c, m, at, (hid) => app.devices.get(hid)?.kind ?? null)));
     case "lease.renew":
       return ack(app, ws, needId(id), app.run(() => onRenew(ss, c, m, at)));
     case "lease.release":
       return ack(app, ws, needId(id), app.run(() => {
         const result = onRelease(ss, c, m, at);
-        // push.md §3: a sleep can overtake the first state of a reply, and a server that shuts down says nothing else.
+        // push.md §3: a sleep can overtake the first state of a reply, and a server that shuts down says nothing else. One
+        // that its owner stops or resizes tells him nothing new.
         const { needed, reason } = m["continuation"] as Continuation;
-        const goes = reason === "shutdown" || (reason === "sleep" && !d.awake);
+        const his = isTheMachine(app, d) && app.machine.state(at) === "draining";
+        const goes = (reason === "shutdown" && !his) || (reason === "sleep" && !d.awake);
         if (needed && goes && !("stale" in result)) app.notify.cut(d.deviceId, at + DEFAULTS.notifySleepAfterMs, at);
         return result;
       }));

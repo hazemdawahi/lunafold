@@ -243,6 +243,7 @@ describe("scope matrix (auth.md §12)", () => {
     ["POST", "/v1/sessions/ses_x/prompt", OWNER],
     ["POST", "/v1/sessions/ses_x/cancel", OWNER],
     ["POST", "/v1/sessions/ses_x/bring-back", ["laptop", "web", "admin"]],
+    ["POST", "/v1/sessions/ses_x/run-on", OWNER],
     ["GET", "/v1/passkeys", OWNER],
     ["DELETE", "/v1/passkeys/pk_x", ["web"]],
     ["DELETE", "/v1/owner-yes", OWNER],

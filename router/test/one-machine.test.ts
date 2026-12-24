@@ -11,7 +11,7 @@ import type { Control } from "../src/control/control.ts";
 import { setProviderFactory } from "../src/control/provider.ts";
 import { setClock } from "../src/lib/clock.ts";
 import { sha256Hex } from "../src/lib/crypto.ts";
-import { bootstrap, call, connect, fails, instanceId, key, ok, sleep, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
+import { bootstrap, call, connect, fails, instanceId, key, ok, runOn, sleep, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
 
 const TTL = DEFAULTS.leaseTtlMs;
 /** Three running systems (`hello.bootId`). */
@@ -84,12 +84,13 @@ const registration = (sid: string): Json => ({
 async function runReply(p: Peer, sid: string): Promise<number> {
   await p.request({ type: "session.register", session: registration(sid) });
   const lease = (await p.request({ type: "lease.request", sessionId: sid, kind: "acp", reason: "local_new" })).result.lease;
-  const data = { turnId: sid, promptId: null, source: "terminal", prompt: null };
-  await p.request({ type: "session.events", sessionId: sid, epoch: lease.epoch, events: [{ eventKey: `turn:${sid}`, type: "turn.started", ts: clock.t, contentHash: await sha256Hex(JSON.stringify(data)), data }] });
+  await tells(p, sid, lease.epoch, `turn:${sid}`, "turn.started", { turnId: sid, promptId: null, source: "terminal", prompt: null });
   await p.request({ type: "session.state", sessionId: sid, epoch: lease.epoch, state: "running" });
   expect(await renews(p, sid, lease.epoch)).toBe(true);
   return lease.epoch;
 }
+const tells = async (p: Peer, sid: string, epoch: number, eventKey: string, type: string, data: Json) =>
+  p.request({ type: "session.events", sessionId: sid, epoch, events: [{ eventKey, type, ts: clock.t, contentHash: await sha256Hex(JSON.stringify(data)), data }] });
 const renews = async (p: Peer, sid: string, epoch: number): Promise<boolean> => (await p.request({ type: "lease.renew", leases: [{ sessionId: sid, epoch }] })).result.leases[0].ok;
 const release = (p: Peer, sid: string, epoch: number) =>
   p.request({
@@ -100,7 +101,13 @@ const release = (p: Peer, sid: string, epoch: number) =>
     resumeFrom: { agentSeq: 0, spaceSeqs: {}, transcript: null },
   });
 
-const setMode = (mode: string) => ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode }));
+/** The owner picks where the session runs; a reply that runs elsewhere is cut (modes.md §4.1). */
+const pick = (sid: string, to: "laptop" | "machine") => ok(runOn(web, sid, dep[to].device.deviceId, "now"), 202);
+/** `p` hears that it must stop, so its deadline runs (modes.md §5.6), and hangs: it never says that its agent is gone. */
+async function hangs(p: Peer): Promise<void> {
+  p.send({ type: "ack", replyTo: (await p.next("lease.revoke")).id });
+  await alive(p);
+}
 const session = (sid: string): Promise<Json> => ok(call("GET", `/v1/sessions/${sid}`, { cookie: web.cookie }));
 const prompt = (sid: string) => ok(call("POST", `/v1/sessions/${sid}/prompt`, { cookie: web.cookie }, { idempotencyKey: key(++n), content: [{ type: "text", text: "hi" }] }), 202);
 const warnings = async (code: string): Promise<Json[]> => (await ok(call("GET", "/v1/status", { cookie: web.cookie }))).warnings.filter((w: Json) => w.code === code);
@@ -112,8 +119,8 @@ describe("the next machine waits for the old one (D-401)", () => {
     await runReply(old, sid);
     const from = clock.t;
     await advance(1000);
-    await setMode("cloud"); // on a dead link nobody answers the revoke
-    await old.next("lease.revoke");
+    await pick(sid, "machine");
+    await hangs(old);
     expect(fake.calls).not.toContain("start");
     await advance(DEFAULTS.revokeDeadlineMs);
     expect(await session(sid)).toMatchObject({ state: "handoff", lease: null });
@@ -126,13 +133,27 @@ describe("the next machine waits for the old one (D-401)", () => {
     expect(grantOf(next, sid)).toMatchObject({ lease: { epoch: 2 }, continuation: { needed: true, turnState: "mid_turn" } });
   });
 
+  it("a holder that does not hear of the pick keeps its lease, and nobody waits longer than that", async () => {
+    const sid = nextSid();
+    const { peer: next } = await machine();
+    const { peer: old } = await laptop();
+    await runReply(old, sid);
+    const from = clock.t;
+    await advance(1000);
+    await pick(sid, "machine"); // on a dead link nobody answers the revoke
+    expect(await grantedAfter(next, sid, from, DEFAULTS.revokeDeadlineMs + 5000)).toBeNull();
+    expect(await session(sid)).toMatchObject({ state: "handoff", lease: { holderDeviceId: dep.laptop.device.deviceId } });
+    expect(await grantedAfter(next, sid, from)).toBe(TTL);
+  });
+
   it("the old holder's late release ends the wait", async () => {
     const sid = nextSid();
     const { peer: next } = await machine();
     const { peer: old } = await laptop();
     const epoch = await runReply(old, sid);
     const from = clock.t;
-    await setMode("cloud");
+    await pick(sid, "machine");
+    await hangs(old);
     expect(await grantedAfter(next, sid, from, DEFAULTS.revokeDeadlineMs + 3000)).toBeNull();
     // Only its word about that lease counts.
     expect((await release(old, sid, epoch + 7)).result).toEqual({ stale: true });
@@ -148,10 +169,11 @@ describe("the next machine waits for the old one (D-401)", () => {
     const sid = nextSid();
     const { peer: old } = await laptop();
     const epoch = await runReply(old, sid);
-    await setMode("cloud");
+    await pick(sid, "machine");
+    await hangs(old);
     await advance(DEFAULTS.revokeDeadlineMs);
     expect((await session(sid)).lease).toBeNull();
-    await setMode("laptop");
+    await pick(sid, "laptop");
     await alive(old);
     expect(grantOf(old, sid)).toMatchObject({ lease: { epoch: epoch + 1 } });
   });
@@ -172,12 +194,12 @@ describe("the next machine waits for the old one (D-401)", () => {
 
   it("a terminal that asks meanwhile hears who may still run it", async () => {
     const sid = nextSid();
-    await setMode("cloud");
     const { peer: old } = await machine();
     const { peer: next } = await laptop();
     await runReply(old, sid);
     const from = clock.t;
-    await setMode("laptop");
+    await pick(sid, "laptop");
+    await hangs(old);
     await advance(DEFAULTS.revokeDeadlineMs);
     const asked = await next.request({ type: "lease.request", sessionId: sid, kind: "tui", reason: "tui_prompt" });
     expect(asked).toMatchObject({ type: "error", code: "lease_held", details: { holderDeviceId: dep.machine.device.deviceId, holderKind: "machine" } });
@@ -186,31 +208,31 @@ describe("the next machine waits for the old one (D-401)", () => {
 
   it("a terminal that has the session open gets it back no earlier", async () => {
     const sid = nextSid();
-    await setMode("cloud");
     const { peer: old } = await machine();
     const { peer: next } = await laptop();
     const epoch = await runReply(old, sid);
+    await tells(old, sid, epoch, `turn:${sid}:end`, "turn.ended", { turnId: sid, stopReason: "end_turn", error: null });
     await old.request({ type: "session.state", sessionId: sid, epoch, state: "idle" });
     await next.request({ type: "session.register", session: { ...registration(sid), kind: "tui", attached: { kind: "tui", wrapped: true } } });
     const from = clock.t;
-    await setMode("laptop");
+    await pick(sid, "laptop");
+    await hangs(old);
     expect(await grantedAfter(next, sid, from)).toBe(TTL);
-    expect(grantOf(next, sid)).toMatchObject({ reason: "return_to_laptop", lease: { kind: "tui" }, continuation: null });
+    expect(grantOf(next, sid)).toMatchObject({ reason: "bring_back", lease: { kind: "tui" }, continuation: null });
   });
 
   it("a drain deadline waits for the machine's lease", async () => {
     const sid = nextSid();
-    await setMode("cloud");
     const { peer: old } = await machine();
     await runReply(old, sid);
     const from = clock.t;
-    await setMode("auto");
     const { peer: next } = await laptop();
     await advance(1000);
     await ok(call("POST", "/v1/machine/stop", { cookie: web.cookie }, { force: true }), 202);
     await old.next("device.drain");
     expect(await grantedAfter(next, sid, from, DEFAULTS.revokeDeadlineMs + 2000)).toBeNull();
     expect((await session(sid)).lease).toBeNull();
+    await pick(sid, "laptop"); // the server stays off: the owner goes on here
     expect(await grantedAfter(next, sid, from)).toBe(TTL);
   });
 
@@ -221,6 +243,7 @@ describe("the next machine waits for the old one (D-401)", () => {
     await runReply(old, sid);
     const from = clock.t;
     old.close();
+    await pick(sid, "machine");
     expect(await grantedAfter(next, sid, from)).toBe(TTL);
   });
 });
@@ -243,7 +266,8 @@ describe("two computers never share one identity (D-403)", () => {
     const { peer: next } = await machine();
     const { peer: old } = await laptop();
     await runReply(old, sid);
-    await setMode("cloud");
+    await pick(sid, "machine");
+    await hangs(old);
     await advance(DEFAULTS.revokeDeadlineMs);
     await alive(next);
     expect(grantOf(next, sid)).toBeUndefined();
@@ -268,7 +292,6 @@ describe("two computers never share one identity (D-403)", () => {
 
   it("another system waits while the first is alive, then hears that it is a copy; the first keeps all it runs", async () => {
     const sid = nextSid();
-    await setMode("cloud");
     const first = await machine({ bootId: A });
     const epoch = await runReply(first.peer, sid);
     const copy = await machine({ bootId: B });
@@ -321,7 +344,6 @@ describe("two computers never share one identity (D-403)", () => {
     ["also a first one that never named its system", {}],
   ])("a server that takes the first one's place with an ordinary code is no copy: %s", async (_what, old) => {
     const sid = nextSid();
-    await setMode("cloud");
     const first = await machine(old);
     await runReply(first.peer, sid);
     const from = clock.t;
@@ -337,7 +359,6 @@ describe("two computers never share one identity (D-403)", () => {
 
   it("another system is served once the first went silent, but the old reply waits for its time", async () => {
     const sid = nextSid();
-    await setMode("cloud");
     const first = await machine({ bootId: A });
     await runReply(first.peer, sid);
     const from = clock.t;
@@ -368,9 +389,10 @@ describe("two computers never share one identity (D-403)", () => {
     const first = await laptop({ bootId: A });
     await runReply(first.peer, sid);
     const from = clock.t;
-    await setMode("cloud");
+    await pick(sid, "machine");
+    await hangs(first.peer);
     await advance(DEFAULTS.revokeDeadlineMs);
-    await setMode("laptop"); // its own process is granted the session again, and does not answer
+    await pick(sid, "laptop"); // its own process is granted the session again, and does not answer
     await alive(first.peer);
     expect(grantOf(first.peer, sid)).toBeDefined();
     first.peer.close();
@@ -430,7 +452,6 @@ describe("two computers never share one identity (D-403)", () => {
     expect(await view()).toEqual(before);
 
     const sid = nextSid();
-    await setMode("cloud");
     const { peer: again } = await hello(second.token, "machine", { bootId: B });
     await again.request({ type: "session.register", session: registration(sid) });
     first.peer.close();
@@ -439,6 +460,31 @@ describe("two computers never share one identity (D-403)", () => {
     await ok(call("DELETE", `/v1/devices/${dep.machine.device.deviceId}`, { token: dep.admin.token }), 204);
     expect((await view()).deviceId).toBe(second.device.deviceId);
     expect(await grantedAfter(again, sid, clock.t)).not.toBeNull();
+  });
+
+  it("a copied server is no place for a session: no pick, no new session and no request of its own puts one there", async () => {
+    const first = await machine({ bootId: A });
+    const copy = await machine({ bootId: B });
+    await advance(10_000);
+    await alive(first.peer);
+    const { enrollmentCode } = (await machine({ bootId: B, instanceId: copy.id })).answer;
+    const second = await ok(call("POST", "/v1/enroll", {}, { code: enrollmentCode, appVersion: "0.1.0", os: "linux", arch: "arm64" }), 201);
+    const { peer } = await hello(second.token, "machine", { bootId: B });
+    const { peer: mac } = await laptop({ bootId: C });
+    const sid = nextSid();
+    await mac.request({ type: "session.register", session: registration(sid) });
+    const deviceId = second.device.deviceId as string;
+    const unknown = { field: "deviceId", reason: "unknown" };
+    expect((await fails(runOn(web, sid, deviceId), 422, "invalid_request")).details).toEqual(unknown);
+    const start = { idempotencyKey: key(++n), agent: "claude", spaceId: dep.space.spaceId, cwd: "", prompt: null, deviceId };
+    expect((await fails(call("POST", "/v1/sessions", { cookie: web.cookie }, start), 422, "invalid_request")).details).toEqual(unknown);
+    const asks = (id: string) => peer.request({ type: "lease.request", sessionId: id, kind: "acp", reason: "local_resume" });
+    const held = (holder: "laptop" | "machine") => ({ type: "error", code: "lease_held", details: { holderDeviceId: dep[holder].device.deviceId, holderKind: holder } });
+    expect(await asks(sid)).toMatchObject(held("laptop"));
+    await pick(sid, "machine");
+    expect(await asks(sid)).toMatchObject(held("machine"));
+    const lease = await first.peer.request({ type: "lease.request", sessionId: sid, kind: "acp", reason: "local_resume" });
+    expect(lease.result.lease.holderDeviceId).toBe(dep.machine.device.deviceId);
   });
 
   it("a server that enrolled and never connected is not the machine once the first is removed", async () => {
@@ -545,5 +591,22 @@ describe("a grant counts once the device has it (D-404)", () => {
     refuse(c, c.lease.epoch);
     const c2 = await peer.next("session.create");
     expect(c2).toMatchObject({ requestId, lease: { epoch: c.lease.epoch + 1 } });
+  });
+
+  it("a pick outlives a grant that was refused for its epoch, and ends with one refused for anything else (modes.md §4.1)", async () => {
+    const sid = nextSid();
+    await machine();
+    const { peer } = await laptop();
+    await peer.request({ type: "session.register", session: registration(sid) });
+    await pick(sid, "machine");
+    await pick(sid, "laptop"); // nothing waits in the session: only the pick asks for the laptop
+    const refuse = (m: Json, code: string) => peer.send({ type: "error", replyTo: m.id, code, message: "no", retryable: false, details: { sessionId: sid, currentEpoch: m.lease.epoch + 2, holderDeviceId: null } });
+    const one = await peer.next("lease.granted");
+    refuse(one, "stale_epoch");
+    const two = await peer.next("lease.granted");
+    expect([one.reason, two.reason, two.lease.epoch]).toEqual(["bring_back", "bring_back", one.lease.epoch + 3]);
+    refuse(two, "internal");
+    expect(await grantedAfter(peer, sid, clock.t, TTL)).toBeNull();
+    expect(await session(sid)).toMatchObject({ state: "idle", lease: null });
   });
 });

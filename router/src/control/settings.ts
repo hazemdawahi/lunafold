@@ -6,7 +6,7 @@ import type { Db } from "./db.ts";
 
 export function defaultSettings(region: string | null): Settings {
   return {
-    mode: "auto",
+    mode: "laptop",
     pathMode: "mirror",
     sessionRecentDays: DEFAULTS.sessionRecentDays,
     massDeleteMinFiles: DEFAULTS.massDeleteMinFiles,
@@ -83,6 +83,8 @@ export class SettingsStore {
     if (this.cached === null) {
       const stored = this.db.getMeta<Partial<Settings>>("settings");
       this.cached = { ...defaultSettings(this.region), ...(stored ?? {}) };
+      // modes.md §1 (D-451): an install from before keeps `auto` stored, which reads as `laptop`.
+      if (this.cached.mode === "auto") this.cached.mode = "laptop";
     }
     return { ...structuredClone(this.cached), storageBudgetBytes: Math.min(this.cached.storageBudgetBytes, this.room) };
   }

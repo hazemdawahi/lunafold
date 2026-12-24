@@ -154,6 +154,8 @@ func (e *Engine) takeNewer(m *contract.SessionCreateMsg, made string) bool {
 		return false
 	}
 	sid := cmp.Or(made, cur.SessionID)
+	e.settleBy(m.RequestID, l.Epoch, false)
+	e.settleBy(sid, l.Epoch, false)
 	live := false
 	if s := e.session(sid); s != nil {
 		s.mu.Lock()
@@ -443,7 +445,7 @@ func (e *Engine) create(m *contract.SessionCreateMsg, mode string) {
 	}
 	bound.snapshot.AgentModes = contract.Some(withCurrentMode(bound.snapshot.AgentModes, inEffect))
 	if !e.bindCreated(m.RequestID, bound, ap) {
-		bound.finish()
+		bound.finish(true)
 		go e.stopAgent(ap)
 		e.forgetCreate(m.RequestID)
 		return
@@ -454,7 +456,7 @@ func (e *Engine) create(m *contract.SessionCreateMsg, mode string) {
 		Kind: contract.RunnerACP, StateSync: contract.StateSyncFull, RequestID: contract.Some(m.RequestID),
 		Trust: &ft} // what the session started with, also nothing: the router's record of the folder (D-344)
 	if err := e.registerCreated(ctx, reg); err != nil {
-		bound.finish()
+		bound.finish(true)
 		go e.stopAgent(ap)
 		e.createFailed(m, err)
 		return

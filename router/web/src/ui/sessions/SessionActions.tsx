@@ -6,7 +6,7 @@ import { sessionsApi } from "../../api/routes.ts";
 import { withStepUp } from "../../auth/stepUp.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { app, toast } from "../../state/app.ts";
-import { canRetry, sessionTitle } from "../../state/sessions.ts";
+import { canRetry, movesAtTurnEnd, sessionTitle } from "../../state/sessions.ts";
 import { choose, confirm } from "../dialogs.tsx";
 import { ActionButton, Button, Field, Input, Modal, ModalActions, reportError, Spinner } from "../kit.tsx";
 import { navigate } from "../router.ts";
@@ -14,8 +14,8 @@ import { cn } from "@/lib/utils";
 
 // Cancel, switch to laptop, retry, rename, archive, resume and purge (files-api.md §10.2, §10.5, §10.7).
 
-export function isTurnRunning(s: Pick<SessionSummary, "state">): boolean {
-  return s.state === "running" || s.state === "awaiting_permission";
+export function isTurnRunning(s: SessionSummary): boolean {
+  return s.state === "running" || s.state === "awaiting_permission" || movesAtTurnEnd(s);
 }
 
 export async function cancelTurn(id: string): Promise<void> {
@@ -130,7 +130,7 @@ export function SessionMenu({ s, onClose }: { s: SessionSummary; onClose(): void
   const resume = async () => {
     const res = await sessionsApi.resume(s.sessionId);
     keepSummary(res.session);
-    toast(res.uploadRequested ? "Asked your laptop for this session's state." : "The session can run here now.", "success");
+    toast(res.uploadRequested ? "Asked your laptop for this session's state." : "Ready. Send a prompt to go on.", "success");
     onClose();
   };
   const purge = async () => {

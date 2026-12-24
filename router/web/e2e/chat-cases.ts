@@ -180,7 +180,8 @@ export async function sessionMenu(page: Page, mock: MockClient, size: Size, brow
  * wait for the session is the same dialog, where the request can still be cancelled.
  */
 export async function newSessionDialog(page: Page, mock: MockClient, size: Size): Promise<void> {
-  await openSignedIn(page, mock, "/#/sessions");
+  // The mode it starts in approves by itself on the laptop, where the session starts: the passkey for it is fresh.
+  await openSignedIn(page, mock, "/#/sessions", { stepUp: true });
   // The one New session button: the screen's own on a phone, the sidebar's from 768 px.
   const opener = page.getByRole("button", { name: "New session" });
   await opener.focus();
@@ -239,7 +240,7 @@ export async function newSessionDialog(page: Page, mock: MockClient, size: Size)
   const waiting = page.getByRole("dialog", { name: "Starting a session" });
   await expect(waiting).toHaveAttribute("data-seen", "the form");
   await inTheNewLook(waiting);
-  await expect(waiting.getByRole("status")).toHaveText("Waiting for a runner…");
+  await expect(waiting.getByRole("status")).toHaveText("Starting…");
   await expect(waiting).toContainText("You can close this; it keeps starting and shows up in the list.");
   for (const scheme of SCHEMES) {
     await page.emulateMedia({ colorScheme: scheme });
@@ -280,9 +281,9 @@ export async function sessionsOverview(page: Page, mock: MockClient, time: "colu
   await expect(waiting.locator('[data-slot="session-row"]')).toContainText(["1 waiting", "1 waiting", "1 waiting", "1 waiting"]);
   await expect(recent.getByRole("heading")).toHaveText("Recent");
   expect((await recent.boundingBox())!.y).toBeGreaterThan((await waiting.boundingBox())!.y);
-  // Where each runs, in words, in a column that lines up over both tables.
+  // Where each runs, in words, in a column that lines up over both tables; the last one waits for the cloud machine.
   const where = rows.locator('[data-slot="session-where"]');
-  await expect(where).toHaveText(["Cloud machine", "Your laptop", "Cloud machine", "Your laptop", "Not on a machine", "Cloud machine", "Not on a machine"]);
+  await expect(where).toHaveText(["Cloud machine", "Your laptop", "Cloud machine", "Your laptop", "Not on a machine", "Cloud machine", "Cloud machine"]);
   expect(new Set(await where.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().left)))).size).toBe(1);
   // The last activity has its own column where the list is wide enough; else it stands under the title.
   const active = rows.locator('[data-slot="session-active"]');
@@ -610,7 +611,7 @@ export async function modeAsksFirst(page: Page, mock: MockClient): Promise<void>
   // What the router refuses is said in words; the mode stays.
   await mock.fail({ method: "POST", path: `/v1/sessions/${S_MAIN}/agent-mode`, status: 409, code: "invalid_state", details: { state: "handoff" } });
   await pickMode(page, "Plan");
-  await expect(toastWith(page, "The session is moving. Pick the mode again once it has arrived.")).toBeVisible();
+  await expect(toastWith(page, "The session is starting or moving. Pick the mode again in a moment.")).toBeVisible();
   await expect(mode).toHaveAccessibleName("Mode: Accept edits. Change mode");
   await mock.fail({ method: "POST", path: `/v1/sessions/${S_MAIN}/agent-mode`, status: 422, code: "invalid_request", details: { field: "agentModeId", reason: "not_offered" } });
   await pickMode(page, "Plan");
@@ -620,12 +621,11 @@ export async function modeAsksFirst(page: Page, mock: MockClient): Promise<void>
 
 /**
  * The router asks for the step-up by the device that would run the session, not by where the page shows it: an idle
- * session last on the cloud machine, with no device holding it, runs next on the laptop (auto mode, the laptop
- * online). A mode that approves by itself asks for the passkey there, through the router's 403.
+ * session that never ran under Lunafold shows on no machine and runs next on its laptop (modes.md §1). A mode that
+ * approves by itself asks for the passkey there, through the router's 403.
  */
 export async function modeAsksByTheRunner(page: Page, mock: MockClient): Promise<void> {
-  await mock.patchDevice("laptop", { presence: "online" });
-  await mock.patchSession(S_LONG, { canSetAgentMode: true });
+  await mock.patchSession(S_LONG, { where: "none", canSetAgentMode: true });
   await openSignedIn(page, mock, chat(S_LONG));
   const mode = picker(page);
   await expect(mode).toHaveAccessibleName("Mode: Ask me. Change mode");

@@ -114,12 +114,15 @@ type engine struct {
 	noSpace map[string]bool
 	// packed are the packed-refs files as last read, by their .git directory (packedRefs).
 	packed map[string]packedFile
-	// lostReports are the lease losses OnLeaseLost reported that are not in meta.Losses yet, lossCut
-	// ends the running round for one (lossRound), and wentAt is when the watcher found a local path
-	// gone that no round has gone through since (all three guarded by mu).
-	lostReports []loss
-	lossCut     context.CancelCauseFunc
-	wentAt      map[string]time.Time
+	// lostReports are the lease losses OnLeaseLost reported that are not in meta.Losses yet, openLosses
+	// the ones that no SettleLoss has named, and settledLosses the others of this process (true: the
+	// session stayed here). lossCut ends the running round for a report (lossRound), and wentAt is when
+	// the watcher found a local path gone that no round has gone through since (all guarded by mu).
+	lostReports   []loss
+	openLosses    []contract.LostLease
+	settledLosses map[lossKey]bool
+	lossCut       context.CancelCauseFunc
+	wentAt        map[string]time.Time
 	// nestedFold, nestedWide: a volume mounted below the root folds names (nestedWide: one that is
 	// not APFS), so the path rules fold like it (checkVolumes). volumes lists them; tests replace it.
 	nestedFold bool
@@ -157,7 +160,7 @@ func newEngine(s *Syncer, ns, root string) *engine {
 		owners: map[string]*ownerLock{}, refused: map[string]refusal{}, onlyAdds: map[string]lookedAt{}, deferred: map[string]applyItem{},
 		gitWait: map[string]time.Time{}, refetch: map[string]bool{}, urgent: map[string]bool{}, urgentLater: map[string]bool{},
 		noSpace: map[string]bool{}, former: map[string]formerRecord{}, dirtyFormer: map[string]bool{}, packed: map[string]packedFile{},
-		wakeCh: make(chan struct{}, 1), done: make(chan struct{}), dirty: map[string]bool{}, wentAt: map[string]time.Time{},
+		wakeCh: make(chan struct{}, 1), done: make(chan struct{}), dirty: map[string]bool{}, wentAt: map[string]time.Time{}, settledLosses: map[lossKey]bool{},
 		appliedCh: make(chan struct{}), volumes: mountsBelow}
 	e.st.warnings = map[string]contract.Warning{}
 	e.upRules = &ruleView{e: e, own: true}
@@ -303,7 +306,7 @@ func (e *engine) init() {
 	e.fullDue = true
 	e.rescanAt = e.clock().Now().Add(e.s.opts.FullRescanInterval)
 	e.refreshRules()
-	e.endLosses()
+	e.loadLosses()
 	if err := e.ensureRoot(); err != nil && !errors.Is(err, errRootMissing) {
 		e.log.Warn("space root", "err", err)
 	}

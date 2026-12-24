@@ -35,6 +35,7 @@ import { cmpCodePoints, inSubtree, isAncestor, nameOf, parentOf, type Tree } fro
 export interface FenceInfo {
   epoch: number;
   holderDeviceId: string | null;
+  granted: boolean; // not acked yet: this lease admits no session-state writes (modes.md §5.3 rule a)
   lastHolderDeviceId: string | null;
 }
 
@@ -309,7 +310,8 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
     for (const sid of sessions) {
       const f = env.fence(sid);
       const given = req.epochs?.[sid];
-      const holderOk = p.kind === "device" && (f.holderDeviceId === p.id || (f.holderDeviceId === null && (f.lastHolderDeviceId === null || f.lastHolderDeviceId === p.id)));
+      const mayWrite = f.holderDeviceId ?? f.lastHolderDeviceId ?? p.id;
+      const holderOk = p.kind === "device" && !f.granted && mayWrite === p.id;
       if (given !== f.epoch || !holderOk) {
         throw new FilesError("stale_epoch", "the session lease moved on", { sessionId: sid, currentEpoch: f.epoch, holderDeviceId: f.holderDeviceId });
       }

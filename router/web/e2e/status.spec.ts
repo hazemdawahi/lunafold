@@ -1,31 +1,20 @@
 import { confirmStepUp, expect, openSignedIn, test, type MockClient } from "./fixtures.ts";
 
-// Status, mode switch, machine controls and sizes, guard confirmations (files-api.md §8.8, §13–§14; modes.md §3).
+// Status, where new sessions start, machine controls and sizes, guard confirmations (files-api.md §8.8, §13–§14; modes.md §1, §3).
 
 const posts = async (mock: MockClient, path: string) => (await mock.log()).filter((r) => r.method !== "GET" && r.path === path);
 
-test("switching the mode asks first while sessions are busy", async ({ page, mock }) => {
+test("where new sessions start is one tap that asks nothing, also while sessions are busy: it moves none (modes.md §1)", async ({ page, mock }) => {
   await openSignedIn(page, mock, "/#/status");
-  const mode = page.getByRole("group", { name: "Mode" });
-  await expect(mode.getByRole("button", { name: "Auto" })).toHaveAttribute("aria-pressed", "true");
-  await mode.getByRole("button", { name: "Cloud" }).click();
-  await page.getByRole("alertdialog", { name: "Switch to cloud?" }).getByRole("button", { name: "Switch" }).click();
-  await expect(mode.getByRole("button", { name: "Cloud" })).toHaveAttribute("aria-pressed", "true");
+  const start = page.getByRole("group", { name: "New sessions start on" });
+  await expect(start.getByRole("button")).toHaveText(["Laptop", "Cloud"]);
+  await expect(start.getByRole("button", { name: "Laptop" })).toHaveAttribute("aria-pressed", "true");
+  await start.getByRole("button", { name: "Cloud" }).click();
+  await expect(start.getByRole("button", { name: "Cloud" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("dialog").or(page.getByRole("alertdialog"))).toHaveCount(0);
+  await expect(page.getByText("New sessions start on the cloud machine, even while your laptop is awake.")).toBeVisible();
   const [put] = await posts(mock, "/v1/mode");
   expect(put).toMatchObject({ method: "PUT", body: { mode: "cloud" }, csrf: "1" });
-});
-
-test("switching to auto does not ask: no session moves then (modes.md §9)", async ({ page, mock }) => {
-  await openSignedIn(page, mock, "/#/status");
-  const mode = page.getByRole("group", { name: "Mode" });
-  await mode.getByRole("button", { name: "Cloud" }).click();
-  await page.getByRole("alertdialog", { name: "Switch to cloud?" }).getByRole("button", { name: "Switch" }).click();
-  await expect(mode.getByRole("button", { name: "Cloud" })).toHaveAttribute("aria-pressed", "true");
-  await mode.getByRole("button", { name: "Auto" }).click();
-  await expect(mode.getByRole("button", { name: "Auto" })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("dialog").or(page.getByRole("alertdialog"))).toHaveCount(0);
-  await expect(page.getByText("A session on the cloud machine stays there until you switch it to your laptop.")).toBeVisible();
-  expect((await posts(mock, "/v1/mode")).map((r) => r.body)).toEqual([{ mode: "cloud" }, { mode: "auto" }]);
 });
 
 test("stopping a busy machine asks before forcing; start brings it back", async ({ page, mock }) => {

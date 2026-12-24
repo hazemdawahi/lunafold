@@ -311,20 +311,23 @@ func (s *Sync) conflictCopy(ctx context.Context, p put) error {
 // that lost its socket (a lease lost at a 4409 or a suspension) still names its conflict copies and
 // branches after itself (state.md §8, §13.4).
 func (s *Sync) deviceName() string {
-	s.noteName()
-	if n := s.name.Load(); n != nil {
-		return *n
+	if n := s.lastWelcome().DeviceName; n != "" {
+		return n
 	}
 	return "device"
 }
 
-// noteName keeps the device name of the current welcome (every pass and every use).
-func (s *Sync) noteName() {
+// lastWelcome is the current welcome, else the last one this process saw (noted every pass and every use).
+func (s *Sync) lastWelcome() contract.DeviceWelcomeMsg {
 	if s.deps.Router != nil {
-		if w, ok := s.deps.Router.Welcome(); ok && w.DeviceName != "" {
-			s.name.Store(&w.DeviceName)
+		if w, ok := s.deps.Router.Welcome(); ok {
+			s.welcome.Store(&w)
 		}
 	}
+	if w := s.welcome.Load(); w != nil {
+		return *w
+	}
+	return contract.DeviceWelcomeMsg{}
 }
 
 // safeDeviceName is the device name reduced to [A-Za-z0-9 _-] (other characters removed) and cut

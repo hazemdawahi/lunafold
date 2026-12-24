@@ -84,8 +84,9 @@ function isInterruptNotice(e: CanonicalEvent): boolean {
  * router's `handoff` event follows at the next grant, after the release (R6). The cut turn's end shows once, after its
  * last record (before the next `handoff` or `turn.started`), and the interrupt marker of the cut is not shown: the
  * `handoff` event is the move's one marker. A cut reply that goes on on the same device did not move, as when the owner
- * picked a mode (modes.md §6.1): neither its end nor that `handoff` is shown. Returns the turn ends to show before each
- * item index (`items.length`: at the end), the event keys not shown in place, and the tool calls that were cut.
+ * picked a mode (modes.md §6.1) or its laptop slept (handoff.md §3): neither its end nor that `handoff` is shown. Returns
+ * the turn ends to show before each item index (`items.length`: at the end), the event keys not shown in place, and the
+ * tool calls that were cut.
  */
 function moveCuts(items: RenderItem[]): { endsBefore: Map<number, TurnEndBlock[]>; hidden: Set<string>; stopped: Set<string> } {
   const endsBefore = new Map<number, TurnEndBlock[]>();

@@ -202,7 +202,7 @@ func TestSyncLeaseLostEdits(t *testing.T) {
 	a.write("proj/a.txt", "edited after the loss")
 	a.write("proj/new.txt", "created after the loss")
 	a.write("other/c.txt", "outside the session folder")
-	a.s.OnLeaseLost(testNS, "proj", lastAck, time.Now())
+	a.lost("proj", lastAck, time.Now())
 	a.flush()
 
 	if got := c.remoteContent("proj/a.txt"); got != "new holder" {
@@ -225,6 +225,31 @@ func TestSyncLeaseLostEdits(t *testing.T) {
 	}
 	if paths, _ := w[0].Details["paths"].([]string); strings.Join(paths, ",") != "proj/a.txt,proj/new.txt" {
 		t.Fatalf("warning paths %v", w[0].Details["paths"])
+	}
+}
+
+// No other device had the session since its lease was lost (state.md §8.2, D-450): its edits wait until that is known,
+// then they are ordinary commits at their paths.
+func TestSyncKeptSessionCommitsItsEdits(t *testing.T) {
+	c, a, _ := syncedPair(t, map[string]string{"proj/a.txt": "v0", "proj/gone.txt": "v0"})
+	a.s.OnLeaseLost(contract.LostLease{SessionID: "s1", Epoch: 3, SpaceID: testNS, Cwd: "proj", LastAck: time.Now().Add(-time.Second), Until: time.Now()})
+	a.write("proj/a.txt", "the reply wrote on")
+	a.write("proj/new.txt", "the owner's own, offline")
+	a.remove("proj/gone.txt")
+	_ = a.s.Rescan(testCtx(t), testNS) // its commit waits
+	c.noEntry("proj/new.txt")
+	if got := c.remoteContent("proj/a.txt"); got != "v0" {
+		t.Fatalf("remote proj/a.txt %q before the loss was settled", got)
+	}
+
+	a.s.SettleLoss("s1", 3, true)
+	a.flush()
+	if a, n := c.remoteContent("proj/a.txt"), c.remoteContent("proj/new.txt"); a != "the reply wrote on" || n != "the owner's own, offline" {
+		t.Fatalf("remote proj/a.txt %q, proj/new.txt %q", a, n)
+	}
+	c.noEntry("proj/gone.txt")
+	if p := c.remotePaths("proj/"); strings.Contains(strings.Join(p, "\n"), "(conflict from") || len(a.report().Warnings) != 0 {
+		t.Fatalf("remote %v, warnings %+v; want no conflict copy", p, a.report().Warnings)
 	}
 }
 

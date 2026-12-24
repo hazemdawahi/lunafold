@@ -375,9 +375,9 @@ func TestReturningIsPerEpoch(t *testing.T) {
 	h.waitFor("the return over", func([]contract.Message) bool { return !w.Returning(sidA, 4) && !w.returning(sidA) })
 }
 
-// In laptop mode after a sleep this laptop held the session last: a return's stops say no other
-// device ran it (holderName ""), so the terminal names none (agents.md §4.4). After another device
-// held it they name nobody: the wrapper names the device of its last lease_lost.
+// After a sleep this laptop held the session last: a return's stops say no other device ran it
+// (holderName ""), so the terminal names none (agents.md §4.4). After another device held it they
+// name nobody: the wrapper names the device of its last lease_lost.
 func TestReturnStopsSayWhetherAnotherDeviceRanTheSession(t *testing.T) {
 	same := func(a, b *string) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
 	none := ""

@@ -4,7 +4,8 @@ import "strconv"
 
 // Types of contracts/schema/config.json (config.md).
 
-// Mode is the deployment mode (modes.md §2).
+// Mode is where a new session starts that names no device; it moves none, and the router reads auto as
+// laptop (modes.md §1, D-451).
 type Mode string
 
 const (
@@ -327,9 +328,9 @@ type WrapperSessionEvent struct {
 	SessionID string `json:"sessionId"`
 }
 
-// WrapperLeaseLostEvent is the "lease_lost" event data. Holder and HolderName name the device that
-// took the session; Holder is absent and HolderName "" when no device did (laptop mode, D-128), and
-// the banner names none.
+// WrapperLeaseLostEvent is the "lease_lost" event data. Holder and HolderName name the other device
+// that has the session now; Holder is absent and HolderName "" when none has (D-454): a reply was
+// cut, and the session goes on in this terminal by itself.
 type WrapperLeaseLostEvent struct {
 	SessionID  string     `json:"sessionId"`
 	Holder     DeviceKind `json:"holder,omitempty"`

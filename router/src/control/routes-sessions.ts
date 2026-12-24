@@ -11,6 +11,7 @@ import { FilesError, validatePath } from "../../../contracts/ts/src/files-servic
 import { sha256Hex } from "../lib/crypto.ts";
 import { newId } from "../lib/ids.ts";
 import { canonicalJson, isRecord, utf8Bytes } from "../lib/json.ts";
+import type { StoredDevice } from "./devices.ts";
 import { AGENT_NS } from "./files/engine.ts";
 import { bodyOf, forbid, idemKey, invalid, isDevice, optBool, pageLimit, queryBool, queryInt, reply, requireStepUp, route, steppedUp, type Req, type Route } from "./http.ts";
 import { idemLookup, idemStore } from "./idem.ts";
@@ -155,6 +156,26 @@ async function remove(req: Req) {
   return reply(204);
 }
 
+// -- the device of a session (modes.md §4.1, D-452) -------------------------------------------------------
+
+/** The machine or laptop that the body's `deviceId` names. No session runs on a copied server (modes.md §2, D-403). */
+function deviceOf(req: Req): StoredDevice {
+  const id = bodyOf(req)["deviceId"];
+  const d = typeof id === "string" ? req.app.devices.get(id) : null;
+  const copied = d?.kind === "machine" && d.deviceId !== req.app.devices.machine()?.deviceId;
+  if (d === null || d.revokedAt !== null || copied) throw invalid("deviceId", "unknown");
+  return d;
+}
+
+/** `d` when it can take the session now; a pick of any other is refused before anything changes. */
+function able(req: Req, s: SessionRec, d: StoredDevice | null): StoredDevice {
+  const reason = d === null ? "laptop_away" : sessionsOf(req).refuses(s, d, req.at);
+  if (d !== null && reason === null) return d;
+  if (d?.kind === "laptop" && reason === "state_unavailable") throw new FilesError("state_unavailable", "only another laptop has this session's conversation", { deviceId: s.registeredByDeviceId });
+  if (d?.kind !== "machine") throw new FilesError("laptop_not_present", "the laptop is not present");
+  throw new FilesError("machine_unavailable", "the machine cannot take the session now", { deviceId: d.deviceId, reason });
+}
+
 // -- new sessions (files-api.md §10.3) -------------------------------------------------------------------
 
 async function create(req: Req) {
@@ -186,19 +207,18 @@ async function create(req: Req) {
       spaceId: space.id,
       cwd,
       homeLaptopId: req.app.devices.primaryLaptop()?.deviceId ?? null,
+      // modes.md §1 (D-451): a request that names no device, as an older page's, starts where the stored mode says.
+      staysInCloud: req.app.settings().mode === "cloud",
       request: { requestId, state: "pending", prompt, agentModeId, laptopOk, error: null, sessionId: null, createdAt: at, updatedAt: at },
     });
-    // D-378: nothing is asked for a session that the cloud machine would run now; grant() starts it in the mode that asks
-    // when a laptop gets it after all. While no device can run it, a laptop may be the first that can, unless everything
-    // runs in the cloud.
-    const d = ss.desired(s, at);
-    const inCloud = d.kind === "paused" ? req.app.settings().mode === "cloud" : d.device.kind === "machine";
-    if (!laptopOk && !inCloud) requireStepUp(req, DEFAULTS.stepUpApproveMaxAgeMs);
+    if (b["deviceId"] !== undefined) ss.put(s, able(req, s, deviceOf(req)));
+    // D-378: nothing is asked for a session of the cloud machine. A laptop asks also while it is away: it runs it later.
+    if (!laptopOk && s.staysInCloud !== true) requireStepUp(req, DEFAULTS.stepUpApproveMaxAgeMs);
     // D-379: a mode that rests on the owner's yes starts only on a device that checks the yes itself. One that never
     // connected yet has not said what it can do: grant() decides then.
-    if (needsYes(agentModeId) && d.kind !== "paused" && d.device.instanceId !== null && !checksYes(d.device)) throw invalid("agentModeId", "device_outdated");
-    ss.touch(s, at);
-    ss.evaluate(s, at);
+    const place = ss.place(s);
+    if (needsYes(agentModeId) && place !== null && place.instanceId !== null && !checksYes(place)) throw invalid("agentModeId", "device_outdated");
+    ss.asked(s, at);
     return { status: 202, body: ss.requestView(s, at) };
   });
 }
@@ -244,7 +264,7 @@ function trustFolder(req: Req, s: SessionRec): void {
   ss.trust.record(s.spaceId, s.cwd, s.agent, w.device, w.items, "tap", req.at);
   if (s.request !== null) s.request.updatedAt = req.at;
   ss.endTrustWait(s, req.at);
-  ss.evaluate(s, req.at);
+  ss.asked(s, req.at);
   ss.settleTrust(s.spaceId, s.agent, req.at);
 }
 
@@ -326,8 +346,7 @@ async function prompt(req: Req) {
     if (s.stickyPause === "input_timeout") s.stickyPause = null;
     ss.endTrustWait(s, req.at); // the runner lists the folder again: it may have changed since (D-348)
     s.lastActivityAt = Math.max(s.lastActivityAt, req.at);
-    ss.touch(s, req.at);
-    ss.evaluate(s, req.at);
+    ss.asked(s, req.at);
     const position = s.queue.findIndex((q) => q.promptId === entry.promptId);
     return { status: 202, body: { prompt: entry, position: Math.max(0, position) } };
   });
@@ -343,12 +362,17 @@ function deleteQueued(req: Req) {
   return reply(204);
 }
 
-// -- cancel, bring back, retry (files-api.md §10.7) ----------------------------------------------------------
+// -- cancel, pick the device, retry (files-api.md §10.7) -----------------------------------------------------
 
 function cancel(req: Req) {
   const ss = sessionsOf(req);
   const s = load(req);
   const l = s.lease;
+  if (l === null && s.pendingContinuation?.needed === true) {
+    s.pendingContinuation = null; // a cut reply that waits for its device does not go on (modes.md §3.3)
+    ss.touch(s, req.at);
+    return reply(202, { sent: true });
+  }
   if (l === null || !ss.busy(s)) return reply(202, { sent: false });
   if (l.kind === "tui" && s.attached !== null && !s.attached.wrapped) throw new FilesError("open_in_terminal", "the turn runs in an unwrapped terminal");
   ss.push(l.holderDeviceId, { type: "session.cancel", sessionId: s.sessionId, epoch: l.epoch, reason: "owner" });
@@ -356,35 +380,36 @@ function cancel(req: Req) {
 }
 
 /**
- * "Switch to laptop" (handoff.md §6, modes.md §4.1). Body `{when?: "now" | "turn_end"}`, `now` without one: `now` stops
- * a running reply on the machine and continues it on the laptop; `turn_end` lets it end there first (an idle session
- * moves at once). The switch ends the stay; a session that stays without a lease is granted to the laptop.
+ * The owner picks the device the session runs on (modes.md §4.1, handoff.md §6). Body `when`: `now` stops a reply that
+ * runs elsewhere and continues it there; `turn_end` lets it end first. An idle session moves at once.
  */
-function bringBack(req: Req) {
+function pick(req: Req, pickOf: (s: SessionRec) => StoredDevice | null, absent: "now" | "turn_end") {
   const ss = sessionsOf(req);
   const s = load(req);
-  const when = bodyOf(req)["when"];
-  if (when !== undefined && when !== "now" && when !== "turn_end") throw invalid("when", "enum");
-  const p = req.principal;
-  const home = ss.homeLaptop(s);
-  if (isDevice(p) && home?.deviceId !== p.id) forbid("only the session's home laptop brings it back");
-  const mode = req.app.settings().mode;
-  if (mode === "cloud") throw new FilesError("mode_forbids", "the deployment runs everything in the cloud", { mode });
-  if (!ss.present(home, req.at)) throw new FilesError("laptop_not_present", "the home laptop is not present");
-  const holder = s.lease === null ? null : req.app.devices.get(s.lease.holderDeviceId);
-  const onMachine = holder?.kind === "machine";
-  if (!onMachine && s.staysInCloud !== true) return reply(200, { changed: false });
-  s.staysInCloud = false;
-  if (s.pickedModeId) s.pickedOn = "laptop"; // his own move: a pick that he made for the machine goes along (modes.md §6.1)
-  // A later `now` replaces a pending `turn_end` (revoke()); nothing to wait for when no reply runs. A reply counts from
-  // the prompt's delivery and from its `turn.started`, before the machine reports `running`: turn_end never cuts it.
-  const replying = ss.busy(s) || s.currentTurn !== null || s.queue.some((q) => q.state === "delivering");
-  if (onMachine) ss.revoke(s, "bring_back", when === "turn_end" && replying ? "turn_end" : "now", req.at);
-  else s.nextGrantReason = "bring_back";
-  ss.touch(s, req.at);
-  ss.evaluate(s, req.at);
+  const { when = absent } = bodyOf(req);
+  if (when !== "now" && when !== "turn_end") throw invalid("when", "enum");
+  const d = pickOf(s);
+  // state.md §17.4: on another device its agent would start in an empty folder. Where it is, it can stay.
+  const isThere = d?.deviceId === (s.lease?.holderDeviceId ?? ss.place(s)?.deviceId);
+  const moved = isThere ? null : req.app.projects.moved(s, req.at);
+  if (moved !== null) throw new FilesError("folder_moved", "the session's folder was renamed or moved", moved);
+  if (!ss.pick(s, able(req, s, d), when, req.at)) return reply(200, { changed: false });
   s.derived = ss.derive(s, req.at);
   return reply(202, { session: summaryOf(s) });
+}
+
+function runOn(req: Req) {
+  return pick(req, () => deviceOf(req), "turn_end");
+}
+
+/** "Switch to laptop": the pick of the session's home laptop, also by that laptop itself (auth.md §4.3). */
+function bringBack(req: Req) {
+  return pick(req, (s) => {
+    const home = sessionsOf(req).homeLaptop(s);
+    const p = req.principal;
+    if (isDevice(p) && home?.deviceId !== p.id) forbid("only the session's home laptop brings it back");
+    return home;
+  }, "now");
 }
 
 function retry(req: Req) {
@@ -399,9 +424,8 @@ function retry(req: Req) {
   // state_unavailable: evaluate() sends session.upload_request again.
   s.uploadRequested = false;
   s.nextGrantReason = "retry";
-  req.app.machine.retryFailed(req.at);
-  ss.touch(s, req.at);
-  ss.evaluate(s, req.at);
+  if (s.staysInCloud === true) req.app.machine.retryFailed(req.at);
+  ss.asked(s, req.at);
   s.derived = ss.derive(s, req.at);
   return reply(202, { session: summaryOf(s) });
 }
@@ -422,7 +446,7 @@ function setAgentMode(req: Req) {
   // agent that was not opened for a mode of the owner's yes does not list it: the next one is (modes.md §6.1).
   const offered = isRecord(s.agentModes) && Array.isArray(s.agentModes["availableModes"]) ? s.agentModes["availableModes"].filter(isRecord).map((m) => m["id"]) : [];
   if (offered.length > 0 && !offered.includes(mode) && !needsYes(mode)) throw invalid("agentModeId", "not_offered");
-  const runner = s.derived?.canSetAgentMode === true ? ss.agentModeRunner(s, req.at) : null;
+  const runner = s.derived?.canSetAgentMode === true ? ss.agentModeRunner(s) : null;
   if (runner === null) throw new FilesError("invalid_state", "no device can change the mode of this session now", { state: s.derived?.state ?? "idle" });
   // D-379: a mode that rests on the owner's yes goes only to a device that checks the yes itself.
   if (needsYes(mode) && !checksYes(runner)) throw invalid("agentModeId", "device_outdated");
@@ -558,6 +582,7 @@ export function sessionRoutes(): Route[] {
     route("DELETE", "/v1/sessions/{id}/queue/{promptId}", [...owner], deleteQueued),
     route("POST", "/v1/sessions/{id}/cancel", [...owner], cancel),
     route("POST", "/v1/sessions/{id}/bring-back", [...owner, "laptop"], bringBack),
+    route("POST", "/v1/sessions/{id}/run-on", [...owner], runOn),
     route("POST", "/v1/sessions/{id}/retry", [...owner], retry),
     route("POST", "/v1/sessions/{id}/agent-mode", [...owner], setAgentMode),
     route("POST", "/v1/sessions/{id}/permissions/{requestId}", [...owner], answerPermission),

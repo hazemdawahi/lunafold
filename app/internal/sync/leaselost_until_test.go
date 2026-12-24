@@ -72,12 +72,12 @@ func TestSyncEditsAfterAHandledLossCommitNormally(t *testing.T) {
 				r.d.write("proj/"+p, "agent")
 			}
 			if cut {
-				r.d.s.OnLeaseLost(testNS, "proj", lastAck, time.Time{})
+				r.d.lost("proj", lastAck, time.Time{})
 				r.settle()
 				r.d.write("proj/late.go", "agent, while it is stopped")
 			}
 			r.d.remove("proj/dropped.go")
-			r.d.s.OnLeaseLost(testNS, "proj", lastAck, tick())
+			r.d.lost("proj", lastAck, tick())
 
 			// Two hours by hand.
 			r.settle()
@@ -130,7 +130,7 @@ func TestSyncEditsAfterAHandledLossCommitNormally(t *testing.T) {
 func TestSyncNothingMovesInAFolderWhoseAgentMayStillWrite(t *testing.T) {
 	c, a, b := syncedPair(t, map[string]string{"proj/a.txt": "v0", "proj/b.txt": "v0", "proj/old/c.txt": "v0", "other.txt": "v0"})
 	lastAck, n := time.Now().Add(-time.Second), len(a.st.committedPaths())
-	a.s.OnLeaseLost(testNS, "proj", lastAck, time.Time{})
+	a.lost("proj", lastAck, time.Time{})
 	a.write("proj/a.txt", "agent")
 	a.write("proj/new.txt", "agent")
 	a.remove("proj/old")
@@ -153,7 +153,7 @@ func TestSyncNothingMovesInAFolderWhoseAgentMayStillWrite(t *testing.T) {
 		t.Fatalf("the folder holds %v", got)
 	}
 
-	a.s.OnLeaseLost(testNS, "proj", lastAck, tick())
+	a.lost("proj", lastAck, tick())
 	a.flush()
 	a.mustRead("proj/a.txt", "v0")
 	a.mustRead("proj/b.txt", "new holder")
@@ -174,7 +174,7 @@ func TestSyncALossGoesOnAfterARestart(t *testing.T) {
 	t.Run("its agent could still write", func(t *testing.T) {
 		c, a, _ := syncedPair(t, map[string]string{"proj/a.txt": "v0"})
 		lastAck := time.Now().Add(-time.Second)
-		a.s.OnLeaseLost(testNS, "proj", lastAck, time.Time{})
+		a.lost("proj", lastAck, time.Time{})
 		a.stop()
 		a.write("proj/a.txt", "agent")
 		tick()
@@ -197,7 +197,7 @@ func TestSyncALossGoesOnAfterARestart(t *testing.T) {
 		online := offline(a)
 		a.write("proj/late.txt", "agent")
 		a.remove("proj/dropped.txt")
-		a.s.OnLeaseLost(testNS, "proj", lastAck, tick())
+		a.lost("proj", lastAck, tick())
 		a.stop() // right after the report
 		a.remove("proj/gone.txt")
 		a.write("proj/x.txt", "by hand, while the daemon is stopped")
@@ -221,12 +221,12 @@ func TestSyncALossGoesOnAfterARestart(t *testing.T) {
 func TestSyncAReplyThatWasOverEndsNoOtherLoss(t *testing.T) {
 	c, a, _ := syncedPair(t, map[string]string{"proj/a.txt": "v0"})
 	lastAck := time.Now().Add(-time.Second)
-	a.s.OnLeaseLost(testNS, "proj", lastAck, time.Time{})
-	a.s.OnLeaseLost(testNS, "proj", lastAck, lastAck.Add(100*time.Millisecond))
+	a.lost("proj", lastAck, time.Time{})
+	a.lostOf("another session", "proj", lastAck, lastAck.Add(100*time.Millisecond))
 	a.write("proj/a.txt", "agent")
 	a.flush()
 	a.mustRead("proj/a.txt", "agent")
-	a.s.OnLeaseLost(testNS, "proj", lastAck, tick())
+	a.lost("proj", lastAck, tick())
 	a.flush()
 	if _, content := c.conflictCopy("proj/a.txt", "Alpha"); content != "agent" {
 		t.Fatalf("the conflict copy holds %q", content)
@@ -243,7 +243,7 @@ func TestSyncADeleteAfterALossStays(t *testing.T) {
 		if a.exists("team/proj/dir/x.txt") {
 			a.remove("team/proj/dir/x.txt")
 		}
-		a.s.OnLeaseLost(testNS, "team/proj", lastAck, tick())
+		a.lost("team/proj", lastAck, tick())
 		eventually(t, 5*time.Second, "the loss to be noted", func() bool {
 			a.s.engine(testNS).mu.Lock()
 			defer a.s.engine(testNS).mu.Unlock()
@@ -269,7 +269,7 @@ func TestSyncABranchThatALostRunPackedIsNoDelete(t *testing.T) {
 	lastAck := tick()
 	a.write(".git/packed-refs", "# pack-refs with: peeled fully-peeled sorted \n"+x+" refs/heads/main\n")
 	a.remove(".git/refs/heads/main")
-	a.s.OnLeaseLost(testNS, "", lastAck, tick())
+	a.lost("", lastAck, tick())
 	a.flush()
 	if got := a.lostPaths(); got != "" {
 		t.Fatalf("the warning names %q", got)
@@ -282,7 +282,7 @@ func TestSyncADeleteAboveALostFolderWaits(t *testing.T) {
 	for _, wrote := range []bool{true, false} {
 		c, a, b := syncedPair(t, map[string]string{"team/proj/a.txt": "v0", "team/proj/b.txt": "v0", "team/z.txt": "v0", "other.txt": "v0"})
 		lastAck, want := time.Now().Add(-time.Second), "v0"
-		a.s.OnLeaseLost(testNS, "team/proj", lastAck, time.Time{})
+		a.lost("team/proj", lastAck, time.Time{})
 		if wrote {
 			want = "agent"
 			a.write("team/proj/a.txt", want)
@@ -292,7 +292,7 @@ func TestSyncADeleteAboveALostFolderWaits(t *testing.T) {
 		a.apply()
 		a.mustRead("team/proj/a.txt", want)
 		a.mustRead("team/proj/b.txt", "v0")
-		a.s.OnLeaseLost(testNS, "team/proj", lastAck, tick())
+		a.lost("team/proj", lastAck, tick())
 		a.flush()
 		a.flush()
 		if !wrote {
@@ -346,7 +346,7 @@ func TestSyncAPersonGoesOnWithGitAfterALostRun(t *testing.T) {
 				mac.git("switch", "-q", "-c", "mywork")
 				mac.write("b.txt", "by hand\n")
 			}
-			mac.s.OnLeaseLost(testNS, "", lastAck, until)
+			mac.lost("", lastAck, until)
 			mac.flush()
 			r.settle()
 			if how == "nothing" { // it all goes back together, with the commit on a branch of its own
@@ -389,7 +389,7 @@ func TestSyncALostRunInAFolderOfARepository(t *testing.T) {
 	mac.write("sub/a.txt", "the agent's work\n")
 	mac.git("commit", "-qam", "agent")
 	mac.write("sub/b.txt", "not committed\n")
-	mac.s.OnLeaseLost(testNS, "sub", lastAck, tick())
+	mac.lost("sub", lastAck, tick())
 	mac.flush()
 	r.settle()
 	r.want(map[string]string{"main": mac.git("rev-parse", "main")})
@@ -409,7 +409,7 @@ func TestSyncWhatALossPutsBackSurvivesARestart(t *testing.T) {
 	lastAck := tick()
 	a.write("proj/agent.go", "agent")
 	a.remove("proj/dropped.go")
-	a.s.OnLeaseLost(testNS, "proj", lastAck, tick())
+	a.lost("proj", lastAck, tick())
 	a.write("proj/hand.go", "by hand")
 	a.onGetBlob(func(string) error { return routerDown() }) // the link goes again as they are fetched
 	online()
@@ -464,7 +464,7 @@ func TestSyncDeletesAndMovesAroundALostRun(t *testing.T) {
 		}
 	}
 	until := tick()
-	a.s.OnLeaseLost(testNS, "proj", lastAck, until)
+	a.lost("proj", lastAck, until)
 	time.Sleep(300 * time.Millisecond)
 	a.remove("proj/hand.go") // by hand, while the engine would still wait for its request
 	if err := os.Rename(a.abs("proj/later.txt"), a.abs("proj/mine.txt")); err != nil {

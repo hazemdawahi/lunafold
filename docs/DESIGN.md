@@ -45,8 +45,9 @@ editing, open in app, setup step 7): see §1, §2, §4, §9, §9a and §11–§1
 
 ## 1. Scope and priorities
 
-- **MUST** = the demo loop from the README: Claude Code live on the phone → close the laptop → it keeps going on the
-  cloud machine → open the laptop → the session is back, nothing lost; plus setup, sync, modes and the safety basics.
+- **MUST** = the demo loop from the README: Claude Code live on the phone → close the laptop → a tap, and it keeps going
+  on the cloud machine → open the laptop → a tap, and the session is back, nothing lost; plus setup, sync and the
+  safety basics.
 - **SHOULD** = every other v1 item in the plan, including all of "Access everywhere" (web page, WebDAV with app
   passwords, in-browser editing, open in app).
 - **COULD** = extras; leave clean extension points.
@@ -200,9 +201,10 @@ Agent state lives in its own namespace (not inside the project tree), using the 
 - Later agents: Codex (`@agentclientprotocol/codex-acp`), Gemini CLI (native ACP mode, **VERIFY** flag), OpenCode
   (**VERIFY** `opencode acp`). Interfaces must not be Claude-specific.
 
-## 7. Modes, presence, leases (state machine lives in the DO)
+## 7. Where a session runs, presence, leases (state machine lives in the DO)
 
-- Mode ∈ {auto (default), laptop, cloud}, per deployment; switchable from the live view, CLI and tray.
+- A session runs where the owner put it, its home laptop or the machine, until he picks another; nothing moves by itself
+  (D-450). The stored mode, laptop (default) or cloud, only says where a new session starts that names no device (D-451).
 - Presence: each device keeps a WebSocket to the router; heartbeat every 10 s; the laptop sends `presence.sleeping` on
   system will-sleep; offline after 30 s without heartbeat; a WebSocket close starts a 20 s grace window (network blips).
 - Lease per active session: {holder, epoch, expiresAt}; renewed by the holder's heartbeats; TTL 60 s; the holder
@@ -210,20 +212,16 @@ Agent state lives in its own namespace (not inside the project tree), using the 
   epoch; stale epochs are rejected.
 - Session states: idle, running, awaiting_permission, handoff, paused(reason), error(reason); plus where
   (laptop | cloud | none) and kind (tui | acp).
-- Desired runner for a session that needs one (running / awaiting approval / queued prompt): mode laptop → laptop (if
-  away → paused); mode cloud → machine; mode auto → laptop if present and awake, else machine, except that a
-  session the machine ran stays on it until the owner switches it, the mode becomes laptop or the machine stops
-  (D-129). Idle sessions need no runner and hold no lease.
-- **laptop → cloud**: trigger = graceful sleep, lease expiry, or mode → cloud. Graceful: the laptop cancels its ACP
-  turns / records the TUI turn state, flushes sync (≈20 s budget) and releases leases with `{continue: midTurn}`; the DO
+- Desired runner for a session that needs one (running / awaiting approval / queued prompt): the device it was put on;
+  while that one is away, off or over a limit → paused(reason). Idle sessions need no runner and hold no lease.
+- **The laptop sleeps**: it cancels its ACP turns / records the TUI turn state, flushes sync (≈20 s budget) and releases
+  leases with `{continue: midTurn}`; the session waits, and goes on there after the wake or where the owner picks.
+- **laptop → cloud**: trigger = the owner's pick (`run-on`), when a running reply ends or now. The DO
   starts the machine if needed and grants lease epoch+1 with `resumeFrom` (the index seq and transcript version the
   runner must reach first). The cloud runner syncs, materializes state, resumes via ACP, sends the continuation prompt
   if the turn was cut, and streams.
 - **cloud → laptop**: trigger = the owner's **Switch to laptop** (web page, the `lunafold claude` terminal's question,
-  `lunafold bring-back`), either when the machine's reply ends or now (cancel + continue on the laptop); mode → laptop
-  → immediate cancel; the machine stopping (its idle exit or the owner's stop) ends every stay. A session the machine
-  ran stays there when the laptop comes back in auto mode: nothing is cut or moved automatically (D-129). If the
-  machine cannot run it (start failed, own machine offline, budget reached, no credential), the present laptop does.
+  `lunafold bring-back`), either when the machine's reply ends or now (cancel + continue on the laptop).
   The cloud flushes and releases; the laptop syncs in. A session open in a wrapped TUI on the laptop is granted back
   as `tui`, and the wrapper restarts `claude --resume <id>` in the same terminal (prompts queued meanwhile make it an
   `acp` grant instead: they run in the daemon, and the wrapper tells the user to run `lunafold claude --resume <id>`);
@@ -231,7 +229,7 @@ Agent state lives in its own namespace (not inside the project tree), using the 
   `lunafold claude --resume <id>` (§16.9); other sessions resume in the daemon.
 - Machine start failure: retry with backoff (5 s, 15 s, 45 s), then paused(machine_start_failed) with a retry button.
 - Scale to zero: the runner exits after 10 min with no leases and no pending work → the Fly machine stops.
-- A phone prompt to an idle session: the DO picks the runner by mode, grants the lease, delivers the prompt.
+- A phone prompt to an idle session: the DO grants the lease to the session's device and delivers the prompt.
 
 ## 8. Router (Cloudflare Worker + Durable Object)
 
@@ -254,7 +252,7 @@ the app shell). Passkey sign-in. Screens: **sessions** (state, where, title, pro
 **session** (full history then live; safe markdown; collapsible tool calls; diffs; plan/to-dos; approve/deny; cancel;
 prompt box with queue state; "Switch to laptop", when the reply ends or now); **files** (browse; view text, code,
 PDF, images, Excel as tables; upload; download a file or a folder zip; history and restore; conflicts; locks);
-**status** (mode switch, device
+**status** (device
 presence, machine state and start/stop/resize, agent auth status and billing warning, sync status, mass-delete
 confirmations). Mobile-first, dark/light. Stack: Preact + Vite + TypeScript (or equally small); SheetJS from the
 cdn.sheetjs.com tarball for xlsx; native PDF viewing; sanitize any HTML. Strict CSP.

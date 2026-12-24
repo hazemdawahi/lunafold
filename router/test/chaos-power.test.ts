@@ -8,7 +8,7 @@ import type { App } from "../src/control/app.ts";
 import type { Control } from "../src/control/control.ts";
 import { setProviderFactory } from "../src/control/provider.ts";
 import { setClock } from "../src/lib/clock.ts";
-import { bootstrap, call, device, ok, sleep, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
+import { bootstrap, call, device, ok, runOn, sleep, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
 
 const clock = { t: Date.now() + 3_600_000 };
 const fake = new FakeMachineProvider("fly", "paid");
@@ -49,19 +49,24 @@ afterAll(() => {
   setProviderFactory(null);
 });
 
-describe("a session the machine ran stays there until the owner switches it (handoff.md §5, §6; modes.md §4.1)", () => {
+describe("a session on the machine stays there until the owner switches it (handoff.md §5, §6; modes.md §4.1)", () => {
   it("keeps the machine's idle lease when the home laptop wakes; Switch to laptop revokes it now with bring_back", async () => {
-    await setMode("auto");
     const id = sid(1);
     const laptop = await connected(dep.laptop.token, "laptop");
     await register(laptop, id);
-    // The laptop runs a turn, sleeps and releases it with a cut turn; the machine continues it and goes idle.
+    // The laptop runs a turn, sleeps and releases it with a cut turn, which waits until the owner continues it on the
+    // machine; the machine runs it and goes idle.
     const lease = (await laptop.request({ type: "lease.request", sessionId: id, kind: "acp", reason: "local_resume" })).result.lease;
     await laptop.request({ type: "session.state", sessionId: id, epoch: lease.epoch, state: "running" });
     expect((await laptop.request({ type: "presence.sleeping", reason: "system_sleep" })).type).toBe("ack");
     const continuation = { needed: true, reason: "sleep", turnState: "mid_turn" };
     expect((await laptop.request({ type: "lease.release", sessionId: id, epoch: lease.epoch, continuation, resumeFrom: RESUME_FROM })).type).toBe("ack");
     const machine = await connected(dep.machine.token, "machine");
+    await sleep(50);
+    expect(machine.messages.filter((m) => m.type === "lease.granted")).toEqual([]);
+    const waits: Json = await session(id);
+    expect([waits.state, waits.pausedReason, waits.where, waits.continueOn]).toEqual(["paused", "laptop_away", "laptop", dep.machine.device.deviceId]);
+    await ok(runOn(web, id, waits.continueOn), 202);
     const granted = await grantOf(machine, id);
     machine.send({ type: "ack", replyTo: granted.id });
     const epoch = granted.lease.epoch as number;
@@ -91,13 +96,15 @@ describe("a session the machine ran stays there until the owner switches it (han
     expect([after.state, after.where, after.lastHolderDeviceId]).toEqual(["idle", "laptop", dep.laptop.device.deviceId]);
   });
 
-  it("leaves an idle machine session alone in cloud mode and after switching to auto; Switch to laptop revokes it", async () => {
-    await setMode("cloud");
+  it("the machine gets a laptop's session only after the owner's pick, and keeps it idle through every stored mode; Switch to laptop revokes it", async () => {
     const id = sid(2);
     const laptop = await connected(dep.laptop.token, "laptop");
     await register(laptop, id);
     const machine = await connected(dep.machine.token, "machine");
-    const lease = (await machine.request({ type: "lease.request", sessionId: id, kind: "acp", reason: "local_resume" })).result.lease;
+    const ask = { type: "lease.request", sessionId: id, kind: "acp", reason: "local_resume" };
+    expect(await machine.request(ask)).toMatchObject({ type: "error", code: "lease_held", details: { holderDeviceId: dep.laptop.device.deviceId, holderKind: "laptop" } });
+    await ok(runOn(web, id, dep.machine.device.deviceId), 202);
+    const lease = (await machine.request(ask)).result.lease;
     await machine.request({ type: "session.state", sessionId: id, epoch: lease.epoch, state: "idle" });
     expect((await laptop.request({ type: "presence.awake" })).type).toBe("ack");
     await sleep(50);
@@ -106,8 +113,7 @@ describe("a session the machine ran stays there until the owner switches it (han
       const s = (instance as unknown as { app: App }).app.sessions.get(id);
       expect(s?.lease?.holderDeviceId).toBe(dep.machine.device.deviceId);
     });
-    // cloud → auto moves nothing (D-129): the machine ran the session, so it stays there.
-    await setMode("auto");
+    for (const mode of ["cloud", "laptop", "auto"]) await setMode(mode); // moves nothing (D-451)
     await sleep(50);
     expect(machine.messages.filter((m) => m.type === "lease.revoke" && m.sessionId === id)).toEqual([]);
     expect((await session(id)).canSwitchToLaptop).toBe(true);

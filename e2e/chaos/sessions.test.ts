@@ -10,6 +10,7 @@ import type { CanonicalEvent } from "../src/phone.ts";
 import {
   agentText,
   CONFLICT_COPY,
+  continueOnMachine,
   eventRecords,
   eventsOf,
   findTranscript,
@@ -155,8 +156,8 @@ async function waitTurn(w: World, sid: string, promptId: string, deviceId: strin
 }
 
 /**
- * D-129 (modes.md §4.1): a session the machine ran stays there when the laptop is back; the phone's "Switch to laptop"
- * moves it (handoff.md §6).
+ * D-450 (modes.md §1): a session the owner put on the machine stays there when the laptop is back; the phone's "Switch to
+ * laptop" moves it (handoff.md §6).
  */
 async function switchToLaptop(w: World, sid: string, when: "now" | "turn_end" = "turn_end"): Promise<void> {
   await waitFor(
@@ -278,8 +279,6 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
     const s = stack();
     const v = await s.viewer(["sessions", "status", `files:${s.spaceNs}`]);
     w = world(s, v);
-    const mode = (await s.phone.web<{ mode: string }>("GET", "/v1/mode")).body.mode;
-    if (mode !== "auto") await s.phone.setMode("auto");
     await waitFor("laptop presence online", async () => ((await presence(w as World, (w as World).laptopId)) === "online" ? true : undefined), { timeoutMs: 30_000 });
     // The machine runs from the start, so every scenario can check all three sides.
     expect((await s.phone.machineAction("start")).status).toBe(202);
@@ -464,7 +463,7 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
     });
   });
 
-  it("S1a: a frozen laptop past its lease while the machine takes over, then thawed", async () => {
+  it("S1a: a frozen laptop past its lease while the machine goes on after Continue, then thawed", async () => {
     const x = await W();
     const s = x.s;
     const laptop = laptopOf(x);
@@ -499,12 +498,13 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
       });
 
       frozen = freeze(laptop.daemon);
-      await step("S1a: while the laptop is frozen the router expires its lease and the machine continues", "handoff.md §4; modes.md §5.5; router alarm; runner continuation", async () => {
+      await step("S1a: while the laptop is frozen the router expires its lease, and after one Continue the machine goes on", "handoff.md §4; modes.md §5.5, §4.1 (run-on, D-452); router alarm; runner continuation", async () => {
         await waitFor("turn.ended {lease_lost} for the laptop's epoch", async (seen) => {
           const ends = leaseLostEnds(await s.phone.allEvents(sid));
           seen.value = ends.map((e) => e.epoch);
           return ends.some((e) => e.epoch === epoch) ? true : undefined;
         }, { timeoutMs: EXPIRY_MS, intervalMs: 1_000 });
+        await continueOnMachine(s.phone, sid, x.machineId);
         await waitFor("the machine continued the cut turn", async (seen) => {
           const ss = await s.phone.session(sid);
           seen.value = ss;
@@ -547,7 +547,7 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
       console.info(`[chaos] S1a: the laptop self-fenced: ${String(log.includes(`"msg":"lease self-fenced","component":"leases","sessionId":"${sid}"`))}`);
     });
 
-    await step("S1a: the session stays on the machine; Switch to laptop, and the next prompt runs on the laptop and sees the machine's version", "modes.md §4.1 (D-129), handoff.md §6; A2 materialize; A1", async () => {
+    await step("S1a: the session stays on the machine; Switch to laptop, and the next prompt runs on the laptop and sees the machine's version", "modes.md §1 (D-450), handoff.md §6; A2 materialize; A1", async () => {
       await switchToLaptop(x, sid);
       await runPrompt(x, sid, `fake:read ${shared}\nfake:ls s1a\nfake:echo back on the laptop`, x.laptopId, "the session runs on the laptop again", 120_000);
       const lt = findTranscript(laptop.claudeConfigDir, sid) as string;
@@ -621,16 +621,18 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
     const lt = () => findTranscript(laptop.claudeConfigDir, sid) as string;
     const mt = () => findTranscript(runner.claudeConfigDir, sid) as string;
 
-    await step("S2a: the laptop sleeps with a prompt queued; the machine resumes from the compacted transcript", "handoff.md §3, §2.2 A2-A5; state.md §13, §15", async () => {
+    await step("S2a: the laptop sleeps with a prompt queued; after one Continue the machine resumes from the compacted transcript", "modes.md §4.1 (run-on, D-452); handoff.md §3, §2.2 A2-A5; state.md §13, §15", async () => {
       const onLaptop = expectedContext(lt());
       expect(contextLabels(onLaptop).slice(0, 2), "the laptop's context starts at the compaction").toEqual(["boundary", "summary"]);
       expect(contextLabels(onLaptop).some((l) => l.includes("before compaction")), "nothing before the compaction").toBe(false);
       await sleepLaptop();
-      await runPrompt(x, sid, "fake:context", x.machineId, "the machine ran fake:context", 120_000);
+      const { prompt } = await s.phone.prompt(sid, "fake:context");
+      await continueOnMachine(s.phone, sid, x.machineId);
+      await waitTurn(x, sid, prompt.promptId, x.machineId, "the machine ran fake:context", 120_000);
       expectContext(lastContext(mt()), onLaptop, "the machine");
     });
 
-    await step("S2a: compact on the machine; the laptop wakes, Switch to laptop takes the session back with the same context", "modes.md §4.1 (D-129), handoff.md §6; A2 return", async () => {
+    await step("S2a: compact on the machine; the laptop wakes, Switch to laptop takes the session back with the same context", "modes.md §1 (D-450), handoff.md §6; A2 return", async () => {
       await runPrompt(x, sid, "fake:compact\nfake:echo s2 compacted on the machine", x.machineId, "the machine's compaction turn");
       await runPrompt(x, sid, "fake:echo s2 after the second compaction", x.machineId, "a turn after it");
       const onMachine = expectedContext(mt());
@@ -660,7 +662,8 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
       await sleepLaptop();
     });
 
-    await step("S2b: the machine continues from the prefix before the boundary; the boundary is never split off", "handoff.md §2.1 R4 (CR-8), §11 rule 11", async () => {
+    await step("S2b: after one Continue the machine goes on from the prefix before the boundary; the boundary is never split off", "modes.md §4.1 (run-on, D-452); handoff.md §2.1 R4 (CR-8), §11 rule 11", async () => {
+      await continueOnMachine(s.phone, sid2, x.machineId);
       await waitFor("the machine continued the cut turn", async (seen) => {
         const ss = await s.phone.session(sid2);
         seen.value = ss;
@@ -679,7 +682,7 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
       expect(rendered.some((e) => e.eventKey === `compact:${boundary}`), "the phone still shows the abandoned compaction").toBe(false);
     });
 
-    await step("S2b: the laptop wakes and Switch to laptop takes it back; the cut compaction is gone without a word, the context matches", "modes.md §4.1 (D-129); handoff.md §2.2 A3, §6; state.md §15.4 (D-409)", async () => {
+    await step("S2b: the laptop wakes and Switch to laptop takes it back; the cut compaction is gone without a word, the context matches", "modes.md §1 (D-450); handoff.md §2.2 A3, §6; state.md §15.4 (D-409)", async () => {
       const onMachine = expectedContext(mt2());
       await wakeLaptop();
       await switchToLaptop(x, sid2);
@@ -729,7 +732,7 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
     let frozen: Frozen | null = null;
     let machineAgents: Proc[] = [];
     try {
-      await step("S1b: proven point: the machine runs a long turn (its first file in the router), the laptop wakes, the session stays on the machine", "handoff.md §3; modes.md §4.1 (D-129)", async () => {
+      await step("S1b: proven point: after Continue the machine runs a long turn (its first file in the router), the laptop wakes, the session stays on the machine", "handoff.md §3; modes.md §1 (D-450), §4.1 (D-452)", async () => {
         const agentsBefore = new Set(agentsOf(provider.current).map((p) => p.pid));
         await laptop.control.power("will_sleep");
         await laptop.control.network(false);
@@ -738,6 +741,7 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
           ["fake:write s1b/m-before.md written by the machine before the freeze", "fake:sleep 30000", `fake:write s1b/m-late.md ${lateText}`, `fake:write ${shared} ${lateShared}`, "fake:echo machine turn finished"].join("\n"),
         );
         longPrompt = res.prompt.promptId;
+        await continueOnMachine(s.phone, sid, x.machineId);
         await waitFor("m-before.md in the router while the machine's turn runs", async (seen) => {
           const ss = await s.phone.session(sid);
           seen.value = ss;
@@ -750,7 +754,7 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
         await laptop.control.network(true);
         await laptop.waitConnected();
         await waitFor("laptop presence online", async () => ((await presence(x, x.laptopId)) === "online" ? true : undefined), { timeoutMs: 60_000 });
-        // D-129 (modes.md §4.1): the machine ran the session, so it stays there with the laptop back; nothing revokes it.
+        // D-450 (modes.md §1): the owner put the session there, so it stays with the laptop back; nothing revokes it.
         const ss = await waitFor("the session stays on the machine and offers Switch to laptop", async (seen) => {
           const cur = await s.phone.session(sid);
           seen.value = cur;
@@ -841,11 +845,12 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
     const lateText = "written by runner one after the second runner took over";
     const lateShared = "late edit by runner one";
     const agentsBefore = new Set(agentsOf(provider.current).map((p) => p.pid));
-    const sid = await step("S1c setup: the laptop sleeps; the session runs on the machine", "handoff.md §3", async () => {
+    const sid = await step("S1c setup: the laptop sleeps with the session at rest; the owner picks the machine, which runs it", "handoff.md §3; modes.md §4.1 (run-on, D-452)", async () => {
       const id = await createOnLaptop(x, `fake:write ${shared} v1 from the laptop\nfake:echo s1c ready`);
       await waitFor("shared.md in the router", async () => ((await routerHas(x, shared, "v1 from the laptop")) ? true : undefined), { timeoutMs: SYNC_MS });
       await laptop.control.power("will_sleep");
       await laptop.control.network(false);
+      expect((await s.phone.runOn(id, x.machineId)).status, "the pick is accepted").toBe(202);
       await runPrompt(x, id, "fake:echo s1c on the machine", x.machineId, "a first machine turn", 120_000);
       return id;
     });

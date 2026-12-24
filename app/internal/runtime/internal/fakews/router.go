@@ -234,7 +234,7 @@ func (r *Router) serveWS(w http.ResponseWriter, req *http.Request) {
 			}
 			wel := &contract.DeviceWelcomeMsg{ReplyTo: msg.ID, DeviceID: "dev_01test", DeviceName: "test device", Kind: msg.Role,
 				DeploymentID: "dep_01test", ServerTime: time.Now().UnixMilli(), Protocol: contract.ProtocolVersion, RouterVersion: "0.0.0-test",
-				Settings: contract.Settings{Mode: contract.ModeAuto, PathMode: contract.PathModeRewrite}, Spaces: []contract.Space{}, Leases: []contract.Lease{}, Heads: contract.SeqMap{}}
+				Settings: contract.Settings{Mode: contract.ModeLaptop, PathMode: contract.PathModeRewrite}, Spaces: []contract.Space{}, Leases: []contract.Lease{}, Heads: contract.SeqMap{}}
 			r.mu.Lock()
 			fn := r.welcome
 			r.mu.Unlock()

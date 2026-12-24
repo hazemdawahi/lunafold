@@ -1,6 +1,6 @@
 // Verification edge cases of modes.md §8, §9, §11 and files-api.md §13 (B1-verify) with FakeMachineProvider under a fake
-// clock: an owner stop drains the runner before provider.stop(), a stopped machine is resized through the provider,
-// auto → laptop revokes a machine lease `now` with reason mode_change, and machine run time over machineDailyRunMaxS
+// clock: an owner stop drains the runner before provider.stop(), a stopped machine is resized through the provider, a
+// pick of the laptop revokes a machine lease with reason bring_back, and machine run time over machineDailyRunMaxS
 // pauses sessions with budget_exceeded until the next UTC day.
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
@@ -12,7 +12,7 @@ import type { Control } from "../src/control/control.ts";
 import { setProviderFactory } from "../src/control/provider.ts";
 import type { Env } from "../src/env.ts";
 import { DAY_MS, setClock, utcDay } from "../src/lib/clock.ts";
-import { BOOTSTRAP_TOKEN, bootstrap, call, device, fails, key, ok, sleep, webLogin, type Deployment, type Json, type Web } from "./helpers/client.ts";
+import { BOOTSTRAP_TOKEN, bootstrap, call, device, fails, key, ok, runOn, sleep, webLogin, type Deployment, type Json, type Web } from "./helpers/client.ts";
 
 const clock = { t: Date.now() + 3_600_000 };
 const fake = new FakeMachineProvider("fly", "paid");
@@ -73,11 +73,10 @@ describe("owner stop and resize (modes.md §8, files-api.md §13)", () => {
   });
 });
 
-describe("mode changes (modes.md §9)", () => {
-  it("auto → laptop revokes a machine-held lease now with reason mode_change; the session then waits for the laptop", async () => {
-    await ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode: "cloud" }));
+describe("a pick of the laptop (modes.md §4.1)", () => {
+  it("revokes a machine-held lease now with reason bring_back; the session then waits for the laptop when it left meanwhile", async () => {
     const created = await ok(
-      call("POST", "/v1/sessions", { cookie: web.cookie }, { idempotencyKey: nextKey(), agent: "claude", spaceId: dep.space.spaceId, cwd: "", prompt: [{ type: "text", text: "go" }] }),
+      call("POST", "/v1/sessions", { cookie: web.cookie }, { idempotencyKey: nextKey(), agent: "claude", spaceId: dep.space.spaceId, cwd: "", deviceId: dep.machine.device.deviceId, prompt: [{ type: "text", text: "go" }] }),
       202,
     );
     await until(async () => (await machine()).state === "starting", "machine starting");
@@ -90,25 +89,26 @@ describe("mode changes (modes.md §9)", () => {
     expect((await runner.peer.request({ type: "session.register", session })).type).toBe("ack");
     await runner.peer.request({ type: "session.state", sessionId: sid, epoch: create.lease.epoch, state: "idle" });
 
-    await ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode: "auto" }));
-    await ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode: "laptop" }));
+    const laptop = await device(dep.laptop.token, "laptop");
+    await ok(runOn(web, sid, dep.laptop.device.deviceId, "now"), 202);
     const revoke = await runner.peer.next("lease.revoke");
-    expect(revoke).toMatchObject({ sessionId: sid, epoch: create.lease.epoch, reason: "mode_change", when: "now", deadlineMs: DEFAULTS.revokeDeadlineMs });
+    expect(revoke).toMatchObject({ sessionId: sid, epoch: create.lease.epoch, reason: "bring_back", when: "now", deadlineMs: DEFAULTS.revokeDeadlineMs });
+    expect((await laptop.peer.request({ type: "presence.sleeping", reason: "user" })).type).toBe("ack");
     const released = await runner.peer.request({
       type: "lease.release",
       sessionId: sid,
       epoch: create.lease.epoch,
-      continuation: { needed: false, reason: "mode_change", turnState: "idle" },
+      continuation: { needed: false, reason: "bring_back", turnState: "idle" },
       resumeFrom: { agentSeq: 0, spaceSeqs: {}, transcript: null },
     });
     expect(released.type).toBe("ack");
     const view = await ok(call("GET", `/v1/sessions/${sid}`, { cookie: web.cookie }));
     expect(view.lease).toBeNull();
-    // The laptop is away, and nothing else may run it in laptop mode.
+    // The laptop is away, and nothing else may run it.
     await ok(call("POST", `/v1/sessions/${sid}/prompt`, { cookie: web.cookie }, { idempotencyKey: nextKey(), content: [{ type: "text", text: "next" }] }), 202);
     const paused = await ok(call("GET", `/v1/sessions/${sid}`, { cookie: web.cookie }));
     expect([paused.state, paused.pausedReason]).toEqual(["paused", "laptop_away"]);
-    await ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode: "auto" }));
+    laptop.peer.close();
     runner.peer.close();
   });
 });
@@ -154,11 +154,12 @@ describe("machine time budget (modes.md §11)", () => {
     const m = await machine();
     expect(m.usageToday.day).toBe(utcDay(clock.t));
     expect(m.usageToday.runS).toBeGreaterThanOrEqual(limit);
-    const created = await ok(
-      call("POST", "/v1/sessions", { cookie: web.cookie }, { idempotencyKey: nextKey(), agent: "claude", spaceId: dep.space.spaceId, cwd: "", prompt: [{ type: "text", text: "over budget" }] }),
-      202,
-    );
+    const body = { agent: "claude", spaceId: dep.space.spaceId, cwd: "", prompt: [{ type: "text", text: "over budget" }] };
+    const created = await ok(call("POST", "/v1/sessions", { cookie: web.cookie }, { ...body, idempotencyKey: nextKey() }), 202);
     expect([created.state, created.pausedReason]).toEqual(["pending", "budget_exceeded"]);
+    // A pick of the machine is refused meanwhile, and starts nothing (modes.md §4.1).
+    const { deviceId } = dep.machine.device;
+    expect((await fails(call("POST", "/v1/sessions", { cookie: web.cookie }, { ...body, idempotencyKey: nextKey(), deviceId }), 409, "machine_unavailable")).details).toEqual({ deviceId, reason: "budget_exceeded" });
     // The next UTC day starts a new budget.
     clock.t = Math.ceil(clock.t / DAY_MS) * DAY_MS + 1000;
     const next = await ok(call("GET", `/v1/session-requests/${created.requestId}`, { cookie: web.cookie }));

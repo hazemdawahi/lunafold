@@ -77,22 +77,6 @@ func (c *child) terminate(wait time.Duration) {
 	<-c.done
 }
 
-// interrupt types Esc (claude's interrupt key) and sends SIGINT after grace if claude still runs
-// (config.md §3 lease_lost/interrupt).
-func (c *child) interrupt(ctx context.Context, grace time.Duration) {
-	_, _ = c.pty.Write([]byte{0x1b})
-	go func() {
-		t := time.NewTimer(grace)
-		defer t.Stop()
-		select {
-		case <-c.done:
-		case <-ctx.Done():
-		case <-t.C:
-			_ = c.cmd.Process.Signal(syscall.SIGINT)
-		}
-	}()
-}
-
 func (c *child) write(p []byte) { _, _ = c.pty.Write(p) }
 
 // exitStatus is the exit code to pass through; a signal gives 128+signal like a shell.

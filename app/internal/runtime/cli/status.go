@@ -65,15 +65,11 @@ func printStatus(e *Env, st contract.DaemonStatus) {
 		}
 	}
 	e.printf("router: %s\n", router)
-	mode := "unknown"
-	if st.Mode != nil {
-		mode = string(*st.Mode)
-	}
 	presence := "awake"
 	if !st.Awake {
 		presence = "asleep"
 	}
-	e.printf("mode: %s  presence: %s\n", mode, presence)
+	e.printf("presence: %s\n", presence)
 	for _, s := range st.Spaces {
 		e.printf("space %s: %s (%d up, %d down)\n", s.SpaceID, s.State, s.PendingUploads, s.PendingDownloads)
 	}
@@ -88,6 +84,9 @@ func printStatus(e *Env, st contract.DaemonStatus) {
 		}
 	}
 }
+
+// modeNote follows every answer of `lunafold mode`: on stderr, so that a script reads only the value (D-451).
+const modeNote = "You pick the machine of each session. This only says where a new one starts when you pick none."
 
 func runMode(ctx context.Context, e *Env, args []string) error {
 	rctx, cancel := context.WithTimeout(ctx, requestTimeout)
@@ -104,20 +103,21 @@ func runMode(ctx context.Context, e *Env, args []string) error {
 			return nil
 		}
 		e.printf("%s\n", *st.Mode)
-		return nil
 	case 1:
 		m := contract.Mode(args[0])
 		if m != contract.ModeAuto && m != contract.ModeLaptop && m != contract.ModeCloud {
-			return usageError{"mode must be auto, laptop or cloud"}
+			return usageError{"mode must be laptop or cloud"}
 		}
 		res, err := c.SetMode(rctx, m)
 		if err != nil {
 			return err
 		}
 		e.printf("mode: %s\n", res.Mode)
-		return nil
+	default:
+		return usageError{"too many arguments"}
 	}
-	return usageError{"too many arguments"}
+	fmt.Fprintln(e.Stderr, modeNote)
+	return nil
 }
 
 func runSessions(ctx context.Context, e *Env, args []string) error {
@@ -149,12 +149,28 @@ func runSessions(ctx context.Context, e *Env, args []string) error {
 		if s.Attached != nil {
 			where += ", open in a terminal here"
 		}
-		e.printf("%s  %-18s %-10s %s\n", s.SessionID, s.State, where, title)
+		e.printf("%s  %-27s %-10s %s\n", s.SessionID, stateText(s), where, title)
 	}
 	if len(list) == 0 {
 		e.printf("no sessions\n")
 	}
 	return nil
+}
+
+// stateText is a session's state as the web app says it: `handoff` is a move only while the old holder still has the
+// session (modes.md §3.1), and one that waits for a machine names it.
+func stateText(s contract.SessionSummary) string {
+	switch {
+	case s.State == contract.StateHandoff && s.Lease != nil && s.Lease.Status == contract.LeaseRevoking:
+		return "moving"
+	case s.State == contract.StateHandoff:
+		return "starting"
+	case s.PausedReason != nil && *s.PausedReason == contract.PausedLaptopAway:
+		return "waits for the laptop"
+	case s.PausedReason != nil && *s.PausedReason == contract.PausedMachineOffline:
+		return "waits for the cloud machine"
+	}
+	return string(s.State)
 }
 
 func runDoctor(ctx context.Context, e *Env, args []string) error {

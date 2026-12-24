@@ -60,7 +60,7 @@ The package is Node and TypeScript in strict mode, tested with vitest 5.1.2. Dep
 | `src/device-probe.ts` | A device-socket hello with a device token (checks machine tokens without a runner) |
 | `src/stubs.ts` | Stand-in `claude` and `npm` on the instances' PATH, each call logged |
 | `src/instances.ts` | The laptop (`lunafold daemon`) and the runner (`lunafold runner`, started by the provider) |
-| `src/binaries.ts`, `src/use-stack.ts` | Builds and probes the binaries, gates the scenarios, and runs one stack per test file |
+| `src/binaries.ts`, `src/use-stack.ts` | Builds and probes the binaries, also those of an earlier release from its tag, gates the scenarios, and runs one stack per test file |
 | `src/stack.ts` | One run: certificates, provider, router, owner setup, laptop and runner, teardown |
 | `src/scenario.ts`, `src/wait.ts` | Named steps that say what they depend on; file trees and hashes per side; transcript comparison; polling with the last seen value in timeout errors |
 
@@ -169,18 +169,18 @@ The harness adds `TMPDIR`, `CLAUDE_CODE_TMPDIR`, `LUNAFOLD_LOG_LEVEL=debug`, `LU
 
 Each step runs through `step(name, dependsOn, fn)`. A failure names the step and what it depends on.
 
-**Demo loop** (`test/demo-loop.test.ts`, timeout 240 s):
+**Demo loop** (`test/demo-loop.test.ts`, timeout 240 s), once with the laptop built from `app/` and once with the laptop of the tag v0.1.3, an older laptop beside this hub (skipped in a clone without that tag):
 
 | # | Step | Depends on |
 |---|---|---|
-| 1 | The laptop is online and present; mode `auto` | N1, N2, N3, N5; router presence |
+| 1 | The laptop is online and present | N1, N2, N3, N5; router presence |
 | 2 | The phone starts a session (`fake:write notes/a.md`, `fake:echo hello from the laptop`); request `created`; the session is idle on the laptop; the viewer sees the answer live | router session.create; daemon ACP with the fake agent |
-| 3 | The phone prompts a long turn (write `before-sleep.md`, `sleep 120000`, write `never.md`); it runs on the laptop | router prompt queue; daemon |
-| 4 | `will_sleep` mid-turn, then network off | test hooks; handoff.md §3 R1–R6 |
-| 5 | The router starts the machine (provider got `POST /start`); the machine is online; the session ran its continuation on the machine (`where: cloud`); `handoff` laptop→cloud with `continued: true`; `turn.started {source: continuation}` from the machine; `before-sleep.md` is on the machine and `never.md` is nowhere | R1, provider server, N2, N4, materialization, continuation |
+| 3 | The phone prompts a long turn (write `before-sleep.md`, `sleep 120000`, write `never.md`); it runs on the laptop, also over `lunafold mode cloud` | router prompt queue; daemon |
+| 4 | `will_sleep` mid-turn, then network off; the session waits (`paused(laptop_away)`) and nothing starts the machine | test hooks; handoff.md §3 R1–R6; modes.md §1 |
+| 5 | The phone taps Continue (`run-on`); the router starts the machine (provider got `POST /start`); the machine is online; the session ran its continuation on the machine (`where: cloud`); `handoff` laptop→cloud with `continued: true`; `turn.started {source: continuation}` from the machine; `before-sleep.md` is on the machine and `never.md` is nowhere | R1, provider server, N2, N4, materialization, continuation |
 | 6 | The phone prompts on the cloud (`cloud.md`, `hello from the cloud`) and sees it live | prompt delivery to the machine; runner; viewer |
 | 7 | `did_wake`, network on, reconnect; `cloud.md` reaches the laptop | daemon reconnect and sync |
-| 8 | The phone prompts again; it runs on the laptop; the last `handoff` is cloud→laptop | return to laptop (handoff.md §5), agent state |
+| 8 | The session stays on the machine; the phone taps Switch to laptop and prompts again; it runs on the laptop; the last `handoff` is cloud→laptop | bring-back (handoff.md §6), agent state |
 | 9 | Laptop folder, machine folder and router hold the same 4 files | A1 on both; router index |
 | 10 | Router events = viewer events; prompts ran on laptop, laptop, machine, laptop; the machine's normalized transcript is a prefix of the laptop's and holds the cloud turn | A2 tailer and state sync |
 | 11 | No `npm install`; `claude` only asked `--version`/`auth status` | N4, stand-ins |

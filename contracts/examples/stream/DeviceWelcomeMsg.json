@@ -11,7 +11,7 @@
   "protocol": 1,
   "routerVersion": "0.1.0",
   "settings": {
-    "mode": "auto",
+    "mode": "laptop",
     "pathMode": "mirror",
     "sessionRecentDays": 14,
     "massDeleteMinFiles": 50,

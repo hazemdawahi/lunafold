@@ -394,7 +394,7 @@ test.describe("screenshots for the owner's approval (laptop)", () => {
     await shot(page, "extra-laptop-files-with-file");
     for (const [name, route, text] of [
       ["sessions", "/#/", "Needs your answer"],
-      ["status", "/#/status", "Where sessions run"],
+      ["status", "/#/status", "Where new sessions start"],
       ["more", "/#/more", "Appearance"],
       ["settings", "/#/more/settings", "Daily cloud budget"],
       ["editor", `/#/edit/${NS}?path=docs%2Fplan.md`, "Ship the web page"],

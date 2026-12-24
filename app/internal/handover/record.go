@@ -174,6 +174,9 @@ func (r *record) message(kind entryKind, name, key, text string) {
 func (r *record) prompt(key, text string) {
 	switch {
 	case strings.HasPrefix(text, continuationStart):
+		r.add(&entry{kind: moved, text: "(Here Lunafold stopped the agent, in the middle of a reply.)"})
+		return
+	case strings.HasPrefix(text, movedStart):
 		r.add(&entry{kind: moved, text: "(Here Lunafold moved the session to another device, in the middle of a reply.)"})
 		return
 	case strings.HasPrefix(text, restartStart):

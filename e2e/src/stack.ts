@@ -27,6 +27,8 @@ export interface StackOptions {
   slots?: { router: number; inspector: number; provider: number };
   /** Start the laptop daemon and serve the runner with these binaries. */
   binaries?: Binaries | null;
+  /** The laptop's own binaries: a laptop of an earlier release beside this hub and runner (`releaseBinaries`). */
+  laptopBinaries?: Binaries | null;
   /** The provider's process when no binaries are given (stand-in tests); none = no provider (LUNAFOLD_MACHINE_PROVIDER=none). */
   runner?: ((start: number, stack: Stack) => SpawnSpec) | null;
   idleExitS?: number;
@@ -221,7 +223,7 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
       s.laptop = new Laptop({
         dir: join(s.runDir, "l"),
         logFile: join(s.logsDir, "daemon.log"),
-        binaries: b,
+        binaries: o.laptopBinaries ?? b,
         stubs: s.stubs,
         routerUrl: o.laptopRouterUrl ?? s.router.url,
         caFile: s.certs.caCertPath,

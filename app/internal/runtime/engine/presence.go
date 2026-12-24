@@ -87,6 +87,11 @@ func (e *Engine) Sleep(cont contract.ContinuationReason, reason string, budget t
 	case <-done:
 	case <-t.C():
 		e.log.Warn("sleep budget ended before every lease was released")
+		// This device forgets them as after a release (handoff.md §2.1). Kept, they would self-fence at the wake: a
+		// loss, though nobody else had the sessions.
+		for _, h := range e.d.Leases.HeldForHello() {
+			e.d.Leases.Released(h.SessionID, h.Epoch)
+		}
 	}
 	e.kickStatus()
 }
@@ -145,8 +150,12 @@ func (e *Engine) OnDisconnect() { e.d.Leases.SuspendAll() }
 // OnReplaced runs when the router closed the socket with 4409: another process connected as this
 // device and its hello ended every lease of this one (modes.md §2 Instances, CR-4). They are lost
 // now rather than at the welcome after reconnectMaxMs: a suspended turn would keep its agent
-// writing to the space meanwhile, and those edits would be committed as the holder's.
-func (e *Engine) OnReplaced() { e.d.Leases.LoseAll() }
+// writing to the space meanwhile, and those edits would be committed as the holder's. The router
+// cannot tell the two processes apart, so none of the sessions counts as kept.
+func (e *Engine) OnReplaced() {
+	e.d.Leases.LoseAll()
+	e.settleReplaced()
+}
 
 // OnWelcome applies welcome.leases (handoff.md §9) and welcome.heads, then asks the terminals of
 // sessions that stay on the cloud machine whether to switch them here (OfferSwitches: a wake or a
@@ -177,6 +186,7 @@ func (e *Engine) OnWelcome(_ context.Context, w contract.DeviceWelcomeMsg) {
 			}
 		}
 	}()
+	go e.settleLosses()
 	e.kickRegistrations()
 	e.kickStatus()
 	e.ownerForgotten()

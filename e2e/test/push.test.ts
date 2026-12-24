@@ -133,7 +133,6 @@ describe.skipIf(gate.binaries === null)("push notifications with the app closed"
     });
 
     await step("a laptop that falls asleep in the middle of a reply rings notifySleepAfterMs later; a nap rings nothing", "presence.sleeping, the paused session, presence.awake (push.md §3)", async () => {
-      await phone.setMode("laptop"); // else the reply goes on at the machine, which rings nothing
       const id = await start("fake:sleep 120000");
       await inState(id, "running");
       await laptop.control.power("will_sleep");

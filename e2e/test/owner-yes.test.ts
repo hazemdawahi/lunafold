@@ -4,9 +4,10 @@
 // - A router in other hands says that the owner said yes, with none, or with one signed by a key of its own: the laptop and
 //   the server refuse the mode although the router sends it.
 // - One passkey opens both modes, once: each machine checks it itself and keeps it over a restart, a session in Bypass
-//   permissions runs unasked on the laptop and after its lid closed on the server, and Accept edits and an Allow on the
-//   laptop need no passkey. New sessions start in the owner's default. A pick during a question cuts the reply, which goes
-//   on unasked. No session gets there by itself: not after a restart, not after a move, not by what its transcript says.
+//   permissions runs unasked on the laptop and, continued there after its lid closed, on the server, and Accept edits and
+//   an Allow on the laptop need no passkey. New sessions start in the owner's default. A pick during a question cuts the
+//   reply, which goes on unasked. No session gets into the modes by itself: not after a restart, not after a move, not by
+//   what its transcript says.
 // - Taken back, both machines ask again at once, and a router that kept the yes cannot bring it back.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -16,7 +17,7 @@ import { DEFAULTS, ownerYesStatement, type OwnerPasskey, type OwnerYes } from ".
 import { HttpError } from "../src/http.ts";
 import { harnessEnv } from "../src/paths.ts";
 import type { CanonicalEvent, SessionRequest } from "../src/phone.ts";
-import { eventsOf, findTranscript, step } from "../src/scenario.ts";
+import { continueOnMachine, eventsOf, findTranscript, step } from "../src/scenario.ts";
 import { startStack, type Stack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { waitFor } from "../src/wait.ts";
@@ -140,9 +141,13 @@ function rig(s: Stack) {
       seen.value = { state: ss.state, mode: ss.agentModeId };
       return (await asked(id))[n - 1];
     }, { timeoutMs: HANDOFF_MS }).then((e) => String(e.data.requestId));
-  /** Prompts a session whose nth reply asks its qth question; returns the device that ran it once the owner allowed it. */
-  const asksAgain = async (id: string, n: number, q: number) => {
+  /**
+   * Prompts a session whose nth reply asks its qth question; returns the device that ran it once the owner allowed it.
+   * `onTheServer`: the laptop is away, and he continues the session at the server.
+   */
+  const asksAgain = async (id: string, n: number, q: number, onTheServer = false) => {
     await phone.prompt(id, "fake:permission");
+    if (onTheServer) await continueOnMachine(phone, id, machineId);
     await phone.answerPermission(id, await question(id, q), "allow-once");
     return (await ended(id, n)).deviceId;
   };
@@ -215,7 +220,7 @@ describe.skipIf(gate.binaries === null)("the owner's yes: one passkey opens Auto
 
     await step("the owner has his router back", "wrangler dev on the same storage", async () => {
       await takeOver(s, null);
-      await phone.setMode("auto");
+      await phone.setMode("laptop");
     });
   }, 900_000);
 
@@ -276,14 +281,15 @@ describe.skipIf(gate.binaries === null)("the owner's yes: one passkey opens Auto
       expect((await phone.session(plain)).agentModeId).toBe("default");
     });
 
-    await step("the lid closes: each session goes on at the server in its own mode, with no passkey", "welcome owner (stream.md §5); runner owner.json; pickedModeId", async () => {
+    await step("the lid closes: continued at the server, each session goes on in its own mode, with no passkey", "run-on (modes.md §4.1); welcome owner (stream.md §5); runner owner.json; pickedModeId", async () => {
       await laptop.control.power("will_sleep");
       await laptop.control.network(false);
       await phone.prompt(first, "fake:permission");
+      await continueOnMachine(phone, first, machineId);
       expect((await ended(first, 3)).deviceId).toBe(machineId);
       expect([(await asked(first)).length, (await phone.session(first)).agentModeId]).toEqual([0, BYPASS]);
       expect(ownerRecord(runnerState)?.yes?.statement, "the server checked and kept the same yes").toBe(statement);
-      expect(await asksAgain(plain, 3, 3)).toBe(machineId);
+      expect(await asksAgain(plain, 3, 3, true)).toBe(machineId);
     });
 
     await step("a pick on the server is one tap; picked down, the session asks on the laptop again", "session.set_mode; bring-back (files-api.md §10.7)", async () => {

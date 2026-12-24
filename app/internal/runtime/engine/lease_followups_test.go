@@ -10,26 +10,93 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 )
 
-// The lease_lost banner names the device that took the session, and none when no device did (laptop
-// mode after a sleep, D-128): holder is then absent and holderName empty.
-func TestLeaseLostNamesNoDeviceWhenNoneTookTheSession(t *testing.T) {
-	for _, want := range []contract.WrapperLeaseLostEvent{
-		{SessionID: sidA, Reason: "lease_lost"},
-		{SessionID: sidA, Holder: contract.DeviceLaptop, HolderName: "Sam's Mac mini", Reason: "lease_lost"},
-	} {
-		h := newHarness(t, func(d *Deps) {
-			d.HolderOf = func(context.Context, string) (contract.DeviceKind, string) { return want.Holder, want.HolderName }
-		})
-		h.tuiLeases(3)
-		wid := h.wrapper(200, sidA)
-		if _, err := h.e.RequestLease(context.Background(), sidA, contract.RunnerTUI, "tui_started"); err != nil {
-			t.Fatal(err)
+// The lease_lost banner names the other device that has the session now. When none has, the session
+// goes on in its terminal by itself: an idle one is told nothing, and one whose reply was cut gets
+// the event without a holder (D-454). So it is at a lost lease, and at the laptop's sleep.
+func TestLeaseLostTellsATerminalOnlyWhatChangedForIt(t *testing.T) {
+	mini := contract.WrapperLeaseLostEvent{Holder: contract.DeviceLaptop, HolderName: "Sam's Mac mini"}
+	for _, c := range []struct {
+		name   string
+		holder contract.WrapperLeaseLostEvent
+		busy   bool
+		told   bool
+	}{{"another device has it", mini, false, true}, {"idle", contract.WrapperLeaseLostEvent{}, false, false}, {"reply cut", contract.WrapperLeaseLostEvent{}, true, true}} {
+		for reason, lose := range map[string]func(h *harness){
+			"lease_lost": func(h *harness) { h.mustAck(&contract.LeaseLostMsg{SessionID: sidA, Epoch: 3, Reason: "expired"}) },
+			"sleep":      func(h *harness) { go h.e.Sleep(contract.ContinuationSleep, "system_sleep", 20*time.Second) },
+		} {
+			t.Run(c.name+", "+reason, func(t *testing.T) {
+				h := newHarness(t, func(d *Deps) {
+					d.HolderOf = func(context.Context, string) (contract.DeviceKind, string) {
+						return c.holder.Holder, c.holder.HolderName
+					}
+				})
+				h.tuiLeases(3)
+				wid := h.wrapper(200, sidA)
+				why := "tui_started"
+				if c.busy {
+					why = "tui_prompt"
+					h.adapter.setTurn(sidA, contract.TurnMidTurn)
+				}
+				if _, err := h.e.RequestLease(context.Background(), sidA, contract.RunnerTUI, why); err != nil {
+					t.Fatal(err)
+				}
+				lose(h)
+				if c.busy {
+					if ev := h.nextEvent(wid); ev.Name != contract.WrapperEventInterrupt {
+						t.Fatalf("event %+v", ev)
+					}
+					h.adapter.setTurn(sidA, contract.TurnIdle)
+				}
+				h.advanceUntil("the lease gone", 250*time.Millisecond, 20*time.Second, func() bool { _, held := h.leases.Held(sidA); return !held })
+				if !c.told {
+					settle()
+					if q := queued(h, wid); len(q) != 0 {
+						t.Fatalf("an idle terminal was told %+v", q)
+					}
+					return
+				}
+				want := c.holder
+				want.SessionID, want.Reason = sidA, reason
+				ev := h.nextEvent(wid)
+				if got, ok := ev.Data.(contract.WrapperLeaseLostEvent); ev.Name != contract.WrapperEventLeaseLost || !ok || got != want {
+					t.Fatalf("event %+v, want %+v", ev, want)
+				}
+			})
 		}
-		h.mustAck(&contract.LeaseLostMsg{SessionID: sidA, Epoch: 3, Reason: "expired"})
-		ev := h.nextEvent(wid)
-		if got, ok := ev.Data.(contract.WrapperLeaseLostEvent); ev.Name != contract.WrapperEventLeaseLost || !ok || got != want {
-			t.Fatalf("event %+v, want %+v", ev, want)
+	}
+}
+
+// The terminal whose reply a self-fence stopped was told so then. The loss that follows names the device that got the
+// session meanwhile, with no word of the reply.
+func TestTheLossAfterAFenceNamesWhoHasTheSession(t *testing.T) {
+	var online atomic.Bool
+	h := newHarness(t, func(d *Deps) {
+		d.HolderOf = func(context.Context, string) (contract.DeviceKind, string) {
+			if online.Load() {
+				return contract.DeviceMachine, "gpu-box"
+			}
+			return "", ""
 		}
+	})
+	h.tuiLeases(3)
+	wid := h.wrapper(200, sidA)
+	h.adapter.setTurn(sidA, contract.TurnMidTurn)
+	if _, err := h.e.RequestLease(context.Background(), sidA, contract.RunnerTUI, "tui_prompt"); err != nil {
+		t.Fatal(err)
+	}
+	h.fenceOffline(sidA)
+	if ev := h.nextEvent(wid); ev.Name != contract.WrapperEventInterrupt {
+		t.Fatalf("event %+v, want an interrupt", ev)
+	}
+	h.adapter.setTurn(sidA, contract.TurnIdle)
+	if ev := h.nextEvent(wid); ev.Data != any(contract.WrapperLeaseLostEvent{SessionID: sidA, Reason: "self_fence"}) {
+		t.Fatalf("event %+v, want lease_lost with no holder", ev)
+	}
+	online.Store(true)
+	h.welcomeWith()
+	if ev := h.nextEvent(wid); ev.Data != any(contract.WrapperLeaseLostEvent{SessionID: sidA, Holder: contract.DeviceMachine, HolderName: "gpu-box", Reason: "lease_lost"}) {
+		t.Fatalf("event %+v, want lease_lost with the server's name", ev)
 	}
 }
 

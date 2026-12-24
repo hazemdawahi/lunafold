@@ -16,12 +16,16 @@ import (
 )
 
 // loss is a session lease that this device lost while a turn ran in a folder of the space (state.md
-// §8.2, D-407). What changed below Root after LastAck and up to Until is the lost run's; earlier
-// changes were made under the lease, later ones are a person's. Until a pull went through after that,
-// the folder stays as it is: nothing in it is committed, renamed, restored or deleted. The sync state
-// keeps it across restarts.
+// §8.2, D-407). Until it is known whether another device had the session since (settle), and then until a
+// pull went through, the folder stays as it is: nothing in it is committed, renamed, restored or deleted.
+// When another one had it, what changed below Root after LastAck and up to Until is the lost run's; earlier
+// changes were made under the lease, later ones are a person's. The sync state keeps it across restarts.
 type loss struct {
 	Root string `json:"root"`
+	// Session and Epoch name the lease. Taken: another device had the session since, or nobody can tell.
+	Session string `json:"session,omitempty"`
+	Epoch   int64  `json:"epoch,omitempty"`
+	Taken   bool   `json:"taken,omitempty"`
 	// LastAck and Until are Unix ns, as the times of files. Until is 0 while the agent may still write.
 	LastAck int64 `json:"lastAck"`
 	Until   int64 `json:"until,omitempty"`
@@ -31,9 +35,15 @@ type loss struct {
 	Gone  []string          `json:"gone,omitempty"`
 	Other map[string]uint64 `json:"other,omitempty"`
 	Noted bool              `json:"noted,omitempty"`
-	// at is when the report came, until what it said; this process compares them by its monotonic clock.
-	at, until time.Time
 }
+
+// lossKey names a lost lease.
+type lossKey struct {
+	session string
+	epoch   int64
+}
+
+func (l *loss) key() lossKey { return lossKey{l.Session, l.Epoch} }
 
 // lostRoot is the space path of a session cwd ("" for the space root).
 func lostRoot(cwd string) string {
@@ -70,25 +80,21 @@ func (e *engine) leaseLostPending(batch []change) bool {
 	return false
 }
 
-// takeLosses records what OnLeaseLost reported. A report with until ends the one that said that the
-// agent may still write. A turn that was over before the loss has no such report: its until lies
-// before the report of any other session in the folder.
+// takeLosses records what OnLeaseLost reported. A second report of a lease ends its first one, which said
+// that the agent may still write.
 func (e *engine) takeLosses() {
 	e.mu.Lock()
 	reports := e.lostReports
 	e.lostReports = nil
+	for i := range reports {
+		reports[i].Taken = e.lossTaken(reports[i].key())
+	}
 	e.mu.Unlock()
 	if len(reports) == 0 {
 		return
 	}
 	for _, r := range reports {
-		open := -1
-		if !r.until.IsZero() {
-			r.Until = r.until.UnixNano()
-			open = slices.IndexFunc(e.meta.Losses, func(l loss) bool {
-				return l.Until == 0 && l.Root == r.Root && l.LastAck == r.LastAck && !r.until.Before(l.at)
-			})
-		}
+		open := slices.IndexFunc(e.meta.Losses, func(l loss) bool { return l.Until == 0 && l.key() == r.key() && l.Root == r.Root })
 		if open >= 0 {
 			e.meta.Losses[open].Until = r.Until
 		} else {
@@ -102,11 +108,46 @@ func (e *engine) takeLosses() {
 	e.persist()
 }
 
-// endLosses ends the losses an earlier process left open: its agents ended with it.
-func (e *engine) endLosses() {
+// lossTaken reports whether SettleLoss said of the lease that another device had the session since. e.mu is held.
+func (e *engine) lossTaken(k lossKey) bool {
+	kept, settled := e.settledLosses[k]
+	return settled && !kept
+}
+
+// settle ends the wait for who had the session of a lost lease since (SettleLoss). When it stayed here, its
+// folder is an ordinary one again, also while the agent still stops, and a full scan commits what is in it.
+// Else handleLosses comes, once the agent is gone.
+func (e *engine) settle(k lossKey, kept bool) {
+	e.takeLosses() // reported right before
+	if kept {
+		e.meta.Losses = slices.DeleteFunc(e.meta.Losses, func(l loss) bool { return l.key() == k })
+		e.fullDue, e.deferAt = true, e.clock().Now()
+	}
 	for i := range e.meta.Losses {
-		if l := &e.meta.Losses[i]; l.Until == 0 {
+		if l := &e.meta.Losses[i]; l.key() == k {
+			l.Taken = true
+		}
+	}
+	e.metaDirty = true
+	e.persist()
+}
+
+// loadLosses goes on with the losses an earlier process left. Its agents ended with it, and who had the
+// sessions since is asked again (OpenLosses), but for a loss that an older program kept without its session.
+func (e *engine) loadLosses() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i := range e.meta.Losses {
+		l := &e.meta.Losses[i]
+		if l.Until == 0 {
 			l.Until, e.metaDirty = e.clock().Now().UnixNano(), true
+		}
+		if l.Session == "" {
+			l.Taken, e.metaDirty = true, true
+		}
+		if !l.Taken {
+			e.openLosses = append(e.openLosses, contract.LostLease{SessionID: l.Session, Epoch: l.Epoch, SpaceID: e.ns, Cwd: l.Root,
+				LastAck: time.Unix(0, l.LastAck), Until: time.Unix(0, l.Until)})
 		}
 	}
 }
@@ -183,9 +224,10 @@ func (e *engine) lossAt(p string) bool {
 	return slices.ContainsFunc(e.meta.Losses, func(l loss) bool { return isUnder(p, l.Root) || isUnder(l.Root, p) })
 }
 
-// lossDue reports whether losses wait for a pull and no agent may write any more.
+// lossDue reports whether losses wait for a pull: no agent may write any more, and it is known that other
+// devices had the sessions since.
 func (e *engine) lossDue() bool {
-	return len(e.meta.Losses) > 0 && !slices.ContainsFunc(e.meta.Losses, func(l loss) bool { return l.Until == 0 })
+	return len(e.meta.Losses) > 0 && !slices.ContainsFunc(e.meta.Losses, func(l loss) bool { return l.Until == 0 || !l.Taken })
 }
 
 // handleLosses runs right after a pull. The new holder's versions that waited then take their place,

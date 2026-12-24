@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { chromium, devices, type Locator, type Page } from "playwright-core";
 import { describe, expect, it } from "vitest";
 import { harnessEnv, REPO_ROOT } from "../src/paths.ts";
-import { localTree, step, waitForSameFiles } from "../src/scenario.ts";
+import { continueOnMachine, localTree, step, waitForSameFiles } from "../src/scenario.ts";
 import { startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { waitFor } from "../src/wait.ts";
@@ -24,6 +24,8 @@ const PROMPTS = {
   cloud: "fake:write notes/cloud.md written on the cloud machine\nfake:echo hello from the cloud",
   back: "fake:write notes/back.md back on the laptop\nfake:echo hello again from the laptop",
 };
+/** The machine's continuation prompt (handoff.md §11.4) starts with this. */
+const CONTINUATION = "Lunafold stopped your last turn before it ended, and now continues this session on the cloud machine.";
 
 /** The browser trusts exactly the run's server key (the per-run CA is in no trust store), not every certificate. */
 function spkiHash(certPath: string): string {
@@ -75,9 +77,7 @@ describe.skipIf(!enabled || gate.binaries === null)("demo loop with the phone on
         options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
       });
 
-      await step("the laptop is online and present, mode auto", "router presence (modes.md §2)", async () => {
-        const mode = (await phone.web<{ mode: string }>("GET", "/v1/mode")).body.mode;
-        if (mode !== "auto") await phone.setMode("auto");
+      await step("the laptop is online and present", "router presence (modes.md §2)", async () => {
         await waitFor("laptop presence online", async () => ((await phone.devices()).find((d) => d.deviceId === laptopId)?.presence === "online" ? true : undefined), { timeoutMs: 30_000 });
       });
 
@@ -111,9 +111,12 @@ describe.skipIf(!enabled || gate.binaries === null)("demo loop with the phone on
         });
       });
 
-      await step("the laptop sleeps mid-task and the session moves to the cloud", "test hooks; handoff (handoff.md §2-3)", async () => {
+      const banner = (text: string) => page.locator('[data-slot="session-banner"]', { hasText: text });
+      await step("the laptop sleeps mid-task and the page says that the session waits; one Continue moves it to the cloud", "test hooks; modes.md §3.2, §4.1 (D-450, D-452); handoff (handoff.md §2-3)", async () => {
         await laptop.control.power("will_sleep");
         await laptop.control.network(false);
+        await banner("Open it, and this session goes on.").waitFor({ state: "visible", timeout: 30_000 });
+        await continueOnMachine(phone, sessionId, machineId); // the page has no button for it yet
         await waitFor("the session ran its continuation on the machine", async (seen) => ((seen.value = await where(sessionId)) === "idle@cloud/machine" ? true : undefined), { timeoutMs: HANDOFF_MS });
       });
 
@@ -125,18 +128,18 @@ describe.skipIf(!enabled || gate.binaries === null)("demo loop with the phone on
         });
       });
 
-      await step("the laptop wakes; the session stays on the cloud machine; the page's Switch to laptop moves it, then the next prompt runs there", "D-129 (modes.md §4.1); page Switch to laptop (handoff.md §6)", async () => {
+      await step("the laptop wakes; the session stays on the cloud machine; the page's Switch to laptop moves it, then the next prompt runs there", "D-450 (modes.md §1); page Switch to laptop (handoff.md §6)", async () => {
         await laptop.control.power("did_wake");
         await laptop.control.network(true);
         await laptop.waitConnected();
         await waitFor("the cloud's file reached the laptop", () => (localTree(laptop.spacePath).has("notes/cloud.md") ? true : undefined), { timeoutMs: 60_000 });
-        const banner = page.locator(".banner", { hasText: "On the cloud machine." });
-        await banner.waitFor({ state: "visible", timeout: 30_000 });
+        const there = banner("On the cloud machine.");
+        await there.waitFor({ state: "visible", timeout: 30_000 });
         expect(await where(sessionId), "the session stays on the cloud machine").toBe("idle@cloud/machine");
-        await banner.getByRole("button", { name: "Switch to laptop" }).click();
-        const dialog = page.getByRole("dialog", { name: "Switch to your laptop?" });
+        await there.getByRole("button", { name: "Switch to laptop" }).click();
+        const dialog = page.getByRole("alertdialog", { name: "Switch to your laptop?" });
         await dialog.getByRole("button", { name: "Switch", exact: true }).click();
-        await banner.waitFor({ state: "detached", timeout: 30_000 });
+        await there.waitFor({ state: "detached", timeout: 30_000 });
         await send(page, PROMPTS.back);
         await waitFor("the session ran on the laptop again", async (seen) => ((seen.value = await where(sessionId)) === "idle@laptop/laptop" ? true : undefined), { timeoutMs: HANDOFF_MS });
         await seeAnswer(page, "hello again from the laptop", 30_000);
@@ -151,28 +154,28 @@ describe.skipIf(!enabled || gate.binaries === null)("demo loop with the phone on
           );
         for (const p of Object.values(PROMPTS)) expect(await shown(page.getByText(p.split("\n")[0] as string)), p).toHaveLength(1);
         // The machine's continuation prompt (handoff.md §11) has a transcript copy without a promptId too.
-        expect(await shown(page.getByText("Lunafold moved this session from your laptop to the cloud machine")), "continuation").toHaveLength(1);
+        expect(await shown(page.getByText(CONTINUATION)), "continuation").toHaveLength(1);
         for (const a of ["hello from the laptop", "hello from the cloud", "hello again from the laptop"]) {
           expect(await shown(page.getByText(a, { exact: true })), a).toHaveLength(1);
         }
       });
 
       await step("each move reads as one move; Lunafold's continuation prompt is a note", "page chat view (handoff.md §2.1, §11)", async () => {
-        const texts = await page.locator(".chat > *").allTextContents();
+        const texts = await page.locator('[data-slot="chat"] > *').allTextContents();
         const once = (t: string) => expect(texts.filter((x) => x === t), t).toHaveLength(1);
-        // The cut turn ends as part of the move, after its last record; one marker says where the session went.
-        once("Stopped for the move");
+        // The cut turn ends once, after its last record; one marker says where the session went.
+        once("Stopped");
         once("Moved to the cloud machine");
         once("Moved to your laptop");
-        expect(texts.indexOf("Moved to the cloud machine")).toBe(texts.indexOf("Stopped for the move") + 1);
+        expect(texts.indexOf("Moved to the cloud machine")).toBe(texts.indexOf("Stopped") + 1);
         expect(texts.filter((x) => /Request interrupted by user|Moved to another runner/.test(x)), "the cut's interrupt marker or a second marker").toEqual([]);
         // The continuation prompt follows the marker as a closed note holding the full text, not as the owner's message.
         const notes = texts.flatMap((x, i) => (x.startsWith("Lunafold asked the agent to continue") ? [i] : []));
         expect(notes, "one continuation note").toHaveLength(1);
         expect(notes[0]).toBeGreaterThan(texts.indexOf("Moved to the cloud machine"));
-        expect(texts[notes[0] as number]).toContain("Lunafold moved this session from your laptop to the cloud machine");
-        expect(await page.locator("details.sys-note").evaluateAll((els) => els.map((e) => (e as HTMLDetailsElement).open)), "closed").toEqual([false]);
-        expect(await page.locator(".msg-user", { hasText: "Lunafold moved this session" }).count()).toBe(0);
+        expect(texts[notes[0] as number]).toContain(CONTINUATION);
+        expect(await page.locator('details[data-slot="sys-note"]').evaluateAll((els) => els.map((e) => (e as HTMLDetailsElement).open)), "closed").toEqual([false]);
+        expect(await page.locator('[data-slot="msg-user"]', { hasText: CONTINUATION }).count()).toBe(0);
       });
 
       await step("files match on the laptop, the machine and the router", "A1 sync", async () => {

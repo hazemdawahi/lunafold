@@ -1,16 +1,17 @@
 // Chaos, power (docs/PLAN.md "Chaos test", Agent 1; docs/chaos/chaos-power.md): the laptop closes mid-task, mid-sync
 // and mid-handoff, in three ways (a clean sleep through the power hook; frozen with SIGSTOP past the lease timeout,
-// then SIGCONT; power loss with SIGKILL and a restart on the same HOME), and mode switches. One stack for the file;
-// each scenario has its own session and folder. Every scenario waits for a proven point, injects the fault, checks
-// from the router's state or events that the fault landed there, then checks the invariants after recovery.
+// then SIGCONT; power loss with SIGKILL and a restart on the same HOME). Its session waits for it, until the wake or the
+// owner's Continue on the machine (modes.md §1, D-450), which the last cases press hard. One stack for the file; each
+// scenario has its own session and folder. Every scenario waits for a proven point, injects the fault, checks from the
+// router's state or events that the fault landed there, then checks the invariants after recovery.
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { harnessEnv } from "../src/paths.ts";
-import type { CanonicalEvent } from "../src/phone.ts";
-import { findTranscript, sha256, step } from "../src/scenario.ts";
+import { Phone, type CanonicalEvent } from "../src/phone.ts";
+import { continueOnMachine, findTranscript, sha256, step, waitsForLaptop } from "../src/scenario.ts";
 import { startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
@@ -26,13 +27,15 @@ import {
   finishedText,
   HANDOFF_MS,
   laptopPresent,
+  lidCloses,
+  lidOpens,
   localUnder,
   machineUp,
   makeWorld,
   newSession,
+  presence,
   routerUnder,
   sameUnder,
-  setMode,
   settled,
   staysOnMachine,
   summary,
@@ -45,13 +48,14 @@ import {
   turnStarted,
   warnings,
   writesIn,
-  type Mode,
   type Ticks,
   type World,
 } from "./lib/power-world.ts";
 
 const env = harnessEnv();
 const gate = await scenarioGate(env);
+/** A night, as the hub and the devices see it: longer than any lease, grant, revoke or connection lasts (config.md §9). */
+const NIGHT_MS = DEFAULTS.leaseTtlMs + 15_000;
 
 if (gate.binaries === null) {
   it.skip(`chaos power waits for: ${gate.missing.join("; ")}`, () => {});
@@ -148,7 +152,7 @@ function syncTempFiles(root: string): string[] {
   return out;
 }
 
-describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task, mid-sync, mid-handoff; mode switches", () => {
+describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task, mid-sync, mid-handoff; the owner's picks", () => {
   const stack = useStack(() => startStack({ env, binaries: gate.binaries }));
   recoverAfterFailure(stack);
   let world: World | null = null;
@@ -157,24 +161,22 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
     return world;
   };
 
-  it("P1 auto, clean sleep mid-turn: the session moves to the machine and comes back with every file", async () => {
+  it("P1 clean sleep mid-turn: the session waits, one Continue moves it to the machine with every file, and Switch to laptop brings it back", async () => {
     const w = await theWorld();
     const dir = "chaos/p1";
-    await setMode(w, "auto");
     await laptopPresent(w);
     const sid = await newSession(w, "p1");
     const tp = await w.phone.prompt(sid, ticksPrompt(dir, 40, 300));
     const run = await step("P1: the tick turn runs on the laptop", "router prompt delivery; daemon ACP", () => runningOn(w, sid, "laptop", dir, 3));
     const turn = await turnOf(w, sid, tp.prompt.promptId);
     const cut = await step("P1: will_sleep mid-turn, then the network goes", "test hooks (A3); handoff.md §3 R1-R6", async () => {
-      await w.laptop.control.power("will_sleep");
-      const t = ticksIn(localUnder(w.laptop.spacePath, dir), dir);
-      await w.laptop.control.network(false);
-      return t;
+      await lidCloses(w);
+      return ticksIn(localUnder(w.laptop.spacePath, dir), dir);
     });
     expect(cut.regular.length).toBeGreaterThan(run.ticks.regular.length - 1);
     await step("P1: the release cut the turn on the laptop", "handoff.md §2.1 R2", () => cutWith(w, sid, turn.data.turnId, "handoff"));
-    await step("P1: the machine continues the session", "handoff.md §3, §2.2, §11; modes.md §4", async () => {
+    await step("P1: after one Continue the machine goes on with the session", "modes.md §4.1 (run-on, D-452); handoff.md §3, §2.2, §11", async () => {
+      await continueOnMachine(w.phone, sid, w.machineId);
       await continuedOn(w, sid, w.machineId, run.epoch);
       await settled(w, sid, "cloud", HANDOFF_MS);
       const ev = await w.phone.allEvents(sid);
@@ -182,11 +184,8 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
       // A2 applied the release's resumeFrom before resuming: every tick of the cut turn is there, nothing after it.
       expect(ticksIn(localUnder(w.machineRoot, dir), dir).regular).toEqual(cut.regular);
     });
-    await step("P1: the laptop wakes; the session stays on the machine; Switch to laptop brings it back", "D-129 (modes.md §4.1); handoff.md §5, §6, §9", async () => {
-      await w.laptop.control.power("did_wake");
-      await w.laptop.control.network(true);
-      await w.laptop.waitConnected();
-      await laptopPresent(w);
+    await step("P1: the laptop wakes; the session stays on the machine; Switch to laptop brings it back", "D-450 (modes.md §1); handoff.md §5, §6, §9", async () => {
+      await lidOpens(w);
       await staysOnMachine(w, sid);
       await switchBack(w, sid);
     });
@@ -203,59 +202,121 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
     await expectCleanFor(w, dir, sid, [files, localUnder(w.laptop.spacePath, dir), localUnder(w.machineRoot, dir)]);
   });
 
-  it("P4 laptop mode, clean sleep mid-turn: paused(laptop_away), never the machine; continues on wake", async () => {
+  it("P4 a night: the lid closes mid-turn and two prompts wait, over a restart of the hub and a maintenance wake; never the machine; in the morning all of it runs on the laptop, once and in order", async () => {
     const w = await theWorld();
     const dir = "chaos/p4";
     await machineUp(w);
-    await setMode(w, "laptop");
     await laptopPresent(w);
     const sid = await newSession(w, "p4");
     const tp = await w.phone.prompt(sid, ticksPrompt(dir, 40, 300));
     const run = await runningOn(w, sid, "laptop", dir, 3);
     const turn = await turnOf(w, sid, tp.prompt.promptId);
     await w.laptop.control.power("will_sleep");
+    const morning = Date.now() + NIGHT_MS;
+    let asleep = freezeLaptop(w.laptop);
     const cut = ticksIn(localUnder(w.laptop.spacePath, dir), dir);
-    await w.laptop.control.network(false);
-    await cutWith(w, sid, turn.data.turnId, "handoff");
-    await step("P4: the session pauses with laptop_away and the machine never gets it", "modes.md §3.2, §4; handoff.md §3", async () => {
-      await waitFor("paused(laptop_away)", async (seen) => {
-        const ss = await summary(w, sid);
-        seen.value = ss;
-        return ss.state === "paused" && ss.pausedReason === "laptop_away" && ss.lease === null ? true : undefined;
-      }, { timeoutMs: 30_000 });
-      // Hold the fault a while: the machine must not be granted the session.
-      const until = Date.now() + 4_000;
-      while (Date.now() < until) {
-        const ss = await summary(w, sid);
-        expect(ss.lease?.holderDeviceId ?? null).toBeNull();
-        expect(ss.state).toBe("paused");
-        await sleep(500);
+    const ended = await cutWith(w, sid, turn.data.turnId, "handoff");
+    const waits = async (queued: number): Promise<void> => {
+      const ss = await waitsForLaptop(w.phone, sid, w.machineId);
+      expect([ss.lease, ss.epoch, ss.queueLength], "it waits, granted to nobody").toEqual([null, run.epoch, queued]);
+    };
+    const first = await w.phone.prompt(sid, "fake:echo p4 the first prompt of the night");
+    const second = await step("P4: the session waits with what the phone sent, also once the hub started again from its storage", "modes.md §3.2, §5.1, §7 (D-453)", async () => {
+      await waits(1);
+      await w.s.router.restart();
+      await w.v.connect();
+      await w.v.subscribeSession(sid, 0);
+      await waits(1);
+      return w.phone.prompt(sid, "fake:echo p4 the second prompt of the night");
+    });
+    await step("P4: a maintenance wake takes nothing", "modes.md §2 (dark wake, CR-36)", async () => {
+      thawLaptop(w.laptop, asleep);
+      await w.laptop.control.power("dark_wake");
+      await sleep(5_000);
+      expect(await presence(w, w.laptopId), "the laptop claims no presence").not.toBe("online");
+      await waits(2);
+      await w.laptop.control.power("will_sleep");
+      asleep = freezeLaptop(w.laptop);
+    });
+    await step("P4: nothing moves for the rest of the night", "modes.md §1 (D-450)", async () => {
+      while (Date.now() < morning) {
+        await waits(2);
+        await sleep(2_000);
       }
     });
-    await w.laptop.control.power("did_wake");
-    await w.laptop.control.network(true);
-    await w.laptop.waitConnected();
-    await step("P4: on wake the laptop continues the cut turn", "modes.md §3.2 (cleared: laptop present); handoff.md §11", async () => {
-      await continuedOn(w, sid, w.laptopId, run.epoch);
+    await step("P4: the laptop wakes and goes on with the cut turn, then with both prompts", "modes.md §3.2 (cleared: laptop present), §7; handoff.md §3, §11", async () => {
+      thawLaptop(w.laptop, asleep);
+      await lidOpens(w);
+      const last = await turnOf(w, sid, second.prompt.promptId);
+      await cutWith(w, sid, last.data.turnId, "end_turn");
       await settled(w, sid, "laptop");
     });
-    const back = await w.phone.prompt(sid, "fake:echo p4 after the wake");
-    await settled(w, sid, "laptop");
     const ev = await w.phone.allEvents(sid);
-    expect(ev.filter((e) => e.type === "handoff" && (e.data.to as { deviceId?: string } | undefined)?.deviceId === w.machineId), "no grant to the machine in laptop mode").toEqual([]);
+    const after = ev.filter((e) => e.type === "turn.started" && e.seq > ended.seq);
+    expect(after.map((e) => [e.deviceId, e.data.promptId ?? e.data.source]), "what ran after the cut").toEqual(["continuation", first.prompt.promptId, second.prompt.promptId].map((x) => [w.laptopId, x]));
+    expect(ev.filter((e) => e.type === "handoff" && (e.data.to as { deviceId?: string } | undefined)?.deviceId === w.machineId), "no grant to the machine").toEqual([]);
     expect(ev.some((e) => e.deviceId === w.machineId), "the machine never ran the session").toBe(false);
     const files = await sameUnder(w, dir);
     const t = ticksIn(files, dir);
     expect(t.bad).toEqual([]);
     expect(t.regular).toEqual(cut.regular);
-    await checkSession(w, sid, [tp.prompt.promptId, back.prompt.promptId]);
+    await checkSession(w, sid, [tp.prompt.promptId, first.prompt.promptId, second.prompt.promptId]);
     await expectCleanFor(w, dir, sid, [files, localUnder(w.laptop.spacePath, dir)]);
   });
 
-  it("P9 mode switches during a turn, while the laptop sleeps, and rapidly, from the phone and the CLI", async () => {
+  it("P10 two phones tap Continue at once, and the laptop wakes before the machine is up: one move, nothing taken back, nothing run twice", async () => {
+    const w = await theWorld();
+    const dir = "chaos/p10";
+    await laptopPresent(w);
+    await w.phone.machineAction("stop", { force: true }, [202, 409]);
+    await waitFor("the machine is stopped", async () => ((await w.phone.machine()).state === "stopped" && w.provider.current === null ? true : undefined), { timeoutMs: HANDOFF_MS });
+    await w.phone.stepUp();
+    const { code } = (await w.phone.web<{ code: string }>("POST", "/v1/setup-codes", {})).body;
+    const secondPhone = new Phone(w.s.router.url, w.s.router.origin);
+    await secondPhone.registerPasskey(code, "E2E second phone");
+    const sid = await newSession(w, "p10");
+    const tp = await w.phone.prompt(sid, ticksPrompt(dir, 40, 300));
+    const run = await runningOn(w, sid, "laptop", dir, 3);
+    const turn = await turnOf(w, sid, tp.prompt.promptId);
+    await lidCloses(w);
+    const cut = ticksIn(localUnder(w.laptop.spacePath, dir), dir);
+    const ended = await cutWith(w, sid, turn.data.turnId, "handoff");
+    const waiting = await w.phone.prompt(sid, "fake:echo p10 sent while the laptop sleeps");
+    const starts = (): number => w.provider.requests.filter((r) => r.path === "/start").length;
+    const startsBefore = starts();
+    await step("P10: both taps arrive; one moves the session, the other finds it there", "modes.md §4.1 (run-on, D-452)", async () => {
+      expect((await waitsForLaptop(w.phone, sid, w.machineId)).queueLength, "the prompt waits too").toBe(1);
+      w.provider.crashNextStarts = 1; // the machine is up only after its first retry (machineStartRetryDelaysMs)
+      const taps = await Promise.all([w.phone, secondPhone].map((p) => p.runOn(sid, w.machineId)));
+      expect(taps.map((t) => t.status).sort()).toEqual([200, 202]);
+    });
+    await step("P10: the laptop wakes while the machine still starts; the session is not taken back", "D-450 (modes.md §1); handoff.md §9", async () => {
+      await lidOpens(w);
+      const ss = await summary(w, sid);
+      expect([(await w.phone.machine()).state, ss.state, ss.where, ss.lease, ss.canSwitchToLaptop]).toEqual(["starting", "handoff", "cloud", null, true]);
+    });
+    await step("P10: the machine goes on with the cut turn, then runs the prompt, each once", "modes.md §7, §8; handoff.md §2.2, §11", async () => {
+      await continuedOn(w, sid, w.machineId, run.epoch);
+      const last = await turnOf(w, sid, waiting.prompt.promptId);
+      await cutWith(w, sid, last.data.turnId, "end_turn");
+      await settled(w, sid, "cloud");
+      await staysOnMachine(w, sid);
+      const ev = (await w.phone.allEvents(sid)).filter((e) => e.seq > ended.seq);
+      expect(ev.filter((e) => e.type === "turn.started").map((e) => [e.deviceId, e.data.promptId ?? e.data.source])).toEqual([[w.machineId, "continuation"], [w.machineId, waiting.prompt.promptId]]);
+      expect(ev.filter((e) => e.type === "handoff").map((e) => (e.data.to as { deviceId?: string }).deviceId), "one move").toEqual([w.machineId]);
+      expect(starts() - startsBefore, "the start that crashed and its retry").toBe(2);
+    });
+    const files = await sameUnder(w, dir);
+    const t = ticksIn(files, dir);
+    expect(t.bad).toEqual([]);
+    expect(t.regular).toEqual(cut.regular);
+    await checkSession(w, sid, [tp.prompt.promptId, waiting.prompt.promptId], "cloud");
+    await expectCleanFor(w, dir, sid, [files, localUnder(w.laptop.spacePath, dir), localUnder(w.machineRoot, dir)]);
+  });
+
+  it("P9 the owner picks the other device during a turn, before the laptop sleeps, and rapidly, from the phone and the CLI", async () => {
     const w = await theWorld();
     const dir = "chaos/p9";
-    await setMode(w, "auto");
     await laptopPresent(w);
     const sid = await newSession(w, "p9");
     const prompts: string[] = [];
@@ -266,32 +327,35 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
     prompts.push(p1.prompt.promptId);
     const run = await runningOn(w, sid, "laptop", `${dir}/a`, 2);
     const t1 = await turnOf(w, sid, p1.prompt.promptId);
-    await step("P9: phone → cloud during the laptop's turn: cut and continued on the machine", "modes.md §9 auto → cloud; handoff.md §7", async () => {
-      await setMode(w, "cloud", "phone");
+    await step("P9: phone → machine now during the laptop's turn: cut and continued on the machine", "modes.md §4.1 (run-on {when: now}); handoff.md §6", async () => {
+      expect((await w.phone.runOn(sid, w.machineId, "now")).status).toBe(202);
       await cutWith(w, sid, t1.data.turnId, "handoff");
       cuts.set("a", ticksAt(w.laptop.spacePath, "a"));
       await continuedOn(w, sid, w.machineId, run.epoch);
     });
-    await step("P9: CLI → laptop during the machine's turn: revoked now, the laptop continues", "modes.md §9 cloud → laptop", async () => {
+    await step("P9: CLI → laptop now during the machine's turn: revoked now, the laptop continues", "handoff.md §6 (lunafold bring-back --now)", async () => {
       await settled(w, sid, "cloud", HANDOFF_MS);
       const p = await w.phone.prompt(sid, ticksPrompt(`${dir}/b`, 200, 250));
       prompts.push(p.prompt.promptId);
       const onMachine = await runningOn(w, sid, "cloud", `${dir}/b`, 2);
       const t = await turnOf(w, sid, p.prompt.promptId);
-      await setMode(w, "laptop", "cli");
+      await w.laptop.cliOk("bring-back", sid, "--now");
       await cutWith(w, sid, t.data.turnId, "handoff");
       cuts.set("b", ticksAt(w.machineRoot, "b"));
       await continuedOn(w, sid, w.laptopId, onMachine.epoch);
       await settled(w, sid, "laptop", HANDOFF_MS);
     });
-    await step("P9: rapid switches during a turn, phone and CLI alternating, ending in cloud", "modes.md §9; handoff.md §12 (each step repeatable)", async () => {
+    await step("P9: rapid picks during a turn, phone and CLI alternating, ending on the machine", "modes.md §4.1; handoff.md §12 (each step repeatable)", async () => {
       const p = await w.phone.prompt(sid, ticksPrompt(`${dir}/c`, 200, 250));
       prompts.push(p.prompt.promptId);
       await runningOn(w, sid, "laptop", `${dir}/c`, 2);
-      const flips: Mode[] = ["auto", "cloud", "laptop", "auto", "laptop", "cloud"];
-      for (const [i, m] of flips.entries()) await setMode(w, m, i % 2 === 0 ? "phone" : "cli");
-      // The session settles idle (its cut turn continued somewhere); the last mode decides where the next turn runs.
-      await waitFor("the session settles after the switches", async (seen) => {
+      await w.phone.runOn(sid, w.machineId);
+      await w.laptop.cliOk("bring-back", sid);
+      await w.phone.runOn(sid, w.machineId, "now");
+      await w.laptop.cliOk("bring-back", sid, "--now");
+      await w.phone.runOn(sid, w.machineId, "now");
+      // The session settles idle (its cut turn continued somewhere); the last pick decides where the next turn runs.
+      await waitFor("the session settles after the picks", async (seen) => {
         const ss = await summary(w, sid);
         seen.value = ss;
         if (ss.state === "error") throw new Error(`session in error: ${JSON.stringify(ss)}`);
@@ -299,42 +363,34 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
       }, { timeoutMs: HANDOFF_MS, intervalMs: 250 });
       // Idle: whatever either side wrote of the cut turn is on its own disk now, and nothing may add to it.
       cuts.set("c", [...new Set([...ticksAt(w.laptop.spacePath, "c"), ...ticksAt(w.machineRoot, "c")])].sort((x, y) => x - y));
-      const next = await w.phone.prompt(sid, "fake:echo p9 the last mode is cloud");
+      const next = await w.phone.prompt(sid, "fake:echo p9 the last pick is the machine");
       prompts.push(next.prompt.promptId);
       await settled(w, sid, "cloud", HANDOFF_MS);
       expect((await turnOf(w, sid, next.prompt.promptId)).deviceId).toBe(w.machineId);
     });
-    await step("P9: while the laptop sleeps: laptop mode pauses the machine's turn, auto resumes it there", "modes.md §9 cloud → laptop (paused), laptop → auto (paused → machine)", async () => {
+    await step("P9: the laptop sleeps right after the pick that cut the machine's turn: the pick stands and the session waits; Continue resumes it on the machine", "modes.md §4.1 (D-452)", async () => {
       const p2 = await w.phone.prompt(sid, ticksPrompt(`${dir}/d`, 200, 250));
       prompts.push(p2.prompt.promptId);
       const onMachine = await runningOn(w, sid, "cloud", `${dir}/d`, 2);
-      await w.laptop.control.power("will_sleep");
-      await w.laptop.control.network(false);
-      await setMode(w, "laptop", "phone");
+      expect((await w.phone.runOn(sid, w.laptopId, "now")).status).toBe(202);
+      await lidCloses(w);
       const t2 = await turnOf(w, sid, p2.prompt.promptId);
       await cutWith(w, sid, t2.data.turnId, "handoff");
       cuts.set("d", ticksAt(w.machineRoot, "d"));
-      await waitFor("paused(laptop_away)", async (seen) => {
-        const ss = await summary(w, sid);
-        seen.value = ss;
-        return ss.state === "paused" && ss.pausedReason === "laptop_away" ? true : undefined;
-      }, { timeoutMs: 30_000 });
-      await setMode(w, "auto", "phone");
+      await waitsForLaptop(w.phone, sid, w.machineId);
+      expect((await w.phone.runOn(sid, w.laptopId, "now", [409])).body.error?.code, "no pick of a sleeping laptop").toBe("laptop_not_present");
+      await continueOnMachine(w.phone, sid, w.machineId);
       await continuedOn(w, sid, w.machineId, onMachine.epoch);
       await settled(w, sid, "cloud", HANDOFF_MS);
     });
-    await step("P9: the laptop wakes; in the last mode (auto) the session stays on the machine; Switch to laptop brings it back", "D-129 (modes.md §4.1); handoff.md §5, §6", async () => {
-      await w.laptop.control.power("did_wake");
-      await w.laptop.control.network(true);
-      await w.laptop.waitConnected();
-      await laptopPresent(w);
+    await step("P9: the laptop wakes; the session stays on the machine; Switch to laptop brings it back", "D-450 (modes.md §1); handoff.md §5, §6", async () => {
+      await lidOpens(w);
       await staysOnMachine(w, sid);
       await switchBack(w, sid);
     });
     const back = await w.phone.prompt(sid, "fake:echo p9 settled on the laptop");
     prompts.push(back.prompt.promptId);
     await settled(w, sid, "laptop");
-    expect((await w.phone.web<{ mode: string }>("GET", "/v1/mode")).body.mode).toBe("auto");
     const files = await sameUnder(w, dir);
     for (const sub of ["a", "b", "c", "d"]) {
       const t = ticksIn(files, `${dir}/${sub}`);
@@ -353,7 +409,6 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
   it("P6 mid-sync upload: power loss while many files and a big one upload; nothing partial, all converge", async () => {
     const w = await theWorld();
     const dir = "chaos/p6";
-    await setMode(w, "auto");
     await laptopPresent(w);
     await machineUp(w);
     const expected = new Map<string, string>();
@@ -445,11 +500,10 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
     await waitFor("no sync temp file left in the laptop's space", () => (syncTempFiles(w.laptop.spacePath).length === 0 ? true : undefined), { timeoutMs: 30_000 });
   });
 
-  it("P3 auto, power loss mid-turn and a restart on the same HOME: the laptop takes the session back, nothing lost", async () => {
+  it("P3 power loss mid-turn and a restart at once on the same HOME: the laptop takes the session back, nothing lost", async () => {
     const w = await theWorld();
     const dir = "chaos/p3";
     await machineUp(w);
-    await setMode(w, "auto");
     await laptopPresent(w);
     const sid = await newSession(w, "p3");
     const tp = await w.phone.prompt(sid, ticksPrompt(dir, 60, 400));
@@ -481,11 +535,10 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
     await expectCleanFor(w, dir, sid, [files, localUnder(w.laptop.spacePath, dir), localUnder(w.machineRoot, dir)]);
   });
 
-  it("P5 laptop mode, power loss mid-turn: paused(laptop_away) while dead; continues after the restart", async () => {
+  it("P5 power loss mid-turn: paused(laptop_away) while dead; continues after the restart", async () => {
     const w = await theWorld();
     const dir = "chaos/p5";
     await machineUp(w);
-    await setMode(w, "laptop");
     await laptopPresent(w);
     const sid = await newSession(w, "p5");
     const tp = await w.phone.prompt(sid, ticksPrompt(dir, 60, 400));
@@ -528,7 +581,6 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
     const w = await theWorld();
     const dir = "chaos/p8a";
     await machineUp(w);
-    await setMode(w, "auto");
     await laptopPresent(w);
     const sid = await newSession(w, "p8a");
     const tp = await w.phone.prompt(sid, ticksPrompt(dir, 60, 300));
@@ -577,21 +629,17 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
   it("P8b the machine loses power mid-turn while the session stays on it after the wake: restarted, it continues there; then Switch to laptop", async () => {
     const w = await theWorld();
     const dir = "chaos/p8b";
-    await setMode(w, "auto");
     await laptopPresent(w);
     const sid = await newSession(w, "p8b");
-    await w.laptop.control.power("will_sleep");
-    await w.laptop.control.network(false);
+    await lidCloses(w);
     const tp = await w.phone.prompt(sid, ticksPrompt(dir, 200, 300));
+    await continueOnMachine(w.phone, sid, w.machineId);
     const onMachine = await runningOn(w, sid, "cloud", dir, 3);
     const turn = await turnOf(w, sid, tp.prompt.promptId);
-    await w.laptop.control.power("did_wake");
-    await w.laptop.control.network(true);
-    await w.laptop.waitConnected();
-    await laptopPresent(w);
+    await lidOpens(w);
     const runnerProc = w.provider.current;
     if (runnerProc === null || runnerProc.pid === undefined) throw new Error("no runner process");
-    await step("P8b: the session stays on the busy machine after the wake (no revoke); the machine dies then", "D-129 (modes.md §4.1); machine crash", async () => {
+    await step("P8b: the session stays on the busy machine after the wake (no revoke); the machine dies then", "D-450 (modes.md §1); machine crash", async () => {
       // The busy machine keeps an active lease (no revoke at the wake) while its turn runs, and the router has the
       // prompt's transcript copy (a holder dying before it sent that copy is the gap "Not covered" names: no device can
       // give the next holder's copy the prompt id).
@@ -607,7 +655,7 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
       await runnerProc.wait();
     });
     const atKill = ticksIn(localUnder(w.machineRoot, dir), dir);
-    await step("P8b: the crash keeps the stay: the machine starts again and continues the session there", "modes.md §4.1 (a crash does not end the stay), §5.5, §8; handoff.md §4", async () => {
+    await step("P8b: the crash moves nothing: the machine starts again and continues the session there", "D-450 (modes.md §1, §4), §5.5, §8; handoff.md §4", async () => {
       await cutWith(w, sid, turn.data.turnId, "lease_lost", EXPIRY_MS);
       await continuedOn(w, sid, w.machineId, onMachine.epoch, HANDOFF_MS);
       await settled(w, sid, "cloud", HANDOFF_MS);
@@ -637,10 +685,9 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
     await checkSession(w, sid, [tp.prompt.promptId, back.prompt.promptId], "laptop", { killedMachine: true });
   });
 
-  it("P2 auto, SIGSTOP mid-turn past the lease timeout, then SIGCONT: the machine takes over; the woken laptop stops", async () => {
+  it("P2 SIGSTOP mid-turn past the lease timeout, then SIGCONT: the session waits, one Continue moves it to the machine with every file; the woken laptop stops", async () => {
     const w = await theWorld();
     const dir = "chaos/p2";
-    await setMode(w, "auto");
     await laptopPresent(w);
     const sid = await newSession(w, "p2");
     const tp = await w.phone.prompt(sid, ticksPrompt(dir, 120, 1_500));
@@ -662,7 +709,8 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
       console.info(`[chaos] P2: ticks written at ${JSON.stringify([...writtenAt])}; the router's last renew at ${lastRenew}`);
       const expiry = await step("P2: frozen past the lease timeout, the router expires the lease", "modes.md §5.5 expiry; handoff.md §4", () => cutWith(w, sid, turn.data.turnId, "lease_lost", EXPIRY_MS));
       expect(expiry.epoch).toBe(run.epoch);
-      await step("P2: the machine continues while the laptop is still frozen", "handoff.md §4, §2.2", async () => {
+      await step("P2: after one Continue the machine goes on while the laptop is still frozen", "modes.md §4.1 (run-on, D-452); handoff.md §4, §2.2", async () => {
+        await continueOnMachine(w.phone, sid, w.machineId);
         await continuedOn(w, sid, w.machineId, run.epoch);
         await settled(w, sid, "cloud", HANDOFF_MS);
       });
@@ -698,7 +746,7 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
       });
       await w.laptop.waitConnected();
       await laptopPresent(w);
-      await step("P2: the session stays on the machine; Switch to laptop brings it back", "D-129 (modes.md §4.1); handoff.md §5, §6, §9", async () => {
+      await step("P2: the session stays on the machine; Switch to laptop brings it back", "D-450 (modes.md §1); handoff.md §5, §6, §9", async () => {
         await staysOnMachine(w, sid);
         await switchBack(w, sid);
       });

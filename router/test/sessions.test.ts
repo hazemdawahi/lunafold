@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FakeMachineProvider } from "../../contracts/ts/src/machine-provider.ts";
 import { sha256Hex } from "../src/lib/crypto.ts";
 import { setProviderFactory } from "../src/control/provider.ts";
-import { bootstrap, call, connect, device, fails, instanceId, key, ok, sleep, upgrade, viewer, webLogin, type Deployment, type Json, type Web } from "./helpers/client.ts";
+import { bootstrap, call, connect, device, fails, instanceId, key, ok, runOn, sleep, upgrade, viewer, webLogin, type Deployment, type Json, type Web } from "./helpers/client.ts";
 
 let dep: Deployment;
 let web: Web;
@@ -152,23 +152,25 @@ describe("terminal sessions on the laptop (modes.md §5–§7)", () => {
     peer.close();
   });
 
-  it("revokes the laptop's lease when the mode moves to cloud", async () => {
+  it("revokes the laptop's lease when the owner picks the machine, and refuses the laptop's terminal from then on", async () => {
     const { peer } = await device(dep.laptop.token, "laptop");
     await peer.request({ type: "session.register", session: registration(sid) });
-    await peer.request({ type: "lease.request", sessionId: sid, kind: "tui", reason: "tui_started" });
-    await ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode: "cloud" }));
+    const { epoch } = (await peer.request({ type: "lease.request", sessionId: sid, kind: "tui", reason: "tui_started" })).result.lease;
+    await ok(runOn(web, sid, dep.machine.device.deviceId, "now"), 202);
     const revoke = await peer.wait((m) => m.type === "lease.revoke" || m.type === "lease.lost", "revoke");
-    expect(revoke.sessionId).toBe(sid);
+    expect(revoke).toMatchObject({ type: "lease.revoke", sessionId: sid, epoch, reason: "owner", when: "now" });
+    peer.send({ type: "ack", replyTo: revoke.id });
+    const release = { type: "lease.release", sessionId: sid, epoch, continuation: { needed: false, reason: "owner", turnState: "idle" }, resumeFrom: { agentSeq: 0, spaceSeqs: {}, transcript: null } };
+    expect((await peer.request(release)).type).toBe("ack");
     const refused = await peer.request({ type: "lease.request", sessionId: sid, kind: "tui", reason: "tui_prompt" });
-    expect(refused.code).toBe("mode_forbids");
-    await ok(call("PUT", "/v1/mode", { token: dep.laptop.token }, { mode: "auto" }));
+    expect(refused).toMatchObject({ code: "lease_held", details: { holderDeviceId: dep.machine.device.deviceId, holderKind: "machine" } });
     peer.close();
   });
 });
 
 describe("web sessions onto the machine (modes.md §8, machine.md §2)", () => {
   it("starts the machine through the provider, creates the session there and re-keys the request", async () => {
-    // Cloud mode: the laptop (still inside its offline grace) must not be the desired runner.
+    // An older page names no device: the stored mode says where the session starts (modes.md §1).
     await ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode: "cloud" }));
     const created = await ok(
       call("POST", "/v1/sessions", { cookie: web.cookie }, { idempotencyKey: nextKey(), agent: "claude", spaceId, cwd: "", prompt: [{ type: "text", text: "build it" }] }),

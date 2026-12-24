@@ -9,7 +9,7 @@ import type { Devices, StoredDevice } from "../devices.ts";
 import type { FilesEngine } from "../files/engine.ts";
 import type { Projects } from "../files/projects.ts";
 import type { Hub, Screen } from "../hub.ts";
-import { homeOf, type Placed, type SessionRec } from "../sessions/model.ts";
+import { homeOf, terminalAsks, type Placed, type SessionRec } from "../sessions/model.ts";
 import type { Sessions } from "../sessions/sessions.ts";
 import { Sender, type StoredAddress } from "./sender.ts";
 import type { Answer } from "./webpush.ts";
@@ -185,7 +185,8 @@ export class Notify {
     for (const e of s.elicitations) if (e.requestId) out.set(e.requestId, { kind: "question", askedAt: e.requestedAt });
     // The pause of an awake computer that still has the lease only says that it lost its connection: its terminal waits on.
     const offline = state.state === "paused" && s.holderState === "awaiting_permission" && this.host.devices.get(s.lease?.holderDeviceId ?? "")?.awake === true;
-    if ((state.state === "awaiting_permission" || offline) && s.terminalAsk) out.set(`terminal:${s.sessionId}`, { kind: s.terminalAsk });
+    const ask = terminalAsks(s, offline ? "awaiting_permission" : state.state);
+    if (ask !== null) out.set(`terminal:${s.sessionId}`, { kind: ask });
     // While a reply still runs, the pause only says what comes after it (a budget that is used up, modes.md §11).
     const paused = state.pausedReason === null || this.host.sessions.busy(s) ? undefined : RINGS_WHEN_PAUSED[state.pausedReason];
     if (paused !== undefined) out.set(`paused:${s.sessionId}`, { kind: paused });

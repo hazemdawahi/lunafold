@@ -253,7 +253,7 @@ test("a busy session offers to switch when the reply ends: the reply finishes on
   await expect(page.locator('[data-slot="screen-header"]')).toContainText("laptop", { timeout: 10_000 });
   await expect(waiting).toHaveCount(0);
   const texts = await page.locator('[data-slot="chat"] > *').allTextContents();
-  expect(texts.filter((t) => t === "Stopped for the move")).toHaveLength(0);
+  expect(texts.filter((t) => t === "Stopped")).toHaveLength(0);
   expect(texts.filter((t) => t === "Moved to your laptop")).toHaveLength(1);
   await expect(page.locator('details[data-slot="sys-note"]')).toHaveCount(0);
 });
@@ -284,18 +284,18 @@ test("a move that cuts a turn reads as one move, and Lunafold's continuation pro
   const lines = page.locator('[data-slot="chat"] > *');
   const texts = await lines.allTextContents();
   const at = (s: string) => texts.findIndex((t) => t === s);
-  expect(texts.filter((t) => t === "Stopped for the move")).toHaveLength(1);
+  expect(texts.filter((t) => t === "Stopped")).toHaveLength(1);
   expect(texts.filter((t) => t === "Moved to your laptop")).toHaveLength(1);
-  expect(at("Stopped for the move")).toBeGreaterThan(texts.findIndex((t) => t.includes("Run go test ./...")));
-  expect(at("Moved to your laptop")).toBe(at("Stopped for the move") + 1);
+  expect(at("Stopped")).toBeGreaterThan(texts.findIndex((t) => t.includes("Run go test ./...")));
+  expect(at("Moved to your laptop")).toBe(at("Stopped") + 1);
   expect(texts[at("Moved to your laptop") + 1]).toMatch(/^Lunafold asked the agent to continue/);
   await expect(page.getByText("Request interrupted by user")).toHaveCount(0);
   await expect(page.getByText("Moved to another runner")).toHaveCount(0);
   // Lunafold's prompt is no message of the owner's: a closed note that opens to the full text, shown once.
-  await expect(page.locator('[data-slot="msg-user"]',{ hasText: "Lunafold moved this session" })).toHaveCount(0);
+  await expect(page.locator('[data-slot="msg-user"]',{ hasText: "Lunafold stopped your last turn" })).toHaveCount(0);
   const note = page.locator('details[data-slot="sys-note"]');
   await expect(note).toHaveCount(1);
-  const full = note.getByText("Lunafold moved this session from the cloud machine to your laptop while you were working, and your last turn was interrupted. A permission request you made was cancelled;", { exact: false });
+  const full = note.getByText("Lunafold stopped your last turn before it ended, and now continues this session on your laptop. A permission request you made was cancelled;", { exact: false });
   await expect(full).toBeHidden();
   await note.getByText("Lunafold asked the agent to continue").click();
   await expect(full).toBeVisible();
@@ -328,7 +328,7 @@ test("Retry is offered only for the paused reasons a retry clears (modes.md §3.
   await expect(page.getByText("Open in a terminal on your laptop that Lunafold cannot drive.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
   await mock.patchSession(S_PAUSED, { pausedReason: "laptop_away" });
-  await expect(page.getByText("Laptop mode: waiting for your laptop to wake up.")).toBeVisible();
+  await expect(page.getByText("Your laptop is asleep or offline. Open it, and this session goes on.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
   await mock.patchSession(S_PAUSED, { pausedReason: "space_too_large" });
   await expect(page.getByText("The folder is too large for the cloud machine's disk.")).toBeVisible();
@@ -479,7 +479,10 @@ test("a mode picked for one new session is not kept for the next one (D-377), an
   await expect(sheet.getByLabel("Permission mode")).toHaveValue("default");
   await sheet.getByLabel("Permission mode").selectOption("acceptEdits");
   await sheet.getByRole("button", { name: "Start session" }).click();
+  // The session starts on the laptop, and this mode approves by itself there (D-378).
+  await confirmStepUp(page);
   await expect(page).toHaveURL(/#\/s\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+  await mock.staleStepUp();
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("/plugin install notes@market");
   await page.getByRole("button", { name: "Send" }).click();
   await confirmStepUp(page);

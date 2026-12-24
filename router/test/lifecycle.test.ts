@@ -80,9 +80,8 @@ describe("lease expiry (modes.md §5.5)", () => {
 
 describe("grant acknowledgement timeout (modes.md §5.4)", () => {
   it("withdraws an unacked grant, re-grants with epoch + 1 and answers the late ack with stale_epoch", async () => {
-    await ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode: "cloud" }));
     const created = await ok(
-      call("POST", "/v1/sessions", { cookie: web.cookie }, { idempotencyKey: nextKey(), agent: "claude", spaceId: dep.space.spaceId, cwd: "", prompt: [{ type: "text", text: "go" }] }),
+      call("POST", "/v1/sessions", { cookie: web.cookie }, { idempotencyKey: nextKey(), agent: "claude", spaceId: dep.space.spaceId, cwd: "", deviceId: dep.machine.device.deviceId, prompt: [{ type: "text", text: "go" }] }),
       202,
     );
     for (let i = 0; i < 50 && !fake.calls.includes("start"); i++) await sleep(10);
@@ -96,15 +95,16 @@ describe("grant acknowledgement timeout (modes.md §5.4)", () => {
     const late = await peer.next("error");
     expect(late.code).toBe("stale_epoch");
     peer.send({ type: "ack", replyTo: second.id });
+    const failed = { type: "session.create_failed", requestId: created.requestId, error: { code: "create_failed", message: "the test ends it", retryable: false } };
+    expect((await peer.request(failed)).type).toBe("ack");
     peer.close();
-    await ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode: "auto" }));
   });
 });
 
 describe("machine start retries and timeout (modes.md §8, machine.md §2)", () => {
   it("retries a failed start on machineStartRetryDelaysMs, then reports failed until the owner retries", async () => {
-    // Laptop mode: nothing wants the machine, so the idle runner from the previous test stops for good.
-    await ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode: "laptop" }));
+    // The previous test's request has ended: nothing wants the machine, so it stops for good once its runner is gone.
+    await sleep(100);
     await advance(DEFAULTS.offlineAfterMs + 1);
     const machine = () => ok(call("GET", "/v1/machine", { cookie: web.cookie }));
     await until(async () => (await machine()).state === "stopped", "machine stopped");
@@ -128,7 +128,6 @@ describe("machine start retries and timeout (modes.md §8, machine.md §2)", () 
     expect((await machine()).state).toBe("starting");
     await advance(DEFAULTS.machineStartTimeoutMs + 1);
     await until(async () => (await machine()).lastError?.code === "machine_start_timeout", "start timeout");
-    await ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode: "auto" }));
   });
 });
 

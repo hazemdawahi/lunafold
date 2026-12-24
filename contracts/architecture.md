@@ -155,7 +155,8 @@ lease before it delivers the prompt (modes.md §7).
 
 ### 3.4 Handoff and machine lifecycle
 
-The DO alone decides who runs a session: it grants, revokes and fences leases (modes.md §5); devices release with a
+A session runs where the owner put it (modes.md §1). The DO alone gives it to a device: it grants, revokes and fences
+leases (modes.md §5); devices release with a
 final flush and acquire after syncing up to `resumeFrom` (handoff.md §2). When the desired runner is the machine and
 the machine is not `ready`, the DO calls `MachineProvider.start` and waits for the runner's `hello`
 (`machineStartTimeoutMs`) and then for its set-up (`presence.awake`, modes.md §8). An idle runner sends
@@ -319,7 +320,9 @@ backoff), the same `idempotencyKey` on every retry.
 | `Pause(ns, reason string)`, `Resume(ns string)` | stop and restart uploads and applies of `ns` (e.g. `protected_review`); never block | state.md §10.4 |
 | `Rescan(ctx, ns string) error` | full scan now (after a wake, `lunafold sync rescan`) | state.md §9 |
 | `Apply(ctx, ns string) (appliedSeq int64, err error)` | pull to the router head now; the new holder loops on it and reports `sync_timeout` after `handoffSyncStallMs` without progress | handoff.md §2.2 A2 |
-| `OnLeaseLost(spaceID, cwd string, lastAck, until time.Time)` | a lease was lost while a turn ran. Zero `until`: its agent may still write, so nothing below `cwd` is committed. Called again with `until` once the agent is gone: what changed after `lastAck` and up to `until` becomes conflict copies (`lease_lost_edits`), later edits and deletes are ordinary. Never blocks | state.md §8.2, modes.md §5.5 |
+| `OnLeaseLost(l LostLease)` | the lease `l` (session, epoch, space, `cwd`, `LastAck`, `Until`) was lost while a turn ran. Zero `Until`: its agent may still write. Called again with `Until` once the agent is gone. Nothing below `cwd` is committed until `SettleLoss`. Never blocks | state.md §8.2, modes.md §5.5 |
+| `OpenLosses() []LostLease` | the reported losses that no `SettleLoss` named yet, those that an earlier process left too. Never blocks | modes.md §5.5 |
+| `SettleLoss(sessionID string, epoch int64, kept bool)` | `kept`: no other device had the session since that lease, so every change below `cwd` is ordinary. Else what changed after `LastAck` and up to `Until` becomes conflict copies (`lease_lost_edits`); later edits and deletes are ordinary. Never blocks | state.md §8.2, modes.md §5.5 |
 
 A3 builds it with `contract.NewSyncer(SyncDeps{Storage, Router, Clock, Leases, Role, StateDir, Settings, Spaces,
 Overrides, Owner, Rules, Logger})` (`deps.go`). `Owner` (`FileOwner{UID, GID}`) is set by a root machine runner to the

@@ -1,14 +1,16 @@
 // MUST (contracts/README.md §6.9): the demo loop. The phone starts a session that runs on the laptop, watches and
-// prompts; the laptop sleeps mid-task; the session moves to the cloud machine and keeps going while the phone
-// watches and prompts; the laptop wakes and the session stays on the cloud machine until the phone switches it to
-// the laptop (D-129), which takes it back with the files and the agent state in place; transcript and files match on
-// all sides. Each step names what it depends on.
+// prompts; the laptop sleeps mid-task and the session waits for it; one Continue on the phone moves it to the cloud
+// machine, where it keeps going while the phone watches and prompts; the laptop wakes and the session stays on the cloud
+// machine until the phone switches it to the laptop (D-450), which takes it back with the files and the agent state in
+// place; transcript and files match on all sides. Each step names what it depends on.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { releaseBinaries } from "../src/binaries.ts";
 import { harnessEnv } from "../src/paths.ts";
 import type { CanonicalEvent } from "../src/phone.ts";
 import {
   agentText,
+  continueOnMachine,
   detokenize,
   eventRecords,
   eventsOf,
@@ -22,6 +24,7 @@ import {
   transcriptRecords,
   unmatchedViewerPrompts,
   waitForSameFiles,
+  waitsForLaptop,
 } from "../src/scenario.ts";
 import { startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
@@ -31,13 +34,23 @@ const env = harnessEnv();
 const gate = await scenarioGate(env);
 const SYNC_MS = 60_000;
 const HANDOFF_MS = 90_000;
+/** The last release whose hub moved sessions by a mode: its laptop has to keep working beside this hub and runner. */
+const OLDER = "v0.1.3";
+const older = gate.binaries === null ? null : await releaseBinaries(env, OLDER);
 
 if (gate.binaries === null) {
   it.skip(`demo loop waits for: ${gate.missing.join("; ")}`, () => {});
+} else if (older === null) {
+  it.skip(`demo loop with the laptop of ${OLDER} waits for: the tag ${OLDER} in this clone`, () => {});
 }
 
-describe.skipIf(gate.binaries === null)("demo loop: phone → laptop → sleep → cloud → wake → laptop", () => {
-  const stack = useStack(() => startStack({ env, binaries: gate.binaries }));
+const laptops = [
+  { laptop: "this build", laptopBinaries: gate.binaries },
+  { laptop: OLDER, laptopBinaries: older },
+].filter((l) => l.laptopBinaries !== null);
+
+describe.each(laptops)("demo loop with the laptop of $laptop: phone → laptop → sleep → Continue → cloud → wake → laptop", ({ laptopBinaries }) => {
+  const stack = useStack(() => startStack({ env, binaries: gate.binaries, laptopBinaries }));
 
   it("hands a running session to the cloud machine and back with files and agent state", async () => {
     const s = stack();
@@ -48,13 +61,12 @@ describe.skipIf(gate.binaries === null)("demo loop: phone → laptop → sleep �
     if (laptop === null || runner === null || provider === null || stubs === null) throw new Error("the stack has no devices");
     const phone = s.phone;
     const laptopId = s.boot.laptop.device.deviceId;
+    const machineId = s.machine.device.deviceId;
     const machineRoot = runner.spaceRoot(s.space.davName);
     const v = await s.viewer(["sessions", "status", `files:${s.spaceNs}`]);
     const sessionOf = (id: string) => phone.session(id);
 
-    await step("the laptop is online and present, mode auto", "N1, N2, N3, N5; router presence (modes.md §2)", async () => {
-      const mode = (await phone.web<{ mode: string }>("GET", "/v1/mode")).body.mode;
-      if (mode !== "auto") await phone.setMode("auto");
+    await step("the laptop is online and present", "N1, N2, N3, N5; router presence (modes.md §2)", async () => {
       await waitFor("laptop presence online", async () => ((await phone.devices()).find((d) => d.deviceId === laptopId)?.presence === "online" ? true : undefined), {
         timeoutMs: 30_000,
       });
@@ -93,35 +105,52 @@ describe.skipIf(gate.binaries === null)("demo loop: phone → laptop → sleep �
       }, { timeoutMs: 30_000 });
     });
 
+    await step("`lunafold mode` on the laptop moves nothing", "PUT /v1/mode through the daemon, as an older menu bar sends it too (modes.md §1, D-451)", async () => {
+      const { epoch } = await sessionOf(sessionId);
+      expect(await laptop.cliOk("mode", "cloud")).toBe("mode: cloud\n");
+      await sleep(2_000);
+      const ss = await sessionOf(sessionId);
+      expect([ss.state, ss.where, ss.epoch, (ss.lease as { status?: string } | null)?.status], "the laptop still runs the reply").toEqual(["running", "laptop", epoch, "active"]);
+      expect(await laptop.cliOk("mode", "auto"), "auto reads as laptop").toBe("mode: laptop\n");
+    });
+
     await step("the laptop goes to sleep mid-task, then loses the network", "test hooks will_sleep and network (A3); handoff R1–R6 (handoff.md §3)", async () => {
       await laptop.control.power("will_sleep");
       await laptop.control.network(false);
     });
 
-    const machineId = await step(
-      "the session moves to the cloud machine and keeps going",
-      "R1 (provider factory), local provider server, N2 and N4 (runner), enrollment, materialization, continuation (handoff.md §2, agents.md §3.7)",
+    await step("the session waits for the laptop, saved; no machine starts by itself, nor by an older page's mode", "D-450, D-451, D-453 (modes.md §1, §3.2)", async () => {
+      const { epoch } = await waitsForLaptop(phone, sessionId, machineId);
+      await phone.setMode("cloud");
+      await sleep(5_000);
+      const ss = await sessionOf(sessionId);
+      expect([ss.state, ss.pausedReason, ss.where, ss.lease, ss.epoch], "it waits, held by nobody").toEqual(["paused", "laptop_away", "laptop", null, epoch]);
+      expect(provider.requests.filter((r) => r.path === "/start"), "nobody started the machine").toEqual([]);
+    });
+
+    await step(
+      "one Continue: the session moves to the cloud machine and keeps going",
+      "run-on (modes.md §4.1, D-452); R1 (provider factory), local provider server, N2 and N4 (runner), enrollment, materialization, continuation (handoff.md §2, agents.md §3.7)",
       async () => {
+        await continueOnMachine(phone, sessionId, machineId);
         await waitFor("the router starts the machine through the local provider", () => (provider.requests.some((r) => r.method === "POST" && r.path === "/start") ? true : undefined), {
           timeoutMs: 60_000,
         });
-        const id = s.machine.device.deviceId;
-        await waitFor("the machine device is online", async () => ((await phone.devices()).find((d) => d.deviceId === id)?.presence === "online" ? true : undefined), {
+        await waitFor("the machine device is online", async () => ((await phone.devices()).find((d) => d.deviceId === machineId)?.presence === "online" ? true : undefined), {
           timeoutMs: 60_000,
         });
         await waitFor("the session ran its continuation on the machine", async (seen) => {
           const ss = await sessionOf(sessionId);
           seen.value = ss;
-          return ss.where === "cloud" && ss.lastHolderDeviceId === id && ss.state === "idle" ? true : undefined;
+          return ss.where === "cloud" && ss.lastHolderDeviceId === machineId && ss.state === "idle" ? true : undefined;
         }, { timeoutMs: HANDOFF_MS });
         const events = await phone.allEvents(sessionId);
         const handoff = eventsOf(events, "handoff").find((e) => (e.data.to as { where?: string } | undefined)?.where === "cloud");
-        expect(handoff?.data).toMatchObject({ from: { deviceId: laptopId, where: "laptop" }, to: { deviceId: id, where: "cloud" }, continued: true });
-        const continuation = eventsOf(events, "turn.started").find((e) => e.deviceId === id && e.data.source === "continuation");
+        expect(handoff?.data).toMatchObject({ from: { deviceId: laptopId, where: "laptop" }, to: { deviceId: machineId, where: "cloud" }, continued: true });
+        const continuation = eventsOf(events, "turn.started").find((e) => e.deviceId === machineId && e.data.source === "continuation");
         expect(continuation, "a continuation turn started on the machine").toBeDefined();
         expect(localTree(machineRoot).has("notes/before-sleep.md")).toBe(true);
         expect(localTree(machineRoot).has("notes/never.md")).toBe(false);
-        return id;
       },
     );
 
@@ -147,7 +176,7 @@ describe.skipIf(gate.binaries === null)("demo loop: phone → laptop → sleep �
       await waitFor("the cloud's file reached the laptop", () => (localTree(laptop.spacePath).has("notes/cloud.md") ? true : undefined), { timeoutMs: SYNC_MS });
     });
 
-    await step("the session stays on the cloud machine after the wake; the page offers Switch to laptop", "D-129 (modes.md §4.1, handoff.md §5): no return by itself", async () => {
+    await step("the session stays on the cloud machine after the wake; the page offers Switch to laptop", "D-450 (modes.md §1, handoff.md §5): no return by itself", async () => {
       const ss = await waitFor("the session offers Switch to laptop", async (seen) => {
         const x = await sessionOf(sessionId);
         seen.value = x;
@@ -168,7 +197,7 @@ describe.skipIf(gate.binaries === null)("demo loop: phone → laptop → sleep �
     await step("Switch to laptop; the next prompt runs on the laptop with the agent state in place", "bring-back (handoff.md §6, files-api.md §10.7), agent state sync (state.md §13), resume on the laptop", async () => {
       const res = await phone.switchToLaptop(sessionId, "turn_end");
       expect(res.status, "Switch to laptop is accepted").toBe(202);
-      expect(res.body.session?.canSwitchToLaptop, "the switch ends the stay").toBeUndefined();
+      expect(res.body.session?.canSwitchToLaptop, "the laptop is its place now").toBeUndefined();
       await phone.prompt(sessionId, "fake:write notes/back.md back on the laptop\nfake:echo hello again from the laptop");
       await waitFor("the session ran on the laptop again", async (seen) => {
         const ss = await sessionOf(sessionId);

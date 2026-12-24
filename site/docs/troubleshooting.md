@@ -9,11 +9,12 @@ lunafold doctor
 
 ## A session is paused
 
-The web app says why. Fix the cause, then tap **Retry**.
+The web app says why. Fix the cause. If you see **Retry**, tap it.
 
 | The web app says | Do this |
 | --- | --- |
-| "Your own machine is not connected." | Check your server, as below |
+| "Your laptop is asleep or offline." | Open it: the session goes on by itself |
+| "The cloud machine is off or not connected." | Check your server, as below |
 | "Claude is not signed in" or "Claude could not sign in" on this session's machine | For a server, run `lunafold agent login claude --on user@host` on your computer. On a computer, run `claude` there |
 | "Anthropic refused the API key on this session's machine." | Run `lunafold agent auth set --ssh user@host --now` on your computer, and paste a new key |
 | "Today's cloud budget is used up" | Wait until midnight UTC, or raise **API spend** in the web app's settings |

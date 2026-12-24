@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { SessionSummary } from "../../contract.ts";
-import { STATE_LABEL } from "../../state/sessions.ts";
+import { STATE_LABEL, stateLabel } from "../../state/sessions.ts";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
@@ -39,7 +39,7 @@ export function SessionChip({
   countWaiting = false,
   className,
 }: {
-  s: Pick<SessionSummary, "state" | "pendingInputs"> & Partial<Pick<SessionSummary, "pausedReason" | "wantedAgentModeId">>;
+  s: Pick<SessionSummary, "state" | "pendingInputs"> & Partial<Pick<SessionSummary, "pausedReason" | "wantedAgentModeId" | "lease">>;
   showIdle?: boolean;
   countWaiting?: boolean;
   className?: string;
@@ -59,8 +59,7 @@ export function SessionChip({
   if (s.state === "idle" && !showIdle) return null;
   return (
     <Chip tone={STATE_TONE[s.state] ?? "muted"} pulse={s.state === "running"} className={className}>
-      {/* A session that gets an agent for the mode the owner picked goes nowhere else (modes.md §6.1). */}
-      {s.state === "handoff" && s.wantedAgentModeId ? "Changing mode" : (STATE_LABEL[s.state] ?? s.state)}
+      {stateLabel(s)}
     </Chip>
   );
 }

@@ -57,8 +57,10 @@ export interface SessionSummary {
   epoch: number;
   lastSeq: number;
   queueLength: number;
-  /** stream.md §7.1 (D-129): the session stays on the cloud machine and "Switch to laptop" would move it now. */
+  /** stream.md §7.1: the session's place is the cloud machine and "Switch to laptop" would move it now. */
   canSwitchToLaptop?: boolean;
+  /** stream.md §7.1 (D-452): while paused, the other device that would take the session now ("Continue on <its name>"). */
+  continueOn?: string;
   /** stream.md §7.1 (D-129): a move to the laptop waits for the running reply to end. */
   switchAtTurnEnd?: boolean;
   /** The agent's permission mode (ACP currentModeId), null when not known. */
@@ -269,6 +271,7 @@ export class Phone {
     return (await this.web<{ spaces: Space[] }>("GET", "/v1/spaces")).body.spaces;
   }
 
+  /** Where a new session starts that names no device (PUT /v1/mode, D-451). It moves none. */
   async setMode(mode: "auto" | "laptop" | "cloud"): Promise<void> {
     await this.web("PUT", "/v1/mode", { mode });
   }
@@ -281,15 +284,19 @@ export class Phone {
     return this.web<MachineStatus>("POST", `/v1/machine/${action}`, body, accept);
   }
 
-  /** POST /v1/sessions (files-api.md §10.3) with a text prompt, in the mode that asks when none is named. */
-  async createSession(spaceId: string, prompt: string | null, cwd = "", agentModeId?: string): Promise<SessionRequest> {
+  /**
+   * POST /v1/sessions (files-api.md §10.3) with a text prompt, in the mode that asks when none is named; `deviceId` picks
+   * the device it starts on (D-452).
+   */
+  async createSession(spaceId: string, prompt: string | null, cwd = "", agentModeId?: string, deviceId?: string): Promise<SessionRequest> {
     const res = await this.web<SessionRequest>("POST", "/v1/sessions", {
       idempotencyKey: idempotencyKey(),
       agent: "claude",
       spaceId,
       cwd,
       prompt: prompt === null ? null : [{ type: "text", text: prompt }],
-      ...(agentModeId === undefined ? {} : { agentModeId }),
+      agentModeId,
+      deviceId,
     });
     return res.body;
   }
@@ -342,6 +349,15 @@ export class Phone {
       content: [{ type: "text", text }],
     });
     return res.body;
+  }
+
+  /**
+   * The owner picks the device the session runs on (POST /v1/sessions/{id}/run-on, files-api.md §10.7): `turn_end` (also
+   * with no `when`) lets a running reply end where it runs, `now` stops it there. 202 `{session}`, or 200 `{changed:
+   * false}` when the session is there already; statuses in `accept` come back instead of being thrown.
+   */
+  async runOn(sessionId: string, deviceId: string, when?: "now" | "turn_end", accept?: number[]): Promise<JsonResponse<{ session?: SessionSummary & Record<string, unknown>; changed?: boolean; error?: { code: string } }>> {
+    return this.web("POST", `/v1/sessions/${encodeURIComponent(sessionId)}/run-on`, { deviceId, when }, accept);
   }
 
   /**
@@ -413,11 +429,11 @@ export class Phone {
     return e.kind === "dir" && e.deleted !== true;
   }
 
-  /** GET /v1/ns/{ns}/file (files-api.md §9.1). */
-  async download(ns: string, path: string): Promise<Buffer> {
+  /** GET /v1/ns/{ns}/file (files-api.md §9.1), the whole file within `timeoutMs`. */
+  async download(ns: string, path: string, timeoutMs = 30_000): Promise<Buffer> {
     const headers: Record<string, string> = { origin: this.origin, "user-agent": this.userAgent };
     if (this.cookie !== null) headers.cookie = `${SESSION_COOKIE}=${this.cookie}`;
-    const res = await fetch(`${this.url}/v1/ns/${ns}/file?path=${encodeURIComponent(path)}`, { headers, signal: AbortSignal.timeout(30_000) });
+    const res = await fetch(`${this.url}/v1/ns/${ns}/file?path=${encodeURIComponent(path)}`, { headers, signal: AbortSignal.timeout(timeoutMs) });
     if (res.status !== 200) throw new Error(`download ${path}: ${res.status} ${await res.text()}`);
     return Buffer.from(await res.arrayBuffer());
   }

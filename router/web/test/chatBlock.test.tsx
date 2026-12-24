@@ -24,7 +24,7 @@ function show(b: ViewBlock, session: SessionSummary | null = null): HTMLElement 
 }
 
 const RESUME =
-  "Lunafold moved this session from your laptop to the cloud machine while you were working, and your last turn was interrupted. Check the current state of the files, then continue the task from where you left off. If it was already finished, say so briefly.";
+  "Lunafold stopped your last turn before it ended, and now continues this session on the cloud machine. Check the current state of the files, then continue the task from where you left off. If it was already finished, say so briefly.";
 
 const turnEnd = (stopReason: string): ViewBlock => ({ kind: "turn_end", key: "turn:t1:end", ts: 1, data: { turnId: "t1", stopReason, error: null } as unknown as TurnEndedData });
 const moved = (e: CanonicalEvent): ViewBlock => ({ kind: "handoff", key: e.eventKey, ts: e.ts, data: e.data as HandoffData });
@@ -45,10 +45,12 @@ describe("ChatBlock for a move", () => {
     expect(el.querySelector("details")).toBeNull();
   });
 
-  it("ends a turn cut by a move as part of the move", () => {
-    expect(show(turnEnd("handoff")).textContent).toBe("Stopped for the move");
+  it("says that a cut turn stopped and that a reply goes on, and names no move: a sleep cuts one too", () => {
+    expect(show(turnEnd("handoff")).textContent).toBe("Stopped");
     render(null, root!);
     expect(show(turnEnd("handoff"), { wantedAgentModeId: "bypassPermissions" } as SessionSummary).textContent).toBe("Stopped to change the mode");
+    render(null, root!);
+    expect(show({ kind: "turn_start", key: "turn:t2:start", ts: 1 } as ViewBlock).textContent).toBe("Going on");
   });
 
   it("shows a tool call that the cut stopped as stopped, not as failed, and a question the runner cancelled as cancelled", () => {
@@ -70,6 +72,9 @@ describe("ChatBlock for a move", () => {
     render(null, root!);
     // Granted back to the laptop that released it (handoff.md §9): the session did not leave.
     expect(show(moved(handoff(11, 7, "laptop", "laptop", true))).textContent).toBe("Resumed on your laptop");
+    render(null, root!);
+    // Its first lease ever: no device had it before.
+    expect(show(moved(handoff(1, 1, null, "laptop", false))).textContent).toBe("Resumed on your laptop");
   });
 
   it("still shows an interrupt by the owner as it was", () => {

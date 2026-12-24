@@ -11,12 +11,7 @@ import (
 
 // Continuation prompt (handoff.md §11.4, §11.8, §11.9).
 
-const (
-	whereLaptop  = "your laptop"
-	whereMachine = "the cloud machine"
-)
-
-// ContinuationPrompt is the exact Lunafold continuation prompt (<to> is this device's kind) with the
+// ContinuationPrompt is the exact Lunafold continuation prompt (<here> is this device's kind) with the
 // §11.9 sentence naming the subagents (Agent/Task tool calls without a result in the cut turn) found
 // in the session's transcript tail; without a readable transcript that sentence is left out.
 func (a *Adapter) ContinuationPrompt(ctx context.Context, sessionID string, c contract.Continuation) string {
@@ -24,23 +19,21 @@ func (a *Adapter) ContinuationPrompt(ctx context.Context, sessionID string, c co
 }
 
 func (a *Adapter) continuationPrompt(c contract.Continuation, subagents []string) string {
-	from, to := whereMachine, whereLaptop
+	here := "your laptop"
 	if a.opts.Role == contract.DeviceMachine {
-		from, to = whereLaptop, whereMachine
+		here = "the cloud machine"
 	}
 	var b strings.Builder
-	if c.Reason == contract.ContinuationAgentRestarted { // for the owner's pick above all: nothing moved (modes.md §6.1)
-		b.WriteString("Lunafold restarted this session")
+	if c.Reason == contract.ContinuationAgentRestarted { // for the owner's pick of a mode above all (modes.md §6.1)
+		b.WriteString("Lunafold restarted this session while you were working, and your last turn was interrupted.")
 	} else {
-		b.WriteString("Lunafold moved this session from " + from + " to " + to)
+		b.WriteString("Lunafold stopped your last turn before it ended, and now continues this session on " + here + ".")
 	}
-	b.WriteString(" while you were working, and your last turn was interrupted.")
 	if c.TurnState == contract.TurnAwaitingPermission {
 		b.WriteString(" A permission request you made was cancelled; ask again if you still need it.")
 	}
 	if c.SpaceComplete != nil && !*c.SpaceComplete && len(c.PendingPaths) > 0 {
-		b.WriteString(" These files may not have their latest changes from " + from + ": " +
-			strings.Join(c.PendingPaths, ", ") + ".")
+		b.WriteString(" These files may not have their latest changes: " + strings.Join(c.PendingPaths, ", ") + ".")
 	}
 	if len(subagents) > 0 {
 		b.WriteString(" Subagents that were stopped: " + strings.Join(subagents, ", ") + ".")

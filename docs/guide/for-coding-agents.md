@@ -9,6 +9,7 @@ and never print a secret.
   works now.
 - [Try the early version](early-version.md) says what runs today, and what doesn't. Read it before you tell a person to
   run anything.
+- Nothing moves a session by itself. One on a sleeping computer waits, and goes on when the computer wakes.
 - Every page is also Markdown at its address plus `.md`, and the code is the last word.
 
 ## Run freely

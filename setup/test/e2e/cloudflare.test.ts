@@ -114,7 +114,7 @@ describe("the sign-in", () => {
     expect(w.prompt.asked.map((q) => q.split(/[?(]/)[0]?.trim())).toEqual([
       "Folder to sync",
       "Name for this space",
-      "Where should sessions continue while this Mac sleeps",
+      "Where should sessions continue when you move them off this Mac",
       "Open the link on this Mac instead",
       "Is this you",
       "Create an app password so a file app on your phone can open the folder over WebDAV",

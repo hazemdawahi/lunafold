@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"fyne.io/systray"
-
-	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
 // Run shows the tray until Quit is clicked or ctx ends. systray needs the main thread on macOS,
@@ -33,12 +31,6 @@ func ready(ctx context.Context, cancel context.CancelFunc, d Daemon) {
 		notes[i].Hide()
 	}
 	systray.AddSeparator()
-	modes := []contract.Mode{contract.ModeAuto, contract.ModeLaptop, contract.ModeCloud}
-	modeItems := map[contract.Mode]*systray.MenuItem{}
-	for _, m := range modes {
-		modeItems[m] = systray.AddMenuItemCheckbox("Mode: "+string(m), "lunafold mode "+string(m), false)
-	}
-	systray.AddSeparator()
 	pause := systray.AddMenuItem("Pause syncing", "lunafold sync pause/resume")
 	quit := systray.AddMenuItem("Quit tray", "")
 
@@ -56,18 +48,6 @@ func ready(ctx context.Context, cancel context.CancelFunc, d Daemon) {
 				it.Show()
 			} else {
 				it.Hide()
-			}
-		}
-		for mode, it := range modeItems {
-			if mode == m.Mode {
-				it.Check()
-			} else {
-				it.Uncheck()
-			}
-			if m.CanAct {
-				it.Enable()
-			} else {
-				it.Disable()
 			}
 		}
 		if m.Paused {
@@ -97,12 +77,6 @@ func ready(ctx context.Context, cancel context.CancelFunc, d Daemon) {
 				return
 			case <-quit.ClickedCh:
 				cancel()
-			case <-modeItems[contract.ModeAuto].ClickedCh:
-				act(string(contract.ModeAuto))
-			case <-modeItems[contract.ModeLaptop].ClickedCh:
-				act(string(contract.ModeLaptop))
-			case <-modeItems[contract.ModeCloud].ClickedCh:
-				act(string(contract.ModeCloud))
 			case <-pause.ClickedCh:
 				mu.Lock()
 				paused := cur.Paused

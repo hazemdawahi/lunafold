@@ -189,20 +189,19 @@ func (a *Adapter) ContinuationEnv() []string { return nil }
 
 // ContinuationPrompt is the prompt of handoff.md §11 rule 4. A basic agent's subagents are not known to Lunafold.
 func (a *Adapter) ContinuationPrompt(_ context.Context, sessionID string, c contract.Continuation) string {
-	from, to := "the cloud machine", "your laptop"
+	here := "your laptop"
 	if a.o.Role == contract.DeviceMachine {
-		from, to = to, from
+		here = "the cloud machine"
 	}
-	text := "Lunafold moved this session from " + from + " to " + to
+	text := "Lunafold stopped your last turn before it ended, and now continues this session on " + here + "."
 	if c.Reason == contract.ContinuationAgentRestarted {
-		text = "Lunafold restarted this session"
+		text = "Lunafold restarted this session while you were working, and your last turn was interrupted."
 	}
-	text += " while you were working, and your last turn was interrupted."
 	if c.TurnState == contract.TurnAwaitingPermission {
 		text += " A permission request you made was cancelled; ask again if you still need it."
 	}
 	if c.SpaceComplete != nil && !*c.SpaceComplete && len(c.PendingPaths) > 0 {
-		text += " These files may not have their latest changes from " + from + ": " + strings.Join(c.PendingPaths, ", ") + "."
+		text += " These files may not have their latest changes: " + strings.Join(c.PendingPaths, ", ") + "."
 	}
 	text += " Check the current state of the files, then continue the task from where you left off. If it was already finished, say so briefly."
 	a.mu.Lock()

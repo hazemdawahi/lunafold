@@ -105,6 +105,17 @@ type Storage interface {
 // Syncer (A1 implements; A3 uses), architecture.md §5.3
 // ---------------------------------------------------------------------------------------------
 
+// LostLease is a session lease that this device lost while a turn ran under it (state.md §8.2).
+type LostLease struct {
+	SessionID string
+	Epoch     int64
+	// SpaceID and Cwd (space-relative) are the session's folder.
+	SpaceID, Cwd string
+	// LastAck is the wall time of the lease's last acknowledged renew. Until is when the turn's agent was
+	// gone, zero while it may still write.
+	LastAck, Until time.Time
+}
+
 // Syncer keeps the space folders and the space namespaces in sync (state.md §3–§12).
 type Syncer interface {
 	// Start scans, watches, pulls and uploads; it returns once the first scan is queued and keeps
@@ -158,13 +169,19 @@ type Syncer interface {
 	// byte count make no progress for HandoffSyncStallMs (handoff.md §2.2 A2).
 	Apply(ctx context.Context, ns string) (appliedSeq int64, err error)
 	// OnLeaseLost reports a session lease lost involuntarily (expiry, self-fence, superseded) while a
-	// turn ran in cwd (space-relative), at most twice per loss (modes.md §5.5). With a zero until the
-	// turn's agent may still write: nothing under cwd is committed, renamed or restored. With until
-	// the agent was gone then: once the router answers, what changed under cwd after lastAck and up
-	// to until becomes conflict copies and the deletes seen by then are undone, with warning
-	// lease_lost_edits {spaceId, cwd, paths}; everything later is ordinary (state.md §8.2; inside
+	// turn ran, at most twice per loss (modes.md §5.5). With a zero Until the turn's agent may still
+	// write; with Until it was gone then. Until SettleLoss nothing under Cwd is committed, renamed,
+	// restored or deleted (state.md §8.2). It never blocks.
+	OnLeaseLost(l LostLease)
+	// OpenLosses are the reported losses that no SettleLoss has named yet, also those that an earlier
+	// process left: the last Start loaded them. It never blocks.
+	OpenLosses() []LostLease
+	// SettleLoss says whether the session stayed here after the lease of that epoch (kept: no other
+	// device had it since). Then every change under Cwd is ordinary. Else what changed after LastAck and
+	// up to Until becomes conflict copies and the deletes seen by then are undone, once the router
+	// answers, with warning lease_lost_edits {spaceId, cwd, paths}; everything later is ordinary (inside
 	// .git the §12.3 rules apply instead). It never blocks.
-	OnLeaseLost(spaceID, cwd string, lastAck, until time.Time)
+	SettleLoss(sessionID string, epoch int64, kept bool)
 }
 
 // ---------------------------------------------------------------------------------------------

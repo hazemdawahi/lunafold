@@ -5,7 +5,7 @@
 // the runtime (and drop the Durable Object's pending work) mid-run whenever someone edits router/.
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ManagedProcess } from "./proc.ts";
+import { ManagedProcess, type SpawnSpec } from "./proc.ts";
 import { REPO_ROOT } from "./paths.ts";
 import { waitFor } from "./wait.ts";
 
@@ -35,6 +35,8 @@ export interface RouterInstance {
   rpId: string;
   process: ManagedProcess;
   stop(): Promise<void>;
+  /** Ends the Worker's runtime and starts it on the same storage: what the hub held in memory and every socket are gone. */
+  restart(): Promise<void>;
 }
 
 const ROUTER_DIR = join(REPO_ROOT, "router");
@@ -121,7 +123,7 @@ export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
     NO_COLOR: "1",
     FORCE_COLOR: "0",
   };
-  const proc = new ManagedProcess("router", {
+  const spec: SpawnSpec = {
     command: join(ROUTER_DIR, "node_modules", ".bin", "wrangler"),
     args: [
       "dev",
@@ -140,21 +142,27 @@ export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
     env,
     cwd: o.dir,
     logFile: o.logFile,
-  });
+  };
   const instance: RouterInstance = {
     options: o,
     url: origin,
     origin,
     rpId: o.host,
-    process: proc,
+    process: new ManagedProcess("router", spec),
     async stop() {
-      await proc.stop({ graceMs: 10_000, group: true });
+      await instance.process.stop({ graceMs: 10_000, group: true });
+    },
+    async restart() {
+      await instance.stop();
+      instance.process = new ManagedProcess("router", spec);
+      await healthy();
     },
   };
-  try {
-    await waitFor(
+  const healthy = (): Promise<boolean> =>
+    waitFor(
       `router health at ${origin}/v1/health`,
       async () => {
+        const proc = instance.process;
         if (!proc.running) throw new Error(`wrangler dev exited (${JSON.stringify(proc.exit)}); see ${o.logFile}`);
         try {
           const res = await fetch(`${origin}/v1/health`, { signal: AbortSignal.timeout(5_000) });
@@ -165,6 +173,8 @@ export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
       },
       { timeoutMs: o.startTimeoutMs ?? 90_000, intervalMs: 250 },
     );
+  try {
+    await healthy();
   } catch (err) {
     await instance.stop();
     throw err;

@@ -354,7 +354,7 @@ func TestMachineNotSetUp(t *testing.T) {
 		*status = contract.MachineStatus{Provider: "none", State: contract.MachineNotConfigured}
 		*sizes = contract.MachineSizesResponse{Sizes: []contract.SizeOption{}, Current: contract.SizeSmall}
 	})
-	none := "this deployment has no cloud machine, so sessions pause while the laptop sleeps"
+	none := "this deployment has no cloud machine: while the laptop sleeps, its sessions wait"
 	if code, out, _ := r.run(t, "", "machine"); code != 0 || out != "cloud machine: not set up\n"+none+"\n" {
 		t.Fatalf("status: %d %q", code, out)
 	}

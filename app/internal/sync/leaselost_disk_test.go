@@ -42,7 +42,7 @@ func TestSyncADriveInTheFolderOfALostRun(t *testing.T) {
 			a.remove("proj/dropped.txt")
 			drive.now(func(*engine) { // before the next round, which a drive that comes starts at once
 				drive.swap()
-				a.s.OnLeaseLost(testNS, "proj", lastAck, tick())
+				a.lost("proj", lastAck, tick())
 			})
 			if tc.back {
 				drive.now(func(*engine) { drive.swap() })

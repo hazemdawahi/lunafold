@@ -52,9 +52,8 @@ afterAll(() => {
 
 describe("machine budgets (modes.md §11)", () => {
   it("pauses machine work once today's API spend reaches apiSpendDailyMaxUsd, until the next UTC day", async () => {
-    await ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode: "cloud" }));
     const created = await ok(
-      call("POST", "/v1/sessions", { cookie: web.cookie }, { idempotencyKey: nextKey(), agent: "claude", spaceId: dep.space.spaceId, cwd: "", prompt: [{ type: "text", text: "spend" }] }),
+      call("POST", "/v1/sessions", { cookie: web.cookie }, { idempotencyKey: nextKey(), agent: "claude", spaceId: dep.space.spaceId, cwd: "", deviceId: dep.machine.device.deviceId, prompt: [{ type: "text", text: "spend" }] }),
       202,
     );
     await until(async () => fake.calls.includes("start"), "machine start");

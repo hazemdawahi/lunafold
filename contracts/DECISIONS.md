@@ -549,7 +549,7 @@ loses nothing and keeps one runner per session; the decisions below record those
 - **D-106 The auto return does not need a runner.** In `auto` an idle session the machine holds is revoked `now`
   (`return_to_laptop`) once its home laptop is present, as handoff.md §5 already said. Why: the router evaluated the
   return only for sessions that needed a runner, so a session whose continuation ended on the machine stayed in the
-  cloud after the laptop woke. Source: modes.md §4 (chaos-power bug 1).
+  cloud after the laptop woke. Source: modes.md §4 (chaos-power bug 1). **Superseded by D-450:** no return is automatic.
 
 ## 14. First CI run and the phone page (2026-12-17)
 
@@ -898,7 +898,8 @@ that exits while online.
   lease, so phone prompts waited for a terminal that was gone. Cost: `holder` is optional (a wrapper older than this
   decision shows the cloud machine for a banner without one); the lease of a plain `claude` goes back up to 5 s
   after its exit, and a `claude` that takes longer to exit keeps it, as before. Source: config.md §3; agents.md §4.1,
-  §4.4; modes.md §5.7; handoff.md §10.
+  §4.4; modes.md §5.7; handoff.md §10. **Amended by D-454:** (1) names only a device that has the session now, whatever
+  the mode, and an idle terminal gets no banner without one.
 
 ## 26. Switch to laptop (2026-12-18)
 
@@ -941,7 +942,9 @@ the Mac slept came back by itself when the Mac woke, cutting work the machine ha
   (host maintenance) sends the idle exit's message and ends every stay; an own machine offline for longer than
   `wsCloseGraceMs` is D4's case, so an idle staying session open in a waiting `lunafold claude` terminal comes back
   into it. Source: modes.md §1, §4, §4.1, §5.1, §6, §8, §9; handoff.md
-  §1, §5, §6, §7, §9, §10; stream.md §7.1; files-api.md §10.7, §16.
+  §1, §5, §6, §7, §9, §10; stream.md §7.1; files-api.md §10.7, §16. **Superseded in part by D-450 to D-453:** the stay
+  is the session's place in every mode, and only a pick ends it: (D2 b) to (D2 e), the cancelled switch of (D3) and the
+  stand-in laptop of (D4) are gone.
 
 ## 27. Fly sign-in in setup (2026-12-18)
 
@@ -2320,7 +2323,9 @@ included.
   then moves to the laptop, and a repository can name the mode in its settings. Cost: a session that ran in one of them
   in a terminal comes back on the phone in a mode that asks, as D-343 has it, and one that a machine left behind asks on
   the laptop until the next tap. Source: modes.md §6.1; agents.md §2.4; config.md §1; stream.md §5, §7.1;
-  router/src/control/sessions/sessions.ts `carryModes`.
+  router/src/control/sessions/sessions.ts `carryModes`. **Amended by D-450:** a session goes to a laptop only when the
+  owner picks that laptop (Switch to laptop, `run-on`, a prompt in its terminal), so a pick goes along there; a mode
+  moves no session, and one whose machine goes away waits for it.
 - **D-375 An agent is opened for one pick, for its whole life.** Its `_meta` turns off what D-347 turns off, but for the
   pick; Bypass permissions has Auto mode on too, Auto mode has Bypass off. A pick that the running agent was not opened
   for goes the way of a wish (D-143): the device answers `invalid_state` and gives the session back, at once when idle,
@@ -2375,7 +2380,8 @@ included.
   settings, settings, deletes, protected files and passkeys keep their step-up. The laptop takes the router's word for
   these two, as before. Cost: an older page gets `403 step_up_required` on such a create, which it answers with the
   passkey; without the yes, a session that a server runs in Accept edits asks once it is on the laptop. Source: auth.md
-  §4.4; adapter `session-mode.js`; files-api.md §10.3, §10.8, §10.9.
+  §4.4; adapter `session-mode.js`; files-api.md §10.3, §10.8, §10.9. **Amended by D-450:** a new session has one place,
+  so it asks when that place is a laptop, awake or not, and never for a session that starts on a server.
 - **D-379 What older parts do, and what this does not stop.** Every field is optional: an older router sends no `owner`
   and so opens nothing, and an older page offers three modes. An older laptop takes only what its own list names, by
   default neither mode. A machine of version 0.1.3 or older takes any mode that the router names, with no check, so the
@@ -2686,10 +2692,12 @@ agent did before a move is not lost. Merging two branches is not part of this.
   time (modes.md §5.6). It holds for a revoke or drain deadline, a removed device and a `hello` from another system. The
   old holder's late release ends the wait. Why: the router gave a session on 30 s after "now", and at once after a
   removal, while a holder that heard nothing stops by its own clock, 45 s after its last renew and up to 12 s more for
-  its agent: two agents worked for almost half a minute, or as long as the removed one's reply took. Cost: a move away
-  from a machine that does not answer takes up to 60 s from its last renew; so does the next grant after a removal, a
-  power cut or a recovery. A machine that answers hands over as fast as before. Source: modes.md §5.5, §5.6; config.md
-  §9; router/src/control/sessions/sessions.ts `expire`, `evaluate`, `returnToTerminal`, device.ts `onLeaseRequest`.
+  its agent: two agents worked for almost half a minute, or as long as the removed one's reply took. Now the 30 s count
+  from the holder's ack (D-452): one that heard nothing keeps its lease to its end, and one that heard it and did not
+  give the session back in time keeps the next machine waiting until that same end. Cost: a move away from a machine
+  that does not answer takes up to 60 s from its last renew; so does the next grant after a removal, a power cut or a
+  recovery. A machine that answers hands over as fast as before. Source: modes.md §5.5, §5.6; config.md §9;
+  router/src/control/sessions/sessions.ts `expire`, `evaluate`, device.ts `onLeaseRequest`.
 - **D-402 A release says that the agent is gone.** Every `lease.release` waits for the end of the session's agent, as
   D-185 asked for a sleep: a move, a drain, a stop of the server or the daemon, and a lease the device fenced itself
   (handoff.md §2.1 R6). On one device a new grant waits for the agent of the old one, and a terminal's prompt for the
@@ -2740,8 +2748,9 @@ agent did before a move is not lost. Merging two branches is not part of this.
   Cost: up to 12 s more until the program ends. Source: stream.md §4.3; app/internal/runtime/node/run.go `Run`,
   engine/loss.go `StopForGood`.
 - **D-407 After a lost lease the agent's late files are told from a person's by time.** `Syncer.OnLeaseLost` gets
-  `until`, the time the agent was gone (state.md §8.2). What changed after the last acknowledged renew and up to then
-  becomes conflict copies, once the router answers; until then the folder stays as it is. Later edits go up and later
+  `until`, the time the agent was gone (state.md §8.2). When another device had the session since, what changed after the
+  last acknowledged renew and up to then becomes conflict copies, once the router answers; until it is known who had it
+  the folder stays as it is, and when nobody did, nothing in it is taken back (D-450). Later edits go up and later
   deletes stay. A file that was moved is told by its change time, since a move keeps the time it was written. A
   repository is judged as one: when the person's git wrote in it afterwards, his commits stand on the run's, so none of
   that is taken back. A lease that ran no turn since that renew reports nothing. Folders are judged the same way: one
@@ -2777,6 +2786,98 @@ agent did before a move is not lost. Merging two branches is not part of this.
   delay an upload, never stop it. **Rejected:** checking in each caller, since the next one would forget it. Source:
   docs/research/claude-state.md §3.3; state.md §15.4; app/internal/agentstate/transcript.go `updateMirror`, api.go
   `flushMirror`, `prepare`, materialize.go `materializeSession`, `localAhead`.
+
+## 49. You pick the machine (2026-12-21)
+
+Inputs: a reading of every place where the router, the daemon, the runner, the terminal wrapper or the menu bar moved,
+granted, revoked or took back a session.
+
+- **D-450 Nothing moves a session but the owner's pick.** A session has one place, its home laptop or the cloud machine,
+  kept in the record's `staysInCloud`, which now counts always. It runs there, or waits there as `paused(<reason>)`: a
+  sleep, a wake, a lost connection, an expired lease, a crash, an idle exit, a stop, a resize, a limit and the stored
+  mode leave the place alone. A laptop that wakes goes on with what waited for it and takes nothing else. These still
+  change hands without a tap, each on the picked device itself: a runner or daemon that comes back after a crash, a
+  lease that ran out there, a grant it did not ack, and a removed laptop's sessions, which the primary laptop gets. Gone
+  are the early start of the machine at a busy laptop's sleep, the return to the laptop at its wake, the return into an
+  open terminal at the machine's idle exit, the laptop as stand-in for a machine that cannot run a session, and the home
+  that followed whichever laptop reported a terminal last. A lost lease that no other device took costs nothing: the
+  file sync holds a loss (D-407), with its session and epoch, until the device knows whether another one had the session
+  since, also after a restart of the program, and makes conflict copies and undoes deletes and moves only then. The next
+  lease of the session says it, or the session list. A commit refused since the device itself has the session again
+  makes no conflict branch. Why: a move nobody asked for surprised the owner, cut or relocated work, and needed the
+  rules of D-106 and D-129 to undo itself; one rule replaces them. After a sleep the session now comes back to the same
+  device, so the copies that kept two devices apart would be made of the owner's only version. Cost: with the laptop
+  asleep a reply waits until the owner taps or the laptop wakes; after a loss a device reads the session list once
+  before it commits what lies in that session's folder. **Deviation:** DESIGN.md §1 and §7 before this decision, where
+  the machine took over by itself. Source: modes.md §1, §4, §5.5, §8; handoff.md §1, §3 to §5, §9; state.md §8.2, §13.4;
+  router/src/control/sessions/sessions.ts `place`, `desired`; app/internal/runtime/engine/loss.go `settleLosses`,
+  app/internal/sync/leaselost.go `settle`.
+- **D-451 The stored mode moves nothing, and `auto` reads as `laptop`.** `PUT /v1/mode` and `lunafold mode` stay for
+  protocol v1. The value only says where a new session starts that names no device, as an older page sends it: `cloud`
+  on the machine, else on the primary laptop. The default is `laptop`; a stored or sent `auto` becomes `laptop`, so an
+  existing install stops moving sessions at the router's update, with no migration. The router never answers
+  `mode_forbids` again; a device keeps its text for an older router. `lunafold mode` adds one line that you pick the
+  machine of each session, on stderr, so that a script still reads the bare value; `lunafold status` and the menu bar no
+  longer show a mode, and the menu's three "Mode:" items are gone. Why: a switch for every session at once is what the
+  owner removed, and one click on it moved them all. Cost: a script that sets `cloud` to move sessions moves none. An
+  install in `cloud` keeps its sessions where they last ran, except on a machine that exits when idle: that exit had
+  taken the mark away, so after the update those sessions wait for the laptop until the owner picks the machine.
+  **Deviation:** modes.md §1, §9 before this decision.
+  Source: modes.md §1, §9; config.md §6; router/src/control/settings.ts; app/internal/runtime/cli/status.go.
+- **D-452 A pick names the device.** `POST /v1/sessions/{id}/run-on {deviceId, when?}` (owner only) sets the place;
+  `bring-back` is the same pick of the home laptop, and `POST /v1/sessions` takes `deviceId`. A device that cannot take
+  the session now is refused before anything changes: `409 laptop_not_present`, `409 state_unavailable` for a laptop
+  when only another one has the conversation, `409 folder_moved` when its folder is somewhere else now (D-387: the
+  picked device would start its agent in an empty folder), or the new `409 machine_unavailable` with the PausedReason; a
+  stopped machine is started. A copied server (D-403) runs no session, so it cannot be picked. A conversation that is
+  only on a laptop goes up at the pick of the machine, while that laptop is there. `when` defaults to `turn_end`: a
+  running reply ends where it runs, and `moveAtTurnEnd` names the picked device meanwhile. With `now` a holder has
+  `revokeDeadlineMs` from its ack; one that hears nothing keeps the session until its lease runs out. A pick ends an
+  error, a pause and a wait for folder trust, since what stopped the session elsewhere need not hold there. It stands
+  when the picked laptop leaves first: the session waits for that laptop; picking the holder again takes a pending move
+  back. The revoke's reason is `bring_back` to a laptop and `owner` to the machine, so an older daemon needs no change.
+  While a session is `paused`, `continueOn` names the other device that would take it, which is what a page offers as
+  "Continue on build-box". Why: the owner needs one route for every direction, an older page keeps Switch to laptop, and
+  a refusal that changed the place would strand the session; a deadline counted from the tap let two devices run it for
+  15 s when the holder was out of reach, and took a reply from a healthy holder when the router was. Cost: one route,
+  one error code, three optional fields; a pick of a device while the holder is out of reach takes up to `leaseTtlMs`; a
+  request that has no session yet cannot be moved, only cancelled and started elsewhere. **Deviation:** D-129 (D3),
+  where the laptop's leaving cancelled the switch. Source: modes.md §4.1, §5.6; files-api.md §10.3, §10.7; stream.md
+  §7.1; router/src/control/routes-sessions.ts `runOn`.
+- **D-453 A wait costs nothing and shows, and a machine the owner stopped stays stopped.** A session that waits for a
+  sleeping laptop, or for a device with no open socket, sets no alarm: that device's `hello` or `presence.awake`, or the
+  owner, ends the wait. Nor does one in `error`, in a pause that the owner or a report ends, or open in a plain
+  `claude`. A queued prompt stays queued meanwhile, and Stop drops a cut reply that waits to go on. A new session that
+  waits is in `sessions.changed.requests` whatever it waits for, and one whose device left before it registered is
+  `pending` again, so a page can show and cancel both; that device ends its start without a session. `continueOn` exists
+  only while a session is `paused`, and whether its agent mode can change follows the device of its place, asleep or
+  not, so a sleep writes no row for the sessions at rest. After `POST /v1/machine/stop` the machine's sessions wait as
+  `paused(machine_offline)`; a person's act for a session there (a prompt, a pick, the retry of one in `error`, a new
+  session, the trust tap), `POST /v1/machine/start` or its own runner after the stop ends that; a runner that only
+  reconnects while it drains does not.
+  Why: sessions now wait for hours, and an alarm every `presenceCheckIntervalMs` is 8,640 requests and rows a day for one
+  waiting prompt, of a Free plan's 100,000; a new session that waited unseen was sent again and ran twice; and a stop
+  that a waiting session undid by itself would be none. Cost: a socket that is open but silent still sets the alarm,
+  since nothing announces that it is heard again.
+  **Deviation:** D-129 (D2 c), where the stop handed the sessions to the laptop. Source: modes.md §5.1, §8;
+  research cloudflare.md (alarms, daily limits); router/src/control/sessions/sessions.ts `waitsQuietly`,
+  router/src/control/machine.ts `held`.
+- **D-454 A terminal keeps its session over a sleep.** `lease_lost` goes to a `lunafold claude` terminal only when
+  another device has the session now, which it names, or when a reply was cut; then the banner reads `Lunafold: the reply
+  stopped. This session goes on here by itself.` An idle terminal is told nothing: its next prompt takes the lease.
+  The wrapper stops a reply with Esc alone, never with a signal after it. The question whether to switch a session of
+  the cloud machine to this laptop no longer depends on a mode. The continuation prompt says what is true for a sleep
+  and for a move: `Lunafold stopped your last turn before it ended, and now continues this session on <here>.` Why: at
+  each sleep an idle terminal read that its session had moved, or that it no longer ran it, though nothing had changed
+  for it; a SIGINT from outside ends `claude`, so the terminal that should get the session back was gone after the wake;
+  and the prompt after a sleep said that the session came from a machine that never had it. Cost: a wrapper started
+  before the update shows the older sentence, and beside a router older than D-450, which still moves the session, the
+  new one is wrong until the terminal asks after the wake; a network loss longer than `leaseTtlMs` during a terminal's
+  reply still stops that reply and restarts it there. **Deviation:** D-128 (1); handoff.md §11 rule 4 before this
+  decision. Source: agents.md §4.4; config.md §3; handoff.md §10, §11;
+  https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md (2.1.132: an external SIGINT runs the
+  graceful shutdown); app/internal/runtime/engine/wrappers.go `onLeaseLost`,
+  app/internal/agents/claude/continuation.go.
 
 ## 50. Agent profiles: every agent the same way (2026-12-21)
 

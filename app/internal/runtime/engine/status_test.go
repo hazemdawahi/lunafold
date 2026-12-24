@@ -30,7 +30,7 @@ func withLateWarnSyncer(ls **lateWarnSyncer) func(*Deps) {
 	}
 }
 
-func (s *lateWarnSyncer) OnLeaseLost(string, string, time.Time, time.Time) {
+func (s *lateWarnSyncer) OnLeaseLost(contract.LostLease) {
 	select {
 	case s.lost <- struct{}{}:
 	default:

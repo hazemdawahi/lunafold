@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { harnessEnv } from "../src/paths.ts";
 import { ManagedProcess } from "../src/proc.ts";
+import { continueOnMachine } from "../src/scenario.ts";
 import { MACHINE_NAME } from "../src/stack.ts";
 import { SERVER_BIN_ENV, SERVER_DATA_ENV } from "../src/stubs.ts";
 import { scenarioGate } from "../src/use-stack.ts";
@@ -46,16 +47,16 @@ describe.skipIf(gate.binaries === null)("chaos: one machine at a time", () => {
     return { s, laptopProxy: r.laptopProxy, runnerProxy: r.runnerProxy, laptop: s.laptop!, runner: s.runner!, laptopId: s.boot.laptop.device.deviceId, machineId: s.machine.device.deviceId, machineRoot: s.runner!.spaceRoot(s.space.davName) };
   };
 
-  /** Creates a session from the phone and waits until it ran on the server, where the closed laptop leaves it. */
-  async function endsOnServer(requestId: string): Promise<string> {
-    const { s, machineId } = parts();
+  /** Waits until the session of a request ran on the device. */
+  async function endsOn(deviceId: string, requestId: string): Promise<string> {
+    const { s } = parts();
     const r = await waitFor("the request's end", async (seen) => {
       const x = await s.phone.sessionRequest(requestId);
       seen.value = x;
       return x.state === "created" || x.state === "failed" ? x : undefined;
     }, { timeoutMs: 150_000, intervalMs: 500 });
     expect(r.state, JSON.stringify(r.error)).toBe("created");
-    await waitSession(s.phone, r.sessionId!, "it ran on the machine", (x) => x.lastHolderDeviceId === machineId && x.state === "idle", 90_000);
+    await waitSession(s.phone, r.sessionId!, "it ran there", (x) => x.lastHolderDeviceId === deviceId && x.state === "idle", 90_000);
     return r.sessionId!;
   }
   async function closeLaptop(): Promise<void> {
@@ -63,7 +64,7 @@ describe.skipIf(gate.binaries === null)("chaos: one machine at a time", () => {
     await laptop.control.power("will_sleep");
     await laptop.control.network(false);
   }
-  /** Opens the laptop; with a session that stays on the server, until the page offers to switch it. */
+  /** Opens the laptop; with a session of the server, until the page offers to switch it. */
   async function openLaptop(stays?: string): Promise<void> {
     const { s, laptop } = parts();
     await laptop.control.power("did_wake");
@@ -71,11 +72,12 @@ describe.skipIf(gate.binaries === null)("chaos: one machine at a time", () => {
     await laptop.waitConnected();
     if (stays !== undefined) await waitSession(s.phone, stays, "Switch is offered", (x) => x.canSwitchToLaptop === true, 30_000);
   }
+  /** A new session that the owner starts on the server (modes.md §4.1, D-452). */
+  const startOnServer = async (prompt: string) => (await parts().s.phone.createSession(parts().s.space.spaceId, prompt, "", undefined, parts().machineId)).requestId;
   async function onServer(): Promise<string> {
-    const { s } = parts();
     await closeLaptop();
     await sleep(1000);
-    return endsOnServer((await s.phone.createSession(s.space.spaceId, "fake:echo on the server")).requestId);
+    return endsOn(parts().machineId, await startOnServer("fake:echo on the server"));
   }
   async function onLaptop(): Promise<string> {
     const { s, laptopId } = parts();
@@ -86,13 +88,24 @@ describe.skipIf(gate.binaries === null)("chaos: one machine at a time", () => {
   /** When the session's last holder was granted it. */
   const grantedAt = async (sid: string) => Number((await parts().s.phone.allEvents(sid)).filter((e) => e.type === "handoff").at(-1)!.ts);
 
-  it("S4: a new session whose laptop closes while its agent starts runs on the server", async () => {
-    const { s, laptop } = parts();
-    // A busy computer can see the agent some seconds late: the reply is long enough that it never ends on the laptop.
-    const { requestId } = await s.phone.createSession(s.space.spaceId, "fake:sleep 15000\nfake:echo hello from the new session");
+  it("S4: a new session whose laptop closes while its agent starts waits for it, and the owner can start it on the server", async () => {
+    const { s, laptop, laptopId, machineId } = parts();
+    const prompt = "fake:sleep 15000\nfake:echo hello from the new session";
+    const { requestId } = await s.phone.createSession(s.space.spaceId, prompt);
     await waitFor("the laptop starts the agent", () => (agentsOf(laptop.daemon).length > 0 ? true : undefined), { timeoutMs: 20_000, intervalMs: 50 });
     await closeLaptop();
-    await endsOnServer(requestId);
+    // A busy computer can see the agent some seconds late: then the session registered first and waits for the laptop
+    // with the cut reply. The new one runs on the server either way, and the old one goes on once the laptop is open.
+    await waitFor("it waits for the laptop", async (seen) => {
+      const r = await s.phone.sessionRequest(requestId);
+      const ss = r.sessionId === null ? null : await s.phone.session(r.sessionId);
+      seen.value = { request: r, session: ss };
+      return r.state === "pending" || (r.state === "created" && ss?.pausedReason === "laptop_away") ? true : undefined;
+    }, { timeoutMs: 60_000 });
+    await waitFor("the laptop's agent is gone", () => (agentsOf(laptop.daemon).length === 0 ? true : undefined), { timeoutMs: 20_000, intervalMs: 50 });
+    await endsOn(machineId, await startOnServer(prompt));
+    await openLaptop();
+    await endsOn(laptopId, requestId);
   });
 
   it("S1d: the server is cut off and works on; Switch now: the laptop starts once the server's agent is gone", async () => {
@@ -173,7 +186,11 @@ describe.skipIf(gate.binaries === null)("chaos: one machine at a time", () => {
     const { s, laptop, runner, laptopId, machineId, machineRoot, laptopProxy, runnerProxy } = parts();
     await machineOnline(world(s));
     const sid = await onLaptop();
-    const server = { id: machineId, proxy: runnerProxy, state: join(runner.data, "state"), from: laptop.spacePath, move: closeLaptop };
+    const away = async (): Promise<void> => {
+      await closeLaptop();
+      await continueOnMachine(s.phone, sid, machineId);
+    };
+    const server = { id: machineId, proxy: runnerProxy, state: join(runner.data, "state"), from: laptop.spacePath, move: away };
     const back = { id: laptopId, proxy: laptopProxy, state: join(laptop.home, ".lunafold", "state"), from: machineRoot, move: () => switchNow(sid) };
     for (const [name, to] of [["to-server", server], ["back", back]] as const) {
       await s.phone.prompt(sid, beating(`s5-${name}`, 90));
@@ -195,7 +212,7 @@ describe.skipIf(gate.binaries === null)("chaos: one machine at a time", () => {
     }
   });
 
-  it("S1f: the laptop is cut off and works on when it is removed: the server starts once the laptop's agent is gone", async () => {
+  it("S1f: the laptop is cut off and works on when it is removed and the owner picks the server: that one starts once the laptop's agent is gone", async () => {
     const { s, laptop, laptopId, machineId, laptopProxy } = parts(); // the last test: the laptop does not come back
     const sid = await onLaptop();
     await s.phone.prompt(sid, beating("s1f", 90));
@@ -203,6 +220,7 @@ describe.skipIf(gate.binaries === null)("chaos: one machine at a time", () => {
     laptopProxy.partition();
     await s.phone.stepUp();
     await s.phone.web("DELETE", `/v1/devices/${laptopId}`);
+    expect((await s.phone.runOn(sid, machineId, "now")).status).toBe(202);
     await waitSession(s.phone, sid, "the server went on and ended", (x) => x.state === "idle" && x.lastHolderDeviceId === machineId, 180_000);
     expect(beats(join(laptop.spacePath, "s1f")).at(-1), "the removed laptop's last write, before the server was granted the session").toBeLessThan(await grantedAt(sid));
   });

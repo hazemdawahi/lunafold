@@ -45,7 +45,7 @@ describe("machine card", () => {
 
   it("tells a deployment set up without a cloud machine that it has none, and names no command", () => {
     const el = card(notConfigured as MachineStatus);
-    expect(el.textContent).toContain("This deployment has no cloud machine, so sessions pause while your laptop sleeps.");
+    expect(el.textContent).toContain("This deployment has no cloud machine. While your laptop sleeps, its sessions wait.");
     expect(el.querySelector("code")).toBeNull();
   });
 

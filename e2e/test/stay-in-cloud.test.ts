@@ -1,18 +1,19 @@
-// SHOULD (D-129; modes.md §4.1, handoff.md §5-§6, agents.md §4.5): in auto mode a session the cloud machine has run
-// stays there when the laptop wakes. A session open in `lunafold claude` on the laptop moves to the cloud machine while
-// the laptop sleeps and runs a long reply there. At the wake the terminal says the session stays on the cloud machine
-// (stop in_cloud with busy) and the reply goes on there, with no revoke. "Switch to laptop" at the reply's end
-// (`when: turn_end`) lets the reply finish on the cloud machine, uncut and with no continuation, then the session comes
-// back into the same terminal. Then once more to the cloud machine: after the wake a phone prompt runs there, and the
-// cloud machine stops by itself (idle exit, short here), which ends the stay: the session comes back into the terminal
-// by itself (D2 d). The stand-in claude plays the TUI as in tui-return.test.ts (stubs.ts FAKE_TUI_ENV).
+// SHOULD (D-450; modes.md §1, §4.1, handoff.md §5-§6, agents.md §4.5): a session the owner put on the cloud machine stays
+// there when the laptop wakes. A session open in `lunafold claude` on the laptop moves to the cloud machine with one
+// Continue while the laptop sleeps, and runs a long reply there. At the wake the terminal says the session stays on the
+// cloud machine (stop in_cloud with busy) and the reply goes on there, with no revoke. "Switch to laptop" at the reply's
+// end (`when: turn_end`) lets the reply finish on the cloud machine, uncut and with no continuation, then the session
+// comes back into the same terminal. Then once more to the cloud machine: after the wake a phone prompt runs there, and
+// the cloud machine stops by itself (idle exit, short here): the session stays there and the terminal hears nothing,
+// until Switch to laptop brings it back into that terminal with the machine still stopped. The stand-in claude plays the
+// TUI as in tui-return.test.ts (stubs.ts FAKE_TUI_ENV).
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { HttpError } from "../src/http.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { ManagedProcess } from "../src/proc.ts";
-import { agentText, eventsOf, localTree, step } from "../src/scenario.ts";
+import { agentText, continueOnMachine, eventsOf, localTree, step } from "../src/scenario.ts";
 import { startStack } from "../src/stack.ts";
 import { FAKE_TUI_ENV, FAKE_TUI_PIDS } from "../src/stubs.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
@@ -37,11 +38,11 @@ if (gate.binaries === null) {
 describe.skipIf(gate.binaries === null)("stay in the cloud: the wake moves nothing; Switch to laptop at the reply's end; the machine's idle exit", () => {
   const stack = useStack(() => startStack({ env, binaries: gate.binaries, idleExitS: IDLE_EXIT_S }));
 
-  it("keeps the session on the cloud machine until the switch or the machine's idle exit brings it back into the terminal", async () => {
+  it("keeps the session on the cloud machine, over the wake and the machine's idle exit, until the switch brings it back into the terminal", async () => {
     const s = stack();
-    const { laptop, stubs, runner } = s;
+    const { laptop, stubs, runner, provider } = s;
     const bin = gate.binaries;
-    if (laptop === null || stubs === null || runner === null || s.provider === null || bin === null) throw new Error("the stack has no devices");
+    if (laptop === null || stubs === null || runner === null || provider === null || bin === null) throw new Error("the stack has no devices");
     const phone = s.phone;
     const laptopId = s.boot.laptop.device.deviceId;
     const machineId = s.machine.device.deviceId;
@@ -74,9 +75,7 @@ describe.skipIf(gate.binaries === null)("stay in the cloud: the wake moves nothi
     const turnOf = (id: string, promptId: string) =>
       waitFor(`the turn of prompt ${promptId}`, async () => (await phone.allEvents(id)).find((e) => e.type === "turn.started" && e.data.promptId === promptId), { timeoutMs: HANDOFF_MS });
 
-    await step("the laptop is online and present, mode auto", "router presence (modes.md §2)", async () => {
-      const mode = (await phone.web<{ mode: string }>("GET", "/v1/mode")).body.mode;
-      if (mode !== "auto") await phone.setMode("auto");
+    await step("the laptop is online and present", "router presence (modes.md §2)", async () => {
       await waitFor("laptop presence online", async () => ((await phone.devices()).find((d) => d.deviceId === laptopId)?.presence === "online" ? true : undefined), {
         timeoutMs: 30_000,
       });
@@ -121,7 +120,7 @@ describe.skipIf(gate.binaries === null)("stay in the cloud: the wake moves nothi
     });
 
     try {
-      const reply = await step("the laptop sleeps; a long reply of a phone prompt runs on the cloud machine", "test hooks will_sleep and network (A3); router prompt (modes.md §7), machine start", async () => {
+      const reply = await step("the laptop sleeps; after Continue a long reply of a phone prompt runs on the cloud machine", "test hooks will_sleep and network (A3); router prompt (modes.md §7), run-on (D-452), machine start", async () => {
         // The terminal's registration reached the router before the laptop sleeps (stream.md §7.5).
         await sleep(3_000);
         await laptop.control.power("will_sleep");
@@ -130,13 +129,14 @@ describe.skipIf(gate.binaries === null)("stay in the cloud: the wake moves nothi
           sessionId,
           "fake:write notes/stay-before.md written on the cloud machine\nfake:sleep 40000\nfake:write notes/stay-after.md the reply ended on the cloud machine\nfake:echo the cloud reply ended",
         );
+        await continueOnMachine(phone, sessionId, machineId);
         const started = await turnOf(sessionId, prompt.promptId);
         expect(started.deviceId, "the reply runs on the cloud machine").toBe(machineId);
         await waitFor("the reply wrote its first file on the cloud machine", () => (localTree(machineRoot).has("notes/stay-before.md") ? true : undefined), { timeoutMs: 30_000 });
         return { turnId: String(started.data.turnId), epoch: Number(started.epoch) };
       });
 
-      await step("the laptop wakes during the reply; the session stays on the cloud machine and the terminal says so", "D-129 (modes.md §4.1): no revoke at the wake; daemon stop {in_cloud, busy} (agents.md §4.5)", async () => {
+      await step("the laptop wakes during the reply; the session stays on the cloud machine and the terminal says so", "D-450 (modes.md §1): no revoke at the wake; daemon stop {in_cloud, busy} (agents.md §4.5)", async () => {
         await laptop.control.power("did_wake");
         await laptop.control.network(true);
         await laptop.waitConnected();
@@ -159,7 +159,7 @@ describe.skipIf(gate.binaries === null)("stay in the cloud: the wake moves nothi
         const res = await phone.switchToLaptop(sessionId, "turn_end");
         expect(res.status, "Switch to laptop is accepted").toBe(202);
         expect(res.body.session?.switchAtTurnEnd, "the switch waits for the reply to end").toBe(true);
-        expect(res.body.session?.canSwitchToLaptop, "the switch ends the stay").toBeUndefined();
+        expect(res.body.session?.canSwitchToLaptop, "the laptop is its place now").toBeUndefined();
         const ended = await waitFor("the reply ended on the cloud machine", async () => eventsOf(await phone.allEvents(sessionId), "turn.ended").find((e) => e.data.turnId === reply.turnId), {
           timeoutMs: HANDOFF_MS,
         });
@@ -182,11 +182,12 @@ describe.skipIf(gate.binaries === null)("stay in the cloud: the wake moves nothi
         await waitFor("the reply's last file reached the laptop", () => (localTree(laptop.spacePath).has("notes/stay-after.md") ? true : undefined), { timeoutMs: SYNC_MS });
       });
 
-      await step("the laptop sleeps again; a phone prompt runs on the cloud machine", "handoff.md §3; router prompt; machine start after its idle exit", async () => {
+      await step("the laptop sleeps again; after Continue a phone prompt runs on the cloud machine", "handoff.md §3; router prompt; run-on (D-452); machine start after its idle exit", async () => {
         await sleep(3_000);
         await laptop.control.power("will_sleep");
         await laptop.control.network(false);
         await promptWhenAccepted(sessionId, "fake:echo hello from the cloud again");
+        await continueOnMachine(phone, sessionId, machineId);
         await waitFor("the turn ran on the machine", async (seen) => {
           const ss = await phone.session(sessionId);
           seen.value = ss;
@@ -195,7 +196,7 @@ describe.skipIf(gate.binaries === null)("stay in the cloud: the wake moves nothi
         }, { timeoutMs: HANDOFF_MS });
       });
 
-      await step("the laptop wakes; the session stays and a phone prompt runs on the cloud machine", "D-129 (modes.md §4.1): stop {in_cloud}; a prompt during the stay runs on the machine", async () => {
+      await step("the laptop wakes; the session stays and a phone prompt runs on the cloud machine", "D-450 (modes.md §1): stop {in_cloud}; a prompt runs where the session is", async () => {
         await laptop.control.power("did_wake");
         await laptop.control.network(true);
         await laptop.waitConnected();
@@ -205,14 +206,31 @@ describe.skipIf(gate.binaries === null)("stay in the cloud: the wake moves nothi
           seen.value = x;
           return x.canSwitchToLaptop === true && x.where === "cloud" ? true : undefined;
         }, { timeoutMs: 30_000 });
-        const { prompt } = await promptWhenAccepted(sessionId, "fake:echo a phone prompt during the stay");
+        const { prompt } = await promptWhenAccepted(sessionId, "fake:echo a phone prompt after the wake");
         expect((await turnOf(sessionId, prompt.promptId)).deviceId, "the prompt runs on the cloud machine").toBe(machineId);
         expect(tuiStarts(sessionId).length, "claude did not start again in the terminal").toBe(2);
       });
 
-      await step("the cloud machine stops by itself; the stay ends and the session comes back into the same terminal by itself", "D-129 D2 d (modes.md §4.1, §8): accepted idle exit, returnToTerminal (handoff.md §5)", async () => {
+      const starts = () => provider.requests.filter((r) => r.path === "/start").length;
+      const startsBefore = starts();
+      await step("the cloud machine stops by itself; the session stays there and the terminal hears nothing", "D-450 (modes.md §1, §8): an idle exit moves nothing", async () => {
+        const said = logText();
         // The machine releases the idle session after leaseIdleReleaseMs (30 s), then exits IDLE_EXIT_S later.
-        await waitFor("the wrapper restarted claude -r <id>", () => (tuiStarts(sessionId).length > 2 ? true : undefined), { timeoutMs: HANDOFF_MS + 60_000 });
+        await waitFor("the cloud machine is stopped", async (seen) => {
+          const m = await phone.machine();
+          seen.value = m;
+          return m.state === "stopped" ? true : undefined;
+        }, { timeoutMs: HANDOFF_MS + 60_000 });
+        await sleep(5_000);
+        const ss = await phone.session(sessionId);
+        expect([ss.state, ss.where, ss.lastHolderDeviceId, ss.lease, ss.canSwitchToLaptop], "at rest on the stopped machine, and the page still offers the switch").toEqual(["idle", "cloud", machineId, null, true]);
+        expect(logText(), "the terminal was told nothing").toBe(said);
+        expect(tuiStarts(sessionId).length, "claude did not start again in the terminal").toBe(2);
+      });
+
+      await step("Switch to laptop brings it back into the same terminal; the machine stays stopped", "bring-back with no lease to revoke (handoff.md §6); §2.2 A5", async () => {
+        expect((await phone.switchToLaptop(sessionId, "turn_end")).status, "Switch to laptop is accepted").toBe(202);
+        await waitFor("the wrapper restarted claude -r <id>", () => (tuiStarts(sessionId).length > 2 ? true : undefined), { timeoutMs: HANDOFF_MS });
         expect(tuiStarts(sessionId).map((c) => c.args)).toEqual([`--resume ${sessionId}`, again(sessionId), again(sessionId)]);
         expect(wrapper.running, "the same wrapper (terminal) is still running").toBe(true);
         await waitFor("the laptop holds the session as tui again", async (seen) => (count(TUI_READY) === 3 && (await heldInTerminal(sessionId, seen)) ? true : undefined), {
@@ -221,13 +239,9 @@ describe.skipIf(gate.binaries === null)("stay in the cloud: the wake moves nothi
         expect(staleShown(), "the terminal showed the stale text, which says to exit").toBe(false);
         expect(returningLines(), "the terminal says once per return that the session continues there").toBe(2);
         const handoffs = eventsOf(await phone.allEvents(sessionId), "handoff");
-        expect(handoffs.at(-1)?.data, "the return after the idle exit").toMatchObject({ from: { deviceId: machineId, where: "cloud" }, to: { deviceId: laptopId, where: "laptop" }, reason: "return_to_laptop" });
-        await waitFor("the cloud machine is stopped", async (seen) => {
-          const m = await phone.machine();
-          seen.value = m;
-          return m.state === "stopped" ? true : undefined;
-        }, { timeoutMs: 60_000 });
-        expect((await phone.session(sessionId)).canSwitchToLaptop, "the stay ended").toBeUndefined();
+        expect(handoffs.at(-1)?.data, "the return after the idle exit").toMatchObject({ from: { deviceId: machineId, where: "cloud" }, to: { deviceId: laptopId, where: "laptop" }, reason: "bring_back" });
+        expect((await phone.session(sessionId)).canSwitchToLaptop, "nothing left to switch").toBeUndefined();
+        expect([(await phone.machine()).state, starts()], "the switch started no machine").toEqual(["stopped", startsBefore]);
       });
     } finally {
       await wrapper.stop({ graceMs: 2_000, group: true });

@@ -621,12 +621,13 @@ D-131).
   - elsewhere: `Lunafold: this session is running on <device>. Exit, then run "lunafold claude --resume <id>" to continue here.`
   - stale: `Lunafold: this session continued on <device> while this terminal was open, so this copy is out of date. Exit, then run "lunafold claude --resume <id>".`
   - returning: `Lunafold: this session continued on <device>; continuing here with its work.`
-  - returning, when no other device ran the session since this terminal had it (laptop mode after a sleep; the wrapper's
-    `stop` carries `holderName: ""`, D-123): `Lunafold: continuing this session here.`
+  - returning, when no other device ran the session since this terminal had it (after a sleep; the wrapper's `stop`
+    carries `holderName: ""`, D-123): `Lunafold: continuing this session here.`
   - stale, in that case: `Lunafold: this terminal no longer runs this session. Exit, then run "lunafold claude --resume <id>".`
-  - cloud mode: `Lunafold is in cloud mode, so sessions run on the cloud machine. Use the web page, or run "lunafold mode auto".`
-  - on the cloud machine (the hooks' guard when `lease_held` names `holderKind: "machine"`, which includes a session that
-    stays there with no lease, D-129; instead of elsewhere): `Lunafold: this session is on the cloud machine. To switch
+  - cloud mode (`mode_forbids`, only from a router older than D-451): `Lunafold is in cloud mode, so sessions run on the
+    cloud machine. Use the web page, or run "lunafold mode laptop".`
+  - on the cloud machine (the hooks' guard when `lease_held` names `holderKind: "machine"`, which includes a session whose
+    place it is with no lease held, modes.md §1; instead of elsewhere): `Lunafold: this session is on the cloud machine. To switch
     it to this laptop, use "Switch to laptop" on the web page, or exit and run "lunafold claude --resume <id>".`
   - wrapper `stop {reason: in_cloud}` (§4.5): `Lunafold: this session is on the cloud machine. It stays there until you
     switch it to this laptop.`; with `busy`: `Lunafold: this session is on the cloud machine, which is working on a
@@ -634,8 +635,9 @@ D-131).
   - kept there (Enter, or no terminal to ask on): `Lunafold: the session stays on the cloud machine. "Switch to laptop"
     on the web page brings it back into this terminal.`
   - wrapper banner at `lease_lost`: `Lunafold: this session moved to <device>; this terminal no longer runs it.`; when no
-    device took the session (laptop mode, the event has no `holder`, D-128): `Lunafold: this terminal no longer runs this
-    session.`, and the texts after it name no device unless a `stop` names one.
+    other device has the session and a reply was cut (the event has no `holder`): `Lunafold: the reply stopped. This
+    session goes on here by itself.`, and the texts after it name no device unless a `stop` names one. An idle terminal
+    keeps its session over a sleep, a lost connection or a restart of the daemon, so it is told nothing (D-454).
 - The stale text is for a TUI that nothing restarts (DECISIONS.md D-115). While a `tui` grant brings the session back into its wrapped TUIs
   (handoff.md §2.2 A5), their wrappers restart `claude` by themselves, so the returning text replaces it: in the
   wrapper's `stop {reason: return}` and in the hooks of a stale `claude` that a wrapper of that session runs, which
@@ -645,8 +647,10 @@ D-131).
   its `stop` restarts nothing and sends `stop {reason: stale}`. A daemon restart between that `stop` and the `restart`
   leaves the terminal to the new daemon: the wrapper registers again with `stopped: "return"` (config.md §3, D-122), and a
   `tui` grant that brings the session here restarts it, else the daemon sends `stop {reason: stale}`.
-- `lease.lost`, a self-fence or a device stopped for good (modes.md §5.5) for a wrapped TUI → wrapper `lease_lost` event
-  (banner, interrupt). Unwrapped: the guards above.
+- `lease.lost`, a self-fence or a device stopped for good (modes.md §5.5) for a wrapped TUI → a running reply is
+  interrupted, and the banner above says which device has the session or that the reply stopped (D-454), once per loss
+  (a self-fence and the loss that follows it are one). An idle terminal whose session nobody has is told nothing.
+  Unwrapped: the guards above.
 - **One local writer** (CR-5): before a handoff step A3 (handoff.md) adopts or materializes a session, a wrapped TUI that
   has it open gets WrapperEvent `stop {sessionId, reason}` (end the child, keep the terminal; reasons `kind_switch`,
   `lease_lost`, `stale`, and `return` when A5 restarts it) and is waited for up to `agentExitWaitMs`; A5 later sends
@@ -662,8 +666,8 @@ D-131).
   `POST /v1/wrapper`, follows `WrapperEvent`s (config.md §3).
 - `--resume <id>` (or `-r <id>`): first `lease.request {local_resume}` through the daemon; when another laptop holds
   the session (`lease_held` with `holderKind: laptop`), print the elsewhere text (§4.4) naming it (`GET /v1/devices`;
-  unknown: `another device`), ask nothing and exit 1. If the machine holds the session (`holderKind: machine`, also
-  while it stays there, D-129), read it (`GET /v1/sessions/{id}`) and ask "Switch to laptop". While the cloud
+  unknown: `another device`), ask nothing and exit 1. If the machine has the session (`holderKind: machine`, also with
+  no lease held, modes.md §1), read it (`GET /v1/sessions/{id}`) and ask "Switch to laptop". While the cloud
   machine works on no reply: `This session is on the cloud machine. Switch to laptop? [Y/n] ` (y or Enter: `turn_end`,
   which moves an idle session at once). While it works on a reply (`state` `running` or `awaiting_permission`):
   `This session is on the cloud machine, which is working on a reply.`, then `Switch to laptop? 1 = when this reply
@@ -681,7 +685,7 @@ D-131).
   the reply). Ctrl-C ends the wait and the wrapper.
 - `stop` event → end the child (SIGTERM to its process group, SIGKILL after `agentExitWaitMs`), print the event's guard
   text and keep the terminal open.
-- `stop {reason: in_cloud, busy?}` (D-129): the session stays on the cloud machine. After the in_cloud text (§4.4) the
+- `stop {reason: in_cloud, busy?}` (D-129): the owner put the session on the cloud machine. After the in_cloud text (§4.4) the
   wrapper asks on its terminal: without `busy` `Switch to laptop now? [y/N] ` (y: `turn_end`), with `busy` the 1 / 2 /
   Enter question above. Its own terminal reader reads the answer (the only reader). A failed bring-back prints
   `Lunafold: could not switch the session: <message>` and asks again; Enter prints the kept-there text of §4.4. After

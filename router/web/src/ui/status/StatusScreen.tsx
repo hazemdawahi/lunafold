@@ -1,12 +1,11 @@
 import { Fragment } from "react";
-import { ArrowLeftRight, Cloud, Laptop, RefreshCw, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Cloud, Laptop, RefreshCw, TriangleAlert, type LucideIcon } from "lucide-react";
 import type { DeploymentStatus, Mode, SessionCounts, Warning } from "../../contract.ts";
 import { statusApi } from "../../api/routes.ts";
 import { formatBytes, formatDateTime, relativeTime } from "../../lib/format.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { app, refreshStatus, toast } from "../../state/app.ts";
 import { useStore } from "../../state/store.ts";
-import { confirm } from "../dialogs.tsx";
 import { ActionButton, reportError } from "../kit.tsx";
 import { useNow } from "../hooks.ts";
 import { Facts, LINK, List, Loading, Page, Panel, PRESENCE_TONE, ROW, SectionTitle, Segmented, Tile } from "../more/page.tsx";
@@ -18,38 +17,23 @@ import { HEADER_ICON } from "../shell/ScreenHeader.tsx";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-// Deployment status, mode switch, machine, guards and warnings (files-api.md §13–§14, modes.md §3, §9).
+// Deployment status, where new sessions start, machine, guards and warnings (files-api.md §13–§14, modes.md §1, §3).
 //
 // What waits for the owner comes first, over the whole width: held changes, then warnings. Under it the state of
-// the deployment, in one column on a phone and in two where the screen is 768 px wide or more: where sessions run,
-// the machine and the laptops in the first, the counts and the storage in the second.
+// the deployment, in one column on a phone and in two where the screen is 768 px wide or more: where new sessions
+// start, the machine and the laptops in the first, the counts and the storage in the second.
 
+/** The stored mode says where a new session starts and moves none (D-451), so a change asks nothing. */
 const MODES: Array<{ id: Mode; label: string; icon: LucideIcon; text: string }> = [
-  {
-    id: "auto",
-    label: "Auto",
-    icon: ArrowLeftRight,
-    text: "Sessions run on your laptop while it is awake, and move to the cloud machine when it sleeps. A session on the cloud machine stays there until you switch it to your laptop.",
-  },
-  { id: "laptop", label: "Laptop", icon: Laptop, text: "Sessions run only on your laptop; they pause while it is away." },
-  { id: "cloud", label: "Cloud", icon: Cloud, text: "Sessions run on the cloud machine, even while your laptop is awake." },
+  { id: "laptop", label: "Laptop", icon: Laptop, text: "New sessions start on your laptop, and wait while it is away." },
+  { id: "cloud", label: "Cloud", icon: Cloud, text: "New sessions start on the cloud machine, even while your laptop is awake." },
 ];
 
-export async function switchMode(status: DeploymentStatus, mode: Mode): Promise<void> {
+async function setMode(status: DeploymentStatus, mode: Mode): Promise<void> {
   if (mode === status.mode) return;
-  const running = status.sessions.running + status.sessions.awaitingPermission;
-  // Switching to auto stops no running reply (modes.md §9): a session on the cloud machine stays there (D-129).
-  if (running > 0 && mode !== "auto") {
-    const ok = await confirm(
-      `Switch to ${mode}?`,
-      `${running} session${running === 1 ? " is" : "s are"} busy. Sessions that must move are stopped now and continue on the other side.`,
-      "Switch",
-    );
-    if (!ok) return;
-  }
   const res = await statusApi.setMode(mode);
   app.set((s) => (s.status ? { status: { ...s.status, mode: res.mode } } : {}));
-  toast(`Mode: ${res.mode}.`, "success");
+  toast("Saved. Sessions that are there already stay where they are.", "success");
 }
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -210,10 +194,13 @@ export function StatusScreen() {
 
       <div data-slot="status-grid" className="grid items-start gap-4 @3xl/page:grid-cols-2 @5xl/page:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-4">
-          <Panel title="Where sessions run">
-            <Segmented label="Mode" value={status.mode} options={MODES} onChange={(mode) => void switchMode(status, mode).catch(reportError)} />
-            <p className="text-[13px] leading-5 text-muted-foreground">{MODES.find((m) => m.id === status.mode)?.text}</p>
-          </Panel>
+          {/* Without a cloud machine there is nothing to pick, only a way back from a "Cloud" picked earlier. */}
+          {status.machine.state !== "not_configured" || status.mode === "cloud" ? (
+            <Panel title="Where new sessions start">
+              <Segmented label="New sessions start on" value={status.mode} options={MODES} onChange={(mode) => void setMode(status, mode).catch(reportError)} />
+              <p className="text-[13px] leading-5 text-muted-foreground">{MODES.find((m) => m.id === status.mode)?.text}</p>
+            </Panel>
+          ) : null}
 
           {/* The place of the machines: one card today, a list of them once a deployment can have several. */}
           <div data-slot="machine-list" className="flex min-w-0 flex-col gap-2">

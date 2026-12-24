@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import type { CanonicalEvent, Phone } from "./phone.ts";
+import type { CanonicalEvent, Phone, SessionSummary } from "./phone.ts";
 import { waitFor } from "./wait.ts";
 
 /**
@@ -18,6 +18,22 @@ export async function step<T>(name: string, dependsOn: string, fn: () => Promise
   } catch (err) {
     throw new Error(`step "${name}" failed after ${Date.now() - started} ms (depends on: ${dependsOn}): ${(err as Error).message}`, { cause: err });
   }
+}
+
+/** The laptop is away and the session waits for it (modes.md §3.2, D-453); the page offers the machine (`continueOn`). */
+export async function waitsForLaptop(phone: Phone, sessionId: string, machineId: string, timeoutMs = 60_000): Promise<SessionSummary & Record<string, unknown>> {
+  return waitFor("the session waits for the laptop and offers the machine", async (seen) => {
+    const ss = await phone.session(sessionId);
+    seen.value = ss;
+    return ss.state === "paused" && ss.pausedReason === "laptop_away" && ss.continueOn === machineId ? ss : undefined;
+  }, { timeoutMs });
+}
+
+/** "Continue on <the machine>": the owner's one tap once the page offers it (D-450, D-452). Nothing else moves the session. */
+export async function continueOnMachine(phone: Phone, sessionId: string, machineId: string, timeoutMs?: number): Promise<void> {
+  await waitsForLaptop(phone, sessionId, machineId, timeoutMs);
+  const res = await phone.runOn(sessionId, machineId);
+  if (res.status !== 202) throw new Error(`Continue answered ${res.status} ${JSON.stringify(res.body)}`);
 }
 
 /** Names never synced or ignored by default (state.md §10.2) that may appear in a space folder. */

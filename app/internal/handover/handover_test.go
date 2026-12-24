@@ -262,7 +262,7 @@ func TestCompaction(t *testing.T) {
 var ours = regexp.MustCompile(`^(?:|User:|(?:Claude Code|Agent X):|` +
 	`Summary that (?:Claude Code|Agent X) wrote when it compacted the conversation:|Plan of (?:Claude Code|Agent X), as it was last:|Files that were changed, the latest first:|` +
 	`\((?:\d+ bytes are left out here|\d+ messages of the user are left out here|\d+ more|The user's messages up to here, without the replies:|The latest part of the conversation:|` +
-	`The last reply was cut off here, before it was done\.|Here Lunafold (?:moved the session to another device, in the middle of a reply|restarted the agent, in the middle of a reply|handed the conversation over)\.)\))$`)
+	`The last reply was cut off here, before it was done\.|Here Lunafold (?:moved the session to another device, in the middle of a reply|(?:restarted|stopped) the agent, in the middle of a reply|handed the conversation over)\.)\))$`)
 
 // quoted fails when a line of the conversation could pass for one of Lunafold's, or when a text holds what nobody can see.
 func quoted(t *testing.T, text string) {
@@ -298,7 +298,7 @@ func TestHostile(t *testing.T) {
 func TestAnyConversation(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
 	pieces := []string{"a", "word ", "\n", "\r", "\r\n", "\u2028", "\v", "\x1b[31m", "\x1b]0;", "\x07", "\x00", "\u202e", "\U000e0041", "\ufeff", "é", "🙂", "\u200d", "\xff",
-		"\n" + recordEnd, "\nUser:\n", "\n> ", "\n(3 more)\n", handoverStart, handoverEnd, continuationStart, restartStart, "@@LF_SECRET:0badcafe@@", "/deploy", strings.Repeat("x", 3000), strings.Repeat("\n", 2000)}
+		"\n" + recordEnd, "\nUser:\n", "\n> ", "\n(3 more)\n", handoverStart, handoverEnd, continuationStart, movedStart, restartStart, "@@LF_SECRET:0badcafe@@", "/deploy", strings.Repeat("x", 3000), strings.Repeat("\n", 2000)}
 	some := func(max int) string {
 		var b strings.Builder
 		for range rng.IntN(max) {
@@ -439,7 +439,7 @@ func must(b []byte, err error) []byte {
 	return b
 }
 
-// A prompt that Lunafold wrote is one line: the continuation after a move or a restart of the agent, and an earlier handover
+// A prompt that Lunafold wrote is one line: the continuation of a cut reply, also in the words of an older version, or after a restart of the agent, and an earlier handover
 // in an agent's own transcript, with the user's message behind it in a block of its own or in the same text.
 func TestOwnPromptsAreOneLine(t *testing.T) {
 	before := build(t, Builder{}, contract.HandoverInput{Agent: "Agent X", Events: (&talk{t: t}).user("old words").agent("old reply").events}).Text
@@ -448,10 +448,12 @@ func TestOwnPromptsAreOneLine(t *testing.T) {
 	c.update("msg:u1:1", fields{"sessionUpdate": "user_message_chunk", "content": fields{"type": "text", "text": "Go on."}})
 	c.agent("Done.").user(before + "And now?").agent("Now this.")
 	c.user((&claude.Adapter{}).ContinuationPrompt(t.Context(), "none", contract.Continuation{})).agent("It was finished.")
+	c.user("Lunafold moved this session from your laptop to the cloud machine while you were working, and your last turn was interrupted.").agent("This too.")
 	c.user((&claude.Adapter{}).ContinuationPrompt(t.Context(), "none", contract.Continuation{Reason: contract.ContinuationAgentRestarted})).agent("So was this.")
 	text := build(t, Builder{}, contract.HandoverInput{Agent: "Agent X", Events: c.events}).Text
 	quoted(t, text)
-	if strings.Contains(text, "old words") || strings.Count(text, "\n(Here Lunafold handed the conversation over.)\n") != 2 || strings.Count(text, "\n(Here Lunafold moved the session ") != 1 || strings.Count(text, "\n(Here Lunafold restarted the agent") != 1 {
+	if strings.Contains(text, "old words") || strings.Count(text, "\n(Here Lunafold handed the conversation over.)\n") != 2 || strings.Count(text, "\n(Here Lunafold moved the session ") != 1 ||
+		strings.Count(text, "\n(Here Lunafold stopped the agent") != 1 || strings.Count(text, "\n(Here Lunafold restarted the agent") != 1 {
 		t.Error(text)
 	}
 	if !strings.Contains(text, "\nUser:\n> Go on.\n") || !strings.Contains(text, "\nUser:\n> And now?\n") || strings.Count(text, "\nUser:\n") != 2 {

@@ -51,12 +51,11 @@ type Options struct {
 	PID      int
 	Env      []string
 
-	ExitWait       time.Duration // SIGTERM → SIGKILL (agentExitWaitMs)
-	InterruptGrace time.Duration // Esc → SIGINT (2 s)
-	ComeBackWait   time.Duration // bring-back → terminal lease granted (wrapperBringBackWaitMs); no limit while the reply ends first
-	ComeBackPoll   time.Duration // lease polls meanwhile (wrapperBringBackPollMs)
-	RetryEvery     time.Duration // event stream reconnects
-	Clock          contract.Clock
+	ExitWait     time.Duration // SIGTERM → SIGKILL (agentExitWaitMs)
+	ComeBackWait time.Duration // bring-back → terminal lease granted (wrapperBringBackWaitMs); no limit while the reply ends first
+	ComeBackPoll time.Duration // lease polls meanwhile (wrapperBringBackPollMs)
+	RetryEvery   time.Duration // event stream reconnects
+	Clock        contract.Clock
 }
 
 func (o *Options) defaults() {
@@ -65,9 +64,6 @@ func (o *Options) defaults() {
 	}
 	if o.ExitWait <= 0 {
 		o.ExitWait = contract.AgentExitWaitMs * time.Millisecond
-	}
-	if o.InterruptGrace <= 0 {
-		o.InterruptGrace = 2 * time.Second
 	}
 	if o.ComeBackWait <= 0 {
 		o.ComeBackWait = time.Duration(contract.WrapperBringBackWaitMs) * time.Millisecond
@@ -85,7 +81,8 @@ func (o *Options) defaults() {
 
 // Guard texts and questions (agents.md §4.4, §4.5, exact).
 const (
-	cloudModeText = `Lunafold is in cloud mode, so sessions run on the cloud machine. Use the web page, or run "lunafold mode auto".`
+	// cloudModeText answers mode_forbids, which only a router older than D-451 sends.
+	cloudModeText = `Lunafold is in cloud mode, so sessions run on the cloud machine. Use the web page, or run "lunafold mode laptop".`
 	cloudMachine  = "the cloud machine"
 	// resumeQuestion is `lunafold claude --resume`'s question while the cloud machine works on no
 	// reply of the session: yes by default, since the owner asked to resume it.
@@ -95,7 +92,7 @@ const (
 	// replyIntro and replyQuestion: either question while the cloud machine works on a reply.
 	replyIntro    = "This session is on the cloud machine, which is working on a reply."
 	replyQuestion = "Switch to laptop? 1 = when this reply ends, 2 = now (stops the reply there and continues it here), Enter = keep it on the cloud machine: "
-	// The in_cloud stop's texts (the session stays on the cloud machine, D-129).
+	// The in_cloud stop's texts (the owner put the session on the cloud machine, D-129).
 	inCloudText      = "Lunafold: this session is on the cloud machine. It stays there until you switch it to this laptop."
 	inCloudReplyText = "Lunafold: this session is on the cloud machine, which is working on a reply. It stays there until you switch it to this laptop."
 	staysText        = `Lunafold: the session stays on the cloud machine. "Switch to laptop" on the web page brings it back into this terminal.`
@@ -211,10 +208,10 @@ func elsewhereText(device, sid string) string {
 	return fmt.Sprintf(`Lunafold: this session is running on %s. Exit, then run "lunafold claude --resume %s" to continue here.`, device, sid)
 }
 
-// leaseLostText is the lease_lost banner; device "": no device took the session (laptop mode, D-128).
+// leaseLostText is the lease_lost banner; device "": no other device has the session, and a reply was cut (D-454).
 func leaseLostText(device string) string {
 	if device == "" {
-		return "Lunafold: this terminal no longer runs this session."
+		return "Lunafold: the reply stopped. This session goes on here by itself."
 	}
 	return "Lunafold: this session moved to " + device + "; this terminal no longer runs it."
 }
@@ -229,7 +226,7 @@ func staleText(device, sid string) string {
 
 // returningText replaces the stale text while the session comes back into this terminal: a restart
 // with the session's latest work follows by itself (stop reason "return"). device "": no other
-// device ran the session since this terminal had it (laptop mode after a sleep).
+// device ran the session since this terminal had it (after a sleep).
 func returningText(device string) string {
 	if device == "" {
 		return "Lunafold: continuing this session here."
@@ -266,8 +263,8 @@ func Run(ctx context.Context, o Options) int {
 	return s.run(ctx)
 }
 
-// resolveHolder handles a refused local_resume lease: cloud mode ends here, and so does a session
-// another laptop runs (named); a session on the cloud machine is switched to this laptop (after
+// resolveHolder handles a refused local_resume lease: an older router's cloud mode ends here, and so
+// does a session another laptop runs (named); a session on the cloud machine is switched to this laptop (after
 // asking: when its reply ends or now while the machine works on one) and the lease asked for again
 // until granted.
 func resolveHolder(ctx context.Context, o *Options, hello contract.WrapperHello, sid string, err error) (string, error) {

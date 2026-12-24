@@ -3,9 +3,9 @@
   "routerVersion": "0.1.0",
   "protocol": 1,
   "serverTime": 1797431405000,
-  "mode": "auto",
+  "mode": "laptop",
   "settings": {
-    "mode": "auto",
+    "mode": "laptop",
     "pathMode": "mirror",
     "sessionRecentDays": 14,
     "massDeleteMinFiles": 50,

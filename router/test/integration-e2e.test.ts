@@ -5,7 +5,7 @@ import { FakeMachineProvider } from "../../contracts/ts/src/machine-provider.ts"
 import { setProviderFactory } from "../src/control/provider.ts";
 import { setClock } from "../src/lib/clock.ts";
 import { sha256Hex } from "../src/lib/crypto.ts";
-import { bootstrap, call, device, ok, sleep, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
+import { bootstrap, call, device, ok, runOn, sleep, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
 
 const clock = { t: Date.now() + 3_600_000 };
 const fake = new FakeMachineProvider("fly", "paid");
@@ -37,7 +37,6 @@ async function register(p: Peer, id: string, stateSync: string): Promise<void> {
 
 describe("stateSync from several devices (modes.md §4)", () => {
   it("a machine registering its materialized copy as metadata does not undo the laptop's upload", async () => {
-    expect((await ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode: "auto" }))).mode).toBe("auto");
     const id = sid(1);
     const laptop = (await device(dep.laptop.token, "laptop")).peer;
     peers.push(laptop);
@@ -45,13 +44,14 @@ describe("stateSync from several devices (modes.md §4)", () => {
     const lease = (await laptop.request({ type: "lease.request", sessionId: id, kind: "acp", reason: "local_resume" })).result.lease;
     await laptop.request({ type: "session.state", sessionId: id, epoch: lease.epoch, state: "running" });
     expect((await laptop.request({ type: "presence.sleeping", reason: "system_sleep" })).type).toBe("ack");
-    // The pre-started machine comes up and registers the session it materialized from storage before any grant.
+    // The machine registers the session it materialized from storage before any grant; then the owner continues it there.
     const machine = (await device(dep.machine.token, "machine")).peer;
     peers.push(machine);
     await register(machine, id, "metadata");
     const continuation = { needed: true, reason: "sleep", turnState: "mid_turn", turnId: null, cutAt: clock.t, fromDeviceId: dep.laptop.device.deviceId };
     const resumeFrom = { agentSeq: 0, spaceSeqs: {}, transcript: null };
     expect((await laptop.request({ type: "lease.release", sessionId: id, epoch: lease.epoch, continuation, resumeFrom })).type).toBe("ack");
+    await ok(runOn(web, id, dep.machine.device.deviceId), 202);
     const granted = await machine.wait((m) => m.type === "lease.granted" && m.lease.sessionId === id, `lease.granted for ${id}`);
     machine.send({ type: "ack", replyTo: granted.id });
     expect(granted.continuation).toMatchObject({ needed: true, reason: "sleep" });

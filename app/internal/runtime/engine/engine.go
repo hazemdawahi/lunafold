@@ -109,12 +109,15 @@ type Deps struct {
 	OwnerIdle func(pids []int64) (time.Duration, bool)
 	// Storage fetches image prompt blocks offloaded to blobs (agents.md §2.4); nil: sent as is.
 	Storage contract.Storage
-	// HolderOf names the device that took a session (wrapper lease_lost banner): kind "" when none
-	// did (laptop mode, D-128); nil: the banner names the cloud machine.
+	// HolderOf names the other device that has a session now (wrapper lease_lost banner, D-454): kind ""
+	// when none has; nil: none is named.
 	HolderOf func(ctx context.Context, sessionID string) (contract.DeviceKind, string)
 	// Sessions lists the router's sessions (GET /v1/sessions): OfferSwitches asks the terminals of
-	// those that stay on the cloud machine whether to switch them to this laptop; nil: never asked.
+	// those on the cloud machine whether to switch them to this laptop; nil: never asked.
 	Sessions func(ctx context.Context) ([]contract.SessionSummary, error)
+	// Session reads one of them, an archived one too (GET /v1/sessions/{id}): settleLosses reads who had
+	// a lost session since; nil: only a new lease of the session says it.
+	Session func(ctx context.Context, sessionID string) (contract.SessionDetail, error)
 	// Warnings are this device's own warnings for device.status (mirror_unavailable, …); nil: none.
 	Warnings func() []contract.Warning
 	// AgentWarnings are added to the agent's auth status (claude_version_skew); nil: none.

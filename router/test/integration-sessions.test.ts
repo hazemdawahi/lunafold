@@ -13,7 +13,7 @@ import { setProviderFactory } from "../src/control/provider.ts";
 import { newSessionRec } from "../src/control/sessions/model.ts";
 import { setClock } from "../src/lib/clock.ts";
 import { sha256Hex } from "../src/lib/crypto.ts";
-import { bootstrap, call, device, fails, key, ok, sleep, viewer, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
+import { bootstrap, call, device, fails, key, ok, runOn, sleep, viewer, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
 
 const clock = { t: Date.now() + 3_600_000 };
 const fake = new FakeMachineProvider("fly", "paid");
@@ -41,7 +41,7 @@ async function until(cond: () => Promise<boolean>, what: string): Promise<void> 
 const session = (id: string) => ok(call("GET", `/v1/sessions/${id}`, { cookie: web.cookie }));
 const prompt = (id: string, text: string) => call("POST", `/v1/sessions/${id}/prompt`, { cookie: web.cookie }, { idempotencyKey: nextKey(), content: [{ type: "text", text }] });
 const retry = (id: string) => call("POST", `/v1/sessions/${id}/retry`, { cookie: web.cookie }, {});
-const setMode = (mode: string) => ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode }));
+const toMachine = (id: string) => ok(runOn(web, id, dep.machine.device.deviceId), 202);
 const grantsFor = (p: Peer, id: string) => p.messages.filter((m) => m.type === "lease.granted" && m.lease.sessionId === id);
 const grantOf = (p: Peer, id: string) => p.wait((m) => m.type === "lease.granted" && m.lease.sessionId === id, `lease.granted for ${id}`);
 
@@ -81,8 +81,7 @@ describe("snapshot marker (S19, stream.md sessions.changed)", () => {
 });
 
 describe("device worklist router items (modes.md §3–§7)", () => {
-  it("1: handles a laptop's presence.sleeping {reason: shutdown} like system_sleep; its busy session moves to the machine", async () => {
-    await setMode("auto");
+  it("1: handles a laptop's presence.sleeping {reason: shutdown} like system_sleep; its busy session waits, and moves to the machine on the owner's pick", async () => {
     const id = sid(1);
     const { peer } = await device(dep.laptop.token, "laptop");
     await register(peer, id);
@@ -91,10 +90,13 @@ describe("device worklist router items (modes.md §3–§7)", () => {
     expect((await peer.request({ type: "presence.sleeping", reason: "shutdown" })).type).toBe("ack");
     const devices = (await ok(call("GET", "/v1/devices", { cookie: web.cookie }))).devices as Json[];
     expect(devices.find((d) => d.deviceId === dep.laptop.device.deviceId).presence).toBe("sleeping");
-    // modes.md §8: a busy laptop going away in auto mode pre-starts the machine.
-    await until(async () => fake.calls.includes("start"), "machine pre-start");
     const continuation = { needed: true, reason: "shutdown", turnState: "mid_turn" };
     expect((await peer.request({ type: "lease.release", sessionId: id, epoch: lease.epoch, continuation, resumeFrom: RESUME_FROM })).type).toBe("ack");
+    const waits = await session(id);
+    expect([waits.state, waits.pausedReason, waits.continueOn]).toEqual(["paused", "laptop_away", dep.machine.device.deviceId]);
+    expect(fake.calls).not.toContain("start");
+    await toMachine(id);
+    await until(async () => fake.calls.includes("start"), "machine start");
     runner = (await device(dep.machine.token, "machine")).peer;
     const granted = await grantOf(runner, id);
     expect(granted.continuation).toMatchObject({ needed: true, reason: "shutdown" });
@@ -103,10 +105,10 @@ describe("device worklist router items (modes.md §3–§7)", () => {
   });
 
   it("2: asks the laptop for a metadata session's state once and grants the machine only after the re-register", async () => {
-    await setMode("cloud");
     const id = sid(2);
     const { peer } = await device(dep.laptop.token, "laptop");
     await register(peer, id, { stateSync: "metadata" });
+    await toMachine(id);
     await ok(prompt(id, "continue"), 202);
     const upload = await peer.next("session.upload_request");
     expect(upload).toMatchObject({ sessionId: id, scope: "resume" });
@@ -126,6 +128,7 @@ describe("device worklist router items (modes.md §3–§7)", () => {
     const id = sid(3);
     const { peer } = await device(dep.laptop.token, "laptop");
     await register(peer, id, { stateSync: "metadata" });
+    await toMachine(id);
     await ok(prompt(id, "continue"), 202);
     const upload = await peer.next("session.upload_request");
     peer.send({ type: "error", replyTo: upload.id, code: "internal", message: "the upload failed", retryable: false });
@@ -138,7 +141,6 @@ describe("device worklist router items (modes.md §3–§7)", () => {
   });
 
   it("3: pauses with open_in_stale_terminal while an unwrapped terminal has the session, until the attachment clears", async () => {
-    await setMode("laptop");
     const id = sid(4);
     const { peer } = await device(dep.laptop.token, "laptop");
     await peer.request({ type: "presence.sleeping", reason: "system_sleep" });
@@ -159,7 +161,6 @@ describe("device worklist router items (modes.md §3–§7)", () => {
   });
 
   it("4: sends no session.prompt to a tui lease without a prompt-injecting wrapper", async () => {
-    await setMode("auto");
     const id = sid(5);
     const { peer } = await device(dep.laptop.token, "laptop");
     await register(peer, id);
@@ -173,7 +174,6 @@ describe("device worklist router items (modes.md §3–§7)", () => {
   });
 
   it("6: retries error and the retryable pauses only; other pauses answer 409 invalid_state", async () => {
-    await setMode("laptop");
     const id = sid(6);
     const { peer } = await device(dep.laptop.token, "laptop");
     await peer.request({ type: "presence.sleeping", reason: "system_sleep" });
@@ -210,11 +210,11 @@ describe("device worklist router items (modes.md §3–§7)", () => {
     peer.close();
   });
 
-  it("7: insufficient_storage for machineSpaceMaxPercent pauses with space_too_large; a retry or a mode change clears it", async () => {
-    await setMode("cloud");
+  it("7: insufficient_storage for machineSpaceMaxPercent pauses with space_too_large; a retry or a pick of the laptop clears it", async () => {
     const id = sid(7);
     const { peer } = await device(dep.laptop.token, "laptop");
     await register(peer, id);
+    await toMachine(id);
     await ok(prompt(id, "build"), 202);
     let n = 0;
     const tooLarge = async () => {
@@ -232,8 +232,10 @@ describe("device worklist router items (modes.md §3–§7)", () => {
     await tooLarge();
     expect((await ok(retry(id), 202)).session.state).toBe("handoff");
     await tooLarge();
-    await setMode("auto");
+    expect((await session(id)).continueOn).toBe(dep.laptop.device.deviceId);
+    await ok(runOn(web, id, dep.laptop.device.deviceId), 202);
     expect((await session(id)).pausedReason).toBeNull();
+    expect(await grantOf(peer, id)).toMatchObject({ reason: "bring_back", continuation: { needed: true } });
     peer.close();
   });
 });

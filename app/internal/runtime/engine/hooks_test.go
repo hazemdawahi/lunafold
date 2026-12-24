@@ -308,10 +308,12 @@ func TestAskDeniedWithoutAConnectionCloses(t *testing.T) {
 	}
 }
 
-// A wrapped busy terminal is interrupted on revoke now and released mid_turn; its wrapper then
-// shows lease_lost.
+// The owner picks the cloud machine, now: a wrapped busy terminal is interrupted and released
+// mid_turn; its wrapper then shows lease_lost with the machine's name.
 func TestRevokeWrappedTUI(t *testing.T) {
-	h := newHarness(t)
+	h := newHarness(t, func(d *Deps) {
+		d.HolderOf = func(context.Context, string) (contract.DeviceKind, string) { return contract.DeviceMachine, "cloud" }
+	})
 	h.tuiLeases(3)
 	wid := h.wrapper(200, sidA)
 	if _, err := h.e.RequestLease(context.Background(), sidA, contract.RunnerTUI, "tui_prompt"); err != nil {
@@ -319,19 +321,19 @@ func TestRevokeWrappedTUI(t *testing.T) {
 	}
 	h.adapter.setTurn(sidA, contract.TurnMidTurn)
 	deadline := int64(30000)
-	h.mustAck(&contract.LeaseRevokeMsg{SessionID: sidA, Epoch: 3, Reason: contract.RevokeModeChange, When: "now", DeadlineMs: &deadline})
+	h.mustAck(&contract.LeaseRevokeMsg{SessionID: sidA, Epoch: 3, Reason: contract.RevokeOwner, When: "now", DeadlineMs: &deadline})
 	if ev := h.nextEvent(wid); ev.Name != contract.WrapperEventInterrupt {
 		t.Fatalf("event %+v", ev)
 	}
 	h.adapter.setTurn(sidA, contract.TurnIdle)
 	h.advanceUntil("release", 250*time.Millisecond, 15*time.Second, func() bool { return len(h.releases(sidA)) == 1 })
 	c := h.releases(sidA)[0].Continuation
-	if !c.Needed || c.TurnState != contract.TurnMidTurn || c.Reason != contract.ContinuationModeChange {
+	if !c.Needed || c.TurnState != contract.TurnMidTurn || c.Reason != contract.ContinuationOwner {
 		t.Fatalf("continuation %+v", c)
 	}
 	ev := h.nextEvent(wid)
 	lost, ok := ev.Data.(contract.WrapperLeaseLostEvent)
-	if ev.Name != contract.WrapperEventLeaseLost || !ok || lost.SessionID != sidA || lost.Holder != contract.DeviceMachine {
+	if ev.Name != contract.WrapperEventLeaseLost || !ok || lost.SessionID != sidA || lost.Holder != contract.DeviceMachine || lost.HolderName != "cloud" {
 		t.Fatalf("event %+v", ev)
 	}
 }

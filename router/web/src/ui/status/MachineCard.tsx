@@ -166,7 +166,7 @@ export function MachineCard({ m }: { m: MachineStatus }) {
           // a machine it set up alone: only recovery mints a machine device or an enrollment code (setup bootstrap.ts).
           <p className="text-sm leading-6 text-muted-foreground [&_code]:rounded-md [&_code]:bg-muted [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[13px] [&_code]:text-foreground">
             {m.provider === "none" ? (
-              "This deployment has no cloud machine, so sessions pause while your laptop sleeps."
+              "This deployment has no cloud machine. While your laptop sleeps, its sessions wait."
             ) : m.provider === "own" ? (
               <>
                 Your Linux machine has not enrolled. Run the command setup printed on it. Once its code is used or expired, run{" "}

@@ -190,6 +190,35 @@ func TestSleepKillsAnAgentThatWouldOutlastTheBudget(t *testing.T) {
 	}
 }
 
+// A lid that closes with no network: the release gets no answer, and when the budget ends this device forgets its
+// leases as after a release (handoff.md §2.1). Kept, they would self-fence at the wake, and the edits of a session
+// nobody else had would wait or become conflict copies.
+func TestSleepWithoutANetworkForgetsItsLeases(t *testing.T) {
+	h := newHarness(t)
+	answer := make(chan struct{})
+	defer close(answer)
+	h.on(contract.TypeLeaseRelease, func(contract.Message) (any, error) {
+		<-answer
+		return nil, nil
+	})
+	h.ready(sidA, 2)
+	var slept atomic.Bool
+	go func() {
+		h.e.Sleep(contract.ContinuationSleep, "system_sleep", linuxBudget)
+		slept.Store(true)
+	}()
+	h.advanceUntil("the end of the budget", 100*time.Millisecond, 2*linuxBudget, slept.Load)
+	if ep, ok := h.leases.LastHolder(sidA); !ok || ep != 2 {
+		t.Fatalf("last holder %d %v, want epoch 2 forgotten as after a release", ep, ok)
+	}
+	h.clk.Advance(75 * time.Second)
+	h.e.Wake(true)
+	h.leases.CheckDeadlines()
+	if calls := h.syncer.Losses(); len(calls) != 0 {
+		t.Fatalf("OnLeaseLost calls %+v after the wake", calls)
+	}
+}
+
 // A wake the freeze watch found (D-186) closes the socket before the wake's reconnect: it is dead
 // after such a pause. presence.awake is written ahead of the renew (D-185).
 func TestUnannouncedWakeClosesTheSocketFirst(t *testing.T) {

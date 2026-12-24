@@ -92,6 +92,7 @@ func (n *Node) StartSync(ctx context.Context) error {
 	n.mu.Lock()
 	n.syncRoots = rootsOf(spaces, profile)
 	n.mu.Unlock()
+	n.Engine.SyncStarted()
 	// Start returns at once (its loop runs until actx ends).
 	if err := n.Agent.Start(actx, n.Adapter, n.Tokenizer, n.Leases, n.Events); err != nil {
 		n.log.Error("agent state sync did not start", "code", string(contract.CodeOf(err)))
@@ -212,7 +213,6 @@ func (n *Node) onSettingsChanged(_ context.Context, msg contract.Message) (any, 
 	if n.cfg.OnSettings != nil {
 		n.cfg.OnSettings(m.Settings, m.Caps)
 	}
-	n.Engine.OnSettings(m.Settings)
 	return nil, nil
 }
 
@@ -341,6 +341,7 @@ func (n *Node) RestartSync(ctx context.Context, profile contract.PathProfile, mo
 	n.mu.Lock()
 	n.syncRoots = after
 	n.mu.Unlock()
+	n.Engine.SyncStarted()
 	return nil
 }
 
@@ -402,25 +403,51 @@ func (n *Node) Devices(ctx context.Context) []contract.Device {
 	return out
 }
 
-// holderOf names the device that now holds a session (wrapper lease_lost banner).
+// holderOf names the other device that has a session now (wrapper lease_lost banner, D-454): the one
+// that runs it, or with none running it the cloud machine when the session's place is there. Kind ""
+// when no other device has it, or when the router cannot be asked.
 func (n *Node) holderOf(ctx context.Context, sid string) (contract.DeviceKind, string) {
-	if sessions, err := n.API.ListSessions(ctx); err == nil {
-		for _, s := range sessions {
-			if s.SessionID != sid || s.RunnerDeviceID == nil || *s.RunnerDeviceID == n.DeviceID() {
-				continue
-			}
-			for _, d := range n.Devices(ctx) {
-				if d.DeviceID == *s.RunnerDeviceID {
-					return d.Kind, d.Name
-				}
+	sessions, err := n.API.ListSessions(ctx)
+	if err != nil {
+		return "", ""
+	}
+	for _, s := range sessions {
+		if s.SessionID != sid {
+			continue
+		}
+		devices, has := n.Devices(ctx), ""
+		if s.RunnerDeviceID != nil {
+			has = *s.RunnerDeviceID
+		} else if s.Where == contract.WhereCloud {
+			has = theMachine(devices)
+		}
+		for _, d := range devices {
+			if d.DeviceID == has && has != n.DeviceID() {
+				return d.Kind, d.Name
 			}
 		}
 	}
-	// No other device runs it now: the cloud machine takes it, but none does in laptop mode (D-128).
-	if n.Settings().Mode == contract.ModeLaptop {
-		return "", ""
+	return "", ""
+}
+
+// theMachine is the id of the server that runs the sessions (modes.md §8): the oldest one that ever connected. A copy of
+// it that enrolled later (D-403) is not. "" with no server.
+func theMachine(devices []contract.Device) string {
+	var m *contract.Device
+	for i := range devices {
+		d := &devices[i]
+		if d.Kind != contract.DeviceMachine || d.RevokedAt != nil {
+			continue
+		}
+		if m == nil || (d.LastSeenAt != nil) != (m.LastSeenAt != nil) && d.LastSeenAt != nil ||
+			(d.LastSeenAt != nil) == (m.LastSeenAt != nil) && d.CreatedAt < m.CreatedAt {
+			m = d
+		}
 	}
-	return contract.DeviceMachine, "the cloud machine"
+	if m == nil {
+		return ""
+	}
+	return m.DeviceID
 }
 
 // registration is this device's registration of a session (A2's hook handler).

@@ -1,6 +1,6 @@
-// Package tray is the menu bar item (README §6.3 SHOULD): connection, mode and sync state from the
-// daemon's status stream, with mode and pause/resume actions over the control socket. The systray
-// binding is behind the lunafold_tray build tag (systray.go); the rest is plain Go.
+// Package tray is the menu bar item (README §6.3 SHOULD): connection and sync state from the daemon's
+// status stream, with pause/resume over the control socket. The systray binding is behind the
+// lunafold_tray build tag (systray.go); the rest is plain Go.
 package tray
 
 import (
@@ -18,7 +18,6 @@ import (
 type Daemon interface {
 	Status(ctx context.Context) (contract.DaemonStatus, error)
 	Stream(ctx context.Context, path string, fn func(event string, data []byte) error) error
-	SetMode(ctx context.Context, mode contract.Mode) (contract.ModeResponse, error)
 	SyncControl(ctx context.Context, action string, spaceID *string) error
 }
 
@@ -29,12 +28,11 @@ const MaxNotes = 3
 
 // Menu is what the tray shows.
 type Menu struct {
-	Title  string        // menu bar text
-	Status string        // first line, not clickable
-	Mode   contract.Mode // the checked mode; "" when unknown
-	CanAct bool          // the daemon answers: mode and pause items are enabled
-	Paused bool          // every space is paused: the item reads "Resume syncing"
-	Notes  []string      // guards and space problems, at most MaxNotes
+	Title  string   // menu bar text
+	Status string   // first line, not clickable
+	CanAct bool     // the daemon answers: the pause item is enabled
+	Paused bool     // every space is paused: the item reads "Resume syncing"
+	Notes  []string // guards and space problems, at most MaxNotes
 }
 
 // MenuFor builds the menu for a status; with st nil, err says why there is none.
@@ -47,17 +45,11 @@ func MenuFor(st *contract.DaemonStatus, err error) Menu {
 		return m
 	}
 	m := Menu{Title: "Lunafold", Status: "Connected", CanAct: true}
-	if st.Mode != nil {
-		m.Mode = *st.Mode
-	}
 	if !st.Router.Connected {
 		m.Title, m.Status = "Lunafold (offline)", "Offline"
 		if st.Router.LastError != nil && st.Router.LastError.Message != "" {
 			m.Status += ": " + st.Router.LastError.Message
 		}
-	}
-	if m.Mode != "" {
-		m.Status += " · " + string(m.Mode) + " mode"
 	}
 	if n := len(st.Leases); n > 0 {
 		m.Status += fmt.Sprintf(" · %d running here", n)
@@ -118,15 +110,10 @@ func Follow(ctx context.Context, d Daemon, show func(Menu), retry time.Duration)
 	}
 }
 
-// Act runs a menu action: auto, laptop or cloud sets the mode; pause and resume act on every
-// space.
+// Act runs a menu action: pause and resume act on every space.
 func Act(ctx context.Context, d Daemon, action string) error {
-	switch action {
-	case string(contract.ModeAuto), string(contract.ModeLaptop), string(contract.ModeCloud):
-		_, err := d.SetMode(ctx, contract.Mode(action))
-		return err
-	case "pause", "resume":
-		return d.SyncControl(ctx, action, nil)
+	if action != "pause" && action != "resume" {
+		return fmt.Errorf("tray: unknown action %q", action)
 	}
-	return fmt.Errorf("tray: unknown action %q", action)
+	return d.SyncControl(ctx, action, nil)
 }

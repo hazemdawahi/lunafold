@@ -69,13 +69,13 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `GET /v1/guards`, `POST /v1/guards/{id}/confirm`, `POST /v1/guards/{id}/reject` | GET owner, device; confirm owner (web: step-up); reject owner, writing device | 8.8 |
 | `GET /v1/ns/{ns}/file`, `GET /v1/ns/{ns}/zip` | device, web | 9 |
 | `GET /v1/sessions`, `GET /v1/sessions/{id}`, `PATCH /v1/sessions/{id}` | GET owner, device; PATCH owner | 10.1, 10.2 |
-| `POST /v1/sessions`, `GET /v1/session-requests/{requestId}`, `DELETE /v1/session-requests/{requestId}` | owner (POST in a mode that approves by itself, for a session a laptop would run, or may be the first to run: web step-up within `stepUpApproveMaxAgeMs`, or the owner's yes) | 10.3 |
+| `POST /v1/sessions`, `GET /v1/session-requests/{requestId}`, `DELETE /v1/session-requests/{requestId}` | owner (POST in a mode that approves by itself, for a session whose place is a laptop: web step-up within `stepUpApproveMaxAgeMs`, or the owner's yes) | 10.3 |
 | `POST /v1/session-requests/{requestId}/trust`, `POST /v1/sessions/{id}/trust` | web (step-up) | 10.3 |
 | `GET /v1/sessions/{id}/events` | owner, device | 10.4 |
 | `GET /v1/sessions/{id}/event-keys` | device (lease holder) | 10.4 |
 | `POST /v1/sessions/{id}/resume` | owner | 10.5 |
 | `POST /v1/sessions/{id}/prompt`, `DELETE /v1/sessions/{id}/queue/{promptId}` | owner | 10.6 |
-| `POST /v1/sessions/{id}/cancel`, `/bring-back`, `/retry` | owner; bring-back also the session's home laptop device (auth.md §4.3) | 10.7 |
+| `POST /v1/sessions/{id}/cancel`, `/bring-back`, `/run-on`, `/retry` | owner; bring-back also the session's home laptop device (auth.md §4.3) | 10.7 |
 | `POST /v1/sessions/{id}/permissions/{requestId}`, `/elicitations/{requestId}` | owner (an `allow_*` answer for a session on a laptop: web step-up within `stepUpApproveMaxAgeMs`, or the owner's yes) | 10.8 |
 | `POST /v1/sessions/{id}/agent-mode` | owner (a mode that approves by itself, for a session a laptop runs: web step-up within `stepUpApproveMaxAgeMs`, or the owner's yes) | 10.9 |
 | `POST /share-target` | none | 11.4 |
@@ -150,7 +150,7 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 | `conflict` | 409 | no | CAS base mismatch, or a file/dir kind clash | `{conflicts: [{path, expected: Base, current: Entry\|null, authorityDeviceId?}]}`; `authorityDeviceId` for a device's change inside `.git`, objects apart: the repository's git authority (state.md §12), or the device that asks when the repository has none |
 | `stale_epoch` | 409 | no | fencing (modes.md §5.3) | `{sessionId, currentEpoch, holderDeviceId}` |
 | `lease_held` | 409 | yes | another device holds the lease, or may still run the session (modes.md §5.6) | `{holderDeviceId, holderKind}` |
-| `mode_forbids` | 409 | no | the mode does not allow it | `{mode}` |
+| `mode_forbids` | 409 | no | only from a router older than D-451: the mode does not allow it | `{mode}` |
 | `mass_delete_guard` | 409 | no | commit stored for confirmation (state.md §9) | GuardConfirmation |
 | `case_conflict` | 409 | no | case-insensitive name collision (state.md §5.3) | `{path, existingPath}` |
 | `dir_not_empty` | 409 | no | non-recursive delete of a non-empty dir | `{path}` |
@@ -166,8 +166,9 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 | `folder_moved` | 409 | no | the session's folder was renamed or moved, so its agent would start in an empty folder (state.md §17.4) | `{projectId, from, to}`: the session's project, and the former and present root of the folder that moved, which is the project's or that of a folder in it |
 | `queue_full` | 409 | no | `promptQueueMax` reached | `{limit}` |
 | `start_key_unavailable` | 409 | no | the router cannot seal a start key: `LUNAFOLD_START_KEY_SECRET` is not set (power.md §8.2) | none |
-| `laptop_not_present` | 409 | yes | bring-back needs a present laptop | — |
-| `state_unavailable` | 409 | yes | session state only on an offline laptop | `{deviceId}` |
+| `laptop_not_present` | 409 | yes | a pick of a laptop (`bring-back`, `run-on`, a new session's `deviceId`) needs it present | — |
+| `machine_unavailable` | 409 | yes | a pick of the machine (`run-on`, a new session's `deviceId`) that it cannot take now; nothing changed | `{deviceId, reason: PausedReason}` |
+| `state_unavailable` | 409 | yes | session state only on an offline laptop, or on another laptop than the picked one (modes.md §4.1) | `{deviceId}` (that laptop) |
 | `machine_not_configured` | 409 | no | no provider set up | — |
 | `machine_always_on` | 409 | no | own machine: start/stop not applicable | — |
 | `machine_busy` | 409 | yes | resize/stop without `force` while turns run; idle-exit refused | `{sessions: [sessionId]}` |
@@ -566,28 +567,33 @@ agent's title.
 ### 10.3 New session
 
 - `POST /v1/sessions` `{ "idempotencyKey", "agent": "claude", "spaceId", "cwd": string (relative, `""` = space root,
-  must be an existing directory), "prompt": [ContentBlock] | null, "agentModeId"?: string }`, idem →
+  must be an existing directory), "prompt": [ContentBlock] | null, "agentModeId"?: string, "deviceId"?: string }`, idem →
   `202 SessionRequest`.
+- `deviceId` (D-452): the machine or the laptop the session starts on, its place from then on (modes.md §1). One that
+  cannot take it now is refused, and nothing is stored: `409 laptop_not_present`, `409 machine_unavailable`; an unknown
+  or revoked device is `422 invalid_request {field: "deviceId", reason: "unknown"}`. Without it the session starts where
+  the stored mode says and waits there with a `pausedReason` while that device is away.
 - An absent `agentModeId` is `DEFAULT_SESSION_MODE` (`default`: the agent asks before it edits a file or runs a
   command), which the router stores and sends with `session.create` (D-341). `422 invalid_request {field:
   "agentModeId", reason}`: `format` (not a string of 1–64 characters), `not_allowed` for a mode of
   `NEVER_REMOTE_SESSION_MODES` (`auto`, `bypassPermissions`, `dontAsk`: a model or nothing answers, D-342), but for
   `OWNER_YES_MODES` while the owner's yes covers them for that agent (auth.md §4.5), or `device_outdated` for one of
-  those two when the device that would run the session now does not check the yes itself (it connected without the
-  capability `owner_yes`, D-379): it needs an update. A request that waited, for a device that never connected before
-  too, and then goes to such a device starts in `DEFAULT_SESSION_MODE`. The device that starts the session checks its
+  those two when the device of the session's place does not check the yes itself (it last connected without the
+  capability `owner_yes`, D-379): it needs an update. A request that waited for a device that never connected before,
+  and then turns out to be such a one, starts in `DEFAULT_SESSION_MODE`. The device that starts the session checks its
   own list, and the yes itself (modes.md §6, §6.1). The page always names the mode, also when it is the owner's default
   (`newSessionModes`, config.md §6): the router fills nothing in from that setting (D-377).
-- A mode other than `ASK_FIRST_AGENT_MODES` needs what §10.9 asks for it (`403 step_up_required`, D-378) when a laptop
-  would run the session now, and when no device can run it now and the deployment mode is not `cloud`, since a laptop
-  may be the first that can. The router keeps with the request whether it passed that check; a request that did not (the
-  cloud machine would have run it) starts in `DEFAULT_SESSION_MODE` when a laptop is granted it.
+- A mode other than `ASK_FIRST_AGENT_MODES` needs what §10.9 asks for it (`403 step_up_required`, D-378) when the
+  session's place is a laptop, also while that one is away: it runs the session later. The router keeps with the request
+  whether it passed that check; one that did not (its place is the cloud machine) starts in `DEFAULT_SESSION_MODE` when
+  a laptop is granted it all the same, as one that an older router let go to either.
 - `SessionRequest` = `{ "requestId": "req_…", "state": "pending"|"starting"|"created"|"failed"|"cancelled",
   "pausedReason": string|null, "sessionId": string|null, "error": ErrorBody|null, "createdAt", "updatedAt",
-  "trust"?: TrustCard }`.
+  "spaceId"?: string, "cwd"?: string, "trust"?: TrustCard }`.
 - The router treats a pending request as a session that needs a runner (modes.md §4), unless it waits for folder trust
   (below), grants with `session.create` (`starting`), and marks it `created` when the device's `session.register
   {requestId}` arrives (the `prompt` is then queued as the first QueuedPrompt) or `failed` on `session.create_failed`.
+  A device that goes away before that register leaves it `pending` again (modes.md §5.4).
 - **Folder trust** (D-344, D-348, agents.md §3.9). A device that starts no agent, since the folder lists something of
   its own that nobody trusted, says so with its list: `session.create_failed {trust_required}` for a request,
   `session.trust_needed` for a session (stream.md §5). The request stays `pending`, or the session waits with its
@@ -611,9 +617,10 @@ agent's title.
   this one and every other request and session whose list is trusted now; each device checks its own list against the
   record before any agent starts. No warning follows: the owner knows what he tapped.
 - `GET /v1/session-requests/{requestId}` → `SessionRequest`; `DELETE` (only while `pending`, a request that waits for
-  trust too, or `failed`) → `200` with `cancelled`; otherwise `409 invalid_state`. A `failed` request rings (push.md
-  §1) and stays in `sessions.changed.requests` (stream.md §6) until its owner has closed it this way: the sheet that
-  asked for it can be closed long before it fails.
+  trust or for its device too, or `failed`) → `200` with `cancelled`; otherwise `409 invalid_state`. A page lists every
+  request that waits (`sessions.changed.requests`, stream.md §6), so that the owner can cancel it (D-453). A `failed`
+  request rings (push.md §1) and stays in that list until its owner has closed it this way: the sheet that asked for it
+  can be closed long before it fails.
 
 ### 10.4 Events and event keys
 
@@ -640,7 +647,8 @@ state_unavailable` when it is offline). No agent starts until a prompt arrives (
   "lunafold-blob:<sha256>"` and `data: ""` COULD (else `422 invalid_request`). Errors: `409 open_in_terminal`,
   `409 folder_moved` (state.md §17.4: a new session in the folder's new place goes on there), `409 queue_full`, `413
   too_large` (`promptMaxBytes`), `403 step_up_required` (below). A prompt to a session that waits for folder trust ends
-  that wait: its runner lists the folder again (§10.3).
+  that wait: its runner lists the folder again (§10.3). A prompt to a session whose laptop sleeps is taken and waits
+  (modes.md §7): the session's `state` is `paused`, its `pausedReason` `laptop_away`.
 - A prompt with a text block that starts with `/plugin`, `/plugins`, `/marketplace`, `/config`, `/settings`,
   `/auto-mode-setup` or `/import`, here and in `POST /v1/sessions`, needs a step-up within `stepUpMaxAgeMs` from a web
   session (D-350). The adapter or Claude Code runs those itself, with no question, and they change what later runs
@@ -648,12 +656,13 @@ state_unavailable` when it is offline). No agent starts until a prompt arrives (
   Auto mode's second model, MCP servers taken over from another tool.
 - `DELETE /v1/sessions/{id}/queue/{promptId}` → `204`; `409 invalid_state` while `delivering`; `404 not_found`.
 
-### 10.7 Cancel, bring back, retry
+### 10.7 Cancel, pick the device, retry
 
 | Route | Effect | Response |
 |---|---|---|
-| `POST /v1/sessions/{id}/cancel` | `session.cancel {reason: owner}` to the holder (wrapped TUI: interrupt) | `202 { "sent": bool }` (false when no turn runs); unwrapped terminal → `409 open_in_terminal` |
-| `POST /v1/sessions/{id}/bring-back` | "Switch to laptop", handoff.md §6. Optional body `{ "when": "now" \| "turn_end" }` (no body or no `when`: `now`; `turn_end` lets a running reply finish on the cloud machine first and acts as `now` when none runs); clears the session's stay (modes.md §4.1) | `202 { "session" }`; `200 { "changed": false }` if the session is neither on the machine nor staying there; `409 mode_forbids`, `409 laptop_not_present`; `422 invalid_request` (`field: when`) for another `when` |
+| `POST /v1/sessions/{id}/cancel` | `session.cancel {reason: owner}` to the holder (wrapped TUI: interrupt). A cut reply that waits to go on is dropped instead (modes.md §3.3) | `202 { "sent": bool }` (false when no reply runs or waits to go on); unwrapped terminal → `409 open_in_terminal` |
+| `POST /v1/sessions/{id}/bring-back` | "Switch to laptop", handoff.md §6. Optional body `{ "when": "now" \| "turn_end" }` (no body or no `when`: `now`; `turn_end` lets a running reply finish on the cloud machine first and acts as `now` when none runs): the session's place becomes its home laptop (modes.md §4.1) | `202 { "session" }`; `200 { "changed": false }` if it is there already; `409 laptop_not_present`; `409 state_unavailable` (only another laptop has the conversation, modes.md §4.1); `409 folder_moved` (state.md §17.4); `422 invalid_request` (`field: when`) for another `when` |
+| `POST /v1/sessions/{id}/run-on` | The owner picks the device, handoff.md §6: "Continue on build-box", "Move here". Body `{ "deviceId": string, "when"?: "now" \| "turn_end" }` (no `when`: `turn_end`): the session's place becomes that device, the machine or a laptop (modes.md §4.1). An error or a pause of the session ends, as with a retry | `202 { "session" }`; `200 { "changed": false }` if it is there already; `409 laptop_not_present`; `409 state_unavailable`; `409 machine_unavailable`; `409 folder_moved` (state.md §17.4); `422 invalid_request` (`field: deviceId`, `reason: unknown`, or `field: when`) |
 | `POST /v1/sessions/{id}/retry` | clears `error`, or `paused` with `machine_start_failed`, `input_timeout`, `agent_auth_failed`, `space_too_large` or `state_unavailable` (modes.md §3.3), resets machine retries, re-evaluates (a cause that still holds pauses it again) | `202 { "session" }`; `409 invalid_state` otherwise |
 
 ### 10.8 Permission and elicitation answers
@@ -831,7 +840,7 @@ setting up (modes.md §8, D-133). `SizeOption`: machine.md §2.
 | `GET /v1/machine` | — | `MachineStatus` |
 | `GET /v1/machine/sizes` | — | `{ "sizes": [SizeOption], "current": string }` |
 | `POST /v1/machine/start` | `{}` | `202 MachineStatus`; `409 machine_always_on`, `409 machine_not_configured` |
-| `POST /v1/machine/stop` | `{ "force"?: bool }` | `202 MachineStatus` (drains first, modes.md §8); `409 machine_busy` when turns run and not `force`; `409 machine_always_on` (own machine) |
+| `POST /v1/machine/stop` | `{ "force"?: bool }` | `202 MachineStatus` (drains first; its sessions wait there until a person starts it or moves them, modes.md §8); `409 machine_busy` when turns run and not `force`; `409 machine_always_on` (own machine) |
 | `POST /v1/machine/resize` | `{ "size": string, "force"?: bool }` | `202 MachineStatus`; `409 machine_busy`; `422 invalid_request` (unknown or unavailable size); `501 not_supported` (own machine) |
 
 The laptop CLI has the status screen's machine card (A3). `lunafold machine [status] [--json]` and
@@ -863,7 +872,8 @@ Fly machine through the provider; the runner's SIGTERM handling turns running tu
   out. A mode of `NEVER_REMOTE_SESSION_MODES` that no yes of the owner covers there answers `422 {field:
   "newSessionModes", reason: "not_allowed"}`.
 - `GET /v1/mode` → `{ "mode", "changedAt" }`. `PUT /v1/mode` `{ "mode": "auto"|"laptop"|"cloud" }` → `{ "mode",
-  "changedAt" }`; effects in modes.md §9.
+  "changedAt" }`. It moves no session: the owner picks the device of each (`deviceId` in §10.3, `run-on` in §10.7). The
+  mode is only where a new session starts that names none; `auto` is stored and answered as `laptop` (modes.md §1).
 
 ### 14.1 DeploymentStatus
 
@@ -974,6 +984,7 @@ Error bodies are `common.json` `ErrorResponse`; `{}` bodies are `common.json` `E
 | `POST /v1/sessions/{id}/prompt` | `PromptRequest` | `PromptResponse` |
 | `POST /v1/sessions/{id}/cancel` | `{}` | `CancelResponse` |
 | `POST /v1/sessions/{id}/bring-back` | `BringBackRequest` | `202` `SessionActionResponse`; `200` `BringBackUnchangedResponse` |
+| `POST /v1/sessions/{id}/run-on` | `RunOnRequest` | `202` `SessionActionResponse`; `200` `BringBackUnchangedResponse` |
 | `POST /v1/sessions/{id}/retry` | `{}` | `202` `SessionActionResponse` |
 | `POST /v1/sessions/{id}/agent-mode` | `SetAgentModeRequest` | `202` `SessionActionResponse` |
 | `POST /v1/sessions/{id}/permissions/{requestId}` | `PermissionAnswerRequest` | `AnswerResponse` |

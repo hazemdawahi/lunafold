@@ -203,6 +203,7 @@ var registry = map[string]func() any{
 	"files-api/CancelResponse":              ctor[CancelResponse](),
 	"files-api/SessionActionResponse":       ctor[SessionActionResponse](),
 	"files-api/BringBackRequest":            ctor[BringBackRequest](),
+	"files-api/RunOnRequest":                ctor[RunOnRequest](),
 	"files-api/BringBackUnchangedResponse":  ctor[BringBackUnchangedResponse](),
 	"files-api/SetAgentModeRequest":         ctor[SetAgentModeRequest](),
 	"files-api/TrustFolderRequest":          ctor[TrustFolderRequest](),

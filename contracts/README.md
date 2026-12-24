@@ -12,7 +12,7 @@ Go/TypeScript types. Scope comes from the owner's plan, which is private; decisi
 | architecture.md | components, trust boundaries, data flows, repo layout and ownership, code seams | all |
 | stream.md | WebSocket protocol: envelope, heartbeats, device and viewer messages, shapes, session events, replay, approvals | A3, B1, B2 |
 | state.md | namespaces, blobs and chunks, index entries, commits, paths, change feed, history, conflicts, guard, ignore rules, locks, `.git`, agent namespace, sanitization, path tokens, `enc`, projects | A1, A2, B1, B3 |
-| modes.md | modes, presence, session states, desired runner, leases and fencing, prompt queue, machine lifecycle | A3, B1, B2 |
+| modes.md | where a session runs, presence, session states, desired runner, leases and fencing, prompt queue, machine lifecycle | A3, B1, B2 |
 | handoff.md | release and acquire procedures, every handoff scenario, continuation, idempotency | A3, A2, B1 |
 | files-api.md | HTTP API: conventions, route index, error catalog, every route and shape | all |
 | webdav.md | the WebDAV endpoint and the `FilesService` interface | B3, B1 |
@@ -73,7 +73,9 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 | ResumeFrom | What the new holder must have synced before resuming (stream.md §7.3). |
 | Continuation | Whether and how to continue a cut turn after a handoff (handoff.md §11). |
 | Ring | One push about one thing that waits or ended, to every browser with an address (push.md §1). |
-| Mode | `auto`, `laptop` or `cloud` (modes.md §1). |
+| Place | Where a session runs: its home laptop or the machine, until the owner picks another (modes.md §1). |
+| Pick | The owner's choice of a session's place, the only thing that moves it (modes.md §4.1). |
+| Mode | `laptop` or `cloud` (a stored `auto` reads as `laptop`): where a new session starts that names no device (modes.md §1). |
 | Present | A laptop that is online and awake (modes.md §2). |
 | Canonical / ephemeral event | Stored session event with a stable key and `seq` / streaming chunk relayed live only (stream.md §8). |
 | Commit, seq | An atomic change of a namespace; `seq` orders commits per namespace (state.md §4). |
@@ -145,8 +147,9 @@ Paths: architecture.md §4.1. A builder changes only its own paths and asks the 
 
 ## 6. Checklists
 
-MUST = needed for the v1 demo loop (prompt from the phone → laptop sleeps → the machine continues → laptop wakes →
-the session comes back, files and history intact) and for safety. SHOULD = v1, but the loop works without it.
+MUST = needed for the v1 demo loop (prompt from the phone → laptop sleeps → the owner taps Continue and the machine goes
+on → laptop wakes → he picks the laptop and the session comes back, files and history intact) and for safety. SHOULD =
+v1, but the loop works without it.
 COULD = only if time remains. Every item names the section that defines it; test each against your own fakes.
 
 ### 6.1 A1 sync
@@ -164,7 +167,8 @@ COULD = only if time remains. Every item names the section that defines it; test
   `WaitApplied`, `Pause`/`Resume`, `Rescan`, `Apply`, `OnLeaseLost`, built by `contract.NewSyncer(SyncDeps)`.
 - MUST safe local writes: no follow of symlinked parents (`openat2`/`O_NOFOLLOW`), temp file + rename, `unsafe_path`
   (state.md §5.4); re-check size, mtime and inode before replacing a file, re-commit deleted-but-changed files (state.md
-  §8.1); what a lost run wrote after its lease becomes conflict copies, what a person changed does not (state.md §8.2).
+  §8.1); what a lost run wrote after its lease becomes conflict copies when another device had the session since, what a
+  person changed does not (state.md §8.2).
 - MUST tree identity: infer deletes only for paths seen under the current identity and never before the initial
   materialization (state.md §9); the windowed guard client side (state.md §9, D-85).
 - MUST `movedFrom` for the folders that were renamed or moved on the disk, all in one commit (state.md §4.1, D-382).
@@ -230,7 +234,7 @@ COULD = only if time remains. Every item names the section that defines it; test
   §4).
 - MUST environment values: a machine's key, finding, sealing, asking, writing, making and taking out (values.md §2 to
   §7).
-- SHOULD `lunafold claude` PTY wrapper (agents.md §4.5); tray (build-tagged) with status and mode; token rotation.
+- SHOULD `lunafold claude` PTY wrapper (agents.md §4.5); tray (build-tagged) with status; token rotation.
 - SHOULD the pieces that stop and start an own machine, which nothing calls yet: `runner facts` and `runner helper`, the
   provider's own tool on a laptop, Wake-on-LAN, making a start key (power.md §1, §5–§8.1).
 - COULD prompt injection into an idle TUI (`inject_prompt`, config.md §3).
@@ -249,7 +253,7 @@ COULD = only if time remains. Every item names the section that defines it; test
   §4.5); `pickedModeId` only from the owner's routes (modes.md §6.1).
 - MUST DO `Control` with a compact SQLite schema; device and viewer WebSockets with hibernation and the auto-response
   heartbeat; presence (stream.md §1–§7; modes.md §2).
-- MUST session registry and states, desired runner, leases and fencing, prompt queue, mode changes, machine lifecycle
+- MUST session registry and states, desired runner, picks, leases and fencing, prompt queue, machine lifecycle
   with the provider (modes.md; machine.md §4).
 - MUST events: idempotent insert, ephemeral relay, replay, retention (stream.md §8–§9).
 - MUST files: blobs, index, commit evaluation in the order of state.md §4.2 (idempotency per principal and
@@ -279,9 +283,9 @@ COULD = only if time remains. Every item names the section that defines it; test
 - MUST PWA shell and Home Screen install; passkey registration from the setup link and sign-in; `Lunafold-Request: 1`
   on every non-GET (auth.md §2–§5, §8).
 - MUST viewer WebSocket with topics, `session.subscribe` replay, live events, reconnect (stream.md §1, §3–§4, §6, §9).
-- MUST session list and chat: render canonical and ephemeral events, prompt, queue, cancel, bring back, retry,
+- MUST session list and chat: render canonical and ephemeral events, prompt, queue, cancel, pick the device, retry,
   approve/deny, elicitation forms (stream.md §8, §10; files-api.md §10).
-- MUST status, mode switch, machine controls and sizes, paused and error reasons (files-api.md §13–§14; modes.md §3).
+- MUST status, machine controls and sizes, paused and error reasons (files-api.md §13–§14; modes.md §3).
 - MUST Files tab: browse, view (text, code, PDF, images, Excel as tables), upload with WebCrypto hashing, download file
   and zip (files-api.md §7, §9, §11.1); conflicts and guard confirmations (files-api.md §8.7–§8.8).
 - MUST app passwords: create (shown once), list, revoke, with the WebDAV URL and suggested apps (files-api.md §15;

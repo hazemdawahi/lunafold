@@ -1,19 +1,19 @@
 // A session that left a terminal comes back to it (handoff.md §5, §6, §7, §10 and A5; modes.md §4, §4.1, §5.2 item 6,
-// §7; agents.md §4.4–§4.5). In auto mode a session the machine ran stays there when the laptop wakes (D-129): the wake
-// sends no revoke and the summary offers "Switch to laptop" (`canSwitchToLaptop`); the owner's switch (bring-back)
-// moves it. When the session comes to a laptop where a `lunafold claude` wrapper has it open, the grant is `tui` and
-// the wrapper restarts `claude -r <id>` in that terminal. A plain `claude` (hooks only) keeps it paused until it exits;
-// no terminal, or a wrapper that is gone, gets `acp`; so does a session with prompts waiting, because only `acp` leases
-// (or a wrapper with prompt_injection) take prompts. A grant to another device clears the attachment, and the laptop
-// does not register an unchanged session again: the router remembers the wrapper until the laptop registers the
-// session again or connects as another daemon process. One deployment for the file, FakeMachineProvider under a fake
-// clock; tests run in order.
+// §7; agents.md §4.4–§4.5). The owner put it on the machine, and it stays there when the laptop wakes (D-129, D-450):
+// the wake sends no revoke and the summary offers "Switch to laptop" (`canSwitchToLaptop`); only the owner's pick
+// (bring-back or run-on) moves it. When the session comes to a laptop where a `lunafold claude` wrapper has it open, the
+// grant is `tui` and the wrapper restarts `claude -r <id>` in that terminal. A plain `claude` (hooks only) keeps it
+// paused until it exits; no terminal, or a wrapper that is gone, gets `acp`; so does a session with prompts waiting,
+// because only `acp` leases (or a wrapper with prompt_injection) take prompts. A grant to another device clears the
+// attachment, and the laptop does not register an unchanged session again: the router remembers the wrapper until the
+// laptop registers the session again or connects as another daemon process. One deployment for the file,
+// FakeMachineProvider under a fake clock; tests run in order.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FakeMachineProvider } from "../../contracts/ts/src/machine-provider.ts";
 import { setProviderFactory } from "../src/control/provider.ts";
 import { setClock } from "../src/lib/clock.ts";
 import { sha256Hex } from "../src/lib/crypto.ts";
-import { bootstrap, call, device, fails, key, ok, sleep, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
+import { bootstrap, call, device, fails, key, ok, runOn, sleep, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
 
 const clock = { t: Date.now() + 3_600_000 };
 const fake = new FakeMachineProvider("fly", "paid");
@@ -31,7 +31,6 @@ const PLAIN = { kind: "tui", wrapped: false, pid: 4343 };
 const idle = (reason: string) => ({ needed: false, reason, turnState: "idle" });
 
 const session = (id: string): Promise<Json> => ok(call("GET", `/v1/sessions/${id}`, { cookie: web.cookie }));
-const setMode = (mode: string) => ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode }));
 const grantOf = (p: Peer, id: string) => p.wait((m) => m.type === "lease.granted" && m.lease.sessionId === id, `lease.granted for ${id}`);
 const revokeOf = (p: Peer, id: string, when: string) =>
   p.wait((m) => m.type === "lease.revoke" && m.sessionId === id && m.when === when, `lease.revoke ${when} for ${id}`);
@@ -111,7 +110,8 @@ async function cloudTurn(id: string, busy = false): Promise<{ machine: Peer; epo
 
 /**
  * The laptop has `id` open (`attached`; a terminal holds a tui lease, released when the lid closes); the phone prompts
- * while it sleeps and the machine runs that turn (to its end unless `busy`). The machine's grant clears `attached`.
+ * while it sleeps, the owner continues the session on the machine, and the machine runs that turn (to its end unless
+ * `busy`). The machine's grant clears `attached`.
  */
 async function toCloud(laptop: Peer, id: string, attached: Json, busy = false): Promise<{ machine: Peer; epoch: number; turnId: string }> {
   await register(laptop, id, attached);
@@ -121,6 +121,7 @@ async function toCloud(laptop: Peer, id: string, attached: Json, busy = false): 
     expect((await laptop.request({ type: "lease.release", sessionId: id, epoch: lease.epoch, continuation: idle("sleep"), resumeFrom: RESUME_FROM })).type).toBe("ack");
   }
   await prompt(id, "fake:echo hello from the cloud");
+  await ok(runOn(web, id, dep.machine.device.deviceId), 202);
   return cloudTurn(id, busy);
 }
 
@@ -174,9 +175,8 @@ afterAll(() => {
   setProviderFactory(null);
 });
 
-describe("auto mode: the laptop sleeps, the machine runs a turn, the laptop wakes, the owner switches (handoff.md §5, §6)", () => {
+describe("the laptop sleeps, the machine runs a turn, the laptop wakes, the owner switches (handoff.md §5, §6)", () => {
   it("the wake sends no revoke; Switch to laptop grants the session as tui to the wrapper that has it open, with no registration after the wake", async () => {
-    await setMode("auto");
     const id = sid(1);
     const laptop = await connected(dep.laptop.token, "laptop");
     const { machine, epoch } = await toCloud(laptop, id, WRAPPED);
@@ -273,9 +273,8 @@ describe("auto mode: the laptop sleeps, the machine runs a turn, the laptop wake
   });
 });
 
-describe("manual returns (handoff.md §6, §9; modes.md §9)", () => {
+describe("the terminal has its session again (handoff.md §5, §6, §9)", () => {
   it("bring back cuts the machine's turn and grants tui with the continuation to the wrapped terminal", async () => {
-    await setMode("auto");
     const id = sid(7);
     const laptop = await connected(dep.laptop.token, "laptop");
     const { machine, epoch, turnId } = await toCloud(laptop, id, WRAPPED, true);
@@ -291,8 +290,7 @@ describe("manual returns (handoff.md §6, §9; modes.md §9)", () => {
     expect(back).toMatchObject({ reason: "bring_back", lease: { epoch: epoch + 1, kind: "tui" }, continuation: { needed: true, reason: "bring_back" } });
   });
 
-  it("laptop mode: a terminal turn cut by sleep waits for the laptop and comes back to its wrapper as tui", async () => {
-    await setMode("laptop");
+  it("a terminal turn cut by sleep waits for the laptop and comes back to its wrapper as tui", async () => {
     const id = sid(8);
     const laptop = await connected(dep.laptop.token, "laptop");
     await register(laptop, id, WRAPPED);
@@ -306,59 +304,52 @@ describe("manual returns (handoff.md §6, §9; modes.md §9)", () => {
     await wake(laptop);
     const back = await grantOf(laptop, id);
     expect(back).toMatchObject({ reason: "handoff", lease: { epoch: lease.epoch + 1, kind: "tui" }, continuation: { needed: true, reason: "sleep" } });
-    await setMode("auto");
   });
 });
 
-describe("mode switches with the laptop awake (handoff.md §7, modes.md §9)", () => {
-  /** The awake laptop has `id` open in a wrapper; mode cloud takes it to the machine, which runs a phone prompt. */
-  async function cloudMode(laptop: Peer, id: string, busy = false): Promise<{ machine: Peer; epoch: number; turnId: string }> {
-    await setMode("auto");
+describe("picks with the laptop awake (handoff.md §7, modes.md §4.1)", () => {
+  /** The awake laptop has `id` open in a wrapper; the owner moves it to the machine, which runs a phone prompt. */
+  async function moved(laptop: Peer, id: string, busy = false): Promise<{ machine: Peer; epoch: number; turnId: string }> {
     await register(laptop, id, WRAPPED);
     const lease = await terminalLease(laptop, id);
-    await setMode("cloud");
+    await ok(runOn(web, id, dep.machine.device.deviceId), 202);
     const revoke = await revokeOf(laptop, id, "now");
-    expect(revoke).toMatchObject({ epoch: lease.epoch, reason: "mode_change" });
+    expect(revoke).toMatchObject({ epoch: lease.epoch, reason: "owner" });
     laptop.send({ type: "ack", replyTo: revoke.id });
-    expect((await laptop.request({ type: "lease.release", sessionId: id, epoch: lease.epoch, continuation: idle("mode_change"), resumeFrom: RESUME_FROM })).type).toBe("ack");
+    expect((await laptop.request({ type: "lease.release", sessionId: id, epoch: lease.epoch, continuation: idle("owner"), resumeFrom: RESUME_FROM })).type).toBe("ack");
     await prompt(id, "fake:echo hello from the cloud");
     return cloudTurn(id, busy);
   }
 
-  it("cloud → auto: the session stays on the machine; Switch brings it back to the wrapper as tui", async () => {
+  it("to the machine: the session stays there; Switch brings it back to the wrapper as tui", async () => {
     const id = sid(9);
     const laptop = await connected(dep.laptop.token, "laptop");
-    const { machine, epoch } = await cloudMode(laptop, id);
-    expect((await session(id)).canSwitchToLaptop).toBeUndefined(); // cloud mode: nothing to switch
-    await setMode("auto");
+    const { machine, epoch } = await moved(laptop, id);
     await staysOnMachine(machine, id);
     await switchToLaptop(machine, id, epoch);
     const back = await grantOf(laptop, id);
     expect(back).toMatchObject({ reason: "bring_back", lease: { epoch: epoch + 1, kind: "tui" } });
   });
 
-  it("cloud → laptop: the turn running on the machine is cut and continues in the wrapper (tui)", async () => {
+  it("and back with `run-on`, now: the turn running on the machine is cut and continues in the wrapper (tui)", async () => {
     const id = sid(10);
     const laptop = await connected(dep.laptop.token, "laptop");
-    const { machine, epoch, turnId } = await cloudMode(laptop, id, true);
-    await setMode("laptop");
+    const { machine, epoch, turnId } = await moved(laptop, id, true);
+    await ok(runOn(web, id, dep.laptop.device.deviceId, "now"), 202);
     const revoke = await revokeOf(machine, id, "now");
-    expect(revoke).toMatchObject({ epoch, reason: "mode_change" });
+    expect(revoke).toMatchObject({ epoch, reason: "bring_back" });
     machine.send({ type: "ack", replyTo: revoke.id });
-    const cut = { needed: true, reason: "mode_change", turnState: "mid_turn", turnId, cutAt: clock.t, fromDeviceId: dep.machine.device.deviceId };
+    const cut = { needed: true, reason: "bring_back", turnState: "mid_turn", turnId, cutAt: clock.t, fromDeviceId: dep.machine.device.deviceId };
     expect((await machine.request({ type: "lease.release", sessionId: id, epoch, continuation: cut, resumeFrom: RESUME_FROM })).type).toBe("ack");
     const back = await grantOf(laptop, id);
-    expect(back).toMatchObject({ reason: "mode_change", lease: { epoch: epoch + 1, kind: "tui" }, continuation: { needed: true, reason: "mode_change" } });
-    await setMode("auto");
+    expect(back).toMatchObject({ reason: "bring_back", lease: { epoch: epoch + 1, kind: "tui" }, continuation: { needed: true, reason: "bring_back" } });
   });
 
-  it("cloud → auto after the machine released the idle session: no grant; Switch brings it back to the wrapper as tui (202, no lease)", async () => {
+  it("the machine released the idle session: no grant; Switch brings it back to the wrapper as tui (202, no lease)", async () => {
     const id = sid(12);
     const laptop = await connected(dep.laptop.token, "laptop");
-    const { machine, epoch } = await cloudMode(laptop, id);
+    const { machine, epoch } = await moved(laptop, id);
     await idleRelease(machine, id, epoch);
-    await noGrant(laptop, id);
-    await setMode("auto");
     await noGrant(laptop, id);
     expect((await session(id)).canSwitchToLaptop).toBe(true);
     const switched = await switchRoute(id);
@@ -368,22 +359,20 @@ describe("mode switches with the laptop awake (handoff.md §7, modes.md §9)", (
     expect(machine.messages.filter((m) => m.type === "lease.revoke" && m.sessionId === id)).toEqual([]);
   });
 
-  it("cloud → laptop after the machine released the idle session: it comes back to the wrapper as tui", async () => {
+  it("the machine released the idle session: `run-on` for the laptop brings it back to the wrapper as tui", async () => {
     const id = sid(13);
     const laptop = await connected(dep.laptop.token, "laptop");
-    const { machine, epoch } = await cloudMode(laptop, id);
+    const { machine, epoch } = await moved(laptop, id);
     await idleRelease(machine, id, epoch);
     await noGrant(laptop, id);
-    await setMode("laptop");
+    await ok(runOn(web, id, dep.laptop.device.deviceId), 202);
     const back = await grantOf(laptop, id);
-    expect(back).toMatchObject({ reason: "return_to_laptop", lease: { epoch: epoch + 1, kind: "tui" } });
-    await setMode("auto");
+    expect(back).toMatchObject({ reason: "bring_back", lease: { epoch: epoch + 1, kind: "tui" } });
   });
 });
 
 describe("the machine released the session before the laptop came back (modes.md §4.1, §5.7, handoff.md §5)", () => {
-  it("auto: the wake leaves the released session on the machine; Switch brings it back to the wrapper as tui", async () => {
-    await setMode("auto");
+  it("the wake leaves the released session on the machine; Switch brings it back to the wrapper as tui", async () => {
     const id = sid(14);
     const laptop = await connected(dep.laptop.token, "laptop");
     const { machine, epoch } = await toCloud(laptop, id, WRAPPED);
@@ -447,7 +436,6 @@ describe("the machine released the session before the laptop came back (modes.md
 
 describe("the terminal closes after the session came back (modes.md §5.7, §7)", () => {
   it("the laptop gives the tui lease back, and a phone prompt runs in its daemon", async () => {
-    await setMode("auto");
     const id = sid(11);
     const laptop = await connected(dep.laptop.token, "laptop");
     const { machine, epoch } = await toCloud(laptop, id, WRAPPED);

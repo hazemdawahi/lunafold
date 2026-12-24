@@ -123,6 +123,10 @@ export async function stepUp(web: Web, ownerYes?: true): Promise<Json> {
 /** The owner's yes to Auto mode and Bypass permissions (auth.md §4.5). Returns the statement it signed. */
 export const giveYes = async (web: Web): Promise<string> => (await stepUp(web, true)).statement;
 
+/** The owner picks the device a session runs on (files-api.md §10.7, D-452): "Continue on build-box", "Move here". */
+export const runOn = (web: Web, id: string, deviceId: string, when?: "now" | "turn_end"): Promise<Response> =>
+  call("POST", `/v1/sessions/${id}/run-on`, { cookie: web.cookie }, { deviceId, ...(when === undefined ? {} : { when }) });
+
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 let instanceCounter = 0;

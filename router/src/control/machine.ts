@@ -31,6 +31,8 @@ interface MachineRec {
   drain: { reason: "resize" | "stop"; deadline: number; size: SizeId | null } | null;
   /** Start again once stopped (a start request or a resize while a session still wants the machine). */
   restart: boolean;
+  /** The owner stopped it, and nobody asked for it since: no session starts it by itself (modes.md §8, D-453). */
+  held?: boolean;
   usage: MachineUsage;
   /** Run-time accrual start (the runner's hello → stopped), for machineDailyRunMaxS. */
   runSince: number | null;
@@ -132,8 +134,15 @@ export class Machine {
     return this.host.provider() !== null && this.host.machineDevice() !== null;
   }
 
-  isOwn(): boolean {
-    return this.kind === "own";
+  stoppedByOwner(at: number): boolean {
+    return this.load(at).held === true;
+  }
+
+  /** A person asked for a session on the machine to run: it may start again after the owner's stop. */
+  askedFor(at: number): void {
+    if (!this.stoppedByOwner(at)) return;
+    this.load(at).held = false;
+    this.save();
   }
 
   /**
@@ -238,6 +247,7 @@ export class Machine {
     r.state = "starting";
     r.retryAt = null;
     r.restart = false;
+    r.held = false;
     r.startDeadline = at + DEFAULTS.machineStartTimeoutMs;
     this.save();
     this.call(
@@ -293,10 +303,11 @@ export class Machine {
   /**
    * The runner said hello, or is seen again on its welcomed socket (tick). While it is setting up the machine is
    * `starting` (D-133): the start deadline ends, the retry count and the last error stay. Else it is ready. Either way
-   * the provider's status is read and the image checked (machine.md §1.1).
+   * the provider's status is read and the image checked (machine.md §1.1). A stop or resize that waits for the sessions
+   * (`draining`) goes on (modes.md §8).
    */
   onRunnerHello(at: number): void {
-    if (this.kind === "own" || !this.configured()) return;
+    if (this.kind === "own" || !this.configured() || this.load(at).state === "draining") return;
     if (this.settingUp(at)) {
       const r = this.load(at);
       r.state = "starting";
@@ -330,6 +341,7 @@ export class Machine {
     r.startDeadline = null;
     r.lastError = null;
     r.drain = null;
+    r.held = false;
     r.runSince ??= at;
     this.save();
   }
@@ -458,6 +470,7 @@ export class Machine {
     if (r.state === "failed" || r.state === "stopped") this.beginStart(at, true);
     else if (r.state === "draining" || r.state === "stopping") {
       r.restart = true;
+      r.held = false;
       this.save();
     }
     return this.view(at);
@@ -475,6 +488,7 @@ export class Machine {
     if (busy.length > 0 && !force) throw new FilesError("machine_busy", "turns are running on the machine", { sessions: busy });
     const r = this.load(at);
     r.restart = false;
+    r.held = true;
     if (r.state === "ready") this.drain(at, "stop", null);
     else if (r.state === "starting" || r.state === "failed") this.stopNow(at, null);
     this.save();

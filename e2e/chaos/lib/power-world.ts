@@ -20,8 +20,6 @@ export const HANDOFF_MS = 90_000;
  */
 export const EXPIRY_MS = 150_000;
 
-export type Mode = "auto" | "laptop" | "cloud";
-
 export interface LeaseView {
   holderDeviceId: string;
   epoch: number;
@@ -42,7 +40,7 @@ export interface Summary {
   epoch: number;
   lease: LeaseView | null;
   queueLength: number;
-  /** stream.md §7.1 (D-129): the session stays on the machine and "Switch to laptop" would move it now. */
+  /** stream.md §7.1: the session's place is the machine and "Switch to laptop" would move it now. */
   canSwitchToLaptop?: boolean;
   /** stream.md §7.1 (D-129): a move to the laptop waits for the running reply to end. */
   switchAtTurnEnd?: boolean;
@@ -81,11 +79,6 @@ export async function summary(w: World, sid: string): Promise<Summary> {
   return (await w.phone.session(sid)) as unknown as Summary;
 }
 
-export async function setMode(w: World, mode: Mode, via: "phone" | "cli" = "phone"): Promise<void> {
-  if (via === "phone") await w.phone.setMode(mode);
-  else await w.laptop.control.setMode(mode);
-}
-
 export async function presence(w: World, deviceId: string): Promise<string | undefined> {
   return (await w.phone.devices()).find((d) => d.deviceId === deviceId)?.presence as string | undefined;
 }
@@ -117,6 +110,20 @@ export async function laptopPresent(w: World, timeoutMs = 60_000): Promise<void>
   );
 }
 
+/** The lid closes: the laptop saves and gives back what it runs (test hook will_sleep, handoff.md §3), then its network goes. */
+export async function lidCloses(w: World): Promise<void> {
+  await w.laptop.control.power("will_sleep");
+  await w.laptop.control.network(false);
+}
+
+/** The lid opens: the laptop is awake, connected and present again. */
+export async function lidOpens(w: World): Promise<void> {
+  await w.laptop.control.power("did_wake");
+  await w.laptop.control.network(true);
+  await w.laptop.waitConnected();
+  await laptopPresent(w);
+}
+
 /** Waits until the session is idle on `side`, last held there, with an empty queue; an error state fails at once. */
 export async function settled(w: World, sid: string, side: "laptop" | "cloud", timeoutMs = HANDOFF_MS): Promise<Summary> {
   const id = side === "laptop" ? w.laptopId : w.machineId;
@@ -133,8 +140,8 @@ export async function settled(w: World, sid: string, side: "laptop" | "cloud", t
 }
 
 /**
- * D-129 (modes.md §4.1): with the laptop present again the session stays on the machine. It offers "Switch to laptop",
- * and held for `holdMs` nothing moves it: no revoke of the machine's lease, no grant to the laptop.
+ * D-450 (modes.md §1): with the laptop present again the session stays on the machine. It offers "Switch to laptop", and
+ * held for `holdMs` nothing moves it: no revoke of the machine's lease, no grant to the laptop.
  */
 export async function staysOnMachine(w: World, sid: string, holdMs = 3_000): Promise<Summary> {
   const ss = await waitFor(

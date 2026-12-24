@@ -20,7 +20,8 @@ import { DEFAULT_SESSION_MODE, OWNER_YES_MODES } from "../../../../contracts/ts/
 import type { Db } from "../db.ts";
 
 export interface LeaseRec extends Omit<Lease, "sessionId"> {
-  revoke: { reason: RevokeReason; when: "now" | "turn_end"; sentAt: number } | null;
+  /** `heardAt`: the holder's ack, from which its deadline counts (modes.md §5.6). `to`: the device the owner picked. */
+  revoke: { reason: RevokeReason; when: "now" | "turn_end"; sentAt: number; heardAt?: number; to?: string } | null;
   /** Outbox message id of the grant (acked → active). */
   grantMsgId: string | null;
 }
@@ -143,25 +144,22 @@ export interface SessionRec {
    */
   laptopModeId?: string | null;
   /**
-   * Derived state, kept for change detection (`canSetAgentMode`, `next` and `projectId` are absent in records written
-   * before they existed). `next`: where the next reply runs.
+   * Derived state, kept for change detection (`canSetAgentMode`, `continueOn`, `next` and `projectId` are absent in
+   * records written before they existed). `next`: where the next reply runs.
    */
   derived: {
     state: SessionState;
     pausedReason: PausedReason | null;
     where: "laptop" | "cloud" | "none";
     canSwitchToLaptop: boolean;
+    continueOn?: string | null;
     canSetAgentMode?: boolean;
     next?: "laptop" | "cloud" | "none";
     projectId?: string;
   } | null;
-  /** Reason for the next grant, set by the revoke that moves the session (bring_back, return_to_laptop, mode_change, retry). */
+  /** Reason for the next grant when the owner asked for it: `bring_back` (a pick of a laptop) or `retry`. */
   nextGrantReason: GrantReason | null;
-  /**
-   * modes.md §4.1 (D-129): the machine ran the session (a `session.state` under its own lease, no revoke pending), so
-   * in auto mode it stays on the machine until the owner switches it to the laptop. Absent in records written before
-   * it existed (false).
-   */
+  /** The session's place (modes.md §1, D-450), set by the owner's picks: true is the machine, false or absent its home laptop. */
   staysInCloud?: boolean;
   /**
    * agents.md §3.9 (D-344, D-348): what a device listed in the session's folder when it did not start the agent there,
@@ -258,10 +256,10 @@ export type Placed = Pick<SessionRec, "spaceId" | "cwd"> & Partial<Pick<SessionR
 
 export const homeOf = (s: Placed): Started => s.home ?? { cwd: s.cwd, at: s.createdAt ?? 0, guessed: true };
 
-/** A move to the laptop waits for the running reply to end: a pending `turn_end` revoke of bring_back or return_to_laptop. */
-export function switchAtTurnEnd(s: SessionRec): boolean {
-  const r = s.lease?.revoke ?? null;
-  return r !== null && r.when === "turn_end" && (r.reason === "bring_back" || r.reason === "return_to_laptop");
+/** What waits in the terminal of the device that has the session, also while a pick waits for that reply to end (modes.md §4.1). */
+export function terminalAsks(s: SessionRec, state: SessionState | undefined): TerminalAsk | null {
+  if (!s.terminalAsk || !s.holderReported || s.holderState !== "awaiting_permission") return null;
+  return state === "awaiting_permission" || (state === "handoff" && s.lease?.revoke?.when === "turn_end") ? s.terminalAsk : null;
 }
 
 /** `toHolder`: the summary in a grant, whose `agentModeId` is always the mode the router saw last. */
@@ -271,7 +269,7 @@ export function summaryOf(s: SessionRec, toHolder = false): SessionSummary {
   // after a terminal that had it in that mode closed, viewers get the mode the next reply from the web runs in: the one
   // that asks, or on the cloud machine Accept edits (D-343). So they do for a pick that would stay behind (carryModes).
   const rests = !toHolder && s.attached === null && (s.lease === null || !s.holderReported);
-  const behind = rests && s.pickedOn === "machine" && d.where === "cloud" && d.next === "laptop";
+  const behind = rests && s.pickedOn === "machine" && d.next === "laptop";
   const unpicked = rests && (behind || !s.pickedModeId) && (OWNER_YES_MODES as readonly (string | null)[]).includes(s.agentModeId);
   const agentModeId = !unpicked ? s.agentModeId : d.next === "cloud" ? "acceptEdits" : DEFAULT_SESSION_MODE;
   const summary: SessionSummary = {
@@ -306,9 +304,12 @@ export function summaryOf(s: SessionRec, toHolder = false): SessionSummary {
     agentModeId,
   };
   if (s.registeredByDeviceId !== null) summary.registeredByDeviceId = s.registeredByDeviceId;
-  // Both are optional, absent when false (stream.md §7.1).
+  // Optional, absent when false or none (stream.md §7.1).
   if (d.canSwitchToLaptop === true) summary.canSwitchToLaptop = true;
-  if (switchAtTurnEnd(s)) summary.switchAtTurnEnd = true;
+  if (d.continueOn != null) summary.continueOn = d.continueOn;
+  const move = s.lease?.revoke;
+  if (move?.when === "turn_end" && move.to !== undefined) summary.moveAtTurnEnd = move.to;
+  if (move?.when === "turn_end" && move.reason === "bring_back") summary.switchAtTurnEnd = true;
   if (d.canSetAgentMode === true) summary.canSetAgentMode = true;
   if (d.projectId !== undefined) summary.projectId = d.projectId;
   // The picked mode shows until an agent runs in it (D-143).
@@ -316,7 +317,8 @@ export function summaryOf(s: SessionRec, toHolder = false): SessionSummary {
   // A grant names it also when the router knows the session in it: no reply ran in it yet, so the transcript names another
   // mode, in which a cut reply would go on until `session.set_mode` comes.
   if (wish !== null && (toHolder || wish.agentModeId !== agentModeId)) summary.wantedAgentModeId = wish.agentModeId;
-  if (s.terminalAsk && d.state === "awaiting_permission") summary.terminalAsk = s.terminalAsk;
+  const ask = terminalAsks(s, d.state);
+  if (ask !== null) summary.terminalAsk = ask;
   return summary;
 }
 

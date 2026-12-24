@@ -553,6 +553,7 @@ export const ERROR_CODES = {
   conflict: { status: 409, retryable: false },
   stale_epoch: { status: 409, retryable: false },
   lease_held: { status: 409, retryable: true },
+  /** Only from a router older than D-451. */
   mode_forbids: { status: 409, retryable: false },
   mass_delete_guard: { status: 409, retryable: false },
   case_conflict: { status: 409, retryable: false },
@@ -570,6 +571,7 @@ export const ERROR_CODES = {
   queue_full: { status: 409, retryable: false },
   start_key_unavailable: { status: 409, retryable: false },
   laptop_not_present: { status: 409, retryable: true },
+  machine_unavailable: { status: 409, retryable: true },
   state_unavailable: { status: 409, retryable: true },
   machine_not_configured: { status: 409, retryable: false },
   machine_always_on: { status: 409, retryable: false },
@@ -1506,6 +1508,7 @@ export interface AuthenticationResponseJSON {
 // config.json
 // ---------------------------------------------------------------------------------------------
 
+/** Where a new session starts that names no device; it moves none. `auto` reads as `laptop` (modes.md §1, D-451). */
 export type Mode = "auto" | "laptop" | "cloud";
 export type PathMode = "mirror" | "rewrite";
 export type Plan = "free" | "paid";
@@ -1687,7 +1690,7 @@ export interface WrapperSessionEvent {
 }
 export interface WrapperLeaseLostEvent {
   sessionId: SessionId;
-  /** Absent (holderName "") when no device took the session (laptop mode, D-128). */
+  /** Absent (holderName "") when no other device has the session: a reply was cut, and it goes on in this terminal (D-454). */
   holder?: DeviceKind;
   holderName: string;
   reason: string;
@@ -1862,6 +1865,7 @@ export type Where = "laptop" | "cloud" | "none";
 export type RunnerKind = "tui" | "acp";
 export type StateSync = "metadata" | "partial" | "full";
 export type LeaseStatus = "granted" | "active" | "revoking";
+/** `mode_change` and `return_to_laptop`, here and below, come only from a router older than D-450. */
 export type GrantReason = "prompt" | "new_session" | "handoff" | "return_to_laptop" | "bring_back" | "mode_change" | "tui_request" | "retry";
 export type RevokeReason = "mode_change" | "bring_back" | "return_to_laptop" | "resize" | "stop" | "owner";
 export type TurnState = "idle" | "mid_turn" | "awaiting_permission" | "unknown";
@@ -2003,10 +2007,14 @@ export interface SessionSummary {
   agentModeId: string | null;
   /** Device whose `session.register` created the session; absent for `session.create` sessions (modes.md §5.3 rule c). */
   registeredByDeviceId?: DeviceId;
-  /** True when the session stays on the cloud machine and "Switch to laptop" would move it to its present home laptop now (modes.md §4.1); absent means false. */
+  /** True when the session's place is the cloud machine and "Switch to laptop" would move it to its present home laptop now (modes.md §4.1); absent means false. */
   canSwitchToLaptop?: boolean;
-  /** True while a move to the laptop waits for the running reply to end (a pending `turn_end` revoke, reason `bring_back` or `return_to_laptop`); absent means false. */
+  /** While `paused`: the other device that would take the session now, for `run-on` ("Continue on <name>", modes.md §4.1); absent when none would. */
+  continueOn?: DeviceId;
+  /** True while a move to the laptop waits for the running reply to end (a pending `turn_end` revoke, reason `bring_back`); absent means false. */
   switchAtTurnEnd?: boolean;
+  /** The device the owner picked, while that move waits for the running reply to end (a pending `turn_end` revoke, modes.md §4.1); absent when none does. */
+  moveAtTurnEnd?: DeviceId;
   /** True when `POST /v1/sessions/{id}/agent-mode` would be taken now (files-api.md §10.9, D-143); absent means false. */
   canSetAgentMode?: boolean;
   /** The mode the owner picked that no agent runs in yet: it goes to the session's next runner before the prompt (D-143); in `lease.granted` also when `agentModeId` names it (stream.md §7.1); absent means none. */
@@ -2881,6 +2889,8 @@ export interface CreateSessionRequest {
   prompt: PromptContentBlock[] | null;
   /** Absent: DEFAULT_SESSION_MODE. A mode of NEVER_REMOTE_SESSION_MODES is refused (files-api.md §10.3, D-342). */
   agentModeId?: string;
+  /** Where the session starts, and runs until the owner picks another device (D-452). Absent: what the stored mode says. */
+  deviceId?: DeviceId;
 }
 export interface SessionRequest {
   requestId: SessionRequestId;
@@ -2892,6 +2902,9 @@ export interface SessionRequest {
   error: ErrorBody | null;
   createdAt: TimestampMs;
   updatedAt: TimestampMs;
+  /** Where the session starts, for the list of what waits (D-453); absent from an older router. */
+  spaceId?: SpaceId;
+  cwd?: RelPathOrRoot;
   /** Set while the request waits for the owner to trust its folder (`pausedReason: trust_needed`, files-api.md §10.3). */
   trust?: TrustCard;
 }
@@ -2963,6 +2976,13 @@ export interface SessionActionResponse {
 /** `POST /v1/sessions/{id}/bring-back` body (handoff.md §6); no body or no `when` means `now`. */
 export interface BringBackRequest {
   /** `now` stops a running reply on the cloud machine and continues it on the laptop; `turn_end` lets it end there first (an idle session moves at once). */
+  when?: "now" | "turn_end";
+}
+/** `POST /v1/sessions/{id}/run-on` body: the owner picks the device the session runs on (modes.md §4.1, D-452). */
+export interface RunOnRequest {
+  /** The machine or a laptop. */
+  deviceId: DeviceId;
+  /** As for BringBackRequest, but absent means `turn_end`. */
   when?: "now" | "turn_end";
 }
 export interface BringBackUnchangedResponse {

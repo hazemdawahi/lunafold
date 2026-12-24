@@ -92,7 +92,7 @@ describe("agent mode", () => {
     expect(modeChangeProblem(err(422, "invalid_request", { field: "agentModeId", reason: "not_offered" }))).toBe("Claude does not offer this mode in this session.");
     expect(modeChangeProblem(err(422, "invalid_request", { field: "agentModeId", reason: "format" }))).toBe("This mode cannot be picked.");
     expect(modeChangeProblem(err(422, "invalid_request", { field: "agentModeId", reason: "device_outdated" }))).toBe("The machine that would run this session is too old for this mode. Update Lunafold there, then try again.");
-    expect(modeChangeProblem(err(409, "invalid_state", { state: "handoff" }))).toBe("The session is moving. Pick the mode again once it has arrived.");
+    expect(modeChangeProblem(err(409, "invalid_state", { state: "handoff" }))).toBe("The session is starting or moving. Pick the mode again in a moment.");
     expect(modeChangeProblem(err(409, "invalid_state", { state: "paused" }))).toBe("The session is paused. Its mode can change once it runs again.");
     expect(modeChangeProblem(err(409, "invalid_state", { state: "error" }))).toBe("The session stopped with an error. Retry it, then pick the mode.");
     expect(modeChangeProblem(err(409, "invalid_state", { state: "idle" }))).toMatch(/^No machine can change this session's mode now\./);

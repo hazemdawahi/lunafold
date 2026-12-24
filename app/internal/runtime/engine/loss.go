@@ -87,7 +87,9 @@ type terminal struct {
 	busy bool  // a turn runs: set by a tui_prompt lease request, cleared once the transcript shows its end
 	ran  bool  // a turn ran under this lease
 	// cut is the continuation of the reply that the self-fence interrupted: the release that follows carries it.
-	cut *contract.Continuation
+	// told: the terminal heard that the reply stopped (replyCut).
+	cut  *contract.Continuation
+	told bool
 }
 
 // onLeaseLoss stops a session whose lease was self-fenced or lost, before the lease manager's watchers
@@ -123,7 +125,19 @@ func (e *Engine) tellLoss(at place, l leases.Loss, working bool, ended time.Time
 	if e.d.Syncer == nil || !working && !ended.After(l.LastAck) {
 		return
 	}
-	tell := func(until time.Time) { e.d.Syncer.OnLeaseLost(at.spaceID, at.cwd, l.LastAck, until) }
+	tell := func(until time.Time) {
+		e.d.Syncer.OnLeaseLost(contract.LostLease{SessionID: l.SessionID, Epoch: l.Epoch, SpaceID: at.spaceID, Cwd: at.cwd, LastAck: l.LastAck, Until: until})
+		cur, _ := e.d.Leases.Lease(l.SessionID)
+		last, _ := e.d.Leases.LastHolder(l.SessionID)
+		switch newest := max(cur.Epoch, last); {
+		case l.Replaced:
+			e.settleReplaced()
+		case newest > l.Epoch: // told late: a newer lease came first
+			e.settleBy(l.SessionID, newest, false)
+		case e.d.Router.State() == contract.ConnReady:
+			go e.settleLosses()
+		}
+	}
 	known := at.spaceID != ""
 	switch {
 	case known && working:
@@ -157,6 +171,77 @@ func (e *Engine) tellLoss(at place, l leases.Loss, working bool, ended time.Time
 	}()
 }
 
+// settleLosses asks the router who had the lost sessions since (D-450), until it answers: at a welcome, at a loss while
+// connected, and once the file sync runs. A new lease of the session that comes first settles its loss (settleBy).
+func (e *Engine) settleLosses() {
+	if e.d.Syncer == nil || e.d.Session == nil {
+		return
+	}
+	ctx := e.runCtx()
+	for {
+		open := e.d.Syncer.OpenLosses()
+		if len(open) == 0 {
+			return
+		}
+		for _, l := range open {
+			lctx, cancel := context.WithTimeout(ctx, offerWait)
+			s, err := e.d.Session(lctx, l.SessionID)
+			cancel()
+			if err != nil && !contract.IsCode(err, contract.CodeSessionNotFound) {
+				e.log.Info("session unavailable: the edits after its lost lease wait", "sessionId", l.SessionID, "code", string(contract.CodeOf(err)))
+				if e.sleep(ctx, e.d.Timing.ReleaseRetry) != nil || e.d.Router.State() != contract.ConnReady {
+					return // the next welcome asks again
+				}
+				break
+			}
+			e.d.Syncer.SettleLoss(l.SessionID, l.Epoch, err == nil && keptSince(s.SessionSummary, l.Epoch, e.deviceID()))
+		}
+	}
+}
+
+// SyncStarted runs once the file sync runs, which knows the losses of an earlier start only then. Without a connection
+// the next welcome settles them.
+func (e *Engine) SyncStarted() {
+	if e.d.Router.State() == contract.ConnReady {
+		go e.settleLosses()
+	}
+}
+
+// settleBy settles the losses that a new lease of sid on this device answers: nobody had the session in between when its
+// epoch follows the lost one, or when last says so.
+func (e *Engine) settleBy(sid string, epoch int64, last bool) {
+	if e.d.Syncer == nil {
+		return
+	}
+	for _, l := range e.d.Syncer.OpenLosses() {
+		if l.SessionID == sid && l.Epoch < epoch {
+			e.d.Syncer.SettleLoss(sid, l.Epoch, last || epoch == l.Epoch+1)
+		}
+	}
+}
+
+// settleReplaced settles every loss as not kept: another process that connected as this device may have had the sessions
+// since, and the router cannot tell the two apart.
+func (e *Engine) settleReplaced() {
+	if e.d.Syncer == nil {
+		return
+	}
+	for _, l := range e.d.Syncer.OpenLosses() {
+		e.d.Syncer.SettleLoss(l.SessionID, l.Epoch, false)
+	}
+}
+
+// heldLast reports whether the device me was the last to hold s.
+func heldLast(s contract.SessionSummary, me string) bool {
+	return s.LastHolderDeviceID != nil && *s.LastHolderDeviceID == me
+}
+
+// keptSince reports whether no other device had s since me lost its lease of epoch. A lease of me that is newer than the
+// next one, and that me has not heard of yet, does not tell who had the session before it.
+func keptSince(s contract.SessionSummary, epoch int64, me string) bool {
+	return heldLast(s, me) && (s.Lease == nil || s.Lease.HolderDeviceID == me && s.Lease.Epoch <= epoch+1)
+}
+
 // workingLocked reports whether the session's agent may be working: a turn runs, or a cut reply that the
 // agent can go on with by itself since the resume (handoff.md §11 rule 2), here or in the place of one that
 // crashed. s.mu is held.
@@ -188,6 +273,18 @@ func (e *Engine) terminalLoss(l leases.Loss) {
 		t.busy = false
 		t.cut = &contract.Continuation{Needed: true, Reason: contract.ContinuationSelfFence, TurnState: contract.TurnMidTurn, CutAt: &cutAt, FromDeviceID: &me}
 	}
+}
+
+// replyCut reports, once per loss, whether the loss of sid's lease stopped the reply of its terminal.
+func (e *Engine) replyCut(sid string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	t := e.terminals[sid]
+	if t == nil || t.cut == nil || t.told {
+		return false
+	}
+	t.told = true
+	return true
 }
 
 // terminalTurn reports whether a turn runs in the terminal that has sid's lease, and else when the last one
@@ -251,7 +348,7 @@ func (e *Engine) setTerminal(sid string, at place, busy bool) (known bool) {
 	if at.spaceID != "" {
 		t.at = at
 	}
-	t.busy, t.ran, t.cut = t.busy || busy, t.ran || busy, nil
+	t.busy, t.ran, t.cut, t.told = t.busy || busy, t.ran || busy, nil, false
 	return t.at.spaceID != ""
 }
 

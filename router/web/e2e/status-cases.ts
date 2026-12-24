@@ -241,7 +241,7 @@ export async function statusScreen(page: Page, mock: MockClient, browserName: st
   await expect(card).toContainText("Running");
   await newLook(page, screen, "Status");
   await expect(screen.locator('[data-slot="machine-list"] > [data-slot="machine-card"]')).toHaveCount(1);
-  const where = (await screen.getByRole("region", { name: "Where sessions run" }).boundingBox())!;
+  const where = (await screen.getByRole("region", { name: "Where new sessions start" }).boundingBox())!;
   const counts = (await screen.getByRole("region", { name: "Sessions", exact: true }).boundingBox())!;
   const machine = (await card.boundingBox())!;
   if ((await screen.evaluate((el) => el.getBoundingClientRect().width)) >= 768) {

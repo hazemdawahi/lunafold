@@ -176,22 +176,29 @@ func (a *flushedState) Registrations(ctx context.Context) ([]contract.SessionReg
 }
 
 // A sleeping laptop's release re-registers the session with the stateSync its flush reached, before
-// lease.release: the router then grants the machine at once instead of waiting for an upload the
-// laptop, going offline, never answers (modes.md §4, found by the E2E demo loop).
+// lease.release: the router can then grant the machine once the owner picks it, instead of waiting
+// for an upload the laptop, going offline, never answers (modes.md §4, found by the E2E demo loop).
+// So does the release of a `lunafold claude` terminal's session.
 func TestReleaseRegistersTheFlushedStateFirst(t *testing.T) {
-	h := newHarness(t, func(d *Deps) { d.Agent = &flushedState{AgentState: d.Agent.(*fakes.AgentState)} })
-	h.ready(sidA, 3)
-	h.mustPrompt(sidA, 3, "prm_1", "fake:write a.txt hi\nfake:sleep 600000")
-	h.waitFor("tool call", func([]contract.Message) bool { return len(h.touched(sidA)) == 1 })
-	go h.e.Sleep(contract.ContinuationSleep, "system_sleep", 20*time.Second)
-	h.waitRelease(sidA)
-	reg := indexOf(h, func(m contract.Message) bool {
-		r, ok := m.(*contract.SessionRegisterMsg)
-		return ok && r.Session.SessionID == sidA && r.Session.StateSync == contract.StateSyncPartial
-	})
-	rel := indexOf(h, func(m contract.Message) bool { _, ok := m.(*contract.LeaseReleaseMsg); return ok })
-	if reg < 0 || reg > rel {
-		t.Fatalf("no session.register {stateSync: partial} before lease.release: %s", h.summary())
+	for _, kind := range []contract.RunnerKind{contract.RunnerACP, contract.RunnerTUI} {
+		h := newHarness(t, func(d *Deps) { d.Agent = &flushedState{AgentState: d.Agent.(*fakes.AgentState)} })
+		if kind == contract.RunnerTUI {
+			h.leases.Grant(h.lease(sidA, 3, kind))
+		} else {
+			h.ready(sidA, 3)
+			h.mustPrompt(sidA, 3, "prm_1", "fake:write a.txt hi\nfake:sleep 600000")
+			h.waitFor("tool call", func([]contract.Message) bool { return len(h.touched(sidA)) == 1 })
+		}
+		go h.e.Sleep(contract.ContinuationSleep, "system_sleep", 20*time.Second)
+		h.waitRelease(sidA)
+		reg := indexOf(h, func(m contract.Message) bool {
+			r, ok := m.(*contract.SessionRegisterMsg)
+			return ok && r.Session.SessionID == sidA && r.Session.StateSync == contract.StateSyncPartial
+		})
+		rel := indexOf(h, func(m contract.Message) bool { _, ok := m.(*contract.LeaseReleaseMsg); return ok })
+		if reg < 0 || reg > rel {
+			t.Fatalf("%s: no session.register {stateSync: partial} before lease.release: %s", kind, h.summary())
+		}
 	}
 }
 

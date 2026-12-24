@@ -8,7 +8,7 @@ type Place = Pick<SessionSummary, "where" | "attached">;
 const terminal = { deviceId: "dev_01m2h6rpe8nq3q1hhw4qwhkr9d", kind: "tui", wrapped: false, since: 1 } as Place["attached"];
 
 describe("whereText", () => {
-  it("names the machine that holds the session now or held it last", () => {
+  it("names the machine that holds the session now, else the one it was put on", () => {
     expect(whereText({ where: "cloud", attached: null })).toBe("Cloud machine");
     expect(whereText({ where: "laptop", attached: null })).toBe("Your laptop");
   });

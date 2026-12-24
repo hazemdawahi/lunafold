@@ -229,9 +229,9 @@ Checks after the fixes, on this tree:
 ## What works end to end, and how it was tested
 
 - **The demo loop** (`e2e/test/demo-loop.test.ts`): a phone starts a session on the laptop; the laptop sleeps and loses
-  its network; the session moves to the cloud machine; the phone prompts it there; the laptop wakes and the session
-  stays on the cloud machine until the phone's "Switch to laptop" (0.1.1, D-129), then its next prompt runs on the
-  laptop. This runs the real `lunafold` daemon and runner, built from `app/` (local processes,
+  its network; the session waits until the phone's Continue moves it to the cloud machine; the phone prompts it there;
+  the laptop wakes and the session stays on the cloud machine until the phone's "Switch to laptop" (D-450), then its next
+  prompt runs on the laptop. This runs the real `lunafold` daemon and runner, built from `app/` (local processes,
   `LUNAFOLD_PROVIDER=local`). The router runs under `wrangler dev` (local mode, https with a per-run CA), behind the
   harness's local machine provider, with the fake ACP agent (`app/cmd/fake-acp-agent`). Setup also goes through the
   real flow: bootstrap, a passkey (software WebAuthn), an app password and WebDAV. The checks cover:
