@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -489,10 +490,12 @@ func (r *runner) build(ctx context.Context, tok *tokens) error {
 		Owner: r.fileOwner(), Executable: r.versions.pinnedExecutable(context.Background()),
 		Token: tok.get, OnUnauthorized: r.onUnauthorized, Secrets: secretValues, StateDir: r.stateDir(),
 		OwnerModes: func() []string { return contract.OwnerYesModes }, OwnerCredential: ownerCredential(r.env),
-		SealKey: r.values.PublicKey, OnValuesChanged: r.values.Changed,
+		SealKey: r.values.PublicKey, OnValuesChanged: r.values.Changed, MoreTrust: r.values.MoreTrust,
+		OnSettings:  func(contract.Settings, contract.Caps) { r.values.OwnerChanged() }, // the owner's passkeys are in by then
 		AgentLogDir: filepath.Join(r.data, "logs", "agents"), Profile: l.Profile, PathMode: &mode, ConfigDir: l.Profile.ClaudeConfigDir,
 		DataDir: r.data, Capabilities: []contract.Capability{contract.CapabilityACP, contract.CapabilityAgentMode, contract.CapabilityOwnerYes},
 		Setup: r.setupState, Spaces: r.spaces, Spawn: r.spawn,
+		Values:  engine.Values{Ready: r.values.Ready, Missing: r.values.Missing},
 		Prepare: r.versions.Prepare, AcceptWelcome: func(w contract.DeviceWelcomeMsg) bool { return r.acceptWelcome(n, w) },
 		SpaceCheck: func(id string) error { r.waitMove(); return spaceTooLarge(n, id) }, Warnings: r.warnings, AgentWarnings: r.agentWarnings,
 		Hints: NewQuiet(ctx, r.clock), Clock: r.clock, Logger: r.log, HTTPClient: o.HTTPClient, Timing: o.Timing, TuneWS: o.TuneWS})
@@ -502,6 +505,7 @@ func (r *runner) build(ctx context.Context, tok *tokens) error {
 	r.mu.Lock()
 	r.n, r.cur, r.built = n, n, agentPathsOf(l.Profile)
 	r.mu.Unlock()
+	r.keepSecret(r.values.Given()) // before it uploads anything
 	return nil
 }
 
@@ -553,9 +557,13 @@ func (r *runner) spaces() []contract.LocalSpace {
 }
 
 func (r *runner) warnings() []contract.Warning {
+	var files []contract.Warning
+	if r.values != nil {
+		files = r.values.Warnings()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append(append(append([]contract.Warning(nil), r.layout.Warnings...), r.toolWarns...), r.treeWarns...)
+	return slices.Concat(r.layout.Warnings, r.toolWarns, r.treeWarns, files)
 }
 
 // setupState is hello.setup (stream.md §5): running until step 2 has ended in this process.

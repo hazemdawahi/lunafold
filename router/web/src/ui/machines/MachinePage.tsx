@@ -36,6 +36,7 @@ import { NowLine } from "./NowLine.tsx";
 import { startServer, stopServer } from "./power.ts";
 import { UnlockQuestion, useQuestions } from "./questions.ts";
 import { startErrorWords } from "./startErrors.ts";
+import { useServerValues, ValuesRow } from "./ValuesRow.tsx";
 import { MachineComing, PARTS, SLOW, useMachinesThere } from "./waiting.tsx";
 import { cn } from "@/lib/utils";
 
@@ -200,6 +201,7 @@ function Whole({ m, status, onRemoving }: { m: Machine; status: DeploymentStatus
   const now = useNow();
   const warnings = usePlacedWarnings(now);
   const [open, setOpen] = useState<"rename" | "remove" | null>(null);
+  const values = useServerValues(m);
   const keep = useSteady();
   const all = useMemo(() => sortedSessions(sessions), [sessions]);
   const [counted, work] = useMemo(() => [countedByMachine(all, machines), workByMachine(all, machines)], [all, machines]);
@@ -258,9 +260,10 @@ function Whole({ m, status, onRemoving }: { m: Machine; status: DeploymentStatus
               </div>
             </Section>
           ) : null}
-          {/* Not over the copy of last time: what is above it (its agents) comes with the hub's answer, and would push it down. */}
+          <ValuesRow m={m} sessions={all} view={values.view} reload={values.reload} />
+          {/* Not over the copy of last time: what is above it (its agents, its values) comes with the hub's answer, and would push it down. */}
           {d ? (
-            <Loaded loading={stale} skeleton={null}>
+            <Loaded loading={stale || values.coming} skeleton={null}>
               <div data-slot="machine-actions" className="flex flex-wrap gap-2">
                 <Button variant="outline" onClick={() => setOpen("rename")}>
                   Rename

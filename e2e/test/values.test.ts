@@ -8,10 +8,12 @@
 // ssh and docker are stand-ins (src/stubs.ts): the script that ssh gets runs here, and `docker exec` runs the real
 // `lunafold` with the runner's data folder.
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
+import { DEFAULTS } from "../../contracts/ts/src/index.ts";
+import { holding, steady } from "../src/holding.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { step } from "../src/scenario.ts";
 import { startStack } from "../src/stack.ts";
@@ -30,38 +32,6 @@ if (gate.binaries === null) {
 
 /** What must never stand anywhere but in the `.env` files and, on the server, in root's record of them. */
 const CANARIES = ["e2e-canary-one", "e2e-canary-two", "e2e-canary-three", "e2e-canary-blog", "e2e-canary-site", "e2e-canary-new"];
-
-/** A text as bytes can hold it: as it is, or in base64, where it reads in three ways, by the bytes in front of it. */
-function forms(text: string): string[] {
-  const in64 = (before: number) => Buffer.from("\0".repeat(before) + text).toString("base64").slice([0, 2, 3][before], Math.floor(((before + text.length) * 4) / 3));
-  return [text, in64(0), in64(1), in64(2)];
-}
-
-/** Looks at files that the runner changes meanwhile: when one goes between two steps, as a temp file does, it looks again. */
-function steady<T>(look: () => T): T {
-  for (;;) {
-    try {
-      return look();
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-    }
-  }
-}
-
-/** The files below `dir` that hold one of the texts. */
-function holding(dir: string, texts: string[]): string[] {
-  const looked = texts.flatMap(forms);
-  if (!existsSync(dir)) throw new Error(`there is no ${dir} to look into`);
-  return steady(() =>
-    readdirSync(dir, { recursive: true, withFileTypes: true })
-      .filter((e) => e.isFile())
-      .map((e) => join(e.parentPath, e.name))
-      .filter((p) => {
-        const b = readFileSync(p);
-        return looked.some((t) => b.includes(t));
-      }),
-  );
-}
 
 describe.skipIf(gate.binaries === null)("environment values: sealed for one server, there after one yes", () => {
   const stack = useStack(() => startStack({ env, binaries: gate.binaries }));
@@ -102,8 +72,12 @@ describe.skipIf(gate.binaries === null)("environment values: sealed for one serv
 
     await step("nothing is sealed for a key that only the hub names", "values.md §3.3", async () => {
       expect(await lunafold(here("shop"), "values", "send")).toContain("values trust");
+      await lunafold(here("blog"), "values", "send");
       // DATABASE_PASSWORD has no value here, and a secret alone on its line reads like that (values.md §4.1).
-      expect(await files()).toEqual([{ place: "shop/.env", names: ["API_KEY"], versions: [] }]);
+      expect(await files()).toEqual([
+        { place: "blog/.env", names: ["MAIL_KEY"], versions: [] },
+        { place: "shop/.env", names: ["API_KEY"], versions: [] },
+      ]);
     });
 
     await step("the server names its key over ssh, and the file is sealed for it", "values trust, runner seal-key, values send (values.md §3.3, §4)", async () => {
@@ -135,6 +109,9 @@ describe.skipIf(gate.binaries === null)("environment values: sealed for one serv
       const own = /^DATABASE_PASSWORD=(\S{20,})$/m.exec(text(there("shop", ".env"))!)?.[1];
       expect(own, "a password of the server's own").toBeDefined();
       expect(made.stdout + made.stderr, "which nobody prints").not.toContain(own);
+      // The server leaves a file alone for valuesPassIntervalMs after something there changed it: here that was a while ago.
+      const before = new Date(Date.now() - 2 * DEFAULTS.valuesPassIntervalMs);
+      utimesSync(there("shop", ".env"), before, before);
       writeFileSync(here("shop", ".env"), "# shop, on this computer\nAPI_KEY=e2e-canary-two\nDATABASE_PASSWORD=e2e-canary-three\nNEW=1\n");
       await lunafold(here("shop"), "values", "send");
       const now = await waitFor("the change on the server", async () => (text(there("shop", ".env"))?.includes("e2e-canary-two") ? text(there("shop", ".env"))! : undefined), { timeoutMs: SYNC_MS });

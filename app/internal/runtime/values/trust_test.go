@@ -167,7 +167,7 @@ func TestTheFileOfPins(t *testing.T) {
 }
 
 // values.md §6.1: a yes lets a machine have a project's values when it is in its one form, for this hub, covers the
-// project for this machine and key, and passes the check where this device has one.
+// project for this machine and key, and passes this device's check; without a check none does.
 func TestAYesThatLetsAMachineHaveAProject(t *testing.T) {
 	shop, me := contract.ValuesProject{SpaceID: "spc_1", Root: "shop"}, "dev_box"
 	s := contract.ValuesYesStatement{Lunafold: "values-yes", V: 1, DeploymentID: trustDep, PasskeyID: "psk_1", Project: &shop, DeviceID: &me,
@@ -184,15 +184,15 @@ func TestAYesThatLetsAMachineHaveAProject(t *testing.T) {
 		key     string
 		want    bool
 	}{
-		"as it should be":             {[]contract.ValuesYes{good}, trustDep, nil, shop, "k1", true},
-		"as it should be, checked":    {[]contract.ValuesYes{good}, trustDep, yes, shop, "k1", true},
-		"after one that says nothing": {[]contract.ValuesYes{spaced, good}, trustDep, nil, shop, "k1", true},
-		"none":                        {nil, trustDep, nil, shop, "k1", false},
+		"as it should be":             {[]contract.ValuesYes{good}, trustDep, yes, shop, "k1", true},
+		"without a check":             {[]contract.ValuesYes{good}, trustDep, nil, shop, "k1", false},
+		"after one that says nothing": {[]contract.ValuesYes{spaced, good}, trustDep, yes, shop, "k1", true},
+		"none":                        {nil, trustDep, yes, shop, "k1", false},
 		"forged":                      {[]contract.ValuesYes{good}, trustDep, no, shop, "k1", false},
-		"not in its one form":         {[]contract.ValuesYes{spaced}, trustDep, nil, shop, "k1", false},
-		"another hub":                 {[]contract.ValuesYes{good}, "dep_other", nil, shop, "k1", false},
-		"another project":             {[]contract.ValuesYes{good}, trustDep, nil, contract.ValuesProject{SpaceID: "spc_1", Root: "blog"}, "k1", false},
-		"another key of the machine":  {[]contract.ValuesYes{good}, trustDep, nil, shop, "k2", false},
+		"not in its one form":         {[]contract.ValuesYes{spaced}, trustDep, yes, shop, "k1", false},
+		"another hub":                 {[]contract.ValuesYes{good}, "dep_other", yes, shop, "k1", false},
+		"another project":             {[]contract.ValuesYes{good}, trustDep, yes, contract.ValuesProject{SpaceID: "spc_1", Root: "blog"}, "k1", false},
+		"another key of the machine":  {[]contract.ValuesYes{good}, trustDep, yes, shop, "k2", false},
 	} {
 		if got := allowed(tc.yeses, tc.dep, tc.check, tc.project, me, tc.key); got != tc.want {
 			t.Errorf("%s: %v", name, got)

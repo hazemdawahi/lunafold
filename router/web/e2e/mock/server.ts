@@ -20,6 +20,7 @@ import { createState, TEST_CREDENTIAL_ID, type Failure, type State } from "./sta
 import { currentStatus, statusRoutes } from "./status.ts";
 import { devicesOf } from "./story.ts";
 import { errorBody, HttpError, readBody, send, ulid, type ApiReq, type Out } from "./util.ts";
+import { setValues, valuesRoutes } from "./values.ts";
 import { Viewers } from "./viewer.ts";
 import { warningSamples } from "./warnings.ts";
 
@@ -134,6 +135,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
       authRoutes(state, r, ws, viewers) ??
       filesRoutes(state, r, ws, viewers) ??
       projectsRoutes(state, r, viewers) ??
+      valuesRoutes(state, r, ws) ??
       sessionsRoutes(state, r, ws, viewers) ??
       statusRoutes(state, r, ws, viewers) ??
       joinsRoutes(state, r, ws, viewers) ??
@@ -266,6 +268,9 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
       setFolderCommands(state, spaceId, String(body.cwd ?? ""), (body.card ?? null) as never);
       return reply(null);
     }
+    case "/__mock/values":
+      setValues(state, body as never);
+      return reply(null);
     case "/__mock/forget-session":
       if (!forgetSession(state, String(body.sessionId))) return send(res, { status: 404, body: { error: "no session" } }, {});
       return reply(null);

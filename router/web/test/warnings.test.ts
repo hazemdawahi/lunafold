@@ -30,7 +30,7 @@ describe("the place of a warning", () => {
     expect(placed).toHaveLength(WARNING_CODES.length);
     const at = (kind: string, group?: string) => placed.filter((p) => p.place.at === kind && (!group || (p.place as { group?: string }).group === group)).map((p) => p.warning.code).sort();
     expect(at("needs")).toEqual(["agent_auth_failed", "app_password_exposed", "auth_failures_high", "free_plan_quota", "lease_lost_edits", "multiple_credentials", "project_file_contains_secret", "protected_change_pending", "settings_contains_secret", "storage_over_budget"]);
-    expect(at("machine", "line")).toEqual(["duplicate_instance", "git_locked", "hooks_disabled", "invalid_name", "machine_setup_failed", "machine_setup_slow", "start_key_failed", "trees_not_persistent", "unsafe_path"]);
+    expect(at("machine", "line")).toEqual(["duplicate_instance", "git_locked", "hooks_disabled", "invalid_name", "machine_setup_failed", "machine_setup_slow", "start_key_failed", "trees_not_persistent", "unsafe_path", "values_not_written"]);
     expect(at("machine", "tools")).toEqual(["agent_login_expiring", "agent_token_expiring", "api_key_billing", "claude_version_skew", "config_files_skipped", "mirror_unavailable", "tool_install_failed"]);
     expect([at("hub"), at("folder"), at("project"), at("session"), at("settings")]).toEqual([["cleanup_failing"], ["delete_kept"], ["conflict_branch", "gitdir_outside_space", "projects_too_many"], ["session_large"], ["bic_blocked", "security_event"]]);
     expect(new Set(placed.map((p) => p.key)).size).toBe(placed.length);
@@ -87,6 +87,11 @@ describe("the words of a warning", () => {
     expect(unsent("shop/a:b.txt", "segment")).toBe("The name shop/a:b.txt cannot sync. Give it another name, and it syncs.");
     expect(unsent("data/all.tar", "maxFileBytes")).toBe("data/all.tar is too big to sync. A file can have up to 5 GB.");
     expect(unsent(".claude/settings.json", "invalid_json")).toBe(".claude/settings.json is not valid JSON. The file does not sync until you repair it on build-box.");
+    const stays = (reason: string) => say(warning("values_not_written", { details: { path: "shop/.env", reason } }));
+    expect(stays("tracked")).toBe("The values of shop/.env are not on build-box. Git tracks this file there. Take it out of git, and its values come.");
+    expect(stays("link")).toContain("This file is a link there, or has a second name. Delete it there, and its values come.");
+    expect(stays("too_large")).toContain("This file is too large there. Delete it there, and its values come.");
+    expect(stays("failed")).toContain("The disk there may be full. It tries again by itself.");
     expect(say(warning("security_event"))).toBe("A passkey was added: iPhone.");
     const answered = (yes: boolean) => say(warning("security_event", { deviceId: null, details: { event: "add_answered", yes, name: "fsn1" } }));
     expect([answered(true), answered(false)]).toEqual(["A new server was let in: fsn1.", "A new server was not let in: fsn1."]);

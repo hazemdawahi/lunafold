@@ -99,7 +99,7 @@ func commands() map[string]command {
 		"tray":       {"tray", runTray},
 		"sync":       {"sync flush|pause|resume|rescan [id] | sync confirm|reject <confirmationId>", runSync},
 		"devices":    {"devices [revoke <deviceId>]", runDevices},
-		"values":     {"values send [folder] | values trust --ssh [user@]host [--name <container>] | values make NAME... [--file <path>]", runValues},
+		"values":     {"values send [folder] | values trust --ssh [user@]host [--name <container>] | values forget [folder] | values make NAME... [--file <path>]", runValues},
 		"setup":      {"setup [setup options]", runSetup},
 		"add":        {"add <[user@]host> [add options]", runAdd},
 		"version":    {"version [--json]", runVersion},

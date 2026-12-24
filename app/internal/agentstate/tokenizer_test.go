@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -393,5 +394,66 @@ func TestCredentialEnvSecrets(t *testing.T) {
 	got := CredentialEnvSecrets(env)
 	if strings.Join(got, ",") != "sk-ant-api03-FAKE,FAKEFAKEFAKEFAKEFAKEFAKE" {
 		t.Fatalf("CredentialEnvSecrets = %v", got)
+	}
+}
+
+// state.md §13.2, §15.1: the agent's memory, plans and tasks and every tool result, whatever bytes it has, lose this device's
+// secrets and nothing else; a session's other files lose the paths too. All come back as they were.
+func TestEveryFileOfTheAgentLosesTheSecrets(t *testing.T) {
+	const session = "sessions/0b8c3f86-21a7-4a1f-9d52-6c1a0b5f6c11/dir/"
+	secret := "s3cret-value-0123"
+	tok := newTestTokenizer(t, secret)
+	text := `{"at":"/Users/sam/dev","key":"` + secret + `","is":"@@LF_HOME@@"}`
+	kept := `{"at":"/Users/sam/dev","key":"` + SecretToken(secret) + `","is":"@@LF_ESC@@HOME@@"}`
+	both := `{"at":"@@LF_HOME@@/dev","key":"` + SecretToken(secret) + `","is":"@@LF_ESC@@HOME@@"}`
+	for lp, want := range map[string]string{
+		"memory/spc_1/_root/MEMORY.md": kept, "agent-memory/reviewer/a.md": kept, "plans/calm-river.md": kept, "tasks/l1/1.json": kept,
+		session + "tool-results/r1.txt": kept, session + "tool-results/environ": "\x00\xff" + kept + "\x00",
+		session + "subagents/agent-1.meta.json": both, session + "workflows/wf_1.json": both, "config/settings.json": strings.Replace(both, SecretToken(secret), secret, 1),
+	} {
+		in := strings.Replace(want, kept, text, 1)
+		if in == want {
+			in = text
+		}
+		out, err := tok.TokenizeFile(lp, []byte(in))
+		if err != nil || string(out) != want {
+			t.Errorf("%s: %q, %v; want %q", lp, out, err, want)
+		}
+		if back, err := tok.DetokenizeFile(lp, out); err != nil || string(back) != in {
+			t.Errorf("%s comes back as %q, %v", lp, back, err)
+		}
+	}
+	// A file from before this rule went up as it stood: what looks like a path token in it is the agent's own text.
+	if back, _ := tok.DetokenizeFile("memory/spc_1/_root/MEMORY.md", []byte("the token is @@LF_HOME@@")); string(back) != "the token is @@LF_HOME@@" {
+		t.Errorf("an older memory comes back as %q", back)
+	}
+}
+
+// values.md §6.7: one search for all secrets takes the longest one where several begin, and OpenSecret tells how much of an
+// end could be the beginning of one.
+func TestManySecrets(t *testing.T) {
+	secrets := []string{"s3cret-key", "s3cret-key-long", "s3cret-key-longest", "abcabcabd", "short"}
+	for i := range 2000 {
+		secrets = append(secrets, "value-"+strconv.Itoa(i)+"-of-many")
+	}
+	tok := newTestTokenizer(t, secrets...)
+	for in, secret := range map[string]string{"s3cret-key": "s3cret-key", "s3cret-key-long": "s3cret-key-long", "s3cret-key-longest": "s3cret-key-longest",
+		"value-1-of-many": "value-1-of-many", "value-1999-of-many": "value-1999-of-many", "abcabcabcabd": "abcabcabd"} {
+		want := strings.TrimSuffix(in, secret) + SecretToken(secret)
+		if got := tok.RedactOwnSecrets("(" + in + ")"); got != "("+want+")" {
+			t.Errorf("%s became %s, want %s", in, got, want)
+		}
+	}
+	if in := "short s3cret-ke value-2000-of-many"; tok.RedactOwnSecrets(in) != in {
+		t.Errorf("replaced what is no secret: %s", tok.RedactOwnSecrets(in))
+	}
+	for in, want := range map[string]string{"": "", "nothing": "", "it is s": "s", "it is s3cret-key-lon": "s3cret-key-lon", "abcabcab": "abcabcab",
+		"abcabcabc": "abcabc", "s3cret-key-longest": "", "value-19": "value-19", "sho": ""} {
+		if got := tok.OpenSecret(in); got != len(want) {
+			t.Errorf("%q: %d bytes are open, want %q", in, got, want)
+		}
+	}
+	if none := newTestTokenizer(t); none.OpenSecret("s3cret") != 0 || none.RedactOwnSecrets("s3cret-key") != "s3cret-key" {
+		t.Error("a device without secrets replaces something")
 	}
 }

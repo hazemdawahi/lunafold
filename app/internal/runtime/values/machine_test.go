@@ -198,8 +198,9 @@ func TestACutBetweenTwoSteps(t *testing.T) {
 				t.Errorf("it was written a second time: %v", err)
 			}
 
-			// The same, and a newer text comes first.
-			if err := os.WriteFile(record, known, 0o600); err != nil {
+			// The same, and a newer text comes first. The machine was away for a minute.
+			at := time.Now().Add(-time.Minute)
+			if err := errors.Join(os.WriteFile(record, known, 0o600), os.Chtimes(filepath.Join(shop, ".env"), at, at)); err != nil {
 				t.Fatal(err)
 			}
 			h.seal(t, "dev_box", ref, "A=s3cret-3\nNEW=s3cret-n\n")
@@ -865,6 +866,221 @@ func TestWithoutAKeyNothingIsAsked(t *testing.T) {
 	}
 }
 
+// A write that never came about took nothing out of the file, and nor did the machine (values.md §6.2). The disk takes the
+// record here and not the file, as when it is full or the power goes.
+func TestTextsThatWereNeverWritten(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root writes into a folder that allows nobody")
+	}
+	ref := fileRef("shop", ".env")
+	start := func(t *testing.T) (h *hub, s *server, unwritten func(text string)) {
+		h = newHub()
+		s = newServer(t, h, "dev_box")
+		h.allow("*", "*")
+		shop := filepath.Join(s.space, "shop")
+		return h, s, func(text string) {
+			t.Helper()
+			h.seal(t, "dev_box", ref, text)
+			if err := os.Chmod(shop, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			s.ask(t)
+			if err := os.Chmod(shop, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			s.restart(s.d.Dir)
+		}
+	}
+	t.Run("the first one", func(t *testing.T) {
+		h, s, unwritten := start(t)
+		s.put(t, "shop/.env", "A=s3cret-mine\n")
+		unwritten("A=s3cret-1\nB=s3cret-1\nC=s3cret-1\n")
+		h.seal(t, "dev_box", ref, "A=s3cret-1\nB=s3cret-2\nC=s3cret-1\n")
+		s.ask(t)
+		s.has(t, "the second one", "shop/.env", "A=s3cret-mine\nB=s3cret-2\nC=s3cret-1\n")
+	})
+	t.Run("two after a cut", func(t *testing.T) {
+		h, s, unwritten := start(t)
+		h.seal(t, "dev_box", ref, "A=s3cret-1\n")
+		s.ask(t)
+		unwritten("A=s3cret-2\n")
+		s.put(t, "shop/.env", "A=s3cret-2\n") // it was written after all, and the record does not say so
+		unwritten("A=s3cret-3\n")
+		h.seal(t, "dev_box", ref, "A=s3cret-4\n")
+		s.ask(t)
+		s.has(t, "the fourth one", "shop/.env", "A=s3cret-4\n")
+	})
+	t.Run("the computer's values again", func(t *testing.T) {
+		h, s, _ := start(t)
+		h.seal(t, "dev_box", ref, "A=s3cret-1\nB=s3cret-1\nC=s3cret-1\n")
+		s.ask(t)
+		s.put(t, "shop/.env", "A=s3cret-wrong\nB=s3cret-1\n")
+		s.look(t)
+		record := records{filepath.Join(s.d.Dir, trustDep)}.file(ref)
+		h.again = map[contract.ValuesFileRef]int64{ref: 100}
+		if err := os.Chmod(filepath.Join(s.space, "shop"), 0o500); err != nil {
+			t.Fatal(err)
+		}
+		s.ask(t)
+		between, err := os.ReadFile(record)
+		if err := errors.Join(err, os.Chmod(filepath.Join(s.space, "shop"), 0o700)); err != nil {
+			t.Fatal(err)
+		}
+		s.look(t)
+		s.has(t, "his values", "shop/.env", "A=s3cret-1\nB=s3cret-1\nC=s3cret-1\n")
+		s.put(t, "shop/.env", "A=s3cret-1\nB=s3cret-mine\nC=s3cret-1\n")
+		if err := os.WriteFile(record, between, 0o600); err != nil { // the record does not say that they were written
+			t.Fatal(err)
+		}
+		s.restart(s.d.Dir)
+		s.look(t)
+		s.has(t, "an edit after a cut", "shop/.env", "A=s3cret-1\nB=s3cret-mine\nC=s3cret-1\n")
+	})
+}
+
+// The values are taken out, the power goes before the record says so, and the owner says yes again: they come back.
+func TestAllowedAgainAfterTheyAreOut(t *testing.T) {
+	h, ref := newHub(), fileRef("shop", ".env")
+	s := newServer(t, h, "dev_box")
+	takeBack := h.allow("*", "*")
+	h.seal(t, "dev_box", ref, "A=s3cret-1\nB=s3cret-1\nC=s3cret-1\n")
+	s.ask(t)
+	s.put(t, "shop/.env", "A=s3cret-1\nB=s3cret-mine\nC=s3cret-1\n")
+	s.look(t)
+	record := records{filepath.Join(s.d.Dir, trustDep)}.file(ref)
+	takeBack()
+	other := filepath.Join(s.space, "shop", "other") // a file with two names is left alone
+	if err := os.Link(filepath.Join(s.space, "shop/.env"), other); err != nil {
+		t.Fatal(err)
+	}
+	s.ask(t)
+	between, err := os.ReadFile(record)
+	if err := errors.Join(err, os.Remove(other)); err != nil {
+		t.Fatal(err)
+	}
+	s.look(t)
+	s.has(t, "taken back", "shop/.env", "B=s3cret-mine\n")
+	if err := os.WriteFile(record, between, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.restart(s.d.Dir)
+	h.allow("*", "*")
+	s.ask(t)
+	s.has(t, "allowed again", "shop/.env", "A=s3cret-1\nB=s3cret-mine\nC=s3cret-1\n")
+}
+
+// values.md §6.2: a new text waits for a program that writes the file in parts, and an empty file that is then deleted
+// was none.
+func TestAFileThatIsWrittenInParts(t *testing.T) {
+	h, ref := newHub(), fileRef("shop", ".env")
+	s := newServer(t, h, "dev_box")
+	h.allow("*", "*")
+	h.seal(t, "dev_box", ref, "A=s3cret-1\nB=s3cret-1\n")
+	s.ask(t)
+	file := filepath.Join(s.space, "shop/.env")
+	if err := os.WriteFile(file, []byte("A=s3cret-1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.seal(t, "dev_box", ref, "A=s3cret-2\nB=s3cret-2\n")
+	s.ask(t)
+	s.has(t, "half of it", "shop/.env", "A=s3cret-1\n")
+	s.put(t, "shop/.env", "A=s3cret-1\nB=s3cret-1\nOWN=s3cret-mine\n")
+	s.look(t)
+	s.has(t, "it stands still", "shop/.env", "A=s3cret-2\nB=s3cret-2\nOWN=s3cret-mine\n")
+
+	s.put(t, "shop/.env", "")
+	s.look(t)
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	s.look(t)
+	s.has(t, "emptied and deleted", "shop/.env", "A=s3cret-2\nB=s3cret-2\nOWN=s3cret-mine\n")
+}
+
+// values.md §6.2: a copy of the project's example, made before the first text came, is nobody's own value.
+func TestACopyOfTheExample(t *testing.T) {
+	h, ref := newHub(), fileRef("shop", ".env")
+	s := newServer(t, h, "dev_box")
+	h.allow("*", "*")
+	s.put(t, "shop/.env.example", "KEY=changeme-s3cret\nPORT=3000\nGONE=s3cret-x\n")
+	s.put(t, "shop/.env", "KEY=changeme-s3cret\nPORT=4000\nLOCAL=s3cret-here\n")
+	h.seal(t, "dev_box", ref, "KEY=s3cret-real\nPORT=8080\nGONE=s3cret-1\n")
+	s.ask(t)
+	s.has(t, "the first text", "shop/.env", "KEY=s3cret-real\nPORT=4000\nGONE=s3cret-1\nLOCAL=s3cret-here\n")
+	s.put(t, "shop/.env", "KEY=changeme-s3cret\nPORT=4000\n") // on purpose, later
+	s.look(t)
+	h.seal(t, "dev_box", ref, "KEY=s3cret-real2\nPORT=8080\n")
+	s.ask(t)
+	s.has(t, "the machine's own value", "shop/.env", "KEY=changeme-s3cret\nPORT=4000\n")
+}
+
+// values.md §6.2: the file of an old commit makes nothing the machine's own, and its warning goes with it.
+func TestAnOldCommitWithAFile(t *testing.T) {
+	h, ref := newHub(), fileRef("shop", ".env")
+	s := newServer(t, h, "dev_box")
+	h.allow("*", "*")
+	shop := filepath.Join(s.space, "shop")
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
+		cmd.Dir, cmd.Env = shop, append(os.Environ(), "HOME="+t.TempDir(), "GIT_CONFIG_NOSYSTEM=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	s.put(t, "shop/.env", "KEY=changeme-s3cret\n")
+	git("add", "-f", ".env")
+	git("commit", "-q", "-m", "with a file")
+	git("rm", "-q", ".env")
+	git("commit", "-q", "-m", "without it")
+	h.seal(t, "dev_box", ref, "KEY=s3cret-1\nB=s3cret-1\n")
+	s.ask(t)
+	s.put(t, "shop/.env", "KEY=s3cret-1\nB=s3cret-mine\n")
+	s.look(t)
+	reasons := func() (out []any) {
+		for _, w := range s.Warnings() {
+			out = append(out, w.Details["reason"])
+		}
+		return out
+	}
+
+	git("checkout", "-q", "-f", "main~1")
+	s.look(t)
+	s.has(t, "the old commit", "shop/.env", "KEY=changeme-s3cret\n")
+	if got := reasons(); !slices.Equal(got, []any{"tracked"}) {
+		t.Errorf("warnings for %v", got)
+	}
+	git("checkout", "-q", "main")
+	s.look(t)
+	s.has(t, "back again", "shop/.env", "KEY=s3cret-1\nB=s3cret-mine\n")
+	if got := reasons(); got != nil {
+		t.Errorf("warnings for %v", got)
+	}
+}
+
+// values.md §6.6: the owner asked for his values where the project's files were. A file whose first text comes later was not
+// meant: its database here has its own password.
+func TestAgainIsNotForLaterFiles(t *testing.T) {
+	h := newHub()
+	s := newServer(t, h, "dev_box")
+	h.allow("*", "*")
+	s.mkdir(t, "shop/api")
+	h.seal(t, "dev_box", fileRef("shop", ".env"), "A=s3cret-1\n")
+	s.ask(t)
+	s.put(t, "shop/.env", "A=s3cret-mine\n")
+	s.put(t, "shop/api/.env", "DB=s3cret-here\n")
+	h.again = map[contract.ValuesFileRef]int64{fileRef("shop", ".env"): 100, fileRef("shop", "api/.env"): 100}
+	s.ask(t)
+	s.has(t, "the file that he meant", "shop/.env", "A=s3cret-1\n")
+	h.seal(t, "dev_box", fileRef("shop", "api/.env"), "DB=s3cret-2\nNEW=s3cret-n\n")
+	s.ask(t)
+	s.has(t, "a later one", "shop/api/.env", "DB=s3cret-here\nNEW=s3cret-n\n")
+	h.again[fileRef("shop", "api/.env")] = 200
+	s.ask(t)
+	s.has(t, "asked for once more", "shop/api/.env", "DB=s3cret-2\nNEW=s3cret-n\n")
+}
+
 // Run asks after a welcome and a change, once for many, and again by itself when the router did not answer.
 func TestRunAsks(t *testing.T) {
 	h := newHub()
@@ -931,6 +1147,42 @@ func TestRunAsks(t *testing.T) {
 	if n := asks(); n < 3 || n > 4 {
 		t.Errorf("%d asks after 51 changes", n)
 	}
+
+	// A router that keeps failing is asked after a pause that doubles each time.
+	h.mu.Lock()
+	h.asks, h.err = 0, contract.NewError(contract.CodeUnavailable, "restarting")
+	h.mu.Unlock()
+	s.Changed()
+	wait("the ask after a change", func() bool { return asks() == 1 })
+	for range 15 {
+		clock.tick()
+	}
+	clock.tick() // the last one is taken when the pass before it is over
+	if n := asks(); n != 5 {
+		t.Errorf("%d asks in 15 looks, want one each after 1, 2, 4 and 8", n)
+	}
+}
+
+// A wake-up can come late, when its ask went out with the one before. It ends no pause: a router that failed is asked again.
+func TestALateWakeUpEndsNoPause(t *testing.T) {
+	h := newHub()
+	s := newServer(t, h, "dev_box")
+	clock := &ticks{Clock: contract.SystemClock, c: make(chan time.Time)}
+	s.clock = clock
+	s.restart(s.d.Dir)
+	s.run(t)
+	h.set(func() { h.err = contract.NewError(contract.CodeUnavailable, "restarting") })
+	over(t, "the ask that fails", s.step())
+	s.wake <- struct{}{}
+	s.wake <- struct{}{} // when the first one was taken
+	for range 4 {
+		clock.tick()
+	}
+	h.set(func() {
+		if h.asks != 3 {
+			t.Errorf("%d asks in 3 looks, want one each after 1 and 2 more", h.asks)
+		}
+	})
 }
 
 // ticks is a clock whose ticker ticks when told to; tick returns when the tick was taken.

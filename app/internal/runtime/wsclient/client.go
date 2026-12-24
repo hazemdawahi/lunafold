@@ -38,7 +38,9 @@ type Config struct {
 	// OnReplaced runs when the socket is closed with 4409: another process connected as this
 	// device, and its hello ended the leases of this one (modes.md §2 Instances, CR-4).
 	OnReplaced func()
-	Clock      contract.Clock
+	// Outgoing is what goes out for a message that Call was given: itself, or a changed copy. nil: itself.
+	Outgoing func(msg contract.Message) contract.Message
+	Clock    contract.Clock
 	// Rand returns a number in [0, n); defaults to math/rand/v2.
 	Rand       func(n int64) int64
 	HTTPClient *http.Client
@@ -250,6 +252,9 @@ func (c *Client) kick() {
 // ack within AckTimeout the socket is closed with 4000 and the call returns unavailable; the
 // caller re-sends after the reconnect with a new id (stream.md §4.1).
 func (c *Client) Call(ctx context.Context, msg contract.Message) (json.RawMessage, error) {
+	if c.cfg.Outgoing != nil {
+		msg = c.cfg.Outgoing(msg)
+	}
 	select {
 	case c.sem <- struct{}{}:
 	case <-ctx.Done():

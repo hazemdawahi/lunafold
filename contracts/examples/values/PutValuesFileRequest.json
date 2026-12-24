@@ -3,6 +3,7 @@
   "root": "shop",
   "name": ".env",
   "names": ["CACHE_PREFIX", "DATABASE_URL", "MAIL_FROM"],
+  "edited": 1797431400000,
   "copies": [
     {
       "to": "dev_01m3f0e8y8fyaaajtar921sh8d",

@@ -27,11 +27,13 @@ import type { Db } from "../db.ts";
 import type { Devices, StoredDevice } from "../devices.ts";
 import { AGENT_NS, type FilesEngine } from "../files/engine.ts";
 import type { Projects } from "../files/projects.ts";
+import { inSubtree } from "../files/tree.ts";
 import type { Hub, OutMsg } from "../hub.ts";
 import type { Machine } from "../machine.ts";
 import type { Notify } from "../notify/notify.ts";
 import { asksFirst, checksYes, needsYes, noteYesAnswer, yesCovers } from "../owner-yes.ts";
 import { FolderTrustRecords } from "../trust.ts";
+import { sealsNow, type Values } from "../values.ts";
 import type { Warnings } from "../warnings.ts";
 import { Events } from "./events.ts";
 import { detailOf, leaseView, reportMode, SessionStore, stripQueue, summaryOf, type SessionRec } from "./model.ts";
@@ -45,6 +47,7 @@ export interface SessionsHost {
   readonly projects: Projects;
   readonly warnings: Warnings;
   readonly notify: Notify;
+  readonly values: Values;
   settings(): Settings;
   statusChanged(): void;
 }
@@ -360,13 +363,24 @@ export class Sessions {
   /** What a session or request that waits for its folder shows the owner; undefined for any other. */
   trustCard(s: SessionRec): TrustCard | undefined {
     const w = s.trustWait;
-    return w && this.waiting(s) ? this.trust.card(s.spaceId, s.cwd, s.agent, w.device, w.items, w.at) : undefined;
+    if (!w || !this.waiting(s)) return undefined;
+    const card = this.trust.card(s.spaceId, s.cwd, s.agent, w.device, w.items, w.at);
+    // Only a project that the session's folder is in: a machine asks for no other one under this session's name (values.md §5.6).
+    const root = card.groups.some((g) => g.group === "values") ? w.items.find((i) => i.root !== undefined && inSubtree(i.root, s.cwd))?.root : undefined;
+    if (root === undefined) return card;
+    const { host } = this;
+    const sealKey = host.devices.get(w.deviceId)?.sealKey ?? "";
+    const values = host.values.card(w.deviceId, sealKey, { spaceId: s.spaceId, root }, s.agent, (id) => sealsNow(host, id));
+    return values === undefined ? card : { ...card, values };
   }
 
-  /** After a record changed: every wait it covers ends, so one tap starts all that waited for the same files. */
-  settleTrust(spaceId: string, agent: string, at: number): void {
+  /**
+   * After a record changed: every wait it covers ends, so one tap starts all that waited for the same files. Those of
+   * another agent too, since an item of group `values` counts for each (D-782).
+   */
+  settleTrust(spaceId: string, at: number): void {
     for (const s of this.store.list()) {
-      const card = s.spaceId === spaceId && s.agent === agent ? this.trustCard(s) : undefined;
+      const card = s.spaceId === spaceId ? this.trustCard(s) : undefined;
       if (card === undefined || card.groups.length > 0) continue;
       this.endTrustWait(s, at);
       this.evaluate(s, at);
@@ -393,6 +407,7 @@ export class Sessions {
       updatedAt: r.updatedAt,
       spaceId: s.spaceId,
       cwd: s.cwd,
+      agent: s.agent,
       ...(trust === undefined ? {} : { trust }),
     };
   }

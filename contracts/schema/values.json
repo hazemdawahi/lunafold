@@ -6,7 +6,7 @@
     { "$ref": "#/$defs/ValuesView" }, { "$ref": "#/$defs/PutValuesFileRequest" }, { "$ref": "#/$defs/PutValuesFileResponse" },
     { "$ref": "#/$defs/MyValuesResponse" }, { "$ref": "#/$defs/MyValuesCopy" }, { "$ref": "#/$defs/ValuesYesOptionsRequest" },
     { "$ref": "#/$defs/ValuesYesOptionsResponse" }, { "$ref": "#/$defs/ValuesYes" }, { "$ref": "#/$defs/ValuesYesStatement" },
-    { "$ref": "#/$defs/SealVectors" }
+    { "$ref": "#/$defs/ValuesAgainRequest" }, { "$ref": "#/$defs/SealVectors" }
   ],
   "$defs": {
     "YesId": { "type": "string", "pattern": "^yes_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
@@ -57,7 +57,8 @@
       "required": ["names", "copies"],
       "properties": {
         "names": { "$ref": "#/$defs/ValueNames" },
-        "copies": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/SealedCopy" }, "description": "at most valueCopiesPerRequestMax; empty: only the names" }
+        "copies": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/SealedCopy" }, "description": "at most valueCopiesPerRequestMax; empty: only the names" },
+        "edited": { "$ref": "common.json#/$defs/TimestampMs", "description": "when the file got its present text on this computer (values.md §4.4); 0 gives way to every other one, and absent (an older computer) means when the router stored it" }
       },
       "unevaluatedProperties": false
     },
@@ -87,7 +88,8 @@
         "version": { "$ref": "#/$defs/CopyVersion" },
         "sealKey": { "anyOf": [ { "$ref": "#/$defs/SealKey" }, { "type": "null" } ], "description": "null: no bytes are kept for the machine's key any more, or the project moved, and the version goes on from here" },
         "by": { "$ref": "common.json#/$defs/DeviceId" },
-        "at": { "$ref": "common.json#/$defs/TimestampMs" }
+        "at": { "$ref": "common.json#/$defs/TimestampMs" },
+        "edited": { "$ref": "common.json#/$defs/TimestampMs", "description": "that of the request that brought it" }
       },
       "unevaluatedProperties": false
     },
@@ -107,14 +109,45 @@
       "required": ["files", "yeses"],
       "properties": {
         "files": { "type": "array", "items": { "$ref": "#/$defs/ValuesFile" } },
-        "yeses": { "type": "array", "items": { "$ref": "#/$defs/ValuesYes" } }
+        "yeses": { "type": "array", "items": { "$ref": "#/$defs/ValuesYes" } },
+        "now": { "$ref": "common.json#/$defs/TimestampMs", "description": "the router's clock, by which a computer puts the times of its files right (§4.4)" }
       },
       "unevaluatedProperties": false
     },
     "MyValuesFile": {
       "$ref": "#/$defs/FilePlace",
       "required": ["version"],
-      "properties": { "version": { "$ref": "#/$defs/CopyVersion" } },
+      "properties": {
+        "version": { "$ref": "#/$defs/CopyVersion" },
+        "again": { "$ref": "common.json#/$defs/TimestampMs", "description": "when the owner asked for the computer's values in place of the machine's own ones; a machine does it once for each time" }
+      },
+      "unevaluatedProperties": false
+    },
+    "ValuesAsk": {
+      "description": "a project with values that the owner has not decided for this machine (values.md §6.1): numbers, never a name",
+      "$ref": "#/$defs/ProjectPlace",
+      "required": ["files", "names"],
+      "properties": {
+        "files": { "type": "integer", "minimum": 1, "description": "files with at least one name" },
+        "names": { "type": "integer", "minimum": 1, "description": "the names in them" }
+      },
+      "unevaluatedProperties": false
+    },
+    "ValuesWait": {
+      "description": "a project whose values the machine may have and that are not all sealed for it (values.md §6.5)",
+      "$ref": "#/$defs/ProjectPlace",
+      "required": ["files", "soon"],
+      "properties": {
+        "files": { "type": "integer", "minimum": 1, "description": "files without a copy for the machine's present key" },
+        "soon": { "type": "boolean", "description": "the computer that sent their names is connected" }
+      },
+      "unevaluatedProperties": false
+    },
+    "ValuesAgainRequest": {
+      "description": "POST /v1/values/again (values.md §6.6)",
+      "$ref": "#/$defs/ProjectPlace",
+      "required": ["deviceId"],
+      "properties": { "deviceId": { "$ref": "common.json#/$defs/DeviceId" } },
       "unevaluatedProperties": false
     },
     "MyValuesCopy": {
@@ -129,7 +162,9 @@
       "properties": {
         "files": { "type": "array", "items": { "$ref": "#/$defs/MyValuesFile" }, "description": "the copies for this machine that a yes covers" },
         "ended": { "type": "array", "items": { "$ref": "#/$defs/ValuesFileRef" }, "description": "the files whose yes the owner took back, or whose project moved away" },
-        "yeses": { "type": "array", "items": { "$ref": "#/$defs/ValuesYes" }, "description": "the yeses that cover files" }
+        "yeses": { "type": "array", "items": { "$ref": "#/$defs/ValuesYes" }, "description": "the yeses that cover files" },
+        "asks": { "type": "array", "items": { "$ref": "#/$defs/ValuesAsk" }, "description": "projects that the owner has not decided for this machine; absent from an older router" },
+        "waiting": { "type": "array", "items": { "$ref": "#/$defs/ValuesWait" }, "description": "projects of which a yes covers files without a copy for the machine's present key; none of them is in asks" }
       },
       "unevaluatedProperties": false
     },

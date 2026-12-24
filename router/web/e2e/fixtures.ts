@@ -47,7 +47,9 @@ export interface MockClient {
   /** A passkey of this name is older than the one this browser signs in with: the router asks it for the yes. */
   olderPasskey(name: string): Promise<void>;
   /** D-344: a folder of the first space whose own files can run commands: a new session there waits for trust. */
-  folderCommands(cwd: string, card: { groups: unknown[]; changes: unknown[] } | null): Promise<void>;
+  folderCommands(cwd: string, card: { groups: unknown[]; changes: unknown[]; values?: unknown } | null): Promise<void>;
+  /** The files with values that the hub knows from now on, and the yeses that were given before this test (mock/values.ts). */
+  values(given: { files?: unknown[]; yeses?: Array<{ project: { spaceId: string; root: string } | null; deviceId: string | null }> }): Promise<void>;
   /**
    * A whole workspace in place of the seed (mock/home.ts, ids `SCENE`): "busy" has something of every kind that needs
    * the owner, three projects, two computers and two servers; in "quiet" nothing needs him; "first" has no session. "setup" is
@@ -126,6 +128,7 @@ function mockClient(request: APIRequestContext, baseURL: string): MockClient {
     ownerYes: async (refusedBy) => void (await post("owner-yes", { refusedBy })),
     olderPasskey: async (name) => void (await post("older-passkey", { name })),
     folderCommands: async (cwd, card) => void (await post("folder-commands", { cwd, card })),
+    values: async (given) => void (await post("values", given)),
     home: async (scene = "busy") => void (await post("home", { scene })),
     useCode: async () => void (await post("use-code")),
     status: async (patch) => void (await post("status", patch)),

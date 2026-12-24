@@ -89,7 +89,20 @@ export async function ownMachine(ctx: Ctx): Promise<void> {
   state.own = { ...own, image, onlineAt: undefined };
   state.done.machineSecrets = io.clock.now();
   await persist(ctx);
-  if (await waitOnline(ctx, replaced, enrollment.expiresAt)) io.out.success("Own machine installed and online.");
+  if (await waitOnline(ctx, replaced, enrollment.expiresAt)) await isOnline(ctx, "Own machine installed and online.");
+}
+
+/**
+ * Says so, and has this computer read the server's key over the SSH that just worked: it then seals the owner's .env
+ * values for a key that the router had no part in (values.md §3.3). Without it the owner's yes vouches for the key, so
+ * a failure stops nothing.
+ */
+async function isOnline(ctx: Ctx, says: string): Promise<void> {
+  const { io, state, paths } = ctx;
+  io.out.success(says);
+  const { mode, host } = need(state.own, "own machine settings");
+  if (mode !== "ssh" || host === undefined || (await io.lunafold.valuesTrust(paths.bin, host))) return;
+  io.out.info(`This computer could not read the key of ${serverName(host)}, which it seals your .env values for. To try again: \`lunafold values trust --ssh ${host}\`.`);
 }
 
 /** machine.md §6 upgrade: install.sh again with only `--image`; no secret travels. */
@@ -99,7 +112,7 @@ async function upgradeOwnMachine(ctx: Ctx): Promise<void> {
   const image = machineImage(ctx);
   if (own.image === image) {
     // Installed or updated by a run that did not see it come online: look again (D-339).
-    if (own.onlineAt === undefined && (await waitOnline(ctx, false))) io.out.success("Own machine online.");
+    if (own.onlineAt === undefined && (await waitOnline(ctx, false))) await isOnline(ctx, "Own machine online.");
     return;
   }
   const inst = await installer(ctx);
@@ -115,7 +128,7 @@ async function upgradeOwnMachine(ctx: Ctx): Promise<void> {
   }
   state.own = { ...own, image, onlineAt: undefined };
   await persist(ctx);
-  if (await waitOnline(ctx, true)) io.out.success(`Own machine updated to ${image} and online.`);
+  if (await waitOnline(ctx, true)) await isOnline(ctx, `Own machine updated to ${image} and online.`);
 }
 
 /** How often setup asks the router while it waits for the machine. */

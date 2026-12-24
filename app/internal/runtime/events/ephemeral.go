@@ -11,6 +11,9 @@ import (
 // maxBuffered bounds the ephemeral buffer of one session; older events are dropped first.
 const maxBuffered = 2000
 
+// maxOpen bounds the messages of one session whose end waits (pieces): an older one is over.
+const maxOpen = 8
+
 type ephBuf struct {
 	epoch  int64
 	events []contract.EphemeralEvent
@@ -158,7 +161,7 @@ func (s *Sink) Flush() {
 	slices.Sort(sids)
 	for _, sid := range sids {
 		b := s.eph[sid]
-		evs := coalesce(b.events)
+		evs, open := s.pieces(coalesce(b.events))
 		base := 256 + len(sid)
 		size, i := base, 0
 		var batch []contract.EphemeralEvent
@@ -178,7 +181,7 @@ func (s *Sink) Flush() {
 			ev.N = s.n[sid]
 			batch = append(batch, ev)
 		}
-		if rest := evs[i:]; len(rest) == 0 {
+		if rest := append(evs[i:], open...); len(rest) == 0 {
 			delete(s.eph, sid)
 		} else {
 			b.events = rest
@@ -216,6 +219,47 @@ func (s *Sink) redactUpdate(u contract.AcpSessionUpdate) contract.AcpSessionUpda
 	return out
 }
 
+// pieces redacts the joined text of the updates, since an agent writes a value in pieces that say nothing one by one. An end
+// that could be the beginning of a value is in open: it waits for the next text of its message, whatever comes in between,
+// and what the reply's canonical event says does not wait for it.
+func (s *Sink) pieces(evs []contract.EphemeralEvent) (ready, open []contract.EphemeralEvent) {
+	r := s.cfg.Redact
+	if r == nil || r.Text == nil || r.Open == nil {
+		return evs, nil
+	}
+	ready = evs[:0]
+	for _, ev := range evs {
+		c, ok := textChunk(ev.Update)
+		if !ok {
+			ready = append(ready, ev)
+			continue
+		}
+		text := c.Content.Text
+		for i, end := range open {
+			if w, _ := textChunk(end.Update); w.SessionUpdate == c.SessionUpdate && w.MessageID == c.MessageID {
+				text, open = w.Content.Text+text, slices.Delete(open, i, i+1)
+				break
+			}
+		}
+		text = r.Text(text)
+		if n := r.Open(text); n > 0 {
+			end := ev
+			end.Update, _ = withText(ev.Update, text[len(text)-n:]) // never fails for a chunk that was read
+			if open, text = append(open, end), text[:len(text)-n]; len(open) > maxOpen {
+				open = open[1:]
+			}
+		}
+		if text == "" {
+			continue
+		}
+		if text != c.Content.Text {
+			ev.Update, _ = withText(ev.Update, text)
+		}
+		ready = append(ready, ev)
+	}
+	return ready, open
+}
+
 func updateKind(u contract.AcpSessionUpdate) string {
 	var v struct {
 		SessionUpdate string `json:"sessionUpdate"`
@@ -238,13 +282,10 @@ func coalesce(in []contract.EphemeralEvent) []contract.EphemeralEvent {
 	out := make([]contract.EphemeralEvent, 0, len(in))
 	var prev *chunk
 	for _, ev := range in {
-		var c chunk
-		isText := json.Unmarshal(ev.Update, &c) == nil && c.Content.Type == "text" &&
-			(c.SessionUpdate == "agent_message_chunk" || c.SessionUpdate == "agent_thought_chunk" || c.SessionUpdate == "compaction_summary_chunk" ||
-				c.SessionUpdate == contract.TerminalMessageChunk)
+		c, isText := textChunk(ev.Update)
 		if isText && prev != nil && prev.SessionUpdate == c.SessionUpdate && prev.MessageID == c.MessageID {
 			last := &out[len(out)-1]
-			if merged, ok := appendText(last.Update, c.Content.Text); ok {
+			if merged, ok := withText(last.Update, prev.Content.Text+c.Content.Text); ok {
 				last.Update = merged
 				last.TS = ev.TS
 				prev.Content.Text += c.Content.Text
@@ -262,7 +303,16 @@ func coalesce(in []contract.EphemeralEvent) []contract.EphemeralEvent {
 	return out
 }
 
-func appendText(u contract.AcpSessionUpdate, more string) (contract.AcpSessionUpdate, bool) {
+// textChunk is u as a chunk of text that joins with the one before it.
+func textChunk(u contract.AcpSessionUpdate) (c chunk, ok bool) {
+	ok = json.Unmarshal(u, &c) == nil && c.Content.Type == "text" &&
+		(c.SessionUpdate == "agent_message_chunk" || c.SessionUpdate == "agent_thought_chunk" || c.SessionUpdate == "compaction_summary_chunk" ||
+			c.SessionUpdate == contract.TerminalMessageChunk)
+	return c, ok
+}
+
+// withText is a chunk with another text.
+func withText(u contract.AcpSessionUpdate, text string) (contract.AcpSessionUpdate, bool) {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(u, &m) != nil {
 		return nil, false
@@ -271,11 +321,7 @@ func appendText(u contract.AcpSessionUpdate, more string) (contract.AcpSessionUp
 	if json.Unmarshal(m["content"], &content) != nil {
 		return nil, false
 	}
-	var text string
-	if json.Unmarshal(content["text"], &text) != nil {
-		return nil, false
-	}
-	raw, err := contract.Marshal(text + more)
+	raw, err := contract.Marshal(text)
 	if err != nil {
 		return nil, false
 	}

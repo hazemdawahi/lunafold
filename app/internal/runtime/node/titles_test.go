@@ -1,0 +1,71 @@
+package node
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/fakews"
+)
+
+// stream.md §8.7: a session's title is often the owner's first words. The sessions of this disk, the agent's own title and a
+// terminal's session leave without this device's secrets, and the parts that sent them keep what they had.
+func TestTitlesLeaveWithoutSecrets(t *testing.T) {
+	const value = "s3cret-value-1"
+	title := "Why does " + value + " answer 401?"
+	want := "Why does " + agentstate.SecretToken(value) + " answer 401?"
+	reg := func(id string) contract.SessionRegistration {
+		return contract.SessionRegistration{SessionID: id, Agent: "claude", SpaceID: "spc_1", Kind: contract.RunnerACP, StateSync: contract.StateSyncMetadata, UpdatedAt: 1, Title: &title}
+	}
+	var hooks contract.RouterClient
+	n, p := newNode(t, func(c *Config) {
+		c.Secrets, c.Components.Tokenizer = []string{value}, realTokenizer
+		c.Components.Hooks = func(d HookDeps) (HookHandler, error) { hooks = d.Router; return nil, nil }
+	})
+	p.agent.Regs = []contract.SessionRegistration{reg("on-the-disk")}
+	run(t, n)
+	waitWelcomed(t, n)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	state := contract.SessionStateMsg{SessionID: "s", Epoch: 1, State: contract.HolderIdle, Snapshot: &contract.SessionSnapshot{Title: contract.Some(title)}}
+	if err := n.Events.State(ctx, state); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hooks.Call(ctx, &contract.SessionRegisterMsg{Session: reg("in-a-terminal")}); err != nil {
+		t.Fatal(err)
+	}
+	titles := func() (out []string) {
+		for _, m := range fakews.OfType[*contract.SessionRegisterMsg](p.router) {
+			out = append(out, m.Session.SessionID+": "+*m.Session.Title)
+		}
+		for _, m := range fakews.OfType[*contract.SessionStateMsg](p.router) {
+			text, _ := m.Snapshot.Title.Get()
+			out = append(out, m.SessionID+": "+text)
+		}
+		return out
+	}
+	if !p.router.WaitFor(5*time.Second, func([]contract.Message) bool { return len(titles()) >= 3 }) {
+		t.Fatalf("the router got %q", titles())
+	}
+	seen := map[string]bool{}
+	for _, got := range titles() {
+		id, text, _ := strings.Cut(got, ": ")
+		if seen[id] = true; text != want {
+			t.Errorf("the title of %s is %q", id, text)
+		}
+	}
+	if len(seen) != 3 {
+		t.Errorf("titles of %v", seen)
+	}
+	raw, err := json.Marshal(p.router.Received())
+	if err != nil || strings.Contains(string(raw), value) {
+		t.Errorf("the value left this device: %v %.300s", err, raw)
+	}
+	if kept, _ := state.Snapshot.Title.Get(); kept != title || !strings.Contains(title, value) {
+		t.Errorf("the sender's own title became %q", kept)
+	}
+}

@@ -453,7 +453,7 @@ func TestErrorsHoldNoValue(t *testing.T) {
 	p, _ := openPath(space, "p")
 	defer p.Close()
 	_, err1 := gitDir(space, p, "p")
-	_, _, err2 := readFile(p, ".env", 10)
+	_, _, _, err2 := readFile(p, ".env", 10)
 	_, _, err3 := Make([]byte("A=topsecret"), []string{"A=topsecret"}, true)
 	for _, err := range []error{err1, err2, err3} {
 		if err != nil && strings.Contains(err.Error(), "topsecret") {

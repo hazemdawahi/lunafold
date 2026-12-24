@@ -77,6 +77,12 @@ export interface AddIo {
    * the agent can work there.
    */
   login(agent: string, address: string, socket: string | null): Promise<boolean>;
+  /**
+   * `lunafold values trust --ssh <address>`, through the connection of `socket`: this computer reads the server's key over
+   * SSH, to seal environment values for it. It never fails and says nothing: without it the owner's own yes vouches for
+   * the key.
+   */
+  trust(address: string, socket: string | null): Promise<void>;
   record: { read(): Promise<ServerRecord>; write(record: ServerRecord): Promise<void> };
   /** Setup's lock; null while another setup has it. */
   lock(): Promise<(() => Promise<void>) | null>;
@@ -143,6 +149,8 @@ export function nodeAddIo(setup: AddSetup, screen: AddScreen): AddIo {
     }
   }
 
+  /** For a program that opens SSH itself: it uses the add's connection, so a password is asked for once. */
+  const sharing = (socket: string | null) => ({ ...childEnv(env), ...(socket !== null && { LUNAFOLD_SSH_SOCKET: socket }) });
   return {
     ...screen,
     interrupted,
@@ -169,9 +177,12 @@ export function nodeAddIo(setup: AddSetup, screen: AddScreen): AddIo {
     code: (name, address) => ask<EnrollmentCodeResponse>(["add", "--code", "--name", name, "--address", address], (a) => typeof a.code === "string"),
     stopped: (addId) => ask(["add", "--stopped", addId], () => true),
     async login(agent, address, socket) {
-      const environment = { ...childEnv(env), ...(socket !== null && { LUNAFOLD_SSH_SOCKET: socket }) };
-      return (await exec.run(program, ["agent", "login", agent, "--on", address, "--if-needed"], { inherit: true, env: environment })).code === 0;
+      return (await exec.run(program, ["agent", "login", agent, "--on", address, "--if-needed"], { inherit: true, env: sharing(socket) })).code === 0;
     },
+    trust: (address, socket) => exec.run(program, ["values", "trust", "--ssh", address], { timeoutMs: 2 * DEFAULTS.setupHttpTimeoutMs, env: sharing(socket) }).then(
+      () => undefined,
+      () => undefined,
+    ),
     record: {
       async read() {
         const { machine, own, credential, done } = await readState();

@@ -37,12 +37,15 @@ const (
 	// TrustInstructions is a file of standing instructions, such as CLAUDE.md, which the second model of Auto mode reads as
 	// the owner's word: listed only for a session picked for that mode; its name is the file's.
 	TrustInstructions TrustGroup = "instructions"
+	// TrustValues is the values of the project's environment files that this machine could have and the owner has not
+	// decided (values.md §5.6); its name says how many, such as "6 values in 2 files". Only a machine lists it.
+	TrustValues TrustGroup = "values"
 	// TrustMore is the items past TrustItemsMax, folded into one; its name is their count.
 	TrustMore TrustGroup = "more"
 )
 
 // TrustGroups are the groups in the order a card names them (stream.json TrustGroup).
-var TrustGroups = []TrustGroup{TrustHooks, TrustMCP, TrustHelpers, TrustEnv, TrustSkills, TrustAgents, TrustPlugins, TrustApprovals, TrustInstructions, TrustMore}
+var TrustGroups = []TrustGroup{TrustHooks, TrustMCP, TrustHelpers, TrustEnv, TrustSkills, TrustAgents, TrustPlugins, TrustApprovals, TrustInstructions, TrustValues, TrustMore}
 
 // TrustNoticeTitle is the title of the canonical notice a holder sends when a reply it continues after a move runs
 // commands of its folder that the router's records do not hold (stream.md §8.4, D-345).
@@ -55,6 +58,8 @@ type TrustItem struct {
 	// Digest is SHA-256 of the group, the folder that holds it, the full name and the item's value (TrustDigest), in
 	// lowercase hex.
 	Digest string `json:"digest"`
+	// Root is the project's folder in the space, "" for the space's own, of an item of group values; nil for every other.
+	Root *string `json:"root,omitempty"`
 }
 
 // FolderTrust is what a device lists for a session folder (AgentAdapter.FolderTrust): the items, and whether the agent
@@ -83,6 +88,22 @@ type TrustCard struct {
 	ListedAt int64             `json:"listedAt"`
 	Groups   []TrustCardGroup  `json:"groups"`
 	Changes  []TrustCardChange `json:"changes"`
+	// Values is what a yes to the project's values is about, while the list has an item of group values (values.md §5.6).
+	Values *TrustCardValues `json:"values,omitempty"`
+}
+
+// TrustCardValues are the project and the machine of a yes to values, and what the card says about it.
+type TrustCardValues struct {
+	DeviceID string `json:"deviceId"`
+	Root     string `json:"root"`
+	Files    int64  `json:"files"`
+	Names    int64  `json:"names"`
+	// Ready: each file has a copy for the machine's present key, or the computer that sent its names is connected and can
+	// seal one now. False: the values come once that computer is awake.
+	Ready bool `json:"ready"`
+	// SignIns are the names in the files that the session's agent itself signs in with (secretEnv of its profile): the
+	// agent could use such a key, and somebody pays for it.
+	SignIns []string `json:"signIns"`
 }
 
 // TrustFolderRequest is POST /v1/session-requests/{requestId}/trust and POST /v1/sessions/{id}/trust.
@@ -145,6 +166,25 @@ func NewFolderTrust(items []TrustItem, agentTrusted bool) FolderTrust {
 		out = append(out[:TrustItemsMax-1:TrustItemsMax-1], TrustItem{Group: TrustMore, Name: n, Digest: TrustDigest(TrustMore, "", n, digests)})
 	}
 	return FolderTrust{Items: out, AgentTrusted: agentTrusted}
+}
+
+// With is the list with more items, for a list that a machine adds to (values.md §5.6): they come first. When that is over
+// TrustItemsMax, the last ones and an item of group more become one again, since the router cuts what is past the limit.
+func (ft FolderTrust) With(more ...TrustItem) FolderTrust {
+	items := slices.Concat(more, ft.Items)
+	if len(items) > TrustItemsMax {
+		rest, n, digests := items[TrustItemsMax-1:], 0, []string{}
+		for _, it := range rest {
+			c := 1
+			if it.Group == TrustMore {
+				_, _ = fmt.Sscan(it.Name, &c)
+			}
+			n, digests = n+c, append(digests, it.Digest)
+		}
+		name := fmt.Sprint(n)
+		items = append(items[:TrustItemsMax-1:TrustItemsMax-1], TrustItem{Group: TrustMore, Name: name, Digest: TrustDigest(TrustMore, "", name, digests)})
+	}
+	return FolderTrust{Items: items, AgentTrusted: ft.AgentTrusted}
 }
 
 // cutName is a name as it is shown. A folder's files choose it, and it stands between the words of Lunafold: one that could end
@@ -216,6 +256,10 @@ func TrustSummary(items []TrustItem) string {
 		}
 		if g == TrustMore {
 			parts = append(parts, fmt.Sprintf("%d more", count))
+			continue
+		}
+		if g == TrustValues { // the name has its own count
+			parts = append(parts, names...)
 			continue
 		}
 		word := trustWords[g][1]

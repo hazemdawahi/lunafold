@@ -29,18 +29,22 @@ const (
 	flagUV      = 0x04 // user verified
 )
 
-// check verifies a yes with the passkeys of rec (auth.md §4.5): the statement's one form and its deployment, and that the
-// passkey it names signed its hash on a page of host, after it verified the owner. The statement comes back with an error
-// too, once it was read.
+// check verifies a yes to modes with the passkeys of rec (auth.md §4.5): the statement's one form, and signed. The
+// statement comes back with an error too, once it was read.
 func (rec *record) check(y contract.OwnerYes, host string) (contract.OwnerYesStatement, error) {
 	s, err := contract.ParseOwnerYesStatement(y.Statement)
 	if err != nil {
 		return s, err
 	}
-	if s.DeploymentID != rec.DeploymentID {
-		return s, errors.New("it is for another deployment")
+	return s, rec.signed(y, s.DeploymentID, s.PasskeyID, host)
+}
+
+// signed checks that a statement of the owner is for this deployment, and that the passkey it names, one of rec's, signed it.
+func (rec *record) signed(y contract.OwnerYes, deploymentID, passkeyID, host string) error {
+	if deploymentID != rec.DeploymentID {
+		return errors.New("it is for another deployment")
 	}
-	return s, signed(y, s.PasskeyID, rec.Passkeys, host)
+	return signed(y, passkeyID, rec.Passkeys, host)
 }
 
 // signed checks that the passkey passkeyID of keys signed the hash of y's statement on a page of host, after it verified

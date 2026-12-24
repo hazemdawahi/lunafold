@@ -213,7 +213,7 @@ func (s *Sync) materializeFile(ctx context.Context, e contract.Entry, dp string)
 			return materializeErr(dp, err)
 		}
 	} else {
-		if tokenizedPath(e.Path) || IsToolResult(e.Path) {
+		if tokenizedPath(e.Path) || secretsOnly(e.Path) {
 			if data, err = s.tok.DetokenizeFile(e.Path, data); err != nil {
 				return err
 			}

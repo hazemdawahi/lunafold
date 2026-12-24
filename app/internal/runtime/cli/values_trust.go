@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"regexp"
 	"strings"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/owner"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/runner"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
 )
@@ -34,7 +36,15 @@ func (e *Env) valuesComputer(ctx context.Context) (*values.Computer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &values.Computer{API: api, Dir: e.paths().Root, DeploymentID: cfg.DeploymentID, DeviceID: cfg.DeviceID, Now: e.Now}, nil
+	rec := owner.Open(e.paths().StateDir, cfg.RouterURL, "", slog.New(slog.DiscardHandler)) // only read here
+	check := func(y contract.ValuesYes) error {
+		s, err := contract.ParseValuesYesStatement(y.Statement)
+		if err != nil {
+			return err
+		}
+		return rec.Check(y.Statement, s.PasskeyID, y.ClientDataJSON, y.AuthenticatorData, y.Signature)
+	}
+	return &values.Computer{API: api, Dir: e.paths().Root, DeploymentID: cfg.DeploymentID, DeviceID: cfg.DeviceID, Now: e.Now, Check: check}, nil
 }
 
 // runValuesTrust is `lunafold values trust --ssh [user@]host [--name container]` (values.md §3.3): the server says over the

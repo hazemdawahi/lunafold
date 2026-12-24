@@ -35,6 +35,7 @@ const PLACES: Record<string, Partial<Record<(typeof WARNING_CODES)[number], stri
     machine_setup_slow: "The server is still setting up",
     trees_not_persistent: "The server could not keep its files on its own disk",
     start_key_failed: "Your phone cannot start build-box by itself any more",
+    values_not_written: "The values of shop/.env are not on build-box",
     unsafe_path: "shop/CON is not on build-box: another file there has the same name",
     config_files_skipped: "12 files of your Claude Code setup do not sync",
     claude_version_skew: "Claude Code has another version here than on your other machines",

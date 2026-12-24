@@ -49,8 +49,9 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `state/power.json` | A3 | The servers this laptop may stop and start with a provider's own tool: ids, the tool's path, the name of its sign-in; never a credential (power.md §5.2). Nothing writes it yet. |
 | `state/power-orders.json` | A3 | The orders for servers that this laptop got in the last `powerOrderKeptMs` (0600): each id, when it came and its answer; never a key (power.md §10.2). Nothing writes it yet. |
 | `state/owner.json` | A3 | The owner's passkeys (public keys) that this device trusts, and his yes to Auto mode and Bypass permissions (auth.md §4.5). A machine keeps it as `/data/state/owner.json`. Read again at every `welcome`. |
-| `state/values.json` | A3 | What `lunafold values send` last sent or saw: places, versions, hashes and the machines' public keys, never a value, and the projects that were ever sent (values.md §4.4). Losing it only makes the computer look again. |
-| `seal-keys.json` | A3 | The keys this computer seals environment files for: public halves, pinned by `lunafold values trust` (values.md §3.3). |
+| `state/values.json` | A3 | What this computer last sent or saw of environment files: places, versions, hashes and the machines' public keys, never a value, and the projects that were ever sent (values.md §4.4). The daemon and `lunafold values send` write it, one at a time. Losing it only makes the computer look again. |
+| `state/values.lock`, `state/seal-keys.lock` | A3 | Empty: a process holds an exclusive `flock` on the first while it reads environment files and changes `state/values.json`, and on the second while it changes `seal-keys.json` (values.md §3.3, §4.5). |
+| `seal-keys.json` | A3 | The machines' keys that this computer read over SSH: public halves, pinned by `lunafold values trust`, which setup runs too, and the ids of the machines that were removed (values.md §3.3). A pinned key counts more than one that a yes names. |
 | `logs/daemon.log` | A3 | JSON lines, rotated at `logMaxBytes`, `logFilesKept` files kept. Every part of the daemon logs here under its `component` (`router`, `leases`, `events`, `engine`, `claude`, `control`, `power`), since D-324 also the file sync (`sync`, with the space's `namespace`) and the agent state sync (`agentstate`). No file path at `info` or above (machine.md §1.8). |
 | `bin/lunafold` (0755) | C2 | The laptop binary from GitHub Releases (architecture.md §4.2); dev mode builds it from the repo. |
 | `agents/claude-agent-acp/<claudeAgentAcpVersion>/` (0755) | C2 | Claude's ACP adapter, which the daemon starts; setup installs it from the pinned lockfile (agents.md §2.1). |
@@ -969,6 +970,13 @@ the value is the same on both plans.
 | agents | `agentNamesMaxBytes` | 4194304 | | L | A2 | a device reads at most this much of the file in which an agent keeps its sessions' names, from the end, where the newest are (agents.md §8.5) |
 | agents | `codexTrustMaxBytes` | 16777216 | | L | A2 | what the files of one folder trust list of Codex's may have together; past it nothing starts (agents.md §8.9) |
 | agents | `trustParseMaxBytes` | 134217728 | | L | A2 | the memory that reading one `config.toml` of a project may take, counted from its marks before it is parsed; past it the file is one item (agents.md §8.9) |
+| values | `valuesReadyWaitMs` | 10000 | | L | A3 | the longest that a machine asks for a project's values and waits for them before an agent starts (values.md §6.5) |
+| values | `valuesLookIntervalMs` | 15000 | | L | A3 | how often a computer asks its disk for the size and time of the environment files it knows (values.md §4.5) |
+| values | `valuesForgetAfterMs` | 86400000 | | L | A3 | how long a project's folder is gone before its computer lets the router forget its environment files (values.md §4.6) |
+| values | `valuesLockPollMs` | 50 | | L | A3 | how often a process asks for a lock on the values' files that another one holds (values.md §4.5) |
+| values | `valueSecretMinBytes` | 8 | | L | A3 | a shorter value stays in chats as it is; also the shortest run of letters and digits that makes a value look like a secret (values.md §6.7) |
+| values | `valueSecretPlainMinBytes` | 16 | | L | A3 | a word of lower case letters, and a value whose name does not say that it is a secret, is replaced in chats from this length on (values.md §6.7) |
+| values | `valueSecretLineMinBytes` | 24 | | L | A3 | one line of a value on several lines is replaced in chats from this length on; also the shortest base64 text that starts with `/` and is no path (values.md §6.7) |
 | laptop | `controlBodyMaxBytes` | 16777216 | | L | A3 | control socket request body (§3); larger → `413 too_large` (hooks fail open) |
 | laptop | `wrapperBringBackPollMs` | 1000 | | L | A3 | after a bring-back, `lunafold claude` polls the session's lease at this interval |
 | laptop | `wrapperBringBackWaitMs` | 120000 | | L | A3 | then gives up and reports the session still on the machine; no limit while the switch waits for the cloud machine's reply to end (`switchAtTurnEnd`, D-129): the wait counts from that reply's end |

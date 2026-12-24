@@ -340,7 +340,7 @@ describe("the words of a session", () => {
       ["Waiting", "Studio MacBook is asleep. This session waits.", null],
       ["Needs you", "Today's limit on servers is used up.", "Change the limit"],
       ["Needs you", "build-box did not start.", "Retry"],
-      ["Needs you", "This folder has commands of its own. Claude waits until you trust them.", null],
+      ["Needs you", "This folder needs your yes. Claude waits for it.", null],
       ["Error", "Claude crashed on build-box and could not restart.", "Retry"],
     ]);
   });

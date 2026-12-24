@@ -25,6 +25,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/power"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/secrets"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/wsclient"
 )
 
@@ -73,6 +74,7 @@ type Daemon struct {
 	netSwitch *testNet // test hooks only
 
 	watch   *broadcaster
+	values  *values.Watch
 	stopReq chan string
 	stopped sync.Once
 
@@ -176,6 +178,7 @@ func (d *Daemon) build() error {
 		caps = append(caps, contract.CapabilitySleepEvents)
 	}
 	caps = append(caps, contract.CapabilityAgentMode, contract.CapabilityOwnerYes)
+	d.makeValues(clock)
 	n, err := node.New(node.Config{Role: contract.DeviceLaptop, Version: o.Version, RouterURL: c.RouterURL, Components: o.Components,
 		DeviceID: c.DeviceID, Token: d.currentToken, OnUnauthorized: d.reloadToken, Secrets: []string{d.token},
 		StateDir: o.Paths.StateDir, AgentLogDir: filepath.Join(o.Paths.LogDir, "agents"), Executable: exe, ConfigDir: cfgDir,
@@ -184,6 +187,8 @@ func (d *Daemon) build() error {
 		RemoteModes: func() []string { return config.RemoteModes(d.modes()) },
 		OwnerModes:  func() []string { return config.OwnerModes(d.modes()) },
 		Overrides:   overrides(c), Clock: clock, Logger: d.log,
+		OnSettings: func(contract.Settings, contract.Caps) { d.values.Changed() }, OnValuesChanged: d.values.Changed,
+		Values:     engine.Values{Send: d.values.Flush},
 		HTTPClient: httpClient, OwnerIdle: ownerIdle, Timing: timing, TuneWS: o.TuneWS})
 	if err != nil {
 		return err
@@ -192,6 +197,7 @@ func (d *Daemon) build() error {
 		return fmt.Errorf("daemon: %w", err)
 	}
 	d.Node = n
+	d.joinValues()
 	n.Engine.AttachPower(d.Hub)
 	d.watch = newBroadcaster()
 	n.Engine.OnStatusChange(d.watch.notify)
@@ -227,6 +233,8 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	}
 	srvDone := make(chan error, 1)
 	go func() { srvDone <- srv.Serve(runCtx, ln) }()
+	valuesDone := make(chan struct{})
+	go func() { defer close(valuesDone); d.values.Run(runCtx) }()
 	nodeDone := make(chan error, 1)
 	go func() { nodeDone <- d.Node.Run(runCtx) }()
 	if err := d.Node.StartSync(runCtx); err != nil {
@@ -253,6 +261,7 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 		<-nodeDone
 	}
 	<-srvDone
+	<-valuesDone
 	return nil
 }
 

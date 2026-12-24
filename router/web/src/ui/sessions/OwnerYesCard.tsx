@@ -3,11 +3,11 @@ import { authApi } from "../../api/routes.ts";
 import { createOwnerYes } from "../../auth/passkeys.ts";
 import { completeStepUp, type OwnerYesAsk } from "../../auth/stepUp.ts";
 import { unlockName } from "../../auth/unlock.ts";
-import { RemoteText } from "../../render/remoteText.tsx";
 import { BYPASS, modeLabel } from "../../state/agentMode.ts";
 import { app, noteOwnerYes, noteStepUp, saveStartMode } from "../../state/app.ts";
 import { ActionButton, Button, Checkbox, Modal, ModalActions, reportError } from "../kit.tsx";
 import { QUIET_TEXT } from "../shared/Rack.tsx";
+import { LostPasskey, OtherPasskey } from "../shared/ValuesYes.tsx";
 import { ModeMark } from "./modeLook.tsx";
 
 /**
@@ -65,20 +65,9 @@ export function OwnerYesCard({ mode, newSessions }: OwnerYesAsk) {
     >
       <div data-slot="owner-yes-note" className="type-read text-pretty">
         <p>
-          {other === null ? (
-            `Confirm once with ${unlockName()}.`
-          ) : (
-            <>
-              Confirm once with “<RemoteText text={other} />”, which you signed in with first. Do it there, or scan the code that shows here.
-            </>
-          )}{" "}
-          After that, Auto mode and Bypass permissions are one tap on every machine.
+          {other === null ? `Confirm once with ${unlockName()}.` : <OtherPasskey name={other} />} After that, Auto mode and Bypass permissions are one tap on every machine.
         </p>
-        {other === null ? null : (
-          <p className={`mt-2 ${QUIET_TEXT}`}>
-            No longer have it? Run <code>npx lunafold init --recover</code> on your computer. It signs out every machine and browser.
-          </p>
-        )}
+        {other === null ? null : <LostPasskey />}
       </div>
       {newSessions ? (
         <Checkbox className="mt-4" checked={also} onChange={(e) => setAlso(e.currentTarget.checked)}>

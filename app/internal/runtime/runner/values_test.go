@@ -2,11 +2,14 @@ package runner
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,8 +18,12 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/fakews"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/ownertest"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 )
 
 // valuesHub answers the two routes of a machine with one file, sealed for the key that its hello brought.
@@ -27,6 +34,8 @@ type valuesHub struct {
 	text    string
 	refuse  map[string]any // the details of a 401
 	asks    int
+	owner   ownertest.Passkey // it signs the yes
+	unasked bool              // the owner has not said yes: the project is in the answer's asks
 }
 
 var valuesRef = contract.ValuesFileRef{ValuesProject: contract.ValuesProject{SpaceID: "spc_1", Root: "shop"}, Name: ".env"}
@@ -52,9 +61,15 @@ func (h *valuesHub) serve(t *testing.T, r *fakews.Router) {
 	r.Handle("GET /v1/values/mine", func(w http.ResponseWriter, _ *http.Request) {
 		answer(w, func() any {
 			h.asks++
-			yes := contract.ValuesYesStatement{Lunafold: "values-yes", V: 1, DeploymentID: "dep_01test", PasskeyID: "psk_1", Nonce: "n"}
+			if h.unasked {
+				return contract.MyValuesResponse{Files: []contract.MyValuesFile{}, Ended: []contract.ValuesFileRef{}, Yeses: []contract.ValuesYes{},
+					Asks: []contract.ValuesAsk{{ValuesProject: valuesRef.ValuesProject, Files: 1, Names: 1}}}
+			}
+			y := h.owner.Yes(t, "dep_01test", r.URL, 1, func(c *ownertest.Ceremony) {
+				c.Statement = contract.ValuesYesStatement{Lunafold: "values-yes", V: 1, DeploymentID: "dep_01test", PasskeyID: h.owner.ID, Nonce: "n"}.Text()
+			})
 			return contract.MyValuesResponse{Files: []contract.MyValuesFile{{ValuesFileRef: valuesRef, Version: h.version}}, Ended: []contract.ValuesFileRef{},
-				Yeses: []contract.ValuesYes{{YesID: "yes_1", Statement: yes.Text()}}}
+				Yeses: []contract.ValuesYes{{YesID: "yes_1", Statement: y.Statement, ClientDataJSON: y.ClientDataJSON, AuthenticatorData: y.AuthenticatorData, Signature: y.Signature}}}
 		})
 	})
 	r.Handle("GET /v1/values/mine/copy", func(w http.ResponseWriter, _ *http.Request) {
@@ -71,11 +86,12 @@ func (h *valuesHub) serve(t *testing.T, r *fakews.Router) {
 // valuesRig is a runner with a space whose project shop is on the disk, and what it logs.
 func valuesRig(t *testing.T) (g *rig, h *valuesHub, shop string, logs *lockedBuffer) {
 	t.Helper()
-	g, h, logs = newRig(t, nil), &valuesHub{version: 1, text: "A=s3cret-1\n"}, &lockedBuffer{}
+	g, h, logs = newRig(t, nil), &valuesHub{version: 1, text: "A=s3cret-1\n", owner: ownertest.New(t, "psk_1")}, &lockedBuffer{}
 	g.opts.PathRoot = "" // the real folders, below the test's own
 	g.opts.Logger = slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	g.router.SetWelcome(func(w *contract.DeviceWelcomeMsg) {
 		w.Spaces = []contract.Space{{SpaceID: "spc_1", Name: "dev", DavName: "dev"}}
+		w.Owner = ownertest.Proof(nil, h.owner.Public(t))
 	})
 	h.serve(t, g.router)
 	shop = filepath.Join(g.data, "work", "dev", "shop")
@@ -165,6 +181,31 @@ func TestRunnerBringsTheProjectsValues(t *testing.T) {
 	}
 }
 
+// values.md §6.2: a file that the machine cannot write is a warning of the machine, until it can.
+func TestAFileThatCannotBeWrittenIsAWarning(t *testing.T) {
+	g, _, shop, _ := valuesRig(t)
+	env := filepath.Join(shop, ".env")
+	if err := os.Symlink("elsewhere", env); err != nil {
+		t.Fatal(err)
+	}
+	g.run(t)
+	warned := func() bool {
+		all := fakews.OfType[*contract.DeviceStatusMsg](g.router)
+		return len(all) > 0 && slices.ContainsFunc(all[len(all)-1].Status.Warnings, func(w contract.Warning) bool {
+			return w.Code == contract.WarnValuesNotWritten && w.Details["path"] == "shop/.env" && w.Details["reason"] == "link" && w.Details["spaceId"] == "spc_1"
+		})
+	}
+	eventually(t, "the warning", warned)
+	if err := os.Remove(env); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.router.Push(&contract.ValuesChangedMsg{}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the file", fileIs(env, "A=s3cret-1\n"))
+	eventually(t, "no warning", func() bool { return !warned() })
+}
+
 // The space gets another folder while the runner serves (machine.md §1.3). Sessions still run in the old one until file sync
 // has moved, so no environment file is touched before that; then the values are in the new folder and not in the old one.
 func TestTheValuesWaitUntilFileSyncHasMoved(t *testing.T) {
@@ -173,6 +214,7 @@ func TestTheValuesWaitUntilFileSyncHasMoved(t *testing.T) {
 	dav.Store("dev")
 	g.router.SetWelcome(func(w *contract.DeviceWelcomeMsg) {
 		w.Spaces = []contract.Space{{SpaceID: "spc_1", Name: "dev", DavName: dav.Load().(string)}}
+		w.Owner = ownertest.Proof(nil, h.owner.Public(t))
 	})
 	hold := make(chan struct{})
 	move := sync.OnceFunc(func() { close(hold) })
@@ -276,5 +318,94 @@ func TestARemovedRunnerEmptiesItsFilesFirst(t *testing.T) {
 				t.Errorf("the key: %v", err)
 			}
 		})
+	}
+}
+
+// values.md §5.6, §6.5, §6.7: a session is asked for its project's values once, before any agent. After the yes the agent
+// reads the newest ones in its first moment, each time, also where the project's folder comes only then; and what it says of
+// them leaves the machine without the values, also when it says one that came a moment ago.
+func TestTheAgentFindsItsValues(t *testing.T) {
+	g, h, shop, _ := valuesRig(t)
+	h.unasked = true
+	env := filepath.Join(shop, ".env")
+	found := make(chan string, 100)
+	ad := fakes.NewAdapter()
+	ad.SpawnFunc = func(context.Context, contract.SpawnOptions) (contract.AgentProcess, error) {
+		data, _ := os.ReadFile(env)
+		found <- string(data)
+		p := fakes.NewProcess(7000)
+		fakes.NewACPAgent(p)
+		return p, nil
+	}
+	g.opts.Components.AgentAdapter = func(node.AdapterOptions) (contract.AgentAdapter, error) { return ad, nil }
+	g.opts.Components.Tokenizer = func(p contract.PathProfile, secrets ...string) (contract.Tokenizer, error) {
+		return agentstate.NewTokenizer(p, secrets...)
+	}
+	g.run(t)
+	eventually(t, "ready", func() bool { return g.health(t).State == StateReady })
+	create := func(id, says string) {
+		t.Helper()
+		if err := g.router.Push(&contract.SessionCreateMsg{RequestID: id, Agent: "claude", SpaceID: "spc_1", Cwd: "shop",
+			Lease:  contract.Lease{SessionID: id, HolderDeviceID: "dev_01test", Epoch: 1, Kind: contract.RunnerACP, Status: contract.LeaseGranted, ExpiresAt: time.Now().Add(time.Hour).UnixMilli()},
+			Prompt: &contract.QueuedPrompt{PromptID: "prm_" + id, Content: []contract.PromptContentBlock{contract.TextBlock("fake:echo it is " + says)}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	create("req_ask", "nothing")
+	failures := func() []*contract.SessionCreateFailedMsg {
+		return fakews.OfType[*contract.SessionCreateFailedMsg](g.router)
+	}
+	eventually(t, "the question", func() bool { return len(failures()) == 1 })
+	raw, err := json.Marshal(failures()[0].Error)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"trust_required", `"group":"values"`, `"name":"1 value in 1 file"`, `"root":"shop"`, `"agentTrusted":false`} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("the question lacks %s: %s", want, raw)
+		}
+	}
+	if len(found) != 0 {
+		t.Fatal("an agent started before the answer")
+	}
+
+	h.mu.Lock()
+	h.unasked = false
+	h.mu.Unlock()
+	for i := range 20 {
+		if i%2 == 1 {
+			// The project's first session here. The runner can put the file back while its folder goes.
+			eventually(t, "a machine without the project", func() bool { return os.RemoveAll(shop) == nil })
+		}
+		value := fmt.Sprintf("s3cret-of-start-%d", i)
+		h.set("API_KEY="+value+"\n", nil)
+		create(fmt.Sprintf("req_%d", i), value)
+		select {
+		case got := <-found:
+			if got != "API_KEY="+value+"\n" {
+				t.Fatalf("start %d: the agent found %q", i, got)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatalf("start %d: no agent, failures %d", i, len(failures()))
+		}
+	}
+	said := agentstate.SecretToken("s3cret-of-start-19")
+	sent := func() string {
+		var all strings.Builder
+		for _, m := range g.router.Received() {
+			raw, err := json.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			all.Write(raw)
+			all.WriteByte('\n')
+		}
+		return all.String()
+	}
+	eventually(t, "what the last agent said", func() bool { return strings.Contains(sent(), said) })
+	for line := range strings.Lines(sent()) {
+		if strings.Contains(line, "s3cret") {
+			t.Errorf("a value left the machine: %.300s", line)
+		}
 	}
 }

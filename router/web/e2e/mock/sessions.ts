@@ -56,7 +56,7 @@ const folderCards = new WeakMap<State, Map<string, TrustCard>>();
 const trustedFolders = new WeakMap<State, Map<string, boolean>>();
 
 /** A test's folder whose own files can run commands: its create waits for trust until the owner's tap. */
-export function setFolderCommands(st: State, spaceId: string, cwd: string, card: Pick<TrustCard, "groups" | "changes"> | null): void {
+export function setFolderCommands(st: State, spaceId: string, cwd: string, card: Pick<TrustCard, "groups" | "changes" | "values"> | null): void {
   const key = `${spaceId}/${cwd}`;
   if (card === null) perState(folderCards, st).delete(key);
   else perState(folderCards, st).set(key, { spaceId, cwd, listedAt: 0, ...card });

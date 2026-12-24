@@ -51,6 +51,7 @@ export function warningSamples({ spaceId, sessionId, computerId, serverId, now }
     storage_over_budget: { limitName: "storageBudgetBytes", percent: 85 },
     cleanup_failing: { part: "gc", failures: 4, since: now - 120 * MIN, retryAt: now + 8 * MIN, error: "R2 list: 500" },
     start_key_failed: { deviceId: serverId, class: "not_signed_in" },
+    values_not_written: { spaceId, path: "shop/.env", reason: "tracked" },
     projects_too_many: { spaceId, limitName: "projectsPerSpaceMax" },
   };
   return Object.fromEntries(

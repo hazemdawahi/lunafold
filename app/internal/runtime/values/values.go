@@ -5,6 +5,6 @@ package values
 
 import "github.com/hazemdawahi/lunafold/app/internal/contract"
 
-// OwnerCheck checks the owner's signature on a yes with a passkey that this device keeps itself (values.md §5.5). It is
-// nil in this version: a machine keeps them (package owner) and checks only the yes to modes with them.
+// OwnerCheck checks the owner's signature on a yes with the passkeys that this device keeps itself (values.md §5.5,
+// package owner). Without one a device takes no yes.
 type OwnerCheck func(contract.ValuesYes) error

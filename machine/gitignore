@@ -1,0 +1,19 @@
+# git's ignore list for the whole machine (contracts/values.md, section 6.8): what must not go into a commit by itself, also
+# where a project's own .gitignore forgot it. A project can still take a file back in with a ! line of its own.
+
+# Environment files. The three examples hold no values, and a folder with such a name is none.
+.env
+.env.*
+.dev.vars
+!.env.[eE][xX][aA][mM][pP][lL][eE]
+!.env.[sS][aA][mM][pP][lL][eE]
+!.env.[tT][eE][mM][pP][lL][aA][tT][eE]
+!.env/
+!.env.*/
+!.dev.vars/
+
+# What a write of Lunafold leaves for a moment.
+.lunafold-tmp-*
+
+# git reads one such list. This line is in the one it no longer reads, ~/.config/git/ignore, where Claude Code writes it.
+**/.claude/settings.local.json

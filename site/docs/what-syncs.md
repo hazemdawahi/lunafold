@@ -6,8 +6,9 @@ commit or push first.
 ## On every machine
 
 - **Your files:** everything in your linked folder, untracked files and `.git` too.
-- **Your conversations:** every session in Lunafold, with Claude's memory, plans and tasks. A secret Claude printed can
-  sync too.
+- **Your conversations:** every session in Lunafold, with Claude's memory, plans and tasks. The values in your `.env`
+  files are taken out of them first, but not short or simple ones, such as `postgres`. Another secret that your agent
+  printed can sync too.
 - **Your settings:** `CLAUDE.md` files, skills, plugins and the rest of your Claude Code setup, without secrets. A
   change on one computer reaches all your machines.
 

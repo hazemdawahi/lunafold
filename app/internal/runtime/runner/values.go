@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -19,8 +20,28 @@ func (r *runner) makeValues(api routerapi.Client) {
 	api.Token = r.tok.get
 	last, _, _ := loadWelcome(filepath.Join(r.stateDir(), "welcome.json"))
 	r.values = values.NewMachine(values.MachineDeps{Dir: filepath.Join(r.stateDir(), "values"), API: &api, Spaces: r.valuesSpaces, Owner: r.fileOwner(),
-		DeploymentID: last.DeploymentID, DeviceID: last.DeviceID, Clock: r.clock,
+		DeploymentID: last.DeploymentID, DeviceID: last.DeviceID, Check: r.checkYes, Secrets: r.keepSecret, Clock: r.clock,
 		Logger: slog.New(logsafe.Handler(r.log.Handler())).With("component", "values")})
+}
+
+// checkYes checks a yes of the owner to a project's values (values.md §5.5). Without a node no passkey of his is known.
+func (r *runner) checkYes(y contract.ValuesYes) error {
+	n := r.node()
+	if n == nil {
+		return errors.New("runner: no passkey of the owner is known yet")
+	}
+	return n.CheckValuesYes(y)
+}
+
+// keepSecret keeps given values out of the chats, events and tool results that leave this machine (values.md §6.7).
+func (r *runner) keepSecret(values []string) {
+	n := r.node()
+	if n == nil {
+		return // build tells the first node
+	}
+	if err := n.Tokenizer.SetSecrets(values); err != nil {
+		r.log.Error("environment values may go out with a chat", "error", logsafe.Err(err))
+	}
 }
 
 // valuesSpaces are the folders that environment files may be written to: none while file sync moves to new ones, since

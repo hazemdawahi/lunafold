@@ -552,6 +552,8 @@ export class Projects {
   /** What the end of this entry has to do. Kept through `reset`: a list that is sent once too often does no harm. */
   private readonly changed = new Set<string>();
   private readonly waiting = new Set<string>();
+  /** Whether a list has a new project: the computers look there for environment files (values.md §4.3). */
+  private added = false;
 
   constructor(
     private readonly db: Db,
@@ -606,6 +608,7 @@ export class Projects {
   /** Stores the list when it changed; returns whether its projects did. */
   private store(ns: string, list: ProjectList, at: number): boolean {
     const { row, listed, full, added } = list.save();
+    this.added ||= added;
     if (row !== null) this.db.run("INSERT INTO proj (ns, data) VALUES (?, ?) ON CONFLICT (ns) DO UPDATE SET data = excluded.data", ns, row);
     const key = `projects_too_many:${ns}`;
     if (full === null) {
@@ -707,6 +710,13 @@ export class Projects {
   takeChanged(): string[] {
     const out = [...this.changed];
     this.changed.clear();
+    return out;
+  }
+
+  /** Whether a list got a new project since the last call. */
+  takeAdded(): boolean {
+    const out = this.added;
+    this.added = false;
     return out;
   }
 

@@ -64,7 +64,7 @@ import { SettingsStore } from "./settings.ts";
 import { startKeyRoutes } from "./startkey/routes.ts";
 import { StartKeys } from "./startkey/startkeys.ts";
 import type { ApiCall, ApiReply, BlobWrite, FromWorker, Principal, Result, Uploader } from "./types.ts";
-import { foldersChanged, Values, valuesRoutes } from "./values.ts";
+import { foldersChanged, tellValuesChanged, Values, valuesRoutes } from "./values.ts";
 import { Warnings } from "./warnings.ts";
 import * as ws from "./ws.ts";
 
@@ -969,6 +969,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       }
       this.sessions.markAll();
     }
+    if (this.projects.takeAdded()) tellValuesChanged(this, (d) => d.kind === "laptop"); // values.md §4.3
     if (this.sessions.flush(at)) this.statusDirty = true;
     if (this.statusDirty) {
       this.statusDirty = false;

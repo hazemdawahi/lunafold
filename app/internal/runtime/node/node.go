@@ -158,6 +158,8 @@ type Config struct {
 	Spawn func(opts contract.SpawnOptions) (contract.SpawnOptions, error)
 	// Prepare is step A4 on the machine (Claude Code version); nil on laptops.
 	Prepare func(ctx context.Context) error
+	// Values is engine.Deps.Values.
+	Values engine.Values
 	// RemoteModes is engine.Deps.RemoteModes. OwnerModes returns the modes of contract.OwnerYesModes that this device takes
 	// once the owner's yes covers them (modes.md §6.1); nil: none. Both are read each time, so a laptop's own list counts
 	// as soon as it is written. OwnerCredential is what a machine's environment gave it to sign in with, "" elsewhere
@@ -174,6 +176,9 @@ type Config struct {
 	OwnerIdle func(pids []int64) (time.Duration, bool)
 	// OnValuesChanged runs on values.changed: this device asks the router again (values.md §4.3). It must return at once.
 	OnValuesChanged func()
+	// MoreTrust is what a machine asks the owner besides the agent's own list of a session's folder, whose space is at root
+	// (values.md §5.6); nil on laptops, which never ask. It must not wait for the router.
+	MoreTrust func(ctx context.Context, root, cwd string) []contract.TrustItem
 	// Hints is engine.Deps.Hints; nil on laptops, where the owner looks at his files.
 	Hints engine.Hints
 	// Warnings (device.status) and AgentWarnings (agent auth status) of this device; nil: none.
@@ -251,7 +256,7 @@ func New(cfg Config) (*Node, error) {
 	ua := contract.UserAgent(cfg.Version, hostOS(), hostArch(), cfg.Role)
 
 	wsCfg := wsclient.Config{URL: cfg.RouterURL, Token: cfg.Token, UserAgent: ua, Hello: n.hello, OnHello: func() { n.Leases.HelloSent() }, OnWelcome: n.onWelcome,
-		OnUnauthorized: cfg.OnUnauthorized, OnConnError: n.onConnError, OnReplaced: n.onReplaced, Clock: cfg.Clock, HTTPClient: cfg.HTTPClient,
+		OnUnauthorized: cfg.OnUnauthorized, OnConnError: n.onConnError, OnReplaced: n.onReplaced, Outgoing: n.redactTitle, Clock: cfg.Clock, HTTPClient: cfg.HTTPClient,
 		Logger: cfg.Logger.With("component", "router")}
 	if cfg.TuneWS != nil {
 		cfg.TuneWS(&wsCfg)
@@ -282,7 +287,7 @@ func New(cfg Config) (*Node, error) {
 		return nil, wrap("tokenizer", err)
 	}
 	n.Redactor = events.NewRedactor(cfg.Profile.Home, cfg.Spaces())
-	n.Redactor.Text = n.redactText
+	n.Redactor.Text, n.Redactor.Open = n.redactText, n.Tokenizer.OpenSecret
 	n.Events = events.New(events.Config{Router: n.WS, Leases: n.Leases, Storage: n.Storage, Keys: n.API, Clock: cfg.Clock,
 		Redact: n.Redactor, Logger: cfg.Logger.With("component", "events"), StateDir: cfg.StateDir})
 	rules, _ := n.Adapter.(contract.RuleFiles)
@@ -297,8 +302,8 @@ func New(cfg Config) (*Node, error) {
 		return nil, wrap("agent state sync", err)
 	}
 	n.Engine = engine.New(engine.Deps{Role: cfg.Role, Version: cfg.Version, DeviceID: n.DeviceID, Router: n.WS, Leases: n.Leases,
-		Events: n.Events, Syncer: n.Syncer, Agent: n.Agent, Adapter: n.Adapter, Clock: cfg.Clock, Logger: cfg.Logger.With("component", "engine"),
-		StateDir: cfg.StateDir, Spaces: cfg.Spaces, SpawnOptions: n.spawnOptions, Prepare: cfg.Prepare, SpaceCheck: cfg.SpaceCheck,
+		Events: n.Events, Syncer: n.Syncer, Agent: n.Agent, Adapter: withMoreTrust(n.Adapter, cfg.MoreTrust), Clock: cfg.Clock, Logger: cfg.Logger.With("component", "engine"),
+		StateDir: cfg.StateDir, Spaces: cfg.Spaces, SpawnOptions: n.spawnOptions, Prepare: cfg.Prepare, Values: cfg.Values, SpaceCheck: cfg.SpaceCheck,
 		RemoteModes: cfg.RemoteModes, Covers: n.covers, YesUnknown: n.yesUnknown,
 		Settings: n.Settings, SetOnline: n.WS.SetOnline, Storage: n.Storage, HolderOf: n.holderOf,
 		Sessions: n.API.ListSessions, Session: n.API.Session, OwnerIdle: cfg.OwnerIdle, Warnings: cfg.Warnings, AgentWarnings: cfg.AgentWarnings, Timing: cfg.Timing,
@@ -397,6 +402,16 @@ func (n *Node) redactText(s string) string {
 		s, _ = f(s)
 	}
 	return n.Tokenizer.RedactOwnSecrets(s)
+}
+
+// CheckValuesYes checks the owner's signature on a yes to a project's values with the passkeys that this device keeps since
+// its first contact (values.md §5.5). Without one of them no yes passes.
+func (n *Node) CheckValuesYes(y contract.ValuesYes) error {
+	s, err := contract.ParseValuesYesStatement(y.Statement)
+	if err != nil {
+		return err
+	}
+	return n.owner.Check(y.Statement, s.PasskeyID, y.ClientDataJSON, y.AuthenticatorData, y.Signature)
 }
 
 // laptopSpaces feeds SyncDeps.Spaces: the laptop's spaces; nil on the machine (contract).

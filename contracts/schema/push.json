@@ -114,7 +114,7 @@
       "type": "string",
       "anyOf": [
         { "pattern": "^(OpenCode|[A-Z][a-z0-9]{1,31}) asks (before it (runs a command|changes a file|opens a web page)|for your permission|about its plan|you a question)\\.$" },
-        { "pattern": "^(OpenCode|[A-Z][a-z0-9]{1,31}) (needs you to sign in|waits until you trust this folder|could not go on)\\.$" },
+        { "pattern": "^(OpenCode|[A-Z][a-z0-9]{1,31}) (needs you to sign in|waits until you trust this folder|waits for your yes|could not go on)\\.$" },
         { "pattern": "^((OpenCode|[A-Z][a-z0-9]{1,31}) (finished|stopped)|A program (ended|failed)) after ([0-9]{1,4} h( [0-9]{1,2} min)?|[0-9]{1,2} min)\\.$" },
         { "pattern": "^The computer fell asleep in the middle of (a reply|[0-9]{1,4} replies)\\.$" },
         { "pattern": "^The (computer|server) cannot be reached\\. (A reply waits|[0-9]{1,4} replies wait) there\\.$" },

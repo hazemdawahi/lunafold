@@ -24,7 +24,7 @@ import { requestNeedsOwner, sessionTitle } from "../../state/sessions.ts";
 import { sessionWords } from "../../state/sessionWords.ts";
 import { placeName } from "../../state/start.ts";
 import { draftAgain, lastDraft } from "../../state/startDraft.ts";
-import { trustText, trustTitle } from "../../state/trustCard.ts";
+import { trustTitle } from "../../state/trustCard.ts";
 import { useStore } from "../../state/store.ts";
 import { warningWords } from "../../state/warningWords.ts";
 import { startWaitsWords } from "../../state/words.ts";
@@ -33,7 +33,7 @@ import { AddAnswers, AddMore, AddTitle } from "../machines/AddWords.tsx";
 import { CONNECT_HREF, offersLine } from "../machines/connects.ts";
 import { JoinAnswer } from "../machines/JoinCard.tsx";
 import { href, navigate } from "../router.ts";
-import { TrustButton } from "../sessions/TrustButton.tsx";
+import { TrustAsk } from "../sessions/ValuesLine.tsx";
 import { AnswerChoice, AnswerChoices } from "../shared/AnswerChoices.tsx";
 import { AnswerButton, AnswerLink, answerLook, Answers, AskWords } from "../shared/Ask.tsx";
 import { Sentence } from "../shared/Lines.tsx";
@@ -273,11 +273,12 @@ function Question({ id, need }: { id: string; need: Of<"question"> }) {
   );
 }
 
-function Trust({ id, need, coming }: { id: string; need: Of<"trust">; coming: boolean }) {
+function Trust({ id, need, machines, coming }: { id: string; need: Of<"trust">; machines: readonly Machine[]; coming: boolean }) {
   const spaces = useSpaces();
   const { trust, session: s, request } = need;
+  const agent = s?.agent ?? request?.agent;
   const waits = " waits for you";
-  return (
+  const card = (asked: { words: ReactNode; answers: ReactNode } | null) => (
     <Card
       id={id}
       about={`${need.key}:${trust?.listedAt ?? ""}`}
@@ -291,18 +292,10 @@ function Trust({ id, need, coming }: { id: string; need: Of<"trust">; coming: bo
           `A new session${waits}`
         )
       }
-      title={trust ? <RemoteText text={trustTitle(trust, spaces, s?.agent)} /> : "This folder has commands of its own"}
-      // What the folder can run is never cut: it is what the owner says yes to.
-      more={trust ? <RemoteText className={cn(TEXT, "mt-1.5 block")} text={trustText(trust, s?.agent)} /> : null}
+      title={trust ? <RemoteText text={trustTitle(trust, spaces, agent, machines)} /> : "This folder needs your yes"}
+      more={asked?.words}
     >
-      {trust ? (
-        <TrustButton
-          {...answerLook("main")}
-          card={trust}
-          trust={(listedAt) => (s ? sessionsApi.trustSession(s.sessionId, listedAt) : sessionsApi.trustRequest(request!.requestId, listedAt))}
-          reload={() => undefined}
-        />
-      ) : null}
+      {asked?.answers}
       {s ? (
         <AnswerLink look={trust || coming ? "soft" : "main"} href={href(["s", s.sessionId])}>
           Open the session
@@ -311,6 +304,12 @@ function Trust({ id, need, coming }: { id: string; need: Of<"trust">; coming: bo
         <AnswerButton onClick={() => app.set({ openRequest: request })}>Open the question</AnswerButton>
       )}
     </Card>
+  );
+  if (!trust) return card(null);
+  return (
+    <TrustAsk card={trust} agent={agent} trust={(listedAt) => (s ? sessionsApi.trustSession(s.sessionId, listedAt) : sessionsApi.trustRequest(request!.requestId, listedAt))} reload={() => undefined}>
+      {card}
+    </TrustAsk>
   );
 }
 
@@ -742,9 +741,9 @@ function useFace(need: Need, machines: readonly Machine[], now: number): Face {
     case "trust":
       return {
         slot: "need-card",
-        line: need.trust ? <RemoteText text={trustTitle(need.trust, spaces, s?.agent)} /> : "A folder has commands of its own",
+        line: need.trust ? <RemoteText text={trustTitle(need.trust, spaces, s?.agent, machines)} /> : "A folder needs your yes",
         about: about ?? "A new session",
-        card: (id) => <Trust id={id} need={need} coming={coming} />,
+        card: (id) => <Trust id={id} need={need} machines={machines} coming={coming} />,
       };
     case "start_waits":
       return { slot: "need-card", line: <Sentence text={startWaitsWords(need.request.pausedReason!, need.on).line.replace(/\.$/, "")} />, about: <NewSessionIn r={need.request} />, card: (id) => <StartWaits id={id} need={need} /> };

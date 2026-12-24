@@ -518,6 +518,10 @@ trusted them. The device decides, before it starts the agent, from its own disk.
    repeats and holds at most `trustItemsMax` items: those past it are one item of group `more`, named by their count,
    whose digest covers them. A list that cannot be read whole starts nothing: with a file that fails to open though it
    is there and not closed to the agent, or with three times `trustTreeMaxEntries` entries in one folder.
+
+   **What a machine adds** (D-782): the runner, not the adapter, puts an item of group `values` first when the folder's
+   project has values that the owner has not decided for this machine (values.md §5.6). It is there for every agent, and
+   while it is in the list `agentTrusted` is false.
 2. **Claude's own trust** (`agentTrusted`): `projects[<key>].hasTrustDialogAccepted === true` in the global config
    (`~/.claude.json`, `<CLAUDE_CONFIG_DIR>/.claude.json`, a machine's `<parent of its config dir>/.claude.json`).
    `<key>` is the repository root (a worktree's main checkout), else the folder or a parent; the home folder never
@@ -539,8 +543,9 @@ trusted them. The device decides, before it starts the agent, from its own disk.
    answers `session.trust_needed` and releases the lease (D-348).
 4. **A reply that a move cut never waits**: a grant whose `continuation` is needed goes on at once, since its files ran
    with it where it was cut. Beside the resume, a holder that lists an item that would have waited emits one canonical
-   `notice` (key stream.md §8.4, severity `info`): "New in this folder: 1 hook (PostToolUse)." It records nothing. A
-   reply that was cut for another agent (reason `agent_restarted`: the owner's pick at a question above all, modes.md
+   `notice` (key stream.md §8.4, severity `info`): "New in this folder: 1 hook (PostToolUse)." It records nothing. For an
+   item of group `values` the notice says that the values are not there (values.md §6.5), and the holder gives the session
+   back when that reply has ended, so that the next prompt asks. A reply that was cut for another agent (reason `agent_restarted`: the owner's pick at a question above all, modes.md
    §6.1) passes the gate of item 3: a file that the reply itself brought, as by an allowed `git checkout`, ran in no
    agent yet, and the owner is there.
 5. **A laptop's lists**: a laptop lists the folders of its sessions that Claude trusts there and sends each list with
@@ -744,7 +749,9 @@ D-131).
 Hooks installed, with the matchers of §4.1 and pointing at the current binary; `disableAllHooks` set (error); managed
 `allowManagedHooksOnly` (error); `settings.json` parses; `claude` found, version ≥ `claudeCodeMinVersion`; adapter
 installed at the pin; Node ≥ 22.19; Keychain items present; daemon and router reachable with the Lunafold User-Agent (BIC
-check).
+check); `server_key`: a machine with another seal key than the one that this computer read over SSH, or one that the
+router called removed and lists again (warning), and each machine that gets values only because a yes names its key
+(values.md §3.3).
 
 ## 5. Tool setup on the cloud machine (DESIGN §5 "tool setup")
 

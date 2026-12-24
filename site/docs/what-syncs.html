@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=49ef0ed5bc" defer></script>
+  <script src="/docs/docs.js?v=e9e766f1c9" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -105,8 +105,9 @@ commit or push first.</p>
 <h2 id="on-every-machine">On every machine <a class="docs-anchor" href="#on-every-machine" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li><strong>Your files:</strong> everything in your linked folder, untracked files and <code>.git</code> too.</li>
-<li><strong>Your conversations:</strong> every session in Lunafold, with Claude&#39;s memory, plans and tasks. A secret Claude printed can
-sync too.</li>
+<li><strong>Your conversations:</strong> every session in Lunafold, with Claude&#39;s memory, plans and tasks. The values in your <code>.env</code>
+files are taken out of them first, but not short or simple ones, such as <code>postgres</code>. Another secret that your agent
+printed can sync too.</li>
 <li><strong>Your settings:</strong> <code>CLAUDE.md</code> files, skills, plugins and the rest of your Claude Code setup, without secrets. A
 change on one computer reaches all your machines.</li>
 </ul>

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -234,7 +235,7 @@ getent passwd node >/dev/null && echo "node: present" || echo "node: absent"
 stat -c 'stat: %n %U %G %a' /home/luna /work /Users /private/tmp /data /data/state /data/logs /data/cache /data/claude \
   /data/acp /data/npm-global /opt/lunafold /opt/lunafold/venv /opt/lunafold/empty.npmrc /opt/lunafold/claude-code \
   /opt/lunafold/claude-code/package-lock.json /opt/lunafold/acp /opt/lunafold/acp/package-lock.json /etc/claude-code \
-  /etc/claude-code/managed-settings.json /usr/local/bin/lunafold
+  /etc/claude-code/managed-settings.json /etc/gitconfig /etc/lunafold /etc/lunafold/gitignore /usr/local/bin/lunafold
 `)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -264,12 +265,86 @@ stat -c 'stat: %n %U %G %a' /home/luna /work /Users /private/tmp /data /data/sta
 		"stat: /opt/lunafold/acp/package-lock.json root root 644",
 		"stat: /etc/claude-code root root 755",
 		"stat: /etc/claude-code/managed-settings.json root root 644",
+		"stat: /etc/gitconfig root root 644",
+		"stat: /etc/lunafold root root 755",
+		"stat: /etc/lunafold/gitignore root root 644",
 		"stat: /usr/local/bin/lunafold root root 755",
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if !reflect.DeepEqual(lines, want) {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
 	}
+}
+
+// gitScript is a project whose .gitignore forgot the environment files, and what git does with them in the present folder.
+const gitScript = `
+set -e
+git init -q shop
+cd shop
+git config user.name luna
+git config user.email luna@example.com
+echo node_modules > .gitignore
+mkdir -p api .claude .env.d venv/.env
+touch .env .env.local .dev.vars api/.env .lunafold-tmp-1 .claude/settings.local.json
+touch .env.example .env.Sample api/.env.template .env.d/readme venv/.env/python .claude/settings.json index.js
+echo "status:" $(git status --porcelain -uall | cut -c4- | LC_ALL=C sort)
+git add -A
+echo "added:" $(git diff --cached --name-only | LC_ALL=C sort)
+git commit -qm first
+echo change > index.js
+git stash -qu
+echo "kept:" $(find . -name .git -prune -o -type f -name '.env*' -print -o -name .dev.vars -print | LC_ALL=C sort)
+git add -f .env.local
+git commit -qm forced
+echo A=1 > .env.local
+echo "tracked:" $(git status --porcelain)
+echo '!.env' >> .gitignore
+echo "allowed:" $(git status --porcelain -uall | grep -c '?? .*\.env$')
+`
+
+var gitWant = []string{
+	"status: .claude/settings.json .env.Sample .env.d/readme .env.example .gitignore api/.env.template index.js venv/.env/python",
+	"added: .claude/settings.json .env.Sample .env.d/readme .env.example .gitignore api/.env.template index.js venv/.env/python",
+	"kept: ./.dev.vars ./.env ./.env.Sample ./.env.example ./.env.local ./api/.env ./api/.env.template",
+	"tracked: M .env.local",
+	"allowed: 2",
+}
+
+// values.md §6.8: git leaves a project's environment files alone, whatever its .gitignore says, and takes the examples.
+// First with this computer's git and the two files of the image, then in the image.
+func TestGitLeavesTheEnvironmentFiles(t *testing.T) {
+	check := func(t *testing.T, out string, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if lines := strings.Split(strings.TrimSpace(out), "\n"); !reflect.DeepEqual(lines, gitWant) {
+			t.Errorf("got\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(gitWant, "\n"))
+		}
+	}
+	t.Run("with the files", func(t *testing.T) {
+		dir := t.TempDir()
+		conf, err := os.ReadFile("../../gitconfig")
+		if err != nil {
+			t.Fatal(err)
+		}
+		list, err := filepath.Abs("../../gitignore")
+		if err != nil {
+			t.Fatal(err)
+		}
+		system := filepath.Join(dir, "gitconfig")
+		if err := os.WriteFile(system, []byte(strings.Replace(string(conf), "/etc/lunafold/gitignore", list, 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("bash", "-c", gitScript)
+		cmd.Dir, cmd.Env = dir, []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GIT_CONFIG_SYSTEM=" + system}
+		out, err := cmd.CombinedOutput()
+		check(t, string(out), err)
+	})
+	t.Run("in the image", func(t *testing.T) {
+		out, err := sh(t, "luna", "cd /home/luna\n"+gitScript)
+		check(t, out, err)
+	})
 }
 
 // The runner makes space roots (rewrite: /work/<davName>; mirror: under /Users) for luna in root-owned parents, so an

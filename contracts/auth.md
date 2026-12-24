@@ -254,8 +254,10 @@ reply goes on.
 
 Letting a machine have a project's environment values (values.md §5) is more than a step-up: the passkey signs a text
 that names the project and the machine, and the router keeps it with the signature (§4.6). It asks at every yes,
-whatever `stepUpAt` says, and sets `stepUpAt` as a step-up does. It raises no `security_event`; `GET /v1/values` lists
-it. So does letting a new computer in (§4.7): the passkey signs a text with the number that the computer shows.
+whatever `stepUpAt` says, and sets `stepUpAt` as a step-up does, so the folder's trust needs no second prompt after it.
+Every device checks the yes with the public keys it kept (§4.5), by the same check. It raises no `security_event`; `GET
+/v1/values` lists it. So does letting a new computer in (§4.7): the passkey signs a text with the number that the computer
+shows.
 
 ### 4.5 The owner's yes (D-370 to D-379)
 
@@ -331,7 +333,7 @@ router keeps the text with the assertion. The text's first field, `lunafold`, sa
 | `lunafold` | It lets | Asked and answered at | Ends |
 |---|---|---|---|
 | `owner-yes` (§4.5) | every device run the modes that do not ask | `POST /v1/auth/login/options`, `/v1/auth/login/verify` | `DELETE /v1/owner-yes`, a recovery (§6) |
-| `values-yes` (values.md §5) | a machine have a project's environment values | `POST /v1/values/yes/options`, `/v1/values/yes` | `DELETE /v1/values/yes/{yesId}`, the project moved, the machine was removed, a recovery (§6) |
+| `values-yes` (values.md §5) | a machine have a project's environment values | `POST /v1/values/yes/options`, `/v1/values/yes` | `DELETE /v1/values/yes/{yesId}`, the project moved, the machine was removed, its passkey was deleted, a recovery (§6) |
 | `join` (§4.7) | one new computer in | `POST /v1/join-requests/{id}/yes/options`, `/v1/join-requests/{id}/yes` | the computer came in or took its request back, another number, a no, `joinRequestTtlMs`, a recovery (§6) |
 
 **One function of the router asks for every yes, and one checks it** (router/src/control/routes-auth.ts). Asked is one
@@ -612,13 +614,13 @@ lunafold init` on the computer that made the deployment updates it.
 | Admin token | `POST /v1/admin/rotate-token` (SHOULD; same expiry) | expiry (`adminTokenTtlMs`), revoking its laptop device, recovery (§6) | immediate |
 | Web session | idle and absolute expiry (§5) | logout, `DELETE /v1/web-sessions/{id}` (step-up for other sessions), passkey deletion | immediate |
 | Door and proof of a new computer (§4.7) | a newer one | used once, `joinDoorTtlMs`; a door also after `joinDoorMaxTries` wrong codes; recovery (§6) | immediate |
-| Passkey | — | `DELETE /v1/passkeys/{id}` (step-up, or a recovery admin token, §6; last one needs `force=1`), a recovery with `passkeys: "delete"` (§6) | its web sessions revoked; it can give no new yes; those it gave stand, but not when a recovery deletes the passkey (§4.5, values.md §5.3) |
+| Passkey | — | `DELETE /v1/passkeys/{id}` (step-up, or a recovery admin token, §6; last one needs `force=1`), a recovery with `passkeys: "delete"` (§6) | its web sessions revoked; it can give no new yes; the owner's yes it gave stands, but not when a recovery deletes the passkey (§4.5); its yeses for environment values go with it (values.md §5.3) |
 | The owner's yes (§4.5) | giving it again | `DELETE /v1/owner-yes` (no step-up), recovery (§6) | at once on every connected device, on the others at their next `welcome` |
 | App password | create a new one | `DELETE /v1/app-passwords/{id}` (its locks, lock-null and seen records go too); exposure over `http:` (§7) | immediate |
 | Agent API key (DESIGN §16.12) | `lunafold agent auth set` on the laptop writes the provider secret directly (Fly API with a short-lived token the owner pastes or the CLI mints with `fly tokens create deploy -a <app> --expiry 1h`, never stored; or SSH to the own machine's env file) and updates the machine with `min_secrets_version` at a safe point | same, and the owner deletes the old key in Anthropic's Console | never passes through the router or storage; the phone cannot change it |
 | Agent's own login on a machine (D-355) | the agent renews it; `lunafold agent login claude --on <server>` signs in again (agents.md §3.10) | `lunafold agent logout claude` in the container, or Claude's own account settings | made and kept on that machine by the agent's own program: never in Lunafold's memory, its settings, the router or a sync |
 | Push key pair and push addresses (push.md §6) | never by itself | the key: recovery (§6); an address: `DELETE /v1/push/addresses/{pushId}`, logout or revocation of its web session, deletion of its passkey, recovery | every browser subscribes again at its next opening; until then it gets nothing |
-| Machine's seal key (values.md §3) | the machine makes a new one when its own is gone; the private half never leaves it | `DELETE /v1/devices/{id}` deletes its sealed copies and the yeses that name only it; the machine takes the values out when it is told `revoked` (values.md §6.4) | new key: its copies are dropped, a yes for it covers it no more, `security_event`; no computer seals for the new key until the owner trusts it |
+| Machine's seal key (values.md §3) | the machine makes a new one when its own is gone; the private half never leaves it | `DELETE /v1/devices/{id}` deletes its sealed copies and the yeses that name only it; the machine takes the values out when it is told `revoked` (values.md §6.4) | new key: its copies are dropped, a yes for it covers it no more, `security_event`; a computer that pinned the old key seals for the new one only after it read that over SSH, one without a pin only once a new yes names it |
 | Fly deploy token (`FLY_API_TOKEN`, Worker secret) | setup re-mints it with expiry `flyTokenExpiryHours` (machine.md §3, SEC-12) and re-sets the Worker secret | `fly tokens revoke <id>` or the Fly dashboard | — |
 | Start key of a server at AWS or Azure (power.md §8) | a laptop makes a new one with the owner's own sign-in, and deletes the old one there once the router has the new one | `DELETE /v1/devices/{id}/start-key`, `DELETE /v1/devices/{id}`, the machine's next enrollment and a recovery (§6): the router forgets it. At the provider a laptop with the owner's sign-in deletes the IAM user or the app and its role `lunafold-<device id>` | in the router immediate, `security_event`; at the provider when that laptop has done it |
 
@@ -670,7 +672,8 @@ lunafold init` on the computer that made the deployment updates it.
 | Environment values: store names and sealed copies | yes | no | no | no | no |
 | Environment values: sealed bytes | no | its own copies, with a yes | no | no | no |
 | Environment values: give a yes | no | no | yes (the passkey signs it) | no | no |
-| Environment values: take a yes back | no | no | yes | yes | no |
+| Environment values: take a yes back; ask for the computer's values again (values.md §6.6) | no | no | yes | yes | no |
+| Environment values: forget a project's files (values.md §4.6) | yes | no | yes | yes | no |
 | `/v1/ws/device` | yes | yes | no | no | no |
 | `/v1/ws/view` | no | no | yes | no | no |
 

@@ -1,0 +1,3 @@
+# git's settings for the whole machine (contracts/values.md, section 6.8).
+[core]
+	excludesFile = /etc/lunafold/gitignore

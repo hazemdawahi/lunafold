@@ -338,6 +338,9 @@ func (s *session) endTurn(t *turn, stop string, err error) {
 	s.mu.Lock()
 	s.restarts = 0
 	s.grantCont = nil // a turn ran to its end: the granted continuation is done (CR-18 release)
+	if leaves == nil {
+		leaves = s.leavesLocked() // asksNext came meanwhile
+	}
 	s.mu.Unlock()
 	s.sendState()
 	if leaves != nil {
@@ -881,12 +884,16 @@ func (s *session) continueAfter(c contract.Continuation) {
 		// §11 rule 1: with turnState unknown the transcript tail decides; an ended turn needs none.
 		if ts, err := s.e.d.Adapter.TurnState(s.ctx, s.id); err == nil && ts == contract.TurnIdle {
 			c.Needed = false
+			s.mu.Lock()
+			s.grantCont = &c
+			s.mu.Unlock()
 		}
 	}
 	if !c.Needed {
 		s.setState(contract.HolderIdle)
 		s.sendState()
 		s.armIdle()
+		s.giveBack() // asksNext came meanwhile
 		return
 	}
 	detected, ok := s.awaitBuiltIn()

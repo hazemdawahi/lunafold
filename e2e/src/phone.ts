@@ -89,6 +89,8 @@ export interface TrustCard {
   listedAt: number;
   groups: { group: string; count: number; names: string[] }[];
   changes: { group: string; name: string; change: string }[];
+  /** While a machine asks for the project's values (values.md §5.6). */
+  values?: { deviceId: string; root: string; files: number; names: number; ready: boolean; signIns: string[] };
 }
 
 export interface CanonicalEvent {
@@ -341,7 +343,19 @@ export class Phone {
   /** Trust on a folder's card (files-api.md §10.3, D-344): a passkey step-up, then the tap on the list that was shown. */
   async trustRequest(requestId: string, card: TrustCard): Promise<SessionRequest> {
     await this.stepUp();
+    return this.tapTrust(requestId, card);
+  }
+
+  /** The tap alone, which a passkey prompt just before it lets through. */
+  private async tapTrust(requestId: string, card: TrustCard): Promise<SessionRequest> {
     return (await this.web<SessionRequest>("POST", `/v1/session-requests/${requestId}/trust`, { listedAt: card.listedAt })).body;
+  }
+
+  /** The tap on a card that asks for the project's values too: one passkey prompt gives the yes and trusts the folder (values.md §5.6). */
+  async trustWithValues(requestId: string, card: TrustCard): Promise<{ request: SessionRequest; yes: ValuesYes }> {
+    if (card.values === undefined) throw new Error("the card asks for no values");
+    const yes = await this.allowValues({ spaceId: card.spaceId, root: card.values.root }, card.values.deviceId);
+    return { request: await this.tapTrust(requestId, card), yes };
   }
 
   /** The same for a session whose prompt waits (D-348). */

@@ -265,7 +265,7 @@ function trustFolder(req: Req, s: SessionRec): void {
   if (s.request !== null) s.request.updatedAt = req.at;
   ss.endTrustWait(s, req.at);
   ss.asked(s, req.at);
-  ss.settleTrust(s.spaceId, s.agent, req.at);
+  ss.settleTrust(s.spaceId, req.at);
 }
 
 function trustRequest(req: Req) {

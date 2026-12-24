@@ -3,6 +3,7 @@
 // laptop (`claude`), or that a session started with (`start`). The device decides on its own disk; the router keeps the
 // records, sends their digests with `session.create` and `lease.granted`, and shows names and counts only.
 import { DEFAULTS, TRUST_GROUPS, type FolderTrust, type TrustCard, type TrustCardChange, type TrustCardGroup, type TrustGrant, type TrustGroup, type TrustItem } from "../../../contracts/ts/src/index.ts";
+import { validatePath } from "../../../contracts/ts/src/files-service.ts";
 import { isRecord } from "../lib/json.ts";
 import { sha256HexSync } from "../lib/sha256.ts";
 import type { Db } from "./db.ts";
@@ -19,14 +20,36 @@ export function parseFolderTrust(v: unknown): FolderTrust | null {
   const items: TrustItem[] = [];
   for (const it of v["items"].slice(0, DEFAULTS.trustItemsMax)) {
     if (!isRecord(it)) return null;
-    const { group, name, digest } = it;
+    const { group, name, digest, root } = it;
     if (typeof group !== "string" || typeof name !== "string" || name.length < 1 || typeof digest !== "string" || !DIGEST.test(digest)) return null;
     // An item of a group that only a newer device knows counts under `more`: the owner sees it, and its digest is trusted.
     if (!(TRUST_GROUPS as readonly string[]).includes(group)) items.push({ group: "more", name: "1", digest });
-    else items.push({ group: group as TrustGroup, name: Array.from(name).slice(0, DEFAULTS.trustNameMaxChars).join(""), digest });
+    else items.push({ group: group as TrustGroup, name: Array.from(name).slice(0, DEFAULTS.trustNameMaxChars).join(""), digest, ...(group === "values" && isRoot(root) ? { root } : {}) });
   }
   return { items, agentTrusted: v["agentTrusted"] };
 }
+
+/** The project's folder of a `values` item; without one that is a path the card says nothing more about it. */
+function isRoot(root: unknown): root is string {
+  if (typeof root !== "string") return false;
+  try {
+    validatePath(root, true);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The digest of a machine's item of group `values` (values.md §5.6), as Go's `TrustDigest` makes it: Go's JSON writes
+ * U+2028 and U+2029 as escapes.
+ */
+export function valuesDigest(spaceId: string, root: string, deviceId: string, sealKey: string): string {
+  const text = JSON.stringify(["values", root, "values", [spaceId, deviceId, sealKey]]);
+  return sha256HexSync(text.replace(/[\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16)}`));
+}
+
+const hashOf = (items: TrustItem[]): string => sha256HexSync(items.map((i) => i.digest).sort().join("\n"));
 
 /** Whether `dir` is `cwd` or one of its parents, "" being the space's own folder. */
 const holds = (dir: string, cwd: string): boolean => dir === "" || dir === cwd || cwd.startsWith(`${dir}/`);
@@ -40,12 +63,19 @@ export class FolderTrustRecords {
     this.db.run("DELETE FROM folder_trust");
   }
 
-  /** The records that count for a device: those of `cwd` and its parents (near) and the others of the space, newest first. */
+  /**
+   * The records that count for a device: those of `cwd` and its parents (near) and the others of the space, newest first.
+   * An item of group `values` counts whatever agent it was listed for (D-782).
+   */
   private records(space: string, cwd: string, kind: string, by: ListedBy): { near: TrustItem[][]; far: TrustItem[][] } {
     const near: TrustItem[][] = [];
     const far: TrustItem[][] = [];
-    const rows = this.db.all<{ cwd: string; items: string }>("SELECT cwd, items FROM folder_trust WHERE space = ? AND kind = ? AND device IN ('laptop', ?) ORDER BY at DESC", space, kind, by);
-    for (const r of rows) (holds(r.cwd, cwd) ? near : far).push(JSON.parse(r.items) as TrustItem[]);
+    const rows = this.db.all<{ cwd: string; kind: string; items: string }>("SELECT cwd, kind, items FROM folder_trust WHERE space = ? AND device IN ('laptop', ?) ORDER BY at DESC", space, by);
+    for (const r of rows) {
+      const items = JSON.parse(r.items) as TrustItem[];
+      if (r.kind === kind) (holds(r.cwd, cwd) ? near : far).push(items);
+      else if (items.some((i) => i.group === "values")) far.push(items.filter((i) => i.group === "values"));
+    }
     return { near, far };
   }
 
@@ -56,7 +86,9 @@ export class FolderTrustRecords {
   grant(space: string, cwd: string, kind: string, to: ListedBy): TrustGrant | undefined {
     const { near, far } = this.records(space, cwd, kind, to);
     if (near.length + far.length === 0) return undefined;
-    const items = new Set([...near, ...far].flat().map((i) => i.digest));
+    // Those of values first: one that the limit cut off would be asked again at every start.
+    const all = [...near, ...far].flat();
+    const items = new Set([...all.filter((i) => i.group === "values"), ...all].map((i) => i.digest));
     return { items: [...items].slice(0, DEFAULTS.trustGrantItemsMax), known: near.length > 0 };
   }
 
@@ -68,7 +100,7 @@ export class FolderTrustRecords {
     const old = this.db.one<{ items: string; hash: string }>("SELECT items, hash FROM folder_trust WHERE space = ? AND cwd = ? AND kind = ? AND device = ?", space, cwd, kind, by);
     const seen = new Set<string>();
     const merged = [...items, ...(old === null ? [] : (JSON.parse(old.items) as TrustItem[]))].filter((i) => !seen.has(i.digest) && seen.add(i.digest)).slice(0, DEFAULTS.trustItemsMax);
-    const hash = sha256HexSync(merged.map((i) => i.digest).sort().join("\n"));
+    const hash = hashOf(merged);
     if (old?.hash === hash) return false;
     this.db.run(
       "INSERT INTO folder_trust (space, cwd, kind, device, items, hash, source, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (space, cwd, kind, device) DO UPDATE SET items = excluded.items, hash = excluded.hash, source = excluded.source, at = excluded.at",
@@ -82,6 +114,16 @@ export class FolderTrustRecords {
       at,
     );
     return true;
+  }
+
+  /** Forgets that these items of group `values` were decided, so the next start on their machine asks (values.md §5.3, §5.4). */
+  forgetValues(which: (space: string, item: TrustItem) => boolean): void {
+    for (const r of this.db.all<{ space: string; cwd: string; kind: string; device: string; items: string }>(`SELECT space, cwd, kind, device, items FROM folder_trust WHERE items LIKE '%"group":"values"%'`)) {
+      const items = JSON.parse(r.items) as TrustItem[];
+      const left = items.filter((i) => i.group !== "values" || !which(r.space, i));
+      if (left.length === items.length) continue;
+      this.db.run("UPDATE folder_trust SET items = ?, hash = ? WHERE space = ? AND cwd = ? AND kind = ? AND device = ?", JSON.stringify(left), hashOf(left), r.space, r.cwd, r.kind, r.device);
+    }
   }
 
   /**

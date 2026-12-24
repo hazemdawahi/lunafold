@@ -88,7 +88,7 @@ const PAUSED: Record<PausedReason, (n: Named) => Words> = {
   laptop_away: (n) => ({ line: `${n.Computer} is ${n.away}. This session waits.` }),
   machine_offline: (n) => ({ line: `${n.Server} is offline. This session waits.` }),
   open_in_stale_terminal: (n) => ({ line: `Open in a terminal on ${n.computer}. Close that terminal to go on here.` }),
-  trust_needed: (n) => ({ line: `This folder has commands of its own. ${n.agent} waits until you trust them.` }),
+  trust_needed: (n) => ({ line: `This folder needs your yes. ${n.agent} waits for it.` }),
   budget_exceeded: () => ({ line: "Today's limit on servers is used up.", help: "It starts again at midnight UTC." }),
   agent_auth_missing: (n) => ({ line: `${n.agent} is not signed in on ${n.server}.`, help: `${n.signIn}.` }),
   agent_auth_failed: (n) => ({ line: `${n.Refused}.`, help: `${n.signIn}, then retry.` }),

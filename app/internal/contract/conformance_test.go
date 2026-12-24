@@ -304,6 +304,7 @@ var registry = map[string]func() any{
 	"values/ValuesYesOptionsResponse": ctor[ValuesYesOptionsResponse](),
 	"values/ValuesYes":                ctor[ValuesYes](),
 	"values/ValuesYesStatement":       ctor[ValuesYesStatement](),
+	"values/ValuesAgainRequest":       ctor[ValuesAgainRequest](),
 	"values/SealVectors":              ctor[SealVectors](),
 }
 
@@ -1574,6 +1575,23 @@ func TestFolderTrustList(t *testing.T) {
 		t.Fatal("a change past trustItemsMax keeps the folded digest")
 	}
 	if got := TrustSummary(big.Items[TrustItemsMax-3:]); got != "2 environment variables (K253, K254), 11 more" {
+		t.Fatalf("summary %q", got)
+	}
+
+	// What a machine adds comes first, and the list stays within trustItemsMax without losing the count or the digests.
+	values := TrustItem{Group: TrustValues, Name: "6 values in 2 files", Digest: TrustDigest(TrustValues, "shop", "values", []string{"spc", "dev", "key"})}
+	added := big.With(values)
+	last = added.Items[len(added.Items)-1]
+	if len(added.Items) != TrustItemsMax || !reflect.DeepEqual(added.Items[0], values) || last.Group != TrustMore || last.Name != "12" {
+		t.Fatalf("%d items, first %+v, last %+v", len(added.Items), added.Items[0], last)
+	}
+	if changed := NewFolderTrust(many, false).With(values); changed.Items[TrustItemsMax-1].Digest == last.Digest {
+		t.Fatal("a change past trustItemsMax keeps the folded digest of a longer list")
+	}
+	if small := (FolderTrust{Items: many[:1], AgentTrusted: true}).With(values); len(small.Items) != 2 || !small.AgentTrusted || len(big.Items) != TrustItemsMax {
+		t.Fatalf("a short list: %+v", small)
+	}
+	if got := TrustSummary([]TrustItem{values, many[0]}); got != "1 environment variable (K000), 6 values in 2 files" {
 		t.Fatalf("summary %q", got)
 	}
 }

@@ -290,6 +290,9 @@ export class World {
   logins: string[] = [];
   /** The socket that each sign-in was given. */
   loginSockets: (string | null)[] = [];
+  /** The servers whose key this computer read, and through which connection. */
+  trusted: string[] = [];
+  trustSockets: (string | null)[] = [];
   /** Every call of ssh, as it was made. */
   readonly calls: SshCall[] = [];
   /** What was asked of the outside, in this order. */
@@ -336,6 +339,10 @@ export class World {
       code: async (name, address) => {
         await this.#next("code");
         return hub.code(name, address);
+      },
+      trust: async (address, socket) => {
+        this.trusted.push(address);
+        this.trustSockets.push(socket);
       },
       login: async (agent, address, socket) => {
         this.logins.push(`${agent} ${address}`);

@@ -1,11 +1,12 @@
-import { D, type AgentKind, type Space, type TrustCard, type TrustGroup } from "../contract.ts";
+import { D, type AgentKind, type Space, type TrustCard, type TrustCardValues, type TrustGroup } from "../contract.ts";
 import { agentName, FIRST_AGENT } from "./agents.ts";
 
 // The words of the folder trust question (files-api.md §10.3, D-344): what a folder's own files can run that nobody
-// trusted yet, by group with counts and names, and only the news where the folder was trusted before. The card never
-// holds a digest or a value.
+// trusted yet, by group with counts and names, and only the news where the folder was trusted before. A server also asks
+// for the project's values there, once (values.md §5.6). The card never holds a digest or a value.
 
-const WORDS: Record<Exclude<TrustGroup, "more">, [one: string, many: string]> = {
+/** The values have words of their own, below. */
+const WORDS: Record<Exclude<TrustGroup, "more" | "values">, [one: string, many: string]> = {
   hooks: ["hook", "hooks"],
   mcp: ["MCP server", "MCP servers"],
   helpers: ["helper command", "helper commands"],
@@ -25,7 +26,7 @@ const APPROVES: readonly TrustGroup[] = ["skills", "agents", "approvals", "instr
 
 /** A group that this page has no word for yet comes from a newer hub: it is counted, and the question is still asked. */
 function counted(group: TrustGroup, count: number, names: string[]): string {
-  const words = group === "more" ? undefined : WORDS[group];
+  const words = group === "more" || group === "values" ? undefined : WORDS[group];
   if (!words) return `${count} more`;
   const shown = names.length > D.trustNamesShown ? [...names.slice(0, D.trustNamesShown), "..."] : names;
   return `${count} ${words[count === 1 ? 0 : 1]}${shown.length > 0 ? ` (${shown.join(", ")})` : ""}`;
@@ -42,18 +43,58 @@ function changed(card: Pick<TrustCard, "changes">, change: "added" | "changed"):
     .join(", ");
 }
 
-/** "Trust projects/app for Claude?", or "Trust what is new in projects/app?"; a workspace's own folder has its name. */
-export function trustTitle(card: Pick<TrustCard, "cwd" | "spaceId" | "changes">, spaces: readonly Space[], agent: AgentKind = FIRST_AGENT): string {
+/** The values the card asks for; null for a card without any, also from an older hub. */
+export function valuesOf(card: Pick<TrustCard, "values">): TrustCardValues | null {
+  return card.values && card.values.names > 0 ? card.values : null;
+}
+
+/**
+ * "Trust projects/app for Claude?", or "Trust what is new in projects/app?"; a workspace's own folder has its name. With
+ * values it is about the server that would get them: "First time on build-box".
+ */
+export function trustTitle(card: Pick<TrustCard, "cwd" | "spaceId" | "changes" | "values">, spaces: readonly Space[], agent: AgentKind = FIRST_AGENT, machines: ReadonlyArray<{ id: string; name: string }> = []): string {
+  const values = valuesOf(card);
+  if (values) return `First time on ${machines.find((m) => m.id === values.deviceId)?.name ?? "this server"}`;
   const place = card.cwd || (spaces.find((s) => s.spaceId === card.spaceId)?.name ?? "this workspace");
   return card.changes.length > 0 ? `Trust what is new in ${place}?` : `Trust ${place} for ${agentName(agent)}?`;
 }
 
-/** "It can run commands: 2 hooks (PreToolUse, PostToolUse), 1 skill (deploy).", or "New: 1 hook (SessionStart)." */
-export function trustText(card: Pick<TrustCard, "groups" | "changes">, agent: AgentKind = FIRST_AGENT): string {
+/** "1 value", "6 values". */
+export const countOfValues = (n: number): string => `${n} ${n === 1 ? "value" : "values"}`;
+
+/** What the owner says yes to. */
+export const canRead = (names: number, machine: string): string => `Everything that runs on ${machine} can read ${names === 1 ? "it" : "them"}.`;
+
+/**
+ * "shop gets the", "6 values", "from its .env files. Everything that runs on build-box can read them.": the count stands
+ * alone, since a tap on it shows the names. Then what the owner should know: that this session starts before they come, and
+ * a name the agent signs in with.
+ */
+export function valuesText(values: TrustCardValues, project: string, machine: string, agent: AgentKind = FIRST_AGENT): { before: string; count: string; after: string } {
+  const one = values.names === 1;
+  const them = one ? "it" : "them";
+  const more = [
+    values.ready ? "" : `The computer that has ${them} is asleep or away, so this session starts without ${them}. ${one ? "It comes" : "They come"} when that computer is back.`,
+    values.signIns.length > 0 ? `${agentName(agent)} could use ${values.signIns.join(", ")} to sign in.` : "",
+  ];
+  const files = `from its .env file${values.files === 1 ? "" : "s"}.`;
+  return { before: `${project} gets the`, count: countOfValues(values.names), after: [files, canRead(values.names, machine), ...more].filter(Boolean).join(" ") };
+}
+
+/**
+ * "It can run commands: 2 hooks (PreToolUse, PostToolUse), 1 skill (deploy).", or "New: 1 hook (SessionStart)." Empty when
+ * the folder's files run nothing and only its values are asked for. `folder` is its name, where "It" could be another thing.
+ */
+export function trustText(all: Pick<TrustCard, "groups" | "changes" | "values">, agent: AgentKind = FIRST_AGENT, folder = "It"): string {
+  const card = { groups: all.groups.filter((g) => g.group !== "values"), changes: all.changes.filter((c) => c.group !== "values") };
+  if (card.groups.length + card.changes.length === 0 && all.groups.length + all.changes.length > 0) {
+    // The hub cannot say any more what the values are: the tap then sends none.
+    return valuesOf(all) ? "" : "The values of its environment files stay on your computer.";
+  }
   if (card.changes.length > 0) {
     const [added, other] = [changed(card, "added"), changed(card, "changed")];
     return [added && `New: ${added}.`, other && `Changed: ${other}.`].filter(Boolean).join(" ");
   }
-  const lead = card.groups.every((g) => APPROVES.includes(g.group)) ? `It lets ${agentName(agent)} act without asking you` : "It can run commands";
+  const lead = `${folder} ${card.groups.every((g) => APPROVES.includes(g.group)) ? `lets ${agentName(agent)} act without asking you` : "can run commands"}`;
   return `${lead}: ${card.groups.map((g) => counted(g.group, g.count, g.names)).join(", ")}.`;
 }

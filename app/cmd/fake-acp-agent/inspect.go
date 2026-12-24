@@ -32,6 +32,20 @@ func (t *turnRun) readFile(rel string) {
 	})
 }
 
+// quote is fake:quote <rel>: the agent repeats the file in its reply, as a model does with what it read.
+func (t *turnRun) quote(rel string) {
+	if !filepath.IsLocal(filepath.FromSlash(rel)) {
+		t.say("path is outside the working directory")
+		return
+	}
+	data, err := os.ReadFile(filepath.Join(t.cwd, filepath.FromSlash(rel)))
+	if err != nil {
+		t.say("nothing to quote")
+		return
+	}
+	t.say(string(data))
+}
+
 // list is fake:ls <rel>: a Bash `ls -1A` whose result is the directory's names, one per line.
 func (t *turnRun) list(rel string) {
 	if rel == "" {

@@ -22,6 +22,8 @@ type Found struct {
 	Name  string
 	Text  []byte
 	Names []string
+	// Stat is the file that was read, from right before that: another one can stand there by now.
+	Stat fs.FileInfo
 }
 
 // Left is an environment file that is left out.
@@ -102,7 +104,7 @@ func Find(ctx context.Context, space *os.Root, root string) (found []Found, left
 				continue
 			}
 			name := strings.TrimPrefix(strings.TrimPrefix(p, nfc(disk)), "/")
-			text, why := readText(dir, e)
+			text, st, why := readText(dir, e)
 			switch {
 			case why == "" && !lfsync.ValidPath(p):
 				why = WhyUnreadable
@@ -115,7 +117,7 @@ func Find(ctx context.Context, space *os.Root, root string) (found []Found, left
 				left = append(left, Left{name, why})
 				continue
 			}
-			found = append(found, Found{Name: name, Text: text, Names: Parse(text).Names()})
+			found = append(found, Found{Name: name, Text: text, Names: Parse(text).Names(), Stat: st})
 		}
 		dir.Close()
 	}
@@ -150,7 +152,7 @@ func ProjectRoot(space *os.Root, folder string) (string, error) {
 // rulesIn adds the rule files of the folder at p, which is open as dir, to the rules of the folder above it.
 func rulesIn(rules lfsync.FolderRules, dir *os.Root, p string) lfsync.FolderRules {
 	read := func(dir *os.Root, name string) []byte {
-		data, _, err := readFile(dir, name, contract.TrustFileMaxBytes)
+		data, _, _, err := readFile(dir, name, contract.TrustFileMaxBytes)
 		if err != nil {
 			return nil
 		}
@@ -165,34 +167,38 @@ func rulesIn(rules lfsync.FolderRules, dir *os.Root, p string) lfsync.FolderRule
 }
 
 // readText reads an environment file, or says why it is left out.
-func readText(dir *os.Root, e os.DirEntry) (text []byte, why string) {
+func readText(dir *os.Root, e os.DirEntry) (text []byte, st fs.FileInfo, why string) {
 	if e.Type()&fs.ModeSymlink != 0 {
-		return nil, WhyLink
+		return nil, nil, WhyLink
 	}
-	text, whole, err := readFile(dir, e.Name(), contract.ValueFileMaxBytes)
+	text, st, whole, err := readFile(dir, e.Name(), contract.ValueFileMaxBytes)
 	switch {
 	case err != nil:
-		return nil, WhyUnreadable
+		return nil, nil, WhyUnreadable
 	case !whole:
-		return nil, WhyTooLarge
+		return nil, nil, WhyTooLarge
 	case bytes.IndexByte(text, 0) >= 0:
-		return nil, WhyNotText
+		return nil, nil, WhyNotText
 	}
-	return text, ""
+	return text, st, ""
 }
 
-// readFile reads the regular file name in dir, at most limit bytes of it; whole: that is all of it.
-func readFile(dir *os.Root, name string, limit int64) (data []byte, whole bool, err error) {
+// readFile reads the regular file name in dir, at most limit bytes of it; whole: that is all of it. st is the file as it was
+// opened.
+func readFile(dir *os.Root, name string, limit int64) (data []byte, st fs.FileInfo, whole bool, err error) {
 	f, err := openFile(dir, name)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	defer f.Close()
+	if st, err = f.Stat(); err != nil {
+		return nil, nil, false, err
+	}
 	data, err = io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
-	return data[:min(int64(len(data)), limit)], int64(len(data)) <= limit, nil
+	return data[:min(int64(len(data)), limit)], st, int64(len(data)) <= limit, nil
 }
 
 // os.Root keeps every path inside the space, but it follows links in there, and a server can put one at any place. So a

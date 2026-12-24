@@ -1279,10 +1279,10 @@ the files it misses (§13.6).
 | `sessions/<sid>/uploads/**` | `<cfg>/uploads/<sid>/**` | session | no | lazy |
 | `sessions/<sid>/scratchpad/**` | `<tmp>/<enc(cwd)>/<sid>/scratchpad/**` | session | no | lazy, SHOULD, skipped above `sessionLazyWarnBytes` |
 | `sessions/<sid>/dev-mods/**` | `<cfg>/dev-mods/<sid>/**` | session | no | COULD |
-| `memory/<spaceId>/<projectKey>/**` | `<cfg>/projects/<enc(repoRoot)>/memory/**` (or `autoMemoryDirectory`) | shared | no | always |
-| `agent-memory/**` | `<cfg>/agent-memory/**` | shared | no | always |
-| `plans/**` | `<cfg>/plans/**` | shared | no | always |
-| `tasks/<listId>/**` | `<cfg>/tasks/<listId>/**` | shared | no | always |
+| `memory/<spaceId>/<projectKey>/**` | `<cfg>/projects/<enc(repoRoot)>/memory/**` (or `autoMemoryDirectory`) | shared | as tool results | always |
+| `agent-memory/**` | `<cfg>/agent-memory/**` | shared | as tool results | always |
+| `plans/**` | `<cfg>/plans/**` | shared | as tool results | always |
+| `tasks/<listId>/**` | `<cfg>/tasks/<listId>/**` | shared | as tool results | always |
 | `config/CLAUDE.md` | `<cfg>/CLAUDE.md` | config | no | always |
 | `config/settings.json` | `<cfg>/settings.json`, sanitized (§14.1) | config | yes | always |
 | `config/claude.json` | allowlisted subset of `~/.claude.json` (§14.2) | config | yes | always |
@@ -1777,7 +1777,7 @@ What a laptop's settings no longer allow, no machine allows. What was allowed on
 | `@@LF_AGENT_HOME:<kind>@@` | the own folder of another agent on this device (`codex`: `CODEX_HOME`, default `~/.codex`) |
 | `@@LF_TMP@@` | the Claude temp root `<tmp>/claude-<uid>` (`/private/tmp/claude-501` on the Mac; on the machine `/private/tmp/claude-1000` in mirror mode, `/tmp/claude-1000` in rewrite mode, machine.md §1.3) |
 | `@@LF_ESC@@` | a literal `@@LF_` in the data |
-| `@@LF_SECRET:<8 hex>@@` | an exact occurrence of one of the uploading device's own secrets (its device token, the agent credential in its agent environment, values of the credential variables of §14.1, the key and the tokens in Codex's `auth.json`, read again when that file changes), or text with the form of a token of Claude Code's own login, whose value no device knows: `sk-ant-oat` or `sk-ant-ort`, two digits, `-` and at least 40 of `[A-Za-z0-9_-]` (D-358). `<8 hex>` = the first 8 hex digits of `sha256(value)`; transcripts and tool results only; restored on download only by a device holding a value with that digest, else left as is (SEC-2) |
+| `@@LF_SECRET:<8 hex>@@` | an exact occurrence of one of the uploading device's own secrets (its device token, the agent credential in its agent environment, values of the credential variables of §14.1, values of its environment files by values.md §6.7, the key and the tokens in Codex's `auth.json`, read again when that file changes), or text with the form of a token of Claude Code's own login, whose value no device knows: `sk-ant-oat` or `sk-ant-ort`, two digits, `-` and at least 40 of `[A-Za-z0-9_-]` (D-358). `<8 hex>` = the first 8 hex digits of `sha256(value)`; in the files of a session that are tokenized, in tool results (whatever bytes they have), and in the shared files `memory/**`, `agent-memory/**`, `plans/**` and `tasks/**`; restored on download only by a device holding a value with that digest, else left as is (SEC-2) |
 
 Each device builds its **prefix table** from its PathProfile (stream.md §7.7): every token's path as configured and its
 `realpath`, plus `/tmp/…` and `/private/tmp/…` variants on macOS for `@@LF_TMP@@`, sorted by length, longest first.

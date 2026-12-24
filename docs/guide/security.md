@@ -28,6 +28,8 @@ back](recovery.md) says how to end its access.
 - The programs an agent runs there can read that login or key, and the `.env` values of the projects you approved for
   that server. So can the server's first user, and anyone who can run Docker there. Connect only a server you trust.
   Your claude.ai connectors stay off on it.
+- You can take a project's `.env` values back on the server's page in the web app. What a program there read before is
+  out of reach: change that key where you got it.
 - Some files can run code or steer the agent, such as `.mcp.json`. A change an agent makes to one there waits for
   `lunafold review` on your computer.
 
@@ -44,6 +46,9 @@ back](recovery.md) says how to end its access.
 - A notification shows the project and the machine on your lock screen, but no command, file or reply. Your browser's
   maker, such as Apple or Google, delivers it and can't read it. A browser keeps ringing after its sign-in ends. To stop
   it, remove it in the web app's settings.
+- Your hub can't open your `.env` values. But whoever takes it over runs your sessions, and an agent on any of your
+  machines can read them there. Your next sign-in could also hand over the values of one project.
+- Keep `.env` files out of git. Its own copy in `.git/` syncs as it is, so your hub could read that one.
 - Any program that runs as you can read your computer's token.
 - There's no outside audit yet. The rules are in [`contracts/auth.md`](../../contracts/auth.md).
 

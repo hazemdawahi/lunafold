@@ -72,6 +72,9 @@ type PutValuesFileRequest struct {
 	ValuesFileRef
 	Names  []string     `json:"names"`
 	Copies []SealedCopy `json:"copies"`
+	// Edited is when the file got its present text on this computer (values.md §4.4): the later edit wins between two
+	// computers, and 0 gives way to every other one. nil from an older computer.
+	Edited *int64 `json:"edited,omitempty"`
 }
 
 // CopyStatus is what became of one copy of a PutValuesFileRequest.
@@ -106,9 +109,12 @@ type ValuesCopy struct {
 	SealKey *string `json:"sealKey"`
 	By      string  `json:"by"`
 	At      int64   `json:"at"`
+	// Edited is that of the request that brought it; nil from an older router or computer.
+	Edited *int64 `json:"edited,omitempty"`
 }
 
-// ValuesFile is what the router knows of an environment file. By is the computer whose names these are.
+// ValuesFile is what the router knows of an environment file. By is the computer whose names these are; without names no
+// computer has the file any more, or none that it sends.
 type ValuesFile struct {
 	ValuesFileRef
 	Names  []string     `json:"names"`
@@ -121,12 +127,17 @@ type ValuesFile struct {
 type ValuesView struct {
 	Files []ValuesFile `json:"files"`
 	Yeses []ValuesYes  `json:"yeses"`
+	// Now is the router's clock, by which a computer puts the times of its files right (values.md §4.4).
+	Now *int64 `json:"now,omitempty"`
 }
 
 // MyValuesFile is a file the router has a copy of for the machine that asks.
 type MyValuesFile struct {
 	ValuesFileRef
 	Version int64 `json:"version"`
+	// Again is when the owner asked for the computer's values in place of the machine's own ones, nil for never (§6.6). A
+	// machine does it once for each time.
+	Again *int64 `json:"again,omitempty"`
 }
 
 // MyValuesResponse is GET /v1/values/mine: the copies for this machine that a yes covers, the yeses that cover them, and
@@ -135,6 +146,32 @@ type MyValuesResponse struct {
 	Files []MyValuesFile  `json:"files"`
 	Ended []ValuesFileRef `json:"ended"`
 	Yeses []ValuesYes     `json:"yeses"`
+	// Asks are the projects with values that the owner has not decided for this machine (§6.1).
+	Asks []ValuesAsk `json:"asks,omitempty"`
+	// Waiting are the projects of which a yes covers files that have no copy for the machine's present key yet (§6.5).
+	Waiting []ValuesWait `json:"waiting,omitempty"`
+}
+
+// ValuesWait is a project whose values the machine may have and that are not all sealed for it: how many files, and Soon
+// when the computer that sent their names is connected and seals them now.
+type ValuesWait struct {
+	ValuesProject
+	Files int64 `json:"files"`
+	Soon  bool  `json:"soon"`
+}
+
+// ValuesAsk is a project with values that a machine may ask the owner for: how many files have one, and how many names
+// they hold. Never a name.
+type ValuesAsk struct {
+	ValuesProject
+	Files int64 `json:"files"`
+	Names int64 `json:"names"`
+}
+
+// ValuesAgainRequest is POST /v1/values/again: the machine writes the computer's values over its own ones (§6.6).
+type ValuesAgainRequest struct {
+	DeviceID string `json:"deviceId"`
+	ValuesProject
 }
 
 // MyValuesCopy is GET /v1/values/mine/copy?spaceId&root&name: the bytes. The reader opens them with the place it asked
@@ -169,7 +206,7 @@ type ValuesYes struct {
 	Signature         string `json:"signature"`
 }
 
-// YesKey is a machine and the seal key that a yes was given for. No computer seals for a key on that word (values.md §3.3).
+// YesKey is a machine and the seal key that a yes was given for. A pinned key wins over it (values.md §3.3).
 type YesKey struct {
 	DeviceID string `json:"deviceId"`
 	SealKey  string `json:"sealKey"`

@@ -4,8 +4,9 @@ import {
   type PublicKeyCredentialCreationOptionsJSON as SwaCreation,
   type PublicKeyCredentialRequestOptionsJSON as SwaRequest,
 } from "@simplewebauthn/browser";
-import { D, type AuthenticationResponseJSON, type JoinRequest, type LoginOptionsResponse, type MeResponse, type OwnerYesStatement, type RegisterOptionsResponse, type RegisterVerifyResponse, type RegistrationResponseJSON } from "../contract.ts";
-import { authApi, joinsApi } from "../api/routes.ts";
+import { D, type AuthenticationResponseJSON, type JoinRequest, type LoginOptionsResponse, type MeResponse, type OwnerYesStatement, type PublicKeyCredentialRequestOptionsJSON, type RegisterOptionsResponse, type RegisterVerifyResponse, type RegistrationResponseJSON } from "../contract.ts";
+import { parseValuesYes, type ValuesProject, type ValuesYesStatement } from "../../../../contracts/ts/src/values.ts";
+import { authApi, joinsApi, valuesApi } from "../api/routes.ts";
 import { oldSignInEnded } from "../state/signOut.ts";
 
 export { unlockName } from "./unlock.ts";
@@ -84,10 +85,10 @@ export function guessPasskeyName(ua: string = navigator.userAgent, touch: boolea
 }
 
 /** Opens the device's prompt; what its passkey signed. */
-async function signed(opts: LoginOptionsResponse): Promise<AuthenticationResponseJSON> {
+async function answerOf(optionsJSON: PublicKeyCredentialRequestOptionsJSON): Promise<AuthenticationResponseJSON> {
   const asked = performance.now();
   try {
-    return (await startAuthentication({ optionsJSON: opts.optionsJSON as unknown as SwaRequest })) as unknown as AuthenticationResponseJSON;
+    return (await startAuthentication({ optionsJSON: optionsJSON as unknown as SwaRequest })) as unknown as AuthenticationResponseJSON;
   } catch (e) {
     const error = passkeyError(e);
     if (error instanceof PasskeyCancelled) error.refused = performance.now() - asked < REFUSED_WITHIN_MS;
@@ -97,7 +98,7 @@ async function signed(opts: LoginOptionsResponse): Promise<AuthenticationRespons
 
 /** Runs the assertion and has the router check it; returns when the web session last stepped up. */
 async function assertion(opts: LoginOptionsResponse): Promise<number | null> {
-  const response = await signed(opts);
+  const response = await answerOf(opts.optionsJSON);
   await oldSignInEnded();
   const res = await authApi.loginVerify(opts.ceremonyId, response);
   return res.webSession.stepUpAt ?? null;
@@ -146,7 +147,28 @@ export function createJoinYes(requestId: string) {
     async run(number: string): Promise<JoinRequest> {
       const opts = await of(number).take();
       if (!opts.statement) throw new Error("Your hub is older than this page. Update Lunafold, then try again.");
-      return joinsApi.yes(requestId, opts.ceremonyId, await signed(opts));
+      return joinsApi.yes(requestId, opts.ceremonyId, await answerOf(opts.optionsJSON));
+    },
+  };
+}
+
+/**
+ * The owner's yes to a project's values, on one machine or on every one (values.md §5.2). It is a step-up too. A text that
+ * is no such yes, or one to something else than the page asked for, is never put before the passkey.
+ */
+export function createValuesYes(project: ValuesProject, deviceId: string | null) {
+  const pre = new Prefetch(async () => {
+    const opts = await valuesApi.yesOptions({ project, deviceId });
+    const says = parseValuesYes(opts.statement);
+    if (says?.project?.spaceId !== project.spaceId || says.project.root !== project.root || says.deviceId !== deviceId) throw new Error("Your hub asked for something else. Update Lunafold, then try again.");
+    return { opts, says };
+  });
+  return {
+    warm: async () => (await pre.warm())?.says ?? null,
+    async run(): Promise<ValuesYesStatement> {
+      const { opts, says } = await pre.take();
+      await valuesApi.giveYes(opts.ceremonyId, await answerOf(opts.optionsJSON));
+      return says;
     },
   };
 }

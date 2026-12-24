@@ -2,13 +2,15 @@ package routerapi
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
-// The four calls of values.md §4.3, with the errors that the callers tell apart.
+// The calls of values.md §4.3, with the errors that the callers tell apart.
 func TestValuesRoutes(t *testing.T) {
 	ref := contract.ValuesFileRef{ValuesProject: contract.ValuesProject{SpaceID: "spc_1", Root: "a b/ü&c"}, Name: "x/.env"}
 	mux, puts := http.NewServeMux(), 0
@@ -35,6 +37,19 @@ func TestValuesRoutes(t *testing.T) {
 		}
 		writeJSON(w, 200, contract.MyValuesCopy{Version: 3, Sealed: "bytes"})
 	})
+	var forgot []string
+	mux.HandleFunc("DELETE /v1/values/files", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("spaceId") != ref.SpaceID || q.Get("root") != ref.Root {
+			t.Errorf("forgets %v", q)
+		}
+		if q.Has("name") {
+			forgot = append(forgot, q.Get("name"))
+		} else {
+			forgot = append(forgot, "all")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	c, ctx := newClient(t, mux), t.Context()
 	if v, err := c.Values(ctx); err != nil || len(v.Files) != 1 || v.Files[0].ValuesFileRef != ref {
 		t.Errorf("values %+v %v", v, err)
@@ -44,6 +59,9 @@ func TestValuesRoutes(t *testing.T) {
 	}
 	if v, err := c.MyValuesCopy(ctx, ref); err != nil || v.Version != 3 {
 		t.Errorf("copy %+v %v", v, err)
+	}
+	if err := errors.Join(c.ForgetValues(ctx, ref.SpaceID, ref.Root, ref.Name), c.ForgetValues(ctx, ref.SpaceID, ref.Root, "")); err != nil || !slices.Equal(forgot, []string{ref.Name, "all"}) {
+		t.Errorf("forgot %q %v", forgot, err)
 	}
 	_, err := c.MyValues(ctx)
 	if e, ok := err.(*contract.Error); !ok || e.Code != contract.CodeUnauthorized || e.Details["reason"] != "revoked" {

@@ -22,6 +22,8 @@ type Redactor struct {
 	// Text, when set, redacts value detectors and the device's own secrets in every string
 	// (state.md §14.3, §15.1; the detectors live with A2).
 	Text func(string) string
+	// Open, when set, is how many bytes at the end of a text could be the beginning of one of the device's own secrets.
+	Open func(string) int
 }
 
 type spaceRule struct {

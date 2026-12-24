@@ -354,8 +354,8 @@
       "unevaluatedProperties": false
     },
     "TrustGroup": {
-      "description": "agents.md §3.9: hooks (a hook handler, named by its event), mcp (a .mcp.json server), helpers (a helper command such as apiKeyHelper), env (an env key, never its value), skills (a skill or command with hooks or allowed-tools), agents (a subagent with hooks, mcpServers or a permissionMode that does not ask), plugins, approvals (an allow rule named by its tool, an additional folder, a sandbox that skips questions, or autoMemoryDirectory), instructions (a file such as CLAUDE.md, which the second model of Auto mode reads as the owner's word; only for a session picked for that mode), more (the items past trustItemsMax, named by their count)",
-      "enum": ["hooks", "mcp", "helpers", "env", "skills", "agents", "plugins", "approvals", "instructions", "more"]
+      "description": "agents.md §3.9: hooks (a hook handler, named by its event), mcp (a .mcp.json server), helpers (a helper command such as apiKeyHelper), env (an env key, never its value), skills (a skill or command with hooks or allowed-tools), agents (a subagent with hooks, mcpServers or a permissionMode that does not ask), plugins, approvals (an allow rule named by its tool, an additional folder, a sandbox that skips questions, or autoMemoryDirectory), instructions (a file such as CLAUDE.md, which the second model of Auto mode reads as the owner's word; only for a session picked for that mode), values (the values of the project's environment files that a machine could have and the owner has not decided, named by their count, values.md §5.6), more (the items past trustItemsMax, named by their count)",
+      "enum": ["hooks", "mcp", "helpers", "env", "skills", "agents", "plugins", "approvals", "instructions", "values", "more"]
     },
     "TrustItem": {
       "type": "object",
@@ -363,7 +363,8 @@
       "properties": {
         "group": { "$ref": "#/$defs/TrustGroup" },
         "name": { "type": "string", "minLength": 1, "maxLength": 64, "description": "at most trustNameMaxChars characters" },
-        "digest": { "$ref": "common.json#/$defs/Sha256", "description": "SHA-256 of [group, folder, name, value] as JSON with sorted keys; folder: the one that holds the file, relative to the space's folder" }
+        "digest": { "$ref": "common.json#/$defs/Sha256", "description": "SHA-256 of [group, folder, name, value] as JSON with sorted keys; folder: the one that holds the file, relative to the space's folder" },
+        "root": { "$ref": "common.json#/$defs/RelPathOrRoot", "description": "only on an item of group values: the project's folder in the space" }
       },
       "unevaluatedProperties": false
     },

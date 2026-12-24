@@ -3,6 +3,8 @@
 !app
 !machine/requirements.txt
 !machine/managed-settings.json
+!machine/gitconfig
+!machine/gitignore
 !machine/acp/package.json
 !machine/acp/package-lock.json
 !machine/claude-code/package.json

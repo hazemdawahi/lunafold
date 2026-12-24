@@ -76,6 +76,11 @@ RUN $NPM_CI --prefix /opt/lunafold/npm-globals \
 COPY machine/managed-settings.json /etc/claude-code/managed-settings.json
 RUN chmod 0755 /etc/claude-code && chmod 0644 /etc/claude-code/managed-settings.json
 
+# git's ignore list for the whole machine: a project's environment files stay out of a commit (values.md §6.8).
+COPY machine/gitconfig /etc/gitconfig
+COPY machine/gitignore /etc/lunafold/gitignore
+RUN chmod 0755 /etc/lunafold && chmod 0644 /etc/gitconfig /etc/lunafold/gitignore
+
 # Users and paths (machine.md §1.2): the runner runs as root, agents as luna (1000:1000). The node image's own
 # uid-1000 user is removed. /data is root-owned with root-only state and logs; on Fly it is a volume, so the runner
 # re-creates this layout at start. /work and /Users are root's: the runner makes the space roots (and a mirror HOME)

@@ -83,10 +83,22 @@ async function store(f: Json, m: Machine, version = 1): Promise<string> {
   return sealed(text);
 }
 
-const view = (who: Json = { token: dep.laptop.token }): Promise<Json> => ok(call("GET", "/v1/values", who));
+const wholeView = (who: Json = { token: dep.laptop.token }): Promise<Json> => ok(call("GET", "/v1/values", who));
+/** What the hub holds; `now`, its clock, is not part of that. */
+const view = async (who?: Json): Promise<Json> => {
+  const { now: _now, ...rest } = await wholeView(who);
+  return rest;
+};
 const same = (a: Json) => (b: Json) => a.spaceId === b.spaceId && a.root === b.root && a.name === b.name;
 const fileOf = async (f: Json): Promise<Json> => (await view()).files.find(same(f));
-const mine = (m: Machine): Promise<Json> => ok(call("GET", "/v1/values/mine", { token: m.token }));
+const allOfMine = (m: Machine): Promise<Json> => ok(call("GET", "/v1/values/mine", { token: m.token }));
+/** What the machine may have, and what ended. What is not decided yet (`asks`, `waiting`) has tests of its own. */
+const mine = async (m: Machine): Promise<Json> => {
+  const { asks: _asks, waiting: _waiting, ...rest } = await allOfMine(m);
+  return rest;
+};
+/** What the hub says about this project alone, since every test here leaves some. */
+const asksFor = async (m: Machine, f: Json): Promise<Json[]> => (await allOfMine(m)).asks.filter((a: Json) => a.spaceId === f.spaceId && a.root === f.root);
 const listed = async (m: Machine): Promise<string[]> => (await mine(m)).files.map((f: Json) => `${f.root}/${f.name}@${f.version}`);
 const fetchCopy = (m: Machine, f: Json) => call("GET", `/v1/values/mine/copy?${new URLSearchParams(f)}`, { token: m.token });
 
@@ -219,6 +231,49 @@ describe("copies and names (§4.2)", () => {
     expect(await fileOf(f)).toMatchObject({ names: [], by: first, copies: [{ to: a.id, by: second.device.deviceId }] });
     expect(await say(f, ["OLD"], copy(a, 1)), "a repeat brings no older names back").toEqual([{ to: a.id, status: "stored", version: 1 }]);
     expect((await fileOf(f)).names).toEqual([]);
+  });
+
+  it("keeps when a file got its text, by its own clock, and the names of another computer's later edit", async () => {
+    const [a, b] = [await machine(), await machine()];
+    const f = place("edited");
+    const t = clock.t;
+    const first = dep.laptop.device.deviceId;
+    const second = await ok(call("POST", "/v1/devices", { token: dep.admin.token }, { kind: "laptop", name: "Second" }), 201);
+    const send = (edited: number, names: string[], copies: Json[] = [], token = dep.laptop.token) => ok(call("PUT", "/v1/values/files", { token }, { ...f, names, copies, edited }));
+    await send(t - 1000, ["NEW"], [copy(a, 1)]);
+    // Its copy is for a machine that the first computer does not seal for: it has no other values.
+    await send(t - 5000, ["OLD"], [copy(b, 1)], second.token);
+    const { names, by, copies } = await fileOf(f);
+    expect([names, by]).toEqual([["NEW"], first]);
+    expect(copies.map((c: Json) => [c.to, c.by, c.edited]).sort()).toEqual([[a.id, first, t - 1000], [b.id, second.device.deviceId, t - 5000]].sort());
+    await send(0, ["SAMPLE"], [], second.token); // a file that gives way to every other
+    expect(await fileOf(f)).toMatchObject({ names: ["NEW"], by: first });
+
+    await send(t, ["LATER"], [], second.token);
+    expect(await fileOf(f)).toMatchObject({ names: ["LATER"], by: second.device.deviceId });
+    await send(t + 60_000, ["AHEAD"], [copy(a, 2)]);
+    expect(await fileOf(f), "no time ahead of the hub's clock").toMatchObject({ names: ["AHEAD"], by: first });
+    expect((await fileOf(f)).copies.find((c: Json) => c.to === a.id)).toMatchObject({ version: 2, edited: t });
+
+    await send(t, []);
+    await send(0, ["SAMPLE"], [], second.token);
+    expect(await fileOf(f), "names of nobody are no edit").toMatchObject({ names: ["SAMPLE"], by: second.device.deviceId });
+    expect((await wholeView()).now).toBe(clock.t);
+    await ok(call("DELETE", `/v1/devices/${second.device.deviceId}`, { token: dep.admin.token }), 204);
+  });
+
+  it("gets the time of an edit in the tables that an older hub made, and keeps what they hold", async () => {
+    const m = await machine();
+    const f = place("older-hub");
+    await store(f, m);
+    const before = await fileOf(f);
+    await withApp((app) => {
+      for (const table of ["value_file", "value_copy"]) app.db.run(`ALTER TABLE ${table} DROP COLUMN edited`);
+      app.db.migrate();
+    });
+    expect(await fileOf(f)).toEqual(before);
+    await ok(call("PUT", "/v1/values/files", { token: dep.laptop.token }, { ...f, names: ["A"], copies: [copy(m, 2)], edited: clock.t }));
+    expect((await fileOf(f)).copies).toMatchObject([{ version: 2, edited: clock.t }]);
   });
 
   it("answers the bytes in `mine/copy` only", async () => {
@@ -546,6 +601,216 @@ describe("taking it back (§5.4)", () => {
   });
 });
 
+describe("what the owner has not decided, and what a machine waits for (§6.1)", () => {
+  it("lists a project with values that no yes covers by its place and numbers alone", async () => {
+    const [m, other, mute] = [await machine(), await machine(), await machine({})];
+    const f = place("asked");
+    await say(f, ["STRIPE_KEY", "DB_URL"]);
+    await say(place("asked", "api/.env"), ["DB_URL"]);
+    await say(place("asked", "web/.env"), []);
+    await say(place("asked-empty"), []);
+    const project = { spaceId, root: "asked", files: 2, names: 3 };
+    expect([await asksFor(m, f), await asksFor(other, f)]).toEqual([[project], [project]]);
+    expect(await asksFor(m, place("asked-empty")), "nothing to hand over").toEqual([]);
+    expect(JSON.stringify(await allOfMine(m))).not.toMatch(/STRIPE_KEY|DB_URL/);
+    expect(await allOfMine(mute), "nobody could seal for it").toEqual({ ...NOTHING, asks: [], waiting: [] });
+
+    const yes = await giveYes(projectOf(f), m.id);
+    expect([await asksFor(m, f), await asksFor(other, f)], "decided for that machine alone").toEqual([[], [project]]);
+    await ok(takeBack(yes), 204);
+    expect(await asksFor(m, f)).toEqual([project]);
+  });
+
+  it("lists one with a yes for every machine only where that names another key and no copy is there", async () => {
+    const m = await machine();
+    const f = place("asked-later");
+    await say(f, ["A"]);
+    const yes = await giveYes(projectOf(f), null);
+    const later = await machine();
+    expect([await asksFor(m, f), await asksFor(later, f)]).toEqual([[], [{ spaceId, root: "asked-later", files: 1, names: 1 }]]);
+    await store(f, later); // a computer that read the key over SSH
+    expect(await asksFor(later, f)).toEqual([]);
+    await again(later, { sealKey: newKey() });
+    expect(await asksFor(later, f), "a new disk").toHaveLength(1);
+    await ok(takeBack(yes), 204);
+  });
+
+  it("says for each project how many files that a yes covers have no copy yet, and whether their computer can seal now", async () => {
+    const m = await machine();
+    const second = await ok(call("POST", "/v1/devices", { token: dep.admin.token }, { kind: "laptop", name: "Second" }), 201);
+    const id = second.device.deviceId;
+    const connect = async (): Promise<Peer> => (await device(second.token, "laptop")).peer;
+    const f = place("waited");
+    const waits = async () => (await allOfMine(m)).waiting.filter((w: Json) => w.root === f.root).map((w: Json) => [w.spaceId === spaceId, w.files, w.soon]);
+    await say(f, ["A"]);
+    await ok(put(place("waited", "api/.env"), ["B"], [], second.token));
+    await ok(put(place("waited", "old/.env"), [], [], second.token)); // gone from the computer
+    expect(await waits(), "nobody allowed it: a question, no wait").toEqual([]);
+    const yes = await giveYes(projectOf(f), m.id);
+    await told(laptop);
+    expect(await waits(), "this computer is connected").toEqual([[true, 2, true]]);
+    await store(f, m);
+    expect(await waits(), "the other one never was").toEqual([[true, 1, false]]);
+
+    let peer = await connect();
+    expect(await waits()).toEqual([[true, 1, true]]);
+    await peer.request({ type: "presence.sleeping", reason: "system_sleep" });
+    expect(await waits(), "it sleeps, with a socket that is still open").toEqual([[true, 1, false]]);
+    await peer.request({ type: "presence.awake" });
+    expect(await waits()).toEqual([[true, 1, true]]);
+    clock.t += DEFAULTS.offlineAfterMs + 1;
+    expect(await waits(), "it went without a word").toEqual([[true, 1, false]]);
+
+    peer = await connect();
+    const closedAt = (at?: number | null) =>
+      withApp((app) => {
+        const d = app.devices.get(id)!;
+        if (at !== undefined) app.devices.save(Object.assign(d, { closedAt: at }));
+        return d.closedAt;
+      });
+    peer.close();
+    await vi.waitFor(async () => expect(await closedAt()).toBe(clock.t));
+    expect(await waits(), "its line was cut a moment ago").toEqual([[true, 1, true]]);
+    clock.t += DEFAULTS.wsCloseGraceMs;
+    expect(await waits()).toEqual([[true, 1, false]]);
+    await closedAt(null); // the hub itself went away, and heard of no close
+    expect(await waits(), "it comes back by itself").toEqual([[true, 1, true]]);
+    await ok(call("DELETE", `/v1/devices/${id}`, { token: dep.admin.token }), 204);
+    expect(await waits(), "a removed one never comes").toEqual([[true, 1, false]]);
+    await ok(takeBack(yes), 204);
+    expect(await waits()).toEqual([]);
+  });
+
+  it("asks about a project that only a yes for every project covers, until a copy is there: no computer seals on that word", async () => {
+    const m = await machine();
+    const f = place("asked-everything");
+    await say(f, ["A"]);
+    const yes = await giveYes(null, m.id);
+    const waits = async () => (await allOfMine(m)).waiting.filter((w: Json) => w.root === f.root);
+    expect([await asksFor(m, f), await waits()]).toEqual([[{ ...projectOf(f), files: 1, names: 1 }], []]);
+    await store(f, m); // a computer that read the key over SSH
+    await say(place("asked-everything", "api/.env"), ["B"]);
+    await told(laptop);
+    expect([await asksFor(m, f), await waits()]).toEqual([[], [{ ...projectOf(f), files: 1, soon: true }]]);
+    await ok(takeBack(yes), 204);
+  });
+
+  it("tells the computers of a new project, since they look only at projects", async () => {
+    const space = await linked("plain", "plain/sub");
+    const start = async (cwd: string) => {
+      clock.t += 1000;
+      const session = { sessionId: `session-${++count}`, agent: "claude", spaceId: space, cwd, title: null, kind: "tui", stateSync: "metadata", stateBytes: null, updatedAt: clock.t, createdAt: clock.t, attached: null };
+      expect((await laptop.request({ type: "session.register", session })).type).toBe("ack");
+    };
+    await told(laptop);
+    await start("plain");
+    expect(await told(laptop), "a folder where a session started").toBe(1);
+    await start("plain/sub");
+    expect(await told(laptop), "the same project").toBe(0);
+    await commit(space, [folder("shop/.git/objects")]);
+    expect(await told(laptop), "a repository").toBe(1);
+    await commit(space, [folder("shop/src")]);
+    expect(await told(laptop)).toBe(0);
+  });
+});
+
+describe("the way back (§4.6, §6.6)", () => {
+  const forget = (query: Json, who: Json = { token: dep.laptop.token }) => call("DELETE", `/v1/values/files?${new URLSearchParams(query)}`, who);
+
+  it("forgets the files of exactly one place, or one of them: a given one ends until a new copy, and its version goes on", async () => {
+    const [m, never] = [await machine(), await machine()];
+    const [f, second, inner] = [place("forgotten"), place("forgotten", "api/.env"), place("forgotten/inner")];
+    const yes = await giveYes(projectOf(f), null);
+    const inside = await giveYes(projectOf(inner), m.id);
+    for (const file of [f, second, inner]) {
+      for (const version of [1, 2]) await store(file, m, version);
+      await ok(fetchCopy(m, file));
+    }
+    await store(f, never);
+    for (const peer of [m.peer, never.peer]) await told(peer);
+
+    await ok(forget(second), 204);
+    expect(await mine(m)).toMatchObject({ files: [{ ...f, version: 2 }, { ...inner, version: 2 }], ended: [second] });
+    expect([await told(m.peer), await told(never.peer)], "only a machine that was given it").toEqual([1, 0]);
+
+    await ok(forget(projectOf(f), { cookie: web.cookie }), 204);
+    expect([await fileOf(f), await fileOf(second)]).toEqual([undefined, undefined]);
+    expect(await mine(m), "the one inside is another project").toMatchObject({ files: [{ ...inner, version: 2 }], ended: [f, second] });
+    expect(await mine(never)).toEqual(NOTHING);
+    expect(await yesIds(), "the yeses stay").toEqual(expect.arrayContaining([yes.yesId, inside.yesId]));
+    expect(await asksFor(m, f)).toEqual([]);
+
+    expect(await say(f, ["A"], copy(m, 1)), "an old version never comes again").toEqual([{ to: m.id, status: "stale", version: 2 }]);
+    await store(f, m, 3);
+    expect(await mine(m)).toMatchObject({ files: [{ ...f, version: 3 }, { ...inner, version: 2 }], ended: [second] });
+    await store(f, never, 1);
+
+    await ok(forget(place("nothing-here")), 204);
+    await ok(forget({ spaceId: "spc_01m4ct3ve8hmpcbsmmqz5y9jyz", root: "" }), 204);
+    const before = await view();
+    for (const wrong of [{ spaceId }, { root: "" }, { spaceId, root: "forgotten", name: "" }]) await fails(forget(wrong), 422, "invalid_request");
+    expect(await view(), "a missing field never means everything").toEqual(before);
+    for (const y of [yes, inside]) await ok(takeBack(y), 204);
+  });
+
+  it("asks a machine once more for the computer's values, with a new time for each ask", async () => {
+    const [m, other] = [await machine(), await machine()];
+    const f = place("again");
+    const ask = (body: Json) => call("POST", "/v1/values/again", { cookie: web.cookie }, body);
+    const body = { deviceId: m.id, ...projectOf(f) };
+    await say(f, ["A"]);
+    await fails(ask(body), 404, "not_found"); // it has nothing of it
+    for (const to of [m, other]) await store(f, to);
+    const yes = await giveYes(projectOf(f), null);
+    for (const peer of [m.peer, other.peer]) await told(peer);
+
+    const times: number[] = [];
+    for (let i = 0; i < 2; i++) {
+      await ok(ask(body), 204);
+      times.push((await mine(m)).files[0].again);
+    }
+    expect(times[0]).toBe(clock.t);
+    expect(times[1], "in the same millisecond too").toBeGreaterThan(times[0]!);
+    expect([await told(m.peer), await told(other.peer)]).toEqual([2, 0]);
+    expect((await mine(other)).files).toEqual([{ ...f, version: 1 }]);
+    for (const wrong of [{ ...body, deviceId: NOBODY }, { ...body, root: "nothing-here" }]) await fails(ask(wrong), 404, "not_found");
+
+    await again(m, { sealKey: newKey() });
+    await store(f, m, 2);
+    const fresh = await giveYes(projectOf(f), m.id);
+    expect((await mine(m)).files, "a new disk has no values of its own from before").toEqual([{ ...f, version: 2 }]);
+    for (const y of [yes, fresh]) await ok(takeBack(y), 204);
+  });
+});
+
+describe("what a day costs (D-785)", () => {
+  it("writes two rows for a changed file and its copy, and none for asking", async () => {
+    const m = await machine();
+    const files = Array.from({ length: 10 }, (_, i) => place(`day/${i}`));
+    let written = 0;
+    await withApp((app) => {
+      const take = app.db.takeRowsWritten.bind(app.db);
+      app.db.takeRowsWritten = () => {
+        const n = take();
+        written += n;
+        return n;
+      };
+    });
+    const rows = async (fn: () => Promise<unknown>): Promise<number> => {
+      const before = written;
+      await fn();
+      return written - before;
+    };
+    const yes = await giveYes(null, m.id);
+    const first = await rows(async () => { for (const f of files) await store(f, m); });
+    const fetched = await rows(async () => { for (const f of files) await ok(fetchCopy(m, f)); });
+    const asked = await rows(async () => { for (let i = 0; i < 20; i++) { await allOfMine(m); await view(); for (const f of files) await ok(fetchCopy(m, f)); } });
+    const changed = await rows(async () => { for (const f of files) await store(f, m, 2); });
+    expect({ first, fetched, asked, changed }).toEqual({ first: 20, fetched: 10, asked: 0, changed: 20 });
+    await ok(takeBack(yes), 204);
+  });
+});
+
 describe("a project that moves (§5.4, state.md §17.2)", () => {
   it("ends at its old place, whatever yes covers that: with one inside it, not with one whose name only starts the same", async () => {
     const space = await linked("shop/.git", "shop/api/.git", "shopping/.git");
@@ -713,6 +978,8 @@ describe("who may ask (auth.md §12)", () => {
     const rows: [string, string, string[]][] = [
       ["GET", "/v1/values", ["laptop", "web", "admin"]],
       ["PUT", "/v1/values/files", ["laptop"]],
+      ["DELETE", "/v1/values/files", ["laptop", "web", "admin"]],
+      ["POST", "/v1/values/again", ["web", "admin"]],
       ["GET", "/v1/values/mine", ["machine"]],
       ["GET", "/v1/values/mine/copy", ["machine"]],
       ["POST", "/v1/values/yes/options", ["web"]],
@@ -753,6 +1020,7 @@ describe("limits (§4.1, §4.2)", () => {
       ["one machine twice", f, [], [c, copy(m, 2)], 422, "invalid_request"],
       ...[0, 1.5, "1", undefined].map((v): [string, Json, Json, Json, number, string] => [`version ${v}`, f, [], [{ ...c, version: v }], 422, "invalid_request"]),
       ...[-1, 0.5, "0", undefined].map((v): [string, Json, Json, Json, number, string] => [`replaces ${v}`, f, [], [{ ...c, replaces: v }], 422, "invalid_request"]),
+      ...[-1, 0.5, "1", null].map((v): [string, Json, Json, Json, number, string] => [`edited ${v}`, { ...f, edited: v }, ["A"], [c], 422, "invalid_request"]),
       ["a file that is too large", f, [], [{ ...c, sealed: ofSize(DEFAULTS.valueFileMaxBytes + 1 + DEFAULTS.sealPadBytes) }], 422, "invalid_request"],
       ["one character too few", f, [], [{ ...c, sealed: ofSize(0).slice(0, -1) }], 422, "invalid_request"],
       ["an open value", f, [], [{ ...c, sealed: btoa("URL=postgres://secret") }], 422, "invalid_request"],
@@ -846,7 +1114,7 @@ describe("a recovery (auth.md §6)", () => {
     await fails(answer(open.ceremonyId, await web.auth.assert(open.optionsJSON), { cookie: back.cookie }), 401, "unauthorized");
   });
 
-  it("deletes a stranger's yeses with his passkey; one that the owner deletes himself leaves its own", async () => {
+  it("deletes a stranger's yeses with his passkey; one that the owner deletes himself takes its own along too, and ends no file", async () => {
     await giveYes(null, null, await signIn(web.auth));
     expect((await mine(m)).files).toHaveLength(roots.length);
     for (const { passkeyId } of (await ok(call("GET", "/v1/passkeys", admin))).passkeys) await ok(call("DELETE", `/v1/passkeys/${passkeyId}?force=1`, admin), 204);
@@ -861,9 +1129,13 @@ describe("a recovery (auth.md §6)", () => {
     const phone = await addPasskey(owner);
     await stepUp(phone);
     await ok(call("DELETE", `/v1/passkeys/${await passkeyOf(owner)}`, { cookie: phone.cookie }), 204);
-    expect(await yesIds()).toEqual([yes.yesId]);
+    expect(await yesIds(), "no device could check it any more").toEqual([]);
+    expect(await mine(m), "he took nothing back").toEqual({ files: [], ended: ended.filter((f: Json) => f.root !== "kept"), yeses: [] });
+    expect(await asksFor(m, place("kept")), "the owner is asked again").toEqual([{ spaceId, root: "kept", files: 1, names: 1 }]);
+    await fails(takeBack(yes, { cookie: phone.cookie }), 404, "not_found");
+    const next = await giveYes({ spaceId, root: "kept" }, m.id, phone);
     expect(await listed(m), "the version that the machine has already").toEqual(["kept/.env@1"]);
-    await ok(takeBack(yes, { cookie: phone.cookie }), 204);
-    expect(await mine(m), "so this ends it, although it was not fetched again").toEqual({ files: [], ended: [place("kept")], yeses: [] });
+    await ok(takeBack(next, { cookie: phone.cookie }), 204);
+    expect((await mine(m)).ended, "so this ends it, although it was not fetched again").toContainEqual(place("kept"));
   });
 });

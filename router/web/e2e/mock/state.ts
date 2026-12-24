@@ -59,10 +59,10 @@ export interface WebSessionRec {
 }
 
 export interface Ceremony {
-  kind: "register" | "login" | "join";
+  kind: "register" | "login" | "join" | "values";
   challenge: string;
   stepUp: boolean;
-  /** The text the passkey signs for the owner's yes (auth.md §4.5). */
+  /** The text the passkey signs for the owner's yes: to the two modes (auth.md §4.5) or to a project's values (values.md §5.2). */
   statement?: string;
   setup: boolean;
   webSessionId: string | null;

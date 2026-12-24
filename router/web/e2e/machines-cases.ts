@@ -400,7 +400,7 @@ export async function noticesAtTheirPlace(page: Page, mock: MockClient): Promise
   await mock.warnings();
   await openSignedIn(page, mock, "/#/machines");
   await expect(serverRow(page).locator('[data-slot="warning"]')).toHaveCount(1);
-  await expect(serverRow(page)).toContainText("The name shop/a:b.txt cannot sync. And 7 more.");
+  await expect(serverRow(page)).toContainText("The name shop/a:b.txt cannot sync. And 8 more.");
   await expect(machineRow(page, "Studio MacBook")).toContainText("Lunafold runs twice on Studio MacBook.");
   // Two of them, a script and a tool that failed, bring the reason in the hub's own words: in the mock these name the code.
   const noCode = async () => expect((await page.getByRole("main").innerText()).replace(/The hub's words for it \((machine_setup_failed|tool_install_failed)\)\./g, "")).not.toMatch(/\b[a-z]+_[a-z_]+\b/);
@@ -411,7 +411,7 @@ export async function noticesAtTheirPlace(page: Page, mock: MockClient): Promise
   const machine = page.locator('[data-slot="machine-page"]');
   const tools = machine.locator('[data-slot="machine-agents"] [data-slot="warning"]');
   await expect(tools).toHaveCount(7);
-  await expect(machine.locator('[data-slot="warning"]')).toHaveCount(8 + 7);
+  await expect(machine.locator('[data-slot="warning"]')).toHaveCount(9 + 7);
   await noCode();
   await noSidewaysScroll(page);
   await readable(page, machine, "a machine's notices");

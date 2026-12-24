@@ -3859,6 +3859,8 @@ and the hub cannot read them.
   and the prompt shows only the host, so a key in that text is still only the router's word. Cost: one command per server
   until setup runs it by itself, and again after a new key; a server without SSH gets no values. Source: machine.md §6;
   values.md §3.3, §8.
+  **Changed (2026-12-23):** a key that a checked yes names counts too, for a machine without a pin and for the projects
+  of that yes alone. What this gives up stands in D-781.
 - **D-540 The router keeps names and sealed bytes, and a counter orders the copies.** Names, paths, times and rough
   sizes are readable there. A copy is stored only over the version that it says it `replaces`, and only with a higher
   one; a repeat of the same copy answers `stored`; a dropped copy keeps its version. A computer counts on from the last
@@ -3898,6 +3900,7 @@ and the hub cannot read them.
   Cost: every yes asks for the passkey, even right after another; a passkey prompt does not show the text, so the owner
   trusts the page's words; until a machine checks it with the public keys that it keeps for the modes (D-372), only the
   router does. Source: Web Authentication Level 3 §13.4.3, §7.2; auth.md §4.4, §4.6; values.md §5.
+  **Widened (2026-12-23):** every device checks it now (D-780), and the prompt for it trusts the folder too (D-783).
 - **D-543 One yes covers a project on a machine, also what is added later, until the owner takes it back.** It can
   cover every project or every machine. Taking it back needs no passkey, and the router then names the files that end;
   an empty answer, an error, a new key or a recovery takes nothing away. Why: one question, asked once. A yes to a list
@@ -3942,6 +3945,7 @@ and the hub cannot read them.
   stands in values.md §8, and the page and the docs never promise more than it. Why: "the hub cannot read them" must
   hold for what the owner does every day, not only for the way there. Cost: this change shows him nothing. Source:
   README.md §7; D-29; values.md §5.5, §8.
+  **Changed (2026-12-23):** the gaps are closed as far as they can be (D-780, D-786), and the owner is asked (D-782).
 - **D-549 Limits, and parts of different ages.** 64 KiB a file, 50 files a project, 500 names a file, 2,000 files in all
   and 8 copies a request, which keeps the largest body under `jsonBodyMaxBytes`; a machine looks at its files every 30
   seconds. Every field, route and message is new and optional: an older router answers `404`, an older machine has no
@@ -4773,6 +4777,96 @@ list is data, types and tests. Nothing shows it, installs from it or runs an age
   agent-profiles.md §4, §5, §11.3; https://agentclientprotocol.com/protocol/v1/session-modes;
   https://docs.devin.ai/cli/reference/permissions; https://kilo.ai/docs/code-with-ai/agents/using-agents;
   https://geminicli.com/docs/reference/policy-engine/.
+
+## 79. Environment values, switched on (2026-12-23)
+
+Inputs: section 56; the code of the yes to modes (app/internal/runtime/owner); the order in which the engine prepares,
+fetches and starts (app/internal/runtime/engine/create.go, handoff.go); the profiles of the agents; Claude Code's pages
+on environment variables and settings (code.claude.com/docs/en/env-vars, /settings); git's pages on configuration and
+ignored files (git-scm.com/docs/git-config, /gitignore).
+
+- **D-780 Every device checks the owner's yes to values, with the check that it has for modes.** A machine takes a copy
+  and a computer seals by a yes only when the signature is good under a passkey that the device kept from its first
+  contact. One function checks both kinds of yes, and compares the hub and the passkey that the text names with the
+  record itself. A deleted passkey takes its yeses for values along and ends no file. Why: the router hands the yes on,
+  so its own word for it says nothing. Two checks would grow apart. A device forgets a passkey that the router lists no
+  more, so a yes of a deleted one could be checked by nobody and would stand on the page without any effect. Cost: a
+  device whose first contact was before the first passkey, or that knows none of those that are left, takes no yes until
+  it is reset; deleting a passkey asks for its projects again. Source: auth.md §4.5; values.md §5.3, §5.5.
+- **D-781 A key read over SSH wins, and without one the key in a checked yes counts, for the one project of that yes.**
+  Where a pin differs from the router's key, no yes helps. A yes for every project vouches for no key. A machine that the
+  router once called removed gets nothing sealed any more, whatever it says later. Setup reads the key itself after an
+  install over SSH. `lunafold doctor` and `values send` name each server that has only a yes. Why: a server that was set
+  up with a line in its own console would get no values at all, and the owner would not learn why. The page never asks for
+  a yes to every project, so such a text could only come from a router in foreign hands. A pin that went with the word
+  "removed" could be taken away by one false answer. Cost, said openly: this is weaker than D-539. The router writes the
+  text that the passkey signs and the prompt does not show it. So somebody who took the router over can put one project
+  and a key of his own into the text that the owner's next touch signs, a sign-in too, for a server without a pin or for
+  one that he invents. Then he reads what computers seal for that project. A pin keeps him out of that server's place
+  alone. Source: values.md §3.3, §8; machine.md §6.
+- **D-782 The question is an item of the folder's trust, once for a project and a server.** The runner adds a group
+  `values` to the list, for every agent. Its digest covers the project, the server and the server's key, not the names or
+  their number; the record of it counts for every agent. While it is in the list, the agent's own trust of the folder
+  counts for nothing. Why: the card that the owner reads at a first start is the moment at which he can judge it, and a
+  second card would teach him to tap. More values ask nothing new, as D-543 says. The flag of the agent came along from a
+  computer, where nobody asked about a server. The adapter of an agent does not know a server's values, and the next
+  agent would need the same code again. The router takes the item for the session's own project only, since the button
+  signs what the item names. A start that waits names its agent (`SessionRequest.agent`), so the card and the ring do too.
+  A reply that moves waits for nothing, so the chat says that the values are not there, and the session goes back after
+  that reply: the next prompt asks. Cost: a project that starts on a new server waits once for a tap, also where the
+  agent trusts its folder; an older page shows the item among the others and can only start without the values; the
+  prompt after such a reply starts its agent anew. Source: agents.md §3.9; files-api.md §10.3; values.md §5.6.
+- **D-783 One passkey prompt gives the yes and trusts the folder, and "Start without them" is a full answer.** The page
+  asks for the yes first and then posts the trust, which the fresh `stepUpAt` lets through. The trust alone sends no
+  value, and its record keeps the question away; the yes stays on offer on the machine's page. Why: two prompts in a row
+  for one decision are one too many, and a single request for both would need the router to undo a half. In this order a
+  failure in between leaves a yes and a card, never a start that believes it has values. Cost: a yes can stand for a
+  start that never came; it is listed and one tap takes it back. Source: auth.md §4.4; values.md §5.6.
+- **D-784 The values are in the file before the agent starts, a start never fails for them, and one without them says
+  so.** The runner asks and writes as the last part of A4, waits at most `valuesReadyWaitMs` for copies that a connected
+  computer still seals of the session's own project, and looks at its files again when the project's files have come.
+  After a wait in vain it waits for this project no more until its entry changed. When the agent starts and allowed
+  values are not in place, the chat says it in one line with the reason, and a file that cannot be written is a warning
+  of the machine. Why: an agent that starts first runs the project without its database and tries to repair that. A4
+  comes before the files of a first session, so the folder is not there yet. A sleeping computer seals nothing, so
+  nobody should wait for it, nor for another project. There are many reasons for a missing value and the owner sees
+  none of them, but he sees the chat. Cost: up to 10 seconds at a first start; one request to the router at every start.
+  Source: handoff.md A4; values.md §6.1, §6.2, §6.5.
+- **D-785 A computer sends by itself, looks at its own disk to know when, and the later edit wins.** At a `welcome`, at
+  `values.changed`, when an environment file changed, and right before a session leaves the computer. It looks at every
+  project on its disk, also at one that rested for months. One look asks the router three times for all projects
+  together. A file must stand unchanged for 15 seconds and not be empty. Each request says when the file got its text
+  (`edited`), and between two computers the later time wins, whoever looks first. A file that is found after another
+  computer had sent it, and that is younger than that, has no such time and gives way. Why: a command that the owner must
+  remember is one that he forgets, and then a server runs with last month's key. The file watch of the sync leaves these
+  files out on purpose. Reading sizes and times every 15 seconds costs no request. Without `edited` a computer that woke
+  after a week sent its old text over a newer one, and a new server got the file of whichever computer looked first. A
+  new laptop's `.env` is mostly a copy of `.env.example`. A project is used again on a server before anybody opens it on
+  the computer. Cost: a change is out after half a minute, not at once; the clocks of two computers must agree to about
+  the time between two edits; names of projects reach the router also when no server ever needs them; each look reads
+  the folders of all projects. Source: values.md §4.2, §4.4, §4.5; config.md §9.
+- **D-786 Values stay out of chats, titles, memory, events and commits, as far as a device can tell them.** They join the
+  device's own secrets. A value counts when its name says that it is a secret, or when it is long and has a run of letters
+  and digits, as keys have; numbers, paths, hosts and short values never do. Of an address its password and the parts that
+  look like a key count, and of a key on several lines each long line too. A value stays in the list until the process
+  ends. The image gives git a machine-wide ignore list. Why: without it the seal would hold on the way there and the first
+  `cat .env` would send the values readable to the router. A rule that took every value would put marks into every text
+  with `true`, `us-east-1` or a model's name, and a mark in a moved conversation stays one on a machine without that file.
+  An agent's own file tool numbers the lines, so the whole key never stands there. The list never gets shorter, since a
+  transcript that is read again would otherwise send up what was hidden before. git's one global list takes the place of
+  the user's default one, so it also holds the line that Claude Code keeps there. Cost: a value under 8 bytes, a plain
+  word or name under a harmless name, one that is encoded or cut in two, and `git add -f` get through. Source: state.md
+  §13.2, §15.1; stream.md §8.7; values.md §6.7, §6.8; git-config, `core.excludesFile`; code.claude.com/docs/en/settings.
+- **D-787 Every step has a way back.** The yes: one tap. The computer's values in place of the server's own:
+  `POST /v1/values/again`, once for each time and for the files that the server has then. A project that is gone: its
+  computer lets the router forget the files a day later, when the router lists no such project, the space is on its disk
+  and the project is not. `lunafold values forget` does it by hand, at once. A file that is gone in a project that is
+  there: its names go, so that no start waits for it, and what a server has stays. Why: D-544 keeps a server's own value
+  also when a program wrote it by mistake, and nothing undid that. A renamed project left names behind for ever. A folder
+  that is only not mounted must not look like a deleted one, so all three signs are needed. A folder that was deleted by
+  mistake comes back from the history without its `.env`, and then the server's copy is the last one: hence the day.
+  Cost: two routes and one command; values that a machine made itself stay, since a database there has them; a server
+  keeps the values of a deleted project for a day. Source: values.md §4.4, §4.6, §5.4, §6.6.
 
 ## 80. A project's environment (2026-12-23)
 

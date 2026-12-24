@@ -454,6 +454,13 @@ export const DEFAULTS = {
   agentNamesMaxBytes: 4194304,
   codexTrustMaxBytes: 16777216,
   trustParseMaxBytes: 134217728,
+  valuesReadyWaitMs: 10000,
+  valuesLookIntervalMs: 15000,
+  valuesForgetAfterMs: 86400000,
+  valuesLockPollMs: 50,
+  valueSecretMinBytes: 8,
+  valueSecretPlainMinBytes: 16,
+  valueSecretLineMinBytes: 24,
   workerRequestBodyMaxBytes: 100000000,
   workerCpuMs: 60000,
   workerSubrequests: 50000,
@@ -769,6 +776,7 @@ export const WARNING_CODES = [
   "cleanup_failing",
   "start_key_failed",
   "projects_too_many",
+  "values_not_written",
 ] as const;
 export type WarningCode = (typeof WARNING_CODES)[number];
 
@@ -2214,7 +2222,7 @@ export interface SessionRegistration {
   trust?: FolderTrust;
 }
 /** Folder trust (agents.md §3.9, D-344): the kinds of thing a session folder's own files can make the agent run. */
-export const TRUST_GROUPS = ["hooks", "mcp", "helpers", "env", "skills", "agents", "plugins", "approvals", "instructions", "more"] as const;
+export const TRUST_GROUPS = ["hooks", "mcp", "helpers", "env", "skills", "agents", "plugins", "approvals", "instructions", "values", "more"] as const;
 export type TrustGroup = (typeof TRUST_GROUPS)[number];
 /** One thing in a session folder's files that can run a command or reach a server; the name is a key or an event, never a value. */
 export interface TrustItem {
@@ -2223,6 +2231,8 @@ export interface TrustItem {
   name: string;
   /** SHA-256 of [group, folder, name, value] as JSON with sorted keys; the folder that holds the file, in the space. */
   digest: Sha256;
+  /** Only on an item of group `values`: the project's folder in the space (values.md §5.6). */
+  root?: RelPathOrRoot;
 }
 /** What a device lists for a session folder: `session.create_failed {trust_required}` details, `session.trust_needed`, a registration. */
 export interface FolderTrust {
@@ -3033,6 +3043,8 @@ export interface SessionRequest {
   /** Where the session starts, for the list of what waits (D-453); absent from an older router. */
   spaceId?: SpaceId;
   cwd?: RelPathOrRoot;
+  /** Which agent it starts; absent from an older router. */
+  agent?: AgentKind;
   /** Set while the request waits for the owner to trust its folder (`pausedReason: trust_needed`, files-api.md §10.3). */
   trust?: TrustCard;
 }
@@ -3048,6 +3060,19 @@ export interface TrustCard {
   groups: TrustCardGroup[];
   /** Against the record of the folder or a parent; empty with none. */
   changes: TrustCardChange[];
+  /** What a yes to the project's values is about, while the list has an item of group `values` (values.md §5.6). */
+  values?: TrustCardValues;
+}
+/** The project and the machine of a yes to values, and what the card says about it. */
+export interface TrustCardValues {
+  deviceId: DeviceId;
+  root: RelPathOrRoot;
+  files: number;
+  names: number;
+  /** False: the values come once the computer that has them is awake. */
+  ready: boolean;
+  /** Names in the files that the session's agent itself signs in with (`auth.secretEnv` of its profile): it could use such a key. */
+  signIns: string[];
 }
 /** `POST /v1/session-requests/{requestId}/trust` and `POST /v1/sessions/{id}/trust`. */
 export interface TrustFolderRequest {

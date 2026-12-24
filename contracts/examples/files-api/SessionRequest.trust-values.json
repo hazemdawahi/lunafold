@@ -1,0 +1,30 @@
+{
+  "requestId": "req_01m9zm4gyv9t3s6w2k0q8hn5c1",
+  "state": "pending",
+  "pausedReason": "trust_needed",
+  "sessionId": null,
+  "error": null,
+  "createdAt": 1797431406000,
+  "updatedAt": 1797431407000,
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "cwd": "shop",
+  "agent": "codex",
+  "trust": {
+    "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+    "cwd": "shop",
+    "listedAt": 1797431407000,
+    "groups": [
+      { "group": "hooks", "count": 1, "names": ["PostToolUse"] },
+      { "group": "values", "count": 1, "names": ["6 values in 2 files"] }
+    ],
+    "changes": [],
+    "values": {
+      "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+      "root": "shop",
+      "files": 2,
+      "names": 6,
+      "ready": true,
+      "signIns": ["ANTHROPIC_API_KEY"]
+    }
+  }
+}

@@ -267,6 +267,7 @@ export function dryRunIo(real: Io): Io {
       hooksUninstall: async () => would("run `lunafold hooks uninstall`"),
       machineStatus: async () => (would("run `lunafold machine status --json`"), dryRunMachine),
       agentLogin: async (_bin, host, ifNeeded) => (would(`run \`lunafold agent login claude --on ${host}${ifNeeded ? " --if-needed" : ""}\``), true),
+      valuesTrust: async (_bin, host) => (would(`run \`lunafold values trust --ssh ${host}\``), true),
     },
     launchd: {
       isLoaded: async () => false,

@@ -87,7 +87,8 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `POST /v1/join-requests`, `GET /v1/join-requests/{id}`, `POST /v1/join-requests/{id}/again`, `/device`, `/withdraw` | join: a door or a proof; GET: the id; the others: the claim | 12 |
 | `POST /v1/join-requests/{id}/yes/options`, `/yes`, `/deny` | web (yes: the passkey signs it) | 12 |
 | `PUT /v1/devices/{id}/start-key`, `GET /v1/devices/{id}/start-key`, `DELETE /v1/devices/{id}/start-key` | PUT admin; GET owner, laptop; DELETE owner (web: step-up) | power.md §8.5 |
-| `GET /v1/values`, `PUT /v1/values/files` | GET owner, laptop; PUT laptop | values.md §4.3 |
+| `GET /v1/values`, `PUT /v1/values/files`, `DELETE /v1/values/files` | GET and DELETE owner, laptop; PUT laptop | values.md §4.3, §4.6 |
+| `POST /v1/values/again` | owner | values.md §6.6 |
 | `GET /v1/values/mine`, `GET /v1/values/mine/copy` | machine | values.md §6.1 |
 | `POST /v1/values/yes/options`, `POST /v1/values/yes`, `DELETE /v1/values/yes/{yesId}` | POST web (the passkey signs it); DELETE owner | values.md §5 |
 | `GET /v1/machine`, `GET /v1/machine/sizes`, `POST /v1/machine/start`, `/stop`, `/resize` | GET owner, device; POST owner | 13 |
@@ -247,7 +248,8 @@ server was made, its word answered, or the server came in, auth.md §3.1; a brow
 push address, details `{event: "push_address_added", pushId}`, push.md §6; or details `{event: "machine_image_mismatch",
 expected, actual}`: a runner `hello` reported a `ProviderStatus.image` other than `LUNAFOLD_MACHINE_IMAGE`, config.md
 §4; or `{event: "seal_key_changed", deviceId}`: a machine came with another seal key, values.md §3.2),
-`unsafe_path` (materialization refused a path,
+`values_not_written` (a machine cannot write an environment file that the owner allowed, values.md §6.2; details
+`{spaceId, path, reason}`), `unsafe_path` (materialization refused a path,
 state.md §5.4, or a remote change was not written on the device, state.md §8.1; details `{path, rule}`: `rule` says
 why, such as `name_collision`, `kept_local`, `disk_refused`, `no_permission`, `blob_missing`, `git_locked`, `write_failed` or the path
 rule an invalid remote path breaks, and is absent for a path under a symlink; one warning per space has rule
@@ -592,7 +594,7 @@ agent's title.
   a laptop is granted it all the same, as one that an older router let go to either.
 - `SessionRequest` = `{ "requestId": "req_…", "state": "pending"|"starting"|"created"|"failed"|"cancelled",
   "pausedReason": string|null, "sessionId": string|null, "error": ErrorBody|null, "createdAt", "updatedAt",
-  "spaceId"?: string, "cwd"?: string, "trust"?: TrustCard }`.
+  "spaceId"?: string, "cwd"?: string, "agent"?: string, "trust"?: TrustCard }`; a router from before `agent` leaves it out.
 - The router treats a pending request as a session that needs a runner (modes.md §4), unless it waits for folder trust
   (below), grants with `session.create` (`starting`), and marks it `created` when the device's `session.register
   {requestId}` arrives (the `prompt` is then queued as the first QueuedPrompt) or `failed` on `session.create_failed`.
@@ -604,7 +606,10 @@ agent's title.
   `{ "spaceId", "cwd", "listedAt", "groups": [{ "group", "count", "names": [string] }], "changes": [{ "group", "name",
   "change": "added"|"changed" }] }`: what of the list no record holds, by group, and when the folder or a parent has a
   record, what of that is new or changed since (`changes` is empty with none). Names and counts only, never digests or
-  values. The router grants it again only after the tap, or when modes.md §3.2 ends the wait.
+  values. While the list has an item of group `values` whose `root` is the session's folder or one above it, and of which
+  the router knows values, the card also has `values` (values.md §5.6), from the router's own rows: `{ "deviceId", "root", "files", "names" (both
+  counts), "ready": bool, "signIns": [string] }`. An older page shows the item's `name` in its group. The router grants
+  it again only after the tap, or when modes.md §3.2 ends the wait.
 - **Records** (D-345, D-349) are kept per (space, folder, agent kind, kind of device that made the list): the newest
   `trustItemsMax` items, their hash, the source and the time of the last change. An item gets there by the owner's tap
   (`tap`), by the registration of a created session with the list it started with (`start`, or `claude` when the
@@ -612,13 +617,15 @@ agent's title.
   there (`claude`); a list merges into its folder's record, an empty one makes a record too, and the router takes no
   other list. `session.create` and `lease.granted` carry what counts for their device (`trust`, stream.md §7.5): the
   digests of the whole space, since a digest names its file's folder, those of the session's folder and its parents
-  first, at most `trustGrantItemsMax`. A laptop gets only what laptops listed; a machine gets both.
+  first, at most `trustGrantItemsMax`. A laptop gets only what laptops listed; a machine gets both. The digest of an
+  item of group `values` counts for every agent kind (D-782): it is about a project and a server, not about an agent.
 - `POST /v1/session-requests/{requestId}/trust` → `200 SessionRequest` and `POST /v1/sessions/{id}/trust` → `202
   SessionActionResponse` (web only), body `{ "listedAt": int }`: the owner trusts the list whose card he read. Needs a
   step-up within `stepUpMaxAgeMs` (`403 step_up_required`, auth.md §4.4). `409 invalid_state` when it does not wait for
   trust or the card has another `listedAt`: the page reads it again. The router records the whole list and grants again,
   this one and every other request and session whose list is trusted now; each device checks its own list against the
-  record before any agent starts. No warning follows: the owner knows what he tapped.
+  record before any agent starts. No warning follows: the owner knows what he tapped. On a list with an item of group
+  `values` this tap alone means "Start without them": only the yes of values.md §5.2, given before it, sends any.
 - `GET /v1/session-requests/{requestId}` → `SessionRequest`; `DELETE` (only while `pending`, a request that waits for
   trust or for its device too, or `failed`) → `200` with `cancelled`; otherwise `409 invalid_state`. A page lists every
   request that waits (`sessions.changed.requests`, stream.md §6), so that the owner can cancel it (D-453). A `failed`

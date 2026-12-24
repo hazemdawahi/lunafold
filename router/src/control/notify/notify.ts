@@ -217,7 +217,7 @@ export class Notify {
         kind: w.kind,
         sid: s.sessionId,
         title: this.title(s, machine, at),
-        body: sentence(w.kind, { agent: s.agent, tool: w.tool }),
+        body: sentence(w.kind, { agent: s.agent, tool: w.tool, values: s.trustWait?.items.some((i) => i.group === "values") === true }),
         path: pathOf(s.sessionId),
         ...(key.startsWith("paused:") ? { cause: `${machine?.deviceId} ${this.causeOf(s, state, w.kind)}` } : {}),
         ...(w.askedAt === undefined ? {} : { until: w.askedAt + this.host.settings().awaitingInputMaxS * 1000 }),

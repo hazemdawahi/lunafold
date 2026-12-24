@@ -164,6 +164,8 @@ func (t *turnRun) run(cmd string) bool {
 		t.compact(ms)
 	case "read":
 		t.readFile(arg)
+	case "quote":
+		t.quote(arg)
 	case "ls":
 		t.list(arg)
 	case "context":

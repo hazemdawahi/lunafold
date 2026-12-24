@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -14,6 +15,9 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/envfile"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/ownertest"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/owner"
 )
 
 func writeIn(t *testing.T, dir, rel, text string, mode os.FileMode) string {
@@ -116,6 +120,19 @@ your hub cannot read what is sealed, and a server gets it only after your yes
 	if code, out, _ := r.run(t, "", "values", "send", filepath.Join(work, "empty")); code != 0 || !strings.HasPrefix(out, "empty has no environment file to send\n") {
 		t.Errorf("nothing to send: %d %q", code, out)
 	}
+	// A project that is part of the one around it by now, said for exactly this folder.
+	var forgot []string
+	r.router.Handle("DELETE /v1/values/files", func(w http.ResponseWriter, q *http.Request) {
+		forgot = append(forgot, q.URL.RawQuery)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if code, out, errOut := r.run(t, "", "values", "forget", filepath.Join(work, "shop/web")); code != 0 || !strings.HasPrefix(out, "shop/web: your hub forgot") ||
+		len(forgot) != 1 || !strings.HasPrefix(forgot[0], "root=shop%2Fweb&spaceId=spc_") {
+		t.Errorf("forget: %d %q %q, asked %q", code, out, errOut, forgot)
+	}
+	if code, _, _ := r.run(t, "", "values", "forget", "a", "b"); code != exitUsage || len(forgot) != 1 {
+		t.Errorf("two folders: %d", code)
+	}
 	old = true
 	if code, _, errOut := r.run(t, "", "values", "send", work); code != exitError || !strings.Contains(errOut, "hub is older") {
 		t.Errorf("an older hub: %d %q", code, errOut)
@@ -124,6 +141,50 @@ your hub cannot read what is sealed, and a server gets it only after your yes
 		if code, _, errOut := r.run(t, "", append([]string{"values", "send"}, args...)...); code != exitError || errOut == "" {
 			t.Errorf("%s: %d %q", what, code, errOut)
 		}
+	}
+}
+
+// values.md §3.3: for a server whose key nobody read over SSH, `values send` takes the one that the owner's passkey signed,
+// with the passkeys that the daemon keeps.
+func TestValuesSendAfterAYes(t *testing.T) {
+	r := newRig(t, true)
+	cfg, err := (&Env{Home: r.home}).loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, key, err := contract.NewSealKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := ownertest.New(t, "psk_1")
+	statement := contract.ValuesYesStatement{Lunafold: "values-yes", V: 1, DeploymentID: cfg.DeploymentID, PasskeyID: k.ID,
+		Project: &contract.ValuesProject{SpaceID: r.spaceID, Root: "shop"},
+		Keys:    []contract.YesKey{{DeviceID: "dev_box", SealKey: key}}, At: 1, Nonce: strings.Repeat("A", 43)}.Text()
+	y := k.Yes(t, cfg.DeploymentID, cfg.RouterURL, 1, func(c *ownertest.Ceremony) { c.Statement = statement })
+	r.router.Handle("GET /v1/devices", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(contract.DevicesResponse{Devices: []contract.Device{{DeviceID: "dev_box", Kind: contract.DeviceMachine, Name: "gpu-box", SealKey: key}}})
+	})
+	r.router.Handle("GET /v1/values", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(contract.ValuesView{Yeses: []contract.ValuesYes{{YesID: "yes_1", Statement: y.Statement,
+			ClientDataJSON: y.ClientDataJSON, AuthenticatorData: y.AuthenticatorData, Signature: y.Signature}}})
+	})
+	r.router.Handle("PUT /v1/values/files", func(w http.ResponseWriter, q *http.Request) {
+		var req contract.PutValuesFileRequest
+		_ = json.NewDecoder(q.Body).Decode(&req)
+		res := contract.PutValuesFileResponse{Copies: []contract.CopyResult{}}
+		for _, c := range req.Copies {
+			res.Copies = append(res.Copies, contract.CopyResult{To: c.To, Status: contract.CopyStored, Version: c.Version})
+		}
+		_ = json.NewEncoder(w).Encode(res)
+	})
+	shop := filepath.Dir(writeIn(t, filepath.Join(r.home, "work"), "shop/.env", "A=s3cret-1\n", 0o600))
+	if code, out, errOut := r.run(t, "", "values", "send", shop); code != 0 || !strings.Contains(out, "nothing is sealed for gpu-box: this computer does not know its key") {
+		t.Errorf("without a passkey here: %d %q %q", code, out, errOut)
+	}
+	owner.Open(config.PathsIn(filepath.Join(r.home, ".lunafold")).StateDir, cfg.RouterURL, "", slog.New(slog.DiscardHandler)).
+		Apply(cfg.DeploymentID, ownertest.Proof(nil, k.Public(t)))
+	if code, out, errOut := r.run(t, "", "values", "send", shop); code != 0 || !strings.Contains(out, "gpu-box: sealed and sent") {
+		t.Errorf("with it: %d %q %q", code, out, errOut)
 	}
 }
 
@@ -277,7 +338,7 @@ func real(t *testing.T, p string) string {
 	return r
 }
 
-// Nothing of environment values is offered yet (D-548): the commands work and the help does not name them.
+// The owner needs none of these commands: they work, and the help does not name them.
 func TestValuesAreNotInTheHelp(t *testing.T) {
 	r := newRig(t, true)
 	if _, out, errOut := r.run(t, "", "help"); strings.Contains(out+errOut, "values") || strings.Contains(out+errOut, "seal-key") {

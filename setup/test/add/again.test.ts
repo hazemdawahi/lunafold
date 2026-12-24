@@ -188,6 +188,7 @@ describe("the server that the hub shows", () => {
     expect(w.lines().at(-1)).toBe("Your hub has a server already, build-box, and takes one for now. Remove it on your phone to add this one.");
     expect(w.text()).not.toContain("is connected to your hub");
     expect(w.logins).toEqual([]);
+    expect(w.trusted).toEqual([]);
     // It stays so, until the owner removes that one.
     w.before = null;
     expect(await w.add()).toBe(1);
@@ -207,6 +208,7 @@ describe("the server that the hub shows", () => {
     expect(await w.add(), w.drawn(80)).toBe(0);
     expect(slow).toBeLessThan(1);
     expect(w.server.started).toBe(1);
+    expect(w.trusted).toEqual(["sam@build-box"]);
   });
 
   it("counts where nothing there can tell: an image from before", async () => {

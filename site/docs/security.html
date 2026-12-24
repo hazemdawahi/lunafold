@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=49ef0ed5bc" defer></script>
+  <script src="/docs/docs.js?v=e9e766f1c9" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -131,6 +131,8 @@ An API key, if you choose one, stays in plain text in <code>~/.lunafold/machine.
 <li>The programs an agent runs there can read that login or key, and the <code>.env</code> values of the projects you approved for
 that server. So can the server&#39;s first user, and anyone who can run Docker there. Connect only a server you trust.
 Your claude.ai connectors stay off on it.</li>
+<li>You can take a project&#39;s <code>.env</code> values back on the server&#39;s page in the web app. What a program there read before is
+out of reach: change that key where you got it.</li>
 <li>Some files can run code or steer the agent, such as <code>.mcp.json</code>. A change an agent makes to one there waits for
 <code>lunafold review</code> on your computer.</li>
 </ul>
@@ -147,6 +149,9 @@ mode it can even allow a command, so your phone first asks you to trust the proj
 <li>A notification shows the project and the machine on your lock screen, but no command, file or reply. Your browser&#39;s
 maker, such as Apple or Google, delivers it and can&#39;t read it. A browser keeps ringing after its sign-in ends. To stop
 it, remove it in the web app&#39;s settings.</li>
+<li>Your hub can&#39;t open your <code>.env</code> values. But whoever takes it over runs your sessions, and an agent on any of your
+machines can read them there. Your next sign-in could also hand over the values of one project.</li>
+<li>Keep <code>.env</code> files out of git. Its own copy in <code>.git/</code> syncs as it is, so your hub could read that one.</li>
 <li>Any program that runs as you can read your computer&#39;s token.</li>
 <li>There&#39;s no outside audit yet. The rules are in <a href="https://github.com/hazemdawahi/lunafold/blob/main/contracts/auth.md"><code>contracts/auth.md</code></a>.</li>
 </ul>

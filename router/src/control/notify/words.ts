@@ -12,6 +12,8 @@ export interface Facts {
   agent?: string;
   /** permission: ACP's kind of the tool. */
   tool?: unknown;
+  /** trust: a server asks for a project's values too (values.md §5.6). */
+  values?: boolean;
   /** finished, job_ended: how long it ran, and whether it ended by itself. */
   ranMs?: number;
   failed?: boolean;
@@ -81,7 +83,7 @@ export function sentence(kind: RingKind, f: Facts): string {
     case "sign_in":
       return `${agent} needs you to sign in.`;
     case "trust":
-      return `${agent} waits until you trust this folder.`;
+      return f.values === true ? `${agent} waits for your yes.` : `${agent} waits until you trust this folder.`;
     case "failed":
       return `${agent} could not go on.`;
     case "finished":

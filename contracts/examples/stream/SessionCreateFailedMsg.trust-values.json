@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "type": "session.create_failed",
+  "id": "m-000053",
+  "ts": 1797431407000,
+  "requestId": "req_01m9zm4gyv9t3s6w2k0q8hn5c1",
+  "error": {
+    "code": "trust_required",
+    "message": "the folder's own files can run commands that you have not trusted",
+    "retryable": false,
+    "details": {
+      "items": [
+        {
+          "group": "values",
+          "name": "6 values in 2 files",
+          "digest": "2147142692f1d8fb48846db69b9712b482785af39f388427b6ae877fb914e804",
+          "root": "shop"
+        },
+        { "group": "hooks", "name": "PostToolUse", "digest": "d466b24526b344e516ce6d979b187fffa89b031ca146046ed83e6ebeaaabd32b" }
+      ],
+      "agentTrusted": false
+    }
+  }
+}

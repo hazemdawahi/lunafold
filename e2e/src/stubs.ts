@@ -36,7 +36,7 @@ export const FAKE_TUI_SLOW_STOP_ENV = "LUNAFOLD_E2E_FAKE_TUI_SLOW_STOP";
 export const SERVER_BIN_ENV = "LUNAFOLD_E2E_SERVER_BIN";
 export const SERVER_DATA_ENV = "LUNAFOLD_E2E_SERVER_DATA";
 /** How `lunafold` runs a script on a server: ssh gives it nothing of the owner's (D-359). */
-export const sshArgs = (host: string): string => `-T -a -k -x -o ClearAllForwardings=yes -- ${host} sh -s`;
+export const sshArgs = (host: string): string => `-T -a -k -x -o ClearAllForwardings=yes -o RemoteCommand=none -- ${host} sh -s`;
 
 export interface StubCall {
   at: number;
@@ -102,7 +102,7 @@ export function writeStubs(dir: string): Stubs {
     npm,
     ["#!/bin/sh", "# Lunafold E2E: npm must not run in E2E.", log("npm"), 'echo "lunafold e2e: npm is disabled" >&2', "exit 1", ""].join("\n"),
   );
-  const ssh = ["#!/bin/sh", "# Lunafold E2E stand-in for ssh.", log("ssh"), `[ "$*" = "${sshArgs("$8")}" ] && exec /bin/sh -s`];
+  const ssh = ["#!/bin/sh", "# Lunafold E2E stand-in for ssh.", log("ssh"), `[ "$*" = "${sshArgs("${10}")}" ] && exec /bin/sh -s`];
   writeFileSync(join(binDir, "ssh"), [...ssh, 'echo "lunafold e2e: the ssh stand-in refuses: $*" >&2', "exit 255", ""].join("\n"));
   const docker = [
     "#!/bin/sh",

@@ -373,6 +373,8 @@ export interface LunafoldCli {
    * 0; what Claude shows is never read.
    */
   agentLogin(bin: string, host: string, ifNeeded: boolean): Promise<boolean>;
+  /** `lunafold values trust --ssh <host>` (values.md §3.3): this computer reads the server's key itself. true when it did. */
+  valuesTrust(bin: string, host: string): Promise<boolean>;
 }
 
 /** `lunafold first-look` (architecture.md §4.2): what this computer knows. It writes nothing. null: no answer, or one that setup cannot read. */

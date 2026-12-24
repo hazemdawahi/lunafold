@@ -557,8 +557,7 @@ function deletePasskey(req: Req) {
     // does not know, and whoever has one could sign in and give a yes until now: that yes goes with it.
     if (isAdmin(req.principal) && standingYes(app)?.passkey.passkeyId === p.passkeyId) endYes(app, at);
     else app.settingsChanged();
-    // values.md §5.3: only a recovery's admin token gets here, for a passkey that the owner does not know.
-    if (isAdmin(req.principal)) app.values.dropYeses(p.passkeyId);
+    app.values.dropYeses(p.passkeyId); // values.md §5.3
     app.joins.passkeyGone(p.passkeyId, at);
   });
   for (const s of sessions) app.hub.closeViewer(s.session.webSessionId, 4401, "unauthorized");

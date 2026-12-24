@@ -80,6 +80,14 @@ describe("lunafold CLI calls", () => {
     expect(ran).toEqual([args, [...args, "--if-needed"]].map((a) => ({ cmd: "/b/lunafold", args: a, opts: { inherit: true } })));
     for (const code of [1, 2, 127, 255]) expect(await lunafoldCli(fakeExec(() => ({ code })).exec).agentLogin("/b", "box", true)).toBe(false);
   });
+  it("values trust: this computer reads the server's key, for a while at most, and a failure is only told (values.md §3.3)", async () => {
+    const { exec, ran } = fakeExec();
+    expect(await lunafoldCli(exec).valuesTrust("/b/lunafold", "me@box")).toBe(true);
+    expect(ran).toEqual([{ cmd: "/b/lunafold", args: ["values", "trust", "--ssh", "me@box"], opts: { timeoutMs: 2 * DEFAULTS.setupHttpTimeoutMs } }]);
+    for (const end of [{ code: 1 }, { code: 127 }, { code: 0, timedOut: true }]) {
+      expect(await lunafoldCli(fakeExec(() => end).exec).valuesTrust("/b", "box")).toBe(false);
+    }
+  });
 });
 
 describe("launchd", () => {

@@ -79,11 +79,9 @@ func (s *session) acquire(from contract.ResumeFrom, cont *contract.Continuation)
 			return
 		}
 	}
-	if e.d.Prepare != nil {
-		if err := e.d.Prepare(ctx); err != nil {
-			fail(err)
-			return
-		}
+	if err := e.prepare(ctx, s.spaceID, s.cwdRel); err != nil {
+		fail(err)
+		return
 	}
 	// D-348: when no cut reply goes on, the agent starts on the folder's files as they are now, as a new session's does: what
 	// nobody trusted waits for the owner. So does a reply that was cut for another agent and not for a move (agent_restarted:
@@ -118,10 +116,6 @@ func (s *session) acquire(from contract.ResumeFrom, cont *contract.Continuation)
 	if !trusted() {
 		return
 	}
-	if granted.Needed {
-		// Beside the start, not before it: reading the folder never delays a reply that moves.
-		go s.noteTrust(ctx)
-	}
 	s.mu.Lock()
 	ready := s.phase == phaseAcquiring
 	if ready {
@@ -138,6 +132,11 @@ func (s *session) acquire(from contract.ResumeFrom, cont *contract.Continuation)
 		// granted continuation on.
 		s.releaseWithFrom(granted, &from)
 		return
+	}
+	go s.noteMissing(ctx)
+	if granted.Needed {
+		// Beside the start, not before it: reading the folder never delays a reply that moves.
+		go s.noteTrust(ctx)
 	}
 	s.continueAfter(granted)
 }
@@ -355,6 +354,7 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 		seq, err := e.d.Syncer.Flush(ctx, spaceID, touched...)
 		spaceCh <- spaceResult{seq, err}
 	}()
+	valuesSent := e.sendValues(flushDeadline)
 	if budget > 0 {
 		half := e.d.Clock.NewTimer(budget / 2)
 		select {
@@ -410,6 +410,7 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 		timer.Stop()
 	}
 	spaceOK := spaceDone && space.err == nil
+	<-valuesSent
 	// R5.
 	rf := contract.ResumeFrom{AgentSeq: flush.AgentSeq, SpaceSeqs: map[string]int64{}, Transcript: flush.Transcript}
 	if flushErr != nil || flush.AgentSeq == 0 {
@@ -692,6 +693,7 @@ func (e *Engine) releaseBare(l contract.Lease, cont contract.Continuation, space
 		if budget > 0 {
 			flushEnd = start.Add(budget - e.d.Timing.R6Margin)
 		}
+		valuesSent := e.sendValues(flushEnd)
 		ctx, cancel := e.withDeadline(context.WithoutCancel(e.runCtx()), flushEnd)
 		if spaceID != "" && e.d.Syncer != nil {
 			_, _ = e.d.Syncer.Flush(ctx, spaceID)
@@ -701,6 +703,7 @@ func (e *Engine) releaseBare(l contract.Lease, cont contract.Continuation, space
 			e.registerSession(ctx, l.SessionID) // the new stateSync, before the release (doRelease)
 		}
 		cancel()
+		<-valuesSent
 		rf := e.appliedFrom(spaceID)
 		if err == nil && flush.AgentSeq > 0 {
 			rf.AgentSeq, rf.Transcript = flush.AgentSeq, flush.Transcript

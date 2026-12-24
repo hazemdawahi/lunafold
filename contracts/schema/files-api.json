@@ -283,6 +283,7 @@
         "updatedAt": { "$ref": "common.json#/$defs/TimestampMs" },
         "spaceId": { "$ref": "common.json#/$defs/SpaceId", "description": "where the session starts, for the list of what waits (§10.3, D-453); absent from an older router" },
         "cwd": { "$ref": "common.json#/$defs/RelPathOrRoot" },
+        "agent": { "$ref": "common.json#/$defs/AgentKind", "description": "which agent it starts, for the words of the question; absent from an older router" },
         "trust": { "$ref": "#/$defs/TrustCard", "description": "set while the request waits for the owner to trust its folder (pausedReason trust_needed, §10.3)" }
       },
       "allOf": [
@@ -299,7 +300,21 @@
         "cwd": { "$ref": "common.json#/$defs/RelPathOrRoot" },
         "listedAt": { "$ref": "common.json#/$defs/TimestampMs", "description": "when the router got the list; the tap names it, so it never trusts a list that was not shown" },
         "groups": { "type": "array", "items": { "$ref": "#/$defs/TrustCardGroup" } },
-        "changes": { "type": "array", "items": { "$ref": "#/$defs/TrustCardChange" }, "description": "against the record of the folder or a parent; empty with none" }
+        "changes": { "type": "array", "items": { "$ref": "#/$defs/TrustCardChange" }, "description": "against the record of the folder or a parent; empty with none" },
+        "values": { "$ref": "#/$defs/TrustCardValues" }
+      },
+      "unevaluatedProperties": false
+    },
+    "TrustCardValues": {
+      "description": "what a yes to the project's values is about, while the list has an item of group values (values.md §5.6)",
+      "type": "object", "required": ["deviceId", "root", "files", "names", "ready", "signIns"],
+      "properties": {
+        "deviceId": { "$ref": "common.json#/$defs/DeviceId", "description": "the machine that listed it" },
+        "root": { "$ref": "common.json#/$defs/RelPathOrRoot", "description": "the project's folder in the space" },
+        "files": { "type": "integer", "minimum": 1 },
+        "names": { "type": "integer", "minimum": 1 },
+        "ready": { "type": "boolean", "description": "each file has a copy for the machine's present key, or the computer that sent its names is connected" },
+        "signIns": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 64 }, "description": "names in the files that the session's agent itself signs in with (auth.secretEnv of its profile)" }
       },
       "unevaluatedProperties": false
     },

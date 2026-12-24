@@ -439,6 +439,16 @@ describe("what rings (push.md §1)", () => {
     expect((await last()).path).toBeNull();
   });
 
+  it("a project's values that a server asks for: that is a yes, not only trust", async () => {
+    const request = await newSession();
+    await bed.laptop.next("session.create");
+    const items = [...HOOK, { group: "values", name: "2 values in 1 file", digest: "2".repeat(64), root: "" }];
+    await bed.laptop.request({ type: "session.create_failed", requestId: request.requestId, error: { code: "trust_required", message: "new files", retryable: false, details: { items, agentTrusted: false } } });
+    expect(await bed.later(DELAY)).toMatchObject([{ title: "Files on Test MacBook", says: "Claude waits for your yes." }]);
+    await ok(call("DELETE", `/v1/session-requests/${request.requestId}`, web()));
+    expect((await last()).path).toBeNull();
+  });
+
   it("a folder that nobody trusted, of a session that is there", async () => {
     const s = await bed.session();
     await s.release();

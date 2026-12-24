@@ -71,6 +71,11 @@ export function lunafoldCli(exec: Exec): LunafoldCli {
     async agentLogin(bin, host, ifNeeded) {
       return (await exec.run(bin, ["agent", "login", "claude", "--on", host, ...(ifNeeded ? ["--if-needed"] : [])], { inherit: true })).code === 0;
     },
+    async valuesTrust(bin, host) {
+      // One SSH connection and one question to the router.
+      const r = await exec.run(bin, ["values", "trust", "--ssh", host], { timeoutMs: 2 * DEFAULTS.setupHttpTimeoutMs });
+      return r.code === 0 && r.timedOut !== true;
+    },
   };
 }
 

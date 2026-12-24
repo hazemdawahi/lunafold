@@ -1,0 +1,7 @@
+{
+  "files": [],
+  "ended": [],
+  "yeses": [],
+  "asks": [{ "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz", "root": "shop", "files": 1, "names": ["DATABASE_URL"] }],
+  "waiting": []
+}

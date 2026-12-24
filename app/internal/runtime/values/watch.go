@@ -1,0 +1,401 @@
+package values
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"golang.org/x/text/unicode/norm"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/envfile"
+)
+
+// Watch makes a computer send by itself (values.md §4.5). It looks at sizes and times on the disk every
+// valuesLookIntervalMs, and asks the router only when Changed was called or something on the disk changed.
+type Watch struct {
+	Computer *Computer
+	// Projects is GET /v1/projects.
+	Projects func(ctx context.Context) ([]contract.Project, error)
+	Spaces   func() []contract.LocalSpace
+	Clock    contract.Clock
+	// Logger must take file paths out of the lines at info and above (logsafe.Handler).
+	Logger *slog.Logger
+
+	wake  chan struct{}
+	flush chan chan struct{}
+	// wait is how long a file has to stand unchanged before it goes out.
+	wait time.Duration
+	// files are the environment files of the projects, roots the projects' folders, by path on this disk.
+	files, roots map[string]*watched
+	// folders are those where a new environment file or a new repository is seen: the ones that hold an environment file,
+	// the projects' own and those around them.
+	folders map[string]*folder
+	pins    stamp
+	// said is what a log line told of already: machines, and files by their place.
+	said map[any]bool
+	// failed looks came one after the other; the next one waits for rest more ticks.
+	failed, rest int
+}
+
+// NewWatch is a Watch for c, whose fields may still be set until Run.
+func NewWatch(c *Computer, spaces func() []contract.LocalSpace, clock contract.Clock, log *slog.Logger) *Watch {
+	w := &Watch{Computer: c, Spaces: spaces, Clock: clock, Logger: log, wake: make(chan struct{}, 1), flush: make(chan chan struct{}),
+		wait: lookInterval, said: map[any]bool{}, files: map[string]*watched{}, roots: map[string]*watched{}, folders: map[string]*folder{}}
+	c.ready = w.ready
+	return w
+}
+
+const lookInterval = time.Duration(contract.ValuesLookIntervalMs) * time.Millisecond
+
+// Changed asks for a look at everything: after a welcome and after values.changed. Many calls make one look.
+func (w *Watch) Changed() {
+	select {
+	case w.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Flush sends what changed on the disk, as it is now: a session is about to leave this computer, and the agent on the other
+// machine starts with it (values.md §4.5). It waits for that until ctx ends, and at most valuesReadyWaitMs.
+func (w *Watch) Flush(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(contract.ValuesReadyWaitMs)*time.Millisecond)
+	defer cancel()
+	done := make(chan struct{})
+	select {
+	case w.flush <- done:
+	case <-ctx.Done():
+		return
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+// Run looks until ctx ends. One look runs at a time, and what changes meanwhile goes out with the next one.
+func (w *Watch) Run(ctx context.Context) {
+	t := w.Clock.NewTicker(lookInterval)
+	defer t.Stop()
+	w.pins = stampOf(filepath.Join(w.Computer.Dir, pinsFile))
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-w.wake:
+			w.failed, w.rest = 0, 0
+			w.look(ctx)
+		case done := <-w.flush:
+			if w.wait = 0; w.changed() || w.rest > 0 {
+				w.look(ctx)
+			}
+			w.wait = lookInterval
+			close(done)
+		case <-t.C():
+			w.tick(ctx)
+		}
+	}
+}
+
+// tick is the look at the disk, and one at everything when that found a reason, or an earlier one failed or is due again.
+func (w *Watch) tick(ctx context.Context) {
+	due := w.rest == 1 || w.rest == 0 && w.Computer.due != 0 && w.Clock.Now().UnixMilli() >= w.Computer.due
+	w.rest = max(0, w.rest-1)
+	if w.changed() || due {
+		w.look(ctx)
+	}
+}
+
+// look sends what the router does not have yet. What failed and may work later is tried again after a pause that doubles
+// each time.
+func (w *Watch) look(ctx context.Context) {
+	err := w.send(ctx)
+	if ctx.Err() != nil {
+		return
+	}
+	w.failed, w.rest = w.failed+1, 0
+	switch {
+	case err == nil:
+		w.failed = 0
+	case errors.Is(err, ErrOldHub), contract.IsCode(err, contract.CodeNotFound):
+		w.Logger.Debug("environment files were not sent", "err", err)
+	case passing(err):
+		w.rest = 1 << min(w.failed-1, 30)
+		w.Logger.Info("environment files were not all sent; trying again later", "err", err)
+	default:
+		w.Logger.Warn("environment files were not all sent", "err", err)
+	}
+}
+
+func (w *Watch) send(ctx context.Context) error {
+	start, spaces := w.Clock.Now(), w.Spaces()
+	w.pins = stampOf(filepath.Join(w.Computer.Dir, pinsFile))
+	projects, err := w.Projects(ctx)
+	if err != nil {
+		return err
+	}
+	// A repository that was just cloned is a project before the router lists it, and its folder is looked at already.
+	near := around(projects, spaces)
+	for dir, space := range near {
+		_, repos := entries(dir)
+		for name := range repos {
+			root, err := filepath.Rel(space.Path, filepath.Join(dir, name))
+			if p := (contract.Project{SpaceID: space.SpaceID, Root: norm.NFC.String(filepath.ToSlash(root)), Kind: contract.ProjectRepository, State: contract.ProjectPresent}); err == nil &&
+				!slices.ContainsFunc(projects, func(o contract.Project) bool { return o.SpaceID == p.SpaceID && o.Root == p.Root }) {
+				projects = append(projects, p)
+			}
+		}
+	}
+	reports, err := w.Computer.SendAll(ctx, projects, spaces)
+	once := func(about any) bool {
+		said := w.said[about]
+		w.said[about] = true
+		return !said
+	}
+	for _, m := range w.Computer.refused {
+		switch {
+		case !once(m):
+		case m.Key == KeyChanged:
+			w.Logger.Warn("a server has another key than the one this computer read from it, so no environment values are sealed for it: "+
+				"if it was set up again, run `lunafold values trust --ssh [user@]host`", "deviceId", m.DeviceID, "name", m.Name)
+		default:
+			w.Logger.Warn("the hub lists a server again that it called removed, so no environment values are sealed for it: "+
+				"remove it and connect it again", "deviceId", m.DeviceID, "name", m.Name)
+		}
+	}
+	for _, r := range reports {
+		if r.Err != nil {
+			w.Logger.Info("a project's environment files were not looked at", "spaceId", r.Project.SpaceID, "path", r.Project.Root, "err", r.Err)
+		}
+		for _, l := range r.Left {
+			if ref := (contract.ValuesFileRef{ValuesProject: r.Project, Name: l.Name}); l.Why == WhyInner && once(ref) {
+				w.Logger.Info("an environment file was sent for a project inside this one before, so it is not sent for this one: "+
+					"if you made one project of the two, run `lunafold values forget` for the inner folder", "spaceId", ref.SpaceID, "path", path.Join(ref.Root, ref.Name))
+			}
+		}
+	}
+	if reports != nil || err == nil {
+		w.follow(start, spaces, near, reports)
+	}
+	return err
+}
+
+// around are the folders where a new repository is seen: those of the spaces, and those of the projects and around them.
+func around(projects []contract.Project, spaces []contract.LocalSpace) map[string]contract.LocalSpace {
+	dirs := map[string]contract.LocalSpace{}
+	for _, s := range spaces {
+		dirs[filepath.Clean(s.Path)] = s
+		for _, p := range projects {
+			if p.SpaceID == s.SpaceID && p.State == contract.ProjectPresent {
+				dir := filepath.Join(s.Path, p.Root)
+				dirs[dir] = s
+				if p.Root != "" {
+					dirs[filepath.Dir(dir)] = s
+				}
+			}
+		}
+	}
+	return dirs
+}
+
+// follow says what the next looks at the disk are about, after one at everything that began at start.
+func (w *Watch) follow(start time.Time, spaces []contract.LocalSpace, near map[string]contract.LocalSpace, reports []Report) {
+	files, roots, folders := map[string]*watched{}, map[string]*watched{}, map[string]*folder{}
+	now := w.Clock.Now()
+	add := func(p string, fresh bool) *watched {
+		f := &watched{}
+		if f.look(p, now); !fresh {
+			f.taken = f.at
+		}
+		return f
+	}
+	for dir := range near {
+		folders[dir] = &folder{around: true}
+	}
+	for _, r := range reports {
+		i := slices.IndexFunc(spaces, func(s contract.LocalSpace) bool { return s.SpaceID == r.Project.SpaceID })
+		root := filepath.Join(spaces[i].Path, r.Project.Root)
+		roots[root] = add(root, false)
+		if folders[root] == nil {
+			folders[root] = &folder{around: true}
+		}
+		in := func(name string) string { // which can be in a folder further down
+			p := filepath.Join(root, name)
+			if dir := filepath.Dir(p); folders[dir] == nil {
+				folders[dir] = &folder{}
+			}
+			return p
+		}
+		for _, l := range r.Left {
+			p := in(l.Name)
+			files[p] = add(p, false)
+		}
+		for _, name := range r.Names { // which ready saw
+			p := in(name)
+			files[p] = w.files[p]
+		}
+	}
+	for dir, d := range folders {
+		d.at = stampOf(dir)
+		env, repos := entries(dir)
+		d.repos = repos
+		for _, name := range env {
+			p := filepath.Join(dir, name)
+			if files[p] == nil { // left out by a rule file, or it came when the look had gone by
+				files[p] = add(p, true)
+				if files[p].since.Before(start) {
+					files[p].taken = files[p].at
+				}
+			}
+		}
+	}
+	w.files, w.roots, w.folders = files, roots, folders
+}
+
+// changed looks at the disk, and says whether there is something to send: a file that changed or went and stands still since,
+// a repository that is new here, a project whose folder went, or a key that was read over SSH.
+func (w *Watch) changed() (reason bool) {
+	now := w.Clock.Now()
+	for dir, d := range w.folders {
+		at := stampOf(dir)
+		if at == d.at {
+			continue
+		}
+		d.at = at
+		env, repos := entries(dir)
+		for _, name := range env {
+			if p := filepath.Join(dir, name); w.files[p] == nil {
+				w.files[p] = &watched{}
+			}
+		}
+		for name := range repos {
+			reason = reason || d.around && !d.repos[name]
+		}
+		d.repos = repos
+	}
+	for p, f := range w.files {
+		if f.look(p, now) { // from now on, also while it is being written
+			if sum := w.Computer.read(p); sum != "" && sum == f.sent {
+				f.taken = f.at // written anew with the text that went out
+			}
+		}
+		if f.fresh(now, w.wait) && (f.at.sendable() || f.at == stamp{}) {
+			f.taken, reason = f.at, true
+		}
+	}
+	for p, f := range w.roots {
+		f.look(p, now)
+		if f.at == (stamp{}) && f.fresh(now, w.wait) {
+			f.taken, reason = f.at, true
+		}
+	}
+	w.Computer.tell()
+	if at := stampOf(filepath.Join(w.Computer.Dir, pinsFile)); at != w.pins {
+		w.pins, reason = at, true
+	}
+	return reason
+}
+
+// ready reports whether a file may go out as it was read: the disk still has that one, nobody has changed it since the look
+// before, and it is not empty, as a program that writes one leaves it first. With read nil it was not found in its project
+// any more, and nothing about it has changed since the look before.
+func (w *Watch) ready(p string, read *envfile.Found) bool {
+	f := w.files[p]
+	if f == nil {
+		f = &watched{}
+		w.files[p] = f
+	}
+	now := w.Clock.Now()
+	f.look(p, now)
+	if read != nil && (!f.at.sendable() || f.at != stampIn(read.Stat)) || !f.still(now, w.wait) {
+		f.taken = stamp{size: -1} // as no file is: a reason to look again
+		return false
+	}
+	if f.taken = f.at; read != nil {
+		f.sent = sumOf(read.Text)
+	}
+	return true
+}
+
+// stamp is what the disk says of a file or folder without reading it; zero: it is not there.
+type stamp struct {
+	kind       fs.FileMode
+	size, time int64
+}
+
+func stampOf(p string) stamp {
+	st, err := os.Lstat(p)
+	if err != nil {
+		return stamp{}
+	}
+	return stampIn(st)
+}
+
+func stampIn(st fs.FileInfo) stamp {
+	return stamp{st.Mode()&fs.ModeType | 1, st.Size(), st.ModTime().UnixNano()}
+}
+
+// sendable: a regular file that is not empty.
+func (s stamp) sendable() bool { return s.kind == 1 && s.size > 0 }
+
+// watched is a file or folder over several looks.
+type watched struct {
+	at stamp
+	// since is how long it has been like that: since the time it has itself, else since it was first seen so.
+	since time.Time
+	// taken is how it was when it last was a reason to send, or went out, and sent the SHA-256 of the text that did.
+	taken stamp
+	sent  string
+}
+
+func (f *watched) look(p string, now time.Time) (changed bool) {
+	at := stampOf(p)
+	if at == f.at && !f.since.IsZero() {
+		return false
+	}
+	f.at, f.since = at, now
+	if t := time.Unix(0, at.time); at != (stamp{}) && t.Before(now) {
+		f.since = t
+	}
+	return true
+}
+
+func (f *watched) still(now time.Time, wait time.Duration) bool {
+	if f.since.After(now) { // the clock was put back
+		f.since = now
+	}
+	return now.Sub(f.since) >= wait
+}
+
+func (f *watched) fresh(now time.Time, wait time.Duration) bool {
+	return f.at != f.taken && f.still(now, wait)
+}
+
+// folder is a folder whose own time tells of something new in it.
+type folder struct {
+	at     stamp
+	around bool // a new repository in it is a project
+	repos  map[string]bool
+}
+
+// entries are the names of the environment files in a folder, and of the folders there that are repositories.
+func entries(dir string) (env []string, repos map[string]bool) {
+	repos = map[string]bool{}
+	list, _ := os.ReadDir(dir)
+	for _, e := range list {
+		if !e.IsDir() {
+			if contract.IsValuesFile(e.Name()) {
+				env = append(env, e.Name())
+			}
+		} else if _, err := os.Lstat(filepath.Join(dir, e.Name(), ".git")); err == nil {
+			repos[e.Name()] = true
+		}
+	}
+	return env, repos
+}

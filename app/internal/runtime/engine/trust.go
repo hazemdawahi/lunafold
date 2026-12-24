@@ -71,7 +71,8 @@ const trustRequiredText = "The folder's own files can run commands that you have
 
 // noteTrust shows one canonical notice when a cut reply that this device continues runs commands of its folder that
 // nobody trusted here (D-345): a reply that moves never waits for trust, its files ran with it where it was cut. The key
-// is the news itself, so a session says the same thing once.
+// is the news itself, so a session says the same thing once. Values that nobody allowed here are no such command: they are
+// just not there, which the session says too, and its next prompt asks (values.md §6.5).
 func (s *session) noteTrust(ctx context.Context) {
 	e := s.e
 	ft, err := s.folderTrust(ctx)
@@ -85,9 +86,16 @@ func (s *session) noteTrust(ctx context.Context) {
 	if e.trustStarts(ft, grant) {
 		return
 	}
-	news := e.untrusted(ft, grant)
-	notice, _ := contract.Marshal(map[string]string{"sessionUpdate": "notice", "severity": "info", "title": contract.TrustNoticeTitle, "description": contract.TrustSummary(news) + "."})
-	_ = e.emit(ctx, s.id, epoch, e.event("notice:trust:"+digestKey(news), &contract.AcpUpdateData{Update: notice, Source: "runner"}))
+	all := e.untrusted(ft, grant)
+	news := slices.DeleteFunc(slices.Clone(all), func(it contract.TrustItem) bool { return it.Group == contract.TrustValues })
+	if len(news) > 0 {
+		notice, _ := contract.Marshal(map[string]string{"sessionUpdate": "notice", "severity": "info", "title": contract.TrustNoticeTitle, "description": contract.TrustSummary(news) + "."})
+		_ = e.emit(ctx, s.id, epoch, e.event("notice:trust:"+digestKey(news), &contract.AcpUpdateData{Update: notice, Source: "runner"}))
+	}
+	if len(news) < len(all) {
+		s.noteValues(ctx, "Nobody asked you about them for this machine yet. Your next message does.")
+		s.asksNext()
+	}
 }
 
 func digestKey(items []contract.TrustItem) string {

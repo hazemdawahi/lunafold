@@ -342,11 +342,9 @@ func (e *Engine) create(m *contract.SessionCreateMsg, mode string) {
 		}
 	}
 	// Step A4 on the machine: the agent software is installed before the adapter starts (machine.md §1.7).
-	if e.d.Prepare != nil {
-		if err := e.d.Prepare(ctx); err != nil {
-			e.createFailed(m, err)
-			return
-		}
+	if err := e.prepare(ctx, m.SpaceID, m.Cwd); err != nil {
+		e.createFailed(m, err)
+		return
 	}
 	e.catchUp(ctx, m.SpaceID)
 	// The space's folder is read once the agent software is there (which can take minutes) and a move of the space
@@ -471,6 +469,7 @@ func (e *Engine) create(m *contract.SessionCreateMsg, mode string) {
 	if ended { // the owner's yes, while the agent started: no prompt runs in its mode
 		bound.leaveYes()
 	}
+	go bound.noteMissing(ctx)
 	bound.sendState()
 	// From here a move of the space's folder releases the session like the others there (ReleaseSpaces). A move that
 	// waited for this create releases it now: its prompt does not run in the old folder but goes back to the queue,

@@ -205,9 +205,9 @@ func (s *session) cutsLocked() bool {
 
 // leavesLocked is the reason for which the session goes back once no reply runs, nil when it stays: a lease.revoke
 // {turn_end}, or an agent that was not opened for exactly the owner's pick, so that the next one is. A session in which
-// no prompt ran keeps its agent: no other could resume it. s.mu is held.
+// no prompt ran keeps its agent: no other could resume it. One whose next prompt asks (asksNext) goes back too. s.mu is held.
 func (s *session) leavesLocked() *contract.ContinuationReason {
-	if s.revokeEnd == nil && s.agent != nil && s.agent.opened != s.picked && !s.unprompted {
+	if s.revokeEnd == nil && (s.asks || s.agent != nil && s.agent.opened != s.picked && !s.unprompted) {
 		none := contract.ContinuationNone
 		return &none
 	}

@@ -63,6 +63,7 @@ type session struct {
 	resumeFrom contract.ResumeFrom
 	lastHolder bool
 	stateSent  bool // a session.state of this epoch was acked (the continuation is consumed)
+	asks       bool // the next prompt asks about the project's values (asksNext)
 	// taking is closed once the session takes work or ends: a question its agent asks before waits for it.
 	taking     chan struct{}
 	takingOnce sync.Once

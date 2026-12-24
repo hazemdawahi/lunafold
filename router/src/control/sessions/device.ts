@@ -224,7 +224,7 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
   ss.touch(s, at);
   if (newFolder) ss.projects.adopt(s, at);
   ss.evaluate(s, at);
-  if (recorded) ss.settleTrust(spaceId, agent, at);
+  if (recorded) ss.settleTrust(spaceId, at);
   return { sessionId, created };
 }
 

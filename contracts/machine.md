@@ -44,6 +44,8 @@ integration: docs/integration/decisions-machine.md.
   - the deny rules `Read(~/.claude/.credentials.json)`, `Edit(~/.claude/.credentials.json)` and
     `Read(//proc/**/environ)`: Claude's file tools, and the shell commands and redirects it can analyse, neither open
     nor replace the login, and open no other process's environment. They stop no other program (§1.2).
+- `/etc/gitconfig` and `/etc/lunafold/gitignore`, root, 0644: git's ignore list for the whole machine, so that a project's
+  environment files stay out of a commit (values.md §6.8).
 - Labels: `org.opencontainers.image.source=https://github.com/hazemdawahi/lunafold`, `org.opencontainers.image.version`
   (build arg `LUNAFOLD_VERSION`), `org.opencontainers.image.revision` (`LUNAFOLD_REVISION`),
   `dev.lunafold.claude-code-version`, `dev.lunafold.acp-adapter-version` (the versions the runner installs, §1.7).
@@ -642,6 +644,9 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
   (for a one-liner that left no machine: fix what the line said and run it again); the machine comes online by
   itself once it can, while its enrollment code lasts. Setup goes on with its other steps, and the next run looks
   again while `own.onlineAt` is unset.
+- The server's seal key: once a server that setup installed or updated over SSH is online, setup runs `lunafold values
+  trust --ssh <the same host>`, so that this computer seals for a key that the router had no part in (values.md §3.3). A
+  failure fails nothing, and setup says it in one line with the command. After a one-liner there is no such step.
 - Upgrade: when the image setup recorded for an own machine differs from the release's, setup runs install.sh again
   with only `--image '<new reference>'` (over SSH, with no secrets in the stream; or printed as the one-liner without
   `--router-url` and `--enroll-code`, and waits for the owner to confirm). install.sh keeps `machine.env` and the

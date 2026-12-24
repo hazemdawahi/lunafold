@@ -13,7 +13,8 @@
           "version": 1,
           "sealKey": "BCkpP9ogP_UaQb4mxVsLceMyKjco0VyQB2vOrboAK_VbhRGUH5UTyfsIh-KJCfuPw2JdSWkzOd97xJRez6SPZPA",
           "by": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
-          "at": 1797431405000
+          "at": 1797431405000,
+          "edited": 1797431400000
         },
         {
           "to": "dev_01m9zkyarbg4k5m6n7p8q9r0s1",
@@ -33,5 +34,6 @@
       "authenticatorData": "uklS68ZeP3emmjlay-KRdYgEORO36r0HEW5FO0ITTUMdAAAAAA",
       "signature": "MEUCIGE2ESF47rW9dxE2zTWA4CdctMXySfd4ROAVv-e12XZcAiEAkaobzsjbbbVTnbe-GHcj_6BwUYkmIb2LaurVpmkLL-s"
     }
-  ]
+  ],
+  "now": 1797431410000
 }

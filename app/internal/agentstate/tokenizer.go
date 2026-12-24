@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -40,7 +41,9 @@ type Tokenizer struct {
 	prefixes []prefixEntry     // longest first
 	paths    map[string]string // token → configured path
 	secrets  map[string]string // token → secret value
-	byLength []string          // secret values, longest first
+	search   *strings.Replacer // every secret value to its token, a longer one first
+	sorted   []string          // the secret values, for OpenSecret
+	longest  int               // the length of the longest one
 }
 
 var _ contract.Tokenizer = (*Tokenizer)(nil)
@@ -124,17 +127,20 @@ func NewTokenizer(profile contract.PathProfile, secrets ...string) (*Tokenizer, 
 		}
 	}
 	t.prefixes = uniq
+	secrets = slices.DeleteFunc(slices.Clone(secrets), func(s string) bool { return len(s) < minSecretLen })
+	slices.SortStableFunc(secrets, func(a, b string) int { return len(b) - len(a) })
+	pairs := make([]string, 0, 2*len(secrets))
 	for _, s := range secrets {
-		if len(s) < minSecretLen {
-			continue
-		}
 		tok := SecretToken(s)
 		if _, dup := t.secrets[tok]; !dup {
 			t.secrets[tok] = s
-			t.byLength = append(t.byLength, s)
+			pairs = append(pairs, s, tok)
+			t.sorted = append(t.sorted, s)
+			t.longest = max(t.longest, len(s))
 		}
 	}
-	sort.SliceStable(t.byLength, func(i, j int) bool { return len(t.byLength[i]) > len(t.byLength[j]) })
+	slices.Sort(t.sorted)
+	t.search = strings.NewReplacer(pairs...) // one search, however many there are
 	return t, nil
 }
 
@@ -261,11 +267,7 @@ var loginToken = regexp.MustCompile(`sk-ant-o[ar]t[0-9]{2}-[A-Za-z0-9_-]{40,}`)
 
 // replaceSecrets replaces the device's own secrets, and what has the form of a Claude login, which no device restores.
 func (t *Tokenizer) replaceSecrets(s string) string {
-	for _, v := range t.byLength {
-		if strings.Contains(s, v) {
-			s = strings.ReplaceAll(s, v, SecretToken(v))
-		}
-	}
+	s = t.search.Replace(s)
 	if !strings.Contains(s, "sk-ant-o") {
 		return s
 	}
@@ -275,14 +277,16 @@ func (t *Tokenizer) replaceSecrets(s string) string {
 // TokenizeString is the state.md §15.2 tokenize: escape, then path prefixes.
 func (t *Tokenizer) TokenizeString(s string) string { return t.replacePaths(t.escape(s)) }
 
-// tokenizeSecretString also replaces secrets (transcripts and tool results only).
+// tokenizeSecretString also replaces secrets (the files of a session).
 func (t *Tokenizer) tokenizeSecretString(s string) string {
 	return t.replacePaths(t.replaceSecrets(t.escape(s)))
 }
 
 // DetokenizeString maps known tokens back to this device's configured paths and secrets; unknown
 // tokens stay as they are.
-func (t *Tokenizer) DetokenizeString(s string) string {
+func (t *Tokenizer) DetokenizeString(s string) string { return t.detokenize(s, true) }
+
+func (t *Tokenizer) detokenize(s string, paths bool) string {
 	i := strings.Index(s, tokenPrefix)
 	if i < 0 {
 		return s
@@ -292,7 +296,7 @@ func (t *Tokenizer) DetokenizeString(s string) string {
 	for i >= 0 {
 		b.WriteString(s[:i])
 		s = s[i:]
-		if n, repl := t.knownToken(s); n > 0 {
+		if n, repl := t.knownToken(s); n > 0 && (paths || t.paths[s[:n]] == "") {
 			b.WriteString(repl)
 			s = s[n:]
 		} else {
@@ -313,15 +317,17 @@ const (
 	modeJSONL                      // line-wise JSON, path tokens
 	modeJSON                       // one JSON value, path tokens
 	modeText                       // string transform, path tokens
-	modeSecretText                 // tool results: escape and secrets only
+	modeSecretText                 // secretsOnly: escape and secrets, byte by byte
 )
 
-func isSessionTranscript(logicalPath string) bool {
-	segs := strings.Split(logicalPath, "/")
-	if len(segs) < 3 || segs[0] != "sessions" || !strings.HasSuffix(logicalPath, ".jsonl") {
-		return false
+// secretsOnly reports whether a file gets secret tokens and no path tokens: a tool result, and what the agent keeps for
+// every session, its memory, plans and tasks (state.md §13.2, §15.1).
+func secretsOnly(logicalPath string) bool {
+	switch first, _, _ := strings.Cut(logicalPath, "/"); first {
+	case "memory", "agent-memory", "plans", "tasks":
+		return true
 	}
-	return segs[2] == "transcript.jsonl" || (len(segs) > 4 && segs[2] == "dir" && segs[3] == "subagents")
+	return IsToolResult(logicalPath)
 }
 
 // IsToolResult reports whether logicalPath is under sessions/<sid>/dir/tool-results/.
@@ -331,11 +337,8 @@ func IsToolResult(logicalPath string) bool {
 }
 
 func modeOf(logicalPath string, data []byte) fileMode {
-	if IsToolResult(logicalPath) {
-		if utf8.Valid(data) && bytes.IndexByte(data, 0) < 0 {
-			return modeSecretText
-		}
-		return modeBinary
+	if secretsOnly(logicalPath) {
+		return modeSecretText
 	}
 	switch path.Ext(logicalPath) {
 	case ".jsonl":
@@ -350,10 +353,10 @@ func modeOf(logicalPath string, data []byte) fileMode {
 }
 
 // TokenizeFile rewrites a logical file (state.md §15.3): JSONL line by line, JSON token by token,
-// other text as one string; transcripts and tool results also get the device's secret tokens.
+// other text as one string; what a session or the agent wrote also gets the device's secret tokens.
 func (t *Tokenizer) TokenizeFile(logicalPath string, data []byte) ([]byte, error) {
 	fn := t.TokenizeString
-	if isSessionTranscript(logicalPath) {
+	if strings.HasPrefix(logicalPath, "sessions/") {
 		fn = t.tokenizeSecretString
 	}
 	return t.rewrite(logicalPath, data, fn, func(s string) string { return t.replaceSecrets(t.escape(s)) })
@@ -361,7 +364,7 @@ func (t *Tokenizer) TokenizeFile(logicalPath string, data []byte) ([]byte, error
 
 // DetokenizeFile is the inverse of TokenizeFile on the same device.
 func (t *Tokenizer) DetokenizeFile(logicalPath string, data []byte) ([]byte, error) {
-	return t.rewrite(logicalPath, data, t.DetokenizeString, t.DetokenizeString)
+	return t.rewrite(logicalPath, data, t.DetokenizeString, func(s string) string { return t.detokenize(s, false) })
 }
 
 func (t *Tokenizer) rewrite(logicalPath string, data []byte, fn, secretText func(string) string) ([]byte, error) {
@@ -397,3 +400,14 @@ func (t *Tokenizer) TokenizeLine(line []byte) []byte {
 
 // RedactOwnSecrets replaces exact occurrences of the device's secrets in event text (stream.md §8.7).
 func (t *Tokenizer) RedactOwnSecrets(s string) string { return t.replaceSecrets(s) }
+
+// OpenSecret is how many bytes at the end of s could be the beginning of one of the device's secrets, for text that comes in
+// pieces (stream.md §8.6).
+func (t *Tokenizer) OpenSecret(s string) int {
+	for i := max(0, len(s)-t.longest+1); i < len(s); i++ {
+		if j, _ := slices.BinarySearch(t.sorted, s[i:]); j < len(t.sorted) && strings.HasPrefix(t.sorted[j], s[i:]) {
+			return len(s) - i
+		}
+	}
+	return 0
+}

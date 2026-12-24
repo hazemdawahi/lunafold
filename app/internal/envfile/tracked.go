@@ -59,7 +59,7 @@ func gitDir(space, top *os.Root, repo string) (*os.Root, error) {
 	case st.IsDir():
 		return openDir(top, ".git")
 	}
-	data, _, err := readFile(top, ".git", contract.TrustFileMaxBytes)
+	data, _, _, err := readFile(top, ".git", contract.TrustFileMaxBytes)
 	if err != nil {
 		return nil, err
 	}

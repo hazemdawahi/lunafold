@@ -290,8 +290,7 @@ func (s *Sync) filePut(f contract.StateFile, base *contract.Base) (*put, int64, 
 		return nil, 0, nil
 	}
 	var c *content
-	// tool results get no path tokens but do get own-secret tokens (state.md §13.2, §15.1)
-	if f.Tokenize || IsToolResult(f.LogicalPath) {
+	if f.Tokenize || secretsOnly(f.LogicalPath) {
 		data, err := s.devReadFile(f.DevicePath)
 		if err != nil {
 			return nil, 0, err

@@ -82,6 +82,8 @@ type Deps struct {
 	SpawnOptions func(sessionID, cwd string) (contract.SpawnOptions, error)
 	// Prepare runs step A4 on the machine (Claude Code version, credential); nil on laptops.
 	Prepare func(ctx context.Context) error
+	// Values are the steps of a session for its project's environment values.
+	Values Values
 	// SpaceCheck refuses a grant whose space this device cannot hold before anything is
 	// materialized (machine: SpaceTooLarge); nil accepts every space.
 	SpaceCheck func(spaceID string) error

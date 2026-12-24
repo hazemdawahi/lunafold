@@ -7,6 +7,13 @@ import { SCHEMA_SQL, SCHEMA_VERSION } from "./schema.ts";
 export type SqlValue = ArrayBuffer | string | number | null;
 export type Row = Record<string, SqlValue>;
 
+/** The columns that came later than their table. */
+const LATER_COLUMNS = [
+  ["ns", "proj_seq", "INTEGER NOT NULL DEFAULT 0"],
+  ["value_file", "edited", "INTEGER"],
+  ["value_copy", "edited", "INTEGER"],
+] as const;
+
 /** Thin helpers over the DO's synchronous SQLite API; counts rows written for the Free plan's daily quota. */
 export class Db {
   /** Rows written since the last `takeRowsWritten()`. */
@@ -24,8 +31,9 @@ export class Db {
   migrate(): void {
     const made = new Set(this.all<{ name: string }>("SELECT name FROM sqlite_master").map((r) => r.name));
     for (const [sql, name] of SCHEMA_SQL.matchAll(/CREATE (?:TABLE|(?:UNIQUE )?INDEX) IF NOT EXISTS (\w+)[^;]*/g)) if (!made.has(name!)) this.run(sql);
-    // A column that came later than its table.
-    if (!this.all<{ name: string }>("SELECT name FROM pragma_table_info('ns')").some((c) => c.name === "proj_seq")) this.run("ALTER TABLE ns ADD COLUMN proj_seq INTEGER NOT NULL DEFAULT 0");
+    for (const [table, column, type] of LATER_COLUMNS) {
+      if (!this.all<{ name: string }>(`SELECT name FROM pragma_table_info('${table}')`).some((c) => c.name === column)) this.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    }
     const row = this.one<{ v: string }>("SELECT v FROM meta WHERE k = 'schema_version'");
     if (row === null) this.run("INSERT INTO meta (k, v) VALUES ('schema_version', ?)", String(SCHEMA_VERSION));
   }

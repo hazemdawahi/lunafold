@@ -97,6 +97,8 @@ export interface PutValuesFileRequest extends ValuesFileRef {
   names: string[];
   /** Empty: only the names. */
   copies: SealedCopy[];
+  /** When the file got its present text on this computer (§4.4): the later edit wins; 0 gives way to every other one. */
+  edited?: TimestampMs;
 }
 /**
  * `stored`; `stale`: another copy came first; `no_key`: the device is unknown, removed or no machine, or has another key
@@ -119,8 +121,11 @@ export interface ValuesCopy {
   sealKey: SealKey | null;
   by: DeviceId;
   at: TimestampMs;
+  /** `edited` of the request that brought it; absent when that had none. */
+  edited?: TimestampMs;
 }
 export interface ValuesFile extends ValuesFileRef {
+  /** Empty: no computer has the file any more, or none that it sends (§4.4). */
   names: string[];
   /** The computer whose names these are. */
   by: DeviceId;
@@ -130,9 +135,13 @@ export interface ValuesFile extends ValuesFileRef {
 export interface ValuesView {
   files: ValuesFile[];
   yeses: ValuesYes[];
+  /** The router's clock, by which a computer puts the times of its files right (values.md §4.4). */
+  now?: TimestampMs;
 }
 export interface MyValuesFile extends ValuesFileRef {
   version: number;
+  /** When the owner asked for the computer's values in place of the machine's own ones (§6.6); a machine does it once for each time. */
+  again?: TimestampMs;
 }
 export interface MyValuesResponse {
   /** The copies for this machine that a yes covers. */
@@ -140,6 +149,24 @@ export interface MyValuesResponse {
   /** The files whose yes the owner took back or whose project moved away (§5.4). A file in neither list changes nothing. */
   ended: ValuesFileRef[];
   yeses: ValuesYes[];
+  /** The projects with values that the owner has not decided for this machine (§6.1). */
+  asks?: ValuesAsk[];
+  /** The projects of which a yes covers files that have no copy for the machine's present key yet (§6.5). */
+  waiting?: ValuesWait[];
+}
+/** `files` of a project are not sealed for the machine yet; `soon`: the computer that sent their names is connected. */
+export interface ValuesWait extends ValuesProject {
+  files: number;
+  soon: boolean;
+}
+/** A project with values that a machine may ask the owner for: how many files have one, and how many names they hold. */
+export interface ValuesAsk extends ValuesProject {
+  files: number;
+  names: number;
+}
+/** `POST /v1/values/again`: the machine writes the computer's values over its own ones (§6.6). */
+export interface ValuesAgainRequest extends ValuesProject {
+  deviceId: DeviceId;
 }
 /** `GET /v1/values/mine/copy`: the bytes. The reader opens them with the place it asked for, never with one from an answer. */
 export interface MyValuesCopy {
@@ -169,7 +196,7 @@ export interface ValuesYes {
   authenticatorData: string;
   signature: string;
 }
-/** A machine and the seal key that a yes was given for. No computer seals for a key on that word (values.md §3.3). */
+/** A machine and the seal key that a yes was given for. A pinned key wins over it (values.md §3.3). */
 export interface YesKey {
   deviceId: DeviceId;
   sealKey: SealKey;

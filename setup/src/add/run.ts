@@ -230,6 +230,7 @@ class Add {
     this.#here = "connected";
     const took = (this.#opened?.at ?? io.clock.now()) - this.#started - this.#asked;
     await this.#remember({ onlineAt: io.clock.now(), deviceId: this.#hub?.server?.deviceId });
+    await this.#or(io.trust(this.#options.address, this.#ssh.socket()));
 
     const agents = this.#toSignIn();
     const left: string[] = [];

@@ -4,14 +4,15 @@ import { type NewSessionAt, openNewSession } from "../../state/app.ts";
 import { draftAgain } from "../../state/startDraft.ts";
 import { browserStarter } from "../../state/starting.ts";
 import { useStore } from "../../state/store.ts";
-import { trustText, trustTitle } from "../../state/trustCard.ts";
+import { useMachines } from "../../state/machines.ts";
+import { trustTitle } from "../../state/trustCard.ts";
 import { WAIT } from "../../state/words.ts";
-import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
+import { escapeRemote } from "../../render/remoteText.tsx";
 import { useSpaces } from "../hooks.ts";
 import { ActionButton, Modal, ModalActions, useModalClose } from "../kit.tsx";
 import { href, navigate } from "../router.ts";
 import { NewSession } from "./NewSession.tsx";
-import { TrustButton } from "./TrustButton.tsx";
+import { TrustAsk } from "./ValuesLine.tsx";
 
 // What the shell shows over any screen (shell/AppShell.tsx): New session, which fills the page (NewSession.tsx), or with
 // `asked` the question of a start that was left and waits for its folder's trust (files-api.md §10.3, D-344), as a sheet
@@ -30,6 +31,7 @@ function Asked({ request, onClose }: { request: SessionRequest; onClose: () => v
   const [starter] = useState(() => browserStarter(request));
   const now = useStore(starter.store, (s) => s.now);
   const spaces = useSpaces();
+  const machines = useMachines();
   // The card stays while the session begins, so that nothing in the sheet moves under the finger.
   const [card, setCard] = useState(request.trust ?? null);
   if (now.step === "trust" && now.card !== card) setCard(now.card);
@@ -42,14 +44,18 @@ function Asked({ request, onClose }: { request: SessionRequest; onClose: () => v
   if (!card) return null;
   const waits = now.step !== "trust";
   return (
-    <Modal title={escapeRemote(trustTitle(card, spaces))} onClose={onClose}>
-      <div data-slot="trust-card">
-        <p role="status">{waits ? WAIT.newSession(null) : <RemoteText text={trustText(card)} />}</p>
-      </div>
-      <ModalActions>
-        <TrustButton variant="default" disabled={waits} card={card} trust={(listedAt) => starter.trust(listedAt)} reload={() => starter.read()} />
-        <NotNow disabled={waits} onNot={() => starter.cancel()} request={request} />
-      </ModalActions>
+    <Modal title={escapeRemote(trustTitle(card, spaces, request.agent, machines))} onClose={onClose}>
+      <TrustAsk card={card} agent={request.agent} disabled={waits} look="" trust={(listedAt) => starter.trust(listedAt)} reload={() => starter.read()}>
+        {({ words, answers }) => (
+          <>
+            <div data-slot="trust-card">{waits ? <p role="status">{WAIT.newSession(null)}</p> : words}</div>
+            <ModalActions>
+              {answers}
+              <NotNow disabled={waits} onNot={() => starter.cancel()} request={request} />
+            </ModalActions>
+          </>
+        )}
+      </TrustAsk>
     </Modal>
   );
 }

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/envfile"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/runner"
@@ -19,8 +22,8 @@ import (
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
-// runValues is `lunafold values send|trust|make` (values.md §7). None of them prints a value, and none is in the help:
-// nothing of environment values is offered yet (D-548).
+// runValues is `lunafold values send|trust|forget|make` (values.md §7). None of them prints a value, and none is in the help:
+// the daemon and setup do by themselves what an owner needs.
 func runValues(ctx context.Context, e *Env, args []string) error {
 	if len(args) > 0 {
 		switch args[0] {
@@ -28,16 +31,18 @@ func runValues(ctx context.Context, e *Env, args []string) error {
 			return runValuesSend(ctx, e, args[1:])
 		case "trust":
 			return runValuesTrust(ctx, e, args[1:])
+		case "forget":
+			return runValuesForget(ctx, e, args[1:])
 		case "make":
 			return runValuesMake(e, args[1:])
 		}
 	}
-	return usageError{"expected send, trust or make"}
+	return usageError{"expected send, trust, forget or make"}
 }
 
 // leftOut says why an environment file is not sent.
 var leftOut = map[string]string{
-	envfile.WhyTracked:    "git tracks it (or its index cannot be read), and git takes it along",
+	envfile.WhyTracked:    "git tracks it (or its index cannot be read), and git takes it along, readable at your hub",
 	envfile.WhyTooLarge:   fmt.Sprintf("larger than %d KiB", contract.ValueFileMaxBytes>>10),
 	envfile.WhyNotText:    "not a text file",
 	envfile.WhyLink:       "a link",
@@ -57,6 +62,7 @@ var keyStates = map[values.KeyState]string{
 	values.KeyNone:    "its Lunafold is older and has no key: update it",
 	values.KeyUnknown: "this computer does not know its key: run `lunafold values trust --ssh [user@]host`",
 	values.KeyChanged: "it has another key than the one this computer knows. If you set it up again or gave it a new disk, run `lunafold values trust --ssh [user@]host`; if not, somebody may be in its place",
+	values.KeyRemoved: "your hub said that it was removed, and lists it again. Remove it and connect it again; if you never removed it, somebody may be in your hub",
 }
 
 // runValuesSend is `lunafold values send [folder]`: it seals the environment files of the folder's project for each machine
@@ -114,7 +120,11 @@ func runValuesSend(ctx context.Context, e *Env, args []string) error {
 		e.printf("  the project has more than %d files and folders; an environment file further down may be missing here\n", contract.ValueScanEntriesMax)
 	}
 	for _, m := range rep.Machines {
-		if m.Key != values.KeyKnown {
+		switch m.Key {
+		case values.KeyKnown:
+		case values.KeySigned:
+			e.printf("%s has no key that this computer read itself, only one that you allowed on your phone: if you do not know this server, remove it\n", m.Name)
+		default:
 			e.printf("nothing is sealed for %s: %s\n", m.Name, keyStates[m.Key])
 		}
 	}
@@ -122,6 +132,39 @@ func runValuesSend(ctx context.Context, e *Env, args []string) error {
 		e.printf("your hub cannot read what is sealed, and a server gets it only after your yes\n")
 	}
 	return err
+}
+
+// runValuesForget is `lunafold values forget [folder]`: the hub deletes what it knows of the files of exactly this folder, and
+// this computer sends them with the project around it from then on (values.md §4.6).
+func runValuesForget(ctx context.Context, e *Env, args []string) error {
+	f, pos, err := flags(args)
+	if err == nil {
+		err = onlyFlags(f)
+	}
+	if err != nil {
+		return err
+	}
+	if len(pos) > 1 {
+		return usageError{"expected one folder"}
+	}
+	c, err := e.valuesComputer(ctx)
+	if err != nil {
+		return err
+	}
+	cfg, err := e.loadConfig()
+	if err != nil {
+		return err
+	}
+	space, folder, err := spaceOf(cfg.Spaces, strings.Join(pos, ""))
+	if err != nil {
+		return err
+	}
+	folder = norm.NFC.String(folder)
+	if err := c.Forget(ctx, contract.ValuesProject{SpaceID: space.SpaceID, Root: folder}); err != nil {
+		return err
+	}
+	e.printf("%s: your hub forgot its environment files, and servers take the values out\n", cmp.Or(folder, space.Name))
+	return nil
 }
 
 func count(n int, what string) string {

@@ -1,0 +1,46 @@
+package node
+
+import (
+	"context"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// trustAdapter adds what a machine asks its owner itself to an agent's list of a folder (values.md §5.6). Only the engine
+// has it: every other part keeps the agent's own adapter, with all that it can do besides contract.AgentAdapter.
+type trustAdapter struct {
+	contract.AgentAdapter
+	more func(ctx context.Context, root, cwd string) []contract.TrustItem
+}
+
+// withMoreTrust is a itself when there is nothing to add.
+func withMoreTrust(a contract.AgentAdapter, more func(context.Context, string, string) []contract.TrustItem) contract.AgentAdapter {
+	if more == nil {
+		return a
+	}
+	return trustAdapter{a, more}
+}
+
+// FolderTrust is the agent's list with the machine's items first. With one, the agent's own trust of the folder decides
+// nothing: it came along from a computer, and nobody there was asked for this.
+func (a trustAdapter) FolderTrust(ctx context.Context, rootAbs, cwdAbs, picked string) (contract.FolderTrust, error) {
+	ft, err := a.AgentAdapter.FolderTrust(ctx, rootAbs, cwdAbs, picked)
+	if err != nil {
+		return ft, err
+	}
+	if items := a.more(ctx, rootAbs, cwdAbs); len(items) > 0 {
+		ft = ft.With(items...)
+		ft.AgentTrusted = false
+	}
+	return ft, nil
+}
+
+// Terminals are those of the agent's adapter, which the engine asks for beside contract.AgentAdapter; none without it.
+func (a trustAdapter) Terminals(spaces []contract.LocalSpace) []int64 {
+	if l, ok := a.AgentAdapter.(interface {
+		Terminals(spaces []contract.LocalSpace) []int64
+	}); ok {
+		return l.Terminals(spaces)
+	}
+	return nil
+}

@@ -492,6 +492,13 @@ const (
 	ValueFilesMax            = 2000
 	ValueCopiesPerRequestMax = 8
 	ValuesPassIntervalMs     = 30000
+	ValuesReadyWaitMs        = 10000    // D-784
+	ValuesLookIntervalMs     = 15000    // D-785
+	ValuesForgetAfterMs      = 86400000 // D-787
+	ValuesLockPollMs         = 50
+	ValueSecretMinBytes      = 8 // D-786
+	ValueSecretPlainMinBytes = 16
+	ValueSecretLineMinBytes  = 24
 
 	// Added by what a machine says about itself (DECISIONS.md §62, D-610 to D-612).
 	DeviceStatusIdleIntervalMs     = 300000
@@ -1019,6 +1026,13 @@ var Defaults = map[string]any{
 	"valueFilesMax":            int64(ValueFilesMax),
 	"valueCopiesPerRequestMax": int64(ValueCopiesPerRequestMax),
 	"valuesPassIntervalMs":     int64(ValuesPassIntervalMs),
+	"valuesReadyWaitMs":        int64(ValuesReadyWaitMs),
+	"valuesLookIntervalMs":     int64(ValuesLookIntervalMs),
+	"valuesForgetAfterMs":      int64(ValuesForgetAfterMs),
+	"valuesLockPollMs":         int64(ValuesLockPollMs),
+	"valueSecretMinBytes":      int64(ValueSecretMinBytes),
+	"valueSecretPlainMinBytes": int64(ValueSecretPlainMinBytes),
+	"valueSecretLineMinBytes":  int64(ValueSecretLineMinBytes),
 
 	"deviceStatusIdleIntervalMs":     int64(DeviceStatusIdleIntervalMs),
 	"deviceAgentsMax":                int64(DeviceAgentsMax),

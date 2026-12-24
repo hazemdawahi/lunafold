@@ -211,6 +211,9 @@ export class World {
   /** What followed `--on` in each `lunafold agent login claude` (`<host> --if-needed`), and whether it exits 0. */
   agentLogins: string[] = [];
   agentLogin: () => boolean = () => true;
+  /** The servers whose key `lunafold values trust --ssh` read, and whether it exits 0. */
+  valuesTrusted: string[] = [];
+  valuesTrust = true;
   ghAvailable = true;
   ghAuthenticated = true;
   ghVerifyOk = true;
@@ -434,6 +437,11 @@ export class World {
           if (w.fs.files.get(bin) === undefined) throw new Error("binary missing");
           w.agentLogins.push(ifNeeded ? `${host} --if-needed` : host);
           return w.agentLogin();
+        },
+        valuesTrust: async (bin, host) => {
+          if (w.fs.files.get(bin) === undefined) throw new Error("binary missing");
+          w.valuesTrusted.push(host);
+          return w.valuesTrust;
         },
       },
       launchd: {

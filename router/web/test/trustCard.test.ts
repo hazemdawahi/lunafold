@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Space, TrustCard } from "../src/contract.ts";
-import { trustText, trustTitle } from "../src/state/trustCard.ts";
+import type { AgentKind, Space, TrustCard, TrustCardValues } from "../src/contract.ts";
+import { trustText, trustTitle, valuesOf, valuesText } from "../src/state/trustCard.ts";
 
 // The folder trust question's words (files-api.md §10.3, D-344): counts and names per group, the cut with "...", and
 // only the news where the folder was trusted before.
@@ -58,6 +58,51 @@ describe("trust question", () => {
     const groups = [{ group: "hooks", count: 1, names: ["PreToolUse"] }, { group: "a_new_one", count: 3, names: ["x"] }] as unknown as TrustCard["groups"];
     expect(trustText(card({ groups }))).toBe("It can run commands: 1 hook (PreToolUse), 3 more.");
     expect(trustText(card({ changes: [{ group: "a_new_one", name: "x", change: "added" }] as unknown as TrustCard["changes"] }))).toBe("New: 1 more.");
+  });
+
+  describe("with the values of a project (values.md §5.6)", () => {
+    const VALUES = { group: "values", count: 1, names: ["6 values in 2 files"] } as const;
+    const HOOK = { group: "hooks", count: 1, names: ["Stop"] } as const;
+    const values = (names: number, over: Partial<TrustCardValues> = {}): TrustCardValues => ({ deviceId: "dev_1", root: "shop", files: 2, names, ready: true, signIns: [], ...over });
+    const asks = (names: number, over: Partial<TrustCard> = {}) => card({ cwd: "shop", groups: [{ ...VALUES, names: [...VALUES.names] }], values: values(names), ...over });
+    const machines = [{ id: "dev_1", name: "build-box" }];
+    const line = (v: TrustCardValues, agent?: AgentKind) => Object.values(valuesText(v, "shop", "build-box", agent)).join(" ");
+
+    it("is about the server that would get them", () => {
+      expect(trustTitle(asks(6), spaces, "claude", machines)).toBe("First time on build-box");
+      expect(trustTitle(asks(6), spaces)).toBe("First time on this server");
+    });
+
+    it("counts them, 6 and 1, and says where they come from and who can read them", () => {
+      expect(line(values(6))).toBe("shop gets the 6 values from its .env files. Everything that runs on build-box can read them.");
+      expect(line(values(1, { files: 1 }))).toBe("shop gets the 1 value from its .env file. Everything that runs on build-box can read it.");
+      expect(valuesText(values(6), "shop", "build-box").count).toBe("6 values");
+    });
+
+    it("says that this session starts without them while their computer is away, and names what the agent could sign in with", () => {
+      const late = "is asleep or away, so this session starts without";
+      expect(line(values(6, { ready: false }))).toBe(`shop gets the 6 values from its .env files. Everything that runs on build-box can read them. The computer that has them ${late} them. They come when that computer is back.`);
+      expect(line(values(1, { ready: false }))).toContain(`can read it. The computer that has it ${late} it. It comes when that computer is back.`);
+      expect(line(values(6, { signIns: ["OPENAI_API_KEY"] }), "codex")).toMatch(/can read them\. Codex could use OPENAI_API_KEY to sign in\.$/);
+    });
+
+    it("has a line of commands only where the folder has some, also when only the values are new", () => {
+      expect(trustText(asks(6))).toBe("");
+      expect(trustText(asks(6, { groups: [{ ...VALUES, names: [...VALUES.names] }, { ...HOOK, names: [...HOOK.names] }] }))).toBe("It can run commands: 1 hook (Stop).");
+      // After the line about the values, "It" would be the server.
+      expect(trustText(asks(6, { groups: [{ ...HOOK, names: [...HOOK.names] }] }), "claude", "shop")).toBe("shop can run commands: 1 hook (Stop).");
+      const added = { group: "values", name: "6 values in 2 files", change: "added" } as const;
+      expect(trustText(asks(6, { changes: [added] }))).toBe("");
+      expect(trustText(asks(6, { changes: [added, { group: "hooks", name: "Stop", change: "added" }] }))).toBe("New: 1 hook (Stop).");
+    });
+
+    it("asks as before with none, and never promises what the hub cannot give", () => {
+      expect(valuesOf(asks(0))).toBeNull();
+      expect(valuesOf(card())).toBeNull();
+      expect(trustTitle(asks(0), spaces, "claude", machines)).toBe("Trust shop for Claude?");
+      expect(trustText(asks(0))).toBe("The values of its environment files stay on your computer.");
+      expect(trustText(asks(6, { values: undefined }))).toBe("The values of its environment files stay on your computer.");
+    });
   });
 
   it("names the agent that would run them", () => {

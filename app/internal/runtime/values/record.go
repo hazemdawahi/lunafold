@@ -27,6 +27,10 @@ type record struct {
 	Folder string `json:"folder"`
 	// Ended: the owner took the yes back, and the values are not out of the file yet.
 	Ended bool `json:"ended,omitempty"`
+	// Again is the last time for which the owner asked for the computer's values here (values.md §6.6), and Anew that the
+	// machine's own ones are still to leave the file.
+	Again int64 `json:"again,omitempty"`
+	Anew  bool  `json:"anew,omitempty"`
 }
 
 // path is the file's place in its space.
@@ -43,9 +47,16 @@ func (r *record) texts() [][]byte { return append(r.Given[:len(r.Given):len(r.Gi
 // holds reports whether the router gave a text of the file. A record without one only remembers versions.
 func (r *record) holds() bool { return len(r.Given) > 0 || r.Next != nil }
 
-// empty takes everything but the versions out of the record.
+// fresh reports whether a version is new to this machine as this device: above the highest one taken, or that same one
+// again after its values went out, since the owner said yes again. Never an older one.
+func (r *record) fresh(deviceID string, version int64) bool {
+	taken := r.Taken[deviceID]
+	return version > taken || version == taken && !r.holds()
+}
+
+// empty takes everything but the versions, and what the owner asked for already, out of the record.
 func (r *record) empty() {
-	*r = record{ValuesFileRef: r.ValuesFileRef, Taken: r.Taken}
+	*r = record{ValuesFileRef: r.ValuesFileRef, Taken: r.Taken, Again: r.Again}
 }
 
 // records are a deployment's records, one file each.
@@ -68,21 +79,37 @@ func (s records) load() (map[contract.ValuesFileRef]*record, error) {
 		return nil, err
 	}
 	for _, e := range entries {
-		p := filepath.Join(s.dir, e.Name())
-		data, err := os.ReadFile(p)
+		r, err := s.read(filepath.Join(s.dir, e.Name()))
 		if err != nil {
 			return nil, err
 		}
-		var r record
-		if json.Unmarshal(data, &r) != nil || p != s.file(r.ValuesFileRef) || !r.holds() && len(r.Taken) == 0 {
-			if err := os.Remove(p); err != nil {
-				return nil, err
-			}
-			continue
+		if r != nil {
+			out[r.ValuesFileRef] = r
 		}
-		out[r.ValuesFileRef] = &r
 	}
 	return out, nil
+}
+
+// get is the record of one file, an empty one when there is none.
+func (s records) get(f contract.ValuesFileRef) (*record, error) {
+	r, err := s.read(s.file(f))
+	if r == nil && (err == nil || os.IsNotExist(err)) {
+		return &record{ValuesFileRef: f}, nil
+	}
+	return r, err
+}
+
+// read reads one record's file and removes one that holds none.
+func (s records) read(p string) (*record, error) {
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return nil, err
+	}
+	var r record
+	if json.Unmarshal(data, &r) != nil || p != s.file(r.ValuesFileRef) || !r.holds() && len(r.Taken) == 0 {
+		return nil, os.Remove(p)
+	}
+	return &r, nil
 }
 
 func (s records) save(r *record) error {

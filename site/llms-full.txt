@@ -585,8 +585,9 @@ commit or push first.
 ## On every machine
 
 - **Your files:** everything in your linked folder, untracked files and `.git` too.
-- **Your conversations:** every session in Lunafold, with Claude's memory, plans and tasks. A secret Claude printed can
-  sync too.
+- **Your conversations:** every session in Lunafold, with Claude's memory, plans and tasks. The values in your `.env`
+  files are taken out of them first, but not short or simple ones, such as `postgres`. Another secret that your agent
+  printed can sync too.
 - **Your settings:** `CLAUDE.md` files, skills, plugins and the rest of your Claude Code setup, without secrets. A
   change on one computer reaches all your machines.
 
@@ -808,6 +809,8 @@ back](https://lunafold-snowy.vercel.app/docs/recovery.md) says how to end its ac
 - The programs an agent runs there can read that login or key, and the `.env` values of the projects you approved for
   that server. So can the server's first user, and anyone who can run Docker there. Connect only a server you trust.
   Your claude.ai connectors stay off on it.
+- You can take a project's `.env` values back on the server's page in the web app. What a program there read before is
+  out of reach: change that key where you got it.
 - Some files can run code or steer the agent, such as `.mcp.json`. A change an agent makes to one there waits for
   `lunafold review` on your computer.
 
@@ -824,6 +827,9 @@ back](https://lunafold-snowy.vercel.app/docs/recovery.md) says how to end its ac
 - A notification shows the project and the machine on your lock screen, but no command, file or reply. Your browser's
   maker, such as Apple or Google, delivers it and can't read it. A browser keeps ringing after its sign-in ends. To stop
   it, remove it in the web app's settings.
+- Your hub can't open your `.env` values. But whoever takes it over runs your sessions, and an agent on any of your
+  machines can read them there. Your next sign-in could also hand over the values of one project.
+- Keep `.env` files out of git. Its own copy in `.git/` syncs as it is, so your hub could read that one.
 - Any program that runs as you can read your computer's token.
 - There's no outside audit yet. The rules are in [`contracts/auth.md`](https://github.com/hazemdawahi/lunafold/blob/main/contracts/auth.md).
 
@@ -969,6 +975,7 @@ The web app says why, with the names of your machine and your folder. Fix the ca
 | "Today's limit on servers is used up." | Wait until midnight UTC, or raise **API spend** on **Machines**, under **Daily limits** |
 | "The folder is too big for gpu-box's disk." | Free up disk space on the server: your folder may use at most 40% of what's free |
 | "Trust what is new in my-app?", with your folder's name | Read what it lists, then trust it with your face, fingerprint or screen lock |
+| "First time on gpu-box" | Confirm, and your project's `.env` values go there. **Start without them** sends none: the server's page can still give them later |
 
 No SSH to your server? Sign Claude in on the server itself: `docker exec -it lunafold-machine lunafold agent login claude`.
 

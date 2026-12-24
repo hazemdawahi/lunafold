@@ -194,6 +194,35 @@ describe("own Linux machine", () => {
     expect((w.state().own as Record<string, unknown>).onlineAt).toEqual(expect.any(Number));
   });
 
+  // values.md §3.3: .env values are sealed for a key that this computer read itself.
+  it("reads the key of a server over SSH once it is online, after an update too, and goes on without it", async () => {
+    const w = new World();
+    w.router.ownMachineState = "not_configured";
+    await w.init(BOX);
+    expect(w.valuesTrusted).toEqual([]);
+    w.router.ownMachineState = "ready";
+    await w.init();
+    expect(w.valuesTrusted).toEqual(["me@box"]);
+    await w.init(); // up to date
+    expect(w.valuesTrusted).toEqual(["me@box"]);
+    expect(w.output()).not.toContain("could not read the key");
+    w.publish("1.2.4");
+    w.valuesTrust = false;
+    await w.init();
+    expect(w.valuesTrusted).toEqual(["me@box", "me@box"]);
+    expect(w.output()).toContain(
+      "This computer could not read the key of box, which it seals your .env values for. To try again: `lunafold values trust --ssh me@box`.",
+    );
+    expect(w.status).toBe(0);
+  });
+
+  it("reads no key where the owner ran the line himself", async () => {
+    const w = new World();
+    await w.init(LINE);
+    expect(w.out).toContain("ok Own machine installed and online.");
+    expect(w.valuesTrusted).toEqual([]);
+  });
+
   it("the pasted line that leaves no machine: the one thing to do is to fix what it said and run it again", async () => {
     const w = new World();
     w.router.ownMachineState = "not_configured";

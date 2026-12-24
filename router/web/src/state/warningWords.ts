@@ -45,6 +45,13 @@ const NOT_WRITTEN: Record<string, string> = {
   write_failed: "the disk refused it",
 };
 
+/** Why a server does not write an environment file (values.md §6.2), and what helps. */
+const VALUES_STAY_OUT: Record<string, string> = {
+  tracked: "Git tracks this file there. Take it out of git, and its values come.",
+  link: "This file is a link there, or has a second name. Delete it there, and its values come.",
+  too_large: "This file is too large there. Delete it there, and its values come.",
+};
+
 const KEPT: Record<string, string> = {
   newer: "Another machine had added or changed files in it.",
   not_synced: "Some files in it do not sync, so they were kept.",
@@ -167,6 +174,7 @@ export const WARNING_WORDS: Record<WarningCode, Say> = {
   },
   trees_not_persistent: () => ({ title: "The server could not keep its files on its own disk", text: "Its next start copies them again." }),
   start_key_failed: ({ on }) => ({ title: `Your phone cannot start ${on} by itself any more`, text: "The key for that does not work. It still starts while one of your computers is on." }),
+  values_not_written: ({ d, on }) => ({ title: `The values of ${str(d.path) ?? "an .env file"} are not on ${on}`, text: VALUES_STAY_OUT[str(d.reason) ?? ""] ?? "The disk there may be full. It tries again by itself." }),
 
   // The machine's page, "Agents and tools".
   config_files_skipped: ({ d }) => ({

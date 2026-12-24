@@ -11,20 +11,20 @@ import { useProjects } from "../../state/projects.ts";
 import { sessionTitle } from "../../state/sessions.ts";
 import { canStartOn, placeName, type Place, type StartWith } from "../../state/start.ts";
 import type { Starting } from "../../state/starting.ts";
-import { trustText, trustTitle } from "../../state/trustCard.ts";
+import { trustTitle, valuesOf } from "../../state/trustCard.ts";
 import { startWaitsWords, WAIT, type Words } from "../../state/words.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { useSlow, useSpaces } from "../hooks.ts";
 import { ActionButton } from "../kit.tsx";
 import { lessMotion, motionMs, SOFT } from "../motion.ts";
-import { AnswerButton, answerLook, Answers, ASK, AskWords } from "../shared/Ask.tsx";
+import { AnswerButton, Answers, ASK, AskWords } from "../shared/Ask.tsx";
 import { Bar, BarField } from "../shared/Bar.tsx";
 import { OfflineLine, Sentence } from "../shared/Lines.tsx";
 import { Making } from "../shared/Making.tsx";
 import { useLayout } from "../shell/layout.ts";
 import { HEADER_ICON } from "../shell/ScreenHeader.tsx";
 import { ModeWords } from "./modeLook.tsx";
-import { TrustButton } from "./TrustButton.tsx";
+import { TrustAsk } from "./ValuesLine.tsx";
 import { YourWords } from "./YourWords.tsx";
 import "./session.css";
 import { Button } from "@/components/ui/button";
@@ -269,19 +269,23 @@ export function StartingView({
 /** Whether the owner trusts what a folder's own files can run (D-344): by name and count, and one tap with his unlock. */
 function Trust({ card, agent, onTrust, onRead, onNot }: { card: TrustCard; agent: AgentKind; onTrust: (listedAt: number) => Promise<unknown>; onRead: () => Promise<unknown>; onNot: () => Promise<unknown> }) {
   const spaces = useSpaces();
-  const title = trustTitle(card, spaces, agent);
+  const machines = useMachines();
+  const title = trustTitle(card, spaces, agent, machines);
   return (
     <section data-slot="trust-card" aria-label={title} className={cn(ASK, "comes rounded-(--radius-panel) p-5 shadow-[shadow:var(--edge)]")}>
-      <AskWords quiet="Before it starts" title={<RemoteText text={title} />}>
-        {/* What the folder can run is never cut: it is what the owner says yes to. */}
-        <p role="status" className="mt-1.5 type-quiet text-pretty [overflow-wrap:anywhere]">
-          <RemoteText text={trustText(card, agent)} />
-        </p>
-      </AskWords>
-      <Answers className="mt-4">
-        <TrustButton {...answerLook("main")} card={card} trust={onTrust} reload={onRead} />
-        <AnswerButton onClick={onNot}>Not now</AnswerButton>
-      </Answers>
+      <TrustAsk card={card} agent={agent} trust={onTrust} reload={onRead}>
+        {({ words, answers }) => (
+          <>
+            <AskWords quiet={valuesOf(card) ? null : "Before it starts"} title={<RemoteText text={title} />}>
+              {words}
+            </AskWords>
+            <Answers className="mt-4">
+              {answers}
+              <AnswerButton onClick={onNot}>Not now</AnswerButton>
+            </Answers>
+          </>
+        )}
+      </TrustAsk>
     </section>
   );
 }

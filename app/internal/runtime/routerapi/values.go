@@ -24,6 +24,17 @@ func (c *Client) PutValuesFile(ctx context.Context, req contract.PutValuesFileRe
 	return out, err
 }
 
+// ForgetValues is DELETE /v1/values/files: the router deletes what it knows of the files of exactly this project, or with a
+// name of that one (values.md §4.6).
+func (c *Client) ForgetValues(ctx context.Context, spaceID, root, name string) error {
+	q := url.Values{"spaceId": {spaceID}, "root": {root}}
+	if name != "" {
+		q.Set("name", name)
+	}
+	_, err := c.Do(ctx, Request{Method: http.MethodDelete, Path: "/v1/values/files?" + q.Encode(), Retry: true}, nil)
+	return err
+}
+
 // MyValues is GET /v1/values/mine (machine): the files this machine may have, and those whose yes ended.
 func (c *Client) MyValues(ctx context.Context) (contract.MyValuesResponse, error) {
 	var out contract.MyValuesResponse

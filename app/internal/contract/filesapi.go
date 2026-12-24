@@ -236,6 +236,8 @@ type SessionRequest struct {
 	// SpaceID and Cwd: where the session starts (D-453); empty and nil from an older router.
 	SpaceID string  `json:"spaceId,omitempty"`
 	Cwd     *string `json:"cwd,omitempty"`
+	// Agent is the one it starts; empty from an older router.
+	Agent string `json:"agent,omitempty"`
 	// Trust is set while the request waits for the owner to trust its folder (pausedReason trust_needed, D-344).
 	Trust *TrustCard `json:"trust,omitempty"`
 }

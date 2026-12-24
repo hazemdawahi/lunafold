@@ -319,8 +319,9 @@ by `current_mode_update` and by the modes the runner sets (`session.create`, `se
 | `startCwd` | string | no | relative as `cwd`: the folder the session was started in, when `cwd` is in a folder below it (agents.md §3.1) |
 | `trust` | FolderTrust | no | what the folder's own files can run (agents.md §3.9): the list that a `session.create` started with, an empty one too, on its `requestId`'s registration; on a laptop also the list of a folder the agent itself trusts there, on the newest session of that folder (D-345). The router takes no other list (files-api.md §10.3, D-349). |
 
-`FolderTrust` = `{items: [TrustItem {group, name, digest}] (≤ trustItemsMax), agentTrusted: bool}`; a router counts an
-item of a group it does not know under `more`. `TrustGrant` (`trust` of `session.create` and `lease.granted`) =
+`FolderTrust` = `{items: [TrustItem {group, name, digest, root?}] (≤ trustItemsMax), agentTrusted: bool}`; a router
+counts an item of a group it does not know under `more`. `root` stands only on an item of group `values`: the project's
+folder in the space (values.md §5.6). `TrustGrant` (`trust` of `session.create` and `lease.granted`) =
 `{items: [sha256] (≤ trustGrantItemsMax), known: bool}`: the digests of the router's records that count for the
 receiving device, and whether the session's folder or a parent has a record; absent when the space has none for that
 device, which means neither (files-api.md §10.3).
@@ -473,6 +474,7 @@ computes the same key.
 | mode the agent changed by itself (runner) | `mode:<sha256(update JSON)[0:16]>` | `current_mode_update` |
 | refused `session.set_mode` (runner, §5) | `notice:<message id>` | `notice` {severity `warning`, title `Mode not changed`, description} |
 | a cut reply goes on in a folder that lists something nobody trusted there (runner, agents.md §3.9, D-345) | `notice:trust:<sha256(the new digests, sorted, one per line)[0:16]>`: a session says the same news once | `notice` {severity `info`, title `New in this folder`, description names it: "1 hook (PostToolUse)."} |
+| an agent starts without the project's values (runner, values.md §6.5, D-784) | `notice:values:<sha256(the description)[0:16]>`: a session says the same news once | `notice` {severity `info`, title `This session is missing .env values`, description says why and what helps} |
 | error | `err:<ulid>` | — |
 | retract | `retract:<ulid>` | — |
 
@@ -523,7 +525,9 @@ Viewer rules: append chunks per (`messageId`, variant) into a live buffer; a can
 2 s after the first of them, and after `webRecordsWaitMs` at the latest; 2 s after the end when no message and no tool
 call waits. When the next turn starts before that, it stands above that turn's message, no longer as text being written
 (D-916). The runner coalesces chunks and sends at most one `session.ephemeral` per session per
-`ephemeralFlushIntervalMs`. An ephemeral event that does not fit in one frame (`wsMessageMaxBytes`) is dropped.
+`ephemeralFlushIntervalMs`. The device's own secrets (§8.7) are replaced in the joined text, and an end that could be the
+beginning of one waits for the next chunk of its message, whatever comes in between: the canonical event of a message that
+is over has it. An ephemeral event that does not fit in one frame (`wsMessageMaxBytes`) is dropped.
 
 **Live text of a terminal turn** (D-145). A plain `claude` in a terminal (lease kind `tui`) sends no ACP updates. Its
 live text comes from Claude Code's `MessageDisplay` hook (agents.md §4.1), which gives the lines of an assistant
@@ -575,7 +579,8 @@ and no log line carries an update's content. Device reasons: `router_not_ready` 
   `[never-synced file]` (input path detection skips the prose keys `content`, `new_string`, `old_string`, `new_source`,
   `prompt`, `description`, `text`, `body`, `message`); in every text field, substrings matching a state.md
   §14.3 value detector become `[redacted:<detector>]`, and exact occurrences of the device's own secrets become their
-  `@@LF_SECRET:<8 hex>@@` token (state.md §15.1). Redaction runs before `contentHash` is computed.
+  `@@LF_SECRET:<8 hex>@@` token (state.md §15.1). Redaction runs before `contentHash` is computed. A session's title
+  leaves the device redacted in the same way (§7.5, `session.state`).
 
 ### 8.8 Acks, ordering and backpressure
 

@@ -147,7 +147,7 @@ or `7 min`.
 | `plan` | `<Agent> asks about its plan.` |
 | `question` | `<Agent> asks you a question.` |
 | `sign_in` | `<Agent> needs you to sign in.` |
-| `trust` | `<Agent> waits until you trust this folder.` |
+| `trust` | `<Agent> waits until you trust this folder.`; where a server asks for a project's values too (values.md §5.6) `<Agent> waits for your yes.` |
 | `failed` | `<Agent> could not go on.` |
 | `finished` | `<Agent> finished after <time>.`; `<Agent> stopped after <time>.` |
 | `job_ended` | `A program ended after <time>.`; `A program failed after <time>.` |
