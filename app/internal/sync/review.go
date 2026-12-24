@@ -105,8 +105,7 @@ func (e *engine) acceptReview(ctx context.Context, p string) error {
 		return err
 	}
 	if r.Kind == reviewRules {
-		delete(e.meta.OwnRules, p)
-		e.dropReview(p)
+		e.dropOwnRule(p)
 		e.rulesChanged()
 		return nil
 	}
@@ -151,13 +150,12 @@ func (e *engine) rejectReview(ctx context.Context, p, message string) error {
 		return err
 	}
 	if r.Kind == reviewRules {
-		if own, ok := e.meta.OwnRules[p]; ok {
+		if own, ok := e.ownCopy(p); ok {
 			if err := e.restoreOwnRule(p, own); err != nil {
 				return err
 			}
 		}
-		delete(e.meta.OwnRules, p)
-		e.dropReview(p)
+		e.dropOwnRule(p)
 		e.rulesChanged()
 		e.markDirty(p)
 		return e.scanAndUpload(ctx, false, nil, stepRescan)
@@ -264,6 +262,10 @@ func (e *engine) localVersion(p string, st localStat, override bool) (change, er
 	c, ok := e.createChange(it, nil)
 	if !ok {
 		return change{}, contract.NewError(contract.CodeInternal, "sync: cannot read "+p)
+	}
+	if c.kind == contract.EntryFile && !e.secretsOK(c) { // saved with a key since ownVersion looked
+		return change{}, contract.NewError(contract.CodeConflict, "sync: "+p+" changed while it was read; try again").
+			WithDetails(map[string]any{"path": p})
 	}
 	return c, nil
 }

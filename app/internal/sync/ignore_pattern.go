@@ -25,8 +25,7 @@ type pattern struct {
 // escapes, trailing spaces trimmed unless escaped.
 func parsePatterns(data []byte, domain string) []pattern {
 	var out []pattern
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSuffix(line, "\r")
+	for _, line := range ruleLines(data) {
 		if p, ok := compilePattern(line, domain); ok {
 			out = append(out, p)
 		}
@@ -34,17 +33,26 @@ func parsePatterns(data []byte, domain string) []pattern {
 	return out
 }
 
+// ruleLines are the lines of a rule file without the byte order mark that some editors put first (git
+// leaves it out too), in NFC like the paths they are compared with.
+func ruleLines(data []byte) []string {
+	lines := strings.Split(nfc(strings.TrimPrefix(string(data), "\ufeff")), "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimSuffix(l, "\r")
+	}
+	return lines
+}
+
 // parseKeyed parses data like parsePatterns, each pattern line and the domain under ignoreKey. diff
 // holds both forms (keyed and as parsePatterns compiles it) of each line that is not its own key, or
 // of every line when the domain is not.
 func parseKeyed(data []byte, domain string, f contract.RuleFold) (out, diff []pattern) {
 	kd := ignoreKey(domain, f)
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSuffix(line, "\r")
+	for _, line := range ruleLines(data) {
 		if t := trimTrailingSpaces(line); t == "" || strings.HasPrefix(t, "#") {
 			continue
 		}
-		k := ignoreKey(line, f)
+		k := strings.ReplaceAll(ignoreKey(line, f), "[:upper:]", "[:lower:]") // a key has no capitals
 		p, ok := compilePattern(k, kd)
 		if ok {
 			out = append(out, p)
@@ -166,6 +174,11 @@ func globToRegexp(g string, anchored bool) (string, bool) {
 	return b.String(), true
 }
 
+// posixClasses are the characters of git's named classes, such as [[:digit:]], without the slash.
+var posixClasses = map[string]string{"alnum": "0-9A-Za-z", "alpha": "A-Za-z", "blank": `\t `, "cntrl": `\x00-\x1f\x7f`,
+	"digit": "0-9", "graph": "!-.0-~", "lower": "a-z", "print": " -.0-~", "punct": "!-.:-@\\[-`{-~", "space": `\t-\r `,
+	"upper": "A-Z", "xdigit": "0-9A-Fa-f"}
+
 // bracket converts a [...] class; it never matches "/".
 func bracket(s string) (string, int, bool) {
 	i := 1
@@ -191,6 +204,11 @@ func bracket(s string) (string, int, bool) {
 				continue
 			}
 		case '[', ']', '^':
+			if class, _, _ := strings.Cut(strings.TrimPrefix(s[i:], "[:"), ":]"); posixClasses[class] != "" {
+				b.WriteString(posixClasses[class])
+				i += len("[:" + class + ":]")
+				continue
+			}
 			b.WriteByte('\\')
 			b.WriteByte(c)
 			i++

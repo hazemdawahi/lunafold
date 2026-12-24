@@ -414,6 +414,39 @@ func TestGitBothRewritePackedRefs(t *testing.T) {
 	}
 }
 
+// The repository is on a drive that is mounted in the workspace. A branch that git had packed gets its file back when the
+// other computer's packed-refs comes without it; that file is on the drive like the others, so its delete goes up.
+func TestGitAPackedBranchOnADrive(t *testing.T) {
+	c := newCluster(t)
+	a, b := c.device("Alpha", contract.DeviceLaptop), c.device("Beta", contract.DeviceLaptop)
+	newInsideDrive(a, "repo", true)
+	a.gitIn("repo", "init", "-q", "-b", "main")
+	a.commitIn("repo", "base")
+	a.gitIn("repo", "branch", "side")
+	for range 2 {
+		a.flush()
+		b.apply()
+	}
+	c.mu.Lock()
+	c.gitAuth = "dev_beta"
+	c.mu.Unlock()
+	b.gitIn("repo", "tag", "v1")
+	b.gitIn("repo", "pack-refs", "--no-all")
+	b.flush()
+	a.gitIn("repo", "pack-refs", "--all")
+	a.flush()
+	a.gitIn("repo", "branch", "-D", "side")
+	for range 2 {
+		a.flush()
+		b.apply()
+	}
+	for _, d := range []*device{a, b} {
+		if got := d.gitIn("repo", "branch", "--format=%(refname:short)"); got != "main" {
+			t.Errorf("%s has the branches %q", d.name, got)
+		}
+	}
+}
+
 // A file that names a commit nobody else has is never replaced unseen, whatever git is doing at that
 // moment.
 func TestGitCommitsWhileTheOtherOneArrives(t *testing.T) {

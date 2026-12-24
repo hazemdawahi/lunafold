@@ -55,6 +55,7 @@ type engine struct {
 	rules     *rules
 	upRules   *ruleView
 	downRules *ruleView
+	ruleLooks map[string]ruleLook // rule file → what the uploads read in it last (steady)
 	blocked   map[string]blockedLock
 	owners    map[string]*ownerLock
 	refused   map[string]refusal
@@ -70,8 +71,11 @@ type engine struct {
 	former      map[string]formerRecord
 	dirtyFormer map[string]bool
 	scans, seen int
-	// agreed are the moves that the last looks agreed on (scan).
+	// agreed are the moves that the last looks agreed on (scan), ruled those of the last look, and onWay what the rule files
+	// of the folders in them said (takeRules).
 	agreed     map[string]origin
+	ruled      map[string]origin
+	onWay      map[origin]map[string]ruleLook
 	feedPos    int64
 	pullForced bool
 	fullDue    bool
@@ -158,6 +162,7 @@ func newEngine(s *Syncer, ns, root string) *engine {
 	e.st.warnings = map[string]contract.Warning{}
 	e.upRules = &ruleView{e: e, own: true}
 	e.downRules = &ruleView{e: e}
+	e.ruleLooks, e.onWay = map[string]ruleLook{}, map[origin]map[string]ruleLook{}
 	return e
 }
 
@@ -462,7 +467,8 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 	}
 	e.noteGone() // the root was missing when the loss came
 	if kind == stepRescan {
-		e.tryWaitingNow() // the owner's rescan tries what waits after a failed write at once (D-320)
+		e.tryWaitingNow()  // the owner's rescan tries what waits after a failed write at once (D-320)
+		clear(e.ruleLooks) // and takes the rule files as they are (state.md §10.1)
 	}
 	if !e.meta.Materialized {
 		if err := e.materialize(ctx); err != nil {

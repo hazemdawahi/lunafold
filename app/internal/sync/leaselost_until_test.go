@@ -28,6 +28,9 @@ func offline(d *device) (online func()) {
 	for range 5000 {
 		d.st.Storage.FailNext("Changes", routerDown())
 	}
+	if !d.stopped { // a round that pulled before this would still commit: it is over now
+		d.onEngine(func(context.Context, *engine) error { return nil })
+	}
 	return func() {
 		for {
 			if _, err := d.st.Storage.Changes(testCtx(d.t), testNS, 0, contract.ChangesOptions{}); err == nil {

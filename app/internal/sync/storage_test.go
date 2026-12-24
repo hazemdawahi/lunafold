@@ -779,6 +779,28 @@ func TestStoragePutBlobsDigestMismatch(t *testing.T) {
 			t.Fatal("a local digest mismatch was retried")
 		}
 	})
+	// A settings file that got a key since it was checked must not leave the computer: not one byte of it is sent.
+	t.Run("a small source changed before the upload", func(t *testing.T) {
+		for name, saved := range map[string]string{"shorter": "fake", "same size": "fake token", "longer": "fake token and more"} {
+			src := blobOf([]byte("good bytes"))
+			src.Open = blobOf([]byte(saved)).Open
+			for _, blobs := range [][]contract.BlobSource{{src}, {blobOf([]byte("another")), src}} { // alone, and in a batch
+				var stub *stubRouter
+				t.Cleanup(func() { // after the server's own cleanup: a request that was cut off is recorded by then
+					for _, call := range stub.Calls() {
+						if bytes.Contains(call.body, []byte("fake")) {
+							t.Errorf("%s: the router got %q", name, call.body)
+						}
+					}
+				})
+				var s *HTTPStorage
+				s, stub = newStubStorage(t, StorageOptions{}, func(w http.ResponseWriter, _ *http.Request, _ []byte, _ int) { w.WriteHeader(500) })
+				if err := s.PutBlobs(context.Background(), blobs); !contract.IsCode(err, contract.CodeDigestMismatch) {
+					t.Errorf("%s: err = %v", name, err)
+				}
+			}
+		}
+	})
 	t.Run("invalid sources", func(t *testing.T) {
 		s, stub := newStubStorage(t, StorageOptions{}, func(w http.ResponseWriter, r *http.Request, body []byte, n int) {})
 		for _, b := range []contract.BlobSource{{SHA256: "abc", Size: 1, Open: blobOf(good).Open}, {SHA256: contract.SHA256Hex(good), Size: 0, Open: blobOf(good).Open},

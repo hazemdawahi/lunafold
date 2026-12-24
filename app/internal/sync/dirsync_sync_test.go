@@ -2,8 +2,11 @@ package sync
 
 import (
 	"fmt"
+	"slices"
 	gosync "sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -21,8 +24,14 @@ var diskLog struct {
 	events []diskEvent
 }
 
+// onDisk, while a test sets it, runs right after each change that the package made on the disk.
+var onDisk atomic.Pointer[func(op, path string)]
+
 func init() {
 	fsTrace = func(op, path string) {
+		if fn := onDisk.Load(); fn != nil {
+			(*fn)(op, path)
+		}
 		diskLog.mu.Lock()
 		if diskLog.on {
 			diskLog.events = append(diskLog.events, diskEvent{op, path})
@@ -139,5 +148,47 @@ func TestApplySyncsEachFolderOnce(t *testing.T) {
 	}
 	if n == 0 || n > 3 {
 		t.Fatalf("folder many was flushed %d times for 40 files in one pull, want 1 to 3", n)
+	}
+}
+
+// A folder is deleted, or another one takes its place, right after a file of another computer was put in it: the file
+// is gone with the folder. That is a write that failed, so the device tries it again (state.md §8.1).
+func TestApplyWritesAFileAgainThatWentWithItsFolder(t *testing.T) {
+	for name, next := range map[string]func(d *device){
+		"another folder takes its place": func(d *device) { d.mv("went/a", "went/b") },
+		"the folder is made again":       func(d *device) { d.mkdir("went/b") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCluster(t)
+			a, b := c.device("Alpha", contract.DeviceLaptop), c.device("Beta", contract.DeviceLaptop)
+			a.write("went/a/x.txt", "x")
+			a.flush()
+			b.apply()
+			b.write("went/b/one.txt", "of Beta")
+			b.flush()
+			var once gosync.Once
+			fn := func(op, path string) {
+				if op == "rename" && path == "went/b/one.txt" {
+					once.Do(func() {
+						a.remove("went/b")
+						next(a)
+					})
+				}
+			}
+			onDisk.Store(&fn)
+			defer onDisk.Store(nil)
+			a.apply()
+			onDisk.Store(nil)
+			eventually(t, 20*time.Second, "the same files on both computers", func() bool {
+				a.flush()
+				b.flush()
+				return slices.Equal(a.tree(), b.tree())
+			})
+			a.mustRead("went/b/one.txt", "of Beta")
+			b.mustRead("went/b/one.txt", "of Beta")
+			if moved := name == "another folder takes its place"; a.exists("went/b/x.txt") != moved || a.exists("went/a") == moved {
+				t.Errorf("Alpha holds %v", a.tree())
+			}
+		})
 	}
 }

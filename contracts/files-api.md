@@ -212,8 +212,8 @@ refused an agent mode it does not take from the web, modes.md §6; also its `err
 lists something nobody trusted; the request waits for the owner, §10.3, agents.md §3.9). WebSocket-only codes: stream.md
 §11. Warning
 codes (in `device.status` and `GET /v1/status` warnings, never HTTP errors): `invalid_name` (a local name the space
-cannot hold; details `{path, rule}` with `rule` a state.md §5 rule, `maxFileBytes`, or the error code the router
-answered), `git_locked`,
+cannot hold; details `{path, rule}` with `rule` a state.md §5 rule, `maxFileBytes`, `invalid_json` for a Claude
+settings file that does not parse (state.md §10.3), or the error code the router answered), `git_locked`,
 `settings_contains_secret`, `session_large`, `config_files_skipped` (files of the Claude setup that a device does not
 sync, state.md §13.5; details `{count, bytes, reasons, paths}`), `duplicate_instance`, `hooks_disabled`, `claude_version_skew`,
 `agent_token_expiring`, `agent_login_expiring` (an agent's own login on a machine ends within

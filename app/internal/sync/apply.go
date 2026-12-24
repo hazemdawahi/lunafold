@@ -177,7 +177,8 @@ func (e *engine) relist(ctx context.Context, initial bool) error {
 	if !initial {
 		for p, r := range e.recs {
 			if r.remote() && !seen[p] {
-				items = append(items, applyItem{seq: asOf, path: p, op: contract.OpDelete})
+				// The index does not say who deleted it: an unknown device counts as a machine.
+				items = append(items, applyItem{seq: asOf, path: p, op: contract.OpDelete, writer: contract.IDPrefixDevice})
 			}
 		}
 	}
@@ -618,6 +619,9 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
 	if err != nil {
 		return err
 	}
+	if slices.ContainsFunc(jobs, func(j *dlJob) bool { return e.ruleWaits(j.it) }) {
+		e.persist() // the own copies first: a crash must not make another principal's rules the laptop's own
+	}
 	e.runJobs(ctx, jobs)
 	if err := e.finishJobs(ctx, slices.Concat(jobs, unread)); err != nil {
 		return err
@@ -647,17 +651,34 @@ func (e *engine) precheck(ctx context.Context, it applyItem) bool {
 			return true
 		}
 	}
-	if it.entry != nil && e.needsReview(ctx, it, it.entry.Kind) {
+	if it.entry != nil && e.needsReview(ctx, it, it.entry.Kind) && !(it.initial && e.onDisk(it)) {
 		e.addReview(it, reviewProtected)
 		return true
 	}
 	if e.aliasParent(it.path) {
 		return true
 	}
-	if e.laptop() && !it.force && isRuleFile(it.path) && it.writer != e.deviceID() && !e.firstRule(it) {
-		e.keepOwnRule(it.path)
+	if _, kept := e.meta.OwnRules[it.path]; e.ruleWaits(it) && (kept || !e.firstRule(it)) {
+		e.keepOwnRule(it)
 	}
 	return false
+}
+
+// onDisk reports whether this disk has the version of it already: filling the folder changes nothing there, so there is nothing
+// to ask the owner, who may have accepted it before.
+func (e *engine) onDisk(it applyItem) bool {
+	st, err := e.lstatPath(it.path)
+	if err != nil {
+		return false
+	}
+	same, _ := e.localMatches(e.localPath(it.path), st, it.entry)
+	return same
+}
+
+// ruleWaits reports another principal's change to a rule file on a laptop: it governs uploads only
+// after the review (state.md §10.1).
+func (e *engine) ruleWaits(it applyItem) bool {
+	return e.laptop() && !it.force && isRuleFile(it.path) && it.writer != e.deviceID()
 }
 
 // aliasParent refuses a remote file or folder under a folder the disk holds under a name the space
@@ -716,16 +737,19 @@ func (e *engine) recordEntry(p string, en *contract.Entry, st localStat, name st
 
 // afterApply runs after a remote change reached the disk. A held change older than the version
 // applied (an edit by the owner's web session) is stale: its review is dropped.
-func (e *engine) afterApply(it applyItem) {
+func (e *engine) afterApply(ctx context.Context, it applyItem) {
 	e.dropStale(it)
 	if isRuleFile(it.path) {
 		e.rulesChanged()
-		if own, kept := e.meta.OwnRules[it.path]; kept && e.laptop() && !it.force && it.writer != e.deviceID() {
+		if own, kept := e.meta.OwnRules[it.path]; kept && e.ruleWaits(it) {
 			data, err := e.fs.readFile(e.localPath(it.path), maxRuleBytes)
 			if err == nil && !own.Absent && own.Data == string(data) {
-				delete(e.meta.OwnRules, it.path)
-				e.metaDirty = true
+				e.dropOwnRule(it.path)
 			} else {
+				if strings.HasPrefix(it.writer, contract.IDPrefixDevice) && !e.s.devices.machine(ctx, it.writer, e.deviceID()) {
+					own.More = string(data)
+					e.meta.OwnRules[it.path] = own
+				}
 				e.addReview(it, reviewRules)
 			}
 		}
@@ -799,8 +823,9 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
 		e.markDirty(it.path)
 		return nil
 	}
-	if e.laptop() && !it.force && isRuleFile(it.path) && it.writer != e.deviceID() {
-		e.keepOwnRule(it.path)
+	if e.ruleWaits(it) {
+		e.keepOwnRule(it)
+		e.persist()
 	}
 	if e.rebasing(it.path) { // as in preload
 		if it = e.tryLater(it); it.tries < applyTriesMax {
@@ -825,7 +850,7 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
 		return nil
 	}
 	e.delRec(it.path)
-	e.afterApply(it)
+	e.afterApply(ctx, it)
 	for d := parentOf(it.path); e.recs[d].left() && e.removeDir(e.localPath(d)) == nil; d = parentOf(d) {
 		e.delRec(d)
 	}
@@ -958,7 +983,7 @@ func (e *engine) applyDir(ctx context.Context, it applyItem) error {
 	if another {
 		e.restoreTree(it.path, nil) // what it has in common with the first one comes too, and is not deleted there
 	}
-	e.afterApply(it)
+	e.afterApply(ctx, it)
 	return nil
 }
 
@@ -1018,15 +1043,22 @@ func (e *engine) prepare(ctx context.Context, it applyItem) (*dlJob, error) {
 	same, localID := e.localMatches(name, cur, en)
 	if same {
 		e.recordEntry(p, en, cur, name)
-		e.afterApply(it)
+		e.afterApply(ctx, it)
 		return nil, nil
 	}
 	if r != nil && r.observed() && r.Kind == contract.EntryFile && localID != "" && localID == r.ContentID && cur.Kind == kindFile {
 		return job, nil // only touched locally
 	}
+	if it.initial && inGit(p) && cur.Kind == kindFile && en.Kind == contract.EntryFile {
+		if behind, err := e.behind(ctx, p, cur, en); err != nil {
+			return nil, err
+		} else if behind {
+			return job, nil
+		}
+	}
 	if gitObject(p) && cur.Kind == kindFile && en.Kind == contract.EntryFile {
 		e.recordEntry(p, en, cur, name) // the same object in other bytes (state.md §12.3)
-		e.afterApply(it)
+		e.afterApply(ctx, it)
 		return nil, nil
 	}
 	if inGit(p) {
@@ -1133,18 +1165,22 @@ func (e *engine) preload(ctx context.Context, phase int, jobs []*dlJob) (out, un
 	return out, unread, nil
 }
 
-// gitdirInside reports whether a .git file's `gitdir:` resolves inside a synced space here.
-func (e *engine) gitdirInside(p string, data []byte) bool {
+// gitdir is the folder that .git file p names in its line `gitdir: <path>`.
+func (e *engine) gitdir(p string, data []byte) (string, bool) {
 	line, _, _ := strings.Cut(string(data), "\n")
 	dir, ok := strings.CutPrefix(strings.TrimSpace(line), "gitdir:")
+	if dir = strings.TrimSpace(dir); !filepath.IsAbs(dir) {
+		dir = filepath.Join(e.fs.root, filepath.FromSlash(e.localPath(parentOf(p))), dir)
+	}
+	return filepath.Clean(dir), ok
+}
+
+// gitdirInside reports whether a .git file's `gitdir:` resolves inside a synced space here.
+func (e *engine) gitdirInside(p string, data []byte) bool {
+	dir, ok := e.gitdir(p, data)
 	if !ok {
 		return false
 	}
-	dir = strings.TrimSpace(dir)
-	if !filepath.IsAbs(dir) {
-		dir = filepath.Join(e.fs.root, filepath.FromSlash(e.localPath(parentOf(p))), dir)
-	}
-	dir = filepath.Clean(dir)
 	roots := []string{e.fs.root}
 	if e.s.deps.Spaces != nil {
 		for _, sp := range e.s.deps.Spaces() {
@@ -1424,7 +1460,7 @@ func (e *engine) finishJobs(ctx context.Context, jobs []*dlJob) error {
 		switch {
 		case j.err == nil:
 			e.recordEntry(p, j.it.entry, j.st, j.name)
-			e.afterApply(j.it)
+			e.afterApply(ctx, j.it)
 			if j.rules != nil {
 				e.putBack(j)
 			}
@@ -1479,20 +1515,39 @@ func (e *engine) tryAgain(it applyItem, err error) {
 	e.warn(contract.WarnUnsafePath, p, skipMessages[rule]+lock, map[string]any{"path": p, "rule": rule})
 }
 
-// keepOwnRule saves a laptop's own copy of a rule file before another principal's version
+// keepOwnRule notes a laptop's own copy of a rule file before another principal's version it
 // replaces it; uploads keep using it until `lunafold review` accepts the change (state.md §10.1).
-func (e *engine) keepOwnRule(p string) {
-	if _, ok := e.meta.OwnRules[p]; ok {
-		return
+// The caller saves it before that version is written.
+func (e *engine) keepOwnRule(it applyItem) {
+	p := it.path
+	own, ok := e.ownCopy(p)
+	if !ok {
+		data, err := e.fs.readFile(e.localPath(p), maxRuleBytes)
+		if l := e.ruleLooks[p]; len(data) == 0 { // a program is saving it, or it is a conflict copy by now
+			if data = l.now; len(data) == 0 && e.recs[p] != nil {
+				data = l.was
+			}
+		}
+		own = ownRule{Absent: err != nil && len(data) == 0, Data: string(data)}
+	}
+	own.Next = ""
+	if it.entry != nil {
+		own.Next = it.entry.ContentID
 	}
 	if e.meta.OwnRules == nil {
 		e.meta.OwnRules = map[string]ownRule{}
 	}
-	data, err := e.fs.readFile(e.localPath(p), maxRuleBytes)
-	if err != nil {
-		e.meta.OwnRules[p] = ownRule{Absent: true}
-	} else {
-		e.meta.OwnRules[p] = ownRule{Data: string(data)}
+	e.meta.OwnRules[p], e.metaDirty = own, true
+}
+
+// dropOwnRule ends the review of rule file p: what the disk holds is the laptop's own now.
+func (e *engine) dropOwnRule(p string) {
+	if own := e.meta.OwnRules[p]; own.More != "" { // it counts until the disk's stands still, like any version before
+		l := e.ruleLooks[p]
+		l.was = []byte(own.More)
+		e.ruleLooks[p] = l
 	}
+	delete(e.meta.OwnRules, p)
 	e.metaDirty = true
+	e.dropReview(p)
 }

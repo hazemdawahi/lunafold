@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -83,7 +84,7 @@ func kept(err error) bool {
 
 var keepMessages = map[string]string{
 	"name_collision": "the local disk holds this path under another name, which the space keeps apart from it; the remote change was not materialized",
-	"kept_local":     "the local entry at this path, or a file in it, stays on this device (never synced, ignored or holding a secret); the remote change was not materialized",
+	"kept_local":     "the local entry at this path, or a file in it, stays on this device (never synced, ignored, or a settings file with a secret or a typo); the remote change was not materialized",
 }
 
 // keepRule names why the local entry at space path p must not become a conflict copy ("" = it may):
@@ -212,13 +213,14 @@ func findName(fd int, name string) (exact bool, names []string, err error) {
 // ownVersion reports whether the local entry at p is this device's version of p, which its scans
 // upload: not when nothing is there, when the disk holds p under a name the space tells apart (the
 // entry is another path's) or when the entry stays on this device (never synced, ignored, a Claude
-// settings file with a secret-looking env entry). override: a never-synced path uploaded under this
-// laptop's override.
+// settings file that holds a secret or does not parse). override: a never-synced path uploaded under
+// this laptop's override.
 func (e *engine) ownVersion(p string) (own, override bool, err error) {
 	space, local, kind, collision, err := e.diskName(p)
 	if err != nil || collision || kind == kindNone {
 		return false, false, err
 	}
+	e.upRules.reset() // the owner may have saved a rule since the last scan
 	d := e.upRules.decide(space, kind == kindDir)
 	if d.excluded || kind == kindFile && e.settingsSecret(space, local) {
 		return false, false, nil
@@ -228,9 +230,9 @@ func (e *engine) ownVersion(p string) (own, override bool, err error) {
 
 // keptLocal reports whether the local entry at space path p (local name local) stays on this
 // device: a rule excludes it (under a conflict-copy name even a built-in default would not), it is
-// a Claude settings file with a secret-looking env entry (state.md §10.3), or it is a folder with
-// such a file inside, or with an entry the never-synced list or the ignore files exclude. Only the
-// built-in defaults, which match a name at any depth, still hold inside a renamed folder.
+// a Claude settings file that holds a secret or does not parse (state.md §10.3), or it is a folder
+// with such a file inside, or with an entry the never-synced list or the ignore files exclude. Only
+// the built-in defaults, which match a name at any depth, still hold inside a renamed folder.
 func (e *engine) keptLocal(p, local string, kind fileKind) bool {
 	if e.upRules.decide(p, kind == kindDir).excluded {
 		return true
@@ -272,14 +274,21 @@ func (e *engine) keptInside(dir, local string) bool {
 	return false
 }
 
-// settingsSecret reports a Claude settings file that secretsOK keeps local for a secret-looking env
-// entry (state.md §10.3).
+// fileNames are the spellings under which the secret rules look at p. The linked folder's own name comes
+// first in them: it may be a .claude folder itself.
+func (e *engine) fileNames(p string) []string {
+	return ruleNames(joinPath(filepath.Base(e.fs.root), p), e.ruleFold())
+}
+
+// settingsSecret reports a Claude settings file that secretsOK keeps local: it holds a secret, or nobody
+// can tell (state.md §10.3).
 func (e *engine) settingsSecret(p, local string) bool {
-	if !slices.ContainsFunc(ruleNames(p, e.ruleFold()), isClaudeSettings) {
+	if !slices.ContainsFunc(e.fileNames(p), isClaudeSettings) {
 		return false
 	}
 	data, _ := e.fs.readFile(local, 4*maxRuleBytes)
-	return len(settingsSecretKeys(data)) > 0
+	keys, whole := settingsSecretKeys(data)
+	return !whole || len(keys) > 0
 }
 
 // errDetails returns an error's details (nil when none).

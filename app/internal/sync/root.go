@@ -1,11 +1,17 @@
 package sync
 
 import (
+	"bytes"
+	"cmp"
 	"errors"
+	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -83,7 +89,10 @@ func (e *engine) ensureRoot() error {
 		e.rootIssue = ""
 		e.fullDue = true
 	}
-	e.checkVolumes()
+	if e.checkVolumes() {
+		e.closeRoot()
+		return e.ensureRoot() // what is on the drive may be older than its records: that is asked when the root is opened
+	}
 	return nil
 }
 
@@ -100,10 +109,12 @@ type volume struct {
 // checkVolumes widens the path rules' fold to the volumes mounted below the root: an HFS+ or exFAT
 // volume mounted at a folder of the space opens names the root's fold keeps apart, so the whole
 // space then folds like the widest of them (D-125). Mounts come and go: every step looks again. A
-// volume in a folder both directions' rules ignore is not asked: nothing syncs there.
-func (e *engine) checkVolumes() {
+// volume in a folder both directions' rules ignore is not asked: nothing syncs there. It reports whether one came since the last
+// look.
+func (e *engine) checkVolumes() (came bool) {
 	fold, wide, at := false, false, ""
 	mounted, mounts := e.lookMounts()
+	came = slices.ContainsFunc(mounts, func(p string) bool { return !slices.Contains(e.mounts, p) })
 	e.mounts = mounts
 	for _, v := range mounted {
 		if v.probe != nil {
@@ -117,13 +128,14 @@ func (e *engine) checkVolumes() {
 		}
 	}
 	if fold == e.nestedFold && wide == e.nestedWide {
-		return
+		return came
 	}
 	if fold {
 		e.log.Info("a volume mounted in the space folds names; the path rules fold like it", "mount", at, "wide", wide)
 	}
 	e.nestedFold, e.nestedWide = fold, wide
 	e.rulesChanged()
+	return came
 }
 
 func (e *engine) closeRoot() {
@@ -149,7 +161,9 @@ func (e *engine) resetTree() {
 	clear(e.dirtyFormer)
 	e.deferred = map[string]applyItem{}
 	e.meta.Materialized, e.meta.Tree, e.meta.HadFiles = false, nil, false
-	e.meta.Reviews, e.meta.ConflictOf, e.meta.OwnRules = nil, nil, nil
+	e.meta.ConflictOf = nil
+	// A laptop's own rules and their reviews stay: another folder makes no other principal's rules its own.
+	maps.DeleteFunc(e.meta.Reviews, func(_ string, r reviewItem) bool { return r.Kind != reviewRules })
 	e.metaDirty = true
 	e.persist() // before the records go: without them the next start would find nothing older, and fill nothing
 	if err := e.s.store.resetRecords(e.ns); err != nil {
@@ -320,24 +334,26 @@ func (v *ruleView) childFrame(parent *frame, dir string, names map[string]bool) 
 	if names == nil {
 		names = v.e.heldNames(dir, gitignoreName, lunafoldignoreName, ".git")
 	}
-	read := func(name string) []byte {
-		first := name
-		if i := strings.IndexByte(name, '/'); i >= 0 {
-			first = name[:i]
-		}
-		p := joinPath(dir, name)
-		if names != nil && !names[first] {
-			if !v.own {
-				return nil
-			}
-			if _, own := v.e.ownRule(p); !own {
-				return nil
-			}
-		}
-		return v.e.ruleData(p, v.own)
+	var now, was [3][]byte
+	changing := parent.was != nil
+	for i, name := range []string{gitignoreName, lunafoldignoreName, gitExcludeRel} {
+		first, _, _ := strings.Cut(name, "/")
+		now[i], was[i] = v.e.ruleData(joinPath(dir, name), names[first], v.own)
+		changing = changing || !bytes.Equal(now[i], was[i])
 	}
-	return parent.child(read(gitignoreName), read(lunafoldignoreName), read(gitExcludeRel), dir)
+	f := parent.child(now[0], now[1], now[2], dir)
+	if !changing {
+		return f
+	}
+	both := *f
+	if both.was = nothingNew; parent.was == nil || !v.e.rules.decide(parent.was, dir, true).excluded {
+		both.was = cmp.Or(parent.was, parent).child(was[0], was[1], was[2], dir)
+	}
+	return &both
 }
+
+// nothingNew are the rules inside a folder that the rule files excluded when they last stood still.
+var nothingNew = &frame{lunafold: mustPatterns("*")}
 
 // decide applies the rules to p, ancestors included.
 func (v *ruleView) decide(p string, isDir bool) decision {
@@ -345,7 +361,19 @@ func (v *ruleView) decide(p string, isDir bool) decision {
 	if ex {
 		return decision{excluded: true, reason: "parent"}
 	}
-	return v.e.rules.decide(f, p, isDir)
+	return v.decideIn(f, p, isDir)
+}
+
+// decideIn applies the rules to p, whose parent directory has frame f. While a rule file there changes, what
+// it excluded before stays excluded, but for what is synced already (state.md §10.1).
+func (v *ruleView) decideIn(f *frame, p string, isDir bool) decision {
+	d := v.e.rules.decide(f, p, isDir)
+	if f.was != nil && !d.excluded && !v.e.recs[p].observed() {
+		if w := v.e.rules.decide(f.was, p, isDir); w.excluded {
+			return w
+		}
+	}
+	return d
 }
 
 // heldNames reports which of names the local folder of dir holds byte for byte. A disk that folds
@@ -368,24 +396,170 @@ func (e *engine) heldNames(dir string, names ...string) map[string]bool {
 	return held
 }
 
-// ruleData reads a rule file: a laptop's own copy for uploads when one is kept, else the disk.
-func (e *engine) ruleData(p string, own bool) []byte {
-	if own && e.laptop() {
-		if r, ok := e.ownRule(p); ok {
-			if r.Absent {
-				return nil
-			}
-			return []byte(r.Data)
+// ruleData reads rule file p, which its folder has when held says so: a laptop's own copy for uploads when
+// one is kept, else the disk. was is what counts beside it for uploads: what the file said before (steady),
+// or what the owner wrote on another laptop.
+func (e *engine) ruleData(p string, held, own bool) (now, was []byte) {
+	var err error
+	r, kept := e.ownRule(p)
+	kept = kept && own && e.laptop()
+	switch {
+	case kept:
+		now = []byte(r.Data)
+	case held && e.fs != nil:
+		now, err = e.readRule(p)
+	case own && e.deferred[p].entry != nil:
+		err = errors.New("the space's version is not on this disk yet")
+	}
+	if !own {
+		return now, now
+	}
+	now, was = e.steady(p, now, err)
+	if kept && r.More != "" {
+		was = []byte(r.More)
+	}
+	return now, was
+}
+
+// readRule reads rule file p from the disk. No file, or one that is not a regular file (git follows no
+// symlink at .gitignore), says nothing; an error means that nobody can tell what the file says.
+func (e *engine) readRule(p string) ([]byte, error) {
+	st, err := e.lstatPath(p)
+	switch {
+	case baseOf(p) == baseOf(gitExcludeRel) && (err != nil || st.Kind != kindFile):
+		return e.gitExclude(strings.TrimSuffix(p, "/info/exclude")), nil
+	case err == nil && st.Kind != kindFile:
+		return nil, nil
+	}
+	return e.fs.readFile(e.localPath(p), maxRuleBytes)
+}
+
+// gitExclude is the info/exclude that git reads for g, a .git that holds no such file itself: g is the
+// .git file of a linked worktree or a submodule, whose repository may lie outside the space
+// (gitrepository-layout(5), commondir), or a symlink is on the way, which git follows here.
+func (e *engine) gitExclude(g string) []byte {
+	read := func(name ...string) []byte {
+		path, err := filepath.EvalSymlinks(filepath.Join(name...))
+		if err != nil {
+			return nil
+		}
+		f, _, err := openFileAt(unix.AT_FDCWD, path, path)
+		if err != nil {
+			return nil
+		}
+		defer f.Close()
+		data, _ := io.ReadAll(io.LimitReader(f, maxRuleBytes))
+		return data
+	}
+	dir := filepath.Join(e.fs.root, filepath.FromSlash(e.localPath(g)))
+	data, _ := e.fs.readFile(e.localPath(g), maxRuleBytes)
+	if d, ok := e.gitdir(g, data); ok {
+		dir = d
+		if common := strings.TrimSpace(string(read(dir, "commondir"))); filepath.IsAbs(common) {
+			dir = common
+		} else {
+			dir = filepath.Join(dir, common)
 		}
 	}
-	if e.fs == nil {
-		return nil
-	}
-	b, err := e.fs.readFile(e.localPath(p), maxRuleBytes)
+	return read(dir, "info", "exclude")
+}
+
+// ruleLook is what the uploads read in a rule file: now since since, and was when it last stood still.
+type ruleLook struct {
+	was, now []byte
+	since    time.Time
+	synced   []byte // the version that this device synced last, as it was read here
+}
+
+// steady returns what counts of rule file p for uploads: data, just read, and what the file said when it last
+// stood still. A program that saves it leaves it empty, cut off or gone for a moment, so new content counts
+// alone only when a later look finds it unchanged (state.md §10.1). A file that nobody can read (err) counts
+// as last read; without a last time, nothing new leaves its folder.
+func (e *engine) steady(p string, data []byte, err error) (now, was []byte) {
+	l, seen := e.ruleLooks[p]
 	if err != nil {
-		return nil
+		e.log.Warn("reading a rule file", "path", p, "err", err)
+		if data = l.now; !seen {
+			data = []byte("*")
+		}
 	}
-	return b
+	if r := e.recs[p]; err == nil && r.remote() && !bytes.Equal(data, l.synced) && digestBytes(data).ContentID == r.ContentID {
+		l.synced = data
+	}
+	switch {
+	case !seen && len(data) == 0:
+		return data, data
+	case !seen || bytes.Equal(data, l.was):
+		l.was, l.now = data, data
+	case !bytes.Equal(data, l.now):
+		l.now, l.since = data, e.clock().Now()
+	}
+	if !bytes.Equal(l.now, l.was) {
+		wait := e.s.opts.FileSyncDebounce
+		if len(bytes.TrimSpace(data)) == 0 {
+			wait = contract.GitLockMaxWaitMs * time.Millisecond
+		}
+		if until := l.since.Add(wait); e.clock().Now().Before(until) {
+			e.rescanAt = minTime(e.rescanAt, until)
+		} else {
+			l.was = data
+		}
+	}
+	e.ruleLooks[p] = l
+	return data, l.was
+}
+
+// takeRules has the rule files of the folders that moved go on from what they said before (steady): the first look at a new place may
+// come while a program saves one. ruled is where the last look saw the folders that are not at their recorded place, and onWay what the
+// rules of each one said then: folders swap their places, also through one outside of the space, and a look can come in the middle.
+func (e *engine) takeRules(moved map[string]origin) {
+	if maps.Equal(moved, e.ruled) {
+		return
+	}
+	// at is the folder at p, named by its record: the one that moved there, or that of p unless it is somewhere else.
+	at := func(moved map[string]origin, away map[origin]bool, p string) origin {
+		if from, ok := moved[p]; ok {
+			return from
+		}
+		if r := e.recs[p]; r != nil && !away[origin{p, r.Version}] {
+			return origin{p, r.Version}
+		}
+		return origin{}
+	}
+	var away [2]map[origin]bool
+	places := map[string]bool{}
+	for i, m := range []map[string]origin{e.ruled, moved} {
+		away[i] = map[origin]bool{}
+		for p, from := range m {
+			away[i][from], places[p], places[from.path] = true, true, true
+		}
+	}
+	before := maps.Clone(e.ruleLooks)
+	for p := range places {
+		was := at(e.ruled, away[0], p)
+		if places[p] = was != at(moved, away[1], p); !places[p] || was.path == "" {
+			continue
+		}
+		looks := map[string]ruleLook{}
+		for q, l := range before {
+			if isUnder(q, p) {
+				looks[q[len(p):]] = l
+			}
+		}
+		e.onWay[was] = looks
+	}
+	for _, p := range slices.Sorted(maps.Keys(places)) { // a folder ahead of one that moved into it
+		if places[p] {
+			for rel, l := range e.onWay[at(moved, away[1], p)] {
+				l.now, l.since = before[p+rel].now, e.clock().Now()
+				e.ruleLooks[p+rel] = l
+			}
+		}
+	}
+	if e.ruled = moved; len(moved) == 0 {
+		clear(e.onWay)
+	}
+	e.upRules.reset()
 }
 
 // ownRule is the laptop's own copy of the rule file the disk opens at p (state.md §10.1), kept under
@@ -399,8 +573,7 @@ func (e *engine) ownRule(p string) (ownRule, bool) {
 	}
 	f := e.diskFold()
 	if f == contract.FoldNone {
-		r, ok := e.meta.OwnRules[p]
-		return r, ok
+		return e.ownCopy(p)
 	}
 	k, same := ignoreKey(p, f), false
 	for q := range e.meta.OwnRules {
@@ -414,8 +587,23 @@ func (e *engine) ownRule(p string) (ownRule, bool) {
 	if dir, ok := e.diskPath(parentOf(p)); ok {
 		p = joinPath(dir, baseOf(p))
 	}
+	return e.ownCopy(p)
+}
+
+// ownCopy is the laptop's own copy of rule file p while another principal's version waits for the review.
+// That version is on the disk or on its way there (ownRule.Next); any other content there is what the
+// owner wrote since, and is the own copy now.
+func (e *engine) ownCopy(p string) (ownRule, bool) {
 	r, ok := e.meta.OwnRules[p]
-	return r, ok
+	if !ok || e.fs == nil {
+		return r, ok
+	}
+	data, err := e.fs.readFile(e.localPath(p), maxRuleBytes)
+	id, held := digestBytes(data).ContentID, e.meta.Reviews[p].Entry
+	if err == nil && len(data) > 0 && id != r.Next && (held == nil || id != held.ContentID) {
+		r.Absent, r.Data = false, string(data)
+	}
+	return r, true
 }
 
 // rulesChanged drops the cached rule frames after a rule file changed (locally or remotely).
@@ -440,12 +628,13 @@ func (e *engine) localPath(p string) string {
 	return joinPath(e.localPath(parent), baseOf(p))
 }
 
-// lstatPath stats a space path locally (kindNone when missing or unreachable).
+// lstatPath stats a space path locally (kindNone when missing or unreachable), as a record keeps it.
 func (e *engine) lstatPath(p string) (localStat, error) {
 	st, err := e.fs.lstat(e.localPath(p))
 	var nd *notDirError
 	if errors.As(err, &nd) || errors.Is(err, unix.ENOTDIR) {
 		return localStat{}, nil
 	}
+	st.Mounted = underAny(p, e.mounts)
 	return st, err
 }

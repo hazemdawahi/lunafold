@@ -679,8 +679,8 @@ temp file and renames it (§5.4), re-checking the record immediately before the 
 changed file keeps the file and commits it again with base `{absent: true}` (the delete stays in history).
 A device makes no conflict copy of a local entry that its disk holds under a name the space tells apart from the path
 (a fold alias: `notes.txt` for `noteſ.txt` on APFS, `.docker` for `.DOCKER` in a case-sensitive space; rule
-`name_collision`), nor of one that stays on the device: never synced, ignored (§10.1), a Claude settings file kept local
-for a secret (§10.3), or a folder holding such an entry other than a built-in default (rule `kept_local`). The copy
+`name_collision`), nor of one that stays on the device: never synced, ignored (§10.1), a Claude settings file that §10.3
+keeps local, or a folder holding such an entry other than a built-in default (rule `kept_local`). The copy
 would delete the other path everywhere or take the entry out of the rule that keeps it local (D-113). Nor does it write a
 remote file or folder into a folder its disk holds under such a name (`ioſ/.gitignore`, or `IOS/.gitignore` in a
 case-sensitive space, where the disk has `ios/`; rule `name_collision`): it would become an entry of that other folder,
@@ -710,10 +710,10 @@ A remote change whose write fails never makes a device ask the router for the sa
   next round comes after the round's backoff (`reconnectBaseMs` to `reconnectMaxMs`) or the router's `retryAfterMs`.
 - **Any other failure** (a chunk the router does not have: `404` on the blob, or a hash left out of a batch read, also
   for a `.git` ref, `packed-refs`, index or `.git` file whose content is read before it is written; a local read or
-  write error) is tried again after `gitLockRetryMs`, doubled with every failure. After the fifth
-  failure in a row it is handled like a refused name: rule `blob_missing` for an absent chunk, `git_locked` when git has
-  a lock on the file (also for a delete, §12.2), `write_failed` otherwise. A path that is already reported gets one try
-  per full rescan.
+  write error, also when the file went away with its folder right after it was put in place) is tried again after
+  `gitLockRetryMs`, doubled with every failure. After the fifth failure in a row it is handled like a refused name: rule
+  `blob_missing` for an absent chunk, `git_locked` when git has a lock on the file (also for a delete, §12.2),
+  `write_failed` otherwise. A path that is already reported gets one try per full rescan.
 - **A full disk** (ENOSPC, EDQUOT). The version waits. While it waits, AppliedSeq stays below it when the feed brought
   it, also when a fetch from the index met the full disk first and the feed brings the same version later (the pull is
   then done, not failed), `Apply` and `WaitApplied` fail at once with `insufficient_storage`, the space's status carries that error, and
@@ -756,9 +756,11 @@ gone. `Syncer.OnLeaseLost(spaceId, cwd, lastAck, until)` reports the loss (modes
    in place at once. Everything else is ordinary and goes up: an edit or a new file after `until`, a delete after
    step 2.
 
-A loss is kept with the device's sync state, so a restarted device goes on with it. One without `until` ends at the
-start of the new process, since the agent ended with the old one. Voluntary releases (handoff.md §2.1) commit normally
-before the release. A device fences every overdue lease before it commits space changes (modes.md §5.5).
+A loss is kept with the device's sync state, so a restarted device goes on with it. One that was killed while it undid
+the run knows the conflict copies it made by their names: it copies none of them again, and puts back what they are
+copies of. One without `until` ends at the start of the new process, since the agent ended with the old one. Voluntary
+releases (handoff.md §2.1) commit normally before the release. A device fences every overdue lease before it commits
+space changes (modes.md §5.5).
 
 **Folders that moved** (§4.1). What the lost run did to folders is undone like its deletes, since the next holder works
 at the old place. A folder that it renamed or moved is back there and keeps its project. What lies at the new place is
@@ -775,11 +777,25 @@ one that it has under another: put back, they would be changes that undo the run
 of a repository whose `.git` is above the session's cwd, since nothing there is taken back. A repository that the run
 moved is judged where it is now; its old place comes back all the same.
 
-Four limits. A file that the lost run changed before `until` and a person after it goes up as the person's edit; one that
+**What a disk forgot, or a drive took along** (§9), was not deleted by the run, and a look during which a drive went or
+came says nothing. In a folder that is filled again no path has a record yet. There the router's versions that wait for
+the end of the loss say what the device knew: a file with the same content is no conflict copy, a `.git` file that the
+router has loses as on a device without authority, and what a person had not sent yet goes up.
+
+**The rules of the folder** (§10.1). A `.gitignore`, `.lunafoldignore` or `.git/info/exclude` that the run changed or
+deleted also counts as this device last synced it while the device looks for what the run did, and as before the run
+once that is undone. So a file that only the run's rules let in is neither sent nor renamed. The device remembers the
+text, and after a restart the router has it. When the next holder changed the file too, nobody may know the text any
+more: then nothing new in its folder is set aside, and on a laptop nothing new there goes up before `lunafold review`.
+The lines that the run added stay in force on a laptop, as its own copy, until that review, since a secret that the run
+wrote may stay only because of them. A rule file in a folder that only the run has stays in its place.
+
+Six limits. A file that the lost run changed before `until` and a person after it goes up as the person's edit; one that
 he only moved is still the run's, a conflict copy at its new path. A program that the agent left running writes ordinary
 edits after `until`. The seam carries no session id, so what a second session in the same folder writes up to `until`
 counts as the lost run's. A delete by the lost run is undone also where it was committed, so the file is there again,
-untracked.
+untracked. What the run did on a drive that is away while the loss is handled counts as a person's when the drive is
+back. A server has no own copy of a rule file: what only the run's rules kept there goes up once they are undone.
 
 ## 9. Mass-delete guard
 
@@ -824,13 +840,16 @@ back when one that is not has no later time:
   When that folder is itself missing or another one than recorded, the folder above it counts, up to the root;
 - it is a file with the recorded time and a shorter text: the rest never reached the disk.
 
-The file sync asks every record this each time it opens the root. One from before D-712 has no time and says nothing. It
-gets the time at the first start that finds its entry as recorded.
+The file sync asks every record this each time it opens the root, and it opens the root again when a drive or volume was
+mounted inside it. One from before D-712 has no time and says nothing. It gets the time at the first start that finds
+its entry as recorded.
 
 **A drive or volume that is mounted inside the root (D-712)** takes nothing with it. A record says whether its entry lay
 on one, from the system's list of mounts. When that is not so any more, the drive is away, or one covers the entry now:
 the entry is out of sight and not deleted, and its times say nothing. When the drive is back, an entry that is as
-recorded is known. One that is not is new here, without a base: what the hub has can be newer (§8.1).
+recorded is known. One that is not is new here, without a base: what the hub has can be newer (§8.1). The folder that a
+drive covers and the drive's own are not another folder in each other's place (§4.1), so a project on a drive stays the
+one it is.
 
 **A scan that did not see everything (D-712)** says nothing, and the device looks again: the root was replaced or a
 drive was mounted or unmounted inside it before the scan was over, or a recorded entry is neither there nor missing (its
@@ -900,15 +919,33 @@ held paths stay as they are locally.
 
 Rules are path-based and evaluated by every device on its own copy of the rule files, in both directions: an ignored
 remote entry is not materialized, an ignored local file is not uploaded. Rule files themselves sync. For **uploads** a
-laptop evaluates the rule files (`.gitignore`, `.lunafoldignore`, `.git/info/exclude`) as last written by the laptop
+laptop evaluates the rule files (`.gitignore`, `.lunafoldignore`, `.git/info/exclude`) as last written on the laptop
 itself: a rule-file change from another principal applies to downloads at once and to uploads only after
-`lunafold review` accepts it (same queue as §10.4, SEC-7). On a disk that folds names that own copy also governs the
-folder under every name the disk opens it by (`ioſ/` or, in a case-sensitive space, `IOS/` for `ios/`), and a rule file
-another principal writes under such a name is not materialized (§8.1, D-125). A rule file counts only under its exact
-name: a `.GITIGNORE`, which such a disk opens for `.gitignore`, governs nothing (D-125). The own copy stays under the
-rule file's path. Residual risk (D-125): it does not follow a folder the owner renames, recases or deletes while the
-change waits. Uploads from the folder under its new name follow the other principal's version. After a rename to
-another name or a delete, a rule file written again at the old path is read as the old own copy until it is committed.
+`lunafold review` accepts it (same queue as §10.4, SEC-7). Until then the laptop keeps its own copy of the file from
+before the change; what the owner writes into the file since is the own copy from then on. The lines that a lost run
+added to a rule file are kept in an own copy too (§8.2). When the change came from another of the owner's laptops, a new
+file that it excludes stays here at once (D-591). Own copies and their reviews outlive a replaced folder (§9). On a disk
+that folds names that own copy also governs the folder under every name the disk opens it by (`ioſ/` or, in a
+case-sensitive space, `IOS/` for `ios/`), and a rule file another principal writes under such a name is not materialized
+(§8.1, D-125). A rule file counts only under its exact name: a `.GITIGNORE`, which such a disk opens for `.gitignore`,
+governs nothing (D-125). The own copy stays under the rule file's path. Residual risk (D-125): it does not follow a
+folder the owner renames, recases or deletes while the change waits. Uploads from the folder under its new name follow
+the other principal's version.
+
+**While a rule file changes, uploads follow both versions** (D-590): the new one, and the one that last stood still. A
+program that saves the file leaves it empty or cut off for a moment, or gone until the new one is renamed into its
+place, and nobody can tell that from an edit. A path that either version excludes stays, unless it is synced already.
+The new version counts alone once a look after `fileSyncDebounceMs` finds it unchanged; one that is empty or gone,
+after `gitLockMaxWaitMs`; and at once with `lunafold sync rescan`. The first look after a start takes each file as it
+is. The rule files of a folder that moved (§4.1) go on from what they said at its old place. A rule file that cannot be
+read counts as it was last read; when it never was, or when its version of the space waits to be written here, nothing
+new in its folder is uploaded. The rule files are read again right before a batch's blobs go up and before its commit,
+so a rule saved during a long upload holds for everything not sent yet.
+
+Rule files are read as git reads them: without a byte order mark and with classes of characters such as `[[:alpha:]]`
+(gitignore(5)). A `.gitignore` or `.lunafoldignore` that is a symlink is not read; a symlink on the way to
+`.git/info/exclude` is followed. In a linked worktree or a submodule, where `.git` is a file, `info/exclude` is the
+repository's (gitrepository-layout(5), `commondir`), also when it lies outside the space.
 
 On a disk that folds names (§5.3) a device also matches the ignore files on the disk's key: a path is excluded when its
 key matches a pattern's key, because the disk opens it as a path the pattern excludes (`Secrets/`, and on APFS
@@ -942,11 +979,30 @@ namespaces apply the list too, with no override (§4.2 step 2). The router rejec
 `put` with `neverSyncOverride: true` (the laptop matched its own `LocalSpace.neverSyncOverrides`, SEC-7) or a device
 update of an entry that already carries `neverSyncOverride` (the update is sent with the flag set, and the stored entry
 keeps it). Overrides are laptop-local: the web page cannot add them,
-and other devices materialize such entries only on laptops. Additionally, A1 does not upload `.claude/settings.json` or
-`.claude/settings.local.json` while their `env` contains a secret-looking entry (§14.3); it reports warning
-`settings_contains_secret`. The space files `.mcp.json` and `.git/config` are scanned the same way (§14.3, plus URL
-userinfo, `Authorization`/`extraHeader` values and secret-named query parameters): a hit → warning
-`project_file_contains_secret {path, keyPath}` (names only, no rewrite; the file still syncs).
+and other devices materialize such entries only on laptops.
+
+**A copy is judged as its file** (D-592). A device also asks this list and the ignore files (§10.1) about the name that
+a path has without a copy's mark: ` (conflict from <deviceName> <date> <time>)` (§8), or what a program adds to the
+file it saves through (`.tmp`, `.tmp.<x>`, `.tmp-<x>`, `.sb-<hex>-<x>`, `___jb_tmp___` and `___jb_old___` at the end,
+`.!<pid>!` at the start). For this list the mark of a backup or a duplicate counts too: `.bak`, `.backup`, `.old`,
+`.orig`, `.save` and `.<number>` at the end, with or without more after a `.` or `-`; ` copy`, ` 2`, ` copy 2`,
+` (2)`, ` - Copy (2)`; `_BACKUP_<n>`, `_BASE_<n>`, `_LOCAL_<n>`, `_REMOTE_<n>`. When the rules keep the file on the
+device they keep the copy, and the copy of a file that a laptop's `neverSyncOverrides` allow carries
+`neverSyncOverride` like the file. The router checks the name as it is.
+
+**Claude settings files.** A1 does not upload `.claude/settings.json` or `.claude/settings.local.json`, nor any other
+file in a `.claude…` folder whose name has `settings` and `.json` in it (a copy), while it holds a secret (§14.3,
+D-593): a text, a number or a list in `env` under a secret-looking name (digits under a name that ends in `tokens` are
+a count), or a secret-looking text anywhere, such as a key in an approved command. The folder may be the space's own.
+It reports warning `settings_contains_secret {path, keyPath}`. A file that does not parse waits too, since what it
+holds cannot be told: a program is saving it (empty at first, then cut off) or it has a typo. Once it stands still for
+`fileSyncDebounceMs` it is named in a warning `invalid_name {path, rule: "invalid_json"}`. Only the bytes that were
+checked go up. A file that waits here is no pending upload.
+
+`.mcp.json` and the git configuration (`config` and `config.worktree` in a `.git` folder, those of its submodules and
+worktrees too) are scanned for §14.3, plus URL userinfo, `Authorization`/`extraHeader` values and secret-named query
+parameters: a hit → warning `project_file_contains_secret {path, keyPath}` (names only, no rewrite; the file still
+syncs). In all these files a JWT counts like the other value prefixes of §14.3, so also in the middle of a command.
 
 Environment files (`.env`, `.env.*` but the three exceptions, `.dev.vars`) stay on this list. They reach a machine only
 sealed for it, outside the file sync, after a yes of the owner (values.md).
@@ -970,25 +1026,28 @@ recursive change; case-insensitively in a space with `caseInsensitive: true`):
 (Admin tokens cannot commit at all, auth.md §12.) **Review on laptops**: a laptop does not materialize a remote change to
 a protected path that a machine device committed; it becomes a pending review item (warning `protected_change_pending
 {paths}`), and `lunafold review` shows the diff and applies or rejects it (reject = re-commit the laptop's version with
-the current version as base). A machine's directory waits the same way when it would replace a file or symlink the
-laptop has at that path, or at a name the laptop's disk folds the path onto; other directories apply directly (D-113).
-A change from a writer that is not a device (web session, app password, the router) waits the same way when only the
-laptop's disk key (§5.3) makes its path protected, as `.mcp.jſon` on APFS: the router checked fold(path), so no
-step-up covered it (D-114). Reject commits only what the laptop's scans would upload; otherwise it restores the remote
-version the laptop last applied (files-api.md §8.4), as when the laptop keeps its entry local (§10.1, §10.3), and it
-deletes the held version when the laptop had no version of the path (it may hold the path under another name of the
-space) or deleted its copy. A held entry of another kind than the one put back (a machine's folder over the laptop's
-file) is deleted first; a reject the router refuses stays pending, and when the restore fails after that delete the
-review stays, held as a delete, and the next reject restores (a newer held change keeps that version to restore: the
-reject deletes the change, then restores). A held change older than a version applied or skipped at its path since (a
-stepped-up web edit or delete) is dropped from the queue (D-125). Accept is refused (`409 conflict`, rule
-`name_collision`) when the disk holds the path under another name of the space, which the write would overwrite. Changes
-from laptops, and stepped-up web sessions' changes to paths the router protects (owner actions), apply normally on every
-device. The router takes `base: {any: true}` for a protected `.git` file from every device; a conflict on one names the
-git authority like any other (§12.3), and a laptop that loses there still holds a machine's version for review. Residual
-risk, documented in architecture.md §2: `CLAUDE.md`, `CLAUDE.local.md`, `.claude/agent-memory/**` and the shared
-`memory/**` class are not protected, so content a remote writer or a prompt-injected agent puts there can steer later
-agent turns.
+the current version as base). The laptop's own file stays at its path meanwhile, also when its commit is what meets the
+change (`409 conflict`): no conflict copy (§8.1). When its folder is filled from the index (§9), a version that its disk
+already has waits for nothing: the owner may have accepted it before. A delete that the laptop finds in the index after
+`410 feed_expired` has no writer there, so it waits like a machine's. A machine's directory waits the same way when it
+would replace a file or symlink the laptop has at that path, or at a name the laptop's disk folds the path onto; other
+directories apply directly (D-113). A change from a writer that is not a device (web session, app password, the router)
+waits the same way when only the laptop's disk key (§5.3) makes its path protected, as `.mcp.jſon` on APFS: the router
+checked fold(path), so no step-up covered it (D-114). Reject commits only what the laptop's scans would upload;
+otherwise it restores the remote version the laptop last applied (files-api.md §8.4), as when the laptop keeps its entry
+local (§10.1, §10.3), and it deletes the held version when the laptop had no version of the path (it may hold the path
+under another name of the space) or deleted its copy. A held entry of another kind than the one put back (a machine's
+folder over the laptop's file) is deleted first; a reject the router refuses stays pending, and when the restore fails
+after that delete the review stays, held as a delete, and the next reject restores (a newer held change keeps that
+version to restore: the reject deletes the change, then restores). A held change older than a version applied or skipped
+at its path since (a stepped-up web edit or delete) is dropped from the queue (D-125). Accept is refused (`409
+conflict`, rule `name_collision`) when the disk holds the path under another name of the space, which the write would
+overwrite. Changes from laptops, and stepped-up web sessions' changes to paths the router protects (owner actions),
+apply normally on every device. The router takes `base: {any: true}` for a protected `.git` file from every device; a
+conflict on one names the git authority like any other (§12.3), and a laptop that loses there still holds a machine's
+version for review. Residual risk, documented in architecture.md §2: `CLAUDE.md`, `CLAUDE.local.md`,
+`.claude/agent-memory/**` and the shared `memory/**` class are not protected, so content a remote writer or a
+prompt-injected agent puts there can steer later agent turns.
 
 **A rule that is taken back does not wait (D-906).** Two protected files hold what the owner allows an agent in a
 project, at any depth: for Claude Code `.claude/settings.json` and `.claude/settings.local.json`, where it also writes
@@ -1151,6 +1210,13 @@ them.
    came after the index both sides had lose with the index: the device whose index loses puts its own aside and deletes
    them, and the device whose index wins deletes the other one's in the commit that replaces the index. The branch that
    was being merged is still there.
+
+   **A repository whose disk went back** (§9). In a first copy, and in a folder that is filled again, a file inside
+   `.git` may be only an earlier state of the router's. A ref, a `HEAD` or an index is one when all of git's log here
+   (`logs/<ref>`, `logs/HEAD`) is the beginning of the router's, and the ref or `HEAD` names a branch or a commit of
+   that log. So is such a log itself, a file without text, and an object that is shorter than the router's. The router's
+   version takes its place, whoever the authority is, and nothing is kept. And a `HEAD`, a ref, an index, `packed-refs`
+   or `config` without text never goes up: git leaves none, a power cut does. The router's version comes back.
 
    **A router from before D-400** names no authority. The device then commits its version again with `base: {any:
    true}`, which the router takes from the authority only: any other device gets `409 not_git_authority {path,

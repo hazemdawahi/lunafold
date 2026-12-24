@@ -233,14 +233,26 @@ func (b *batchBody) Close() error {
 }
 
 // openChecked opens a blob source and fails the request with digest_mismatch when the bytes do not
-// match the declared size and hash (the source changed while reading), before the last byte is sent.
+// match the declared size and hash (the source changed while reading): before the first byte is sent
+// for a small one, as every settings file is, before the last byte for the others.
 func openChecked(b contract.BlobSource) (io.ReadCloser, error) {
 	r, err := b.Open()
-	if err != nil {
+	var data []byte
+	small := b.Size <= contract.BlobBatchItemMaxBytes
+	if err == nil && small {
+		data, err = io.ReadAll(io.LimitReader(r, b.Size+1))
+		r.Close()
+	}
+	switch {
+	case err != nil:
 		return nil, &localBodyError{err: contract.NewError(contract.CodeDigestMismatch, "blob source: "+err.Error()).
 			WithDetails(map[string]any{"sha256": b.SHA256})}
+	case !small:
+		return &checkedReader{r: r, want: b.SHA256, left: b.Size, h: sha256.New()}, nil
+	case contract.SHA256Hex(data) != b.SHA256:
+		return nil, &localBodyError{err: digestMismatch(b.SHA256)}
 	}
-	return &checkedReader{r: r, want: b.SHA256, left: b.Size, h: sha256.New()}, nil
+	return io.NopCloser(bytes.NewReader(data)), nil
 }
 
 type checkedReader struct {

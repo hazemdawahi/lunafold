@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -28,9 +29,9 @@ func (e *engine) scanAndUpload(ctx context.Context, full bool, dirty []string, k
 	if err != nil {
 		return err
 	}
-	if _, mounts := e.lookMounts(); e.fs.stale() || !slices.Equal(mounts, e.mounts) {
+	if e.shifted() {
 		e.fullDue = true
-		return errRootMissing // a drive went or came while the scan looked: what it did not find is not deleted
+		return errRootMissing
 	}
 	if out.full && out.rootSeen && out.rootLen == 0 && e.meta.HadFiles && !e.forceGuard {
 		e.rootIssue = "empty"
@@ -142,8 +143,8 @@ func (e *engine) warnRefused(p, rule string) {
 }
 
 // filter splits changes into those to commit now and those that wait: held by a guard, blocked
-// by a lock, in a .git whose index.lock exists, or settings files with secrets. A flush turns a
-// lock-blocked put into a conflict copy (CR-16).
+// by a lock, or in a .git whose index.lock exists. A flush turns a lock-blocked put into a conflict
+// copy (CR-16). A settings file that secretsOK keeps here is in neither: it may stay for good.
 func (e *engine) filter(changes []change, kind stepKind) (ready, waiting []change) {
 	gitLocked := map[string]bool{}
 	for _, c := range changes {
@@ -177,9 +178,11 @@ func (e *engine) filter(changes []change, kind stepKind) (ready, waiting []chang
 				e.retryLater(c.path)
 				continue
 			}
+			if e.emptied(c) {
+				continue
+			}
 		}
 		if c.op == contract.OpPut && c.kind == contract.EntryFile && !e.secretsOK(c) {
-			waiting = append(waiting, c)
 			continue
 		}
 		ready = append(ready, c)
@@ -192,19 +195,28 @@ func (e *engine) filter(changes []change, kind stepKind) (ready, waiting []chang
 	return ready, waiting
 }
 
-// secretsOK applies state.md §10.3: Claude settings files with secret-looking env entries are not
-// uploaded (settings_contains_secret); .mcp.json and .git/config hits are reported and synced.
+// secretsOK applies state.md §10.3: Claude settings files that hold a secret are not uploaded
+// (settings_contains_secret), nor those that do not parse, nor other bytes than the ones checked
+// here; .mcp.json and git configuration hits are reported and synced.
 func (e *engine) secretsOK(c change) bool {
-	names := ruleNames(c.path, e.ruleFold())
+	names := e.fileNames(c.path)
 	if slices.ContainsFunc(names, isClaudeSettings) {
 		data, _ := e.fs.readFile(c.name, 4*maxRuleBytes)
-		keys := settingsSecretKeys(data)
+		keys, whole := settingsSecretKeys(data)
 		e.clearPathWarns(contract.WarnSettingsContainsSecret, c.path)
 		for _, k := range keys {
 			e.warn(contract.WarnSettingsContainsSecret, c.path+"\x00"+k,
-				"a Claude settings file has a secret-looking env entry and is not synced", map[string]any{"path": c.path, "keyPath": k})
+				c.path+" holds a secret-looking value and is not synced", map[string]any{"path": c.path, "keyPath": k})
 		}
-		if len(keys) > 0 {
+		if !whole && e.clock().Now().Sub(time.Unix(0, c.st.MtimeNs)) >= e.s.opts.FileSyncDebounce { // nobody is saving it
+			e.warn(contract.WarnInvalidName, c.path, c.path+" is not valid JSON and is not synced",
+				map[string]any{"path": c.path, "rule": "invalid_json"})
+		}
+		if !whole || len(keys) > 0 {
+			return false
+		}
+		if digestBytes(data).ContentID != c.digest.ContentID {
+			e.notify([]string{c.name}, false) // saved since the scan hashed it: looked at again
 			return false
 		}
 	}
@@ -514,6 +526,7 @@ func cutBatches(list []change) [][]change {
 // commitBatch uploads the missing blobs and commits one batch, handling the errors that name a
 // path and re-sending the rest under a new idempotency key (CR-39).
 func (e *engine) commitBatch(ctx context.Context, batch []change, guard bool, kind stepKind) error {
+	batch = e.stillIncluded(batch)
 	for round := 0; len(batch) > 0; round++ {
 		if round == maxCommitRounds {
 			e.pending = append(e.pending, batch...)
@@ -526,7 +539,7 @@ func (e *engine) commitBatch(ctx context.Context, batch []change, guard bool, ki
 			e.pending = append(e.pending, batch...)
 			return err
 		}
-		if len(batch) == 0 {
+		if batch = e.stillIncluded(batch); len(batch) == 0 {
 			return nil
 		}
 		if e.leaseLostPending(batch) {
@@ -558,6 +571,20 @@ func (e *engine) commitBatch(ctx context.Context, batch []change, guard bool, ki
 		batch = next
 	}
 	return nil
+}
+
+// stillIncluded drops the puts that the rules keep here by now: a round may hash and upload for hours, and
+// the owner may have saved a rule file since its scan, or its scan may not have seen that one changed
+// (state.md §10.1).
+func (e *engine) stillIncluded(batch []change) []change {
+	e.upRules.reset()
+	return slices.DeleteFunc(slices.Clone(batch), func(c change) bool {
+		if c.op == contract.OpDelete {
+			return false
+		}
+		d, r := e.upRules.decide(c.path, c.kind == contract.EntryDir), e.recs[c.path]
+		return d.excluded && !(r != nil && e.rules.overrideEntry(d, r.NSO))
+	})
 }
 
 func (e *engine) commit(ctx context.Context, batch []change, guard bool) (contract.CommitResult, error) {
@@ -692,9 +719,8 @@ func (e *engine) committed(batch []change, res contract.CommitResult) {
 		delete(e.meta.ConflictOf, c.path)
 		delete(e.refused, c.path)
 		if isRuleFile(c.path) {
-			if _, ok := e.meta.OwnRules[c.path]; ok {
-				delete(e.meta.OwnRules, c.path)
-				e.dropReview(c.path)
+			if own, kept := e.meta.OwnRules[c.path]; kept && c.contentID() != own.Next { // a chmod accepts nothing
+				e.dropOwnRule(c.path)
 			}
 			e.rulesChanged()
 		}
@@ -949,6 +975,10 @@ func (e *engine) resolveConflict(ctx context.Context, c change, current *contrac
 	}
 	if inGit(c.path) {
 		e.gitLoser(ctx, c)
+		return change{}, false
+	}
+	if current != nil && e.reviewable(ctx, c.path, current.DeviceID) { // it waits for the review, and so does the laptop's
+		e.refetch[c.path] = false
 		return change{}, false
 	}
 	if _, err := e.conflictCopyLocal(c.path); err != nil {

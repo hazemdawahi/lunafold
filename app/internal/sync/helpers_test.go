@@ -195,12 +195,28 @@ func TestIgnoreRules(t *testing.T) {
 }
 
 func TestSecretScanners(t *testing.T) {
-	settings := []byte(`{"env":{"ANTHROPIC_API_KEY":"fake","PATH":"/usr/bin","PROXY":"https://u:fakepass@proxy.invalid","EMPTY_TOKEN":""},"model":"x"}`)
-	if got := fmt.Sprint(settingsSecretKeys(settings)); got != "[/env/ANTHROPIC_API_KEY /env/PROXY]" {
-		t.Errorf("settings keys %s", got)
+	const settings = `{"env":{"ANTHROPIC_API_KEY":"fake","PATH":"/usr/bin","PROXY":"https://u:fakepass@proxy.invalid","EMPTY_TOKEN":""},"model":"x"}`
+	for _, data := range []string{settings, "\ufeff" + settings} {
+		if got := fmt.Sprint(settingsSecretKeys([]byte(data))); got != "[/env/ANTHROPIC_API_KEY /env/PROXY] true" {
+			t.Errorf("settings %q: keys, whole = %s", data, got)
+		}
 	}
-	if settingsSecretKeys([]byte("not json")) != nil {
-		t.Error("unparsable settings")
+	for _, data := range []string{"not json", "", settings[:len(settings)-1], settings + "}", `{"env":["ANTHROPIC_API_KEY=fake"]}`} {
+		if got := fmt.Sprint(settingsSecretKeys([]byte(data))); got != "[] false" {
+			t.Errorf("unparsable settings %q: keys, whole = %s", data, got)
+		}
+	}
+	// A value of any kind, an entry that is there twice, a key in an approved command; digits under "…TOKENS" are a count.
+	for data, want := range map[string]string{
+		`{"env":{"DB_PASSWORD":48151623,"API_TOKENS":["fake"]}}`:                                "[/env/API_TOKENS/0 /env/DB_PASSWORD]",
+		`{"env":{"API_KEY":"fake","API_KEY":""},"env":null}`:                                    "[/env/API_KEY]",
+		`{"permissions":{"allow":["Bash(ls:*)","Bash(curl -H \"k: sk-ant-FAKEFAKEFAKE\")"]}}`:   "[/permissions/allow/1]",
+		`{"permissions":{"allow":["Bash(curl -H \"a: Bearer eyJhbGci.eyJmYWtl.ZmFrZQ\")"]}}`:    "[/permissions/allow/0]",
+		`{"env":{"MAX_THINKING_TOKENS":"8000","MAX_MCP_OUTPUT_TOKENS":9},"apiKeyHelper":"~/k"}`: "[]",
+	} {
+		if got := fmt.Sprint(settingsSecretKeys([]byte(data))); got != want+" true" {
+			t.Errorf("settings %s: keys, whole = %s, want %s", data, got, want)
+		}
 	}
 	mcp := []byte(`{"mcpServers":{"gh":{"command":"gh-mcp","env":{"GITHUB_TOKEN":"fake-token-value","HOME":"/h"},"args":["--key","sk-ant-FAKEFAKEFAKE"]}}}`)
 	if got := fmt.Sprint(jsonSecretKeys(mcp)); got != "[/mcpServers/gh/args/1 /mcpServers/gh/env/GITHUB_TOKEN]" {
@@ -213,7 +229,10 @@ func TestSecretScanners(t *testing.T) {
 	if !isClaudeSettings("a/.claude/settings.local.json") || isClaudeSettings("settings.json") {
 		t.Error("isClaudeSettings")
 	}
-	if projectSecretScanner("x/.mcp.json") == nil || projectSecretScanner(".git/config") == nil || projectSecretScanner("a.json") != nil {
-		t.Error("projectSecretScanner")
+	for p, want := range map[string]bool{"x/.mcp.json": true, ".git/config": true, "a.json": false, "app/config": false, ".git/refs/heads/config": false,
+		"x/.git/modules/lib/config": true, ".git/worktrees/w/config.worktree": true} { // a submodule's and a worktree's own
+		if got := projectSecretScanner(p) != nil; got != want {
+			t.Errorf("projectSecretScanner(%q) = %v", p, got)
+		}
 	}
 }

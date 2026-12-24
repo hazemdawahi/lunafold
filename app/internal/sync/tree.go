@@ -5,6 +5,7 @@ package sync
 import (
 	"fmt"
 	"io/fs"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -97,6 +98,13 @@ func (e *engine) lookMounts() (mounted []volume, at []string) {
 		at = append(at, nfc(v.dir))
 	}
 	return mounted, at
+}
+
+// shifted reports whether the root is another folder, or a drive in it went or came, since the round looked at both. What a scan did
+// not find then says nothing (state.md §9).
+func (e *engine) shifted() bool {
+	_, at := e.lookMounts()
+	return e.fs.stale() || !slices.Equal(at, e.mounts)
 }
 
 // String is the identity in one word, with the volume's own id as a second one. A version from before D-710 writes and compares

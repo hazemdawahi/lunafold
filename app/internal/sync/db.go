@@ -92,6 +92,10 @@ type reviewItem struct {
 type ownRule struct {
 	Absent bool   `json:"absent,omitempty"`
 	Data   string `json:"data,omitempty"`
+	// Next is the content id of the other principal's version that was written last, or is about to be.
+	Next string `json:"next,omitempty"`
+	// More is the last version from another of the owner's laptops: what it excludes stays here as well.
+	More string `json:"more,omitempty"`
 }
 
 // spaceMeta is the per-space sync state besides the records.

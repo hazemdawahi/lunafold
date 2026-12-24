@@ -1,9 +1,11 @@
 package sync
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,7 +16,7 @@ import (
 var (
 	secretNameRe  = regexp.MustCompile(`(?i)(api[_-]?key|token|secret|passw(or)?d|credential|private[_-]?key|auth|cookie|session[_-]?key|access[_-]?key)`)
 	secretValueRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(?:sk-ant-|oat01-|oat02-|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_|xox[abprs]-|-----BEGIN [A-Z ]*PRIVATE KEY-----|FlyV1 |fm2_|lfd_|lfa_|lfp-|AIza[0-9A-Za-z_-]{35}|sk-proj-|sk-|sk_live_|rk_live_|glpat-|npm_|pypi-|hf_|ya29\.|GOCSPX-|xoxe-|SG\.|dop_v1_)`)
-	jwtRe         = regexp.MustCompile(`^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.`)
+	jwtRe         = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.`)
 	userinfoRe    = regexp.MustCompile(`://[^/\s:@]+:[^/\s@]+@`)
 	urlRe         = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"']+`)
 )
@@ -49,54 +51,77 @@ func jsonPointer(parent, key string) string {
 	return parent + "/" + key
 }
 
-// settingsSecretKeys returns the JSON pointers of secret-looking `env` entries of a Claude settings
-// file; an unparsable file yields nil (it is then not a settings file Claude reads either).
-func settingsSecretKeys(data []byte) []string {
+// settingsSecretKeys returns the JSON pointers of the secrets in a Claude settings file (state.md §10.3):
+// secret-looking `env` entries, and texts that look like one anywhere, such as a key in an approved
+// command. whole is false when data does not parse and nobody can tell what the file holds: it could not
+// be read, it has a typo, or a program is saving it in place (empty at first, then cut off).
+func settingsSecretKeys(data []byte) (keys []string, whole bool) {
 	var doc struct {
 		Env map[string]any `json:"env"`
 	}
+	data = withoutBOM(data)
 	if json.Unmarshal(data, &doc) != nil {
-		return nil
+		return nil, false
 	}
-	var out []string
-	for name, v := range doc.Env {
-		s, _ := v.(string)
-		if secretEntry(name, s) {
-			out = append(out, jsonPointer("/env", name))
+	return jsonSecrets(data, func(ptr string, v json.Token) bool {
+		name := ""
+		if at := strings.Split(ptr, "/"); len(at) > 2 && strings.EqualFold(at[1], "env") {
+			name = at[2]
 		}
-	}
-	sort.Strings(out)
-	return out
+		text, _ := v.(string)
+		if n, ok := v.(json.Number); ok {
+			text = n.String()
+		}
+		count := strings.HasSuffix(strings.ToLower(name), "tokens") && strings.Trim(text, "0123456789") == "" // MAX_THINKING_TOKENS
+		return !count && secretEntry(name, text)
+	}), true
 }
 
 // jsonSecretKeys walks a JSON document (.mcp.json) and returns the pointers of secret-looking
 // members and strings.
 func jsonSecretKeys(data []byte) []string {
-	var doc any
-	if json.Unmarshal(data, &doc) != nil {
+	data = withoutBOM(data)
+	if !json.Valid(data) {
 		return nil
 	}
+	return jsonSecrets(data, func(ptr string, v json.Token) bool {
+		s, ok := v.(string)
+		return ok && secretEntry(ptr[strings.LastIndexByte(ptr, '/')+1:], s)
+	})
+}
+
+// withoutBOM is a text file without the byte order mark that some editors put first.
+func withoutBOM(data []byte) []byte { return bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")) }
+
+// jsonSecrets returns the pointers of the values in data that secret reports. data parses. Its tokens
+// are read, so a member that is there twice is seen twice.
+func jsonSecrets(data []byte, secret func(ptr string, v json.Token) bool) []string {
 	var out []string
-	var walk func(ptr, name string, v any)
-	walk = func(ptr, name string, v any) {
-		switch t := v.(type) {
-		case map[string]any:
-			for k, c := range t {
-				walk(jsonPointer(ptr, k), k, c)
-			}
-		case []any:
-			for i, c := range t {
-				walk(jsonPointer(ptr, strconv.Itoa(i)), "", c)
-			}
-		case string:
-			if secretEntry(name, t) {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.UseNumber()
+	var walk func(ptr string)
+	walk = func(ptr string) {
+		t, _ := d.Token()
+		open, nested := t.(json.Delim)
+		if !nested {
+			if secret(ptr, t) {
 				out = append(out, ptr)
 			}
+			return
 		}
+		for i := 0; d.More(); i++ {
+			key := strconv.Itoa(i)
+			if open == '{' {
+				k, _ := d.Token()
+				key, _ = k.(string)
+			}
+			walk(jsonPointer(ptr, key))
+		}
+		_, _ = d.Token() // the bracket that closes it
 	}
-	walk("", "", doc)
+	walk("")
 	sort.Strings(out)
-	return out
+	return slices.Compact(out)
 }
 
 // gitConfigSecretKeys scans a .git/config: URL userinfo, extraHeader / Authorization values,
@@ -135,18 +160,22 @@ func gitConfigSecretKeys(data []byte) []string {
 	return out
 }
 
-// isClaudeSettings reports a project-level Claude settings file (state.md §10.3).
+// isClaudeSettings reports a project-level Claude settings file, or a copy that still has its name: a
+// conflict copy, the file a program saves through, a backup (state.md §10.3).
 func isClaudeSettings(p string) bool {
 	b := baseOf(p)
-	return (b == "settings.json" || b == "settings.local.json") && baseOf(parentOf(p)) == ".claude"
+	return strings.Contains(b, "settings") && strings.Contains(b, ".json") && strings.HasPrefix(baseOf(parentOf(p)), ".claude")
 }
 
-// projectSecretScanner returns the scanner for files scanned for project_file_contains_secret.
+// projectSecretScanner returns the scanner for files scanned for project_file_contains_secret: a git
+// configuration is also a submodule's in .git/modules and a worktree's own.
 func projectSecretScanner(p string) func([]byte) []string {
+	b := baseOf(p)
+	_, inner, _ := gitDirOf(p)
 	switch {
-	case baseOf(p) == ".mcp.json":
+	case b == ".mcp.json":
 		return jsonSecretKeys
-	case p == ".git/config" || strings.HasSuffix(p, "/.git/config"):
+	case inner != "" && (b == "config" || b == "config.worktree") && !strings.Contains(inner, "refs/"):
 		return gitConfigSecretKeys
 	}
 	return nil

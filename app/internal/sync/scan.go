@@ -155,7 +155,7 @@ func (e *engine) look(full bool, dirs []string) (*scanOut, error) {
 	} else {
 		for _, d := range dirs {
 			pf, ex := e.upRules.frame(parentOf(d))
-			if d != "" && (ex || e.rules.decide(pf, d, true).excluded) {
+			if d != "" && (ex || e.upRules.decideIn(pf, d, true).excluded) {
 				continue
 			}
 			if d == "" {
@@ -167,6 +167,7 @@ func (e *engine) look(full bool, dirs []string) (*scanOut, error) {
 		}
 	}
 	e.findMoved(out)
+	e.takeRules(out.moved)
 	return out, nil
 }
 
@@ -282,14 +283,14 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 		if err != nil || st.Kind == kindNone || st.Kind == kindOther {
 			continue
 		}
-		d := e.rules.decide(fr, p, st.Kind == kindDir)
+		d := e.upRules.decideIn(fr, p, st.Kind == kindDir)
 		if r := e.recs[p]; r != nil && e.rules.overrideEntry(d, r.NSO) {
 			d = decision{override: true}
 		}
 		if d.excluded {
 			out.excluded[p] = true
-			if st.Kind == kindFile {
-				if target := ownerTarget(de.nfc, present); target != "" {
+			if st.Kind == kindFile { // the lock names its document: none for one that stays here
+				if target := ownerTarget(de.nfc, present); target != "" && !e.upRules.decideIn(fr, joinPath(dir, target), false).excluded {
 					out.owners[p] = joinPath(dir, target)
 				}
 			}
@@ -343,9 +344,9 @@ func (e *engine) dropStaleTemp(fd int, name, rel string, st localStat) {
 // normalizeNames maps a directory's names to NFC. Names that collide after NFC, or after case
 // folding in a caseInsensitive space on a case-sensitive filesystem, keep one entry; the others are
 // renamed locally to conflict-copy names (state.md §5.2, §5.3) and synced under those names. One
-// that stays on this device (keptLocal: ignored, never synced, a settings file with a secret, a
-// folder holding such an entry) is left as it is and not synced: a conflict-copy name would take
-// it out of the rule that keeps it local (D-113). walk's frame for dir is set.
+// that stays on this device (keptLocal: ignored, never synced, a settings file with a secret or a
+// typo, a folder holding such an entry) is left as it is and not synced: a conflict-copy name would
+// take it out of the rule that keeps it local (D-113). walk's frame for dir is set.
 func (e *engine) normalizeNames(dir, dirName string, names []string) []dirEntry {
 	entries := make([]dirEntry, 0, len(names))
 	byKey := map[string][]int{}

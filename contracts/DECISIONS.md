@@ -737,7 +737,8 @@ Inputs: a probe on macOS 27.0.1 (APFS, case-insensitive Data volume) that create
   file the owner writes at the old path is read as the old own copy until it is committed, so a file it ignores that
   the same round uploads reaches the space. An edit of the rule file while the review waits does the same. After such
   a rename or delete, reject writes the own copy at the old path and makes the folder again. Source: state.md §5.3,
-  §10.1, §10.4; files-api.md §8.4.
+  §10.1, §10.4; files-api.md §8.4. **Amended by D-590:** what the owner writes into a rule file whose change waits, or
+  at the old path, counts at once.
 
 ## 19. The return into a wrapped terminal (2026-12-18)
 
@@ -2669,11 +2670,14 @@ agent did before a move is not lost. Merging two branches is not part of this.
   stored commit with the device's own id counts as its own only when git's log of the branch does not say otherwise,
   since a copied computer, or one put back from a backup, has that id too. The same log says when the authority's branch
   already went on from the stored commit (both sides use one remote): then nothing is kept. An authority or a router
-  from before this rule replaces as before. **Deviation:** D-77, for branches. Tags and the stash stay where D-77 puts
-  them, on both sides now; `refs/remotes/**` is no longer kept, because the next fetch writes it again. **Rejected:**
-  reading both `packed-refs` files line by line at a conflict, since one side's branch can hide behind the other's file
-  with no conflict at all; keeping an object that another device deleted, since a deleted repository would come back in
-  part. Source: git-pack-refs ("when a ref is missing" from `refs`, "it is looked up in this file");
+  from before this rule replaces as before. One case needs no kept branch: when the router fills a folder, a file inside
+  `.git` that is only an earlier state of the router's, by git's log, is replaced. And a `HEAD`, ref, index,
+  `packed-refs` or `config` without text never goes up. After a power cut the older branch of that disk had won on every
+  machine, and an empty `HEAD` had gone to all of them. **Deviation:** D-77, for branches. Tags and the stash stay where
+  D-77 puts them, on both sides now; `refs/remotes/**` is no longer kept, because the next fetch writes it again.
+  **Rejected:** reading both `packed-refs` files line by line at a conflict, since one side's branch can hide behind the
+  other's file with no conflict at all; keeping an object that another device deleted, since a deleted repository would
+  come back in part. Source: git-pack-refs ("when a ref is missing" from `refs`, "it is looked up in this file");
   git-check-ref-format; git-update-ref ("Logging updates": each line has the old and the new value of the ref);
   git-prune ("prunes all unreachable objects"); git-rebase (`--abort`); state.md §4.2, §12;
   app/internal/sync/gitkeep.go, git.go, diff.go, upload.go, apply.go, localfs.go; router/src/control/files/commit.ts.
@@ -2748,10 +2752,15 @@ agent did before a move is not lost. Merging two branches is not part of this.
   the project has to be there: named as moved, it would go with the run's copy, and the folder with the next holder's
   work would be a new project. Cost: a file that both changed goes up as the person's; what a left-over program writes
   is ordinary; nothing below the session's folder goes up while the agent stops, up to 12 s; a folder that the lost run
-  renamed is there twice until the owner deletes the copy, and a repository in it is a second project. **Deviation:**
-  D-102 "A loss reported twice copies each edit once": the second report now ends the first. **Rejected:** bounding only
-  the second report: with one report the hand edits after the cut were still taken for the agent's when they touched its
-  files. Source: state.md §8.2; app/internal/sync/leaselost.go, moved.go `dropFormer`, scan.go `leftAlone`;
+  renamed is there twice until the owner deletes the copy, and a repository in it is a second project. What a disk
+  forgot or a drive took along (D-712) is no delete of the run. A power cut is the ordinary cause of both, and without
+  this rule files that both sides had became conflict copies and the run's branch won. A rule file that the run changed
+  counts as this device knew it (D-590), and on a laptop the lines that the run added stay in force until the review: a
+  run that had emptied a `.gitignore` let private files go up, or had the ignored ones renamed. A server has no review,
+  so what only the run's rules kept there goes up. **Deviation:** D-102 "A loss reported twice copies each edit once":
+  the second report now ends the first. **Rejected:** bounding only the second report: with one report the hand edits
+  after the cut were still taken for the agent's when they touched its files. Source: state.md §8.2;
+  app/internal/sync/leaselost.go, moved.go `dropFormer`, scan.go `leftAlone`, tree.go `shifted`;
   app/internal/runtime/engine/loss.go `tellLoss`.
 - **D-408 A lost lease of a terminal session reaches the file sync.** The space and the folder come from the session's
   registration, the end from its turn (modes.md §5.5). Why: only sessions that the daemon runs were reported, so what a
@@ -3661,6 +3670,59 @@ and the hub cannot read them.
   is larger is data, not settings. Cost: a larger file is left out and named. Source: config.md §9; README.md §2;
   values.md §9.
 
+## 60. What must stay on the computer (2026-12-23)
+
+Inputs: a review of every way in which a file that §10.1 and §10.3 of state.md keep on a computer could still leave it,
+with orders of events forced by hand and with programs that save while uploads run; gitignore(5),
+gitrepository-layout(5) and git's `wildmatch.c`; Claude Code's settings page
+(https://code.claude.com/docs/en/settings); users' reports of how Claude Code saves a file.
+
+- **D-590 While a rule file changes, uploads follow both versions.** A new file that the version of a `.gitignore`,
+  `.lunafoldignore` or `.git/info/exclude` just read excludes, or the version that last stood still, stays. The new
+  version counts alone when a look after `fileSyncDebounceMs` finds it unchanged, and after `gitLockMaxWaitMs` when it
+  is empty or gone. `lunafold sync rescan` takes the files as they are. The rule files are read again before a batch's
+  blobs and before its commit. What the owner writes into a rule file whose change waits for the review is the own copy
+  at once, and own copies and their reviews outlive a replaced folder (both amend D-125). Why: an ignore file is how
+  the owner says that a file stays, and it was read once per round, from a copy that could be old, empty or gone. A
+  program that saves it leaves it empty, cut off or missing for a moment; a scan in that moment uploaded what it keeps.
+  A first upload runs for hours on the rules read at its start. An edit made while a machine's change waited did not
+  count, though the disk showed it. Nothing tells a half-saved file from an edit but that it goes on changing. Cost:
+  what an edit lets in goes up one debounce later, and up to ten minutes later when the file was emptied or deleted;
+  every batch reads the rule files of its folders again. What is synced already goes on. The rule files of a folder that
+  moved go on from what they said at its old place, since the first look at the new one may come while a program saves
+  them, and those that a lost run changed from what they said before it (D-407). Source: state.md §10.1; gitignore(5);
+  app/internal/sync/root.go `steady`, `takeRules`, upload.go `stillIncluded`.
+- **D-591 What another of the owner's laptops keeps out stays here at once.** When a rule file was changed on another
+  laptop of the owner, a new file that this version excludes is not uploaded, from the moment the version is on the
+  disk. What it lets in still waits for `lunafold review`, and what this laptop syncs already goes on until then. A
+  change by a machine, a web session, an app password or the router counts for uploads only after the review, as
+  before. Why: the owner wrote `private/` on one computer and saw it in the file on the other, which uploaded that
+  folder all the same, until a review that nothing announces. A rule that only keeps files here sends nothing away, so
+  it needs no question. A machine's does need one: it could keep the owner's work from syncing without a word. Cost:
+  the own copy remembers that version too. Source: state.md §10.1.
+- **D-592 A copy is judged as its file.** A path is also asked about under the name that it has without the mark of a
+  copy: a conflict copy's, or the one of the file that a program saves through; for the never-synced list also the mark
+  of a backup or a duplicate (state.md §10.3). Claude's settings files are any file in a `.claude…` folder whose name
+  has `settings` and `.json` in it. Why: the rules look at names, and a copy has another one, so the copy of a file
+  that stays was uploaded. A look before the copy is made does not close this, since the file can change after every
+  look. Claude Code saves through `<name>.tmp.<pid>.<hex>`, which stays when it dies before the rename; `.env copy` is
+  what a file manager makes. The copy of a file that `allow-secret` lets out went to every server; now it carries
+  `neverSyncOverride` like the file. Cost: a file that has such a name for another reason, beside a rule that names it
+  without the mark, stays here too; names that say nothing about their file (`sedXXXXXX`) are not known; copies
+  uploaded before stay in the space until the owner deletes them. The router checks names as they are: it has no ignore
+  files, and a device has asked before it sends. Source: github.com/anthropics/claude-code/issues/82167 and
+  /issues/60146; app/internal/sync/pathname.go `copyMark`, `backupMark`.
+- **D-593 Every text of a project's Claude settings is looked at, and a typo is named.** A secret-looking text anywhere
+  in the file keeps it here, not only one in `env`; there a number or a list under a secret-looking name counts too,
+  and digits under a name that ends in `tokens` are a count. A file that does not parse waits as before, and is named
+  in a warning `invalid_name {path, rule: "invalid_json"}` once nobody is saving it. No file that waits here is a
+  pending upload. Why: "Yes, and don't ask again" writes the whole command, with a key in it, into
+  `permissions.allow`; GitGuardian found 31,088 such secrets in 23,276 public repositories. The names outside `env` are
+  not looked at: `apiKeyHelper` names a program. A file that waited kept the state at `syncing` for good, and nothing
+  said which file. Cost: a settings file with a key in an approved command no longer reaches the owner's other
+  machines until the key is out of it. Source: https://code.claude.com/docs/en/settings ("Settings files are strict
+  JSON"); infoworld.com, November 11, 2026; state.md §10.3, §14.3.
+
 ## 64. Setup without questions, part 1 (2026-12-23)
 
 Inputs: this repository's code; wrangler 4.175.0 as npm has it, read and never signed in with; npm 10's code;
@@ -3803,19 +3865,23 @@ deleted stayed on every machine.
   folder's own disk. An `autofs` entry is none: it is there also while the disk it stands for is not. In a laptop's
   config dir a single file that the disk lost counts as evicted, like all of them when the folder was wiped (D-392).
   Cost: what the disk has of an older text, and what was not sent yet, stays beside the hub's version as a conflict
-  copy, a file that was deleted right before is back, and reviews that waited are forgotten, as in any other folder; one
-  look at every recorded path when the root is opened (0.2 s for 100,000 here), and 30 bytes for each. It is not seen
-  when something else changed in the folder of a lost file before the file sync looks and no other path tells of the
-  loss, or when an older text got a later time since, as from `chown -R`. A record from before the update does not say
-  that its path is on a drive, and another drive at the same place counts as the first one. What another machine changes
-  while a drive is away is written where the drive was, and the drive's own text is a conflict copy when it is back. A
-  pulled exFAT drive was in the list of mounts for 0.4 s more and gave only errors. A disk that cannot show a file holds
-  back all changes of its workspace, as a folder that cannot be read always did. Git, rsync, tar, copies that keep the
-  times and moves of older files never looked like a loss here on APFS, HFS+, XFS, ext4, Btrfs and the overlay. FAT and
-  exFAT keep only the file's own time, which such a tool sets back: that can cost a fill that was not needed. So can a
-  clock that was ahead, and on FAT and HFS+ two saves within 2 s, the second one shorter. Source: state.md §5.4 (D-323),
-  §9 and §13.7; inode(7), "Last status change timestamp (ctime)"; utimensat(2); POSIX, Base Definitions, "File Times
-  Update"; Linux Documentation/admin-guide/ext4.rst, `auto_da_alloc`; proc_pid_mountinfo(5); getfsstat(2) on macOS.
+  copy, a file that was deleted right before is back, and what waited for a review is asked again, as in any other
+  folder (own copies of rule files stay, D-590); one look at every recorded path when the root is opened (0.2 s for
+  100,000 here), and 30 bytes for each. It is not seen when something else changed in the folder of a lost file before
+  the file sync looks and no other path tells of the loss, or when an older text got a later time since, as from `chown
+  -R`. A record from before the update does not say that its path is on a drive, and another drive at the same place
+  counts as the first one. What another machine changes while a drive is away is written where the drive was, and the
+  drive's own text is a conflict copy when it is back. A pulled exFAT drive was in the list of mounts for 0.4 s more and
+  gave only errors. A disk that cannot show a file holds back all changes of its workspace, as a folder that cannot be
+  read always did. Git, rsync, tar, copies that keep the times and moves of older files never looked like a loss here on
+  APFS, HFS+, XFS, ext4, Btrfs and the overlay. FAT and exFAT keep only the file's own time, which such a tool sets
+  back: that can cost a fill that was not needed. So can a clock that was ahead, and on FAT and HFS+ two saves within 2
+  s, the second one shorter. Inside `.git` the hub's version takes the place of an earlier one (D-400). A drive that
+  comes back inside the folder while Lunafold runs is asked the same, since its older text went over the newer one; and
+  it is no other folder in the place of the one it covers, since each time it went or came that was told to the hub.
+  Source: state.md §5.4 (D-323), §9 and §13.7; inode(7), "Last status change timestamp (ctime)"; utimensat(2); POSIX,
+  Base Definitions, "File Times Update"; Linux Documentation/admin-guide/ext4.rst, `auto_da_alloc`;
+  proc_pid_mountinfo(5); getfsstat(2) on macOS.
 
 ## 81. First copies: what goes up, and without which values (2026-12-23)
 

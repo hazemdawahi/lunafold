@@ -564,7 +564,12 @@ func (l *localFS) replace(pfd int, tmp, rel string, check func(localStat) error,
 		return localStat{}, &os.PathError{Op: "rename", Path: rel, Err: err}
 	}
 	l.changed("rename", rel)
-	return statAt(pfd, name)
+	st, err := statAt(pfd, name)
+	if err == nil && st.Kind == kindNone {
+		// Its folder went to the trash or away with it: nothing is in place, and the caller tries again.
+		err = &os.PathError{Op: "stat", Path: rel, Err: unix.ENOENT}
+	}
+	return st, err
 }
 
 // fsTrace, when set, sees in order what this package puts on the disk: "rename", "remove" and

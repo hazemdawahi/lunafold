@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -158,11 +159,31 @@ func conflictName(base, deviceName string, at time.Time, taken func(string) bool
 	}
 }
 
+// copyMark is what the name of a copy has more than its file's (state.md §10.3): conflictName's part, or what a program
+// adds to the file it saves through before it renames it (secrets.json.tmp.<pid>.<hex>; `sed -i` on a Mac puts it first).
+// backupMark is a backup's or a duplicate's (secrets.json.bak, "secrets copy.json", "secrets (2).json").
+var (
+	copyMark = regexp.MustCompile(`(?i) \(conflict from [^()/]* [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{6}(?: [0-9]+)?\)` +
+		`|(?:\.tmp(?:[.-][^/]*)?|\.sb-[0-9a-f]+-[^/]*|___jb_(?:tmp|old)___)$|(^|/)\.![0-9]+!`)
+	backupMark = regexp.MustCompile(`(?i)\.(?:bak|backup|old|orig|save|[0-9]+)(?:[.-][^/]*)?$` +
+		`| (?:- )?\(?(?:copy|[0-9]+)\)?(?: \(?[0-9]+\)?)?|_(?:backup|base|local|remote)_[0-9]+`)
+)
+
 // conflictPath is the conflict-copy path of p in the same directory.
 func conflictPath(p, deviceName string, at time.Time, taken func(string) bool) string {
 	dir := parentOf(p)
 	name := conflictName(baseOf(p), deviceName, at, func(n string) bool { return taken != nil && taken(joinPath(dir, n)) })
 	return joinPath(dir, name)
+}
+
+// copiedFrom is the path whose conflict copy p is by its name, when deviceName made it, else "".
+func copiedFrom(p, deviceName string) string {
+	name := baseOf(p)
+	at := copyMark.FindStringIndex(name)
+	if at == nil || !strings.HasPrefix(name[at[0]:], " (conflict from "+cleanDeviceName(deviceName)+" ") {
+		return ""
+	}
+	return joinPath(parentOf(p), name[:at[0]]+name[at[1]:])
 }
 
 // tmpPrefix marks the syncer's temp files (ignored by the built-in rules, state.md §10.2).

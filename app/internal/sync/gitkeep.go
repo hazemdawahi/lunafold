@@ -199,6 +199,7 @@ func (e *engine) giveFile(g, ref string, f packedFile, out *scanOut) error {
 	case r.remote() && r.ContentID == cid:
 		cp := *r
 		cp.Local, cp.LocalName = st, ""
+		cp.Local.Mounted = underAny(p, e.mounts)
 		e.setRec(p, &cp)
 	case out == nil:
 		e.markDirty(p)
@@ -238,6 +239,60 @@ func (e *engine) beforeGit(j *dlJob) error {
 		return e.keepOwn(j.it.path)
 	}
 	return nil
+}
+
+// behind reports whether the file at p inside .git, in a folder that the router fills, is only an earlier state of its
+// version en there: the disk went back, or it has an older copy of the repository (state.md §12.3). git's log says so when
+// all of the log here is the start of the router's. Nor is anything lost with a file that a power cut left without its
+// text, or with an object that is shorter than the router's.
+func (e *engine) behind(ctx context.Context, p string, cur localStat, en *contract.Entry) (bool, error) {
+	g, inner, _ := gitDirOf(p)
+	log := inner
+	switch {
+	case gitObject(p):
+		return cur.Size < en.Size, nil
+	case cur.Size == 0:
+		return true, nil
+	case strings.HasPrefix(inner, "refs/"):
+		log = "logs/" + inner
+	case isHead(inner), isIndex(inner):
+		log = joinPath(parentOf(inner), "logs/HEAD")
+	case !strings.Contains("/"+inner, "/logs/"):
+		return false, nil
+	}
+	stored, err := e.indexEntry(ctx, joinPath(g, log))
+	if err != nil || stored == nil || stored.Kind != contract.EntryFile {
+		return false, err
+	}
+	var there bytes.Buffer
+	if err := e.writeChunks(ctx, &there, stored.Chunks); err != nil {
+		return false, err
+	}
+	here, err := e.fs.readFile(e.localPath(joinPath(g, log)), maxRefBytes)
+	if err != nil && !isNotExist(err) || !bytes.HasPrefix(there.Bytes(), here) {
+		return false, nil
+	}
+	if !keepsCommit(inner) {
+		return true, nil
+	}
+	data, err := e.fs.readFile(e.localPath(p), maxRefBytes)
+	id := strings.TrimSpace(string(data))
+	return err == nil && (!isObjectID(id) || bytes.Contains(there.Bytes(), []byte(id))), nil
+}
+
+// emptied takes back a change that leaves a HEAD, a ref, an index, packed-refs or config without text (state.md §12.3): git
+// never does that, a power cut can, and on every machine it goes to nobody could work in the repository.
+func (e *engine) emptied(c change) bool {
+	_, inner, _ := gitDirOf(c.path)
+	if c.op != contract.OpPut || c.kind != contract.EntryFile || c.digest.Size > 0 ||
+		!isHead(inner) && !isIndex(inner) && !strings.HasPrefix(inner, "refs/") && inner != "packed-refs" && inner != "config" {
+		return false
+	}
+	if e.recs[c.path].remote() {
+		e.fetchAgain(c.path)
+		e.refetch[c.path] = true
+	}
+	return true
 }
 
 // keptDigits is how much of the commit id stands in the name of a kept branch, or all of it when

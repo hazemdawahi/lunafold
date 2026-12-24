@@ -165,7 +165,7 @@ func (e *engine) diff(out *scanOut) []change {
 		rec := e.recs[p]
 		if it.st.Mounted = underAny(p, e.mounts); rec.observed() && e.away(p, rec.Local) {
 			if unchanged(it.st, rec.Local) {
-				e.adopt(p, it) // the recorded one: the drive came while it was written, or its folder is a volume now
+				adopt(p, it) // the recorded one: the drive came while it was written, or its folder is a volume now
 			} else if !sameContent(it, rec) {
 				rec = nil // it came into sight with its drive: the version recorded here is another file, and can be a newer one
 			}
@@ -238,6 +238,9 @@ func (e *engine) diff(out *scanOut) []change {
 				}
 				if it.digest.ContentID == rec.ContentID && it.st.exec() == rec.Exec {
 					adopt(p, it)
+					if !out.peek && e.warned(contract.WarnUnsafePath, p) { // another version stayed out while this file was being saved
+						e.refetch[p] = false
+					}
 					continue
 				}
 				if c, ok := e.createChange(it, contract.BaseVersion(rec.Version)); ok {
@@ -251,6 +254,11 @@ func (e *engine) diff(out *scanOut) []change {
 			e.log.Warn("conflict copy", "path", p, "err", err)
 		}
 		e.refetch[p] = false
+	}
+	for _, k := range e.warnedKeys(contract.WarnSettingsContainsSecret) {
+		if p, _, _ := strings.Cut(k, "\x00"); !out.peek && out.items[p] == nil && out.covers(p) { // gone, or ignored by now
+			e.clearPathWarns(contract.WarnSettingsContainsSecret, p)
+		}
 	}
 	pruned := e.pruned(out)
 	for p, rec := range e.recs {

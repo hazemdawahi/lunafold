@@ -577,7 +577,7 @@ the same on both plans.
 | power | `startKeyRetryMs` | 15000 | | L | A3, B1 | between two checks of a new key, before a failed check counts, and before the same start or stop goes out again (power.md §8.3, §8.4); a laptop that makes a key at Azure asks this often whether its new role is there |
 | power | `startKeySettleMs` | 900000 | | L | A3, B1 | a new key may take this long to work, and a laptop that makes one waits this long for its new role at Azure, which gives up to 10 minutes for one (power.md §8.4) |
 | power | `startKeyAzureYears` | 1 | | L | A3 | lifetime of the client secret of an Azure start key (power.md §8.1) |
-| sync | `fileSyncDebounceMs` | 2000 | | O | A1 | DESIGN §15 |
+| sync | `fileSyncDebounceMs` | 2000 | | O | A1 | DESIGN §15; also how long a changed rule file stands still before it counts alone, and a settings file with a typo before it is named (state.md §10.1, §10.3) |
 | sync | `transcriptSyncDebounceMs` | 1000 | | O | A2 | immediate at turn end and before a handoff |
 | sync | `fullRescanIntervalS` | 3600 | | O | A1 | catches missed FS events |
 | sync | `massDeleteMinFiles` | 50 | | S | A1, B1 | DESIGN §15 |
@@ -587,7 +587,7 @@ the same on both plans.
 | sync | `guardConfirmationTtlDays` | 7 | | L | B1 | |
 | sync | `uploadConcurrency` | 4 | | O | A1, B2 | parallel blob PUTs; devices also use it for parallel blob downloads |
 | sync | `gitLockRetryMs` | 2000 | | L | A1 | re-check `index.lock` |
-| sync | `gitLockMaxWaitMs` | 600000 | | L | A1 | then report `git_locked` |
+| sync | `gitLockMaxWaitMs` | 600000 | | L | A1 | then report `git_locked`; also how long the old rules of an empty or missing rule file still count (state.md §10.1) |
 | sync | `movedLooksMax` | 5 | | L | A1 | how often one scan looks at the whole space while folders in it keep moving (state.md §4.1) |
 | sync | `sessionRecentDays` | 14 | | S | A2 | DESIGN §16.7 |
 | sync | `sessionLazyWarnBytes` | 524288000 | | L | A2 | warn before uploading a session's lazy set above this |

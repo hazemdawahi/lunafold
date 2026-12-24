@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 
@@ -68,6 +69,9 @@ type frame struct {
 	fold                  contract.RuleFold
 	gitKey, lunafoldKey   []pattern
 	gitDiff, lunafoldDiff []pattern
+	// was is the frame as the rule files made it when they last stood still, while one of them changes
+	// (ruleView.decideIn); else nil.
+	was *frame
 }
 
 func (f *frame) child(gitignore, lunafoldignore, exclude []byte, dir string) *frame {
@@ -193,8 +197,27 @@ func (r *rules) overridden(p string) bool {
 }
 
 // decide applies steps 1–5 of state.md §10.1 to p, whose parent directory has frame f and is not
-// itself excluded (callers prune excluded directories, the git rule).
+// itself excluded (callers prune excluded directories, the git rule). What does not keep p here is
+// asked about the file that p is a copy of as well (state.md §10.3).
 func (r *rules) decide(f *frame, p string, isDir bool) decision {
+	d, o := r.decideName(f, p, isDir), p
+	for _, mark := range []*regexp.Regexp{copyMark, backupMark} {
+		where := o
+		if !strings.Contains(o, " ") { // then no folder above has a mark, and a short text is searched faster
+			where = baseOf(o)
+		}
+		if d.excluded || d.override || !mark.MatchString(where) {
+			continue
+		}
+		o = mark.ReplaceAllString(o, "$1")
+		if c := r.decideName(f, o, isDir); c.override || c.excluded && (mark == copyMark || c.reason == "never_synced") {
+			d = c
+		}
+	}
+	return d
+}
+
+func (r *rules) decideName(f *frame, p string, isDir bool) decision {
 	d := decision{}
 	builtin := lastMatch(builtinPatterns, p, isDir) > 0
 	if builtin {

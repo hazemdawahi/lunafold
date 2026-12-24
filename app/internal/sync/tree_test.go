@@ -346,6 +346,49 @@ func TestSyncAFolderThatWentBack(t *testing.T) {
 	}
 }
 
+// A machine's change of a protected file that the owner accepted is on the disk, so the refill does not ask about it again, and what he
+// writes there next goes up. One that still waits is asked again, and the disk keeps his own text.
+func TestSyncAFolderThatWentBackAsksOnlyWhatWaits(t *testing.T) {
+	const p, mine, theirs, next = ".claude/settings.json", `{"model":"x"}`, `{"model":"y"}`, `{"model":"z"}`
+	for name, accepted := range map[string]bool{"accepted": true, "waits": false} {
+		t.Run(name, func(t *testing.T) {
+			c := newCluster(t)
+			a, b := c.device("Alpha", contract.DeviceLaptop), c.device("Beta", contract.DeviceMachine)
+			a.write("forgot.txt", "v0")
+			a.write(p, mine)
+			a.flush()
+			b.apply()
+			b.write(p, theirs)
+			b.flush()
+			a.apply()
+			text, waits := mine, []string{p}
+			if accepted {
+				if err := a.s.AcceptReview(testCtx(t), testNS, p); err != nil {
+					t.Fatal(err)
+				}
+				text, waits = theirs, nil
+			}
+			a.stop()
+			a.remove("forgot.txt")
+			a.editRecords(func(_ *treeID, recs map[string]*record) {
+				recs["forgot.txt"].Local.CtimeNs = time.Now().Add(time.Hour).UnixNano()
+			})
+			a.start()
+			a.flush()
+			a.mustRead("forgot.txt", "v0")
+			a.mustRead(p, text)
+			if got := reviewPaths(a); !slices.Equal(got, waits) {
+				t.Errorf("after the refill %q wait for a review, want %q", got, waits)
+			}
+			a.write(p, next)
+			a.flush()
+			if want := map[bool]string{true: next, false: theirs}[accepted]; c.remoteContent(p) != want {
+				t.Errorf("the hub has %s, want %s", c.remoteContent(p), want)
+			}
+		})
+	}
+}
+
 // changed is when the disk last changed what is at p.
 func changed(t testing.TB, p string) int64 {
 	t.Helper()
@@ -641,6 +684,89 @@ func TestSyncADriveInsideTheWorkspaceGoesAndComes(t *testing.T) {
 	}
 	a.mustRead("drive/b.txt", "today")
 	if n := len(a.conflictCopies("drive", "b.txt")); n != 1 || len(a.conflictCopies("drive/sub", "c.txt")) != 0 {
+		t.Errorf("%d copies of the older text, want 1; the folder has %v", n, a.names("drive"))
+	}
+}
+
+// A project whose folder is a drive stays the project it is when the drive goes and comes back. The folder that the drive covers is not
+// another one in its place, nor is the drive's own, and the looks after that do not take them for one either.
+func TestSyncADriveKeepsItsProject(t *testing.T) {
+	c := newCluster(t)
+	a := c.device("Alpha", contract.DeviceLaptop)
+	h := newHub(a)
+	drive := newInsideDrive(a, "drive", true)
+	a.gitIn("drive", "init", "-q", "-b", "main")
+	a.commitIn("drive", "one")
+	a.flush()
+	project, sent := h.ids(), len(a.st.requests())
+	for range 4 {
+		drive.now(func(*engine) { drive.swap() })
+		a.flush()
+		drive.now(func(e *engine) { e.fullDue = true })
+		a.flush()
+	}
+	if got := h.ids(); len(project) != 1 || !reflect.DeepEqual(got, project) {
+		t.Errorf("the hub has the projects %v, before the drive went %v", got, project)
+	}
+	if n := len(a.st.requests()) - sent; n != 0 {
+		t.Errorf("%d commits for a drive that went and came back", n)
+	}
+}
+
+// A drive with a repository is pulled while Lunafold runs, forgets what it had only in memory, and comes back. Nobody made its older
+// state: the text and the branch of before do not go over the newer ones, a file that it forgot is not deleted, and what only the newer
+// rules keep here stays.
+func TestSyncADriveInsideTheWorkspaceComesBackOlder(t *testing.T) {
+	c := newCluster(t)
+	a := c.device("Alpha", contract.DeviceLaptop)
+	drive := newInsideDrive(a, "drive", true)
+	a.gitIn("drive", "init", "-q", "-b", "main")
+	a.write("drive/a.txt", "yesterday")
+	a.write("drive/.gitignore", "build/\n")
+	a.commitIn("drive", "one")
+	a.flush()
+	yesterday := filepath.Join(t.TempDir(), "drive")
+	if err := os.CopyFS(yesterday, os.DirFS(a.abs("drive"))); err != nil {
+		t.Fatal(err)
+	}
+	a.write("drive/a.txt", "today")
+	a.write("drive/.gitignore", "build/\nprivate/\n")
+	commit := a.commitIn("drive", "two")
+	a.flush()
+	sent := len(a.st.requests())
+	drive.now(func(*engine) { drive.swap() })
+	a.flush()
+
+	away := a.root + ".drive"
+	if err := errors.Join(os.RemoveAll(away), os.Rename(yesterday, away), os.Mkdir(filepath.Join(away, "private"), 0o755),
+		os.WriteFile(filepath.Join(away, "private", "notes.txt"), []byte(privateNotes), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	drive.now(func(e *engine) {
+		drive.swap()
+		for p, r := range e.recs { // no program can set back when a disk changed something, so the records are later
+			if isUnder(p, "drive") {
+				r.Local.CtimeNs = time.Now().Add(time.Hour).UnixNano()
+			}
+		}
+	})
+	a.flush()
+	a.flush()
+	for p, text := range map[string]string{"drive/a.txt": "today", "drive/.gitignore": "build/\nprivate/\n", "drive/one.txt": "one\n",
+		"drive/two.txt": "two\n", "drive/.git/refs/heads/main": commit + "\n"} {
+		a.mustRead(p, text)
+		if got := c.remoteContent(p); got != text {
+			t.Errorf("the hub has %q at %s, want %q", got, p, text)
+		}
+	}
+	if got := a.gitIn("drive", "for-each-ref", "--format=%(refname)"); got != "refs/heads/main" {
+		t.Errorf("the repository has %s", got)
+	}
+	neverUploaded(c, privateNotes)
+	if n := countDeletes(a.st.requests()[sent:]); n != 0 {
+		t.Errorf("%d deletes sent for what the drive forgot", n)
+	}
+	if n := len(a.conflictCopies("drive", "a.txt")); n != 1 {
 		t.Errorf("%d copies of the older text, want 1; the folder has %v", n, a.names("drive"))
 	}
 }

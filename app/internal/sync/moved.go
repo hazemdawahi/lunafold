@@ -230,7 +230,7 @@ func (e *engine) replaced(out *scanOut, q string, at map[uint64]string) bool {
 	if it.st.Kind != kindDir || !before.observed() || e.away(q, before.Local) { // a drive came or went: neither is another one
 		return false
 	}
-	if f := e.former[q].record; before.Local.Ino == it.st.Ino && f != nil && f.Version == before.Version {
+	if f := e.former[q].record; before.Local.Ino == it.st.Ino && f != nil && f.Version == before.Version && !e.away(q, f.Local) {
 		before = f // the one here was taken for that one
 	}
 	switch {

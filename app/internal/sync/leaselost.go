@@ -150,10 +150,10 @@ func (e *engine) wentBefore(p string, at int64) bool {
 }
 
 // missing reports whether the known entry p is not on this disk. A branch whose file git moved into
-// packed-refs is there.
+// packed-refs is there, and what a drive took out of sight is not gone.
 func (e *engine) missing(p string) bool {
 	r := e.recs[p]
-	if !r.observed() {
+	if !r.observed() || e.away(p, r.Local) {
 		return false
 	}
 	st, err := e.lstatPath(p)
@@ -163,7 +163,7 @@ func (e *engine) missing(p string) bool {
 // otherFolder is the inode of the folder at p when that is another one than this device knew there, else 0.
 func (e *engine) otherFolder(p string) uint64 {
 	r := e.recs[p]
-	if st, err := e.lstatPath(p); err == nil && st.Kind == kindDir && r != nil && r.Local.Kind == kindDir && st.Ino != r.Local.Ino {
+	if st, err := e.lstatPath(p); err == nil && st.Kind == kindDir && r != nil && r.Local.Kind == kindDir && st.Ino != r.Local.Ino && !e.away(p, r.Local) {
 		return st.Ino
 	}
 	return 0
@@ -234,6 +234,10 @@ func (e *engine) handleLoss(ctx context.Context, l loss) ([]string, error) {
 	if ex || (l.Root != "" && e.rules.decide(pf, l.Root, true).excluded) {
 		return e.undoDeletes(l, taken, committed, nil), nil
 	}
+	rules, err := e.knownRules(ctx, l.Root)
+	if err != nil {
+		return nil, err
+	}
 	out := newScanOut(false)
 	out.peek = true
 	if err := e.walk(l.Root, e.localPath(l.Root), pf, true, out); err != nil {
@@ -241,6 +245,9 @@ func (e *engine) handleLoss(ctx context.Context, l loss) ([]string, error) {
 	}
 	if _, err := e.hashItems(ctx, out); err != nil {
 		return nil, err
+	}
+	if e.shifted() {
+		return nil, errRootMissing
 	}
 	blobs := map[string]map[string]bool{}
 	for p, it := range out.items {
@@ -269,20 +276,45 @@ func (e *engine) handleLoss(ctx context.Context, l loss) ([]string, error) {
 	}
 	wrote := e.diff(out)
 	wrote = slices.DeleteFunc(wrote, func(c change) bool { // before a copy changes the time of its folder
-		return c.op != contract.OpPut || !isUnder(c.path, l.Root) || underAny(c.path, came) && c.st.MtimeNs <= l.LastAck || !e.wroteIn(l, c, places)
+		if en := e.held(c.path); c.op != contract.OpPut || !isUnder(c.path, l.Root) || en != nil && en.ContentID == c.contentID() {
+			return true
+		}
+		return underAny(c.path, came) && c.st.MtimeNs <= l.LastAck || !e.wroteIn(l, c, places)
 	})
 	for _, c := range wrote {
 		if c.conflictOf != nil {
 			continue // a conflict copy not committed yet stays one
 		}
+		if orig := copiedFrom(c.path, e.deviceName()); orig != "" && e.recs[c.path] == nil && e.held(c.path) == nil {
+			// Made for this loss by a process that was killed before it saved that.
+			e.noteConflictCopy(c.path, orig)
+			if e.missing(orig) { // and before the router's version was back
+				e.fetchAgain(orig)
+			}
+			if paths = append(paths, orig); isRuleFile(orig) {
+				text, _ := e.fs.readFile(c.name, maxRuleBytes)
+				e.undoneRule(orig, text)
+				delete(rules, orig)
+			}
+			continue
+		}
+		var rule []byte
+		if isRuleFile(c.path) {
+			if a := parentOf(c.path); a != "" && e.recs[a] == nil && e.held(a) == nil {
+				continue // in a folder that the run made or moved: it stays, and so does what it keeps here
+			}
+			rule, _ = e.fs.readFile(c.name, maxRuleBytes)
+		}
 		if g, _, _ := gitDirOf(c.path); inGit(c.path) {
 			// No conflict copies inside .git (state.md §12.3): objects and new files commit normally;
 			// a file the new holder has loses as on a non-authority device.
-			if gitObject(c.path) || !e.recs[c.path].remote() || taken(g) {
+			if gitObject(c.path) || !e.recs[c.path].remote() && e.held(c.path) == nil || taken(g) {
 				continue
 			}
 			e.gitLoser(ctx, c)
-			paths = append(paths, c.path)
+			if paths = append(paths, c.path); isRuleFile(c.path) {
+				rules[c.path] = rule
+			}
 			continue
 		}
 		if g := e.repoOf(c.path, out); committed[g][c.contentID()] && taken(g) {
@@ -295,10 +327,122 @@ func (e *engine) handleLoss(ctx context.Context, l loss) ([]string, error) {
 		if r := e.recs[c.path]; r != nil && r.remote() {
 			e.refetch[c.path] = false
 		}
-		paths = append(paths, c.path)
+		if paths = append(paths, c.path); isRuleFile(c.path) {
+			rules[c.path] = rule
+		}
+	}
+	for p, data := range rules {
+		if !e.recs[p].observed() {
+			e.undoneRule(p, data)
+		}
 	}
 	return paths, nil
 }
+
+// knownRules has the rule files below root that are not as this device knew them count as they were, beside what they
+// say now (steady): what a lost run let in stays here. The uploads remember what a file said when it was synced last,
+// and after a restart the router has it. When another version is there, nobody knows it any more, and nothing new in
+// that folder is looked at. It returns what these files say now, nil for one that is gone.
+func (e *engine) knownRules(ctx context.Context, root string) (map[string][]byte, error) {
+	changed := map[string][]byte{}
+	for p, r := range e.recs {
+		if !isRuleFile(p) || !isUnder(p, root) || !r.observed() || !r.remote() || r.Kind != contract.EntryFile {
+			continue
+		}
+		data, err := e.fs.readFile(e.localPath(p), maxRuleBytes)
+		if err == nil && digestBytes(data).ContentID == r.ContentID {
+			continue
+		}
+		changed[p] = data
+		l := e.ruleLooks[p]
+		if own, kept := e.meta.OwnRules[p]; kept && e.laptop() {
+			l.was = []byte(own.Data)
+		} else if l.was = l.synced; digestBytes(l.synced).ContentID != r.ContentID {
+			if l.was, err = e.syncedText(ctx, p, r); err != nil {
+				return nil, err
+			}
+		}
+		l.now = l.was
+		e.ruleLooks[p] = l
+	}
+	return changed, nil
+}
+
+// unknownRules stand for a rule file whose text nobody knows: they exclude all there is.
+const unknownRules = "*"
+
+// syncedText is what the version of p that r names says, or unknownRules when the router has another one by now.
+func (e *engine) syncedText(ctx context.Context, p string, r *record) ([]byte, error) {
+	en, err := e.indexEntry(ctx, p)
+	if err != nil || en == nil || en.ContentID != r.ContentID || en.Size > maxRuleBytes {
+		return []byte(unknownRules), err
+	}
+	var text []byte
+	for _, c := range en.Chunks {
+		rc, err := e.s.deps.Storage.GetBlob(ctx, c.SHA256, nil)
+		if contract.IsCode(err, contract.CodeNotFound) {
+			return []byte(unknownRules), nil
+		} else if err != nil {
+			return nil, err
+		}
+		part, err := io.ReadAll(io.LimitReader(rc, c.Size))
+		if err = errors.Join(err, rc.Close()); err != nil {
+			return nil, err
+		}
+		text = append(text, part...)
+	}
+	if digestBytes(text).ContentID != r.ContentID {
+		return []byte(unknownRules), nil
+	}
+	return text, nil
+}
+
+// undoneRule has the rule file p count as this device knew it, now that the version data of a lost run is undone (nil:
+// the run deleted it). On a laptop the lines that the run added count as well until the owner decides (state.md §10.1):
+// what only they keep here may be a secret that the run wrote.
+func (e *engine) undoneRule(p string, data []byte) {
+	r, l, before := e.recs[p], e.ruleLooks[p], ""
+	if r.remote() {
+		l.now, before = l.was, string(l.was)
+		e.ruleLooks[p] = l
+	}
+	if !e.laptop() {
+		return
+	}
+	own, kept := e.meta.OwnRules[p]
+	if before == unknownRules {
+		own = ownRule{Absent: data == nil, Data: string(data), More: before}
+	} else {
+		lines := strings.Split(before, "\n")
+		added := slices.DeleteFunc(strings.Split(string(data), "\n"), func(s string) bool {
+			return strings.TrimSpace(s) == "" || s[0] == '#' || s[0] == '!' || slices.Contains(lines, s)
+		})
+		if len(added) == 0 {
+			return
+		}
+		if before != "" && !strings.HasSuffix(before, "\n") {
+			before += "\n"
+		}
+		own.Absent, own.Data = false, before+strings.Join(added, "\n")+"\n"
+	}
+	if !kept {
+		it := applyItem{path: p, op: contract.OpDelete, writer: e.deviceID()}
+		if r.remote() {
+			own.Next = r.ContentID
+			it = applyItem{seq: r.Version, path: p, op: contract.OpPut, writer: r.Writer,
+				entry: &contract.Entry{Path: p, Kind: r.Kind, Version: r.Version, ContentID: r.ContentID, Size: r.Size, DeviceID: r.Writer}}
+		}
+		e.addReview(it, reviewRules)
+	}
+	if e.meta.OwnRules == nil {
+		e.meta.OwnRules = map[string]ownRule{}
+	}
+	e.meta.OwnRules[p], e.metaDirty = own, true
+}
+
+// held is the router's version of p that waits until the loss is handled, nil without one. In a folder that is filled
+// again (state.md §9) nothing has a record yet, and it says what the router knows.
+func (e *engine) held(p string) *contract.Entry { return e.deferred[p].entry }
 
 // takePlaces makes each folder that the lost run put in the place of a known one that one: what was in it
 // comes back, and the project there stays the one it was (state.md §17.2). A folder that a person put there
@@ -339,7 +483,7 @@ func (e *engine) wroteIn(l loss, c change, places []string) bool {
 		if during(e.fs.changeTime(e.localPath(p))) {
 			return true
 		}
-		if a := parentOf(p); a == "" || a == l.Root || e.recs[a] != nil {
+		if a := parentOf(p); a == "" || a == l.Root || e.recs[a] != nil || e.held(a) != nil {
 			return false
 		}
 	}
