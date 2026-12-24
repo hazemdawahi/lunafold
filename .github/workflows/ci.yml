@@ -82,8 +82,9 @@ jobs:
 
   app-macos:
     name: app (macos)
-    runs-on: macos-26
-    timeout-minutes: 30
+    # GitHub's Apple silicon machines can have a queue of hours; the Intel ones run the same tests.
+    runs-on: macos-26-intel
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -95,14 +96,14 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.GO_CACHES }}
-          key: go-${{ runner.os }}-${{ hashFiles('app/go.sum', 'app/**/*.go') }}
-          restore-keys: go-${{ runner.os }}-
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/go.sum', 'app/**/*.go') }}
+          restore-keys: go-${{ runner.os }}-${{ runner.arch }}-
       - run: make app binaries-darwin
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.ref == 'refs/heads/main'
         with:
           path: ${{ env.GO_CACHES }}
-          key: go-${{ runner.os }}-${{ hashFiles('app/go.sum', 'app/**/*.go') }}
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/go.sum', 'app/**/*.go') }}
 
   router:
     name: router
