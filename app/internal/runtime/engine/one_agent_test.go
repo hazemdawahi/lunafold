@@ -842,6 +842,19 @@ func TestAFencedReleaseSendsTheConversationFirst(t *testing.T) {
 	}
 }
 
+// The welcome comes in the moment of the fence, before the session heard that its lease ended: its reply still counts as
+// cut, and goes on at the next holder.
+func TestAWelcomeInTheMomentOfTheFence(t *testing.T) {
+	h := newHarness(t)
+	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", "fake:sleep 600000")
+	// As OnWelcome does it for a lease that is fenced; the session's own part of the fence did not run yet.
+	go h.e.releaseSelfFenced(h.lease(sidA, 2, contract.RunnerACP))
+	if c := h.waitRelease(sidA).Continuation; !c.Needed || c.Reason != contract.ContinuationSelfFence || c.TurnState != contract.TurnMidTurn || c.TurnID == nil {
+		t.Fatalf("continuation %+v", c)
+	}
+}
+
 // A prompt that waits for the connection when the lease goes never reaches the agent: the session's next
 // holder runs it.
 func TestAPromptWhoseLeaseWentNeverReachesTheAgent(t *testing.T) {

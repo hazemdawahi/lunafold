@@ -49,6 +49,28 @@ func TestWelcomeHeadsHintEveryNamespace(t *testing.T) {
 
 // will-sleep releases every lease within the budget before allowing sleep; a dark wake keeps the
 // laptop asleep for the router; a full wake reclaims presence (handoff.md §3, CR-36).
+// What this device knows of its sessions and of itself reaches the router once a new connection takes messages. The welcome
+// comes a moment before that, and a loop that woke for it found no connection: the news came with the next tick, up to
+// RegistrationEvery later.
+func TestANewConnectionHearsTheNewsAtOnce(t *testing.T) {
+	h := newHarness(t)
+	h.agent.Regs = []contract.SessionRegistration{{SessionID: sidA, Agent: "claude", SpaceID: spaceID, Kind: contract.RunnerACP, StateSync: contract.StateSyncMetadata, UpdatedAt: 1}}
+	h.r.SetState(contract.ConnDisconnected)
+	h.e.OnDisconnect()
+	registered := func() int { return len(testrouter.OfType[*contract.SessionRegisterMsg](h.r)) }
+	statuses := func() int { return len(testrouter.OfType[*contract.DeviceStatusMsg](h.r)) }
+	before := statuses()
+	h.e.OnWelcome(context.Background(), contract.DeviceWelcomeMsg{ServerTime: h.clk.Now().UnixMilli()})
+	settle()
+	if registered() != 0 || statuses() != before {
+		t.Fatalf("sent without a connection: %s", h.summary())
+	}
+	h.r.SetState(contract.ConnReady)
+	h.e.OnReady()                                                            // node.go calls it for the connection's own word
+	h.clk.Advance(contract.DeviceStatusMinIntervalMs * 2 * time.Millisecond) // the least time between two device.status
+	h.waitFor("the session's registration and the device's status", func([]contract.Message) bool { return registered() == 1 && statuses() > before })
+}
+
 func TestPowerSleepDarkWakeFullWake(t *testing.T) {
 	online := &onlineLog{}
 	h := newHarness(t, func(d *Deps) { d.SetOnline = online.set })

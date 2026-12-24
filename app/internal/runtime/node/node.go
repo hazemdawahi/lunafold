@@ -313,6 +313,7 @@ func New(cfg Config) (*Node, error) {
 	n.WS.OnState(func(s contract.ConnState) {
 		if s == contract.ConnReady {
 			n.Leases.RenewNow() // the welcome gave the leases only what they had left
+			n.Engine.OnReady()
 		} else {
 			n.Engine.OnDisconnect()
 		}

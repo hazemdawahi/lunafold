@@ -187,11 +187,20 @@ func (e *Engine) OnWelcome(_ context.Context, w contract.DeviceWelcomeMsg) {
 		}
 	}()
 	go e.settleLosses()
-	e.kickRegistrations()
-	e.kickStatus()
+	e.OnReady()
 	e.ownerForgotten()
 	e.LookForOwner()
 	e.offerSwitchesLater()
+}
+
+// OnReady tells the router what this device knows of its sessions and of itself, once the connection takes messages. A
+// welcome comes a moment before that, and a loop that woke for it would find no connection and wait for its next tick.
+func (e *Engine) OnReady() {
+	if e.d.Router.State() != contract.ConnReady {
+		return
+	}
+	e.kickRegistrations()
+	e.kickStatus()
 }
 
 // releaseSelfFenced gives back a lease that this device fenced itself and the welcome still lists (IM-10),

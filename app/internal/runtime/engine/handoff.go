@@ -642,6 +642,8 @@ func (s *session) releaseFenced() {
 }
 
 func (s *session) doReleaseFenced() {
+	// The welcome can come in the moment of the fence, before the session heard of it: its reply counts as cut first.
+	s.stopDriving(true)
 	s.mu.Lock()
 	epoch := s.epoch
 	c := s.fenceCut
