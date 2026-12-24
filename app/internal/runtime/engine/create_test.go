@@ -291,6 +291,7 @@ func TestSessionCreateSessionNewFails(t *testing.T) {
 	if f := h.createFailures()[0]; f.Error.Code != contract.CodeAgentStartFailed {
 		t.Fatalf("failure %+v", f)
 	}
+	h.waitCreate("req_4") // the lease goes back after the answer
 	if _, ok := h.leases.Held("req_4"); ok {
 		t.Fatal("lease kept after a failed create")
 	}
