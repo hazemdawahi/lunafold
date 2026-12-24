@@ -112,7 +112,7 @@ integration: docs/integration/decisions-machine.md.
 | Path | Owner, mode | Content |
 |---|---|---|
 | `/data/` | root 0755 | |
-| `/data/state/` | root 0700 | runner sync database, tailer checkpoints, `device-token` (0600, after enrollment or rotation), `health.json` (0600), `welcome.json`, `agentstate/` (the agent state sync's records, and in `base/` what the machine last took of the laptops' permissions, state.md §14.6), `agent-sign-in.json` (0600: when an agent last signed in here, `{"<agent>": <ms>}`, agents.md §3.10), `owner.json` (0600: the owner's passkeys and yes, auth.md §4.5; one that is not root's is never read); for big files `data/`, `data.db` and the socket `data.sock` of the data pipe (data.md §5.1, §6.3; not switched on) |
+| `/data/state/` | root 0700 | runner sync database, tailer checkpoints, `device-token` (0600, after enrollment or rotation), `health.json` (0600), `welcome.json`, `agentstate/` (the agent state sync's records, and in `base/` what the machine last took of the laptops' permissions, state.md §14.6), `agent-sign-in.json` (0600: when an agent last signed in here, `{"<agent>": <ms>}`, agents.md §3.10), `owner.json` (0600: the owner's passkeys and yes, auth.md §4.5; one that is not root's is never read); `claim` and `who` (0600: a new server's claim and how far it came, §6.5; not switched on); for big files `data/`, `data.db` and the socket `data.sock` of the data pipe (data.md §5.1, §6.3; not switched on) |
 | `/data/state/values/` | root 0700 | `key` (0600): the private half of the machine's seal key; `<deploymentId>/`: what it was given of each environment file, in the clear (values.md §3.1, §6.2) |
 | `/data/cache/` | root 0700 | `npm/claude-code/`, `npm/acp/` root's npm caches of the agent software installs, emptied after each install that succeeded (§1.7) |
 | `/data/claude/` | root 0755 | `<version>/`: Claude Code, the pinned version and laptop versions (§1.7; the newest `claudeVersionsKept`, the laptop's and the pinned one kept); `.lock`; readable and executable by `luna` |
@@ -191,6 +191,7 @@ integration: docs/integration/decisions-machine.md.
 | `LUNAFOLD_DATA` | no | no | absolute; default `/data` |
 | `LUNAFOLD_PATH_MODE` | no | no | `mirror` \| `rewrite` (overrides the setting) |
 | `LUNAFOLD_LOG_LEVEL` | no | no | `debug` \| `info` (default) \| `warn` \| `error` |
+| `LUNAFOLD_HOST_NAME` | no | no | own machine: the server's own name, cut to a device name (`hostname` in §6.2). An add writes it (§6.1), an update keeps it, and the runner sends it as `hostname` with a code for a new server (auth.md §3.1; not switched on: no runner reads it yet) |
 | `HOME` | no | `local` only | absolute; the rewrite HOME of a local-provider runner (§1.3) |
 | `FLY_APP_NAME`, `FLY_MACHINE_ID`, `FLY_REGION` | no | — | injected by Fly; logged only |
 | `LUNAFOLD_ACP_AGENT_COMMAND` | no | no | **tests only** (IM-16): JSON argv replacing the adapter command (agents.md §2.2); the local provider sets it to the fake ACP agent. While it is set the runner skips the Claude Code alignment (§1.7) and the tool setup (agents.md §5) |
@@ -199,7 +200,8 @@ integration: docs/integration/decisions-machine.md.
   `LUNAFOLD_MACHINE_TOKEN`, then `LUNAFOLD_ENROLL_CODE` (exchanged once with `POST /v1/enroll`, the token kept in
   `/data/state/device-token`). A `401` or close `4401` moves to the next source: a rejected stored token is deleted, then
   the environment token is tried, then the enrollment code (once). So a new enrollment code or Fly secret takes effect
-  as soon as the old token is revoked (recovery revokes every device token, auth.md §6).
+  as soon as the old token is revoked (recovery revokes every device token, auth.md §6). A code for a new server (auth.md
+  §3.1, not switched on) is asked for again with the runner's claim until it gives a token or is refused for good.
 - The runner rotates a token that came from the environment or an enrollment once after it connects and keeps the new
   one only in `/data/state/device-token` (auth.md §11).
 - **A copied server** (D-403): a runner that gets `device.copied` runs on a copy of another server's `/data`, while that
@@ -509,6 +511,9 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
 - Kind `own`: the router never calls the provider. `POST /v1/machine/start|stop` → `409 machine_always_on`, resize →
   `501 not_supported`, sizes `[]`, `machine.state` = `starting` while the connected runner is setting up, `ready`
   after, else `offline` (§6).
+- Kind `none` means that there is no server yet. Once a server came in with a code for a new one (auth.md §3.1), the
+  router treats it as kind `own` in all of this, in `MachineStatus.provider` too, and as `none` again when it is removed
+  (not switched on).
 - The DO owns `machine.state` (modes.md §8), calls the provider from requests and alarms, records `lastError`, applies
   `machineStartRetryDelaysMs`, and runs the image check of §1.1 at every runner `hello`.
 
@@ -545,9 +550,9 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
   holds, through `/proc`. The owner should treat the host accordingly: the head of `compose.yaml` says both, and
   install.sh prints nothing about it between its question and Claude's sign-in.
 - `deploy/install.sh` (POSIX sh, `umask 077`) is the only installer: setup and the docs use it, `lunafold agent auth
-  set --ssh` relies on its layout. Into `--dir` (default `$HOME/.lunafold`, made 0700) it writes atomically, mode 0600:
-  `machine.env` and `compose.yaml` (deploy/compose.yaml with the image, container and volume filled in), then pulls the
-  image and starts the container with `docker compose --project-directory <dir> -f <dir>/compose.yaml up -d` (or the
+  set --ssh` relies on its layout. It pulls the image first. Then it writes into `--dir` (default `$HOME/.lunafold`, made
+  0700) atomically, mode 0600: `machine.env` and `compose.yaml` (deploy/compose.yaml with the image, container and volume
+  filled in), and starts the container with `docker compose --project-directory <dir> -f <dir>/compose.yaml up -d` (or the
   equivalent `docker run -d --name lunafold-machine --restart unless-stopped --env-file <dir>/machine.env -v
   lunafold-data:/data -v lunafold-home:/home/luna -v lunafold-users:/Users --stop-timeout 30 --ulimit core=0
   --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 <image>`
@@ -564,8 +569,11 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
   `LUNAFOLD_ROUTER_URL`, `LUNAFOLD_ENROLL_CODE` or `LUNAFOLD_MACHINE_TOKEN`, `ANTHROPIC_API_KEY`,
   `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`, `LUNAFOLD_PATH_MODE`, `LUNAFOLD_LOG_LEVEL`), `--dir`,
   `--name` (container and compose project name, default `lunafold-machine`; lowercase letters, digits, `_`, `-`),
-  `--volume` (default `lunafold-data`), `--no-pull`, `--no-compose`, `--dry-run`, `--help`. Settings not given are kept
-  from an earlier install in `--dir` (`--name` and `--volume` are read back from `<dir>/compose.yaml`).
+  `--volume` (default `lunafold-data`), `--no-pull`, `--no-compose`, `--dry-run`, `--help`; `--check` looks and changes
+  nothing (§6.2), `--install-docker` and `--report` are for an add (§6.1). The code may also come in the environment as
+  `LUNAFOLD_ENROLL_CODE`, where a list of processes does not show it: install.sh takes it out of its environment before
+  it starts another program. Settings not given are kept from an earlier install in `--dir` (`--name` and `--volume` are
+  read back from `<dir>/compose.yaml`).
 - Claude's sign-in in install.sh (D-355): a server without an API key signs in to Claude itself (agents.md §3.10), so
   install.sh never stops for a missing credential, and then writes neither a credential line nor
   `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`. At a terminal, on a first install (no container of that name) with no key on
@@ -589,7 +597,7 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
 - `machine.env`: `LUNAFOLD_ROUTER_URL`, `LUNAFOLD_ENROLL_CODE` (first start) or `LUNAFOLD_MACHINE_TOKEN`,
   `ANTHROPIC_API_KEY` with `LUNAFOLD_AGENT_CREDENTIAL_SET_AT` when the server uses a key, `LUNAFOLD_PROVIDER=own`,
   `LUNAFOLD_IDLE_EXIT=0` (with `unless-stopped`, an idle exit would only restart the container), optional
-  `LUNAFOLD_PATH_MODE`, `LUNAFOLD_LOG_LEVEL`.
+  `LUNAFOLD_PATH_MODE`, `LUNAFOLD_LOG_LEVEL`, and from an add `LUNAFOLD_HOST_NAME` (§1.4).
 - Install from setup, two ways; secrets never on a command line:
   - over SSH: setup asks one question first, Enter for the owner's Claude plan (its sign-in opens at the end, below) or
     a pasted API key (D-355). It asks once per server: Enter is kept in its state, so neither a run after an install that
@@ -658,6 +666,412 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
 - Router view: always on (§4). `POST /v1/machine/start|stop` → `409 machine_always_on`; resize → `501 not_supported`;
   `machine.state` = `starting` while the connected runner is setting up, `ready` after, else `offline` (modes.md §8);
   sizes = `[]`. power.md defines the pieces that will stop and start an own machine; nothing uses them yet.
+
+§6.1 to §6.8 are the add: one command, or one pasted line, that looks at a server, sets up what is missing and opens the
+agents' sign-ins. install.sh does its part. **Not switched on:** nothing calls an add yet (§6.7).
+
+### 6.1 The steps of install.sh, and an add
+
+One short main function calls one function for each step, in this order:
+
+| Step | What it does |
+|---|---|
+| `look` | looks at the server (§6.2) and stops where §6.3, or §6 above, says so |
+| `docker` | only with `--install-docker`: installs Docker, or starts one that stands still (§6.4) |
+| `image` | pulls the image. An add keeps an image that is there, and a newer version that is there |
+| `files` | writes `machine.env` and `compose.yaml`; an add also writes the server's name (`LUNAFOLD_HOST_NAME`, §1.4) |
+| `start` | starts the container. An add leaves one alone that runs with these settings and this image |
+| `word` | only in an add without `--report`, which is a pasted line (§6.6): shows the word and waits for the owner's answer (§6.5) |
+| `sign-in` | opens the agents' sign-ins (today Claude's, §6 above) |
+
+- Two places are kept for the host's own pieces: right before `start` and right after it.
+- The numbers that it needs (config.md §9, area `add`) stand in it once each, as `<name>=<value>` at the start of a
+  line, and a test compares them.
+- A step that fails ends the run. A run that the look stops has written nothing. `machine.env` and `compose.yaml` come
+  only after the image, so after a download that stopped an older server runs on as it was, with its old settings.
+- The question about the sign-in (a first install at a terminal, without a key) comes right after the look and before
+  the first change. From there on nobody is needed until the word or the sign-in.
+- **An add** is a run with `--install-docker` or `--report`. Only an add stops at the outcomes of §6.3, takes the lock
+  and keeps a log. Every other run, such as an install or an update by `init`, stops only where §6 above says so.
+- `--install-docker`: the owner agreed to the change of his server (§6.8). Where Docker answers it does nothing.
+- `--report`: a program runs install.sh and reads along (§6.7). Nothing is asked and no sign-in opens, and stdout has
+  only these lines:
+
+  | Line | Meaning |
+  |---|---|
+  | `step=<name>` | the step begins; a step with nothing to do has no line. `step=password` stands right before sudo asks on the terminal |
+  | `device=<id>` | the `device` of §6.2, once Docker answers: a look cannot tell it where sudo asks for a password |
+  | `> <text>` | a line of another program, such as apt-get or docker, cut like a value of §6.2 |
+  | `reason=<text>` | why a step failed, in that program's words: one line, without `E: `, `docker: ` or `Error response from daemon: ` in front, cut like a value of §6.2; `it did not say why` where it said nothing |
+  | `outcome=<word>` | the last line: how the run ended (§6.3) |
+
+- Without `--report` an add says the same on the console. Behind `ok`: "{hostname}: {system}, {cpus} CPUs, {memory} GB
+  memory. {line}", with the line of §6.3. Plain: "Looking at this server.", "Setting up Docker. This takes about a
+  minute.", "Downloading Lunafold. This can take a few minutes.", "Starting Lunafold.", "Now answer on your phone. It
+  asks about this word:", and after Ctrl-C (status 130) "The setup goes on here. Paste the same line again to see how it
+  ended." Behind `x`: "The setup stopped in the middle. Paste the same line again to go on." Behind `!`: "That sign-in
+  did not finish. This opens it again:", with `sudo docker exec -it {container} lunafold agent login <agent>`.
+- **A lost connection ends nothing.** From `docker` to `start` the work runs in a process that goes on without its
+  terminal and its caller. It writes the same lines to `<dir>/install.log` (0600, no secret in it), and the run that was
+  called reads along.
+- **One add at a time.** In the folder `<dir>/install.lock` the file `process` holds the id and the start of that
+  process, and `log` says that install.log is its own. While the process lives, another add starts nothing (`busy`): it
+  tells the lines of that log from the first one, and their outcome is its own. But one that waited for an add of another
+  hub ends with `other_hub`, and one whose API key that add did not bring goes on with a start of its own. A lock whose
+  process has ended counts for nothing, also when another process has its number by now.
+- **The server's own Docker.** Where `DOCKER_HOST` or a context leads this user's `docker` to another machine, an add
+  calls it with `-H unix:///var/run/docker.sock`. Its container is a compose project of its own: `-p {container}` wins
+  over a `COMPOSE_PROJECT_NAME` of the owner's. Where the registry refuses the image to the sign-in that this user has
+  there, an add pulls it once more without one (`docker --config` with a folder that is not there).
+- **A password for sudo** (`root` is `password`, §6.2): sudo asks for it once, itself, on the terminal, and `sudo -n -v`
+  keeps the answer alive while the run lasts. Lunafold never sees the password. sudo remembers it for that terminal
+  alone, so here a lost connection does end the work, and the next run goes on from what is there. A sudo that remembers
+  nothing (`timestamp_timeout=0`) would ask for each command, so the add ends before anything has changed (`sudo_again`).
+- After `docker` an add looks at the image and at Lunafold once more, since only a Docker that answers shows them, and
+  stops by the same table.
+- Status 0 for `done`, for `connected` and for a finished `--check`, else 1.
+
+### 6.2 The look
+
+`install.sh --check --router-url <url> --image <reference> [--dir DIR] [--name NAME] [--volume NAME]` says what is so
+and changes nothing. It needs no terminal and works for every user.
+
+- It finds out by trying and never by the words of a message, which differ between systems. Each question to the
+  network, to Docker or to sudo ends after `serverCheckTimeoutS`; a Docker that left one open is asked nothing more. Of
+  `machine.env` and of the container's settings it takes the hub's address and nothing else.
+- Where systemd holds `docker.socket` open, one question starts a Docker that its owner stopped, with all its containers.
+  So systemd is asked first: `docker.socket` active and `docker.service` not is a Docker that does not run.
+- On stdout stands every key of this table, in this order, as `key=value` on a line of its own, empty where nothing is
+  known. A value has only letters, digits, spaces and `._()/+:@-`, and at most `serverTextMaxChars` characters; a longer
+  one loses its middle (` ... `), since an error names its cause at the end. So it cannot start a line, steer a terminal
+  or carry a command. A `name` has only letters, digits, `_` and `-`, at most `deviceNameMaxChars`, and an `address`
+  only letters, digits and `._:/-`: these two stand in a sentence of Lunafold's.
+- A reader starts at `check=1`, since a login may print text of its own. Without `check=1`, without `end=1`, or with a
+  value that this table does not allow, there was no answer. It skips a key that it does not know, and of a key that
+  comes twice it takes the first.
+
+| Key | Values | What it says |
+|---|---|---|
+| `check` | `1` | the first line, and the number of this table |
+| `os` | text | `uname -s` in small letters: `linux`, or something else |
+| `arch` | `amd64` \| `arm64` \| `other` | what the programs of this system run on; a 32 bit system is `other`, on a 64 bit processor too |
+| `system` | text | name and version in `/etc/os-release`, without `GNU/Linux`: `Ubuntu 24.04`, `Debian 13` |
+| `family` | `apt` \| `fedora` \| `amazon` \| `redhat` \| `suse` \| `arch` \| `alpine` \| `other` | how this system gets Docker (§6.4): `apt` where `apt-get` and `dpkg` are, else by `ID` in `/etc/os-release`, else by the first word of its `ID_LIKE` that names one |
+| `hostname` | name | the server's own name as a device name: up to the first dot, `-` for any other character, at most `deviceNameMaxChars` |
+| `cpus` | number | its processors |
+| `memory_mb` | number | its memory, in MiB |
+| `disk_free_mb` | number | what is free where Docker keeps its data, or will keep it, in MiB; the smaller of two disks where it keeps the images in `/var/lib/containerd`, as `DriverStatus` in `docker info` says and a new Docker does |
+| `root` | `yes` \| `sudo` \| `password` \| `no` | this user is root; or sudo works without a password; or sudo is there and does not; or there is none |
+| `docker` | `ok` \| `sudo` \| `refused` \| `stopped` \| `missing` \| `impossible` \| `snap` \| `rootless` \| `podman` \| `desktop` | Docker answers this user; or only through sudo; or neither; or it is there and does not run; or it is not there, and the command `docker` without `dockerd` is none; or it does not run and cannot, since the server is itself a container without CAP_SYS_ADMIN (`CapBnd` in `/proc/self/status`); or it is a snap; or runs without root; or the command is Podman's; or it is Docker Desktop |
+| `hub` | `yes` \| `no` \| `unknown` | the hub answers `/v1/health` with 200; or nothing answers, over plain http neither; or nobody can tell: only the secure connection fails, as with a wrong clock or without `ca-certificates`, or there is neither curl nor wget |
+| `registry` | `yes` \| `no` \| `unknown` | the same for the image's registry, where any HTTP answer of `https://<registry>/v2/` is a `yes` |
+| `clock_off_s` | number | how many seconds this clock is away from the `Date` of the hub's answer, taken over plain http where https failed |
+| `image` | `yes` \| `no` \| `unknown` | whether the image is here; `unknown` where Docker does not answer |
+| `container` | `running` \| `older` \| `stopped` \| `none` \| `unknown` | Lunafold's container runs, with this image or a newer version; or it runs with another image; or it is there and does not run, or is paused or starts again and again; or there is none |
+| `files` | `yes` \| `no` | whether `<dir>/machine.env` is there |
+| `volumes` | `yes` \| `no` \| `unknown` | whether one of its three volumes is there |
+| `version` | text | the version of the Lunafold that is here: the tag of its container's image |
+| `hub_there` | address | the hub of the Lunafold that is here: its address without `https://` |
+| `who` | `connecting` \| `asks` \| `connected` \| `refused` \| `expired` | what its runner says (§6.5); empty for an image that does not know the question |
+| `device` | text | its id in that hub, or the last one that it had |
+| `busy` | `yes` \| `no` | whether another add is at work here now (§6.1) |
+| `notes` | text | the notes of §6.3 that apply, with a space between them |
+| `outcome` | text | one outcome of §6.3 |
+| `end` | `1` | the last line |
+
+### 6.3 What follows from it
+
+The first row that applies is the outcome of the look. An outcome has one line, word for word as below, and some have a
+command, which stands alone on the line under it.
+
+- In a line `{hub}` and `{hub_there}` are addresses without `https://`, `{registry}` is the image's registry, `{disk}`
+  is `disk_free_mb` / 1024 rounded down, `{min}` is `serverDiskMinMb` / 1024, `{memory}` is `memory_mb` / 1024 rounded
+  up, `{reason}` is the `reason` of §6.1, and `{dir}`, `{container}` and `{volumes}` are this install's folder, container
+  and three volumes.
+- A command is written for a user who needs sudo. `sudo ` goes for root, and before `docker` where Docker answers this
+  user.
+- **Next** is what an add from a computer does (§6.7): `stop` ends it with status 1; `wait` looks again every
+  `addLookAgainMs` and goes on by itself, for at most `enrollmentCodeTtlMs`; `install` goes on with the install;
+  `sign-in` has nothing to install and goes on with the sign-ins. A word that this table does not have is no answer
+  (§6.2). A command stands there as `ssh -t <address> '<command>'`, for the terminal that the owner is at; a link stays a
+  link.
+- On the server's own console install.sh does the same in plain ASCII: `ok`, `!` (a note) or `x` before the line, folded
+  at blanks to 80 columns, and the command never folded. There `busy` reads along (§6.1), `connected` opens the sign-ins
+  with `--if-needed`, and `docker_by_hand` cannot wait: it ends after one more line, "Then paste the same line again. It
+  works until its hour is over."
+
+| Outcome | When | Line | Command | Next |
+|---|---|---|---|---|
+| `not_linux` | `os` is not `linux` | This is not a Linux server. Take one with Linux and a 64 bit x86 or ARM processor. | | stop |
+| `wrong_cpu` | `arch` is `other` | This system is not a 64 bit x86 or ARM one. Put a 64 bit system on the server, or take another server. | | stop |
+| `busy` | `busy` is `yes` | Another add is at work on this server. This one waits for it. | | wait |
+| `other_hub` | `hub_there` is another hub | This server belongs to another hub, {hub_there}. To move it to yours, run this on it first. It deletes the Lunafold there, with its files and sign-ins: | `sudo docker stop -t 30 {container}; sudo docker rm {container}; sudo docker volume rm -f {volumes}; rm {dir}/machine.env {dir}/compose.yaml` | stop |
+| `connected` | `container` is `running`, `who` is `connected`, `hub` is not `no`; in an install only without another code or API key than the one that is here, since a new start alone hands them over (`not_connected` then) | Lunafold runs here and is connected to your hub. | | sign-in |
+| `docker_impossible` | `docker` is `impossible` | Docker cannot run on this server: it is a container itself, without the rights for it. Take a server with a Linux system of its own. | | stop |
+| `docker_snap` | `docker` is `snap` | Docker is here as a snap, which cannot read Lunafold's settings. Add the server again after this, which removes the snap with its containers and volumes: | `sudo snap remove docker` | stop |
+| `docker_rootless` | `docker` is `rootless` | This user's Docker runs without root and can end when the user signs out. Add the server with another user, such as root. | | stop |
+| `docker_podman` | `docker` is `podman` | The docker command here is Podman's, which does not start Lunafold again after a restart. Remove the package podman-docker, then add the server again. | | stop |
+| `docker_desktop` | `docker` is `desktop` | Docker Desktop ends when its user signs out. Put Docker Engine on this server instead, then add it again: | https://docs.docker.com/engine/install/ | stop |
+| `no_root` | `docker` is `missing` or `stopped` and `root` is `no`, or `docker` is `refused` and `root` is not `password` | This user may not use Docker here and cannot become root. Add the server with root, or with a user who may use sudo. | | stop |
+| `clock_wrong` | `hub` or `registry` is not `yes`, and `clock_off_s` is over `serverClockOffMaxS` | This server's clock is wrong, so its secure connections fail. Set it with this, then add the server again: | `sudo timedatectl set-ntp true` | stop |
+| `no_hub` | `hub` is `no` | This server cannot reach your hub, {hub}. Let it open connections to port 443, then add it again. | | stop |
+| `no_registry` | `registry` is `no`, `image` is not `yes` | This server cannot reach {registry}, where Lunafold comes from. It needs an IPv4 address and port 443. | | stop |
+| `disk_full` | `disk_free_mb` is under `serverDiskMinMb`, `image` is not `yes`, `container` is not `older` | Only {disk} GB are free on this server, and Lunafold needs {min}. Free some space or take a bigger disk, then add it again. | | stop |
+| `other_user` | `container` is `running`, `older` or `stopped`, `files` is `no` | Another user of this server set up Lunafold here. Add the server with that user. | | stop |
+| `leftover` | `volumes` is `yes`, `container` is `none`, `files` is `no` | This server has the files and sign-ins of an earlier Lunafold, and nothing says of which hub. Add the server again after this, which deletes them: | `sudo docker volume rm -f {volumes}` | stop |
+| `docker_missing` | `docker` is `missing`, `family` is `apt` | Docker is missing. | | install |
+| `docker_by_hand` | `docker` is `missing`, another `family` | Docker is missing. This installs it: | the one of §6.4 | wait |
+| `docker_stopped` | `docker` is `stopped` | Docker is here but does not run. | | install |
+| `docker_password` | `docker` is `refused` | Docker is here. sudo asks for your password to use it. | | install |
+| `older` | `container` is `older` | Lunafold here is an older version. | | install |
+| `stopped` | `container` is `stopped` | Lunafold is here but does not run. | | install |
+| `not_connected` | `container` is `running`, or `files` is `yes` | Lunafold is here. This connects it to your hub. | | install |
+| `ready` | nothing of the above | Ready for Lunafold. | | install |
+
+A note stops nothing. It is told once, before an install:
+
+| Note | When | Line |
+|---|---|---|
+| `low_disk` | `disk_free_mb` is under `serverDiskLowMb`, `image` is not `yes`, `container` is not `older` | {disk} GB are free. That is enough to start, but little for big projects. |
+| `low_memory` | `memory_mb` is under `serverMemoryLowMb` | This server has {memory} GB of memory. Agents ask for 4. |
+| `sudo_password` | `root` is `password`, `docker` is `missing` or `stopped` | sudo on this server asks for your password. |
+
+A run that started to work ends with one of these. `no_root` ends it too, when sudo says no on the terminal:
+
+| Outcome | When | Line | Command |
+|---|---|---|---|
+| `done` | the container runs | Lunafold runs on this server. | |
+| `sudo_again` | sudo took the password and wants it again right after it (§6.1) | sudo on this server asks for the password each time, which this setup cannot answer. Add the server with root. | |
+| `docker_conflict` | §6.4 | Installing Docker would change other packages here, so nothing was installed. Install Docker yourself, then add the server again: | https://docs.docker.com/engine/install/ |
+| `docker_failed` | apt-get failed | Docker could not be installed: {reason}. Try it yourself, then add the server again: | `sudo apt-get install docker.io` |
+| `docker_dead` | Docker does not answer within `dockerStartWaitS` | Docker is installed but does not start. This shows why: | `sudo journalctl -u docker -n 20 --no-pager` |
+| `image_failed` | the image did not come | The download of Lunafold stopped: {reason}. Add the server again to go on. | |
+| `files_failed` | the folder or a file cannot be written | Lunafold cannot write its settings to {dir}: {reason}. Repair that, then add the server again. | |
+| `start_failed` | the container does not start, or does not run `dockerAgainS` later: `{reason}` is the last line of its log then | Lunafold did not start: {reason}. This shows more: | `sudo docker logs --tail 20 {container}` |
+| `refused` | §6.5 | This server was not let in. Make a new line on your phone to try again. | |
+| `expired` | §6.5 | The hour of this line is over. Make a new one on your phone. | |
+
+### 6.4 Docker on the server
+
+- Only with `--install-docker`, as root or through sudo, install.sh installs Docker or starts one that stands still. One
+  that answers it never touches. No user joins the `docker` group (D-338). Docker stays when Lunafold goes.
+- It installs with apt-get alone, and only the system's own packages: no script, key or repository from elsewhere. It
+  takes each of these that the system has, so a release that nobody tried yet works by the same rule:
+
+  | Package | When |
+  |---|---|
+  | `docker.io` | always |
+  | `ca-certificates` | where it is missing: Docker checks the registry's certificate with them. Named where it is here, apt-get would renew it, and stop where the owner holds it |
+  | `docker-cli` | where it is a package of its own: the command `docker` is in it then |
+  | `docker-compose-v2`, else `docker-compose` | where its version is 2 or later. Without it the container starts with `docker run` (§6) |
+  | `apparmor` | where the kernel uses AppArmor (`/sys/module/apparmor/parameters/enabled` is `Y`) and `apparmor_parser` is missing: Docker starts no container then |
+
+- On 2026-12-23 that gave, on amd64 and arm64, beside `ca-certificates`:
+
+  | System | Packages |
+  |---|---|
+  | Ubuntu 22.04, 24.04 and 26.04 | `docker.io` `docker-compose-v2` |
+  | Debian 12 | `docker.io` |
+  | Debian 13 | `docker.io` `docker-cli` `docker-compose` |
+
+- The order: when `docker-ce`, `docker-ce-cli`, `containerd.io` or `moby-engine` is there, nothing is installed
+  (`docker_conflict`). After an install of its own that was cut off, `dpkg --force-confold --configure -a` comes first.
+  Then `apt-get update` with `-o APT::Update::Error-Mode=any`, tried again for at most `aptWaitS` while another package
+  job holds the lists or the downloads. When it fails, the lists that are here are used, and its reason is told where
+  they do not do. Then the install with `-s`: when it would remove a package, nothing is installed (`docker_conflict`).
+  Then the install itself, with `-y`, `--no-install-recommends`, `-o Dpkg::Options::=--force-confold`,
+  `-o DPkg::Lock::Timeout=<aptWaitS>`, `DEBIAN_FRONTEND=noninteractive` and `NEEDRESTART_SUSPEND=1`, so that it asks
+  nothing and restarts no other service. What runs as root has the umask 022.
+- The start, also of a Docker that stands still, on every system: `systemctl enable --now --no-block docker`, since
+  Docker's unit has no limit for its start; or, where systemd does not run, `rc-update add docker default` where OpenRC
+  is and `service docker start`. Then `docker info` until it answers, for at most `dockerStartWaitS`; a question that it
+  leaves open counts with its `serverCheckTimeoutS`.
+- For `docker_by_hand` Lunafold shows the command that the system's own pages, or Docker's, give for Docker and its
+  start at every boot. The names are those of `ID` and `ID_LIKE` in `/etc/os-release`:
+
+  | Family | Names | Command |
+  |---|---|---|
+  | `fedora` | `fedora` | `sudo dnf install -y moby-engine && sudo systemctl enable --now docker` |
+  | `amazon` | `amzn` | `sudo yum install -y docker && sudo systemctl enable --now docker` |
+  | `redhat` | `rhel` `centos` `rocky` `almalinux` `ol` | `sudo dnf install -y dnf-plugins-core && sudo dnf config-manager --add-repo https://download.docker.com/linux/rhel/docker-ce.repo && sudo dnf install -y docker-ce && sudo systemctl enable --now docker` |
+  | `suse` | `suse` `opensuse` `sles` | `sudo zypper --non-interactive install docker && sudo systemctl enable --now docker` |
+  | `arch` | `arch` | `sudo pacman -S --noconfirm docker && sudo systemctl enable --now docker` |
+  | `alpine` | `alpine` | `sudo setup-apkrepos -o; sudo apk add docker && sudo rc-update add docker default && sudo rc-service docker start` |
+  | `other` | any other | https://docs.docker.com/engine/install/ |
+
+  Alpine has Docker in its community repository, which a new system has switched off: `setup-apkrepos -o` switches it on.
+  Before Alpine 3.20 it does not know `-o`, so what follows it runs in any case.
+
+### 6.5 The word on the server
+
+The runner keeps its claim (auth.md §3.1) in `/data/state/claim`, and in `/data/state/who` how far it came and with
+which code, as its SHA-256. `docker exec <container> lunafold runner who` tells it: `state=`, `word=` and `device=`, a
+line each, empty where there is nothing to say. Status 0, or 1 before there is anything. An image from before answers
+with status 2 and starts nothing.
+
+| `state` | While |
+|---|---|
+| `connecting` | the hub has given no final answer yet |
+| `asks` | the hub waits for the owner's answer. Only now there is a `word`, the hub's |
+| `connected` | the hub let this server in |
+| `refused` | the owner said no, or the hub has a server already, or it does not know this one any more |
+| `expired` | the hour of the code is over |
+
+- The answer is about the code that this container was started with. While `who` is still about another one, as right
+  after a start with a new line, the state is `connecting`.
+- `device` is this server's id in the hub, or the last one that it had, whatever the state. A server without one was
+  never let in.
+- The hub answers a no and the end of the hour with the same `401`. `expired` is that answer after `asks`, once the time
+  in its `Date` header is past `expiresAt`; any other is `refused`. The server's own clock decides only for a hub that
+  sends no `Date`.
+- install.sh asks every `enrollAskIntervalMs`, for as long as the code can live (`enrollmentCodeTtlMs`). In `asks` the
+  word stands alone on the console's last line, and nothing comes after it until the owner has answered, but another
+  word. With an image from before, install.sh goes on without a word.
+- After `setupOwnMachineOnlineMs` without a word one note says so, and the wait goes on: "Lunafold runs here but does not
+  reach your hub yet. This shows why:", with `sudo docker logs --tail 20 {container}`.
+- After `connected` the sign-ins open. After `refused` and `expired` there is one line, and what a pasted line made on
+  this server goes again: the container, the volumes, `machine.env` and `compose.yaml`, and the folder where nothing else
+  is in it. Before it makes them it notes them in `<dir>/install.lock/made`, so the line that is pasted again after a
+  console closed knows them too. The note goes once the hub let the server in. A server with a `device` loses nothing,
+  and Docker and the image stay.
+- When the console closes, the container waits on, and the owner's yes counts all the same. The runner of a server that
+  was refused stays up and asks the hub nothing more, also after a restart, until it is started with another code.
+
+### 6.6 The line for a server without SSH
+
+The router makes it with `pastedLine` (contracts/ts/src/server-add.ts) from its own release version, its address, the
+code (auth.md §3.1, `via: "line"`), `LUNAFOLD_MACHINE_IMAGE` and `LUNAFOLD_INSTALL_SHA256` (config.md §4). A router that
+lacks one of them, or that is no release, offers no line. This is its form:
+
+`LUNAFOLD_ENROLL_CODE=lfe_… sh -c 'c=$LUNAFOLD_ENROLL_CODE; unset LUNAFOLD_ENROLL_CODE; f=$(mktemp) && u=https://raw.githubusercontent.com/hazemdawahi/lunafold/v<version>/deploy/install.sh && { curl -fsSL "$u" -o "$f" || wget -qO "$f" "$u"; } 2>/dev/null; if [ "$(sha256sum "$f" | cut -d" " -f1)" = "<sha256>" ]; then trap : 1 2; LUNAFOLD_ENROLL_CODE=$c sh "$f" --router-url https://<host> --image "<reference>" --install-docker; else echo "x   install.sh did not arrive whole. This server needs curl and the internet." >&2; fi; rm -f "$f"'`
+
+- The code stands in the environment and not in the arguments, so no list of processes shows it, and of what the line
+  starts only install.sh gets it.
+- `sh -c` runs it, since the owner's own shell can be fish, which has no `f=…`. With `trap : 1 2` the downloaded file goes
+  also after Ctrl-C and when the console closes.
+- The agreement (§6.8) stands above the line on the phone, so the line has `--install-docker` and asks nothing about it.
+- The line can be pasted again while its hour lasts: the look finds what is there, and the same runner with the same
+  code has the same word.
+
+### 6.7 The add from a computer
+
+`npx lunafold add <[user@]host>` adds the server; `lunafold add` is the same command and only starts it. **Not switched
+on:** `setup/src/add/`, `lunafold add --hub` and `lunafold add --code` are there, and no command line calls them yet.
+
+1. `lunafold add --hub`: what the hub has now.
+2. One SSH connection, and the look over it (§6.2), with the install.sh of add's own package.
+3. One line, `<name>: <system>, <cpus> CPUs, <memory> GB memory.` An outcome that goes on stands behind it in the same
+   line, any other on lines of its own. Then what §6.3 says is next.
+4. The agreement (§6.8), only where Docker is installed or started.
+5. `lunafold add --code`, only while the hub has no server.
+6. The install: `KEY=VALUE` lines and the script go through ssh's stdin as in §6, with `--env-stdin --report`, and
+   `--install-docker` after the agreement.
+7. It waits until the hub shows the server `ready`, as setup does (D-339), and the server says so too.
+8. The sign-in of each agent that is on (`agentsOn`, contracts/ts/src/agent-profiles.ts), one after the other: `lunafold
+   agent login <agent> --on <address> --if-needed`. Only with `--key` the server gets an API key instead, and no sign-in
+   opens. A `claude setup-token` token is refused as in §6.
+
+- **No saved progress.** Every run looks again and does the first thing that is missing. Where nothing is missing it
+  says so in one line and asks nothing. Of a server it records what `init` records (`machine`, `own` and
+  `done.machineSecrets` in setup's state), so that an update, `--recover` and uninstall know it.
+- **The status** is 0 once the hub shows the server, also when a sign-in is left to do, which the last line then names;
+  1 where the add stopped; 2 for wrong arguments; 130 after Ctrl-C.
+- **The name** is `--name`, else the address's own name, else, for an IP address, the look's `hostname`.
+- **The address** has the form of `ServerAddress` (schema files-api.json) and stands after `--`, so that ssh never reads
+  it as an option. Another port, a key or a jump host comes from the owner's ssh configuration.
+- **Is the hub's server this one?** By `device`. Where nothing there can tell it (`device` and `who` are empty), by the
+  address in that record, or because `hub_there` is this hub. When it is another one the add ends before anything changes
+  (`server_there`). What the hub shows wins over `who`: a server that the hub does not have is not connected. A Lunafold
+  that runs, is not known yet and says `connecting` or nothing has only just started: it is looked at up to
+  `addReconnectMax` times more before anything is done to it.
+- **After an install the server has to say so too**, since the hub can show another one that was quicker: `who` is
+  `connected`, and `device` is the id of the hub's server. When it says something else, such as `refused` because
+  somebody else's code ended this one, the add looks again from the start, at most `addReconnectMax` times. An empty
+  `who` counts as a yes. Behind a password for sudo the add compares the `device` that the install told (§6.1).
+- **One SSH connection.** The first call opens it, with `ControlMaster=auto`, `ControlPersist` of `addShareIdleMs` and an
+  absolute `ControlPath` below `~/.lunafold/ssh` (0700). It asks nothing (`BatchMode=yes`), so the screen can go on.
+  Only after `Permission denied`, or where ssh ends without a word, as behind a jump host, it is made once more at a
+  terminal, and ssh may ask there for a password or a passphrase. Each later call has `BatchMode=yes`. ssh adds 17
+  characters to that path while it makes the socket: where it gets too long for the system, each call has a connection
+  of its own, and none can ask.
+- **What each call has:** `-a -k -x`, `ClearAllForwardings=yes`, `RemoteCommand=none`, `StrictHostKeyChecking=accept-new`,
+  `ConnectTimeout` and `ServerAliveInterval` of `addConnectTimeoutMs`, `ServerAliveCountMax` of `addReconnectMax`,
+  `LogLevel=ERROR`, and `EscapeChar=none`, without which a password for sudo that starts with `~` does not arrive. So the
+  server gets no agent, key or port of this computer, a new server's key is saved without a question, and a changed one
+  ends the add (`other_key`). Where the owner's own configuration says `StrictHostKeyChecking yes`, that counts: an
+  unknown key ends the add (`no_ssh`). The connection is closed at every end.
+- **Docker by hand.** The command that `docker_by_hand` shows installs Docker first and starts it a moment later, so after
+  it a `docker_stopped` gets `dockerStartWaitS` before the agreement asks.
+- **Lost in the middle.** `add` tries `addReconnectMax` times to reach the server again, `addLookAgainMs` apart. Reached
+  again, it sends the same install, which tells the lines of the one that is at work (§6.1). Else it ends with `lost`. An
+  install that ends without an `outcome=` counts as lost too. One call of an install lasts at most `aptWaitS`, then the
+  next one follows it, and a call that ran into its limit counts for two tries. `step=look` is no work that goes on there.
+- **A password for sudo.** A plain call puts install.sh and the `KEY=VALUE` lines into `<dir>` (`install.sh` and
+  `install.env`, 0600). Then this runs with `ssh -tt` on the owner's terminal, through `sh -c`: `{ rm -f
+  <dir>/install.env; sh <dir>/install.sh --image <reference> --env-stdin --report …; } < <dir>/install.env`. So the file
+  with the code is gone before anything is asked. From `step=password` to the next `step=` everything goes to the
+  terminal as it comes, without escape codes. When this connection is lost the work ends with it, and the add with
+  `half_way`.
+- **A stream that was cut off runs nothing:** install.sh only defines itself then (`LUNAFOLD_INSTALL_DEFER`, §6), and the
+  one line that starts it comes last, in `{ …; }`.
+- What a server says reaches the screen only through §6.2 and as `{reason}`, which the add too cuts to the characters of
+  §6.2, with `--verbose` also as the `> ` lines of §6.1 without control characters. It never becomes part of a command. An
+  answer to the look has `addLookTimeoutMs` to come, and `add` keeps at most `addReplyMaxBytes` of it.
+
+The npm package holds no token, so it asks the program that `init` installed. `lunafold add --hub` prints an
+`AddHubAnswer`, and `lunafold add --code --name <name> --address <address>` the hub's `EnrollmentCodeResponse`
+(files-api.md §12): one JSON object on stdout, status 0. When they cannot, it is an `AddFailure` and status 1: what is
+not JSON, such as the page of a hotel's network or Cloudflare's own, is no answer of the hub (`no_hub`); a `401` is
+`not_set_up`, since the owner removed this computer; and a `403` is `hub_too_old`. With wrong arguments, or with a
+terminal as stdout, one line on stderr says so, stdout stays empty and the status is 2: so no code ever stands on a
+screen, and none goes into a log. The help lists neither.
+
+An add ends with one of these where no outcome of §6.3 says more. `{name}` is the server's name, `{address}` what the
+owner typed, `{host}` what `ssh -G` names for it (`[host]:port` for another port than 22), and `{server}` the server
+that the hub has. `{env}`, `{maker}` and `{prefix}` are the variable, the maker and the first letters of the agent's API
+key (contracts/ts/src/agent-profiles.ts):
+
+| Stop | When | Line | Command |
+|---|---|---|---|
+| `not_set_up` | no installed program, or it answers `not_set_up` | This computer is not connected to a hub yet. Run this first: | `npx lunafold init` |
+| `old_program` | the installed program does not know `add --hub` | Lunafold on this computer is an older version. Run this, then add the server again: | `npx lunafold init` |
+| `hub_too_old` | `hub_too_old`: the hub's status has no `connects` | Your hub is an older version. Run this, then add the server again: | `npx lunafold init` |
+| `hub_away` | `no_hub`: the hub does not answer this computer | This computer cannot reach your hub. Check its internet, then add the server again. | |
+| `hub_refused` | the hub's own code | Your hub did not take this server: {reason}. | |
+| `server_there` | `server_there`, or the hub has another server, also one that was quicker | Your hub has a server already, {server}, and takes one for now. Remove it on your phone to add this one. | |
+| `key_lost` | the hub's server is this one, and the look finds no volume or no Docker here, or its `who` is `refused` or `expired` | Your hub knows {server}, but this server lost its key. Remove {server} on your phone, then add it again. | |
+| `no_ssh` | ssh ends with 255 before the look, or before the install began a step | This computer cannot connect to {address}. When this works, add the server again: | `ssh {address}` |
+| `other_key` | the server's key is not the one that this computer knows | {address} shows another key than last time. If you made this server new, run this, then add it again: | `ssh-keygen -R '{host}'` |
+| `no_answer` | no answer to the look (§6.2), or an install that ends without a step | {address} answers, but not as a server does. This must print Linux: | `ssh {address} uname` |
+| `lost` | the connection does not come back | The connection to {name} was lost. The setup goes on there. Add the server again to see how it ended. | |
+| `not_online` | the hub does not show the server within `setupOwnMachineOnlineMs` | {name} is set up, but your hub does not show it yet. This shows why: | `ssh -t {address} 'sudo docker logs --tail 20 {container}'` |
+| `not_agreed` | the owner did not agree | Nothing changed on {name}. | |
+| `needs_yes` | nobody can answer, and there is no `--yes` | This needs your yes, and there is no terminal to say it on. Add --yes to the command. | |
+| `setup_running` | another setup holds setup's lock on this computer | Another setup is at work in another window. Let it finish, then add the server again. | |
+| `no_password` | `root` is `password`, Docker does not answer this user, and there is no terminal | sudo on {name} asks for a password, and there is no terminal to type it on. Run this in a terminal, or add the server with root. | |
+| `half_way` | an install on the owner's terminal ended without an `outcome=`, or a server was `addReconnectMax` times not as the look had said | The setup on {name} stopped half way. Add the server again to go on from there. | |
+| `waited_long` | `enrollmentCodeTtlMs` went by while this computer was awake: for Docker by hand, for another add, or for this install | This add waited an hour for {name} and ends here. Add the server again to go on from there. | |
+| `no_key` | `--key`, no key in the environment and no terminal | There is no key in {env}, and no terminal to paste one on. Set {env}, then add the server again. | |
+| `bad_key` | `--key`, and the environment has something else than an API key | {env} is not an API key from {maker}, which starts with {prefix}. Lunafold takes no token of a sign-in. | |
+| `failed_here` | something on this computer failed, such as a file that cannot be read | This computer could not go on: {reason}. Repair that, then add the server again. | |
+
+After Ctrl-C the last line says what is so on the server then:
+
+| Ctrl-C came | Line |
+|---|---|
+| before the install | Stopped. Nothing changed on {name}. The same command starts again. |
+| during it | Stopped here. What has begun on {name} goes on there. The same command shows how it ended. |
+| after it | Stopped. Lunafold runs on {name} and connects to your hub by itself. The same command goes on from there. |
+| once the hub shows the server | Stopped. {name} is connected to your hub. The same command opens the sign-in that is left. |
+
+### 6.8 The agreement
+
+One sentence of at most `agreementWordsMax` words stands before the first change of the server itself, and only there:
+Docker is installed, or a Docker that stands still is started. Where only Lunafold's own folder, container and volumes
+come, nobody is asked. `agreement` (contracts/ts/src/server-add.ts) makes it for setup and for the web app from the
+parts that apply: "Lunafold sets up Docker on build-box. Your provider bills this server." The bill is left out for an
+address in a private network, taken from the host that `ssh -G` names for an alias. `?` shows every change, a line each.
+At a terminal Enter agrees; `--yes` agrees without one.
 
 ## 7. A server's GPU (`deploy/gpu.sh`, `deploy/gpu-check.py`)
 

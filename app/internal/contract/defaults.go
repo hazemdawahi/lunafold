@@ -265,6 +265,35 @@ const (
 	AgentAuthCheckIntervalMs = 3600000
 	AgentAuthCheckTimeoutMs  = 60000
 
+	// Added by adding a server (DECISIONS.md §63).
+	EnrollmentCodesOpenMax = 5
+	EnrollAskIntervalMs    = 3000
+	AddQuietMs             = 1800000
+	AddListedMs            = 604800000
+	AgreementWordsMax      = 40
+	ServerDiskMinMb        = 8192
+	ServerDiskLowMb        = 15360
+	ServerMemoryLowMb      = 3072
+	ServerCheckTimeoutS    = 10
+	ServerClockOffMaxS     = 300
+	ServerTextMaxChars     = 160
+	DockerStartWaitS       = 60
+	DockerAgainS           = 2
+	AptWaitS               = 900
+	AptAgainS              = 5
+	InstallFollowS         = 1
+	InstallLockTries       = 10
+	SudoAgainS             = 60
+	AddConnectTimeoutMs    = 15000
+	AddReconnectMax        = 3
+	AddShareIdleMs         = 600000
+	AddLookTimeoutMs       = 90000
+	AddLookAgainMs         = 5000
+	AddReplyMaxBytes       = 65536
+	AddLineMaxChars        = 1024
+	AddErrorsMaxBytes      = 4096
+	AddCallEndMs           = 2000
+
 	// Added by notifications (DECISIONS.md §40).
 	NotifyDelayMs          = 6000
 	NotifyTouchedMs        = 120000
@@ -661,6 +690,34 @@ var Defaults = map[string]any{
 	"agentLoginWarnBeforeDays":  int64(AgentLoginWarnBeforeDays),
 	"agentAuthCheckIntervalMs":  int64(AgentAuthCheckIntervalMs),
 	"agentAuthCheckTimeoutMs":   int64(AgentAuthCheckTimeoutMs),
+
+	"enrollmentCodesOpenMax": int64(EnrollmentCodesOpenMax),
+	"enrollAskIntervalMs":    int64(EnrollAskIntervalMs),
+	"addQuietMs":             int64(AddQuietMs),
+	"addListedMs":            int64(AddListedMs),
+	"agreementWordsMax":      int64(AgreementWordsMax),
+	"serverDiskMinMb":        int64(ServerDiskMinMb),
+	"serverDiskLowMb":        int64(ServerDiskLowMb),
+	"serverMemoryLowMb":      int64(ServerMemoryLowMb),
+	"serverCheckTimeoutS":    int64(ServerCheckTimeoutS),
+	"serverClockOffMaxS":     int64(ServerClockOffMaxS),
+	"serverTextMaxChars":     int64(ServerTextMaxChars),
+	"dockerStartWaitS":       int64(DockerStartWaitS),
+	"dockerAgainS":           int64(DockerAgainS),
+	"aptWaitS":               int64(AptWaitS),
+	"aptAgainS":              int64(AptAgainS),
+	"installFollowS":         int64(InstallFollowS),
+	"installLockTries":       int64(InstallLockTries),
+	"sudoAgainS":             int64(SudoAgainS),
+	"addConnectTimeoutMs":    int64(AddConnectTimeoutMs),
+	"addReconnectMax":        int64(AddReconnectMax),
+	"addShareIdleMs":         int64(AddShareIdleMs),
+	"addLookTimeoutMs":       int64(AddLookTimeoutMs),
+	"addLookAgainMs":         int64(AddLookAgainMs),
+	"addReplyMaxBytes":       int64(AddReplyMaxBytes),
+	"addLineMaxChars":        int64(AddLineMaxChars),
+	"addErrorsMaxBytes":      int64(AddErrorsMaxBytes),
+	"addCallEndMs":           int64(AddCallEndMs),
 
 	"notifyDelayMs":           int64(NotifyDelayMs),
 	"notifyTouchedMs":         int64(NotifyTouchedMs),

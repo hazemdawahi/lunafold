@@ -67,10 +67,10 @@ const (
 //	K3  (fixed, D-339) Setup said "Own machine installed." without asking the router: it now waits until the router
 //	    shows the machine online, and else says what is wrong and the one thing to do.
 //	K4  A server without Docker gets a link and no offer to install it, and only at the last step of `init`.
-//	K5  install.sh writes its files before it pulls the image, so a pull that fails leaves them behind, and setup's
-//	    hint for it ("Fix the problem shown above") names nothing a stranger can do.
+//	K5  Setup's hint for an image that cannot be pulled ("Fix the problem shown above") names nothing a stranger can do.
+//	    (Its other half is fixed, D-625: install.sh pulls before it writes, so a pull that fails leaves nothing behind.)
 //	K6  Uninstall leaves the pulled images and the empty directory on the server, and the device in the router.
-const knownFaults = "K4 no Docker gets a link and no offer, K5 a failed pull leaves the installer's files, K6 uninstall leaves the images, " +
+const knownFaults = "K4 no Docker gets a link and no offer, K5 a failed pull has no hint of its own, K6 uninstall leaves the images, " +
 	"the directory and the device (see the top of ownserver_test.go)"
 
 // The answers to setup's question about Claude's sign-in: an API key, or Enter for the owner's Claude plan (D-355).
@@ -686,16 +686,15 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 			res := w.setup(t, mac, missing, code, answerAPIKey, "init", "--machine", "own", "--own-host", owner)
 			t.Logf("setup printed:\n%s", res.Out)
 			wantSSHFailure(t, res, fmt.Sprintf(msgSSHFailed, owner, 1), hintSSHFailed, "not found")
-			// K5: install.sh writes its two files before it pulls, so they are there, and no container is.
-			if got := w.mustConsole(t, w.server, "owner", "ls ~/.lunafold | tr '\\n' ' '; docker ps -aq | wc -l"); got != "compose.yaml machine.env 0" {
-				t.Errorf("after a failed pull the server has %q, want the two files and no container", got)
+			// install.sh pulls before it writes anything (D-625), so the server is as it was.
+			if got := w.mustConsole(t, w.server, "owner", "test ! -e ~/.lunafold; echo $?; docker ps -aq | wc -l"); got != "0\n0" {
+				t.Errorf("after a failed pull the server has %q, want no folder and no container", got)
 			}
 			// The run after it, with a release whose image exists. The hint says "it continues from here", and this
 			// test does not show all of that: real setup has lost the first run's code and admin token, so its next run
 			// is a recovery with new tokens (setup/test/e2e/variants.test.ts has that run). Here the run keeps the admin
 			// token, as a recovery run has one, and setup's own router client mints the new code. What is shown is the
-			// server's side: install.sh puts the new code in place of the one the failed run left, and the machine
-			// comes online.
+			// server's side: nothing of the failed run is there, and the machine comes online with the new code.
 			res = w.setup(t, mac, first, nil, answerAPIKey, "init", "--machine", "own", "--own-host", owner)
 			wantOK(t, res, msgInstalled)
 			if got := w.mustConsole(t, w.server, "owner", "grep -c '^LUNAFOLD_ENROLL_CODE=lfe_' ~/.lunafold/machine.env; grep -c '^LUNAFOLD_ENROLL_CODE="+code.Code+"$' ~/.lunafold/machine.env; true"); got != "1\n0" {
@@ -712,7 +711,9 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 			if now := w.machine(t); now.State != "ready" || now.DeviceID != m.DeviceID {
 				t.Errorf("after a failed update the router's machine is %+v, want it ready as before", now)
 			}
-			t.Logf("after the failed update compose.yaml names: %s", w.mustConsole(t, w.server, "owner", "grep 'image:' ~/.lunafold/compose.yaml"))
+			if got := w.mustConsole(t, w.server, "owner", "grep 'image:' ~/.lunafold/compose.yaml"); got != "image: "+first.image {
+				t.Errorf("after a failed update compose.yaml names %q, want %s", got, first.image)
+			}
 		})
 	})
 

@@ -1,0 +1,4 @@
+#!/bin/sh
+# sha256sum FILE, which a Mac may not have.
+. "${0%/*}/stand-in"
+sha256sum "$1" 2> /dev/null || shasum -a 256 "$1"

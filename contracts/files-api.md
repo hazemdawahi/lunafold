@@ -80,8 +80,9 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `POST /v1/sessions/{id}/agent-mode` | owner (a mode that approves by itself, for a session a laptop runs: web step-up within `stepUpApproveMaxAgeMs`, or the owner's yes) | 10.9 |
 | `POST /share-target` | none | 11.4 |
 | `GET /v1/devices`, `POST /v1/devices`, `PATCH /v1/devices/{id}`, `DELETE /v1/devices/{id}`, `POST /v1/devices/{id}/rotate-token` | GET owner, device; POST admin; rotate: that device, or admin for a machine device (never web); PATCH owner; DELETE owner (web: step-up) | 12 |
-| `POST /v1/enrollment-codes` | admin | 12 |
+| `POST /v1/enrollment-codes` | admin; for a new server also laptop and web (step-up) (auth.md §3.1; not switched on) | 12 |
 | `POST /v1/enroll` | code | 12 |
+| `POST /v1/adds/{id}/answer`, `DELETE /v1/adds/{id}` (not switched on) | answer: web (a yes: step-up); DELETE owner | 12 |
 | `PUT /v1/devices/{id}/start-key`, `GET /v1/devices/{id}/start-key`, `DELETE /v1/devices/{id}/start-key` | PUT admin; GET owner, laptop; DELETE owner (web: step-up) | power.md §8.5 |
 | `GET /v1/values`, `PUT /v1/values/files` | GET owner, laptop; PUT laptop | values.md §4.3 |
 | `GET /v1/values/mine`, `GET /v1/values/mine/copy` | machine | values.md §6.1 |
@@ -157,9 +158,9 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 | `parent_not_dir` | 409 | no | an ancestor of the path is a file or symlink, also with `autoParents` (state.md §5.4) | `{path, blockingPath}` |
 | `not_git_authority` | 409 | no | change to `.git/` refs, `HEAD`, `index` or `packed-refs` by a device that is not the worktree's git authority (state.md §11) | `{path, authorityDeviceId}` |
 | `input_closed` | 409 | no | the permission or elicitation was closed by a lease change (modes.md §7) | `{requestId}` |
-| `already_exists` | 409 | no | target exists (space `davName`, MKCOL) | `{path?}` |
+| `already_exists` | 409 | no | target exists (space `davName`, MKCOL), or the router has a server and takes no new one (§12) | `{path?}`; `{name}`: the server that is there |
 | `already_bootstrapped` | 409 | no | `POST /v1/bootstrap` after success | — |
-| `already_resolved` | 409 | no | permission/elicitation/guard already answered | `{resolvedBy?}` |
+| `already_resolved` | 409 | no | permission/elicitation/guard, or a new server's word, already answered | `{resolvedBy?}` |
 | `invalid_state` | 409 | no | action not allowed in the current state | `{state}` |
 | `open_in_terminal` | 409 | no | session attached to an unwrapped (or non-injecting) terminal | `{deviceId}` |
 | `folder_moved` | 409 | no | the session's folder was renamed or moved, so its agent would start in an empty folder (state.md §17.4) | `{projectId, from, to}`: the session's project, and the former and present root of the folder that moved, which is the project's or that of a folder in it |
@@ -173,7 +174,7 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 | `machine_lease_conflict` | 409 | yes | someone else holds the Fly machine lease | — |
 | `feed_expired` | 410 | no | `since` older than the retained log | `{oldestSeq}` |
 | `events_purged` | 410 | no | events older than `sessionEventRetentionDays` | `{oldestSeq}` |
-| `expired` | 410 | no | guard confirmation or session request expired | — |
+| `expired` | 410 | no | guard confirmation, session request or a new server's code expired | — |
 | `precondition_failed` | 412 | no | `If-Match`/`If-None-Match`/`If` header false | — |
 | `too_large` | 413 | no | a size or count cap was exceeded | `{limitName, limit, actual?}` |
 | `zip_too_large` | 413 | no | zip over `zipMaxEntries` or `zipMaxChunkReads` | `{limitName, limit, actual}` |
@@ -237,7 +238,8 @@ the kept ref; or a session transcript diverged into a conflict branch, handoff.m
 `agent_auth_failed`, `protected_change_pending` (a protected-path change
 waits for review on a laptop, state.md §10.4), `project_file_contains_secret` (`.mcp.json`, `.git/config` or a
 similar project file holds a credential, state.md §10.3; names only, the file still syncs), `security_event` (router: a passkey, app password, admin
-token or device token was created, approved or rotated, or a start key added or removed, auth.md §11; a browser got a
+token or device token was created, approved or rotated, or a start key added or removed, auth.md §11; a code for a new
+server was made, its word answered, or the server came in, auth.md §3.1; a browser got a
 push address, details `{event: "push_address_added", pushId}`, push.md §6; or details `{event: "machine_image_mismatch",
 expected, actual}`: a runner `hello` reported a `ProviderStatus.image` other than `LUNAFOLD_MACHINE_IMAGE`, config.md
 §4; or `{event: "seal_key_changed", deviceId}`: a machine came with another seal key, values.md §3.2),
@@ -770,8 +772,9 @@ Worker answers `303` to `/#/share?error=no_service_worker` without reading the b
 `Device` = `{ "deviceId", "kind": "laptop"|"machine", "name", "primary": bool, "createdAt", "lastSeenAt": int|null,
 "presence": "online"|"sleeping"|"offline", "appVersion": string|null, "os": string|null, "arch": string|null,
 "agents": [AgentAuthStatus], "claudeCodeVersion": string|null, "revokedAt": int|null, "sealKey"?: string, "hardware"?:
-Hardware, "diskFreeBytes"?: int }`; `sealKey` is the public half of a machine's seal key (values.md §3), absent for a
-device that has none.
+Hardware, "diskFreeBytes"?: int, "addedBy"?: deviceId }`; `sealKey` is the public half of a machine's seal key
+(values.md §3), absent for a device that has none. `addedBy` is the computer that let a server in, also after that
+computer was removed (auth.md §3.1; not switched on).
 
 `hardware` and `diskFreeBytes` are what the device said of itself in its last `device.status` (stream.md §7.6, D-611).
 The router checks each field by itself: a wrong one, or a number over its limit, is left out and costs neither the others
@@ -798,8 +801,10 @@ an agent's check is none either. So on an open page `lastSeenAt` says something 
 | `PATCH /v1/devices/{id}` | `{ "name"? }` | `200 Device` |
 | `DELETE /v1/devices/{id}` | — | `204`; tokens revoked (from then on they answer `401 unauthorized {reason: "revoked"}`), socket closed `4401`, its leases cleared (`lease.lost {device_revoked}` is not deliverable; the next grant fences it, and waits until the lease's time ran out, modes.md §5.6), its start key forgotten (power.md §8.2), its sealed copies and the yeses that name only it deleted (values.md §3.4) |
 | `POST /v1/devices/{id}/rotate-token` | — | `200 { "token" }`: a pending new token. The old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; a second rotation before that replaces the pending token. Callers: the device itself (the runner rotates its own token, auth.md §11), or an admin token for a machine device (setup's recovery, which then writes the Fly secret `LUNAFOLD_MACHINE_TOKEN`, auth.md §6); never a web session (SEC-3). Router adds status warning `security_event`. |
-| `POST /v1/enrollment-codes` | `{ "kind": "machine", "name" }` | `201 { "code": "lfe_…", "expiresAt" }` |
-| `POST /v1/enroll` | `{ "code", "appVersion" (≤ 64 chars), "os": "darwin"\|"linux", "arch": "arm64"\|"amd64" }` | `201 { "deploymentId", "device": Device, "token" }`; a string that is not a valid code → `401 code_invalid`; a `code` that is not a string or another invalid field → `422 invalid_request`. A machine code while an unrevoked machine device exists re-tokens that device, revokes its other tokens, forgets its start key (power.md §8.2) and closes its open connection with `4401` (one machine device per deployment): the computer that enrolls takes its place, and the one that had it stops for good (modes.md §5.5). Only a code of `device.copied` (auth.md §3, D-403) makes another machine device and leaves the first one as it is |
+| `POST /v1/enrollment-codes` | `{ "kind": "machine", "name" }`. For a new server (auth.md §3.1; not switched on) `{ "kind": "machine", "for": "new", "via": "ssh", "name", "address" }` from a computer, or `{ "kind": "machine", "for": "new", "via": "line", "name"? }` from the web app | `201 { "code": "lfe_…", "expiresAt" }`. For a new server also `"addId"`, and for a line `"command"`: the whole line to paste (machine.md §6.6), shown this once. `409 already_exists {name}` while the router has a server; `409 invalid_state {state: "no_line"}` for a line while §14.1's `connects` has no `line` |
+| `POST /v1/enroll` | `{ "code", "appVersion" (≤ 64 chars), "os": "darwin"\|"linux", "arch": "arm64"\|"amd64", "claim"?, "hostname"? }` (the last two: auth.md §3.1; not switched on, and a router from before ignores them) | `201 { "deploymentId", "device": Device, "token" }`; for a line `202 { "waiting": true, "word", "retryAfterMs", "expiresAt" }` until the owner has answered; a code for a new server while the router has another → `409 already_exists {name}`; a string that is not a valid code → `401 code_invalid`; a `code` that is not a string or another invalid field → `422 invalid_request`. A machine code while an unrevoked machine device exists re-tokens that device, revokes its other tokens, forgets its start key (power.md §8.2) and closes its open connection with `4401` (one machine device per deployment): the computer that enrolls takes its place, and the one that had it stops for good (modes.md §5.5). Only a code of `device.copied` (auth.md §3, D-403) makes another machine device and leaves the first one as it is |
+| `POST /v1/adds/{id}/answer` (not switched on) | `{ "yes": bool }` (web; a yes: step-up) | `204`; `409 invalid_state {state}` while no server asks; `409 already_resolved`; `410 expired` once the code has ended; a yes while the router has a server → `409 already_exists {name}`; `404 not_found` |
+| `DELETE /v1/adds/{id}` (not switched on) | — | `204`: the add leaves the list and its code ends; a server that was let in stays among the devices; `404 not_found` |
 
 On a computer, `lunafold machines [--json]` (A3, D-613) lists them with the laptop's device token, from
 `GET /v1/status` and `GET /v1/sessions`. One line for each device that is not removed
@@ -866,7 +871,8 @@ Fly machine through the provider; the runner's SIGTERM handling turns running tu
 "caps": Caps (config.md §8), "devices": [Device], "machine": MachineStatus, "spaces": [Space], "sync": { "namespaces":
 [ { "namespace", "headSeq", "trackedFiles", "totalBytes" } ] }, "guards": [GuardConfirmation] (pending),
 "sessions": { "total", "running", "awaitingPermission", "paused", "error" }, "warnings": [Warning], "ownerYes"?: { "at":
-int, "modes": { <agent kind>: [mode id] }, "refusedBy"?: [deviceId] } }`. Pushed to viewers as `status.changed`.
+int, "modes": { <agent kind>: [mode id] }, "refusedBy"?: [deviceId] }, "connects"?: [string], "adds"?: [ServerAdd] }`.
+Pushed to viewers as `status.changed`.
 `ownerYes` is there while the owner's yes stands (auth.md §4.5); `refusedBy` names the devices that answered
 `mode_not_allowed` to one of its modes since it was given and took none after: there the two modes are not on.
 
@@ -876,6 +882,16 @@ ones go (`LUNAFOLD_STORAGE`), `usedBytes` what §3.3 counts against `storageBudg
 deployment's own storage is copied to its bucket (state.md §2.4) and goes when the bucket has everything; `totalBytes`
 is its size when the move began, so `copiedBytes` can end a little below it. When the bucket refuses later and the own
 storage takes what comes, there is no `move`: `cleanup_failing` says it, with the part `gc` or `move`.
+
+What a person can connect next (not switched on, so both are absent):
+
+- `connects` says what the router takes on now: `server` while it has none (one that was let in and never said `hello`
+  counts as in auth.md §3.1), and beside it `line` while it can offer the line to paste, which needs
+  `LUNAFOLD_INSTALL_SHA256` and `LUNAFOLD_MACHINE_IMAGE` (config.md §4) and a release version. An empty list: nothing. No
+  list: a router from before. A reader skips a word that it does not know.
+- `adds`, the newest first, are the new servers that are not there yet: `ServerAdd` = `{ "addId", "via":
+  "ssh"|"line", "state": "waiting"|"asks"|"stopped", "name": string|null, "address"?, "by"?: deviceId, "word"?,
+  "createdAt", "expiresAt" }` (auth.md §3.1).
 
 ### 14.2 Health
 
@@ -967,7 +983,8 @@ Error bodies are `common.json` `ErrorResponse`; `{}` bodies are `common.json` `E
 | `PATCH /v1/devices/{id}` | `UpdateDeviceRequest` | `Device` |
 | `POST /v1/devices/{id}/rotate-token` | — | `TokenResponse` |
 | `POST /v1/enrollment-codes` | `CreateEnrollmentCodeRequest` | `EnrollmentCodeResponse` |
-| `POST /v1/enroll` | `EnrollRequest` | `EnrollResponse` |
+| `POST /v1/enroll` | `EnrollRequest` | `EnrollResponse`, `EnrollWaitingResponse` (`202`) |
+| `POST /v1/adds/{id}/answer` | `AnswerAddRequest` | — |
 | `PUT`, `GET /v1/devices/{id}/start-key` | `power.json` `StartKeyRequest` (PUT) | `power.json` `StartKeyStatus` |
 | `GET /v1/machine`, `POST /v1/machine/start` | — / `{}` | `MachineStatus` |
 | `GET /v1/machine/sizes` | — | `MachineSizesResponse` |
@@ -999,4 +1016,5 @@ WebSocket messages (stream.md §5, §6) are `stream.json` defs named after their
 `Viewer` variant (`SessionEventsViewerMsg`, `SessionEphemeralViewerMsg`); ack results are `<Name>Result`
 (`LeaseRequestResult`). Local control-socket bodies (config.md §3) are `config.json` defs; provider shapes (machine.md)
 are `machine.json` defs; agent shapes (agents.md) are `agents.json` defs; hosts, plans and start keys (power.md) are
-`power.json` defs.
+`power.json` defs. Two defs of `files-api.json` travel on no route: `AddHubAnswer` and `AddFailure`, which `lunafold add`
+prints for the npm package (machine.md §6.7).

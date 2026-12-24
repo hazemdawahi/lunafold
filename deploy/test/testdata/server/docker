@@ -1,0 +1,192 @@
+#!/bin/sh
+# docker on the stand-in server, with the calls that install.sh makes. $SERVER/docker has the daemon ("running" or
+# something else), "socket" while systemd holds its socket open, "context": where it leads without -H, "open" where every
+# user may use it, "info", "version", "compose" where docker compose is there, the images, and a folder for each container
+# (status, image, env, project) and volume. A download waits while "pull_waits" is there, and "login" is what the registry
+# says to the sign-in that is in this user's settings.
+. "${0%/*}/stand-in"
+docker=$SERVER/docker
+state docker/context
+host=${DOCKER_HOST:-$text} login=yes
+if [ "$1" = -H ]; then host=$2 && shift 2; fi
+if [ "$1" = --config ]; then login='' && shift 2; fi
+
+fail() {
+  echo "$2" >&2
+  exit "$1"
+}
+
+image_file() {
+  printf '%s' "$docker/images/$(printf '%s' "$1" | tr '/:@' '___')"
+}
+
+# NAME IMAGE ENV_FILE PROJECT VOLUME...
+start_container() {
+  container=$docker/containers/$1
+  mkdir -p "$container"
+  printf '%s\n' "$2" > "$container/image"
+  { cat "$3" && printf '%s\n' PATH=/usr/bin:/bin LUNAFOLD_DATA=/data; } > "$container/env"
+  printf '%s\n' "$4" > "$container/project"
+  cat "$docker/start_status" > "$container/status" 2> /dev/null || echo running > "$container/status"
+  shift 4
+  for volume; do mkdir -p "$docker/volumes/$volume"; done
+  echo x >> "$SERVER.starts"
+}
+
+if [ "$1" = --version ]; then
+  state docker/version
+  echo "$text"
+  exit 0
+fi
+if [ "$1 ${2:-}" = 'compose version' ]; then
+  [ -e "$docker/compose" ] || fail 1 "docker: 'compose' is not a docker command."
+  echo 'Docker Compose version 2.40.3'
+  exit 0
+fi
+if [ "$1 $2" = 'context inspect' ]; then
+  [ "$3 $4" = '--format {{.Endpoints.docker.Host}}' ] || fail 64 "a new question: $*"
+  echo "$host"
+  exit 0
+fi
+if [ "$host" != unix:///var/run/docker.sock ]; then
+  echo "$*" >> "$SERVER/elsewhere"
+  fail 1 "this went to the Docker at $host"
+fi
+[ -z "${DOCKER_TLS_VERIFY:-}" ] || fail 1 'http: server gave HTTP response to HTTPS client'
+allowed=''
+if [ -e "$docker/open" ] || is_root; then allowed=yes; fi
+state docker/daemon
+if [ "$text$allowed" = stoppedyes ] && [ -e "$docker/socket" ] && [ ! -e "$docker/dead" ]; then
+  # A question is enough for systemd to start it, with all its containers.
+  text=running
+  echo running > "$docker/daemon"
+  changed
+fi
+[ "$text" = running ] ||
+  fail 1 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?'
+[ -n "$allowed" ] ||
+  fail 1 'permission denied while trying to connect to the docker API at unix:///var/run/docker.sock'
+
+case $1 in
+  info)
+    [ "$2 $3" = '--format {{.DockerRootDir}}|{{.OperatingSystem}}|{{json .SecurityOptions}}|{{json .DriverStatus}}' ] || fail 64 "a new question: $*"
+    state docker/info
+    echo "$text"
+    ;;
+  image)
+    [ -e "$(image_file "$5")" ] || fail 1 "Error response from daemon: No such image: $5"
+    echo sha256:0123456789abcdef
+    ;;
+  container)
+    for name; do :; done
+    state "docker/containers/$name/status"
+    container=$docker/containers/$name
+    [ -d "$container" ] || fail 1 "Error response from daemon: No such container: $name"
+    case $4 in
+      '{{.State.Status}}') echo "$text" ;;
+      '{{index .Config.Labels "com.docker.compose.project"}}') cat "$container/project" ;;
+      '{{.State.Status}}|{{.Config.Image}}|{{range .Config.Env}}{{if eq (printf "%.20s" .) "LUNAFOLD_ROUTER_URL="}}{{.}}{{end}}{{end}}')
+        printf '%s|' "$text" && state "docker/containers/$name/image"
+        echo "$text|$(grep '^LUNAFOLD_ROUTER_URL=' "$container/env")"
+        ;;
+      '{{.State.Status}} {{.Config.Image}}{{range .Config.Env}}{{println}}{{.}}{{end}}')
+        printf '%s ' "$text" && state "docker/containers/$name/image"
+        echo "$text" && cat "$container/env"
+        ;;
+      *) fail 64 "a new question: $*" ;;
+    esac
+    ;;
+  volume)
+    if [ "$2" = ls ]; then
+      ls "$docker/volumes"
+    else
+      shift 2
+      for volume; do rm -r "$docker/volumes/$volume" || exit 1; done
+      changed
+    fi
+    ;;
+  network) ;;
+  pull)
+    echo "$2: Pulling from hazemdawahi/lunafold-machine"
+    while [ -e "$docker/pull_waits" ]; do sleep 0.1; done
+    if [ -e "$docker/pull_fails" ]; then
+      cat "$docker/pull_fails" >&2
+      exit 1
+    fi
+    if [ -n "$login" ] && [ -e "$docker/login" ]; then fail 1 "$(cat "$docker/login")"; fi
+    : > "$(image_file "$2")"
+    echo x >> "$SERVER.pulls"
+    changed
+    ;;
+  compose)
+    folder=$3
+    name=$(sed -n 's/^name: //p' "$folder/compose.yaml")
+    image=$(sed -n 's/^    image: //p' "$folder/compose.yaml")
+    if [ -e "$docker/start_fails" ]; then fail 1 "$(cat "$docker/start_fails")"; fi
+    # A name in the environment wins over the one in the file, and -p over both.
+    project=${COMPOSE_PROJECT_NAME:-$name}
+    while [ "$#" -gt 0 ]; do
+      [ "$1" != -p ] || project=$2
+      shift
+    done
+    # shellcheck disable=SC2046 # the names of the volumes
+    start_container "$name" "$image" "$folder/machine.env" "$project" \
+      $(sed -n 's/^      - \([a-z0-9_.-]*\):.*/\1/p' "$folder/compose.yaml")
+    echo " Container $name  Started" >&2
+    changed
+    ;;
+  run)
+    name='' env_file='' volumes=''
+    while [ "$#" -gt 1 ]; do
+      case $1 in
+        --name) name=$2 && shift ;;
+        --env-file) env_file=$2 && shift ;;
+        -v) volumes="$volumes ${2%%:*}" && shift ;;
+        --restart | --stop-timeout | --ulimit | --log-driver | --log-opt) shift ;;
+      esac
+      shift
+    done
+    if [ -e "$docker/start_fails" ]; then
+      fail 125 "docker: $(cat "$docker/start_fails")
+
+Run 'docker run --help' for more information"
+    fi
+    [ ! -d "$docker/containers/$name" ] ||
+      fail 125 "docker: Error response from daemon: Conflict. The container name \"/$name\" is already in use."
+    # shellcheck disable=SC2086 # the names of the volumes
+    start_container "$name" "$1" "$env_file" '' $volumes
+    echo 4f66ad9a0b2e
+    changed
+    ;;
+  stop)
+    echo exited > "$docker/containers/$4/status"
+    changed
+    ;;
+  rm)
+    state "docker/containers/$2/status"
+    [ "$text" != running ] || fail 1 'Error response from daemon: cannot remove a running container'
+    rm -r "$docker/containers/$2"
+    changed
+    ;;
+  logs) cat "$docker/last_words" ;;
+  exec)
+    if [ "$2" = -it ]; then
+      echo 'SIGN-IN SCREEN'
+      state login
+      exit "$text"
+    fi
+    state "docker/containers/$2/status"
+    [ "$text" = running ] || fail 1 "Error response from daemon: container $2 is not running"
+    # Each line of $SERVER/who is one answer; the last one stays.
+    { read -r state word device && read -r text; } < "$SERVER/who" &&
+      sed 1d "$SERVER/who" > "$SERVER.who" && mv "$SERVER.who" "$SERVER/who"
+    case $state in
+      old) fail 2 'lunafold runner: unexpected argument "who"' ;;
+      nothing) printf 'state=\nword=\ndevice=\n' && exit 1 ;;
+    esac
+    [ "$word" != - ] || word=''
+    [ "$device" != - ] || device=''
+    printf 'state=%s\nword=%s\ndevice=%s\n' "$state" "$word" "$device"
+    ;;
+  *) fail 64 "a new call: $*" ;;
+esac

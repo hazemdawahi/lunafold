@@ -1,0 +1,8 @@
+#!/bin/sh
+. "${0%/*}/stand-in"
+case $1 in
+  -m) state machine ;;
+  -n) state hostname ;;
+  *) state os ;;
+esac
+printf '%s\n' "$text"

@@ -1,0 +1,170 @@
+== sudo_again
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Docker is missing.
+  ! sudo on this server asks for your password.
+    Lunafold sets up Docker on build-box. Your
+    provider bills this server.
+    Press Enter to go on, or type ? to see every
+    change. (Enter)
+  ⠋ Preparing build-box, a few seconds
+[sudo] password for sam: 
+  ⠋ Setting up Docker on build-box.
+  × sudo on this server asks for the password
+    each time, which this setup cannot answer.
+    Add the server with root.
+(1)
+
+== docker_conflict
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Docker is missing.
+    Lunafold sets up Docker on build-box. Your
+    provider bills this server.
+    Press Enter to go on, or type ? to see every
+    change. (Enter)
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Setting up Docker on build-box.
+  × Installing Docker would change other
+    packages here, so nothing was installed.
+    Install Docker yourself, then add the server
+    again:
+    https://docs.docker.com/engine/install/
+(1)
+
+== docker_failed
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Docker is missing.
+    Lunafold sets up Docker on build-box. Your
+    provider bills this server.
+    Press Enter to go on, or type ? to see every
+    change. (Enter)
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Setting up Docker on build-box.
+  × Docker could not be installed: E: Unable to
+    locate package docker.io. Try it yourself,
+    then add the server again:
+    ssh -t sam@build-box 'sudo apt-get install docker.io'
+(1)
+
+== docker_dead
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Docker is missing.
+    Lunafold sets up Docker on build-box. Your
+    provider bills this server.
+    Press Enter to go on, or type ? to see every
+    change. (Enter)
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Setting up Docker on build-box.
+  × Docker is installed but does not start. This
+    shows why:
+    ssh -t sam@build-box 'sudo journalctl -u docker -n 20 --no-pager'
+(1)
+
+== image_failed
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Docker is missing.
+    Lunafold sets up Docker on build-box. Your
+    provider bills this server.
+    Press Enter to go on, or type ? to see every
+    change. (Enter)
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Setting up Docker on build-box.
+  ✓ Docker runs on build-box.
+  ⠋ Downloading Lunafold to build-box.
+  × The download of Lunafold stopped: write
+    /var/lib/docker/tmp: disk quota exceeded.
+    Add the server again to go on.
+(1)
+
+== files_failed
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Docker is missing.
+    Lunafold sets up Docker on build-box. Your
+    provider bills this server.
+    Press Enter to go on, or type ? to see every
+    change. (Enter)
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Setting up Docker on build-box.
+  ✓ Docker runs on build-box.
+  ⠋ Downloading Lunafold to build-box.
+  × Lunafold cannot write its settings to
+    ~/.lunafold: Permission denied. Repair that,
+    then add the server again.
+(1)
+
+== start_failed
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Docker is missing.
+    Lunafold sets up Docker on build-box. Your
+    provider bills this server.
+    Press Enter to go on, or type ? to see every
+    change. (Enter)
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Setting up Docker on build-box.
+  ✓ Docker runs on build-box.
+  ⠋ Downloading Lunafold to build-box.
+  ⠋ Starting Lunafold on build-box, a few seconds
+  × Lunafold did not start: driver failed
+    programming external connectivity. This
+    shows more:
+    ssh -t sam@build-box 'sudo docker logs --tail 20 lunafold-machine'
+(1)
+
+== refused
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Docker is missing.
+    Lunafold sets up Docker on build-box. Your
+    provider bills this server.
+    Press Enter to go on, or type ? to see every
+    change. (Enter)
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Setting up Docker on build-box.
+  ✓ Docker runs on build-box.
+  ⠋ Downloading Lunafold to build-box.
+  ⠋ Starting Lunafold on build-box, a few seconds
+  × This server was not let in. Make a new line
+    on your phone to try again.
+(1)
+
+== expired
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Docker is missing.
+    Lunafold sets up Docker on build-box. Your
+    provider bills this server.
+    Press Enter to go on, or type ? to see every
+    change. (Enter)
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Setting up Docker on build-box.
+  ✓ Docker runs on build-box.
+  ⠋ Downloading Lunafold to build-box.
+  ⠋ Starting Lunafold on build-box, a few seconds
+  × The hour of this line is over. Make a new
+    one on your phone.
+(1)
+

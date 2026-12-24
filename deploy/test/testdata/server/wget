@@ -1,0 +1,19 @@
+#!/bin/sh
+# wget on the stand-in server, with -S for the head of the answer or -qO for a file: see curl.
+. "${0%/*}/stand-in"
+if [ "$1" = -qO ]; then
+  cat "$SERVER/download" > "$2"
+  exit
+fi
+for url; do :; done
+host=${url#*://}
+state "net/${url%%://*}-${host%%/*}"
+echo "Connecting to ${host%%/*} (192.0.2.7:443)" >&2
+if [ -z "$text" ]; then
+  echo "wget: can't connect to remote host (192.0.2.7): Connection refused" >&2
+  exit 1
+fi
+status=$text
+state net/date
+printf '  HTTP/1.1 %s Something\r\n  Date: %s\r\n' "$status" "$text" >&2
+[ "$status" = 200 ]

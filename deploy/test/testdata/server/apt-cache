@@ -1,0 +1,9 @@
+#!/bin/sh
+# apt-cache show --no-all-versions PACKAGE: $SERVER/apt/packages/<package> has its version.
+. "${0%/*}/stand-in"
+for package; do :; done
+if [ ! -e "$SERVER/apt/packages/$package" ]; then
+  echo "N: Unable to locate package $package" >&2
+  exit 100
+fi
+printf 'Package: %s\nArchitecture: amd64\nVersion: %s\nDepends: libc6 (>= 2.38)\n\n' "$package" "$(cat "$SERVER/apt/packages/$package")"

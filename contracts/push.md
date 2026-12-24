@@ -23,6 +23,7 @@ events and states that every agent has (stream.md §7, §8). Each ring has a key
 | `failed` | a reply ended with another error; state `error`; a session request `failed`; `paused` with `machine_start_failed`, `space_too_large` or `budget_exceeded` | the next reply starts; the state changes; the owner closes the request (files-api.md §10.3) | `waits` |
 | `asleep` | §3 | the computer is back | `waits` |
 | `device` | a computer asks for the owner's approval: an admin-token request (auth.md §4.1) | its page is opened; it is answered or expires | `waits` |
+| `device` | a new server shows its word and waits for the owner's answer (auth.md §3.1; not switched on) | it is answered, or its code ends | `waits` |
 | `finished` | a reply longer than `notifyLongReplyMs` ended | the next reply starts | `finished` |
 | `job_ended` | reserved: a program that an agent left running ended | the program's record goes | `finished` |
 
@@ -70,7 +71,8 @@ events and states that every agent has (stream.md §7, §8). Each ring has a key
      session or offline. A phone that was put away looks the same as one that went dark by itself, so a page that
      nobody touched proves nothing.
    - A ring without one session of its own (several sessions, a session request) is held back by a page that shows no
-     session, and is never seen there. A ring of `device` is on no page but its own, which closes it.
+     session, and is never seen there. So is the ring of a new server. The ring of a computer that asks is on no page
+     but its own, which closes it.
    - A terminal that was closed after a reply ended or failed counts as used.
    - What stops the agent waits, too, while the machine that asks has no connection: an answer given there comes with
      the next one. It rings `notifyDelayMs` after that one began, or goes with the lease when none comes. A connection
@@ -128,9 +130,9 @@ near a phone reads its lock screen.
 
 | Field | Value |
 |---|---|
-| `title` | `<project> on <machine>`; `<machine>` when several sessions fell asleep, or several projects wait for one cause; for `device` the computer's name; for a test `Lunafold`. The project is the session's (state.md §17.4), by its name; a worktree of Claude Code (in `.claude/worktrees`) goes by its repository, or by the folder above. A session in no project but the linked folder goes by the last part of the folder it was started in, or by the space's name at its root |
+| `title` | `<project> on <machine>`; `<machine>` when several sessions fell asleep, or several projects wait for one cause; for `device` the name of the computer or the server; for a test `Lunafold`. The project is the session's (state.md §17.4), by its name; a worktree of Claude Code (in `.claude/worktrees`) goes by its repository, or by the folder above. A session in no project but the linked folder goes by the last part of the folder it was started in, or by the space's name at its root |
 | `body` | one of the sentences below |
-| `navigate` | `LUNAFOLD_ORIGIN` with `/#/s/<sessionId>`; `/#/` for a request or several sessions; `/approve#atr_…` for `device` |
+| `navigate` | `LUNAFOLD_ORIGIN` with `/#/s/<sessionId>`; `/#/` for a request, several sessions or a server that asks; `/approve#atr_…` for a computer that asks |
 | `tag` | the first 32 characters of base64url(SHA-256(the session's id, or the ring's key without one)): a newer ring of a session takes the place of the older one, where the system does that |
 
 Names are cut at `pushNameMaxChars`, without control, bidi and zero-width characters. `<Agent>` is the
@@ -148,7 +150,7 @@ or `7 min`.
 | `finished` | `<Agent> finished after <time>.`; `<Agent> stopped after <time>.` |
 | `job_ended` | `A program ended after <time>.`; `A program failed after <time>.` |
 | `asleep` | `The computer fell asleep in the middle of a reply.` (`… of 3 replies.`); after an expired lease `The computer cannot be reached. A reply waits there.` (`The server …`, `3 replies wait there.`) |
-| `device` | `This computer asks for your approval.` |
+| `device` | `This computer asks for your approval.`; `This server asks for your approval.` Never the server's word: it is compared in the app |
 | test | `Notifications work on this device.` |
 
 There is no Allow in a notification: a tap opens the app, where an answer has its checks (auth.md §4.4).

@@ -1,0 +1,76 @@
+#!/bin/sh
+# apt-get on the stand-in server. $SERVER/apt has the packages with their versions; "busy": how often another job still
+# holds the lock; "update_fails" and "install_fails": what it says then; "removes": a package that the install would
+# take away; and "cut", while an install that was cut off has left dpkg in the middle.
+. "${0%/*}/stand-in"
+apt=$SERVER/apt
+plan=0 action='' packages=''
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    -s) plan=1 ;;
+    -o) shift ;;
+    -*) ;;
+    update | install) action=$1 ;;
+    *) packages="$packages $1" ;;
+  esac
+  shift
+done
+
+if [ "$plan" = 0 ]; then
+  if ! is_root; then
+    echo 'E: Could not open lock file /var/lib/dpkg/lock-frontend - open (13: Permission denied)' >&2
+    exit 100
+  fi
+  busy=$(cat "$apt/busy" 2> /dev/null) || busy=0
+  if [ "$busy" -gt 0 ]; then
+    echo $((busy - 1)) > "$apt/busy"
+    echo 'E: Could not get lock /var/lib/apt/lists/lock. It is held by process 243 (apt-get)' >&2
+    echo 'E: Unable to lock directory /var/lib/apt/lists/' >&2
+    exit 100
+  fi
+  umask > "$apt/umask"
+fi
+
+if [ "$action" = update ]; then
+  echo 'Hit:1 http://archive.ubuntu.com/ubuntu noble InRelease'
+  if [ -e "$apt/update_fails" ]; then
+    cat "$apt/update_fails" >&2
+    exit 100
+  fi
+  echo 'Reading package lists...'
+  changed
+  exit 0
+fi
+
+echo 'Reading package lists...'
+for package in $packages; do
+  if [ ! -e "$apt/packages/$package" ]; then
+    echo "E: Unable to locate package $package" >&2
+    exit 100
+  fi
+done
+if [ "$plan" = 1 ]; then
+  if [ -e "$apt/removes" ]; then echo "Remv $(cat "$apt/removes") [1.7.27-1]"; fi
+  for package in $packages; do echo "Inst $package ($(cat "$apt/packages/$package") Ubuntu:24.04 [amd64])"; done
+  exit 0
+fi
+if [ -e "$apt/cut" ]; then
+  echo "E: dpkg was interrupted, you must manually run 'dpkg --configure -a' to correct the problem." >&2
+  exit 100
+fi
+if [ -e "$apt/install_fails" ]; then
+  # The real one runs dpkg on a terminal of its own, so each of its lines ends with a return.
+  return=$(printf '\r')
+  printf '(Reading database ... \r(Reading database ... 50%%\r(Reading database ... 9218 files and directories currently installed.)\r\n'
+  sed "s/\$/$return/" "$apt/install_fails"
+  echo 'E: Sub-process /usr/bin/dpkg returned an error code (1)' >&2
+  exit 100
+fi
+: > "$apt/cut"
+changed
+echo 'Setting up docker.io (29.1.3-0ubuntu3~24.04.2) ...'
+ln -sf docker "$bin/dockerd"
+mv "$bin/stock/docker" "$bin/docker"
+if [ ! -e "$SERVER/docker/dead" ]; then echo running > "$SERVER/docker/daemon"; fi
+rm -f "$apt/cut"
+changed

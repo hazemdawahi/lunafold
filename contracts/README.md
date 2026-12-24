@@ -110,7 +110,7 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 | `cnf_` | guard confirmation | `cer_` | WebAuthn ceremony |
 | `lck_` | lock | `psh_` | push address |
 | `dtr_` | data transfer | `prj_` | project |
-| `yes_` | yes for environment values | | |
+| `yes_` | yes for environment values | `add_` | add of a new server |
 
   Not ULIDs: agent namespaces `agt_<agent>` (`agt_claude`); session ids are the agent's own (Claude: UUID), for a basic
   agent a UUID of Lunafold's (agent-profiles.md §6.1); WebDAV lock tokens `urn:uuid:<uuid>`; secrets use the formats of

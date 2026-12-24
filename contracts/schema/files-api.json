@@ -30,7 +30,8 @@
     { "$ref": "#/$defs/AppPasswordsResponse" }, { "$ref": "#/$defs/CreateAppPasswordRequest" }, { "$ref": "#/$defs/CreateAppPasswordResponse" },
     { "$ref": "#/$defs/BlobBatchGetRequest" }, { "$ref": "#/$defs/PurgeRequest" }, { "$ref": "#/$defs/PurgeResponse" },
     { "$ref": "#/$defs/LoginOptionsRequest" }, { "$ref": "#/$defs/AdminTokenRequestCreateRequest" }, { "$ref": "#/$defs/AdminTokenRequest" },
-    { "$ref": "#/$defs/AdminTokenRequestApproveRequest" }
+    { "$ref": "#/$defs/AdminTokenRequestApproveRequest" }, { "$ref": "#/$defs/EnrollWaitingResponse" }, { "$ref": "#/$defs/AnswerAddRequest" },
+    { "$ref": "#/$defs/AddHubAnswer" }, { "$ref": "#/$defs/AddFailure" }
   ],
   "$defs": {
     "Cursor": { "type": ["string", "null"], "description": "opaque; null at the end" },
@@ -418,7 +419,8 @@
         "revokedAt": { "type": ["integer", "null"], "minimum": 0 },
         "sealKey": { "$ref": "values.json#/$defs/SealKey", "description": "absent for a device that has none (values.md §3)" },
         "hardware": { "$ref": "stream.json#/$defs/Hardware" },
-        "diskFreeBytes": { "type": "integer", "minimum": 0, "maximum": 1125899906842624 }
+        "diskFreeBytes": { "type": "integer", "minimum": 0, "maximum": 1125899906842624 },
+        "addedBy": { "$ref": "common.json#/$defs/DeviceId", "description": "the computer that let this server in, also after that computer was removed (auth.md §3.1); absent for any other device" }
       },
       "unevaluatedProperties": false
     },
@@ -436,14 +438,40 @@
     "UpdateDeviceRequest": { "type": "object", "properties": { "name": { "$ref": "common.json#/$defs/DeviceName" } }, "unevaluatedProperties": false },
     "TokenResponse": { "type": "object", "required": ["token"], "properties": { "token": { "$ref": "auth.json#/$defs/DeviceToken" } }, "unevaluatedProperties": false },
     "AdminTokenResponse": { "type": "object", "required": ["token"], "properties": { "token": { "$ref": "auth.json#/$defs/AdminToken" } }, "unevaluatedProperties": false },
+    "AddVia": { "enum": ["ssh", "line"], "description": "how a new server is added: by a computer over SSH, or by a line pasted on the server (machine.md §6.6, §6.7)" },
+    "ServerAddress": {
+      "type": "string", "maxLength": 255, "pattern": "^[A-Za-z0-9._@:%\\[\\]][A-Za-z0-9._@:%\\[\\]-]*$",
+      "description": "as the owner typed it for ssh: [user@]host, or a name of his SSH configuration"
+    },
     "CreateEnrollmentCodeRequest": {
-      "type": "object", "required": ["kind", "name"],
-      "properties": { "kind": { "const": "machine" }, "name": { "$ref": "common.json#/$defs/DeviceName" } },
+      "description": "without `for`, an admin's code for the machine that is there or the first one; with it, a code for a new server only (auth.md §3.1)",
+      "type": "object", "required": ["kind"],
+      "properties": {
+        "kind": { "const": "machine" },
+        "name": { "$ref": "common.json#/$defs/DeviceName", "description": "absent for a line: the server's own name counts" },
+        "for": { "const": "new" },
+        "via": { "$ref": "#/$defs/AddVia" },
+        "address": { "$ref": "#/$defs/ServerAddress" }
+      },
+      "if": { "required": ["for"] },
+      "then": {
+        "required": ["via"],
+        "if": { "properties": { "via": { "const": "ssh" } } },
+        "then": { "required": ["name", "address"] },
+        "else": { "properties": { "address": false } }
+      },
+      "else": { "required": ["name"], "properties": { "via": false, "address": false } },
       "unevaluatedProperties": false
     },
     "EnrollmentCodeResponse": {
       "type": "object", "required": ["code", "expiresAt"],
-      "properties": { "code": { "$ref": "auth.json#/$defs/EnrollmentCode" }, "expiresAt": { "$ref": "common.json#/$defs/TimestampMs" } },
+      "properties": {
+        "code": { "$ref": "auth.json#/$defs/EnrollmentCode" },
+        "expiresAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "addId": { "$ref": "common.json#/$defs/AddId", "description": "there for a new server" },
+        "command": { "type": "string", "minLength": 1, "description": "there for `via: \"line\"`: the line to paste, with the code in it (machine.md §6.6)" }
+      },
+      "dependentRequired": { "command": ["addId"] },
       "unevaluatedProperties": false
     },
     "EnrollRequest": {
@@ -452,13 +480,85 @@
         "code": { "$ref": "auth.json#/$defs/EnrollmentCode" },
         "appVersion": { "$ref": "common.json#/$defs/Semver" },
         "os": { "$ref": "common.json#/$defs/Os" },
-        "arch": { "$ref": "common.json#/$defs/Arch" }
+        "arch": { "$ref": "common.json#/$defs/Arch" },
+        "claim": { "$ref": "auth.json#/$defs/EnrollClaim" },
+        "hostname": { "$ref": "common.json#/$defs/DeviceName", "description": "the server's own name, cut to a device name" }
       },
       "unevaluatedProperties": false
     },
     "EnrollResponse": {
       "type": "object", "required": ["deploymentId", "device", "token"],
       "properties": { "deploymentId": { "$ref": "common.json#/$defs/DeploymentId" }, "device": { "$ref": "#/$defs/Device" }, "token": { "$ref": "auth.json#/$defs/DeviceToken" } },
+      "unevaluatedProperties": false
+    },
+    "EnrollWaitingResponse": {
+      "description": "202 of POST /v1/enroll: the owner has not answered yet; the same code and claim ask again (auth.md §3.1)",
+      "type": "object", "required": ["waiting", "word", "retryAfterMs", "expiresAt"],
+      "properties": {
+        "waiting": { "const": true },
+        "word": { "$ref": "auth.json#/$defs/AddWord", "description": "what the server shows on its console, the same at every request of this claim" },
+        "retryAfterMs": { "type": "integer", "minimum": 0 },
+        "expiresAt": { "$ref": "common.json#/$defs/TimestampMs", "description": "when the code ends" }
+      },
+      "unevaluatedProperties": false
+    },
+    "AnswerAddRequest": {
+      "description": "the owner's answer to the question that names the word (auth.md §3.1)",
+      "type": "object", "required": ["yes"], "properties": { "yes": { "type": "boolean" } }, "unevaluatedProperties": false
+    },
+    "ServerAdd": {
+      "description": "a new server that is not there yet (auth.md §3.1); it never holds a code or a claim",
+      "type": "object", "required": ["addId", "via", "state", "name", "createdAt", "expiresAt"],
+      "properties": {
+        "addId": { "$ref": "common.json#/$defs/AddId" },
+        "via": { "$ref": "#/$defs/AddVia" },
+        "state": { "enum": ["waiting", "asks", "stopped"] },
+        "name": { "anyOf": [ { "$ref": "common.json#/$defs/DeviceName" }, { "type": "null" } ], "description": "null: a line that no server has used" },
+        "address": { "$ref": "#/$defs/ServerAddress", "description": "there for `via: \"ssh\"`" },
+        "by": { "$ref": "common.json#/$defs/DeviceId", "description": "the computer that adds it; absent for a line of the web app" },
+        "word": { "$ref": "auth.json#/$defs/AddWord", "description": "there while the state is asks" },
+        "createdAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "expiresAt": { "$ref": "common.json#/$defs/TimestampMs", "description": "when its code ends" }
+      },
+      "allOf": [
+        { "if": { "properties": { "state": { "const": "asks" } }, "required": ["state"] }, "then": { "required": ["word"], "properties": { "name": { "type": "string" } } }, "else": { "properties": { "word": false } } },
+        { "if": { "properties": { "via": { "const": "ssh" } }, "required": ["via"] }, "then": { "required": ["address"], "properties": { "name": { "type": "string" } } }, "else": { "properties": { "address": false } } }
+      ],
+      "unevaluatedProperties": false
+    },
+    "AddHubAnswer": {
+      "description": "the one JSON object of `lunafold add --hub` (machine.md §6.7)",
+      "type": "object", "required": ["hub", "connects"],
+      "properties": {
+        "hub": { "type": "string", "pattern": "^https?://[a-z0-9.:-]+$", "description": "the hub's address, an origin (LUNAFOLD_ROUTER_URL)" },
+        "connects": { "type": "array", "items": { "type": "string" }, "description": "DeploymentStatus.connects as it came" },
+        "server": {
+          "description": "the server that the hub has; absent when it has none",
+          "type": "object", "required": ["deviceId", "name", "state"],
+          "properties": {
+            "deviceId": { "$ref": "common.json#/$defs/DeviceId" },
+            "name": { "$ref": "common.json#/$defs/DeviceName" },
+            "state": { "$ref": "#/$defs/MachineState" }
+          },
+          "unevaluatedProperties": false
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "AddFailure": {
+      "description": "what `lunafold add --hub` and `lunafold add --code` answer when they cannot (machine.md §6.7); it never crosses the network",
+      "type": "object", "required": ["error"],
+      "properties": {
+        "error": {
+          "type": "object", "required": ["code", "message"],
+          "properties": {
+            "code": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "not_set_up, hub_too_old, no_hub, server_there, or the hub's own code (ErrorCode)" },
+            "message": { "type": "string" },
+            "server": { "$ref": "common.json#/$defs/DeviceName", "description": "with server_there: the server that the hub has" }
+          },
+          "unevaluatedProperties": false
+        }
+      },
       "unevaluatedProperties": false
     },
 
@@ -551,7 +651,9 @@
         "sessions": { "$ref": "#/$defs/SessionCounts" },
         "warnings": { "type": "array", "items": { "$ref": "common.json#/$defs/Warning" } },
         "ownerYes": { "$ref": "#/$defs/OwnerYesStatus", "description": "absent when none stands" },
-        "storage": { "$ref": "#/$defs/StorageStatus" }
+        "storage": { "$ref": "#/$defs/StorageStatus" },
+        "connects": { "type": "array", "items": { "type": "string" }, "description": "what can be connected now: `server`, `line`; a reader skips a word it does not know (files-api.md §14.1)" },
+        "adds": { "type": "array", "items": { "$ref": "#/$defs/ServerAdd" }, "description": "new servers that are not there yet, the newest first; absent when there is none" }
       },
       "unevaluatedProperties": false
     },

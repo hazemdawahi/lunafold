@@ -1,0 +1,260 @@
+// What `npx lunafold add` needs from outside: the program ssh, the installed lunafold, setup's record and lock, the clock
+// and the screen. `nodeAddIo` is all of it but the screen, which its caller has. Of the rest of setup this folder needs
+// io/exec.ts and io/fs.ts alone, and this file is the only one of it that imports the contract package.
+import { spawn } from "node:child_process";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { type AddFailure, type AddHubAnswer, DEFAULTS, type EnrollmentCodeResponse } from "../../../contracts/ts/src/index.ts";
+import { MACHINE_IMAGE_REF } from "../../../contracts/ts/src/machine-provider.ts";
+import { childEnv, nodeExec } from "../io/exec.ts";
+import { nodeFs } from "../io/fs.ts";
+import type { AddOptions } from "./args.ts";
+
+export { type AddFailure, type AddHubAnswer, DEFAULTS, type EnrollmentCodeResponse, MACHINE_IMAGE_REF };
+export { type AgentProfile, agentsOn } from "../../../contracts/ts/src/agent-profiles.ts";
+export { agreement, type AgreementPart } from "../../../contracts/ts/src/server-add.ts";
+
+/**
+ * What a line of the screen is; the screen gives each its mark. `command` is one command or link to copy, never broken.
+ * `step` stands over another program's screen. `full` and `almost` are the last line, with the row of moons before it.
+ * `program` is a line of another program, for --verbose alone.
+ */
+export type LineKind = "done" | "note" | "stop" | "info" | "command" | "step" | "full" | "almost" | "program";
+
+/** One call of the program ssh. */
+export interface SshCall {
+  args: string[];
+  /** Goes into its stdin: the only way that a secret travels. */
+  stdin?: string;
+  /** It has the owner's terminal, where ssh or sudo may ask. Else it has none, so it can ask nobody. */
+  terminal?: boolean;
+  limitMs?: number;
+  /** Its output as it comes. true: that was all, and what still comes is dropped. */
+  onOutput?: (text: string) => boolean;
+}
+export interface SshEnd {
+  /** null: it was ended, by the limit or by Ctrl-C, or it never started. */
+  status: number | null;
+  /** The end of its stderr. */
+  errors: string;
+}
+
+/** The fields of setup's state (`~/.lunafold/setup-state.json`) that an add reads and writes, as `init` does. */
+export interface ServerRecord {
+  machine?: { provider: string; name: string };
+  own?: { mode: string; host?: string; image?: string; onlineAt?: number; signIn?: "wanted" | "confirmed" };
+  credential?: { kind: string; setAt: number };
+  done: { machineSecrets?: number };
+}
+
+export interface Release {
+  /** install.sh, as this version of setup carries it. */
+  script: string;
+  /** The server image, pinned by its digest. */
+  image: string;
+}
+
+/** The answer of the installed program; `old_program` is ours, for one that does not know the question. */
+export type Answer<T> = T | AddFailure;
+
+export interface AddIo {
+  /** Somebody answers at this terminal. */
+  terminal: boolean;
+  /** Ctrl-C, or a terminal that was closed. */
+  interrupted: AbortSignal;
+  env: Readonly<Record<string, string | undefined>>;
+  platform: string;
+  clock: { now(): number; sleep(ms: number): Promise<void> };
+  release(): Promise<Release>;
+  /** `lunafold add --hub`. */
+  hub(): Promise<Answer<AddHubAnswer>>;
+  /** `lunafold add --code`. */
+  code(name: string, address: string): Promise<Answer<EnrollmentCodeResponse>>;
+  /** `lunafold agent login <agent> --on <address> --if-needed`, on this terminal. Whether the agent can work there. */
+  login(agent: string, address: string): Promise<boolean>;
+  record: { read(): Promise<ServerRecord>; write(record: ServerRecord): Promise<void> };
+  /** Setup's lock; null while another setup has it. */
+  lock(): Promise<(() => Promise<void>) | null>;
+  /** `~/.lunafold/ssh`, empty and for this user alone. Asked for once, under the lock. */
+  sockets(): Promise<string>;
+  ssh(call: SshCall): Promise<SshEnd>;
+  line(kind: LineKind, text: string): void;
+  /**
+   * One line at the end of the screen that says what goes on, until the function that comes back is called. Where lines can
+   * change it counts the seconds.
+   */
+  wait(words: string): () => void;
+  /** What was typed, without its line end; null when the input is over. `hidden`: it does not show. */
+  ask(question: string, hidden?: boolean): Promise<string | null>;
+  /** Text without a line of its own: what sudo asks on the server. */
+  raw(text: string): void;
+}
+
+export type AddScreen = Pick<AddIo, "terminal" | "line" | "wait" | "ask" | "raw">;
+
+export interface AddSetup extends Pick<AddIo, "interrupted" | "env" | "platform"> {
+  home: string;
+  pid: number;
+  /** The folder of setup's package. */
+  root: string;
+  options: Pick<AddOptions, "dev" | "image">;
+}
+
+/** Everything but the screen, for real. */
+export function nodeAddIo(setup: AddSetup, screen: AddScreen): AddIo {
+  const { interrupted, env, platform, home, pid, root, options } = setup;
+  const dir = join(home, ".lunafold");
+  const program = join(dir, "bin", "lunafold");
+  const state = join(dir, "setup-state.json");
+  const lock = join(dir, "setup.lock");
+  const fs = nodeFs();
+  const exec = nodeExec(env);
+
+  /** The one JSON object of `lunafold add`; what has not that form is a failure in the program's own words. */
+  async function ask<T>(args: string[], valid: (answer: T) => boolean): Promise<Answer<T>> {
+    const call = () => exec.run(program, args, { timeoutMs: 2 * DEFAULTS.setupHttpTimeoutMs });
+    let result = await call();
+    // The program itself ends after half of that, so this was a night in between.
+    if (result.timedOut && !interrupted.aborted) result = await call();
+    const { code, stdout, stderr, timedOut } = result;
+    if (timedOut) return failure("no_hub");
+    if (code === 2) return failure("old_program");
+    try {
+      const answer = JSON.parse(stdout) as Answer<T>;
+      if (code !== 0 ? typeof (answer as AddFailure).error.code === "string" : valid(answer as T)) return answer;
+    } catch {
+      // no JSON
+    }
+    return failure("no_answer", stderr.trim().split("\n").at(-1) || "the program lunafold gave no answer");
+  }
+
+  /** All of setup's state, with the fields that are no business of an add. */
+  async function readState(): Promise<Partial<ServerRecord>> {
+    const text = await fs.readText(state);
+    try {
+      return Object(JSON.parse(text ?? '{ "version": 1 }'));
+    } catch {
+      throw new Error(`${state} is no JSON`);
+    }
+  }
+
+  return {
+    ...screen,
+    interrupted,
+    env,
+    platform,
+    clock: {
+      now: Date.now,
+      sleep: (ms) => sleep(ms, undefined, { signal: interrupted }).catch(() => undefined),
+    },
+    async release() {
+      const script = await fs.readText(options.dev === undefined ? join(root, "assets", "deploy", "install.sh") : join(options.dev, "deploy", "install.sh"));
+      if (script === null) throw new Error("this copy of setup has no install.sh");
+      const digests = options.dev === undefined ? await fs.readText(join(root, "release-digests.json")) : null;
+      const image = options.image ?? (JSON.parse(digests ?? "{}") as { image?: { reference?: string } }).image?.reference;
+      if (image === undefined || !MACHINE_IMAGE_REF.test(image)) {
+        throw new Error("this copy of setup names no server image. From a checkout, add --dev <repo> and --image <reference>");
+      }
+      return { script, image };
+    },
+    async hub() {
+      if ((await fs.stat(join(dir, "config.json"))) === null || (await fs.stat(program)) === null) return failure("not_set_up");
+      return ask<AddHubAnswer>(["add", "--hub"], (a) => typeof a.hub === "string" && Array.isArray(a.connects));
+    },
+    code: (name, address) => ask<EnrollmentCodeResponse>(["add", "--code", "--name", name, "--address", address], (a) => typeof a.code === "string"),
+    login: async (agent, address) => (await exec.run(program, ["agent", "login", agent, "--on", address, "--if-needed"], { inherit: true })).code === 0,
+    record: {
+      async read() {
+        const { machine, own, credential, done } = await readState();
+        return { machine, own, credential, done: { machineSecrets: done?.machineSecrets } };
+      },
+      async write({ machine, own, credential, done }) {
+        const now = await readState();
+        await fs.writeFileAtomic(state, `${JSON.stringify({ ...now, machine, own, credential, done: { ...now.done, ...done } }, null, 2)}\n`, 0o600);
+      },
+    },
+    async lock() {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (await fs.createExclusive(lock, JSON.stringify({ pid, startedAt: Date.now() }), 0o600)) return () => fs.remove(lock);
+        const other = /"pid":\s*(\d+)/.exec((await fs.readText(lock)) ?? "")?.[1];
+        if (other !== undefined && Number(other) !== pid && lives(Number(other))) return null;
+        // Its setup has ended without it.
+        await fs.remove(lock);
+      }
+      return null;
+    },
+    async sockets() {
+      const sockets = join(dir, "ssh");
+      await fs.remove(sockets);
+      await fs.mkdir(sockets, 0o700);
+      return sockets;
+    },
+    ssh: (call) => runSsh(call, childEnv(env), interrupted),
+  };
+}
+
+const failure = (code: string, message = ""): AddFailure => ({ error: { code, message } });
+
+function lives(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+function runSsh({ args, stdin, terminal = false, limitMs, onOutput }: SshCall, env: Record<string, string>, interrupted: AbortSignal): Promise<SshEnd> {
+  return new Promise((resolve) => {
+    const child = spawn("ssh", args, {
+      env,
+      stdio: [terminal ? "inherit" : stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+      // In a session of its own: no terminal to ask on, and Ctrl-C reaches it through `end` alone.
+      detached: !terminal,
+    });
+    let errors = "";
+    let ended = false;
+    const timers: NodeJS.Timeout[] = [];
+    const later = (ms: number, what: () => void) => void timers.push(setTimeout(what, ms));
+    const signal = (s: NodeJS.Signals) => {
+      try {
+        // With what it started, such as the way through a jump host.
+        if (child.pid !== undefined) process.kill(terminal ? child.pid : -child.pid, s);
+      } catch {
+        // it is gone
+      }
+    };
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      signal("SIGTERM");
+      later(DEFAULTS.addCallEndMs, () => signal("SIGKILL"));
+    };
+    const done = (status: number | null) => {
+      for (const t of timers) clearTimeout(t);
+      interrupted.removeEventListener("abort", end);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      resolve({ status: ended ? null : status, errors });
+    };
+
+    let all = false;
+    child.stdout?.setEncoding("utf8").on("data", (text: string) => {
+      if (all || ended || onOutput?.(text) !== true) return;
+      all = true;
+      later(DEFAULTS.addCallEndMs, end);
+    });
+    child.stderr?.setEncoding("utf8").on("data", (text: string) => {
+      errors = (errors + text).slice(-DEFAULTS.addErrorsMaxBytes);
+    });
+    child.on("error", (e) => {
+      errors += e.message;
+      done(null);
+    });
+    // An older ssh leaves its stderr to the shared connection that stays: nobody waits for that.
+    child.on("exit", (status) => later(DEFAULTS.addCallEndMs / 4, () => done(status)));
+    child.on("close", done);
+    if (stdin !== undefined && !terminal) child.stdin?.on("error", () => undefined).end(stdin);
+    if (limitMs !== undefined) later(limitMs, end);
+    interrupted.addEventListener("abort", end, { once: true });
+  });
+}

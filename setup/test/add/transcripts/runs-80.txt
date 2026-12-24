@@ -1,0 +1,633 @@
+== a new server without Docker
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
+    missing.
+    Lunafold sets up Docker on build-box. Your provider bills this
+    server.
+    Press Enter to go on, or type ? to see every change. (Enter)
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Setting up Docker on build-box. This takes about 1 min
+  ✓ Docker runs on build-box.
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Starting Lunafold on build-box, a few seconds
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+
+  ○ ● Full moon: build-box is connected, in 1 min 33 s.
+  Next: start a session on your phone and pick build-box.
+(0)
+
+== the same, and the owner wants to see every change first
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
+    missing.
+    Lunafold sets up Docker on build-box. Your provider bills this
+    server.
+    Press Enter to go on, or type ? to see every change. what?
+    Press Enter to go on, or type no to stop. ?
+    Docker comes from the system's own packages (docker.io and
+    what it needs), never from a script or another source.
+    Docker starts at every boot and adds its own rules to the
+    server's firewall.
+    Lunafold runs in one container, with its settings in
+    ~/.lunafold and its data in three Docker volumes.
+    No user of the server gets new rights: nobody joins the docker
+    group.
+    When Lunafold goes, Docker stays.
+    Lunafold never creates, resizes or deletes a server.
+    Press Enter to go on, or type no to stop. ok
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Setting up Docker on build-box. This takes about 1 min
+  ✓ Docker runs on build-box.
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Starting Lunafold on build-box, a few seconds
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+
+  ○ ● Full moon: build-box is connected, in 1 min 33 s.
+  Next: start a session on your phone and pick build-box.
+(0)
+
+== a server where Docker runs: nobody is asked
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Ready for
+    Lunafold.
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Starting Lunafold on build-box, a few seconds
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+
+  ○ ● Full moon: build-box is connected, in 52 s.
+  Next: start a session on your phone and pick build-box.
+(0)
+
+== a server where Docker stands still
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is here
+    but does not run.
+    Lunafold starts Docker on build-box, now and at every boot.
+    Your provider bills this server.
+    Press Enter to go on, or type ? to see every change. (Enter)
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Starting Docker on build-box, a few seconds
+  ✓ Docker runs on build-box.
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Starting Lunafold on build-box, a few seconds
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+
+  ○ ● Full moon: build-box is connected, in 55 s.
+  Next: start a session on your phone and pick build-box.
+(0)
+
+== root at an IP address, and --yes
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to 203.0.113.7, a few seconds
+  ⠋ Looking at 203.0.113.7, a few seconds
+  ✓ web-1: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is missing.
+    Lunafold sets up Docker on web-1. Your provider bills this
+    server.
+  ⠋ Preparing web-1, a few seconds
+  ⠋ Setting up Docker on web-1. This takes about 1 min
+  ✓ Docker runs on web-1.
+  ⠋ Downloading Lunafold to web-1. This takes about 1 min
+  ⠋ Starting Lunafold on web-1, a few seconds
+  ⠋ Waiting for web-1 in your hub. This takes about 1 min
+  ✓ web-1 is connected to your hub.
+
+  Sign in to Claude on web-1
+    (the agent's own sign-in)
+
+  ○ ● Full moon: web-1 is connected, in 1 min 33 s.
+  Next: start a session on your phone and pick web-1.
+(0)
+
+== a name of its own
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to Build box 2, a few seconds
+  ⠋ Looking at Build box 2, a few seconds
+  ✓ Build box 2: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
+    missing.
+    Lunafold sets up Docker on Build box 2. Your provider bills
+    this server.
+    Press Enter to go on, or type ? to see every change. (Enter)
+  ⠋ Preparing Build box 2, a few seconds
+  ⠋ Setting up Docker on Build box 2. This takes about 1 min
+  ✓ Docker runs on Build box 2.
+  ⠋ Downloading Lunafold to Build box 2. This takes about 1 min
+  ⠋ Starting Lunafold on Build box 2, a few seconds
+  ⠋ Waiting for Build box 2 in your hub. This takes about 1 min
+  ✓ Build box 2 is connected to your hub.
+
+  Sign in to Claude on Build box 2
+    (the agent's own sign-in)
+
+  ○ ● Full moon: Build box 2 is connected, in 1 min 33 s.
+  Next: start a session on your phone and pick Build box 2.
+(0)
+
+== ssh asks for a password
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+sam@203.0.113.7's password: 
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
+    missing.
+    Lunafold sets up Docker on build-box. Your provider bills this
+    server.
+    Press Enter to go on, or type ? to see every change. (Enter)
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Setting up Docker on build-box. This takes about 1 min
+  ✓ Docker runs on build-box.
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Starting Lunafold on build-box, a few seconds
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+
+  ○ ● Full moon: build-box is connected, in 1 min 33 s.
+  Next: start a session on your phone and pick build-box.
+(0)
+
+== sudo asks for a password
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
+    missing.
+  ! sudo on this server asks for your password.
+    Lunafold sets up Docker on build-box. Your provider bills this
+    server.
+    Press Enter to go on, or type ? to see every change. (Enter)
+  ⠋ Preparing build-box, a few seconds
+[sudo] password for sam: 
+  ⠋ Setting up Docker on build-box. This takes about 1 min
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Starting Lunafold on build-box, a few seconds
+  ✓ Docker runs on build-box.
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+
+  ○ ● Full moon: build-box is connected, in 1 min 33 s.
+  Next: start a session on your phone and pick build-box.
+(0)
+
+== sudo asks for a password, and Docker is there
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is here.
+    sudo asks for your password to use it.
+  ⠋ Preparing build-box, a few seconds
+[sudo] password for sam: 
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Starting Lunafold on build-box, a few seconds
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+
+  ○ ● Full moon: build-box is connected, in 52 s.
+  Next: start a session on your phone and pick build-box.
+(0)
+
+== an API key from the environment
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
+    missing.
+    Lunafold sets up Docker on build-box. Your provider bills this
+    server.
+    Press Enter to go on, or type ? to see every change. (Enter)
+    Claude on build-box uses the API key from ANTHROPIC_API_KEY,
+    ending in x7Qa.
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Setting up Docker on build-box. This takes about 1 min
+  ✓ Docker runs on build-box.
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Starting Lunafold on build-box, a few seconds
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  ○ ● Full moon: build-box is connected, in 1 min 33 s.
+  Next: start a session on your phone and pick build-box.
+(0)
+
+== an API key that is pasted, after a token of a sign-in
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
+    missing.
+    Lunafold sets up Docker on build-box. Your provider bills this
+    server.
+    Press Enter to go on, or type ? to see every change. (Enter)
+    Paste an API key from Anthropic for Claude on build-box. It
+    does not show. (hidden)
+  ! That is not an API key from Anthropic, which starts with
+    sk-ant-api. Lunafold takes no token of a sign-in.
+    Paste an API key from Anthropic for Claude on build-box. It
+    does not show. (hidden)
+    Claude on build-box uses the API key ending in x7Qa.
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Setting up Docker on build-box. This takes about 1 min
+  ✓ Docker runs on build-box.
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Starting Lunafold on build-box, a few seconds
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  ○ ● Full moon: build-box is connected, in 1 min 33 s.
+  Next: start a session on your phone and pick build-box.
+(0)
+
+== nobody at the terminal, and --yes
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
+    missing.
+    Lunafold sets up Docker on build-box. Your provider bills this
+    server.
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Setting up Docker on build-box. This takes about 1 min
+  ✓ Docker runs on build-box.
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Starting Lunafold on build-box, a few seconds
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  ○ ◕ Almost full: build-box is connected. One thing is left, the
+      sign-in to Claude. This opens it:
+  npx lunafold add sam@build-box
+(0)
+
+== the sign-in did not happen
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
+    missing.
+    Lunafold sets up Docker on build-box. Your provider bills this
+    server.
+    Press Enter to go on, or type ? to see every change. (Enter)
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Setting up Docker on build-box. This takes about 1 min
+  ✓ Docker runs on build-box.
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Starting Lunafold on build-box, a few seconds
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+
+  ○ ◕ Almost full: build-box is connected. One thing is left, the
+      sign-in to Claude. This opens it:
+  npx lunafold add sam@build-box
+(0)
+
+== the same command again: the sign-in is left
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Lunafold runs
+    here and is connected to your hub.
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+
+  ○ ● Full moon: build-box is connected.
+  Next: start a session on your phone and pick build-box.
+(0)
+
+== the same command again: nothing is missing
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+
+  ○ ● Full moon: build-box is connected, and nothing is missing.
+(0)
+
+== a server that another computer added
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Lunafold runs
+    here and is connected to your hub.
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+
+  ○ ● Full moon: build-box is connected.
+  Next: start a session on your phone and pick build-box.
+(0)
+
+== an older Lunafold on the server
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Lunafold here is
+    an older version.
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Starting Lunafold on build-box, a few seconds
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+
+  ○ ● Full moon: build-box is connected, in 1 min 11 s.
+  Next: start a session on your phone and pick build-box.
+(0)
+
+== Lunafold there does not run
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Lunafold is here
+    but does not run.
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Starting Lunafold on build-box, a few seconds
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+
+  ○ ● Full moon: build-box is connected, in 52 s.
+  Next: start a session on your phone and pick build-box.
+(0)
+
+== a server that another computer added, and sudo asks for a password there
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is here.
+    sudo asks for your password to use it.
+  ⠋ Preparing build-box, a few seconds
+[sudo] password for sam: 
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+
+  ○ ● Full moon: build-box is connected, in 31 s.
+  Next: start a session on your phone and pick build-box.
+(0)
+
+== Lunafold runs there, and the hub does not have it any more
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Lunafold is
+    here. This connects it to your hub.
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Starting Lunafold on build-box, a few seconds
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+
+  ○ ● Full moon: build-box is connected, in 52 s.
+  Next: start a session on your phone and pick build-box.
+(0)
+
+== Lunafold runs there, and is on its way to the hub
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Lunafold runs
+    here and is connected to your hub.
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  ○ ● Full moon: build-box is connected.
+  Next: start a session on your phone and pick build-box.
+(0)
+
+== the owner installs Docker himself
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Fedora 45, 4 CPUs, 8 GB memory.
+    Docker is missing. This installs it:
+    ssh -t sam@build-box 'sudo dnf install -y moby-engine && sudo systemctl enable --now docker'
+  ⠋ Waiting for Docker on build-box. This goes on by itself
+  ✓ Docker runs on build-box.
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Starting Lunafold on build-box, a few seconds
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+
+  ○ ● Full moon: build-box is connected, in 1 min 34 s.
+  Next: start a session on your phone and pick build-box.
+(0)
+
+== the same, and that Docker needs a moment to start
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Alpine Linux 3.25, 4 CPUs, 8 GB memory.
+    Docker is missing. This installs it:
+    ssh -t sam@build-box 'sudo setup-apkrepos -o; sudo apk add docker && sudo rc-update add docker default && sudo rc-service docker start'
+  ⠋ Waiting for Docker on build-box. This goes on by itself
+  ✓ Docker runs on build-box.
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Starting Lunafold on build-box, a few seconds
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+
+  ○ ● Full moon: build-box is connected, in 1 min 42 s.
+  Next: start a session on your phone and pick build-box.
+(0)
+
+== somebody else ended its code: it makes another one
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
+    missing.
+    Lunafold sets up Docker on build-box. Your provider bills this
+    server.
+    Press Enter to go on, or type ? to see every change. (Enter)
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Setting up Docker on build-box. This takes about 1 min
+  ✓ Docker runs on build-box.
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Starting Lunafold on build-box, a few seconds
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ⠋ Looking at build-box, a few seconds
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Starting Lunafold on build-box, a few seconds
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+
+  ○ ● Full moon: build-box is connected, in 2 min 27 s.
+  Next: start a session on your phone and pick build-box.
+(0)
+
+== another add is at work there: this one follows it
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory.
+    Another add is at work on this server. This one waits for it.
+  ⠋ Waiting for the other add on build-box. This takes about 2 min
+  ✓ build-box is connected to your hub.
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+
+  ○ ● Full moon: build-box is connected.
+  Next: start a session on your phone and pick build-box.
+(0)
+
+== the connection breaks three times
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
+    missing.
+    Lunafold sets up Docker on build-box. Your provider bills this
+    server.
+    Press Enter to go on, or type ? to see every change. (Enter)
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Setting up Docker on build-box. This takes about 1 min
+  ⠋ Reaching build-box again. The connection was lost
+  ⠋ Setting up Docker on build-box. This takes about 1 min
+  ✓ Docker runs on build-box.
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Reaching build-box again. The connection was lost
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Starting Lunafold on build-box, a few seconds
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+
+  ○ ● Full moon: build-box is connected, in 1 min 37 s.
+  Next: start a session on your phone and pick build-box.
+(0)
+
+== the computer slept in between
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
+    missing.
+    Lunafold sets up Docker on build-box. Your provider bills this
+    server.
+    Press Enter to go on, or type ? to see every change. (Enter)
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Setting up Docker on build-box. This takes about 1 min
+  ✓ Docker runs on build-box.
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Starting Lunafold on build-box, a few seconds
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+
+  ○ ● Full moon: build-box is connected.
+  Next: start a session on your phone and pick build-box.
+(0)
+
+== the hub gives it another name
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
+    missing.
+    Lunafold sets up Docker on build-box. Your provider bills this
+    server.
+    Press Enter to go on, or type ? to see every change. (Enter)
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Setting up Docker on build-box. This takes about 1 min
+  ✓ Docker runs on build-box.
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Starting Lunafold on build-box, a few seconds
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box-2 is connected to your hub.
+
+  Sign in to Claude on build-box-2
+    (the agent's own sign-in)
+
+  ○ ● Full moon: build-box-2 is connected, in 1 min 33 s.
+  Next: start a session on your phone and pick build-box-2.
+(0)
+
+== --verbose
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
+    missing.
+    Lunafold sets up Docker on build-box. Your provider bills this
+    server.
+    Press Enter to go on, or type ? to see every change. (Enter)
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Setting up Docker on build-box. This takes about 1 min
+    server: Setting up docker.io (29.1.3-0ubuntu1) ...
+  ✓ Docker runs on build-box.
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+    server: 0.2.0: Pull complete
+  ⠋ Starting Lunafold on build-box, a few seconds
+    server: Container lunafold-machine  Started
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+
+  ○ ● Full moon: build-box is connected, in 1 min 33 s.
+  Next: start a session on your phone and pick build-box.
+(0)
+

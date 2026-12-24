@@ -1,0 +1,9 @@
+#!/bin/sh
+# dpkg-query -W -f '${db:Status-Status}' PACKAGE: $SERVER/dpkg/<package> has its state.
+. "${0%/*}/stand-in"
+for package; do :; done
+if [ ! -e "$SERVER/dpkg/$package" ]; then
+  echo "dpkg-query: no packages found matching $package" >&2
+  exit 1
+fi
+cat "$SERVER/dpkg/$package"

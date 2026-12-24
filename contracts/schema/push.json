@@ -119,6 +119,7 @@
         { "pattern": "^The computer fell asleep in the middle of (a reply|[0-9]{1,4} replies)\\.$" },
         { "pattern": "^The (computer|server) cannot be reached\\. (A reply waits|[0-9]{1,4} replies wait) there\\.$" },
         { "const": "This computer asks for your approval." },
+        { "const": "This server asks for your approval." },
         { "const": "Notifications work on this device." }
       ]
     },

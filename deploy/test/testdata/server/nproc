@@ -1,0 +1,4 @@
+#!/bin/sh
+. "${0%/*}/stand-in"
+state cpus
+echo "$text"

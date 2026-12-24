@@ -13,11 +13,38 @@
 # through printf, a builtin of the shell, because a here-document can become a file in /tmp.
 #
 # <image> is ghcr.io/hazemdawahi/lunafold-machine:<version>@sha256:<digest> (the release's release-digests.json).
+#
+# With --install-docker or --report this is an add (contracts/machine.md §6.1): it looks at the server first, installs
+# Docker where it is missing, and works on when the connection is lost. --check only looks.
 
 set -eu
 umask 077
 LC_ALL=C
 export LC_ALL
+
+# The numbers of contracts/config.md §9 that this file needs, once each. A test compares them.
+deviceNameMaxChars=32
+enrollmentCodeTtlMs=3600000
+enrollAskIntervalMs=3000
+serverDiskMinMb=8192
+serverDiskLowMb=15360
+serverMemoryLowMb=3072
+serverCheckTimeoutS=10
+serverClockOffMaxS=300
+serverTextMaxChars=160
+dockerStartWaitS=60
+dockerAgainS=2
+aptWaitS=900
+aptAgainS=5
+installFollowS=1
+installLockTries=10
+sudoAgainS=60
+setupOwnMachineOnlineMs=120000
+
+newline='
+'
+cr=$(printf '\r')
+own_docker=unix:///var/run/docker.sock
 
 # shellcheck disable=SC2016 # $HOME is meant literally in the help text
 LUNAFOLD_INSTALL_USAGE='usage: install.sh [options]
@@ -34,6 +61,9 @@ LUNAFOLD_INSTALL_USAGE='usage: install.sh [options]
   --no-pull            use the image already on this host instead of pulling it
   --no-compose         start the container with docker run instead of docker compose
   --dry-run            write the files and print the docker commands instead of running them
+  --check              look at this server, print what is here as key=value lines, and change nothing
+  --install-docker     look first, install Docker or start it where that is needed, then install Lunafold
+  --report             for a program that runs this: look first, tell each step as a line, ask nothing
   -h, --help           show this text
 Settings given replace those of an earlier install in DIR; settings not given are kept. A first install at a terminal
 asks how Claude signs in on this server: with your Claude plan or with an API key.'
@@ -147,7 +177,7 @@ lf_read_stdin() {
 # kept: the server works with it until the owner has signed in to Claude there (D-355).
 lf_keep_previous() {
   [ -f "$1" ] || return 0
-  old_router='' old_enroll='' old_token='' old_oauth='' old_api_key='' old_set_at='' old_path_mode='' old_log_level=''
+  old_router='' old_enroll='' old_token='' old_oauth='' old_api_key='' old_set_at='' old_path_mode='' old_log_level='' host_name=''
   while IFS= read -r line || [ -n "$line" ]; do
     value=${line#*=}
     case ${line%%=*} in
@@ -159,6 +189,7 @@ lf_keep_previous() {
       LUNAFOLD_AGENT_CREDENTIAL_SET_AT) old_set_at=$value ;;
       LUNAFOLD_PATH_MODE) old_path_mode=$value ;;
       LUNAFOLD_LOG_LEVEL) old_log_level=$value ;;
+      LUNAFOLD_HOST_NAME) host_name=$value ;;
     esac
   done < "$1"
   [ -n "$router_url" ] || router_url=$old_router
@@ -213,15 +244,23 @@ lf_ask_sign_in() {
   if [ -n "$typed" ]; then lf_new_key "$typed"; else sign_in=1; fi
 }
 
-# Opens Claude's own sign-in in the container, on the terminal alone: what Claude shows goes into no log and no pipe.
-# The owner chose his plan just now, so a login that the volumes may still hold does not count (no --if-needed). The
-# install counts without the sign-in, so one that did not happen only names the command.
+# Opens the own sign-in of agent $1 in the container, on the terminal alone: what it shows goes into no log and no pipe.
+# With --if-needed as $2 one that is signed in stays so, and 3 says that this server uses an API key. The install counts
+# without the sign-in, so one that did not happen only names the command.
 lf_sign_in() {
-  set -- docker exec -it "$name" lunafold agent login claude
   if [ "$dry_run" = 1 ]; then
-    lf_run "$@"
-  elif ! lf_run "$@" < /dev/tty > /dev/tty 2>&1; then
-    printf 'Claude is not signed in on this server yet. To sign in, run: %s%s\n' "${docker_sudo:+sudo }" "$*"
+    lf_run docker exec -it "$name" lunafold agent login "$@"
+    return 0
+  fi
+  ended=0
+  lf_run docker exec -it "$name" lunafold agent login "$@" < /dev/tty > /dev/tty 2>&1 || ended=$?
+  case $ended:${2:-} in 0:* | 3:--if-needed) return 0 ;; esac
+  command="${docker_sudo:+sudo }docker exec -it $name lunafold agent login $1"
+  if [ "$add" = 1 ]; then
+    lf_show '!' 'That sign-in did not finish. This opens it again:'
+    printf '%s\n' "$command"
+  else
+    printf 'Claude is not signed in on this server yet. To sign in, run: %s\n' "$command"
   fi
 }
 
@@ -239,6 +278,7 @@ lf_env_file() {
   printf 'LUNAFOLD_IDLE_EXIT=0\n'
   if [ -n "$path_mode" ]; then printf 'LUNAFOLD_PATH_MODE=%s\n' "$path_mode"; fi
   if [ -n "$log_level" ]; then printf 'LUNAFOLD_LOG_LEVEL=%s\n' "$log_level"; fi
+  if [ -n "$host_name" ]; then printf 'LUNAFOLD_HOST_NAME=%s\n' "$host_name"; fi
 }
 
 # deploy/compose.yaml with the image, container and volumes filled in.
@@ -280,12 +320,10 @@ EOF
 # Writes a file atomically with mode 0600 from the output of a function.
 lf_write() {
   tmp="$1.tmp.$$"
-  if ! "$2" > "$tmp"; then
+  if ! { "$2" > "$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$1"; }; then
     rm -f "$tmp"
     lf_die "cannot write $1"
   fi
-  chmod 600 "$tmp"
-  mv -f "$tmp" "$1"
 }
 
 lf_run() {
@@ -301,13 +339,14 @@ lf_run() {
   fi
 }
 
-# Runs docker the way lf_find_docker found: as this user, or through sudo (n: sudo -n, with no terminal to ask on;
-# tty: sudo, which may ask for the password on the terminal).
+# Runs docker the way it answers here: as this user, or through sudo (n: sudo -n, with no terminal to ask on; tty: sudo,
+# which may ask for the password on the terminal). limit is set only while install.sh asks Docker something, and
+# docker_host only where this user's docker would lead to another machine.
 lf_docker() {
   case $docker_sudo in
-    n) sudo -n docker "$@" ;;
-    tty) sudo docker "$@" ;;
-    *) docker "$@" ;;
+    n) $limit sudo -n docker ${docker_host:+-H "$docker_host"} "$@" ;;
+    tty) $limit sudo docker ${docker_host:+-H "$docker_host"} "$@" ;;
+    *) $limit docker ${docker_host:+-H "$docker_host"} "$@" ;;
   esac
 }
 
@@ -353,9 +392,945 @@ lf_remove_existing() {
   fi
 }
 
-lunafold_install() {
-  router_url='' enroll_code='' machine_token='' oauth_token='' api_key='' credential_set_at='' path_mode='' log_level=''
-  image='' dir='' name='' volume='' env_stdin=0 pull=1 compose=1 dry_run=0 docker_sudo='' sign_in=0
+# The look (contracts/machine.md §6.2): lf_look asks what is so on this server and changes nothing. Each fact_ is a key
+# of that section, empty where nothing is known. LUNAFOLD_TEST_ROOT, for tests, takes the place of / for what it reads.
+lf_look() {
+  fact_arch='' fact_system='' fact_family='' fact_hostname='' fact_cpus='' fact_memory_mb='' fact_disk_free_mb=''
+  fact_root='' fact_docker='' fact_hub='' fact_registry='' fact_clock_off_s='' fact_image='' fact_container=''
+  fact_files='' fact_volumes='' fact_version='' fact_hub_there='' fact_who='' fact_device='' fact_busy=''
+  fact_os=$(uname -s | tr '[:upper:]' '[:lower:]')
+  if [ "$fact_os" = linux ]; then
+    # Folders that the PATH of a plain user or of an ssh command can lack.
+    PATH=$PATH:/usr/sbin:/sbin:/snap/bin
+    if timeout 1 true > /dev/null 2>&1; then ask_limit="timeout $serverCheckTimeoutS"; fi
+    lf_see_system
+    lf_see_root
+    lf_see_docker
+    lf_see_disk
+    lf_see_lunafold
+    lf_see_network
+    if lf_at_work; then fact_busy=yes; else fact_busy=no; fi
+  fi
+  lf_decide_add
+}
+
+lf_print_facts() {
+  printf '%s\n' check=1 "os=$(lf_clean "$fact_os")" "arch=$fact_arch" "system=$fact_system" "family=$fact_family" \
+    "hostname=$fact_hostname" "cpus=$fact_cpus" "memory_mb=$fact_memory_mb" "disk_free_mb=$fact_disk_free_mb" \
+    "root=$fact_root" "docker=$fact_docker" "hub=$fact_hub" "registry=$fact_registry" "clock_off_s=$fact_clock_off_s" \
+    "image=$fact_image" "container=$fact_container" "files=$fact_files" "volumes=$fact_volumes" "version=$fact_version" \
+    "hub_there=$fact_hub_there" "who=$fact_who" "device=$fact_device" "busy=$fact_busy" "notes=$fact_notes" \
+    "outcome=$fact_outcome" end=1
+}
+
+# A text from elsewhere as a value: a few kinds of characters and a length, so that it cannot start a line, steer a
+# terminal or carry a command.
+lf_clean() {
+  printf '%s' "$1" | tr -cd ' ._()/+:@A-Za-z0-9-' | lf_short
+}
+
+# A line that is too long loses its middle: an error names its cause at the end.
+lf_short() {
+  half=$(((serverTextMaxChars - 5) / 2))
+  sed "s/^\(.\{$half\}\).\{6,\}\(.\{$half\}\)\$/\1 ... \2/"
+}
+
+lf_digits() {
+  case $1 in '' | *[!0-9]*) ;; *) echo "$1" ;; esac
+}
+
+lf_see_system() {
+  case $(uname -m) in
+    x86_64 | amd64) fact_arch=amd64 ;;
+    aarch64 | arm64) fact_arch=arm64 ;;
+    *) fact_arch=other ;;
+  esac
+  if [ "$(getconf LONG_BIT 2> /dev/null)" = 32 ]; then fact_arch=other; fi
+
+  os_id='' os_like='' os_name='' os_version=''
+  for file in "$look_root/etc/os-release" "$look_root/usr/lib/os-release"; do
+    [ -r "$file" ] || continue
+    while IFS='=' read -r key value || [ -n "$key" ]; do
+      value=${value#[\"\']}
+      value=${value%[\"\']}
+      case $key in
+        ID) os_id=$value ;;
+        ID_LIKE) os_like=$value ;;
+        NAME) os_name=$value ;;
+        VERSION_ID) os_version=$value ;;
+      esac
+    done < "$file"
+    break
+  done
+  fact_system=$(lf_clean "${os_name% GNU/Linux}${os_version:+ $os_version}")
+  fact_family=other
+  if command -v apt-get > /dev/null 2>&1 && command -v dpkg > /dev/null 2>&1; then
+    fact_family=apt
+  else
+    for key in $os_id $os_like; do
+      case $key in
+        fedora) fact_family=fedora ;;
+        amzn) fact_family=amazon ;;
+        rhel | centos | rocky | almalinux | ol) fact_family=redhat ;;
+        suse | opensuse | sles) fact_family=suse ;;
+        arch) fact_family=arch ;;
+        alpine) fact_family=alpine ;;
+        *) continue ;;
+      esac
+      break
+    done
+  fi
+
+  value=$(uname -n)
+  fact_hostname=$(printf '%s' "${value%%.*}" | tr -c 'A-Za-z0-9_-' '-' | cut -c "1-$deviceNameMaxChars")
+  fact_cpus=$(lf_digits "$(nproc 2> /dev/null || getconf _NPROCESSORS_ONLN 2> /dev/null)")
+  value=$(sed -n 's/^MemTotal: *\([0-9]*\) kB.*/\1/p' "$look_root/proc/meminfo" 2> /dev/null) || value=''
+  if [ -n "$value" ]; then fact_memory_mb=$((value / 1024)); fi
+}
+
+lf_see_root() {
+  fact_root=no
+  if [ "$(id -u)" = 0 ]; then
+    fact_root=yes
+  elif command -v sudo > /dev/null 2>&1; then
+    fact_root=password
+    if $ask_limit sudo -n true > /dev/null 2>&1; then fact_root=sudo; fi
+  fi
+}
+
+# Asks Docker something and keeps the answer in said. A question ends after serverCheckTimeoutS, and a Docker that left
+# one open (GNU's timeout ends with 124, busybox's with 143) is asked nothing more.
+lf_ask_docker() {
+  said=''
+  [ "$docker_open" = 0 ] || return 124
+  said=$(limit=$ask_limit && lf_docker "$@" 2> /dev/null) && return 0
+  asked=$?
+  case $asked in 124 | 143) docker_open=1 ;; esac
+  return "$asked"
+}
+
+# Whether this server's own Docker daemon answers. about is then what it says of itself: its folder, its system, its
+# security, its storage. DOCKER_HOST or a context can lead this user's docker to another machine, and a question to a
+# Docker that stands still would start it with all its containers where systemd holds its socket open.
+lf_docker_answers() {
+  about='' docker_host=''
+  lf_ask_docker context inspect --format '{{.Endpoints.docker.Host}}' || said=${DOCKER_HOST:-$own_docker}
+  case $said in
+    unix://*) ;;
+    *)
+      docker_host=$own_docker said=$own_docker
+      unset DOCKER_TLS DOCKER_TLS_VERIFY DOCKER_CERT_PATH
+      ;;
+  esac
+  if [ "$said" = "$own_docker" ] && lf_docker_sleeps; then return 1; fi
+  lf_ask_docker info --format '{{.DockerRootDir}}|{{.OperatingSystem}}|{{json .SecurityOptions}}|{{json .DriverStatus}}' || return 1
+  case $said in /*) about=$said ;; *) return 1 ;; esac
+}
+
+lf_docker_sleeps() {
+  [ -d "$look_root/run/systemd/system" ] && [ "$($ask_limit systemctl is-active docker.socket)" = active ] || return 1
+  case $($ask_limit systemctl is-active docker.service) in active | activating | reloading) return 1 ;; esac
+} 2> /dev/null
+
+lf_dockerd_runs() {
+  for file in "$look_root"/proc/[0-9]*/comm; do
+    if read -r key < "$file" && [ "$key" = dockerd ]; then return 0; fi
+  done 2> /dev/null
+  return 1
+}
+
+# Whether nobody here can have CAP_SYS_ADMIN, bit 21 of the bounding set, without which Docker cannot run. A server that
+# is itself a container often lacks it.
+lf_without_admin() {
+  value=$(sed -n 's/^CapBnd:[^0-9a-f]*//p' "$look_root/proc/self/status" 2> /dev/null) || value=''
+  case $value in
+    *[2367abef]?????) return 1 ;;
+    *[014589cd]?????) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# How Docker answers here, and in docker_sudo how this run calls it from now on.
+lf_see_docker() {
+  docker_sudo='' docker_open=0 about='' fact_docker=missing
+  if command -v docker > /dev/null 2>&1; then
+    case "$(command -v docker) $(docker --version 2> /dev/null)" in
+      /snap/*) fact_docker=snap ;;
+      *[Pp]odman*) fact_docker=podman ;;
+      *)
+        # The command alone, as somebody has it for a Docker elsewhere, is no Docker.
+        if command -v dockerd > /dev/null 2>&1 || lf_dockerd_runs; then fact_docker=stopped; fi
+        if lf_docker_answers; then
+          fact_docker=ok
+        elif [ "$fact_root" = sudo ] || [ "$fact_root" = password ]; then
+          docker_sudo=n
+          if lf_docker_answers; then fact_docker=sudo; else docker_sudo=''; fi
+        fi
+        ;;
+    esac
+  fi
+  case $fact_docker:$about in
+    *name=rootless*) fact_docker=rootless ;;
+    *'|Docker Desktop|'*) fact_docker=desktop ;;
+    *:/var/snap/*) fact_docker=snap ;;
+    missing: | stopped:)
+      if lf_without_admin; then
+        fact_docker=impossible
+      elif [ "$fact_docker" = stopped ] && [ "$fact_root" != yes ] && [ "$fact_root" != sudo ] && lf_dockerd_runs; then
+        fact_docker=refused
+      fi
+      ;;
+  esac
+}
+
+# The space where Docker keeps its data, or will keep it. A new Docker has the images in the folder of containerd, which
+# can be on another disk: the smaller one counts.
+lf_see_disk() {
+  file=${about%%|*}
+  fact_disk_free_mb=$(lf_free_mb "${file:-/var/lib/docker}")
+  case $about in
+    '' | *io.containerd.snapshotter*)
+      value=$(lf_free_mb /var/lib/containerd)
+      if [ -n "$value" ] && [ "$value" -lt "${fact_disk_free_mb:-0}" ]; then fact_disk_free_mb=$value; fi
+      ;;
+  esac
+}
+
+# What is free in folder $1, or in the nearest one above it that is there. Nothing where nobody can tell.
+lf_free_mb() {
+  file=$1
+  while :; do
+    value=$(df -Pk "$file" 2> /dev/null | sed -n '2s/.* \([0-9][0-9]*\)  *[0-9]*%.*/\1/p')
+    if [ -n "$value" ]; then echo $((value / 1024)); fi
+    if [ -n "$value" ] || [ "$file" = / ]; then return 0; fi
+    file=${file%/*}
+    file=${file:-/}
+  done
+}
+
+# The Lunafold that is here. Of machine.env and of the container's settings it takes the hub's address and nothing else.
+lf_see_lunafold() {
+  fact_image=unknown fact_container=unknown fact_volumes=unknown fact_version='' fact_hub_there='' fact_who=''
+  fact_device='' there_image='' there_volumes=''
+  lf_see_files
+  case $fact_docker in ok | sudo) ;; *) return 0 ;; esac
+  if lf_ask_docker image inspect --format '{{.Id}}' "$image"; then
+    fact_image=yes
+  elif [ "$docker_open" = 0 ]; then
+    fact_image=no
+  fi
+  if lf_ask_docker container inspect --format \
+    '{{.State.Status}}|{{.Config.Image}}|{{range .Config.Env}}{{if eq (printf "%.20s" .) "LUNAFOLD_ROUTER_URL="}}{{.}}{{end}}{{end}}' \
+    "$name"; then
+    fact_container=${said%%|*}
+    said=${said#*|}
+    there_image=${said%%|*}
+    if [ -z "$fact_hub_there" ]; then lf_hub_there "${said#*LUNAFOLD_ROUTER_URL=}"; fi
+    fact_version=$(lf_clean "$(lf_tag "$there_image")")
+    if [ "$fact_container" != running ]; then
+      fact_container=stopped
+    else
+      if [ "$there_image" != "$image" ] && ! lf_newer "$fact_version" "$(lf_tag "$image")"; then fact_container=older; fi
+      lf_ask_runner || :
+      fact_who=$who fact_device=$device
+    fi
+  elif [ "$docker_open" = 0 ]; then
+    fact_container=none
+  fi
+  if lf_ask_docker volume ls -q; then
+    fact_volumes=no
+    for key in $said; do
+      case " $volumes " in *" $key "*) fact_volumes=yes there_volumes="$there_volumes $key" ;; esac
+    done
+  fi
+}
+
+lf_see_files() {
+  fact_files=no fact_hub_there=''
+  [ -f "$dir/machine.env" ] || return 0
+  fact_files=yes
+  lf_hub_there "$(sed -n 's/^LUNAFOLD_ROUTER_URL=//p' "$dir/machine.env" 2> /dev/null)"
+}
+
+lf_hub_there() {
+  value=${1#https://}
+  fact_hub_there=$(lf_clean "${value%/}")
+}
+
+lf_tag() {
+  value=${1%@*}
+  echo "${value##*:}"
+}
+
+# A version such as 1.12.3 as one number, without what stands behind a "-". Fails for a tag of another form.
+lf_version_number() {
+  value=${1%%-*}
+  major=${value%%.*} minor=${value#*.}
+  patch=${minor#*.} minor=${minor%%.*}
+  [ "$major.$minor.$patch" = "$value" ] || return 1
+  for key in "$major" "$minor" "$patch"; do [ -n "$(lf_digits "$key")" ] || return 1; done
+  echo $(((major * 100000 + minor) * 100000 + patch))
+}
+
+# Whether version $1 is newer than $2. One with a suffix, such as 2.0.0-rc.1, comes before the plain one.
+lf_newer() {
+  newer=$(lf_version_number "$1") && older=$(lf_version_number "$2") || return 1
+  [ "$newer" -gt "$older" ] || { [ "$newer" -eq "$older" ] && [ "$1" = "${1%%-*}" ] && [ "$2" != "${2%%-*}" ]; }
+}
+
+# What the runner says of its way into the hub (contracts/machine.md §6.5). Fails with 2 for an image from before.
+lf_ask_runner() {
+  who='' word='' device=''
+  lf_ask_docker exec "$name" lunafold runner who || return "$?"
+  for key in $said; do
+    case $key in
+      state=connecting | state=asks | state=connected | state=refused | state=expired) who=${key#state=} ;;
+      word=*) word=$(lf_clean "${key#word=}") ;;
+      device=*) device=$(lf_clean "${key#device=}") ;;
+    esac
+  done
+}
+
+lf_see_network() {
+  lf_reach "$hub" /v1/health 200
+  fact_hub=$reach
+  # shellcheck disable=SC2086 # the words of the date
+  if value=$(lf_epoch $web_date); then
+    value=$(($(date +%s) - value))
+    fact_clock_off_s=${value#-}
+  fi
+  lf_reach "$registry" /v2/ '*'
+  fact_registry=$reach
+}
+
+# Whether host $1 answers $2 over https with a status like $3: yes; no, when it does not answer over plain http either;
+# unknown, when only the secure connection fails or nothing here can ask. web_date is the date of the last answer.
+lf_reach() {
+  reach=unknown web_date=''
+  if ! command -v curl > /dev/null 2>&1 && ! command -v wget > /dev/null 2>&1; then return 0; fi
+  lf_ask_web "https://$1$2"
+  # shellcheck disable=SC2254 # $3 is a pattern
+  case $web_status in
+    '')
+      lf_ask_web "http://$1$2"
+      if [ -z "$web_status" ]; then reach=no; fi
+      ;;
+    $3) reach=yes ;;
+  esac
+}
+
+lf_ask_web() {
+  if command -v curl > /dev/null 2>&1; then
+    said=$($ask_limit curl -s -m "$serverCheckTimeoutS" -o /dev/null -D - -w 'HTTP/ %{http_code}\n' "$1" 2> /dev/null) || :
+  else
+    said=$($ask_limit wget -S -O /dev/null -T "$serverCheckTimeoutS" -t 1 "$1" 2>&1) || :
+  fi
+  web_status=''
+  set -f
+  # shellcheck disable=SC2086 # the words of the answer's head
+  set -- $said
+  set +f
+  while [ "$#" -gt 1 ]; do
+    case $1 in
+      HTTP/*) case $2 in 000) web_status='' ;; [1-5][0-9][0-9]) web_status=$2 ;; esac ;;
+      [Dd]ate:) web_date="${3:-} ${4:-} ${5:-} ${6:-}" ;;
+    esac
+    shift
+  done
+}
+
+# The seconds since 1970 of a date such as 23 Dec 2026 18:48:15, in GMT.
+lf_epoch() {
+  case "$*" in
+    [0-3][0-9]\ [A-Z][a-z][a-z]\ [12][0-9][0-9][0-9]\ [0-2][0-9]:[0-5][0-9]:[0-6][0-9]) ;;
+    *) return 1 ;;
+  esac
+  # The year starts in March here, so that a leap day is its last.
+  year=$3
+  case $2 in
+    Mar) month=0 ;; Apr) month=1 ;; May) month=2 ;; Jun) month=3 ;; Jul) month=4 ;; Aug) month=5 ;; Sep) month=6 ;;
+    Oct) month=7 ;; Nov) month=8 ;; Dec) month=9 ;; Jan) month=10 year=$((year - 1)) ;; Feb) month=11 year=$((year - 1)) ;;
+    *) return 1 ;;
+  esac
+  days=$((365 * year + year / 4 - year / 100 + year / 400 + (153 * month + 2) / 5 + ${1#0} - 719469))
+  hours=${4%%:*} seconds=${4##*:} minutes=${4#*:}
+  minutes=${minutes%:*}
+  echo $((((days * 24 + ${hours#0}) * 60 + ${minutes#0}) * 60 + ${seconds#0}))
+}
+
+# Whether less than $1 MiB are free for a download that has yet to come.
+lf_short_of_disk() {
+  [ -n "$fact_disk_free_mb" ] && [ "$fact_disk_free_mb" -lt "$1" ] && [ "$fact_image" != yes ] && [ "$fact_container" != older ]
+}
+
+# The first outcome of contracts/machine.md §6.3 that applies, and the notes that do.
+lf_decide() {
+  fact_notes=''
+  if [ "$fact_os" != linux ]; then
+    fact_outcome=not_linux
+    return 0
+  fi
+  if lf_short_of_disk "$serverDiskLowMb"; then fact_notes="$fact_notes low_disk"; fi
+  if [ -n "$fact_memory_mb" ] && [ "$fact_memory_mb" -lt "$serverMemoryLowMb" ]; then fact_notes="$fact_notes low_memory"; fi
+  case $fact_root:$fact_docker in password:missing | password:stopped) fact_notes="$fact_notes sudo_password" ;; esac
+  fact_notes=${fact_notes# }
+
+  case $fact_root:$fact_docker in
+    no:missing | no:stopped | no:refused | yes:refused | sudo:refused) fact_outcome=no_root ;;
+    *:impossible | *:snap | *:rootless | *:podman | *:desktop) fact_outcome=docker_$fact_docker ;;
+    *) fact_outcome='' ;;
+  esac
+  if [ "$fact_arch" = other ]; then
+    fact_outcome=wrong_cpu
+  elif [ "$fact_busy" = yes ]; then
+    fact_outcome=busy
+  elif [ -n "$fact_hub_there" ] && [ "$fact_hub_there" != "$hub" ]; then
+    fact_outcome=other_hub
+  elif [ "$fact_container:$fact_who" = running:connected ] && [ "$fact_hub" != no ]; then
+    fact_outcome=connected
+  elif [ -n "$fact_outcome" ]; then
+    :
+  elif [ "$fact_hub:$fact_registry" != yes:yes ] && [ "${fact_clock_off_s:-0}" -gt "$serverClockOffMaxS" ]; then
+    fact_outcome=clock_wrong
+  elif [ "$fact_hub" = no ]; then
+    fact_outcome=no_hub
+  elif [ "$fact_registry" = no ] && [ "$fact_image" != yes ]; then
+    fact_outcome=no_registry
+  elif lf_short_of_disk "$serverDiskMinMb"; then
+    fact_outcome=disk_full
+  else
+    case $fact_docker:$fact_container:$fact_files:$fact_volumes in
+      *:running:no:* | *:older:no:* | *:stopped:no:*) fact_outcome=other_user ;;
+      *:none:no:yes) fact_outcome=leftover ;;
+      missing:*) if [ "$fact_family" = apt ]; then fact_outcome=docker_missing; else fact_outcome=docker_by_hand; fi ;;
+      stopped:*) fact_outcome=docker_stopped ;;
+      refused:*) fact_outcome=docker_password ;;
+      *:older:*) fact_outcome=older ;;
+      *:stopped:*) fact_outcome=stopped ;;
+      *:running:* | *:yes:*) fact_outcome=not_connected ;;
+      *) fact_outcome=ready ;;
+    esac
+  fi
+}
+
+# The same for an add that brings another code or another key than the one that is here: only a new start hands it over.
+lf_decide_add() {
+  lf_decide
+  if [ "$fact_outcome" = connected ] && [ "$enroll_code $api_key" != "$old_enroll $old_api_key" ]; then fact_outcome=not_connected; fi
+}
+
+# The line of an outcome or a note in words, and its command, both as in contracts/machine.md §6.3 and §6.4.
+lf_words() {
+  words='' command=''
+  case $1 in
+    not_linux) words='This is not a Linux server. Take one with Linux and a 64 bit x86 or ARM processor.' ;;
+    wrong_cpu) words='This system is not a 64 bit x86 or ARM one. Put a 64 bit system on the server, or take another server.' ;;
+    busy) words='Another add is at work on this server. This one waits for it.' ;;
+    other_hub)
+      words="This server belongs to another hub, $fact_hub_there. To move it to yours, run this on it first. It deletes the Lunafold there, with its files and sign-ins:"
+      command="sudo docker stop -t 30 $name; sudo docker rm $name; sudo docker volume rm -f $volumes; rm $dir/machine.env $dir/compose.yaml"
+      ;;
+    connected) words='Lunafold runs here and is connected to your hub.' ;;
+    docker_impossible) words='Docker cannot run on this server: it is a container itself, without the rights for it. Take a server with a Linux system of its own.' ;;
+    docker_snap)
+      words="Docker is here as a snap, which cannot read Lunafold's settings. Add the server again after this, which removes the snap with its containers and volumes:"
+      command='sudo snap remove docker'
+      ;;
+    docker_rootless) words="This user's Docker runs without root and can end when the user signs out. Add the server with another user, such as root." ;;
+    docker_podman) words="The docker command here is Podman's, which does not start Lunafold again after a restart. Remove the package podman-docker, then add the server again." ;;
+    docker_desktop)
+      words='Docker Desktop ends when its user signs out. Put Docker Engine on this server instead, then add it again:'
+      command=https://docs.docker.com/engine/install/
+      ;;
+    no_root) words='This user may not use Docker here and cannot become root. Add the server with root, or with a user who may use sudo.' ;;
+    clock_wrong)
+      words="This server's clock is wrong, so its secure connections fail. Set it with this, then add the server again:"
+      command='sudo timedatectl set-ntp true'
+      ;;
+    no_hub) words="This server cannot reach your hub, $hub. Let it open connections to port 443, then add it again." ;;
+    no_registry) words="This server cannot reach $registry, where Lunafold comes from. It needs an IPv4 address and port 443." ;;
+    disk_full) words="Only $((fact_disk_free_mb / 1024)) GB are free on this server, and Lunafold needs $((serverDiskMinMb / 1024)). Free some space or take a bigger disk, then add it again." ;;
+    other_user) words='Another user of this server set up Lunafold here. Add the server with that user.' ;;
+    leftover)
+      words='This server has the files and sign-ins of an earlier Lunafold, and nothing says of which hub. Add the server again after this, which deletes them:'
+      command="sudo docker volume rm -f $volumes"
+      ;;
+    docker_missing) words='Docker is missing.' ;;
+    docker_by_hand)
+      words='Docker is missing. This installs it:'
+      case $fact_family in
+        fedora) command='sudo dnf install -y moby-engine && sudo systemctl enable --now docker' ;;
+        amazon) command='sudo yum install -y docker && sudo systemctl enable --now docker' ;;
+        redhat) command='sudo dnf install -y dnf-plugins-core && sudo dnf config-manager --add-repo https://download.docker.com/linux/rhel/docker-ce.repo && sudo dnf install -y docker-ce && sudo systemctl enable --now docker' ;;
+        suse) command='sudo zypper --non-interactive install docker && sudo systemctl enable --now docker' ;;
+        arch) command='sudo pacman -S --noconfirm docker && sudo systemctl enable --now docker' ;;
+        alpine) command='sudo setup-apkrepos -o; sudo apk add docker && sudo rc-update add docker default && sudo rc-service docker start' ;;
+        *) command=https://docs.docker.com/engine/install/ ;;
+      esac
+      ;;
+    docker_stopped) words='Docker is here but does not run.' ;;
+    docker_password) words='Docker is here. sudo asks for your password to use it.' ;;
+    older) words='Lunafold here is an older version.' ;;
+    stopped) words='Lunafold is here but does not run.' ;;
+    not_connected) words='Lunafold is here. This connects it to your hub.' ;;
+    ready) words='Ready for Lunafold.' ;;
+    low_disk) words="$((fact_disk_free_mb / 1024)) GB are free. That is enough to start, but little for big projects." ;;
+    low_memory) words="This server has $(((fact_memory_mb + 1023) / 1024)) GB of memory. Agents ask for 4." ;;
+    sudo_password) words='sudo on this server asks for your password.' ;;
+    'done') words='Lunafold runs on this server.' ;;
+    sudo_again) words='sudo on this server asks for the password each time, which this setup cannot answer. Add the server with root.' ;;
+    docker_conflict)
+      words='Installing Docker would change other packages here, so nothing was installed. Install Docker yourself, then add the server again:'
+      command=https://docs.docker.com/engine/install/
+      ;;
+    docker_failed)
+      words="Docker could not be installed: $reason. Try it yourself, then add the server again:"
+      command='sudo apt-get install docker.io'
+      ;;
+    docker_dead)
+      words='Docker is installed but does not start. This shows why:'
+      command='sudo journalctl -u docker -n 20 --no-pager'
+      ;;
+    image_failed) words="The download of Lunafold stopped: $reason. Add the server again to go on." ;;
+    files_failed) words="Lunafold cannot write its settings to $dir: $reason. Repair that, then add the server again." ;;
+    start_failed)
+      words="Lunafold did not start: $reason. This shows more:"
+      command="sudo docker logs --tail 20 $name"
+      ;;
+    connecting)
+      words='Lunafold runs here but does not reach your hub yet. This shows why:'
+      command="sudo docker logs --tail 20 $name"
+      ;;
+    refused) words='This server was not let in. Make a new line on your phone to try again.' ;;
+    expired) words='The hour of this line is over. Make a new one on your phone.' ;;
+  esac
+  # A command is written for a user who needs sudo.
+  case $fact_root:$fact_docker in
+    yes:*) command=$(printf '%s' "$command" | sed 's/sudo //g') ;;
+    *:ok) command=$(printf '%s' "$command" | sed 's/sudo docker /docker /g') ;;
+  esac
+}
+
+# Shows text on the server's console behind a mark (ok, ! or x), folded at blanks to 80 columns.
+lf_show() {
+  row=$(printf '%-3s' "$1")
+  set -f
+  for piece in $2; do
+    if [ $((${#row} + 1 + ${#piece})) -gt 80 ]; then
+      printf '%s\n' "$row"
+      row='   '
+    fi
+    row="$row $piece"
+  done
+  set +f
+  printf '%s\n' "$row"
+}
+
+# Shows an outcome or a note behind its mark, with its command alone under it.
+lf_show_words() {
+  lf_words "$2"
+  lf_show "$1" "$words"
+  if [ -n "$command" ]; then printf '%s\n' "$command"; fi
+}
+
+# Tells a line of contracts/machine.md §6.1: as it is to a program that reads along, in words on the server's console.
+# That goes to fd 6, since the one who reads along with the work answers on stdout.
+lf_tell() {
+  if [ "$report" = 1 ]; then
+    printf '%s\n' "$1"
+    return 0
+  fi
+  case $1 in
+    step=look) lf_show '' 'Looking at this server.' ;;
+    step=docker) lf_show '' 'Setting up Docker. This takes about a minute.' ;;
+    step=image) lf_show '' 'Downloading Lunafold. This can take a few minutes.' ;;
+    step=start) lf_show '' 'Starting Lunafold.' ;;
+    reason=*) reason=${1#reason=} ;;
+    outcome=done | outcome=connected) lf_show_words ok "${1#outcome=}" ;;
+    outcome=*)
+      lf_show_words x "${1#outcome=}"
+      if [ "$1" = outcome=docker_by_hand ]; then
+        lf_show '' 'Then paste the same line again. It works until its hour is over.'
+      fi
+      ;;
+  esac
+} >&6
+
+lf_stop() {
+  lf_tell "outcome=$1"
+  exit 1
+}
+
+# One add at a time (contracts/machine.md §6.1): install.lock/process has the id and the start of the process that
+# works, which together name it for good. install.lock/log is there once install.log is that process's own.
+
+# When process $1 started. Nothing for one that has ended.
+lf_started() {
+  if [ -d /proc/self ]; then
+    value=$(cat "/proc/$1/stat" 2> /dev/null) || return 0
+    # shellcheck disable=SC2086 # the words behind the program's name, its state first
+    set -- ${value##*) }
+    case ${1:-Z} in Z | X) ;; *) echo "${20:-}" ;; esac
+  else
+    # Not Linux, so this is a test.
+    ps -o lstart= -p "$1" | tr -s ' '
+  fi
+}
+
+# Whether an add is at work here now. holder is what its lock says.
+lf_at_work() {
+  holder=$(cat "$dir/install.lock/process" 2> /dev/null) || holder=''
+  [ -n "${holder#* }" ] && [ "$(lf_started "${holder%% *}")" = "${holder#* }" ]
+}
+
+# Takes the lock for this process, or fails when another add is at work.
+lf_take_lock() {
+  me=$(exec sh -c 'echo "$PPID"')
+  why=$({
+    mkdir -p "$dir" && chmod 700 "$dir" && mkdir -p "$dir/install.lock" &&
+      printf '%s\n' "$me $(lf_started "$me")" > "$dir/install.lock/next.$me"
+  } 2>&1) || lf_fail files_failed
+  tries=0
+  # ln, since the file must come with its content or not at all.
+  until why=$(ln "$dir/install.lock/next.$me" "$dir/install.lock/process" 2>&1); do
+    if lf_at_work; then
+      rm -f "$dir/install.lock/next.$me"
+      return 1
+    fi
+    tries=$((tries + 1))
+    [ "$tries" -lt "$installLockTries" ] || lf_fail files_failed
+    # That process has ended, so its lock goes. One that another add took this very moment gets back to it.
+    rm -f "$dir/install.lock/log"
+    mv "$dir/install.lock/process" "$dir/install.lock/old.$me" || continue
+    [ "$(cat "$dir/install.lock/old.$me")" = "$holder" ] || ln "$dir/install.lock/old.$me" "$dir/install.lock/process" || :
+  done
+  locked=1
+  rm -f "$dir"/install.lock/next.* "$dir"/install.lock/old.*
+  # How far the last add came: one that was cut off while it installed Docker may have left dpkg in the middle.
+  last_step=$(sed -n '/^step=/h; /^outcome=/h; ${x; p;}' "$dir/install.log") || last_step=''
+  rm -f "$dir/install.log"
+  : > "$dir/install.log" || :
+  : > "$dir/install.lock/log" || :
+}
+
+# Says a line of contracts/machine.md §6.1 in an add: into install.log, and to the run that reads along.
+lf_say() {
+  [ "$add" = 1 ] || return 0
+  lf_log "$1"
+  lf_pass "$1"
+}
+
+# Both write in a shell of their own. When nobody reads along any more, or the disk is full, bash 3.2 keeps what it could
+# not write and puts it into its next output, whatever that is.
+lf_log() {
+  if [ "$locked" = 1 ]; then (printf '%s\n' "$1" >> "$dir/install.log") || :; fi
+}
+
+lf_pass() {
+  (printf '%s\n' "$1" >&5) || :
+}
+
+# Ends the process that works. Its lock goes before the run that reads along hears of the end.
+lf_end() {
+  lf_log "outcome=$1"
+  if [ "$locked" = 1 ]; then rm -f "$dir/install.lock/log" "$dir/install.lock/process"; fi
+  lf_pass "outcome=$1"
+  exit 0
+}
+
+# Ends the run after a step that failed, with status $2. An add says why, in the words of the program that failed.
+lf_fail() {
+  [ "$add" = 1 ] || exit "${2:-1}"
+  why=${why%%"$newline"*}
+  case $why in *lfe_* | *lfd_* | *sk-ant-*) why='' ;; esac
+  why=${why#E: }
+  why=${why#docker: }
+  why=$(lf_clean "${why#Error response from daemon: }")
+  while :; do
+    case $why in *[.:\ ]) why=${why%?} ;; *) break ;; esac
+  done
+  lf_say "reason=${why:-it did not say why}"
+  lf_end "$1"
+}
+
+# Runs a program. An add tells its output line by line and keeps in why the line that says what went wrong; any other
+# run leaves it alone. A line of its own ends the output, since a daemon that was started can hold the pipe open.
+lf_prog() {
+  if [ "$add" = 0 ]; then
+    lf_run "$@"
+    return
+  fi
+  why=$({
+    ended=0
+    lf_run "$@" < /dev/null 2>&1 5>&- || ended=$?
+    printf '\nlunafold-ended=%s\n' "$ended"
+  } | lf_program_lines)
+}
+
+lf_program_lines() {
+  error='' last=''
+  while IFS= read -r line; do
+    # As a terminal shows it: apt-get runs dpkg on one, so its lines have returns in them.
+    line=${line%"$cr"}
+    line=${line##*"$cr"}
+    case $line in
+      lunafold-ended=*)
+        printf '%s\n' "${error:-$last}"
+        return "${line#*=}"
+        ;;
+      '' | *lfe_* | *lfd_* | *sk-ant-*) continue ;; # never a secret in a log
+    esac
+    case $error in
+      '') case $line in 'E: '* | 'dpkg: error'* | *'Error response from daemon: '*) error=$line ;; esac ;;
+      *:) error=$error$line ;; # dpkg names the cause on its next line
+    esac
+    last=$line
+    lf_say "> $(printf '%s' "$line" | tr -cd '\40-\176' | lf_short)"
+  done
+  return 1
+}
+
+# Runs a command as root. What it makes is for everybody to read, as the system expects.
+lf_as_root() {
+  (
+    umask 022
+    if [ "$fact_root" = yes ]; then "$@"; else sudo -n "$@"; fi
+  )
+}
+
+# Runs apt-get as root so that it asks nothing and restarts no other service. It waits for dpkg's lock by itself; while
+# another job holds the lock of the lists or of the downloads it is run again.
+lf_apt_get() {
+  waited=0
+  until lf_prog lf_as_root env LC_ALL=C DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 \
+    apt-get -o "DPkg::Lock::Timeout=$aptWaitS" "$@"; do
+    case $why in *'get lock'* | *'to lock'*) ;; *) return 1 ;; esac
+    [ "$waited" -lt "$aptWaitS" ] || return 1
+    sleep "$aptAgainS"
+    waited=$((waited + aptAgainS))
+  done
+}
+
+lf_apt_has() {
+  # shellcheck disable=SC2016 # a field of dpkg-query
+  [ "$(dpkg-query -W -f '${db:Status-Status}' "$1")" = installed ]
+}
+
+lf_apt_version() {
+  apt-cache show --no-all-versions "$1" | sed -n 's/^Version: //p' | head -n 1
+}
+
+# Installs Docker from the system's own packages (contracts/machine.md §6.4), or ends the add before it changed one.
+lf_install_docker() {
+  for key in docker-ce docker-ce-cli containerd.io moby-engine; do
+    if lf_apt_has "$key"; then lf_end docker_conflict; fi
+  done
+  if [ "$last_step" = step=docker ]; then
+    lf_prog lf_as_root env DEBIAN_FRONTEND=noninteractive dpkg --force-confold --configure -a || :
+  fi
+  # Where the lists cannot be fetched, those that are here may do. apt-get only warns then, unless it is told to fail.
+  lists_failed=''
+  lf_apt_get -o APT::Update::Error-Mode=any update || lists_failed=$why
+
+  packages=docker.io
+  # Named where they are here, apt-get would renew them, and stop where the owner holds them.
+  if ! lf_apt_has ca-certificates; then packages="$packages ca-certificates"; fi
+  if [ -n "$(lf_apt_version docker-cli)" ]; then packages="$packages docker-cli"; fi
+  for key in docker-compose-v2 docker-compose; do
+    value=$(lf_apt_version "$key")
+    value=${value#*:}
+    value=$(lf_digits "${value%%.*}")
+    if [ "${value:-0}" -ge 2 ]; then
+      packages="$packages $key"
+      break
+    fi
+  done
+  if grep -q Y "$look_root/sys/module/apparmor/parameters/enabled" && ! command -v apparmor_parser > /dev/null; then
+    packages="$packages apparmor"
+  fi
+
+  # shellcheck disable=SC2086 # the names of the packages
+  set -- --no-install-recommends install $packages
+  if ! value=$(lf_as_root env LC_ALL=C apt-get -s "$@" 2>&1); then
+    why=${lists_failed:-$(printf '%s\n' "$value" | grep '^E: ' | head -n 1)}
+    lf_fail docker_failed
+  fi
+  if printf '%s\n' "$value" | grep -q '^Remv '; then lf_end docker_conflict; fi
+  lf_apt_get -y -o Dpkg::Options::=--force-confold "$@" || lf_fail docker_failed
+}
+
+# Starts Docker, now and at every boot, and waits until it answers. systemctl does not wait for it: Docker's own unit has
+# no limit for its start.
+lf_start_docker() {
+  if [ -d "$look_root/run/systemd/system" ]; then
+    lf_as_root systemctl enable --now --no-block docker
+  else
+    if command -v rc-update; then lf_as_root rc-update add docker default; fi
+    lf_as_root service docker start
+  fi > /dev/null 5>&-
+  waited=0
+  while :; do
+    lf_see_docker
+    case $fact_docker in ok | sudo) return 0 ;; esac
+    [ "$waited" -lt "$dockerStartWaitS" ] || lf_end docker_dead
+    sleep "$dockerAgainS"
+    waited=$((waited + dockerAgainS + docker_open * serverCheckTimeoutS))
+  done
+}
+
+# Whether an add goes on after this look (contracts/machine.md §6.3).
+lf_goes_on() {
+  case $fact_outcome in
+    docker_missing | docker_stopped) [ "$install_docker" = 1 ] ;;
+    docker_password | older | stopped | not_connected | ready) ;;
+    *) return 1 ;;
+  esac
+}
+
+# Without docker compose the container starts with docker run.
+lf_see_compose() {
+  if [ "$compose" = 1 ] && ! lf_docker compose version > /dev/null 2>&1; then
+    compose=0
+    [ "$add" = 1 ] || echo "install.sh: docker compose is not available, so the container starts with docker run" >&2
+  fi
+}
+
+# The steps of contracts/machine.md §6.1 that change the server.
+lf_work() {
+  lf_step_docker
+  lf_step_image
+  lf_step_files
+  # The host's own pieces: their place before the start.
+  lf_step_start
+  # The host's own pieces: their place after the start.
+}
+
+# Only an add installs Docker, or starts one that stands still. Then it looks at the image and at Lunafold once more,
+# since only a Docker that answers shows them.
+lf_step_docker() {
+  [ "$add" = 1 ] || return 0
+  lf_see_docker
+  case $fact_docker in
+    refused) lf_end no_root ;;
+    missing | stopped)
+      [ "$install_docker" = 1 ] || lf_end "docker_$fact_docker"
+      lf_say step=docker
+      if [ "$fact_docker" = missing ]; then lf_install_docker; fi
+      lf_start_docker
+      ;;
+  esac
+  lf_see_disk
+  lf_see_lunafold
+  # Where sudo asks for a password, no look can tell this.
+  [ -z "$fact_device" ] || lf_say "device=$fact_device"
+  fact_busy=no
+  lf_decide_add
+  lf_goes_on || lf_end "$fact_outcome"
+
+  if [ "$report" = 0 ]; then lf_note_made || lf_fail files_failed; fi
+
+  # A newer version that runs here stays.
+  if [ "$fact_container" = running ]; then image=$there_image fact_image=yes; fi
+  host_name=${fact_hostname:-$host_name}
+  lf_see_compose
+}
+
+# Notes in install.lock/made what this line makes here, after what one before it noted: a no takes that away again, also
+# when the console was closed in between.
+lf_note_made() {
+  made=''
+  if [ "$fact_container" = none ]; then made=+container; fi
+  if [ "$fact_volumes" != unknown ]; then
+    for key in $volumes; do
+      case "$there_volumes " in *" $key "*) ;; *) made="$made $key" ;; esac
+    done
+  fi
+  if [ "$fact_files" = no ]; then made="$made +files"; fi
+  [ -n "$made" ] || return 0
+  why=$({ printf '%s\n' "$made" >> "$dir/install.lock/made"; } 2>&1)
+}
+
+# The image comes before the files: after a download that stopped, an older container goes on with its old settings.
+lf_step_image() {
+  if [ "$pull" = 0 ]; then return 0; fi
+  if [ "$add" = 1 ]; then
+    if [ "$fact_image" = yes ]; then return 0; fi
+    lf_say step=image
+  fi
+  lf_prog docker pull "$image" && return 0
+  ended=$?
+  # An old sign-in at the registry can keep an image away that everybody may have. The folder of these settings is not there.
+  case $add:$why in
+    1:*denied* | 1:*authori* | 1:*credential*) lf_prog docker --config "$dir/install.lock/none" pull "$image" && return 0 ;;
+  esac
+  lf_fail image_failed "$ended"
+}
+
+lf_step_files() {
+  if [ "$add" = 0 ]; then
+    lf_files || exit 1
+    return 0
+  fi
+  lf_say step=files
+  # What a run that was killed left half written.
+  rm -f "$dir"/machine.env.tmp.* "$dir"/compose.yaml.tmp.*
+  why=$(lf_files 2>&1) || lf_fail files_failed
+}
+
+lf_files() {
+  mkdir -p "$dir" && chmod 700 "$dir" && lf_write "$dir/machine.env" lf_env_file &&
+    lf_write "$dir/compose.yaml" lf_compose_file
+}
+
+# Whether the container runs with this image and with every line of machine.env. An add leaves that one alone.
+lf_runs_so() {
+  value=$(lf_docker container inspect --format '{{.State.Status}} {{.Config.Image}}{{range .Config.Env}}{{println}}{{.}}{{end}}' "$name") || return 1
+  value=$value$newline
+  case $value in "running $image$newline"*) ;; *) return 1 ;; esac
+  while IFS= read -r line; do
+    case $value in *"$newline$line$newline"*) ;; *) return 1 ;; esac
+  done < "$dir/machine.env"
+}
+
+lf_step_start() {
+  if [ "$add" = 1 ]; then
+    if lf_runs_so; then return 0; fi
+    lf_say step=start
+  fi
+  lf_remove_existing
+  if [ "$compose$add" = 11 ]; then
+    # With -p, since a name in the settings of this server would win over the one in the file.
+    lf_prog docker compose --project-directory "$dir" -f "$dir/compose.yaml" -p "$name" up -d
+  elif [ "$compose" = 1 ]; then
+    lf_prog docker compose --project-directory "$dir" -f "$dir/compose.yaml" up -d
+  else
+    lf_prog docker run -d --name "$name" --restart unless-stopped --env-file "$dir/machine.env" -v "$volume:/data" \
+      -v "${volume%-data}-home:/home/luna" -v "${volume%-data}-users:/Users" \
+      --stop-timeout 30 --ulimit core=0 --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 "$image"
+  fi || lf_fail start_failed "$?"
+  if [ "$add" = 1 ]; then
+    # One that ends at once is started again and again: its last words say why.
+    sleep "$dockerAgainS"
+    if [ "$(lf_docker container inspect --format '{{.State.Status}}' "$name")" != running ]; then
+      why=$(lf_docker logs --tail 1 "$name" 2>&1) || :
+      lf_fail start_failed
+    fi
+  elif [ "$dry_run" = 0 ]; then
+    logs="docker logs -f $name"
+    if [ -n "$docker_sudo" ]; then logs="sudo $logs"; fi
+    printf 'Lunafold machine %s is starting; it appears in Lunafold once it has enrolled. Logs: %s\n' "$name" "$logs"
+  fi
+}
+
+# The settings of this run: its options, its environment and stdin, and what an earlier install in --dir has set.
+lf_settings() {
+  # The code leaves the environment before another program starts, and so do the settings of this user's own compose files.
+  enroll_code=${LUNAFOLD_ENROLL_CODE:-}
+  unset LUNAFOLD_ENROLL_CODE COMPOSE_PROJECT_NAME COMPOSE_REMOVE_ORPHANS
+  router_url='' machine_token='' oauth_token='' api_key='' credential_set_at='' path_mode='' log_level='' host_name=''
+  image='' dir='' name='' volume='' env_stdin=0 pull=1 compose=1 dry_run=0 check=0 install_docker=0 report=0 add=0
+  docker_sudo='' docker_host='' limit='' ask_limit='' look_root=${LUNAFOLD_TEST_ROOT:-} sign_in=0 asked_password=0 locked=0
+  old_enroll='' old_api_key='' reason='' why=''
   while [ "$#" -gt 0 ]; do
     case $1 in
       --router-url | --enroll-code | --image | --dir | --name | --volume)
@@ -374,79 +1349,335 @@ lunafold_install() {
       --no-pull) pull=0 && shift ;;
       --no-compose) compose=0 && shift ;;
       --dry-run) dry_run=1 && shift ;;
+      --check) check=1 && shift ;;
+      --install-docker) install_docker=1 add=1 && shift ;;
+      --report) report=1 add=1 && shift ;;
       -h | --help)
         printf '%s\n' "$LUNAFOLD_INSTALL_USAGE"
-        return 0
+        exit 0
         ;;
       *) lf_die "unknown option $1 (see --help)" ;;
     esac
   done
+  if [ "$add$dry_run" = 11 ]; then lf_die "--dry-run does not go with --install-docker or --report"; fi
   if [ "$env_stdin" = 1 ]; then lf_read_stdin; fi
   if [ -n "$api_key" ]; then lf_new_key "$api_key"; fi
 
   if [ -z "$dir" ]; then
+    if [ -z "${HOME:-}" ] && [ "$add$check" != 00 ]; then lf_find_home; fi
     [ -n "${HOME:-}" ] || lf_die "HOME is not set: pass --dir"
     dir=$HOME/.lunafold
   fi
-  lf_keep_previous "$dir/machine.env"
+  # A look takes no setting from there but the names.
+  if [ "$check" = 0 ]; then lf_keep_previous "$dir/machine.env"; fi
   [ -n "$oauth_token$api_key" ] || credential_set_at='' # a date counts only next to a credential
   lf_keep_previous_names "$dir/compose.yaml"
   [ -n "$name" ] || name=lunafold-machine
   [ -n "$volume" ] || volume=lunafold-data
+  volumes="$volume ${volume%-data}-home ${volume%-data}-users"
 
   [ -n "$image" ] || lf_die "--image is required: <repository>:<version>@sha256:<digest>"
   lf_check_image "$image"
+  registry=${image%%/*}
+  case $registry in "$image") registry=docker.io ;; *.* | *:* | localhost) ;; *) registry=docker.io ;; esac
   [ -n "$router_url" ] || lf_die "the router URL is required (--router-url or LUNAFOLD_ROUTER_URL)"
   lf_safe "$router_url" || lf_die "the router URL must be https://<host>"
   lf_check_router "$router_url"
+  hub=${router_url#https://}
+  hub=${hub%/}
   if [ -n "$enroll_code" ] && [ -n "$machine_token" ]; then lf_die "give an enrollment code or a machine token, not both"; fi
   if [ -n "$machine_token" ]; then
     lf_check_token LUNAFOLD_MACHINE_TOKEN "$machine_token" lfd_
   elif [ -n "$enroll_code" ]; then
     lf_check_token LUNAFOLD_ENROLL_CODE "$enroll_code" lfe_
-  else
+  elif [ "$check" = 0 ]; then
     lf_die "an enrollment code is required (--enroll-code or LUNAFOLD_ENROLL_CODE)"
   fi
   case $path_mode in '' | mirror | rewrite) ;; *) lf_die "LUNAFOLD_PATH_MODE must be mirror or rewrite" ;; esac
   case $log_level in '' | debug | info | warn | error) ;; *) lf_die "LUNAFOLD_LOG_LEVEL must be debug, info, warn or error" ;; esac
   lf_check_project "$name"
   lf_check_name --volume "$volume"
+}
 
-  # Docker before the question: on a host that cannot run the container, nobody is asked to type a secret first.
-  if [ "$dry_run" = 0 ]; then
-    lf_find_docker
-    if [ "$compose" = 1 ] && ! lf_docker compose version > /dev/null 2>&1; then
-      echo "install.sh: docker compose is not available, so the container starts with docker run" >&2
-      compose=0
+# This user's home, where HOME is not set, as in a command that the system runs.
+lf_find_home() {
+  value=$(id -un 2> /dev/null) || value=''
+  case $value in '' | [!A-Za-z_]* | *[!A-Za-z0-9._-]*) value='' ;; esac
+  eval "HOME=~$value"
+  case $HOME in /*) ;; *) HOME=/nonexistent ;; esac
+  export HOME
+}
+
+# Looks, and stops where contracts/machine.md §6 and, for an add, §6.3 say so. Until here nothing has changed.
+lf_step_look() {
+  if [ "$check" = 1 ]; then
+    lf_look
+    lf_print_facts
+    exit 0
+  fi
+  if [ "$add" = 0 ]; then
+    # Docker before the question: on a host that cannot run the container, nobody is asked to type a secret first.
+    if [ "$dry_run" = 0 ]; then
+      lf_find_docker
+      lf_see_compose
     fi
+    return 0
   fi
+  exec 6>&1
+  lf_tell step=look
+  lf_look
+  if [ "$report" = 0 ] && [ "$fact_os" = linux ]; then
+    words=''
+    if lf_goes_on || [ "$fact_outcome" = busy ] || [ "$fact_outcome" = connected ]; then lf_words "$fact_outcome"; fi
+    value="$fact_cpus CPUs"
+    if [ "$fact_cpus" = 1 ]; then value='1 CPU'; fi
+    lf_show ok "$fact_hostname: ${fact_system:-Linux}, $value, $(((${fact_memory_mb:-0} + 1023) / 1024)) GB memory. $words"
+  fi
+  case $fact_outcome in
+    busy) return 0 ;;
+    connected)
+      [ "$report" = 0 ] || lf_tell outcome=connected
+      return 0
+      ;;
+  esac
+  lf_goes_on || lf_stop "$fact_outcome"
+  if [ "$report" = 0 ]; then
+    for key in $fact_notes; do lf_show_words '!' "$key"; done
+  fi
+}
 
-  # Only a first install asks, where somebody can answer. Without a credential the server waits for Claude's own sign-in.
-  if [ -z "$oauth_token$api_key" ] && lf_terminal && ! lf_docker container inspect "$name" > /dev/null 2>&1; then
-    lf_ask_sign_in
-  fi
+# Only a first install asks, where somebody can answer. Without a credential the server waits for Claude's own sign-in.
+lf_step_question() {
+  if [ -z "$oauth_token$api_key" ] && [ "$report" = 0 ] && lf_terminal && lf_first_install; then lf_ask_sign_in; fi
   case $credential_set_at in *[!0-9]*) lf_die "LUNAFOLD_AGENT_CREDENTIAL_SET_AT must be epoch milliseconds" ;; esac
+}
 
-  mkdir -p "$dir"
-  chmod 700 "$dir"
-  lf_write "$dir/machine.env" lf_env_file
-  lf_write "$dir/compose.yaml" lf_compose_file
+lf_first_install() {
+  if [ "$add" = 0 ]; then
+    if lf_docker container inspect "$name" > /dev/null 2>&1; then return 1; fi
+    return 0
+  fi
+  case $fact_outcome:$fact_container:$fact_files in
+    busy:*) return 1 ;;
+    *:none:* | *:unknown:no) ;;
+    *) return 1 ;;
+  esac
+}
 
-  if [ "$pull" = 1 ]; then lf_run docker pull "$image"; fi
-  lf_remove_existing
-  if [ "$compose" = 1 ]; then
-    lf_run docker compose --project-directory "$dir" -f "$dir/compose.yaml" up -d
+# From Docker to the start. An add does that in a process of its own and reads along; where another add is at work it
+# reads along with that one, and starts its own once that one ended without an outcome.
+lf_step_work() {
+  if [ "$add" = 0 ]; then
+    lf_work
+    return 0
+  fi
+  if [ "$fact_outcome" = connected ]; then return 0; fi
+  if [ "$fact_outcome" != busy ]; then lf_password; fi
+  if [ "$asked_password" = 0 ]; then trap 'lf_left; exit 130' INT; fi
+  while :; do
+    told=$(lf_start | lf_read_along) || :
+    [ "$told" = busy ] || break
+    told=$(lf_follow | lf_read_along) || :
+    [ "$told" = lost ] || break
+  done
+  case $told in
+    'done') ;;
+    connected) fact_outcome=connected ;;
+    lost)
+      [ "$report" = 1 ] || lf_show x 'The setup stopped in the middle. Paste the same line again to go on.'
+      exit 1
+      ;;
+    *) exit 1 ;;
+  esac
+  # How this user calls a Docker that came only now.
+  lf_see_docker
+  if [ "$fact_docker" = refused ] && [ "$report" = 0 ]; then
+    lf_password
+    lf_see_docker
+  fi
+}
+
+# After Ctrl-C, which stands at the start of its line.
+lf_left() {
+  [ "$report" = 1 ] || { echo && lf_show '' 'The setup goes on here. Paste the same line again to see how it ended.'; } >&6
+}
+
+# sudo asks for its password itself, on the terminal and once. It remembers that for this terminal alone, so the answer
+# is kept alive while this run lasts.
+lf_password() {
+  case $fact_root:$fact_docker in password:missing | password:stopped | password:refused) ;; *) return 0 ;; esac
+  lf_tell step=password
+  if ! { lf_terminal && sudo -v; }; then lf_stop no_root; fi
+  sudo -n true 2> /dev/null || lf_stop sudo_again
+  asked_password=1
+  while sleep "$sudoAgainS" && kill -0 "$$" && sudo -n -v; do :; done < /dev/null > /dev/null 2>&1 6>&- &
+  keeper=$!
+  trap 'kill "$keeper" 2> /dev/null || :' EXIT
+}
+
+# Starts the process that works. No signal of the terminal ends it, so a lost connection or Ctrl-C does not. After a
+# password for sudo it stays in the foreground, where sudo knows it.
+lf_start() {
+  if [ "$asked_password" = 1 ]; then
+    lf_worker
   else
-    lf_run docker run -d --name "$name" --restart unless-stopped --env-file "$dir/machine.env" -v "$volume:/data" \
-      -v "${volume%-data}-home:/home/luna" -v "${volume%-data}-users:/Users" \
-      --stop-timeout 30 --ulimit core=0 --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 "$image"
+    (
+      trap '' HUP INT QUIT TERM PIPE
+      lf_worker
+    ) &
   fi
-  if [ "$dry_run" = 0 ]; then
-    logs="docker logs -f $name"
-    if [ -n "$docker_sudo" ]; then logs="sudo $logs"; fi
-    printf 'Lunafold machine %s is starting; it appears in Lunafold once it has enrolled. Logs: %s\n' "$name" "$logs"
+}
+
+lf_worker() {
+  set +e
+  # It holds nothing of the connection open. With a redirection around this function instead, dash and busybox do.
+  exec 5>&1 < /dev/null 2> /dev/null 6>&-
+  if ! lf_take_lock; then
+    echo outcome=busy
+    exit 0
   fi
-  if [ "$sign_in" = 1 ]; then lf_sign_in; fi
+  lf_work
+  lf_end 'done'
+}
+
+# The lines of the add that is at work, from its first one, as they come.
+lf_follow() {
+  lf_at_work || return 0
+  leader=$holder
+  until [ -e "$dir/install.lock/log" ]; do
+    lf_at_work || return 0
+    sleep "$installFollowS"
+  done
+  exec 3< "$dir/install.log"
+  ended=0
+  while :; do
+    if IFS= read -r line <&3; then
+      printf '%s\n' "$line"
+      case $line in outcome=*) return 0 ;; esac
+    elif [ "$ended" = 1 ]; then
+      return 0
+    elif lf_at_work && [ "$holder" = "$leader" ]; then
+      sleep "$installFollowS"
+    else
+      ended=1 # one more look for its last lines
+    fi
+  done
+}
+
+# Tells the lines that come, up to the outcome, and answers how the work ended: done, connected, stopped, busy, or lost
+# when it ended without an outcome.
+lf_read_along() {
+  while IFS= read -r line; do
+    case $line in
+      outcome=busy) echo busy && return 0 ;;
+      outcome=done | outcome=connected)
+        # The add that this one waited for can have been for another hub, or without this one's API key.
+        ended=$line
+        lf_see_files
+        lf_keep_previous "$dir/machine.env"
+        line=$ended
+        if [ "$fact_hub_there" != "$hub" ]; then
+          line=outcome=other_hub
+        elif [ "$api_key" != "$old_api_key" ]; then
+          break
+        fi
+        ;;
+    esac
+    lf_tell "$line"
+    case $line in
+      outcome=done | outcome=connected) echo "${line#outcome=}" && return 0 ;;
+      outcome=*) echo stopped && return 0 ;;
+    esac
+  done
+  echo lost
+}
+
+# Only a pasted line: shows the word that the runner made, alone on the last line, and waits for the owner's answer
+# (contracts/machine.md §6.5). An image from before does not know the question, and then the sign-in opens at once.
+lf_step_word() {
+  if [ "$add" = 0 ] || [ "$report" = 1 ]; then return 0; fi
+  if [ "$fact_outcome" = connected ]; then
+    rm -f "$dir/install.lock/made"
+    return 0
+  fi
+  trap 'lf_left; exit 130' INT
+  shown='' waited=0
+  while [ "$waited" -lt "$enrollmentCodeTtlMs" ]; do
+    docker_open=0 asked=0
+    lf_ask_runner || asked=$?
+    case $who:$asked in
+      asks:*)
+        if [ "$shown" != "$word" ]; then
+          lf_show '' 'Now answer on your phone. It asks about this word:'
+          printf '\n%s\n' "$word"
+          shown=$word
+        fi
+        ;;
+      connected:* | *:2)
+        if [ "$who" = connected ]; then lf_tell outcome=connected; fi
+        rm -f "$dir/install.lock/made"
+        trap - INT
+        return 0
+        ;;
+      refused:* | expired:*) break ;;
+      *)
+        if [ -z "$shown" ] && [ "$waited" -ge "$setupOwnMachineOnlineMs" ]; then
+          lf_show_words '!' connecting
+          shown=note
+        fi
+        ;;
+    esac
+    sleep "$((enrollAskIntervalMs / 1000))"
+    waited=$((waited + enrollAskIntervalMs))
+  done
+  [ "$who" = refused ] || who=expired
+  lf_tell "outcome=$who"
+  lf_take_back
+  exit 1
+}
+
+# Takes away what this line made, or one before it. Docker stays, and so does what was here before. A server with an id was
+# in the hub once, so all of it stays.
+lf_take_back() {
+  if [ -z "$device" ] && made=$(cat "$dir/install.lock/made"); then
+    for key in $made; do
+      case $key in
+        +container)
+          lf_docker stop -t 30 "$name"
+          lf_docker rm "$name"
+          lf_docker network rm "${name}_default"
+          ;;
+        +files) rm -f "$dir/machine.env" "$dir/compose.yaml" "$dir/install.log" ;;
+        *) lf_docker volume rm "$key" ;;
+      esac || :
+    done
+  fi
+  rm -f "$dir/install.lock/made"
+  rmdir "$dir/install.lock" "$dir" || :
+} > /dev/null 2>&1
+
+# The agents that are on.
+lf_agents_on() {
+  echo claude
+}
+
+# After Enter at the question the owner chose his plan just now, so a login that the volumes may still hold does not
+# count (no --if-needed). Any other add opens only what is missing, and a server with an API key needs none.
+lf_step_sign_in() {
+  if [ "$sign_in" = 1 ]; then
+    for key in $(lf_agents_on); do lf_sign_in "$key"; done
+  elif [ "$add" = 1 ] && [ "$report" = 0 ] && [ -z "$api_key" ] && lf_terminal; then
+    for key in $(lf_agents_on); do lf_sign_in "$key" --if-needed; done
+  fi
+}
+
+lunafold_install() {
+  lf_settings "$@"
+  lf_step_look
+  lf_step_question
+  lf_step_work
+  lf_step_word
+  lf_step_sign_in
 }
 
 if [ "${LUNAFOLD_INSTALL_DEFER:-}" != 1 ]; then

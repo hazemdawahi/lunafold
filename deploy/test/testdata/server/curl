@@ -1,0 +1,26 @@
+#!/bin/sh
+# curl on the stand-in server. $SERVER/net/<scheme>-<host> has the status that this host answers over that scheme; what
+# is downloaded to a file is $SERVER/download.
+. "${0%/*}/stand-in"
+url='' file=''
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    -o) file=$2 && shift ;;
+    -m | -D | -w) shift ;;
+    http*) url=$1 ;;
+  esac
+  shift
+done
+if [ "$file" != /dev/null ]; then
+  cat "$SERVER/download" > "$file"
+  exit
+fi
+host=${url#*://}
+state "net/${url%%://*}-${host%%/*}"
+if [ -z "$text" ]; then
+  echo 'HTTP/ 000'
+  exit 7
+fi
+status=$text
+state net/date
+printf 'HTTP/2 %s \r\ndate: %s\r\nserver: stand-in *\r\n\r\nHTTP/ %s\n' "$status" "$text" "$status"

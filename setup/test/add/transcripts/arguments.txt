@@ -1,0 +1,51 @@
+$ npx lunafold add 
+Two ways to add a server to your hub:
+
+  npx lunafold add user@server
+  Over SSH, from this computer.
+
+  Or without SSH: open Lunafold on your phone and choose Add a server.
+  It shows a line to paste on the server.
+(2)
+
+$ npx lunafold add --help
+Two ways to add a server to your hub:
+
+  npx lunafold add user@server
+  Over SSH, from this computer.
+
+  Or without SSH: open Lunafold on your phone and choose Add a server.
+  It shows a line to paste on the server.
+
+Options:
+  --name <name>    what the server is called (default: the name in its address)
+  --yes            agree to what changes on the server, without a question
+  --key            give the agent an API key, and open no sign-in
+  --verbose        show what the other programs say
+  --dev <repo>     take install.sh from a checkout of Lunafold
+  --image <ref>    the server image with its digest, together with --dev
+(0)
+
+$ npx lunafold add sam@build box
+That is not an address of a server. It looks like user@server.
+(2)
+
+$ npx lunafold add build-box:2222
+Another port goes into ~/.ssh/config, as a Port line under the server's Host line.
+(2)
+
+$ npx lunafold add -oProxyCommand=x
+Unknown option '-o'. This shows every option: npx lunafold add --help
+(2)
+
+$ npx lunafold add --key sk-ant-api03-x build-box
+--key takes no value: the key is pasted later, or stands in the environment.
+(2)
+
+$ npx lunafold add build-box --name a/b
+--name takes letters, digits, spaces, _ and -, at most 32 of them.
+(2)
+
+$ npx lunafold add build-box --image x
+--image goes with --dev.
+(2)

@@ -1,0 +1,10 @@
+{
+  "web_push": 8030,
+  "notification": {
+    "title": "build-box",
+    "body": "This server asks for your approval.",
+    "navigate": "https://lunafold-k3x9q2.sam.workers.dev/#/",
+    "tag": "kqV0oCJ3p1n5Yb7Tz2WfXhLrS8uEaG4d",
+    "renotify": true
+  }
+}

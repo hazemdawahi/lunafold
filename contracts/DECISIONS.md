@@ -3779,6 +3779,81 @@ the new fields.
   commands that differ in one letter; two requests for each run; a second, smaller card shows only in `--json`. Source:
   files-api.md §12.
 
+## 63. Adding a server with one command or one line (2026-12-23)
+
+Inputs: `apt-get -s` in containers of Ubuntu 22.04, 24.04 and 26.04 and of Debian 12 and 13, on amd64 and arm64; dry
+runs of the package managers of Fedora 45, Amazon Linux 2023, AlmaLinux 9 and 10, openSUSE Leap 16.0 and Tumbleweed,
+Arch and Alpine 3.25; sudo 1.9.9 to 1.9.17 and sudo-rs 0.2.13 in containers; what DNS says of ghcr.io,
+raw.githubusercontent.com and workers.dev; the pages named below, read on the same day; this repository's code. The
+section adds contracts, and parts that nothing calls yet: the routes, the runner, the command lines and the web app
+follow. Not seen here: a real server with AppArmor or SELinux, and one with an IPv6 address alone.
+
+- **D-625 An add looks first, does what the look says is missing, and saves no progress.** `install.sh --check` prints
+  facts and one outcome, by two tables that the script, setup and their tests share. The same command, run again, looks
+  again and goes on with the first thing that is missing. The image comes before the files. Only an add stops at the
+  look's outcomes: an install and an update by `init` stop where they did before. The look changes nothing, and so it asks
+  systemd before it asks Docker. One note stays while a pasted line waits: what that line made on the server, for a no.
+  Why: a server changes between two runs, and a note of how far the last one came is wrong as soon as somebody installs
+  Docker by hand or makes the server new. The owner gets one line with one thing to do before anything changed. And an
+  update whose download failed left new settings beside an old container. Where systemd holds `docker.socket` open, one
+  question starts a Docker that its owner stopped, with all his containers. After a no nothing of Lunafold may run on,
+  also when the console had closed before it. Cost: each run asks the server again, for some seconds; a system that fits
+  no row gets the nearest line; `init` still finds a full disk only in the middle of its download. Source: machine.md
+  §6.1 to §6.3, §6.5; deploy/install.sh; systemd.socket(5).
+- **D-626 Docker comes from the system's own packages, with apt-get alone, after one agreement.** The agreement is one
+  sentence of at most `agreementWordsMax` words, only where the server itself changes; what changes stands behind `?`.
+  On other systems Lunafold shows the one command and goes on when Docker is there. An add uses the Docker of the server
+  that the owner named and no other, and its container is a compose project of its own. Why: a script or a repository
+  from elsewhere brings a key and a source that the owner then has to trust and keep, while the system's packages get
+  their repairs with the rest. apt-get can say beforehand what it would remove, and waits for another package job.
+  Without the recommended packages `docker.io` leaves out `apparmor`, without which it starts no container where the
+  kernel uses it, and on Debian 13 also the command `docker`: so the rule names both. On the Red Hat family `docker` is
+  Podman or nothing, so the command there is the one of Docker's pages. A `docker context` or `DOCKER_HOST` led the add
+  to another machine than the one it said, and the owner's own `COMPOSE_PROJECT_NAME` with `COMPOSE_REMOVE_ORPHANS`
+  removed his containers. Cost: an older Docker than Docker's own, on Debian 12 without compose version 2, where the
+  container starts with `docker run`; one paste on every other system; Docker stays when Lunafold goes; an install by
+  `init` still follows this user's context, as before. Source: machine.md §6.1, §6.4, §6.8; packages.ubuntu.com and
+  packages.debian.org, `docker.io`; Debian bug 989781; docs.docker.com/engine/install/rhel; docs.docker.com/engine,
+  "Docker contexts"; docs.docker.com/compose, "Pre-defined environment variables"; developer.fedoraproject.org,
+  "Docker"; the Docker pages of Amazon Linux 2023, SUSE, Arch and Alpine.
+- **D-627 A pasted line gives no token before the owner's yes to a word, and the router draws that word.** The server
+  makes a claim of 32 random bytes. The router ties the line's code to the first claim, draws four characters for it at
+  random and answers `202` with them. It makes the server and its token only when that claim asks again after the yes.
+  Why: whoever sees the line, in a chat, a shell's history or over a shoulder, could use it first. "Is this your
+  server?" gave the owner nothing to compare. Now the server of somebody else has another word, and the owner's own,
+  refused, shows none. A word that both sides make from the code and the claim would cost no field, but whoever has the
+  line can then try claims by himself until the word is the one he wants: that took under a second. A drawn word he
+  sees only after the line is spent. The same claim gets the same server, so an answer that was lost makes no second
+  one. Cost: a request every `enrollAskIntervalMs` while a server waits; the router keeps the word; a runner from before
+  this cannot use a line. Source: auth.md §3.1; RFC 8628 §5.4, which suggests to show the code and to ask whether the
+  device shows the same.
+- **D-628 One SSH connection for one add, and the server gets nothing of the computer.** The first call opens a shared
+  connection. It asks nothing, and where that is not enough one more asks on the owner's terminal; no later call can.
+  Never an agent, X11, a forwarded port or a `RemoteCommand`. A new server's key is saved without a question, but not
+  where the owner's own configuration says `StrictHostKeyChecking yes`; a changed key ends the add. Why: an add makes
+  about ten calls, and with a password, a passphrase or a key that wants a touch each one would ask. A person answers
+  ssh's question about a new key with yes and has nothing to compare it with; the key that changed is the one that
+  matters. Who forbade unknown keys in his configuration has something to compare. A server that nobody looked at yet
+  must not reach further into the computer. Cost: a server that takes only a password sees one refused sign-in first;
+  while an add runs another program of the same user can use its connection, as it could use his keys; on a network that
+  somebody else controls, the first connection trusts the wrong key, as it does after that yes; where the socket's path
+  gets too long, each call has a connection of its own, and a server that takes only a password cannot be added from
+  there. Source: machine.md §6.7; ssh_config(5), `ControlMaster`, `ControlPersist`, `StrictHostKeyChecking`; OpenSSH
+  `mux.c`.
+- **D-629 The computer on which the owner types the command lets the server in, and only a new one.** Its device token
+  may make a code with `for: "new"`, so nothing is typed on the phone. Such a code gives no server that exists a token,
+  when it is made or when it is used. Removing the computer ends its open codes in the same transaction, and it has at
+  most `enrollmentCodesOpenMax`, which end no other computer's and no line. The server stands in the list at once with
+  Remove, and `Device.addedBy` names its computer. The add calls a server connected only when the server itself has the
+  id that the hub shows. Why: the command reaches the server with the owner's own SSH. A program that runs as the owner
+  on his computer can already write every file of the workspace and Claude's settings, which his other computers and
+  servers run: a question on the phone would hold him up and not that program. What such a program gains is an entry of
+  its own among the servers, which outlives the removal of the computer: the list shows it, names where it came from,
+  and takes it away with one tap. If it is quicker than the owner's own add, that add says that the hub has another
+  server. A new token for a server that exists still needs the admin token and the yes on the phone. Cost: a server that
+  such a program added is seen in the list and not stopped before. No phone rings for it, and its warning can be pushed
+  out by others, since the router keeps 50. Not switched on. Source: auth.md §3.1, §12; machine.md §6.7; state.md §14.
+
 ## 64. Setup without questions, part 1 (2026-12-23)
 
 Inputs: this repository's code; wrangler 4.175.0 as npm has it, read and never signed in with; npm 10's code;

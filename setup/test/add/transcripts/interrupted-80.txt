@@ -1,0 +1,77 @@
+== while it looks
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  × Stopped. Nothing changed on build-box. The same command starts
+    again.
+(130)
+
+== at the question
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
+    missing.
+    Lunafold sets up Docker on build-box. Your provider bills this
+    server.
+  × Stopped. Nothing changed on build-box. The same command starts
+    again.
+(130)
+
+== while Docker is set up
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
+    missing.
+    Lunafold sets up Docker on build-box. Your provider bills this
+    server.
+    Press Enter to go on, or type ? to see every change. (Enter)
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Setting up Docker on build-box. This takes about 1 min
+  × Stopped here. What has begun on build-box goes on there. The
+    same command shows how it ended.
+(130)
+
+== while the hub waits for the server
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
+    missing.
+    Lunafold sets up Docker on build-box. Your provider bills this
+    server.
+    Press Enter to go on, or type ? to see every change. (Enter)
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Setting up Docker on build-box. This takes about 1 min
+  ✓ Docker runs on build-box.
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Starting Lunafold on build-box, a few seconds
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  × Stopped. Lunafold runs on build-box and connects to your hub
+    by itself. The same command goes on from there.
+(130)
+
+== during the sign-in
+  ⠋ Asking your hub, a few seconds
+  ⠋ Connecting to build-box, a few seconds
+  ⠋ Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
+    missing.
+    Lunafold sets up Docker on build-box. Your provider bills this
+    server.
+    Press Enter to go on, or type ? to see every change. (Enter)
+  ⠋ Preparing build-box, a few seconds
+  ⠋ Setting up Docker on build-box. This takes about 1 min
+  ✓ Docker runs on build-box.
+  ⠋ Downloading Lunafold to build-box. This takes about 1 min
+  ⠋ Starting Lunafold on build-box, a few seconds
+  ⠋ Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+  × Stopped. build-box is connected to your hub. The same command
+    opens the sign-in that is left.
+(130)
+

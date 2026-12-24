@@ -1,0 +1,7 @@
+#!/bin/sh
+. "${0%/*}/stand-in"
+case $1 in
+  LONG_BIT) state bits ;;
+  _NPROCESSORS_ONLN) state cpus ;;
+esac
+echo "$text"

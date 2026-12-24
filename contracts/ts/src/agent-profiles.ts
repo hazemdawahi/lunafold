@@ -149,5 +149,8 @@ export const agentProfile = (kind: AgentKind): AgentProfile | undefined => AGENT
 /** An agent's name in a sentence; a kind this release does not know is its own name. */
 export const agentName = (kind: AgentKind): string => agentProfile(kind)?.name ?? kind;
 
+/** The agents that are on: an add opens the sign-in of each on the new server, in this order (machine.md §6.7). */
+export const agentsOn = (): AgentProfile[] => AGENT_PROFILES.filter((p) => p.shown);
+
 /** Whether the owner answers what the agent asks in such a mode; an unknown value does not count. */
 export const ownerAnswers = (asks: ModeAsks): boolean => (["changes", "commands", "sandbox", "plan"] as ModeAsks[]).includes(asks);

@@ -73,6 +73,7 @@ const (
 	IDPrefixPushAddress        = "psh_"
 	IDPrefixDataTransfer       = "dtr_"
 	IDPrefixValuesYes          = "yes_"
+	IDPrefixServerAdd          = "add_"
 	// IDPrefixAgentNamespace is followed by the agent kind, not a ULID: agt_claude.
 	IDPrefixAgentNamespace = "agt_"
 )

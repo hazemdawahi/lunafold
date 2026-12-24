@@ -234,7 +234,8 @@ step.
   (copied in when packing); the release job checks that each is in the packed tarball.
 - The `lunafold` CLI commands setup calls (C2 ↔ A3): `lunafold version` (prints `lunafold <version>`), `lunafold
   keychain set device-token` (the token on stdin), `lunafold hooks install|uninstall`, `lunafold machine status --json`
-  (D-339), `lunafold agent login claude --on <host> [--if-needed]` (on the owner's terminal; exit 0 when Claude can work
+  (D-339), `lunafold add --hub` and `lunafold add --code` (one JSON object each, machine.md §6.7; not switched on),
+  `lunafold agent login claude --on <host> [--if-needed]` (on the owner's terminal; exit 0 when Claude can work
   on the server, machine.md §6), `lunafold doctor` (exit 1 when a check with severity error fails, 2 on usage errors) and
   the launchd agent's `lunafold daemon`; on Linux `lunafold daemon start` (exit 0 once it answers), `lunafold daemon stop`
   (exit 0 also when none runs) and `lunafold status --json` (exit 0 when it runs). `lunafold setup [args]` runs
@@ -394,6 +395,7 @@ Property tests: `DetokenizeFile(TokenizeFile(x)) == x` on one device; the state.
 | `MachineProvider`, `MachineProviderSetup`, `CreateProvider`, `FakeMachineProvider`, `MACHINE_IMAGE_REF`, `sameImage` | `contracts/ts/src/machine-provider.ts` | C1 (`providers/`) | B1 (`createProvider`), C2 (`createFlyProvider`; setup members) | machine.md §2, §3.3 |
 | `PATH_RULES`, `isNeverSynced`, `isProtected` | `contracts/ts/src/index.ts` (Go: `contract.IsNeverSynced`, `contract.IsProtected`; both checked against `examples/state/PathRules.json`) | — | A1, B1, B3 | state.md §10.3–§10.4 |
 | `ownerYesStatement`, `OWNER_YES_MODES`, `SESSION_MODE_NAMES` | `contracts/ts/src/index.ts` (Go: `contract.OwnerYesStatement.Text`, `ParseOwnerYesStatement`, `OwnerYesModes`, `SessionModeName`; the statement is checked against `examples/auth/OwnerProof.json`) | shared code | B1 (writes the statement), A3 (checks it), B2 (names) | auth.md §4.5, modes.md §6.1 |
+| `agreement`, `pastedLine`, `isPrivateAddress` | `contracts/ts/src/server-add.ts` | shared code | C2 and B2 (the agreement), B1 (the line) | machine.md §6.6, §6.8 |
 
 ### 5.10 Other Go seams
 

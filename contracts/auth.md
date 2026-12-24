@@ -23,6 +23,7 @@ Secret formats (all random bytes from a CSPRNG: `crypto.getRandomValues` in TS, 
 |---|---|---|
 | device, admin, bootstrap tokens; setup, enrollment codes; web session cookie value | prefix (`lfd_`, `lfa_`, `lfb_`, `lfs_`, `lfe_`; cookie: none) + 43 characters base64url without padding (32 bytes) | 256 bits |
 | app password | `lfp-` + 7 groups of 4 characters from `0123456789abcdefghjkmnpqrstvwxyz` (Crockford base32, lowercase) joined by `-`, e.g. `lfp-7k2m-9xq4-…` | 140 bits |
+| claim of a new server (§3.1; not switched on) | 43 characters base64url without padding (32 bytes), made and kept on that server; the router keeps only its SHA-256 | 256 bits |
 | data pipe key (data.md §6.1; not switched on) | an Ed25519 SSH key without a passphrase, one for each own machine, in the laptop's files (0600); the router never sees it | 128 bits |
 | secret of a data transfer (data.md §6.5; not switched on) | 64 lowercase hex digits (32 bytes), for one transfer, in memory only | 256 bits |
 
@@ -82,6 +83,67 @@ NIST SP 800-63B look-up secret rule: ≥ 112 bits may use a plain approved hash)
 - Wrong or used codes → `401 code_invalid` (no distinction); attempts count toward `codeFailuresMax` (§10). A code
   that is not a string → `422 invalid_request`.
 
+### 3.1 A code for a new server
+
+An admin's code above gives the machine that is there a new token. A code with `for: "new"` only ever makes a new
+server, so a computer may make one, and so may the web app (D-627, D-629). **Not switched on:** no router answers it
+yet. One from before refuses a computer and a page with `403`.
+
+| `via` | Made by | What lets the server in |
+|---|---|---|
+| `ssh` | a computer: its device token, or an admin token, which counts as the computer it was issued to | the code. The computer reaches the server over the owner's own SSH, so nothing is typed on the phone |
+| `line` | the web app, after a step-up | the owner's yes to the word below: whoever saw the line could have used it first |
+
+- **A new server only.** While the router has a server it refuses such a code with `409 already_exists {name}`, when the
+  code is made and again when it is used, in one transaction. No device that exists ever gets a token through it. A
+  server that was let in and never said `hello` keeps no place for ever: after `addQuietMs` without a request from it,
+  or at once when an add names its address again, it goes with its token as the next one comes in. That holds for a server
+  that came with an admin's code too.
+- **Few and short.** A code lives `enrollmentCodeTtlMs`. One computer has at most `enrollmentCodesOpenMax`, and one more
+  ends its oldest; the list below holds no more of it, open and stopped together. A newer line ends the older line. A
+  newer code for an address ends the older one of the same computer alone, so two computers that add one server do not
+  end each other's code, and no computer ends the line that the owner made. Removing a computer ends the codes that it
+  made, in the same transaction; a recovery ends them all (§6).
+- **Seen.** The server stands in the list of machines at once, with Remove, for as long as it is there. Its
+  `Device.addedBy` is the computer that let it in: the page names these servers when the owner removes that computer,
+  because their own tokens go on. Each step also raises `security_event`, with the names of the computer and the server
+  in its message: a code was made (`enrollment_code_created {via, by?, name?}`), a word was answered (`add_answered {yes,
+  name}`), a server came in (`machine_enrolled {deviceId, by?}`). These are warnings of the status, of which the router
+  keeps the newest 50 of all kinds, and no phone rings for them.
+- **The claim.** Before its first request the runner makes 32 random bytes, keeps them in `/data/state/claim` (0600) for
+  as long as that volume lives, and sends them as `claim`. The router ties the code to the first claim that uses it. Any
+  other gets `401 code_invalid`, without a hint that somebody was first. The same claim gets the same server however
+  often it asks, each time with a new token that ends the one before: so an answer that was lost makes no second server.
+  The first `hello` of that server spends the code. For `ssh` the claim is optional, since an older image has none: then
+  the first request spends the code, as in §3.
+- **Waiting for the owner.** The first claim of a line gets `202 EnrollWaitingResponse` with the word, and asks again every
+  `retryAfterMs`, also after a restart. No device and no token exist before the yes: they are made when that claim asks
+  next. A yes that came while the code lived counts for `addQuietMs`, also past the end of the code. After a no, or when
+  the code has ended, the answer is `401 code_invalid`, and the runner asks nothing more until it is started with another
+  code. A line used without a claim gets `401 code_invalid` and stays unspent: a runner older than this cannot use one.
+- **The word** is four characters of `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`. The router draws them at random for the first
+  claim of a line and sends the same word in each `202`, so no server can choose its own. The server's console shows it,
+  and none once the router refused that server. The page asks "Does your server's console end with the word K7QM?" If
+  somebody else used the line first, the owner's server was refused and shows no word, so he says no.
+- **The answer** comes from the web app alone (files-api.md §12). A yes needs a step-up; a no grants nothing and needs
+  none.
+- **The name** of the server is the one that its code was made with, else, for a `line`, the `hostname` of its first
+  request, cut to a device name by the router too (`hostname` in machine.md §6.2), or `server`. Where another device has
+  it already, ` 2`, ` 3` and so on follows.
+
+`DeploymentStatus.adds` lists each new server that is not there yet, without a code or a claim:
+
+| `state` | While |
+|---|---|
+| `waiting` | the code is unused, or its server was let in and has not said `hello` yet |
+| `asks` | a server used the line, and its `word` waits for the owner |
+| `stopped` | nothing came for `addQuietMs`, from the server or from an add of it (an unused line: only once its code has ended), or the code has ended |
+
+An add leaves the list with the first `hello` of its server, and with it every other add of the same claim or address;
+with a no, when a newer one takes its place, when the owner takes it away (which ends its code too), and after
+`addListedMs`. The router wakes itself once for the change to `stopped`, and once when a server that never said `hello`
+loses its place.
+
 ## 4. Device and admin tokens
 
 - Device tokens are created at bootstrap (laptop, machine) or by `POST /v1/devices` (admin). Shown once; the router keeps
@@ -130,8 +192,9 @@ A **step-up** is a passkey assertion with user verification on the same web sess
 `LoginOptionsRequest {stepUp: true}` and the router records `WebSession.stepUpAt` instead of creating a session. These
 web actions need `now − stepUpAt ≤ stepUpMaxAgeMs`, else `403 step_up_required`: adding a passkey with an existing
 session, deleting a passkey, revoking another web session, creating an app password, minting a setup code, changing
-settings (for `newSessionModes` alone see below), deleting a device, removing a start key (power.md §8.5), confirming a
-mass-delete guard, purging (files-api.md §8.9), writing protected paths (state.md §10.4), approving an admin-token
+settings (for `newSessionModes` alone see below), deleting a device, removing a start key (power.md §8.5), making a line
+for a new server and saying yes to its word (§3.1), confirming a mass-delete guard, purging (files-api.md §8.9),
+writing protected paths (state.md §10.4), approving an admin-token
 request, sending a prompt that changes plugins or Claude's own settings (files-api.md §10.6, D-350) and trusting a
 folder's own commands (`POST /v1/session-requests/{id}/trust`, `POST /v1/sessions/{id}/trust`, files-api.md §10.3,
 D-344): only the router checks the assertion, and the device still compares the folder's files with what was trusted
@@ -272,8 +335,8 @@ open for it end, and never those of the other kind.
   `POST /v1/bootstrap {recover: true}`. The DO accepts it only if the hash equals the current secret and was never used
   before; it then revokes every admin token, web session, app password and device token (SEC-5; the hashes of a removed
   device's tokens stay: they open nothing and go on answering `revoked`, D-546), forgets every start key, which whoever
-  had the router may have had (power.md §8.2), deletes every outstanding enrollment code, setup code and open WebAuthn
-  ceremony (sec-router F6), the push key and every push address (push.md §6) and every yes for environment values
+  had the router may have had (power.md §8.2), deletes every outstanding enrollment code with its add (§3.1), setup code and
+  open WebAuthn ceremony (sec-router F6), the push key and every push address (push.md §6) and every yes for environment values
   (values.md §5.3), mints a new admin token (in memory) and a new laptop token, and returns them. Setup re-tokens the
   machine: Fly: `GET /v1/devices`, the
   unrevoked `machine` device, `POST /v1/devices/{id}/rotate-token` with the admin token, the result as the Fly secret
@@ -407,7 +470,10 @@ open for it end, and never those of the other kind.
 | Setup codes: mint | no | no | yes (step-up) | only while no passkey exists | no |
 | Admin-token requests: create, poll | yes (its own) | no | read only, no code or token (SHOULD) | no | no |
 | Admin-token requests: approve, deny | no | no | yes (approve: step-up) | no | no |
-| Devices: create, enrollment codes | no | no | no | yes | no |
+| Devices: create; enrollment codes for the machine that is there | no | no | no | yes | no |
+| Enrollment codes for a new server (§3.1; not switched on) | yes (`ssh`) | no | yes (`line`: step-up) | yes (`ssh`, as the computer it was issued to) | no |
+| A new server's word: answer (§3.1; not switched on) | no | no | yes (a yes: step-up) | no | no |
+| An add: take it off the list (§3.1; not switched on) | no | no | yes | yes | no |
 | Devices: rename, revoke | no | no | yes (revoke: step-up) | yes | no |
 | Own token rotation | yes | yes | — | yes (same expiry) | — |
 | A machine device's token rotation | no | no | no (SEC-3) | yes | no |

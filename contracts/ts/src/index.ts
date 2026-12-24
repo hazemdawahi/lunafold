@@ -68,6 +68,7 @@ export const ID_PREFIXES = {
   adminTokenRequest: "atr_",
   pushAddress: "psh_",
   dataTransfer: "dtr_",
+  serverAdd: "add_",
 } as const;
 
 /** Path tokens written into synced agent state instead of machine-specific absolute paths. */
@@ -306,6 +307,33 @@ export const DEFAULTS = {
   agentLoginWarnBeforeDays: 10,
   agentAuthCheckIntervalMs: 3600000,
   agentAuthCheckTimeoutMs: 60000,
+  enrollmentCodesOpenMax: 5,
+  enrollAskIntervalMs: 3000,
+  addQuietMs: 1800000,
+  addListedMs: 604800000,
+  agreementWordsMax: 40,
+  serverDiskMinMb: 8192,
+  serverDiskLowMb: 15360,
+  serverMemoryLowMb: 3072,
+  serverCheckTimeoutS: 10,
+  serverClockOffMaxS: 300,
+  serverTextMaxChars: 160,
+  dockerStartWaitS: 60,
+  dockerAgainS: 2,
+  aptWaitS: 900,
+  aptAgainS: 5,
+  installFollowS: 1,
+  installLockTries: 10,
+  sudoAgainS: 60,
+  addConnectTimeoutMs: 15000,
+  addReconnectMax: 3,
+  addShareIdleMs: 600000,
+  addLookTimeoutMs: 90000,
+  addLookAgainMs: 5000,
+  addReplyMaxBytes: 65536,
+  addLineMaxChars: 1024,
+  addErrorsMaxBytes: 4096,
+  addCallEndMs: 2000,
   awaitingInputMaxS: 3600,
   turnMaxDurationS: 14400,
   machineDailyRunMaxS: 43200,
@@ -657,6 +685,7 @@ export type TurnId = string;
 export type SessionRequestId = string;
 export type WrapperId = string;
 export type CeremonyId = string;
+export type AddId = string;
 /** `spc_<ulid>` or `agt_<agent kind>`. */
 export type NamespaceId = string;
 export type AgentKind = string;
@@ -1358,6 +1387,8 @@ export type AdminToken = string;
 export type BootstrapToken = string;
 export type SetupCode = string;
 export type EnrollmentCode = string;
+/** 43 characters base64url: 32 random bytes that a new server makes for itself (auth.md §3.1). */
+export type EnrollClaim = string;
 export type WebSessionSecret = string;
 export type AppPasswordSecret = string;
 export interface Passkey {
@@ -2982,6 +3013,8 @@ export interface Device {
   /** What the device said of itself in its last device.status (files-api.md §12, D-611). */
   hardware?: Hardware;
   diskFreeBytes?: Bytes;
+  /** The computer that let this server in, also after that computer was removed (auth.md §3.1); absent for any other device. */
+  addedBy?: DeviceId;
 }
 export interface DevicesResponse {
   devices: Device[];
@@ -3003,24 +3036,85 @@ export interface TokenResponse {
 export interface AdminTokenResponse {
   token: AdminToken;
 }
-export interface CreateEnrollmentCodeRequest {
-  kind: "machine";
-  name: DeviceName;
-}
+/** How a new server is added: by a computer over SSH, or by a line pasted on the server (machine.md §6.6, §6.7). */
+export type AddVia = "ssh" | "line";
+/** Without `for`: an admin's code, for the machine that is there or the first one. With it: for a new server only (auth.md §3.1). */
+export type CreateEnrollmentCodeRequest =
+  | { kind: "machine"; name: DeviceName }
+  | { kind: "machine"; for: "new"; via: "ssh"; name: DeviceName; address: string }
+  | { kind: "machine"; for: "new"; via: "line"; name?: DeviceName };
 export interface EnrollmentCodeResponse {
   code: EnrollmentCode;
   expiresAt: TimestampMs;
+  /** There for a new server. */
+  addId?: AddId;
+  /** There for `via: "line"`: the line to paste, with the code in it (machine.md §6.6). */
+  command?: string;
 }
 export interface EnrollRequest {
   code: EnrollmentCode;
   appVersion: Semver;
   os: Os;
   arch: Arch;
+  /** 32 random bytes of the server's own, base64url (auth.md §3.1). */
+  claim?: EnrollClaim;
+  /** The server's own name, cut to a device name. */
+  hostname?: DeviceName;
 }
 export interface EnrollResponse {
   deploymentId: DeploymentId;
   device: Device;
   token: DeviceToken;
+}
+/** `202` of `POST /v1/enroll`: the owner has not answered yet; the same code and claim ask again (auth.md §3.1). */
+export interface EnrollWaitingResponse {
+  waiting: true;
+  /** What the server shows on its console, the same at every request of this claim. */
+  word: string;
+  retryAfterMs: number;
+  /** When the code ends. */
+  expiresAt: TimestampMs;
+}
+/** The owner's answer to the question that names the word (auth.md §3.1). */
+export interface AnswerAddRequest {
+  yes: boolean;
+}
+export type ServerAddState = "waiting" | "asks" | "stopped";
+/** A new server that is not there yet (auth.md §3.1); it never holds a code or a claim. */
+export interface ServerAdd {
+  addId: AddId;
+  via: AddVia;
+  state: ServerAddState;
+  /** Null: a line that no server has used. */
+  name: DeviceName | null;
+  /** As the owner typed it for ssh; there for `via: "ssh"`. */
+  address?: string;
+  /** The computer that adds it; absent for a line of the web app. */
+  by?: DeviceId;
+  /** There while the state is `asks`. */
+  word?: string;
+  createdAt: TimestampMs;
+  /** When its code ends. */
+  expiresAt: TimestampMs;
+}
+/** The one JSON object of `lunafold add --hub` (machine.md §6.7). */
+export interface AddHubAnswer {
+  /** The hub's address, an origin. */
+  hub: string;
+  /** `DeploymentStatus.connects` as it came. */
+  connects: string[];
+  /** The server that the hub has; absent when it has none. */
+  server?: { deviceId: DeviceId; name: DeviceName; state: MachineState };
+}
+/** What `lunafold add --hub` and `--code` answer when they cannot (machine.md §6.7); it never crosses the network. */
+export interface AddFailure {
+  error: {
+    /** `not_set_up`, `hub_too_old`, `no_hub`, `server_there`, or the hub's own code (`ErrorCode`). */
+    code: string;
+    message: string;
+    /** With `server_there`: the server that the hub has. */
+    server?: DeviceName;
+  };
 }
 export type MachineState = "not_configured" | "stopped" | "starting" | "ready" | "draining" | "stopping" | "failed" | "offline";
 export interface MachineRetry {
@@ -3102,6 +3196,10 @@ export interface DeploymentStatus {
   ownerYes?: OwnerYesStatus;
   /** Absent from a router older than D-505: its files are in a bucket. */
   storage?: StorageStatus;
+  /** What can be connected now: `server`, `line`; a reader skips a word it does not know (files-api.md §14.1). */
+  connects?: string[];
+  /** New servers that are not there yet, the newest first; absent when there is none. */
+  adds?: ServerAdd[];
 }
 /** The owner's yes that stands: when he gave it and the modes it covers (auth.md §4.5). */
 export interface OwnerYesStatus {

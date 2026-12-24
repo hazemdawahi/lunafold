@@ -1,0 +1,21 @@
+#!/bin/sh
+# df -Pk FOLDER: / and /var are there, and Docker's folder while Docker runs. Containerd's folder is there where
+# $SERVER/containerd_kb says what is free on its own disk.
+. "${0%/*}/stand-in"
+state docker/info
+folder=${text%%|*}
+state docker/daemon
+disk=disk_kb
+case $2:$text in
+  /:* | /var:* | "$folder:running") ;;
+  *)
+    if [ "$2" != /var/lib/containerd ] || [ ! -e "$SERVER/containerd_kb" ]; then
+      echo "df: $2: No such file or directory" >&2
+      exit 1
+    fi
+    disk=containerd_kb
+    ;;
+esac
+state "$disk"
+echo 'Filesystem     1024-blocks     Used Available Capacity Mounted on'
+echo "/dev/sda1        101583780 27000000 $text      27% /"

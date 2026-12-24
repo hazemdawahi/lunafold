@@ -1,0 +1,16 @@
+{
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "kind": "machine",
+  "name": "build-box",
+  "primary": false,
+  "createdAt": 1797431465000,
+  "lastSeenAt": null,
+  "presence": "offline",
+  "appVersion": "0.2.0",
+  "os": "linux",
+  "arch": "amd64",
+  "agents": [],
+  "claudeCodeVersion": null,
+  "revokedAt": null,
+  "addedBy": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d"
+}

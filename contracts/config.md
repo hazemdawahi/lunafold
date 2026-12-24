@@ -293,7 +293,8 @@ Defined in machine.md §1.4 (names, types, required, secret or not). Summary of 
 `LUNAFOLD_MACHINE_TOKEN` (secret) or `LUNAFOLD_ENROLL_CODE`, `ANTHROPIC_API_KEY` (secret, optional: without it Claude
 Code signs in by itself, agents.md §3.10; `CLAUDE_CODE_OAUTH_TOKEN` only on a machine from before D-355),
 `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`, `LUNAFOLD_PROVIDER`, `LUNAFOLD_IDLE_EXIT`, `LUNAFOLD_DATA`,
-`LUNAFOLD_PATH_MODE`, `LUNAFOLD_LOG_LEVEL`, and for tests only `LUNAFOLD_ACP_AGENT_COMMAND` (IM-16).
+`LUNAFOLD_PATH_MODE`, `LUNAFOLD_LOG_LEVEL`, `LUNAFOLD_HOST_NAME` (the server's own name), and for tests only
+`LUNAFOLD_ACP_AGENT_COMMAND` (IM-16).
 
 ## 6. Deployment settings (router, owner-editable)
 
@@ -504,8 +505,8 @@ On the router's own storage (state.md §2.4) a chunk takes `chunkMaxBytes / doPi
 
 "Kind": **L** = Lunafold default (code constant), **S** = owner setting (§6), **O** = laptop-overridable (§1
 `overrides`), **P** = platform limit (fact, not configurable; source cited). Units are in the name suffix: `Ms`
-milliseconds, `S` seconds, `Days`, `Hours`, `Bytes`, `Gb` (decimal GB for Fly volumes). Where "Free" is empty, the value is
-the same on both plans.
+milliseconds, `S` seconds, `Days`, `Hours`, `Bytes`, `Mb` (MiB), `Gb` (decimal GB for Fly volumes). Where "Free" is empty,
+the value is the same on both plans.
 
 | Group | Name | Value | Free | Kind | Used by | Source / note |
 |---|---|---|---|---|---|---|
@@ -744,6 +745,33 @@ the same on both plans.
 | auth | `agentLoginWarnBeforeDays` | 10 | | L | A2 | warning `agent_login_expiring` this long before a login's latest end date (agents.md §3.6); Claude Code warns at the same distance |
 | auth | `agentAuthCheckIntervalMs` | 3600000 | | L | A2 | a machine asks `claude auth status` again after this, or when the login or `claude` changed (agents.md §3.6) |
 | auth | `agentAuthCheckTimeoutMs` | 60000 | | L | A2 | then such a check is given up, on every device; its caller never cuts it short (agents.md §3.6) |
+| add | `enrollmentCodesOpenMax` | 5 | | L | B1 | codes for new servers that one computer, or the web app, has open at once; one more ends its oldest (auth.md §3.1) |
+| add | `enrollAskIntervalMs` | 3000 | | L | B1, A3, C1 | how often a server that waits for the owner's answer asks the router, and install.sh its runner (auth.md §3.1, machine.md §6.5) |
+| add | `addQuietMs` | 1800000 | | L | B1 | an add without a sign of its server for so long is `stopped`; a server that was let in and never said hello keeps its place for so long, and a yes counts for so long (auth.md §3.1) |
+| add | `addListedMs` | 604800000 | | L | B1 | 7 days: then an add that came to nothing leaves the list |
+| add | `agreementWordsMax` | 40 | | L | C2, B2 | words of the one agreement of an add (machine.md §6.8) |
+| add | `serverDiskMinMb` | 8192 | | L | C1 | MiB free where Docker keeps its data; with less, an add stops before the download: the image takes 2 GB, and the workspace comes after it |
+| add | `serverDiskLowMb` | 15360 | | L | C1 | with less, an add says so in one line and goes on |
+| add | `serverMemoryLowMb` | 3072 | | L | C1 | with less, an add says so in one line and goes on. Claude Code asks for 4 GB (code.claude.com/docs/en/setup); a server sold with 4 GB shows a little less than that, and one sold with 3 GB less than this |
+| add | `serverCheckTimeoutS` | 10 | | L | C1 | each question of the look: the router, the image's registry, Docker (machine.md §6.2) |
+| add | `serverClockOffMaxS` | 300 | | L | C1 | a clock that is further off is named as the reason when a secure connection fails |
+| add | `serverTextMaxChars` | 160 | | L | C1, C2 | the longest text that a server says and somebody reads: a value of the look, a reason |
+| add | `dockerStartWaitS` | 60 | | L | C1, C2 | longest wait until a Docker that was started answers, by install.sh or by the command that the owner runs |
+| add | `dockerAgainS` | 2 | | L | C1 | between two questions to a Docker that was started, and how long a new container has to run before an add believes in it |
+| add | `aptWaitS` | 900 | | L | C1, C2 | longest wait for another package job: a new server runs one at its first start; and the longest call of an install over ssh, after which the next one reads along (machine.md §6.7) |
+| add | `aptAgainS` | 5 | | L | C1 | between two tries while another package job holds the lists |
+| add | `installFollowS` | 1 | | L | C1 | how often an add that reads along with another one looks for its next lines |
+| add | `installLockTries` | 10 | | L | C1 | tries to take the lock of an add whose process has ended |
+| add | `sudoAgainS` | 60 | | L | C1 | how often an add renews the answer that sudo remembers |
+| add | `addConnectTimeoutMs` | 15000 | | L | C2 | ssh's `ConnectTimeout` and `ServerAliveInterval` in an add (machine.md §6.7) |
+| add | `addReconnectMax` | 3 | | L | C2 | how often an add tries to reach a server again after a lost connection, looks again at one that has only just started, and begins again when the server is not as it looked; and unanswered keep-alives until a connection counts as lost (`ServerAliveCountMax`) |
+| add | `addShareIdleMs` | 600000 | | L | C2 | then the shared connection of an add that was killed ends by itself (`ControlPersist`) |
+| add | `addLookTimeoutMs` | 90000 | | L | C2 | one look at a server: six questions of `serverCheckTimeoutS` at most, and the connection |
+| add | `addLookAgainMs` | 5000 | | L | C2 | between two looks, while the owner installs Docker himself or another add works there, and between two tries to reach a server; and how long a new server is only waited for before an add also looks at it |
+| add | `addReplyMaxBytes` | 65536 | | L | C2 | the most that an add keeps of a look; the rest is dropped |
+| add | `addLineMaxChars` | 1024 | | L | C2 | a longer line of a server loses its end |
+| add | `addErrorsMaxBytes` | 4096 | | L | C2 | the most that an add keeps of what ssh itself says |
+| add | `addCallEndMs` | 2000 | | L | C2 | after its last word a call of ssh has this long to end by itself, and after a signal before it gets the next one |
 | limits | `awaitingInputMaxS` | 3600 | | S | B1, A3 | then `paused(input_timeout)` (modes.md §11) |
 | limits | `turnMaxDurationS` | 14400 | | S | A3 | cloud turns only |
 | limits | `machineDailyRunMaxS` | 43200 | | S | B1 | then `paused(budget_exceeded)` |
@@ -794,12 +822,12 @@ the same on both plans.
 | laptop | `wrapperBringBackWaitMs` | 120000 | | L | A3 | then gives up and reports the session still on the machine; no limit while the switch waits for the cloud machine's reply to end (`switchAtTurnEnd`, D-129): the wait counts from that reply's end |
 | setup | `setupRouterHealthWaitMs` | 300000 | | L | C2 | after a deploy, setup waits this long for `GET /v1/health` |
 | setup | `setupHttpAttempts` | 5 | | L | C2 | attempts per HTTP call, with the `reconnect*` backoff between them |
-| setup | `setupHttpTimeoutMs` | 60000 | | L | C2 | per HTTP request; for downloads, the longest time without data |
+| setup | `setupHttpTimeoutMs` | 60000 | | L | C2, A3 | per HTTP request; for downloads, the longest time without data; for `lunafold add --hub` and `--code` the whole answer, with what is asked again |
 | setup | `setupArchiveMaxBytes` | 209715200 | | L | C2 | release archive download cap |
 | setup | `setupFlyAppNameAttempts` | 5 | | L | C2 | random `lunafold-<rand6>` Fly app names tried before giving up |
 | setup | `setupFlyLoginTimeoutMs` | 600000 | | L | C2 | setup's `fly auth login` in the browser; then the owner pastes a Fly token (machine.md §3.3, D-130) |
 | setup | `setupFlyOrgTokenHours` | 24 | | L | C2 | expiry of the Fly org token flyctl makes in a setup run that mints no deploy token (machine.md §3.3) |
-| setup | `setupOwnMachineOnlineMs` | 120000 | | L | C2 | after it installs or updates an own machine, setup waits this long for the router to show it online (machine.md §6, D-339) |
+| setup | `setupOwnMachineOnlineMs` | 120000 | | L | C1, C2 | after it installs or updates an own machine, setup waits this long for the router to show it online (machine.md §6, D-339); after the same time without a word install.sh says on the console that the hub does not answer (machine.md §6.5) |
 | setup | `setupLookMs` | 2000 | | L | A3, C2 | all of `lunafold first-look` but the size of a folder (architecture.md §4.2, D-640): what was not seen by then does not count, and the answer says so; setup waits twice as long for the answer, then goes on without it |
 | setup | `setupLookSessions` | 500 | | L | A3 | the newest session files of all agents that the first look opens, for the folder a session was started in |
 | setup | `setupLookHeadBytes` | 65536 | | L | A3 | it reads the first this many bytes of each |

@@ -1,0 +1,254 @@
+// Every word that `npx lunafold add` says. The tables are those of machine.md §6.3, §6.4 and §6.7, word for word, and a
+// test compares them.
+import type { Look } from "./facts.ts";
+import { DEFAULTS } from "./io.ts";
+
+/** Where install.sh keeps its files, for the shell of the server. */
+export const DIR = "~/.lunafold";
+
+/** `{name}` and its like are filled in by `fill`. */
+export interface Row {
+  line: string;
+  /** Stands alone on the line under it. */
+  command?: string;
+}
+
+/** What follows from the look. `next`: `stop` ends the add, `wait` looks again, `sign-in` has nothing to install. */
+export const OUTCOMES = {
+  not_linux: { line: "This is not a Linux server. Take one with Linux and a 64 bit x86 or ARM processor.", next: "stop" },
+  wrong_cpu: {
+    line: "This system is not a 64 bit x86 or ARM one. Put a 64 bit system on the server, or take another server.",
+    next: "stop",
+  },
+  busy: { line: "Another add is at work on this server. This one waits for it.", next: "wait" },
+  other_hub: {
+    line: "This server belongs to another hub, {hub_there}. To move it to yours, run this on it first. It deletes the Lunafold there, with its files and sign-ins:",
+    command: "sudo docker stop -t 30 {container}; sudo docker rm {container}; sudo docker volume rm -f {volumes}; rm {dir}/machine.env {dir}/compose.yaml",
+    next: "stop",
+  },
+  connected: { line: "Lunafold runs here and is connected to your hub.", next: "sign-in" },
+  docker_impossible: {
+    line: "Docker cannot run on this server: it is a container itself, without the rights for it. Take a server with a Linux system of its own.",
+    next: "stop",
+  },
+  docker_snap: {
+    line: "Docker is here as a snap, which cannot read Lunafold's settings. Add the server again after this, which removes the snap with its containers and volumes:",
+    command: "sudo snap remove docker",
+    next: "stop",
+  },
+  docker_rootless: {
+    line: "This user's Docker runs without root and can end when the user signs out. Add the server with another user, such as root.",
+    next: "stop",
+  },
+  docker_podman: {
+    line: "The docker command here is Podman's, which does not start Lunafold again after a restart. Remove the package podman-docker, then add the server again.",
+    next: "stop",
+  },
+  docker_desktop: {
+    line: "Docker Desktop ends when its user signs out. Put Docker Engine on this server instead, then add it again:",
+    command: "https://docs.docker.com/engine/install/",
+    next: "stop",
+  },
+  no_root: {
+    line: "This user may not use Docker here and cannot become root. Add the server with root, or with a user who may use sudo.",
+    next: "stop",
+  },
+  clock_wrong: {
+    line: "This server's clock is wrong, so its secure connections fail. Set it with this, then add the server again:",
+    command: "sudo timedatectl set-ntp true",
+    next: "stop",
+  },
+  no_hub: { line: "This server cannot reach your hub, {hub}. Let it open connections to port 443, then add it again.", next: "stop" },
+  no_registry: {
+    line: "This server cannot reach {registry}, where Lunafold comes from. It needs an IPv4 address and port 443.",
+    next: "stop",
+  },
+  disk_full: {
+    line: "Only {disk} GB are free on this server, and Lunafold needs {min}. Free some space or take a bigger disk, then add it again.",
+    next: "stop",
+  },
+  other_user: { line: "Another user of this server set up Lunafold here. Add the server with that user.", next: "stop" },
+  leftover: {
+    line: "This server has the files and sign-ins of an earlier Lunafold, and nothing says of which hub. Add the server again after this, which deletes them:",
+    command: "sudo docker volume rm -f {volumes}",
+    next: "stop",
+  },
+  docker_missing: { line: "Docker is missing.", next: "install" },
+  docker_by_hand: { line: "Docker is missing. This installs it:", next: "wait" },
+  docker_stopped: { line: "Docker is here but does not run.", next: "install" },
+  docker_password: { line: "Docker is here. sudo asks for your password to use it.", next: "install" },
+  older: { line: "Lunafold here is an older version.", next: "install" },
+  stopped: { line: "Lunafold is here but does not run.", next: "install" },
+  not_connected: { line: "Lunafold is here. This connects it to your hub.", next: "install" },
+  ready: { line: "Ready for Lunafold.", next: "install" },
+} satisfies Record<string, Row & { next: "stop" | "wait" | "install" | "sign-in" }>;
+export type Outcome = keyof typeof OUTCOMES;
+
+/** How a system gets Docker where install.sh does not install it. */
+const FAMILIES: Record<string, string> = {
+  fedora: "sudo dnf install -y moby-engine && sudo systemctl enable --now docker",
+  amazon: "sudo yum install -y docker && sudo systemctl enable --now docker",
+  redhat:
+    "sudo dnf install -y dnf-plugins-core && sudo dnf config-manager --add-repo https://download.docker.com/linux/rhel/docker-ce.repo && sudo dnf install -y docker-ce && sudo systemctl enable --now docker",
+  suse: "sudo zypper --non-interactive install docker && sudo systemctl enable --now docker",
+  arch: "sudo pacman -S --noconfirm docker && sudo systemctl enable --now docker",
+  alpine: "sudo setup-apkrepos -o; sudo apk add docker && sudo rc-update add docker default && sudo rc-service docker start",
+  other: "https://docs.docker.com/engine/install/",
+};
+
+/** They stop nothing and are told once, before an install. */
+const NOTES: Record<string, string> = {
+  low_disk: "{disk} GB are free. That is enough to start, but little for big projects.",
+  low_memory: "This server has {memory} GB of memory. Agents ask for 4.",
+  sudo_password: "sudo on this server asks for your password.",
+};
+
+/** How an install ended. */
+export const ENDS = {
+  done: { line: "Lunafold runs on this server." },
+  sudo_again: { line: "sudo on this server asks for the password each time, which this setup cannot answer. Add the server with root." },
+  docker_conflict: {
+    line: "Installing Docker would change other packages here, so nothing was installed. Install Docker yourself, then add the server again:",
+    command: "https://docs.docker.com/engine/install/",
+  },
+  docker_failed: {
+    line: "Docker could not be installed: {reason}. Try it yourself, then add the server again:",
+    command: "sudo apt-get install docker.io",
+  },
+  docker_dead: { line: "Docker is installed but does not start. This shows why:", command: "sudo journalctl -u docker -n 20 --no-pager" },
+  image_failed: { line: "The download of Lunafold stopped: {reason}. Add the server again to go on." },
+  files_failed: { line: "Lunafold cannot write its settings to {dir}: {reason}. Repair that, then add the server again." },
+  start_failed: { line: "Lunafold did not start: {reason}. This shows more:", command: "sudo docker logs --tail 20 {container}" },
+  refused: { line: "This server was not let in. Make a new line on your phone to try again." },
+  expired: { line: "The hour of this line is over. Make a new one on your phone." },
+} satisfies Record<string, Row>;
+
+/** The ends of an add where no outcome says more. */
+export const STOPS = {
+  not_set_up: { line: "This computer is not connected to a hub yet. Run this first:", command: "npx lunafold init" },
+  old_program: {
+    line: "Lunafold on this computer is an older version. Run this, then add the server again:",
+    command: "npx lunafold init",
+  },
+  hub_too_old: { line: "Your hub is an older version. Run this, then add the server again:", command: "npx lunafold init" },
+  hub_away: { line: "This computer cannot reach your hub. Check its internet, then add the server again." },
+  hub_refused: { line: "Your hub did not take this server: {reason}." },
+  server_there: { line: "Your hub has a server already, {server}, and takes one for now. Remove it on your phone to add this one." },
+  key_lost: { line: "Your hub knows {server}, but this server lost its key. Remove {server} on your phone, then add it again." },
+  no_ssh: { line: "This computer cannot connect to {address}. When this works, add the server again:", command: "ssh {address}" },
+  other_key: {
+    line: "{address} shows another key than last time. If you made this server new, run this, then add it again:",
+    command: "ssh-keygen -R '{host}'",
+  },
+  no_answer: { line: "{address} answers, but not as a server does. This must print Linux:", command: "ssh {address} uname" },
+  lost: { line: "The connection to {name} was lost. The setup goes on there. Add the server again to see how it ended." },
+  not_online: {
+    line: "{name} is set up, but your hub does not show it yet. This shows why:",
+    command: "ssh -t {address} 'sudo docker logs --tail 20 {container}'",
+  },
+  not_agreed: { line: "Nothing changed on {name}." },
+  needs_yes: { line: "This needs your yes, and there is no terminal to say it on. Add --yes to the command." },
+  setup_running: { line: "Another setup is at work in another window. Let it finish, then add the server again." },
+  no_password: {
+    line: "sudo on {name} asks for a password, and there is no terminal to type it on. Run this in a terminal, or add the server with root.",
+  },
+  half_way: { line: "The setup on {name} stopped half way. Add the server again to go on from there." },
+  waited_long: { line: "This add waited an hour for {name} and ends here. Add the server again to go on from there." },
+  no_key: { line: "There is no key in {env}, and no terminal to paste one on. Set {env}, then add the server again." },
+  bad_key: { line: "{env} is not an API key from {maker}, which starts with {prefix}. Lunafold takes no token of a sign-in." },
+  failed_here: { line: "This computer could not go on: {reason}. Repair that, then add the server again." },
+} satisfies Record<string, Row>;
+export type Stop = keyof typeof STOPS;
+
+/** What goes on, and about how long it takes. A small window leaves out the second sentence. */
+export const WAITS = {
+  hub: "Asking your hub, a few seconds",
+  connect: "Connecting to {name}, a few seconds",
+  look: "Looking at {name}, a few seconds",
+  busy: "Waiting for the other add on {name}. This takes about 2 min",
+  docker_by_hand: "Waiting for Docker on {name}. This goes on by itself",
+  prepare: "Preparing {name}, a few seconds",
+  docker_install: "Setting up Docker on {name}. This takes about 1 min",
+  docker_start: "Starting Docker on {name}, a few seconds",
+  image: "Downloading Lunafold to {name}. This takes about 1 min",
+  start: "Starting Lunafold on {name}, a few seconds",
+  lost: "Reaching {name} again. The connection was lost",
+  online: "Waiting for {name} in your hub. This takes about 1 min",
+};
+
+/** Ctrl-C: what is so on the server at that moment. */
+export const LEFT = {
+  untouched: "Stopped. Nothing changed on {name}. The same command starts again.",
+  working: "Stopped here. What has begun on {name} goes on there. The same command shows how it ended.",
+  installed: "Stopped. Lunafold runs on {name} and connects to your hub by itself. The same command goes on from there.",
+  connected: "Stopped. {name} is connected to your hub. The same command opens the sign-in that is left.",
+};
+
+export const SAYS = {
+  agree: "Press Enter to go on, or type ? to see every change.",
+  agree_again: "Press Enter to go on, or type no to stop.",
+  docker_runs: "Docker runs on {name}.",
+  connected: "{name} is connected to your hub.",
+  sign_in: "Sign in to {agent} on {name}",
+  key: "Paste an API key from {maker} for {agent} on {name}. It does not show.",
+  bad_paste: "That is not an API key from {maker}, which starts with {prefix}. Lunafold takes no token of a sign-in.",
+  uses_key: "{agent} on {name} uses the API key ending in {last}.",
+  uses_env_key: "{agent} on {name} uses the API key from {env}, ending in {last}.",
+  /** The screen puts "Full moon: " before the first three, and its like before the fourth. */
+  full: "{name} is connected, in {time}.",
+  full_later: "{name} is connected.",
+  nothing: "{name} is connected, and nothing is missing.",
+  almost: "{name} is connected. One thing is left, the sign-in to {agent}. This opens it:",
+  next: "Next: start a session on your phone and pick {name}.",
+};
+
+export type Values = Record<string, string | undefined>;
+
+/** A value that nobody knows leaves its place, with the comma before it. */
+export const fill = (text: string, values: Values): string =>
+  text.replace(/(, )?\{(\w+)\}/g, (_, comma: string | undefined, key: string) => (values[key] ? `${comma ?? ""}${values[key]}` : ""));
+
+const gb = (mb: string): number => Number(mb) / 1024;
+/** What the lines of the tables name of a server. */
+const ofServer = (look: Look | null): Values => ({
+  dir: DIR,
+  container: "lunafold-machine",
+  volumes: "lunafold-data lunafold-home lunafold-users",
+  min: String(DEFAULTS.serverDiskMinMb / 1024),
+  ...(look !== null && { disk: String(Math.floor(gb(look.disk_free_mb))), memory: String(Math.ceil(gb(look.memory_mb))), hub_there: look.hub_there }),
+});
+
+/**
+ * A row as it stands on the screen. Its command is one for the user of `address`: without `sudo` for root, and before
+ * docker where Docker answers him. A command for the server (`there`) runs from the terminal that the owner is at.
+ */
+export function told(row: Row, values: Values, look: Look | null, there: boolean): Row {
+  const all = { reason: "it gave no reason", ...ofServer(look), ...values };
+  const line = fill(row.line, all);
+  if (row.command === undefined) return { line };
+  let command = fill(row.command, all);
+  if (look?.root === "yes") command = command.replaceAll("sudo ", "");
+  else if (look?.docker === "ok") command = command.replaceAll("sudo docker", "docker");
+  return { line, command: there && !command.startsWith("https://") ? `ssh -t ${values.address} '${command}'` : command };
+}
+
+/** The row of an outcome; Docker by hand has the command of the server's own system. */
+export const outcomeOf = (look: Look, outcome: Outcome): Row & { next: string } =>
+  outcome === "docker_by_hand" ? { ...OUTCOMES[outcome], command: FAMILIES[look.family] ?? FAMILIES.other } : OUTCOMES[outcome];
+
+/** "build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory.", without what the server did not say. */
+export function serverLine(name: string, look: Look): string {
+  const cpus = look.cpus === "" ? "" : `${look.cpus} ${look.cpus === "1" ? "CPU" : "CPUs"}`;
+  const memory = look.memory_mb === "" ? "" : `${Math.ceil(gb(look.memory_mb))} GB memory`;
+  const known = [look.system, cpus, memory].filter((part) => part !== "").join(", ");
+  return known === "" ? `${name}:` : `${name}: ${known}.`;
+}
+
+export const notesOf = (look: Look): string[] =>
+  look.notes.split(" ").flatMap((note) => (Object.hasOwn(NOTES, note) ? [fill(NOTES[note] ?? "", ofServer(look))] : []));
+
+/** "1 min 35 s" */
+export function duration(ms: number): string {
+  const s = Math.max(1, Math.round(ms / 1000));
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+}

@@ -1,0 +1,30 @@
+# Read by every program of this folder first. Together they are a server for the tests of install.sh: $SERVER is a folder
+# whose files are its state, and the programs read and change them as the real ones do with a real server. Each notes its
+# call in $SERVER.calls and its environment in $SERVER.environments, beside that folder.
+# Their own tools are those of the computer that runs the test ($TOOLS); install.sh has $servers_path, and no way out of it.
+printf '%s\n' "${0##*/} $*" >> "$SERVER.calls"
+export -p >> "$SERVER.environments"
+bin=${0%/*}
+servers_path=$PATH
+PATH=$TOOLS
+
+# Sets text to the first line of a file of the state.
+state() {
+  text=''
+  [ ! -e "$SERVER/$1" ] || IFS= read -r text < "$SERVER/$1" || :
+}
+
+is_root() {
+  [ "${AS_ROOT:-}" = 1 ] && return 0
+  state uid
+  [ "$text" = 0 ]
+}
+
+# Called after each thing that a program changed. With CUT_AFTER the whole run ends there, as when the power goes.
+changed() {
+  [ -n "${CUT_AFTER:-}" ] || return 0
+  state ../server.changes
+  count=$((${text:-0} + 1))
+  echo "$count" > "$SERVER.changes"
+  [ "$count" != "$CUT_AFTER" ] || kill -9 0
+}

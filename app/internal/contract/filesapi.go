@@ -373,6 +373,8 @@ type Device struct {
 	// Hardware and DiskFreeBytes are what the device said in its last device.status (files-api.md §12).
 	Hardware      *Hardware `json:"hardware,omitempty"`
 	DiskFreeBytes *int64    `json:"diskFreeBytes,omitempty"`
+	// AddedBy is the computer that let this server in (auth.md §3.1); empty for any other device.
+	AddedBy string `json:"addedBy,omitempty"`
 }
 
 // DevicesResponse is GET /v1/devices.
@@ -407,16 +409,37 @@ type AdminTokenResponse struct {
 	Token string `json:"token"`
 }
 
-// CreateEnrollmentCodeRequest is POST /v1/enrollment-codes.
+// AddVia is how a new server is added: by a computer over SSH, or by a line pasted on the server (machine.md §6.6, §6.7).
+type AddVia string
+
+const (
+	AddViaSSH  AddVia = "ssh"
+	AddViaLine AddVia = "line"
+)
+
+// EnrollForNew in CreateEnrollmentCodeRequest.For asks for a code that lets a new server in and nothing else.
+const EnrollForNew = "new"
+
+// CreateEnrollmentCodeRequest is POST /v1/enrollment-codes. Without For it is an admin's code, for the machine that is
+// there or the first one; with it the code is for a new server only (auth.md §3.1).
 type CreateEnrollmentCodeRequest struct {
 	Kind string `json:"kind"` // "machine"
-	Name string `json:"name"`
+	// Name is empty only for a line: the server's own name counts.
+	Name string `json:"name,omitempty"`
+	For  string `json:"for,omitempty"` // EnrollForNew
+	Via  AddVia `json:"via,omitempty"`
+	// Address is what the owner typed for ssh; only with AddViaSSH.
+	Address string `json:"address,omitempty"`
 }
 
-// EnrollmentCodeResponse answers CreateEnrollmentCodeRequest.
+// EnrollmentCodeResponse answers CreateEnrollmentCodeRequest, and is what `lunafold add --code` prints (machine.md §6.7).
 type EnrollmentCodeResponse struct {
 	Code      string `json:"code"`
 	ExpiresAt int64  `json:"expiresAt"`
+	// AddID is there for a new server.
+	AddID string `json:"addId,omitempty"`
+	// Command is the line to paste, with the code in it; only with AddViaLine.
+	Command string `json:"command,omitempty"`
 }
 
 // EnrollRequest is POST /v1/enroll.
@@ -425,6 +448,10 @@ type EnrollRequest struct {
 	AppVersion string `json:"appVersion"`
 	OS         OS     `json:"os"`
 	Arch       Arch   `json:"arch"`
+	// Claim is 32 random bytes of the server's own, base64url (auth.md §3.1).
+	Claim string `json:"claim,omitempty"`
+	// Hostname is the server's own name, cut to a device name.
+	Hostname string `json:"hostname,omitempty"`
 }
 
 // EnrollResponse answers EnrollRequest.
@@ -432,6 +459,87 @@ type EnrollResponse struct {
 	DeploymentID string `json:"deploymentId"`
 	Device       Device `json:"device"`
 	Token        string `json:"token"`
+}
+
+// EnrollWaitingResponse is the 202 of POST /v1/enroll: the owner has not answered yet, and the same code and claim ask
+// again (auth.md §3.1).
+type EnrollWaitingResponse struct {
+	Waiting bool `json:"waiting"` // always true
+	// Word is what this server shows on its console, the same at every request of its claim.
+	Word         string `json:"word"`
+	RetryAfterMs int64  `json:"retryAfterMs"`
+	// ExpiresAt is when the code ends.
+	ExpiresAt int64 `json:"expiresAt"`
+}
+
+// AnswerAddRequest is POST /v1/adds/{id}/answer: the owner's answer to the question that names the word.
+type AnswerAddRequest struct {
+	Yes bool `json:"yes"`
+}
+
+// ServerAddState is where an add is (auth.md §3.1).
+type ServerAddState string
+
+const (
+	ServerAddWaiting ServerAddState = "waiting"
+	ServerAddAsks    ServerAddState = "asks"
+	ServerAddStopped ServerAddState = "stopped"
+)
+
+// ServerAdd is a new server that is not there yet (auth.md §3.1); it never holds a code or a claim.
+type ServerAdd struct {
+	AddID string         `json:"addId"`
+	Via   AddVia         `json:"via"`
+	State ServerAddState `json:"state"`
+	// Name is nil for a line that no server has used.
+	Name *string `json:"name"`
+	// Address is what the owner typed for ssh; only with AddViaSSH.
+	Address string `json:"address,omitempty"`
+	// By is the computer that adds it; empty for a line of the web app.
+	By string `json:"by,omitempty"`
+	// Word is there while State is ServerAddAsks.
+	Word      string `json:"word,omitempty"`
+	CreatedAt int64  `json:"createdAt"`
+	// ExpiresAt is when its code ends.
+	ExpiresAt int64 `json:"expiresAt"`
+}
+
+// AddHubAnswer is the one JSON object of `lunafold add --hub` (machine.md §6.7).
+type AddHubAnswer struct {
+	Hub string `json:"hub"`
+	// Connects is DeploymentStatus.Connects as it came, never nil.
+	Connects []string `json:"connects"`
+	// Server is the server that the hub has.
+	Server *AddHubServer `json:"server,omitempty"`
+}
+
+// AddHubServer is the server in an AddHubAnswer.
+type AddHubServer struct {
+	DeviceID string       `json:"deviceId"`
+	Name     string       `json:"name"`
+	State    MachineState `json:"state"`
+}
+
+// The codes of an AddFailure that the program makes itself; any other is the hub's own.
+const (
+	AddErrNotSetUp    = "not_set_up"
+	AddErrHubTooOld   = "hub_too_old"
+	AddErrNoHub       = "no_hub"
+	AddErrServerThere = "server_there"
+)
+
+// AddFailure is what `lunafold add --hub` and `--code` answer when they cannot (machine.md §6.7). It never crosses the
+// network, so its codes are not in the catalog of files-api.md §3.
+type AddFailure struct {
+	Error AddFailureError `json:"error"`
+}
+
+// AddFailureError is the inside of an AddFailure.
+type AddFailureError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	// Server is the server that the hub has, with AddErrServerThere.
+	Server string `json:"server,omitempty"`
 }
 
 // MachineState (files-api.md §13).
@@ -549,6 +657,10 @@ type DeploymentStatus struct {
 	OwnerYes *OwnerYesStatus `json:"ownerYes,omitempty"`
 	// Storage is absent from a router older than D-505, whose files are in a bucket.
 	Storage *StorageStatus `json:"storage,omitempty"`
+	// Connects is what can be connected now: `server`, `line` (files-api.md §14.1). Nil: a hub from before.
+	Connects []string `json:"connects,omitzero"`
+	// Adds are the new servers that are not there yet, the newest first.
+	Adds []ServerAdd `json:"adds,omitempty"`
 }
 
 // OwnerYesStatus is the owner's yes that stands: when he gave it and the modes it covers, by agent kind (auth.md §4.5).

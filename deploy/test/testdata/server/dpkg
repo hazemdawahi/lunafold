@@ -1,0 +1,6 @@
+#!/bin/sh
+. "${0%/*}/stand-in"
+if [ "$*" = '--force-confold --configure -a' ] && is_root; then
+  rm -f "$SERVER/apt/cut"
+  changed
+fi

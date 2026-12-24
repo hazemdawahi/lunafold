@@ -1,0 +1,27 @@
+#!/bin/sh
+# systemctl and service on the stand-in server: they start Docker, unless $SERVER/docker/dead is there. With "start_hangs"
+# Docker starts and never answers.
+. "${0%/*}/stand-in"
+if [ "$1" = is-active ]; then
+  state docker/daemon
+  case $2 in
+    docker.socket) if [ -e "$SERVER/docker/socket" ]; then echo active && exit 0; fi ;;
+    docker.service) if [ "$text" = running ]; then echo active && exit 0; fi ;;
+  esac
+  echo inactive
+  exit 3
+fi
+if ! is_root; then
+  echo 'Failed to start docker.service: Interactive authentication required.' >&2
+  exit 1
+fi
+if [ -e "$SERVER/docker/dead" ] || [ ! -e "$bin/docker" ]; then
+  echo 'Job for docker.service failed because the control process exited with error code.' >&2
+  exit 1
+fi
+if [ -e "$SERVER/docker/start_hangs" ]; then
+  echo docker > "$SERVER/hangs"
+else
+  echo running > "$SERVER/docker/daemon"
+fi
+changed

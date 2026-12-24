@@ -1,0 +1,632 @@
+// The whole of `npx lunafold add` over one interface (machine.md §6.7). No progress is saved: every run looks at the
+// server and at the hub, and does the first thing that is missing.
+import { type AddOptions, hostOf, nameIn } from "./args.ts";
+import {
+  cleaned,
+  type End,
+  filesScript,
+  type Install,
+  installCommand,
+  installScript,
+  type Look,
+  lookReader,
+  lookScript,
+  plainWords,
+  reasonThere,
+  type Report,
+  reportReader,
+} from "./facts.ts";
+import {
+  type AddFailure,
+  type AddHubAnswer,
+  type AddIo,
+  type AgentProfile,
+  type AgreementPart,
+  agentsOn,
+  agreement,
+  type Answer,
+  DEFAULTS,
+  type LineKind,
+  type Release,
+  type ServerRecord,
+  type SshCall,
+  type SshEnd,
+} from "./io.ts";
+import { type Connection, connection } from "./ssh.ts";
+import {
+  DIR,
+  duration,
+  ENDS,
+  fill,
+  LEFT,
+  notesOf,
+  OUTCOMES,
+  outcomeOf,
+  type Row,
+  SAYS,
+  serverLine,
+  type Stop,
+  STOPS,
+  told,
+  type Values,
+  WAITS,
+} from "./words.ts";
+
+/** Ends the add with these words. */
+class Stopped extends Error {
+  readonly row: Row;
+  constructor(row: Row) {
+    super(row.line);
+    this.row = row;
+  }
+}
+
+const isFailure = <T>(answer: Answer<T>): answer is AddFailure => typeof answer === "object" && answer !== null && "error" in answer;
+/** What the installed program names itself; every other code is the hub's own. */
+const FAILURES = new Map<string, Stop>([
+  ["not_set_up", "not_set_up"],
+  ["old_program", "old_program"],
+  ["hub_too_old", "hub_too_old"],
+  ["no_hub", "hub_away"],
+  ["server_there", "server_there"],
+]);
+
+/** What an install said last. */
+interface Ended {
+  end: End;
+  device: string;
+  reason: string;
+}
+
+/** An API key for an agent, and the variable that it travels in. Without a value it is still to be pasted. */
+interface Key {
+  agent: AgentProfile;
+  env: string;
+  prefix: string;
+  value?: string;
+}
+const isKey = ({ prefix }: Key, value: string): boolean => value.startsWith(prefix) && /^[A-Za-z0-9_-]{10,}$/.test(value.slice(prefix.length));
+
+/** The time that this computer was awake: of a step that took longer than `most`, the rest was a night in between. */
+function awake(clock: AddIo["clock"], most: number): () => number {
+  let last = clock.now();
+  let sum = 0;
+  return () => {
+    const now = clock.now();
+    sum += Math.min(Math.max(now - last, 0), most);
+    last = now;
+    return sum;
+  };
+}
+
+/** The status: 0 once the hub shows the server, 1 where the add stopped, 130 after Ctrl-C. */
+export const run = (options: AddOptions, io: AddIo): Promise<number> => new Add(options, io).run();
+
+class Add {
+  readonly #options: AddOptions;
+  readonly #io: AddIo;
+  readonly #ssh: Connection;
+  readonly #interrupt: Promise<never>;
+  readonly #started: number;
+  /** How much of that time the owner took for his answers. */
+  #asked = 0;
+  #unlock: (() => Promise<void>) | null = null;
+  /** The words of the wait that stands there now, and what ends it. */
+  #wait: { words: string; clear: () => void } | null = null;
+  /** What is so on the server when Ctrl-C comes. */
+  #here: keyof typeof LEFT = "untouched";
+  #name: string;
+  /** The server's host as ssh's configuration names it, and as it stands in the list of known keys. */
+  #host: { host: string; known: string };
+  #release: Release | null = null;
+  #hub: AddHubAnswer | null = null;
+  #record: ServerRecord = { done: {} };
+  #look: Look | null = null;
+  #keys: Key[] = [];
+  /** Calls of ssh in a row that came to nothing. */
+  #tries = 0;
+  /** What this run has told or asked already. */
+  readonly #once = new Set<string>();
+
+  constructor(options: AddOptions, io: AddIo) {
+    const host = hostOf(options.address);
+    this.#options = options;
+    this.#io = io;
+    this.#ssh = connection(io, options.address, (errors) => this.#verbose(errors));
+    this.#started = io.clock.now();
+    this.#name = options.name ?? nameIn(options.address) ?? host;
+    this.#host = { host, known: host };
+    this.#interrupt = new Promise((_, reject) => {
+      const stop = () => reject(new Error("interrupted"));
+      if (io.interrupted.aborted) stop();
+      io.interrupted.addEventListener("abort", stop, { once: true });
+    });
+    this.#interrupt.catch(() => undefined);
+  }
+
+  async run(): Promise<number> {
+    try {
+      await this.#go();
+      return 0;
+    } catch (e) {
+      if (this.#io.interrupted.aborted) {
+        this.#say("stop", LEFT[this.#here]);
+        return 130;
+      }
+      if (!(e instanceof Stopped)) this.#verbose(String((e as Error).stack));
+      this.#show("stop", e instanceof Stopped ? e.row : this.#told(STOPS.failed_here, { reason: plainWords((e as Error).message) }));
+      return 1;
+    } finally {
+      await this.#ssh.close().catch(() => undefined);
+      await this.#unlock?.().catch(() => undefined);
+    }
+  }
+
+  // ---- the add, from its first question to its last line ----------------------------------------------------------------
+
+  async #go(): Promise<void> {
+    const io = this.#io;
+    const { address, key } = this.#options;
+    if (key) this.#keys = this.#keysFromEnv();
+    this.#waiting(WAITS.hub);
+    this.#release = await this.#or(io.release());
+    await this.#askHub();
+    this.#unlock = await this.#or(io.lock());
+    if (this.#unlock === null) throw this.#stop("setup_running");
+    this.#record = await this.#or(io.record.read());
+    // What setup knows of a server at another address says nothing about this one.
+    if (this.#record.own?.host !== address) this.#record = { done: {} };
+
+    this.#waiting(WAITS.connect);
+    this.#host = await this.#or(this.#ssh.target());
+    let asks = 0;
+    const opened = await this.#or(
+      this.#ssh.open(() => {
+        this.#quiet();
+        asks = io.clock.now();
+      }),
+    );
+    if (asks > 0) this.#asked += io.clock.now() - asks;
+    if (opened !== "open") throw this.#stop(opened);
+
+    const install = await this.#setUp();
+    const { own, credential } = this.#record;
+    // A server with an API key needs no sign-in, unless setup wants one there.
+    const signedIn = own?.signIn === "confirmed" || (own?.signIn === undefined && credential?.kind === "api_key");
+    const agents = signedIn ? [] : agentsOn();
+    const online = this.#hub?.server?.state === "ready";
+    if (install === null && online && agents.length === 0) return this.#say("full", SAYS.nothing);
+
+    const told = this.#describe(OUTCOMES.connected.line);
+    if (install !== null || !online) {
+      for (let rounds = 0, last = install; !(await this.#online(last)); last = await this.#setUp()) {
+        if (++rounds > DEFAULTS.addReconnectMax) throw this.#stop("half_way");
+      }
+    } else if (!told) this.#say("done", SAYS.connected);
+    this.#here = "connected";
+    const took = io.clock.now() - this.#started - this.#asked;
+    await this.#remember({ onlineAt: io.clock.now() });
+
+    const left: string[] = [];
+    for (const agent of agents) {
+      if (!(await this.#signIn(agent))) left.push(agent.pickerName);
+    }
+    if (left.length > 0) {
+      this.#say("almost", SAYS.almost, { agent: left.join(" and ") });
+      return io.line("command", `npx lunafold add ${address}`);
+    }
+    if (agents.length > 0) {
+      this.#record.credential = undefined;
+      await this.#remember({ signIn: "confirmed" });
+    }
+    // More than an hour was a night in between.
+    this.#say("full", install !== null && took < DEFAULTS.enrollmentCodeTtlMs ? SAYS.full : SAYS.full_later, { time: duration(took) });
+    this.#say("info", SAYS.next);
+  }
+
+  /** Looks at the server and does what is missing, until Lunafold runs there. null: nothing was. */
+  async #setUp(): Promise<{ replaced: boolean } | null> {
+    const { clock } = this.#io;
+    const patience = awake(clock, DEFAULTS.addLookAgainMs + DEFAULTS.addLookTimeoutMs);
+    const again = (): Promise<void> => this.#or(clock.sleep(DEFAULTS.addLookAgainMs));
+    let waits: string | null = null;
+    let early = 0;
+    /** When Docker was here for the first time and did not run yet, after the command that the owner was shown. */
+    let since: number | null = null;
+    for (let rounds = 0; ; ) {
+      if (waits === null) this.#waiting(WAITS.look);
+      const look = await this.#lookThere();
+      const { server, connects } = await this.#askHub();
+      const { address, name } = this.#options;
+      // By its id. Where nothing there can tell it, by the address that setup has recorded or by the hub in its settings: once
+      // Lunafold runs there it is looked at again. A hub that takes a new server has none that counts.
+      const free = server === undefined || connects.includes("server");
+      const known = this.#record.own !== undefined || look.hub_there === this.#hubHost();
+      const ours = server !== undefined && (look.device + look.who === "" ? !free && known : look.device === server.deviceId);
+      this.#name = ours ? server.name : (name ?? nameIn(address) ?? (look.hostname || "server"));
+      const outcome = look.outcome === "connected" && !ours ? "not_connected" : look.outcome;
+      const row = outcomeOf(look, outcome);
+
+      // While another add is at work here, nobody can say yet whose server this is.
+      if (!ours && outcome !== "busy") {
+        // One that has only just started is on its way to the hub, and does not know its id yet.
+        const fresh = look.container === "running" && (look.who === "connecting" || look.who === "");
+        if (fresh && early++ < DEFAULTS.addReconnectMax) {
+          await again();
+          continue;
+        }
+        if (!free) {
+          this.#describe();
+          throw this.#stop("server_there", { server: server.name });
+        }
+      }
+      if (ours && (look.volumes === "no" || look.docker === "missing" || look.who === "refused" || look.who === "expired")) {
+        this.#describe();
+        throw this.#stop("key_lost", { server: server.name });
+      }
+      if (row.next === "stop") {
+        this.#describe();
+        throw new Stopped(this.#told(row, {}, true));
+      }
+      const waited = patience();
+      const starts = waits === "docker_by_hand" && outcome === "docker_stopped" && waited - (since ??= waited) < DEFAULTS.dockerStartWaitS * 1000;
+      if (row.next === "wait" || starts) {
+        this.#describe();
+        if (waits !== outcome && !starts) {
+          this.#show("info", this.#told(row, {}, true));
+          waits = outcome;
+        }
+        this.#waiting(waits === "busy" ? WAITS.busy : WAITS.docker_by_hand);
+        if (waited > DEFAULTS.enrollmentCodeTtlMs) throw this.#stop("waited_long");
+        await again();
+        continue;
+      }
+      if (waits === "docker_by_hand" && outcome !== "docker_stopped") this.#say("done", SAYS.docker_runs);
+      waits = null;
+      if (row.next === "sign-in" && this.#keys.length === 0) return null;
+      this.#describe(row.line);
+      for (const note of notesOf(look)) if (this.#first(note)) this.#say("note", note);
+      const replaced = server?.state === "ready";
+      if (await this.#install(look, ours, rounds < DEFAULTS.addReconnectMax)) return { replaced };
+      rounds++;
+    }
+  }
+
+  /** One install. false: the server or the hub is not as it looked, so the add looks again. */
+  async #install(look: Look, ours: boolean, again: boolean): Promise<boolean> {
+    const io = this.#io;
+    const { script, image } = this.#releaseThere();
+    const part = look.outcome === "docker_missing" ? "docker_install" : look.outcome === "docker_stopped" ? "docker_start" : null;
+    const password = look.root === "password" && look.docker !== "ok";
+    if (password && !io.terminal) throw this.#stop("no_password");
+    if (part !== null && this.#first(part)) await this.#agree(part);
+    if (this.#first("keys")) await this.#takeKeys();
+
+    this.#waiting(WAITS.prepare);
+    const settings = [`LUNAFOLD_ROUTER_URL=${this.#hub?.hub}`];
+    const secrets = this.#keys.map((key) => key.value ?? "");
+    for (const key of this.#keys) settings.push(`${key.env}=${key.value}`);
+    if (!ours) {
+      const answer = await this.#or(io.code(this.#name, this.#options.address));
+      if (again && isFailure(answer) && answer.error.code === "server_there") return false;
+      const { code } = this.#answer(answer);
+      settings.push(`LUNAFOLD_ENROLL_CODE=${code}`);
+      secrets.push(code);
+    }
+    this.#here = "working";
+    const install: Install = { script, image, settings, docker: part !== null };
+    const { end, device, reason } = await (password ? this.#atTerminal(install, part, secrets) : this.#overSsh(install, part, secrets));
+    // `connected`: another add was quicker, and what this one brought is there.
+    if (end !== "done" && end !== "connected") {
+      const row: Row & { next?: string } = Object.hasOwn(ENDS, end) ? ENDS[end as keyof typeof ENDS] : outcomeOf(look, end as Look["outcome"]);
+      if (row.next === undefined || row.next === "stop") throw new Stopped(this.#told(row, { reason }, true));
+      if (again) return false;
+      throw this.#stop("half_way");
+    }
+    // Where sudo asks for a password only this tells it: a server that this hub had before, in the place of another one.
+    if (ours && device !== "" && device !== this.#hub?.server?.deviceId) throw this.#stop("server_there", { server: this.#name });
+
+    this.#here = "installed";
+    const { own, credential } = this.#record;
+    const now = io.clock.now();
+    // Without settings from before, the key that setup gave it is gone too.
+    const keeps = look.files === "yes" ? credential : undefined;
+    this.#record.credential = this.#keys.length > 0 ? { kind: "api_key", setAt: now } : keeps;
+    const hasKey = this.#keys.length > 0 || (own?.signIn === undefined && keeps?.kind === "api_key");
+    this.#record.done.machineSecrets = now;
+    await this.#remember({ onlineAt: undefined, signIn: hasKey ? undefined : "wanted" });
+    return true;
+  }
+
+  /** Sends the install and reads along. A lost connection ends nothing there: the same install tells how far it is. */
+  async #overSsh(install: Install, part: AgreementPart | null, secrets: string[]): Promise<Ended> {
+    // The longest silence of an install that goes well.
+    const quietMs = DEFAULTS.aptWaitS * 1000;
+    const time = awake(this.#io.clock, quietMs);
+    const report = this.#report(part, false);
+    for (let most = 0; ; ) {
+      const { said, read } = reportReader(report, secrets);
+      const { status } = await this.#call("sh -s", {
+        stdin: installScript(install),
+        limitMs: quietMs,
+        onOutput: (text) => read(text) || time() > DEFAULTS.enrollmentCodeTtlMs,
+      });
+      if (said.end !== undefined) return { ...said, end: said.end };
+      if (time() > DEFAULTS.enrollmentCodeTtlMs) throw this.#stop("waited_long");
+      if (said.lines > most) {
+        most = said.lines;
+        this.#tries = 0;
+      }
+      await this.#again(status, most > 0);
+    }
+  }
+
+  /** The same where sudo asks for a password: on the owner's terminal, and it ends with its connection. */
+  async #atTerminal(install: Install, part: AgreementPart | null, secrets: string[]): Promise<Ended> {
+    for (;;) {
+      const { status, errors } = await this.#call("sh -s", { stdin: filesScript(install), limitMs: DEFAULTS.addLookTimeoutMs });
+      if (status === 0) break;
+      if (status !== null && status !== 255) return { end: "files_failed", device: "", reason: reasonThere(errors.trim().split("\n").at(-1) ?? "", secrets) };
+      await this.#again(status);
+    }
+    this.#waiting(WAITS.prepare);
+    const { said, read } = reportReader(this.#report(part, true), secrets);
+    await this.#call(installCommand(install), { terminal: true, limitMs: DEFAULTS.enrollmentCodeTtlMs, onOutput: read });
+    // Where it never began, the file with the code is still there.
+    if (said.lines === 0) await this.#call(`rm -f ${DIR}/install.env`, { limitMs: DEFAULTS.addConnectTimeoutMs });
+    if (said.end === undefined) throw this.#stop("half_way");
+    if (part !== null && said.end === "done") this.#say("done", SAYS.docker_runs);
+    return { ...said, end: said.end };
+  }
+
+  /**
+   * Waits until the hub shows the server, as `init` does (D-339). After an install the server has to say so too, since the hub
+   * can show another one that was quicker. false: it says something else, and the next look decides what follows.
+   */
+  async #online(install: { replaced: boolean } | null): Promise<boolean> {
+    const { clock } = this.#io;
+    const time = awake(clock, DEFAULTS.cliPollIntervalMs + DEFAULTS.setupHttpTimeoutMs + DEFAULTS.addLookTimeoutMs);
+    // The runner that was replaced still counts as online for a moment.
+    const counts = install?.replaced ? DEFAULTS.wsCloseGraceMs : 0;
+    for (let unread = 0, unsure = 0; ; ) {
+      this.#waiting(WAITS.online);
+      const answer = await this.#or(this.#io.hub());
+      const now = time();
+      if (isFailure(answer)) {
+        if (++unread === DEFAULTS.addReconnectMax) this.#answer(answer);
+      } else {
+        unread = 0;
+        this.#hub = answer;
+        const { server } = answer;
+        const ready = server?.state === "ready" && now >= counts;
+        // An image from before says nothing, and Docker neither where sudo asks for a password.
+        const looks = install !== null && (ready || now >= DEFAULTS.addLookAgainMs);
+        const { who, device } = looks ? await this.#lookThere() : { who: "", device: "" };
+        if (ready && (who === "" || (who === "connected" && device === server.deviceId))) {
+          this.#name = server.name;
+          this.#say("done", SAYS.connected);
+          return true;
+        }
+        if (who === "refused" || who === "expired" || (ready && ++unsure > DEFAULTS.addReconnectMax)) return false;
+      }
+      if (now >= DEFAULTS.setupOwnMachineOnlineMs) throw this.#stop("not_online");
+      await this.#or(clock.sleep(DEFAULTS.cliPollIntervalMs));
+    }
+  }
+
+  async #signIn(agent: AgentProfile): Promise<boolean> {
+    if (!this.#io.terminal) return false;
+    this.#say("step", SAYS.sign_in, { agent: agent.pickerName });
+    return this.#or(this.#io.login(agent.kind, this.#options.address));
+  }
+
+  // ---- questions ------------------------------------------------------------------------------------------------------
+
+  /** The one agreement (§6.8). */
+  async #agree(part: AgreementPart): Promise<void> {
+    const says = agreement([part], this.#name, this.#host.host);
+    if (says === null) return;
+    this.#say("info", says.sentence);
+    if (this.#options.yes) return;
+    if (!this.#io.terminal) throw this.#stop("needs_yes");
+    for (let question = SAYS.agree; ; question = SAYS.agree_again) {
+      const answer = (await this.#ask(question))?.trim().toLowerCase();
+      if (answer === "" || answer === "y" || answer === "yes" || answer === "ok") return;
+      if (answer === undefined || /^(n|no|none|skip|later|stop|quit|exit|q)$/.test(answer)) throw this.#stop("not_agreed");
+      if (answer === "?") for (const change of says.changes) this.#say("info", change);
+    }
+  }
+
+  /** --key: the keys that the environment has. */
+  #keysFromEnv(): Key[] {
+    return agentsOn().flatMap((agent) => {
+      const way = agent.signIn.ways.find((w) => w.way === "api_key" && w.on.includes("machine"));
+      if (way?.env === undefined || way.prefix === undefined) return [];
+      const key: Key = { agent, env: way.env, prefix: way.prefix, value: this.#io.env[way.env]?.trim() || undefined };
+      if (key.value === undefined && !this.#io.terminal) throw this.#stop("no_key", this.#aboutKey(key));
+      if (key.value !== undefined && !isKey(key, key.value)) throw this.#stop("bad_key", this.#aboutKey(key));
+      return [key];
+    });
+  }
+  #aboutKey({ agent, env, prefix, value }: Key): Values {
+    return { agent: agent.pickerName, maker: agent.maker, env, prefix, last: value?.slice(-4) };
+  }
+
+  /** Names each key that the server gets, and takes one that is missing. */
+  async #takeKeys(): Promise<void> {
+    for (const key of this.#keys) {
+      const uses = key.value === undefined ? SAYS.uses_key : SAYS.uses_env_key;
+      while (key.value === undefined) {
+        const pasted = (await this.#ask(fill(SAYS.key, { name: this.#name, ...this.#aboutKey(key) }), true))?.trim();
+        if (!pasted) throw this.#stop("not_agreed");
+        if (isKey(key, pasted)) key.value = pasted;
+        else this.#say("note", SAYS.bad_paste, this.#aboutKey(key));
+      }
+      this.#say("info", uses, this.#aboutKey(key));
+    }
+  }
+
+  async #ask(question: string, hidden = false): Promise<string | null> {
+    this.#quiet();
+    const since = this.#io.clock.now();
+    const answer = await this.#or(this.#io.ask(question, hidden));
+    this.#asked += this.#io.clock.now() - since;
+    return answer;
+  }
+
+  // ---- the hub, the server and the record ---------------------------------------------------------------------------------
+
+  /** What the hub has now. It wins over what the server says. */
+  async #askHub(): Promise<AddHubAnswer> {
+    return (this.#hub = this.#answer(await this.#or(this.#io.hub())));
+  }
+
+  /** The answer of the installed program, or the stop that its failure means. */
+  #answer<T>(answer: Answer<T>): T {
+    if (!isFailure(answer)) return answer;
+    const { code, message, server } = answer.error;
+    throw this.#stop(FAILURES.get(code) ?? "hub_refused", { server, reason: plainWords(message) || code });
+  }
+
+  #hubHost(): string | undefined {
+    return this.#hub?.hub.replace(/^https?:\/\//, "");
+  }
+
+  #releaseThere(): Release {
+    if (this.#release === null) throw new Error("no release");
+    return this.#release;
+  }
+
+  /** One look (§6.2). A connection that was lost is made again. */
+  async #lookThere(): Promise<Look> {
+    const { script, image } = this.#releaseThere();
+    for (;;) {
+      const reader = lookReader();
+      const { status } = await this.#call("sh -s", {
+        stdin: lookScript(script, this.#hub?.hub ?? "", image),
+        limitMs: DEFAULTS.addLookTimeoutMs,
+        onOutput: reader.read,
+      });
+      const look = reader.look();
+      if (look !== null) {
+        this.#tries = 0;
+        return (this.#look = look);
+      }
+      if (status !== null && status !== 255) throw this.#stop("no_answer");
+      await this.#again(status, this.#here === "installed");
+    }
+  }
+
+  #call(command: string, how: Omit<SshCall, "args">): Promise<SshEnd> {
+    return this.#or(this.#ssh.call(command, how));
+  }
+
+  /**
+   * After a call that came to nothing: at most three tries in a row. One that ran into its limit counts for two. It was
+   * silence, or a night in between, in which the timers of a Mac go on: the next one starts at once.
+   */
+  async #again(status: number | null, begun = false): Promise<void> {
+    this.#tries += status === null ? 2 : 1;
+    if (this.#tries > DEFAULTS.addReconnectMax) throw this.#stop(begun ? "lost" : status === 255 ? "no_ssh" : "no_answer");
+    if (status === null) return;
+    this.#waiting(WAITS.lost);
+    await this.#or(this.#io.clock.sleep(DEFAULTS.addLookAgainMs));
+  }
+
+  /** `raw`: ssh has the terminal, which then ends no line by itself. */
+  #report(part: AgreementPart | null, raw: boolean): Report {
+    const steps = ["docker", "image", "start"];
+    const waits = [part === "docker_install" ? WAITS.docker_install : WAITS.docker_start, WAITS.image, WAITS.start];
+    // After a lost connection the lines come again from the first one, and the wait does not go back.
+    let far = 0;
+    return {
+      step: (name) => {
+        if (name === "image" && part !== null && !raw && this.#first("docker runs")) this.#say("done", SAYS.docker_runs);
+        far = Math.max(far, steps.indexOf(name));
+        if (steps.includes(name)) this.#waiting(waits[far] ?? "");
+      },
+      program: (text) => {
+        if (!raw) return this.#verbose(text);
+        if (!this.#options.verbose) return;
+        this.#quiet();
+        this.#io.raw(`${text}\r\n`);
+      },
+      password: (text) => {
+        this.#quiet();
+        this.#io.raw(text);
+      },
+    };
+  }
+
+  /** What `init` records of a server, in the same fields, so that its update, `--recover` and uninstall know this one. */
+  async #remember(own: Partial<NonNullable<ServerRecord["own"]>>): Promise<void> {
+    this.#record.machine = { provider: "own", name: this.#name };
+    this.#record.own = { ...this.#record.own, ...own, mode: "ssh", host: this.#options.address, image: this.#release?.image };
+    this.#record.done.machineSecrets ??= this.#io.clock.now();
+    await this.#or(this.#io.record.write(this.#record));
+  }
+
+  // ---- the screen ---------------------------------------------------------------------------------------------------------
+
+  /** Waits for `work`, or for Ctrl-C. */
+  async #or<T>(work: Promise<T>): Promise<T> {
+    const result = await Promise.race([work, this.#interrupt]);
+    if (this.#io.interrupted.aborted) throw new Error("interrupted");
+    return result;
+  }
+
+  #first(what: string): boolean {
+    if (this.#once.has(what)) return false;
+    this.#once.add(what);
+    return true;
+  }
+
+  /** The line about the server, once. */
+  #describe(outcome?: string): boolean {
+    if (this.#look === null || !this.#first("the server")) return false;
+    this.#say("done", [serverLine(this.#name, this.#look), outcome].filter(Boolean).join(" "));
+    return true;
+  }
+
+  #told(row: Row, values: Values = {}, there = false): Row {
+    const all = {
+      name: this.#name,
+      address: this.#options.address,
+      host: this.#host.known,
+      hub: this.#hubHost(),
+      registry: this.#release?.image.split("/")[0],
+      ...values,
+    };
+    return told(row, all, this.#look, there);
+  }
+  #stop(stop: Stop, values: Values = {}): Stopped {
+    return new Stopped(this.#told(STOPS[stop], values));
+  }
+
+  #say(kind: LineKind, text: string, values: Values = {}): void {
+    this.#quiet();
+    this.#io.line(kind, fill(text, { name: this.#name, ...values }));
+  }
+  #show(kind: LineKind, { line, command }: Row): void {
+    this.#quiet();
+    this.#io.line(kind, line);
+    if (command !== undefined) this.#io.line("command", command);
+  }
+
+  #waiting(text: string): void {
+    const words = fill(text, { name: this.#name });
+    if (this.#wait?.words === words) return;
+    this.#quiet();
+    this.#wait = { words, clear: this.#io.wait(words) };
+  }
+  #quiet(): void {
+    this.#wait?.clear();
+    this.#wait = null;
+  }
+
+  /** What another program said, for --verbose. */
+  #verbose(text: string): void {
+    if (!this.#options.verbose) return;
+    for (const line of text.split("\n")) if (line.trim() !== "") this.#io.line("program", cleaned(line));
+  }
+}

@@ -1,0 +1,10 @@
+#!/bin/sh
+# timeout SECONDS COMMAND...: a command that $SERVER/hangs names runs into its limit at once.
+. "${0%/*}/stand-in"
+shift
+state hangs
+if [ "$text" = "$1" ]; then
+  state timeout_status
+  exit "$text"
+fi
+PATH=$servers_path exec "$@"

@@ -10,7 +10,8 @@
     "./agent-profiles": "./src/agent-profiles.ts",
     "./files-service": "./src/files-service.ts",
     "./machine-provider": "./src/machine-provider.ts",
-    "./values": "./src/values.ts"
+    "./values": "./src/values.ts",
+    "./server-add": "./src/server-add.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

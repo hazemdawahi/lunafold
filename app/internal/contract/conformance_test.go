@@ -254,6 +254,11 @@ var registry = map[string]func() any{
 	"files-api/AdminTokenRequest":               ctor[AdminTokenRequest](),
 	"files-api/AdminTokenRequestApproveRequest": ctor[AdminTokenRequestApproveRequest](),
 
+	"files-api/EnrollWaitingResponse": ctor[EnrollWaitingResponse](),
+	"files-api/AnswerAddRequest":      ctor[AnswerAddRequest](),
+	"files-api/AddHubAnswer":          ctor[AddHubAnswer](),
+	"files-api/AddFailure":            ctor[AddFailure](),
+
 	"push/PushStatus":            ctor[PushStatus](),
 	"push/UpdatePushRequest":     ctor[UpdatePushRequest](),
 	"push/AddPushAddressRequest": ctor[AddPushAddressRequest](),

@@ -1,0 +1,6 @@
+#!/bin/sh
+. "${0%/*}/stand-in"
+case $1 in
+  -u) if is_root; then echo 0; else echo "$text"; fi ;;
+  *) echo sam ;;
+esac

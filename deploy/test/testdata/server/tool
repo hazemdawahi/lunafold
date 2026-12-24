@@ -1,0 +1,13 @@
+#!/bin/sh
+# mkdir, chmod, mv, ln, rm and rmdir on the stand-in server: the real ones, noted and counted as a change. The one that
+# $SERVER/full names finds a full disk.
+. "${0%/*}/stand-in"
+state full
+if [ "$text" = "${0##*/}" ]; then
+  echo "$text: No space left on device" >&2
+  exit 1
+fi
+"${0##*/}" "$@"
+ended=$?
+changed
+exit "$ended"

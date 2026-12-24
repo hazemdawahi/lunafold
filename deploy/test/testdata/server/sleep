@@ -1,0 +1,5 @@
+#!/bin/sh
+# A tenth of a second for whatever install.sh waits, and a second for what runs beside it.
+. "${0%/*}/stand-in"
+if [ "$1" -ge 60 ]; then exec sleep 1; fi
+exec sleep 0.05

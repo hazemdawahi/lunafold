@@ -1,0 +1,30 @@
+#!/bin/sh
+# sudo on the stand-in server. $SERVER/sudo says "free", or the password that it wants on the terminal, once, or each time
+# where "sudo.forgets" is there. As the real one it gives the command an environment of its own, with the line of
+# "environment" as from /etc/environment.
+. "${0%/*}/stand-in"
+quiet=0 only_ask=0
+while :; do
+  case ${1:-} in
+    -n) quiet=1 && shift ;;
+    -v) only_ask=1 && shift ;;
+    *) break ;;
+  esac
+done
+state sudo
+if [ "$text" != free ] && [ ! -e "$SERVER/sudo.known" ]; then
+  if [ "$quiet" = 1 ]; then
+    echo 'sudo: a password is required' >&2
+    exit 1
+  fi
+  printf '[sudo] password for sam: ' > /dev/tty
+  IFS= read -r typed < /dev/tty
+  if [ "$typed" != "$text" ]; then
+    echo 'sudo: 1 incorrect password attempt' >&2
+    exit 1
+  fi
+  [ -e "$SERVER/sudo.forgets" ] || : > "$SERVER/sudo.known"
+fi
+[ "$only_ask" = 0 ] || exit 0
+state environment
+exec env -i "PATH=$servers_path" "SERVER=$SERVER" "TOOLS=$TOOLS" AS_ROOT=1 ${CUT_AFTER:+"CUT_AFTER=$CUT_AFTER"} ${text:+"$text"} "$@"
