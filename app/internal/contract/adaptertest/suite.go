@@ -165,8 +165,9 @@ func reply(t *testing.T, open Open) {
 	}
 	a.Say(sid, "fake:title Cart totals")
 	d.Until("the agent's title", func() bool { title, _ := d.Adapter.Title(t.Context(), sid); return title == "Cart totals" })
-	if long := strings.Repeat("word ", 40_000); a.Ask(sid, "fake:echo "+long) != strings.TrimSpace(long) && a.Ask(sid, "fake:echo "+long) != long {
-		t.Error("a long line did not come through whole")
+	long := strings.Repeat("incomprehensibility ", 10_000) // 200 KB in one line; some agents send it word by word
+	if got := a.Ask(sid, "fake:echo "+long); got != strings.TrimSpace(long) && got != long {
+		t.Errorf("a long line did not come through whole: %d of %d characters", len(got), len(long))
 	}
 }
 
