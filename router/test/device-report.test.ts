@@ -3,17 +3,22 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import example from "../../contracts/examples/stream/DeviceStatusMsg.hardware.json";
 import { DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { setClock } from "../src/lib/clock.ts";
-import { bootstrap, call, device, ok, viewer, webLogin, type Json } from "./helpers/client.ts";
+import { bootstrap, call, device, ok, viewer, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
 
 const clock = { t: Date.now() };
-beforeAll(() => setClock(() => clock.t));
+let dep: Deployment;
+let web: Web;
+let server: Json;
+beforeAll(async () => {
+  setClock(() => clock.t);
+  dep = await bootstrap("own");
+  web = await webLogin(dep.admin.token);
+  const { code } = await ok(call("POST", "/v1/enrollment-codes", { token: dep.admin.token }, { kind: "machine", name: "gpu-box" }), 201);
+  server = await ok(call("POST", "/v1/enroll", {}, { code, appVersion: "0.1.3", os: "linux", arch: "amd64" }), 201);
+});
 afterAll(() => setClock(null));
 
 it("a report is checked, and a page hears of it only when it is news", async () => {
-  const dep = await bootstrap("own");
-  const web = await webLogin(dep.admin.token);
-  const { code } = await ok(call("POST", "/v1/enrollment-codes", { token: dep.admin.token }, { kind: "machine", name: "gpu-box" }), 201);
-  const server = await ok(call("POST", "/v1/enroll", {}, { code, appVersion: "0.1.3", os: "linux", arch: "amd64" }), 201);
   const { peer } = await device(server.token, "machine");
   const page = (await viewer(web.cookie, ["status"])).peer;
   const { hardware, agents } = example.status;
@@ -52,4 +57,43 @@ it("a report is checked, and a page hears of it only when it is news", async () 
   // A hello says its agents too.
   await device(server.token, "machine", { agents: [{ agent: 5 }, agents[0]] });
   expect((await shown()).agents).toEqual([agents[0]]);
+});
+
+it("a page hears that a device went silent, and that it is heard again, at the next report of any device", async () => {
+  const laptop = (await device(dep.laptop.token, "laptop")).peer;
+  const box = (await device(server.token, "machine")).peer;
+  const page = (await viewer(web.cookie, ["status"])).peer;
+  /** `from` says once more what it said before, `ms` later: what the page hears of the server then, each time. */
+  const heard = async (from: Peer, ms: number): Promise<string[]> => {
+    clock.t += ms;
+    page.messages.length = 0;
+    from.send({ type: "device.status", status: { sync: { state: "idle", namespaces: [], guards: [] }, agents: example.status.agents, diskFreeBytes: null, uptimeS: 5, warnings: [] } });
+    await from.request({ type: "from.a.newer.version" });
+    await page.request({ type: "unsubscribe", topics: [] });
+    return page.messages.filter((m) => m.type === "status.changed").map((m) => m.status.devices.find((d: Json) => d.deviceId === server.device.deviceId).presence);
+  };
+  for (const p of [laptop, box]) await heard(p, DEFAULTS.deviceStatusMinIntervalMs);
+  expect(await heard(laptop, DEFAULTS.deviceStatusMinIntervalMs)).toEqual([]);
+
+  // Its cable is out: its socket stays open, so nothing tells the router. No session waits, so no alarm looks either.
+  expect(await heard(laptop, 60_000)).toEqual(["offline"]);
+  expect(await heard(laptop, 60_000)).toEqual([]);
+  expect(await heard(box, DEFAULTS.deviceStatusMinIntervalMs)).toEqual(["online"]);
+  expect(await heard(box, DEFAULTS.deviceStatusMinIntervalMs)).toEqual([]);
+});
+
+it("a computer that takes the server's place does not show what the one before was made of", async () => {
+  const card = async (): Promise<unknown> => (await ok(call("GET", "/v1/devices", { token: dep.admin.token }))).devices.find((d: Json) => d.deviceId === server.device.deviceId).hardware;
+  const enroll = async (): Promise<Json> => {
+    const { code } = await ok(call("POST", "/v1/enrollment-codes", { token: dep.admin.token }, { kind: "machine", name: "gpu-box" }), 201);
+    return ok(call("POST", "/v1/enroll", {}, { code, appVersion: "0.1.3", os: "linux", arch: "amd64" }), 201);
+  };
+  expect(await card()).toEqual(example.status.hardware);
+  const next = await enroll();
+  expect(next.device.deviceId).toBe(server.device.deviceId);
+  // Its program may be an older one that never says it.
+  const { peer } = await device(next.token, "machine");
+  peer.send({ type: "device.status", status: { sync: { state: "idle", namespaces: [], guards: [] }, agents: example.status.agents, diskFreeBytes: null, uptimeS: 5, warnings: [] } });
+  await peer.request({ type: "from.a.newer.version" });
+  expect(await card()).toBeUndefined();
 });

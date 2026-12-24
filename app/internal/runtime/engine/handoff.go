@@ -278,6 +278,11 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 	epoch, spaceID := s.epoch, s.spaceID
 	touched := append([]string(nil), s.touched...)
 	granted, stateSent, grantedFrom := s.grantCont, s.stateSent, s.resumeFrom
+	cutTurn := t != nil && cut
+	begun := cutTurn && t.begun
+	if cutTurn {
+		t.cut.Store(true)
+	}
 	s.mu.Unlock()
 	s.takesWork() // a question waiting for the start ends
 	me := e.deviceID()
@@ -292,8 +297,7 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 	if cont.FromDeviceID == nil {
 		cont.FromDeviceID = &me
 	}
-	cutTurn := t != nil && cut
-	if cutTurn {
+	if begun {
 		ts := contract.TurnMidTurn
 		if len(inputs) > 0 {
 			ts = contract.TurnAwaitingPermission
@@ -313,11 +317,12 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 	go func() {
 		defer close(stopDone)
 		if cutTurn {
-			t.cut.Store(true)
 			if ap != nil {
 				_ = ap.acp.Cancel(s.id)
 			}
 			s.waitTurn(t, inputs, ap, e.d.Timing.AcpCancelWait)
+		}
+		if begun {
 			ctx, cancel := withDeadline(flushDeadline)
 			_ = e.emit(ctx, s.id, epoch, e.event(contract.TurnEndEventKey(t.id), &contract.TurnEndedData{TurnID: t.id, StopReason: contract.TurnEndHandoff}))
 			cancel()
@@ -369,6 +374,7 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 		ctx, cancel := withDeadline(flushDeadline)
 		flush, flushErr = e.d.Agent.FlushSession(ctx, s.id, epoch)
 		if flushErr == nil {
+			s.flushed()
 			// The flush uploaded the resume set. The router learns the new stateSync before the
 			// release: a session it still holds as metadata would otherwise wait for an upload
 			// request this device, going to sleep, may never answer (modes.md §4).
@@ -446,7 +452,7 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 		e.sendRelease(s.id, epoch, cont, rf, start, budget)
 	}
 	e.d.Leases.Released(s.id, epoch)
-	s.finish(flushErr == nil)
+	s.finish()
 }
 
 // agentStopMax is the longest R2 and R3 take: the cancel, the exit, then SIGKILL after the kill
@@ -576,13 +582,13 @@ func (s *session) stopDriving(fenced bool) {
 		return
 	case s.phase == phaseFenced:
 		s.mu.Unlock()
-		s.finish(false)
+		s.finish()
 		return
 	}
 	t, ap := s.turn, s.agent
 	if t != nil {
 		t.cut.Store(true)
-		if fenced {
+		if fenced && t.begun {
 			ts := contract.TurnMidTurn
 			if len(s.inputs) > 0 {
 				ts = contract.TurnAwaitingPermission
@@ -610,7 +616,7 @@ func (s *session) stopDriving(fenced bool) {
 			ap.cancelling.Unlock()
 		}
 		if !fenced {
-			s.finish(false)
+			s.finish()
 		}
 		s.e.stopAgents(s.e.agentsOf(s.id, s))
 	}()
@@ -634,21 +640,22 @@ func (s *session) doReleaseFenced() {
 		cont = *c
 	}
 	rf := s.e.appliedFrom(s.spaceID)
-	flushed := false
 	if s.e.agentsGone(s.id, nil, time.Time{}) && s.e.d.Agent != nil {
 		// What the agent said since the last answer of the router goes up first: the next holder gets the
 		// session the moment the release is there, and refuses it from this device then.
 		flush, err := s.e.d.Agent.FlushSession(context.WithoutCancel(s.e.runCtx()), s.id, epoch)
-		flushed = err == nil
 		if err != nil {
 			s.e.log.Warn("session flush failed", "sessionId", s.id, "code", string(contract.CodeOf(err)))
-		} else if flush.AgentSeq > 0 {
+		} else {
+			s.flushed()
+		}
+		if err == nil && flush.AgentSeq > 0 {
 			rf.AgentSeq, rf.Transcript = flush.AgentSeq, flush.Transcript
 		}
 	}
 	s.e.sendRelease(s.id, epoch, cont, rf, s.e.now(), 0)
 	s.e.d.Leases.Released(s.id, epoch)
-	s.finish(flushed)
+	s.finish()
 }
 
 // appliedFrom builds a ResumeFrom from what this device applied (no new commits).

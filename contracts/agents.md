@@ -172,8 +172,9 @@ goes idle with no adapter.
   answered with JSON-RPC "method not found".
 - `session/load` is not used in v1 (replay is slow on long sessions, adapter issue #1721); history comes from the
   transcript tailer.
-- Prompt content: `text` blocks as given; `image` blocks with a `lunafold-blob:` URI are fetched (`GET /v1/blobs`) and
-  sent with base64 `data`.
+- Prompt content: `text` blocks as given; `image` blocks with a `lunafold-blob:` URI are fetched (`GET /v1/blobs`)
+  before `turn.started`, so that a session that is moved meanwhile leaves the prompt in the router's queue, and are sent
+  with base64 `data`.
 - Updates: every `session/update` goes to (1) the ephemeral relay (allowed variants, stream.md §8.6), (2) the
   SessionSnapshot (`available_commands_update`, `config_option_update`, `current_mode_update`, `usage_update`,
   `session_info_update`), and (3) canonical events only for the turn-end `usage_update` (key `usage:<turnId>`) and

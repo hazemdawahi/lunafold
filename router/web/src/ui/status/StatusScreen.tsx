@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { Fragment, useEffect } from "react";
 import { Cloud, Laptop, RefreshCw, TriangleAlert, type LucideIcon } from "lucide-react";
 import type { DeploymentStatus, Mode, SessionCounts, Warning } from "../../contract.ts";
 import { statusApi } from "../../api/routes.ts";
@@ -154,6 +154,8 @@ function StoragePanel({ status }: { status: DeploymentStatus }) {
 export function StatusScreen() {
   const status = useStore(app, (s) => s.status);
   const now = useNow(15_000);
+  // The router tells pages news only, and the files that come in are none (files-api.md §12).
+  useEffect(() => void refreshStatus().catch(() => undefined), []);
   if (!status) {
     return (
       <Page slot="status-screen" title="Status">
@@ -219,7 +221,10 @@ export function StatusScreen() {
                       <RemoteText text={d.name} />
                       {d.primary ? " (home)" : ""}
                     </span>
-                    <span className="shrink-0 text-[13px] text-muted-foreground">{d.lastSeenAt ? relativeTime(d.lastSeenAt, now) : ""}</span>
+                    {/* The router tells pages news only (files-api.md §12): the time would age beside a laptop that is online. */}
+                    {d.presence !== "online" && d.lastSeenAt ? (
+                      <span className="shrink-0 text-[13px] text-muted-foreground">{relativeTime(d.lastSeenAt, now)}</span>
+                    ) : null}
                     <Chip tone={PRESENCE_TONE[d.presence] ?? "muted"}>{d.presence}</Chip>
                   </li>
                 ))}

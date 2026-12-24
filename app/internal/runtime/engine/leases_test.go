@@ -406,6 +406,41 @@ func TestAPromptThatWaitsForItsCopyOverALostLease(t *testing.T) {
 	}
 }
 
+// The router can give a session back to this device before the answer to its release is here, long before when the network
+// went in between and the release goes out again. A prompt that was released with all of the transcript waits for nothing
+// more, and the same words under the new lease are the new prompt's.
+func TestALateAnswerToAReleaseTakesNoPromptOfTheNextLease(t *testing.T) {
+	const words = "fake:sleep 600000"
+	h := newHarness(t)
+	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", words)
+	old, answer := h.e.session(sidA), make(chan struct{})
+	h.on("lease.release", func(contract.Message) (any, error) {
+		<-answer
+		return contract.LeaseReleaseResult{Stale: true}, nil
+	})
+	h.mustAck(&contract.LeaseRevokeMsg{SessionID: sidA, Epoch: 2, Reason: contract.RevokeOwner, When: "now"})
+	h.waitRelease(sidA)
+	me := devID
+	h.ready(sidA, 3, func(m *contract.LeaseGrantedMsg) { m.Session.LastHolderDeviceID = &me })
+	h.mustPrompt(sidA, 3, "prm_2", words)
+	close(answer)
+	<-old.done
+	settle()
+	if h.e.session(sidA) == nil {
+		t.Fatal("the late answer ended the session")
+	}
+	u, _ := json.Marshal(map[string]any{"sessionUpdate": "user_message_chunk", "content": map[string]any{"type": "text", "text": words}})
+	ev, _ := contract.NewEvent("msg:u2:0", 1, &contract.AcpUpdateData{Update: u, Source: "transcript"})
+	if _, err := h.e.d.Events.Canonical(context.Background(), sidA, 3, []contract.CanonicalEventInput{ev}); err != nil {
+		t.Fatal(err)
+	}
+	if d := lastOf[*contract.AcpUpdateData](t, h, sidA, contract.EventACPUpdate); d.PromptID == nil || *d.PromptID != "prm_2" {
+		got, _ := json.Marshal(d)
+		t.Fatalf("the copy of the second prompt is %s", got)
+	}
+}
+
 // Self-fence while offline, then IM-10: the fenced lease listed in welcome is released with
 // continuation self_fence.
 func TestSelfFenceThenWelcomeReleases(t *testing.T) {

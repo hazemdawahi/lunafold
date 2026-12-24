@@ -67,8 +67,7 @@ describe.skipIf(gate.binaries === null)("a permission that is removed on the com
 
     await step("a command that the computer allows runs on the server without a question", "config upload and materialization (config_upload.go, config_apply.go)", async () => {
       await allow(LS, RM);
-      await phone.setMode("cloud");
-      const { requestId } = await phone.createSession(s.space.spaceId, "fake:bash rm -rf build");
+      const { requestId } = await phone.createSession(s.space.spaceId, "fake:bash rm -rf build", "", undefined, machineId);
       sessionId = await waitFor("the session request is created", async (seen) => {
         const r = await phone.sessionRequest(requestId);
         seen.value = r;

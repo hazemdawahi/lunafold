@@ -516,7 +516,7 @@ the value is the same on both plans.
 | presence | `duplicateCheckMs` | 15000 | | L | B1 | a `hello` from another system than the device's connected one waits this long for a sign of life of the older connection: a heartbeat and a half (modes.md §2, D-403) |
 | presence | `newcomersMax` | 8 | | L | B1 | how many processes of other systems the router remembers per device while two computers may share its identity: the servers made from one disk at a time (modes.md §2, D-403) |
 | presence | `wsCloseGraceMs` | 20000 | | L | B1 | DESIGN §15 |
-| presence | `presenceCheckIntervalMs` | 10000 | | L | B1 | minimum spacing of DO alarms; the alarm is set to the earliest stored deadline (stream.md §2.6), never later than this while any lease exists or any session needs a runner, a wait for a sleeping laptop apart (modes.md §5.1) |
+| presence | `presenceCheckIntervalMs` | 10000 | | L | B1 | minimum spacing of DO alarms; the alarm is set to the earliest stored deadline (stream.md §2.6), never later than this while any lease exists or any session needs a runner, the waits apart that modes.md §5.1 names (D-453) |
 | presence | `deviceStatusMinIntervalMs` | 5000 | | L | A3 | min gap between `device.status` messages |
 | presence | `deviceStatusIdleIntervalMs` | 300000 | | L | A3 | `device.status` of a machine without a lease (stream.md §7.6, D-612) |
 | presence | `deviceAgentsMax` | 16 | | L | B1 | agents that the router keeps of a device's `hello` or `device.status` (files-api.md §12, D-611) |

@@ -70,6 +70,7 @@ type (
 		Sessions []struct {
 			State          contract.SessionState `json:"state"`
 			RunnerDeviceID *string               `json:"runnerDeviceId"`
+			MoveAtTurnEnd  string                `json:"moveAtTurnEnd"`
 			Archived       bool                  `json:"archived"`
 		} `json:"sessions"`
 		NextCursor *string `json:"nextCursor"`
@@ -113,7 +114,7 @@ func runMachines(ctx context.Context, e *Env, args []string) error {
 	return nil
 }
 
-// workingSessions is how many sessions work on each device.
+// workingSessions is how many sessions work on each device: one that moves when its reply ends (modes.md §4.1) still does.
 func workingSessions(ctx context.Context, api *routerapi.Client) (map[string]int, error) {
 	working := map[string]int{}
 	for cursor := ""; ; {
@@ -123,7 +124,9 @@ func workingSessions(ctx context.Context, api *routerapi.Client) (map[string]int
 			return nil, err
 		}
 		for _, s := range page.Sessions {
-			if !s.Archived && s.RunnerDeviceID != nil && (s.State == contract.StateRunning || s.State == contract.StateAwaitingPermission) {
+			works := s.State == contract.StateRunning || s.State == contract.StateAwaitingPermission ||
+				s.State == contract.StateHandoff && s.MoveAtTurnEnd != ""
+			if works && !s.Archived && s.RunnerDeviceID != nil {
 				working[*s.RunnerDeviceID]++
 			}
 		}

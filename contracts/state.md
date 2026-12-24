@@ -1050,12 +1050,15 @@ after that delete the review stays, held as a delete, and the next reject restor
 version to restore: the reject deletes the change, then restores). A held change older than a version applied or skipped
 at its path since (a stepped-up web edit or delete) is dropped from the queue (D-125). Accept is refused (`409
 conflict`, rule `name_collision`) when the disk holds the path under another name of the space, which the write would
-overwrite. Changes from laptops, and stepped-up web sessions' changes to paths the router protects (owner actions),
-apply normally on every device. The router takes `base: {any: true}` for a protected `.git` file from every device; a
-conflict on one names the git authority like any other (§12.3), and a laptop that loses there still holds a machine's
-version for review. Residual risk, documented in architecture.md §2: `CLAUDE.md`, `CLAUDE.local.md`,
-`.claude/agent-memory/**` and the shared `memory/**` class are not protected, so content a remote writer or a
-prompt-injected agent puts there can steer later agent turns.
+overwrite. While the folder waits for what becomes of a lost session (§8.2), neither is taken (`409 conflict`, rule
+`lease_lost`): a reject would send what the lost run wrote, and an accept would bring back a rule that the owner took
+back meanwhile. The review stays, and the owner decides once the folder is looked at again. Changes from laptops, and
+stepped-up web sessions' changes to paths the router protects (owner actions), apply normally on every device. The
+router takes `base: {any: true}` for a protected `.git` file from every device; a conflict on one names the git
+authority like any other (§12.3), and a laptop that loses there still holds a machine's version for review. Residual
+risk, documented in architecture.md §2: `CLAUDE.md`, `CLAUDE.local.md`, `.claude/agent-memory/**` and the shared
+`memory/**` class are not protected, so content a remote writer or a prompt-injected agent puts there can steer later
+agent turns.
 
 **A rule that is taken back does not wait (D-906).** Two protected files hold what the owner allows an agent in a
 project, at any depth: for Claude Code `.claude/settings.json` and `.claude/settings.local.json`, where it also writes

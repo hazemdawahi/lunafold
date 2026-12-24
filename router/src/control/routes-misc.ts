@@ -119,8 +119,9 @@ async function enroll(req: Req) {
     if (device === null) device = app.devices.create("machine", copyOf === null ? name : nextName(req, name), at, info);
     else {
       // The computer that had it may still run a reply: a `bootId` that is no one's makes its sessions wait for that,
-      // also when it never named its system (as in a recovery, modes.md §2).
-      Object.assign(device, info, { bootId: device.bootId ?? "" });
+      // also when it never named its system (as in a recovery, modes.md §2). What it said it is made of is not true of
+      // this one, and an older program never says it.
+      Object.assign(device, info, { bootId: device.bootId ?? "", report: undefined });
       app.devices.save(device);
     }
   });

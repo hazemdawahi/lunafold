@@ -54,7 +54,7 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 | Deployment | One owner's installation: one router, one bucket (or the router's own storage, state.md §2.4), zero or one cloud machine, one or more laptops (`dep_…`). |
 | Owner | The one person who uses the deployment; signs in with passkeys. |
 | Owner's yes | One passkey signature, given once, that opens Auto mode and Bypass permissions; every device checks it itself (auth.md §4.5). |
-| Pick | The agent mode the owner chose for a session, in the picker or in New session (modes.md §6.1). |
+| Pick of a mode | The agent mode the owner chose for a session, in the picker or in New session; modes.md §6.1 and agents.md call it a pick, too. |
 | Router | The Cloudflare Worker plus its one Durable Object `Control`, and the objects that hold the files (`Blobs`) of a deployment that has, or had, no bucket. |
 | Device | A laptop or the machine; has a device token (`dev_…`). |
 | Laptop / home laptop / primary laptop | A Mac running the daemon; the session's laptop that may take it back; the laptop enrolled by setup (modes.md §2). |
@@ -74,7 +74,7 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 | Continuation | Whether and how to continue a cut turn after a handoff (handoff.md §11). |
 | Ring | One push about one thing that waits or ended, to every browser with an address (push.md §1). |
 | Place | Where a session runs: its home laptop or the machine, until the owner picks another (modes.md §1). |
-| Pick | The owner's choice of a session's place, the only thing that moves it (modes.md §4.1). |
+| Pick | The owner's choice of the device a session runs on, the only thing that moves it (modes.md §4.1). |
 | Mode | `laptop` or `cloud` (a stored `auto` reads as `laptop`): where a new session starts that names no device (modes.md §1). |
 | Present | A laptop that is online and awake (modes.md §2). |
 | Canonical / ephemeral event | Stored session event with a stable key and `seq` / streaming chunk relayed live only (stream.md §8). |
@@ -205,8 +205,8 @@ COULD = only if time remains. Every item names the section that defines it; test
 
 ### 6.3 A3 runtime
 
-- MUST CLI (`daemon`, `runner`, `status`, `mode`, `sessions`, `projects`, `hooks`, `doctor`, `agent login`, `agent
-  logout`, `agent auth set`, `keychain set`, `review`, `spaces allow-secret`), config and Keychain with only
+- MUST CLI (`daemon`, `runner`, `status`, `mode`, `machines`, `sessions`, `projects`, `hooks`, `doctor`, `agent login`,
+  `agent logout`, `agent auth set`, `keychain set`, `review`, `spaces allow-secret`), config and Keychain with only
   `device-token` (config.md §1–§2), control socket (config.md §3), and `first-look` for setup alone (architecture.md
   §4.2).
 - MUST admin tokens only through the device-authorization flow and only in memory (auth.md §4.1); bring-back with the

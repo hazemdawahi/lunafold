@@ -799,9 +799,13 @@ and lists and records of those; what goes deeper is left out. The warnings of a 
 together: one that does not fit loses the lists and records of its details, and is left out where that is not enough.
 
 A page hears of a report (`status.changed`) when something in it is news, not of each one. Free disk is none while it is
-less than `diskFreeChangeBytes` or `diskFreeChangePercent` percent, whichever is more, away from the value that the router
-shows, and the router goes on showing that one; a disk that gets full, or is full no longer, is always news. The time of
-an agent's check is none either. So on an open page `lastSeenAt` says something only of a device that is away.
+less than `diskFreeChangeBytes` or `diskFreeChangePercent` percent, whichever is more, away from the value that the
+router shows, and the router goes on showing that one; a disk that gets full, or is full no longer, is always news. The
+time of an agent's check is none either. At every report of any device the router also looks at what only time changes
+in the status: that a device went silent, or is heard again (stream.md §3), and that the day's quota is almost used, or
+a new day began. That is news too. So on an open page `lastSeenAt` says something only of a device that is away: the web
+app's status screen shows it only there. Files that come in are no news either, so that screen asks for the status again
+when it opens.
 
 | Route | Request | Response |
 |---|---|---|
@@ -811,7 +815,7 @@ an agent's check is none either. So on an open page `lastSeenAt` says something 
 | `DELETE /v1/devices/{id}` | — | `204`; tokens revoked (from then on they answer `401 unauthorized {reason: "revoked"}`), socket closed `4401`, its leases cleared (`lease.lost {device_revoked}` is not deliverable; the next grant fences it, and waits until the lease's time ran out, modes.md §5.6), its start key forgotten (power.md §8.2), its sealed copies and the yeses that name only it deleted (values.md §3.4) |
 | `POST /v1/devices/{id}/rotate-token` | — | `200 { "token" }`: a pending new token. The old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; a second rotation before that replaces the pending token. Callers: the device itself (the runner rotates its own token, auth.md §11), or an admin token for a machine device (setup's recovery, which then writes the Fly secret `LUNAFOLD_MACHINE_TOKEN`, auth.md §6); never a web session (SEC-3). Router adds status warning `security_event`. |
 | `POST /v1/enrollment-codes` | `{ "kind": "machine", "name" }`. For a new server (auth.md §3.1; not switched on) `{ "kind": "machine", "for": "new", "via": "ssh", "name", "address" }` from a computer, or `{ "kind": "machine", "for": "new", "via": "line", "name"? }` from the web app | `201 { "code": "lfe_…", "expiresAt" }`. For a new server also `"addId"`, and for a line `"command"`: the whole line to paste (machine.md §6.6), shown this once. `409 already_exists {name}` while the router has a server; `409 invalid_state {state: "no_line"}` for a line while §14.1's `connects` has no `line` |
-| `POST /v1/enroll` | `{ "code", "appVersion" (≤ 64 chars), "os": "darwin"\|"linux", "arch": "arm64"\|"amd64", "claim"?, "hostname"? }` (the last two: auth.md §3.1; not switched on, and a router from before ignores them) | `201 { "deploymentId", "device": Device, "token" }`; for a line `202 { "waiting": true, "word", "retryAfterMs", "expiresAt" }` until the owner has answered; a code for a new server while the router has another → `409 already_exists {name}`; a string that is not a valid code → `401 code_invalid`; a `code` that is not a string or another invalid field → `422 invalid_request`. A machine code while an unrevoked machine device exists re-tokens that device, revokes its other tokens, forgets its start key (power.md §8.2) and closes its open connection with `4401` (one machine device per deployment): the computer that enrolls takes its place, and the one that had it stops for good (modes.md §5.5). Only a code of `device.copied` (auth.md §3, D-403) makes another machine device and leaves the first one as it is |
+| `POST /v1/enroll` | `{ "code", "appVersion" (≤ 64 chars), "os": "darwin"\|"linux", "arch": "arm64"\|"amd64", "claim"?, "hostname"? }` (the last two: auth.md §3.1; not switched on, and a router from before ignores them) | `201 { "deploymentId", "device": Device, "token" }`; for a line `202 { "waiting": true, "word", "retryAfterMs", "expiresAt" }` until the owner has answered; a code for a new server while the router has another → `409 already_exists {name}`; a string that is not a valid code → `401 code_invalid`; a `code` that is not a string or another invalid field → `422 invalid_request`. A machine code while an unrevoked machine device exists re-tokens that device, revokes its other tokens, forgets its start key (power.md §8.2) and its last report (`hardware`, `diskFreeBytes`, its warnings) and closes its open connection with `4401` (one machine device per deployment): the computer that enrolls takes its place, and the one that had it stops for good (modes.md §5.5). Only a code of `device.copied` (auth.md §3, D-403) makes another machine device and leaves the first one as it is |
 | `POST /v1/adds/{id}/answer` (not switched on) | `{ "yes": bool }` (web; a yes: step-up) | `204`; `409 invalid_state {state}` while no server asks; `409 already_resolved`; `410 expired` once the code has ended; a yes while the router has a server → `409 already_exists {name}`; `404 not_found` |
 | `DELETE /v1/adds/{id}` (not switched on) | — | `204`: the add leaves the list and its code ends; a server that was let in stays among the devices; `404 not_found` |
 
@@ -820,10 +824,11 @@ On a computer, `lunafold machines [--json]` (A3, D-613) lists them with the lapt
 (without a server set up, not for a machine that never connected), the main computer first, then the other computers by
 name, then the machines by age: its name, its state in the web app's words (`Online`, `Starting`, `Stopping`, `Off`,
 `Asleep`, `Offline`, `Did not start`), its CPUs, its memory, its graphics card or else `Xcode`, its free disk, how many
-sessions run or ask there, and `this computer`. What is not known is a gap, and so is no session. Memory has the size it
-is sold with, as in the web app: 62.7 GB are `64 GB`. Of several graphics cards the one with the most memory is named,
-with the number of its like: `2 × H100`. A terminal that is too narrow loses the free disk first, then the CPUs, then
-`this computer`, and then the ends of long names. `--json` prints `{ "machines": [ { "deviceId", "name", "kind", "state":
+sessions run or ask there, one that moves when its reply ends (`moveAtTurnEnd`) included, and `this computer`. What is
+not known is a gap, and so is no session. Memory has the size it is sold with, as in the web app: 62.7 GB are `64 GB`.
+Of several graphics cards the one with the most memory is named, with the number of its like: `2 × H100`. A terminal
+that is too narrow loses the free disk first, then the CPUs, then `this computer`, and then the ends of long names.
+`--json` prints `{ "machines": [ { "deviceId", "name", "kind", "state":
 "online"|"starting"|"stopping"|"off"|"asleep"|"offline"|"failed", "thisComputer": bool, "sessions": int, "hardware"?:
 Hardware, "diskFreeBytes"?: int } ] }` in the same order.
 

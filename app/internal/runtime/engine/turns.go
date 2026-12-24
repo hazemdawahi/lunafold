@@ -126,6 +126,11 @@ func (s *session) deliver(p contract.QueuedPrompt, source string) (*wsclient.Def
 			s.runTurn(t, p.Content, func(err error) { d.Resolve(nil, err) }, nil)
 			return
 		}
+		if !s.begins(t) { // it goes back to the queue, and the next holder looks for it in the transcript again
+			d.Resolve(nil, contract.NewError(contract.CodeInvalidState, "the session is leaving this device"))
+			s.endTurn(t, "", nil)
+			return
+		}
 		// CR-3: the prompt reached the transcript in an earlier epoch: announce it so the router
 		// drops it, and treat the rest as a continuation instead of sending it again.
 		_ = s.e.emit(s.ctx, s.id, epoch, s.e.event(contract.TurnStartEventKey(t.id), &contract.TurnStartedData{TurnID: t.id, PromptID: &pid, Source: source, Prompt: p.Content}))
@@ -144,9 +149,19 @@ func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, writte
 	ctx := s.ctx
 	s.e.takeSetup(ctx)
 	ap, err := s.ensureAgent(ctx)
-	if err == nil && t.cut.Load() {
-		// The session leaves, and nothing said that this reply began: the prompt is another holder's.
-		err = contract.NewError(contract.CodeInvalidState, "the session is leaving this device")
+	announced := cont != nil && content == nil
+	var blocks []contract.PromptContentBlock
+	var noImage error
+	if err == nil {
+		if announced {
+			content = []contract.PromptContentBlock{contract.TextBlock(s.e.d.Adapter.ContinuationPrompt(ctx, s.id, *cont))}
+		}
+		// Before turn.started, for a picture can take a while to come: a cut until then leaves the prompt in the queue.
+		blocks, noImage = s.e.inlineImages(ctx, content)
+		if !s.begins(t) {
+			// The session leaves, and nothing said that this reply began: the prompt is another holder's.
+			err = contract.NewError(contract.CodeInvalidState, "the session is leaving this device")
+		}
 	}
 	if err != nil {
 		written(err)
@@ -167,21 +182,17 @@ func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, writte
 	epoch := s.epoch
 	s.state = contract.HolderRunning
 	s.mu.Unlock()
-	if cont != nil && content == nil {
-		text := s.e.d.Adapter.ContinuationPrompt(ctx, s.id, *cont)
-		content = []contract.PromptContentBlock{contract.TextBlock(text)}
-	} else {
+	if !announced {
 		_ = s.e.emit(ctx, s.id, epoch, s.e.event(contract.TurnStartEventKey(t.id), &contract.TurnStartedData{TurnID: t.id, PromptID: t.promptID, Source: t.source, Prompt: content}))
 		if t.promptID != nil {
 			s.e.d.Events.SetTurnPrompt(s.id, *t.promptID, promptText(content))
 		}
 	}
 	go s.sendState()
-	acpContent, err := s.e.inlineImages(ctx, content)
-	if err != nil {
+	if noImage != nil {
 		// The prompt was taken (turn.started is out); the turn fails with the reason.
 		written(nil)
-		s.endTurn(t, "", err)
+		s.endTurn(t, "", noImage)
 		return
 	}
 	if t.cut.Load() {
@@ -192,9 +203,20 @@ func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, writte
 	}
 	stopTimer := s.turnLimit(t, ap)
 	t.began = s.e.now()
-	stop, err := ap.acp.PromptNotify(ctx, s.id, acpContent, written)
+	stop, err := ap.acp.PromptNotify(ctx, s.id, blocks, written)
 	stopTimer()
 	s.endTurn(t, stop, err)
+}
+
+// begins is false for a turn that was cut. Else its turn.started goes out now, and a cut from here on is one to go on with.
+func (s *session) begins(t *turn) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t.cut.Load() {
+		return false
+	}
+	t.begun = true
+	return true
 }
 
 // turnLimit cancels cloud turns longer than turnMaxDurationS (modes.md §11).
@@ -899,7 +921,7 @@ func (s *session) awaitBuiltIn() (detected, ok bool) {
 
 // continuationLocked makes a new continuation turn the session's turn; s.mu is held.
 func (s *session) continuationLocked() *turn {
-	t := &turn{id: contract.NewID(contract.IDPrefixTurn, s.e.now()), source: "continuation", done: make(chan struct{})}
+	t := &turn{id: contract.NewID(contract.IDPrefixTurn, s.e.now()), source: "continuation", begun: true, done: make(chan struct{})}
 	s.turn = t
 	s.stopIdleLocked()
 	return t

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/testrouter"
 )
 
@@ -100,6 +101,49 @@ func TestSessionStartsWithoutAPullThatIsStuck(t *testing.T) {
 	settle()
 	stall := contract.HandoffSyncStallMs * time.Millisecond
 	h.advanceWithin("the session", h.clk.Now(), time.Second, stall-time.Second, stall+time.Second, func() bool { return len(h.registrations()) == 1 })
+}
+
+// He picks the server in the middle of a reply and takes the pick back while the server still pulls. No agent starts there,
+// also not once the files came, and the reply goes on where it was as it was cut: the server gives back what it got, at the
+// latest when the time of a revoke is up.
+func TestAPickTakenBackWhileTheServerCatchesUp(t *testing.T) {
+	for name, slow := range map[string]bool{"at once": false, "its flush waits for the pull": true} {
+		t.Run(name, func(t *testing.T) {
+			g := &shutGate{seqs: map[string]int64{}, held: map[string]func(){}}
+			h := newHarness(t, func(d *Deps) {
+				d.Role, d.Hints = contract.DeviceMachine, g
+				if slow {
+					d.Syncer = slowSyncer{d.Syncer.(*fakes.Syncer)}
+				}
+			})
+			h.syncer.SetApplied(spaceID, 5)
+			h.mustAck(&contract.SyncHeadMsg{Namespace: spaceID, Seq: 7})
+			laptop, turn, at := "dev_laptop", "trn_1", int64(4)
+			cut := contract.Continuation{Needed: true, Reason: contract.ContinuationOwner, TurnState: contract.TurnMidTurn, TurnID: &turn, CutAt: &at, FromDeviceID: &laptop}
+			from := contract.ResumeFrom{SpaceSeqs: map[string]int64{spaceID: 5}}
+			h.grant(sidA, 2, withContinuation(cut), withFrom(from))
+			h.waitFor("the hint", func([]contract.Message) bool { return h.syncer.Heads()[spaceID] == 7 })
+
+			start := h.clk.Now()
+			h.mustAck(&contract.LeaseRevokeMsg{SessionID: sidA, Epoch: 2, Reason: contract.RevokeOwner, When: "now"})
+			budget := contract.RevokeDeadlineMs * time.Millisecond
+			h.advanceWithin("the release", start, 500*time.Millisecond, 0, budget, func() bool { return len(h.releases(sidA)) == 1 })
+			h.waitGone(sidA)
+			rel := h.releases(sidA)[0]
+			if c := rel.Continuation; !c.Needed || c.TurnID == nil || *c.TurnID != turn || *c.FromDeviceID != laptop || len(c.PendingPaths) != 0 {
+				t.Errorf("the server gave back %+v", c)
+			}
+			if rel.ResumeFrom.SpaceSeqs[spaceID] != 5 {
+				t.Errorf("the next holder waits for %+v", rel.ResumeFrom)
+			}
+			h.syncer.SetApplied(spaceID, 7)
+			h.advance(2*contract.HandoffSyncStallMs*time.Millisecond, time.Second)
+			settle()
+			if n := h.spawns(); n != 0 || len(h.states(sidA)) != 0 || len(h.releases(sidA)) != 1 {
+				t.Errorf("%d agents, states %+v, %d releases", n, h.states(sidA), len(h.releases(sidA)))
+			}
+		})
+	}
 }
 
 func TestStatusOfAnIdleServer(t *testing.T) {

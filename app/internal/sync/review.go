@@ -369,7 +369,7 @@ func (s *Syncer) AcceptReview(ctx context.Context, ns, path string) error {
 	if e == nil {
 		return unknownNamespace(ns)
 	}
-	return e.callFirst(ctx, func(ctx context.Context) error { return e.acceptReview(ctx, path) })
+	return e.decide(ctx, path, func(ctx context.Context) error { return e.acceptReview(ctx, path) })
 }
 
 // RejectReview keeps this laptop's version of path and commits it over the held change.
@@ -378,5 +378,22 @@ func (s *Syncer) RejectReview(ctx context.Context, ns, path string) error {
 	if e == nil {
 		return unknownNamespace(ns)
 	}
-	return e.callFirst(ctx, func(ctx context.Context) error { return e.rejectReview(ctx, path, "") })
+	return e.decide(ctx, path, func(ctx context.Context) error { return e.rejectReview(ctx, path, "") })
+}
+
+// decide runs the owner's decision on the change of p that waits for review. None is taken while the folder waits for what
+// becomes of a lost run (state.md §8.2): a reject would send what the run wrote, and an accept would bring back a rule that
+// the owner took back meanwhile, since nothing in that folder is looked at (takeBack).
+func (e *engine) decide(ctx context.Context, p string, fn func(ctx context.Context) error) error {
+	return e.callFirst(ctx, func(ctx context.Context) error {
+		if _, err := e.reviewItem(p); err != nil {
+			return err
+		}
+		e.takeLosses() // also one that was reported a moment ago
+		if e.lossAt(p) {
+			return contract.NewError(contract.CodeConflict, "a session lost its connection in that folder, and Lunafold still looks at what it wrote there; try again in a moment").
+				WithDetails(map[string]any{"path": p, "rule": "lease_lost"})
+		}
+		return fn(ctx)
+	})
 }

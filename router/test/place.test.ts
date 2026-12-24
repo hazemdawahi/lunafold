@@ -184,6 +184,38 @@ describe("the laptop sleeps (D-450, D-453)", () => {
     expect([starts(), (await session(id)).continueOn]).toEqual([0, undefined]);
   });
 
+  it("one that went silent long ago is not back when its dead connection closes: what waits for it waits on", async () => {
+    const id = sid(32);
+    const laptop = await connected(dep.laptop.token, "laptop");
+    await register(laptop, id);
+    const seen = clock.t;
+    clock.t += 600_000; // its cable is out, and nothing closes the connection
+    await prompt(id, "once it is back");
+    const waits = await session(id);
+    expect([waits.state, waits.pausedReason]).toEqual(["paused", "laptop_away"]);
+    laptop.close(); // the platform gives it up
+    await sleep(100);
+    await prompt(id, "and one more");
+    expect(await session(id)).toMatchObject({ state: "paused", pausedReason: "laptop_away", lease: null, epoch: waits.epoch });
+    const { devices } = await ok(call("GET", "/v1/devices", { token: dep.admin.token }));
+    expect(devices.find((d: Json) => d.deviceId === laptopId)).toMatchObject({ presence: "offline", lastSeenAt: seen });
+  });
+
+  it("a dead connection that a newer one replaced says nothing when it closes: the laptop was last seen on the newer one", async () => {
+    await connected(dep.laptop.token, "laptop");
+    let dead: WebSocket;
+    await withApp((app) => void (dead = app.hub.deviceSockets(laptopId)[0]!));
+    clock.t += 600_000; // its network changed, and nothing closes that connection
+    const laptop = await connected(dep.laptop.token, "laptop");
+    laptop.close();
+    await sleep(100);
+    const left = clock.t;
+    clock.t += 600_000;
+    await withApp((app) => app.wsClose(dead, 1006)); // the platform gives it up only now
+    const { devices } = await ok(call("GET", "/v1/devices", { token: dep.admin.token }));
+    expect(devices.find((d: Json) => d.deviceId === laptopId)).toMatchObject({ presence: "offline", lastSeenAt: left });
+  });
+
   it("an idle session changes nothing for a page: no change is sent, and its agent mode can still be picked", async () => {
     const id = sid(2);
     const laptop = await connected(dep.laptop.token, "laptop", { capabilities: ["acp", "agent_mode"] });

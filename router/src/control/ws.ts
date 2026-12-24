@@ -435,6 +435,7 @@ function deviceStatus(app: App, d: StoredDevice, status: unknown, at: number): v
   if (Array.isArray(status["agents"])) setAgents(app, d, status["agents"], at);
   app.devices.save(d);
   app.sessions.evaluateAll(at);
+  app.lookAround(at);
   if (!same || !sameAgents(agents, d.agents)) app.statusChanged();
 }
 
@@ -572,9 +573,11 @@ export function onClose(app: App, ws: WebSocket, at: number): void {
   if (others.length > 0) return;
   const d = app.devices.get(info.deviceId);
   if (d === null) return;
+  // The platform can give up a connection hours after the device fell silent (stream.md §3), also one that a newer
+  // connection has replaced since: that brings nobody back.
+  const seen = Math.max(app.hub.lastSeen(ws), d.lastSeenAt ?? 0);
   app.run(() => {
-    d.closedAt = at;
-    d.lastSeenAt = at;
+    d.closedAt = d.lastSeenAt = at - seen <= DEFAULTS.offlineAfterMs ? at : seen;
     app.devices.save(d);
     onSocketClosed(app.sessions, d, at);
     if (isTheMachine(app, d)) app.machine.onRunnerClosed(at);

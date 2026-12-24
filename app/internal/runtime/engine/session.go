@@ -129,6 +129,9 @@ type turn struct {
 	source   string
 	done     chan struct{}
 	cut      atomic.Bool
+	// begun: its turn.started is out, or it goes on with a reply that was cut. A prompt that was cut before is still in the
+	// router's queue: nothing is there to go on with (handoff.md §11 rule 1). Guarded by session.mu, as the cut is set.
+	begun    bool
 	timedOut atomic.Bool
 	// cancelled: session/cancel went to the agent for this turn (session.cancel or the turn limit).
 	cancelled atomic.Bool
@@ -164,9 +167,9 @@ func (s *session) restsLocked() bool {
 	return s.phase == phaseReady && s.turn == nil && s.detect == nil && !s.replacing
 }
 
-// finish ends the session locally (after release or loss). flushed: all of its transcript is at the router, so no
-// delivered prompt waits for its copy any more. Else the copies go up when the session goes on here (D-450).
-func (s *session) finish(flushed bool) {
+// finish ends the session locally (after release or loss). A delivered prompt whose transcript copy is not at the router
+// yet keeps its id: the copy goes up when the session goes on here (D-450).
+func (s *session) finish() {
 	s.mu.Lock()
 	s.phase = phaseDone
 	s.stopIdleLocked()
@@ -174,12 +177,14 @@ func (s *session) finish(flushed bool) {
 	s.takesWork()
 	s.cancel()
 	s.doneOnce.Do(func() { close(s.done) }) // a loss can end a session whose fenced lease is being released
-	if flushed {
-		s.e.d.Events.SetTurnPrompt(s.id, "", "")
-	}
 	s.e.d.Events.DropEphemeral(s.id)
 	s.e.dropSession(s)
 }
+
+// flushed says that all of the session's transcript is at the router, so no delivered prompt waits for its copy any more.
+// It comes before the release: the router can give the session back to this device before the answer to that is here, and
+// the next lease's prompt waits for a copy of its own.
+func (s *session) flushed() { s.e.d.Events.SetTurnPrompt(s.id, "", "") }
 
 // ---- agent process ----
 

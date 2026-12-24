@@ -3,7 +3,7 @@
 // recorded reference raises a security_event, and the Free plan refuses writes once its daily row quota is spent.
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { DEFAULTS, FREE_PLAN_DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { FakeMachineProvider } from "../../contracts/ts/src/machine-provider.ts";
 import { App } from "../src/control/app.ts";
@@ -119,6 +119,24 @@ describe("Free plan caps (config.md §8–§9)", () => {
     await freeApp("free-plan-warn", Math.ceil(limit * 0.8), async (app) => {
       const w = app.status(clock.t).warnings.find((x) => x.code === "free_plan_quota");
       expect(w?.details).toEqual({ percent: 80, quota: "doRowsWrittenPerDay" });
+    });
+  });
+
+  it("tells an open page once that the quota is almost used, and once that a new day began, also while nothing else is new", async () => {
+    await freeApp("free-plan-told", 0, async (app) => {
+      const told = vi.spyOn(app, "statusChanged");
+      /** How often the pages hear at the next two looks. */
+      const looks = (at: number): number => {
+        told.mockClear();
+        app.lookAround(at);
+        app.lookAround(at);
+        return told.mock.calls.length;
+      };
+      looks(clock.t);
+      expect(looks(clock.t)).toBe(0);
+      app.quota.record(clock.t, FREE_PLAN_DEFAULTS.doRequestsPerDay * 0.8);
+      expect(looks(clock.t)).toBe(1);
+      expect(looks(clock.t + DAY_MS)).toBe(1);
     });
   });
 

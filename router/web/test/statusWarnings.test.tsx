@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import statusExample from "../../../contracts/examples/files-api/DeploymentStatus.json";
+import { statusApi } from "../src/api/routes.ts";
 import type { DeploymentStatus, Warning } from "../src/contract.ts";
 import { app } from "../src/state/app.ts";
 import { StatusScreen } from "../src/ui/status/StatusScreen.tsx";
@@ -12,11 +13,13 @@ import { render } from "./helpers/render.ts";
 const MIN = 60_000;
 
 let root: HTMLElement | null = null;
+beforeEach(() => void vi.spyOn(statusApi, "status").mockReturnValue(new Promise(() => undefined)));
 afterEach(() => {
   if (root) render(null, root);
   root?.remove();
   root = null;
   app.set({ status: null });
+  vi.restoreAllMocks();
 });
 
 function warnings(list: Warning[]): HTMLElement[] {

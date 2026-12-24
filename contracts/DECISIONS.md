@@ -2803,8 +2803,10 @@ granted, revoked or took back a session.
   that followed whichever laptop reported a terminal last. A lost lease that no other device took costs nothing: the
   file sync holds a loss (D-407), with its session and epoch, until the device knows whether another one had the session
   since, also after a restart of the program, and makes conflict copies and undoes deletes and moves only then. The next
-  lease of the session says it, or the session list. A commit refused since the device itself has the session again
-  makes no conflict branch. Why: a move nobody asked for surprised the owner, cut or relocated work, and needed the
+  lease of the session says it, or the session list. Until then a review in that folder is not decided either (state.md
+  §10.4). A commit refused since the device itself has the session again makes no conflict branch. A prompt whose
+  `turn.started` is not out when its session leaves was not cut: it goes back to the queue, and the next holder gets no
+  continuation (handoff.md §11). Why: a move nobody asked for surprised the owner, cut or relocated work, and needed the
   rules of D-106 and D-129 to undo itself; one rule replaces them. After a sleep the session now comes back to the same
   device, so the copies that kept two devices apart would be made of the owner's only version. Cost: with the laptop
   asleep a reply waits until the owner taps or the laptop wakes; after a loss a device reads the session list once
@@ -3850,13 +3852,19 @@ the new fields.
   checked the same way, since every page and device reads the lists of all devices. The next report replaces the last
   one, but for the hardware when it names none: a device that starts has not read it yet, and the fact would go and come
   back at every restart. Free disk is news only when it moved by `diskFreeChangeBytes` or `diskFreeChangePercent`,
-  whichever is more, from the value that is shown, or to or from 0; until then the shown one stays: compared with the last
-  report instead, a disk that fills slowly would never be news. Why: a server that somebody took over must not break a
-  page, and one that writes files must not wake every phone. Cost: the free disk on a page can be 1 GB or 2 percent old,
-  also on a disk that is nearly full; an open page does not hear when a device was last seen while nothing else changes;
-  hardware that a device says no more stays until it says other; a warning with a very long list of paths loses the list.
-  Source: files-api.md §12; README §2; `router/src/control/ws.ts`, `deviceStatus`, and `router/src/control/app.ts`,
-  `status`.
+  whichever is more, from the value that is shown, or to or from 0; until then the shown one stays: compared with the
+  last report instead, a disk that fills slowly would never be news. Each report of any device is also a look at what
+  only time changes, the presence of all devices and the warning about the day's quota: a hub whose sessions all wait
+  has no alarm (D-453), and an open page would show a server whose cable is out as online until something else happens.
+  When the platform gives such a connection up, hours later, its device is not online for `wsCloseGraceMs` once more: a
+  session that waits for it would start to move to it, and the page would say that it was seen just now. Why: a server
+  that somebody took over must not break a page, and one that writes files must not wake every phone. Cost: one row for
+  each change of a presence; the free disk on a page can be 1 GB or 2 percent old, also on a disk that is nearly full;
+  an open page does not hear when a device was last seen while nothing else changes; while nothing but an idle server
+  reports, a device that went silent shows up to `deviceStatusIdleIntervalMs` late; hardware that a device says no more
+  stays until it says other; a warning with a very long list of paths loses the list. Source: files-api.md §12;
+  stream.md §3; README §2; `router/src/control/ws.ts`, `deviceStatus` and `onClose`, and `router/src/control/app.ts`,
+  `status` and `lookAround`.
 - **D-612 A machine without work asks the router seldom.** Without a lease in a space, hints of that space lead to a
   pull at most every `machineSpaceIdlePullIntervalMs`. Without any lease, hints of the agent state do at most every
   `machineIdlePullIntervalMs`, and `device.status` goes out every `deviceStatusIdleIntervalMs`. The newest hint is never

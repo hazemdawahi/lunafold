@@ -107,7 +107,6 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   private cleaning = false;
   /** The pushes that this alarm sent: the platform counts the requests of the whole alarm (push.md §6). */
   private pushed = 0;
-  private presenceSeen = new Map<string, string>();
   /** `.git` files that are being read, so that two commits in a row read each one once. */
   private reading = new Set<string>();
 
@@ -685,8 +684,8 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     for (const d of this.devices.active()) {
       for (const w of d.report?.warnings ?? []) warnings.push({ ...w, deviceId: d.deviceId });
     }
-    const spent = this.quota.spent(at);
-    if (spent.percent >= 80) {
+    if (this.quotaWarning(at)) {
+      const spent = this.quota.spent(at);
       const what = spent.quota === "doRequestsPerDay" ? "request" : "database write";
       warnings.push({ code: "free_plan_quota", message: `The Free plan's daily ${what} quota is almost used`, details: { ...spent }, deviceId: null });
     }
@@ -866,15 +865,26 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       this.machine.tick(at);
       this.doStorageWarning(at);
       if (this.machine.state(at) !== before) this.statusChanged();
-      for (const d of this.devices.active()) {
-        const p = this.hub.presence(d.deviceId, d.kind, d.awake, d.closedAt, at);
-        if (this.presenceSeen.get(d.deviceId) !== p) {
-          this.presenceSeen.set(d.deviceId, p);
-          this.statusChanged();
-        }
-      }
+      this.lookAround(at);
     });
     this.sendDuePushes(at);
+  }
+
+  /**
+   * stream.md §3: what only time changes in the status, the presence of the devices and the warning about the day's quota.
+   * Nothing calls for it: a device whose connection broke without a close is silent, and so is one that is heard again on
+   * it. This runs at every alarm and at every report of any device. What it saw is stored: this object sleeps in between.
+   */
+  lookAround(at: number): void {
+    const devices = this.devices.active().map((d) => `${d.deviceId} ${this.hub.presence(d.deviceId, d.kind, d.awake, d.closedAt, at)}`);
+    const seen = [...devices, `quota ${this.quotaWarning(at)}`].join(", ");
+    if (this.db.getMeta<string>("seen") === seen) return;
+    this.db.setMeta("seen", seen);
+    this.statusChanged();
+  }
+
+  private quotaWarning(at: number): boolean {
+    return this.quota.percent(at) >= 80;
   }
 
   /**

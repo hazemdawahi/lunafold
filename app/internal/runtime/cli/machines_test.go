@@ -201,6 +201,27 @@ func TestMachinesWithAnOddServer(t *testing.T) {
 	wantText(t, "an odd server", machinesOut(t, r), "one  Online\ntwo  Online  2 sessions\n")
 }
 
+// A session that he moves to another machine when its reply ends still works where it is. One that moves at once does not.
+func TestMachinesCountASessionThatMovesWhenItsReplyEnds(t *testing.T) {
+	devices, machine, _ := fleet()
+	box := "dev_box"
+	leaves := contract.SessionSummary{RunnerDeviceID: &box, State: contract.StateHandoff, MoveAtTurnEnd: testSelf}
+	moves := contract.SessionSummary{RunnerDeviceID: &box, State: contract.StateHandoff}
+	r := hubWith(t, devices, machine, []contract.SessionSummary{leaves, moves})
+	var got struct {
+		Machines []machineRow `json:"machines"`
+	}
+	out := machinesOut(t, r, "--json")
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("--json: %v\n%s", err, out)
+	}
+	for _, m := range got.Machines {
+		if want := map[string]int{box: 1}[m.DeviceID]; m.Sessions != want {
+			t.Errorf("%s: %d sessions, want %d", m.Name, m.Sessions, want)
+		}
+	}
+}
+
 func TestMachinesNameTheLargestCard(t *testing.T) {
 	card := func(model string, gb float64) contract.HardwareGPU {
 		return contract.HardwareGPU{Model: model, VRAMBytes: gib(gb)}

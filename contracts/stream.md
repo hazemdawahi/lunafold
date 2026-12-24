@@ -61,9 +61,11 @@ Rules:
 - The DO computes a socket's **last seen** = max(`ctx.getWebSocketAutoResponseTimestamp(ws)`, time of the last message
   received on it, kept in the socket attachment). A device is **online** while it has an open socket whose last seen is
   within `offlineAfterMs`. On `webSocketClose`/`webSocketError` the device stays online for `wsCloseGraceMs` unless it
-  reconnects (network blips). Presence evaluation runs in the DO alarm, which is set to the earliest stored deadline and
-  never later than `presenceCheckIntervalMs` while any lease exists or any session needs a runner (modes.md §4, §5.1),
-  and on demand when status is read.
+  reconnects (network blips). One that fell silent before that is offline already and stays so: the platform can give up
+  such a connection hours later, and `lastSeenAt` is then its last sign of life. Presence evaluation runs in the DO
+  alarm (modes.md §5.1 says when that is due), at every `device.status` of any device, and on demand when status is
+  read. The first two compare it with what the last such look found, and pages hear of a change (`status.changed`): a
+  device whose connection broke without a close says nothing, and a hub without work has no alarm that would find it.
 - A laptop is **present** = online and awake. `presence.sleeping` sets awake = false immediately; `hello` and
   `presence.awake` set it true.
 
