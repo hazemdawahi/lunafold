@@ -102,22 +102,26 @@ app-vet-windows:
 
 # Two rounds: the packages of the second one write gigabytes, and beside them every small save of the others waits for
 # the disk. RACE= leaves the race detector out, for a slow machine beside one that has it on.
-# APP_PART=files is the file sync and that second round, APP_PART=rest all others: two slow machines share the work.
+# APP_PART=files is the file sync and that second round, APP_PART=projects what works with git and gets projects ready, and
+# APP_PART=rest all others: three slow machines share the work.
 RACE ?= -race
 APP_PART ?=
 # Go 1.27.5 can stand still for up to a minute at a garbage collection (app/internal/proc/awake.go). With this setting its
 # watcher never sleeps, so a test program does not. It would print a line every 24 days. It goes with Go 1.27.6.
 APP_TEST := env GODEBUG=schedtrace=2147483647 $(GO) test $(RACE) -count=1 -timeout 25m
 APP_DISK := /internal/data$$|/internal/data/|/internal/runtime/datapipe$$
+APP_PROJECTS := /internal/(gitwork|cowcopy|projectenv)($$|/)
 
 app-test:
 ifeq ($(APP_PART),files)
 	cd app && $(APP_TEST) ./internal/sync/
+else ifeq ($(APP_PART),projects)
+	cd app && $(GO) list ./... | grep -E '$(APP_PROJECTS)' | xargs $(APP_TEST)
 else
-	cd app && $(GO) list ./... | grep -vE '$(APP_DISK)$(if $(filter rest,$(APP_PART)),|/internal/sync$$)' | xargs $(APP_TEST)
+	cd app && $(GO) list ./... | grep -vE '$(APP_DISK)$(if $(filter rest,$(APP_PART)),|$(APP_PROJECTS)|/internal/sync$$)' | xargs $(APP_TEST)
 	$(if $(WIRE_TAG),cd app && $(APP_TEST) $(GO_TAGS) ./cmd/lunafold/)
 endif
-ifneq ($(APP_PART),rest)
+ifeq ($(filter rest projects,$(APP_PART)),)
 	cd app && $(GO) list ./... | grep -E '$(APP_DISK)' | xargs $(APP_TEST)
 endif
 

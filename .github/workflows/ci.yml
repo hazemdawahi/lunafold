@@ -83,13 +83,14 @@ jobs:
   app-macos:
     name: app (macos, ${{ matrix.part }})
     # GitHub's Apple silicon machines can have a queue of hours; the Intel ones run the same tests. They are slow, so the
-    # race detector runs on Linux only, and two of them share the work: the file sync and big files are half of it.
+    # race detector runs on Linux only, and three of them share the work: the file sync and big files, what works with git
+    # and gets projects ready, and the rest.
     runs-on: macos-26-intel
     timeout-minutes: 60 # more than Go's own limit for a package after the longest one, so that a test that hangs is named
     strategy:
       fail-fast: false
       matrix:
-        part: [files, rest]
+        part: [files, projects, rest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
