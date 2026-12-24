@@ -1,6 +1,7 @@
 package values
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 	"github.com/hazemdawahi/lunafold/app/internal/envfile"
 )
 
@@ -52,6 +54,16 @@ func (l *laptop) write(t *testing.T, rel, text string) {
 	t.Helper()
 	p := filepath.Join(l.space, rel)
 	if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, []byte(text), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// edited writes the .env of the project shop as an edit of a while ago.
+func (l *laptop) edited(t *testing.T, ago time.Duration, text string) {
+	t.Helper()
+	l.write(t, "shop/.env", text)
+	at := time.Now().Add(-ago)
+	if err := os.Chtimes(filepath.Join(l.space, "shop/.env"), at, at); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -165,24 +177,24 @@ func TestTheLatestEditWinsAndNothingUnseenIsReplaced(t *testing.T) {
 		s.ask(t)
 		s.has(t, what, "shop/.env", text)
 	}
-	a.write(t, "shop/.env", "V=s3cret-a1\n")
+	a.edited(t, 60*time.Minute, "V=s3cret-a1\n")
 	step("nothing is there", a.send(t, "shop").outcome(t, "dev_box"), Sent, 1, "V=s3cret-a1\n")
 	step("again", a.send(t, "shop").outcome(t, "dev_box"), Same, 1, "V=s3cret-a1\n")
 
 	b.write(t, "shop/.env", "V=s3cret-b1\n")
 	step("another computer looks for the first time", b.send(t, "shop").outcome(t, "dev_box"), Other, 1, "V=s3cret-a1\n")
 	step("and again", b.send(t, "shop").outcome(t, "dev_box"), Other, 1, "V=s3cret-a1\n")
-	b.write(t, "shop/.env", "V=s3cret-b2\n")
+	b.edited(t, 50*time.Minute, "V=s3cret-b2\n")
 	step("it changes its file", b.send(t, "shop").outcome(t, "dev_box"), Sent, 2, "V=s3cret-b2\n")
 	step("the first one looks", a.send(t, "shop").outcome(t, "dev_box"), Other, 2, "V=s3cret-b2\n")
-	a.write(t, "shop/.env", "V=s3cret-a2\n")
+	a.edited(t, 40*time.Minute, "V=s3cret-a2\n")
 	step("the first one changes its file", a.send(t, "shop").outcome(t, "dev_box"), Sent, 3, "V=s3cret-a2\n")
 
 	if err := os.Remove(filepath.Join(a.Dir, "state/values.json")); err != nil {
 		t.Fatal(err)
 	}
 	step("its record is lost: it cannot tell whose copy it is", a.send(t, "shop").outcome(t, "dev_box"), Other, 3, "V=s3cret-a2\n")
-	a.write(t, "shop/.env", "V=s3cret-a2b\n")
+	a.edited(t, 30*time.Minute, "V=s3cret-a2b\n")
 	step("and it changes its file", a.send(t, "shop").outcome(t, "dev_box"), Sent, 4, "V=s3cret-a2b\n")
 	if err := os.WriteFile(filepath.Join(b.Dir, "state/values.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
@@ -190,11 +202,11 @@ func TestTheLatestEditWinsAndNothingUnseenIsReplaced(t *testing.T) {
 	step("another one's copy, and the record is damaged", b.send(t, "shop").outcome(t, "dev_box"), Other, 4, "V=s3cret-a2b\n")
 
 	// Another copy, of an older edit, comes between the look and the sending: it asks and decides again, once.
-	a.write(t, "shop/.env", "V=s3cret-a3\n")
+	a.edited(t, 20*time.Minute, "V=s3cret-a3\n")
 	older := int64(1)
 	h.first = func() { h.sealOf(t, "dev_box", fileRef("shop", ".env"), "V=s3cret-c1\n", &older) }
 	step("one came first", a.send(t, "shop").outcome(t, "dev_box"), Sent, 6, "V=s3cret-a3\n")
-	a.write(t, "shop/.env", "V=s3cret-a4\n")
+	a.edited(t, 10*time.Minute, "V=s3cret-a4\n")
 	h.first = func() {
 		h.sealOf(t, "dev_box", fileRef("shop", ".env"), "V=s3cret-c2\n", &older)
 		h.first = func() { h.sealOf(t, "dev_box", fileRef("shop", ".env"), "V=s3cret-c3\n", &older) }
@@ -231,12 +243,12 @@ func TestARecoveryMakesNoOlderFileTheLatest(t *testing.T) {
 			}
 			mac, pc := newLaptop(t, h, "dev_mac", s), newLaptop(t, h, "dev_pc", s)
 			if c.joined {
-				pc.write(t, "shop/.env", "A=s3cret-old\n")
+				pc.edited(t, 3*time.Hour, "A=s3cret-old\n")
 				step("the PC is first", pc, Sent, "A=s3cret-old\n")
 			}
-			mac.write(t, "shop/.env", "A=s3cret-0\n")
+			mac.edited(t, 2*time.Hour, "A=s3cret-0\n")
 			mac.send(t, "shop")
-			mac.write(t, "shop/.env", "A=s3cret-new\n")
+			mac.edited(t, time.Hour, "A=s3cret-new\n")
 			step("the Mac has the latest edit", mac, Sent, "A=s3cret-new\n")
 			if c.joined {
 				step("the PC looks", pc, Other, "A=s3cret-new\n")
@@ -251,6 +263,52 @@ func TestARecoveryMakesNoOlderFileTheLatest(t *testing.T) {
 			step("the PC changes its file", pc, Sent, "A=s3cret-newest\n")
 			step("which is its own now", pc, Same, "A=s3cret-newest\n")
 		})
+	}
+}
+
+// slowLaptop is the router for a computer on a slow line: its answer comes after five seconds, and what the computer does
+// with it takes ten more.
+type slowLaptop struct {
+	from
+	clock *fakes.Clock
+}
+
+func (s slowLaptop) Values(ctx context.Context) (contract.ValuesView, error) {
+	defer s.clock.Advance(5 * time.Second)
+	return s.from.Values(ctx)
+}
+
+func (s slowLaptop) Devices(ctx context.Context) ([]contract.Device, error) {
+	s.clock.Advance(10 * time.Second)
+	return s.from.Devices(ctx)
+}
+
+// An edit has the time that the disk says, by the router's clock, however long the computer takes after the router's answer.
+// Only the way of that answer makes it older. So the same edit can be later when it is looked at again on a quick line, and
+// is no later one all the same when the record of it is lost (values.md §4.4).
+func TestASlowComputerMakesNoEditOlder(t *testing.T) {
+	h := newHub()
+	s := newServer(t, h, "dev_box")
+	h.allow("*", "*")
+	mac := newLaptop(t, h, "dev_mac", s)
+	clock := fakes.NewClock(time.Now().Truncate(time.Millisecond))
+	h.now, mac.Now = clock.Now, func() time.Time { return clock.Now().Add(-time.Hour) } // its own clock is an hour late
+	mac.API = slowLaptop{from{h, "dev_mac"}, clock}
+	mac.edited(t, 2*time.Hour, "A=s3cret-1\n")
+	st, err := os.Stat(filepath.Join(mac.space, "shop/.env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := st.ModTime().Add(time.Hour - 5*time.Second).UnixMilli()
+	if got := mac.send(t, "shop").outcome(t, "dev_box"); got != Sent || h.edited[fileRef("shop", ".env")] != want {
+		t.Fatalf("%s, edited %d, want %d", got, h.edited[fileRef("shop", ".env")], want)
+	}
+	if err := os.Remove(filepath.Join(mac.Dir, "state/values.json")); err != nil {
+		t.Fatal(err)
+	}
+	mac.API = from{h, "dev_mac"}
+	if got := mac.send(t, "shop").outcome(t, "dev_box"); got != Other || h.version("dev_box") != 1 {
+		t.Fatalf("the same edit again: %s with version %d", got, h.version("dev_box"))
 	}
 }
 

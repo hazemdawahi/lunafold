@@ -260,6 +260,7 @@ type look struct {
 	seen    seen
 	saved   []byte
 	view    contract.ValuesView
+	heard   int64 // when view came, by this computer's clock
 	devices []contract.Device
 	pins    pins
 }
@@ -309,9 +310,12 @@ func (l *look) now() int64 {
 // found for the first time and is younger than what the router has of it from another computer, as a new laptop's copy of
 // .env.example.
 func (l *look) edited(ref contract.ValuesFileRef) int64 {
-	s, now := l.seen.file(ref), l.c.Now().UnixMilli()
-	s.Edited = min(s.Edited, now) // the clock was put back since
-	at := s.Edited - now + l.now()
+	s := l.seen.file(ref)
+	s.Edited = min(s.Edited, l.c.Now().UnixMilli()) // the clock was put back since
+	at := s.Edited
+	if l.view.Now != nil {
+		at += *l.view.Now - l.heard
+	}
 	if s.New {
 		s.New = false
 		own := func(by string) bool { return by == l.c.DeviceID && l.seen.sent(ref) }
@@ -340,6 +344,7 @@ func (l *look) ask(ctx context.Context) (err error) {
 	} else if err != nil {
 		return err
 	}
+	l.heard = c.Now().UnixMilli()
 	if l.devices, err = c.API.Devices(ctx); err != nil {
 		return err
 	}
@@ -602,6 +607,9 @@ func (c *Computer) sendFile(ctx context.Context, s *seen, view contract.ValuesVi
 				at := held.At
 				if held.Edited != nil {
 					at = *held.Edited
+				}
+				if held.By == c.DeviceID {
+					at += contract.ValuesLookIntervalMs // with no record: the same edit can have a slightly later time now
 				}
 				if !own && edited <= at {
 					out[d.DeviceID] = Other

@@ -217,7 +217,8 @@ Two computers can each have their own file for one project, since these files ne
 whichever computer looks first or was away in between.** A computer remembers (`~/.lunafold/state/values.json`) the
 SHA-256 of each file's text and when the file got it, `edited`: the file's own time, but now when that time is ahead of
 the clock, or when another text came with an older time than the one before it (`mv .env.new .env`). It compares and
-sends that time by the router's clock (`now` of `ValuesView`), since a computer's own can be wrong. For each file and
+sends that time by the router's clock (`now` of `ValuesView`, against its own at the moment when that answer came), since
+a computer's own can be wrong. For each file and
 machine it remembers the version it last sent or saw, the machine's key then, and the SHA-256 of the text it sent. With
 what `GET /v1/values` says:
 
@@ -230,7 +231,9 @@ what `GET /v1/values` says:
 
 **Its own** is a copy with its device id of which it remembers the text that it sent. One with its id that it has no
 record of counts as another computer's (D-940): after a recovery a computer has the id of the first one (auth.md §6), and
-what that one sent may be newer than the file here. The same holds when `state/values.json` was lost.
+what that one sent may be newer than the file here. The same holds when `state/values.json` was lost. A computer knows the
+router's clock by its answers alone, so one edit that it sends again can have a slightly later time: over a copy with its
+own id only an edit counts that is more than `valuesLookIntervalMs` later.
 
 A file that a computer finds for the first time, whose own time is later than what the router has of it from another
 computer, has `edited: 0`: a new laptop often makes its `.env` from `.env.example`. It gives way to every other copy until
