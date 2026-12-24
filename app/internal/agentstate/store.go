@@ -20,6 +20,8 @@ type fileRec struct {
 	ContentID  string `json:"cid"` // logical content id of that version
 	LocalSize  int64  `json:"ls"`  // below 0: config_joined.go
 	LocalMtime int64  `json:"lm"`  // ns
+	// LocalCtime is set for a laptop's config file: when the disk last changed it (configDeletes).
+	LocalCtime int64 `json:"lc,omitempty"` // ns
 	// Checked: on the laptop, the config filters (state.md §13.5) passed for LocalSize and LocalMtime,
 	// so an unchanged file is not read again for them.
 	Checked bool `json:"fc,omitempty"`
@@ -93,10 +95,12 @@ type persisted struct {
 	Skipped     map[string]*skipRec `json:"skipped,omitempty"`
 	SkippedHash string              `json:"skippedHash,omitempty"`
 	// ManifestHash is the hash of the tool list last committed to tooling/manifest.json, without its
-	// generatedAt; ConfigDir identifies the config dir the laptop's config records were made in; Since is
+	// generatedAt; ConfigDir and ConfigVolume are the two words of the identity of the config dir the
+	// laptop's config records were made in (a version from before D-710 knows the first one); Since is
 	// the seq this state began at: an entry up to it may be another laptop's under this device's id.
 	ManifestHash string `json:"manifestHash,omitempty"`
 	ConfigDir    string `json:"configDir,omitempty"`
+	ConfigVolume string `json:"configVolume,omitempty"`
 	Since        int64  `json:"since,omitempty"`
 	// LostTo is the laptop from before D-390 that last deleted a setup file this one has, NextResend when
 	// such files are sent again (ms).

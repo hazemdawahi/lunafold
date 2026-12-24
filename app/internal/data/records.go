@@ -329,7 +329,7 @@ func (l *Layer) InTree(spaceID, identity string) (bool, error) {
 		return nil
 	})
 	switch {
-	case string(was) == identity:
+	case lfsync.SameTree(string(was), identity, l.db.Path()):
 		return true, nil
 	case was != nil && len(l.sets[spaceID]) > 0:
 		return false, nil

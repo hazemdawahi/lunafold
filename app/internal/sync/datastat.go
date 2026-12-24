@@ -3,7 +3,6 @@
 package sync
 
 import (
-	"encoding/json"
 	"os"
 
 	"golang.org/x/sys/unix"
@@ -42,15 +41,8 @@ func ownDataStat(fd int, p string) (contract.DataStat, error) {
 	return d.stat, nil
 }
 
-// dataTree names the tree of a space's folder (state.md §9), by the volume it is on where the disk's number does not last.
+// dataTree names the tree of a space's folder for SameTree.
 func (l *localFS) dataTree() (string, error) {
 	id, err := l.identity()
-	if err != nil {
-		return "", err
-	}
-	if v := volumeID(l.fd); v != "" {
-		id.Fsid = v
-	}
-	b, err := json.Marshal(id)
-	return string(b), err
+	return id.lasting().String(), err
 }

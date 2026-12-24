@@ -3746,6 +3746,77 @@ Not seen here: a sign-in at Cloudflare itself, and how few permissions setup cou
   `claude` for as long as it runs. Cost: a program that the owner has only in a project is not found. Source: config.md
   §7; npm's `@npmcli/run-script/lib/set-path.js`; https://docs.npmjs.com/cli/v11/commands/npx.
 
+## 71. The same folder after a restart (2026-12-22)
+
+Inputs: what small disks of their own say about a folder before and after they come back under another number, and what
+they hold when they are pulled: APFS, HFS+, exFAT and FAT images on macOS 27, and XFS, ext4, Btrfs, exFAT, FAT and an
+overlay on XFS on loop devices under Linux 7.0. The file sync ran on the images with APFS, on XFS, ext4 and Btrfs, and
+in the overlay. Before: the owner changes a file and deletes another one without a network, or right before he shuts
+his Mac down. macOS gives the disk another number at the next start, so his workspace counted as another folder and
+was filled from the hub again. The old text was back, his own lay in a conflict copy, and the deleted file was back.
+Reviews that waited, held deletes and his own copies of rule files were forgotten, and a skill that he had just
+deleted stayed on every machine.
+
+- **D-710 A folder is known by its inode, its birth time and its volume, and the volume by its own id.** macOS tells
+  that id (`ATTR_VOL_UUID`), and XFS does. Only a volume that tells none is known by its file system id: ext4 and
+  Btrfs make it from the disk's own id, Btrfs from the subvolume's too, so a snapshot at the folder's place is another
+  folder. One function answers for the file sync, a laptop's config dir and big files. Why: on macOS and on XFS the
+  file system id is the number of the disk, which is given anew at a start and when a drive is plugged in. And the
+  same number proves nothing: another drive with the same name got the number of the first one, the top folders of
+  both had the same inode and, after a copy that keeps the times, the same birth, and what the other drive lacked was
+  deleted everywhere. Where the disk tells no birth time the number has to be the same as well, since an inode number
+  alone is given again. Cost: a workspace on a FAT drive or a network volume, or that is the top folder of an exFAT
+  drive, is still filled again after the number changed. Source: state.md §9; getattrlist(2) on macOS; statfs(2),
+  "The f_fsid field"; Linux `fs/xfs/xfs_super.c`, `fs/ext4/super.c` and `fs/btrfs/super.c` (`statfs`),
+  `fs/xfs/libxfs/xfs_fs.h` (`XFS_IOC_FSGEOMETRY_V1`); Apple's `hfs/core/hfs_vfsops.c` (`hfs_mountfs`) and
+  `xnu/bsd/vfs/vfs_subr.c` (`vfs_getnewfsid`).
+- **D-711 A record without a volume's id counts when it lies on the folder's own disk, and old and new versions read
+  each other's records.** A record from before D-710 has no such id, and an update often comes together with a
+  restart. When the file that holds the record is on the same file system as the folder, both came back with that
+  disk, and its number does not matter. The same holds for a container's own layer on XFS under a kernel before 6.6,
+  where the folder has the number of the disk and no id. The id is one more field, and the record keeps the number up
+  to date: a version from before D-710 that starts again compares what it knows. The folder is recorded when it is
+  opened for the first time, not when its first copy is over. Why: otherwise every Mac would lose its changes once more
+  with the update itself. And the records of a copy that was cut named no folder: when another one was at that place at
+  the next start, such as a server's folder that had moved, what that one lacked was deleted on every machine. Cost: a
+  workspace on another disk than Lunafold's records, such as an external drive, is filled again one last time when its
+  number changed around the update. Source: state.md §9; README.md §2; Linux Documentation/filesystems/overlayfs.rst,
+  "UUID and fsid", and `fs/overlayfs/super.c` (`ovl_statfs`).
+- **D-712 What a disk forgot, or what is away with its drive, was deleted by nobody.** A record keeps the `ctime` of its
+  path. When a path is not as recorded, and neither its entry nor the folder it lies in was changed since, the disk went
+  back to an older state: the folder is filled from the hub like any other. A file with the recorded time and a shorter
+  text lost the rest, which says the same. A record also says whether its path lay on a drive or volume that is mounted
+  inside the folder. While that one is away, nothing on it is deleted and nothing else is held up. A file that is
+  another one when its drive is back counts as new, since the hub's can be newer. And a scan says nothing when a drive
+  came or went while it looked, or when the disk could not say what is at a recorded path, as a damaged one and one that
+  was just pulled. Why: a drive that is pulled, and a computer that loses its power, forget what they had only in
+  memory, and the file sync sends a change after `fileSyncDebounceMs`. Here APFS held new files back for up to 12 s, XFS
+  and Btrfs for 25 s, and ext4 had them after 6 s with their time and 0 bytes. When such a disk came back, these files
+  were deleted on every machine, and last week's text went over today's, on Linux also with the records on the same
+  disk, since they are flushed and the files are not. Before D-710 the drive's new number could hide that. A disk image
+  from a backup, a copy made with `dd` and a volume that was set back to a snapshot have the id, the inode and the birth
+  of the newer one: they are the same case. An older project that its owner moves into place is not: the folder above it
+  has a new time. That time may be the recorded one, since a rename gives a file and its folder the same. And a path
+  that is as recorded says nothing, whatever its time is: APFS wrote the time of a rename 2 to 10 s after the rename, so
+  a power cut left the right file with the time before it. The system's list of mounts tells what is a drive, and the
+  number of the disk does not: an overlay and a Btrfs subvolume have several, and a Docker volume can lie on the
+  folder's own disk. An `autofs` entry is none: it is there also while the disk it stands for is not. In a laptop's
+  config dir a single file that the disk lost counts as evicted, like all of them when the folder was wiped (D-392).
+  Cost: what the disk has of an older text, and what was not sent yet, stays beside the hub's version as a conflict
+  copy, a file that was deleted right before is back, and reviews that waited are forgotten, as in any other folder; one
+  look at every recorded path when the root is opened (0.2 s for 100,000 here), and 30 bytes for each. It is not seen
+  when something else changed in the folder of a lost file before the file sync looks and no other path tells of the
+  loss, or when an older text got a later time since, as from `chown -R`. A record from before the update does not say
+  that its path is on a drive, and another drive at the same place counts as the first one. What another machine changes
+  while a drive is away is written where the drive was, and the drive's own text is a conflict copy when it is back. A
+  pulled exFAT drive was in the list of mounts for 0.4 s more and gave only errors. A disk that cannot show a file holds
+  back all changes of its workspace, as a folder that cannot be read always did. Git, rsync, tar, copies that keep the
+  times and moves of older files never looked like a loss here on APFS, HFS+, XFS, ext4, Btrfs and the overlay. FAT and
+  exFAT keep only the file's own time, which such a tool sets back: that can cost a fill that was not needed. So can a
+  clock that was ahead, and on FAT and HFS+ two saves within 2 s, the second one shorter. Source: state.md §5.4 (D-323),
+  §9 and §13.7; inode(7), "Last status change timestamp (ctime)"; utimensat(2); POSIX, Base Definitions, "File Times
+  Update"; Linux Documentation/admin-guide/ext4.rst, `auto_da_alloc`; proc_pid_mountinfo(5); getfsstat(2) on macOS.
+
 ## 81. First copies: what goes up, and without which values (2026-12-23)
 
 - **D-812 An old conversation goes up without what looks like a key.** `ReplaceKeys` (one line of a transcript) and

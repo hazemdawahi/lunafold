@@ -185,7 +185,8 @@ func (v *view) load(tree string) error {
 			return nil
 		}
 		was := b.Get(keyTree)
-		if v.fresh, v.other = string(was) != tree, was != nil && string(was) != tree; v.other {
+		v.fresh = was == nil || !lfsync.SameTree(string(was), tree, v.l.db.Path())
+		if v.other = v.fresh && was != nil; v.other {
 			v.steps = nil // they were of the old tree, and none begins in this one before the look is over (InTree)
 		}
 		if err := b.Bucket([]byte("copies")).ForEach(func(k, c []byte) error {

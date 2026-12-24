@@ -42,8 +42,8 @@ func (e *engine) takeBack(ctx context.Context, out *scanOut) error {
 				continue // it stays on this laptop (a secret in it)
 			}
 			seen.contentID = it.digest.ContentID
-		} else if st, err := e.lstatPath(parentOf(parentOf(p))); err != nil || st.Kind != kindDir {
-			continue // the project itself is gone or has moved: that is no word about a rule
+		} else if st, err := e.lstatPath(parentOf(parentOf(p))); err != nil || st.Kind != kindDir || e.away(p, rec.Local) {
+			continue // the project itself is gone or has moved, or its drive is away: that is no word about a rule
 		}
 		if e.onlyAdds[p] == seen {
 			continue

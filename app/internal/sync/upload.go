@@ -28,6 +28,10 @@ func (e *engine) scanAndUpload(ctx context.Context, full bool, dirty []string, k
 	if err != nil {
 		return err
 	}
+	if _, mounts := e.lookMounts(); e.fs.stale() || !slices.Equal(mounts, e.mounts) {
+		e.fullDue = true
+		return errRootMissing // a drive went or came while the scan looked: what it did not find is not deleted
+	}
 	if out.full && out.rootSeen && out.rootLen == 0 && e.meta.HadFiles && !e.forceGuard {
 		e.rootIssue = "empty"
 		return errRootMissing

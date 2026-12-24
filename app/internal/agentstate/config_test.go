@@ -114,6 +114,7 @@ func TestConfigAndSharedClasses(t *testing.T) {
 	}
 
 	// laptop deletes propagate for config and memory; the machine never uploads config
+	later(t)
 	if err := os.Remove(filepath.Join(lap.cfg, "CLAUDE.md")); err != nil {
 		t.Fatal(err)
 	}
@@ -196,6 +197,7 @@ func TestConfigSyncLeavesALoginAlone(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(mac.cfg, "CLAUDE.md")); err != nil {
 		t.Fatalf("the pass brought nothing: %v", err)
 	}
+	later(t)
 	if err := os.Remove(filepath.Join(lap.cfg, "CLAUDE.md")); err != nil {
 		t.Fatal(err)
 	}

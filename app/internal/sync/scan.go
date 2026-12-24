@@ -276,6 +276,9 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 			continue
 		}
 		st, err := statAt(fd, de.name)
+		if err != nil && e.recs[p].observed() {
+			return err // a damaged disk, or a drive that was just pulled: nobody deleted the file
+		}
 		if err != nil || st.Kind == kindNone || st.Kind == kindOther {
 			continue
 		}

@@ -38,6 +38,10 @@ type localStat struct {
 	Ino     uint64
 	Dev     uint64
 	Mode    uint32
+	// CtimeNs is when the disk last changed the entry (engine.older). A record from before D-712 has none.
+	CtimeNs int64 `json:",omitempty"`
+	// Mounted: it lay on another disk or volume than the root, one that is mounted inside it (engine.away). Only a record says it.
+	Mounted bool `json:",omitempty"`
 }
 
 func (s localStat) exec() bool { return s.Kind == kindFile && s.Mode&0o111 != 0 }
@@ -366,7 +370,8 @@ func statAt(dirfd int, name string) (localStat, error) {
 }
 
 func toLocalStat(st *unix.Stat_t) localStat {
-	s := localStat{Size: st.Size, Ino: st.Ino, Dev: uint64(st.Dev), Mode: uint32(st.Mode) & 0o7777, MtimeNs: mtimeNs(st)}
+	s := localStat{Size: st.Size, Ino: st.Ino, Dev: uint64(st.Dev), Mode: uint32(st.Mode) & 0o7777, MtimeNs: mtimeNs(st),
+		CtimeNs: st.Ctim.Nano()}
 	switch st.Mode & unix.S_IFMT {
 	case unix.S_IFREG:
 		s.Kind = kindFile
@@ -704,7 +709,7 @@ func (l *localFS) rename(from, to string) error {
 		return err
 	}
 	defer unix.Close(tfd)
-	if err := renameNoReplace(ffd, baseOf(from), tfd, baseOf(to)); err != nil {
+	if err := renameFresh(ffd, baseOf(from), tfd, baseOf(to)); err != nil {
 		return &os.PathError{Op: "rename", Path: from, Err: err}
 	}
 	l.changed("remove", from)
@@ -761,14 +766,17 @@ func readDirNames(dirfd int) ([]string, error) {
 }
 
 // treeID identifies a space root's tree (state.md §9, CR-1): filesystem id, root inode, root
-// birth time.
+// birth time and the volume's own id. Two of them are compared with treeID.same.
 type treeID struct {
 	Fsid  string `json:"fsid"`
 	Ino   uint64 `json:"ino"`
 	Birth int64  `json:"birth"`
+	// Volume is "" when the volume tells none, and in a record from before D-710.
+	Volume string `json:"volume,omitempty"`
 }
 
 func (l *localFS) identity() (treeID, error) {
+	volume := volumeID(l.fd) // before the calls that fail once a drive is pulled: "" means that it has none
 	var sfs unix.Statfs_t
 	if err := unix.Fstatfs(l.fd, &sfs); err != nil {
 		return treeID{}, err
@@ -777,8 +785,11 @@ func (l *localFS) identity() (treeID, error) {
 	if err := unix.Fstat(l.fd, &st); err != nil {
 		return treeID{}, err
 	}
-	return treeID{Fsid: fmt.Sprintf("%x:%x", uint32(sfs.Fsid.Val[0]), uint32(sfs.Fsid.Val[1])), Ino: st.Ino,
-		Birth: birthNs(l.fd, &st)}, nil
+	return treeID{Fsid: fsid(&sfs), Ino: st.Ino, Birth: birthNs(l.fd, &st), Volume: volume}, nil
+}
+
+func fsid(sfs *unix.Statfs_t) string {
+	return fmt.Sprintf("%x:%x", uint32(sfs.Fsid.Val[0]), uint32(sfs.Fsid.Val[1]))
 }
 
 // freeBytes is the space available to the user on the root's filesystem.

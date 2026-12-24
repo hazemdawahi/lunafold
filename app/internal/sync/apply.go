@@ -706,6 +706,7 @@ func (e *engine) needsReview(ctx context.Context, it applyItem, kind contract.En
 // recordEntry stores a remote entry together with the local stat that now matches it.
 func (e *engine) recordEntry(p string, en *contract.Entry, st localStat, name string) {
 	r := &record{Local: st}
+	r.Local.Mounted = underAny(p, e.mounts)
 	r.setRemote(en)
 	if name != p {
 		r.LocalName = name

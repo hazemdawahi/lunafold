@@ -473,6 +473,23 @@ func TestAWipedFolderTakesNoRuleBack(t *testing.T) {
 	}
 }
 
+// A power cut can take a file from the disk that was written a moment before it: nobody removed that one (state.md §9).
+func TestAFileThatTheDiskForgotTakesNoRuleBack(t *testing.T) {
+	p := newPermPair(t)
+	p.lap.writeConfig(t, map[string]string{"CLAUDE.md": "be brief\n", "settings.json": allowText("Bash(ls)")})
+	p.pass(t)
+	if err := os.Remove(p.lap.settingsPath()); err != nil {
+		t.Fatal(err)
+	}
+	p.lap.editState(t, func(st map[string]any) { // no program can set back when a disk changed something, so the record is later
+		st["files"].(map[string]any)["config/settings.json"].(map[string]any)["lc"] = time.Now().Add(time.Hour).UnixNano()
+	})
+	p.passes(t, 3)
+	if got := p.mac.allowed(t); !slices.Equal(got, []string{"Bash(ls)"}) {
+		t.Errorf("allow = %v", got)
+	}
+}
+
 // The last rule of claude.json goes like that of the settings, and the MCP servers in it stay.
 func TestTheLastRuleOfAProjectGoesOnTheServer(t *testing.T) {
 	for name, rest := range map[string]string{"an empty list": `{"projects":{"DIR":{"allowedTools":[]}}}`, "no project": `{"projects":{}}`, "no projects": `{"numStartups":3}`} {

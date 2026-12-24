@@ -788,8 +788,8 @@ suddenly empty (state `paused_root_missing`; no confirmation possible: the owner
 `lunafold sync rescan`). When one scan batch would delete more than the threshold, it sends the commit with
 `options.clientGuard: {reason: "batch_threshold"}`.
 
-**Tree identity (CR-1)**: a device's sync database records, for each space root, a tree identity (filesystem id, root
-inode, root birth time) taken when the device first materialized or adopted the root, and for each path whether it was
+**Tree identity (CR-1)**: a device's sync database records, for each space root, a tree identity (root inode, birth
+time and volume) taken when the device first opens the root, before it writes there, and for each path whether it was
 observed on disk under that identity. A device infers a delete only for a path it has observed on disk under the current
 tree identity. When the identity differs (root replaced, restored from a backup, a Fly start that could not mount its
 trees (machine.md §1.3), a re-created container, a machine's space folder that moved, D-337), the device discards its
@@ -799,6 +799,42 @@ done the space's applied seq is 0, so `WaitApplied` and a new holder's A2 wait f
 runner scans a space for local changes only after the initial materialization of that space has reached the index head
 it read at start (machine.md §1.3). **Suddenly empty** = the previous scan saw at least one tracked file and the root now
 has no entries.
+
+**The same folder (D-710, D-711)**: a root is the recorded one when its inode, its birth time and its volume are. One of
+these says that the volume is the same:
+
+- its own id is the recorded one. macOS tells the id of a volume (`ATTR_VOL_UUID`), and on Linux XFS does;
+- no id of its own was recorded, and its file system id (statfs(2)) is the recorded one. ext4 and Btrfs make that from
+  the disk's own id. Elsewhere it is a number, and a restart or a drive that is plugged in again can change it;
+- no id of its own was recorded, and the record itself lies on the root's file system, which came back with both.
+
+Another id of the volume's own is always another volume. Where the disk tells no birth times (0), the file system id has
+to be the recorded one in every case. The record keeps the file system id up to date, since a version from before D-710
+compares nothing else of the volume. Records beside which no identity is kept are of no known folder, and are discarded
+too. One rule serves the config dir of a laptop (§13.7) and big files (data.md §4.3) as well.
+
+**An older state of the same folder (D-712)** is another folder too: a drive that was pulled forgets what it had only in
+memory, and an older copy of a whole disk has that disk's id. The record of a path keeps the entry's `ctime`, when the
+disk last changed it. Whatever somebody does at a path gives a later time to the entry or to the folder it lies in. An
+entry that is still as recorded (§8.1; a folder: that it is one) lost nothing, whatever its `ctime` says. The disk went
+back when one that is not has no later time:
+
+- the entry is there with the recorded inode, and its time is before the recorded one;
+- it is missing, or another one with an older time is there, and the time of its folder is not after the recorded one.
+  When that folder is itself missing or another one than recorded, the folder above it counts, up to the root;
+- it is a file with the recorded time and a shorter text: the rest never reached the disk.
+
+The file sync asks every record this each time it opens the root. One from before D-712 has no time and says nothing. It
+gets the time at the first start that finds its entry as recorded.
+
+**A drive or volume that is mounted inside the root (D-712)** takes nothing with it. A record says whether its entry lay
+on one, from the system's list of mounts. When that is not so any more, the drive is away, or one covers the entry now:
+the entry is out of sight and not deleted, and its times say nothing. When the drive is back, an entry that is as
+recorded is known. One that is not is new here, without a base: what the hub has can be newer (§8.1).
+
+**A scan that did not see everything (D-712)** says nothing, and the device looks again: the root was replaced or a
+drive was mounted or unmounted inside it before the scan was over, or a recorded entry is neither there nor missing (its
+folder or drive gave an error).
 
 **Threshold**: deletes counted = `file` + `symlink` entries that no longer exist at their path, summed over a sliding
 window of `massDeleteWindowMs` per (namespace, principal) including the commit being evaluated (CR-11): recursive
@@ -963,10 +999,11 @@ it, and the machine goes on by its version. So:
 - **On the laptop.** Its copy goes over the machine's version when it lacks a rule that the version it had before has
   (the one it last sent, took or accepted). That is a commit of its own, whose message names that version, as in
   `permission removed, was version 123`, and the review is over. A copy that is gone has no rules, as long as the folder
-  that held `.claude/` is still there. A copy that only adds something waits, and one that would stay on the laptop
-  (§10.3) stays. When the machine was a moment earlier (`409 conflict`), its version waits for review and the laptop's
-  file stays as it is, without a conflict copy (§8), and the same holds from there. An accept looks at the laptop's copy
-  first, so it brings back no rule that was taken back a moment ago.
+  that held `.claude/` is still there and the drive that the copy was on is not away (§9). A copy that only adds
+  something waits, and one that would stay on the laptop (§10.3) stays. When the machine was a moment earlier
+  (`409 conflict`), its version waits for review and the laptop's file stays as it is, without a conflict copy (§8), and
+  the same holds from there. An accept looks at the laptop's copy first, so it brings back no rule that was taken back a
+  moment ago.
 - **On the machine.** It takes a laptop's version over a machine's and looks at the first version since its own that no
   machine wrote (§7.1). When that one carries the message, the machine joins what it has with the laptop's version,
   three ways as in §14.6, with the named version as the base: what was added on the machine itself comes back. It
@@ -1354,7 +1391,7 @@ receives the class: what another laptop stored is not written to this one's disk
     in it has the size and modification time of its record (`claude.json` does not count: it can outlive a removal of
     `<cfg>/*`). What is gone with it counts as evicted: it is not deleted from storage, also not after Claude has
     filled the folder again. The wait is there because removing a big folder takes a while, and a pass can see the
-    middle of it.
+    middle of it. A single file that is gone counts as evicted too when the disk lost it (§9, D-712).
   - **Files that Claude makes again** by itself, `config/settings.json`, `config/claude.json` and the two plugin lists,
     are never deleted: a machine would lose with them what Claude keeps in its own copy. A `settings.json` or
     `claude.json` without any value in it (only empty objects and lists) counts as missing, unless the file is as its
@@ -1363,7 +1400,7 @@ receives the class: what another laptop stored is not written to this one's disk
   - **Their rules go all the same (D-906).** While one of these two is missing, Claude asks on that laptop before
     everything. When that has lasted `fileSyncDebounceMs`, the laptop sends its own stored version again without the
     rules (§14.6); the rest of it stays stored. For a file that is no JSON it leaves out only what allows, and what asks
-    or refuses stays. A wiped config dir takes nothing back.
+    or refuses stays. A wiped config dir takes nothing back, and neither does a file that the disk lost (§9).
   - **No half is left.** A file of a skill is deleted only while every stored file of that skill's folder is the
     laptop's own. A file of a plugin folder is deleted only while the stored list that names it is the laptop's own and
     on its disk: `installed_plugins.json` for `cache/`, `known_marketplaces.json` for `marketplaces/`. The machines use

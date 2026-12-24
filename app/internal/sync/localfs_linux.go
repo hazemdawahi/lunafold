@@ -74,7 +74,7 @@ func mountsBelow(dir string) []volume {
 			continue
 		}
 		rel, ok := strings.CutPrefix(mountUnescape.Replace(f[4]), dir+"/")
-		if !ok || rel == "" {
+		if !ok || rel == "" || f[i+1] == "autofs" { // that one is there also while the disk it stands for is not
 			continue
 		}
 		out = append(out, volume{dir: rel, fold: slices.Contains(foldingTypes, f[i+1])})

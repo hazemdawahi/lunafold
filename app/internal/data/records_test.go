@@ -3,6 +3,7 @@ package data
 import (
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -234,6 +235,31 @@ func TestRecordsInTree(t *testing.T) {
 	if ok, err := d.layer.InTree("spc_other", "another"); !ok || err != nil {
 		t.Errorf("another workspace: %v, %v", ok, err)
 	}
+}
+
+// A disk that has no id of its own can have another number after a restart. The records lie on it too, so they are still about its
+// folder (state.md §9).
+func TestRecordsAfterTheDiskGotAnotherNumber(t *testing.T) {
+	d := newLaptop(t)
+	d.big("data/a.bin", 2*mib)
+	d.big("data/b.bin", 2*mib)
+	d.sync()
+	d.remove("data/b.bin")
+	tree, err := d.tree.Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if number, rest, _ := strings.Cut(tree, ":"); number != "" { // else the volume has an id, and the words have no number
+		_, rest, _ = strings.Cut(rest, ":")
+		if err := d.layer.change(testSpace, func(r *records) error { return r.space.Put(keyTree, []byte("1:2:"+rest)) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.restart()
+	if ok, err := d.layer.InTree(testSpace, tree); err != nil || !ok {
+		t.Errorf("the records are about another folder: %v", err)
+	}
+	d.said("after the restart", d.settled(), "delete data/b.bin 1")
 }
 
 // Two processes never use the records at once. Steps that belong together begin in one change, or a crash between them would show a

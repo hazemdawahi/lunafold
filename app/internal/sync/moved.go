@@ -227,7 +227,7 @@ func (e *engine) findMoved(out *scanOut) {
 // build does that all day. Nor does one that this process made for what other devices wrote in it after it was gone here.
 func (e *engine) replaced(out *scanOut, q string, at map[uint64]string) bool {
 	it, before := out.items[q], e.recs[q]
-	if it.st.Kind != kindDir || !before.observed() {
+	if it.st.Kind != kindDir || !before.observed() || e.away(q, before.Local) { // a drive came or went: neither is another one
 		return false
 	}
 	if f := e.former[q].record; before.Local.Ino == it.st.Ino && f != nil && f.Version == before.Version {

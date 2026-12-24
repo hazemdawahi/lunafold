@@ -215,6 +215,32 @@ func TestARulesFileIsRemoved(t *testing.T) {
 	}
 }
 
+// A project on a drive: the drive goes while a machine's version of its settings file waits for review. The folder under the
+// drive has no such file, and that takes no rule back. On the drive, when it is there again, he takes one back as anywhere.
+func TestADriveThatGoesTakesNoRuleBack(t *testing.T) {
+	c, l, m := shop(t)
+	drive := newInsideDrive(l, "shop", true)
+	l.flush() // the records say now that it is on a drive
+	m.write(shopRules, allowing(ls, rm, npm))
+	m.flush()
+	l.apply()
+	for range 2 {
+		l.held(1)
+		drive.now(func(*engine) { drive.swap() })
+		l.flush()
+	}
+	l.held(1)
+	if got := c.takenBack(); slices.Contains(got, true) {
+		t.Errorf("a drive that went took a rule back: %v", got)
+	}
+	m.apply()
+	m.mustRead(shopRules, allowing(ls, rm, npm))
+	l.write(shopRules, allowing(ls))
+	l.flush()
+	m.apply()
+	m.mustRead(shopRules, allowing(ls, npm))
+}
+
 // What the laptop only adds waits for the review, as every change of a protected file, and costs one read of the version
 // before, not one a scan. After a rule is taken back all of the laptop's file goes.
 func TestARuleThatIsOnlyAddedWaits(t *testing.T) {

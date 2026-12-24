@@ -163,6 +163,13 @@ func (e *engine) diff(out *scanOut) []change {
 			continue
 		}
 		rec := e.recs[p]
+		if it.st.Mounted = underAny(p, e.mounts); rec.observed() && e.away(p, rec.Local) {
+			if unchanged(it.st, rec.Local) {
+				e.adopt(p, it) // the recorded one: the drive came while it was written, or its folder is a volume now
+			} else if !sameContent(it, rec) {
+				rec = nil // it came into sight with its drive: the version recorded here is another file, and can be a newer one
+			}
+		}
 		kind := entryKindOf(it.st.Kind)
 		if rec.left() {
 			if it.st.Kind == kindDir && it.st.Ino == rec.Local.Ino {
@@ -259,6 +266,9 @@ func (e *engine) diff(out *scanOut) []change {
 			r := *rec
 			r.Local = localStat{}
 			e.setRec(p, &r)
+			continue
+		}
+		if e.away(p, rec.Local) {
 			continue
 		}
 		if pruned[p] {

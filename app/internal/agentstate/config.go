@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
 // The shared class syncs both ways with CAS and conflict copies; the config class goes from the
@@ -583,7 +584,7 @@ func (s *Sync) configPut(f contract.StateFile) (*put, []contract.Redaction, *con
 		// a file as it was shows that the config dir was not wiped (~/.claude.json is not always in it)
 		s.cfgHeld = s.cfgHeld || strings.HasPrefix(lp, "config/") && lp != "config/claude.json"
 		if !f.Tokenize || s.rewritten[lp] {
-			rec.Checked = checked
+			rec.Checked, rec.LocalCtime = checked, lfsync.Ctime(info)
 			return nil, s.st.Redact[lp], nil, nil
 		}
 		// once after a start its shared form is made again: this build may drop more from it than the last (state.md §14)
@@ -622,7 +623,7 @@ func (s *Sync) configPut(f contract.StateFile) (*put, []contract.Redaction, *con
 	}
 	record := func(e *contract.Entry) {
 		nr := &fileRec{DevicePath: f.DevicePath, ContentID: ch.ContentID, LocalSize: info.Size(),
-			LocalMtime: info.ModTime().UnixNano(), Checked: checked}
+			LocalMtime: info.ModTime().UnixNano(), LocalCtime: lfsync.Ctime(info), Checked: checked}
 		if e != nil {
 			nr.Version = e.Version
 		}

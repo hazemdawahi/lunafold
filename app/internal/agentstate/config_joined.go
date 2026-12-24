@@ -95,8 +95,8 @@ func (s *Sync) joinedPut(ctx context.Context, lp string) (*put, []contract.Redac
 	if stored && rec.ContentID == e.ContentID && rec.LocalSize < 0 && rec.LocalSize >= mark {
 		return nil, red, err // the stored version is without them
 	}
-	if s.wiped() {
-		rec.DevicePath = "" // gone with the whole folder: nothing was taken back (configDeletes)
+	if s.wiped() || s.gone(lp) && s.lost(lp, rec) {
+		rec.DevicePath = "" // gone with the whole folder, or the disk forgot it: nothing was taken back (configDeletes)
 		delete(s.noRules, lp)
 		return nil, red, err
 	}
@@ -136,7 +136,7 @@ func (s *Sync) joinedPut(ctx context.Context, lp string) (*put, []contract.Redac
 // the files that they name beside the joined ones: what is gone then was not taken back.
 func (s *Sync) wiped() bool {
 	dir, err := s.configDir()
-	if errors.Is(err, fs.ErrNotExist) || err == nil && dir != s.st.ConfigDir {
+	if errors.Is(err, fs.ErrNotExist) || err == nil && !s.sameConfigDir(dir) {
 		return true
 	}
 	others := false

@@ -121,6 +121,7 @@ type engine struct {
 	nestedFold bool
 	nestedWide bool
 	volumes    func(root string) []volume
+	mounts     []string // their space paths, as this step found them (away)
 
 	downloaded atomic.Int64
 

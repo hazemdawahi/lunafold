@@ -143,6 +143,7 @@ func (c *computer) reinstall(t *testing.T, id string) {
 
 func (d *device) remove(t *testing.T, rel string) {
 	t.Helper()
+	later(t)
 	if err := os.RemoveAll(filepath.Join(d.cfg, filepath.FromSlash(rel))); err != nil {
 		t.Fatal(err)
 	}
@@ -402,9 +403,9 @@ func TestADeletedFileIsDeletedAtTheHub(t *testing.T) {
 }
 
 // editState changes the saved state of a computer whose daemon is stopped, and starts it.
-func (c *computer) editState(t *testing.T, edit func(st map[string]any)) {
+func (d *device) editState(t *testing.T, edit func(st map[string]any)) {
 	t.Helper()
-	p := filepath.Join(c.state, "agentstate", "state.json")
+	p := filepath.Join(d.state, "agentstate", "state.json")
 	raw, err := os.ReadFile(p)
 	if err != nil {
 		t.Fatal(err)
@@ -420,7 +421,7 @@ func (c *computer) editState(t *testing.T, edit func(st map[string]any)) {
 		t.Fatal(err)
 	}
 	writeFile(t, p, string(raw))
-	c.restart(t)
+	d.restart(t)
 }
 
 // A computer deletes only what it had itself, in the folder it had it in.

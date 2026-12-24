@@ -207,15 +207,15 @@ func (s *Sync) spendCommit(now time.Time) {
 // configDeletes are the deletes of this laptop's own stored entries whose file has been gone from its disk for
 // deleteWait, or is one the config filters skip. A config dir that is missing, was replaced or holds no file as this
 // laptop recorded it was wiped: what is gone with it is never deleted, it counts as evicted (its record keeps no device
-// path).
+// path). So does a file that the disk lost.
 func (s *Sync) configDeletes(listed, skipped map[string]bool) []put {
 	dir, err := s.configDir()
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil // it cannot be opened: nothing is known to be gone
 	}
-	wiped := err != nil || !s.cfgHeld || s.st.ConfigDir != dir
+	wiped := err != nil || !s.cfgHeld || !s.sameConfigDir(dir)
 	if err == nil {
-		s.st.ConfigDir = dir
+		s.st.ConfigDir, s.st.ConfigVolume, _ = strings.Cut(dir, " ")
 	}
 	del, gone, now := map[string]bool{}, map[string]time.Time{}, s.clock.Now()
 	var folded map[string]bool // the listed paths in lower case
@@ -248,6 +248,10 @@ func (s *Sync) configDeletes(listed, skipped map[string]bool) []put {
 		}
 		if gone[lp] = since; now.Sub(since) < s.deleteWait {
 			continue // a config dir that is being removed is gone by then
+		}
+		if s.lost(lp, rec) {
+			rec.DevicePath = ""
+			continue
 		}
 		if e, stored := s.remote[lp]; stored && s.ownConfig(e) && s.whole(lp, listed) {
 			del[lp] = true
@@ -306,6 +310,11 @@ func (s *Sync) configDir() (string, error) {
 	return d.Identity()
 }
 
+// sameConfigDir reports whether dir, as configDir names it, is the one that this laptop's records were made in (state.md §9).
+func (s *Sync) sameConfigDir(dir string) bool {
+	return lfsync.SameTree(s.st.ConfigDir+" "+s.st.ConfigVolume, dir, s.statePath())
+}
+
 // gone reports whether the file of the config path lp is not on this disk: nothing is there, or a folder. A path that
 // cannot be looked at is not gone, and one behind a link raises no warning: nothing is skipped here.
 func (s *Sync) gone(lp string) bool {
@@ -315,4 +324,14 @@ func (s *Sync) gone(lp string) bool {
 		return err
 	})
 	return errors.Is(err, fs.ErrNotExist) || err == nil && info.IsDir()
+}
+
+// lost reports whether the disk forgot the file of the config path lp, recorded as rec, and nobody deleted it: the power was cut
+// right after it was made, or an older copy of the disk is there (state.md §9, D-712).
+func (s *Sync) lost(lp string, rec *fileRec) (lost bool) {
+	_ = s.inRoots(s.devRoots(), s.placeShared(lp), func(d *lfsync.ConfinedDir, rel string) error {
+		lost = d.Lost(rel, rec.LocalCtime)
+		return nil
+	})
+	return lost
 }

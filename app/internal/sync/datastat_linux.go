@@ -4,6 +4,8 @@ package sync
 
 import (
 	"errors"
+	"fmt"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -28,5 +30,16 @@ func dataFileAt(dirfd int, name string, root uint64) (d dataFile, err error) {
 	return newDataFile(&st, birth, x.Attributes&(unix.STATX_ATTR_IMMUTABLE|unix.STATX_ATTR_APPEND) != 0, root), nil
 }
 
-// volumeID: the file system id is a disk's own here.
-func volumeID(int) string { return "" }
+// xfsGeometry is XFS_IOC_FSGEOMETRY_V1 of the kernel's xfs_fs.h. Its answer has 112 bytes, the volume's uuid from byte 64 on.
+const xfsGeometry = 0x80705864
+
+// volumeID names the volume that the folder fd is on, "" when nothing but its file system id does. That is the number of the
+// disk on XFS, which knows a better one. ext4 and Btrfs make it from the disk's own id, Btrfs from the subvolume's too: a
+// folder that came back with a snapshot is on another one.
+func volumeID(fd int) string {
+	var geometry [112]byte
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), xfsGeometry, uintptr(unsafe.Pointer(&geometry))); errno != 0 {
+		return ""
+	}
+	return fmt.Sprintf("%x", geometry[64:80])
+}

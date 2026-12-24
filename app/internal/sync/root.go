@@ -48,11 +48,16 @@ func (e *engine) ensureRoot() error {
 			e.rootIssue = "missing"
 			return errRootMissing
 		}
-		if e.meta.Tree != nil && *e.meta.Tree != id {
-			e.log.Warn("space root replaced; materializing it again", "root", e.root)
+		e.fs = fs
+		_, e.mounts = e.lookMounts()
+		// Records without a tree are of a first copy that was cut, or of a reset that was: nobody knows in which folder.
+		if was := e.meta.Tree; was == nil && len(e.recs) > 0 || was != nil && (!id.same(*was, e.s.store.db.Path()) || e.older()) {
+			e.log.Warn("space root replaced, or back in an older state; materializing it again", "root", e.root)
 			e.resetTree()
 		}
-		e.fs = fs
+		if was := e.meta.Tree; was == nil || *was != id {
+			e.meta.Tree, e.metaDirty = &id, true // before anything is written here, and when the disk has another number now
+		}
 		e.foldFS = detectFold(fs.root)
 		e.foldWide = e.foldFS && volumeType(fs.root) != "apfs"
 		e.upRules.reset()
@@ -98,7 +103,9 @@ type volume struct {
 // volume in a folder both directions' rules ignore is not asked: nothing syncs there.
 func (e *engine) checkVolumes() {
 	fold, wide, at := false, false, ""
-	for _, v := range e.volumes(e.fs.root) {
+	mounted, mounts := e.lookMounts()
+	e.mounts = mounts
+	for _, v := range mounted {
 		if v.probe != nil {
 			if e.rules != nil && e.upRules.decide(v.dir, true).excluded && e.downRules.decide(v.dir, true).excluded {
 				continue
@@ -134,9 +141,6 @@ func (e *engine) closeRoot() {
 // materialized again, so AppliedSeq and WaitApplied do not count the old tree's (a session granted
 // right after a machine's space folder moved waits for the new folder, D-337).
 func (e *engine) resetTree() {
-	if err := e.s.store.resetRecords(e.ns); err != nil {
-		e.log.Error("resetting records", "err", err)
-	}
 	e.mu.Lock()
 	e.applied = 0
 	e.mu.Unlock()
@@ -147,6 +151,10 @@ func (e *engine) resetTree() {
 	e.meta.Materialized, e.meta.Tree, e.meta.HadFiles = false, nil, false
 	e.meta.Reviews, e.meta.ConflictOf, e.meta.OwnRules = nil, nil, nil
 	e.metaDirty = true
+	e.persist() // before the records go: without them the next start would find nothing older, and fill nothing
+	if err := e.s.store.resetRecords(e.ns); err != nil {
+		e.log.Error("resetting records", "err", err)
+	}
 }
 
 // skipWatch leaves built-in excluded directories (node_modules, …) out of inotify watches.

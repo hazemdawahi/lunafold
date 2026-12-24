@@ -204,10 +204,11 @@ W is the device that made it.
 - A device takes a missing file for a delete only where state.md §9 allows it (root present, readable, not suddenly
   empty, same tree identity), and only while the data set's folder is on the file system it was on: a disk that was
   mounted inside the space and is gone takes nothing with it.
-- The tree is known by the space's folder and its volume. On macOS that is the volume's own id: the number of a disk is
-  handed out anew at each start, and each time a drive is plugged in. In another tree nothing comes from the versions of
-  the old one. A missing data set is a `drop`, and what was kept of it waits in the trash. A file that differs has `base`
-  0, so the current version is placed first and the other file is kept beside it.
+- The tree is known by the space's folder and its volume, by the one rule of state.md §9 (D-710). In another tree nothing
+  comes from the versions of the old one. A missing data set is a `drop`, and what was kept of it waits in the trash. A
+  file that differs has `base` 0, so the current version is placed first and the other file is kept beside it.
+- **Still to do before big files are switched on:** a disk that went back to an older state is another tree as well
+  (state.md §9, D-712). The records of big files keep no `ctime` yet, so what such a disk lost looks deleted here.
 - Lunafold's own removals and renames are never taken for a program's: each is a **step** that the device's records hold
   before the disk changes and until it shows the result (§5.4). A look passes over the paths of an open step, and no
   others.
