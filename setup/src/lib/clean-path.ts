@@ -8,7 +8,7 @@ const SYSTEM = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 const NPMS = /\/(?:node_modules\/\.bin|_npx|node-gyp-bin)(?:\/|$)/;
 
 /** Where `path` leads: a link outside the linked folder can end inside it, and the linked folder can be a link. */
-function real(path: string): string {
+export function realPath(path: string): string {
   try {
     return realpathSync.native(path);
   } catch {
@@ -23,12 +23,12 @@ const inside = (folder: string, path: string): boolean => path === folder || pat
  * inside it. Never empty: with an empty PATH the system looks in the folder it stands in.
  */
 export function cleanPath(path: string | undefined, linked?: string): string {
-  const root = linked === undefined ? null : { typed: resolve(linked), real: real(linked) };
+  const root = linked === undefined ? null : { typed: resolve(linked), real: realPath(linked) };
   const kept = (path ?? "").split(delimiter).filter((entry) => {
     if (!isAbsolute(entry)) return false;
     const dir = resolve(entry);
     if (NPMS.test(dir)) return false;
-    return root === null || !(inside(root.typed, dir) || inside(root.real, real(dir)));
+    return root === null || !(inside(root.typed, dir) || inside(root.real, realPath(dir)));
   });
   return (kept.length > 0 ? kept : SYSTEM).join(delimiter);
 }

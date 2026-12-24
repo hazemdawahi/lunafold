@@ -22,6 +22,7 @@ import {
   removeLeftovers,
   treeKey,
 } from "../lib/adapter.ts";
+import { realPath } from "../lib/clean-path.ts";
 import { daemonPath } from "../lib/launchd-plist.ts";
 import { mergeLaptopConfig } from "../lib/laptop-config.ts";
 import { tilde } from "../lib/shell-path.ts";
@@ -173,7 +174,8 @@ async function installAdapter(ctx: Ctx, root: string, staging: string, without: 
     // As on the machine: no npm setting of the owner's steers npm, and its cache goes once the install is done.
     const cache = join(tmp, "cache");
     const env = npmEnv(io.sys.env, io.sys.home, cache);
-    const run = await io.npm.run(npmCiArgs(staging, empty), { env, cwd: staging, timeoutMs: DEFAULTS.claudeInstallTimeoutMs });
+    // The real folder: from 11.14 on npm takes one behind a link, such as a home folder that lies elsewhere, for another package.
+    const run = await io.npm.run(npmCiArgs(realPath(staging), empty), { env, cwd: staging, timeoutMs: DEFAULTS.claudeInstallTimeoutMs });
     // npm's log goes with the cache, and it may be all that says why npm failed.
     return { ...run, failed: run.code === 0 ? [] : await failedRequests(io.fs, cache) };
   });

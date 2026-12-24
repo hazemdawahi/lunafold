@@ -238,6 +238,10 @@ var npmCode = regexp.MustCompile(`(?m)^npm (?:error|ERR!) code (\S+?)\r?$`)
 // against its integrity hash, no script runs, and npm sees no secret and no npm settings. optional is its argument for them.
 // npm and the Node.js that it runs with come from the folders of paths.
 func npmCI(ctx context.Context, paths string, pkg, lockfile []byte, tree, optional string) error {
+	// From 11.14 on npm takes a folder behind a link, such as /var on a Mac or a home folder that lies elsewhere, for another package.
+	if real, err := filepath.EvalSymlinks(tree); err == nil {
+		tree = real
+	}
 	for name, b := range map[string][]byte{"package.json": pkg, "package-lock.json": lockfile} {
 		if err := os.WriteFile(filepath.Join(tree, name), b, 0o644); err != nil {
 			return err

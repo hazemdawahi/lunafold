@@ -531,6 +531,12 @@ func TestInstallListedRealNpm(t *testing.T) {
 		}
 		return b
 	}
+	if runtime.GOOS != "windows" { // npm 12 takes packages from its registry only, so this one is it
+		bin := t.TempDir()
+		standIn(t, filepath.Join(bin, "npm"), "exec "+npm[0]+` "$@" --registry=`+srv.URL+"/")
+		npm = []string{filepath.Join(bin, "npm")}
+		t.Setenv("PATH", bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
+	}
 	dir := filepath.Join(t.TempDir(), "with a space & a %PATH%")
 	a := contract.ListedAgent{Kind: "cline", Name: "Cline", Version: "1.0.0", Npm: &contract.ListedNpm{Package: "agent", Entry: "cli.js", Node: &contract.ListedNode{Min: "18.0.0"}}}
 	install := func(lockfile []byte) ([]string, error) {

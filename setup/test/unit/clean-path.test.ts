@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanPath } from "../../src/lib/clean-path.ts";
+import { cleanPath, realPath } from "../../src/lib/clean-path.ts";
 
 const temps: string[] = [];
 const tempDir = () => {
@@ -80,5 +80,15 @@ describe("the PATH that stays (config.md §7)", () => {
 
   it("changes nothing the second time", () => {
     for (const path of ["/a/node_modules/.bin:/x::/usr/bin", "", SYSTEM]) expect(cleanPath(cleanPath(path))).toBe(cleanPath(path));
+  });
+});
+
+describe("the real folder for npm", () => {
+  it("is where a link leads, and a folder that is not there yet stays as it is", () => {
+    const at = realpathSync.native(tempDir());
+    mkdirSync(join(at, "home", "agents"), { recursive: true });
+    symlinkSync(join(at, "home"), join(at, "link"));
+    expect(realPath(join(at, "link", "agents"))).toBe(join(at, "home", "agents"));
+    expect(realPath(join(at, "link", "none"))).toBe(join(at, "link", "none"));
   });
 });

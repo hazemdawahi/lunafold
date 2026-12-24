@@ -52,7 +52,11 @@ echo x > "$2/node_modules/cline/bin/root"; chmod 4755 "$2/node_modules/cline/bin
 			t.Fatalf("%v %v", argv, err)
 		}
 	}
-	tree := filepath.Join(dir, ".cline.partial")
+	real, err := filepath.EvalSymlinks(dir) // see npmCI
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := filepath.Join(real, ".cline.partial")
 	if got, want := content(t, filepath.Join(bin, "args")), "ci --omit=dev --include=optional --ignore-scripts --no-audit --no-fund "+
 		strings.Join(contract.MachineNpmConfigArgs(), " ")+" --prefix "+tree+"\n"; got != want {
 		t.Errorf("npm got %q, want %q", got, want)

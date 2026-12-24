@@ -302,7 +302,11 @@ echo x > "$2/node_modules/@google/gemini-cli/bundle/gemini.js"`
 			t.Fatalf("%v %v", argv, err)
 		}
 	}
-	tree := filepath.Join(dir, ".gemini.partial")
+	real, err := filepath.EvalSymlinks(dir) // see npmCI
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := filepath.Join(real, ".gemini.partial")
 	args, _ := os.ReadFile(filepath.Join(bin, "args"))
 	if want := "ci --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund --no-update-notifier --userconfig /dev/null --globalconfig " + contract.MachineEmptyNpmrc + " --prefix " + tree + "\n"; string(args) != want {
 		t.Errorf("npm got %q, want %q", args, want)
@@ -325,7 +329,7 @@ echo x > "$2/node_modules/@google/gemini-cli/bundle/gemini.js"`
 	// Another lockfile installs again; npm's own code says why it failed, and the old copy stays.
 	write(t, filepath.Join(lockfiles, "gemini", "package-lock.json"), `{"lockfileVersion":3,"packages":{}}`)
 	standIn(t, filepath.Join(bin, "npm"), "echo 'npm error code EINTEGRITY'; echo 'npm error sha512 of /a/path' >&2; exit 1")
-	_, err := Install(t.Context(), p, dir, lockfiles)
+	_, err = Install(t.Context(), p, dir, lockfiles)
 	failed(t, err, "npm failed with EINTEGRITY")
 	standIn(t, filepath.Join(bin, "npm"), "exit 7")
 	_, err = Install(t.Context(), p, dir, lockfiles)
