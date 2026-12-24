@@ -308,8 +308,7 @@ func TestAFailIsToldByItsCode(t *testing.T) {
 		{"it changed on the laptop", push, func(w *world) { spoilPiece(w.laptop) }, contract.CodeConflict},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			w, tr := c.make(t, v)
-			w.clock = quickClock
+			w, tr := c.make(t, v) // with the real clock: a quick one would give up a line on which a slow machine is silent for a moment
 			var line *tap
 			w.line = func(nc net.Conn) io.ReadWriteCloser { line = &tap{Conn: nc, cutSent: -1, cutG: -1}; return line }
 			c.spoil(w)
