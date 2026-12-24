@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -30,6 +31,10 @@ func volume(t *testing.T, fs, size string) string {
 		if out, err := exec.Command("/usr/bin/hdiutil", args...).CombinedOutput(); err != nil {
 			t.Skipf("no disk image here: hdiutil %s: %v %s", args[0], err, out)
 		}
+	}
+	var st unix.Statfs_t
+	if err := unix.Statfs(on, &st); err != nil || int64(st.Blocks)*int64(st.Bsize) > 1024*mib {
+		t.Fatalf("%s is no small disk of its own (%v): a test that fills it would fill this computer's", on, err)
 	}
 	t.Cleanup(func() {
 		detach := func() error { return exec.Command("/usr/bin/hdiutil", "detach", "-quiet", "-force", on).Run() }
@@ -153,7 +158,15 @@ func TestAFullDrive(t *testing.T) {
 		t.Skip("the image grew")
 	}
 	wantCode(t, err, contract.CodeInsufficientStorage)
-	must(t, os.Remove(fill))
+	// APFS writes before it frees: without one free block it refuses to delete a file too, until it has cleared up.
+	for try := 0; ; try++ {
+		if err = os.Remove(fill); err == nil || try == 40 {
+			break
+		}
+		_ = os.Truncate(fill, 0)
+		time.Sleep(250 * time.Millisecond)
+	}
+	must(t, err)
 	d.s.before, d.s.o.Disk = nil, nil
 	rest, err := d.pull(src, a, -1)
 	if err != nil || len(came) < 2 || len(came)+len(rest) < 5 {
