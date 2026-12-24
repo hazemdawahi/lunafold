@@ -1,0 +1,18 @@
+✔ status of route 1 a (21.589042ms)
+✔ status of route 1 b (21.021459ms)
+✔ status of route 2 a (23.028875ms)
+✔ status of route 2 b (22.858584ms)
+✔ status of route 3 a (22.015209ms)
+✔ status of route 3 b (19.896375ms)
+✔ status of route 4 a (21.516541ms)
+✔ status of route 4 b (21.202583ms)
+✔ status of route 5 a (20.655167ms)
+✔ status of route 5 b (21.292083ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 10
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 514.453208

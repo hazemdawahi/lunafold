@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "jobId": "job_01M9ZKNW9RNG13FCGT7JP9HJKC",
+  "command": "true",
+  "line": "true",
+  "shell": "/bin/bash",
+  "cwd": "/",
+  "startedAt": 1797430899000,
+  "runId": null,
+  "sessionId": null,
+  "conversationId": null,
+  "agent": null
+}

@@ -1,0 +1,31 @@
+
+  ✔ t1 › status of route 1 a
+  ✔ t1 › status of route 1 b
+  ✔ t2 › status of route 2 a
+  ✔ t2 › status of route 2 b
+  ✘ [fail]: t3 › status of route 3 a
+  ✔ t3 › status of route 3 b
+  ✔ t4 › status of route 4 a
+  ✔ t4 › status of route 4 b
+  ✔ t5 › status of route 5 a
+  ✔ t5 › status of route 5 b
+  ─
+
+  t3 › status of route 3 a
+
+  t3.test.js:2
+
+   1: import test from "ava"; const s=(ms)=>new Promise(r=>setTimeout(r,ms));   
+   2: test.serial("status of route 3 a", async t=>{ await s(20); t.is(500, 200)…
+   3:                                                                           
+
+  Difference (- actual, + expected):
+
+  - 500
+  + 200
+
+  › file://t3.test.js:2:62
+
+  ─
+
+  1 test failed

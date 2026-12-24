@@ -1,0 +1,23 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.13.9, pytest-8.4.2, pluggy-1.5.0
+rootdir: /work/shop/pytest
+plugins: anyio-4.10.0
+collected 10 items
+
+test_t1.py ..                                                            [ 20%]
+test_t2.py ..                                                            [ 40%]
+test_t3.py F.                                                            [ 60%]
+test_t4.py ..                                                            [ 80%]
+test_t5.py ..                                                            [100%]
+
+=================================== FAILURES ===================================
+____________________________________ test_a ____________________________________
+
+>   def test_a(): time.sleep(.02); assert 500 == 200
+                                   ^^^^^^^^^^^^^^^^^
+E   assert 500 == 200
+
+test_t3.py:2: AssertionError
+=========================== short test summary info ============================
+FAILED test_t3.py::test_a - assert 500 == 200
+========================= 1 failed, 9 passed in 0.92s ==========================

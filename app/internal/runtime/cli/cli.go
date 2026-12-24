@@ -93,6 +93,8 @@ func commands() map[string]command {
 		"spaces":     {"spaces allow-secret <space> <pattern> [--yes]", runSpaces},
 		"bring-back": {"bring-back <sessionId> [--now]", runBringBack},
 		"claude":     {"claude [claude args]", runClaude},
+		"jobs":       {"jobs [--json | read <name> | stop <name>]", runJobs},
+		"mcp":        {"mcp [--not-kept]", runMCP},
 		"tray":       {"tray", runTray},
 		"sync":       {"sync flush|pause|resume|rescan [id] | sync confirm|reject <confirmationId>", runSync},
 		"devices":    {"devices [revoke <deviceId>]", runDevices},

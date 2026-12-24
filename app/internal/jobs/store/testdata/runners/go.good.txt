@@ -1,0 +1,5 @@
+ok  	m/p1	0.274s
+ok  	m/p2	0.286s
+ok  	m/p3	0.324s
+ok  	m/p4	0.293s
+ok  	m/p5	0.296s

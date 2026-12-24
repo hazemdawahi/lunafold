@@ -1,0 +1,9 @@
+ok  	m/p1	0.226s
+ok  	m/p2	0.291s
+--- FAIL: TestA (0.02s)
+    p_test.go:3: expected 200, got 500
+FAIL
+FAIL	m/p3	0.386s
+ok  	m/p4	0.234s
+ok  	m/p5	0.284s
+FAIL

@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "jobId": "job_01m9zkryy0ys2p98t5whwhykhk",
+  "command": "npm test",
+  "line": "source /Users/sam/.claude/shell-snapshots/snapshot-zsh-1790000000000-abc123.sh 2>/dev/null || true && { \\builtin shopt -u extglob || \\builtin setopt NO_EXTENDED_GLOB; } >/dev/null 2>&1 || true && eval 'npm test' < /dev/null && pwd -P >| /tmp/claude-1f3c-cwd",
+  "shell": "/bin/zsh",
+  "cwd": "/Users/sam/Projects/lunafold",
+  "startedAt": 1797431000000,
+  "runId": "run_01m9zknx90xa30nepfxm0fzwrc",
+  "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73",
+  "conversationId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73",
+  "agent": "claude",
+  "agentTaskId": "ba2bh8fz1",
+  "copy": {
+    "path": "/private/tmp/claude-501/-Users-sam-Projects-lunafold/5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73/tasks/ba2bh8fz1.output",
+    "dev": 16777234,
+    "ino": 48213377
+  }
+}

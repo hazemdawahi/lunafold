@@ -203,6 +203,41 @@ const (
 	MachineDailyRunMaxS           = 43200
 	ApiSpendDailyMaxUsd           = 25
 
+	// Added by jobs (DECISIONS.md §48).
+	JobMinMs            = 10000
+	JobStopGraceMs      = 10000
+	MachineJobsStopS    = 20
+	JobLastWordsMs      = 1200
+	JobSignalWaitMs     = 500
+	JobCheckMs          = 2000
+	AgentCommandMaxMs   = 7200000
+	JobOutputMaxBytes   = 67108864
+	JobOutputHeadBytes  = 1048576
+	JobRecordMaxBytes   = 1048576
+	JobsDiskMaxBytes    = 2147483648
+	JobKeepDays         = 7
+	JobCleanMs          = 3600000
+	JobsRunningMax      = 64
+	JobProcessesMax     = 12288
+	JobMemoryScore      = 500
+	JobWorkedMs         = 60000
+	JobWorkCpuMs        = 1000
+	JobQuietMs          = 600000
+	JobMaskMarginBytes  = 16384
+	JobMaskMinChars     = 8
+	JobToolChars        = 10000
+	JobWaitMaxS         = 3600
+	JobWaitGatherMs     = 60000
+	JobWaitsMax         = 3
+	JobProgressMs       = 5000
+	JobNoteMax          = 5
+	JobNameMaxChars     = 60
+	JobResumeMaxPerHour = 3
+	JobResumeMaxAgeMs   = 86400000
+	JobScanMs           = 1000
+	JobsReportMax       = 50
+	JobReportMs         = 86400000
+
 	// Added by the integration settling round (docs/integration/decisions-router.md).
 	CliPollIntervalMs         = 2000
 	LocalProviderPollMs       = 1000
@@ -649,6 +684,40 @@ var Defaults = map[string]any{
 	"turnMaxDurationS":              int64(TurnMaxDurationS),
 	"machineDailyRunMaxS":           int64(MachineDailyRunMaxS),
 	"apiSpendDailyMaxUsd":           int64(ApiSpendDailyMaxUsd),
+
+	"jobMinMs":            int64(JobMinMs),
+	"jobStopGraceMs":      int64(JobStopGraceMs),
+	"machineJobsStopS":    int64(MachineJobsStopS),
+	"jobLastWordsMs":      int64(JobLastWordsMs),
+	"jobSignalWaitMs":     int64(JobSignalWaitMs),
+	"jobCheckMs":          int64(JobCheckMs),
+	"agentCommandMaxMs":   int64(AgentCommandMaxMs),
+	"jobOutputMaxBytes":   int64(JobOutputMaxBytes),
+	"jobOutputHeadBytes":  int64(JobOutputHeadBytes),
+	"jobRecordMaxBytes":   int64(JobRecordMaxBytes),
+	"jobsDiskMaxBytes":    int64(JobsDiskMaxBytes),
+	"jobKeepDays":         int64(JobKeepDays),
+	"jobCleanMs":          int64(JobCleanMs),
+	"jobsRunningMax":      int64(JobsRunningMax),
+	"jobProcessesMax":     int64(JobProcessesMax),
+	"jobMemoryScore":      int64(JobMemoryScore),
+	"jobWorkedMs":         int64(JobWorkedMs),
+	"jobWorkCpuMs":        int64(JobWorkCpuMs),
+	"jobQuietMs":          int64(JobQuietMs),
+	"jobMaskMarginBytes":  int64(JobMaskMarginBytes),
+	"jobMaskMinChars":     int64(JobMaskMinChars),
+	"jobToolChars":        int64(JobToolChars),
+	"jobWaitMaxS":         int64(JobWaitMaxS),
+	"jobWaitGatherMs":     int64(JobWaitGatherMs),
+	"jobWaitsMax":         int64(JobWaitsMax),
+	"jobProgressMs":       int64(JobProgressMs),
+	"jobNoteMax":          int64(JobNoteMax),
+	"jobNameMaxChars":     int64(JobNameMaxChars),
+	"jobResumeMaxPerHour": int64(JobResumeMaxPerHour),
+	"jobResumeMaxAgeMs":   int64(JobResumeMaxAgeMs),
+	"jobScanMs":           int64(JobScanMs),
+	"jobsReportMax":       int64(JobsReportMax),
+	"jobReportMs":         int64(JobReportMs),
 
 	"cliPollIntervalMs":         int64(CliPollIntervalMs),
 	"localProviderPollMs":       int64(LocalProviderPollMs),

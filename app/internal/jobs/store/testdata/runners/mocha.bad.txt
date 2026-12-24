@@ -1,0 +1,39 @@
+
+
+  route 1
+    [32m✔[39m a answers 200
+    [32m✔[39m b
+
+  route 2
+    [32m✔[39m a answers 200
+    [32m✔[39m b
+
+  route 3
+    1) a answers 200
+    [32m✔[39m b
+
+  route 4
+    [32m✔[39m a answers 200
+    [32m✔[39m b
+
+  route 5
+    [32m✔[39m a answers 200
+    [32m✔[39m b
+
+
+  9 passing (353ms)
+  1 failing
+
+  1) route 3
+       a answers 200:
+
+      AssertionError [ERR_ASSERTION]: 500 == 200
+      + expected - actual
+
+      -500
+      +200
+      
+      at Context.<anonymous> (t3.test.js:2:77)
+
+
+

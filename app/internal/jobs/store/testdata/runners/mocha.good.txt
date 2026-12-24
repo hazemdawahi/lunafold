@@ -1,0 +1,25 @@
+
+
+  route 1
+    [32m✔[39m a answers 200
+    [32m✔[39m b
+
+  route 2
+    [32m✔[39m a answers 200
+    [32m✔[39m b
+
+  route 3
+    [32m✔[39m a answers 200
+    [32m✔[39m b
+
+  route 4
+    [32m✔[39m a answers 200
+    [32m✔[39m b
+
+  route 5
+    [32m✔[39m a answers 200
+    [32m✔[39m b
+
+
+  10 passing (471ms)
+

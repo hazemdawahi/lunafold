@@ -1,0 +1,30 @@
+=== RUN   TestA
+--- PASS: TestA (0.02s)
+=== RUN   TestB
+--- PASS: TestB (0.02s)
+PASS
+ok  	m/p1	0.560s
+=== RUN   TestA
+--- PASS: TestA (0.02s)
+=== RUN   TestB
+--- PASS: TestB (0.02s)
+PASS
+ok  	m/p2	0.258s
+=== RUN   TestA
+--- PASS: TestA (0.02s)
+=== RUN   TestB
+--- PASS: TestB (0.02s)
+PASS
+ok  	m/p3	0.235s
+=== RUN   TestA
+--- PASS: TestA (0.02s)
+=== RUN   TestB
+--- PASS: TestB (0.02s)
+PASS
+ok  	m/p4	0.351s
+=== RUN   TestA
+--- PASS: TestA (0.02s)
+=== RUN   TestB
+--- PASS: TestB (0.02s)
+PASS
+ok  	m/p5	0.500s

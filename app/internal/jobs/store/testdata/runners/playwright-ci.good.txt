@@ -1,0 +1,4 @@
+
+Running 10 tests using 1 worker
+··········
+  10 passed (791ms)

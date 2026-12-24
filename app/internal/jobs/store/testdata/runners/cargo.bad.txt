@@ -1,0 +1,33 @@
+   Compiling m v0.1.0 (/work/shop/cargo)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.09s
+     Running unittests src/lib.rs (target/debug/deps/m-af15b3e6e2b15f3b)
+
+running 10 tests
+test t::route_4_b ... ok
+test t::route_3_b ... ok
+test t::route_5_b ... ok
+test t::route_1_b ... ok
+test t::route_3_a ... FAILED
+test t::route_1_a ... ok
+test t::route_2_a ... ok
+test t::route_4_a ... ok
+test t::route_5_a ... ok
+test t::route_2_b ... ok
+
+failures:
+
+---- t::route_3_a stdout ----
+
+thread 't::route_3_a' (50017748) panicked at src/lib.rs:4:60:
+assertion `left == right` failed
+  left: 500
+ right: 200
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    t::route_3_a
+
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+error: test failed, to rerun pass `--lib`

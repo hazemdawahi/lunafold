@@ -16,6 +16,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/keeper"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/cli"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/power"
@@ -26,6 +27,9 @@ import (
 var version = "0.0.0-dev"
 
 func main() {
+	if filepath.Base(os.Args[0]) == contract.JobShellName { // the wrapper of an agent's commands: nothing else is set up
+		os.Exit(keeper.Main(os.Args[1:]))
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	home, _ := os.UserHomeDir()
 	exe, err := os.Executable()

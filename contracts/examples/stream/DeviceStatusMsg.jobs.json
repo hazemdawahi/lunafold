@@ -1,0 +1,31 @@
+{
+  "v": 1,
+  "type": "device.status",
+  "ts": 1797431405000,
+  "status": {
+    "sync": { "state": "idle", "namespaces": [], "guards": [] },
+    "agents": [],
+    "diskFreeBytes": 120000000000,
+    "uptimeS": 86400,
+    "jobs": [
+      {
+        "jobId": "job_01m9zkryy0ys2p98t5whwhykhk",
+        "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73",
+        "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+        "cwd": "lunafold",
+        "startedAt": 1797431000000,
+        "endedAt": null
+      },
+      {
+        "jobId": "job_01m9z998r0ffa39t9h8rma8j9r",
+        "sessionId": "7d2e9f4a-1b6c-4d8e-9f0a-3c5b7d9e1f2a",
+        "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+        "cwd": "projects/app",
+        "startedAt": 1797420000000,
+        "endedAt": 1797431340000,
+        "failed": true
+      }
+    ],
+    "warnings": []
+  }
+}

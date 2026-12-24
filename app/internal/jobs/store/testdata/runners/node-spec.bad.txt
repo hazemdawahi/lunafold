@@ -1,0 +1,37 @@
+✔ status of route 1 a (21.443625ms)
+✔ status of route 1 b (20.958292ms)
+✔ status of route 2 a (20.702666ms)
+✔ status of route 2 b (23.354834ms)
+✖ status of route 3 a (21.278792ms)
+✔ status of route 3 b (22.359625ms)
+✔ status of route 4 a (21.718333ms)
+✔ status of route 4 b (19.65625ms)
+✔ status of route 5 a (21.069167ms)
+✔ status of route 5 b (20.840625ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 9
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 465.378709
+
+✖ failing tests:
+
+test at t3.test.mjs:2:1
+✖ status of route 3 a (21.278792ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  500 !== 200
+  
+      at TestContext.<anonymous> (file:///work/shop/node/t3.test.mjs:2:60)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 500,
+    expected: 200,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

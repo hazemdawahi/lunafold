@@ -1,0 +1,32 @@
+=== RUN   TestA
+--- PASS: TestA (0.02s)
+=== RUN   TestB
+--- PASS: TestB (0.02s)
+PASS
+ok  	m/p1	0.171s
+=== RUN   TestA
+--- PASS: TestA (0.02s)
+=== RUN   TestB
+--- PASS: TestB (0.02s)
+PASS
+ok  	m/p2	0.217s
+=== RUN   TestA
+    p_test.go:3: expected 200, got 500
+--- FAIL: TestA (0.02s)
+=== RUN   TestB
+--- PASS: TestB (0.02s)
+FAIL
+FAIL	m/p3	0.220s
+=== RUN   TestA
+--- PASS: TestA (0.02s)
+=== RUN   TestB
+--- PASS: TestB (0.02s)
+PASS
+ok  	m/p4	0.239s
+=== RUN   TestA
+--- PASS: TestA (0.02s)
+=== RUN   TestB
+--- PASS: TestB (0.02s)
+PASS
+ok  	m/p5	0.291s
+FAIL

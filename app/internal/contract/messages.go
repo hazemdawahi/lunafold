@@ -358,6 +358,7 @@ type LeaseGrantedMsg struct {
 	Reason       GrantReason    `json:"reason"`
 	ResumeFrom   *ResumeFrom    `json:"resumeFrom"`
 	Continuation *Continuation  `json:"continuation"`
+	Jobs         []JobElsewhere `json:"jobs,omitempty"` // of the session, on other devices (jobs.md §10); no router sends them yet
 	Session      SessionSummary `json:"session"`
 	// Trust is what the router's records hold for this device; absent with none. A grant that continues a cut reply
 	// never waits for trust: the holder shows one notice for an item it lists that the records do not hold. Any other

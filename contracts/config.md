@@ -55,6 +55,7 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `agents/claude-agent-acp/<claudeAgentAcpVersion>/` (0755) | C2 | Claude's ACP adapter, which the daemon starts; setup installs it from the pinned lockfile (agents.md §2.1). |
 | `agents/<name>.json` | owner | An agent the owner added himself (agent-profiles.md §8; no daemon reads it yet). Never synced. |
 | `setup-state.json` | C2 | Non-secret progress of `npx lunafold init` for idempotent re-runs (setup.md not needed: fields are private to C2). |
+| `jobs/` (0700), `runs/` (0700) | A3 | A folder for each command that Lunafold keeps; a file for each agent process (jobs.md §2). Not switched on: the daemon makes neither yet. |
 | `machine-setup.sh` | owner | Optional script run on the cloud machine at every start, so it must be safe to run again (agents.md §5, machine.md §1.5). |
 | `machine.env` | C2 | Own-machine mode only, on the remote host, mode 0600 (machine.md §6). Never on the laptop. |
 
@@ -791,6 +792,39 @@ the value is the same on both plans.
 | limits | `turnMaxDurationS` | 14400 | | S | A3 | cloud turns only |
 | limits | `machineDailyRunMaxS` | 43200 | | S | B1 | then `paused(budget_exceeded)` |
 | limits | `apiSpendDailyMaxUsd` | 25 | | S | B1, A3 | then `paused(budget_exceeded)` |
+| jobs | `jobMinMs` | 10000 | | L | A3 | a shorter command that was followed to its end leaves nothing (jobs.md §4) |
+| jobs | `jobStopGraceMs` | 10000 | | L | A3 | SIGTERM, then SIGKILL (jobs.md §4); whoever waits for the end gives up so long after the job's time is over (jobs.md §8) |
+| jobs | `machineJobsStopS` | 20 | | L | A3 | what jobs get when their machine stops, inside `machineStopTimeoutS` (jobs.md §8) |
+| jobs | `jobLastWordsMs` | 1200 | | L | A3 | after a Stop a reader waits so long for the command's last output; Claude Code kills the reader 1.5 s after its first signal (jobs.md §8) |
+| jobs | `jobSignalWaitMs` | 500 | | L | A3 | before a keeper writes an end down it waits so long for the machine's own signal; macOS gives 3 s between SIGTERM and SIGKILL when it goes down (jobs.md §4) |
+| jobs | `jobCheckMs` | 2000 | | L | A3 | the trial of `lunafold-sh` before an agent starts (agents.md §2.4) |
+| jobs | `agentCommandMaxMs` | 7200000 | | L | A2 | Claude Code's own limit for a background command, the most it takes without a longer one for the foreground too (agents.md §2.4) |
+| jobs | `jobOutputMaxBytes` | 67108864 | | L | A3 | of one job on the disk, and of the agent's copy (jobs.md §3, §4) |
+| jobs | `jobOutputHeadBytes` | 1048576 | | L | A3 | the first part, which always stays (jobs.md §4) |
+| jobs | `jobRecordMaxBytes` | 1048576 | | L | A3 | one record of a job's folder; a command line of Linux's most, 128 KiB, stands in it twice (jobs.md §2.1) |
+| jobs | `jobsDiskMaxBytes` | 2147483648 | | L | A3 | all jobs of one jobs folder (jobs.md §11) |
+| jobs | `jobKeepDays` | 7 | | L | A3 | after the end (jobs.md §11) |
+| jobs | `jobCleanMs` | 3600000 | | L | A3 | how often the store cleans up, and the age at which a leftover goes (jobs.md §2.1, §11) |
+| jobs | `jobsRunningMax` | 64 | | L | A3 | above it a command runs without a keeper (jobs.md §3) |
+| jobs | `jobProcessesMax` | 12288 | | L | A3 | on a machine: processes and threads of the agents' user up to which a command may start more, so that a Stop can still start; less where the container allows less (jobs.md §4) |
+| jobs | `jobMemoryScore` | 500 | | L | A3 | `oom_score_adj` of a command: when the memory runs out it goes before the agents and its keeper (jobs.md §4) |
+| jobs | `jobWorkedMs` | 60000 | | L | A3 | a keeper notes at most this often that its job works (jobs.md §2.1) |
+| jobs | `jobWorkCpuMs` | 1000 | | L | A3 | processor time that counts as work (jobs.md §5) |
+| jobs | `jobQuietMs` | 600000 | | L | A3 | without output and processor time for so long a job is quiet (jobs.md §5) |
+| jobs | `jobMaskMarginBytes` | 16384 | | L | A3 | how far a read looks back for the beginning of a key (jobs.md §6) |
+| jobs | `jobMaskMinChars` | 8 | | L | A3 | a shorter value of an environment file is not masked (jobs.md §6) |
+| jobs | `jobToolChars` | 10000 | | L | A3 | output in one answer to an agent (jobs.md §7) |
+| jobs | `jobWaitMaxS` | 3600 | | L | A3 | one `jobs_wait` (jobs.md §7) |
+| jobs | `jobWaitGatherMs` | 60000 | | L | A3 | failures after an answer are gathered for so long (jobs.md §7) |
+| jobs | `jobWaitsMax` | 3 | | L | A3 | waits that ran out, in one reply (jobs.md §7) |
+| jobs | `jobProgressMs` | 5000 | | L | A3 | a sign of life while `jobs_wait` waits (jobs.md §7) |
+| jobs | `jobNoteMax` | 5 | | L | A3 | jobs in the text in front of a prompt (jobs.md §9) |
+| jobs | `jobNameMaxChars` | 60 | | L | A3 | a command's name in that text is cut at so many characters (jobs.md §9) |
+| jobs | `jobResumeMaxPerHour` | 3 | | L | A3 | prompts of Lunafold's own after a restart, for one session (jobs.md §9.1) |
+| jobs | `jobResumeMaxAgeMs` | 86400000 | | L | A3 | a job that was cut off longer ago is only named (jobs.md §9.1) |
+| jobs | `jobScanMs` | 1000 | | L | A3 | how often the store looks at the folders (`JobStore.Watch`) |
+| jobs | `jobsReportMax` | 50 | | L | A3, B1 | jobs in a device's status (jobs.md §10) |
+| jobs | `jobReportMs` | 86400000 | | L | A3 | how long an ended job stays in it (jobs.md §10) |
 | agents | `hookFastPathMs` | 1000 | | L | A2, A3 | UserPromptSubmit and PreToolUse answer budget |
 | agents | `hookPermissionTimeoutS` | 3600 | | L | A2 | `timeout` written into the PermissionRequest hook |
 | agents | `hookSessionEndBudgetMs` | 500 | | L | A2 | fire-and-forget |

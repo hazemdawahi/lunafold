@@ -1,0 +1,11 @@
+PASS ./t5.test.js
+PASS ./t4.test.js
+PASS ./t3.test.js
+PASS ./t1.test.js
+PASS ./t2.test.js
+
+Test Suites: 5 passed, 5 total
+Tests:       10 passed, 10 total
+Snapshots:   0 total
+Time:        0.571 s
+Ran all test suites.

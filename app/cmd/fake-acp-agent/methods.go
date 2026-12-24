@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -58,7 +59,7 @@ func (a *agent) call(m rpcMessage) (any, *rpcError) {
 	}
 	var p sessionParams
 	if len(m.Params) > 0 {
-		if err := json.Unmarshal(m.Params, &p); err != nil {
+		if err := errors.Join(json.Unmarshal(m.Params, &p), a.takeOptions(m.Params)); err != nil {
 			return nil, errorf(codeInvalidParams, "%v", err)
 		}
 	}

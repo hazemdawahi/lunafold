@@ -14,7 +14,7 @@ instead.
 
 | Path | What is in it |
 | --- | --- |
-| `app/` | Go module: `cmd/lunafold`, `cmd/fake-acp-agent`, and in `internal/` the packages `sync`, `data` (big files, not switched on), `agentstate`, `agents/claude`, `envfile`, `runtime` and `contract` (wire types, seams, defaults) |
+| `app/` | Go module: `cmd/lunafold`, `cmd/fake-acp-agent`, and in `internal/` the packages `sync`, `jobs` (commands that outlive their agent, not switched on), `data` (big files, not switched on), `agentstate`, `agents/claude`, `envfile`, `runtime` and `contract` (wire types, seams, defaults) |
 | `router/` | The hub: Worker and Durable Object. WebDAV is in `router/src/webdav/`, the web app in `router/web/` |
 | `providers/` | Machine providers: your own server, a local one for tests, and Fly.io, which is being switched off |
 | `machine/`, `deploy/` | The server image, `compose.yaml` and the installer `install.sh` |

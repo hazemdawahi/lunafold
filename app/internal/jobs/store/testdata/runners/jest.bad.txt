@@ -1,0 +1,25 @@
+PASS ./t4.test.js
+PASS ./t5.test.js
+FAIL ./t3.test.js
+  ● status of route 3 a
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 500
+
+      1 | const s=(ms)=>new Promise(r=>setTimeout(r,ms));
+    > 2 | test("status of route 3 a", async()=>{ await s(20); expect(500).toBe(200); }); test("status of route 3 b", async()=>{ await s(20); });
+        |                                                                 ^
+      3 |
+
+      at Object.toBe (t3.test.js:2:65)
+
+PASS ./t2.test.js
+PASS ./t1.test.js
+
+Test Suites: 1 failed, 4 passed, 5 total
+Tests:       1 failed, 9 passed, 10 total
+Snapshots:   0 total
+Time:        0.546 s
+Ran all test suites.

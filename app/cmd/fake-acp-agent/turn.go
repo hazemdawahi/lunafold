@@ -24,6 +24,7 @@ type turnRun struct {
 	tr      *transcript
 	msgID   string         // id of the current assistant message ("" → a new one)
 	pending map[string]any // last assistant block, written once its stop_reason is known
+	refused *rpcError      // the model refused the request: the turn ends with this error (fake:limit)
 }
 
 func (a *agent) turn(ctx context.Context, cancel context.CancelFunc, id json.RawMessage, s *session, prompt string,
@@ -37,15 +38,17 @@ func (a *agent) turn(ctx context.Context, cancel context.CancelFunc, id json.Raw
 	if prompted {
 		t.record("user", map[string]any{"permissionMode": mode, "message": map[string]any{"role": "user", "content": prompt}})
 		t.check(t.tr.meta("last-prompt", map[string]any{"lastPrompt": prompt}))
-	} else {
+	} else if prompt == "" {
 		t.say("Continuing the interrupted turn.")
+	} else {
+		t.say(prompt) // the news that made the agent start a turn by itself
 	}
-	for _, line := range strings.Split(prompt, "\n") {
+	for _, line := range promptLines(prompt) {
 		cmd, ok := strings.CutPrefix(strings.TrimSpace(line), "fake:")
 		if !ok {
 			continue
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || t.refused != nil {
 			break
 		}
 		if !t.run(cmd) {
@@ -68,9 +71,12 @@ func (a *agent) turn(ctx context.Context, cancel context.CancelFunc, id json.Raw
 	}
 	s.cancel = nil
 	a.mu.Unlock()
-	if prompted {
+	if t.refused != nil {
+		a.send(rpcOut{JSONRPC: "2.0", ID: id, Error: t.refused})
+	} else if prompted {
 		a.send(rpcOut{JSONRPC: "2.0", ID: id, Result: map[string]any{"stopReason": stop}})
 	}
+	a.tellEnds(s)
 }
 
 // run executes one fake: command; false means the turn must not be answered.
@@ -169,6 +175,12 @@ func (t *turnRun) run(cmd string) bool {
 		n, _ := strconv.Atoi(arg)
 		t.flush(nil)
 		t.check(t.tr.truncate(n))
+	case "run":
+		t.runCommand(arg)
+	case "mcp":
+		t.callTool(arg)
+	case "limit":
+		t.limit()
 	case "crash":
 		t.flush(nil)
 		t.a.exit <- 1
@@ -261,6 +273,7 @@ func (t *turnRun) tool(name string, input map[string]any, status string, run fun
 	stop := "tool_use"
 	t.flush(&stop)
 	result, isErr, rawOutput := run(id)
+	result += t.endsBehind()
 	t.record("user", map[string]any{"message": map[string]any{"role": "user", "content": []map[string]any{{
 		"type": "tool_result", "tool_use_id": id, "content": result, "is_error": isErr}}}})
 	update := map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed",

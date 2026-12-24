@@ -17,12 +17,14 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/store/storetest"
 )
 
 // asCLI makes this test program stand for `lunafold`: it runs the command line that it gets.
 const asCLI = "LUNAFOLD_TEST_AS_CLI"
 
 func TestMain(m *testing.M) {
+	storetest.Main() // it stands for a kept command too
 	if os.Getenv(asCLI) == "" {
 		os.Exit(m.Run())
 	}

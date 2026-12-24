@@ -413,6 +413,7 @@
         "sync": { "$ref": "#/$defs/DeviceSyncStatus" },
         "agents": { "type": "array", "items": { "$ref": "agents.json#/$defs/AgentAuthStatus" } },
         "diskFreeBytes": { "type": ["integer", "null"], "minimum": 0 },
+        "jobs": { "type": "array", "maxItems": 50, "items": { "$ref": "jobs.json#/$defs/JobRef" }, "description": "jobs of sessions in a space that run here or ended lately, at most jobsReportMax (jobs.md §10); absent from a device that keeps none" },
         "uptimeS": { "type": "integer", "minimum": 0 },
         "warnings": { "type": "array", "items": { "$ref": "common.json#/$defs/Warning" } },
         "hardware": { "$ref": "#/$defs/Hardware" }
@@ -584,6 +585,7 @@
         "lease": { "$ref": "#/$defs/Lease" },
         "reason": { "$ref": "#/$defs/GrantReason" },
         "resumeFrom": { "anyOf": [ { "$ref": "#/$defs/ResumeFrom" }, { "type": "null" } ] },
+        "jobs": { "type": "array", "minItems": 1, "items": { "$ref": "jobs.json#/$defs/JobElsewhere" }, "description": "jobs of the session on other devices, from their last lists (jobs.md §10); absent with none" },
         "continuation": { "anyOf": [ { "$ref": "#/$defs/Continuation" }, { "type": "null" } ] },
         "session": { "$ref": "#/$defs/SessionSummary" },
         "trust": { "$ref": "#/$defs/TrustGrant", "description": "absent when the router holds no record for the device (agents.md §3.9)" },

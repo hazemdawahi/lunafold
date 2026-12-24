@@ -60,6 +60,8 @@ export const ID_PREFIXES = {
   permissionRequest: "per_",
   elicitationRequest: "eli_",
   turn: "trn_",
+  job: "job_",
+  run: "run_",
   sessionRequest: "req_",
   wrapper: "wrp_",
   ceremony: "cer_",
@@ -338,6 +340,39 @@ export const DEFAULTS = {
   turnMaxDurationS: 14400,
   machineDailyRunMaxS: 43200,
   apiSpendDailyMaxUsd: 25,
+  jobMinMs: 10000,
+  jobStopGraceMs: 10000,
+  machineJobsStopS: 20,
+  jobLastWordsMs: 1200,
+  jobSignalWaitMs: 500,
+  jobCheckMs: 2000,
+  agentCommandMaxMs: 7200000,
+  jobOutputMaxBytes: 67108864,
+  jobOutputHeadBytes: 1048576,
+  jobRecordMaxBytes: 1048576,
+  jobsDiskMaxBytes: 2147483648,
+  jobKeepDays: 7,
+  jobCleanMs: 3600000,
+  jobsRunningMax: 64,
+  jobProcessesMax: 12288,
+  jobMemoryScore: 500,
+  jobWorkedMs: 60000,
+  jobWorkCpuMs: 1000,
+  jobQuietMs: 600000,
+  jobMaskMarginBytes: 16384,
+  jobMaskMinChars: 8,
+  jobToolChars: 10000,
+  jobWaitMaxS: 3600,
+  jobWaitGatherMs: 60000,
+  jobWaitsMax: 3,
+  jobProgressMs: 5000,
+  jobNoteMax: 5,
+  jobNameMaxChars: 60,
+  jobResumeMaxPerHour: 3,
+  jobResumeMaxAgeMs: 86400000,
+  jobScanMs: 1000,
+  jobsReportMax: 50,
+  jobReportMs: 86400000,
   hookFastPathMs: 1000,
   hookPermissionTimeoutS: 3600,
   hookSessionEndBudgetMs: 500,
@@ -1846,6 +1881,13 @@ export interface FolderSize {
 }
 
 // ---------------------------------------------------------------------------------------------
+// jobs.json
+// ---------------------------------------------------------------------------------------------
+
+import type { JobElsewhere, JobRef } from "./jobs.ts";
+export * from "./jobs.ts";
+
+// ---------------------------------------------------------------------------------------------
 // stream.json: shared shapes
 // ---------------------------------------------------------------------------------------------
 
@@ -2163,6 +2205,8 @@ export interface DeviceRuntimeStatus {
   agents: AgentAuthStatus[];
   diskFreeBytes: Bytes | null;
   uptimeS: number;
+  /** The jobs of sessions in a space that run here or ended lately (jobs.md §10). No device sends it yet. */
+  jobs?: JobRef[];
   warnings: Warning[];
   hardware?: Hardware;
 }
@@ -2280,6 +2324,8 @@ export type LeaseGrantedMsg = Acked<"lease.granted"> & {
   reason: GrantReason;
   resumeFrom: ResumeFrom | null;
   continuation: Continuation | null;
+  /** Jobs of the session on other devices, from their last lists (jobs.md §10). No router sends it yet. */
+  jobs?: JobElsewhere[];
   session: SessionSummary;
   /**
    * What the router's records hold for this device; absent with none. A grant that continues a cut reply never waits for

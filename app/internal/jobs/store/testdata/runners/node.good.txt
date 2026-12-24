@@ -1,0 +1,70 @@
+TAP version 13
+# Subtest: status of route 1 a
+ok 1 - status of route 1 a
+  ---
+  duration_ms: 21.914458
+  type: 'test'
+  ...
+# Subtest: status of route 1 b
+ok 2 - status of route 1 b
+  ---
+  duration_ms: 19.935458
+  type: 'test'
+  ...
+# Subtest: status of route 2 a
+ok 3 - status of route 2 a
+  ---
+  duration_ms: 21.212375
+  type: 'test'
+  ...
+# Subtest: status of route 2 b
+ok 4 - status of route 2 b
+  ---
+  duration_ms: 19.858542
+  type: 'test'
+  ...
+# Subtest: status of route 3 a
+ok 5 - status of route 3 a
+  ---
+  duration_ms: 20.571917
+  type: 'test'
+  ...
+# Subtest: status of route 3 b
+ok 6 - status of route 3 b
+  ---
+  duration_ms: 21.864792
+  type: 'test'
+  ...
+# Subtest: status of route 4 a
+ok 7 - status of route 4 a
+  ---
+  duration_ms: 21.000042
+  type: 'test'
+  ...
+# Subtest: status of route 4 b
+ok 8 - status of route 4 b
+  ---
+  duration_ms: 21.463125
+  type: 'test'
+  ...
+# Subtest: status of route 5 a
+ok 9 - status of route 5 a
+  ---
+  duration_ms: 21.109666
+  type: 'test'
+  ...
+# Subtest: status of route 5 b
+ok 10 - status of route 5 b
+  ---
+  duration_ms: 21.104541
+  type: 'test'
+  ...
+1..10
+# tests 10
+# suites 0
+# pass 10
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 635.846376

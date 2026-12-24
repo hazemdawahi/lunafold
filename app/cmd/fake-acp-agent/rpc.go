@@ -61,6 +61,8 @@ type agent struct {
 
 	wmu sync.Mutex // serializes writes to out
 
+	programs // what fake:run and fake:mcp have started
+
 	mu       sync.Mutex
 	sessions map[string]*session
 	pending  map[int64]chan rpcMessage
@@ -81,6 +83,7 @@ type session struct {
 	live          bool
 	cancel        context.CancelFunc
 	tr            *transcript
+	ends          []string // of commands behind, not told to the model yet
 }
 
 func newAgent(in io.Reader, out io.Writer, getenv func(string) string) *agent {
@@ -92,7 +95,7 @@ func newAgent(in io.Reader, out io.Writer, getenv func(string) string) *agent {
 		pending: map[int64]chan rpcMessage{}, done: make(chan struct{}), exit: make(chan int, 1)}
 }
 
-// serve handles input until stdin ends (exit 0: running turns are cancelled first) or a fake:crash
+// serve handles input until stdin ends (exit 0: running turns and programs end first) or a fake:crash
 // (exit 1). After fake:hang it ignores everything and never exits on its own.
 func (a *agent) serve() int {
 	lines := make(chan []byte)
@@ -126,6 +129,7 @@ func (a *agent) shutdown() int {
 	a.mu.Lock()
 	hung := a.hung
 	for _, s := range a.sessions {
+		s.live = false // it starts no turn by itself any more
 		if s.cancel != nil {
 			s.cancel()
 		}
@@ -136,6 +140,7 @@ func (a *agent) shutdown() int {
 	}
 	close(a.done)
 	a.turns.Wait()
+	a.endPrograms()
 	return 0
 }
 

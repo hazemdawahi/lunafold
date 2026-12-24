@@ -2877,6 +2877,92 @@ shadcn/ui's own parts.
   among what does not. Cost: a new code does not compile before it has a place and words; one from a newer hub shows on
   its machine with the hub's own message. Source: files-api.md §3.2, §14.1.
 
+## 48. Jobs (2026-12-21)
+
+Inputs: the first rule of jobs.md, that a job belongs to its space and any agent may go on with it; trials with the
+unmodified Claude Code 2.1.347 and Codex 0.179.0 in containers without a network or an account, with a script in each
+model's place, and trials of the finished programs on macOS and Linux ("measured" below); the makers' pages and source
+named per point. Built so far are the folder of a job, the wrapper, the keeper, the store and the tools, proved with the
+fake agent. No agent is started with them yet (jobs.md, "Not switched on"). D-447 is kept for a server's part, D-449 for
+the router's.
+
+- **D-440 One keeper per command, outside everything that restarts.** Each command of an agent runs under a small
+  process of its own that is nobody's child; what the agent started in its place only reads along. So a limit, a switch,
+  a move, a crash of the agent and an update of the laptop's daemon end nothing. Why: Claude Code ends its background
+  commands when it exits, Codex kills the whole process group of a command, and a daemon as the parent loses every exit
+  code when it crashes. Cost: 10 to 40 ms for each command and 20 to 30 MB while it runs; a program that hangs lives on
+  until somebody ends it; a restart of the machine still ends every job (D-448); Python shows its lines late, as into every
+  file, unless it runs with `-u`, so the tools say that. **Rejected:** `nohup` (dead at once under Codex, and no exit
+  code); keeping the agent open (it ties the work to the agent that met its limit); one keeper for all jobs (one crash
+  takes them all along); saving a running program to disk (not with a GPU or another device open); `PYTHONUNBUFFERED=1` for
+  every command: `print` then writes a text and its line break apart, a million lines took 7 to 9 times as long, and 8
+  programs that print into one output broke 379 of 4,000 lines on Linux, before 14, and 844 on macOS, before none
+  (measured). Source: jobs.md §1, §4; code.claude.com/docs/en/interactive-mode; openai/codex
+  `codex-rs/utils/pty/src/process.rs`; slurm.schedmd.com/slurmd.html (one `slurmstepd` per step);
+  criu.org/What_cannot_be_checkpointed; docs.python.org/3/using/cmdline.html (`-u`).
+- **D-441 Commands are kept from below, so the owner's rules see what the agent wrote.** Claude Code's documented
+  `CLAUDE_CODE_SHELL_PREFIX` puts the wrapper under each command, after its permission question. Why: a hook that
+  rewrites a command makes the allow and deny rules judge the new text, and a denied command ran (measured). Cost: the
+  form of the shell line is not documented: of a line it does not know the wrapper takes no name, and where the wrapper
+  cannot work a command runs as before. Source: jobs.md §3; agents.md §2.4; code.claude.com/docs/en/env-vars, /hooks.
+- **D-442 A job is a folder, and the kernel says what runs.** Records are small files written once, the output is one
+  file, and a record lock names the keeper. Each file is opened by its name inside the folder, with no link followed and
+  without waiting. Why: numbers in files are given out again (a container that restarts keeps its boot id; measured), a
+  job can write every file of its folder, and a named pipe in the place of a record held up each later command of its
+  user (measured). A job that takes its keeper's lock out of the others' sight, as `rm -r` of its folder does, would run
+  on with nobody to end it (measured), so the keeper puts a new lock there, and ends the command when the whole folder is
+  gone. Cost: a keeper that is killed makes its job `lost`, also while the command goes on, and nobody takes it over.
+  Source: jobs.md §2.1, §5; fcntl(2) `F_GETLK`; open(2) `O_NOFOLLOW`, `O_NONBLOCK`; proc(5).
+- **D-443 One word per agent process says what a signal means, and when an end is news.** A signal to the reader is a
+  Stop unless Lunafold said otherwise first, and the end of a background command reaches the agent only while a tool call
+  runs. Why: a Stop must end a harmful command also when nothing of Lunafold acts, while a move, a lost router, a crash
+  of the adapter and the agent's own time limit must not. And Claude Code asks its model by itself when a background
+  command ends, also right after a reply that called no tool: on a plan that is a prompt nobody typed (measured: one each
+  time with the end passed on at once or with the next reply, none with this rule). An agent that is killed signals none of
+  its commands, so a reader whose run is over leaves by itself. Cost: whoever adds a way to cancel must set the word first,
+  so the engine gets one function that cancels; an agent that writes only text hears of an end with the next prompt.
+  Source: jobs.md §2.2, §3, §8; measured with Claude Code 2.1.347.
+- **D-444 The same command again is refused, never answered with another run's output.** While it works and belongs to
+  the conversation it is not started a second time; one that is quiet, belongs to another conversation or was cut off
+  holds up the first try only, and a cut-off test run holds up none. Why: a migration ran twice when the second try was
+  let through, and an old test run given as the answer said "0 failed" of a suite that must fail (both measured); a test
+  run does no harm twice. Cost: an agent that wants the command on newer files ends the old one first, one more request;
+  the same work in other words is not recognised; a `test` script that does more than test runs again after a cut.
+  Source: jobs.md §3.1.
+- **D-445 One bounded output, masked on every way out but the agent's own.** The first and the newest part stay, and the
+  middle is freed in place, so a byte keeps its position. Text is masked before it is searched, first the values that are
+  known and then the forms: in the other order a form took a piece out of a password, and the rest was shown (measured).
+  What the agent gets from its reader is not masked. On a machine a helper masks and searches with the rights of the
+  agents' user. It knows the runner's secrets, so root starts it and it gives its rights away itself: started as that user,
+  any program of that user read the device token out of it (measured). Why: a search in the raw text gives a secret away
+  letter by letter, and an agent that reads a mask writes the mask back into files. Cost: a secret that a command prints is
+  in the conversation, as before; a word of an environment file that is no secret but looks like one is hidden. Source:
+  jobs.md §4, §6; fallocate(2) `FALLOC_FL_PUNCH_HOLE`; prctl(2) `PR_SET_DUMPABLE`; ptrace(2) "Ptrace access mode checking";
+  machine.md §1.2; state.md §14.3.
+- **D-446 Four tools and one text for every agent.** List, read, wait and stop over a stdio server, and a block in front
+  of the first prompt. A wait needs no id and no position. Why: ACP 2 drops client terminals and names an MCP server as
+  the way; a failure printed between two calls was missed (measured); Claude Code itself says "didn't finish" of commands
+  that did. Cost: a wait holds a reply open for up to an hour, and a message typed meanwhile waits in the queue. Source:
+  jobs.md §7, §9; agentclientprotocol.com/protocol/v2/migration; code.claude.com/docs/en/mcp "Time limits on MCP tool
+  calls".
+- **D-448 After a restart the agent is asked, once, to go on.** When a machine is back, the agent of each session with a
+  job that the restart cut off gets one prompt of Lunafold's own: what was cut off, and to go on with the work. The agent
+  decides what runs again, under the session's mode; once for each restart and session, at most `jobResumeMaxPerHour` in
+  an hour, and never for what the owner ended. Why: the memory of a program is gone with the power, but the work can go
+  on without the owner, and only the agent knows what a command was for and whether a second run could do harm. A computer
+  that goes down signals every program at the same moment and soon ends them all (macOS: after 3 s), so the keeper notes
+  at once that the machine ended its job, and gives its own signal `jobSignalWaitMs` before it writes any end down: else
+  a job that the restart cut off looks like one that failed by itself, and nobody goes on with it (measured with a
+  prototype: 11 of 12 times while a program still saved its work, 3 of 120 times else). It passes that signal on only when
+  somebody asked for the end: the machine has signalled the command itself, and a program that saves its work may give up
+  at a second one. Who ends a job stands in the signal to its keeper, and the word that counts more wins: at a shutdown the
+  agent's readers get a signal too and pass it on as a Stop, and on a full disk nobody can write a word down. Cost: one
+  short reply on the owner's plan or key for each restart; between a cut-off migration and its second run stands a model's
+  judgement, so the first blind try of it stays refused (D-444); the end of a job is known half a second after its command.
+  **Rejected:** starting the command again by itself (a migration would run twice); asking the owner first (a machine
+  restarts at night, and the work would wait for him). Source: jobs.md §3.1, §4, §8, §9.1; handoff.md §11;
+  apple-oss-distributions/xnu `bsd/kern/kern_shutdown.c` (`proc_shutdown`).
+
 ## 49. You pick the machine (2026-12-21)
 
 Inputs: a reading of every place where the router, the daemon, the runner, the terminal wrapper or the menu bar moved,
@@ -4383,3 +4469,4 @@ named the fault first.
   records before its end would need none of this for new turns; the hub's older events would. Source: stream.md §8.2,
   §8.5, §8.6; router/web/src/state/chatView.ts `inOrder`, timeline.ts `leaveTurn`, sessionController.ts
   `turnBoundaries`.
+  files-api.md §10.6; auth.md §4.4; router/src/control/routes-sessions.ts `guardPlugins`.

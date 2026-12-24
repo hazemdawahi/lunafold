@@ -195,6 +195,7 @@ step.
 | `app/internal/sync/` | A1 | storage client, chunker, scanner, watcher, index and commits, conflicts, guards, locks, ignore rules |
 | `app/internal/data/` | A1; `inuse/`: A3 | big files (data.md): what is data, versions and records; `disk/` its bytes, room and trash; `inuse/` who uses a file |
 | `app/internal/agentstate/` | A2 | state capture, sanitizer, tokenizer, agent-state sync |
+| `app/internal/jobs/` | A3 | the wrapper, the keeper, the store and the tools of jobs.md (not switched on) |
 | `app/internal/agents/claude/` | A2 | Claude adapter, transcript tailer, hooks, tool setup |
 | `app/internal/runtime/` | A3 | router client, ACP client, session runner, leases, handoff, power events, control socket, wrapper, tray, Keychain, config, the data pipe, environment values (`values/`) |
 | `app/internal/envfile/` | A3 | environment files: finding, reading and merging them (values.md §4.1, §6.2) |
@@ -428,3 +429,7 @@ types; D-74) and these, each with semantics, concurrency and errors in doc comme
 `fakes.ACPAgent`, an in-process ACP v1 agent on a `fakes.Process` that runs the agents.md §6 `fake:` commands without
 transcripts (IM-9), and end to end against A2's `app/cmd/fake-acp-agent`. The storage fake enforces the commit order of
 state.md §4.2 (`As`, `SetSessionLease`, `Guards`, `ResolveGuard`).
+
+Two more seams are in `app/internal/contract/jobs.go` (jobs.md; not switched on): `CommandKeeper`, an optional interface
+of an `AgentAdapter` (A2 implements, A3 uses; agents.md §1), and `JobStore`, the jobs of one device (A3 implements and
+uses).

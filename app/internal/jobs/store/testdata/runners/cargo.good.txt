@@ -1,0 +1,24 @@
+   Compiling m v0.1.0 (/work/shop/cargo)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.07s
+     Running unittests src/lib.rs (target/debug/deps/m-af15b3e6e2b15f3b)
+
+running 10 tests
+test t::route_2_a ... ok
+test t::route_3_a ... ok
+test t::route_5_b ... ok
+test t::route_1_a ... ok
+test t::route_3_b ... ok
+test t::route_2_b ... ok
+test t::route_5_a ... ok
+test t::route_4_a ... ok
+test t::route_4_b ... ok
+test t::route_1_b ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+   Doc-tests m
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

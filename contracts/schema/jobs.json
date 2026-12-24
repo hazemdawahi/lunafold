@@ -1,0 +1,152 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.lunafold.invalid/v1/jobs.json",
+  "title": "Lunafold jobs: the records of a kept command, the run of an agent, what the router knows of a job (jobs.md)",
+  "anyOf": [
+    { "$ref": "#/$defs/JobRecord" }, { "$ref": "#/$defs/JobMain" }, { "$ref": "#/$defs/JobStop" },
+    { "$ref": "#/$defs/JobSeen" }, { "$ref": "#/$defs/JobEnd" }, { "$ref": "#/$defs/JobRunRecord" },
+    { "$ref": "#/$defs/JobWord" }, { "$ref": "#/$defs/JobRef" }, { "$ref": "#/$defs/JobElsewhere" }
+  ],
+  "$defs": {
+    "JobId": { "type": "string", "pattern": "^job_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+    "RunId": { "type": "string", "pattern": "^run_[0-7][0-9a-hjkmnp-tv-z]{25}$", "description": "one agent process" },
+    "RunIdOrNull": { "anyOf": [ { "$ref": "#/$defs/RunId" }, { "type": "null" } ] },
+    "SessionIdOrNull": { "anyOf": [ { "$ref": "common.json#/$defs/SessionId" }, { "type": "null" } ] },
+    "ExitCode": { "type": "integer", "minimum": 0, "description": "128 + n after signal n" },
+    "JobStopper": { "description": "who ended a job (jobs.md §8)", "enum": ["owner", "agent", "machine"] },
+    "JobWord": { "description": "the first field of a run's file (jobs.md §2.2)", "enum": ["rest", "reply", "tool", "stop", "leave"] },
+    "JobRecord": {
+      "description": "job.json (jobs.md §2.1); runId, sessionId, conversationId and agent are null when no run is known",
+      "type": "object",
+      "required": ["v", "jobId", "command", "line", "shell", "cwd", "startedAt", "runId", "sessionId", "conversationId", "agent"],
+      "properties": {
+        "v": { "const": 1 },
+        "jobId": { "$ref": "#/$defs/JobId" },
+        "command": { "type": "string", "description": "what the agent wrote" },
+        "line": { "type": "string", "description": "what the shell runs" },
+        "shell": { "$ref": "common.json#/$defs/AbsPath" },
+        "cwd": { "$ref": "common.json#/$defs/AbsPath" },
+        "startedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "runId": { "$ref": "#/$defs/RunIdOrNull" },
+        "sessionId": { "$ref": "#/$defs/SessionIdOrNull" },
+        "conversationId": { "$ref": "#/$defs/SessionIdOrNull" },
+        "agent": { "anyOf": [ { "$ref": "common.json#/$defs/AgentKind" }, { "type": "null" } ] },
+        "agentTaskId": { "type": "string", "minLength": 1, "description": "the agent's own id of the command" },
+        "copy": { "$ref": "#/$defs/JobCopy" }
+      },
+      "unevaluatedProperties": false
+    },
+    "JobCopy": {
+      "description": "the file that the reader writes into",
+      "type": "object",
+      "required": ["path", "dev", "ino"],
+      "properties": {
+        "path": { "$ref": "common.json#/$defs/AbsPath" },
+        "dev": { "type": "integer" },
+        "ino": { "type": "integer" }
+      },
+      "unevaluatedProperties": false
+    },
+    "JobMain": {
+      "description": "main.json: the command itself has ended",
+      "type": "object",
+      "required": ["v", "exitCode", "endedAt"],
+      "properties": {
+        "v": { "const": 1 },
+        "exitCode": { "$ref": "#/$defs/ExitCode" },
+        "endedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "behind": { "const": true, "description": "what the command left behind has run on for jobMinMs" }
+      },
+      "unevaluatedProperties": false
+    },
+    "JobStop": {
+      "description": "stop.json: who ends the job, and how long it has between SIGTERM and SIGKILL",
+      "type": "object",
+      "required": ["v", "by", "graceMs", "at"],
+      "properties": {
+        "v": { "const": 1 },
+        "by": { "$ref": "#/$defs/JobStopper" },
+        "graceMs": { "type": "integer", "minimum": 0 },
+        "at": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "unevaluatedProperties": false
+    },
+    "JobSeen": {
+      "description": "seen-<sessionId>.json: how far the session has read the output, and whether it read the end",
+      "type": "object",
+      "required": ["v", "upTo", "end"],
+      "properties": {
+        "v": { "const": 1 },
+        "upTo": { "$ref": "common.json#/$defs/Bytes" },
+        "end": { "type": "boolean" },
+        "main": { "const": true, "description": "it knows how the command itself ended (main.json)" }
+      },
+      "unevaluatedProperties": false
+    },
+    "JobEnd": {
+      "description": "end.json, written last (jobs.md §2.1)",
+      "type": "object",
+      "required": ["v", "endedAt", "exitCode"],
+      "properties": {
+        "v": { "const": 1 },
+        "endedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "exitCode": { "anyOf": [ { "$ref": "#/$defs/ExitCode" }, { "type": "null" } ], "description": "null when it is not known" },
+        "signal": { "type": "integer", "minimum": 1 },
+        "stoppedBy": { "$ref": "#/$defs/JobStopper" },
+        "outOfMemory": { "const": true },
+        "left": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "programs that made a session of their own, by their file's name" }
+      },
+      "unevaluatedProperties": false
+    },
+    "JobRunRecord": {
+      "description": "the second line of a run's file (jobs.md §2.2); sessionId and conversationId are null until a new session has its id",
+      "type": "object",
+      "required": ["v", "runId", "sessionId", "conversationId", "agent", "jobs", "cwd", "space", "limitMs", "startedAt"],
+      "properties": {
+        "v": { "const": 1 },
+        "runId": { "$ref": "#/$defs/RunId" },
+        "sessionId": { "$ref": "#/$defs/SessionIdOrNull" },
+        "conversationId": { "$ref": "#/$defs/SessionIdOrNull" },
+        "agent": { "$ref": "common.json#/$defs/AgentKind" },
+        "jobs": { "$ref": "common.json#/$defs/AbsPath", "description": "the jobs folder" },
+        "cwd": { "$ref": "common.json#/$defs/AbsPath", "description": "the session's folder" },
+        "space": { "$ref": "common.json#/$defs/AbsPath", "description": "the folder of its space" },
+        "limitMs": { "type": "integer", "minimum": 0, "description": "the agent's own time limit for a command, 0 for none" },
+        "startedAt": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "unevaluatedProperties": false
+    },
+    "JobRefCore": {
+      "type": "object",
+      "required": ["jobId", "sessionId", "spaceId", "cwd", "startedAt", "endedAt"],
+      "properties": {
+        "jobId": { "$ref": "#/$defs/JobId" },
+        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "cwd": { "$ref": "common.json#/$defs/RelPathOrRoot" },
+        "startedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "endedAt": { "type": ["integer", "null"], "minimum": 0, "description": "null while it runs; for a lost job, when it was last heard of" },
+        "failed": { "const": true },
+        "lost": { "const": true },
+        "read": { "const": true, "description": "an agent of the conversation has read the end, or has read beyond the last failure" }
+      },
+      "allOf": [
+        { "if": { "properties": { "endedAt": { "type": "null" } } }, "then": { "properties": { "failed": false, "lost": false } } }
+      ]
+    },
+    "JobRef": {
+      "description": "all that the router knows of a job (jobs.md §10): never its command or output",
+      "$ref": "#/$defs/JobRefCore", "unevaluatedProperties": false
+    },
+    "JobElsewhere": {
+      "description": "a job of the granted session on another device, from that device's last list (lease.granted)",
+      "$ref": "#/$defs/JobRefCore",
+      "required": ["deviceName", "asOf"],
+      "properties": {
+        "deviceName": { "$ref": "common.json#/$defs/DeviceName" },
+        "asOf": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "unevaluatedProperties": false
+    }
+  }
+}

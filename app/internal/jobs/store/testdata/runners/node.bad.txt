@@ -1,0 +1,86 @@
+TAP version 13
+# Subtest: status of route 1 a
+ok 1 - status of route 1 a
+  ---
+  duration_ms: 22.064791
+  type: 'test'
+  ...
+# Subtest: status of route 1 b
+ok 2 - status of route 1 b
+  ---
+  duration_ms: 25.018291
+  type: 'test'
+  ...
+# Subtest: status of route 2 a
+ok 3 - status of route 2 a
+  ---
+  duration_ms: 23.498417
+  type: 'test'
+  ...
+# Subtest: status of route 2 b
+ok 4 - status of route 2 b
+  ---
+  duration_ms: 20.28225
+  type: 'test'
+  ...
+# Subtest: status of route 3 a
+not ok 5 - status of route 3 a
+  ---
+  duration_ms: 21.483334
+  type: 'test'
+  location: '/work/shop/node/t3.test.mjs:2:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    500 !== 200
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 200
+  actual: 500
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///work/shop/node/t3.test.mjs:2:60)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+  ...
+# Subtest: status of route 3 b
+ok 6 - status of route 3 b
+  ---
+  duration_ms: 20.96075
+  type: 'test'
+  ...
+# Subtest: status of route 4 a
+ok 7 - status of route 4 a
+  ---
+  duration_ms: 21.610084
+  type: 'test'
+  ...
+# Subtest: status of route 4 b
+ok 8 - status of route 4 b
+  ---
+  duration_ms: 22.503292
+  type: 'test'
+  ...
+# Subtest: status of route 5 a
+ok 9 - status of route 5 a
+  ---
+  duration_ms: 20.535917
+  type: 'test'
+  ...
+# Subtest: status of route 5 b
+ok 10 - status of route 5 b
+  ---
+  duration_ms: 20.326875
+  type: 'test'
+  ...
+1..10
+# tests 10
+# suites 0
+# pass 9
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 820.193792

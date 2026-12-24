@@ -370,6 +370,10 @@ grant alone does not do that: it names the seqs of the last release, which can b
 none. That wait ends after `handoffSyncStallMs`, and then the session starts with what is there. What programs on the
 machine write goes up at once, as always. Computers let no hint wait.
 
+Jobs (jobs.md §10; not switched on) add two optional fields, which no device and no router sends yet: `jobs`: [JobRef]
+here, the commands of its sessions that run on the device or ended there lately, and `jobs`: [JobElsewhere] in
+`lease.granted` (§5), those of the granted session on other devices.
+
 ### 7.7 PathProfile
 
 `{ "home": string, "spaces": {spaceId: absolute path}, "tmpRoot": string (Claude temp root, e.g. "/private/tmp/claude-501"),

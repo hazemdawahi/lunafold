@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "runId": "run_01m9zknx90xa30nepfxm0fzwrc",
+  "sessionId": null,
+  "conversationId": null,
+  "agent": "codex",
+  "jobs": "/data/jobs/luna",
+  "cwd": "/work/Projects/lunafold",
+  "space": "/work/Projects",
+  "limitMs": 0,
+  "startedAt": 1797430900000
+}

@@ -9,6 +9,11 @@ config.md §9 names.
 The runner (A3) is a generic ACP client; everything agent-specific sits behind `AgentAdapter`. Nothing outside the
 adapter may assume Claude.
 
+An adapter whose agent can run each of its commands through `lunafold-sh` (jobs.md §3) is a `CommandKeeper` too, an
+optional interface that no adapter has yet. `KeepCommands(meta, run, cliVersion)` returns `_meta` with what does that and
+offers the agent the tools (§2.4). `PutBehind(update)` is the agent's own id of a command that this `tool_call_update`
+says went into the background, else empty. What every adapter has:
+
 | Method | Returns | Semantics |
 |---|---|---|
 | `Kind()` | `"claude"` | agent id; namespace `agt_<kind>` |
@@ -179,6 +184,28 @@ goes idle with no adapter.
   SessionSnapshot (`available_commands_update`, `config_option_update`, `current_mode_update`, `usage_update`,
   `session_info_update`), and (3) canonical events only for the turn-end `usage_update` (key `usage:<turnId>`) and
   `current_mode_update`; all other canonical events come from the transcript (§3.3).
+- Commands that outlive the agent (jobs.md; not switched on: `KeepCommands` is not written for Claude yet, and no session
+  gets any of this). `_meta.claudeCode.options` (below) also gets `disallowedTools: ["Monitor"]`; `mcpServers: {lunafold:
+  {type: "stdio", command: <lunafold>, args: ["mcp"], env: {LUNAFOLD_RUN: <run file>}, alwaysLoad: true}}`; in
+  `settings.permissions.allow` the four names `mcp__lunafold__jobs_list`, `…_read`, `…_wait`, `…_stop`; and `settings.env`
+  with `CLAUDE_CODE_SHELL_PREFIX: <lunafold-sh>`, `LUNAFOLD_RUN: <run file>`, `LUNAFOLD_JOB: ""`,
+  `BASH_DEFAULT_BACKGROUND_TIMEOUT_MS` (`agentCommandMaxMs`) and `CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP: "1"`. They
+  stand in `settings.env` because that wins over a project's settings files, which the process's environment does not.
+  - All of it goes in together or not at all: before each start the device runs `lunafold-sh __check <jobs>` as the
+    agents' user, for at most `jobCheckMs`. It keeps the command `true` once and asks the kernel who holds the lock.
+    Without its `ok` (no right to write, a full disk, a network disk without such locks) the session starts without this
+    point, and the log says why. So it does when the path of `lunafold-sh` holds a space followed by a dash: Claude Code
+    cuts it there, and every command would fail (measured; a space alone is fine).
+  - A `CLAUDE_CODE_SHELL_PREFIX` of the owner's own user settings or environment goes along as `LUNAFOLD_OWN_PREFIX`,
+    and his program still gets every line; one of a project's file counts for nothing. The variable is always set, empty
+    where he has none, so that a project's file cannot set it either, and it never names a `lunafold-sh`.
+  - `limitMs` of the run (jobs.md §2.2) is 10 s less than Claude Code's own limit, so that a signal at that limit is never
+    taken for a Stop: `agentCommandMaxMs` − 10000, or 1790000 for a Claude Code before 2.1.336, which does not know the
+    variable.
+  - `PutBehind` reads `_meta.claudeCode.toolResponse.backgroundTaskId`, which the adapter sends for a command started in
+    the background and for one that was moved there; a reader knows its own id from the name of the file it writes into
+    (`<id>.output`). While a tool call of the reply is open (`tool_call` came, neither `completed` nor `failed`) the
+    run's word is `tool`.
 - The runner emits `turn.started` (with the prompt) itself: a live v1 prompt is not echoed back by the adapter.
 - Modes (D-143, D-341, D-343): the `modes` of the `session/new` and `session/resume` results go into the
   SessionSnapshot (`agentModes`). `session/set_mode` always follows `session/new`, with the mode of `session.create`
@@ -733,8 +760,9 @@ adds the returned warnings to `device.status`.
 
 A Go binary speaking ACP v1 over stdio that behaves like claude-agent-acp 0.118.1 for tests (no model calls).
 `fakes.ACPAgent` (`app/internal/contract/fakes/acp.go`, IM-9) is the in-process version on a `fakes.Process`: same
-methods and `fake:` commands, no transcripts (`fake:truncate` is a no-op, no continuation on resume), `AddSession` stands
-in for an existing transcript. A3 tests its ACP client against it; A2's binary may reuse it and adds the transcripts.
+methods and `fake:` commands but `fake:run`, `fake:limit` and `fake:mcp`, no transcripts (`fake:truncate` is a no-op, no
+continuation on resume), `AddSession` stands in for an existing transcript. A3 tests its ACP client against it; A2's
+binary may reuse it and adds the transcripts.
 
 - `initialize` → `{protocolVersion: 1, agentCapabilities: {loadSession: true, sessionCapabilities: {resume: {}, list:
   {}, close: {}}, promptCapabilities: {image: true, embeddedContext: true}}, agentInfo: {name: "fake-acp-agent",
@@ -768,6 +796,9 @@ in for an existing transcript. A3 tests its ACP client against it; A2's binary m
 | `fake:compact [<ms>]` | append `compact_boundary` + summary records and `compaction_update`. With `<ms>`, the summary follows the boundary after `<ms>`; a turn cut meanwhile abandons it, leaving a boundary without a summary |
 | `fake:title <text>` | `ai-title` record + `session_info_update` |
 | `fake:truncate <n>` | remove the last n transcript lines (rewrite tests) |
+| `fake:run [bg] [timeout=<ms>] <command>` | really run a command, as Claude Code does: the shell line of jobs.md §3 step 2, through the `CLAUDE_CODE_SHELL_PREFIX` of `_meta.claudeCode.options.settings.env` when that is set, in a session of its own, output and errors into one file, `…/tasks/<id>.output`. The result is the output, with `Exit code <n>` in front for a code other than 0. `bg` returns at once, and a command that reaches `timeout` goes on behind; both name the id in `_meta.claudeCode.toolResponse.backgroundTaskId`. The end of one behind is told with the result of the next tool call; when none runs, the agent starts a reply by itself. `session/cancel` sends SIGTERM, 1.5 s later SIGKILL, to the group of the one that the reply waits for; the end of the agent's input to every one. A here-document goes on in the next lines of the prompt, up to its end word |
+| `fake:limit` | the reply ends with the error of a plan's limit (`-32003`, `data.errorKind: "rate_limit"`) |
+| `fake:mcp <tool> <json>` | call a tool of the stdio servers of `_meta.claudeCode.options.mcpServers`, each started at its first call, and say the answer |
 | `fake:crash` | exit 1 mid-turn |
 | `fake:hang` | stop responding |
 

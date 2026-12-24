@@ -1,0 +1,15 @@
+
+Running 10 tests using 1 worker
+
+  ✓   1 t1.spec.ts:2:1 › status of route 1 a (24ms)
+  ✓   2 t1.spec.ts:2:80 › status of route 1 b (21ms)
+  ✓   3 t2.spec.ts:2:1 › status of route 2 a (22ms)
+  ✓   4 t2.spec.ts:2:80 › status of route 2 b (21ms)
+  ✓   5 t3.spec.ts:2:1 › status of route 3 a (21ms)
+  ✓   6 t3.spec.ts:2:80 › status of route 3 b (25ms)
+  ✓   7 t4.spec.ts:2:1 › status of route 4 a (21ms)
+  ✓   8 t4.spec.ts:2:80 › status of route 4 b (20ms)
+  ✓   9 t5.spec.ts:2:1 › status of route 5 a (21ms)
+  ✓  10 t5.spec.ts:2:80 › status of route 5 b (21ms)
+
+  10 passed (1.0s)

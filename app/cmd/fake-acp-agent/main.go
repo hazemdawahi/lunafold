@@ -1,10 +1,12 @@
 // Command fake-acp-agent is an ACP v1 agent for tests (agents.md §6). It speaks newline-delimited
 // JSON-RPC 2.0 over stdio like claude-agent-acp 0.118.1, makes no model calls, and writes
 // Claude-format transcripts at <CLAUDE_CONFIG_DIR or ~/.claude>/projects/<enc(realpath(cwd))>/<sid>.jsonl.
-// Prompt lines starting with "fake:" are commands that script the turn.
+// Prompt lines starting with "fake:" are commands that script the turn; fake:run and fake:mcp really
+// start programs (programs.go).
 //
 // Environment: CLAUDE_CONFIG_DIR, HOME; CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1 continues an
-// interrupted turn on session/resume unless FAKE_ACP_NO_AUTO_CONTINUE=1.
+// interrupted turn on session/resume unless FAKE_ACP_NO_AUTO_CONTINUE=1. fake:run writes below
+// CLAUDE_CODE_TMPDIR (default /tmp) and takes a zsh in SHELL instead of /bin/bash.
 package main
 
 import (

@@ -1,0 +1,83 @@
+{
+  "v": 1,
+  "type": "lease.granted",
+  "id": "r-000074",
+  "ts": 1797431465000,
+  "lease": {
+    "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73",
+    "holderDeviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+    "epoch": 5,
+    "kind": "acp",
+    "status": "granted",
+    "grantedAt": 1797431465000,
+    "expiresAt": 1797431525000
+  },
+  "reason": "bring_back",
+  "resumeFrom": {
+    "agentSeq": 121,
+    "spaceSeqs": { "spc_01m4ct3ve8hmpcbsmmqz5y9jyz": 44 },
+    "transcript": {
+      "version": 121,
+      "size": 481200,
+      "contentId": "6b54fbb858a08793ddeff54af22176870ded88a5dad3263d47437c3d1bf79b92"
+    }
+  },
+  "continuation": {
+    "needed": true,
+    "reason": "lease_expired",
+    "turnState": "mid_turn",
+    "turnId": "trn_01m9zm4e40jfg3debmm1py2yrx",
+    "cutAt": 1797431410000,
+    "fromDeviceId": "dev_01m3f0e8y8fyaaajtar921sh8d"
+  },
+  "jobs": [
+    {
+      "jobId": "job_01m9zm3az0ha30mv98g4gsgd54",
+      "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73",
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "cwd": "lunafold",
+      "startedAt": 1797431340000,
+      "endedAt": null,
+      "deviceName": "cloud",
+      "asOf": 1797431350000
+    }
+  ],
+  "session": {
+    "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73",
+    "agent": "claude",
+    "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+    "cwd": "lunafold",
+    "title": "Fix the sync debounce",
+    "state": "handoff",
+    "pausedReason": null,
+    "errorReason": null,
+    "where": "laptop",
+    "kind": "acp",
+    "runnerDeviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+    "lease": {
+      "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73",
+      "holderDeviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "epoch": 5,
+      "kind": "acp",
+      "status": "granted",
+      "grantedAt": 1797431465000,
+      "expiresAt": 1797431525000
+    },
+    "epoch": 5,
+    "lastHolderDeviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+    "attached": null,
+    "queueLength": 0,
+    "pendingInputs": 0,
+    "lastSeq": 121,
+    "stateSync": "full",
+    "stateBytes": 481200,
+    "pinned": false,
+    "archived": false,
+    "createdAt": 1797420000000,
+    "updatedAt": 1797431465000,
+    "lastActivityAt": 1797431410000,
+    "createdFrom": null,
+    "usage": null,
+    "agentModeId": "default"
+  }
+}

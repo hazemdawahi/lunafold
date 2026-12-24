@@ -14,6 +14,7 @@ Go/TypeScript types. Scope comes from the owner's plan, which is private; decisi
 | state.md | namespaces, blobs and chunks, index entries, commits, paths, change feed, history, conflicts, guard, ignore rules, locks, `.git`, agent namespace, sanitization, path tokens, `enc`, projects | A1, A2, B1, B3 |
 | modes.md | where a session runs, presence, session states, desired runner, leases and fencing, prompt queue, machine lifecycle | A3, B1, B2 |
 | handoff.md | release and acquire procedures, every handoff scenario, continuation, idempotency | A3, A2, B1 |
+| jobs.md | commands that outlive their agent: the wrapper, the keeper, the folder, the tools, what a session is told (not switched on) | A2, A3, B1 |
 | files-api.md | HTTP API: conventions, route index, error catalog, every route and shape | all |
 | webdav.md | the WebDAV endpoint and the `FilesService` interface | B3, B1 |
 | auth.md | principals, passkeys, codes, tokens, web sessions, bootstrap, app passwords, CSRF, headers, rate limits, rotation, scope matrix | B1, B2, B3, A3, C2 |
@@ -70,6 +71,7 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 | Last holder | The device that held the lease most recently (`lastHolderDeviceId`). |
 | Fencing | Refusing writes from anyone but the current holder (or last holder, D-14) of an epoch. |
 | Handoff | Moving a session between devices: release, then acquire (handoff.md). |
+| Job, keeper, run | A command of an agent that Lunafold keeps / the process that owns it / one agent process (jobs.md §1). |
 | ResumeFrom | What the new holder must have synced before resuming (stream.md §7.3). |
 | Continuation | Whether and how to continue a cut turn after a handoff (handoff.md §11). |
 | Ring | One push about one thing that waits or ended, to every browser with an address (push.md §1). |
@@ -109,6 +111,7 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 | `apw_` | app password | `trn_` | turn |
 | `psk_` | passkey | `req_` | new-session request |
 | `wss_` | web session | `wrp_` | terminal wrapper |
+| `job_` | command that Lunafold keeps | `run_` | one agent process |
 | `cnf_` | guard confirmation | `cer_` | WebAuthn ceremony |
 | `lck_` | lock | `psh_` | push address |
 | `dtr_` | data transfer | `prj_` | project |
@@ -137,6 +140,7 @@ Paths: architecture.md §4.1. A builder changes only its own paths and asks the 
 | A1 sync | `app/internal/sync/` | `Storage`, `Syncer`; state.md §2–§12 device side; files-api.md §5–§9 client side |
 | A2 state + agents | `app/internal/agentstate/`, `app/internal/agents/claude/`, `app/cmd/fake-acp-agent/` | `AgentAdapter`, `AgentStateSync`, `Tokenizer`; state.md §13–§16; agents.md |
 | A3 runtime | `app/cmd/lunafold/`, `app/internal/runtime/`, `app/internal/envfile/` | `LeaseOracle`, `EventSink`; stream.md device side; modes.md §5–§6 device side; handoff.md; config.md §1–§3; machine.md §1.2–§1.8 runner side; values.md device side; the CLI commands setup calls (architecture.md §4.2) |
+| A3 jobs | `app/internal/jobs/` | `JobStore`; jobs.md §2 to §8, §11: the wrapper, the keeper, the store, the tools |
 | B1 router | `router/` except below | files-api.md; stream.md router side; modes.md; state.md router side; auth.md; config.md §4, §6, §8; values.md §4, §5; `FilesService` |
 | B2 web page | `router/web/` | stream.md §6 viewer side; files-api.md client side; auth.md browser side; values.md §2 in the browser |
 | B3 WebDAV | `router/src/webdav/` | webdav.md |
@@ -229,6 +233,8 @@ COULD = only if time remains. Every item names the section that defines it; test
   the `/data` layout with owners and modes recreated at every start, `/.fly` locked, npm flags
   `contract.MachineNpmConfigArgs()`, device token sources in order (machine.md §1.2, §1.4); logging rules (machine.md
   §1.8); `LUNAFOLD_ACP_AGENT_COMMAND` for tests (config.md §5); `lunafold setup` (architecture.md §4.2).
+- MUST jobs, not switched on: the wrapper and the keeper (jobs.md §3, §4, §8); the store, the tools and `lunafold jobs`
+  (jobs.md §5 to §7, §9, §11).
 - MUST `LeaseOracle` and `EventSink` (architecture.md §5.6–§5.7); wiring of all seams (architecture.md §5.1).
 - MUST `presence.owner` while a session is open in a terminal: how long the computer and that terminal were idle (push.md
   §4).

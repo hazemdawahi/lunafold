@@ -1,0 +1,14 @@
+
+  ✔ t3 › status of route 3 a
+  ✔ t3 › status of route 3 b
+  ✔ t1 › status of route 1 a
+  ✔ t1 › status of route 1 b
+  ✔ t2 › status of route 2 a
+  ✔ t2 › status of route 2 b
+  ✔ t4 › status of route 4 a
+  ✔ t4 › status of route 4 b
+  ✔ t5 › status of route 5 a
+  ✔ t5 › status of route 5 b
+  ─
+
+  10 tests passed

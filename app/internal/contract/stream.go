@@ -521,6 +521,7 @@ type DeviceRuntimeStatus struct {
 	Agents        []AgentAuthStatus `json:"agents"`
 	DiskFreeBytes *int64            `json:"diskFreeBytes"`
 	UptimeS       int64             `json:"uptimeS"`
+	Jobs          []JobRef          `json:"jobs,omitempty"` // at most JobsReportMax (jobs.md §10); no device sends them yet
 	Warnings      []Warning         `json:"warnings"`
 	Hardware      *Hardware         `json:"hardware,omitempty"`
 }
