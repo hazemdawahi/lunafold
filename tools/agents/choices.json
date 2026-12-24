@@ -1,0 +1,690 @@
+{
+  "registry": "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json",
+  "engines": {
+    "^20.19.0 || ^22.13.0 || >=24": null,
+    ">=22.19 <23 || >=24 <27": {
+      "min": "22.19.0",
+      "before": "27.0.0"
+    }
+  },
+  "leftOut": [
+    {
+      "registryId": "claude-acp",
+      "why": "the full profile of its own runs it"
+    },
+    {
+      "registryId": "codex-acp",
+      "why": "the full profile of its own runs it"
+    },
+    {
+      "registryId": "gemini",
+      "why": "a reviewed profile of its own runs it"
+    },
+    {
+      "registryId": "opencode",
+      "why": "a reviewed profile of its own runs it"
+    },
+    {
+      "registryId": "opencode-v2",
+      "why": "a second id of opencode"
+    },
+    {
+      "registryId": "kimi",
+      "why": "its maker calls it legacy, and kimi-code replaces it",
+      "page": "https://moonshotai.github.io/kimi-cli/"
+    },
+    {
+      "registryId": "fast-agent",
+      "why": "it is a Python package, which Lunafold does not install yet"
+    },
+    {
+      "registryId": "minion-code",
+      "why": "it is a Python package, which Lunafold does not install yet"
+    },
+    {
+      "registryId": "codebuddy-code",
+      "why": "its terms (8.2) allow no use through other software that its maker did not authorize",
+      "page": "https://www.codebuddy.cn/agreement/"
+    },
+    {
+      "registryId": "auggie",
+      "why": "its license allows no integration into other distributed software without permission",
+      "page": "https://github.com/augmentcode/auggie/blob/main/LICENSE.md"
+    },
+    {
+      "registryId": "amp-acp",
+      "why": "only a bridge: the person would have to install the Amp CLI first",
+      "page": "https://github.com/tao12345666333/amp-acp"
+    },
+    {
+      "registryId": "pi-acp",
+      "why": "only a bridge: the person would have to install pi first",
+      "page": "https://github.com/svkozak/pi-acp"
+    },
+    {
+      "registryId": "grok-build",
+      "why": "its start file runs the grok of the home folder before its own, so what runs is not what was checked",
+      "page": "https://x.ai/cli"
+    },
+    {
+      "registryId": "deepagents",
+      "why": "it takes its key only from the shell's variables, and Lunafold hands none of those to an agent",
+      "page": "https://docs.langchain.com/oss/javascript/deepagents/acp"
+    }
+  ],
+  "agents": [
+    {
+      "registryId": "antigravity-acp",
+      "kind": "antigravity",
+      "name": "Antigravity CLI",
+      "pickerName": "Antigravity",
+      "maker": "Google",
+      "about": "Google's coding agent for the terminal",
+      "page": "https://antigravity.google/docs/cli/install",
+      "license": "proprietary",
+      "terms": "https://antigravity.google/terms",
+      "from": "https://storage.googleapis.com/antigravity-public/antigravity-cli/",
+      "args": [
+        "acp",
+        "--process-per-session"
+      ],
+      "env": {
+        "AGY_CLI_DISABLE_AUTO_UPDATE": "1"
+      },
+      "notSignIn": [
+        "gemini-api-key",
+        "agent-platform"
+      ]
+    },
+    {
+      "registryId": "autohand",
+      "kind": "autohand",
+      "name": "Autohand Code",
+      "maker": "Autohand AI",
+      "about": "An open source coding agent for the terminal",
+      "page": "https://github.com/autohandai/code-cli",
+      "license": "Apache-2.0",
+      "terms": "https://github.com/autohandai/code-cli/blob/main/LICENSE",
+      "from": "https://github.com/autohandai/code-cli/releases/download/",
+      "args": [
+        "--acp"
+      ],
+      "env": {
+        "AUTOHAND_SKIP_UPDATE_CHECK": "1"
+      }
+    },
+    {
+      "registryId": "bob",
+      "kind": "bob",
+      "name": "Bob",
+      "maker": "IBM",
+      "about": "IBM's coding agent",
+      "page": "https://bob.ibm.com",
+      "license": "proprietary",
+      "terms": "https://www.ibm.com/support/customer/csol/terms/?id=L-EBQG-R9G8MA",
+      "from": "@ibm/bob",
+      "args": [
+        "acp"
+      ]
+    },
+    {
+      "registryId": "cline",
+      "kind": "cline",
+      "name": "Cline",
+      "maker": "Cline Bot",
+      "about": "An open source agent that edits files and runs commands",
+      "page": "https://cline.bot/cli",
+      "license": "Apache-2.0",
+      "terms": "https://github.com/cline/cline/blob/main/LICENSE",
+      "from": "cline",
+      "args": [
+        "--acp"
+      ],
+      "env": {
+        "CLINE_NO_AUTO_UPDATE": "1"
+      },
+      "notSignIn": [
+        "openai-codex"
+      ]
+    },
+    {
+      "registryId": "cortex-code",
+      "kind": "cortexcode",
+      "name": "Cortex Code",
+      "maker": "Snowflake",
+      "about": "Snowflake's agent for code and data",
+      "page": "https://docs.snowflake.com/en/user-guide/cortex-code/cortex-code",
+      "license": "proprietary",
+      "terms": "https://www.snowflake.com/en/legal/terms-of-service/",
+      "from": "https://sfc-repo.snowflakecomputing.com/cortex-code-cli/",
+      "args": [
+        "acp",
+        "serve"
+      ]
+    },
+    {
+      "registryId": "corust-agent",
+      "kind": "corust",
+      "name": "Corust Agent",
+      "maker": "Corust AI",
+      "about": "A coding agent for Rust",
+      "page": "https://corust.ai/",
+      "license": "GPL-3.0-or-later",
+      "terms": "https://github.com/Corust-ai/corust-agent-release/blob/main/LICENSE",
+      "from": "https://github.com/Corust-ai/corust-agent-release/releases/download/",
+      "args": []
+    },
+    {
+      "registryId": "crow-cli",
+      "kind": "crow",
+      "name": "Crow",
+      "maker": "Thomas Wood",
+      "about": "A small coding agent built on ACP",
+      "page": "https://crow-ai.dev",
+      "license": "MIT",
+      "terms": "https://github.com/crow-cli/crow-cli/blob/main/LICENSE.md",
+      "from": "https://github.com/crow-cli/crow-cli/releases/download/",
+      "args": [
+        "acp"
+      ]
+    },
+    {
+      "registryId": "cursor",
+      "kind": "cursor",
+      "name": "Cursor CLI",
+      "pickerName": "Cursor",
+      "maker": "Cursor",
+      "about": "Cursor's agent, without the editor",
+      "page": "https://cursor.com/docs/cli/acp",
+      "license": "proprietary",
+      "terms": "https://cursor.com/terms-of-service",
+      "from": "https://downloads.cursor.com/lab/",
+      "args": [
+        "--disable-auto-update",
+        "acp"
+      ]
+    },
+    {
+      "registryId": "devin",
+      "kind": "devin",
+      "name": "Devin CLI",
+      "pickerName": "Devin",
+      "maker": "Cognition",
+      "about": "Cognition's agent for the terminal",
+      "page": "https://docs.devin.ai/cli",
+      "license": "proprietary",
+      "terms": "https://cognition.com/legal/platform-terms-of-service",
+      "from": "https://static.devin.ai/cli/",
+      "args": [
+        "acp"
+      ],
+      "asks": {
+        "accept-edits": "commands",
+        "smart": "model"
+      }
+    },
+    {
+      "registryId": "dimcode",
+      "kind": "dimcode",
+      "name": "DimAgent",
+      "maker": "ArcShips",
+      "about": "A coding agent that works with many models",
+      "page": "https://dimagent.cn/",
+      "license": "proprietary",
+      "terms": "https://dimagent.cn/terms",
+      "from": "dimcode",
+      "args": [
+        "acp"
+      ],
+      "env": {
+        "DIMCODE_NO_DOWNLOAD": "1"
+      }
+    },
+    {
+      "registryId": "dirac",
+      "kind": "dirac",
+      "name": "Dirac",
+      "maker": "Dirac Delta Labs",
+      "about": "An open source agent that aims for few tokens",
+      "page": "https://dirac.run",
+      "license": "Apache-2.0",
+      "terms": "https://github.com/dirac-run/dirac/blob/master/LICENSE",
+      "from": "dirac-cli",
+      "args": [
+        "--acp"
+      ],
+      "env": {
+        "DIRAC_NO_AUTO_UPDATE": "1"
+      },
+      "notSignIn": [
+        "openai-codex-oauth"
+      ]
+    },
+    {
+      "registryId": "factory-droid",
+      "kind": "droid",
+      "name": "Factory Droid",
+      "pickerName": "Droid",
+      "maker": "Factory",
+      "about": "Factory's coding agent",
+      "page": "https://factory.ai/product/cli",
+      "license": "proprietary",
+      "terms": "https://factory.ai/legal/terms",
+      "from": "droid",
+      "args": [
+        "exec",
+        "--output-format",
+        "acp-daemon"
+      ],
+      "env": {
+        "DROID_DISABLE_AUTO_UPDATE": "true",
+        "FACTORY_DROID_AUTO_UPDATE_ENABLED": "false"
+      },
+      "notSignIn": [
+        "factory-api-key"
+      ]
+    },
+    {
+      "registryId": "github-copilot-cli",
+      "kind": "copilot",
+      "name": "GitHub Copilot CLI",
+      "pickerName": "GitHub Copilot",
+      "maker": "GitHub",
+      "about": "GitHub's coding agent for the terminal",
+      "page": "https://github.com/features/copilot/cli/",
+      "license": "proprietary",
+      "terms": "https://github.com/github/copilot-cli/blob/main/LICENSE.md",
+      "from": "@github/copilot",
+      "args": [
+        "--acp"
+      ],
+      "env": {
+        "COPILOT_AUTO_UPDATE": "false"
+      },
+      "signIn": [
+        {
+          "id": "login",
+          "name": "Sign in with GitHub",
+          "args": [
+            "login"
+          ]
+        }
+      ],
+      "notSignIn": [
+        "copilot-login"
+      ]
+    },
+    {
+      "registryId": "gitlab-duo",
+      "kind": "gitlabduo",
+      "name": "GitLab Duo CLI",
+      "pickerName": "GitLab Duo",
+      "maker": "GitLab",
+      "about": "GitLab's coding agent for the terminal",
+      "page": "https://docs.gitlab.com/user/gitlab_duo_cli/",
+      "license": "MIT",
+      "terms": "https://gitlab.com/gitlab-org/editor-extensions/gitlab-lsp/-/blob/main/LICENSE",
+      "from": "https://gitlab.com/api/v4/projects/46519181/",
+      "args": [
+        "acp"
+      ],
+      "env": {
+        "GITLAB_DUO_UPDATE_CHECK": "false"
+      },
+      "signIn": [
+        {
+          "id": "config-edit",
+          "name": "Enter a token of GitLab",
+          "args": [
+            "config",
+            "edit"
+          ]
+        }
+      ],
+      "notSignIn": [
+        "local-credentials"
+      ]
+    },
+    {
+      "registryId": "glm-acp-agent",
+      "kind": "glm",
+      "name": "GLM Agent",
+      "maker": "Stefan de Vogelaere",
+      "about": "An open source agent for Zhipu AI's GLM models",
+      "page": "https://github.com/stefandevo/glm-acp-agent",
+      "license": "Apache-2.0",
+      "terms": "https://github.com/stefandevo/glm-acp-agent/blob/main/LICENSE",
+      "from": "glm-acp-agent",
+      "args": [],
+      "signIn": [
+        {
+          "id": "setup",
+          "name": "Enter an API key of Z.AI",
+          "args": [
+            "--setup"
+          ]
+        }
+      ],
+      "notSignIn": [
+        "z-ai-api-key"
+      ]
+    },
+    {
+      "registryId": "goose",
+      "kind": "goose",
+      "name": "Goose",
+      "maker": "Agentic AI Foundation",
+      "about": "An open source agent that works with many models",
+      "page": "https://goose-docs.ai/",
+      "license": "Apache-2.0",
+      "terms": "https://github.com/aaif-goose/goose/blob/main/LICENSE",
+      "from": "https://github.com/block/goose/releases/download/",
+      "args": [
+        "acp"
+      ],
+      "signIn": [
+        {
+          "id": "configure",
+          "name": "Choose a model and enter its key",
+          "args": [
+            "configure"
+          ]
+        }
+      ],
+      "notSignIn": [
+        "goose-provider"
+      ]
+    },
+    {
+      "registryId": "harn",
+      "kind": "harn",
+      "name": "Harn",
+      "maker": "Burin Labs",
+      "about": "Runs agents that you write as small scripts",
+      "page": "https://harnlang.com",
+      "license": "Apache-2.0",
+      "terms": "https://github.com/burin-labs/harn/blob/main/LICENSE-APACHE",
+      "from": "https://github.com/burin-labs/harn/releases/download/",
+      "args": [
+        "serve",
+        "acp"
+      ]
+    },
+    {
+      "registryId": "junie",
+      "kind": "junie",
+      "name": "Junie CLI",
+      "pickerName": "Junie",
+      "maker": "JetBrains",
+      "about": "JetBrains' coding agent",
+      "page": "https://junie.jetbrains.com",
+      "license": "proprietary",
+      "terms": "https://www.jetbrains.com/legal/docs/terms/jetbrains-ai-platform/",
+      "from": "https://github.com/JetBrains/junie-acp-release/releases/download/",
+      "args": [
+        "--acp=true"
+      ]
+    },
+    {
+      "registryId": "kilo",
+      "kind": "kilo",
+      "name": "Kilo CLI",
+      "pickerName": "Kilo",
+      "maker": "Kilo Code",
+      "about": "An open source agent that works with many models",
+      "page": "https://kilo.ai/",
+      "license": "MIT",
+      "terms": "https://github.com/Kilo-Org/kilocode/blob/main/LICENSE",
+      "from": "@kilocode/cli",
+      "args": [
+        "acp"
+      ],
+      "env": {
+        "KILO_DISABLE_AUTOUPDATE": "1"
+      },
+      "signIn": [
+        {
+          "id": "auth-login",
+          "name": "Choose a provider and sign in",
+          "args": [
+            "auth",
+            "login"
+          ]
+        }
+      ],
+      "notSignIn": [
+        "kilo-login"
+      ],
+      "asks": {
+        "code": "commands",
+        "debug": "commands",
+        "orchestrator": "commands"
+      }
+    },
+    {
+      "registryId": "kimchi",
+      "kind": "kimchi",
+      "name": "Kimchi",
+      "maker": "Kimchi",
+      "about": "An open source agent that uses several models at once",
+      "page": "https://kimchi.dev",
+      "license": "Apache-2.0",
+      "terms": "https://github.com/getkimchi/kimchi/blob/master/LICENSE",
+      "from": "https://github.com/getkimchi/kimchi/releases/download/",
+      "args": [
+        "--mode",
+        "acp"
+      ],
+      "env": {
+        "KIMCHI_NO_UPDATE_CHECK": "1"
+      }
+    },
+    {
+      "registryId": "kimi-code",
+      "kind": "kimicode",
+      "name": "Kimi Code",
+      "maker": "Moonshot AI",
+      "about": "Moonshot AI's coding agent",
+      "page": "https://moonshotai.github.io/kimi-code/",
+      "license": "MIT",
+      "terms": "https://github.com/MoonshotAI/kimi-code/blob/main/LICENSE",
+      "from": "@moonshot-ai/kimi-code",
+      "args": [
+        "acp"
+      ],
+      "env": {
+        "KIMI_CODE_NO_AUTO_UPDATE": "1"
+      }
+    },
+    {
+      "registryId": "kiro",
+      "kind": "kiro",
+      "name": "Kiro CLI",
+      "pickerName": "Kiro",
+      "maker": "Amazon",
+      "about": "Amazon's coding agent for the terminal",
+      "page": "https://kiro.dev/docs/cli/acp/",
+      "license": "proprietary",
+      "terms": "https://kiro.dev/license/",
+      "from": "https://prod.download.cli.kiro.dev/stable/",
+      "args": [
+        "acp"
+      ],
+      "env": {
+        "KIRO_NO_AUTO_UPDATE": "1"
+      }
+    },
+    {
+      "registryId": "minimax-code",
+      "kind": "minimax",
+      "name": "MiniMax Code",
+      "maker": "MiniMax",
+      "about": "MiniMax's coding agent",
+      "page": "https://agent.minimax.io",
+      "license": "MIT",
+      "terms": "https://agent.minimax.io/doc/en/terms-of-service.html",
+      "from": "@minimax-ai/code-acp",
+      "npm": {
+        "package": "@minimax-ai/code",
+        "entry": "cli.js"
+      },
+      "args": [
+        "acp"
+      ]
+    },
+    {
+      "registryId": "mistral-vibe",
+      "kind": "vibe",
+      "name": "Mistral Vibe",
+      "maker": "Mistral AI",
+      "about": "Mistral's open source coding agent",
+      "page": "https://mistral.ai/products/vibe",
+      "license": "Apache-2.0",
+      "terms": "https://github.com/mistralai/mistral-vibe/blob/main/LICENSE",
+      "from": "https://github.com/mistralai/mistral-vibe/releases/download/",
+      "args": []
+    },
+    {
+      "registryId": "muse-code",
+      "kind": "muse",
+      "name": "Muse Code",
+      "maker": "Meta",
+      "about": "Meta's coding agent",
+      "page": "https://dev.meta.ai/docs/muse-code",
+      "license": "proprietary",
+      "terms": "https://dev.meta.ai/legal/terms-of-service",
+      "from": "https://lookaside.facebook.com/lookaside/muse/download/",
+      "args": [
+        "acp"
+      ],
+      "env": {
+        "MUSE_EXPERIMENTAL_ACP": "on"
+      }
+    },
+    {
+      "registryId": "nova",
+      "kind": "nova",
+      "name": "Nova",
+      "maker": "Compass AI",
+      "about": "Compass AI's coding agent",
+      "page": "https://www.compassap.ai/portfolio/nova.html",
+      "license": "proprietary",
+      "terms": "https://github.com/Compass-Agentic-Platform/nova/blob/main/LICENSE",
+      "from": "@compass-ai/nova",
+      "args": [
+        "acp"
+      ]
+    },
+    {
+      "registryId": "poolside",
+      "kind": "poolside",
+      "name": "Poolside",
+      "maker": "Poolside",
+      "about": "Poolside's coding agent",
+      "page": "https://poolside.ai",
+      "license": "proprietary",
+      "terms": "https://poolside.ai/eula",
+      "from": "https://downloads.poolside.ai/pool/",
+      "args": [
+        "acp"
+      ],
+      "signIn": [
+        {
+          "id": "login",
+          "name": "Sign in to Poolside",
+          "args": [
+            "login"
+          ]
+        }
+      ]
+    },
+    {
+      "registryId": "qoder",
+      "kind": "qoder",
+      "name": "Qoder CLI",
+      "pickerName": "Qoder",
+      "maker": "Qoder AI",
+      "about": "Qoder's coding agent for the terminal",
+      "page": "https://qoder.com",
+      "license": "proprietary",
+      "terms": "https://qoder.com/product-service?lang=en",
+      "from": "@qoder-ai/qodercli",
+      "args": [
+        "--acp"
+      ],
+      "env": {
+        "QODERSEC_SKIP_ASYNC_UPDATE": "1"
+      }
+    },
+    {
+      "registryId": "qwen-code",
+      "kind": "qwen",
+      "name": "Qwen Code",
+      "maker": "Alibaba Qwen Team",
+      "about": "Alibaba's open source coding agent",
+      "page": "https://qwenlm.github.io/qwen-code-docs/",
+      "license": "Apache-2.0",
+      "terms": "https://github.com/QwenLM/qwen-code/blob/main/LICENSE",
+      "from": "@qwen-code/qwen-code",
+      "args": [
+        "--acp"
+      ],
+      "signIn": [
+        {
+          "id": "connect",
+          "name": "Choose a provider and sign in",
+          "args": [
+            "--auth-type=openai"
+          ]
+        }
+      ],
+      "notSignIn": [
+        "openai"
+      ]
+    },
+    {
+      "registryId": "sigit",
+      "kind": "sigit",
+      "name": "siGit Code",
+      "maker": "smbCloud",
+      "about": "An open source agent that can run its model on your machine",
+      "page": "https://github.com/getsigit/sigit",
+      "license": "Apache-2.0",
+      "terms": "https://github.com/getsigit/sigit/blob/main/LICENSE",
+      "from": "@smbcloud/sigit",
+      "args": []
+    },
+    {
+      "registryId": "stakpak",
+      "kind": "stakpak",
+      "name": "Stakpak",
+      "maker": "Stakpak",
+      "about": "An open source agent for servers and deployments",
+      "page": "https://stakpak.dev",
+      "license": "Apache-2.0",
+      "terms": "https://github.com/stakpak/agent/blob/main/LICENSE",
+      "from": "https://github.com/stakpak/agent/releases/download/",
+      "args": [
+        "acp"
+      ]
+    },
+    {
+      "registryId": "vtcode",
+      "kind": "vtcode",
+      "name": "VT Code",
+      "maker": "vinhnx",
+      "about": "An open source coding agent written in Rust",
+      "page": "https://github.com/vinhnx/VTCode",
+      "license": "MIT",
+      "terms": "https://github.com/vinhnx/VTCode/blob/main/LICENSE",
+      "from": "https://github.com/vinhnx/VTCode/releases/download/",
+      "args": [
+        "acp"
+      ],
+      "env": {
+        "VT_ACP_ENABLED": "1",
+        "VT_ACP_ZED_ENABLED": "1"
+      }
+    }
+  ]
+}

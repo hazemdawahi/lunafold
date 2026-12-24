@@ -76,12 +76,13 @@
         "env": { "$ref": "#/$defs/EnvName", "description": "the variable whose text is the settings" },
         "homeEnv": { "$ref": "#/$defs/EnvName", "description": "the variable that names the home folder Lunafold makes for this agent" },
         "file": { "type": "string", "minLength": 1, "description": "with homeEnv relative to that folder; without it absolute, and root's" },
+        "rulesFile": { "type": "string", "minLength": 1, "description": "where settings.rules goes, named like file" },
         "links": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "files and folders of the person's own home, linked into homeEnv's folder at the same place" },
         "stateEnv": { "type": "object", "propertyNames": { "$ref": "#/$defs/EnvName" }, "additionalProperties": { "type": "string", "pattern": "^[a-z][a-z0-9.-]*$" }, "description": "variables that name a file of the agent's own in Lunafold's folder for it, so that it shares none with the person's own copy of the agent" },
         "add": { "type": "object", "description": "top-level keys that this kind of device adds to the value" }
       },
       "oneOf": [
-        { "required": ["env"], "properties": { "homeEnv": false, "file": false, "links": false } },
+        { "required": ["env"], "properties": { "homeEnv": false, "file": false, "rulesFile": false, "links": false } },
         { "required": ["file"], "properties": { "env": false } }
       ],
       "unevaluatedProperties": false
@@ -240,6 +241,7 @@
           "properties": {
             "value": { "type": "object" },
             "checkArgs": { "$ref": "#/$defs/Args", "description": "the agent's own command that prints the rules in force: a laptop proves with it that a version takes these settings; absent for an agent that asks by itself" },
+            "rules": { "type": "string", "minLength": 1, "description": "the text of a second file, at rulesFile: what the agent asks before, in its own language, above the rules of a project" },
             "laptop": { "$ref": "#/$defs/DeviceSettings" },
             "machine": { "$ref": "#/$defs/DeviceSettings" }
           },

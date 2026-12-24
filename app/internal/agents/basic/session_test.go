@@ -443,3 +443,14 @@ func TestOtherRules(t *testing.T) {
 		t.Errorf("no JSON: %q", got)
 	}
 }
+
+// Goose's answer to session/new before anybody set a provider up, as version 1.64.0 gave it, is a sign-in error (§6.1).
+func TestGooseWithoutProvider(t *testing.T) {
+	err := &rpcError{Code: -32603, Message: "Internal error", Data: json.RawMessage(`"Configuration value not found: GOOSE_PROVIDER"`)}
+	if got := signIn(err); got.Code != acpAuthRequired {
+		t.Errorf("%+v", got)
+	}
+	if err.Data = json.RawMessage(`"Configuration value not found: OTHER"`); signIn(err) != err {
+		t.Error("another error counts as a missing sign-in")
+	}
+}

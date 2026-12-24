@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.lunafold.invalid/v1/agent-list.json",
+  "title": "Lunafold's list of agents (agent-profiles.md §11)",
+  "anyOf": [{ "$ref": "#/$defs/AgentList" }],
+  "$defs": {
+    "Text": { "$ref": "agent-profile.json#/$defs/Text" },
+    "Url": { "$ref": "agent-profile.json#/$defs/Url" },
+    "Day": { "type": "string", "pattern": "^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$" },
+    "RegistryId": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$", "description": "the agent's id in the registry" },
+    "Entry": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\\\\\u0000-\\u001f/][^\\\\\\u0000-\\u001f]*$", "description": "the program, relative and with /; for npm to the package's folder, for an archive to its root" },
+    "AgentSystem": { "enum": ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "windows-arm64", "windows-x64"], "description": "linux is glibc" },
+    "ListedNpm": {
+      "description": "the package, installed from the lockfile app/internal/agents/agentlist/locks/<kind>.json",
+      "type": "object",
+      "required": ["package", "integrity", "entry"],
+      "properties": {
+        "package": { "$ref": "agent-profile.json#/$defs/NpmPin/properties/package" },
+        "integrity": { "$ref": "agent-profile.json#/$defs/NpmPin/properties/integrity" },
+        "entry": { "$ref": "#/$defs/Entry" },
+        "node": {
+          "description": "the versions of Node.js that run it: min and later, before `before`; absent: any that Lunafold runs with",
+          "type": "object",
+          "required": ["min"],
+          "properties": {
+            "min": { "$ref": "common.json#/$defs/Semver" },
+            "before": { "$ref": "common.json#/$defs/Semver" }
+          },
+          "unevaluatedProperties": false
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "ListedArchive": {
+      "description": "a .tar.gz, .tgz, .tar.bz2, .tbz2 or .zip by the end of the address's path; anything else is the program itself",
+      "type": "object",
+      "required": ["url", "sha256", "entry"],
+      "properties": {
+        "url": { "$ref": "#/$defs/Url" },
+        "sha256": { "$ref": "common.json#/$defs/Sha256" },
+        "entry": { "$ref": "#/$defs/Entry" }
+      },
+      "unevaluatedProperties": false
+    },
+    "ListedMode": {
+      "type": "object",
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "$ref": "agent-profile.json#/$defs/ModeId" },
+        "name": { "$ref": "#/$defs/Text" },
+        "asks": { "$ref": "agent-profile.json#/$defs/ProfileMode/properties/asks", "description": "where the real job saw it with this version; or commands, model or never, where somebody read that at the maker" }
+      },
+      "unevaluatedProperties": false
+    },
+    "ListedSignIn": {
+      "description": "a way to sign in; agent and terminal: the agent named it, for ACP's authenticate or for a terminal with args and env added to its own; command: somebody wrote it, for a terminal with args alone",
+      "type": "object",
+      "required": ["id", "name", "type"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "$ref": "#/$defs/Text" },
+        "type": { "enum": ["agent", "terminal", "command"] },
+        "args": { "$ref": "agent-profile.json#/$defs/Args" },
+        "env": { "$ref": "agent-profile.json#/$defs/Env" }
+      },
+      "allOf": [
+        { "if": { "properties": { "type": { "const": "agent" } } }, "then": { "properties": { "args": false, "env": false } } },
+        { "if": { "properties": { "type": { "const": "command" } } }, "then": { "required": ["args"], "properties": { "env": false } } }
+      ],
+      "unevaluatedProperties": false
+    },
+    "ListedAgent": {
+      "type": "object",
+      "required": ["kind", "registryId", "name", "maker", "about", "page", "license", "terms", "version", "args", "systems", "modes", "signIn"],
+      "properties": {
+        "kind": { "allOf": [{ "$ref": "common.json#/$defs/AgentKind" }, { "not": { "pattern": "^my" } }], "description": "ours, and fixed for ever once a release had it" },
+        "registryId": { "$ref": "#/$defs/RegistryId" },
+        "name": { "$ref": "#/$defs/Text", "description": "in a sentence" },
+        "pickerName": { "$ref": "#/$defs/Text", "description": "in a list, where it is another" },
+        "maker": { "$ref": "#/$defs/Text" },
+        "about": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[^\\u0000-\\u001f\\u007f]+$", "description": "one line, in Lunafold's words" },
+        "page": { "$ref": "#/$defs/Url" },
+        "license": { "$ref": "#/$defs/Text", "description": "an SPDX id, or proprietary" },
+        "terms": { "$ref": "#/$defs/Url", "description": "the maker's license or terms, which somebody read" },
+        "version": { "$ref": "common.json#/$defs/Semver" },
+        "says": { "$ref": "common.json#/$defs/Semver", "description": "the version that the agent names at its hello, where that is another one" },
+        "npm": { "$ref": "#/$defs/ListedNpm" },
+        "archives": { "type": "object", "minProperties": 1, "propertyNames": { "$ref": "#/$defs/AgentSystem" }, "additionalProperties": { "$ref": "#/$defs/ListedArchive" } },
+        "args": { "$ref": "agent-profile.json#/$defs/Args", "description": "what makes it speak ACP" },
+        "env": { "$ref": "agent-profile.json#/$defs/Env" },
+        "systems": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/AgentSystem" }, "description": "where this version passed the test; none: known, and offered nowhere" },
+        "modes": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/ListedMode" }, "description": "as the agent named them, the one it starts in by itself first; none: it has no modes" },
+        "signIn": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/ListedSignIn" } },
+        "job": {
+          "description": "the last real job that passed",
+          "type": "object",
+          "required": ["day", "version"],
+          "properties": { "day": { "$ref": "#/$defs/Day" }, "version": { "$ref": "common.json#/$defs/Semver" } },
+          "unevaluatedProperties": false
+        }
+      },
+      "oneOf": [{ "required": ["npm"] }, { "required": ["archives"] }],
+      "unevaluatedProperties": false
+    },
+    "AgentList": {
+      "type": "object",
+      "required": ["registry", "day", "leftOut", "agents"],
+      "properties": {
+        "registry": { "$ref": "#/$defs/Url" },
+        "day": { "$ref": "#/$defs/Day", "description": "when the registry was read" },
+        "leftOut": {
+          "description": "agents of the registry that are not in the list, for us; no screen shows them",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["registryId", "why"],
+            "properties": {
+              "registryId": { "$ref": "#/$defs/RegistryId" },
+              "why": { "type": "string", "minLength": 1, "maxLength": 200 },
+              "page": { "$ref": "#/$defs/Url" }
+            },
+            "unevaluatedProperties": false
+          }
+        },
+        "agents": { "type": "array", "items": { "$ref": "#/$defs/ListedAgent" }, "description": "in the order of lists" }
+      },
+      "unevaluatedProperties": false
+    }
+  }
+}

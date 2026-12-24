@@ -153,18 +153,6 @@ func pinned(t *testing.T, data []byte, entry string) (p contract.AgentProfile, g
 	return p, gets
 }
 
-func names(t *testing.T, dir string) (out []string) {
-	t.Helper()
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		out = append(out, e.Name())
-	}
-	return out
-}
-
 func failed(t *testing.T, err error, why string) {
 	t.Helper()
 	if !contract.IsCode(err, contract.CodeInstallFailed) || !strings.HasSuffix(err.Error(), "could not be installed: "+why) {

@@ -1,0 +1,58 @@
+{
+  "registry": "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json",
+  "day": "2026-12-23",
+  "leftOut": [{ "registryId": "acme-old", "why": "its maker replaced it", "page": "https://acme.example/old" }],
+  "agents": [
+    {
+      "kind": "acme",
+      "registryId": "acme-agent",
+      "name": "Acme CLI",
+      "pickerName": "Acme",
+      "maker": "Acme",
+      "about": "Acme's coding agent for the terminal",
+      "page": "https://acme.example/cli",
+      "license": "Apache-2.0",
+      "terms": "https://acme.example/license",
+      "version": "2.1.0",
+      "npm": {
+        "package": "@acme/agent",
+        "integrity": "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+        "entry": "bin/acme.js",
+        "node": { "min": "22.13.0", "before": "25.0.0" }
+      },
+      "args": ["--acp"],
+      "systems": ["linux-arm64"],
+      "modes": [
+        { "id": "ask", "name": "Ask", "asks": "changes" },
+        { "id": "look", "name": "Look around" },
+        { "id": "write", "name": "Write", "asks": "commands" }
+      ],
+      "signIn": [
+        { "id": "browser", "name": "Sign in with Acme", "type": "agent" },
+        { "id": "code", "name": "Sign in with a code", "type": "terminal", "args": ["login", "--code"], "env": { "ACME_LOGIN": "1" } }
+      ],
+      "job": { "day": "2026-12-23", "version": "2.1.0" }
+    },
+    {
+      "kind": "birch",
+      "registryId": "birch",
+      "name": "Birch",
+      "maker": "Birch Labs",
+      "about": "An agent for small projects",
+      "page": "https://birch.example/",
+      "license": "proprietary",
+      "terms": "https://birch.example/terms",
+      "version": "0.4.0",
+      "says": "26.12.2",
+      "archives": {
+        "linux-arm64": { "url": "https://birch.example/0.4.0/birch-linux-arm64.tar.gz", "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "entry": "bin/birch" },
+        "windows-x64": { "url": "https://birch.example/0.4.0/birch.exe", "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "entry": "birch.exe" }
+      },
+      "args": ["acp"],
+      "env": { "BIRCH_NO_UPDATE": "1" },
+      "systems": [],
+      "modes": [],
+      "signIn": [{ "id": "birch-login", "name": "Sign in to Birch", "type": "command", "args": ["account", "login"] }]
+    }
+  ]
+}

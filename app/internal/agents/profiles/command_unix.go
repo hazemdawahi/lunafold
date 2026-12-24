@@ -16,6 +16,16 @@ func inOwnGroup(cmd *exec.Cmd) {
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 }
 
+// startOwned starts cmd so that end stops it and what it started. The caller still waits for cmd.
+func startOwned(cmd *exec.Cmd) (end func(), err error) {
+	inOwnGroup(cmd)
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	pid := cmd.Process.Pid
+	return func() { _ = syscall.Kill(-pid, syscall.SIGKILL) }, nil
+}
+
 // asOwnerOfHome makes a cmd that root starts run as the owner of the home folder in its environment. A machine's runner is
 // root: an agent never is, and could not use what root wrote into its home. In root's own home, the person is root.
 func asOwnerOfHome(cmd *exec.Cmd) error {

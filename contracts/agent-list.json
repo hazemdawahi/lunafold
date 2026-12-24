@@ -1,0 +1,1713 @@
+{
+  "registry": "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json",
+  "day": "2026-12-24",
+  "leftOut": [
+    {
+      "registryId": "claude-acp",
+      "why": "the full profile of its own runs it"
+    },
+    {
+      "registryId": "codex-acp",
+      "why": "the full profile of its own runs it"
+    },
+    {
+      "registryId": "gemini",
+      "why": "a reviewed profile of its own runs it"
+    },
+    {
+      "registryId": "opencode",
+      "why": "a reviewed profile of its own runs it"
+    },
+    {
+      "registryId": "opencode-v2",
+      "why": "a second id of opencode"
+    },
+    {
+      "registryId": "kimi",
+      "why": "its maker calls it legacy, and kimi-code replaces it",
+      "page": "https://moonshotai.github.io/kimi-cli/"
+    },
+    {
+      "registryId": "fast-agent",
+      "why": "it is a Python package, which Lunafold does not install yet"
+    },
+    {
+      "registryId": "minion-code",
+      "why": "it is a Python package, which Lunafold does not install yet"
+    },
+    {
+      "registryId": "codebuddy-code",
+      "why": "its terms (8.2) allow no use through other software that its maker did not authorize",
+      "page": "https://www.codebuddy.cn/agreement/"
+    },
+    {
+      "registryId": "auggie",
+      "why": "its license allows no integration into other distributed software without permission",
+      "page": "https://github.com/augmentcode/auggie/blob/main/LICENSE.md"
+    },
+    {
+      "registryId": "amp-acp",
+      "why": "only a bridge: the person would have to install the Amp CLI first",
+      "page": "https://github.com/tao12345666333/amp-acp"
+    },
+    {
+      "registryId": "pi-acp",
+      "why": "only a bridge: the person would have to install pi first",
+      "page": "https://github.com/svkozak/pi-acp"
+    },
+    {
+      "registryId": "grok-build",
+      "why": "its start file runs the grok of the home folder before its own, so what runs is not what was checked",
+      "page": "https://x.ai/cli"
+    },
+    {
+      "registryId": "deepagents",
+      "why": "it takes its key only from the shell's variables, and Lunafold hands none of those to an agent",
+      "page": "https://docs.langchain.com/oss/javascript/deepagents/acp"
+    }
+  ],
+  "agents": [
+    {
+      "kind": "antigravity",
+      "registryId": "antigravity-acp",
+      "name": "Antigravity CLI",
+      "pickerName": "Antigravity",
+      "maker": "Google",
+      "about": "Google's coding agent for the terminal",
+      "page": "https://antigravity.google/docs/cli/install",
+      "license": "proprietary",
+      "terms": "https://antigravity.google/terms",
+      "version": "1.6.2",
+      "archives": {
+        "darwin-arm64": {
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.2-5702762789470208/darwin-arm/cli_mac_arm64.tar.gz",
+          "sha256": "4efcdc73c64d8b4021f0eab2b448da902fad8d7398c632fc32de66964e82e59a",
+          "entry": "antigravity"
+        },
+        "darwin-x64": {
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.2-5702762789470208/darwin-x64/cli_mac_x64.tar.gz",
+          "sha256": "a721cb3281d1e503a5e176f2ad6747f163e4a9c89b2293fcc5b2105f1967c2e3",
+          "entry": "antigravity"
+        },
+        "linux-arm64": {
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.2-5702762789470208/linux-arm/cli_linux_arm64.tar.gz",
+          "sha256": "857296f25ea145a2f435690a67bb9b5ffabcf1d6d9841be3d03a3a0cd0b25a69",
+          "entry": "antigravity"
+        },
+        "linux-x64": {
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.2-5702762789470208/linux-x64/cli_linux_x64.tar.gz",
+          "sha256": "5d27b2b25f8a142815bf412d9a0bbde5e0cba4839f04616e6032f142b190736a",
+          "entry": "antigravity"
+        },
+        "windows-arm64": {
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.2-5702762789470208/windows-arm/cli_windows_arm64.exe",
+          "sha256": "ca742caff430143c711c7d8742351ec5a40683a6160f6b9649d47fb36ccc8e3e",
+          "entry": "cli_windows_arm64.exe"
+        },
+        "windows-x64": {
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.2-5702762789470208/windows-x64/cli_windows_x64.exe",
+          "sha256": "3f01a04dff7563f0d88090016de55a3efcbc30fce91b129b0e74565474eb1054",
+          "entry": "cli_windows_x64.exe"
+        }
+      },
+      "args": [
+        "acp",
+        "--process-per-session"
+      ],
+      "env": {
+        "AGY_CLI_DISABLE_AUTO_UPDATE": "1"
+      },
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [],
+      "signIn": [
+        {
+          "id": "oauth-personal",
+          "name": "Continue with Google",
+          "type": "agent"
+        },
+        {
+          "id": "terminal-login",
+          "name": "Log in from the terminal",
+          "type": "terminal",
+          "args": [
+            "--login"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "autohand",
+      "registryId": "autohand",
+      "name": "Autohand Code",
+      "maker": "Autohand AI",
+      "about": "An open source coding agent for the terminal",
+      "page": "https://github.com/autohandai/code-cli",
+      "license": "Apache-2.0",
+      "terms": "https://github.com/autohandai/code-cli/blob/main/LICENSE",
+      "version": "0.9.16",
+      "archives": {
+        "darwin-arm64": {
+          "url": "https://github.com/autohandai/code-cli/releases/download/v0.9.16/autohand-macos-arm64.tar.gz",
+          "sha256": "dd936ad873be5b2d02d87c44b5f6bf8133f0c06b7dd683afdd2bafd01634da53",
+          "entry": "autohand"
+        },
+        "darwin-x64": {
+          "url": "https://github.com/autohandai/code-cli/releases/download/v0.9.16/autohand-macos-x64.tar.gz",
+          "sha256": "c0d39d5644e7abbe5b26417ff49fd97562b7b207f85835a8ee259e2d5b2718cc",
+          "entry": "autohand"
+        },
+        "linux-arm64": {
+          "url": "https://github.com/autohandai/code-cli/releases/download/v0.9.16/autohand-linux-arm64.tar.gz",
+          "sha256": "4546040b6a7f1b7918e9bf87ece05a1fa1f8cf1ef75561e9cc7f7684ac782e7b",
+          "entry": "autohand"
+        },
+        "linux-x64": {
+          "url": "https://github.com/autohandai/code-cli/releases/download/v0.9.16/autohand-linux-x64.tar.gz",
+          "sha256": "b6063f732806249322b88f72ddeb5631a29ba0da50b2e27237d9aab29b0b1b6c",
+          "entry": "autohand"
+        },
+        "windows-x64": {
+          "url": "https://github.com/autohandai/code-cli/releases/download/v0.9.16/autohand-windows-x64.zip",
+          "sha256": "c595d1b0797d5cf4903457a8394c0d09b3b36ee7d151e2e68c14076bbb2f0deb",
+          "entry": "autohand.exe"
+        }
+      },
+      "args": [
+        "--acp"
+      ],
+      "env": {
+        "AUTOHAND_SKIP_UPDATE_CHECK": "1"
+      },
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [
+        {
+          "id": "default",
+          "name": "Ask"
+        },
+        {
+          "id": "plan",
+          "name": "Plan"
+        },
+        {
+          "id": "yolo",
+          "name": "YOLO"
+        },
+        {
+          "id": "automode",
+          "name": "Auto"
+        }
+      ],
+      "signIn": [
+        {
+          "id": "autohand-setup",
+          "name": "Set up Autohand Code",
+          "type": "terminal",
+          "args": [
+            "--setup"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "bob",
+      "registryId": "bob",
+      "name": "Bob",
+      "maker": "IBM",
+      "about": "IBM's coding agent",
+      "page": "https://bob.ibm.com",
+      "license": "proprietary",
+      "terms": "https://www.ibm.com/support/customer/csol/terms/?id=L-EBQG-R9G8MA",
+      "version": "2.1.0",
+      "npm": {
+        "package": "@ibm/bob",
+        "integrity": "sha512-cVVYYIs2od5bETiXZJt9T0rru2eVXUS/8Jjv4Z+LlvHYq4o39hDrBuYAc+eZz+fMssdjXL4gqTdQk9nNq8Ie/A==",
+        "entry": "dist/bob.js"
+      },
+      "args": [
+        "acp"
+      ],
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [],
+      "signIn": [
+        {
+          "id": "sso",
+          "name": "Log in with SSO",
+          "type": "agent"
+        }
+      ]
+    },
+    {
+      "kind": "cline",
+      "registryId": "cline",
+      "name": "Cline",
+      "maker": "Cline Bot",
+      "about": "An open source agent that edits files and runs commands",
+      "page": "https://cline.bot/cli",
+      "license": "Apache-2.0",
+      "terms": "https://github.com/cline/cline/blob/main/LICENSE",
+      "version": "3.0.77",
+      "npm": {
+        "package": "cline",
+        "integrity": "sha512-ieOWBWZW+KzTZegBQTzzJUJ4m/IW28jUgk87Lu1f190tpYyS0QQxFNJ/HXmfd6vQwP+VDR07bGOT8ACibMcixg==",
+        "entry": "bin/cline"
+      },
+      "args": [
+        "--acp"
+      ],
+      "env": {
+        "CLINE_NO_AUTO_UPDATE": "1"
+      },
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [
+        {
+          "id": "act",
+          "name": "Act"
+        },
+        {
+          "id": "plan",
+          "name": "Plan"
+        }
+      ],
+      "signIn": [
+        {
+          "id": "cline",
+          "name": "Sign in with Cline",
+          "type": "agent"
+        },
+        {
+          "id": "cline-pass",
+          "name": "Sign in with ClinePass",
+          "type": "agent"
+        }
+      ],
+      "job": {
+        "day": "2026-12-24",
+        "version": "3.0.77"
+      }
+    },
+    {
+      "kind": "cortexcode",
+      "registryId": "cortex-code",
+      "name": "Cortex Code",
+      "maker": "Snowflake",
+      "about": "Snowflake's agent for code and data",
+      "page": "https://docs.snowflake.com/en/user-guide/cortex-code/cortex-code",
+      "license": "proprietary",
+      "terms": "https://www.snowflake.com/en/legal/terms-of-service/",
+      "version": "1.0.73",
+      "archives": {
+        "darwin-arm64": {
+          "url": "https://sfc-repo.snowflakecomputing.com/cortex-code-cli/a4643c4278/1.0.73%2B180523.e6179a031de9/coco-1.0.73%2B180523.e6179a031de9-darwin-arm64.tar.gz",
+          "sha256": "b998e8d4d5a43100712ecdf582498dabe26f53594e336bb3e69805d5b6926184",
+          "entry": "coco-1.0.73+180523.e6179a031de9-darwin-arm64/cortex"
+        },
+        "darwin-x64": {
+          "url": "https://sfc-repo.snowflakecomputing.com/cortex-code-cli/a4643c4278/1.0.73%2B180523.e6179a031de9/coco-1.0.73%2B180523.e6179a031de9-darwin-amd64.tar.gz",
+          "sha256": "0d63e317fd85fa37eea091048db7a57878aff33ddfa298644acc732c41407580",
+          "entry": "coco-1.0.73+180523.e6179a031de9-darwin-amd64/cortex"
+        },
+        "linux-arm64": {
+          "url": "https://sfc-repo.snowflakecomputing.com/cortex-code-cli/a4643c4278/1.0.73%2B180523.e6179a031de9/coco-1.0.73%2B180523.e6179a031de9-linux-arm64.tar.gz",
+          "sha256": "5bc82617793ab4143f16edd3a121ec201aaaa363461c3b13ff2e0d5a277b4ef7",
+          "entry": "coco-1.0.73+180523.e6179a031de9-linux-arm64/cortex"
+        },
+        "linux-x64": {
+          "url": "https://sfc-repo.snowflakecomputing.com/cortex-code-cli/a4643c4278/1.0.73%2B180523.e6179a031de9/coco-1.0.73%2B180523.e6179a031de9-linux-amd64.tar.gz",
+          "sha256": "8821e6776d2e260ee82ba3f58e5a5c47457a24105f3c0408f25963f2746ce29e",
+          "entry": "coco-1.0.73+180523.e6179a031de9-linux-amd64/cortex"
+        },
+        "windows-arm64": {
+          "url": "https://sfc-repo.snowflakecomputing.com/cortex-code-cli/a4643c4278/1.0.73%2B180523.e6179a031de9/coco-1.0.73%2B180523.e6179a031de9-windows-arm64.tar.gz",
+          "sha256": "86532253a97cd8baa6fa5e5082749bfc0df304668c4449e3fa603d6574029ab1",
+          "entry": "coco-1.0.73+180523.e6179a031de9-windows-arm64/cortex.exe"
+        },
+        "windows-x64": {
+          "url": "https://sfc-repo.snowflakecomputing.com/cortex-code-cli/a4643c4278/1.0.73%2B180523.e6179a031de9/coco-1.0.73%2B180523.e6179a031de9-windows-amd64.tar.gz",
+          "sha256": "e58d6b8b20afd426bdde33694712959d2de66d8aacdb135eae824c15a1f2c56d",
+          "entry": "coco-1.0.73+180523.e6179a031de9-windows-amd64/cortex.exe"
+        }
+      },
+      "args": [
+        "acp",
+        "serve"
+      ],
+      "systems": [],
+      "modes": [],
+      "signIn": []
+    },
+    {
+      "kind": "corust",
+      "registryId": "corust-agent",
+      "name": "Corust Agent",
+      "maker": "Corust AI",
+      "about": "A coding agent for Rust",
+      "page": "https://corust.ai/",
+      "license": "GPL-3.0-or-later",
+      "terms": "https://github.com/Corust-ai/corust-agent-release/blob/main/LICENSE",
+      "version": "0.6.0",
+      "archives": {
+        "darwin-arm64": {
+          "url": "https://github.com/Corust-ai/corust-agent-release/releases/download/v0.6.0/agent-darwin-arm64.tar.gz",
+          "sha256": "6a74d46f645774f0a7e2a95371bad39d63927e231a34d52d2800c79f508f025f",
+          "entry": "corust-agent-acp"
+        },
+        "darwin-x64": {
+          "url": "https://github.com/Corust-ai/corust-agent-release/releases/download/v0.6.0/agent-darwin-x64.tar.gz",
+          "sha256": "1a5ed40bec2abf8b0c3d73032ee9df22d7d63cc0a0e7468d4f5935872fe7cce9",
+          "entry": "corust-agent-acp"
+        },
+        "linux-x64": {
+          "url": "https://github.com/Corust-ai/corust-agent-release/releases/download/v0.6.0/agent-linux-x64.tar.gz",
+          "sha256": "2a2e42572b317c83d38f3c373ef5f417e83b0ccabf2fb43ff2aa038ab9f73ba2",
+          "entry": "corust-agent-acp"
+        },
+        "windows-x64": {
+          "url": "https://github.com/Corust-ai/corust-agent-release/releases/download/v0.6.0/agent-windows-x64.zip",
+          "sha256": "79d28ce683cb5c7d436a1c9abb759425314a57ec6aa4d02b5fcfb0c84ca124a2",
+          "entry": "corust-agent-acp.exe"
+        }
+      },
+      "args": [],
+      "systems": [],
+      "modes": [],
+      "signIn": []
+    },
+    {
+      "kind": "crow",
+      "registryId": "crow-cli",
+      "name": "Crow",
+      "maker": "Thomas Wood",
+      "about": "A small coding agent built on ACP",
+      "page": "https://crow-ai.dev",
+      "license": "MIT",
+      "terms": "https://github.com/crow-cli/crow-cli/blob/main/LICENSE.md",
+      "version": "0.1.53",
+      "archives": {
+        "darwin-arm64": {
+          "url": "https://github.com/crow-cli/crow-cli/releases/download/v0.1.53/crow-cli-darwin-aarch64.tar.gz",
+          "sha256": "6216e390d5d7f9c3767c9314c5fa84f02606881e36dddd947075080994fd1576",
+          "entry": "crow-cli"
+        },
+        "darwin-x64": {
+          "url": "https://github.com/crow-cli/crow-cli/releases/download/v0.1.53/crow-cli-darwin-x86_64.tar.gz",
+          "sha256": "07f8013ccf4d43ead77cbbb8973d57271dca5f4d06c5e4880fbe754cf441e04a",
+          "entry": "crow-cli"
+        },
+        "linux-arm64": {
+          "url": "https://github.com/crow-cli/crow-cli/releases/download/v0.1.53/crow-cli-linux-aarch64.tar.gz",
+          "sha256": "5dadaf315b6173613cc6018801c8a68c991259028060449fb745a63e6be123e9",
+          "entry": "crow-cli"
+        },
+        "linux-x64": {
+          "url": "https://github.com/crow-cli/crow-cli/releases/download/v0.1.53/crow-cli-linux-x86_64.tar.gz",
+          "sha256": "918011f61140b59a5ec0a12f4c79af8b6be108a2e7c94f842ebb0fda311d17d7",
+          "entry": "crow-cli"
+        },
+        "windows-x64": {
+          "url": "https://github.com/crow-cli/crow-cli/releases/download/v0.1.53/crow-cli-windows-x86_64.zip",
+          "sha256": "8f50bdf60e8c446138811bce34215453864663b925160732b3a29792cfe4818e",
+          "entry": "crow-cli.exe"
+        }
+      },
+      "args": [
+        "acp"
+      ],
+      "systems": [],
+      "modes": [],
+      "signIn": []
+    },
+    {
+      "kind": "cursor",
+      "registryId": "cursor",
+      "name": "Cursor CLI",
+      "pickerName": "Cursor",
+      "maker": "Cursor",
+      "about": "Cursor's agent, without the editor",
+      "page": "https://cursor.com/docs/cli/acp",
+      "license": "proprietary",
+      "terms": "https://cursor.com/terms-of-service",
+      "version": "2026.12.15",
+      "archives": {
+        "darwin-arm64": {
+          "url": "https://downloads.cursor.com/lab/2026.12.15-99da7c2/darwin/arm64/agent-cli-package.tar.gz",
+          "sha256": "d2b3a158776ff32817672cce28e516bf9a0d0e589c7ee37e93ff5c7cf6f1a9dd",
+          "entry": "dist-package/cursor-agent"
+        },
+        "darwin-x64": {
+          "url": "https://downloads.cursor.com/lab/2026.12.15-99da7c2/darwin/x64/agent-cli-package.tar.gz",
+          "sha256": "9f156e3a6346ff072694acf1d8a9f8b11baca31f8a6d88fedbf1dd55377e2b21",
+          "entry": "dist-package/cursor-agent"
+        },
+        "linux-arm64": {
+          "url": "https://downloads.cursor.com/lab/2026.12.15-99da7c2/linux/arm64/agent-cli-package.tar.gz",
+          "sha256": "9a0046ecf1269b3f58e2254ac2329f2694e40c6ecc1829434597f0bf8bf37c3c",
+          "entry": "dist-package/cursor-agent"
+        },
+        "linux-x64": {
+          "url": "https://downloads.cursor.com/lab/2026.12.15-99da7c2/linux/x64/agent-cli-package.tar.gz",
+          "sha256": "af67770ce88e20bd9271acf9f72f2b734aa8a1b4d2d3b557691358ced1c46343",
+          "entry": "dist-package/cursor-agent"
+        },
+        "windows-arm64": {
+          "url": "https://downloads.cursor.com/lab/2026.12.15-99da7c2/windows/arm64/agent-cli-package.zip",
+          "sha256": "9bd9f126ed3b007a91163a289a192277493c70f925ad86f553408f382b101012",
+          "entry": "dist-package/cursor-agent.cmd"
+        },
+        "windows-x64": {
+          "url": "https://downloads.cursor.com/lab/2026.12.15-99da7c2/windows/x64/agent-cli-package.zip",
+          "sha256": "da84f801731f98867a219aa98735f049268db689df1c160467e36dfa4e58ac85",
+          "entry": "dist-package/cursor-agent.cmd"
+        }
+      },
+      "args": [
+        "--disable-auto-update",
+        "acp"
+      ],
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [],
+      "signIn": [
+        {
+          "id": "cursor_login",
+          "name": "Cursor Login",
+          "type": "agent"
+        }
+      ]
+    },
+    {
+      "kind": "devin",
+      "registryId": "devin",
+      "name": "Devin CLI",
+      "pickerName": "Devin",
+      "maker": "Cognition",
+      "about": "Cognition's agent for the terminal",
+      "page": "https://docs.devin.ai/cli",
+      "license": "proprietary",
+      "terms": "https://cognition.com/legal/platform-terms-of-service",
+      "version": "3000.18.2",
+      "archives": {
+        "darwin-arm64": {
+          "url": "https://static.devin.ai/cli/3000.18.2/devin-3000.18.2-aarch64-apple-darwin.tar.gz",
+          "sha256": "3a2952389d27a556a68e197db58ecd4d1c642a660276ee3c32cb7fcdc0961b28",
+          "entry": "bin/devin"
+        },
+        "darwin-x64": {
+          "url": "https://static.devin.ai/cli/3000.18.2/devin-3000.18.2-x86_64-apple-darwin.tar.gz",
+          "sha256": "4a2551003cc6e6ea2f2952ee16629e4016855a684735cc9dfd8bc66c540b7459",
+          "entry": "bin/devin"
+        },
+        "linux-arm64": {
+          "url": "https://static.devin.ai/cli/3000.18.2/devin-3000.18.2-aarch64-unknown-linux.tar.gz",
+          "sha256": "e882c8fec54338cbb93cbe1c56e3d6c107c7c620d07f3f983ba7d3dc2990c2eb",
+          "entry": "bin/devin"
+        },
+        "linux-x64": {
+          "url": "https://static.devin.ai/cli/3000.18.2/devin-3000.18.2-x86_64-unknown-linux.tar.gz",
+          "sha256": "62ce560074330aee1276a6823c1793660f040e91ecd3b289fbf70f8bcc8fe8a4",
+          "entry": "bin/devin"
+        },
+        "windows-arm64": {
+          "url": "https://static.devin.ai/cli/3000.18.2/devin-3000.18.2-aarch64-pc-windows.zip",
+          "sha256": "f5971d76fdea3940ac558fc21c132ac876b3156e9ee3dd129ceefc47f436a916",
+          "entry": "bin/devin.exe"
+        },
+        "windows-x64": {
+          "url": "https://static.devin.ai/cli/3000.18.2/devin-3000.18.2-x86_64-pc-windows.zip",
+          "sha256": "32056fe246700fa4503f4d212c9e9763494e98cf3939b5c81bf991e323e5376f",
+          "entry": "bin/devin.exe"
+        }
+      },
+      "args": [
+        "acp"
+      ],
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [
+        {
+          "id": "accept-edits",
+          "name": "Code",
+          "asks": "commands"
+        },
+        {
+          "id": "smart",
+          "name": "Smart",
+          "asks": "model"
+        },
+        {
+          "id": "ask",
+          "name": "Ask"
+        },
+        {
+          "id": "plan",
+          "name": "Plan"
+        },
+        {
+          "id": "bypass",
+          "name": "Bypass Permissions"
+        }
+      ],
+      "signIn": [
+        {
+          "id": "devin-browser",
+          "name": "Log in with browser",
+          "type": "agent"
+        },
+        {
+          "id": "devin-terminal-login",
+          "name": "Log in with terminal",
+          "type": "terminal",
+          "args": [
+            "--login"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "dimcode",
+      "registryId": "dimcode",
+      "name": "DimAgent",
+      "maker": "ArcShips",
+      "about": "A coding agent that works with many models",
+      "page": "https://dimagent.cn/",
+      "license": "proprietary",
+      "terms": "https://dimagent.cn/terms",
+      "version": "0.5.38",
+      "npm": {
+        "package": "dimcode",
+        "integrity": "sha512-dt5WDZfZ2kGkuju0uQKdMUgxq/F2mRCJBEr/QXaLhPmtEWXA0u/02JqS075ga5V4uqcdIzaOIiNkrEGDILWdDA==",
+        "entry": "bin/dim.mjs"
+      },
+      "args": [
+        "acp"
+      ],
+      "env": {
+        "DIMCODE_NO_DOWNLOAD": "1"
+      },
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [],
+      "signIn": [
+        {
+          "id": "dimcode.terminal",
+          "name": "DimAgent terminal auth",
+          "type": "terminal",
+          "args": [
+            "acp",
+            "--auth-setup"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "dirac",
+      "registryId": "dirac",
+      "name": "Dirac",
+      "maker": "Dirac Delta Labs",
+      "about": "An open source agent that aims for few tokens",
+      "page": "https://dirac.run",
+      "license": "Apache-2.0",
+      "terms": "https://github.com/dirac-run/dirac/blob/master/LICENSE",
+      "version": "0.6.7",
+      "npm": {
+        "package": "dirac-cli",
+        "integrity": "sha512-iosOLwDtd3Bl5f5UrqhMi8bCT5uZwlZuvFhGXQym4RZnBwYFI6KvfQSJX1C0kan1kRmnX+VpxVSNbWo1WH70HQ==",
+        "entry": "dist/cli.mjs",
+        "node": {
+          "min": "22.13.0",
+          "before": "25.0.0"
+        }
+      },
+      "args": [
+        "--acp"
+      ],
+      "env": {
+        "DIRAC_NO_AUTO_UPDATE": "1"
+      },
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [
+        {
+          "id": "act",
+          "name": "Act"
+        },
+        {
+          "id": "plan",
+          "name": "Plan"
+        }
+      ],
+      "signIn": [
+        {
+          "id": "dirac-provider-setup",
+          "name": "Configure a Dirac provider",
+          "type": "agent"
+        },
+        {
+          "id": "dirac-terminal-setup",
+          "name": "Configure Dirac in a terminal",
+          "type": "terminal",
+          "args": [
+            "--acp-auth"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "droid",
+      "registryId": "factory-droid",
+      "name": "Factory Droid",
+      "pickerName": "Droid",
+      "maker": "Factory",
+      "about": "Factory's coding agent",
+      "page": "https://factory.ai/product/cli",
+      "license": "proprietary",
+      "terms": "https://factory.ai/legal/terms",
+      "version": "1.35.0",
+      "npm": {
+        "package": "droid",
+        "integrity": "sha512-K8GfTPtowuaT9UtFXgQpwLazCKb0oq+63YjdINn63iwdfQYCpKiv/Wz8x+fzknZE0gsi1AM1VuDfCeR5wIfAHQ==",
+        "entry": "bin/droid"
+      },
+      "args": [
+        "exec",
+        "--output-format",
+        "acp-daemon"
+      ],
+      "env": {
+        "DROID_DISABLE_AUTO_UPDATE": "true",
+        "FACTORY_DROID_AUTO_UPDATE_ENABLED": "false"
+      },
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [],
+      "signIn": [
+        {
+          "id": "device-pairing",
+          "name": "Login",
+          "type": "agent"
+        }
+      ]
+    },
+    {
+      "kind": "copilot",
+      "registryId": "github-copilot-cli",
+      "name": "GitHub Copilot CLI",
+      "pickerName": "GitHub Copilot",
+      "maker": "GitHub",
+      "about": "GitHub's coding agent for the terminal",
+      "page": "https://github.com/features/copilot/cli/",
+      "license": "proprietary",
+      "terms": "https://github.com/github/copilot-cli/blob/main/LICENSE.md",
+      "version": "1.0.128",
+      "npm": {
+        "package": "@github/copilot",
+        "integrity": "sha512-C7adydGy0vHs8Pf2B3h87cZVWGVoya8+Lgo9Ui3OisQ48nxSw9EbDsW8VkW+c28K69sy4CB3JiH7BHzJbhMoQw==",
+        "entry": "npm-loader.js"
+      },
+      "args": [
+        "--acp"
+      ],
+      "env": {
+        "COPILOT_AUTO_UPDATE": "false"
+      },
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [],
+      "signIn": [
+        {
+          "id": "login",
+          "name": "Sign in with GitHub",
+          "type": "command",
+          "args": [
+            "login"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "gitlabduo",
+      "registryId": "gitlab-duo",
+      "name": "GitLab Duo CLI",
+      "pickerName": "GitLab Duo",
+      "maker": "GitLab",
+      "about": "GitLab's coding agent for the terminal",
+      "page": "https://docs.gitlab.com/user/gitlab_duo_cli/",
+      "license": "MIT",
+      "terms": "https://gitlab.com/gitlab-org/editor-extensions/gitlab-lsp/-/blob/main/LICENSE",
+      "version": "10.11.0",
+      "archives": {
+        "darwin-arm64": {
+          "url": "https://gitlab.com/api/v4/projects/46519181/packages/generic/duo-cli/10.11.0/duo-darwin-arm64",
+          "sha256": "a95c6f32b9e4c5d47eb69835bc0e7e383c2878bd54211f204f02e930e9aeaea8",
+          "entry": "duo-darwin-arm64"
+        },
+        "darwin-x64": {
+          "url": "https://gitlab.com/api/v4/projects/46519181/packages/generic/duo-cli/10.11.0/duo-darwin-x64-baseline",
+          "sha256": "28cacfc05229c247526d4cbfc27bc603fb3aad725937605287f38cfe3a5298fd",
+          "entry": "duo-darwin-x64-baseline"
+        },
+        "linux-arm64": {
+          "url": "https://gitlab.com/api/v4/projects/46519181/packages/generic/duo-cli/10.11.0/duo-linux-arm64",
+          "sha256": "861179b322affb8e5211ed83971838a47892fe8b5b740af12b96bb1e07766372",
+          "entry": "duo-linux-arm64"
+        },
+        "linux-x64": {
+          "url": "https://gitlab.com/api/v4/projects/46519181/packages/generic/duo-cli/10.11.0/duo-linux-x64",
+          "sha256": "070e5e56713cff55011402f08cb1b7b8fe6aa1503c245a0eda6880385a0a3913",
+          "entry": "duo-linux-x64"
+        },
+        "windows-arm64": {
+          "url": "https://gitlab.com/api/v4/projects/46519181/packages/generic/duo-cli/10.11.0/duo-windows-arm64.exe",
+          "sha256": "f07745365d26c2b5bc00e8b73f48fca23bfe03b27a0070f4a113f3bf7b6e6ca0",
+          "entry": "duo-windows-arm64.exe"
+        },
+        "windows-x64": {
+          "url": "https://gitlab.com/api/v4/projects/46519181/packages/generic/duo-cli/10.11.0/duo-windows-x64-baseline.exe",
+          "sha256": "55b693d08ced9088b804e95c40b2324f1c869365f01b575cee5342f7d0dd7437",
+          "entry": "duo-windows-x64-baseline.exe"
+        }
+      },
+      "args": [
+        "acp"
+      ],
+      "env": {
+        "GITLAB_DUO_UPDATE_CHECK": "false"
+      },
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [],
+      "signIn": [
+        {
+          "id": "config-edit",
+          "name": "Enter a token of GitLab",
+          "type": "command",
+          "args": [
+            "config",
+            "edit"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "glm",
+      "registryId": "glm-acp-agent",
+      "name": "GLM Agent",
+      "maker": "Stefan de Vogelaere",
+      "about": "An open source agent for Zhipu AI's GLM models",
+      "page": "https://github.com/stefandevo/glm-acp-agent",
+      "license": "Apache-2.0",
+      "terms": "https://github.com/stefandevo/glm-acp-agent/blob/main/LICENSE",
+      "version": "1.21.0",
+      "npm": {
+        "package": "glm-acp-agent",
+        "integrity": "sha512-Hilioklj9QvSfq265KpSjDYaIq/53KyRxGX6sN9lrIlubfZSOuDjpFdUIIhiIXysFFdX2//6r2g51GPezmwLNw==",
+        "entry": "dist/index.js"
+      },
+      "args": [],
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [
+        {
+          "id": "default",
+          "name": "Ask for permission"
+        },
+        {
+          "id": "accept_edits",
+          "name": "Auto-approve edits"
+        },
+        {
+          "id": "bypass_permissions",
+          "name": "Bypass all permissions"
+        }
+      ],
+      "signIn": [
+        {
+          "id": "setup",
+          "name": "Enter an API key of Z.AI",
+          "type": "command",
+          "args": [
+            "--setup"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "goose",
+      "registryId": "goose",
+      "name": "Goose",
+      "maker": "Agentic AI Foundation",
+      "about": "An open source agent that works with many models",
+      "page": "https://goose-docs.ai/",
+      "license": "Apache-2.0",
+      "terms": "https://github.com/aaif-goose/goose/blob/main/LICENSE",
+      "version": "1.64.0",
+      "archives": {
+        "darwin-arm64": {
+          "url": "https://github.com/block/goose/releases/download/v1.64.0/goose-aarch64-apple-darwin.tar.bz2",
+          "sha256": "b9bd8c8618e0d3d09786c541f80fca02b20e05e1b62b938f3d8d558f0ebbca4c",
+          "entry": "goose"
+        },
+        "darwin-x64": {
+          "url": "https://github.com/block/goose/releases/download/v1.64.0/goose-x86_64-apple-darwin.tar.bz2",
+          "sha256": "d761d4af9fdc9adb544a7cf523f97e67d0120004f08e59084da8a8915942afce",
+          "entry": "goose"
+        },
+        "linux-arm64": {
+          "url": "https://github.com/block/goose/releases/download/v1.64.0/goose-aarch64-unknown-linux-gnu.tar.bz2",
+          "sha256": "0249f932e4018d6989e6ab5333c4fbfc6c886e1e2fffe9f250610008737da0f2",
+          "entry": "goose"
+        },
+        "linux-x64": {
+          "url": "https://github.com/block/goose/releases/download/v1.64.0/goose-x86_64-unknown-linux-gnu.tar.bz2",
+          "sha256": "60d18abe7a93a38b4986192e317e11346761c4d25a5bd6faf831a1fc3246f4ad",
+          "entry": "goose"
+        },
+        "windows-x64": {
+          "url": "https://github.com/block/goose/releases/download/v1.64.0/goose-x86_64-pc-windows-msvc.zip",
+          "sha256": "a02da1200886369806c601bc0772acfdd8da6814d20b936a6ff3928b6537ba60",
+          "entry": "goose-package/goose.exe"
+        }
+      },
+      "args": [
+        "acp"
+      ],
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [
+        {
+          "id": "auto",
+          "name": "auto"
+        },
+        {
+          "id": "approve",
+          "name": "approve",
+          "asks": "changes"
+        },
+        {
+          "id": "smart_approve",
+          "name": "smart_approve",
+          "asks": "model"
+        }
+      ],
+      "signIn": [
+        {
+          "id": "configure",
+          "name": "Choose a model and enter its key",
+          "type": "command",
+          "args": [
+            "configure"
+          ]
+        }
+      ],
+      "job": {
+        "day": "2026-12-24",
+        "version": "1.64.0"
+      }
+    },
+    {
+      "kind": "harn",
+      "registryId": "harn",
+      "name": "Harn",
+      "maker": "Burin Labs",
+      "about": "Runs agents that you write as small scripts",
+      "page": "https://harnlang.com",
+      "license": "Apache-2.0",
+      "terms": "https://github.com/burin-labs/harn/blob/main/LICENSE-APACHE",
+      "version": "0.10.204",
+      "archives": {
+        "darwin-arm64": {
+          "url": "https://github.com/burin-labs/harn/releases/download/v0.10.204/harn-aarch64-apple-darwin.tar.gz",
+          "sha256": "06b855dff3803956fddb5b1dbe57c1730e63a8afacdd07ba41a98133f8c09404",
+          "entry": "harn"
+        },
+        "darwin-x64": {
+          "url": "https://github.com/burin-labs/harn/releases/download/v0.10.204/harn-x86_64-apple-darwin.tar.gz",
+          "sha256": "1fa88a9e217704aa6e6d1e0fa4f07b5f03e9c562352805e3296a57d95bc9bd61",
+          "entry": "harn"
+        },
+        "linux-arm64": {
+          "url": "https://github.com/burin-labs/harn/releases/download/v0.10.204/harn-aarch64-unknown-linux-gnu.tar.gz",
+          "sha256": "41eb5312d14cdbca374207fc7e30a526457bd51cd1562d76bc10b02cdd91f028",
+          "entry": "harn"
+        },
+        "linux-x64": {
+          "url": "https://github.com/burin-labs/harn/releases/download/v0.10.204/harn-x86_64-unknown-linux-gnu.tar.gz",
+          "sha256": "95e4a129e2b2582795b7c15d20742cd78226a9dda79a39308c9f947eb8da6173",
+          "entry": "harn"
+        },
+        "windows-x64": {
+          "url": "https://github.com/burin-labs/harn/releases/download/v0.10.204/harn-x86_64-pc-windows-msvc.zip",
+          "sha256": "05004782e9044304d3da2e8bd95707bfdb9dfb079398fea51463614702050801",
+          "entry": "harn.exe"
+        }
+      },
+      "args": [
+        "serve",
+        "acp"
+      ],
+      "systems": [],
+      "modes": [],
+      "signIn": []
+    },
+    {
+      "kind": "junie",
+      "registryId": "junie",
+      "name": "Junie CLI",
+      "pickerName": "Junie",
+      "maker": "JetBrains",
+      "about": "JetBrains' coding agent",
+      "page": "https://junie.jetbrains.com",
+      "license": "proprietary",
+      "terms": "https://www.jetbrains.com/legal/docs/terms/jetbrains-ai-platform/",
+      "version": "4327.12.0",
+      "says": "26.12.2",
+      "archives": {
+        "darwin-arm64": {
+          "url": "https://github.com/JetBrains/junie-acp-release/releases/download/4327.12/junie-release-4327.12-macos-aarch64.zip",
+          "sha256": "14550dc3d01909b499bfb8190d26125485a8da08ec7c86331ecd537bd6458f69",
+          "entry": "Applications/junie.app/Contents/MacOS/junie"
+        },
+        "darwin-x64": {
+          "url": "https://github.com/JetBrains/junie-acp-release/releases/download/4327.12/junie-release-4327.12-macos-amd64.zip",
+          "sha256": "a54152f5d086bf55970ea362a25f09fdb9959926b37f69b8d97068a079390299",
+          "entry": "Applications/junie.app/Contents/MacOS/junie"
+        },
+        "linux-arm64": {
+          "url": "https://github.com/JetBrains/junie-acp-release/releases/download/4327.12/junie-release-4327.12-linux-aarch64.zip",
+          "sha256": "4bcd6f997f9415bdf88c0627e2ca01dae5e82f5274a80af0c085d786103ad508",
+          "entry": "junie-app/bin/junie"
+        },
+        "linux-x64": {
+          "url": "https://github.com/JetBrains/junie-acp-release/releases/download/4327.12/junie-release-4327.12-linux-amd64.zip",
+          "sha256": "7c6ff49a85430448232d230a1d2115e1fdacf2767afbfe2a02196adedfa3a4c1",
+          "entry": "junie-app/bin/junie"
+        },
+        "windows-arm64": {
+          "url": "https://github.com/JetBrains/junie-acp-release/releases/download/4327.12/junie-release-4327.12-windows-aarch64.zip",
+          "sha256": "d56c0456341ed16b0297d8c56c4ff725cc22a1264ea941feed77ba434dee4f9a",
+          "entry": "junie/junie.exe"
+        },
+        "windows-x64": {
+          "url": "https://github.com/JetBrains/junie-acp-release/releases/download/4327.12/junie-release-4327.12-windows-amd64.zip",
+          "sha256": "da9e34bfe29c06fe0d77d8ac6bf82c278880baf32984eb70d46f15c7f45353ce",
+          "entry": "junie/junie.exe"
+        }
+      },
+      "args": [
+        "--acp=true"
+      ],
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [],
+      "signIn": [
+        {
+          "id": "jetbrains-account",
+          "name": "Junie Account",
+          "type": "agent"
+        }
+      ]
+    },
+    {
+      "kind": "kilo",
+      "registryId": "kilo",
+      "name": "Kilo CLI",
+      "pickerName": "Kilo",
+      "maker": "Kilo Code",
+      "about": "An open source agent that works with many models",
+      "page": "https://kilo.ai/",
+      "license": "MIT",
+      "terms": "https://github.com/Kilo-Org/kilocode/blob/main/LICENSE",
+      "version": "7.8.32",
+      "npm": {
+        "package": "@kilocode/cli",
+        "integrity": "sha512-lbW+z4wMioOFejeJy0eSEdaYj9BdOt/QUbQMVLFmuaqJSluBSxlmJPSEaHCKrwU/7NVEH1wnA/K1o1Ol9nWz2A==",
+        "entry": "bin/kilo"
+      },
+      "args": [
+        "acp"
+      ],
+      "env": {
+        "KILO_DISABLE_AUTOUPDATE": "1"
+      },
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [
+        {
+          "id": "code",
+          "name": "code",
+          "asks": "commands"
+        },
+        {
+          "id": "ask",
+          "name": "ask"
+        },
+        {
+          "id": "debug",
+          "name": "debug",
+          "asks": "commands"
+        },
+        {
+          "id": "orchestrator",
+          "name": "orchestrator",
+          "asks": "commands"
+        },
+        {
+          "id": "plan",
+          "name": "plan"
+        }
+      ],
+      "signIn": [
+        {
+          "id": "auth-login",
+          "name": "Choose a provider and sign in",
+          "type": "command",
+          "args": [
+            "auth",
+            "login"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "kimchi",
+      "registryId": "kimchi",
+      "name": "Kimchi",
+      "maker": "Kimchi",
+      "about": "An open source agent that uses several models at once",
+      "page": "https://kimchi.dev",
+      "license": "Apache-2.0",
+      "terms": "https://github.com/getkimchi/kimchi/blob/master/LICENSE",
+      "version": "1.70.1",
+      "archives": {
+        "darwin-arm64": {
+          "url": "https://github.com/getkimchi/kimchi/releases/download/v1.70.1/kimchi_darwin_arm64.tar.gz",
+          "sha256": "9a88e8a72435f723c62792d93f6d9a8e1cba0393e0f74d215a46171b254cc2ff",
+          "entry": "bin/kimchi"
+        },
+        "darwin-x64": {
+          "url": "https://github.com/getkimchi/kimchi/releases/download/v1.70.1/kimchi_darwin_amd64.tar.gz",
+          "sha256": "06b8fc0f881a637f1bc6fbb4bd69085a28c1ee92233da6bc16bf74b941fd53c7",
+          "entry": "bin/kimchi"
+        },
+        "linux-arm64": {
+          "url": "https://github.com/getkimchi/kimchi/releases/download/v1.70.1/kimchi_linux_arm64.tar.gz",
+          "sha256": "bfc946530621bc800f5731cfbe56009db821fdbab52bf1166ddda429e6d7cafc",
+          "entry": "bin/kimchi"
+        },
+        "linux-x64": {
+          "url": "https://github.com/getkimchi/kimchi/releases/download/v1.70.1/kimchi_linux_amd64.tar.gz",
+          "sha256": "672db0365dde6b1ebba0d3177dc488ead41544f1871b054e3f3bb14b962fc211",
+          "entry": "bin/kimchi"
+        },
+        "windows-x64": {
+          "url": "https://github.com/getkimchi/kimchi/releases/download/v1.70.1/kimchi_windows_amd64.zip",
+          "sha256": "05d0369b13b638b9cac1323e702e4d2d71847ff950c9cf2ac074796e94310b3d",
+          "entry": "bin/kimchi.exe"
+        }
+      },
+      "args": [
+        "--mode",
+        "acp"
+      ],
+      "env": {
+        "KIMCHI_NO_UPDATE_CHECK": "1"
+      },
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [],
+      "signIn": [
+        {
+          "id": "kimchi-sso",
+          "name": "Cast AI SSO",
+          "type": "agent"
+        },
+        {
+          "id": "kimchi-sso-us",
+          "name": "Cast AI SSO (US)",
+          "type": "agent"
+        },
+        {
+          "id": "kimchi-sso-eu",
+          "name": "Cast AI SSO (EU)",
+          "type": "agent"
+        },
+        {
+          "id": "kimchi-agent",
+          "name": "Kimchi Login",
+          "type": "agent"
+        },
+        {
+          "id": "kimchi-agent-us",
+          "name": "Kimchi Login (US)",
+          "type": "agent"
+        },
+        {
+          "id": "kimchi-agent-eu",
+          "name": "Kimchi Login (EU)",
+          "type": "agent"
+        },
+        {
+          "id": "kimchi-terminal",
+          "name": "Log in from terminal",
+          "type": "terminal",
+          "args": [
+            "login"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "kimicode",
+      "registryId": "kimi-code",
+      "name": "Kimi Code",
+      "maker": "Moonshot AI",
+      "about": "Moonshot AI's coding agent",
+      "page": "https://moonshotai.github.io/kimi-code/",
+      "license": "MIT",
+      "terms": "https://github.com/MoonshotAI/kimi-code/blob/main/LICENSE",
+      "version": "2.10.1",
+      "npm": {
+        "package": "@moonshot-ai/kimi-code",
+        "integrity": "sha512-8E6z6esfQnTYaiKuXOMrcjdz9Yh32H7MALFDU4cRXtHRFn8VI3/8WsGHxd5epO15SSp9w+fq3RxJVsppSQuYug==",
+        "entry": "dist/main.mjs",
+        "node": {
+          "min": "24.15.0"
+        }
+      },
+      "args": [
+        "acp"
+      ],
+      "env": {
+        "KIMI_CODE_NO_AUTO_UPDATE": "1"
+      },
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [],
+      "signIn": [
+        {
+          "id": "login",
+          "name": "Login with Kimi account",
+          "type": "terminal",
+          "args": [
+            "--login"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "kiro",
+      "registryId": "kiro",
+      "name": "Kiro CLI",
+      "pickerName": "Kiro",
+      "maker": "Amazon",
+      "about": "Amazon's coding agent for the terminal",
+      "page": "https://kiro.dev/docs/cli/acp/",
+      "license": "proprietary",
+      "terms": "https://kiro.dev/license/",
+      "version": "3.14.0",
+      "archives": {
+        "darwin-arm64": {
+          "url": "https://prod.download.cli.kiro.dev/stable/3.14.0/kirocli-universal-darwin.tar.gz",
+          "sha256": "a029352b851a55bf31ce670e30d3f387daa582b79ff7b98d8adbfaa74ee14f3c",
+          "entry": "kirocli/bin/kiro-cli"
+        },
+        "darwin-x64": {
+          "url": "https://prod.download.cli.kiro.dev/stable/3.14.0/kirocli-universal-darwin.tar.gz",
+          "sha256": "a029352b851a55bf31ce670e30d3f387daa582b79ff7b98d8adbfaa74ee14f3c",
+          "entry": "kirocli/bin/kiro-cli"
+        },
+        "linux-arm64": {
+          "url": "https://prod.download.cli.kiro.dev/stable/3.14.0/kirocli-aarch64-linux.tar.gz",
+          "sha256": "91f0f9c65e30308d8b59a509ddcecda9f0c3c71cfa93750bff03468b53f4d02b",
+          "entry": "kirocli/bin/kiro-cli"
+        },
+        "linux-x64": {
+          "url": "https://prod.download.cli.kiro.dev/stable/3.14.0/kirocli-x86_64-linux.tar.gz",
+          "sha256": "bd4b2664823f832994701aca7658d58ba6fd438c35f1146b6e34f5feed424852",
+          "entry": "kirocli/bin/kiro-cli"
+        }
+      },
+      "args": [
+        "acp"
+      ],
+      "env": {
+        "KIRO_NO_AUTO_UPDATE": "1"
+      },
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [],
+      "signIn": [
+        {
+          "id": "kiro-login-terminal",
+          "name": "Log in to Kiro",
+          "type": "terminal",
+          "args": [
+            "--login"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "minimax",
+      "registryId": "minimax-code",
+      "name": "MiniMax Code",
+      "maker": "MiniMax",
+      "about": "MiniMax's coding agent",
+      "page": "https://agent.minimax.io",
+      "license": "MIT",
+      "terms": "https://agent.minimax.io/doc/en/terms-of-service.html",
+      "version": "0.8.8",
+      "npm": {
+        "package": "@minimax-ai/code",
+        "integrity": "sha512-S6AI8FhqqpqEVqmvBzNmJHWh8Vo2CatWR+egqkSX9sJnEA6UhrpFaqb40OqDPryWu6jqtjO1TLRxMeVmNDCFjw==",
+        "entry": "cli.js",
+        "node": {
+          "min": "22.19.0",
+          "before": "27.0.0"
+        }
+      },
+      "args": [
+        "acp"
+      ],
+      "systems": [],
+      "modes": [],
+      "signIn": []
+    },
+    {
+      "kind": "vibe",
+      "registryId": "mistral-vibe",
+      "name": "Mistral Vibe",
+      "maker": "Mistral AI",
+      "about": "Mistral's open source coding agent",
+      "page": "https://mistral.ai/products/vibe",
+      "license": "Apache-2.0",
+      "terms": "https://github.com/mistralai/mistral-vibe/blob/main/LICENSE",
+      "version": "3.2.8",
+      "archives": {
+        "darwin-arm64": {
+          "url": "https://github.com/mistralai/mistral-vibe/releases/download/v3.2.8/vibe-acp-darwin-aarch64-3.2.8.tar.gz",
+          "sha256": "efd81523cf273b56f3f45ee900370dc6e87666370d6acf2161c8f346e60f344a",
+          "entry": "vibe-acp"
+        },
+        "darwin-x64": {
+          "url": "https://github.com/mistralai/mistral-vibe/releases/download/v3.2.8/vibe-acp-darwin-x86_64-3.2.8.tar.gz",
+          "sha256": "595bc08644ee3f9dc84df72171ced8a37b4d1a32cf98e50eb18b9ea8f67e5e2d",
+          "entry": "vibe-acp"
+        },
+        "linux-arm64": {
+          "url": "https://github.com/mistralai/mistral-vibe/releases/download/v3.2.8/vibe-acp-linux-aarch64-3.2.8.tar.gz",
+          "sha256": "e44903ab505c67b34d331745ad62225ab45750a707d03f064b9191c1c4b2b8e0",
+          "entry": "vibe-acp"
+        },
+        "linux-x64": {
+          "url": "https://github.com/mistralai/mistral-vibe/releases/download/v3.2.8/vibe-acp-linux-x86_64-3.2.8.tar.gz",
+          "sha256": "4a07c2ac9741ba27055e121c6d52bc4786944f114f3b75e4092f856d36b8283e",
+          "entry": "vibe-acp"
+        },
+        "windows-arm64": {
+          "url": "https://github.com/mistralai/mistral-vibe/releases/download/v3.2.8/vibe-acp-windows-aarch64-3.2.8.zip",
+          "sha256": "60409d52e87f823dec999523ad876a3d60b8ff301b785343e10c3e27608e059e",
+          "entry": "vibe-acp.exe"
+        },
+        "windows-x64": {
+          "url": "https://github.com/mistralai/mistral-vibe/releases/download/v3.2.8/vibe-acp-windows-x86_64-3.2.8.zip",
+          "sha256": "588ea1a30918ee40178a4096012bafc3b66fc77e1b9e70f194611d6d8e0e8c2b",
+          "entry": "vibe-acp.exe"
+        }
+      },
+      "args": [],
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [],
+      "signIn": [
+        {
+          "id": "browser-auth",
+          "name": "Sign in through Mistral AI Studio",
+          "type": "agent"
+        }
+      ]
+    },
+    {
+      "kind": "muse",
+      "registryId": "muse-code",
+      "name": "Muse Code",
+      "maker": "Meta",
+      "about": "Meta's coding agent",
+      "page": "https://dev.meta.ai/docs/muse-code",
+      "license": "proprietary",
+      "terms": "https://dev.meta.ai/legal/terms-of-service",
+      "version": "1.5.5",
+      "archives": {
+        "darwin-arm64": {
+          "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.5-R11585.1&file=muse-aarch64-macos",
+          "sha256": "5912277c370f588216b182d2df9b747cf0cfe019cb68d4b3ea5b4a4642bde272",
+          "entry": "muse"
+        },
+        "darwin-x64": {
+          "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.5-R11585.1&file=muse-x86-macos",
+          "sha256": "090887eea7ddd74cad650fb4974d35492e21fcb2daabfda57f93570dcdfec41e",
+          "entry": "muse"
+        },
+        "linux-arm64": {
+          "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.5-R11585.1&file=muse-aarch64-linux",
+          "sha256": "ca1f71034563d1542d8a0d3a78cf1f2ecc1aa9342fa2976de66de3f04e102a13",
+          "entry": "muse"
+        },
+        "linux-x64": {
+          "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.5-R11585.1&file=muse-x86-linux",
+          "sha256": "cd34211ca3e22a1847108c0ea2631a54f5e682b5c4ccda2312443685cde409af",
+          "entry": "muse"
+        },
+        "windows-arm64": {
+          "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.5-R11585.1&file=muse-aarch64-windows.exe",
+          "sha256": "6bb607ab39453283252582034f504776dbd9116da3563954b7ce68f1aedf8019",
+          "entry": "muse.exe"
+        },
+        "windows-x64": {
+          "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.5-R11585.1&file=muse-x86-windows.exe",
+          "sha256": "99312f8592c9cc94ff487e289b81b4828487a3832cbc926ccb214e3dec9445a4",
+          "entry": "muse.exe"
+        }
+      },
+      "args": [
+        "acp"
+      ],
+      "env": {
+        "MUSE_EXPERIMENTAL_ACP": "on"
+      },
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [],
+      "signIn": [
+        {
+          "id": "muse-login",
+          "name": "Log in to Muse",
+          "type": "agent"
+        }
+      ]
+    },
+    {
+      "kind": "nova",
+      "registryId": "nova",
+      "name": "Nova",
+      "maker": "Compass AI",
+      "about": "Compass AI's coding agent",
+      "page": "https://www.compassap.ai/portfolio/nova.html",
+      "license": "proprietary",
+      "terms": "https://github.com/Compass-Agentic-Platform/nova/blob/main/LICENSE",
+      "version": "1.1.71",
+      "says": "1.0.0",
+      "npm": {
+        "package": "@compass-ai/nova",
+        "integrity": "sha512-cNnOIrQrpt/YQi23C+AOalC3vf/Z12pf1Y+YQhgUYYHUZ+v+5YvJNoKS2CKuiGyPy6QM5PYWlANraf1Q1j/R0A==",
+        "entry": "scripts/bin-wrapper.mjs"
+      },
+      "args": [
+        "acp"
+      ],
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [],
+      "signIn": [
+        {
+          "id": "kore-terminal-auth",
+          "name": "Nova Setup",
+          "type": "terminal",
+          "args": [
+            "setup"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "poolside",
+      "registryId": "poolside",
+      "name": "Poolside",
+      "maker": "Poolside",
+      "about": "Poolside's coding agent",
+      "page": "https://poolside.ai",
+      "license": "proprietary",
+      "terms": "https://poolside.ai/eula",
+      "version": "1.0.16",
+      "archives": {
+        "darwin-arm64": {
+          "url": "https://downloads.poolside.ai/pool/v1.0.16/pool-darwin-arm64.tar.gz",
+          "sha256": "0932af3eb2b57a863acacb664ec8b2b1d3a76c2570a788b086001608cc585f74",
+          "entry": "pool-darwin-arm64"
+        },
+        "darwin-x64": {
+          "url": "https://downloads.poolside.ai/pool/v1.0.16/pool-darwin-amd64.tar.gz",
+          "sha256": "6d75fae2d7de6c35b6b467b5f682935e3ecde8ff611cb620c56b7bd607e0afde",
+          "entry": "pool-darwin-amd64"
+        },
+        "linux-arm64": {
+          "url": "https://downloads.poolside.ai/pool/v1.0.16/pool-linux-arm64.tar.gz",
+          "sha256": "466343b66b03ee4e66476fcc69be1eb5bf8e9155a4ab73e0e72a232d1f8d2a12",
+          "entry": "pool-linux-arm64"
+        },
+        "linux-x64": {
+          "url": "https://downloads.poolside.ai/pool/v1.0.16/pool-linux-amd64.tar.gz",
+          "sha256": "e86aa8c9feef003540673ab494e91bfadc273218d531c43d662cafb69e464146",
+          "entry": "pool-linux-amd64"
+        },
+        "windows-arm64": {
+          "url": "https://downloads.poolside.ai/pool/v1.0.16/pool-windows-arm64.tar.gz",
+          "sha256": "8dc7d014ced3e9d3ced240bbc7dabaf696bf59f118bd271d9f4e8561e415d75b",
+          "entry": "pool-windows-arm64.exe"
+        },
+        "windows-x64": {
+          "url": "https://downloads.poolside.ai/pool/v1.0.16/pool-windows-amd64.tar.gz",
+          "sha256": "3e324f1a4b5855ba5363232c06461ec9d6d2ae1a341c827221e79779f8f2bc6f",
+          "entry": "pool-windows-amd64.exe"
+        }
+      },
+      "args": [
+        "acp"
+      ],
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [],
+      "signIn": [
+        {
+          "id": "login",
+          "name": "Sign in to Poolside",
+          "type": "command",
+          "args": [
+            "login"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "qoder",
+      "registryId": "qoder",
+      "name": "Qoder CLI",
+      "pickerName": "Qoder",
+      "maker": "Qoder AI",
+      "about": "Qoder's coding agent for the terminal",
+      "page": "https://qoder.com",
+      "license": "proprietary",
+      "terms": "https://qoder.com/product-service?lang=en",
+      "version": "1.1.114",
+      "npm": {
+        "package": "@qoder-ai/qodercli",
+        "integrity": "sha512-wu+A+R6xOEyhCDzI3eLfkVvTEN3udQNhzSMUfWznGENxzZhNfsNwZCs77qdxkZXGbjZ76n4/zazyuaft/SY2oA==",
+        "entry": "bundle/qodercli.js"
+      },
+      "args": [
+        "--acp"
+      ],
+      "env": {
+        "QODERSEC_SKIP_ASYNC_UPDATE": "1"
+      },
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [],
+      "signIn": [
+        {
+          "id": "qodercli-login-terminal",
+          "name": "Login with qodercli",
+          "type": "terminal",
+          "args": [
+            "login"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "qwen",
+      "registryId": "qwen-code",
+      "name": "Qwen Code",
+      "maker": "Alibaba Qwen Team",
+      "about": "Alibaba's open source coding agent",
+      "page": "https://qwenlm.github.io/qwen-code-docs/",
+      "license": "Apache-2.0",
+      "terms": "https://github.com/QwenLM/qwen-code/blob/main/LICENSE",
+      "version": "0.30.3",
+      "npm": {
+        "package": "@qwen-code/qwen-code",
+        "integrity": "sha512-tBKDCcACvyqP7Ila6ZcBvmphx00/48MVQvNjCJCKUy753EZGUi2+uigfJBV7a2jxfN4zqG3lPeyUJqHj3vfjjQ==",
+        "entry": "cli-entry.js"
+      },
+      "args": [
+        "--acp"
+      ],
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [],
+      "signIn": [
+        {
+          "id": "connect",
+          "name": "Choose a provider and sign in",
+          "type": "command",
+          "args": [
+            "--auth-type=openai"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "sigit",
+      "registryId": "sigit",
+      "name": "siGit Code",
+      "maker": "smbCloud",
+      "about": "An open source agent that can run its model on your machine",
+      "page": "https://github.com/getsigit/sigit",
+      "license": "Apache-2.0",
+      "terms": "https://github.com/getsigit/sigit/blob/main/LICENSE",
+      "version": "1.7.12",
+      "npm": {
+        "package": "@smbcloud/sigit",
+        "integrity": "sha512-AopjAGhnCL9fiSALQj7Z4gPoX7B92B7HUKveRneaEuVlxOSdnDqVYga4xZy3/084fvXBShQGrwTpAP15kMQY+Q==",
+        "entry": "lib/index.js"
+      },
+      "args": [],
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [
+        {
+          "id": "permission-mode-manual",
+          "name": "Manual"
+        },
+        {
+          "id": "permission-mode-auto",
+          "name": "Auto"
+        },
+        {
+          "id": "permission-mode-plan",
+          "name": "Plan"
+        }
+      ],
+      "signIn": [
+        {
+          "id": "sigit",
+          "name": "Sign in to siGit Code",
+          "type": "agent"
+        }
+      ]
+    },
+    {
+      "kind": "stakpak",
+      "registryId": "stakpak",
+      "name": "Stakpak",
+      "maker": "Stakpak",
+      "about": "An open source agent for servers and deployments",
+      "page": "https://stakpak.dev",
+      "license": "Apache-2.0",
+      "terms": "https://github.com/stakpak/agent/blob/main/LICENSE",
+      "version": "0.3.88",
+      "archives": {
+        "darwin-arm64": {
+          "url": "https://github.com/stakpak/agent/releases/download/v0.3.88/stakpak-darwin-aarch64.tar.gz",
+          "sha256": "9c18808f7a3352a5ca2cbb9f123f2b2fafda03a5abef446c20065bb6ec629d1f",
+          "entry": "stakpak"
+        },
+        "darwin-x64": {
+          "url": "https://github.com/stakpak/agent/releases/download/v0.3.88/stakpak-darwin-x86_64.tar.gz",
+          "sha256": "8f30de7df2fa267ec6e7d8ceecf6ed8f5dc7d37d4b489ef210070df3df38845b",
+          "entry": "stakpak"
+        },
+        "linux-arm64": {
+          "url": "https://github.com/stakpak/agent/releases/download/v0.3.88/stakpak-linux-aarch64.tar.gz",
+          "sha256": "8312b611b5a635ea7411555f082b0fb3b6d644f99007d2c6a1f30fc6c13e725d",
+          "entry": "stakpak"
+        },
+        "linux-x64": {
+          "url": "https://github.com/stakpak/agent/releases/download/v0.3.88/stakpak-linux-x86_64.tar.gz",
+          "sha256": "1e923d6b632e6bda743b3f48c40914f657853478647c26d0a47729a7728490c6",
+          "entry": "stakpak"
+        },
+        "windows-x64": {
+          "url": "https://github.com/stakpak/agent/releases/download/v0.3.88/stakpak-windows-x86_64.zip",
+          "sha256": "67e610b0c8539982fe5dbd8d795abaf6cfc1b70f7b560880f0eddabe41d0490a",
+          "entry": "stakpak.exe"
+        }
+      },
+      "args": [
+        "acp"
+      ],
+      "systems": [
+        "linux-arm64"
+      ],
+      "modes": [],
+      "signIn": [
+        {
+          "id": "stakpak",
+          "name": "Login to Stakpak",
+          "type": "agent"
+        }
+      ]
+    },
+    {
+      "kind": "vtcode",
+      "registryId": "vtcode",
+      "name": "VT Code",
+      "maker": "vinhnx",
+      "about": "An open source coding agent written in Rust",
+      "page": "https://github.com/vinhnx/VTCode",
+      "license": "MIT",
+      "terms": "https://github.com/vinhnx/VTCode/blob/main/LICENSE",
+      "version": "0.96.14",
+      "archives": {
+        "darwin-arm64": {
+          "url": "https://github.com/vinhnx/VTCode/releases/download/0.96.14/vtcode-0.96.14-aarch64-apple-darwin.tar.gz",
+          "sha256": "a648bd325977f90ee140d7dd90b8aed62a7b59ff7cbf464069515daf1f58bd7f",
+          "entry": "vtcode"
+        },
+        "darwin-x64": {
+          "url": "https://github.com/vinhnx/VTCode/releases/download/0.96.14/vtcode-0.96.14-x86_64-apple-darwin.tar.gz",
+          "sha256": "884e80bc713811514508a745e1cde25d1147f3e9668cc22ea274fb7fca8fb686",
+          "entry": "vtcode"
+        },
+        "linux-x64": {
+          "url": "https://github.com/vinhnx/VTCode/releases/download/0.96.14/vtcode-0.96.14-x86_64-unknown-linux-gnu.tar.gz",
+          "sha256": "37857dab5c9f758d8a7d2e409feca12ca508682be049c47786f45a5517e438ed",
+          "entry": "vtcode"
+        },
+        "windows-x64": {
+          "url": "https://github.com/vinhnx/VTCode/releases/download/0.96.14/vtcode-0.96.14-x86_64-pc-windows-msvc.zip",
+          "sha256": "0056d86329d3a07202956d02b46a1b74d41913756c05a56f0671e34bea34f522",
+          "entry": "vtcode.exe"
+        }
+      },
+      "args": [
+        "acp"
+      ],
+      "env": {
+        "VT_ACP_ENABLED": "1",
+        "VT_ACP_ZED_ENABLED": "1"
+      },
+      "systems": [],
+      "modes": [],
+      "signIn": []
+    }
+  ]
+}

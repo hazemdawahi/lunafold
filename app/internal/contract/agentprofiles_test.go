@@ -157,11 +157,19 @@ func checkPins(t *testing.T, p AgentProfile) {
 			t.Errorf("%s: settings %q", on, text)
 		}
 		// D-464: on a laptop never a file of the person or of root.
-		if on == DeviceLaptop && d.File != "" && (d.HomeEnv == "" || strings.HasPrefix(d.File, "/") || strings.HasPrefix(d.File, "~")) {
-			t.Errorf("the laptop's settings file %s is not in a home of Lunafold's own", d.File)
+		for file := range p.SettingsFiles(on) {
+			if on == DeviceLaptop && (d.HomeEnv == "" || strings.HasPrefix(file, "/") || strings.HasPrefix(file, "~")) {
+				t.Errorf("the laptop's settings file %s is not in a home of Lunafold's own", file)
+			}
+			if on == DeviceMachine && !strings.HasPrefix(file, "/") {
+				t.Errorf("the machine's settings file %s is not root's", file)
+			}
 		}
-		if on == DeviceMachine && (d.File != "" && !strings.HasPrefix(d.File, "/") || len(d.StateEnv) > 0) {
-			t.Errorf("the machine's settings file %s is not root's, or %v is in root's folder, where the agent cannot write", d.File, d.StateEnv)
+		if on == DeviceMachine && len(d.StateEnv) > 0 {
+			t.Errorf("%v is in root's folder, where the agent cannot write", d.StateEnv)
+		}
+		if ok && (p.Settings.Rules == "") != (d.RulesFile == "") {
+			t.Errorf("%s: its rules and their file %q do not go together", on, d.RulesFile)
 		}
 	}
 }
@@ -332,6 +340,14 @@ func TestSettingsAsk(t *testing.T) {
 			if !strings.Contains(string(text), want) {
 				t.Errorf("%s: Gemini CLI's settings lack %s: %s", on, want, text)
 			}
+		}
+		// It takes many commands for harmless, also some that write. A rule for a command's text skips that list (D-733).
+		d, _, _ := g.SettingsFor(on)
+		rules := "[[rule]]\ntoolName = \"run_shell_command\"\ncommandRegex = \".*\"\ndecision = \"ask_user\"\npriority = 999\nmodes = [\"default\", \"autoEdit\"]\n\n" +
+			"[[rule]]\ntoolName = [\"write_file\", \"replace\"]\ndecision = \"ask_user\"\npriority = 999\nmodes = [\"default\"]\n\n" +
+			"[[rule]]\ntoolName = [\"run_shell_command\", \"write_file\", \"replace\"]\ndecision = \"deny\"\npriority = 999\nmodes = [\"plan\"]\n"
+		if got := g.SettingsFiles(on)[d.RulesFile]; string(got) != rules {
+			t.Errorf("%s: Gemini CLI's rules in %q are %s", on, d.RulesFile, got)
 		}
 	}
 }

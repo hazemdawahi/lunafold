@@ -3,13 +3,14 @@
 Implemented by: A2 (the generic adapter, the handover, the fake agents), A3 (finding, installing, the engine), B1 and B2
 (kinds, names, modes), C2 (setup). Sources: the public page named beside every value in the profiles themselves; runs
 of the published OpenCode 2.6.6 and Gemini CLI 0.74.1 with a scripted model, in a container with no network and no
-account. Limits are config.md §9 names. Decisions: DECISIONS.md §50.
+account. Limits are config.md §9 names. Decisions: DECISIONS.md §50, for the list §73.
 
 The owner picks an agent, Lunafold sets it up, he signs in, and that is it: the same steps for each agent. The space
 owns the work, and the agent is interchangeable.
 
-What reads the profiles today: the conformance tests and the packages that are built on this file. The engine, the
-agent state and the router still know one kind, `claude` (agents.md §2 to §4), until they follow the rules below.
+What reads the profiles today: the conformance tests and the packages that are built on this file. The engine, the agent
+state and the router still know one kind, `claude` (agents.md §2 to §4), until they follow the rules below. The same
+holds for the list of §11: nothing reads it yet.
 
 ## 1. What a profile is
 
@@ -80,7 +81,8 @@ in.
 - `refusedProviders`: an agent that reaches several model makers is never used with these. A session whose model is one
   of theirs does not start. Any other sign-in that the person makes inside such an agent, a plan of another maker
   included, is between him and that maker: Lunafold neither offers it nor stops it.
-- ACP's `authenticate` is never sent: at Gemini CLI it deletes the person's saved sign-in.
+- ACP's `authenticate` is never sent to an agent with a profile: at Gemini CLI it deletes the person's saved sign-in. An
+  agent of the list gets it once, on the person's tap (§11.5).
 
 ### 2.2 Finding a program, and its short commands
 
@@ -102,7 +104,7 @@ in.
 
 | | `full` | `basic` |
 |---|---|---|
-| Agents | Claude Code; Codex once proved | OpenCode, Gemini CLI, and any agent the person adds (§8) |
+| Agents | Claude Code; Codex once proved | OpenCode, Gemini CLI, the agents of the list (§11), and any agent the person adds (§8) |
 | A session moves | with the agent's own session files, also in the middle of a reply | between replies, as text: a new agent session on the other device starts with the handover (§7) |
 | History on a screen | from the agent's own files | from Lunafold's record of what the agent sent (§6.2) |
 | Subagents | the agent's own | none, where its settings can say so (§4) |
@@ -146,6 +148,9 @@ a change of the person's own files**:
 | a file in a home folder that Lunafold makes for the agent (`homeEnv`, `file`), with `links` to the person's own files at the same place | Gemini CLI on a laptop, whose system file must belong to root |
 | root's own settings file of the agent (`file`, absolute) | both on a machine, where it wins over everything |
 
+`settings.rules` are rules that the agent keeps in a file of their own (`rulesFile`), the same for a laptop and a
+machine.
+
 `laptop.stateEnv` names files that the agent would share with the person's own copy of it, and puts them into Lunafold's
 folder for that agent. OpenCode gets a database of its own. With the shared one, the person's background service took
 over a reply that the phone was running, with his settings, which ask nothing. Cost: he signs in to OpenCode once more,
@@ -158,8 +163,8 @@ project's settings file with an agent in it, and reads the rules it prints. That
 mode of `phone` the rules must end with Lunafold's, and nothing but refusals may follow. Else that version starts from
 no web page, and the device says why. An agent without `checkArgs` asks by itself in the first mode of `phone`.
 
-**A machine reads root's file before each start** and starts nothing while it does not hold exactly Lunafold's text. So
-the runner writes it first, as root.
+**A machine reads root's files before each start** and starts nothing while they do not hold exactly Lunafold's text. So
+the runner writes them first, as root.
 
 **OpenCode** asks nothing by itself but before it reads a `.env` file. Lunafold's rules ask before everything but
 reading and searching the session's folder and loading a skill, for all agents and again for `build` and `plan`, since
@@ -178,8 +183,12 @@ command is then allowed in this project on this device.
 "Always allow", which on an edit silently changed the mode, and no `web_fetch`: in "Accept edits" that opened any
 address without a question (run). On a machine it hides the key from the commands it runs. That takes every variable
 with a name like a secret's from them. On a laptop those would be the SSH agent and the person's own tokens, so it is
-off there. The settings of a trusted project can lift most of this on a laptop, on a machine they cannot, so those keys
-count for folder trust.
+off there. A trusted project can lift most of these settings on a laptop, so its keys count for folder trust.
+
+Its rules (`settings.rules`) hold there too. By itself Gemini CLI takes some commands for harmless and asks nobody, and
+one of them, `uniq a b`, writes a file (run). A trusted project's own rules could allow everything, on a machine too. So
+Lunafold's say that every command asks in "Ask me" and "Accept edits", that every edit asks in "Ask me", and that "Plan"
+refuses both. They win over a project's, on a laptop and on a machine (run).
 
 **What stays open.** A search prints a matching line of a `.env` file, and OpenCode checks a path as it is spelled, so
 through a link in the project it reads what the link leads to, both with no question (run). An agent's commands can see
@@ -401,4 +410,150 @@ lines that name an agent elsewhere and fails when a file gains one.
 | Codex | full | its profile only, read from its pages and its adapter; nothing was started. The checks of `notProved` need a signed-in Codex and come before its adapter |
 | OpenCode | basic | the adapter ran it on Linux, as a laptop and as a machine, with a scripted model: its modes, rules, resume, handover, settings and its end do what this file says. Open: `notProved` of its profile |
 | Gemini CLI | basic | the same. A paid key only: since June 18, 2026 Google serves neither its personal plans nor free accounts there |
+| the agents of the list | basic | §11: installed, started and asked by a test; what they do in a session is known only where the list has a `job` |
 | one that the person adds | basic | tried with Qwen Code 0.31.0 and a file of four fields, on Linux with a scripted model: questions, a refusal, a Stop, a resume and the move to another device |
+
+## 11. The list
+
+Many more agents speak ACP than have a profile. `contracts/agent-list.json` (`AgentList`, schema `agent-list.json`)
+holds those of the public ACP Registry that Lunafold can install, start and ask by itself, the same way for all. A
+person picks one; no command and no file is asked of him. Go: `contract.AgentList`, `contract.ListedAgentOf`.
+TypeScript: `contracts/ts/src/agent-list.ts`. An agent with a profile of its own (§2) is not in it. One that the person
+adds (§8) can have the name of one that is.
+
+### 11.1 What is in it
+
+- **Only what passed.** `systems` names where this version passed the test of §11.4. An agent is offered there and
+  nowhere else, and one with no system is offered nowhere: it stays in the file, so its sessions keep their name and the
+  next test tries it again. No screen says "not tested", since nothing in the list is that. A pin leaves a system after
+  failures on two different days, and a new version comes only when it passed wherever the old one is offered, on Linux
+  at least.
+- **Its fields.** `kind` is Lunafold's own, letters and digits, and never changes or goes away once a release had it.
+  `registryId` is the registry's. `name` stands in a sentence, `pickerName` in a list. `about` is one line in Lunafold's
+  words. `page` and `terms` are the maker's. `version` and the pin: §11.2. `says` is the version that the agent names,
+  where that is another. `args` and `env` make it speak ACP and turn its updater off. `modes` and `signIn` are what the
+  agent named in the test, and `job` is the last real job. To these somebody can only add: a way to sign in that works
+  and that the agent does not name, and that a mode asks less than its name says (§11.6).
+- **Somebody read its maker's terms.** An agent whose maker allows no use through other software, or no install by it,
+  is left out. An open license allows both.
+- `leftOut` names every other agent of the registry with one reason, so a new one is seen at once. No screen shows it.
+- The order of the file is the order of lists.
+
+### 11.2 The pin and the install
+
+- **npm first.** An agent with a package is installed from it, at one exact version, from a committed lockfile:
+  `app/internal/agents/agentlist/locks/<kind>.json`, the only copy. **Archives where there is no package**, or where the
+  package does not start without its install script. No install script ever runs, and no package comes from anywhere but
+  npm.
+- **No package is younger than a week** (`agentPackageMinAgeMs`), neither an agent's own nor one that it brings: a
+  stolen one is mostly found within days. An archive has no such wait, since the registry names only the newest.
+- **Every byte has a hash.** Each package of a lockfile has npm's `integrity`, or lies inside the archive of one that
+  has. Each archive has a SHA-256, checked before anything of it is unpacked or started. Where the maker names none,
+  Lunafold's own refresh takes it from the file that was then tested. A maker who changes a file under the same version
+  gets an error, never a new pin by itself.
+- Optional packages of this system are installed too: for many agents one of them is the program itself. npm goes on
+  without one that it could not get. Lunafold then stops the install.
+- Node.js and npm come from the folders of the `PATH` that count (§2.2), like every program that the daemon runs by
+  itself.
+- `npm.entry` is started with Node.js, `archives` holds a program for the system. An archive is a `.tar.gz`, `.tgz`,
+  `.tar.bz2`, `.tbz2` or `.zip`, by the end of its address's path; anything else is the program itself. `linux` is
+  glibc: the registry's `-musl` files are not used.
+- An archive stops at `agentDownloadMaxBytes`, `agentUnpackedMaxBytes` and `agentFilesMax`, and needs free space of
+  twice what it holds. A link in it may lead only to something that is inside it. Any other path, link or kind of file
+  stops the install.
+- Everybody can read and start a copy, only its owner can change it, and no file of it starts as its owner: on a machine
+  root installs what the agents' user runs.
+- `npm.node` names the versions of Node.js that run the package. With another one the agent is not installed, and the
+  answer says which one it needs.
+- A copy is complete once its marker is there, which is written last. One of another pin stays until the new one is
+  complete. Installs of one agent wait for each other. Whoever runs an agent of the list holds its copy (`HoldListed`):
+  a new version and a removal (`RemoveListed`) wait for that.
+- **The list changes with a release.** Nothing downloads one while Lunafold runs (§1): it says which programs run on the
+  person's computers, so whoever could change it could run anything there.
+
+### 11.3 How it runs
+
+`ListedAgent.Profile()` is a profile for the general adapter, so §3, §6 and §7 hold. It is always basic, on a laptop and
+on a machine. Lunafold gives it no settings, knows none of its files in a project, and none of the files that hold its
+sign-in: what it reads of those can get into the record, where only the value detectors help.
+
+- **Modes.** `asks` stands beside a mode only where the real job (§11.4) saw it with this version, and then it counts as
+  in a profile (§4). Such a mode that asks before changes comes first, then those of which nobody knows it, in the
+  agent's own order, then those that are known to ask less: that is the maker's word, and some commands that the agent
+  takes for harmless still run without a question. A mode that is known to ask nobody, or whose id or name says so, is
+  never offered: an agent that has only such modes starts from no web page. An agent without modes starts without one.
+- Many agents name their modes only to somebody who is signed in, so the list has none of them. The device then holds
+  the modes that the agent names to the same rule. An agent that starts in a mode that is not offered is put into the
+  first one that is, before anything else happens in the session. When it does not go there, the session does not start.
+- **One yes for each project.** The first start in each folder waits for one tap: one item of group `approvals`, named
+  by the agent's name and its command (`ListedAgent.Command`). Its digest is of the kind, `args` and `env`, not of the
+  version, so a new version does not ask again. Why always: nobody can know of every agent whether it asks by itself, or
+  which files of a project make it run something.
+- **At every start** the device compares the modes with the list, as for a profile (§2), and the version that the agent
+  names with the pin or `says`. One that names another version is not what was installed, so it does not start.
+- **Its variables.** It gets no credential of an agent with a profile, no variable whose name says that it holds a
+  secret, and none whose value looks like one, but for the SSH agent's address. What gives itself away in neither way it
+  does see, such as a plain password in a variable called `MY_DATABASE`.
+- **What it can reach.** An agent is a program that runs as the person. On a computer it can read whatever he can: the
+  sign-ins of other agents, `~/.ssh`, `~/.aws`. It could also change another agent's copy. On a server all agents share
+  one user and one home folder, so each can read the sign-ins of the others there, but the copies are root's.
+
+### 11.4 The test, and the real job
+
+**The test** is the same for every agent, with no account: install it, start it, `initialize`, `session/new` in an empty
+folder, stop it (Go: `profiles.Hello`). It passes when the agent speaks version 1 of ACP and **a session opens, or it
+answers `auth_required` (-32000)**, within `agentHelloTimeoutMs`, and nothing that it started is left. An answer to
+`initialize` alone is no pass: a package can be a loader that answers it and downloads the agent afterwards. So on Linux
+the test runs without a network once the agent is installed, as an ordinary user, with an empty home folder and no key.
+
+It fails also when the agent names another version than the list does, when it asks for a sign-in and no way works, and
+when all its modes may ask nobody: no person could use it. A line that is no answer is skipped, up to
+`agentHelloNoiseMaxBytes`, since some print a greeting first. An agent that opens no session before its model is chosen,
+and does not answer `auth_required`, gets the settings of a model that is not there.
+
+**The real job** is a small project with a bug, and a stand-in for the model that costs nothing: does the agent ask
+before it changes a file, does a No keep the file, does Stop work, does the session go on on another device. `job` holds
+its day and the version it was done with. A mode gets `asks` from it only when that also holds for the agent's helpers
+and in a project whose own files allow everything. A new version loses both until the job was done again.
+
+The nightly run does the test for what this release ships and for the newest versions. The second says early which pin
+can come next. The first finds a download that is gone. The night changes nothing for anybody: a pin moves with a
+release.
+
+### 11.5 Signing in
+
+`signIn` holds the ways that work: those that the agent named at its hello, where Lunafold said that it has a terminal
+(`clientCapabilities.auth.terminal`), and those that somebody wrote (§11.6). Lunafold says that only there and for a
+sign-in, never in a session. Go: `Adapter.SignIn`.
+
+| `type` | What Lunafold does |
+|---|---|
+| `agent` (ACP's default) | sends `authenticate` with the `id`, **once, on the person's tap, and never by itself**. The agent does the rest, such as opening a page. What it prints meanwhile is shown |
+| `terminal` | runs the agent's own program with its `args`, then those of the way, and the way's `env`, in a terminal of the person's. Exit status 0 is success. `authenticate` is never sent for it |
+| `command` | the same with the `args` of the way alone, such as `copilot login`. No agent names this type: it is Lunafold's own |
+
+- Only a way of the list is used. None sets a variable that changes which program runs, what it loads or whom it trusts.
+- It ends after `agentSignInTimeoutMs`. Then the hello of §11.4 says whether a session opens. Some agents open one
+  before any sign-in: there that proves nothing. What the agent started for a sign-in, such as a browser, is left alone.
+- What an agent says when it refuses, such as "Run `pool login`", goes to the person's screen and into no log.
+- The sign-in is between the person and the maker. Lunafold never reads, stores or copies it (§2.1).
+- An agent of the list has no status command. It counts as signed in until a start or a hello asks for a sign-in, then
+  as signed out until a session opens.
+
+### 11.6 A new version, and a new agent
+
+1. **What somebody writes** is in `tools/agents/choices.json`. For a new agent he reads the maker's terms and writes
+   `kind`, `name`, `maker`, `about`, `page`, `license` and `terms`, where it comes from (its npm package, or the start
+   of its addresses) and its whole `args` and `env`, or its reason in `leftOut`. Where he read it at the maker, he also
+   writes a way to sign in, an own way of the agent that cannot work or that is a plan of another maker, and a mode that
+   asks less than its name says. That a mode asks before each change, only the real job says.
+2. **The refresh** (`tools/agents/refresh.mjs`) takes only versions and addresses from the registry. Another place,
+   another start or an older version there is a fault: the agent keeps its shipped pin until somebody wrote the new one.
+   It makes the lockfiles and names every agent that is neither in the list nor in `leftOut`. It starts no agent and no
+   git, never changes a kind and never removes one.
+3. **The test** runs on each system, in a container or on a machine that is thrown away, never on a person's own
+   computer. On Linux each agent has containers of its own, so it can write no result but its own. Only from there come
+   `modes`, `signIn` and `says`, and from the real job `asks` and `job`. Another system says only whether an agent
+   passed.
+4. **The merge** (`tools/agents/merge.mjs`) makes the next list of all this, and its table names each change: another
+   start, another place, and each mode and way to sign in that came or went.

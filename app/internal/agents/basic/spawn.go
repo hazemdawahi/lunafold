@@ -116,6 +116,9 @@ func (a *Adapter) version(ctx context.Context) (string, error) {
 // startable returns the version that starts. It refuses an agent that is too old, of a later major version than the tested
 // one, or that does not use Lunafold's settings (agent-profiles.md §2, §4).
 func (a *Adapter) startable(ctx context.Context) (string, error) {
+	if l := a.o.Profile.Listed; l != nil { // Lunafold installed it; what it says of itself is looked at when it says hello
+		return versionNumber.FindString(l.Version), nil
+	}
 	v, err := a.version(ctx)
 	if err != nil {
 		return "", err
@@ -132,17 +135,19 @@ func (a *Adapter) startable(ctx context.Context) (string, error) {
 	return v, a.Prove(ctx)
 }
 
-// Prove returns an error unless Lunafold's settings are in force (agent-profiles.md §4). A machine reads root's file. A
+// Prove returns an error unless Lunafold's settings are in force (agent-profiles.md §4). A machine reads root's files. A
 // laptop runs the profile's checkArgs, once for each version; an agent without them asks by itself.
 func (a *Adapter) Prove(ctx context.Context) error {
-	set, text, ok := a.o.Profile.SettingsFor(a.o.Role)
+	_, text, ok := a.o.Profile.SettingsFor(a.o.Role)
 	if !ok {
 		return nil
 	}
 	const unasked = "it does not use Lunafold's settings and could act without asking: "
 	if a.o.Role == contract.DeviceMachine {
-		if got, err := os.ReadFile(set.File); err != nil || !bytes.Equal(bytes.TrimSpace(got), text) {
-			return a.notStarted(unasked+"%s does not hold them", set.File)
+		for file, want := range a.o.Profile.SettingsFiles(a.o.Role) {
+			if got, err := os.ReadFile(file); err != nil || !bytes.Equal(bytes.TrimSpace(got), bytes.TrimSpace(want)) {
+				return a.notStarted(unasked+"%s does not hold them", file)
+			}
 		}
 		return nil
 	}
@@ -188,7 +193,8 @@ var machineInherits = []string{"PATH", "USER", "LOGNAME", "SHELL", "LANG", "TZ",
 
 // env is the agent's environment: what it may inherit, its profile's variables, Lunafold's settings, the trust for
 // opts.Cwd, and this device's keys. No variable of Lunafold's is in it and no other agent's credential, and on a machine no
-// credential but those keys. Without a Cwd it is that of one of the agent's own short commands.
+// credential but those keys. An agent of the list gets none that looks like a secret at all (agent-profiles.md §11.3).
+// Without a Cwd it is that of one of the agent's own short commands.
 func (a *Adapter) env(ctx context.Context, opts contract.SpawnOptions) ([]string, error) {
 	p, machine := a.o.Profile, a.o.Role == contract.DeviceMachine
 	vars := map[string]string{}
@@ -202,8 +208,9 @@ func (a *Adapter) env(ctx context.Context, opts contract.SpawnOptions) ([]string
 			vars[k] = v
 		}
 	}
-	maps.DeleteFunc(vars, func(k, _ string) bool {
-		return k == "" || strings.HasPrefix(k, "LUNAFOLD_") || contract.HoldsAgentCredential(k) && !slices.Contains(p.SignIn.SecretEnv, k)
+	maps.DeleteFunc(vars, func(k, v string) bool {
+		return k == "" || strings.HasPrefix(k, "LUNAFOLD_") || contract.HoldsAgentCredential(k) && !slices.Contains(p.SignIn.SecretEnv, k) ||
+			p.Listed != nil && (contract.NamesSecret(k) || a.o.Text(v) != v)
 	})
 	if machine || vars["HOME"] == "" {
 		vars["HOME"] = cmp.Or(opts.Home, a.o.Home)
@@ -242,7 +249,7 @@ func (a *Adapter) env(ctx context.Context, opts contract.SpawnOptions) ([]string
 			vars[set.Env] = withKeys(text, project)
 		}
 		if set.HomeEnv != "" {
-			home, err := a.home(set, text)
+			home, err := a.home(set.Links)
 			if err != nil {
 				return nil, a.notStarted("its settings: %v", err)
 			}
@@ -357,12 +364,14 @@ func inside(dir, p string) bool {
 
 // home makes the folder that stands in for the person's home folder: Lunafold's settings, and links to his own files. What
 // the agent put there itself stays.
-func (a *Adapter) home(set contract.ProfileDeviceSettings, text []byte) (string, error) {
+func (a *Adapter) home(links []string) (string, error) {
 	home := filepath.Join(a.o.StateDir, "home")
-	if err := a.give(filepath.Join(home, filepath.FromSlash(set.File)), text); err != nil {
-		return "", err
+	for file, text := range a.o.Profile.SettingsFiles(a.o.Role) {
+		if err := a.give(filepath.Join(home, filepath.FromSlash(file)), text); err != nil {
+			return "", err
+		}
 	}
-	for _, l := range set.Links {
+	for _, l := range links {
 		link, own := filepath.Join(home, filepath.FromSlash(l)), filepath.Join(a.o.Home, filepath.FromSlash(l))
 		if st, err := os.Lstat(link); err == nil {
 			if to, _ := os.Readlink(link); st.Mode()&os.ModeSymlink == 0 || to == own {

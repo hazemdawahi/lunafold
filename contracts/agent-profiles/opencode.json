@@ -187,7 +187,7 @@
   ],
   "notProved": [
     { "field": "acp", "check": "A session on a Mac and on Windows: only Linux on arm64 ran one, and on a Mac the program only answered initialize." },
-    { "field": "sessions", "check": "A command of four minutes: OpenCode moves it to the background after two and ends its reply. It must outlive the close of the idle agent, and its end must reach the conversation." },
+    { "field": "sessions", "check": "A device that keeps an idle agent while its command runs. Seen on Linux: OpenCode moves a command of four minutes to the background after two and ends its reply. While the agent stays, the command ends and the conversation hears of it. When the idle agent is stopped, the command dies with it." },
     { "field": "signIn.ways", "check": "A real reply with a real key, on a laptop and on a machine." }
   ]
 }

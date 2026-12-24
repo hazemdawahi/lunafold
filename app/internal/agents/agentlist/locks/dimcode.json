@@ -1,0 +1,91 @@
+{
+  "name": "dimcode",
+  "version": "0.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "dimcode",
+      "version": "0.0.0",
+      "dependencies": {
+        "dimcode": "0.5.38"
+      }
+    },
+    "node_modules/dimcode": {
+      "version": "0.5.38",
+      "resolved": "https://registry.npmjs.org/dimcode/-/dimcode-0.5.38.tgz",
+      "integrity": "sha512-dt5WDZfZ2kGkuju0uQKdMUgxq/F2mRCJBEr/QXaLhPmtEWXA0u/02JqS075ga5V4uqcdIzaOIiNkrEGDILWdDA==",
+      "bin": {
+        "dim": "bin/dim.mjs",
+        "dimcode": "bin/dim.mjs"
+      },
+      "optionalDependencies": {
+        "dimcode-darwin-arm64": "0.5.38",
+        "dimcode-darwin-x64": "0.5.38",
+        "dimcode-linux-arm64": "0.5.38",
+        "dimcode-linux-x64": "0.5.38",
+        "dimcode-windows-x64": "0.5.38"
+      }
+    },
+    "node_modules/dimcode-darwin-arm64": {
+      "version": "0.5.38",
+      "resolved": "https://registry.npmjs.org/dimcode-darwin-arm64/-/dimcode-darwin-arm64-0.5.38.tgz",
+      "integrity": "sha512-gFHOqJOZy0miRAIteaKqRMiLWNoBNkhbZcy3lERcJk3xGE35kdIbnb72izLmmqQLHSaXq/aKyRsXsmRCfPMfrg==",
+      "cpu": [
+        "arm64"
+      ],
+      "optional": true,
+      "os": [
+        "darwin"
+      ]
+    },
+    "node_modules/dimcode-darwin-x64": {
+      "version": "0.5.38",
+      "resolved": "https://registry.npmjs.org/dimcode-darwin-x64/-/dimcode-darwin-x64-0.5.38.tgz",
+      "integrity": "sha512-3QiUE8icAtTZ5pf0ShMxssX3KG0JFQEDQE1fuUmN+52D7UPSu/Wg+svFVFkICoF8hnWRtDelnM2ptgVwpKVXEg==",
+      "cpu": [
+        "x64"
+      ],
+      "optional": true,
+      "os": [
+        "darwin"
+      ]
+    },
+    "node_modules/dimcode-linux-arm64": {
+      "version": "0.5.38",
+      "resolved": "https://registry.npmjs.org/dimcode-linux-arm64/-/dimcode-linux-arm64-0.5.38.tgz",
+      "integrity": "sha512-0LXgoe7v2Ugi4Y2D15kSmpbZBUfHSKEiLZowosXKO+HkpXrGmch99+8ievlmlMYnaZINbwWCOLzvnlhNX8NQTA==",
+      "cpu": [
+        "arm64"
+      ],
+      "optional": true,
+      "os": [
+        "linux"
+      ]
+    },
+    "node_modules/dimcode-linux-x64": {
+      "version": "0.5.38",
+      "resolved": "https://registry.npmjs.org/dimcode-linux-x64/-/dimcode-linux-x64-0.5.38.tgz",
+      "integrity": "sha512-2KXdHa0d1xNppc53rzmG7ez+EFqI1QmUUqeolE4K7PE60rvYjRpoce7LpFFPwOxUNK9V30k1dvGSb74RbWAZyQ==",
+      "cpu": [
+        "x64"
+      ],
+      "optional": true,
+      "os": [
+        "linux"
+      ]
+    },
+    "node_modules/dimcode-windows-x64": {
+      "version": "0.5.38",
+      "resolved": "https://registry.npmjs.org/dimcode-windows-x64/-/dimcode-windows-x64-0.5.38.tgz",
+      "integrity": "sha512-E4hDBHWReJQofc0aGdeIRTjzDrBqCkimTnMOfD657zMYwWHpqBXjvv6BVC2PufcvSqCVgWnOpSl1ZgNIS7XZAQ==",
+      "cpu": [
+        "x64"
+      ],
+      "optional": true,
+      "os": [
+        "win32"
+      ]
+    }
+  }
+}

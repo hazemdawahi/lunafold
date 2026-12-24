@@ -131,6 +131,47 @@ func TestOwnAgentAsksAgain(t *testing.T) {
 	}
 }
 
+// agent-profiles.md §11.3: an agent of the list asks once in each folder, whatever the files there say, and with the same
+// digest on every device and in every version.
+func TestListedAgentAsksOnce(t *testing.T) {
+	acme := contract.ListedAgent{Kind: "acme", Name: "Acme", Version: "1.0.0", Args: []string{"acp"}, Env: map[string]string{"UPDATES": "off"},
+		Archives: map[string]contract.ListedArchive{"linux-arm64": {Entry: "acme-1.0.0/acme"}, "windows-x64": {Entry: "acme.exe"}},
+		Modes:    []contract.ListedMode{{ID: "ask", Name: "Ask", Asks: contract.ModeAsksChanges}}}
+	list := func(change func(*contract.ListedAgent), cwd string) string {
+		a := acme
+		change(&a)
+		root := t.TempDir()
+		put(t, root, map[string]string{"app/.acme/settings.json": "{}", "other/x": ""})
+		ft := folderTrust(t, newAdapter(t, a.Profile()), root, filepath.Join(root, cwd))
+		if got := names(ft); !slices.Equal(got, []string{"approvals " + a.Name + ": acme acp"}) {
+			t.Fatalf("listed %q", got)
+		}
+		return ft.Items[0].Digest
+	}
+	first := list(func(*contract.ListedAgent) {}, "app")
+	for what, change := range map[string]func(*contract.ListedAgent){
+		"a new major version": func(a *contract.ListedAgent) {
+			a.Version, a.Archives = "2.0.0", map[string]contract.ListedArchive{"linux-arm64": {Entry: "acme-2.0.0/acme"}}
+		},
+		"a mode that no job saw": func(a *contract.ListedAgent) { a.Modes = []contract.ListedMode{{ID: "ask", Name: "Ask"}} },
+	} {
+		if list(change, "app") != first {
+			t.Errorf("%s asks again", what)
+		}
+	}
+	for what, change := range map[string]func(*contract.ListedAgent){
+		"another variable": func(a *contract.ListedAgent) { a.Env = map[string]string{"UPDATES": "on"} },
+		"another agent":    func(a *contract.ListedAgent) { a.Kind = "acme2" },
+	} {
+		if list(change, "app") == first {
+			t.Errorf("%s asks nobody", what)
+		}
+	}
+	if list(func(*contract.ListedAgent) {}, "other") == first {
+		t.Error("another folder asks nobody")
+	}
+}
+
 // An item is another one when its value or its folder is, and the same one in a copy of the repository (a git worktree).
 func TestFolderTrustDigests(t *testing.T) {
 	p, _ := contract.AgentProfileOf("opencode")

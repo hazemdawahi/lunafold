@@ -24,6 +24,7 @@ instead.
 | `docs/` | `guide/` (the user docs), `DESIGN.md`, and reports in `build/`, `integration/`, `chaos/` |
 | `site/` | The website: plain static files, deployed as they are. `index.html` and `page.css` are its page, and `site/docs/` is generated |
 | `tools/docs/` | The script that builds the website's docs from `docs/guide/` |
+| `tools/agents/` | The programs that make the list of agents and test it in containers (`docs/integration/agents.md`). No agent of the list starts on a person's computer in a test |
 
 The code says `router` for the hub, `laptop` for a computer, `machine` for a server, `device` for either, and `space`
 for a workspace.
@@ -88,6 +89,7 @@ What keeps a test away from your own setup:
 | Generated | From | Regenerate with |
 | --- | --- | --- |
 | `site/docs/`, `site/docs.md`, `site/404.html`, `site/llms.txt`, `site/llms-full.txt` | `docs/guide/` and `tools/docs/` | `make docs` |
+| `contracts/agent-list.json`, its copy in `app/internal/contract/agentlist/`, `app/internal/agents/agentlist/locks/` | `tools/agents/choices.json`, the public registry and what the tests saw | `make agents` |
 | `machine/requirements.txt` | `machine/requirements.in` | `python3 machine/lock-requirements.py > machine/requirements.txt` (needs Docker) |
 | `router/web/screenshots/` | `router/web/e2e/screenshots.spec.ts` | `make web` |
 

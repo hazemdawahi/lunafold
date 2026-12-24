@@ -1,0 +1,221 @@
+# The one test that every agent of the list has to pass (contracts/agent-profiles.md §11.4), every night on each system:
+# install it, start it, say hello, stop it. No account and no key. What to do with the result: docs/integration/agents.md.
+# About forty programs of other makers run here. So nothing secret is here, no job can write to the repository or to a cache,
+# and the pins come from a job that starts none of them. On Linux each agent has containers of its own; on macOS and Windows
+# all of them run on one machine, which could then change what another job left. So the SHA-256 of the pins and of all that
+# Linux saw goes from job to job as an output, which no other job can write.
+# Red means that an agent that this release offers failed twice, or did the real job no more. A new version that fails is
+# only a line in the table.
+name: agents
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  push:
+    branches: ["test/agents*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+cache-mode: none
+
+concurrency:
+  group: agents-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # As in the server image: some agents need a newer Node.js than the 22 that the other workflows use.
+  NODE_VERSION: 24.24.0
+  GOTOOLCHAIN: local
+
+jobs:
+  pins:
+    name: the newest versions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    continue-on-error: true # a registry that is down is no failure of an agent: what we ship is still tested
+    outputs:
+      sha256: ${{ steps.pins.outputs.sha256 }}
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - run: node tools/agents/refresh.mjs --out pins
+      - id: pins
+        run: |
+          tar -cf pins.tar pins
+          echo "sha256=$(sha256sum pins.tar | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pins
+          path: pins.tar
+          if-no-files-found: error
+          retention-days: 14
+
+  linux:
+    name: ${{ matrix.system }}
+    needs: pins
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: linux-x64, os: ubuntu-24.04 }
+          - { system: linux-arm64, os: ubuntu-24.04-arm }
+    outputs:
+      linux-x64: ${{ steps.results.outputs.linux-x64 }}
+      linux-arm64: ${{ steps.results.outputs.linux-arm64 }}
+    env: &pinned
+      PINS_SHA256: ${{ needs.pins.outputs.sha256 }}
+    steps: &test
+      - *checkout
+      - &go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/go.mod
+          cache: false
+      - *node
+      - name: The versions of this release
+        run: |
+          mkdir "$RUNNER_TEMP/results"
+          sh tools/agents/box.sh --jobs 3 --out "$RUNNER_TEMP/results/release.json"
+      - &download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ !cancelled() && env.PINS_SHA256 != '' }}
+        with:
+          name: pins
+      - &take
+        name: The newest versions into this checkout
+        if: ${{ !cancelled() && env.PINS_SHA256 != '' }}
+        run: |
+          [ "$(shasum -a 256 pins.tar | cut -d ' ' -f 1)" = "$PINS_SHA256" ] || { echo "::error::these are not the pins that were made"; exit 1; }
+          cp contracts/agent-list.json "$RUNNER_TEMP/release-list.json"
+          tar -xf pins.tar
+          cp pins/agent-list.json contracts/agent-list.json
+          cp pins/agent-list.json app/internal/contract/agentlist/agent-list.json
+          cp pins/locks/*.json app/internal/agents/agentlist/locks/
+          touch "$RUNNER_TEMP/taken"
+      - name: The newest versions, where they are others
+        if: ${{ !cancelled() && env.PINS_SHA256 != '' }}
+        run: |
+          [ -e "$RUNNER_TEMP/taken" ]
+          newest=$RUNNER_TEMP/results/newest.json
+          sh tools/agents/box.sh --jobs 3 --newer-than "$RUNNER_TEMP/release-list.json" --out "$newest" || [ -s "$newest" ]
+      - id: results
+        if: ${{ !cancelled() }}
+        run: echo "${{ matrix.system }}=$(cat "$RUNNER_TEMP"/results/*.json | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: results-${{ matrix.system }}
+          path: ${{ runner.temp }}/results/
+          retention-days: 1
+
+  others:
+    name: ${{ matrix.system }}
+    needs: pins
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: darwin-arm64, os: macos-26 }
+          - { system: darwin-x64, os: macos-26-intel }
+          - { system: windows-x64, os: windows-2025 }
+          - { system: windows-arm64, os: windows-11-arm }
+    env: *pinned
+    steps: *test
+
+  job:
+    name: the real job
+    needs: pins
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      sha256: ${{ steps.results.outputs.sha256 }}
+    env: *pinned
+    steps:
+      - *checkout
+      - *go
+      - run: sh tools/agents/realjob.sh --out "$RUNNER_TEMP/job/release"
+      - *download
+      - *take
+      - name: The newest versions
+        if: ${{ !cancelled() && env.PINS_SHA256 != '' }}
+        run: |
+          [ -e "$RUNNER_TEMP/taken" ]
+          sh tools/agents/realjob.sh --only goose,cline --out "$RUNNER_TEMP/job/newest" || echo "::notice::a new version did not do the real job"
+      - id: results
+        if: ${{ !cancelled() }}
+        run: echo "sha256=$(cat "$RUNNER_TEMP"/job/*/*.json | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: job
+          path: ${{ runner.temp }}/job/
+          retention-days: 1
+
+  list:
+    name: the next list
+    needs: [pins, linux, others, job]
+    if: ${{ !cancelled() && needs.pins.outputs.sha256 != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PINS_SHA256: ${{ needs.pins.outputs.sha256 }}
+      LINUX_SHA256: ${{ toJSON(needs.linux.outputs) }}
+      JOB_SHA256: ${{ needs.job.outputs.sha256 }}
+    steps:
+      - *checkout
+      - *node
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist/agents/from
+      - name: Results and pins together
+        run: |
+          cd dist/agents
+          same() { # a hash and the files that it is of
+            [ "$(cat "${@:2}" | sha256sum | cut -d ' ' -f 1)" = "$1" ] || { echo "::error::not what its job left: ${*:2}"; exit 1; }
+          }
+          same "$PINS_SHA256" from/pins/pins.tar
+          tar -xf from/pins/pins.tar && mv pins candidate
+          mkdir results
+          for system in linux-x64 linux-arm64 darwin-arm64 darwin-x64 windows-x64 windows-arm64; do
+            [ -d "from/results-$system" ] || continue
+            case $system in linux-*) same "$(jq -r --arg system "$system" '.[$system]' <<< "$LINUX_SHA256")" "from/results-$system"/*.json ;; esac
+            for file in "from/results-$system"/*.json; do
+              [ "$(jq -r .system "$file")" = "$system" ] || { echo "::error::$file is not of $system"; exit 1; }
+            done
+            mv "from/results-$system" "results/$system"
+          done
+          if [ -d from/job ]; then
+            same "$JOB_SHA256" from/job/*/*.json
+            mv from/job job
+          fi
+          rm -r from
+      - run: |
+          make agents | tee dist/agents/table.md >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p dist/agents/list
+          cp -R contracts/agent-list.json app/internal/agents/agentlist/locks dist/agents/list/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agents
+          path: dist/agents/
+          if-no-files-found: error
+          retention-days: 30

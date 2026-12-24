@@ -11,6 +11,9 @@
 #   make docs          the website's docs (site/docs/, site/llms.txt, site/llms-full.txt) from docs/guide/
 #   make docs-check    writes nothing; fails when a generated file is stale, a link is broken or a page breaks a
 #                      writing rule (tools/docs/build.mjs). CI runs it; make test does not
+#   make agents        the next list of agents from the registry and the results in $(AGENTS) (docs/integration/agents.md)
+#   make agents-check  the test of every agent of the list, in containers on this computer
+#   make agents-test   the tests of the programs that make the list (tools/agents/); part of make contracts
 #
 # Variables: VERSION (main.version of the binaries, version label of the image), IMAGE, LUNAFOLD_TEST_IMAGE and
 # LUNAFOLD_TEST_PREFIX (Docker names the machine and deploy tests use), LUNAFOLD_TEST_OWN_SERVER (1, the default, runs
@@ -50,7 +53,7 @@ NODE_PACKAGES := contracts/ts router router/web providers setup e2e tools/docs
 
 .PHONY: test contracts contracts-go contracts-ts app app-fmt app-vet app-test app-build router web web-build providers \
 	machine machine-image-test machine-server-test deploy-test setup e2e chaos binaries binaries-darwin binaries-linux \
-	fake-acp-agent image docs docs-check
+	fake-acp-agent image docs docs-check agents agents-check agents-test
 
 test: contracts app router web providers machine setup e2e
 
@@ -58,7 +61,7 @@ test: contracts app router web providers machine setup e2e
 $(NODE_PACKAGES:%=%/node_modules/.package-lock.json): %/node_modules/.package-lock.json: %/package-lock.json
 	cd $* && $(NPM) ci $(if $(filter setup,$*),--ignore-scripts)
 
-contracts: contracts-go contracts-ts
+contracts: contracts-go contracts-ts agents-test
 
 # Go wire types, seam interfaces and fakes (app/internal/contract). -count=1: the tests read files outside the Go module,
 # and Go's cache of test results does not see a change there.
@@ -165,6 +168,24 @@ docs: tools/docs/node_modules/.package-lock.json
 
 docs-check: tools/docs/node_modules/.package-lock.json
 	node tools/docs/build.mjs --check
+
+# The list of agents (contracts/agent-profiles.md §11). AGENTS is a folder with candidate/, made here when it is missing,
+# results/, and when there are any before/, the results of the night before, and job/, what the real job saw. No agent starts
+# in `agents`.
+AGENTS ?= dist/agents
+
+agents:
+	@mkdir -p '$(AGENTS)/results'
+	@[ -d '$(AGENTS)/candidate' ] || node tools/agents/refresh.mjs --out '$(AGENTS)/candidate' >&2
+	@node tools/agents/merge.mjs --candidate '$(AGENTS)/candidate' --results '$(AGENTS)/results' \
+		$(foreach more,before job,$(if $(wildcard $(AGENTS)/$(more)),--$(more) '$(AGENTS)/$(more)')) --write
+
+agents-check:
+	@mkdir -p '$(AGENTS)/results'
+	sh tools/agents/box.sh --out '$(AGENTS)/results/here.json'
+
+agents-test:
+	node --test 'tools/agents/*.test.mjs'
 
 ifeq ($(HOST_OS),Darwin)
 binaries: binaries-darwin binaries-linux fake-acp-agent

@@ -4298,6 +4298,70 @@ deleted stayed on every machine.
   Base Definitions, "File Times Update"; Linux Documentation/admin-guide/ext4.rst, `auto_da_alloc`;
   proc_pid_mountinfo(5); getfsstat(2) on macOS.
 
+## 73. The list of agents (2026-12-23)
+
+Inputs: the public ACP Registry and its format, read on 2026-12-23 (46 agents); the npm metadata, lockfiles and install
+scripts of its packages; the terms of the makers whose license is not an open one; ACP's pages on authentication. The
+list is data, types and tests. Nothing shows it, installs from it or runs an agent of it for a person yet.
+
+- **D-728 The other agents are one list of data, and only what passed the test is offered, system by system.** Each
+  agent of the public registry is a row of `contracts/agent-list.json` or stands in `leftOut` with a reason. A row is
+  offered on the systems where this version was installed, started and answered. One that fails is offered no more,
+  without a label, and keeps its row, since sessions have its kind. An agent whose maker's terms allow no use through
+  other software is left out. What only a person can know is written by hand in one file: the maker's terms, the place
+  that an agent comes from, its whole start, a way to sign in that it does not name. The registry's word on any of that
+  is a fault, and only its versions come in by themselves. Why: a profile by hand for each of 40 agents is never up to
+  date, an agent that does not start is worse than one that is not there, and the registry is somebody else's file.
+  Cost: the test proves that an agent starts, not that it works well; a system that no test runs on has a shorter list;
+  an agent that moves or starts in a new way waits for a person. Source: agent-profiles.md §11.1, §11.6;
+  https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json; https://www.codebuddy.cn/agreement/ (8.2);
+  https://github.com/augmentcode/auggie/blob/main/LICENSE.md.
+- **D-729 npm comes first, archives where there is no package or it does not start without its install script.** No
+  install script ever runs. Unlike D-461's machine install, optional packages are installed: several of the npm packages
+  are nearly empty and bring the program as an optional package for the system. Why: npm checks each part, takes the
+  right one for the system and is there already, and a script of an agent's package writes into the person's home
+  folder. Cost: a part of an agent that only its script builds is missing, and one that needs it is not in the list.
+  Source: agent-profiles.md §11.2; the packages `@xai-official/grok`, `droid`, `@github/copilot` on registry.npmjs.org;
+  https://docs.npmjs.com/cli/v11/commands/npm-ci.
+- **D-730 Every byte of an agent has a hash that Lunafold ships, and no npm package is younger than a week.** npm's
+  `integrity` for each package of a committed lockfile, a SHA-256 for each archive. The registry's format makes `sha256`
+  optional, and where it is missing the refresh takes it from the very file that is then tested. The pin is the agent
+  and not a loader: `@minimax-ai/code-acp` answers `initialize` by itself and downloads the agent later, so the list has
+  `@minimax-ai/code`. The week holds for each package that an agent brings, too. Why: Lunafold starts these programs on
+  the person's own computer, and a stolen package is mostly found and gone within days. Cost: a hash that Lunafold took
+  says that the file is the tested one, not that its maker made it; an archive has no such wait; the lockfiles are about
+  0.6 MB of the program. Source: agent-profiles.md §11.2, §11.4;
+  https://github.com/agentclientprotocol/registry/blob/main/FORMAT.md;
+  https://docs.npmjs.com/cli/v11/using-npm/config#before; https://socket.dev/glossary/dependency-cooldown.
+- **D-731 The list and its pins change with a release, and nothing downloads one.** The rule of the profiles stays. A
+  nightly test looks at what is shipped and at the newest versions, for the next pins. What an agent said comes into the
+  list only from Linux, where each has containers of its own; macOS and Windows, where all run on one machine, say only
+  that one passed. Between two releases the check at each start says when an agent does not answer. Why: a list from a
+  server would let whoever breaks into that one server install programs on every person's computers, and one bad agent
+  in a test must not write the row of another. Cost: a new version or agent waits for a release, and an agent whose
+  maker takes the old download away cannot be added until then. Source: agent-profiles.md §1, §11.2, §11.4, §11.6.
+- **D-732 `authenticate` goes to an agent of the list once, on the person's tap on Sign in.** Never by itself, never for
+  a way of the type `terminal`, which runs the agent's own program in a terminal, and never to an agent with a profile,
+  where §2.1 stays as it is. **Deviation** from §2.1's "never sent", which was written for reviewed agents. Some agents
+  name only a way that cannot work, such as a key in a variable that Lunafold does not hand on. For them somebody writes
+  the maker's own command (`copilot login`, type `command`), and an agent that wants a sign-in and has no way that works
+  is not offered. Why: `authenticate` is ACP's only way to sign in for most of these agents; at Gemini CLI it deletes a
+  saved sign-in, so it must not come unasked. Cost: a person who is signed in and taps again can lose the old sign-in; a
+  written command can go stale, which no test without an account sees. Source: agent-profiles.md §2.1, §11.5;
+  https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli;
+  https://agentclientprotocol.com/protocol/v1/authentication; https://agentclientprotocol.com/rfds/auth-methods.
+- **D-733 An agent of the list gets one yes for each project, and a mode counts as asking only when a job saw it.** The
+  first start in a folder waits for one tap with the agent's name and its command. A session starts in a mode that was
+  seen to ask, else in the agent's own first one. One that asks less by its maker's own word, such as `accept-edits` of
+  Devin or `code` of Kilo Code, is written by hand and comes last. One that asks nobody is never offered. The same job
+  showed that Gemini CLI runs `uniq a b`, which writes a file, without a question. So its profile has rules of its own
+  now (`settings.rules`), which win over a trusted project's. Why: nobody can know of every agent what it does unasked,
+  and a mode's name is only the maker's word. Cost: one tap more than an agent with a profile in a project without
+  settings files; a mode that asks nobody, and that nobody read about, can be picked after that tap. Source:
+  agent-profiles.md §4, §5, §11.3; https://agentclientprotocol.com/protocol/v1/session-modes;
+  https://docs.devin.ai/cli/reference/permissions; https://kilo.ai/docs/code-with-ai/agents/using-agents;
+  https://geminicli.com/docs/reference/policy-engine/.
+
 ## 81. First copies: what goes up, and without which values (2026-12-23)
 
 - **D-812 An old conversation goes up without what looks like a key.** `ReplaceKeys` (one line of a transcript) and

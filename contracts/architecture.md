@@ -188,6 +188,7 @@ step.
 | `contracts/*.md` | contracts phase | this specification |
 | `contracts/schema/`, `contracts/examples/` | schema agent | JSON Schema 2020-12 and examples generated from these files |
 | `contracts/agent-profiles/` | contracts phase | one JSON file per agent kind (agent-profiles.md); `app/internal/contract/agentprofiles/` holds byte copies |
+| `contracts/agent-list.json` | contracts phase | the list of agents (agent-profiles.md §11); `app/internal/contract/agentlist/` holds a byte copy, `app/internal/agents/agentlist/locks/` its npm lockfiles |
 | `contracts/ts/` | schema agent | TypeScript wire types, `src/files-service.ts`, `src/machine-provider.ts`, conformance tests |
 | `app/internal/contract/` | schema agent | Go wire types and the seam interfaces of §5 |
 | `app/cmd/lunafold/` | A3 | `main`, CLI wiring |

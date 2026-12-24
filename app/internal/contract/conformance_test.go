@@ -70,6 +70,7 @@ var registry = map[string]func() any{
 	"agents/ToolingManifest":     ctor[ToolingManifest](),
 	"agents/AcpInitializeParams": ctor[AcpInitializeParams](),
 
+	"agent-list/AgentList":          ctor[AgentListFile](),
 	"agent-profile/AgentProfile":    ctor[AgentProfile](),
 	"agent-profile/OwnAgentProfile": ctor[OwnAgentProfile](),
 	"agent-profile/AgentRecordLine": ctor[AgentRecordLine](),

@@ -1,0 +1,114 @@
+{
+  "name": "droid",
+  "version": "0.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "droid",
+      "version": "0.0.0",
+      "dependencies": {
+        "droid": "1.35.0"
+      }
+    },
+    "node_modules/@factory/cli-darwin-arm64": {
+      "version": "1.35.0",
+      "resolved": "https://registry.npmjs.org/@factory/cli-darwin-arm64/-/cli-darwin-arm64-1.35.0.tgz",
+      "integrity": "sha512-kTzFAzX4Mx1aFkeMbk0DOAYSiBjt7sZ1pP814gBaXYeXM61/yy5RB3xzwqXgr8jTrW/jfp0ljLXK8/5GPxUDow==",
+      "cpu": [
+        "arm64"
+      ],
+      "license": "UNLICENSED",
+      "optional": true,
+      "os": [
+        "darwin"
+      ]
+    },
+    "node_modules/@factory/cli-darwin-x64": {
+      "version": "1.35.0",
+      "resolved": "https://registry.npmjs.org/@factory/cli-darwin-x64/-/cli-darwin-x64-1.35.0.tgz",
+      "integrity": "sha512-nrfC9TZh/k0g4ptXyujtlH8Obsx0p0SzjoNIiYlevV0FRpfH8ZK6O3w3j5k0GfvP+5hKJqNsKb2i2F4Ikywx0A==",
+      "cpu": [
+        "x64"
+      ],
+      "license": "UNLICENSED",
+      "optional": true,
+      "os": [
+        "darwin"
+      ]
+    },
+    "node_modules/@factory/cli-linux-arm64": {
+      "version": "1.35.0",
+      "resolved": "https://registry.npmjs.org/@factory/cli-linux-arm64/-/cli-linux-arm64-1.35.0.tgz",
+      "integrity": "sha512-d6dCjk0Uo3iia54k3lH5DklGqqspNAD2jiimz7RWUGgTXuv1eN00zO6SO206d/DtNEBzigBs1ljXi2So/sYL+w==",
+      "cpu": [
+        "arm64"
+      ],
+      "license": "UNLICENSED",
+      "optional": true,
+      "os": [
+        "linux"
+      ]
+    },
+    "node_modules/@factory/cli-linux-x64": {
+      "version": "1.35.0",
+      "resolved": "https://registry.npmjs.org/@factory/cli-linux-x64/-/cli-linux-x64-1.35.0.tgz",
+      "integrity": "sha512-aRHwjKFp6ZhaUEPzMBnBhFrREgeOlTUrMDyIaiekDg4SmEbJsfW3aNZ1OI4hi8buTnZmrWP6EuIev9LxZBcIzQ==",
+      "cpu": [
+        "x64"
+      ],
+      "license": "UNLICENSED",
+      "optional": true,
+      "os": [
+        "linux"
+      ]
+    },
+    "node_modules/@factory/cli-win32-arm64": {
+      "version": "1.35.0",
+      "resolved": "https://registry.npmjs.org/@factory/cli-win32-arm64/-/cli-win32-arm64-1.35.0.tgz",
+      "integrity": "sha512-hqF6CzazMG1eIUtvxGZqGMzsFkFoEJzGSI6mZBGla00Dm7Dg1KHslAZn76Dho2g8vUE1eBsVgRloJ1NTs9GqyQ==",
+      "cpu": [
+        "arm64"
+      ],
+      "license": "UNLICENSED",
+      "optional": true,
+      "os": [
+        "win32"
+      ]
+    },
+    "node_modules/@factory/cli-win32-x64": {
+      "version": "1.35.0",
+      "resolved": "https://registry.npmjs.org/@factory/cli-win32-x64/-/cli-win32-x64-1.35.0.tgz",
+      "integrity": "sha512-sOoMTLdepshX6qXX7XDpOPgOcn2Sl8oD96XxnO16iyTW0LBmjrFbmpm//VTvu68v4lAcWWOtPZiNqu+bKdp4Lg==",
+      "cpu": [
+        "x64"
+      ],
+      "license": "UNLICENSED",
+      "optional": true,
+      "os": [
+        "win32"
+      ]
+    },
+    "node_modules/droid": {
+      "version": "1.35.0",
+      "resolved": "https://registry.npmjs.org/droid/-/droid-1.35.0.tgz",
+      "integrity": "sha512-K8GfTPtowuaT9UtFXgQpwLazCKb0oq+63YjdINn63iwdfQYCpKiv/Wz8x+fzknZE0gsi1AM1VuDfCeR5wIfAHQ==",
+      "hasInstallScript": true,
+      "license": "UNLICENSED",
+      "bin": {
+        "droid": "bin/droid"
+      },
+      "engines": {
+        "node": ">=20.0.0"
+      },
+      "optionalDependencies": {
+        "@factory/cli-darwin-arm64": "1.35.0",
+        "@factory/cli-darwin-x64": "1.35.0",
+        "@factory/cli-linux-arm64": "1.35.0",
+        "@factory/cli-linux-x64": "1.35.0",
+        "@factory/cli-win32-arm64": "1.35.0",
+        "@factory/cli-win32-x64": "1.35.0"
+      }
+    }
+  }
+}

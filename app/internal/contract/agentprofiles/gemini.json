@@ -60,13 +60,16 @@
       "experimental": { "enableAgents": false },
       "context": { "fileName": ["GEMINI.md", "AGENTS.md"] }
     },
+    "rules": "[[rule]]\ntoolName = \"run_shell_command\"\ncommandRegex = \".*\"\ndecision = \"ask_user\"\npriority = 999\nmodes = [\"default\", \"autoEdit\"]\n\n[[rule]]\ntoolName = [\"write_file\", \"replace\"]\ndecision = \"ask_user\"\npriority = 999\nmodes = [\"default\"]\n\n[[rule]]\ntoolName = [\"run_shell_command\", \"write_file\", \"replace\"]\ndecision = \"deny\"\npriority = 999\nmodes = [\"plan\"]\n",
     "laptop": {
       "homeEnv": "GEMINI_CLI_HOME",
       "file": ".gemini/settings.json",
+      "rulesFile": ".gemini/policies/lunafold.toml",
       "links": [".gemini/GEMINI.md", ".gemini/skills", ".agents/skills"]
     },
     "machine": {
       "file": "/etc/gemini-cli/settings.json",
+      "rulesFile": "/etc/gemini-cli/policies/lunafold.toml",
       "add": {
         "security": {
           "folderTrust": { "enabled": true },

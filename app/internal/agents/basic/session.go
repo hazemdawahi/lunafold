@@ -15,6 +15,7 @@ import (
 	"strings"
 	"uuid"
 
+	"github.com/hazemdawahi/lunafold/app/internal/agents/profiles"
 	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/handover"
@@ -47,8 +48,8 @@ type session struct {
 	replay strings.Builder // what the user said last in a replay
 	after  bool            // something else came since
 
-	modes    []string // the profile's modes that the agent offers
-	option   string   // the config option that holds them, for an agent without session/set_mode
+	modes    []contract.ProfileMode // the profile's modes that the agent offers
+	option   string                 // the config option that holds them, for an agent without session/set_mode
 	mode     string
 	asked    string // the mode of a session/set_mode under way
 	provider string // of its model; "" when the agent names none
@@ -124,12 +125,22 @@ func (s *session) opened(res json.RawMessage) *rpcError {
 	}
 	s.modes = nil
 	p := s.a.o.Profile
+	if p.WithoutModes() { // or it names them only to who is signed in, which the test of the list was not
+		l := *p.Listed
+		l.Modes = profiles.ModesOf(res)
+		p = l.Profile()
+	}
 	for _, m := range p.Modes {
 		if slices.Contains(offers, m.ID) {
-			s.modes = append(s.modes, m.ID)
+			s.modes = append(s.modes, m)
 		}
 	}
-	if first := append(slices.Clone(p.PhoneModes(s.a.o.Role)), "")[0]; !slices.Contains(s.modes, first) {
+	first := append(slices.Clone(p.PhoneModes(s.a.o.Role)), "")[0]
+	switch {
+	case p.WithoutModes():
+	case p.Listed != nil && first == "":
+		return failure(contract.ACPInternalError, "%s does not start: by their names, all its modes may ask nobody (%s).", p.Name, strings.Join(offers, ", "))
+	case !s.offers(first):
 		return failure(contract.ACPInternalError, "%s does not offer the mode %q that a session starts in here (it offers: %s).", p.Name, first, strings.Join(offers, ", "))
 	}
 	if err := s.refused(); err != nil {
@@ -137,6 +148,10 @@ func (s *session) opened(res json.RawMessage) *rpcError {
 	}
 	s.ready = true
 	return nil
+}
+
+func (s *session) offers(mode string) bool {
+	return slices.ContainsFunc(s.modes, func(m contract.ProfileMode) bool { return m.ID == mode })
 }
 
 // note takes the mode and the model from the agent's config options and returns the modes they list.
@@ -181,9 +196,8 @@ func (s *session) inMode(mode string) {
 // state is the SessionModeState for the client, with the profile's names.
 func (s *session) state() map[string]any {
 	list := []map[string]string{}
-	for _, id := range s.modes {
-		m, _ := s.a.o.Profile.Mode(id)
-		list = append(list, map[string]string{"id": id, "name": m.Name})
+	for _, m := range s.modes {
+		list = append(list, map[string]string{"id": m.ID, "name": m.Name})
 	}
 	return map[string]any{"currentModeId": s.mode, "availableModes": list}
 }

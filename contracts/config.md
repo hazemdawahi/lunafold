@@ -846,6 +846,15 @@ the value is the same on both plans.
 | agents | `ownAgentsMax` | 16 | | L | A3 | files of agents the person added that count, in the order of their names (agent-profiles.md §8) |
 | agents | `ownAgentFileMaxBytes` | 16384 | | L | A3 | the size of one such file; a larger one counts as wrong (agent-profiles.md §8) |
 | agents | `agentProbeTimeoutMs` | 30000 | | L | A2, A3 | how long a device waits for one short command of an agent's own (its version, its sign-in status, the check of the settings); then it ends the command and what it started (agent-profiles.md §2.2). `claude auth status` has a limit of its own, `agentAuthCheckTimeoutMs` |
+| agents | `agentHelloTimeoutMs` | 60000 | | L | A2, A3 | how long an agent of the list may take from its start to its answer to a first session (agent-profiles.md §11.4) |
+| agents | `agentHelloNoiseMaxBytes` | 65536 | | L | A3 | what an agent of the list may print at its hello or its sign-in that is no answer, such as a banner; past it the agent is ended (agent-profiles.md §11.4) |
+| agents | `agentHelloMaxBytes` | 16777216 | | L | A3 | all that it may print then, so also a line without an end (agent-profiles.md §11.4) |
+| agents | `agentFamilyLookMs` | 500 | | L | A3 | how often a device looks meanwhile at what the agent started: what it started and left in between is not found (agent-profiles.md §11.4) |
+| agents | `agentPackageMinAgeMs` | 604800000 | | L | tools/agents | an npm package, and each one that it brings, comes into the list only when npm has had it for this long: most bad ones are found and gone by then (agent-profiles.md §11.6). Only `tools/agents/refresh.mjs` reads it |
+| agents | `agentSignInTimeoutMs` | 900000 | | L | A2 | an agent's own sign-in, from the person's tap until the agent says that it worked (agent-profiles.md §11.5); as `agentLoginWaitMs` |
+| agents | `agentDownloadMaxBytes` | 1073741824 | | L | A3 | an agent's download stops past this; the largest of the list was 603 MB on 2026-12-23, Muse Code for an Intel Mac (agent-profiles.md §11.2) |
+| agents | `agentUnpackedMaxBytes` | 3221225472 | | L | A3 | what an archive may hold when it is unpacked (agent-profiles.md §11.2) |
+| agents | `agentFilesMax` | 100000 | | L | A3 | files and folders an archive may hold (agent-profiles.md §11.2) |
 | agents | `handoverWholeMaxBytes` | 131072 | | L | A2 | a conversation whose text is at most this long is handed over whole, a longer one as a digest (agent-profiles.md §7) |
 | agents | `handoverRecentMaxBytes` | 49152 | | L | A2 | the latest part of a digest; one message there takes at most about half (agent-profiles.md §7) |
 | agents | `handoverPromptsMaxBytes` | 16384 | | L | A2 | the user's earlier messages in a digest, the first at most half; also its summary, and its plan (agent-profiles.md §7) |

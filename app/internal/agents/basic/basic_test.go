@@ -614,6 +614,9 @@ func TestLaptopEnvironment(t *testing.T) {
 	if got, _ := os.ReadFile(filepath.Join(home, ".gemini/settings.json")); string(got) != string(settings) {
 		t.Errorf("its settings: %s", got)
 	}
+	if got, _ := os.ReadFile(filepath.Join(home, ".gemini/policies/lunafold.toml")); string(got) != profile(t, "gemini").Settings.Rules || len(got) == 0 {
+		t.Errorf("its rules: %s", got)
+	}
 	if to, _ := os.Readlink(filepath.Join(home, ".gemini/GEMINI.md")); to != filepath.Join(g.Home, ".gemini/GEMINI.md") {
 		t.Errorf("the person's instructions: %q", to)
 	}
@@ -626,6 +629,27 @@ func TestLaptopEnvironment(t *testing.T) {
 	}
 	if own, _ := os.ReadDir(filepath.Join(g.Home, ".gemini")); len(own) != 1 {
 		t.Errorf("the person's own folder changed: %v", own)
+	}
+}
+
+// §4: a machine starts Gemini CLI only when root's file for the rules holds Lunafold's, too.
+func TestMachineRules(t *testing.T) {
+	d := device(t, "gemini")
+	o := options(t, d.Home, "gemini")
+	set := *o.Profile.Settings
+	set.Machine.File, set.Machine.RulesFile = filepath.Join(d.Home, "etc/settings.json"), filepath.Join(d.Home, "etc/policies/lunafold.toml")
+	o.Profile.Settings, o.Role = &set, contract.DeviceMachine
+	a := adapter(t, o)
+	for file, text := range o.Profile.SettingsFiles(o.Role) {
+		if err := a.Prove(t.Context()); err == nil || !strings.Contains(err.Error(), "does not hold them") {
+			t.Errorf("without %s: %v", file, err)
+		}
+		if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o700), os.WriteFile(file, text, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.Prove(t.Context()); err != nil || len(o.Profile.SettingsFiles(o.Role)) != 2 {
+		t.Error(err)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os/exec"
 	"path/filepath"
@@ -18,14 +19,14 @@ import (
 // SignedIn asks an agent whether it is signed in on this device (agent-profiles.md §2.1). argv is its program and env what
 // the agent itself would get, with HOME: root's runner asks as the owner of that folder. The exit status or the JSON of its
 // status command answers, never its text, which can show a part of a key: no error here repeats it. An agent without that
-// command is signed in when env holds a key for one of its ways. One the person added cannot be asked: it counts as signed
-// in until it refuses a start.
+// command is signed in when env holds a key for one of its ways. One the person added and one of the list cannot be asked:
+// they count as signed in until they refuse a start.
 func SignedIn(ctx context.Context, p contract.AgentProfile, argv, env []string) (contract.AgentAuthStatus, error) {
 	st := contract.AgentAuthStatus{Agent: p.Kind, Kind: contract.AuthNone, Warnings: []contract.WarningCode{}, CheckedAt: time.Now().UnixMilli()}
 	env, key := usableKeys(p, env)
 	var err error
 	switch status := p.SignIn.Status; {
-	case p.Own != nil:
+	case p.Own != nil || p.Listed != nil:
 		st.OK = true
 	case status == nil:
 		st.OK = key
@@ -44,6 +45,30 @@ func SignedIn(ctx context.Context, p contract.AgentProfile, argv, env []string) 
 		st.Kind = contract.AuthOther
 	}
 	return st, nil
+}
+
+// Authenticate signs in to an agent by one of its ways of the type agent: it sends ACP's authenticate once, on a connection
+// of its own, and waits for at most agentSignInTimeoutMs. The agent does the rest, such as opening a page. Why it refuses goes
+// to o.Log, where the person reads it: it can be the link that he has to open. The error does not have it. Whether a session
+// opens now, Hello says.
+func Authenticate(ctx context.Context, o HelloOptions, methodID string) error {
+	ctx, cancel := context.WithTimeout(ctx, contract.AgentSignInTimeoutMs*time.Millisecond)
+	defer cancel()
+	c, err := connect(ctx, o)
+	if err != nil {
+		return err
+	}
+	if err = c.initialize(o.Version, &HelloResult{}); err == nil {
+		_, err = c.call("authenticate", map[string]any{"methodId": methodID})
+	}
+	c.close(true) // first, so that all that it printed stands before why it refuses
+	if no, ok := errors.AsType[*contract.ACPError](err); ok {
+		more := string(no.Data)
+		_ = json.Unmarshal(no.Data, &more) // most say it as a text
+		_, _ = fmt.Fprintln(c.log, strings.TrimSpace(no.Message+" "+more))
+		return fmt.Errorf("it refused, with error %d", no.Code)
+	}
+	return err
 }
 
 func askStatus(ctx context.Context, how string, refused, argv, env []string) (bool, error) {

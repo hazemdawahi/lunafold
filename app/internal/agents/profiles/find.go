@@ -129,7 +129,7 @@ func (s *Scanner) look(ctx context.Context, p contract.AgentProfile, old look, n
 func (s *Scanner) env() []string {
 	needs := []string{"HOME", "USER", "LOGNAME", "LANG", "TMPDIR", // and what no program of Windows starts without
 		"USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "TEMP", "TMP"}
-	out := []string{"PATH=" + strings.Join(s.folders(), string(filepath.ListSeparator))}
+	out := []string{"PATH=" + s.safePath()}
 	for _, kv := range os.Environ() {
 		if name, _, _ := strings.Cut(kv, "="); slices.Contains(needs, strings.ToUpper(name)) || strings.HasPrefix(name, "LC_") {
 			out = append(out, kv)
@@ -164,6 +164,9 @@ func (s *Scanner) where(p contract.AgentProfile) string {
 	}
 	return ""
 }
+
+// safePath is a PATH of the folders that count.
+func (s *Scanner) safePath() string { return strings.Join(s.folders(), string(filepath.ListSeparator)) }
 
 // folders are the folders of the PATH that count.
 func (s *Scanner) folders() (out []string) {

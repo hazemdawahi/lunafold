@@ -45,9 +45,56 @@ func TestAdapterSuite(t *testing.T) {
 	}
 }
 
-// profile is the shipped profile of a kind, or for "plain" that of an agent the person added.
+// The same suite for an agent of the list, with the answers that such agents give (agent-profiles.md §11).
+func TestListedAgentSuite(t *testing.T) {
+	for flavor, except := range map[string]map[string]string{
+		"listed":      nil,
+		"no-modes":    {"start": "it is in no mode: TestNoModes", "no prompt yet": "no mode is set: TestNoModes"},
+		"needs-login": nil, "noisy": nil, "slow": nil,
+	} {
+		t.Run(flavor, func(t *testing.T) {
+			adaptertest.Run(t, func(t *testing.T, home string) contract.AgentAdapter {
+				signInBefore(t, home)
+				o := options(t, home, flavor, "FAKE_ACP_SLOW_MS=300")
+				o.Handover = handover.Build
+				return adapter(t, o)
+			}, except)
+		})
+	}
+}
+
+// listed are the modes that the list has of an agent. One that is not signed in names none.
+var listed = map[string][]string{"listed": {"ask", "YOLO"}, "starts-free": {"YOLO", "ask"}, "only-free": {"yolo", "autopilot"}, "noisy": {"ask"},
+	"slow": {"ask"}, "forks": {"ask"}, "wrong-version": {"ask"}, "no-modes": nil, "needs-login": nil, "terminal-login": nil, "mute": nil, "loader": nil, "chatter": nil, "signed-out": nil}
+
+// signInBefore is a home folder where the person signed in to the fake.
+func signInBefore(t *testing.T, home string) {
+	t.Helper()
+	file := filepath.Join(home, ".fake-agent", "signed-in")
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// profile is the shipped profile of a kind, for "plain" that of an agent the person added, and for a flavor of listed that
+// of an agent of the list.
 func profile(t *testing.T, kind string) contract.AgentProfile {
 	t.Helper()
+	if modes, ok := listed[kind]; ok {
+		a := contract.ListedAgent{Kind: "acme", Name: "Acme Agent", Version: "1.0.0", Args: []string{"acp"}, Env: map[string]string{"ACME_UPDATES": "off"},
+			Npm: &contract.ListedNpm{Package: "@acme/agent", Entry: "bin/acme"}, SignIn: []contract.ListedSignIn{
+				{ID: "browser", Name: "Acme account", Type: contract.SignInAgent}, {ID: "stuck", Name: "Stuck", Type: contract.SignInAgent}, {ID: "gone", Name: "Gone", Type: contract.SignInAgent},
+				{ID: "tty", Name: "In a terminal", Type: contract.SignInTerminal, Args: []string{"login"}, Env: map[string]string{"FAKE_ACP_LOGIN": "acme"}},
+				{ID: "own", Name: "Its own command", Type: contract.SignInCommand, Args: []string{"login"}},
+				{ID: "evil", Name: "Another program", Type: contract.SignInTerminal, Env: map[string]string{"PATH": "/evil"}}}}
+		for _, m := range modes {
+			a.Modes = append(a.Modes, contract.ListedMode{ID: m, Name: "Its name for " + m})
+		}
+		return a.Profile()
+	}
 	if kind == "plain" {
 		p, err := contract.OwnAgent("acme.json", []byte(`{"name": "Acme Agent", "command": ["acme", "acp"], "modesThatAsk": ["ask"], "settingsFiles": [".acme/settings.json"]}`))
 		if err != nil {

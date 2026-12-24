@@ -1,0 +1,110 @@
+{
+  "name": "sigit",
+  "version": "0.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "sigit",
+      "version": "0.0.0",
+      "dependencies": {
+        "@smbcloud/sigit": "1.7.12"
+      }
+    },
+    "node_modules/@smbcloud/sigit": {
+      "version": "1.7.12",
+      "resolved": "https://registry.npmjs.org/@smbcloud/sigit/-/sigit-1.7.12.tgz",
+      "integrity": "sha512-AopjAGhnCL9fiSALQj7Z4gPoX7B92B7HUKveRneaEuVlxOSdnDqVYga4xZy3/084fvXBShQGrwTpAP15kMQY+Q==",
+      "license": "Apache-2.0",
+      "bin": {
+        "sigit": "lib/index.js"
+      },
+      "optionalDependencies": {
+        "@smbcloud/sigit-darwin-arm64": "1.7.12",
+        "@smbcloud/sigit-darwin-x64": "1.7.12",
+        "@smbcloud/sigit-linux-arm64": "1.7.12",
+        "@smbcloud/sigit-linux-x64": "1.7.12",
+        "@smbcloud/sigit-windows-arm64": "1.7.12",
+        "@smbcloud/sigit-windows-x64": "1.7.12"
+      }
+    },
+    "node_modules/@smbcloud/sigit-darwin-arm64": {
+      "version": "1.7.12",
+      "resolved": "https://registry.npmjs.org/@smbcloud/sigit-darwin-arm64/-/sigit-darwin-arm64-1.7.12.tgz",
+      "integrity": "sha512-WdKgIVfQlzRC+iVM0esK8paah8vAUM0uUiNNlmakamnqHdsM3K12vXmbS178l5EZd5LWF9jhwsT0sG7DGV66Dg==",
+      "cpu": [
+        "arm64"
+      ],
+      "license": "Apache-2.0",
+      "optional": true,
+      "os": [
+        "darwin"
+      ]
+    },
+    "node_modules/@smbcloud/sigit-darwin-x64": {
+      "version": "1.7.12",
+      "resolved": "https://registry.npmjs.org/@smbcloud/sigit-darwin-x64/-/sigit-darwin-x64-1.7.12.tgz",
+      "integrity": "sha512-warIw535RA8PC+9rEC+cB5WBKEiTwHCMEUYX0esop4wGkG8gr9qB1OBnr+pKG2Ju97PwBUMtmXnT4ViggN7BPA==",
+      "cpu": [
+        "x64"
+      ],
+      "license": "Apache-2.0",
+      "optional": true,
+      "os": [
+        "darwin"
+      ]
+    },
+    "node_modules/@smbcloud/sigit-linux-arm64": {
+      "version": "1.7.12",
+      "resolved": "https://registry.npmjs.org/@smbcloud/sigit-linux-arm64/-/sigit-linux-arm64-1.7.12.tgz",
+      "integrity": "sha512-9sEbn9LyYM+0CTQZZl+FpBb22kY2HbQKen4WOye+Oen78M9iaYmuqQGG1J8CSITOg5mtx4yUIhRbChmqbuEhQw==",
+      "cpu": [
+        "arm64"
+      ],
+      "license": "Apache-2.0",
+      "optional": true,
+      "os": [
+        "linux"
+      ]
+    },
+    "node_modules/@smbcloud/sigit-linux-x64": {
+      "version": "1.7.12",
+      "resolved": "https://registry.npmjs.org/@smbcloud/sigit-linux-x64/-/sigit-linux-x64-1.7.12.tgz",
+      "integrity": "sha512-OgUCrEDgAixznbnafRQdaWfpP4d3t0yQOBOeHWIAQLwXwCxyG2RWEcSiBq8wbGNGv9QfXk2cie6TV1djb7qImA==",
+      "cpu": [
+        "x64"
+      ],
+      "license": "Apache-2.0",
+      "optional": true,
+      "os": [
+        "linux"
+      ]
+    },
+    "node_modules/@smbcloud/sigit-windows-arm64": {
+      "version": "1.7.12",
+      "resolved": "https://registry.npmjs.org/@smbcloud/sigit-windows-arm64/-/sigit-windows-arm64-1.7.12.tgz",
+      "integrity": "sha512-OerU1PUW1dW8ViXzOsFx4RHFJWVvBjDfDz4Ep3/aPnVFI2RksBhl7c3/CPf7MrGihU+AZbkhJlsDP8K6lhUdBw==",
+      "cpu": [
+        "arm64"
+      ],
+      "license": "Apache-2.0",
+      "optional": true,
+      "os": [
+        "win32"
+      ]
+    },
+    "node_modules/@smbcloud/sigit-windows-x64": {
+      "version": "1.7.12",
+      "resolved": "https://registry.npmjs.org/@smbcloud/sigit-windows-x64/-/sigit-windows-x64-1.7.12.tgz",
+      "integrity": "sha512-++TrpS/yzPxz5t7826lFZmNb+/uMb7v1k1pAbrYZ+tt8CYxAKQBfZgf2yUhlRmzTLkqA+H86ciHWjCUvLUcUew==",
+      "cpu": [
+        "x64"
+      ],
+      "license": "Apache-2.0",
+      "optional": true,
+      "os": [
+        "win32"
+      ]
+    }
+  }
+}

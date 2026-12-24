@@ -58,6 +58,9 @@ func (a *Adapter) folderTrust(ctx context.Context, rootAbs, cwdAbs string) (cont
 	if own := a.o.Profile.Own; own != nil { // Lunafold does not know this agent's files, so each folder asks once for its whole file
 		s.Add(contract.TrustApprovals, cwd, own.Name+": "+strings.Join(own.Command, " "), own)
 	}
+	if l := a.o.Profile.Listed; l != nil { // nor this one's, and a new version of it is no new question
+		s.Add(contract.TrustApprovals, cwd, l.Name+": "+l.Command(), map[string]any{"kind": l.Kind, "args": l.Args, "env": l.Env})
+	}
 	return s.Done(false)
 }
 

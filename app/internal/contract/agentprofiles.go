@@ -53,7 +53,8 @@ func (a ModeAsks) Owner() bool {
 	return a == ModeAsksChanges || a == ModeAsksCommands || a == ModeAsksSandbox || a == ModeAsksPlan
 }
 
-// AgentProfile is contracts/agent-profiles/<kind>.json, or an agent the person added (Own is then set).
+// AgentProfile is contracts/agent-profiles/<kind>.json, an agent the person added (Own is then set), or one of the list
+// (Listed is then set).
 type AgentProfile struct {
 	Kind         string              `json:"kind"`
 	Name         string              `json:"name"`
@@ -81,7 +82,8 @@ type AgentProfile struct {
 	Sources      []ProfileSource     `json:"sources"`
 	NotProved    []ProfileGap        `json:"notProved"`
 
-	Own *OwnAgentProfile `json:"-"`
+	Own    *OwnAgentProfile `json:"-"`
+	Listed *ListedAgent     `json:"-"`
 }
 
 // ProfileFind is how a device finds the agent's own program and which versions it takes.
@@ -191,23 +193,26 @@ type ProfileHome struct {
 }
 
 // ProfileSettings is what Lunafold gives the agent at every start, never written into the person's files. CheckArgs make
-// the agent print the rules in force, with which a laptop proves that a version takes these settings.
+// the agent print the rules in force, with which a laptop proves that a version takes these settings. Rules is the text of
+// a second file, in the agent's own language: what it asks before, whatever a project says.
 type ProfileSettings struct {
 	Value     json.RawMessage       `json:"value"`
 	CheckArgs []string              `json:"checkArgs,omitempty"`
+	Rules     string                `json:"rules,omitempty"`
 	Laptop    ProfileDeviceSettings `json:"laptop"`
 	Machine   ProfileDeviceSettings `json:"machine"`
 }
 
-// ProfileDeviceSettings is how one kind of device hands the settings over: the text of Env, or a File. StateEnv are
-// variables that name a file of the agent's own in Lunafold's folder for it, by the file's name.
+// ProfileDeviceSettings is how one kind of device hands the settings over: the text of Env, or a File, with the Rules in
+// RulesFile. StateEnv are variables that name a file of the agent's own in Lunafold's folder for it, by the file's name.
 type ProfileDeviceSettings struct {
-	Env      string            `json:"env,omitempty"`
-	HomeEnv  string            `json:"homeEnv,omitempty"`
-	File     string            `json:"file,omitempty"`
-	Links    []string          `json:"links,omitempty"`
-	StateEnv map[string]string `json:"stateEnv,omitempty"`
-	Add      json.RawMessage   `json:"add,omitempty"`
+	Env       string            `json:"env,omitempty"`
+	HomeEnv   string            `json:"homeEnv,omitempty"`
+	File      string            `json:"file,omitempty"`
+	RulesFile string            `json:"rulesFile,omitempty"`
+	Links     []string          `json:"links,omitempty"`
+	StateEnv  map[string]string `json:"stateEnv,omitempty"`
+	Add       json.RawMessage   `json:"add,omitempty"`
 }
 
 // ProfileMode is one of the agent's modes.
@@ -347,6 +352,9 @@ func AgentName(kind string) string {
 	if p, ok := AgentProfileOf(kind); ok {
 		return p.Name
 	}
+	if a, ok := ListedAgentOf(kind); ok {
+		return a.Name
+	}
 	return kind
 }
 
@@ -383,6 +391,19 @@ func (p AgentProfile) SettingsFor(on DeviceKind) (d ProfileDeviceSettings, text 
 	maps.Copy(value, add)
 	text, err := Marshal(value)
 	return d, text, err == nil
+}
+
+// SettingsFiles are the files that hold Lunafold's settings on such a device, by their path: below the home folder that a
+// laptop makes for the agent, root's own on a machine.
+func (p AgentProfile) SettingsFiles(on DeviceKind) map[string][]byte {
+	files := map[string][]byte{}
+	if d, text, ok := p.SettingsFor(on); ok && d.File != "" {
+		files[d.File] = text
+		if d.RulesFile != "" {
+			files[d.RulesFile] = []byte(p.Settings.Rules)
+		}
+	}
+	return files
 }
 
 // OwnAgentPrefix starts the kind of every agent the person added, so it never meets a shipped one.
@@ -550,11 +571,11 @@ func shippedProgram(argv []string) string {
 	return ""
 }
 
-// knownNotToAsk reports whether a mode's name says that it asks nobody, or is, in any case, one of NeverRemoteSessionModes or
-// a mode in which a shipped agent by itself does not ask before each change: only Lunafold's settings make a kind with
-// checkArgs ask.
+// knownNotToAsk reports whether a mode's name says that it asks nobody, or is, by its letters and digits, one of
+// NeverRemoteSessionModes or a mode in which a shipped agent by itself does not ask before each change: only Lunafold's
+// settings make a kind with checkArgs ask.
 func knownNotToAsk(id string) bool {
-	same := func(other string) bool { return strings.EqualFold(other, id) }
+	same := func(other string) bool { return lettersOf(other) == lettersOf(id) }
 	return asksNobody.MatchString(id) || slices.ContainsFunc(NeverRemoteSessionModes, same) || slices.ContainsFunc(shippedProfiles(), func(p AgentProfile) bool {
 		return slices.ContainsFunc(p.Modes, func(m ProfileMode) bool {
 			unasked := m.Asks == ModeAsksNever || m.Asks == ModeAsksCommands ||
@@ -562,6 +583,17 @@ func knownNotToAsk(id string) bool {
 			return unasked && same(m.ID)
 		})
 	})
+}
+
+// soundsSecret are variables that only sound like a secret's: the way to the SSH agent, which hands out no key, the file of
+// the X server, without which no page opens, and who writes a commit.
+var soundsSecret = regexp.MustCompile(`^(SSH_AUTH_SOCK|XAUTHORITY|GIT_AUTHOR_(NAME|EMAIL|DATE))$`)
+
+// NamesSecret reports whether a variable's name says that it holds a secret: one of several with a number too, and the
+// headers of a request, where a key can be.
+func NamesSecret(name string) bool {
+	upper := strings.ToUpper(strings.TrimRight(name, "_0123456789"))
+	return (secretName.MatchString(upper) || strings.HasSuffix(upper, "HEADERS")) && !soundsSecret.MatchString(name)
 }
 
 // HoldsAgentCredential reports whether a variable can hold a credential of a shipped agent.

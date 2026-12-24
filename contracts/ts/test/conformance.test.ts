@@ -42,6 +42,7 @@ import {
   type OwnerProof,
   type OwnerYesStatement,
 } from "../src/index.ts";
+import { AGENT_LIST, listedAgent } from "../src/agent-list.ts";
 import { AGENT_PROFILES, agentName, agentProfile, OWN_AGENT_PREFIX, ownerAnswers } from "../src/agent-profiles.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -409,6 +410,39 @@ describe("agent profiles", () => {
     ["a field nobody knows", { danger: true }],
   ])("refuses %s", (_name, change) => {
     expect(validate(JSON.parse(JSON.stringify({ ...example, ...change })))).toBe(false);
+  });
+});
+
+// agent-profiles.md §11: the list follows the schema, and the schema refuses what a row must never say. The rules between
+// rows are app/internal/contract TestAgentListRules.
+describe("the list of agents", () => {
+  const file = readJson(join(contractsDir, "agent-list.json"));
+  const validate = validatorFor({ stem: "agent-list", def: "AgentList" });
+
+  it("agent-list.json follows the schema, and only what passed somewhere is offered", () => {
+    validate(file);
+    expect(validate.errors ?? []).toEqual([]);
+    expect(AGENT_LIST).toEqual(file.agents.filter((a: Json) => a.systems.length > 0));
+    for (const a of file.agents) expect(listedAgent(a.kind)).toEqual(a);
+    expect(listedAgent("myacme")).toBeUndefined();
+  });
+
+  const example = readJson(join(examplesDir, "agent-list", "AgentList.json"));
+  const [npm, archive] = example.agents;
+  it.each([
+    ["a kind of the person's own agents", { ...npm, kind: `${OWN_AGENT_PREFIX}acme` }],
+    ["a pin of both kinds", { ...npm, archives: archive.archives }],
+    ["no pin", { ...npm, npm: undefined }],
+    ["an archive without a hash", { ...archive, archives: { "linux-x64": { url: "https://birch.example/b.zip", entry: "birch" } } }],
+    ["a download without TLS", { ...archive, archives: { "linux-x64": { ...archive.archives["linux-arm64"], url: "http://birch.example/b.zip" } } }],
+    ["a system nobody knows", { ...archive, systems: ["plan9-x64"] }],
+    ["a version that is not exact", { ...npm, version: "latest" }],
+    ["a line about it that is too long", { ...npm, about: "x".repeat(81) }],
+    ["arguments for a way that runs nothing", { ...npm, signIn: [{ id: "a", name: "A", type: "agent", args: ["login"] }] }],
+    ["a way to sign in of another type", { ...npm, signIn: [{ id: "a", name: "A", type: "env_var" }] }],
+    ["a field nobody knows", { ...npm, tested: false }],
+  ])("refuses %s", (_name, agent) => {
+    expect(validate(JSON.parse(JSON.stringify({ ...example, agents: [agent] })))).toBe(false);
   });
 });
 

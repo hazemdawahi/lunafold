@@ -6,11 +6,15 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/creack/pty"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -39,6 +43,13 @@ type flavor struct {
 	asksFirst     bool     // its question is the first it says of a call, and then only how the call ended
 	signedOut     *rpcError
 	allow, reject string // option ids of a permission question
+
+	// what an agent of the list can do (agent-profiles.md §11)
+	login    string        // "agent" or "terminal": no session starts until the person signed in that way
+	noise    string        // it prints this first, on stdout
+	slow     time.Duration // before its first answer; FAKE_ACP_SLOW_MS is another one
+	silentAt string        // it never answers this request
+	forks    bool          // it starts a program in a group of its own
 }
 
 var flavors = map[string]flavor{
@@ -53,6 +64,20 @@ var flavors = map[string]flavor{
 	"asks-never": {version: "2.6.6", resume: true, modes: []string{"go"}, messageIDs: true, allow: "once", reject: "reject"},
 	"signed-out": {version: "2.6.6", resume: true, idPrefix: "ses_", modes: []string{"build", "plan"}, optionModes: true, messageIDs: true,
 		signedOut: &rpcError{Code: codeInternalError, Message: "No models are available", Data: map[string]string{"errorName": "CatalogNotReady"}}},
+
+	"listed":         {version: "1.0.0", modes: []string{"ask", "YOLO"}, allow: "yes", reject: "no"},
+	"starts-free":    {version: "1.0.0", modes: []string{"YOLO", "ask"}, allow: "yes", reject: "no"},
+	"only-free":      {version: "1.0.0", modes: []string{"yolo", "autopilot"}, optionModes: true, setsOptions: true},
+	"no-modes":       {version: "1.0.0", resume: true, allow: "yes", reject: "no"},
+	"needs-login":    {version: "1.0.0", modes: []string{"YOLO", "ask"}, optionModes: true, setsOptions: true, allow: "yes", reject: "no", login: "agent"},
+	"terminal-login": {version: "1.0.0", modes: []string{"ask"}, allow: "yes", reject: "no", login: "terminal"},
+	"noisy":          {version: "v1.0.0 (stable)", modes: []string{"ask"}, allow: "yes", reject: "no", noise: "\n\x1b[1;32m ACME {agent} \x1b[0m\n{\"level\":\"warn\",\"id\":1,\"msg\":\"version 2.0.0 is out\"}\n\x1b[0m"},
+	"chatter":        {version: "1.0.0", noise: strings.Repeat("Loading...\n", 10_000), silentAt: "initialize"},
+	"slow":           {version: "1.0.0", modes: []string{"ask"}, allow: "yes", reject: "no", slow: 20 * time.Second},
+	"mute":           {version: "1.0.0", silentAt: "initialize", lingers: true},
+	"loader":         {version: "1.0.0", silentAt: "session/new"},
+	"wrong-version":  {version: "9.9.9", modes: []string{"ask"}},
+	"forks":          {version: "1.0.0", modes: []string{"ask"}, allow: "yes", reject: "no", forks: true},
 }
 
 // other is an agent of a flavor on the connection of a.
@@ -92,11 +117,99 @@ func runProfile(name string, args []string) int {
 		home = os.Getenv("HOME")
 	}
 	a.other = &other{a: a, flavor: f, home: home}
+	if f.login == "terminal" && len(args) > 0 && args[len(args)-1] == "login" {
+		return a.other.logIn(args)
+	}
+	fmt.Print(f.noise)
+	if f.forks {
+		child := exec.Command("/bin/sleep", "600")
+		child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if err := child.Start(); err != nil {
+			fmt.Fprintf(os.Stderr, "fake-acp-agent: %v\n", err)
+			return 1
+		}
+		a.other.note("child", strconv.Itoa(child.Process.Pid))
+	}
+	if ms, err := strconv.Atoi(os.Getenv("FAKE_ACP_SLOW_MS")); err == nil && f.slow > 0 {
+		f.slow = time.Duration(ms) * time.Millisecond
+	}
+	time.Sleep(f.slow)
 	code := a.serve()
 	if f.lingers && code == 0 {
 		time.Sleep(time.Hour) // until a signal
 	}
 	return code
+}
+
+// note adds a line to a file of the agent's own.
+func (o *other) note(name, line string) {
+	_ = os.MkdirAll(filepath.Join(o.home, ".fake-agent"), 0o700)
+	f, err := os.OpenFile(filepath.Join(o.home, ".fake-agent", name), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err == nil {
+		_, _ = fmt.Fprintln(f, line)
+		err = f.Close()
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "fake-acp-agent: %v\n", err)
+	}
+}
+
+// loggedIn: the person signed in on this device, or the agent needs no sign-in.
+func (o *other) loggedIn() bool {
+	_, err := os.Stat(filepath.Join(o.home, ".fake-agent", "signed-in"))
+	return o.login == "" || err == nil
+}
+
+// logIn is the sign-in in a terminal: "good" signs in, "lie" only says so, and anything else is refused.
+func (o *other) logIn(args []string) int {
+	rows, cols, err := pty.Getsize(os.Stdin)
+	if err != nil {
+		fmt.Println("this is no terminal")
+		return 2
+	}
+	fmt.Printf("%dx%d %s %q %s, code: ", cols, rows, os.Getenv("TERM"), args, os.Getenv("FAKE_ACP_LOGIN"))
+	var code string
+	_, _ = fmt.Scanln(&code)
+	switch code {
+	case "good":
+		o.note("signed-in", "in a terminal")
+	case "lie":
+	default:
+		return 3
+	}
+	return 0
+}
+
+// authMethods are its ways to sign in. One in a terminal is there for a client that has one.
+func (o *other) authMethods(params json.RawMessage) []map[string]any {
+	var p struct {
+		ClientCapabilities struct{ Auth struct{ Terminal bool } }
+	}
+	_ = json.Unmarshal(params, &p)
+	switch {
+	case o.login == "agent":
+		return []map[string]any{{"id": "browser", "name": "Acme account"}, {"id": "stuck", "name": "A page that nobody opens"}, {"id": "", "name": "No id"}, {"id": "key", "name": "A key", "type": "env_var"}}
+	case o.login == "terminal" && p.ClientCapabilities.Auth.Terminal:
+		return []map[string]any{{"id": "tty", "name": "In a terminal", "type": "terminal", "args": []string{"login"}, "env": map[string]string{"FAKE_ACP_LOGIN": "acme"}},
+			{"id": "evil", "name": "Another program", "type": "terminal", "env": map[string]string{"Path": "/evil"}}}
+	}
+	return []map[string]any{}
+}
+
+// authenticate is the sign-in by the agent itself, which shows a link.
+func (o *other) authenticate(params json.RawMessage) *rpcError {
+	var p struct{ MethodID string }
+	_ = json.Unmarshal(params, &p)
+	o.note("authenticate", p.MethodID)
+	fmt.Fprintln(os.Stderr, "Open https://acme.test/login")
+	switch p.MethodID {
+	case "browser":
+		o.note("signed-in", "in a browser")
+		return nil
+	case "stuck":
+		time.Sleep(time.Hour)
+	}
+	return errorf(codeInvalidParams, "no way %s, token acme-secret", p.MethodID)
 }
 
 // printRules prints the rules in force as OpenCode does: its own first, then those of the settings it was given. A project's
@@ -150,13 +263,18 @@ func (o *other) call(m rpcMessage) (any, *rpcError) {
 			return nil, errorf(codeInvalidParams, "%v", err)
 		}
 	}
+	if m.Method == o.silentAt {
+		time.Sleep(time.Hour)
+	}
 	switch m.Method {
+	case "authenticate":
+		return struct{}{}, o.authenticate(m.Params)
 	case "initialize":
 		can := map[string]any{}
 		if o.resume {
 			can["resume"] = map[string]any{}
 		}
-		return map[string]any{"protocolVersion": contract.AcpProtocolVersion, "agentInfo": map[string]any{"name": "fake-agent", "version": o.version},
+		return map[string]any{"protocolVersion": contract.AcpProtocolVersion, "authMethods": o.authMethods(m.Params), "agentInfo": map[string]any{"name": "fake-agent", "version": o.version},
 			"agentCapabilities": map[string]any{"loadSession": o.load, "sessionCapabilities": can, "promptCapabilities": map[string]any{"image": o.messageIDs}}}, nil
 	case "session/new", "session/resume", "session/load":
 		return o.start(m.Method, p.sessionParams)
@@ -179,7 +297,13 @@ func (o *other) start(method string, p sessionParams) (any, *rpcError) {
 	if o.signedOut != nil {
 		return nil, o.signedOut
 	}
-	c := &chat{ID: uuidV4(), Cwd: *p.Cwd, Mode: o.modes[0]}
+	if !o.loggedIn() {
+		return nil, errorf(-32000, "Authentication required")
+	}
+	c := &chat{ID: uuidV4(), Cwd: *p.Cwd}
+	if len(o.modes) > 0 {
+		c.Mode = o.modes[0]
+	}
 	if o.speaksForUser {
 		c.Said = []said{{Who: "user", Text: "<session_context>\nThe folder is " + *p.Cwd + ".\n</session_context>"}}
 	}
@@ -216,7 +340,7 @@ func (o *other) start(method string, p sessionParams) (any, *rpcError) {
 	}
 	if o.optionModes {
 		res["configOptions"] = o.configOptions(c.Mode)
-	} else {
+	} else if len(o.modes) > 0 {
 		list := []map[string]any{}
 		for _, id := range o.modes {
 			list = append(list, map[string]any{"id": id, "name": "Its own name for " + id})

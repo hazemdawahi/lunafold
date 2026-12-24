@@ -1,25 +1,20 @@
-//go:build unix
-
 package profiles
 
 import (
-	"archive/tar"
-	"compress/gzip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strings"
-	"syscall"
+	"slices"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -34,15 +29,22 @@ const installMarker = ".lunafold-install"
 // Installs of one agent wait for each other, also those of two runners on one volume; ctx ends the wait and the install.
 func Install(ctx context.Context, p contract.AgentProfile, dir, lockfiles string) ([]string, error) {
 	argv, err := install(ctx, p, dir, lockfiles)
+	if err != nil {
+		return nil, installError(ctx, p.Name, err)
+	}
+	return argv, nil
+}
+
+func installError(ctx context.Context, name string, err error) error {
 	switch {
-	case err == nil:
-		return argv, nil
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		err = errors.New("it took too long")
 	case ctx.Err() != nil:
 		err = errors.New("it was stopped")
+	case errors.Is(err, errDiskFull):
+		err = errors.New("the disk is full")
 	}
-	return nil, contract.Errorf(contract.CodeInstallFailed, "%s could not be installed: %v", p.Name, cause(err))
+	return contract.Errorf(contract.CodeInstallFailed, "%s could not be installed: %v", name, cause(err))
 }
 
 func install(ctx context.Context, p contract.AgentProfile, dir, lockfiles string) ([]string, error) {
@@ -57,16 +59,24 @@ func install(ctx context.Context, p contract.AgentProfile, dir, lockfiles string
 			return nil, errors.New("there is none for the processor " + runtime.GOARCH)
 		}
 		key, entry = "archive sha256:"+pin.SHA256, pin.Entry
-		fill = func(tree string) error { return fetch(ctx, pin, tree) }
+		fill = func(tree string) error {
+			return fetch(ctx, download{url: pin.URL, sha256: pin.SHA256, entry: pin.Entry, limits: agentLimits()}, tree)
+		}
 	case pins.Npm != nil && pins.Npm.Lockfile != "":
 		from := filepath.Join(lockfiles, path.Base(pins.Npm.Lockfile))
 		lockfile, err := os.ReadFile(filepath.Join(from, "package-lock.json"))
 		if err != nil {
 			return nil, fmt.Errorf("its lockfile: %w", cause(err))
 		}
+		pkg, err := os.ReadFile(filepath.Join(from, "package.json"))
+		if err != nil {
+			return nil, fmt.Errorf("its package.json: %w", cause(err))
+		}
 		sum := sha256.Sum256(lockfile)
 		key, entry = "lockfile sha256:"+hex.EncodeToString(sum[:]), path.Join("node_modules", pins.Npm.Package, pins.Npm.Entry)
-		fill = func(tree string) error { return npmCI(ctx, from, tree) }
+		fill = func(tree string) error {
+			return npmCI(ctx, os.Getenv("PATH"), pkg, lockfile, tree, "--omit=optional")
+		}
 	default:
 		return nil, errors.New("nothing is pinned")
 	}
@@ -93,14 +103,19 @@ func keepOrReplace(ctx context.Context, tree, key, entry string, fill func(tree 
 		return err
 	}
 	defer unlock()
-	if made, _ := os.ReadFile(filepath.Join(tree, installMarker)); string(made) == key && hasFile(tree, entry) == nil {
-		return nil
-	}
 	next, old := filepath.Join(dir, "."+name+".partial"), filepath.Join(dir, "."+name+".old")
-	defer os.RemoveAll(next)
-	if err := errors.Join(os.RemoveAll(next), os.RemoveAll(old)); err != nil { // what a kill left
+	if _, err := os.Lstat(tree); errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(filepath.Join(old, installMarker)); err == nil { // a kill came between the two renames below
+			_ = os.Rename(old, tree)
+		}
+	}
+	if err := errors.Join(os.RemoveAll(next), discard(old)); err != nil { // what a kill left
 		return err
 	}
+	if complete(tree, key) && hasFile(tree, entry) == nil {
+		return nil
+	}
+	defer os.RemoveAll(next)
 	if err := os.Mkdir(next, 0o755); err != nil {
 		return err
 	}
@@ -110,40 +125,94 @@ func keepOrReplace(ctx context.Context, tree, key, entry string, fill func(tree 
 	if err := hasFile(next, entry); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(next, installMarker), []byte(key), 0o644); err != nil {
+	if err := forEveryUser(next); err != nil {
 		return err
 	}
-	syscall.Sync() // on disk before it counts as complete
-	if err := os.Rename(tree, old); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := writeMarker(next, key); err != nil {
 		return err
 	}
-	if err := os.Rename(next, tree); err != nil {
+	if err := toDisk(filepath.Join(next, entry)); err != nil { // before it counts as complete
 		return err
 	}
-	_ = os.RemoveAll(old) // else the next install does it
+	if err := rename(ctx, tree, old); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := rename(ctx, next, tree); err != nil {
+		_ = os.Rename(old, tree)
+		return err
+	}
+	_ = discard(old) // else the next install does it
 	return nil
 }
 
-func hasFile(tree, entry string) error {
-	if st, err := os.Stat(filepath.Join(tree, entry)); err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
-		return errors.New("its program is missing")
-	}
-	return nil
+// complete reports whether tree is a whole copy for key. A link is none: what it leads to is not ours.
+func complete(tree, key string) bool {
+	st, err := os.Lstat(tree)
+	made, _ := os.ReadFile(filepath.Join(tree, installMarker))
+	return err == nil && st.IsDir() && string(made) == key
 }
 
-// lock takes the file's exclusive lock, tried every 100 ms until ctx ends. It belongs to the open file, so it orders the
-// goroutines of one runner too, and no child keeps it.
+func writeMarker(tree, key string) error {
+	f, err := os.OpenFile(filepath.Join(tree, installMarker), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil { // also when the agent brought a file of that name
+		return err
+	}
+	_, err = f.WriteString(key)
+	return errors.Join(err, f.Sync(), f.Close())
+}
+
+// discard deletes a copy, its marker first: what a kill leaves of it is not complete.
+func discard(tree string) error {
+	if st, err := os.Lstat(tree); err == nil && st.IsDir() {
+		if err := os.Remove(filepath.Join(tree, installMarker)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return os.RemoveAll(tree)
+}
+
+// forEveryUser lets everybody read and run the copy, and only its owner change it, whatever the archive and this process's
+// umask say: a machine's runner is root and its agents are not. So no file keeps the bit that starts it as its owner either:
+// npm keeps that of a package.
+func forEveryUser(tree string) error {
+	if runtime.GOOS == "windows" { // a file has the rights of its folder there
+		return nil
+	}
+	return filepath.WalkDir(tree, func(file string, e fs.DirEntry, err error) error {
+		if err != nil || e.Type()&fs.ModeSymlink != 0 {
+			return err
+		}
+		st, err := e.Info()
+		if err != nil {
+			return err
+		}
+		mode := st.Mode().Perm()&0o755 | 0o644
+		if mode&0o100 != 0 || e.IsDir() {
+			mode = 0o755
+		}
+		if st.Mode().Perm() == mode && st.Mode()&(fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) == 0 {
+			return nil
+		}
+		return os.Chmod(file, mode)
+	})
+}
+
+// lock takes the file's lock for itself, tried every 100 ms until ctx ends.
 func lock(ctx context.Context, file string) (unlock func(), err error) {
-	f, err := os.OpenFile(file, os.O_RDWR|os.O_CREATE, 0o600)
+	return lockAs(ctx, file, false)
+}
+
+func lockAs(ctx context.Context, file string, shared bool) (unlock func(), err error) {
+	f, err := os.OpenFile(file, os.O_RDWR|os.O_CREATE, 0o600) // no child gets it
 	if err != nil {
 		return nil, err
 	}
 	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
+		taken, err := tryLock(f, shared)
+		if taken {
 			return func() { _ = f.Close() }, nil
 		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
+		if err != nil {
 			_ = f.Close()
 			return nil, err
 		}
@@ -156,108 +225,54 @@ func lock(ctx context.Context, file string) (unlock func(), err error) {
 	}
 }
 
-// fetch downloads the archive into tree, checks it and unpacks it there.
-func fetch(ctx context.Context, pin contract.ProfileArchivePin, tree string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pin.URL, nil)
-	if err != nil {
-		return err
+func hasFile(tree, entry string) error {
+	if st, err := os.Stat(filepath.Join(tree, entry)); err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+		return errors.New("its program is missing")
 	}
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return errors.New("the download answered " + res.Status)
-	}
-	f, err := os.Create(filepath.Join(tree, ".download"))
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	defer os.Remove(f.Name())
-	sum := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(f, sum), res.Body); err != nil {
-		return err
-	}
-	if hex.EncodeToString(sum.Sum(nil)) != pin.SHA256 {
-		return errors.New("the download is not the pinned archive (its SHA-256 is another)")
-	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
-	return unpack(f, tree)
+	return nil
 }
 
-// unpack writes the files of a .tar.gz into tree. An archive with anything but files and folders in tree is refused.
-func unpack(archive io.Reader, tree string) error {
-	gz, err := gzip.NewReader(archive)
-	if err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(tree)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	for files := tar.NewReader(gz); ; {
-		h, err := files.Next()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		switch h.Typeflag {
-		case tar.TypeDir:
-			err = root.MkdirAll(h.Name, 0o755)
-		case tar.TypeReg:
-			err = writeFile(root, h.Name, files)
-		default:
-			err = errors.New("the archive holds more than files and folders")
-		}
-		if err != nil {
-			return err
-		}
-	}
-}
-
-func writeFile(root *os.Root, name string, from io.Reader) error {
-	if err := root.MkdirAll(path.Dir(name), 0o755); err != nil {
-		return err
-	}
-	f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o755)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(f, from)
-	return errors.Join(err, f.Close())
-}
-
-var npmCode = regexp.MustCompile(`(?m)^npm (?:error|ERR!) code (\S+)$`)
+var npmCode = regexp.MustCompile(`(?m)^npm (?:error|ERR!) code (\S+?)\r?$`)
 
 // npmCI installs the lockfile's packages into tree, as machine.md §1.7 installs the ACP adapter: npm checks each one
-// against its integrity hash, no script runs, optional packages stay out, and npm sees no secret and no npm settings.
-func npmCI(ctx context.Context, from, tree string) error {
-	for _, name := range []string{"package.json", "package-lock.json"} {
-		b, err := os.ReadFile(filepath.Join(from, name))
-		if err == nil {
-			err = os.WriteFile(filepath.Join(tree, name), b, 0o644)
-		}
-		if err != nil {
+// against its integrity hash, no script runs, and npm sees no secret and no npm settings. optional is its argument for them.
+// npm and the Node.js that it runs with come from the folders of paths.
+func npmCI(ctx context.Context, paths string, pkg, lockfile []byte, tree, optional string) error {
+	for name, b := range map[string][]byte{"package.json": pkg, "package-lock.json": lockfile} {
+		if err := os.WriteFile(filepath.Join(tree, name), b, 0o644); err != nil {
 			return err
 		}
 	}
+	npm, err := npmCommand(paths)
+	if err != nil {
+		return err
+	}
 	cache := filepath.Join(tree, ".npm") // goes once the packages are there
-	args := append([]string{"ci", "--omit=dev", "--omit=optional", "--ignore-scripts", "--no-audit", "--no-fund"}, contract.MachineNpmConfigArgs()...)
-	cmd := exec.CommandContext(ctx, "npm", append(args, "--prefix", tree)...)
-	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + cache, "npm_config_cache=" + cache}, contract.NpmPassthroughEnv(os.Environ())...)
-	inOwnGroup(cmd)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		if code := npmCode.FindSubmatch(out); code != nil {
-			return fmt.Errorf("npm failed with %s", strings.TrimSpace(string(code[1])))
+	if err := os.Mkdir(cache, 0o755); err != nil {
+		return err
+	}
+	argv := slices.Concat(npm, []string{"ci", "--omit=dev", optional, "--ignore-scripts", "--no-audit", "--no-fund"}, npmConfigArgs(cache), []string{"--prefix", tree})
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Dir = tree
+	cmd.Env = slices.Concat([]string{"PATH=" + paths, "npm_config_cache=" + cache}, npmHome(cache), contract.NpmPassthroughEnv(os.Environ()))
+	cmd.WaitDelay = contract.AgentExitWaitMs * time.Millisecond
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	end, err := startOwned(cmd)
+	if err != nil {
+		return err
+	}
+	err = cmd.Wait()
+	end()
+	if err != nil {
+		code := npmCode.FindSubmatch(out.Bytes())
+		switch {
+		case code == nil:
+			return fmt.Errorf("npm: %w", cause(err))
+		case string(code[1]) == "ENOSPC":
+			return errDiskFull
 		}
-		return fmt.Errorf("npm: %w", cause(err))
+		return fmt.Errorf("npm failed with %s", code[1])
 	}
 	return os.RemoveAll(cache)
 }

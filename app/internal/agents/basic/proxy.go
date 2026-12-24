@@ -8,12 +8,12 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"slices"
 	"strconv"
 	"sync"
 	"syscall"
 	"uuid"
 
+	"github.com/hazemdawahi/lunafold/app/internal/agents/profiles"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
@@ -22,7 +22,7 @@ import (
 type proxy struct {
 	a       *Adapter
 	cmd     *exec.Cmd
-	family  *family
+	family  *profiles.Family
 	log     *os.File
 	checked string         // the version that Spawn looked at; "" for an agent that does not say one
 	stdin   io.WriteCloser // the agent's
@@ -65,7 +65,7 @@ func failure(code int, format string, args ...any) *rpcError {
 }
 
 // acpAuthRequired is ACP's error of an agent that is not signed in.
-const acpAuthRequired = -32000
+const acpAuthRequired = profiles.AuthRequired
 
 // errGone is the answer to what waits for an agent that ended.
 var errGone = failure(contract.ACPInternalError, "the agent ended")
@@ -84,19 +84,19 @@ func (a *Adapter) startProxy(cmd *exec.Cmd, log *os.File, checked string) (*prox
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
-	p.family = &family{agent: cmd.Process.Pid}
+	p.family = &profiles.Family{Agent: cmd.Process.Pid}
 	read := make(chan struct{})
 	go func() { p.frames(agent, p.fromAgent); close(read) }()
 	go func() {
 		p.frames(p.in, p.fromClient)
-		p.family.look()
+		p.family.Look()
 		_ = p.stdin.Close()
 	}()
 	go func() {
 		p.err = cmd.Wait() // all it printed went into stdout by now
 		_ = stdout.Close()
 		<-read
-		p.family.end()
+		p.family.End()
 		p.end()
 		close(p.done)
 	}()
@@ -118,7 +118,7 @@ func (p *proxy) Signal(sig os.Signal) error {
 	if !ok {
 		return contract.Errorf(contract.CodeInvalidRequest, "unsupported signal %v", sig)
 	}
-	p.family.look()
+	p.family.Look()
 	if err := syscall.Kill(-p.Pid(), s); err != nil && err != syscall.ESRCH {
 		return contract.Errorf(contract.CodeInternal, "signal process group: %v", err)
 	}
@@ -152,7 +152,8 @@ func (p *proxy) frames(r io.Reader, fn func(message)) {
 		line, err := br.ReadBytes('\n')
 		if len(bytes.TrimSpace(line)) > 0 {
 			var m message
-			if json.Unmarshal(line, &m) == nil {
+			// The end of a banner or a colour code can stand before a frame on its line, and a line of a log can be JSON too.
+			if json.Unmarshal(line[max(0, bytes.IndexByte(line, '{')):], &m) == nil && m.JSONRPC == "2.0" {
 				fn(m)
 			} else {
 				p.a.o.Logger.Warn("dropped a line that is no JSON-RPC frame", "agent", p.a.Kind(), "bytes", len(line))
@@ -318,6 +319,9 @@ func (p *proxy) initialized(res json.RawMessage) *rpcError {
 	if r.ProtocolVersion != contract.AcpProtocolVersion {
 		return failure(contract.ACPInternalError, "%s speaks version %d of ACP, Lunafold version %d.", p.a.o.Profile.Name, r.ProtocolVersion, contract.AcpProtocolVersion)
 	}
+	if l := p.a.o.Profile.Listed; l != nil && l.OtherVersion(r.AgentInfo.Version) != "" {
+		return failure(contract.ACPInternalError, "%s does not start: "+otherVersion+".", l.Name, l.OtherVersion(r.AgentInfo.Version), l.Version)
+	}
 	// Behind a version manager's link the program can be another one while its file stays the same. Its settings were not
 	// looked at then.
 	if v := versionNumber.FindString(r.AgentInfo.Version); p.checked != "" && v != "" && v != p.checked {
@@ -326,7 +330,7 @@ func (p *proxy) initialized(res json.RawMessage) *rpcError {
 		p.a.mu.Unlock()
 		return failure(contract.ACPInternalError, "%s is version %s now, and Lunafold checked version %s. Try again: it checks the new one first.", p.a.o.Profile.Name, v, p.checked)
 	}
-	go p.family.look() // what it runs beside itself from now on, so that also a crash finds it
+	go p.family.Look() // what it runs beside itself from now on, so that also a crash finds it
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	can := r.AgentCapabilities
@@ -355,7 +359,14 @@ func (p *proxy) begin(sid, cwd string) (any, *rpcError) {
 	if taken {
 		return nil, failure(contract.ACPInvalidParams, "this process has a session")
 	}
-	if err := p.open(s); err != nil {
+	err := p.open(s)
+	if out := err != nil && signIn(err).Code == acpAuthRequired; out || err == nil {
+		p.a.wantsSignIn(out)
+	}
+	if err == nil && p.a.o.Profile.Listed != nil {
+		err = p.settle(s)
+	}
+	if err != nil {
 		p.mu.Lock()
 		p.s = nil
 		p.mu.Unlock()
@@ -366,6 +377,27 @@ func (p *proxy) begin(sid, cwd string) (any, *rpcError) {
 		res["sessionId"] = s.id
 	}
 	return res, nil
+}
+
+// settle sees to it that an agent of the list never works in a mode that is not offered: it goes to its first one when it
+// starts in another. One that has no modes in the list gets its record now, since no device sets a mode for it.
+func (p *proxy) settle(s *session) *rpcError {
+	p.mu.Lock()
+	good := len(s.modes) == 0 || s.offers(s.mode)
+	p.mu.Unlock()
+	if !good {
+		answer := make(chan *rpcError, 1)
+		p.change(s, s.modes[0].ID, func(err *rpcError) { answer <- err })
+		if err := <-answer; err != nil {
+			return err
+		}
+	}
+	if p.a.o.Profile.WithoutModes() {
+		p.mu.Lock()
+		s.inMode(s.mode)
+		p.mu.Unlock()
+	}
+	return nil
 }
 
 func unreadable(err error) *rpcError {
@@ -485,22 +517,28 @@ func (p *proxy) prompt(id json.RawMessage, s *session, blocks []json.RawMessage)
 
 func (p *proxy) setMode(id json.RawMessage, s *session, mode string) {
 	p.mu.Lock()
-	offered, option := slices.Contains(s.modes, mode), s.option
-	if offered {
-		s.asked = mode
-	}
+	offered := s.offers(mode)
 	p.mu.Unlock()
 	if !offered {
 		p.reply(id, nil, failure(contract.ACPInvalidParams, "%s does not offer the mode %q here.", p.a.o.Profile.Name, mode))
 		return
 	}
+	p.change(s, mode, func(err *rpcError) { p.reply(id, struct{}{}, err) })
+}
+
+// change puts the agent into a mode that it offers.
+func (p *proxy) change(s *session, mode string, then func(*rpcError)) {
+	p.mu.Lock()
+	s.asked = mode
+	option := s.option
+	p.mu.Unlock()
 	done := func(_ json.RawMessage, err *rpcError) {
 		p.mu.Lock()
 		if s.asked = ""; err == nil {
 			s.inMode(mode)
 		}
 		p.mu.Unlock()
-		p.reply(id, struct{}{}, err)
+		then(err)
 	}
 	p.call("session/set_mode", map[string]string{"sessionId": s.agent, "modeId": mode}, func(res json.RawMessage, err *rpcError) {
 		if err != nil && err.Code == contract.ACPMethodNotFound && option != "" {
@@ -514,7 +552,7 @@ func (p *proxy) setMode(id json.RawMessage, s *session, mode string) {
 // signIn turns an agent's own word for "no provider is set up" or for a refused key into ACP's sign-in error, which the
 // runtime knows.
 func signIn(err *rpcError) *rpcError {
-	if err != nil && (noProvider(err) || wrongKey(err)) {
+	if err != nil && (noProvider(err) || noGooseProvider(err) || wrongKey(err)) {
 		return failure(acpAuthRequired, "%s", err.Message)
 	}
 	return err

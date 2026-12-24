@@ -51,6 +51,8 @@ export interface DeviceSettings {
   env?: string;
   homeEnv?: string;
   file?: string;
+  /** Where `settings.rules` goes, named like `file`. */
+  rulesFile?: string;
   links?: string[];
   /** Variables that name a file of the agent's own in Lunafold's folder for it. */
   stateEnv?: Record<string, string>;
@@ -99,7 +101,8 @@ export interface AgentProfile {
   };
   signIn: { status: { args: string[]; signedIn: "exit_0" | "json_not_empty" } | null; ways: SignInWay[]; secretEnv: string[]; refusedProviders?: string[] };
   home: { dir: string; dirEnv?: string; credentialFiles: string[] };
-  settings?: { value: Record<string, unknown>; checkArgs?: string[]; laptop: DeviceSettings; machine: DeviceSettings };
+  /** `rules`: the text of a second file, what the agent asks before, in its own language. */
+  settings?: { value: Record<string, unknown>; checkArgs?: string[]; rules?: string; laptop: DeviceSettings; machine: DeviceSettings };
   modes: ProfileMode[];
   /** The modes a page may start a session in or pick, per kind of device, the default first; empty: none from there. */
   phone: Record<DeviceKind, string[]>;

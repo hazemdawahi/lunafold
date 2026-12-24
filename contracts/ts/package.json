@@ -7,6 +7,7 @@
   "description": "Lunafold protocol v1: wire types and constants, the FilesService and MachineProvider seams, and schema conformance tests",
   "exports": {
     ".": "./src/index.ts",
+    "./agent-list": "./src/agent-list.ts",
     "./agent-profiles": "./src/agent-profiles.ts",
     "./files-service": "./src/files-service.ts",
     "./machine-provider": "./src/machine-provider.ts",

@@ -37,6 +37,8 @@ type Options struct {
 	SignedIn func(ctx context.Context, p contract.AgentProfile, argv, env []string) (contract.AgentAuthStatus, error)
 	// Text takes the secrets out of what goes into the record, as events.Redactor.Text does for events (stream.md §8.7).
 	Text func(string) string
+	// Version is Lunafold's own, for a hello.
+	Version string
 	// Handover makes the text of a conversation (agent-profiles.md §7).
 	Handover contract.BuildHandover
 	Clock    contract.Clock
@@ -56,6 +58,9 @@ type Adapter struct {
 	proved    string                    // the version whose settings were seen in force
 	signedIn  *contract.AgentAuthStatus // the last answer of AuthStatus
 	asking    *signInCheck              // the check that runs now
+	signedOut bool                      // the last start asked for a sign-in; counts for an agent of the list
+
+	signingIn sync.Mutex // one sign-in at a time
 }
 
 var (
@@ -158,6 +163,11 @@ func (a *Adapter) askSignedIn(ctx context.Context) (contract.AgentAuthStatus, er
 		return contract.AgentAuthStatus{}, err
 	}
 	st, err := a.o.SignedIn(ctx, a.o.Profile, a.o.Argv, env)
+	a.mu.Lock()
+	if a.o.Profile.Listed != nil && a.signedOut {
+		st.OK, st.Kind = false, contract.AuthNone
+	}
+	a.mu.Unlock()
 	if st.CLIVersion == nil {
 		if v, verr := a.version(ctx); verr == nil && v != "" {
 			st.CLIVersion = &v

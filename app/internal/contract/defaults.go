@@ -373,6 +373,15 @@ const (
 	OwnAgentsMax            = 16
 	OwnAgentFileMaxBytes    = 16384
 	AgentProbeTimeoutMs     = 30000
+	AgentHelloTimeoutMs     = 60000
+	AgentHelloNoiseMaxBytes = 65536
+	AgentHelloMaxBytes      = 16777216
+	AgentFamilyLookMs       = 500
+	AgentPackageMinAgeMs    = 604800000
+	AgentSignInTimeoutMs    = 900000
+	AgentDownloadMaxBytes   = 1073741824
+	AgentUnpackedMaxBytes   = 3221225472
+	AgentFilesMax           = 100000
 	HandoverWholeMaxBytes   = 131072
 	HandoverRecentMaxBytes  = 49152
 	HandoverPromptsMaxBytes = 16384
@@ -843,6 +852,15 @@ var Defaults = map[string]any{
 	"ownAgentsMax":            int64(OwnAgentsMax),
 	"ownAgentFileMaxBytes":    int64(OwnAgentFileMaxBytes),
 	"agentProbeTimeoutMs":     int64(AgentProbeTimeoutMs),
+	"agentHelloTimeoutMs":     int64(AgentHelloTimeoutMs),
+	"agentHelloNoiseMaxBytes": int64(AgentHelloNoiseMaxBytes),
+	"agentHelloMaxBytes":      int64(AgentHelloMaxBytes),
+	"agentFamilyLookMs":       int64(AgentFamilyLookMs),
+	"agentPackageMinAgeMs":    int64(AgentPackageMinAgeMs),
+	"agentSignInTimeoutMs":    int64(AgentSignInTimeoutMs),
+	"agentDownloadMaxBytes":   int64(AgentDownloadMaxBytes),
+	"agentUnpackedMaxBytes":   int64(AgentUnpackedMaxBytes),
+	"agentFilesMax":           int64(AgentFilesMax),
 	"handoverWholeMaxBytes":   int64(HandoverWholeMaxBytes),
 	"handoverRecentMaxBytes":  int64(HandoverRecentMaxBytes),
 	"handoverPromptsMaxBytes": int64(HandoverPromptsMaxBytes),
