@@ -4362,6 +4362,69 @@ list is data, types and tests. Nothing shows it, installs from it or runs an age
   https://docs.devin.ai/cli/reference/permissions; https://kilo.ai/docs/code-with-ai/agents/using-agents;
   https://geminicli.com/docs/reference/policy-engine/.
 
+## 80. A project's environment (2026-12-23)
+
+What a project needs to run on a server, read from its own files and made there (environment.md). Not switched on: nothing
+calls it yet. Inputs: the code as it is; the files of public projects; the pages of the tools; and trials in a container
+with npm 6 to 11, pnpm 7 to 12, yarn 1.22 and 3.0 to 4.19, bun 1.5, uv 0.14, poetry 1.5 to 2.5 and pipenv 2024.4.
+
+- **D-798 Lunafold makes a project ready itself, from the project's own files.** Version files, lock files, Dockerfiles,
+  Compose files and environment files say which tools, packages and databases it needs. No agent, no question, no admin
+  rights, and no file of Lunafold's that lists it all again. What Lunafold does not do it says in one sentence that an
+  agent can act on. `.lunafold/setup.sh` is the way out for a project that needs more. Why: this part is the same in
+  nearly every project, an agent would need minutes and tokens for it each time, and a second list beside the lock file
+  goes stale. Cost: a reader for each kind of file, small ones of our own for Compose files and TOML that say "not read"
+  instead of guessing; Rust, Ruby, PHP, Java, MySQL and MongoDB are only named. Source: environment.md §2, §3;
+  docs.npmjs.com "package.json"; go.dev/ref/mod; packaging.python.org "pyproject.toml"; docs.docker.com "Compose file
+  reference".
+- **D-799 Making a project ready changes nothing that syncs, runs no script of the project, and touches no folder of
+  somebody else.** Lock files are followed, never written; one that does not fit is a failure in words. The managers start
+  every install script through a small shell of Lunafold's: it runs those of the packages, leaves out the project's own by
+  the folder that they start in, and tells no package where the project is, but for the one that makes its client from the
+  project's schema. `uv sync` runs with `--locked`, and a package that lies in the project itself is left out when its
+  build runs the project's code or writes where git would show it. A folder is Lunafold's only while it has the mark of
+  Lunafold's record; every other one stays, whatever is in it. An old one lies aside until the new one is good, and one
+  that an agent brought up to date is taken as it is. Why: what a server writes into a synced folder lands on the owner's
+  computer; in the trials a plain install of every Node manager ran the project's own `postinstall` and `prepare`, and so
+  did a rebuild, and such a script may migrate a database that an environment file names; names do not tell the
+  project's packages from others, since a package deep in the tree can have the name of one in the workspace; msw wrote its
+  worker into the project that `INIT_CWD` names, and Prisma made no client without it; `uv sync --frozen` took a lock file
+  that did not fit without a word; and a renewal that fails halfway would take the packages of a project that ran. Cost: a
+  project that needs its own `postinstall` (a patch) waits for the agent, who gets the command; yarn's Plug'n'Play and a
+  poetry project without a lock file are left to the agent; a renewal needs the room of two folders. Source:
+  environment.md §5, §6; docs.npmjs.com "scripts", "config" (`script-shell`), `npm ci`, `npm rebuild`; pnpm.io/cli/install
+  and /settings; yarnpkg.com/cli/install and /configuration/yarnrc; docs.astral.sh/uv/reference/cli; prisma.io/docs
+  "Generating Prisma Client"; mswjs.io/docs/cli/init; setuptools "Development Mode".
+- **D-800 A project's database runs as an ordinary program at the address that the project already has.** Port, user,
+  password and database are those of its environment file, else of its Compose file, else of its example file; no value
+  changes. A database of the Compose file that no file gives an address gets the usual port, and that is said. One server
+  for each port, as the agents' user, on loopback only, where Postgres trusts every connection. An address on another
+  machine is left alone, and Lunafold connects to loopback only. A role and a database are made when they are missing,
+  never changed or dropped, and no migration runs. Why: the container has no Docker, and giving it the host's would make
+  the agent root on the host; every program there is of one user, so a password would keep nobody out; code, tests and
+  scripts that name the address work as they are. Cost: the version is the image's, not the Compose file's, which is said;
+  two projects that name the same database at the same port share it, which is said too; a database starts empty; a
+  power cut can cost Redis its last half minute; a service without a package in the image is only named. Source:
+  environment.md §2.3, §7; machine.md §6; postgresql.org "Trust Authentication", "initdb", "pg_ctl";
+  hub.docker.com/_/postgres; redis.io "Security" and "Redis persistence".
+- **D-801 The version that is there and fits wins, and the newest one that fits is fetched only without it.** The
+  image's own Node, then a tool on the volume, then the newest release, for Node one with long term support first. A
+  manager has the exact version that the project names, else a pinned one: the last that writes a lock file as the
+  project's, and one that works in a project with an older Python. Python always comes through uv: the one of the
+  project's `.venv`, then of its Dockerfile, then one fixed version for all, and an older one when the packages were
+  never built for that. Tools are fetched from their makers, checked against the maker's own sums, unpacked and used as
+  the agents' user, once for all projects of a machine. Why: a release that comes out overnight must not change a
+  project that runs, and a range says that both fit; a list of packages without a Python was mostly written for an older
+  one, and its Dockerfile says which; a newer yarn renews an older lock file and writes into `.yarnrc.yml`, the newest
+  pipenv refuses a project below Python 3.11, and poetry reads its own `packaging` with the project's Python; Debian's
+  Python lacks the headers that packages build with, and a `.venv` on it would break with a new image. Cost: two
+  machines can run different versions inside one range, unless the project pins one; packages that do not build cost a
+  try with each older Python, down to 3.10; the sums come from the same host as the files, so they find a broken
+  download, not a maker who was broken into; about 30 MB for a Python that the image nearly has. Source: environment.md
+  §4; nodejs.org/dist (`index.json`, `SHASUMS256.txt`); go.dev/dl/?mode=json; go.dev/doc/toolchain;
+  docs.astral.sh/uv/concepts/python-versions; docs.npmjs.com "semver"; docs.docker.com "Dockerfile reference" (`FROM`);
+  devguide.python.org/versions.
+
 ## 81. First copies: what goes up, and without which values (2026-12-23)
 
 - **D-812 An old conversation goes up without what looks like a key.** `ReplaceKeys` (one line of a transcript) and

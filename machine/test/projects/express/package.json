@@ -1,0 +1,13 @@
+{
+  "name": "plants",
+  "private": true,
+  "scripts": {
+    "migrate": "node --env-file=.env migrate.js",
+    "start": "node --env-file=.env server.js"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "pg": "^8.23.1",
+    "unix-dgram": "^2.0.7"
+  }
+}

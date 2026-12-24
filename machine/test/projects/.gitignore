@@ -1,0 +1,2 @@
+# The repository ignores *.local; this one is a part of a project of the bench.
+!dot.env.local
