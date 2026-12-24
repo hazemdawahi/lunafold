@@ -1,0 +1,14 @@
+{
+  "provider": "aws",
+  "plan": {
+    "machineId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+    "provider": "aws",
+    "id": "i-0123456789abcdef0",
+    "region": "us-east-1",
+    "account": "111122223333",
+    "size": "g4dn.xlarge",
+    "localDisks": "yes"
+  },
+  "planHash": "079e1b8b07dce0536102d3083cccfa6b83b5a4328e439a547185698a2f9e9745",
+  "noPlan": "ids"
+}

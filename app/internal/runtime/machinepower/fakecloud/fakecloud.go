@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -27,13 +28,14 @@ type Cloud struct {
 	State string `json:"state"`
 	// Size is the kind of server, that of the contract's example when it is empty. hcloud and doctl are not asked for it.
 	Size string `json:"size"`
-	// Tag is the value of the server's lunafold tag.
-	Tag string `json:"tag"`
+	// Tag is the value of the server's lunafold tag, and Server that of the second one, which hcloud and doctl do not have.
+	Tag    string `json:"tag"`
+	Server string `json:"server"`
 	// SignIns are the names that the tool lists.
 	SignIns []string `json:"signIns"`
 	// Blind are the sign-ins that do not see the server, "" for the tool's default, and what each of them gets.
 	Blind map[string]Reply `json:"blind"`
-	// Fails are replies to an action instead of doing it: read, start, stop, tag, list; with "@" and the name of a
+	// Fails are replies to an action instead of doing it: read, start, stop, tag, untag, list; with "@" and the name of a
 	// sign-in ("tag@admin", "tag@" for the default) only to that one's.
 	Fails map[string]Reply `json:"fails"`
 }
@@ -59,15 +61,15 @@ type Call struct {
 }
 
 // tools has the providers' words for a running and a stopped server, the size of the contract's example, and a read's
-// answer with places for the state, the tag and the size.
+// answer with places for the state, the tags and the size.
 var tools = map[string]struct{ running, stopped, size, server string }{
-	"aws": {"running", "stopped", "g4dn.xlarge", `{"state":"STATE","size":"SIZE","tags":[{"Key":"Name","Value":"build-box"},{"Key":"lunafold","Value":"TAG"}],` +
+	"aws": {"running", "stopped", "g4dn.xlarge", `{"state":"STATE","size":"SIZE","tags":[{"Key":"Name","Value":"build-box"},{"Key":"lunafold","Value":"TAG"},{"Key":"lunafold-server","Value":"SERVER"}],` +
 		`"public":"203.0.113.7","private":"10.0.0.2"}`},
-	"gcloud": {"RUNNING", "TERMINATED", "n1-standard-8", `{"status":"STATE","labels":{"lunafold":"TAG"},` +
+	"gcloud": {"RUNNING", "TERMINATED", "n1-standard-8", `{"status":"STATE","labels":{"lunafold":"TAG","lunafold-server":"SERVER"},` +
 		`"machineType":"https://www.googleapis.com/compute/v1/projects/example.com:build-farm/zones/us-central1-a/machineTypes/SIZE",` +
 		`"networkInterfaces":[{"accessConfigs":[{"natIP":"203.0.113.7"}],"networkIP":"10.0.0.2"}]}`},
 	"az": {"VM running", "VM deallocated", "Standard_NC4as_T4_v3",
-		`{"state":"STATE","size":"SIZE","group":null,"tags":{"lunafold":"TAG"},"public":"203.0.113.7","private":"10.0.0.2"}`},
+		`{"state":"STATE","size":"SIZE","group":null,"tags":{"lunafold":"TAG","lunafold-server":"SERVER"},"public":"203.0.113.7","private":"10.0.0.2"}`},
 	"hcloud": {"running", "off", "", `{"id":42000001,"name":"build-box","status":"STATE","labels":{"lunafold":"TAG"},` +
 		`"public_net":{"ipv4":{"ip":"203.0.113.7"},"ipv6":{"ip":"2001:db8:1::/64"}},"private_net":[{"ip":"10.0.0.2"}]}`},
 	"doctl": {"active", "off", "", `[{"id":386734086,"name":"build-box","status":"STATE","tags":["web","lunafold:TAG"],` +
@@ -80,8 +82,15 @@ var actions = map[string]string{
 	"start-instances": "start", "start": "start", "poweron": "start", "power-on": "start",
 	"stop-instances": "stop", "stop": "stop", "deallocate": "stop", "shutdown": "stop",
 	"create-tags": "tag", "add-labels": "tag", "add-label": "tag", "tag": "tag",
+	"delete-tags": "untag", "remove-labels": "untag", "remove-label": "untag", "untag": "untag",
 	"list-profiles": "list", "list": "list",
 }
+
+// tagWords and serverWords find the values of the two tags in an argument, in the forms of all the tools.
+var (
+	tagWords    = regexp.MustCompile(`lunafold(?:,Value=|=|:)([^,]+)`)
+	serverWords = regexp.MustCompile(`lunafold-server(?:,Value)?=([^,]+)`)
+)
 
 // Named reports whether a program is called by the name of one of the tools.
 func Named(program string) bool {
@@ -109,9 +118,9 @@ func Main() int {
 		fmt.Fprintln(os.Stderr, "fakecloud:", err)
 		return 99
 	}
-	before := cloud.State + cloud.Tag
+	before := cloud.State + cloud.Tag + cloud.Server
 	reply := cloud.answer(tool, args)
-	if cloud.State+cloud.Tag != before {
+	if cloud.State+cloud.Tag+cloud.Server != before {
 		raw, _ := json.Marshal(cloud)
 		_ = os.WriteFile(file+".new", raw, 0o600)
 		_ = os.Rename(file+".new", file)
@@ -129,16 +138,22 @@ func (c *Cloud) answer(tool string, args []string) Reply {
 	if slices.Equal(args, []string{"hang"}) {
 		return Reply{Hang: true}
 	}
-	action, signIn, tag := "", "", ""
+	action, signIn, tag, server := "", "", "", ""
 	for i, a := range args {
 		if action == "" {
 			action = actions[a]
 		}
+		if a == "delete" { // az says it after "tag"
+			action = "untag"
+		}
 		if i > 0 && slices.Contains([]string{"--profile", "--configuration", "--context"}, args[i-1]) {
 			signIn = a
 		}
-		if strings.Contains(a, "lunafold") {
-			tag = a[strings.LastIndexAny(a, "=:")+1:]
+		if m := tagWords.FindStringSubmatch(a); m != nil {
+			tag = m[1]
+		}
+		if m := serverWords.FindStringSubmatch(a); m != nil {
+			server = m[1]
 		}
 	}
 	words := tools[tool]
@@ -152,14 +167,18 @@ func (c *Cloud) answer(tool string, args []string) Reply {
 	}
 	switch action {
 	case "read":
-		places := strings.NewReplacer("STATE", c.State, "TAG", c.Tag, "SIZE", cmp.Or(c.Size, words.size))
+		places := strings.NewReplacer("STATE", c.State, "TAG", c.Tag, "SERVER", c.Server, "SIZE", cmp.Or(c.Size, words.size))
 		return Reply{Stdout: places.Replace(words.server)}
 	case "start":
 		c.State = words.running
 	case "stop":
 		c.State = words.stopped
 	case "tag":
-		c.Tag = tag
+		c.Tag, c.Server = tag, server
+	case "untag":
+		if tag == "" || tag == c.Tag {
+			c.Tag, c.Server = "", ""
+		}
 	case "list":
 		return Reply{Stdout: strings.Join(c.SignIns, "\n") + "\n"}
 	default:

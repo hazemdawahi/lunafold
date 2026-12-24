@@ -1,0 +1,38 @@
+#!/bin/sh
+# systemd with the units that lie in etc/systemd/system, and those of units/, a file with its state for each.
+t=${0%/bin/*}
+. "$t/bin/count"
+printf 'systemctl %s\n' "$*" >> "$t/calls"
+verb=$1 now='' units=''
+shift
+for word in "$@"; do
+  case $word in --now) now=1 ;; --*) ;; *) units="$units $word" ;; esac
+done
+for unit in $units; do
+  own=''
+  if [ -e "$t/etc/systemd/system/$unit" ]; then own=1; fi
+  case $verb in
+    is-enabled) if [ -e "$t/units/$unit" ]; then cat "$t/units/$unit"; else exit 1; fi ;;
+    is-active) [ -e "$t/active/$unit" ] || exit 3 ;;
+    enable)
+      [ ! -e "$t/etc-read-only" ] || exit 1
+      if [ -n "$own" ]; then
+        mkdir -p "$t/etc/systemd/system/paths.target.wants"
+        ln -sf "../$unit" "$t/etc/systemd/system/paths.target.wants/$unit"
+      else
+        echo enabled > "$t/units/$unit"
+      fi
+      ;;
+    restart)
+      [ -n "$own" ] || exit 5
+      mkdir -p "$t/active"
+      : > "$t/active/$unit"
+      ;;
+    disable | stop)
+      if [ "$verb" = stop ] || [ -n "$now" ]; then rm -f "$t/active/$unit"; fi
+      [ -n "$own" ] || exit 1
+      if [ "$verb" = disable ]; then rm -f "$t/etc/systemd/system/paths.target.wants/$unit"; fi
+      ;;
+  esac
+done
+exit 0

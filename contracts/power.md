@@ -1,14 +1,16 @@
 # Power: stopping and starting an own machine
 
-Implemented by: A3 (`app/internal/runtime/`: `hostfacts`, `hosthelper`, `machinepower`, `wakelan`, `startkey`), B1
-(`router/src/control/startkey/`). Protocol v1. Limits are config.md §9 names, decisions are in DECISIONS.md §53, and
-the public pages behind every provider fact are in §9.
+Implemented by: A3 (`app/internal/runtime/`: `hostfacts`, `hosthelper`, `hoststop`, `machinepower`, `serverpower`,
+`wakelan`, `startkey`), B1 (`router/src/control/startkey/`, `router/src/control/power/`), C1 (`deploy/host/`).
+Protocol v1. Limits are config.md §9 names, decisions are in DECISIONS.md §53 and §76, and the public pages behind
+every provider fact are in §9.
 
 An own machine (machine.md §6) is a server that the owner rents or keeps at home. Lunafold may stop it and start it
 again, and only when the owner asks. It never creates, resizes or deletes a server.
 
 **Not switched on yet.** This file defines the pieces. No command, message or screen uses them: an own machine stays
-always on (machine.md §4, modes.md §8), and the router takes no start key while its secret is not set (§8.2).
+always on (machine.md §4, modes.md §8), and the router takes no start key while its secret is not set (§8.2). §10 to
+§14 say how the pieces work together once they are connected.
 
 ## 1. What a host is
 
@@ -126,8 +128,9 @@ three times `hostFactsTimeoutMs`, so it runs beside the start and never holds it
   was. AWS gives no token there, so its id, size and disks come from the host's files. The network card of a server at
   home cannot be seen from there and stays too.
 - **Another provider or another id, or without a provider another model, is another server,** made from an image or a
-  snapshot. It gets no facts at all: with the old ones a stop would go to the server that it was made from. AWS's older
-  servers, on Xen, do not have their id in their files, so there a second server is not noticed.
+  snapshot. It gets no facts at all: with the old ones a stop would go to the server that it was made from. The router
+  gets the provider `other` with `noPlan: "ids"`, as from an older installation without `LUNAFOLD_HOST_FACTS`. AWS's
+  older servers, on Xen, do not have their id in their files, so there a second server is not noticed.
 
 ## 2. What each provider does
 
@@ -238,32 +241,45 @@ DigitalOcean, whose tags have no value, `lunafold:<device id>`. Lunafold writes 
 machine. **Every start and stop first reads the server** and runs only when the tag is there. At home the card's MAC
 address takes the tag's place.
 
+At AWS, Google and Azure a server that is made like another one can have its tags too: AWS copies them with "launch more
+like this". So there a second tag, `lunafold-server` (`POWER_SERVER_TAG`), says which server the first one is for: its
+value is the first 32 characters of the plan's hash (§5.2).
+
 The plan's id comes from the server itself, and a server that somebody took over, or that was made from an image, can
 name another one of the owner's. So a laptop takes a plan (`Adopt`) only after it read the server, and changes nothing
 until something shows that it is the one the owner means:
 
-- a public address that the provider gives for it is the one the owner reached it at, or the one it connects to the
-  router from. A private address shows nothing: many networks give out the same ones;
-- or the owner confirms it by the name that it has at the provider. Until then the answer is `not_adopted`, with that
-  name in its words;
+- a public address that the provider gives for it is the one at which this laptop itself reached it (§13). The address
+  that it connects to the router from shows nothing: only the router says it, and a router in the wrong hands says what
+  it likes. A private address shows nothing either: many networks give out the same ones;
+- or the server carries this machine's tag already, from another laptop of the owner's, with the second tag for this
+  very server where there is one, and this laptop keeps no other plan for the machine;
+- or the owner confirms it, on this laptop, by the name that it has at the provider. Until then the answer is
+  `not_adopted`, with that name in its words;
 - at home the laptop is on the server's own network for sure (`yes` in §7); else `unreachable`.
 
-A server with the tag of another machine is `not_tagged`, with that machine's id in the words, unless whoever asks
-says that the other machine is gone. A sign-in that sees the server and may not tag it gives way to another one that
-may. The laptop then reads the tag back, for at most `powerReadTimeoutMs`, and only then keeps the plan.
+A server with the tag of another machine is `not_tagged`, with that machine's id in the words, unless whoever asks says
+that the other machine is gone. The owner's own command on this laptop says so when `machine.plans` no longer has that
+machine; one of the proofs above is needed all the same. A sign-in that sees the server and may not tag it gives way to
+another one that may. The laptop then reads the tag back, for at most `powerReadTimeoutMs`, and only then keeps the
+plan.
+
+**A machine that the owner removed is forgotten.** No command runs for it any more, no proof brings its id back, and the
+laptop takes both tags off its server (§13).
 
 ### 5.2 What a laptop keeps
 
 `~/.lunafold/state/power.json` (0600) holds, per machine, the plan, the tool's absolute path and the name of the
 sign-in in that tool (an AWS profile, a gcloud configuration, an hcloud or doctl context). A laptop runs commands only
-for a plan in this file, and builds each argument list itself from §5.4.
+for a plan in this file, and builds each argument list itself from §5.4. An entry with `forgotten` is a machine that the
+owner removed: it stays until its tags are off, and nothing else runs for it.
 
 Whoever asks for a start or a stop names the machine and the plan's hash (`PowerPlan.Hash`): the SHA-256 of the
 canonical JSON (sorted keys, no spaces, absent fields left out) of `machineId`, `provider`, `id`, `region`, `zone`,
 `project`, `account` and, at home, the card's `mac`. Another hash is `not_adopted`. The size, the disks and the card's
 network are not in the hash: they change while it stays the same server, and a laptop then takes the new ones over
-(`Update`), never another id. So the worst that a router in the wrong hands can do is stop or start a server that the
-owner added on this laptop, and, since the owner's yes to an erase comes through it too, erase that server's local
+(`Update`), never another id. So the worst that a router in the wrong hands can do is stop or start a server that this
+laptop has adopted (§13), and, since the owner's yes to an erase comes through it too, erase that server's local
 disks.
 
 The sign-in is found, never asked: the tool's default first, then each name the tool lists, at most `powerSignInsMax`,
@@ -308,8 +324,8 @@ since, or when the tool's default no longer sees the server because the owner sw
 10. **A start and a stop carry a time after which they are not run** (`notAfter`); then the class is `timeout`. The
     laptop compares it with its wall clock when the order's turn comes and again right before the command. A computer
     can fall asleep in the middle of an order; every other clock of a program stands still then, and its time limits
-    with it, so the order would go out hours later. A command that runs already is not covered by this: whoever
-    switches the pieces on ends it before the computer sleeps (handoff.md §3).
+    with it, so the order would go out hours later. A command that runs already is not covered by this: the
+    daemon ends it before the computer sleeps, and its order is `timeout` (§10.2).
 
 ### 5.4 Commands
 
@@ -335,13 +351,15 @@ gcp    json(status,machineType,labels,networkInterfaces[].networkIP,networkInter
 A start waits for the provider's answer, so a refusal is known at once; a stop returns early, and a later read says
 when the server is off.
 
-| `provider` | Tag, with `M` the machine's device id | Sign-ins |
-|---|---|---|
-| `aws` | `aws ec2 create-tags --resources ID --tags Key=lunafold,Value=M --region R S` | `aws configure list-profiles` |
-| `gcp` | `gcloud compute instances add-labels ID --labels=lunafold=M --zone Z --project P S --quiet` | `gcloud config configurations list --format=value(name)` |
-| `azure` | `az tag update --resource-id ID --operation merge --tags lunafold=M --output none` | none: the id names the subscription |
-| `hetzner` | `hcloud server add-label --overwrite ID lunafold=M S` | `hcloud context list --output noheader --output columns=name` |
-| `digitalocean` | `doctl compute droplet tag ID --tag-name lunafold:M S` | `doctl auth list`, without its ` (current)` |
+`M` is the machine's device id, and `H` the first 32 characters of the plan's hash.
+
+| `provider` | Tag | Take the tag off | Sign-ins |
+|---|---|---|---|
+| `aws` | `aws ec2 create-tags --resources ID --tags Key=lunafold,Value=M Key=lunafold-server,Value=H --region R S` | `aws ec2 delete-tags --resources ID --tags Key=lunafold,Value=M Key=lunafold-server,Value=H --region R S` | `aws configure list-profiles` |
+| `gcp` | `gcloud compute instances add-labels ID --labels=lunafold=M,lunafold-server=H --zone Z --project P S --quiet` | `gcloud compute instances remove-labels ID --labels=lunafold,lunafold-server --zone Z --project P S --quiet` | `gcloud config configurations list --format=value(name)` |
+| `azure` | `az tag update --resource-id ID --operation merge --tags lunafold=M lunafold-server=H --output none` | `az tag update --resource-id ID --operation delete --tags lunafold=M lunafold-server=H --output none` | none: the id names the subscription |
+| `hetzner` | `hcloud server add-label --overwrite ID lunafold=M S` | `hcloud server remove-label ID lunafold S` | `hcloud context list --output noheader --output columns=name` |
+| `digitalocean` | `doctl compute droplet tag ID --tag-name lunafold:M S` | `doctl compute droplet untag ID --tag-name lunafold:M S` | `doctl auth list`, without its ` (current)` |
 
 | `state` | AWS | Google Cloud | Azure (`VM ...`) | Hetzner | DigitalOcean |
 |---|---|---|---|---|---|
@@ -358,7 +376,7 @@ Any other word is `unknown`.
 ## 6. The helper on the host
 
 A container cannot power its host off. Where §6.1 allows it, a small root script on the host does, when the runner
-asks. It can do two things: say whether the host is busy, and power the host off.
+asks. It can do three things: say whether the host is busy, power the host off, and restart it.
 
 ### 6.1 Where a power-off from inside is allowed
 
@@ -376,10 +394,13 @@ Lunafold can start the server again (`HostFacts.PowerOffInside` in Go). So the a
 `runner facts --env` says it (`LUNAFOLD_HOST_POWEROFF`), and the installer writes it into the script. The script
 decides by its own copy: no order that comes through the router or the container can change it.
 
+A **restart** is allowed on any host with `comesBack` (§1.5), whatever the provider and with or without a plan: the
+server stays the same, its disks and its bill too. The script keeps this as a word of its own.
+
 ### 6.2 The pieces
 
-`lunafold runner helper script|path|service --name <container> [--poweroff yes|no|wakes:<card>]` prints each file for
-the installer. The name follows the installer's rule for `--name`; `--poweroff` defaults to `no`.
+`lunafold runner helper script|path|service --name <container> [--poweroff yes|no|wakes:<card>] [--restart yes|no]`
+prints each file for the installer. The name follows the installer's rule for `--name`; both options default to `no`.
 
 | Piece | Path, owner, mode |
 |---|---|
@@ -394,9 +415,9 @@ script takes only what root wrote, so a folder that stands open by mistake lets 
 ### 6.3 A request and its answer
 
 - The runner writes `<verb> <unix seconds> <id> <when>` to a temporary file in the folder and renames it to `request`,
-  one at a time. `verb` is `check` or `poweroff`, and `id` is 1 to 40 characters of `[A-Za-z0-9_-]`. `when` says what
-  may keep the host on: `idle`, anything else that runs there; `any` (the owner asked), only what might keep it from
-  starting again. A `check` says what a `poweroff` with the same `when` would meet.
+  one at a time. `verb` is `check`, `poweroff` or `restart`, and `id` is 1 to 40 characters of `[A-Za-z0-9_-]`. `when`
+  says what may keep the host on: `idle`, anything else that runs there; `any` (the owner asked), only what might keep
+  it from starting again. A `check` says what a `poweroff` with the same `when` would meet.
 - The script moves whatever is at the path out of the folder and then reads it: only a regular file that root owns and
   that is not a link. It ignores a line that breaks the format or comes from the future.
 - It acts on a request only in the first `hostAnswerMs` less 2 s, and looks at the age again right before it powers off.
@@ -406,6 +427,8 @@ script takes only what root wrote, so a folder that stands open by mistake lets 
 - It writes its one line outside the folder and renames it to `result`: `idle <id>`, `busy <id> <reasons>`,
   `refused <id>` (not allowed on this host), or `off <id>`, and then it powers off with `systemctl poweroff`. An answer
   that cannot be left there powers nothing off. The runner takes only the answer to its own id.
+- `restart` answers `restarting <id>` in place of `off <id>`, and then runs `systemctl reboot`. Everything else is as
+  for `poweroff`, but `wake_off` holds no restart back: no packet has to start the server.
 - `poweroff ... idle` on a busy host answers `busy` and powers nothing off. `poweroff ... any` looks only at the last
   two reasons below, and at its own age.
 
@@ -419,6 +442,35 @@ script takes only what root wrote, so a folder that stands open by mistake lets 
 | `check_failed` | a check failed, printed no number or took too long, so the host counts as busy |
 | `shutdown_lock` | a program holds systemd's shutdown lock, as apt does while it installs: a host cut off there may not start again |
 | `wake_off` | under `wakes:<card>`, the card is not armed: `ethtool` has no `g` in `Wake-on`, or without `ethtool` the kernel's `device/power/wakeup` is not `enabled`. The setting can go back at a boot, and then no packet would start the server |
+
+### 6.4 The host piece `10-power.sh`
+
+The helper gets onto the host with the piece `deploy/host/10-power.sh` (machine.md §6.9), which root runs at each
+install and update:
+
+- `before`: `docker.service` and `containerd.service` are enabled when they are disabled, so that Docker starts with the
+  server (§1.5); one that the owner masked stays so. Then `runner facts --env` out of the new image (§1); the three
+  files of §6.2 for this host, each written beside its place and renamed; `systemctl daemon-reload` and `enable --now`
+  of the path unit. It prints the volume of the control folder and three lines: `env LUNAFOLD_HOST_FACTS=<value>`,
+  `env LUNAFOLD_HOST_POWEROFF=<value>` and, on a host with `comesBack`, `env LUNAFOLD_HOST_RESTART=yes`. Without
+  systemd, or when a file or a unit could not be put there, it takes back what it did and prints
+  `env LUNAFOLD_HOST_FACTS=<value>` and `env LUNAFOLD_HOST_POWEROFF=no`: the server then has its plan and no helper.
+- At home, and only with the option `--at-home`, it arms the network card for the magic packet, now with `ethtool` and
+  for each later boot with a `.link` file for systemd-udevd, `/etc/systemd/network/00-lunafold-<name>.link`. A card gets
+  only one such file. So the piece takes over the settings of the one that applies to the card now
+  (`udevadm test-builtin net_setup_link`), puts the card's MAC address in the place of its match, with `Type=ether`,
+  which leaves out a VLAN or a bridge with the same address, and adds `WakeOnLan=magic`: without the old `NamePolicy=`
+  the card would have another name after the next boot and the server no network. The piece leaves no file, and the card
+  is armed until the next boot only, when it cannot read the old one, when settings of that one stand in a folder beside
+  it (`.link.d`) or hold a password, and when `udevadm` says afterwards that the new file does not apply or gives the
+  card another name. `ethtool` comes after `udevadm`, which can set the card by the old file once more, and the facts
+  are read again after both, so that `wake` is what holds now. A card that cannot wake the server is told to the owner,
+  once.
+- `remove`: the units off and gone, the script, the `.link` file and the control folder. It leaves the host's own
+  setting of the card as it is. Docker goes on starting with the server, since something else of the owner's may count
+  on that by now; the piece says so when it had switched that on.
+
+Run again it gives the same result, and a piece that was cut off in the middle is put right by the next run.
 
 ## 7. Wake-on-LAN
 
@@ -448,8 +500,8 @@ there.
 
 ### 8.1 Its rights, and how it is made
 
-A laptop makes the key with the provider's own tool and the owner's own sign-in (§5.3), when the owner adds the
-machine, and sends it to the router (§8.5). It keeps no copy, and the secret is never an argument, in a log or in a
+A laptop makes the key with the provider's own tool and the owner's own sign-in (§5.3), after the owner's yes (§8.6),
+and sends it to the router (§8.5). It keeps no copy, and the secret is never an argument, in a log or in a
 file.
 
 **AWS:** an IAM user `lunafold-<device id>` with one access key and this one inline policy, `lunafold-start-stop`:
@@ -502,7 +554,8 @@ the router refuses a key with `409 start_key_unavailable`.
 
 The router forgets a key with `DELETE` (§8.5), with the machine's device, when the machine is enrolled again (it can be
 another server then), and at a recovery (auth.md §6), since whoever had the router may have had its keys. That deletes
-the router's copy only. At the provider a laptop with the owner's sign-in deletes the key (`startkey.Remove`).
+the router's copy only. The router then keeps a mark with the machine's id and the plan's hash, and a laptop with the
+owner's sign-in deletes the key at the provider (`startkey.Remove`, §8.6).
 
 ### 8.3 What the router calls
 
@@ -564,7 +617,7 @@ checked every day.
 
 | Route | Auth | Request | Response |
 |---|---|---|---|
-| `PUT /v1/devices/{id}/start-key` | admin | `StartKeyRequest` | `200 StartKeyStatus` after the first check: `ready` or `checking`; `422 start_key_refused` (`details`: PowerError), and nothing is stored; `422 invalid_request` for a field that breaks its pattern; `409 start_key_unavailable`; `404 not_found`: no such machine device |
+| `PUT /v1/devices/{id}/start-key` | admin; a laptop with a permit (§8.6) | `StartKeyRequest` | `200 StartKeyStatus` after the first check: `ready` or `checking`; `422 start_key_refused` (`details`: PowerError), and nothing is stored; `422 invalid_request` for a field that breaks its pattern; `409 start_key_unavailable`; `403 forbidden`: a laptop without a permit for exactly this; `404 not_found`: no such machine device |
 | `GET /v1/devices/{id}/start-key` | owner, laptop | | `200 StartKeyStatus` (`state: "none"` without a key) |
 | `DELETE /v1/devices/{id}/start-key` | owner (web: step-up) | | `204`, also without a key; `403 step_up_required`. Without the key a server that is off stays off until a laptop is on |
 
@@ -573,12 +626,54 @@ checked every day.
   removed, a recovery), and `409 invalid_state` with `state: "start_key_changed"` when the key was removed or a newer
   one sent.
 - `StartKeyRequest` = `{ "provider": "aws"|"azure", "id", "region"?, "account"?, "tenant"?, "keyId", "secret",
-  "endsAt"? }`. `id` as in the plan. AWS: `region`, `account`, and the access key id and secret access key; `region` is
-  one of the standard regions, `^(af|ap|ca|eu|il|me|mx|sa|us)-[a-z]+-[0-9]{1,2}$`. Azure: `tenant` and `endsAt`, and
-  the client id and client secret.
+  "endsAt"?, "orderId"? }`. `id` as in the plan. AWS: `region`, `account`, and the access key id and secret access key;
+  `region` is one of the standard regions, `^(af|ap|ca|eu|il|me|mx|sa|us)-[a-z]+-[0-9]{1,2}$`. Azure: `tenant` and
+  `endsAt`, and the client id and client secret. `orderId` names the permit; an admin's token needs none.
 - `StartKeyStatus` = `{ "state": "none"|"checking"|"ready"|"failed", "provider"?, "id"?, "addedAt"?, "checkedAt"?,
-  "endsAt"?, "error"?: PowerError }`, never the key or its id. `error` is the last failed check.
+  "endsAt"?, "error"?: PowerError, "orderId"? }`, never the key or its id. `error` is the last failed check. `orderId`
+  is that of the request that brought the key. A laptop whose `PUT` got no answer reads it: with its own `orderId` there
+  the router has the key, and the laptop keeps it at the provider; with another one, or none, it takes its key away
+  again. It asks every `startKeyRetryMs` for up to `powerCommandTimeoutMs`, since the router may still check the key.
+  When the router says nothing in all that time, or the computer goes to sleep, nobody knows, and the laptop deletes
+  neither the new key nor the old one: the router has one of them, nobody holds the other's secret, and the next key
+  takes both places.
 - Adding and removing a key raise `security_event` (`start_key_added`, `start_key_removed`, with `deviceId`).
+
+### 8.6 The owner's yes
+
+The card of a server offers the key ("Start it with your computers off, too") when the server has a plan at AWS or
+Azure, the router has its secret and no working key, and a laptop that has adopted the server is awake. One yes is
+enough: on the card, with an unlock, or in the terminal, where the command that adds a server asks for it.
+
+`POST /v1/machines/{id}/start-key` `{}` (web: step-up; an admin's token) → `202`. The router then picks one laptop, the
+one that asked or the first awake one that has adopted the plan, and stores a **permit** before it sends `machine.key`
+with `make`: this laptop, this machine, this plan's hash, this order id, until `startKeyTapMs` from now. The laptop
+makes the key (§8.1) and puts it with its own device token and the order id.
+
+- A `PUT` with a laptop's token passes only with a permit that fits in all four, and whose plan names the server that
+  the request names. The `PUT` that stores a key uses the permit up; a refused key leaves it for the time that is left.
+  A machine's token never passes.
+- `409 start_key_unavailable`: no Worker secret, or no key exists for this provider. `409 invalid_state` with
+  `state: "no_laptop"`: no laptop that has adopted the server is awake. A second yes while a permit stands gives `202`
+  and changes nothing.
+- `machine.key_result` ends the order. `ok` says that the router has the key and that no older one is left at the
+  provider. Another class without a stored key is the card's `keyError`, and the card offers the key again. After a
+  stored key it says that an older one can still be there: the new key works, and the mark of §8.2 stands beside it. The
+  same holds for a permit that ran out without an answer (`timeout`).
+- A laptop whose daemon ended in the middle of the order answers `timeout`. The router knows by the used permit whether
+  it has the key.
+- A yes while a laptop still deletes a key goes to that laptop, which does one after the other.
+
+**Renewal.** From `startKeyRenewMs` before `endsAt` on, and while a mark stands beside a working key, the router gives
+the permit itself, to an awake laptop that has adopted the server, at most once a day. The first yes covers it: the new
+key has the same rights on the same server. One that fails is no `keyError`: the key that works goes on.
+
+**A key that the router forgot** leaves the mark of §8.2. The next awake laptop that has adopted the server gets
+`machine.key` with `remove` and deletes the key at the provider. `ok` and `not_found` take the mark away, and so does
+the `ok` of a new key, since making one deletes the old ones itself; an admin's `PUT`, after which nobody says more,
+takes it away at once. No `remove` is sent while the router has a key or a permit for the machine: it would delete the
+new one. A machine that the owner removed keeps its mark, and the laptop its plan, until the key is gone; only then the
+router names it in `removed` (§10.1).
 
 ## 9. Sources
 
@@ -654,3 +749,297 @@ Read on 2026-12-21 and 22.
   [an AMD card's use](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/amd/pm/amdgpu_pm.c),
   [a clock that stands still in a sleep](https://pkg.go.dev/time#hdr-Monotonic_Clocks),
   [Local Network permission](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
+
+## 10. Orders
+
+The router decides what happens to a server and in which order. It knows no address and no command: it names a machine
+and a plan's hash, and whoever gets the order builds the command (§5.2). Everything here is one step of one of the two
+sequences of §11 and §12. **Nothing in Lunafold starts or stops a server by itself:** each sequence begins with the
+owner's Start, Stop or Restart, on a page or in a terminal. A message to a session of a stopped server waits; it starts
+the server only with the button that says so.
+
+### 10.1 What each side reports
+
+| Who | Where | What |
+|---|---|---|
+| server | `device.status`, `power`: PowerReport | the provider; its plan with the hash, or why it has none (§4); whether the helper may power off and restart this host (§6.1); programs that run (§11.5) |
+| laptop | `device.status`, `powers`: PowerAdopted[] | which plans it has adopted |
+| router | `machine.plans` to each laptop: `servers`: PowerServer[], `removed`?: device ids | the servers with a plan, all of them each time; and the machines in this laptop's `powers` that the owner removed, once no key of theirs is left (§8.6) |
+
+`machine.plans` goes out after a laptop's `hello`, when a server with a plan changes, when the owner removes a machine,
+and after `machine.key_result`.
+
+The router keeps the last report of a server: a server that is off cannot say what it is. A report with another hash
+replaces it. So a laptop that adopted the old plan counts no more, a start key for the other server does nothing
+(§8.3), and the server is not stopped with an old yes.
+
+### 10.2 An order for a laptop
+
+`machine.power` carries a PowerOrder: `{ "orderId", "machineId", "action": "read"|"start"|"stop", "planHash",
+"eraseOK"?, "notAfter" }`. `machine.power_result` answers it: `{ "orderId", "result": PowerResult }`.
+
+- **An order id runs once.** It is `pwr_` and a ULID. The laptop writes the id into
+  `~/.lunafold/state/power-orders.json` (0600) before it begins and the result when it has one, and keeps both for
+  `powerOrderKeptMs`. The same id again gets the same result, and `timeout` when the laptop's daemon ended in between:
+  nobody knows then what the provider did, and the router reads (§12.2).
+- **`notAfter` is by the router's clock,** `powerOrderTtlMs` after the order was written. The laptop knows that clock
+  from `welcome.serverTime`, against its own wall clock as it was before its `hello` left. It never takes the time from
+  the order's own envelope: a message can lie in a socket while the computer sleeps. After `notAfter` nothing begins,
+  and the answer is `timeout`.
+- The laptop checks the plan's hash against its own file, and never takes a plan from an order. Rules 7 to 10 of §5.3
+  hold for each order.
+- Before the computer sleeps, the daemon ends a command that runs. It answers `timeout`, or says so after it woke. For
+  `sleepFlushBudgetMs` after that no order begins: it is `timeout` too. Nobody says when a sleep was called off, so the
+  time ends it.
+- An order without an answer counts as `timeout` once `notAfter`, `powerCommandTimeoutMs` and `powerReadTimeoutMs` have
+  passed.
+
+### 10.3 An order for the server
+
+`device.poweroff` carries an OffOrder: `{ "orderId", "step": "save"|"off"|"restart"|"back", "leftOK"?, "endPrograms"?,
+"notAfter"? }`. `device.poweroff_state` answers it with an OffState: `{ "orderId", "step", "state", "left"?,
+"programs"?, "reasons"? }`. All steps of one stop carry the same order id.
+
+| Step | What the server does | `state` |
+|---|---|---|
+| `save` | looks for programs (§11.5), then ends its sessions, for at most `revokeDeadlineMs`, then saves everything (§11.3) | `busy` with `programs`: they run, nobody agreed to end them, and nothing was ended; `saving` with what is left, at most every `powerProgressMinMs` and at least every `powerSaveStallMs`; then `saved`, with the programs that run by then, or `stalled` |
+| `off` | asks the helper for `poweroff ... any` (§6.3) | `off`, `busy`, `no_helper`, `refused`, `late`, or `not_saved` |
+| `restart` | asks the helper for `restart ... any` | `restarting`, and the others of `off` |
+| `back` | stops saving and takes work again; for another order than the one that runs it does nothing | none |
+
+- A step again with the same order id does nothing twice: the server says again how far it is. A `save` with another
+  `leftOK` or `endPrograms` begins anew.
+- **`off` and `restart` run only when this process of the runner said `saved` for the same order,** at most
+  `powerSaveStallMs` ago. Else the answer is `not_saved` and the router saves again. So nothing powers a server off
+  after a runner that started anew in between, after `back`, or after a time in which a program can have written more.
+- `busy` with `shutdown_lock` alone is no end, and the server does not tell it: it asks the helper again every
+  `powerLockRetryMs` until `notAfter`, then it says `late`. Any other `busy`, `no_helper` and `refused` are the end of
+  this way.
+
+## 11. A stop
+
+### 11.1 The states
+
+The router keeps one record for each server, and stores each change before the message that follows from it leaves. A
+router that starts anew goes on from the record: what it had sent goes out again with the same order id. The record
+moves only by the events of this table.
+
+| State | Event | Then |
+|---|---|---|
+| `on`, `not_stopped`, with the server connected | Stop | `stopping`, step `reply`. No session gets a lease for this server from here on |
+| `not_started`, `not_stopped`, without a connection | Stop, when the server ran nothing of the owner's since it was off (§12.2) | `stopping`, step `going_off` by a laptop or the key; `off` at once when surely nothing started it |
+| `stopping`, `reply` | no reply runs any more, or the owner said now | `device.poweroff` `save`; step `saving` |
+| `stopping`, `saving` | `busy` with programs | `not_stopped`, which names them; `save` again when the owner agreed to their end since that order left |
+| `stopping`, `saving` | `saved` | with programs that the owner did not agree to end: `not_stopped`, which names them. Else step `going_off` by the first way (§11.2) |
+| `stopping`, `saving` | `stalled` | `not_stopped`, with the files that are left (§11.3) |
+| `stopping`, `reply` or `saving` | Start | `on` |
+| `stopping`, `reply` or `saving` | no connection, or no word while it saves, for `powerOffWaitMs` | `not_stopped`, `unreachable` |
+| `stopping`, `reply` or `saving` | `hello` | the same step goes out again |
+| `stopping`, `going_off` | `not_saved` | step `saving` again, until `powerOffWaitMs` after the first `going_off`; then `not_stopped`, `timeout` |
+| `stopping`, `going_off` | this way surely failed | the next way; without one `not_stopped` with its class |
+| `stopping`, `going_off` | a provider's `busy`, and no other way is left | the same way again after `powerReadEveryMs`: the provider did nothing yet |
+| `stopping`, `going_off` | it is off (§11.4) | `off` |
+| `stopping`, `going_off` | not off after `powerOffWaitMs`, and no order that can still arrive | `not_stopped`, `timeout` |
+| `stopping`, `going_off` | Start | kept as `next`; a Stop takes it back. It begins when the server is `off`, and falls away with `not_stopped` |
+| `not_stopped`, `timeout` | the late `off`, `ok` or `already` of this stop | `stopping`, step `going_off` again: it goes off after all |
+| `off`, by the server's own helper | a read that says that it runs (§11.4) | `not_stopped`, `timeout`: its shutdown hangs |
+| `stopping` in `going_off`, `off`, `not_stopped` | `hello` with another boot id | `on`: somebody started it |
+| `off` | `hello` with the same boot id | `not_stopped`: it did not go off |
+| any | the owner removes the server | the record is deleted |
+
+- **A running reply is waited for as long as it takes.** One that waits for the owner's answer runs too, and the card
+  names its session. Now (`now`) cuts the replies: `save` goes out at once, the server ends its sessions within
+  `revokeDeadlineMs`, and everything is saved all the same.
+- Stop again while it stops changes nothing but what the owner agrees to: `now`, `eraseOK`, `endPrograms` and `loseLeft`
+  add up. A Start that takes a Stop back takes back what he agreed to with it.
+- Every way to `on` or `not_stopped` sends `back`. The server takes work again, and its sessions go on.
+- A server that is not connected cannot save, so it is not stopped: `409 invalid_state`. The exception is the second row
+  of the table.
+- `hello.bootId` is the kernel's boot id. A runner that starts anew says the same one; a host that was off says another.
+  From a server that sends none, `hello` after `off` counts as another boot.
+
+### 11.2 The ways
+
+A stop tries these in their order, each once, and only the ones there are:
+
+1. **helper**: the server's own, where `power.off` says so (§6.1);
+2. **computer**: an awake laptop that has adopted the plan; not at home, where a packet can only start a server;
+3. **key**: the start key.
+
+- A stop that a laptop asked for with its own token goes only to the helper and to that laptop. Once the owner asks for
+  the same on a page, every way counts. What a laptop agrees to joins the stop that he asked for on a page: it adopted
+  the server with his sign-in at the provider, and could stop it without the router.
+- With `localDisks` other than `no` the owner agrees to the erase first (`eraseOK`); else `409 would_erase`, and nothing
+  begins. The order for the laptop or the key carries that yes.
+- After a `timeout` too the next way is tried: a server that is stopped twice is stopped.
+- When no way is left but a laptop that sleeps, the stop waits for it until the end of the step. An order for a stop
+  never begins after that end: it could hit a server that works again.
+- There is a stop only for a server that can be started again: with a laptop that has adopted it, awake or not, or with
+  a start key that works.
+
+### 11.3 Saving
+
+**A server never goes off before it said that everything is with the router.** It ends its sessions first, so nothing of
+an agent writes any more. Then it takes rounds: every synced folder, and the agents' conversations and settings, are
+read and uploaded, and a round that finds new changes is followed by another one. So is a round that was cut short
+because files changed while they went up. While something writes all the time (a log, a database), the last round is one
+that began `powerSaveStallMs` or more after the first one ended: what came during a long upload still gets its look.
+Then the last whole version of a file that this stop sent counts as saved, and a file of which none got through is left.
+
+Files are left, too, when an upload was refused twice in a row, or when no byte got through for `powerSaveStallMs`.
+While the router does not answer at all, the server goes on trying for `powerOffWaitMs`. A file that goes up only after
+the owner did something is left at once and holds up nothing: a secret stands in it, its name or its size does not sync,
+or the server may not read it. `left` has their number and size, the first `powerLeftNamesMax` names as
+`<folder>/<path>`, and a digest over all of them: the SHA-256 of one line `<folder>`, NUL, `<path>`, newline for each,
+sorted by bytes. A folder that nobody could look through is one file whose name ends in `/` (`demo/`), before all others
+in both. What is in it is not known, so a yes to it covers everything in it. What happens then depends on the disks:
+
+- **They survive a stop** (`localDisks: "no"`): the router sends `leftOK: "any"` with `save`. The server says `saved`
+  with `left`, the stop goes on, and the card says how many files wait on the server. They are uploaded after its next
+  start.
+- **They do not, or nobody knows:** the server says `stalled` and the stop ends as `not_stopped`, class `would_erase`,
+  with the files. Only a new Stop whose `loseLeft` is exactly this digest goes on without them. One file more is another
+  digest, and asks again.
+
+What the owner left out of the sync (sync.md) is not counted. On a server whose disks a stop erases, `eraseOK` says yes
+to that.
+
+### 11.4 Going off
+
+`off` in the record always needs that the server's connection is closed: one that talks to the router is not off,
+whatever anybody says of it. Besides that somebody has to say that it goes off.
+
+- **The server's own helper** (`off`): then it is `off` at once. Its host can still hang in its shutdown. So the state
+  is read once more after `powerOffWaitMs`, or when the next laptop wakes after that, and `not_stopped` says that it
+  runs.
+- **A laptop or the key** (`ok` or `already`): that comes while the server still goes down, and can be Azure's billed
+  stop. The router has the state read every `powerReadEveryMs`, first by another laptop than the one that stopped it,
+  at Azure also with the key, and `off` waits for the read `stopped`. Azure's `stopped_billed` is not off: the stop goes
+  out again. Where nobody can read, the word is enough.
+- After `powerOffWaitMs`, with an order that arrived or can have arrived, the server is `off` unless the last read said
+  that it runs, starts, or is stopped and billed. The closed connection of a server that said no `hello` since its start
+  shows nothing, so that one needs the word.
+- `off` and `restart` carry `notAfter`, `powerOffWaitMs` after the step began.
+
+### 11.5 Programs that an agent started
+
+A session that ends takes its own programs with it. What an agent started to go on by itself (a training run, a server)
+is a program: a process of the user `luna` that outlived what started it, or that left the process session of its agent.
+Of a program and its children only the program counts, and a shell has the name of what it runs. What began in a reply
+that still runs belongs to the reply. `gpg-agent`, `dirmngr` and `dbus-daemon` do not count: they start again when
+something needs them. The server reports the ones that run longest, at most `powerProgramsMax`, by their own name and
+start, never their arguments: those can hold a secret.
+
+- `POST .../stop` without `endPrograms` for a server that reports some gives `409 machine_busy` with `programs`.
+- The server looks before it ends anything, since the end of a session can end them too, and again when it has saved.
+  Programs that nobody agreed to end stop the stop. `endPrograms` covers all of them, also one that began after the
+  question.
+
+## 12. A start and a restart
+
+### 12.1 The ways
+
+1. **computer**: an awake laptop that has adopted the plan. At home it sends the packet (§7), and it has to be on the
+   server's own network: `unreachable` leads to the next laptop;
+2. **key**: the start key, at AWS and Azure.
+
+A start that a laptop asked for with its own token runs on that laptop alone. Without a way that works right now the
+answer is `409 invalid_state` with `state: "no_way"`, and the card says that a computer has to be awake.
+
+### 12.2 The order
+
+| State | Event | Then |
+|---|---|---|
+| `off`, `not_started`, or `on` or `not_stopped` and not connected | Start | `starting` by the first way |
+| `starting` | `ok` | waits for the server, and has the state read after `powerOffWaitMs`: `stopped` means that it went off again, and leads to the next way |
+| `starting` | `already` | waits for the server, and has the state read every `powerReadEveryMs`: it can still be on its way down, and after `stopped` the start goes out again |
+| `starting` | a provider's `busy` | it did nothing yet: the same way again after a read `stopped`, and without a reader after `powerReadEveryMs` |
+| `starting` | this way surely failed | the next way; without one `not_started` with its class and the provider's words |
+| `starting` | `timeout`, `unreachable` after the command began, or no answer | nobody knows. The router has the state read; only `stopped` leads to the next way, and `hello` ends it as always |
+| `starting` | `hello` with another boot id than before the stop | `on`. The waiting sessions go on (modes.md §8) |
+| `starting` | `hello` with the boot id of before | it did not go off, or not yet: it stays `starting` for at most `powerOffWaitMs`, then it is `on`; a restart is `not_stopped`, `timeout` |
+| `starting` | no `hello` for `powerStartMaxMs` | `not_started`: the provider's last word, else `timeout` |
+| `not_started` | `hello` | `on` |
+| `starting` | Stop | kept as `next`; a Start takes it back. After `hello` it is a stop like any other |
+
+**One order at a time.** Two taps start a server once: a Start while it starts changes nothing. After an answer that
+nobody knows, no second start leaves before a read: at a server that costs by the hour, two starts may be one too many.
+
+**A Stop before the server is there.** It ran nothing of the owner's when it was off before this start, or when a start
+answered `ok`. Then there is nothing to save, and once the start's answer is there the stop goes to `going_off` by a
+laptop or the key; `would_erase` holds. A `hello` in that moment makes the next way save first. A server that only lost
+its connection can hold work: there the Stop waits for the `hello`, and without one it ends as `not_stopped`,
+`unreachable`.
+
+**A start that did not end well can run all the same.** After `ok`, `timeout` or `unreachable` the server may be on and
+cost money without a word to the router. So `not_started` then has a Stop, by the rule above, and a page says "It may be
+running". After a read `stopped` nothing runs.
+
+### 12.3 A restart
+
+Save, then the helper's `restart`. It is for a server with `comesBack`, with or without a plan. A restart erases no
+disk, so files that stall wait there (`leftOK: "any"`) and nothing asks about an erase. The record is `stopping` and
+then `starting`, both with `restarting`. Another boot id is `on`. There is no other way than the helper: a stop and a
+start through the provider could end without a server (`no_capacity`).
+
+## 13. Who adopts a server
+
+A laptop adopts a plan (§5.1) by itself when it can show, with what it knows itself, that the plan names the server that
+the owner added:
+
+- **It reached the server itself.** Setup keeps the address that this computer used (`own.host` in
+  `~/.lunafold/setup-state.json`). The laptop looks its name up itself, for an alias of the ssh configuration the host
+  name that `ssh -G` gives, and one of the public addresses that the provider shows for the server is one of these.
+- **The tag is there already** (§5.1).
+- **At home,** the server's card answers on the laptop's own network (§7, `yes`).
+
+It looks when `machine.plans` brings a plan that it has not adopted, and again after `powerAdoptRetryMs` when the last
+look ended in `not_signed_in`, `no_tool`, `unreachable`, `timeout`, `not_adopted` or `not_tagged`: the owner can sign in
+or install the tool, and another laptop of his can write the tag. It says nothing about any of this: the owner has asked
+for nothing yet.
+
+In every other case the owner decides, once, on this laptop: `lunafold start <name>` and `lunafold stop <name>` show the
+name that the server has at the provider, with its id and its place, and ask. No page and no message of the router can
+answer this question or bring an address into it: with a router in the wrong hands it is the only wall in front of the
+owner's other servers.
+
+`machine.plans` without a machine deletes nothing. Only `removed` does (§10.1): from then on the laptop runs nothing for
+that machine, and takes its tags off in the background, again after `powerAdoptRetryMs` while that fails (§5.1). With
+this word a router in the wrong hands can take servers away from a laptop, and never give it one.
+
+## 14. Routes and what a page sees
+
+| Route | Auth | Request | Response |
+|---|---|---|---|
+| `POST /v1/machines/{id}/stop` | owner; a laptop that has adopted the server | `PowerStopRequest` | `202 MachineStatus`; `409 would_erase`; `409 machine_busy` with `programs`; `409 invalid_state`: not connected, or with `state: "no_way"` no way that works right now; `409 machine_always_on`: no plan, or no way to stop it or to start it again |
+| `POST /v1/machines/{id}/start` | owner (web: step-up); a laptop that has adopted the server | `{}` | `202 MachineStatus`; `403 step_up_required`; `409 invalid_state` with `state: "no_way"`; `409 machine_always_on` |
+| `POST /v1/machines/{id}/restart` | owner | `PowerStopRequest` | `202 MachineStatus`; `409 machine_busy`; `409 machine_always_on`: no helper that may |
+| `POST /v1/machines/{id}/start-key` | owner (web: step-up), admin | `{}` | §8.6 |
+
+- `PowerStopRequest` = `{ "now"?: true, "eraseOK"?: true, "endPrograms"?: true, "loseLeft"?: "<digest>" }`.
+- `/v1/machine/stop` and `/v1/machine/start` do the same for the one server, and `409 invalid_state` when there are
+  more. `force` of `MachineStopRequest` counts as `now` and `endPrograms`.
+- A Start needs an unlock, since it costs money. A Stop needs none: it saves first, and a Start brings all back. A Start
+  that only takes back a stop needs none either.
+- A machine's own token starts and stops nothing.
+
+**`MachineStatus.power`** is a MachinePower: `{ "state": "on"|"stopping"|"off"|"starting"|"not_started"|"not_stopped",
+"since", "step"?: "reply"|"saving"|"going_off", "restarting"?, "next"?, "waitsFor"?: [session id], "left"?: PowerLeft,
+"can": { "start", "stop", "restart" }, "by": [PowerWay], "asleep"?, "provider", "noPlan"?, "erases"?, "programs"?,
+"result"?: PowerError, "key": StartKeyState, "keyOffer"?, "keyError"? }`.
+
+- `can` and `by` say what works right now: `by` lists the ways of a stop while the server is on, else those of a start.
+  `can.stop` also holds in `not_started` and `not_stopped` without a connection, when the server may run (§12.2).
+  `asleep`: laptops have adopted the server and none of them is awake, so more would work with one.
+- `left` stays with `off` when files wait on the server's disk, until its next `hello`.
+
+The older fields follow, for a page that does not know `power`:
+
+| `power.state` | `state` | `alwaysOn` |
+|---|---|---|
+| `on` | as before: `ready`, `starting` or `offline` | `false` only when a way to stop the server and a way to start it again exist; a laptop that sleeps counts |
+| `stopping` | `stopping` | the same |
+| `off` | `stopped` | the same |
+| `starting` | `starting` | the same |
+| `not_started` | `failed` | the same |
+| `not_stopped` | as `on` | the same |

@@ -38,16 +38,13 @@ func TestTablesAreTheContracts(t *testing.T) {
 				words[i] = fields[provider]
 			case "--format=F":
 				words[i] = "--format=" + fields[provider]
-			}
-			for _, m := range []string{"=M", ":M"} {
-				if before, ok := strings.CutSuffix(w, m); ok {
-					words[i] = before + m[:1] + "{M}"
-				}
+			default:
+				words[i] = regexp.MustCompile(`([=:])([MH])\b`).ReplaceAllString(w, "${1}{${2}}")
 			}
 		}
 		return strings.Join(words, " ")
 	}
-	columns := [][]contract.PowerAction{{contract.PowerRead, contract.PowerStart, contract.PowerStop}, {tagServer, listSignIns}}
+	columns := [][]contract.PowerAction{{contract.PowerRead, contract.PowerStart, contract.PowerStop}, {tagServer, untagServer, listSignIns}}
 	table, seen, words := -1, 0, map[string]map[string]string{}
 	var names []string
 	for line := range strings.Lines(text) {
@@ -86,7 +83,7 @@ func TestTablesAreTheContracts(t *testing.T) {
 			}
 		}
 	}
-	if seen != 25 || len(words) != 5 {
+	if seen != 30 || len(words) != 5 {
 		t.Fatalf("%d commands, states of %d providers", seen, len(words))
 	}
 	for name, p := range map[string]contract.HostProvider{"AWS": "aws", "Google Cloud": "gcp", "Azure (`VM ...`)": "azure", "Hetzner": "hetzner", "DigitalOcean": "digitalocean"} {

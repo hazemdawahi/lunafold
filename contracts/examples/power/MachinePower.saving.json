@@ -1,0 +1,20 @@
+{
+  "state": "stopping",
+  "since": 1797431405000,
+  "can": {
+    "start": true,
+    "stop": true,
+    "restart": false
+  },
+  "by": [
+    "helper",
+    "computer"
+  ],
+  "provider": "hetzner",
+  "key": "none",
+  "step": "saving",
+  "left": {
+    "files": 312,
+    "bytes": 48234496
+  }
+}

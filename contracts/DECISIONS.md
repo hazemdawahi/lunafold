@@ -4584,6 +4584,72 @@ with npm 6 to 11, pnpm 7 to 12, yarn 1.22 and 3.0 to 4.19, bun 1.5, uv 0.14, poe
   docs.astral.sh/uv/concepts/python-versions; docs.npmjs.com "semver"; docs.docker.com "Dockerfile reference" (`FROM`);
   devguide.python.org/versions.
 
+## 76. The order of a stop and a start (2026-12-23)
+
+The pieces of §53 get their order: who decides, who does it, and what has to be true before a server goes off. Nothing
+is switched on: install.sh, the router's connections and the pages do not use it yet, and an own machine stays always
+on. What each part does is in power.md §10 to §14, §6.4 and §8.6, and machine.md §6.9.
+
+- **D-754 The router keeps one record for each server, and it moves only by events.** A stop is reply, saving, going
+  off, off; a start is starting, on (power.md §11, §12). Each change is stored before the message that follows from it
+  leaves, every message carries an order id that runs once, and an order that nobody answered is `timeout`, after which
+  the router reads before it does anything else. Every wait has an end that the owner sees: `not_stopped` or
+  `not_started`, with the reason. A stop is taken back until the server goes off; after that a Start waits its turn.
+  Every sequence begins with the owner. A server is called off only when its connection is closed and its own helper or
+  a read at the provider says so, not on the word of whoever stopped it. One that may run and cost money has a Stop,
+  also after a start that did not end well. Why: messages get lost, come twice and come late, a router is ended at any
+  moment, and here a mistake costs money or work. One table can be tested whole; flags in several places cannot. Cost: a
+  start whose answer is lost waits for a read before the next way is tried, up to some minutes; a stop through the
+  provider shows as such until the read says `stopped`; and a host that hangs in its shutdown shows as off until the
+  read after `powerOffWaitMs`, with every laptop asleep until one wakes. Extends D-519. Source: power.md §10.2, §11.1,
+  §11.4, §12.2; the durable storage of the router
+  ([alarms and storage](https://developers.cloudflare.com/durable-objects/api/storage-api/)).
+- **D-755 A server never goes off before it said that everything is with the router.** The router waits for the running
+  replies. Then the server does the rest as one step, in this order: it looks for programs that an agent left running,
+  ends its sessions, and saves. It looks first because the end of a session can end such a program. Only the process
+  that said `saved` powers its host off for that order, within `powerSaveStallMs`. What is not with the router is named:
+  also a file that changed faster than it went up, one that waits for the owner, and a folder that nobody could look
+  through. Files wait on a disk that stays. Where a stop erases the disks the stop ends, and goes on only with a yes for
+  exactly these files, given by a digest. Programs need a yes too. Why: the owner agreed to a stop, not to the loss of
+  an hour of work. Cost: a reply that runs all night keeps the server on all night, unless the owner says now; of a log
+  that never rests the last whole version counts; a process that an agent keeps in a process session of its own counts
+  as a program, so a stop can ask once too often; a server without a connection cannot be stopped from Lunafold when it
+  can hold work; and Docker's folder of a server with `comesBack` survives a stop anyway, so the question for exactly
+  these files is a second wall that is rarely needed. Source: power.md §1.5, §10.3, §11.3 to §11.5;
+  [instance store](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instance-store-lifetime.html);
+  [setsid(2)](https://man7.org/linux/man-pages/man2/setsid.2.html).
+- **D-756 A laptop adopts a server by what it knows itself, and one yes makes a start key.** Extends D-512 and corrects
+  power.md §5.1: the address that a server connects to the router from is no proof, because only the router says it. The
+  proofs are the address that this laptop itself used, the tag that another laptop of the owner's wrote, and the owner's
+  answer in the terminal, which no page can give. A server that is made like another one can have its tags too, so at
+  AWS, Google and Azure a second tag says which server the first one is for. A machine that the owner removed is
+  forgotten on every laptop: nothing runs for it any more, and its tags come off. The yes for a start key is one tap
+  with an unlock: it lets one laptop put one key for one server once, within `startKeyTapMs`, with its own token, so no
+  admin's token is needed on it. A key that the router forgot, or that a new one replaced, is deleted at the provider by
+  an awake laptop, and is done only when that laptop said so. Why: the router must be able to do no more than stop and
+  start what the owner added, even in the wrong hands. Cost: a server that was added with the printed line, or that has
+  only a private address, asks once in the terminal; an address that the provider gave to another server of the same
+  owner since would count as a proof for that one; a router in the wrong hands could name once more the server that this
+  laptop added last, also after the owner removed it, since its address is still the proof; a laptop without a proof
+  reads the server once an hour; and a key that was forgotten while no laptop wakes stays at the provider, and can start
+  and stop that one server. Source: power.md §5.1, §8.6, §13; [launch more like
+  this](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/launch-more-like-this.html), which copies the tags.
+- **D-757 What only the host can do is a piece in the image, and the installer has one hook for all.** machine.md §6.9.
+  A piece runs as root before and after the container starts and answers with lines of a few exact forms: a setting, one
+  volume, a graphics card, a capability. install.sh does nothing else for it, and a piece that fails, hangs or talks
+  too much never ends an install. The forms and names that a graphics card and admin rights will need are in the list
+  already. What root does follows from root's own files alone: the options are kept where only root can write, and a
+  container that is made again without install.sh gets its environment and its labels from the one that it replaces. The
+  first piece puts the helper of D-515 there with a new verb, `restart`, which any host with `comesBack` allows, and has
+  Docker start with the server. Why: three features need root on the host, and each change of install.sh is a risk for
+  every install. Cost: an update has to start `docker cp` and a few scripts, some seconds; a user with Docker and
+  without `sudo` gets no helper; after an uninstall Docker still starts with the server, which the piece says; and the
+  list of forms is a promise that later versions keep. Source: machine.md §6.9, power.md §6.4;
+  [docker container cp](https://docs.docker.com/reference/cli/docker/container/cp/),
+  [docker container run](https://docs.docker.com/reference/cli/docker/container/run/) (`--env-file`, `--label-file`),
+  [systemd.link](https://www.freedesktop.org/software/systemd/man/latest/systemd.link.html) (only the first matching
+  file applies).
+
 ## 81. First copies: what goes up, and without which values (2026-12-23)
 
 - **D-812 An old conversation goes up without what looks like a key.** `ReplaceKeys` (one line of a transcript) and

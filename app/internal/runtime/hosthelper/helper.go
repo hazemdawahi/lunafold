@@ -1,5 +1,5 @@
 // Package hosthelper is the helper on an own machine's host (power.md §6): the three files the installer writes there,
-// and how the runner asks it from its container. Nothing asks it yet.
+// and how the runner asks it from its container. Only package hoststop asks it, and nothing uses that yet.
 package hosthelper
 
 import (
@@ -38,8 +38,9 @@ var (
 var containerName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 // File returns one piece of the helper for the container called name: "script", "path" or "service" (power.md §6.2).
-// poweroff is HostFacts.PowerOffInside: "no", "yes" or "wakes:<card>". The script keeps it, and no request can change it.
-func File(kind, name, poweroff string) (string, error) {
+// poweroff is HostFacts.PowerOffInside: "no", "yes" or "wakes:<card>"; restart says whether the helper may restart this
+// host. The script keeps both, and no request can change them.
+func File(kind, name, poweroff string, restart bool) (string, error) {
 	text := map[string]string{"script": script, "path": pathUnit, "service": serviceUnit}[kind]
 	if text == "" {
 		return "", fmt.Errorf("unknown piece %q of the helper: script, path or service", kind)
@@ -51,9 +52,14 @@ func File(kind, name, poweroff string) (string, error) {
 	if poweroff != "no" && poweroff != "yes" && !(wakes && contract.FieldCardName.Valid(card)) {
 		return "", fmt.Errorf("invalid rule %q for the power-off: no, yes or wakes:<card>", poweroff)
 	}
+	allowRestart := "no"
+	if restart {
+		allowRestart = "yes"
+	}
 	return strings.NewReplacer(
 		"@NAME@", name,
 		"@POWEROFF@", poweroff,
+		"@RESTART@", allowRestart,
 		"@MAX_AGE_S@", strconv.Itoa(maxAgeS),
 		"@ANSWER_S@", strconv.Itoa(contract.HostAnswerMs/1000),
 		"@BUSY_LOAD_HUNDREDTHS@", strconv.Itoa(contract.HostBusyLoadHundredths),
@@ -61,8 +67,8 @@ func File(kind, name, poweroff string) (string, error) {
 	).Replace(text), nil
 }
 
-// Answer is what the helper said (power.md §6.3). Word is "idle", "busy" for these Reasons, "refused", or "off": the
-// host goes down now.
+// Answer is what the helper said (power.md §6.3). Word is "idle", "busy" for these Reasons, "refused", "off": the
+// host goes down now, or "restarting": it goes down and starts again.
 type Answer struct {
 	Word    string
 	Reasons []string
@@ -74,8 +80,8 @@ var ErrNoHelper = errors.New("no helper on this host")
 // asking lets one request through at a time: the folder has room for one.
 var asking = make(chan struct{}, 1)
 
-// Ask puts a request into the control folder dir and waits for the answer. verb is "check" or "poweroff"; when is what
-// may keep the host on: "idle", anything else that runs there, or "any", only what might keep it from starting again.
+// Ask puts a request into the control folder dir and waits for the answer. verb is "check", "poweroff" or "restart"; when is
+// what may keep the host on: "idle", anything else that runs there, or "any", only what might keep it from starting again.
 // When ctx ends first, the request is taken back, and nothing happens. One that the helper has already cannot be: its
 // answer is waited for all the same, because the host may be going down.
 func Ask(ctx context.Context, dir, verb, when string) (Answer, error) {

@@ -484,6 +484,27 @@ func TestMakeBesideAnother(t *testing.T) {
 	}
 }
 
+// An old key that cannot be deleted is an error beside a new key that works, and the next one takes it away.
+func TestMakeLeavesAnOldKey(t *testing.T) {
+	ctx := context.Background()
+	for provider, words := range map[string]string{"aws": "iam delete-access-key", "azure": "ad app delete"} {
+		p, a := plan(t, provider), &account{t: t, disks: map[string]string{}}
+		for i, want := range []struct {
+			fails map[string]error
+			class contract.PowerClass
+			keys  int
+		}{{nil, "", 1}, {map[string]error{words: said(contract.PowerNotAllowed, "AccessDenied")}, contract.PowerNotAllowed, 2}, {nil, "", 1}} {
+			a.fails = want.fails
+			given := 0
+			now := func() time.Time { return clock().Add(time.Duration(i) * time.Millisecond) }
+			err := quick(a, p).make(ctx, now, func(context.Context, contract.StartKeyRequest) error { given++; return nil })
+			if classOf(err) != want.class || given != 1 || len(a.keys)+len(a.apps) != want.keys {
+				t.Errorf("%s, key %d: %v, given %d times, left %s", provider, i+1, err, given, a.left())
+			}
+		}
+	}
+}
+
 // Where a key would need more rights, or the provider cannot limit it, none is made and nothing is changed.
 func TestNoStartKey(t *testing.T) {
 	aws, china := plan(t, "aws"), plan(t, "aws")

@@ -145,6 +145,10 @@ type engine struct {
 	paused     string
 	appliedCh  chan struct{}
 	st         statusData
+	// unsent are the files that the router does not have, by path (Syncer.Unsent). looked: a scan has looked at
+	// everything since the last Flush began.
+	unsent map[string]contract.UnsentFile
+	looked bool
 	// While a retry round runs (retryRound): retryCut ends it, retryWaits ends the Storage client's
 	// waits between the failed attempts of an operation in it. pulled: the running round got past
 	// its pull, which read the feed up to pulledTo.
@@ -161,7 +165,7 @@ func newEngine(s *Syncer, ns, root string) *engine {
 		gitWait: map[string]time.Time{}, refetch: map[string]bool{}, urgent: map[string]bool{}, urgentLater: map[string]bool{},
 		noSpace: map[string]bool{}, former: map[string]formerRecord{}, dirtyFormer: map[string]bool{}, packed: map[string]packedFile{},
 		wakeCh: make(chan struct{}, 1), done: make(chan struct{}), dirty: map[string]bool{}, wentAt: map[string]time.Time{}, settledLosses: map[lossKey]bool{},
-		appliedCh: make(chan struct{}), volumes: mountsBelow}
+		appliedCh: make(chan struct{}), unsent: map[string]contract.UnsentFile{}, volumes: mountsBelow}
 	e.st.warnings = map[string]contract.Warning{}
 	e.upRules = &ruleView{e: e, own: true}
 	e.downRules = &ruleView{e: e}
@@ -934,6 +938,9 @@ func (e *engine) checkActive() error {
 // flush scans everything now, pulls, commits every pending change (those at or under a first path
 // in the first commits) and returns the last commit seq (else the applied seq).
 func (e *engine) flush(ctx context.Context, first []string) (int64, error) {
+	e.mu.Lock()
+	e.looked, e.st.whole = false, false
+	e.mu.Unlock()
 	if err := e.checkActive(); err != nil {
 		return 0, err
 	}

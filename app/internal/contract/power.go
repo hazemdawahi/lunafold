@@ -16,6 +16,10 @@ import (
 // PowerTag is the tag key a server carries at its provider; the value is the machine's device id (power.md §5.1).
 const PowerTag = "lunafold"
 
+// PowerServerTag is the key of a second tag at the providers that give the copy of a server its tags too. Its value names
+// the server that the first one is for: PowerPlan.ServerTag.
+const PowerServerTag = "lunafold-server"
+
 // HostProvider says where a machine's host runs (power.json HostProvider).
 type HostProvider string
 
@@ -440,6 +444,9 @@ func (p PowerPlan) Hash() string {
 	return SHA256Hex(raw)
 }
 
+// ServerTag is the value of PowerServerTag for the plan's server: as much of the hash as fits into a label at Google.
+func (p PowerPlan) ServerTag() string { return p.Hash()[:32] }
+
 // NoPlan says why Lunafold neither stops nor starts a machine (power.md §4); "" when it has a plan.
 type NoPlan string
 
@@ -515,6 +522,8 @@ type StartKeyRequest struct {
 	Secret string `json:"secret"`
 	// EndsAt is when Azure's client secret stops working.
 	EndsAt *int64 `json:"endsAt,omitzero"`
+	// OrderID is the KeyOrder that this key answers; a laptop's own token needs it (power.md §8.6).
+	OrderID string `json:"orderId,omitempty"`
 }
 
 // StartKeyState (power.json StartKeyState).
@@ -537,4 +546,220 @@ type StartKeyStatus struct {
 	EndsAt    *int64        `json:"endsAt,omitzero"`
 	// Error is the last failed check.
 	Error *PowerError `json:"error,omitzero"`
+	// OrderID is the KeyOrder that brought this key: the laptop that made it knows it by this (power.md §8.6).
+	OrderID string `json:"orderId,omitempty"`
+}
+
+// IDPrefixPowerOrder starts the id of one start, stop, restart or key order, which runs once (power.md §10.2).
+const IDPrefixPowerOrder = "pwr_"
+
+// PowerWay is a way to stop or start a server (power.md §11.2, §12.1).
+type PowerWay string
+
+const (
+	PowerByHelper   PowerWay = "helper"
+	PowerByComputer PowerWay = "computer"
+	PowerByKey      PowerWay = "key"
+)
+
+// PowerProgram is a program that an agent started and that belongs to no running session (power.md §11.5): its own name,
+// never its arguments.
+type PowerProgram struct {
+	Name  string `json:"name"`
+	Since int64  `json:"since"`
+}
+
+// PowerLeft is what is not with the router yet (power.md §11.3). Names and Digest come once it cannot go there.
+type PowerLeft struct {
+	Files int64 `json:"files"`
+	Bytes int64 `json:"bytes"`
+	// Names are the first ones, each with its folder's name in front. One that ends in "/" is a folder: nobody knows
+	// which files of it.
+	Names []string `json:"names,omitempty"`
+	// Digest names all of them, also those that Names leaves out.
+	Digest string `json:"digest,omitempty"`
+}
+
+// PowerReport is a server's part of device.status (power.md §10.1): Plan with PlanHash, or NoPlan.
+type PowerReport struct {
+	Provider HostProvider `json:"provider"`
+	Plan     *PowerPlan   `json:"plan,omitzero"`
+	PlanHash string       `json:"planHash,omitempty"`
+	NoPlan   NoPlan       `json:"noPlan,omitempty"`
+	// Off and Restart: what the helper on the host may do (power.md §6.1).
+	Off      bool           `json:"off,omitempty"`
+	Restart  bool           `json:"restart,omitempty"`
+	Programs []PowerProgram `json:"programs,omitempty"`
+}
+
+// PowerAdopted is one server that a laptop has adopted, in its device.status (power.md §10.1, §13).
+type PowerAdopted struct {
+	MachineID string `json:"machineId"`
+	PlanHash  string `json:"planHash"`
+}
+
+// PowerServer is one server of machine.plans, for a laptop that may adopt it (power.md §10.1, §13).
+type PowerServer struct {
+	Name string    `json:"name"`
+	Plan PowerPlan `json:"plan"`
+}
+
+// PowerOrder is machine.power: one read, start or stop for one laptop (power.md §10.2).
+type PowerOrder struct {
+	OrderID   string      `json:"orderId"`
+	MachineID string      `json:"machineId"`
+	Action    PowerAction `json:"action"`
+	PlanHash  string      `json:"planHash"`
+	// EraseOK is the owner's yes to a stop that erases local disks.
+	EraseOK bool `json:"eraseOK,omitempty"`
+	// NotAfter is by the router's clock; nothing begins after it.
+	NotAfter int64 `json:"notAfter"`
+}
+
+// PowerOrderResult is machine.power_result.
+type PowerOrderResult struct {
+	OrderID string      `json:"orderId"`
+	Result  PowerResult `json:"result"`
+}
+
+// KeyAction is what a KeyOrder does.
+type KeyAction string
+
+const (
+	KeyMake   KeyAction = "make"
+	KeyRemove KeyAction = "remove"
+)
+
+// KeyOrder is machine.key: make a server's start key and put it, or delete it at the provider (power.md §8.6).
+type KeyOrder struct {
+	OrderID   string    `json:"orderId"`
+	MachineID string    `json:"machineId"`
+	PlanHash  string    `json:"planHash"`
+	Action    KeyAction `json:"action"`
+	NotAfter  int64     `json:"notAfter"`
+}
+
+// KeyOrderResult is machine.key_result.
+type KeyOrderResult struct {
+	OrderID   string     `json:"orderId"`
+	MachineID string     `json:"machineId"`
+	Action    KeyAction  `json:"action"`
+	Class     PowerClass `json:"class"`
+	Message   string     `json:"message"`
+}
+
+// OffStep is one step of a stop, as the server sees it (power.md §10.3).
+type OffStep string
+
+const (
+	OffSave    OffStep = "save"
+	OffOff     OffStep = "off"
+	OffRestart OffStep = "restart"
+	// OffBack: the stop is taken back.
+	OffBack OffStep = "back"
+)
+
+// LeftAny is the OffOrder.LeftOK of a server whose disks survive a stop: files that stall wait there.
+const LeftAny = "any"
+
+// OffOrder is device.poweroff (power.md §10.3).
+type OffOrder struct {
+	OrderID string  `json:"orderId"`
+	Step    OffStep `json:"step"`
+	// LeftOK, with OffSave: files may stay behind when they stall. LeftAny, or exactly those of this PowerLeft.Digest.
+	LeftOK string `json:"leftOK,omitempty"`
+	// EndPrograms, with OffSave, is the owner's yes to the end of what an agent started.
+	EndPrograms bool `json:"endPrograms,omitempty"`
+	// NotAfter, with OffOff and OffRestart, is by the router's clock: the helper is asked nothing after it.
+	NotAfter *int64 `json:"notAfter,omitzero"`
+}
+
+// OffWord is how far the server is with an OffOrder (power.md §10.3).
+type OffWord string
+
+const (
+	OffSaving     OffWord = "saving"
+	OffSaved      OffWord = "saved"
+	OffStalled    OffWord = "stalled"
+	OffNotSaved   OffWord = "not_saved"
+	OffBusy       OffWord = "busy"
+	OffGoing      OffWord = "off"
+	OffRestarting OffWord = "restarting"
+	OffNoHelper   OffWord = "no_helper"
+	OffRefused    OffWord = "refused"
+	OffLate       OffWord = "late"
+)
+
+// OffState is device.poweroff_state (power.md §10.3).
+type OffState struct {
+	OrderID string  `json:"orderId"`
+	Step    OffStep `json:"step"`
+	State   OffWord `json:"state"`
+	// Left comes with OffSaving and OffStalled, and with OffSaved when something stays behind.
+	Left *PowerLeft `json:"left,omitzero"`
+	// Programs come with OffBusy when nobody agreed to end them, and with OffSaved when some run by then.
+	Programs []PowerProgram `json:"programs,omitempty"`
+	// Reasons are the helper's words for OffBusy (power.md §6.3).
+	Reasons []string `json:"reasons,omitempty"`
+}
+
+// PowerStopRequest is the body of POST /v1/machines/{id}/stop (power.md §14).
+type PowerStopRequest struct {
+	// Now cuts the replies that run.
+	Now bool `json:"now,omitempty"`
+	// EraseOK is a yes to the end of what is on its local disks, EndPrograms to the end of what an agent started, and
+	// LoseLeft to the loss of exactly the files of this PowerLeft.Digest.
+	EraseOK     bool   `json:"eraseOK,omitempty"`
+	EndPrograms bool   `json:"endPrograms,omitempty"`
+	LoseLeft    string `json:"loseLeft,omitempty"`
+}
+
+// MachinePowerState (power.json MachinePower.state).
+type MachinePowerState string
+
+const (
+	MachinePowerOn         MachinePowerState = "on"
+	MachinePowerStopping   MachinePowerState = "stopping"
+	MachinePowerOff        MachinePowerState = "off"
+	MachinePowerStarting   MachinePowerState = "starting"
+	MachinePowerNotStarted MachinePowerState = "not_started"
+	MachinePowerNotStopped MachinePowerState = "not_stopped"
+)
+
+// MachineCan says what works right now.
+type MachineCan struct {
+	Start   bool `json:"start"`
+	Stop    bool `json:"stop"`
+	Restart bool `json:"restart"`
+}
+
+// MachinePower is MachineStatus.power: a server's power as the router sees it (power.md §14).
+type MachinePower struct {
+	State MachinePowerState `json:"state"`
+	Since int64             `json:"since"`
+	// Step is "reply", "saving" or "going_off", while it stops.
+	Step string `json:"step,omitempty"`
+	// Restarting: this stop or start is a restart.
+	Restarting bool `json:"restarting,omitempty"`
+	// Next was asked too late to change what goes on; it runs when that has ended.
+	Next PowerAction `json:"next,omitempty"`
+	// WaitsFor are the sessions whose reply it waits for.
+	WaitsFor []string   `json:"waitsFor,omitempty"`
+	Left     *PowerLeft `json:"left,omitzero"`
+	Can      MachineCan `json:"can"`
+	// By holds the ways that work right now, in their order; never null.
+	By []PowerWay `json:"by"`
+	// Asleep: a laptop that could do it is asleep or away.
+	Asleep   bool         `json:"asleep,omitempty"`
+	Provider HostProvider `json:"provider"`
+	NoPlan   NoPlan       `json:"noPlan,omitempty"`
+	// Erases: a stop erases local disks, or may; empty: it does not.
+	Erases   LocalDisks     `json:"erases,omitempty"`
+	Programs []PowerProgram `json:"programs,omitempty"`
+	// Result is why the last order did not end as asked.
+	Result *PowerError   `json:"result,omitzero"`
+	Key    StartKeyState `json:"key"`
+	// KeyOffer: one tap makes the start key now (power.md §8.6).
+	KeyOffer bool        `json:"keyOffer,omitempty"`
+	KeyError *PowerError `json:"keyError,omitzero"`
 }

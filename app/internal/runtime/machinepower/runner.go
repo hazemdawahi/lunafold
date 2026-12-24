@@ -117,7 +117,8 @@ func (r *Runner) search(ctx context.Context, p contract.PowerPlan, tool string) 
 // Proof is what shows that a plan's server is the one that the owner means (power.md §5.1). The plan's ids come from the
 // server itself, and one that somebody took over, or that was made from an image, can name another server of his.
 type Proof struct {
-	// Seen are the addresses that the owner reached it at, or that it connects from.
+	// Seen are the public addresses at which this computer itself reached it. The one that it connects to the router from
+	// is none: only the router says that one.
 	Seen []netip.Addr
 	// Name is the server's name at the provider (View.Name), once the owner said that it is this one.
 	Name string
@@ -126,9 +127,11 @@ type Proof struct {
 }
 
 // Adopt tags the plan's server as this machine's, reads the tag back and keeps the plan. From then on Do runs commands
-// for it. Without a proof nothing is changed: PowerNotAdopted has the server's name in its words, to ask the owner about,
-// and PowerNotTagged the machine that it belongs to. At home this computer has to be on the server's own network, since a
-// rented server can look like one at home.
+// for it. The tag of this very machine is a proof too, from another computer of the owner's, unless it was made for another
+// server, whose copy this one is (copiesTags), or this computer keeps another plan for the machine. Without a proof nothing
+// is changed: PowerNotAdopted has the server's name in its words, to ask the owner about, and PowerNotTagged the machine
+// that it belongs to. At home this computer has to be on the server's own network, since a rented server can look like one
+// at home.
 func (r *Runner) Adopt(ctx context.Context, p contract.PowerPlan, s SignIn, proof Proof) error {
 	if err := p.Check(); err != nil {
 		return contract.PowerError{Class: contract.PowerFailed, Message: err.Error()}
@@ -138,8 +141,11 @@ func (r *Runner) Adopt(ctx context.Context, p contract.PowerPlan, s SignIn, proo
 		return err
 	}
 	defer release()
+	if slices.Contains(r.Forgotten(), p.MachineID) {
+		return contract.PowerError{Class: contract.PowerNotAdopted, Message: "the owner removed this machine"}
+	}
 	keep := func() error {
-		return r.change(func(machines map[string]entry) { machines[p.MachineID] = entry{p, s} })
+		return r.change(func(machines map[string]entry) { machines[p.MachineID] = entry{Plan: p, SignIn: s} })
 	}
 	if p.Provider == contract.HostHome {
 		if !r.o.SeenAtHome(*p.Card) {
@@ -148,12 +154,15 @@ func (r *Runner) Adopt(ctx context.Context, p contract.PowerPlan, s SignIn, proo
 		return keep()
 	}
 	v, err := r.read(ctx, p, s)
+	kept := r.Known()[p.MachineID]
+	tagged := v.Tag == p.MachineID && (kept == "" || kept == p.Hash()) &&
+		(v.Server == p.ServerTag() || !slices.Contains(copiesTags, p.Provider))
 	switch {
 	case err != nil:
 		return err
 	case v.Tag != "" && v.Tag != p.MachineID && v.Tag != proof.Gone:
 		return contract.PowerError{Class: contract.PowerNotTagged, Message: "the server belongs to the machine " + v.Tag}
-	case !SameServer(v, proof.Seen) && v.Name != proof.Name:
+	case !tagged && !SameServer(v, proof.Seen) && v.Name != proof.Name:
 		return contract.PowerError{Class: contract.PowerNotAdopted, Message: "nothing shows that " + v.Name + " is this server"}
 	}
 	tag := func(s SignIn) error {
@@ -306,8 +315,9 @@ func (r *Runner) see(ctx context.Context, e entry) (s SignIn, v View, err error)
 	}
 	if err == nil && s != e.SignIn {
 		_ = r.change(func(machines map[string]entry) { // not kept: found again the next time
-			if _, ok := machines[e.Plan.MachineID]; ok {
-				machines[e.Plan.MachineID] = entry{e.Plan, s}
+			if kept, ok := machines[e.Plan.MachineID]; ok {
+				kept.SignIn = s
+				machines[e.Plan.MachineID] = kept
 			}
 		})
 	}

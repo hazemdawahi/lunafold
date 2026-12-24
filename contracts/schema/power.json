@@ -9,7 +9,18 @@
     { "$ref": "#/$defs/PowerProviders" },
     { "$ref": "#/$defs/PowerErrors" },
     { "$ref": "#/$defs/StartKeyRequest" },
-    { "$ref": "#/$defs/StartKeyStatus" }
+    { "$ref": "#/$defs/StartKeyStatus" },
+    { "$ref": "#/$defs/PowerReport" },
+    { "$ref": "#/$defs/PowerAdopted" },
+    { "$ref": "#/$defs/PowerServer" },
+    { "$ref": "#/$defs/PowerOrder" },
+    { "$ref": "#/$defs/PowerOrderResult" },
+    { "$ref": "#/$defs/KeyOrder" },
+    { "$ref": "#/$defs/KeyOrderResult" },
+    { "$ref": "#/$defs/OffOrder" },
+    { "$ref": "#/$defs/OffState" },
+    { "$ref": "#/$defs/PowerStopRequest" },
+    { "$ref": "#/$defs/MachinePower" }
   ],
   "$defs": {
     "HostProvider": { "enum": ["aws", "gcp", "azure", "hetzner", "digitalocean", "home", "other"] },
@@ -212,7 +223,8 @@
         "tenant": { "$ref": "#/$defs/Guid" },
         "keyId": { "description": "AWS: access key id; Azure: client id", "type": "string" },
         "secret": { "description": "AWS: secret access key; Azure: client secret", "type": "string" },
-        "endsAt": { "$ref": "common.json#/$defs/TimestampMs" }
+        "endsAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "orderId": { "description": "of the KeyOrder that this key answers; a laptop's own token needs it (power.md §8.6)", "$ref": "#/$defs/PowerOrderId" }
       },
       "oneOf": [
         {
@@ -243,11 +255,208 @@
         "addedAt": { "$ref": "common.json#/$defs/TimestampMs" },
         "checkedAt": { "$ref": "common.json#/$defs/TimestampMs" },
         "endsAt": { "description": "Azure: the client secret stops working", "$ref": "common.json#/$defs/TimestampMs" },
-        "error": { "description": "the last failed check", "$ref": "#/$defs/PowerError" }
+        "error": { "description": "the last failed check", "$ref": "#/$defs/PowerError" },
+        "orderId": { "description": "of the KeyOrder that brought this key: the laptop that made it knows it by this", "$ref": "#/$defs/PowerOrderId" }
       },
       "if": { "properties": { "state": { "const": "none" } } },
       "then": { "maxProperties": 1 },
       "else": { "required": ["provider", "id", "addedAt", "checkedAt"] },
+      "unevaluatedProperties": false
+    },
+
+    "PowerOrderId": { "description": "one start, stop, restart or key order; it runs once (power.md §10.2)", "type": "string", "pattern": "^pwr_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+    "NoPlan": { "description": "why a machine has no plan (power.md §4)", "enum": ["provider", "grouped", "system_disk", "no_return", "ids", "wifi", "wake"] },
+    "PowerWay": { "description": "how a server is stopped or started (power.md §11.2, §12.1)", "enum": ["helper", "computer", "key"] },
+    "PowerProgram": {
+      "description": "a program that an agent started and that belongs to no running session (power.md §11.5)",
+      "type": "object",
+      "required": ["name", "since"],
+      "properties": {
+        "name": { "description": "the program's own name, never its arguments", "type": "string", "pattern": "^[ -~]{1,64}$" },
+        "since": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "unevaluatedProperties": false
+    },
+    "PowerPrograms": { "description": "the ones that run longest, the oldest first", "type": "array", "minItems": 1, "maxItems": 20, "items": { "$ref": "#/$defs/PowerProgram" } },
+    "PowerLeft": {
+      "description": "what is not with the router yet; names and digest once it cannot go there (power.md §11.3)",
+      "type": "object",
+      "required": ["files", "bytes"],
+      "properties": {
+        "files": { "type": "integer", "minimum": 0 },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "names": { "description": "the first ones, each with its folder's name in front; one that ends in / is a folder of which nobody knows the files", "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 300, "pattern": "^[^\\u0000-\\u001f\\u007f]*$" } },
+        "digest": { "description": "names all of them, also those that names leaves out", "$ref": "common.json#/$defs/Sha256" }
+      },
+      "dependentRequired": { "names": ["digest"], "digest": ["names"] },
+      "unevaluatedProperties": false
+    },
+    "PowerReport": {
+      "description": "device.status of a server: its plan and what its host allows (power.md §10.1)",
+      "type": "object",
+      "required": ["provider"],
+      "properties": {
+        "provider": { "$ref": "#/$defs/HostProvider" },
+        "plan": { "$ref": "#/$defs/PowerPlan" },
+        "planHash": { "description": "PowerPlan.Hash", "$ref": "common.json#/$defs/Sha256" },
+        "noPlan": { "$ref": "#/$defs/NoPlan" },
+        "off": { "description": "the helper may power this host off (power.md §6.1)", "const": true },
+        "restart": { "description": "the helper may restart this host (power.md §6.1)", "const": true },
+        "programs": { "$ref": "#/$defs/PowerPrograms" }
+      },
+      "oneOf": [
+        { "required": ["plan", "planHash"], "properties": { "noPlan": false } },
+        { "required": ["noPlan"], "properties": { "plan": false, "planHash": false, "off": false } }
+      ],
+      "unevaluatedProperties": false
+    },
+    "PowerAdopted": {
+      "description": "device.status of a laptop: one server that it has adopted (power.md §10.1, §13)",
+      "type": "object",
+      "required": ["machineId", "planHash"],
+      "properties": { "machineId": { "$ref": "common.json#/$defs/DeviceId" }, "planHash": { "$ref": "common.json#/$defs/Sha256" } },
+      "unevaluatedProperties": false
+    },
+    "PowerServer": {
+      "description": "machine.plans: one server, for a laptop that may adopt it (power.md §10.1, §13)",
+      "type": "object",
+      "required": ["name", "plan"],
+      "properties": { "name": { "$ref": "common.json#/$defs/DeviceName" }, "plan": { "$ref": "#/$defs/PowerPlan" } },
+      "unevaluatedProperties": false
+    },
+    "PowerOrder": {
+      "description": "machine.power: one read, start or stop for one laptop (power.md §10.2)",
+      "type": "object",
+      "required": ["orderId", "machineId", "action", "planHash", "notAfter"],
+      "properties": {
+        "orderId": { "$ref": "#/$defs/PowerOrderId" },
+        "machineId": { "$ref": "common.json#/$defs/DeviceId" },
+        "action": { "$ref": "#/$defs/PowerAction" },
+        "planHash": { "$ref": "common.json#/$defs/Sha256" },
+        "eraseOK": { "description": "the owner's yes to a stop that erases local disks", "const": true },
+        "notAfter": { "description": "by the router's clock; nothing begins after it", "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "unevaluatedProperties": false
+    },
+    "PowerOrderResult": {
+      "description": "machine.power_result",
+      "type": "object",
+      "required": ["orderId", "result"],
+      "properties": { "orderId": { "$ref": "#/$defs/PowerOrderId" }, "result": { "$ref": "#/$defs/PowerResult" } },
+      "unevaluatedProperties": false
+    },
+    "KeyAction": { "enum": ["make", "remove"] },
+    "KeyOrder": {
+      "description": "machine.key: make a server's start key and put it, or delete it at the provider (power.md §8.6)",
+      "type": "object",
+      "required": ["orderId", "machineId", "planHash", "action", "notAfter"],
+      "properties": {
+        "orderId": { "$ref": "#/$defs/PowerOrderId" },
+        "machineId": { "$ref": "common.json#/$defs/DeviceId" },
+        "planHash": { "$ref": "common.json#/$defs/Sha256" },
+        "action": { "$ref": "#/$defs/KeyAction" },
+        "notAfter": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "unevaluatedProperties": false
+    },
+    "KeyOrderResult": {
+      "description": "machine.key_result",
+      "type": "object",
+      "required": ["orderId", "machineId", "action", "class", "message"],
+      "properties": {
+        "orderId": { "$ref": "#/$defs/PowerOrderId" },
+        "machineId": { "$ref": "common.json#/$defs/DeviceId" },
+        "action": { "$ref": "#/$defs/KeyAction" },
+        "class": { "$ref": "#/$defs/PowerClass" },
+        "message": { "description": "the provider's own words, without secrets; empty for ok", "type": "string", "maxLength": 300 }
+      },
+      "unevaluatedProperties": false
+    },
+    "OffStep": { "description": "back: the stop is taken back", "enum": ["save", "off", "restart", "back"] },
+    "OffOrder": {
+      "description": "device.poweroff: one step of a stop, for the server (power.md §10.3)",
+      "type": "object",
+      "required": ["orderId", "step"],
+      "properties": {
+        "orderId": { "$ref": "#/$defs/PowerOrderId" },
+        "step": { "$ref": "#/$defs/OffStep" },
+        "leftOK": {
+          "description": "save: files may stay behind when they stall: any, because they wait on its disk, or exactly those of this digest",
+          "anyOf": [ { "const": "any" }, { "$ref": "common.json#/$defs/Sha256" } ]
+        },
+        "endPrograms": { "description": "save: the owner's yes to the end of what an agent started", "const": true },
+        "notAfter": { "description": "by the router's clock; the helper is asked nothing after it", "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "if": { "properties": { "step": { "enum": ["off", "restart"] } } },
+      "then": { "required": ["notAfter"], "properties": { "leftOK": false, "endPrograms": false } },
+      "else": { "properties": { "notAfter": false } },
+      "unevaluatedProperties": false
+    },
+    "OffState": {
+      "description": "device.poweroff_state: how far the server is (power.md §10.3)",
+      "type": "object",
+      "required": ["orderId", "step", "state"],
+      "properties": {
+        "orderId": { "$ref": "#/$defs/PowerOrderId" },
+        "step": { "$ref": "#/$defs/OffStep" },
+        "state": { "enum": ["saving", "saved", "stalled", "not_saved", "busy", "off", "restarting", "no_helper", "refused", "late"] },
+        "left": { "description": "with saved: what stays behind, as leftOK allows", "$ref": "#/$defs/PowerLeft" },
+        "programs": { "description": "what the end of this server would end: with busy nobody agreed to it and nothing began, with saved they run by then", "$ref": "#/$defs/PowerPrograms" },
+        "reasons": { "description": "the helper's words (power.md §6.3)", "type": "array", "maxItems": 16, "items": { "type": "string", "pattern": "^[a-z_]{1,32}$" } }
+      },
+      "allOf": [
+        { "if": { "properties": { "state": { "enum": ["saving", "stalled"] } } }, "then": { "required": ["left"] } },
+        { "if": { "properties": { "state": { "enum": ["saving", "stalled", "saved"] } } }, "else": { "properties": { "left": false } } },
+        { "if": { "properties": { "state": { "const": "busy" }, "step": { "const": "save" } } }, "then": { "required": ["programs"] }, "else": { "if": { "properties": { "state": { "const": "saved" } } }, "else": { "properties": { "programs": false } } } },
+        { "if": { "properties": { "state": { "const": "busy" }, "step": { "enum": ["off", "restart"] } } }, "then": { "required": ["reasons"] }, "else": { "properties": { "reasons": false } } }
+      ],
+      "unevaluatedProperties": false
+    },
+    "PowerStopRequest": {
+      "description": "POST /v1/machines/{id}/stop (power.md §14)",
+      "type": "object",
+      "properties": {
+        "now": { "description": "cut the replies that run", "const": true },
+        "eraseOK": { "description": "yes to the end of what is on its local disks", "const": true },
+        "endPrograms": { "description": "yes to the end of what an agent started", "const": true },
+        "loseLeft": { "description": "yes to the loss of exactly the files of this digest", "$ref": "common.json#/$defs/Sha256" }
+      },
+      "unevaluatedProperties": false
+    },
+    "MachinePower": {
+      "description": "MachineStatus.power: a server's power as the router sees it (power.md §14)",
+      "type": "object",
+      "required": ["state", "since", "can", "by", "provider", "key"],
+      "properties": {
+        "state": { "enum": ["on", "stopping", "off", "starting", "not_started", "not_stopped"] },
+        "since": { "$ref": "common.json#/$defs/TimestampMs" },
+        "step": { "enum": ["reply", "saving", "going_off"] },
+        "restarting": { "description": "this stop or start is a restart", "const": true },
+        "next": { "description": "tapped too late to change what goes on; it runs when that has ended", "enum": ["start", "stop"] },
+        "waitsFor": { "description": "the sessions whose reply it waits for", "type": "array", "minItems": 1, "items": { "$ref": "common.json#/$defs/SessionId" } },
+        "left": { "$ref": "#/$defs/PowerLeft" },
+        "can": {
+          "description": "what works right now",
+          "type": "object",
+          "required": ["start", "stop", "restart"],
+          "properties": { "start": { "type": "boolean" }, "stop": { "type": "boolean" }, "restart": { "type": "boolean" } },
+          "unevaluatedProperties": false
+        },
+        "by": { "description": "the ways that work right now, in their order", "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/PowerWay" } },
+        "asleep": { "description": "a laptop that could do it is asleep or away", "const": true },
+        "provider": { "$ref": "#/$defs/HostProvider" },
+        "noPlan": { "$ref": "#/$defs/NoPlan" },
+        "erases": { "description": "a stop erases local disks, or may; absent: it does not", "enum": ["yes", "unknown"] },
+        "programs": { "$ref": "#/$defs/PowerPrograms" },
+        "result": { "description": "why the last order did not end as asked", "$ref": "#/$defs/PowerError" },
+        "key": { "$ref": "#/$defs/StartKeyState" },
+        "keyOffer": { "description": "one tap makes the start key now (power.md §8.6)", "const": true },
+        "keyError": { "description": "why the last try to make one failed", "$ref": "#/$defs/PowerError" }
+      },
+      "allOf": [
+        { "if": { "properties": { "state": { "const": "stopping" } } }, "then": { "required": ["step"] }, "else": { "properties": { "step": false, "waitsFor": false } } },
+        { "if": { "properties": { "state": { "enum": ["on", "stopping", "off", "starting"] } } }, "then": { "properties": { "result": false } } }
+      ],
       "unevaluatedProperties": false
     }
   }

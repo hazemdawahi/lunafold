@@ -1,0 +1,13 @@
+{
+  "state": "on",
+  "since": 1797431405000,
+  "can": {
+    "start": false,
+    "stop": false,
+    "restart": false
+  },
+  "by": [],
+  "provider": "other",
+  "noPlan": "provider",
+  "key": "none"
+}

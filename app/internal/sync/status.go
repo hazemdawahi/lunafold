@@ -23,6 +23,8 @@ type statusData struct {
 	lastSyncAt  int64
 	// noSpace: a remote version waits because the disk is full (Apply and WaitApplied fail fast).
 	noSpace bool
+	// whole: nothing that changed here is missing in unsent.
+	whole bool
 }
 
 // SpaceReport is the per-space status beyond contract.NamespaceSyncStatus: the daemon's
@@ -114,6 +116,7 @@ func (e *engine) publish() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.st.guards, e.st.reviews, e.st.pending = guards, reviews, pending
+	e.st.whole = e.looked && len(e.urgent) == 0
 	e.st.pendingUp, e.st.pendingDown = int64(len(e.pending)), pendingDown
 	if full := len(e.noSpace) > 0; full != e.st.noSpace {
 		e.st.noSpace = full

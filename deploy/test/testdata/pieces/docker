@@ -1,0 +1,84 @@
+#!/bin/sh
+# Docker with one container of Lunafold's (container/) and the short ones that the pieces make (containers/). The image
+# has the pieces of image/host, and its lunafold says what image/facts holds.
+t=${0%/bin/*}
+. "$t/bin/count"
+who=''
+if [ "${HOME:-}" = /root ]; then who='root '; fi
+printf '%sdocker %s\n' "$who" "$*" >> "$t/calls"
+fail() {
+  echo "$1" >&2
+  exit 1
+}
+if [ -z "$who${VIA_SUDO:-}" ] && [ -e "$t/docker-denied" ]; then
+  fail 'permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock'
+fi
+# FILE IMAGE ENV_FILE LABELS: Docker starts the container. With an empty file "refuse" it starts none that has a device or a
+# right, and with any other nothing at all.
+start() {
+  if [ -s "$t/refuse" ] || { [ -e "$t/refuse" ] && grep -Eq '^ +(devices|runtime|cap_add|security_opt):|^--(device|runtime|cap-add|security-opt)=' "$1"; }; then
+    mkdir -p "$t/container"
+    fail 'docker: Error response from daemon: could not select device driver'
+  fi
+  mkdir -p "$t/container"
+  cp "$1" "$t/container/made"
+  echo "$2" > "$t/container/image"
+  { cat "$3" && echo PATH=/image/bin; } | sort -u > "$t/container/env"
+  if [ -f "$4" ]; then cat "$4"; else echo "$4"; fi > "$t/container/labels"
+}
+case $1 in
+  info)
+    [ "$#" = 1 ] || if [ -n "$who" ] && [ -e "$t/other-docker" ]; then echo TWO; else echo ONE; fi
+    ;;
+  compose)
+    if [ "$2" != version ]; then
+      name=$(sed -n 's/^name: //p' "$5")
+      start "$5" "$(sed -n 's/^    image: //p' "$5")" "${5%/*}/machine.env" "com.docker.compose.project=$name"
+    fi
+    ;;
+  container)
+    [ -d "$t/container" ] || fail "Error response from daemon: No such container"
+    case $4 in
+      *'index .Config.Labels'*) sed -n 's/^com.docker.compose.project=//p' "$t/container/labels" ;;
+      *Labels*) cat "$t/container/labels" ;;
+      *Env*) cat "$t/container/env" ;;
+      *Image*) cat "$t/container/image" ;;
+    esac
+    ;;
+  run)
+    case " $* " in
+      *' runner facts '*)
+        [ ! -e "$t/facts-fail" ] || fail 'docker: no'
+        if [ -e "$t/armed" ]; then cat "$t/image/facts-armed"; else cat "$t/image/facts"; fi
+        ;;
+      *' runner helper '*)
+        [ ! -e "$t/helper-fail" ] || fail 'docker: no'
+        words=$*
+        echo "# ${words#*runner helper }"
+        ;;
+      *)
+        env_file='' labels='' last=''
+        for word in "$@"; do
+          case $last in --env-file) env_file=$word ;; --label-file) labels=$word ;; esac
+          last=$word
+        done
+        printf '%s\n' "$@" > "$t/words"
+        start "$t/words" "$last" "$env_file" "$labels"
+        ;;
+    esac
+    ;;
+  create)
+    mkdir -p "$t/containers/c$$"
+    echo "c$$"
+    ;;
+  cp)
+    [ -d "$t/image/host" ] || fail "Error response from daemon: Could not find the file /opt/lunafold/host in container ${2%%:*}"
+    cp -RPp "$t/image/host" "$3"
+    ;;
+  ps) ls "$t/containers" 2> /dev/null ;;
+  rm)
+    for word in "$@"; do last=$word; done
+    if [ -d "$t/containers/$last" ]; then rm -r "$t/containers/$last"; else rm -rf "$t/container"; fi
+    ;;
+esac
+exit 0

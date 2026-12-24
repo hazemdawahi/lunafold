@@ -105,6 +105,16 @@ type Storage interface {
 // Syncer (A1 implements; A3 uses), architecture.md §5.3
 // ---------------------------------------------------------------------------------------------
 
+// UnsentFile is one file of Syncer.Unsent. A path that ends in "/" is a folder of which nobody knows the files.
+type UnsentFile struct {
+	Path  string
+	Bytes int64
+	// Moving: it changed while it was read or sent, so the router has an older version of it, or none.
+	Moving bool
+	// Held: it does not go up by itself. The owner has to decide, or to change its name, its size or its rights.
+	Held bool
+}
+
 // LostLease is a session lease that this device lost while a turn ran under it (state.md §8.2).
 type LostLease struct {
 	SessionID string
@@ -139,6 +149,10 @@ type Syncer interface {
 	// copy by the latest Flush. Sorted; a path leaves the list once it is committed at its path.
 	// Feeds continuation.pendingPaths (handoff.md §2.1, §11 rule 8).
 	PendingPaths(ns string) []string
+	// Unsent are the files of ns on this disk that the router does not have, or not in this version, as of the last look
+	// and less what was committed since: what is lost when the disk goes away now (power.md §11.3). What the owner left
+	// out of the sync is not on the list. whole is false when the last Flush did not get as far as to look at everything.
+	Unsent(ns string) (files []UnsentFile, whole bool)
 	// WaitApplied returns once the local tree reflects at least seq (handoff.md §2.2 A2).
 	WaitApplied(ctx context.Context, ns string, seq int64) error
 	AppliedSeq(ns string) int64

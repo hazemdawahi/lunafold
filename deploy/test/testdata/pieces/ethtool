@@ -1,0 +1,5 @@
+#!/bin/sh
+t=${0%/bin/*}
+. "$t/bin/count"
+printf 'ethtool %s\n' "$*" >> "$t/calls"
+: > "$t/armed"

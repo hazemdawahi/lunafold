@@ -21,7 +21,7 @@ import (
 func TestFile(t *testing.T) {
 	for kind, lines := range map[string][]string{
 		"script": {
-			"name=lunafold-machine\n", "allow_poweroff=yes\n",
+			"name=lunafold-machine\n", "allow_poweroff=yes\n", "allow_restart=no\n",
 			fmt.Sprintf(`[ "$age" -le %d ]`, contract.HostAnswerMs/1000-2),
 			fmt.Sprintf("$((%d - 1)) \\\n    cpu_load ", contract.HostBusyLoadHundredths),
 			fmt.Sprintf(`numbers "$use" %d gpu_use `, contract.HostBusyGpuPercent),
@@ -31,7 +31,7 @@ func TestFile(t *testing.T) {
 		"service": {"ExecStart=/usr/local/sbin/lunafold-host-lunafold-machine\n", "StartLimitIntervalSec=0\n",
 			fmt.Sprintf("TimeoutSec=%d\n", contract.HostAnswerMs/1000)},
 	} {
-		text, err := File(kind, "lunafold-machine", "yes")
+		text, err := File(kind, "lunafold-machine", "yes", false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -45,7 +45,7 @@ func TestFile(t *testing.T) {
 		}
 	}
 	for _, rule := range []string{"no", "yes", "wakes:enp5s0"} {
-		if text, err := File("script", "box", rule); err != nil || strings.Count(text, "\nallow_poweroff=") != 1 || !strings.Contains(text, "\nallow_poweroff="+rule+"\n") {
+		if text, err := File("script", "box", rule, true); err != nil || strings.Count(text, "\nallow_poweroff=") != 1 || !strings.Contains(text, "\nallow_poweroff="+rule+"\nallow_restart=yes\n") {
 			t.Errorf("the rule %s: %v", rule, err)
 		}
 	}
@@ -57,16 +57,16 @@ func TestFile(t *testing.T) {
 
 func TestFileRefuses(t *testing.T) {
 	for _, name := range []string{"", "-x", "_x", "a b", "a/b", "../a", "a.b", "a'b", `a"b`, "a$b", "a@b", "a%b", "A", "a\n", "a\nb", "é"} {
-		if text, err := File("script", name, "yes"); err == nil || text != "" {
+		if text, err := File("script", name, "yes", true); err == nil || text != "" {
 			t.Errorf("the name %q was taken", name)
 		}
 	}
 	for _, rule := range []string{"", "YES", "yes\n", "wakes", "wakes:", "wakes:a b", "wakes:$(id)", "wakes:-h", "wakes:eth0;id", "wakes:../x"} {
-		if text, err := File("script", "box", rule); err == nil || text != "" {
+		if text, err := File("script", "box", rule, true); err == nil || text != "" {
 			t.Errorf("the rule %q was taken", rule)
 		}
 	}
-	if text, err := File("timer", "box", "yes"); err == nil || text != "" {
+	if text, err := File("timer", "box", "yes", true); err == nil || text != "" {
 		t.Error("an unknown piece was printed")
 	}
 }
@@ -75,7 +75,7 @@ func TestFileRefuses(t *testing.T) {
 // unanswered. stop ends it.
 func fakeHelper(t *testing.T, dir string, answer func(id string) string) (stop func()) {
 	t.Helper()
-	line := regexp.MustCompile(`^(?:check|poweroff) [0-9]+ ([A-Za-z0-9_-]{1,40}) (?:idle|any)\n$`)
+	line := regexp.MustCompile(`^(?:check|poweroff|restart) [0-9]+ ([A-Za-z0-9_-]{1,40}) (?:idle|any)\n$`)
 	quit, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)

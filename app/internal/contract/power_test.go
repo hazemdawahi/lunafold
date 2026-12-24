@@ -291,3 +291,14 @@ func TestClassifyPower(t *testing.T) {
 		}
 	}
 }
+
+// A report's hash is its plan's (power.md §10.1): whoever adopts and whoever orders compare it.
+func TestPowerReportHash(t *testing.T) {
+	for _, name := range []string{"PowerReport", "PowerReport.aws"} {
+		var r PowerReport
+		powerExample(t, name, &r)
+		if got := r.Plan.Hash(); got != r.PlanHash {
+			t.Errorf("%s: %s, the plan's hash is %s", name, r.PlanHash, got)
+		}
+	}
+}

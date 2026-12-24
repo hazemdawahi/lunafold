@@ -1,0 +1,20 @@
+{
+  "state": "not_started",
+  "since": 1797431405000,
+  "can": {
+    "start": true,
+    "stop": false,
+    "restart": false
+  },
+  "by": [
+    "computer",
+    "key"
+  ],
+  "provider": "aws",
+  "erases": "yes",
+  "key": "ready",
+  "result": {
+    "class": "no_capacity",
+    "message": "We currently do not have sufficient g4dn.xlarge capacity in this zone."
+  }
+}

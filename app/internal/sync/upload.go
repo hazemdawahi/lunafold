@@ -46,6 +46,7 @@ func (e *engine) scanAndUpload(ctx context.Context, full bool, dirty []string, k
 			}
 		}
 	}
+	e.noteUnsent(out, changes)
 	e.syncOwnerLocks(ctx, out)
 	back := e.takeBack(ctx, out)
 	if err = e.upload(ctx, changes, kind); err == nil {
@@ -139,6 +140,7 @@ type refusal struct {
 }
 
 func (e *engine) warnRefused(p, rule string) {
+	e.hold(p)
 	e.warn(contract.WarnInvalidName, p, "the router refused this path", map[string]any{"path": p, "rule": rule})
 }
 
@@ -150,6 +152,7 @@ func (e *engine) filter(changes []change, kind stepKind) (ready, waiting []chang
 	for _, c := range changes {
 		// A directory delete waits for the held deletes below it (dir_not_empty would restore them).
 		if e.heldByGuard(c.path) || (c.op == contract.OpDelete && e.guardHeldBelow(c.path)) {
+			e.hold(c.path)
 			waiting = append(waiting, c)
 			continue
 		}
@@ -179,10 +182,12 @@ func (e *engine) filter(changes []change, kind stepKind) (ready, waiting []chang
 				continue
 			}
 			if e.emptied(c) {
+				e.sent(c.path) // without text there is nothing to lose
 				continue
 			}
 		}
 		if c.op == contract.OpPut && c.kind == contract.EntryFile && !e.secretsOK(c) {
+			e.hold(c.path)
 			continue
 		}
 		ready = append(ready, c)
@@ -346,6 +351,7 @@ func (e *engine) plan(ready []change, guard bool) []commitGroup {
 		case c.op != contract.OpDelete && underAny(c.path, guarded),
 			c.op == contract.OpDelete && c.counted == 0 && aboveAny(c.path, guarded):
 			// Puts under a guarded delete, and directory deletes above one, wait for the decision.
+			e.hold(c.path)
 			e.pending = append(e.pending, c)
 		case e.flushFirst(c.path), len(e.first) > 0 && c.turn < 0:
 			first = append(first, c)
@@ -715,6 +721,7 @@ func (e *engine) committed(batch []change, res contract.CommitResult) {
 				}
 			}
 			e.setRec(c.path, r)
+			e.sent(c.path)
 		}
 		delete(e.meta.ConflictOf, c.path)
 		delete(e.refused, c.path)
@@ -1000,6 +1007,7 @@ func (e *engine) adoptEntry(c change, en *contract.Entry) {
 	}
 	r.setRemote(en)
 	e.setRec(c.path, r)
+	e.sent(c.path)
 	delete(e.meta.ConflictOf, c.path)
 	e.metaDirty = true
 }
@@ -1279,6 +1287,7 @@ func (e *engine) uploadBlobs(ctx context.Context, batch []change) ([]change, err
 		var rest []change
 		for _, c := range batch {
 			if bad[c.path] {
+				e.movedOn(c)
 				e.notify([]string{c.name}, false)
 				continue
 			}

@@ -1,0 +1,19 @@
+{
+  "state": "stopping",
+  "since": 1797431405000,
+  "can": {
+    "start": true,
+    "stop": true,
+    "restart": false
+  },
+  "by": [
+    "helper",
+    "computer"
+  ],
+  "provider": "hetzner",
+  "key": "none",
+  "step": "reply",
+  "waitsFor": [
+    "11111111-2222-4333-8444-555555555555"
+  ]
+}

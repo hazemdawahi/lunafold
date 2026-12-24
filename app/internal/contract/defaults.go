@@ -416,6 +416,24 @@ const (
 	StartKeyRetryMs        = 15000
 	StartKeySettleMs       = 900000
 	StartKeyAzureYears     = 1
+	// Added by the order of a stop and a start (power.md §10 to §14; DECISIONS.md §76).
+	PowerOrderTtlMs         = 60000
+	PowerOrderKeptMs        = 86400000
+	PowerSaveStallMs        = 60000
+	PowerOffWaitMs          = 300000
+	PowerStartMaxMs         = 900000
+	PowerReadEveryMs        = 15000
+	PowerProgressMinMs      = 2000
+	PowerLockRetryMs        = 5000
+	PowerLeftNamesMax       = 20
+	PowerProgramsMax        = 20
+	PowerAdoptRetryMs       = 3600000
+	StartKeyTapMs           = 600000
+	StartKeyRenewMs         = 2592000000
+	HostPieceTimeoutS       = 900
+	HostPieceOutputMaxBytes = 65536
+	HostPieceDockerTimeoutS = 120
+	HostPiecesMax           = 100
 	// Added by big files (DECISIONS.md §51).
 	DataMinBytes       = 67108864
 	DataPackMinFiles   = 1000
@@ -899,32 +917,49 @@ var Defaults = map[string]any{
 	"handoverResultMaxBytes":  int64(HandoverResultMaxBytes),
 	"handoverLineMaxBytes":    int64(HandoverLineMaxBytes),
 
-	"hostFactsTimeoutMs":     int64(HostFactsTimeoutMs),
-	"powerCommandTimeoutMs":  int64(PowerCommandTimeoutMs),
-	"powerReadTimeoutMs":     int64(PowerReadTimeoutMs),
-	"powerKillGraceMs":       int64(PowerKillGraceMs),
-	"powerOutputMaxBytes":    int64(PowerOutputMaxBytes),
-	"powerMessageMaxChars":   int64(PowerMessageMaxChars),
-	"powerSignInsMax":        int64(PowerSignInsMax),
-	"hostAnswerMs":           int64(HostAnswerMs),
-	"hostBusyLoadHundredths": int64(HostBusyLoadHundredths),
-	"hostBusyGpuPercent":     int64(HostBusyGpuPercent),
-	"wakePackets":            int64(WakePackets),
-	"wakePacketGapMs":        int64(WakePacketGapMs),
-	"startKeyCallTimeoutMs":  int64(StartKeyCallTimeoutMs),
-	"startKeyCheckMs":        int64(StartKeyCheckMs),
-	"startKeyRetryMs":        int64(StartKeyRetryMs),
-	"startKeySettleMs":       int64(StartKeySettleMs),
-	"startKeyAzureYears":     int64(StartKeyAzureYears),
-	"dataMinBytes":           int64(DataMinBytes),
-	"dataPackMinFiles":       int64(DataPackMinFiles),
-	"dataSettleMs":           int64(DataSettleMs),
-	"dataBatchBytes":         int64(DataBatchBytes),
-	"dataBatchPieces":        int64(DataBatchPieces),
-	"dataShortLivedMs":       int64(DataShortLivedMs),
-	"diskReservePercent":     int64(DiskReservePercent),
-	"dataPipeOpenMs":         int64(DataPipeOpenMs),
-	"dataPipeIdleMs":         int64(DataPipeIdleMs),
+	"hostFactsTimeoutMs":      int64(HostFactsTimeoutMs),
+	"powerCommandTimeoutMs":   int64(PowerCommandTimeoutMs),
+	"powerReadTimeoutMs":      int64(PowerReadTimeoutMs),
+	"powerKillGraceMs":        int64(PowerKillGraceMs),
+	"powerOutputMaxBytes":     int64(PowerOutputMaxBytes),
+	"powerMessageMaxChars":    int64(PowerMessageMaxChars),
+	"powerSignInsMax":         int64(PowerSignInsMax),
+	"hostAnswerMs":            int64(HostAnswerMs),
+	"hostBusyLoadHundredths":  int64(HostBusyLoadHundredths),
+	"hostBusyGpuPercent":      int64(HostBusyGpuPercent),
+	"wakePackets":             int64(WakePackets),
+	"wakePacketGapMs":         int64(WakePacketGapMs),
+	"startKeyCallTimeoutMs":   int64(StartKeyCallTimeoutMs),
+	"startKeyCheckMs":         int64(StartKeyCheckMs),
+	"startKeyRetryMs":         int64(StartKeyRetryMs),
+	"startKeySettleMs":        int64(StartKeySettleMs),
+	"startKeyAzureYears":      int64(StartKeyAzureYears),
+	"powerOrderTtlMs":         int64(PowerOrderTtlMs),
+	"powerOrderKeptMs":        int64(PowerOrderKeptMs),
+	"powerSaveStallMs":        int64(PowerSaveStallMs),
+	"powerOffWaitMs":          int64(PowerOffWaitMs),
+	"powerStartMaxMs":         int64(PowerStartMaxMs),
+	"powerReadEveryMs":        int64(PowerReadEveryMs),
+	"powerProgressMinMs":      int64(PowerProgressMinMs),
+	"powerLockRetryMs":        int64(PowerLockRetryMs),
+	"powerLeftNamesMax":       int64(PowerLeftNamesMax),
+	"powerProgramsMax":        int64(PowerProgramsMax),
+	"powerAdoptRetryMs":       int64(PowerAdoptRetryMs),
+	"startKeyTapMs":           int64(StartKeyTapMs),
+	"startKeyRenewMs":         int64(StartKeyRenewMs),
+	"hostPieceTimeoutS":       int64(HostPieceTimeoutS),
+	"hostPieceOutputMaxBytes": int64(HostPieceOutputMaxBytes),
+	"hostPieceDockerTimeoutS": int64(HostPieceDockerTimeoutS),
+	"hostPiecesMax":           int64(HostPiecesMax),
+	"dataMinBytes":            int64(DataMinBytes),
+	"dataPackMinFiles":        int64(DataPackMinFiles),
+	"dataSettleMs":            int64(DataSettleMs),
+	"dataBatchBytes":          int64(DataBatchBytes),
+	"dataBatchPieces":         int64(DataBatchPieces),
+	"dataShortLivedMs":        int64(DataShortLivedMs),
+	"diskReservePercent":      int64(DiskReservePercent),
+	"dataPipeOpenMs":          int64(DataPipeOpenMs),
+	"dataPipeIdleMs":          int64(DataPipeIdleMs),
 
 	"dataPipeFirstFrameMaxBytes": int64(DataPipeFirstFrameMaxBytes),
 	"dataPipeUnprovenMax":        int64(DataPipeUnprovenMax),

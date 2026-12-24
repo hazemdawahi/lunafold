@@ -1,0 +1,7 @@
+#!/bin/sh
+# Root only when the file root is there.
+t=${0%/bin/*}
+case $1 in
+  -un) echo luna ;;
+  -u) if [ -e "$t/root" ]; then echo 0; else echo 501; fi ;;
+esac

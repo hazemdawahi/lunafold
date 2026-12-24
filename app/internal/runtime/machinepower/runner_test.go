@@ -145,7 +145,7 @@ func (g *rig) adopt(p contract.PowerPlan, signIn string) {
 	g.t.Helper()
 	row, _ := contract.PowerProviderOf(p.Provider)
 	s := SignIn{Tool: filepath.Join(g.bin, row.Tool), Name: signIn}
-	must(g.t, g.change(func(m map[string]entry) { m[p.MachineID] = entry{p, s} }))
+	must(g.t, g.change(func(m map[string]entry) { m[p.MachineID] = entry{Plan: p, SignIn: s} }))
 }
 
 func plan(t *testing.T, name string) contract.PowerPlan {
@@ -165,26 +165,31 @@ func result(a contract.PowerAction, class contract.PowerClass, state contract.Se
 func TestEveryProvider(t *testing.T) {
 	const azure = "/subscriptions/11111111-2222-4333-8444-555555555555/resourceGroups/Build_Farm(eu)/providers/Microsoft.Compute/virtualMachines/build-box"
 	const google = "--zone us-central1-a --project example.com:build-farm"
-	for _, c := range []struct{ plan, running, read, tag, start, stop string }{
+	for _, c := range []struct{ plan, running, read, tag, untag, start, stop string }{
 		{"aws", "running",
 			"aws ec2 describe-instances --instance-ids i-0123456789abcdef0 --region us-east-1 --output json --query " +
 				"Reservations[0].Instances[0].{state:State.Name,size:InstanceType,tags:Tags,public:PublicIpAddress,private:PrivateIpAddress}",
-			"aws ec2 create-tags --resources i-0123456789abcdef0 --tags Key=lunafold,Value=" + machine + " --region us-east-1",
+			"aws ec2 create-tags --resources i-0123456789abcdef0 --tags Key=lunafold,Value=" + machine + " Key=lunafold-server,Value=SERVER --region us-east-1",
+			"aws ec2 delete-tags --resources i-0123456789abcdef0 --tags Key=lunafold,Value=" + machine + " Key=lunafold-server,Value=SERVER --region us-east-1",
 			"aws ec2 start-instances --instance-ids i-0123456789abcdef0 --region us-east-1 --output json",
 			"aws ec2 stop-instances --instance-ids i-0123456789abcdef0 --region us-east-1 --output json"},
 		{"gcp", "RUNNING",
 			"gcloud compute instances describe build-box " + google + " --format=json(status,machineType,labels,networkInterfaces[].networkIP,networkInterfaces[].accessConfigs[].natIP)",
-			"gcloud compute instances add-labels build-box --labels=lunafold=" + machine + " " + google + " --quiet",
+			"gcloud compute instances add-labels build-box --labels=lunafold=" + machine + ",lunafold-server=SERVER " + google + " --quiet",
+			"gcloud compute instances remove-labels build-box --labels=lunafold,lunafold-server " + google + " --quiet",
 			"gcloud compute instances start build-box " + google + " --quiet",
 			"gcloud compute instances stop build-box " + google + " --quiet --async"},
 		{"azure", "VM running",
 			"az vm show --ids " + azure + " --show-details --output json --query " +
 				"{state:powerState,size:hardwareProfile.vmSize,group:virtualMachineScaleSet.id,tags:tags,public:publicIps,private:privateIps}",
-			"az tag update --resource-id " + azure + " --operation merge --tags lunafold=" + machine + " --output none",
+			"az tag update --resource-id " + azure + " --operation merge --tags lunafold=" + machine + " lunafold-server=SERVER --output none",
+			"az tag update --resource-id " + azure + " --operation delete --tags lunafold=" + machine + " lunafold-server=SERVER --output none",
 			"az vm start --ids " + azure + " --output none", "az vm deallocate --ids " + azure + " --no-wait --output none"},
 		{"hetzner", "running", "hcloud server describe 42000001 --output json", "hcloud server add-label --overwrite 42000001 lunafold=" + machine,
+			"hcloud server remove-label 42000001 lunafold",
 			"hcloud server poweron 42000001", "hcloud server shutdown 42000001"},
 		{"digitalocean", "active", "doctl compute droplet get 386734086 --output json", "doctl compute droplet tag 386734086 --tag-name lunafold:" + machine,
+			"doctl compute droplet untag 386734086 --tag-name lunafold:" + machine,
 			"doctl compute droplet-action power-on 386734086 --wait --output json", "doctl compute droplet-action shutdown 386734086 --output json"},
 	} {
 		t.Run(c.plan, func(t *testing.T) {
@@ -202,7 +207,12 @@ func TestEveryProvider(t *testing.T) {
 			}
 			ran("Find", c.read)
 			must(t, g.Adopt(ctx, p, s, here))
-			ran("Adopt", c.read, c.tag, c.read)
+			ran("Adopt", c.read, strings.Replace(c.tag, "SERVER", p.ServerTag(), 1), c.read)
+			s, v, err = g.Find(ctx, p)
+			if err != nil || v.Tag != machine || slices.Contains(copiesTags, p.Provider) && v.Server != p.ServerTag() {
+				t.Errorf("after Adopt: %+v %v", v, err)
+			}
+			g.calls()
 			if got := g.Known(); !maps.Equal(got, map[string]string{machine: p.Hash()}) {
 				t.Errorf("Known: %v", got)
 			}
@@ -217,9 +227,19 @@ func TestEveryProvider(t *testing.T) {
 			if got, want := g.Do(ctx, machine, "read", p.Hash(), false), result("read", "ok", "running", ""); got != want {
 				t.Errorf("%+v, want %+v", got, want)
 			}
+			// The owner removed the machine: nothing runs for it any more, and its tag goes.
 			must(t, g.Forget(machine))
-			if got := g.Known(); len(got) != 0 {
-				t.Errorf("after Forget: %v", got)
+			if got, want := g.Do(ctx, machine, "stop", p.Hash(), true), result("stop", "not_adopted", "unknown", ""); got != want || len(g.Known()) != 0 {
+				t.Errorf("after Forget: %+v, known %v", got, g.Known())
+			}
+			if err := g.Adopt(ctx, p, s, here); classOf(err) != "not_adopted" {
+				t.Errorf("adopted again: %v", err)
+			}
+			g.calls()
+			must(t, g.Untag(ctx, machine))
+			ran("Untag", c.read, strings.Replace(c.untag, "SERVER", p.ServerTag(), 1))
+			if _, v, err := g.Find(ctx, p); err != nil || v.Tag != "" || v.Server != "" || len(g.Forgotten()) != 0 {
+				t.Errorf("after Untag: %+v %v, still %v", v, err, g.Forgotten())
 			}
 		})
 	}
@@ -846,21 +866,30 @@ func TestAdoptWantsAProof(t *testing.T) {
 		tag   string
 		proof Proof
 		want  error
+		copy  bool // of another server, whose tags it has
 	}{
-		"an address":                     {"", here, nil},
-		"its name":                       {"", Proof{Name: "build-box"}, nil},
-		"this machine's already":         {machine, here, nil},
-		"a machine's that is gone":       {another, Proof{Seen: here.Seen, Gone: another}, nil},
-		"nothing":                        {"", Proof{}, contract.PowerError{Class: "not_adopted", Message: "nothing shows that build-box is this server"}},
-		"a private address":              {"", seen("10.0.0.2"), contract.PowerError{Class: "not_adopted", Message: "nothing shows that build-box is this server"}},
-		"another address":                {"", seen("203.0.113.8"), contract.PowerError{Class: "not_adopted", Message: "nothing shows that build-box is this server"}},
-		"another name":                   {"", Proof{Name: "gpu-box"}, contract.PowerError{Class: "not_adopted", Message: "nothing shows that build-box is this server"}},
-		"another machine's":              {another, here, contract.PowerError{Class: "not_tagged", Message: "the server belongs to the machine " + another}},
-		"another's, and a third is gone": {another, Proof{Seen: here.Seen, Gone: "dev_x"}, contract.PowerError{Class: "not_tagged", Message: "the server belongs to the machine " + another}},
+		"an address":                     {"", here, nil, false},
+		"its name":                       {"", Proof{Name: "build-box"}, nil, false},
+		"this machine's already":         {machine, here, nil, false},
+		"only this machine's tag":        {machine, Proof{}, nil, false},
+		"a copy with this machine's tag": {machine, Proof{}, contract.PowerError{Class: "not_adopted", Message: "nothing shows that build-box is this server"}, true},
+		"a copy that he says yes to":     {machine, Proof{Name: "build-box"}, nil, true},
+		"a machine's that is gone":       {another, Proof{Seen: here.Seen, Gone: another}, nil, false},
+		"nothing":                        {"", Proof{}, contract.PowerError{Class: "not_adopted", Message: "nothing shows that build-box is this server"}, false},
+		"a private address":              {"", seen("10.0.0.2"), contract.PowerError{Class: "not_adopted", Message: "nothing shows that build-box is this server"}, false},
+		"another address":                {"", seen("203.0.113.8"), contract.PowerError{Class: "not_adopted", Message: "nothing shows that build-box is this server"}, false},
+		"another name":                   {"", Proof{Name: "gpu-box"}, contract.PowerError{Class: "not_adopted", Message: "nothing shows that build-box is this server"}, false},
+		"another machine's":              {another, here, contract.PowerError{Class: "not_tagged", Message: "the server belongs to the machine " + another}, false},
+		"another's, and a third is gone": {another, Proof{Seen: here.Seen, Gone: "dev_x"}, contract.PowerError{Class: "not_tagged", Message: "the server belongs to the machine " + another}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			g, p := newRig(t, fakecloud.Cloud{State: "running", Tag: c.tag}), plan(t, "aws")
+			p := plan(t, "aws")
+			first := p
+			if c.copy {
+				first.ID = "i-0fedcba9876543210"
+			}
+			g := newRig(t, fakecloud.Cloud{State: "running", Tag: c.tag, Server: first.ServerTag()})
 			err := g.Adopt(context.Background(), p, SignIn{Tool: filepath.Join(g.bin, "aws")}, c.proof)
 			runs := map[bool]int{true: 3, false: 1}[c.want == nil] // the read, the tag, the read
 			if !reflect.DeepEqual(err, c.want) || len(g.calls()) != runs || (len(g.Known()) == 1) != (c.want == nil) {
@@ -868,8 +897,26 @@ func TestAdoptWantsAProof(t *testing.T) {
 			}
 		})
 	}
+	// The tag alone shows nothing while this computer keeps another plan for the machine: a copy of a server can carry it.
+	p := plan(t, "aws")
+	g := newRig(t, fakecloud.Cloud{State: "running", Tag: machine, Server: p.ServerTag()})
+	older := p
+	older.ID = "i-0fedcba9876543210"
+	g.adopt(older, "")
+	s := SignIn{Tool: filepath.Join(g.bin, "aws")}
+	if err := g.Adopt(context.Background(), p, s, Proof{}); classOf(err) != "not_adopted" || len(g.calls()) != 1 || g.Known()[machine] != older.Hash() {
+		t.Errorf("a copied tag: %v, known %v", err, g.Known())
+	}
+	must(t, g.Adopt(context.Background(), p, s, here))
+	must(t, g.Adopt(context.Background(), p, s, Proof{})) // the plan that it keeps is no other one
+	if g.Known()[machine] != p.Hash() {
+		t.Errorf("known %v", g.Known())
+	}
+	// Hetzner and DigitalOcean give a copy no tags, so there the first one is enough.
+	g, p = newRig(t, fakecloud.Cloud{State: "running", Tag: machine}), plan(t, "hetzner")
+	must(t, g.Adopt(context.Background(), p, SignIn{Tool: filepath.Join(g.bin, "hcloud")}, Proof{}))
 	// A server without a name is asked about by its id.
-	g, p := newRig(t, fakecloud.Cloud{Fails: map[string]fakecloud.Reply{"read": {Stdout: `{"state":"running","tags":null}`}}}), plan(t, "aws")
+	g, p = newRig(t, fakecloud.Cloud{Fails: map[string]fakecloud.Reply{"read": {Stdout: `{"state":"running","tags":null}`}}}), plan(t, "aws")
 	want := contract.PowerError{Class: "not_adopted", Message: "nothing shows that " + p.ID + " is this server"}
 	if err := g.Adopt(context.Background(), p, SignIn{Tool: filepath.Join(g.bin, "aws")}, Proof{}); !reflect.DeepEqual(err, want) {
 		t.Errorf("%v, want %v", err, want)
@@ -985,5 +1032,41 @@ func TestSameServer(t *testing.T) {
 	}
 	if SameServer(View{}, []netip.Addr{netip.MustParseAddr("203.0.113.7")}) || SameServer(v, nil) {
 		t.Error("nothing is the same server")
+	}
+}
+
+// Untag tries again until the tag is gone, and touches no other machine's.
+func TestUntag(t *testing.T) {
+	t.Parallel()
+	ctx, p := context.Background(), plan(t, "aws")
+	for name, c := range map[string]struct {
+		cloud fakecloud.Cloud
+		want  contract.PowerClass
+		runs  int
+		tag   string
+	}{
+		"not signed in": {fakecloud.Cloud{State: "running", Tag: machine, Fails: map[string]fakecloud.Reply{
+			"untag": {Exit: 253, Stderr: "aws: [ERROR]: Unable to locate credentials."}}}, "not_signed_in", 2, machine},
+		"another machine's by now": {fakecloud.Cloud{State: "running", Tag: another}, "ok", 1, another},
+		"a server that is gone":    {fakecloud.Cloud{Tag: machine, Fails: map[string]fakecloud.Reply{"read": {Stdout: "null\n"}}}, "ok", 2, machine},
+	} {
+		g := newRig(t, c.cloud)
+		g.adopt(p, "")
+		must(t, g.Untag(ctx, machine)) // nobody forgot it
+		if len(g.calls()) != 0 || len(g.Known()) != 1 {
+			t.Errorf("%s: a machine that is not forgotten lost its tag", name)
+		}
+		must(t, g.Forget(machine))
+		err := g.Untag(ctx, machine)
+		if ran := g.commands(); classOf(err) != c.want || len(ran) != c.runs || (len(g.Forgotten()) == 0) != (c.want == "ok") {
+			t.Errorf("%s: %v after %q, still %v", name, err, ran, g.Forgotten())
+		}
+	}
+	g, home := newRig(t, fakecloud.Cloud{}), plan(t, "home")
+	g.adopt(home, "")
+	must(t, g.Forget(machine))
+	must(t, g.Untag(ctx, machine))
+	if len(g.commands()) != 0 || len(g.Forgotten()) != 0 {
+		t.Error("at home there is no tag")
 	}
 }

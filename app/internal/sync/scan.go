@@ -23,7 +23,8 @@ type localItem struct {
 	target   string // symlink target
 	override bool   // never-synced path uploaded under this laptop's override
 	digest   *Digest
-	unstable bool // changed while it was hashed: looked at again after the debounce
+	unstable bool  // changed while it was hashed: looked at again after the debounce
+	unread   error // why it could not be hashed
 }
 
 // scanOut is what one scan saw. Partial scans cover the direct children of dirs and everything
@@ -35,14 +36,15 @@ type scanOut struct {
 	gone     map[string]bool // directories found missing
 	dirs     map[string]bool
 	trees    map[string]bool
-	owners   map[string]string // office owner file path → path of the document it locks
-	moved    map[string]origin // folders that moved on this disk → where they were (findMoved)
-	ends     map[string]bool   // both places of each of them
-	left     map[string]bool   // places that another folder has now, which the router has to hear of (replaced)
-	unclear  map[string]bool   // places where one end of a move may be missing
-	torn     []string          // those of them that wait for the next scan (scan)
-	alone    []string          // folders the scan leaves alone (lostRoots)
-	peek     bool              // of a scan after which nothing is sent: no record goes to what is there (diff)
+	owners   map[string]string     // office owner file path → path of the document it locks
+	moved    map[string]origin     // folders that moved on this disk → where they were (findMoved)
+	ends     map[string]bool       // both places of each of them
+	left     map[string]bool       // places that another folder has now, which the router has to hear of (replaced)
+	unclear  map[string]bool       // places where one end of a move may be missing
+	torn     []string              // those of them that wait for the next scan (scan)
+	alone    []string              // folders the scan leaves alone (lostRoots)
+	peek     bool                  // of a scan after which nothing is sent: no record goes to what is there (diff)
+	never    []contract.UnsentFile // what does not sync for its name or its size
 	rootSeen bool
 	rootLen  int
 }
@@ -274,6 +276,14 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 		}
 		if rule := pathRule(p); rule != "" {
 			e.warn(contract.WarnInvalidName, rel, "this name cannot be synced", map[string]any{"path": rel, "rule": rule})
+			if st, err := statAt(fd, de.name); err == nil && !e.upRules.decideIn(fr, p, st.Kind == kindDir).excluded {
+				switch st.Kind {
+				case kindFile, kindSymlink:
+					out.never = append(out.never, contract.UnsentFile{Path: p, Bytes: st.Size, Held: true})
+				case kindDir:
+					out.never = append(out.never, contract.UnsentFile{Path: p + "/", Held: true})
+				}
+			}
 			continue
 		}
 		st, err := statAt(fd, de.name)
@@ -313,6 +323,7 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 				e.warn(contract.WarnInvalidName, p, "the file is larger than maxFileBytes and is not synced",
 					map[string]any{"path": p, "rule": "maxFileBytes"})
 				out.excluded[p] = true
+				out.never = append(out.never, contract.UnsentFile{Path: p, Bytes: st.Size, Held: true})
 				continue
 			}
 			e.clearWarn(contract.WarnInvalidName, p)
@@ -469,7 +480,7 @@ func (e *engine) hashItems(ctx context.Context, out *scanOut) (same bool, err er
 			if st.Ino != it.st.Ino {
 				other.Store(true)
 			}
-			if it.unstable = err != nil; !it.unstable {
+			if it.unread, it.unstable = err, err != nil; !it.unstable {
 				it.digest, it.st = &d, st
 			}
 		}()

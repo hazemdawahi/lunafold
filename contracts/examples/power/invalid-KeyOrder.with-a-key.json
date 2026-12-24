@@ -1,0 +1,8 @@
+{
+  "orderId": "pwr_01m3f0e8y8fyaaajtar921sh9e",
+  "machineId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "planHash": "079e1b8b07dce0536102d3083cccfa6b83b5a4328e439a547185698a2f9e9745",
+  "action": "make",
+  "secret": "x",
+  "notAfter": 1797431405000
+}

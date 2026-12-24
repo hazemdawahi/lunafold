@@ -1081,6 +1081,90 @@ parts that apply: "Lunafold sets up Docker on build-box. Your provider bills thi
 address in a private network, taken from the host that `ssh -G` names for an alias. `?` shows every change, a line each.
 At a terminal Enter agrees; `--yes` agrees without one.
 
+### 6.9 Pieces that run on the host
+
+**Not switched on yet:** install.sh does not call the hook.
+
+Some things can only be done on the host itself: power it off (power.md §6), give the container the graphics card, give
+the agents admin rights. Each of these is a **piece**: one POSIX sh script `NN-<name>.sh` in the image, in
+`/opt/lunafold/host/` (in the repository `deploy/host/`). install.sh knows none of them. It holds one hook
+(`deploy/host/hook.sh`, `lf_root` and `lf_pieces`), which takes the folder out of the image that it just pulled and runs
+it. So a new piece needs a new image and no other installer, and the pieces are always as old as the image they came
+with.
+
+**Where they lie.** `/var/lib/lunafold/<name>/pieces`, root 0700, with `<name>` the container's. At each install and
+update root copies the folder out of the image (a container that is created and never started, `docker cp`) into a new
+folder and renames it into place. Only regular files with a name of `[A-Za-z0-9._-]` are taken, never a link, at most
+`hostPiecesMax` of them. Only `NN-<name>.sh`, two digits first, is run, in the order of the names; the others are data
+for them. A command of Docker for this ends after `hostPieceDockerTimeoutS`. An image without the folder runs no piece
+and keeps no line; root's `again` (below) goes, and the older pieces stay for `remove`.
+
+**How they run.** As root, one after the other, with nothing on standard input, a fresh `PATH` of the system's own
+folders, and no secret in the environment or in an argument:
+
+```text
+sh FILE before --name N --image REF [options]    before the settings and the container are written
+sh FILE after  --name N --image REF [options]    once the container runs
+sh FILE remove --name N                          at an uninstall, in the opposite order
+```
+
+- **A piece never ends an install.** One that fails, runs longer than `hostPieceTimeoutS`, or writes more than
+  `hostPieceOutputMaxBytes` is ended, its lines of this run are left out, one line on standard error names it, and the
+  install goes on. Each piece must stand being run again after it was cut off at any place.
+- **Root** is the user who runs install.sh, or `sudo` in the way that install.sh found for Docker (`-n`, or at a
+  terminal). A user who may use Docker by himself gets one silent try with `sudo -n`. install.sh never asks for a
+  password for the pieces alone. Without root no piece runs, one line says what the server goes without, and
+  everything else is as before. The same when root's Docker is another one than install.sh uses (`docker info`, the
+  `ID`), as with a user's own, rootless Docker.
+- Whoever may run install.sh already has root on this host through Docker (the first line of §6). The pieces give nobody
+  more than that, and an image is pinned by its digest, so they are the release's own.
+
+**What a piece says.** Standard output holds one line for each thing that install.sh should do. Only these forms count,
+each exactly, with single spaces. Any other line is left out, and one line on standard error says how many were:
+
+| Line | What install.sh does |
+|---|---|
+| `env KEY=VALUE` | writes it into `machine.env`; only the keys of the next table |
+| `volume /var/lib/lunafold/<name>/control:/run/lunafold-host` | mounts it, with the container's own name; no other path |
+| `device nvidia.com/gpu=all`, `device /dev/kfd`, `device /dev/dri` | gives it to the container |
+| `runtime nvidia` | runs the container with it |
+| `cap SYS_ADMIN` | adds this capability; no other |
+| `security seccomp=unconfined`, `security apparmor=unconfined`, `security label=disable`, `security seccomp=/etc/lunafold/seccomp-<name>.json` | adds this security option |
+| `say TEXT` | prints TEXT to the owner, printable ASCII, at most 200 characters; also in `after` and `remove` |
+| `again` | in `after` only: runs all `before` once more and makes the container again when a line changed; once per install |
+
+All others count in `before` alone. A key has one value, the first one that a piece says.
+
+| Key | Value | Piece |
+|---|---|---|
+| `LUNAFOLD_HOST_FACTS` | `[A-Za-z0-9_-]{1,8192}` | power |
+| `LUNAFOLD_HOST_POWEROFF` | `no`, `yes`, `wakes:<card>` with the card's pattern (power.md §4.1) | power |
+| `LUNAFOLD_HOST_RESTART` | `yes` | power |
+| `LUNAFOLD_GPU` | `nvidia`, `amd` | graphics card |
+| `NVIDIA_VISIBLE_DEVICES` | `all`, `void` | graphics card |
+| `NVIDIA_DRIVER_CAPABILITIES` | `all`, or words of `[a-z]` with commas between them | graphics card |
+| `LUNAFOLD_ADMIN` | `yes`, `no` | admin rights |
+
+**Options.** install.sh takes them and hands them to every piece as they are; a piece leaves out what it does not know:
+`--at-home` (power.md §1.3), `--gpu` and `--no-gpu`, `--admin` and `--no-admin`. The last one said counts for the next
+updates too: root keeps them in `/var/lib/lunafold/<name>/options`, where only root can write, so that no file of the
+user's can say `--admin`.
+
+**What is kept.** `<dir>/host.lines`, 0600, beside `machine.env`: every accepted line of the last run, and no option.
+With root the pieces' new lines replace it. An update without root reads it back and checks each line by the same
+rules, so a server keeps what it had. The lines are for the container only, and never run as a command.
+
+**A container that does not start with them.** When Docker refuses the start with a `device`, `runtime`, `cap` or
+`security` line, install.sh makes the container once more without these four, and one line says so. A server without its
+graphics card is better than none.
+
+**Making the container again without install.sh.** A piece may have to do so later, as after a new driver at a boot.
+Root then runs its own `/var/lib/lunafold/<name>/again` (root 0700), which the hook writes with the image, the lines and
+the way of starting. The environment and the labels come from the container that it replaces, by way of two files of
+root's own that are gone at its end. No file that somebody else than root can write has a say in it, `machine.env`
+included: a changed value there counts from the next install on. It always uses `docker run`, and compose and the next
+install.sh take that container over. It makes nothing when the container is another install's or was taken away.
+
 ## 7. A server's GPU (`deploy/gpu.sh`, `deploy/gpu-check.py`)
 
 `deploy/gpu.sh` finds the GPU of an own machine's server (§6), sets up what is missing and proves the GPU with a small

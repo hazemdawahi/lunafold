@@ -105,6 +105,15 @@ func (s *Syncer) PendingPaths(ns string) []string {
 	return out
 }
 
+// Unsent returns the SetPending value of ns as files.
+func (s *Syncer) Unsent(ns string) ([]contract.UnsentFile, bool) {
+	var out []contract.UnsentFile
+	for _, p := range s.PendingPaths(ns) {
+		out = append(out, contract.UnsentFile{Path: p})
+	}
+	return out, true
+}
+
 // SetDownloaded sets DownloadedBytes(ns).
 func (s *Syncer) SetDownloaded(ns string, n int64) {
 	s.mu.Lock()

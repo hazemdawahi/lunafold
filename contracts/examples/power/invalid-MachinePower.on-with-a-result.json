@@ -1,0 +1,19 @@
+{
+  "state": "on",
+  "since": 1797431405000,
+  "can": {
+    "start": false,
+    "stop": true,
+    "restart": true
+  },
+  "by": [
+    "helper",
+    "computer"
+  ],
+  "provider": "hetzner",
+  "key": "none",
+  "result": {
+    "class": "failed",
+    "message": "x"
+  }
+}

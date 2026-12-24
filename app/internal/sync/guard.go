@@ -12,6 +12,7 @@ func (e *engine) holdGuard(conf contract.GuardConfirmation, batch []change) {
 	paths := make([]string, 0, len(batch))
 	for _, c := range batch {
 		paths = append(paths, c.path)
+		e.hold(c.path)
 		e.pending = append(e.pending, c)
 	}
 	for i, g := range e.meta.Guards {

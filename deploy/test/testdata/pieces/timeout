@@ -1,0 +1,5 @@
+#!/bin/sh
+# Without a limit, and in the same process group: for the tests that end the install at any place.
+while :; do
+  case $1 in -k) shift 2 ;; [0-9]*) shift ;; *) exec "$@" ;; esac
+done

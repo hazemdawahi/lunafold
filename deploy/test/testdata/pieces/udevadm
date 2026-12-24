@@ -1,0 +1,14 @@
+#!/bin/sh
+# systemd-udevd: the first .link file by its name applies to the card, the server's own or that of the system.
+t=${0%/bin/*}
+. "$t/bin/count"
+printf 'udevadm %s\n' "$*" >> "$t/calls"
+[ "$1" = test-builtin ] || exit 0
+echo 'Load module index'
+for file in "$t"/etc/systemd/network/00-*.link "$t"/link/*.link; do
+  [ -e "$file" ] || continue
+  if grep -q '^Type=ether' "$file" && [ -e "$t/no-type" ]; then continue; fi
+  echo "ID_NET_LINK_FILE=$file"
+  if grep -q '^NamePolicy=' "$file"; then echo ID_NET_NAME=enp5s0; fi
+  break
+done

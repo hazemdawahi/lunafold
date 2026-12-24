@@ -1,6 +1,6 @@
 // Power: stopping and starting an own machine (contracts/power.md). Types of contracts/schema/power.json and the
 // normative tables of power.md §2 and §3; the conformance test compares them with contracts/examples/power/.
-import type { DeviceId, TimestampMs } from "./index.ts";
+import type { DeviceId, SessionId, TimestampMs } from "./index.ts";
 
 /** Where a machine's host runs; `other`: Lunafold neither stops nor starts it. */
 export type HostProvider = "aws" | "gcp" | "azure" | "hetzner" | "digitalocean" | "home" | "other";
@@ -37,6 +37,8 @@ export type PowerClass = (typeof POWER_CLASSES)[number];
 
 /** The tag key a server carries at its provider; the value is the machine's device id (power.md §5.1). */
 export const POWER_TAG = "lunafold";
+/** A second tag where the copy of a server can have its tags: which server the first one is for (power.md §5.1). */
+export const POWER_SERVER_TAG = "lunafold-server";
 
 export interface HostCard {
   name: string;
@@ -170,10 +172,10 @@ export function classifyPower(provider: StartKeyProvider, text: string): PowerCl
   return POWER_ERRORS[provider].find((w) => t.includes(w.match))?.class ?? "failed";
 }
 
-/** `PUT /v1/devices/{id}/start-key` (power.md §8.5). */
+/** `PUT /v1/devices/{id}/start-key` (power.md §8.5); `orderId`: of the KeyOrder it answers, for a laptop's own token. */
 export type StartKeyRequest =
-  | { provider: "aws"; id: string; region: string; account: string; keyId: string; secret: string }
-  | { provider: "azure"; id: string; tenant: string; keyId: string; secret: string; endsAt: TimestampMs };
+  | { provider: "aws"; id: string; region: string; account: string; keyId: string; secret: string; orderId?: string }
+  | { provider: "azure"; id: string; tenant: string; keyId: string; secret: string; endsAt: TimestampMs; orderId?: string };
 export type StartKeyState = "none" | "checking" | "ready" | "failed";
 /** What a client may know about a start key: never the key or its id. */
 export interface StartKeyStatus {
@@ -186,4 +188,154 @@ export interface StartKeyStatus {
   endsAt?: TimestampMs;
   /** The last failed check. */
   error?: PowerError;
+  /** Of the KeyOrder that brought this key: the laptop that made it knows it by this (power.md §8.6). */
+  orderId?: string;
+}
+
+/** Why a machine has no plan (power.md §4). */
+export type NoPlan = "provider" | "grouped" | "system_disk" | "no_return" | "ids" | "wifi" | "wake";
+/** How a server is stopped or started (power.md §11.2, §12.1). */
+export type PowerWay = "helper" | "computer" | "key";
+
+/** One start, stop, restart or key order; it runs once (power.md §10.2). */
+export const POWER_ORDER_PREFIX = "pwr_";
+
+/** A program that an agent started and that belongs to no running session (power.md §11.5). */
+export interface PowerProgram {
+  name: string;
+  since: TimestampMs;
+}
+/** What is not with the router yet (power.md §11.3). */
+export interface PowerLeft {
+  files: number;
+  bytes: number;
+  /** The first ones, once they cannot go there. One that ends in `/` is a folder: nobody knows which files of it. */
+  names?: string[];
+  /** Names all of them, also those that `names` leaves out. */
+  digest?: string;
+}
+/** `device.status` of a server (power.md §10.1): either `plan` with `planHash`, or `noPlan`. */
+export interface PowerReport {
+  provider: HostProvider;
+  plan?: PowerPlan;
+  planHash?: string;
+  noPlan?: NoPlan;
+  /** The helper may power this host off. */
+  off?: true;
+  /** The helper may restart this host. */
+  restart?: true;
+  programs?: PowerProgram[];
+}
+/** `device.status` of a laptop: one server that it has adopted (power.md §10.1, §13). */
+export interface PowerAdopted {
+  machineId: DeviceId;
+  planHash: string;
+}
+/** `machine.plans`: one server, for a laptop that may adopt it (power.md §10.1, §13). */
+export interface PowerServer {
+  name: string;
+  plan: PowerPlan;
+}
+
+/** `machine.power` (power.md §10.2). */
+export interface PowerOrder {
+  orderId: string;
+  machineId: DeviceId;
+  action: PowerAction;
+  planHash: string;
+  /** The owner's yes to a stop that erases local disks. */
+  eraseOK?: true;
+  /** By the router's clock; nothing begins after it. */
+  notAfter: TimestampMs;
+}
+/** `machine.power_result`. */
+export interface PowerOrderResult {
+  orderId: string;
+  result: PowerResult;
+}
+
+export type KeyAction = "make" | "remove";
+/** `machine.key` (power.md §8.6). */
+export interface KeyOrder {
+  orderId: string;
+  machineId: DeviceId;
+  planHash: string;
+  action: KeyAction;
+  notAfter: TimestampMs;
+}
+/** `machine.key_result`. */
+export interface KeyOrderResult extends PowerError {
+  orderId: string;
+  machineId: DeviceId;
+  action: KeyAction;
+}
+
+/** `back`: the stop is taken back. */
+export type OffStep = "save" | "off" | "restart" | "back";
+/** `device.poweroff`: one step of a stop, for the server (power.md §10.3). */
+export interface OffOrder {
+  orderId: string;
+  step: OffStep;
+  /** `save`: files may stay behind when they stall: "any", because they wait on its disk, or exactly those of this digest. */
+  leftOK?: string;
+  /** `save`: the owner's yes to the end of what an agent started. */
+  endPrograms?: true;
+  /** `off` and `restart`, by the router's clock: the helper is asked nothing after it. */
+  notAfter?: TimestampMs;
+}
+export const OFF_STATES = ["saving", "saved", "stalled", "not_saved", "busy", "off", "restarting", "no_helper", "refused", "late"] as const;
+/** `device.poweroff_state`: how far the server is (power.md §10.3). */
+export interface OffState {
+  orderId: string;
+  step: OffStep;
+  state: (typeof OFF_STATES)[number];
+  left?: PowerLeft;
+  programs?: PowerProgram[];
+  /** `busy`: the helper's words (power.md §6.3). */
+  reasons?: string[];
+}
+
+/** `POST /v1/machines/{id}/stop` (power.md §14). */
+export interface PowerStopRequest {
+  /** Cut the replies that run. */
+  now?: true;
+  /** Yes to the end of what is on its local disks. */
+  eraseOK?: true;
+  /** Yes to the end of what an agent started. */
+  endPrograms?: true;
+  /** Yes to the loss of exactly the files of this digest. */
+  loseLeft?: string;
+}
+
+export type MachinePowerState = "on" | "stopping" | "off" | "starting" | "not_started" | "not_stopped";
+/** `MachineStatus.power` (power.md §14): a server's power as the router sees it. */
+export interface MachinePower {
+  state: MachinePowerState;
+  since: TimestampMs;
+  /** `stopping` only. */
+  step?: "reply" | "saving" | "going_off";
+  /** This stop or start is a restart. */
+  restarting?: true;
+  /** Tapped too late to change what goes on; it runs when that has ended. */
+  next?: "start" | "stop";
+  /** The sessions whose reply it waits for. */
+  waitsFor?: SessionId[];
+  left?: PowerLeft;
+  /** What works right now. */
+  can: { start: boolean; stop: boolean; restart: boolean };
+  /** The ways that work right now, in their order. */
+  by: PowerWay[];
+  /** A laptop that could do it is asleep or away. */
+  asleep?: true;
+  provider: HostProvider;
+  noPlan?: NoPlan;
+  /** A stop erases local disks, or may; absent: it does not. */
+  erases?: "yes" | "unknown";
+  programs?: PowerProgram[];
+  /** Why the last order did not end as asked. */
+  result?: PowerError;
+  key: StartKeyState;
+  /** One tap makes the start key now (power.md §8.6). */
+  keyOffer?: true;
+  keyError?: PowerError;
 }

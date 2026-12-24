@@ -1,0 +1,19 @@
+{
+  "state": "not_started",
+  "since": 1797431405000,
+  "can": {
+    "start": true,
+    "stop": true,
+    "restart": false
+  },
+  "by": [
+    "key"
+  ],
+  "asleep": true,
+  "provider": "aws",
+  "key": "ready",
+  "result": {
+    "class": "timeout",
+    "message": ""
+  }
+}

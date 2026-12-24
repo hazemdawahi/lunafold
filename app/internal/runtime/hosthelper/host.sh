@@ -1,14 +1,16 @@
 #!/bin/sh
 # Lunafold's helper on this server, for the container @NAME@ (contracts/power.md, section 6, in the repository
-# github.com/hazemdawahi/lunafold). It does two things and nothing else: it says whether something keeps this server
-# busy, and it powers the server off, but never when the line "allow_poweroff=" below says no. "wakes:" and a network card
-# stand there for a server at home: it goes down only while that card is armed to wake it. systemd starts this script when
-# a request lies in the container's folder, which only root can enter. What it did: journalctl -t lunafold
+# github.com/hazemdawahi/lunafold). It does three things and nothing else: it says whether something keeps this server
+# busy, it powers the server off, but never when the line "allow_poweroff=" below says no, and it restarts the server, but
+# only when "allow_restart=" says yes. "wakes:" and a network card stand there for a server at home: it goes down only
+# while that card is armed to wake it. systemd starts this script when a request lies in the container's folder, which
+# only root can enter. What it did: journalctl -t lunafold
 set -u
 LC_ALL=C
 export LC_ALL
 name=@NAME@
 allow_poweroff=@POWEROFF@
+allow_restart=@RESTART@
 home=/var/lib/lunafold/$name
 
 # Moved out of the container's folder, a request runs once and nobody can change it any more. No request: the runner
@@ -21,7 +23,7 @@ if [ -f "$home/request" ] && [ ! -L "$home/request" ] && [ -O "$home/request" ];
   line=$(head -c 128 "$home/request" | head -n 1)
 fi
 rm -rf -- "$home/request"
-if ! printf '%s\n' "$line" | grep -Eqx '(check|poweroff) [1-9][0-9]{0,11} [A-Za-z0-9_-]{1,40} (idle|any)'; then
+if ! printf '%s\n' "$line" | grep -Eqx '(check|poweroff|restart) [1-9][0-9]{0,11} [A-Za-z0-9_-]{1,40} (idle|any)'; then
   echo "ignored something that is not a request of root's"
   exit 0
 fi
@@ -45,10 +47,12 @@ answer() {
   echo "$verb $when: $*"
   echo "$*" > "$home/result" && mv -fT -- "$home/result" "$home/control/result"
 }
-if [ "$verb" = poweroff ] && [ "$allow_poweroff" = no ]; then
-  answer refused "$id"
-  exit 0
-fi
+case $verb:$allow_poweroff:$allow_restart in
+  poweroff:no:* | restart:*:no)
+    answer refused "$id"
+    exit 0
+    ;;
+esac
 
 busy=''
 add() { case "$busy " in *" $1 "*) ;; *) busy="$busy $1" ;; esac; }
@@ -113,9 +117,10 @@ fi
 # root pass by it.)
 case $(loginctl show-session -p BlockInhibited 2> /dev/null) in *shutdown*) add shutdown_lock ;; esac
 # At home only a packet to the network card starts it, and a boot can take the card's setting back. "g" is that packet;
-# without ethtool the kernel says only whether the card may wake the server at all.
-case $allow_poweroff in
-  wakes:*)
+# without ethtool the kernel says only whether the card may wake the server at all. A restart needs no packet.
+case $verb:$allow_poweroff in
+  restart:*) ;;
+  *:wakes:*)
     card=${allow_poweroff#wakes:}
     if command -v ethtool > /dev/null; then
       ethtool "$card" 2> /dev/null | grep -Eq '^[[:space:]]*Wake-on: [a-z]*g'
@@ -131,6 +136,8 @@ if [ -n "$busy" ]; then
   answer busy "$id" $busy
 elif [ "$verb" = check ]; then
   answer idle "$id"
+elif [ "$verb" = restart ]; then
+  if answer restarting "$id"; then exec systemctl reboot; fi
 elif answer off "$id"; then
   exec systemctl poweroff
 fi

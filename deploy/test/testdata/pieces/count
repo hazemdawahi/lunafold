@@ -1,0 +1,12 @@
+# Read by every stand-in here: t is the folder of the test. Notes when Lunafold's folders stand open, and ends the whole
+# install at the command that die-at names (only root's commands count).
+for folder in "$t/var/lib/lunafold" "$t"/var/lib/lunafold/*; do
+  if [ -d "$folder" ] && [ -z "$(/usr/bin/find "$folder" -prune -perm 700)" ]; then echo "$folder before ${0##*/} $*" >> "$t/open"; fi
+done
+if [ -e "$t/die-at" ] && [ "${HOME:-}" = /root ]; then
+  read -r count < "$t/count"
+  count=$((count + 1))
+  echo "$count" > "$t/count"
+  read -r last < "$t/die-at"
+  if [ "$count" = "$last" ]; then kill -9 0; fi
+fi

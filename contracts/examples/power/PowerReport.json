@@ -1,0 +1,18 @@
+{
+  "provider": "hetzner",
+  "plan": {
+    "machineId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+    "provider": "hetzner",
+    "id": "42000001",
+    "localDisks": "no"
+  },
+  "planHash": "5c83e4dd3ff49fa6925c8489b44bbdabb55bcb29433640049c8d296e26cef009",
+  "off": true,
+  "restart": true,
+  "programs": [
+    {
+      "name": "python3",
+      "since": 1797424205000
+    }
+  ]
+}

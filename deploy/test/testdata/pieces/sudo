@@ -1,0 +1,15 @@
+#!/bin/sh
+# sudo as the file sudo-mode says: free (no password), password (it asks unless -n is there), or none.
+t=${0%/bin/*}
+printf 'sudo %s\n' "$*" >> "$t/sudo-calls"
+read -r mode < "$t/sudo-mode"
+if [ "$1" = -n ]; then
+  shift
+  if [ "$mode" != free ]; then
+    echo 'sudo: a password is required' >&2
+    exit 1
+  fi
+elif [ "$mode" = none ]; then
+  exit 1
+fi
+VIA_SUDO=1 exec "$@"

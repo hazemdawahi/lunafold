@@ -1,0 +1,8 @@
+{
+  "orderId": "pwr_01m3f0e8y8fyaaajtar921sh9e",
+  "step": "off",
+  "state": "busy",
+  "reasons": [
+    "wake_off"
+  ]
+}

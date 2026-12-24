@@ -4,6 +4,7 @@
 package startkey
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,9 +21,10 @@ import (
 type Tool = func(ctx context.Context, args ...string) ([]byte, error)
 
 // Make makes the start key of the plan's server, which carries this machine's tag already, and hands it to give, which
-// puts it into the router. Only then is a key that was there before deleted. When a step fails, give among them, what this
-// run made is removed again, an older key goes on working, and the first error is returned. A key that another computer
-// makes at the same time is left alone. PowerNoWay means that this server can have no start key.
+// puts it into the router. When a step fails, give among them, what this run made is removed again, an older key goes on
+// working, and the first error is returned. Once the router has the new key, one that was there before is deleted; when
+// that fails, the error says it, the new key works, and the next Make or Remove deletes the old one. A key that another
+// computer makes at the same time is left alone. PowerNoWay means that this server can have no start key.
 func Make(ctx context.Context, tool Tool, p contract.PowerPlan, now func() time.Time, give func(context.Context, contract.StartKeyRequest) error) error {
 	return newMaker(tool, p).make(ctx, now, give)
 }
@@ -60,7 +62,7 @@ func (m *maker) make(ctx context.Context, now func() time.Time, give func(contex
 		return err
 	}
 	key := contract.StartKeyRequest{Provider: m.p.Provider, ID: m.p.ID, Region: m.p.Region, Account: m.p.Account}
-	var deleteOld func(context.Context)
+	var deleteOld func(context.Context) error
 	var err error
 	switch m.p.Provider {
 	case contract.HostAWS:
@@ -77,8 +79,7 @@ func (m *maker) make(ctx context.Context, now func() time.Time, give func(contex
 	ctx, end := context.WithTimeout(context.WithoutCancel(ctx), contract.PowerCommandTimeoutMs*time.Millisecond)
 	defer end()
 	if err == nil {
-		deleteOld(ctx) // what cannot be deleted now is deleted by the next Make or Remove
-		return nil
+		return deleteOld(ctx)
 	}
 	for _, step := range slices.Backward(m.undo) {
 		step(ctx)
@@ -116,7 +117,7 @@ func (m *maker) policy() (string, error) {
 }
 
 // makeAWS makes an IAM user with one policy, once, and an access key.
-func (m *maker) makeAWS(ctx context.Context, key *contract.StartKeyRequest) (deleteOld func(context.Context), err error) {
+func (m *maker) makeAWS(ctx context.Context, key *contract.StartKeyRequest) (deleteOld func(context.Context) error, err error) {
 	if !contract.FieldAWSStartKeyRegion.Valid(m.p.Region) {
 		return nil, noWay("no start key in the region " + m.p.Region)
 	}
@@ -173,7 +174,7 @@ func (m *maker) makeAWS(ctx context.Context, key *contract.StartKeyRequest) (del
 		return nil, err
 	}
 	key.KeyID, key.Secret = access.ID, access.Secret
-	return func(ctx context.Context) { _ = m.deleteAccessKeys(ctx, old) }, complete(access.ID, access.Secret)
+	return func(ctx context.Context) error { return m.deleteAccessKeys(ctx, old) }, complete(access.ID, access.Secret)
 }
 
 // accessKeys are the ids of the user's access keys, the oldest first.
@@ -211,7 +212,7 @@ func (m *maker) group() string {
 // makeAzure makes a role, once, and an app that has it at this VM, with one client secret. Each key is an app of its own
 // with a ULID in its name, so that the names sort by time and nobody can guess the next one: az takes an app that has the
 // name already as it is, whoever made it, and deletes its secrets.
-func (m *maker) makeAzure(ctx context.Context, key *contract.StartKeyRequest, now func() time.Time) (deleteOld func(context.Context), err error) {
+func (m *maker) makeAzure(ctx context.Context, key *contract.StartKeyRequest, now func() time.Time) (deleteOld func(context.Context) error, err error) {
 	role, err := contract.Marshal(map[string]any{
 		"Name": m.name, "IsCustom": true, "Description": "Lunafold: start and stop one VM", "AssignableScopes": []string{m.group()},
 		"Actions": []string{
@@ -241,10 +242,10 @@ func (m *maker) makeAzure(ctx context.Context, key *contract.StartKeyRequest, no
 	var access struct{ AppID, Password, Tenant string }
 	m.undo = append(m.undo, func(ctx context.Context) {
 		if access.AppID != "" {
-			m.deleteApp(ctx, access.AppID)
+			_ = m.deleteApp(ctx, access.AppID)
 			return
 		}
-		m.deleteApps(ctx, func(n string) bool { return n == name })
+		_ = m.deleteApps(ctx, func(n string) bool { return n == name })
 	})
 	for began := time.Now(); ; {
 		err = m.ask(ctx, &access, "ad", "sp", "create-for-rbac", "--name", name, "--role", m.name, "--scopes", m.p.ID,
@@ -264,7 +265,7 @@ func (m *maker) makeAzure(ctx context.Context, key *contract.StartKeyRequest, no
 	}
 	ends := made.AddDate(contract.StartKeyAzureYears, 0, -1).UnixMilli() // a day early: clocks differ
 	key.Tenant, key.KeyID, key.Secret, key.EndsAt = access.Tenant, access.AppID, access.Password, &ends
-	deleteOld = func(ctx context.Context) { m.deleteApps(ctx, func(n string) bool { return n < name }) }
+	deleteOld = func(ctx context.Context) error { return m.deleteApps(ctx, func(n string) bool { return n < name }) }
 	return deleteOld, complete(access.Tenant, access.AppID, access.Password)
 }
 
@@ -280,19 +281,21 @@ func (m *maker) apps(ctx context.Context) ([]app, error) {
 	}), err
 }
 
-func (m *maker) deleteApps(ctx context.Context, which func(name string) bool) {
-	apps, _ := m.apps(ctx)
+// deleteApps goes on after a failure and returns the first.
+func (m *maker) deleteApps(ctx context.Context, which func(name string) bool) error {
+	apps, first := m.apps(ctx)
 	for _, a := range apps {
 		if which(a.Name) {
-			m.deleteApp(ctx, a.ID)
+			first = cmp.Or(first, m.deleteApp(ctx, a.ID))
 		}
 	}
+	return first
 }
 
-// deleteApp deletes an app, and first what it may do at the VM, which Azure would keep.
-func (m *maker) deleteApp(ctx context.Context, id string) {
+// deleteApp deletes an app, and first what it may do at the VM, which Azure would keep. The app's own end is the key's.
+func (m *maker) deleteApp(ctx context.Context, id string) error {
 	_ = m.run(ctx, "role", "assignment", "delete", "--assignee", id, "--role", m.name, "--scope", m.p.ID, "--output", "none")
-	_ = m.run(ctx, "ad", "app", "delete", "--id", id, "--output", "none")
+	return m.run(ctx, "ad", "app", "delete", "--id", id, "--output", "none")
 }
 
 // complete is an error when a part of the key is missing.

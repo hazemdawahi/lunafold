@@ -1,0 +1,7 @@
+#!/bin/sh
+# A program of the system, counted (for the tests that end the install at any place).
+t=${0%/bin/*}
+. "$t/bin/count"
+for folder in /bin /usr/bin; do
+  if [ -x "$folder/${0##*/}" ]; then exec "$folder/${0##*/}" "$@"; fi
+done

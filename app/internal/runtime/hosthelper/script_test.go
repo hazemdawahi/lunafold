@@ -135,9 +135,9 @@ func (h *host) ethtool(letters string) {
 }
 
 // install puts the printed script in place, its paths pointed at this folder.
-func (h *host) install(poweroff string) {
+func (h *host) install(poweroff string, restart bool) {
 	h.t.Helper()
-	text, err := File("script", "box", poweroff)
+	text, err := File("script", "box", poweroff, restart)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -172,20 +172,24 @@ func (h *host) calls() []string {
 }
 
 // The helper against every kind of request and of host (power.md §6.3). Whatever lay at the request's path is gone
-// after one run, nothing else is left beside the control folder, and systemctl poweroff runs only where off is true.
+// after one run, nothing else is left beside the control folder, and systemctl powers the host off or restarts it only
+// where that is wanted.
 func TestScript(t *testing.T) {
 	const loggedIn = "3 1000 ubuntu  pts/0\n"
 	request := func(verb string, when int64, id, how string) string {
 		return fmt.Sprintf("%s %d %s %s\n", verb, when, id, how)
 	}
 	check, idle, owner := request("check", at, "ord_1", "idle"), request("poweroff", at, "ord_1", "idle"), request("poweroff", at, "ord_1", "any")
+	restart := request("restart", at, "ord_1", "any")
 	for _, c := range []struct {
 		name    string
 		request string
 		host    func(h *host)
 		rule    string // of the host for a power-off from inside; "" for yes
+		stays   bool   // no restart from inside
 		want    string // the answer; "" for none
 		off     bool
+		again   bool // it restarts
 		said    string
 	}{
 		{name: "nothing"},
@@ -328,6 +332,21 @@ func TestScript(t *testing.T) {
 		// apt while it installs; a video player holds only the locks for sleep and idle.
 		{name: "the owner, packages being installed", request: owner, host: func(h *host) { h.write("say/lock", "shutdown") }, want: "busy ord_1 shutdown_lock"},
 		{name: "the owner, a video that plays", request: owner, host: func(h *host) { h.write("say/lock", "sleep:idle") }, want: "off ord_1", off: true},
+
+		// A restart has a rule of its own and needs no packet; everything else is as for a power-off.
+		{name: "restart", request: restart, want: "restarting ord_1", again: true},
+		{name: "restart, where no power-off is allowed", request: restart, rule: "no", want: "restarting ord_1", again: true},
+		{name: "restart, not allowed here", request: restart, stays: true, want: "refused ord_1"},
+		{name: "a power-off where no restart is allowed", request: owner, stays: true, want: "off ord_1", off: true},
+		{name: "restart, a card that is off", request: restart, rule: "wakes:enp5s0", host: func(h *host) { h.ethtool("d") }, want: "restarting ord_1", again: true},
+		{name: "restart, packages being installed", request: restart, host: func(h *host) { h.write("say/lock", "shutdown") }, want: "busy ord_1 shutdown_lock"},
+		{name: "restart, an SSH session", request: restart, host: func(h *host) { h.sessions(loggedIn, "3 user\n") }, want: "restarting ord_1", again: true},
+		{name: "restart when idle, an SSH session", request: request("restart", at, "ord_1", "idle"), host: func(h *host) { h.sessions(loggedIn, "3 user\n") }, want: "busy ord_1 login_session"},
+		{name: "restart, as old as a request may be", request: request("restart", at-maxAgeS, "ord_1", "any"), want: "restarting ord_1", again: true},
+		{name: "restart, one second older", request: request("restart", at-maxAgeS-1, "ord_1", "any"), said: "ignored request ord_1"},
+		{name: "restart, checks that take too long", request: restart, host: func(h *host) {
+			h.write("say/clock", fmt.Sprintf("%d\n%d\n", at, at+maxAgeS+1))
+		}, want: "busy ord_1 check_failed"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -338,13 +357,16 @@ func TestScript(t *testing.T) {
 			if c.host != nil {
 				c.host(h)
 			}
-			h.install(cmp.Or(c.rule, "yes"))
+			h.install(cmp.Or(c.rule, "yes"), !c.stays)
 			said := h.start()
 			if got := strings.TrimSpace(h.read("lunafold/box/control/result")); got != c.want {
 				t.Errorf("answer %q, want %q; it said:\n%s", got, c.want, said)
 			}
 			if off := slices.Contains(h.calls(), "systemctl poweroff"); off != c.off {
 				t.Errorf("powered off: %v, want %v; it said:\n%s", off, c.off, said)
+			}
+			if again := slices.Contains(h.calls(), "systemctl reboot"); again != c.again {
+				t.Errorf("restarted: %v, want %v; it said:\n%s", again, c.again, said)
 			}
 			if !strings.Contains(said, c.said) {
 				t.Errorf("it said %q, want %q in it", said, c.said)
@@ -372,22 +394,25 @@ func TestOwnersPowerOffChecksNothingElse(t *testing.T) {
 	h.program("nvidia-smi", nvidiaSmi)
 	h.program("systemctl", `cat lunafold/box/control/result >> calls`)
 	h.write("lunafold/box/control/request", fmt.Sprintf("poweroff %d ord_1 any\n", at))
-	h.install("yes")
+	h.install("yes", true)
 	h.start()
 	if want := []string{"loginctl show-session -p BlockInhibited", "systemctl poweroff", "off ord_1"}; !slices.Equal(h.calls(), want) {
 		t.Errorf("calls %q, want %q", h.calls(), want)
 	}
 }
 
-// An answer that cannot be left (here a folder is in its place) powers nothing off: the runner would think that the host
-// stays on.
+// An answer that cannot be left (here a folder is in its place) powers nothing off and restarts nothing: the runner would
+// think that the host stays on.
 func TestNoPowerOffWithoutAnAnswer(t *testing.T) {
-	h := newHost(t)
-	h.write("lunafold/box/control/result/x", "")
-	h.write("lunafold/box/control/request", fmt.Sprintf("poweroff %d ord_1 any\n", at))
-	h.install("yes")
-	if said := h.start(); slices.Contains(h.calls(), "systemctl poweroff") || !strings.Contains(said, "off ord_1") {
-		t.Errorf("calls %q; it said:\n%s", h.calls(), said)
+	for verb, word := range map[string]string{"poweroff": "off", "restart": "restarting"} {
+		h := newHost(t)
+		h.write("lunafold/box/control/result/x", "")
+		h.write("lunafold/box/control/request", fmt.Sprintf("%s %d ord_1 any\n", verb, at))
+		h.install("yes", true)
+		said := h.start()
+		if slices.ContainsFunc(h.calls(), func(c string) bool { return strings.HasPrefix(c, "systemctl") }) || !strings.Contains(said, word+" ord_1") {
+			t.Errorf("calls %q; it said:\n%s", h.calls(), said)
+		}
 	}
 }
 
@@ -397,7 +422,7 @@ func TestNothingWithoutTakingTheRequest(t *testing.T) {
 	h := newHost(t)
 	h.program("mv", `echo "mv: cannot move: Read-only file system" >&2; exit 1`)
 	h.write("lunafold/box/control/request", fmt.Sprintf("poweroff %d ord_1 any\n", at))
-	h.install("yes")
+	h.install("yes", true)
 	h.start()
 	if want := []string{"sleep 1"}; !slices.Equal(h.calls(), want) {
 		t.Errorf("calls %q, want %q", h.calls(), want)
@@ -412,7 +437,7 @@ func TestAnswerFollowsNoLink(t *testing.T) {
 	h.write("folder/x", "")
 	h.write("lunafold/box/result", "off ord_0\n")
 	h.write("lunafold/box/request/x", "")
-	h.install("no")
+	h.install("no", false)
 	for i, target := range []string{"file", "folder"} {
 		result := h.path("lunafold/box/control/result")
 		_ = os.Remove(result)
@@ -435,9 +460,9 @@ func TestAnswerFollowsNoLink(t *testing.T) {
 
 // systemd stands in for the path unit and its service: while a request lies there, it runs the script, one run at a
 // time. The function it returns ends it after the run in progress.
-func (h *host) systemd(poweroff string) (stop func()) {
+func (h *host) systemd(poweroff string, restart bool) (stop func()) {
 	h.t.Helper()
-	h.install(poweroff)
+	h.install(poweroff, restart)
 	quit, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
@@ -455,7 +480,7 @@ func (h *host) systemd(poweroff string) (stop func()) {
 	return func() { close(quit); <-done }
 }
 
-// The runner's side and the host's together, on the real clock: every answer reaches Ask, and one yes powers off once.
+// The runner's side and the host's together, on the real clock: every answer reaches Ask, and each yes counts once.
 func TestAskThroughTheScript(t *testing.T) {
 	h := newHost(t)
 	h.remove("bin/date")
@@ -475,20 +500,22 @@ func TestAskThroughTheScript(t *testing.T) {
 		}
 	}
 
-	stop := h.systemd("no")
+	stop := h.systemd("no", false)
 	ask("check", "idle", "idle")
 	ask("poweroff", "any", "refused")
+	ask("restart", "any", "refused")
 	stop()
 	h.write("say/containers", "box\npostgres\n")
 	h.sessions("3 1000 ubuntu  pts/0\n", "3 user\n")
-	stop = h.systemd("yes")
+	stop = h.systemd("yes", true)
 	ask("check", "idle", "busy login_session other_container")
 	ask("check", "any", "idle")
 	ask("poweroff", "idle", "busy login_session other_container")
+	ask("restart", "any", "restarting")
 	ask("poweroff", "any", "off")
 	stop()
-	if n := len(slices.DeleteFunc(h.calls(), func(c string) bool { return !strings.HasPrefix(c, "systemctl ") })); n != 1 {
-		t.Errorf("systemctl ran %d times: %q", n, h.calls())
+	if n := len(slices.DeleteFunc(h.calls(), func(c string) bool { return !strings.HasPrefix(c, "systemctl ") })); n != 2 {
+		t.Errorf("systemctl ran %d times, want 2: %q", n, h.calls())
 	}
 	if left, err := os.ReadDir(control); err != nil || len(left) != 0 {
 		t.Errorf("left in the control folder: %v %v", left, err)
@@ -535,7 +562,7 @@ func TestOnlyRootCanAsk(t *testing.T) {
 	if out, err := asLuna(fmt.Sprintf("echo 'poweroff %d ord_1 any' > control/request", at)); err != nil {
 		t.Fatalf("luna's request: %v %s", err, out)
 	}
-	h.install("yes")
+	h.install("yes", true)
 	said := h.start()
 	if !strings.Contains(said, "ignored") || h.read("lunafold/box/control/result") != "" || slices.Contains(h.calls(), "systemctl poweroff") {
 		t.Errorf("luna's request was taken: %s, calls %q", said, h.calls())

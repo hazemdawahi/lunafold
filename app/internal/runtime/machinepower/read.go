@@ -14,8 +14,9 @@ import (
 // View is what a provider says about one server.
 type View struct {
 	State contract.ServerState
-	// Tag is the device id of the machine that the server is tagged as, "" without a tag.
-	Tag string
+	// Tag is the device id of the machine that the server is tagged as, "" without a tag. Server is the value of the
+	// second tag.
+	Tag, Server string
 	// Name is the server's name at the provider, which the owner knows it by; its id when it has none.
 	Name string
 	// Size is the kind of server, as in contract.PowerPlan.
@@ -26,8 +27,8 @@ type View struct {
 	Addresses []netip.Prefix
 }
 
-// SameServer reports whether one of the provider's addresses for a server was seen: the one the owner reached it at, or
-// the one it connects from (power.md §5.1). A private address says nothing: many networks give out the same ones.
+// SameServer reports whether one of the provider's addresses for a server was seen: one at which this computer reached it
+// (power.md §5.1). A private address says nothing: many networks give out the same ones.
 func SameServer(v View, seen []netip.Addr) bool {
 	return slices.ContainsFunc(seen, func(a netip.Addr) bool {
 		a = a.Unmap().WithZone("")
@@ -125,7 +126,7 @@ func parse(p contract.PowerPlan, out []byte) (View, error) {
 	if missing {
 		return View{State: contract.ServerUnknown}, contract.PowerError{Class: contract.PowerNotFound}
 	}
-	v := View{State: contract.ServerUnknown, Tag: tags[contract.PowerTag], Name: cmp.Or(name, p.ID), Size: size, Grouped: group != ""}
+	v := View{State: contract.ServerUnknown, Tag: tags[contract.PowerTag], Server: tags[contract.PowerServerTag], Name: cmp.Or(name, p.ID), Size: size, Grouped: group != ""}
 	if s, ok := states[p.Provider][word]; ok {
 		v.State = s
 	}

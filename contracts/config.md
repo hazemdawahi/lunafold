@@ -47,6 +47,7 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `logs/daemon.out.log` | A3 | Output of a daemon that `lunafold daemon start` started itself (§7). |
 | `state/` (0700) | A1/A2 | Local sync databases (index mirror, upload queues, tailer checkpoints). Format private to A1/A2. |
 | `state/power.json` | A3 | The servers this laptop may stop and start with a provider's own tool: ids, the tool's path, the name of its sign-in; never a credential (power.md §5.2). Nothing writes it yet. |
+| `state/power-orders.json` | A3 | The orders for servers that this laptop got in the last `powerOrderKeptMs` (0600): each id, when it came and its answer; never a key (power.md §10.2). Nothing writes it yet. |
 | `state/owner.json` | A3 | The owner's passkeys (public keys) that this device trusts, and his yes to Auto mode and Bypass permissions (auth.md §4.5). A machine keeps it as `/data/state/owner.json`. Read again at every `welcome`. |
 | `state/values.json` | A3 | What `lunafold values send` last sent or saw: places, versions, hashes and the machines' public keys, never a value, and the projects that were ever sent (values.md §4.4). Losing it only makes the computer look again. |
 | `seal-keys.json` | A3 | The keys this computer seals environment files for: public halves, pinned by `lunafold values trust` (values.md §3.3). |
@@ -581,7 +582,7 @@ the value is the same on both plans.
 | machine | `localProviderPollMs` | 1000 | | L | C1 | the local provider follows `starting`/`stopping` with `GET /status` at this interval, within the operation's deadline (machine.md §5) |
 | power | `hostFactsTimeoutMs` | 2000 | | L | A3 | `lunafold runner facts`: each request to a provider's metadata service, on the host's own network (power.md §1) |
 | power | `powerReadTimeoutMs` | 30000 | | L | A3 | a provider's tool on a laptop: a read, a tag, a list of sign-ins (power.md §5.3) |
-| power | `powerCommandTimeoutMs` | 180000 | | L | A3 | a provider's tool on a laptop: a start, which waits for the provider's answer, a stop, and each command that makes a start key (power.md §5.3, §8.1) |
+| power | `powerCommandTimeoutMs` | 180000 | | L | A3 | a provider's tool on a laptop: a start, which waits for the provider's answer, a stop, and each command that makes a start key (power.md §5.3, §8.1); and a laptop asks for this long whether the router has the key that it sent (power.md §8.5) |
 | power | `powerKillGraceMs` | 2000 | | L | A3 | from SIGTERM to SIGKILL for a tool that ran over its limit |
 | power | `powerOutputMaxBytes` | 1048576 | | L | A3, B1 | read of each output of a provider's tool (more is `failed`), of each answer of a metadata service, and of each answer of AWS or Azure to the router (power.md §1, §5.3, §8.3) |
 | power | `powerMessageMaxChars` | 300 | | L | A3, B1 | the provider's own words in a `PowerError` or `PowerResult` (power.md §3) |
@@ -593,9 +594,26 @@ the value is the same on both plans.
 | power | `wakePacketGapMs` | 1000 | | L | A3 | between two of them |
 | power | `startKeyCallTimeoutMs` | 20000 | | L | B1 | each call of the router to AWS or Azure (power.md §8.3) |
 | power | `startKeyCheckMs` | 86400000 | | L | B1 | a start key is checked once a day (power.md §8.4) |
-| power | `startKeyRetryMs` | 15000 | | L | A3, B1 | between two checks of a new key, before a failed check counts, and before the same start or stop goes out again (power.md §8.3, §8.4); a laptop that makes a key at Azure asks this often whether its new role is there |
+| power | `startKeyRetryMs` | 15000 | | L | A3, B1 | between two checks of a new key, before a failed check counts, and before the same start or stop goes out again (power.md §8.3, §8.4); a laptop that makes a key asks this often whether its new role is there (Azure), and whether the router has the key (power.md §8.5) |
 | power | `startKeySettleMs` | 900000 | | L | A3, B1 | a new key may take this long to work, and a laptop that makes one waits this long for its new role at Azure, which gives up to 10 minutes for one (power.md §8.4) |
 | power | `startKeyAzureYears` | 1 | | L | A3 | lifetime of the client secret of an Azure start key (power.md §8.1) |
+| power | `powerOrderTtlMs` | 60000 | | L | B1 | an order for a laptop may begin this long after the router wrote it, then it is `timeout` there and nothing runs (power.md §10.2) |
+| power | `powerOrderKeptMs` | 86400000 | | L | A3 | a laptop keeps an order's id and its answer for this long, so that none runs twice (power.md §10.2) |
+| power | `powerSaveStallMs` | 60000 | | L | A3, B1 | a stop: files whose upload made no progress for this long have stalled, and while files keep changing the last round of saving is one that began this long after the first one ended; the server says how far it is at least this often, and after its `saved` it goes off only within this time (power.md §10.3, §11.3) |
+| power | `powerOffWaitMs` | 300000 | | L | A3, B1 | a stop: the server may take this long to go off after everything is saved, and the router waits this long for a word from a server that has gone silent before that, and the server for the router (power.md §11.1, §11.3, §11.4); a start: the state is read once more after this (power.md §12.2) |
+| power | `powerStartMaxMs` | 900000 | | L | B1 | a start without the server's `hello` for this long is `not_started` (power.md §12.2) |
+| power | `powerReadEveryMs` | 15000 | | L | B1 | between two reads of a server's state at its provider while it stops or starts (power.md §11.4, §12.2) |
+| power | `powerProgressMinMs` | 2000 | | L | A3 | a server that saves says how far it is at most this often (power.md §10.3) |
+| power | `powerLockRetryMs` | 5000 | | L | A3 | the helper is asked again after this while something on the host holds the power-off back (power.md §11.4) |
+| power | `powerLeftNamesMax` | 20 | | L | A3 | names of files in a `PowerLeft`; its digest covers all (power.md §11.3) |
+| power | `powerProgramsMax` | 20 | | L | A3 | programs that a server reports (power.md §11.5) |
+| power | `powerAdoptRetryMs` | 3600000 | | L | A3 | a laptop looks again at a server that it could not adopt by itself (power.md §13) |
+| power | `startKeyTapMs` | 600000 | | L | B1 | one yes to a start key is good for this long, for one laptop and one key (power.md §8.6) |
+| power | `startKeyRenewMs` | 2592000000 | | L | B1 | 30 days before it ends, a start key is made anew without a new yes (power.md §8.6) |
+| power | `hostPieceTimeoutS` | 900 | | L | C1 | seconds: one run of one host piece at an install (machine.md §6.9) |
+| power | `hostPieceOutputMaxBytes` | 65536 | | L | C1 | read of a host piece's output; one that says more counts as failed (machine.md §6.9) |
+| power | `hostPieceDockerTimeoutS` | 120 | | L | C1 | seconds: one command of Docker for the host pieces, such as a look at the server out of the image (machine.md §6.9) |
+| power | `hostPiecesMax` | 100 | | L | C1 | host pieces of one image; what is more is left out (machine.md §6.9) |
 | sync | `fileSyncDebounceMs` | 2000 | | O | A1 | DESIGN §15; also how long a changed rule file stands still before it counts alone, and a settings file with a typo before it is named (state.md §10.1, §10.3) |
 | sync | `transcriptSyncDebounceMs` | 1000 | | O | A2 | immediate at turn end and before a handoff |
 | sync | `fullRescanIntervalS` | 3600 | | O | A1 | catches missed FS events |
