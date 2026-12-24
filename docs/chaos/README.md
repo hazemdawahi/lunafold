@@ -13,6 +13,8 @@ file, no message and no reply got lost or came twice. GitHub runs all of them
 | Two machines and a phone change, rename or delete the same file | Every version stays | [files](../../e2e/chaos/files.test.ts), [folders](../../e2e/chaos/folders.test.ts) |
 | An agent deletes more than 50 files at once | They stay until you say yes, and you can bring them back | [files](../../e2e/chaos/files.test.ts) |
 | A machine stands still, and wakes up after another one took over its session | It stops, and the session goes on at one place | [sessions](../../e2e/chaos/sessions.test.ts), [terminal](../../e2e/chaos/terminal.test.ts) |
+| A machine loses its connection while you pick another one | Only one of them runs the session at any time | [one machine](../../e2e/chaos/one-machine.test.ts) |
+| Two machines commit on one branch while they can't see each other | Both commits stay | [git](../../e2e/chaos/git.test.ts) |
 | Claude's sign-in ends while four sessions use it | You sign in once, and all of them go on | [sign-in](../../e2e/chaos/sign-in.test.ts) |
 | A machine dies while a session runs in Auto mode or Bypass permissions | The session keeps the mode you picked, and asks again when your yes ended | [modes](../../e2e/chaos/modes.test.ts) |
 
@@ -27,5 +29,5 @@ Cloudflare's servers and a laptop lid that really closes are not part of them.
 make chaos
 ```
 
-It takes about 26 minutes. [REPORT.md](REPORT.md) and the four reports beside it say how each fault is made, and which
+It takes about 33 minutes. [REPORT.md](REPORT.md) and the four reports beside it say how each fault is made, and which
 bugs these tests found.
