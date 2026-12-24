@@ -101,7 +101,18 @@ export async function theSlowLineMovesNothing(page: Page, mock: MockClient): Pro
     const release = await holdBack(page, new RegExp(`/v1/${path}$`));
     await page.goto(`/#/settings/${name}`);
     await expect(page.locator('main [data-slot="skeleton-region"]').first()).toBeVisible();
-    const waiting = await shapesOf(page);
+    // A slow browser draws the page in parts: what stands is measured once it stays as it is.
+    let waiting = await shapesOf(page);
+    await expect
+      .poll(
+        async () => {
+          const was = JSON.stringify(waiting);
+          waiting = await shapesOf(page);
+          return JSON.stringify(waiting) === was;
+        },
+        { intervals: [150] },
+      )
+      .toBe(true);
     await expect(line).toHaveText("Your hub is slow to answer.");
     expect(await shapesOf(page), name).toEqual(waiting);
     // It starts where the rows do.
