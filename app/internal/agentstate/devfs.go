@@ -202,6 +202,22 @@ func (s *Sync) devWrite(dp string, data []byte, exec bool) error {
 	return s.onDevice(dp, func(d *lfsync.ConfinedDir, rel string) error { return d.WriteFile(rel, data, exec) })
 }
 
+// devRewrite writes data over the regular file dp in place, which needs no room for a second copy: for a file that must
+// not stay as it is when devWrite failed with cause. When this fails too, dp is removed and cause returned.
+func (s *Sync) devRewrite(dp string, data []byte, cause error) error {
+	f, err := s.devOpenRW(dp)
+	if err == nil {
+		if _, err = f.WriteAt(data, 0); err == nil {
+			err = errors.Join(f.Truncate(int64(len(data))), f.Sync())
+		}
+		err = errors.Join(err, f.Close())
+	}
+	if err != nil {
+		return errors.Join(cause, s.devRemove(dp))
+	}
+	return nil
+}
+
 func (s *Sync) devSymlink(dp, target string) error {
 	return s.onDevice(dp, func(d *lfsync.ConfinedDir, rel string) error { return d.WriteSymlink(rel, target) })
 }

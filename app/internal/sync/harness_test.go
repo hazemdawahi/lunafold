@@ -143,8 +143,15 @@ type testStorage struct {
 	// time the upload still takes, or its failure.
 	onPutBlobs func(ctx context.Context, blobs []contract.BlobSource) error
 	onMissing  func() // runs after each missing check, before its answer arrives
-	// indexes and missingCalls count the index page requests and the missing checks.
-	indexes, missingCalls int
+	// indexes, missingCalls and olderReads count the index page requests, the missing checks and the reads of an older entry.
+	indexes, missingCalls, olderReads int
+}
+
+func (s *testStorage) EntryAt(ctx context.Context, ns, p string, atSeq int64) (contract.Entry, error) {
+	s.mu.Lock()
+	s.olderReads++
+	s.mu.Unlock()
+	return s.Storage.EntryAt(ctx, ns, p, atSeq)
 }
 
 func (s *testStorage) PutBlobs(ctx context.Context, blobs []contract.BlobSource) error {
@@ -180,6 +187,13 @@ func (s *testStorage) missingChecks() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.missingCalls
+}
+
+// entriesAt is the number of reads of an older entry made so far.
+func (s *testStorage) entriesAt() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.olderReads
 }
 
 func (s *testStorage) uploaded() int64 {
@@ -332,6 +346,7 @@ type deviceConfig struct {
 	leases        contract.LeaseOracle // SyncDeps.Leases
 	clock         contract.Clock       // SyncDeps.Clock (nil: the system clock)
 	batch         bool                 // the storage offers batch-get (fakes.BatchStorage)
+	rules         contract.RuleFiles   // SyncDeps.Rules (allowLists; nil: a version that knows none)
 }
 
 // withBatch gives the device a storage with the batch read; without it a device keeps one GetBlob
@@ -427,7 +442,7 @@ type device struct {
 
 func (c *cluster) device(name string, kind contract.DeviceKind, opts ...deviceOption) *device {
 	c.t.Helper()
-	cfg := deviceConfig{debounce: 20 * time.Millisecond, rescan: time.Hour}
+	cfg := deviceConfig{debounce: 20 * time.Millisecond, rescan: time.Hour, rules: allowLists{}}
 	for _, o := range opts {
 		o(&cfg)
 	}
@@ -481,6 +496,7 @@ func (d *device) begin() {
 	deps := contract.SyncDeps{Storage: storage, Router: d.router, Clock: clock, Role: d.kind, StateDir: d.stateDir,
 		Owner:    d.cfg.owner,
 		Leases:   d.cfg.leases,
+		Rules:    d.cfg.rules,
 		Settings: func() contract.Settings { return d.cfg.settings },
 		Spaces: func() []contract.LocalSpace { // read by refreshRules
 			if d.onLook != nil {

@@ -478,6 +478,8 @@ func TestStorageQueries(t *testing.T) {
 			writeJSON(w, 200, contract.ChangesPage{Head: 9, NextSince: 9})
 		case strings.HasSuffix(r.URL.Path, "/history"):
 			writeJSON(w, 200, contract.HistoryPage{})
+		case strings.HasSuffix(r.URL.Path, "/entry"):
+			writeJSON(w, 200, contract.Entry{Path: "a", Kind: contract.EntryFile, Version: 6, Chunks: []contract.Chunk{{SHA256: "aa", Size: 1}}})
 		case strings.HasSuffix(r.URL.Path, "/deleted"):
 			writeJSON(w, 200, contract.DeletedPage{Items: []contract.DeletedItem{{Path: "gone.txt", DeletedSeq: 7}}})
 		case strings.HasSuffix(r.URL.Path, "/restore") && restores.Add(1) == 1:
@@ -525,6 +527,9 @@ func TestStorageQueries(t *testing.T) {
 	if err != nil || locks == nil || len(locks) != 0 {
 		t.Fatalf("Locks = %#v, %v", locks, err)
 	}
+	if en, err := s.EntryAt(ctx, "spc_A", "a", 6); err != nil || en.Version != 6 || len(en.Chunks) != 1 {
+		t.Fatalf("EntryAt = %+v, %v", en, err)
+	}
 	calls := stub.Calls()
 	want := []struct {
 		path  string
@@ -539,6 +544,7 @@ func TestStorageQueries(t *testing.T) {
 		{"/v1/devices", url.Values{}},
 		{"/v1/guards", url.Values{"state": {"pending"}}},
 		{"/v1/ns/spc_A/locks", url.Values{}},
+		{"/v1/ns/spc_A/entry", url.Values{"path": {"a"}, "chunks": {"1"}, "atSeq": {"6"}}},
 	}
 	if len(calls) != len(want) {
 		t.Fatalf("%d calls, want %d", len(calls), len(want))

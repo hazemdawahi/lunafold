@@ -293,7 +293,8 @@ backoff), the same `idempotencyKey` on every retry.
 | `Changes(ctx, ns string, since int64, opts ChangesOptions{Limit, Compact}) (ChangesPage, error)` | pages by `since`/`nextSince` (the feed has no cursor); `feed_expired`: caller re-reads the index | state.md §6 |
 | `Commit(ctx, ns string, req CommitRequest) (CommitResult, error)` | | state.md §4 |
 | `Locks(ctx, ns, prefix string) ([]Lock, error)`, `AcquireLock(ctx, ns, CreateLockRequest)`, `RefreshLock(ctx, ns, lockId, RefreshLockRequest)`, `ReleaseLock(ctx, ns, lockId, force bool)` | `force` needs the owner: devices get `403 forbidden` | files-api.md §8.6 |
-| `History`, `Restore`, `Deleted` | CLI use | files-api.md §8.3–§8.5 |
+| `History`, `Restore`, `Deleted` | CLI use, and the versions of a rules file (state.md §10.4) | files-api.md §8.3–§8.5 |
+| `EntryAt(ctx, ns, path string, atSeq int64) (Entry, error)` | the entry with its chunks as it was right after a commit | files-api.md §7.3 |
 
 ### 5.3 `Syncer` (A1 implements; A3 uses)
 
@@ -317,13 +318,14 @@ backoff), the same `idempotencyKey` on every retry.
 | `OnLeaseLost(spaceID, cwd string, lastAck, until time.Time)` | a lease was lost while a turn ran. Zero `until`: its agent may still write, so nothing below `cwd` is committed. Called again with `until` once the agent is gone: what changed after `lastAck` and up to `until` becomes conflict copies (`lease_lost_edits`), later edits and deletes are ordinary. Never blocks | state.md §8.2, modes.md §5.5 |
 
 A3 builds it with `contract.NewSyncer(SyncDeps{Storage, Router, Clock, Leases, Role, StateDir, Settings, Spaces,
-Overrides, Owner, Logger})` (`deps.go`). `Owner` (`FileOwner{UID, GID}`) is set by a root machine runner to the agent user:
-A1 and A2 give every file, symlink and directory they create that owner, on the new entry's own descriptor (machine.md
-§1.2). `Logger` is A3's own log (`logs/daemon.log` on a laptop, the runner's log on a machine) with `component` set
-to `sync` for A1 and `agentstate` for A2 (`AgentDeps.Logger`): what they log reaches the one log a bug report
-carries (D-324). A1 and A2 log codes, namespaces and paths, never file contents or tokens; A3's logger takes the
-paths out of their lines at `info` and above (machine.md §1.8, SEC-24, on laptops too), so a path shows at `debug`
-only and an error shows as its operation and cause or its code.
+Overrides, Owner, Rules, Logger})` (`deps.go`). `Owner` (`FileOwner{UID, GID}`) is set by a root machine runner to the
+agent user: A1 and A2 give every file, symlink and directory they create that owner, on the new entry's own descriptor
+(machine.md §1.2). `Rules` (`RuleFiles`) is the adapter of an agent that keeps what its owner allows it in files of a
+project (state.md §10.4). `Logger` is A3's own log (`logs/daemon.log` on a laptop, the runner's log on a machine) with
+`component` set to `sync` for A1 and `agentstate` for A2 (`AgentDeps.Logger`): what they log reaches the one log a bug
+report carries (D-324). A1 and A2 log codes, namespaces and paths, never file contents or tokens; A3's logger takes the
+paths out of their lines at `info` and above (machine.md §1.8, SEC-24, on laptops too), so a path shows at `debug` only
+and an error shows as its operation and cause or its code.
 
 ### 5.4 `AgentStateSync` (A2 implements; A3 uses)
 
@@ -333,9 +335,9 @@ only and an error shows as its operation and cause or its code.
 | `Stopped() <-chan struct{}` | closed once the loop of `Start` ended and saved its state (nil before `Start`); the runtime waits for it at shutdown | |
 | `Registrations(ctx) ([]SessionRegistration, error)` | what A3 sends as `session.register` | stream.md §7.5 |
 | `SyncConfig(ctx) error` | pull and materialize the `config` and `shared` classes (machine at start); a laptop uploads its own changes of the `config` class (state.md §13.7) and syncs `shared` both ways. It holds the agent state lock only for short steps, waits for a config materialization that is already running, and when ctx ends returns within 5 s, its records saved by then or as soon as its pass has the lock again (D-140) | state.md §13.1, §13.6, §14 |
-| `FlushSession(ctx, sessionId string, epoch int64) (FlushResult, error)` | tail to the last complete line, send remaining canonical events, commit the resume set with `epochs[sid]`; `FlushResult {AgentSeq int64, Transcript *TranscriptRef}` feeds ResumeFrom | handoff.md §2.1 R4–R5 |
+| `FlushSession(ctx, sessionId string, epoch int64) (FlushResult, error)` | tail to the last complete line, send remaining canonical events, commit the resume set with `epochs[sid]`, and on a laptop what changed in the two files that a machine joins (state.md §14.6); `FlushResult {AgentSeq int64, Transcript *TranscriptRef}` feeds ResumeFrom | handoff.md §2.1 R4–R5 |
 | `PrepareSession(ctx, sessionId string, epoch int64, from ResumeFrom, lastHolder bool) error` | wait for `from.agentSeq` and the transcript version; commit a strictly appended local tail when `lastHolder`, else materialize; divergent files go to a conflict branch | handoff.md §2.2 A2–A3, state.md §13.3–§13.4 |
-| `Apply(ctx) (appliedSeq int64, err error)` | pull the agent namespace to the head now and materialize the shared class and at most the first group of the config class (handoffs); it never waits for a config materialization: while one runs it skips the config class (D-140) | state.md §13.3, §13.6 |
+| `Apply(ctx) (appliedSeq int64, err error)` | pull the agent namespace to the head now and materialize the shared class and at most the first group of the config class (handoffs); it never waits for a config materialization: while one runs it takes of the config class only the two files that a machine joins (D-140, D-908) | state.md §13.3, §13.6, §14.6 |
 | `Upload(ctx, sessionId, scope string) error` | `session.upload_request` (`resume` or `full`) | state.md §13.3 |
 | `OnStaleEpoch(ctx, sessionId string, currentEpoch int64) error` | conflict branch, then re-materialize | state.md §13.4 |
 | `OnHead(ns string, seq int64)` | `sync.head` for the agent namespace (A3 routes `agt_*` heads here, space heads to `Syncer`); never blocks | stream.md §5 |

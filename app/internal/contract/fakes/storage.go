@@ -456,7 +456,7 @@ func (s *Storage) commitLocked(ns string, req contract.CommitRequest, body strin
 				cur = &e
 			}
 			if !baseOK(cur, b) {
-				conflicts = append(conflicts, map[string]any{"path": p, "expected": b, "current": cur})
+				conflicts = append(conflicts, map[string]any{"path": p, "expected": b, "current": withoutChunks(cur)})
 			}
 		}
 		switch c.Op {
@@ -1111,9 +1111,38 @@ func (s *Storage) History(ctx context.Context, ns string, opts contract.HistoryO
 			page.NextBeforeSeq = &next
 			break
 		}
+		v.Entry = withoutChunks(v.Entry)
 		page.Versions = append(page.Versions, v)
 	}
 	return page, ctx.Err()
+}
+
+// withoutChunks is e as the router lists it: in the history and in a conflict.
+func withoutChunks(e *contract.Entry) *contract.Entry {
+	if e == nil {
+		return nil
+	}
+	out := *e
+	out.Chunks = nil
+	return &out
+}
+
+// EntryAt is the entry at p, with its chunks, as it was right after commit atSeq.
+func (s *Storage) EntryAt(ctx context.Context, ns, p string, atSeq int64) (contract.Entry, error) {
+	if err := s.fail("EntryAt"); err != nil {
+		return contract.Entry{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	versions := s.ns(ns).history[p]
+	for i := len(versions) - 1; i >= 0; i-- {
+		if v := versions[i]; v.Seq <= atSeq && v.Entry != nil {
+			return *v.Entry, ctx.Err()
+		} else if v.Seq <= atSeq {
+			break
+		}
+	}
+	return contract.Entry{}, contract.NewError(contract.CodeNotFound, fmt.Sprintf("%s at %d", p, atSeq))
 }
 
 // Restore puts back the version of a file at seq (to req.To when set) as a new commit.

@@ -92,7 +92,11 @@ type Storage interface {
 	RefreshLock(ctx context.Context, ns, lockID string, req RefreshLockRequest) (Lock, error)
 	// ReleaseLock deletes a lock; force needs an owner principal (not a device).
 	ReleaseLock(ctx context.Context, ns, lockID string, force bool) error
+	// History lists the versions of a path; their entries have no chunks.
 	History(ctx context.Context, ns string, opts HistoryOptions) (HistoryPage, error)
+	// EntryAt is the entry at path, with its chunks, as it was right after commit atSeq; not_found when there was none
+	// or it is not kept any more (files-api.md §7.3).
+	EntryAt(ctx context.Context, ns, path string, atSeq int64) (Entry, error)
 	Restore(ctx context.Context, ns string, req RestoreRequest) (CommitResult, error)
 	Deleted(ctx context.Context, ns string, opts DeletedOptions) (DeletedPage, error)
 }
@@ -208,7 +212,8 @@ type AgentStateSync interface {
 	// without progress.
 	PrepareSession(ctx context.Context, sessionID string, epoch int64, from ResumeFrom, lastHolder bool) error
 	// Apply pulls the agent namespace to the router head now, materializes the shared class and at
-	// most the first group of the config class, and returns the applied seq (handoffs). It never
+	// most the first group of the config class, and returns the applied seq (handoffs, and on a
+	// machine before a prompt or a new session, state.md §14.6). It never
 	// waits for a config materialization: while one runs it skips the config class, else it leaves
 	// what is beyond the first group to the background pass (state.md §13.6).
 	Apply(ctx context.Context) (appliedSeq int64, err error)

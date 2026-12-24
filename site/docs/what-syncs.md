@@ -21,8 +21,8 @@ you're back online.
   yes](https://lunafold-snowy.vercel.app/docs/environments.md).
 - **What `.gitignore` skips,** and what each machine makes itself, such as `node_modules/`. Data folders, such as
   `data/` and `checkpoints/`, still go where you work on their project.
-- **Other changes to your settings on a server.** Text such as `CLAUDE.md` files comes back to you. The rest lasts until
-  you change the same file on a computer.
+- **Other changes to your settings on a server.** Text such as `CLAUDE.md` files comes back to you. Commands you allowed
+  there stay there. The rest lasts until you change the same file on a computer.
 
 ## Skip more, or less
 

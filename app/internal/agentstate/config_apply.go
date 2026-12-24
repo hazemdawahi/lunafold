@@ -45,7 +45,7 @@ type cfgItem struct {
 // and claude.json are merged into the machine's own copies; deleted entries are removed. With first
 // (a handoff's Apply) it copies at most the first group and wakes the background pass for the rest.
 func (s *Sync) applyConfig(ctx context.Context, first bool) error {
-	items, skipped, errs := s.planConfig()
+	items, skipped, errs := s.planConfig(configPath)
 	skipped = sortSkipped(skipped)
 	s.reportSkipped(skipped)
 	left := false
@@ -92,6 +92,16 @@ func (s *Sync) applyConfig(ctx context.Context, first bool) error {
 	return errors.Join(errs...)
 }
 
+// applyJoined brings only the joined files up to date while a pass runs: a rule that was taken back must not wait for
+// the end of a long one (state.md §14.6). The pass leaves a file alone whose stored entry changed since its plan.
+func (s *Sync) applyJoined(ctx context.Context) error {
+	items, _, errs := s.planConfig(s.joins)
+	for _, it := range items {
+		errs = append(errs, s.materializeConfig(ctx, it.e, it.dp))
+	}
+	return errors.Join(errs...)
+}
+
 // configOrder puts the single files (CLAUDE.md, settings.json, claude.json, the plugin JSON files,
 // tooling/*) before the trees, each part in path order: the first group then holds the files a
 // session depends on most.
@@ -100,11 +110,11 @@ func configOrder(paths []string) []string {
 	return paths
 }
 
-// planConfig decides under the lock what a pass has to do: the stored config entries to adopt or
-// fetch, in plan order, and what the filters skip. It removes the copy of a skipped entry that this
-// device wrote earlier.
-func (s *Sync) planConfig() (items []*cfgItem, skipped []contract.SkippedItem, errs []error) {
-	for _, lp := range configOrder(sortedRemote(s.remote, configPath)) {
+// planConfig decides under the lock what a pass has to do with the stored config entries that want names: which to adopt
+// or fetch, in plan order, and what the filters skip. It removes the copy of a skipped entry that this device wrote
+// earlier.
+func (s *Sync) planConfig(want func(lp string) bool) (items []*cfgItem, skipped []contract.SkippedItem, errs []error) {
+	for _, lp := range configOrder(sortedRemote(s.remote, want)) {
 		e := s.remote[lp]
 		if !isContent(e) {
 			continue
@@ -134,8 +144,9 @@ func (s *Sync) planConfig() (items []*cfgItem, skipped []contract.SkippedItem, e
 		switch {
 		case unsafePath(err):
 			continue // refused with warning unsafe_path: nothing is fetched for it
-		case err == nil && rec != nil && rec.ContentID == e.ContentID && rec.DevicePath == dp:
-			continue // present and recorded
+		case err == nil && rec != nil && rec.ContentID == e.ContentID && rec.DevicePath == dp &&
+			(!s.joins(lp) || e.Kind != contract.EntryFile || s.configBase(lp) != nil):
+			continue // present and recorded, and what it was joined with is known (state.md §14.6; a stored link is not joined)
 		}
 		it := &cfgItem{e: e, dp: dp}
 		if err == nil && !tokenizedPath(lp) {
@@ -179,12 +190,16 @@ func (s *Sync) runConfig(ctx context.Context, items []*cfgItem, first bool) (fou
 	todo := int64(len(items))
 	s.setCfgLeft(todo)
 	lastSave := s.clock.Now()
-	// stepDone ends a step under the lock: progress, the periodic save, and whether to go on.
+	// stepDone ends a step under the lock: progress, the periodic save, a joined file that changed meanwhile (a rule that
+	// was taken back does not wait for the last step, state.md §14.6), and whether to go on.
 	stepDone := func() bool {
 		s.setCfgLeft(todo)
 		if now := s.clock.Now(); now.Sub(lastSave) >= cfgSaveEvery {
 			_ = s.save()
 			lastSave = now
+		}
+		if seq := s.appliedSeq(); s.pull(ctx, false) == nil && s.appliedSeq() != seq {
+			errs = append(errs, s.applyJoined(ctx))
 		}
 		return ctx.Err() == nil
 	}

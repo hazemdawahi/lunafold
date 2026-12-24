@@ -1,6 +1,8 @@
 package claude
 
 import (
+	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -227,7 +229,8 @@ func TestSecretDetectors(t *testing.T) {
 func TestMergeConfigOnMachine(t *testing.T) {
 	synced := []byte(`{"permissions":{"allow":["Bash(ls)"],"deny":["Read(.env)"]},"cleanupPeriodDays":7,"model":"opus"}`)
 	local := []byte(`{"permissions":{"allow":["Bash(make)","Bash(ls)"],"additionalDirectories":["/data/x"]},"cleanupPeriodDays":99}`)
-	out, err := MergeSettings(synced, local, contract.HistoryRetentionDays)
+	none := []byte(`{}`) // a base without any permission: what is only here is the machine's own
+	out, err := MergeSettings(synced, local, none, contract.HistoryRetentionDays)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,12 +246,12 @@ func TestMergeConfigOnMachine(t *testing.T) {
 		t.Fatalf("settings %v", got)
 	}
 	// a larger synced value stays
-	out, _ = MergeSettings([]byte(`{"cleanupPeriodDays":365}`), nil, contract.HistoryRetentionDays)
+	out, _ = MergeSettings([]byte(`{"cleanupPeriodDays":365}`), nil, nil, contract.HistoryRetentionDays)
 	if mustJSON(t, out)["cleanupPeriodDays"].(float64) != 365 {
 		t.Fatal("cleanupPeriodDays lowered")
 	}
 	cj, err := MergeClaudeJSON([]byte(`{"mcpServers":{"a":{"command":"x"}},"projects":{"/data/spaces/s/app":{"allowedTools":["Bash"]}}}`),
-		[]byte(`{"userID":"machine","projects":{"/data/spaces/s/app":{"lastCost":2,"allowedTools":["Old"],"mcpContextUris":["x"]}}}`))
+		[]byte(`{"userID":"machine","projects":{"/data/spaces/s/app":{"lastCost":2,"allowedTools":["Old"],"mcpContextUris":["x"]}}}`), none)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +263,133 @@ func TestMergeConfigOnMachine(t *testing.T) {
 	if _, ok := proj["mcpContextUris"]; ok {
 		t.Fatal("an allowlisted key missing from the laptop copy was kept")
 	}
-	if _, err := MergeSettings([]byte("nope"), nil, 30); err == nil {
+	if _, err := MergeSettings([]byte("nope"), nil, nil, 30); err == nil {
 		t.Fatal("invalid synced settings accepted")
+	}
+}
+
+// compact is raw without its spaces and line ends.
+func compact(t *testing.T, raw []byte) string {
+	t.Helper()
+	var b bytes.Buffer
+	if err := json.Compact(&b, raw); err != nil {
+		t.Fatalf("invalid JSON %q: %v", raw, err)
+	}
+	return b.String()
+}
+
+// The three-way join of state.md §14.6: base is what the machine took last, local its file now, synced what is stored.
+func TestJoinSettingsPermissions(t *testing.T) {
+	allow := func(rules string) string { return `{"permissions":{"allow":[` + rules + `]}}` }
+	for _, c := range []struct{ name, base, local, synced, want string }{
+		{"nothing changed", allow(`"a"`), allow(`"a"`), allow(`"a"`), allow(`"a"`)},
+		{"added on the computer", allow(`"a"`), allow(`"a"`), allow(`"a","b"`), allow(`"a","b"`)},
+		{"added on the machine", allow(`"a"`), allow(`"a","own"`), allow(`"a"`), allow(`"a","own"`)},
+		{"added on both", allow(`"a"`), allow(`"a","own"`), allow(`"a","b"`), allow(`"a","b","own"`)},
+		{"removed on the computer", allow(`"a","b"`), allow(`"a","b","own"`), allow(`"a"`), allow(`"a","own"`)},
+		{"removed on the machine: the computer's counts", allow(`"a","b"`), allow(`"a"`), allow(`"a","b"`), allow(`"a","b"`)},
+		{"removed and added again on the computer", allow(`"a"`), allow(`"a"`), allow(`"a","b"`), allow(`"a","b"`)},
+		{"removed on the computer, allowed on the machine since", allow(`"a"`), allow(`"a","b"`), allow(`"a"`), allow(`"a","b"`)},
+		{"had by the machine first, then by the computer, then removed", allow(`"own"`), allow(`"own"`), allow(``), allow(``)},
+		{"moved from allow to deny", allow(`"a","b"`), allow(`"a","b","own"`), `{"permissions":{"allow":["a"],"deny":["b"]}}`, `{"permissions":{"allow":["a","own"],"deny":["b"]}}`},
+		{"moved from deny to allow", `{"permissions":{"deny":["b"]}}`, `{"permissions":{"deny":["b","own"]}}`, allow(`"b"`), `{"permissions":{"allow":["b"],"deny":["own"]}}`},
+		{"asks and folders are lists, too", `{"permissions":{"ask":["a"],"additionalDirectories":["/a"]}}`, `{"permissions":{"ask":["a","own"],"additionalDirectories":["/a","/own"]}}`, `{"permissions":{}}`, `{"permissions":{"ask":["own"],"additionalDirectories":["/own"]}}`},
+		{"the list is gone", allow(`"a"`), allow(`"a"`), `{"permissions":{"defaultMode":"plan"}}`, `{"permissions":{"defaultMode":"plan"}}`},
+		{"the whole object is gone", allow(`"a"`), allow(`"a","own"`), `{"model":"m"}`, `{"model":"m","permissions":{"allow":["own"]}}`},
+		{"the whole object is gone, nothing own", allow(`"a"`), allow(`"a"`), `{"model":"m"}`, `{"model":"m"}`},
+		{"the object is something else", allow(`"a"`), allow(`"a","own"`), `{"permissions":"x"}`, allow(`"own"`)},
+		{"another order", allow(`"a","b"`), allow(`"own","b","a"`), allow(`"b","a"`), allow(`"b","a","own"`)},
+		{"an entry twice", allow(`"a","a","b"`), allow(`"a","a","b","b","own","own"`), allow(`"a","a"`), allow(`"a","own"`)},
+		{"no strings", allow(`1,{"r":1},"a"`), allow(`1,{"r":1},"a",null,{"r":2}`), allow(`"a"`), allow(`"a",null,{"r":2}`)},
+		{"a list that is no list", `{"permissions":{"allow":"a"}}`, `{"permissions":{"allow":"a"}}`, allow(`"a"`), allow(`"a"`)},
+		{"a trailing wildcard in its two spellings is one rule", allow(`"Bash(rm:*)"`), allow(`"Bash(rm:*)","Bash(rm *)"`), allow(``), allow(``)},
+		{"the other way round, and not twice", allow(`"Bash(rm *)"`), allow(`"Bash(rm:*)","Bash(ls:*)"`), allow(`"Bash(ls *)"`), allow(`"Bash(ls *)"`)},
+		{"any other spelling is another rule", allow(`"Bash(rm:*)","WebFetch(a:*)"`), allow(`"Bash(rm*)","Bash(rm)","Bash(rm:* -f)","WebFetch(a *)"`), allow(``), allow(`"Bash(rm*)","Bash(rm)","Bash(rm:* -f)","WebFetch(a *)"`)},
+		{"a byte order mark before the machine's file", allow(`"a","b"`), "\ufeff" + allow(`"a","b","own"`), allow(`"a"`), allow(`"a","own"`)},
+		{"the machine's file is gone", allow(`"a"`), "", allow(`"a","b"`), allow(`"a","b"`)},
+		{"the machine's file is no JSON", allow(`"a"`), `{"permissions":`, allow(`"a"`), allow(`"a"`)},
+	} {
+		out, err := MergeSettings([]byte(c.synced), []byte(c.local), []byte(c.base), 0)
+		if err != nil || compact(t, out) != c.want {
+			t.Errorf("%s: %s, %v, want %s", c.name, out, err, c.want)
+		}
+	}
+}
+
+// Without a base nobody knows whose an entry is: what allows is the stored list alone, what refuses or asks keeps both.
+func TestJoinSettingsPermissionsWithoutABase(t *testing.T) {
+	local := `{"permissions":{"allow":["a","old"],"deny":["d"],"ask":["q"],"additionalDirectories":["/a","/old"]}}`
+	synced := `{"permissions":{"allow":["a"],"deny":["e"],"additionalDirectories":["/a"]}}`
+	want := `{"permissions":{"allow":["a"],"deny":["e","d"],"additionalDirectories":["/a"],"ask":["q"]}}`
+	for name, base := range map[string][]byte{"none": nil, "empty": {}, "no JSON": []byte(`{"permissions":`), "no object": []byte(`["a"]`)} {
+		if out, err := MergeSettings([]byte(synced), []byte(local), base, 0); err != nil || compact(t, out) != want {
+			t.Errorf("base %s: %s, %v, want %s", name, out, err, want)
+		}
+	}
+	if out, _ := MergeSettings([]byte(`{}`), []byte(local), nil, 0); compact(t, out) != `{"permissions":{"deny":["d"],"ask":["q"]}}` {
+		t.Errorf("without stored permissions: %s", out)
+	}
+}
+
+func TestJoinProjectPermissions(t *testing.T) {
+	projects := func(body string) string { return `{"projects":{` + body + `}}` }
+	for _, c := range []struct{ name, base, local, synced, want string }{
+		{"removed on the computer, the machine's own stays",
+			projects(`"/p":{"allowedTools":["a","b"]}`), projects(`"/p":{"allowedTools":["a","b","own"],"lastCost":2}`), projects(`"/p":{"allowedTools":["a"]}`),
+			projects(`"/p":{"allowedTools":["a","own"],"lastCost":2}`)},
+		{"the MCP servers of .mcp.json",
+			projects(`"/p":{"enabledMcpjsonServers":["db"],"disabledMcpjsonServers":["x"]}`), projects(`"/p":{"enabledMcpjsonServers":["db","own"],"disabledMcpjsonServers":["x","no"]}`), projects(`"/p":{}`),
+			projects(`"/p":{"enabledMcpjsonServers":["own"],"disabledMcpjsonServers":["no"]}`)},
+		{"the project is gone",
+			projects(`"/p":{"allowedTools":["a"],"hasTrustDialogAccepted":true}`), projects(`"/p":{"allowedTools":["a","own"],"hasTrustDialogAccepted":true,"lastCost":2},"/own":{"allowedTools":["z"]}`), projects(``),
+			projects(`"/p":{"allowedTools":["own"],"lastCost":2},"/own":{"allowedTools":["z"]}`)},
+		{"the whole list of projects is gone",
+			projects(`"/p":{"allowedTools":["a"]}`), projects(`"/p":{"allowedTools":["a"],"lastCost":2}`), `{}`, projects(`"/p":{"lastCost":2}`)},
+		{"a gone project that the machine does not have is not made",
+			projects(`"/p":{"allowedTools":["a"]}`), projects(``), projects(``), projects(``)},
+		{"without a base",
+			"", projects(`"/p":{"allowedTools":["a","old"],"disabledMcpjsonServers":["no"]},"/old":{"allowedTools":["z"],"enabledMcpjsonServers":["db"],"disabledMcpjsonServers":["no"],"hasTrustDialogAccepted":true,"lastCost":2}`), projects(`"/p":{"allowedTools":["a"]}`),
+			projects(`"/p":{"allowedTools":["a"],"disabledMcpjsonServers":["no"]},"/old":{"disabledMcpjsonServers":["no"],"hasTrustDialogAccepted":true,"lastCost":2}`)},
+		{"without a base a project that only the machine has loses what allows, nothing else",
+			"", projects(`"/own":{"allowedTools":["z"],"enabledMcpjsonServers":["db"],"mcpServers":{"own":{"command":"x","env":{"K":"v"}}},"mcpContextUris":["u"]}`), projects(``),
+			projects(`"/own":{"mcpServers":{"own":{"command":"x","env":{"K":"v"}}},"mcpContextUris":["u"]}`)},
+	} {
+		out, err := MergeClaudeJSON([]byte(c.synced), []byte(c.local), []byte(c.base))
+		if err != nil || compact(t, out) != c.want {
+			t.Errorf("%s: %s, %v, want %s", c.name, out, err, c.want)
+		}
+	}
+}
+
+// What a laptop sends when its own copy has no rules any more: the stored text without them (state.md §13.7).
+func TestWithoutRules(t *testing.T) {
+	settings := `{"model":"opus","permissions":{"allow":["a"],"deny":["d"],"ask":["q"],"additionalDirectories":["/a"],"defaultMode":"acceptEdits"}}`
+	projects := `{"mcpServers":{"m":{"command":"x"}},"projects":{"/p":{"allowedTools":["a"],"enabledMcpjsonServers":["db"],"disabledMcpjsonServers":["no"],"hasTrustDialogAccepted":true},"/q":{}}}`
+	for _, c := range []struct {
+		name, path, stored string
+		broken             bool
+		want               string
+	}{
+		{"settings: all rules", "config/settings.json", settings, false, `{"model":"opus"}`},
+		{"settings: what allows", "config/settings.json", settings, true, `{"model":"opus","permissions":{"deny":["d"],"ask":["q"],"defaultMode":"acceptEdits"}}`},
+		{"settings without rules", "config/settings.json", `{"model":"opus"}`, true, `{"model":"opus"}`},
+		{"projects: all rules", "config/claude.json", projects, false, `{"mcpServers":{"m":{"command":"x"}},"projects":{"/p":{"hasTrustDialogAccepted":true},"/q":{}}}`},
+		{"projects: what allows", "config/claude.json", projects, true, `{"mcpServers":{"m":{"command":"x"}},"projects":{"/p":{"disabledMcpjsonServers":["no"],"hasTrustDialogAccepted":true},"/q":{}}}`},
+		{"no projects", "config/claude.json", `{"projects":[1]}`, false, `{"projects":[1]}`},
+	} {
+		out, err := (&Adapter{}).WithoutRules(c.path, []byte(c.stored), c.broken)
+		if err != nil || compact(t, out) != c.want {
+			t.Errorf("%s: %s, %v, want %s", c.name, out, err, c.want)
+		}
+	}
+	if out, err := (&Adapter{}).WithoutRules("config/settings.json", []byte("nope"), false); err == nil {
+		t.Errorf("no JSON: %s", out)
+	}
+}
+
+func TestSanitizeSkipsAByteOrderMark(t *testing.T) {
+	out, _, err := SanitizeSettings([]byte("\ufeff" + `{"permissions":{"allow":["a"]}}`))
+	if err != nil || compact(t, out) != `{"permissions":{"allow":["a"]}}` {
+		t.Fatalf("%s, %v", out, err)
 	}
 }

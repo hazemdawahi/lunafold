@@ -138,7 +138,8 @@ docs/research/x.md.
   **Superseded by D-77:** the router names the git authority, and the loser's refs go to `refs/lunafold/conflicts/…`.
 - **D-37 "Allow always" stays on the machine.** When config syncs to the machine, its own `permissions.allow`, `deny`,
   `ask` and `additionalDirectories` entries are kept and unioned with the laptop's. Why: approvals chosen while running
-  in the cloud must survive the next config sync. Source: state.md §14.1.
+  in the cloud must survive the next config sync. Source: state.md §14.1. **Replaced in part by D-906:** the machine
+  keeps only entries that no laptop ever sent, and takes out what a laptop's settings no longer have.
 - **D-38 One lock record.** Syncer locks, editor "editing" locks (informational, never blocking agent syncs) and WebDAV
   locks share the state.md §11 record. Source: DESIGN §16.3, §16.5.
 - **D-39 Application-level history.** Versions, restore, recently deleted and GC live in the DO over content-addressed
@@ -2574,7 +2575,8 @@ deleted the setup in storage and on every machine.
   plugin removed on a laptop whose plugin list is not the stored one. Many deletes in a folder that stays are sent
   without a question: the mass-delete guard covers spaces only (state.md §9). **Deviation:** state.md §13.5 (every
   stored entry at a skipped path was deleted, whoever wrote it). Source: state.md §9 (tree identity), §13.7, §14;
-  app/internal/agentstate/config_upload.go `configDeletes`.
+  app/internal/agentstate/config_upload.go `configDeletes`. **Narrowed by D-906:** the rules of a
+  `settings.json` or `claude.json` that is gone or has no value any more go all the same.
 - **D-393 A generated list is compared with the one its laptop last sent.** The tool list, the redactions and the
   skipped files describe one laptop. Each is committed when it differs from the last one this laptop committed, by a
   hash without `generatedAt`, over whatever is stored. While `settings.json` or `~/.claude.json` cannot be read as JSON,
@@ -3405,3 +3407,66 @@ that they had, so nobody is asked again for one of them.
   yes is for the list that the owner saw. Cost: every start reads the folder twice; a hook that runs at the start
   itself and came in that moment has run before the second look. Source: `create.go` and `handoff.go` of
   app/internal/runtime/engine and their tests.
+
+## 91. A permission that is removed on a computer goes on the servers (2026-12-23)
+
+Inputs: the agent state sync and the file sync, each with a laptop and a machine on one contract fake. The laptop
+allowed `Bash(rm:*)` and a folder and took both back: the machine went on allowing them, at every later sync. So did the
+last rule of a file, the rules of a file that was removed, and those of a project that was gone from `~/.claude.json`
+(app/internal/agentstate/permissions_test.go). In a project's `.claude/settings.local.json` it went on from the first
+"don't ask again" on the machine, since the laptop's edit waited behind the review of that one
+(app/internal/sync/rulefiles_sync_test.go). Claude Code's side was read, never run: its documentation of settings and
+permissions, and its changelog up to the version that the server image pins.
+
+- **D-906 A machine joins permissions three ways, and what a laptop's settings no longer have goes.** The machine keeps
+  what it last took from the laptops (the base). The join is the stored list, then the machine's own entries that are
+  not in the base. It holds for `permissions.allow`, `ask`, `deny` and `additionalDirectories` of `settings.json`, and
+  for `allowedTools`, `enabledMcpjsonServers` and `disabledMcpjsonServers` of each project of `claude.json`; a list, an
+  object or a project that is gone counts as empty. A file that is gone or has no value on the laptop has no rules, and
+  one that is no JSON has none that allow: the laptop sends its stored version again without them. Without a base, what
+  allows is the stored list alone, and what asks or refuses keeps both. In a project's own settings files, a laptop's
+  copy that lacks a rule goes over a machine's version that waits for review, and names the version it had before; the
+  machine brings what it has more than that one into the laptop's version, and this waits for review again. Why: D-37
+  added both sides up, and a sum never forgets: a rule from the laptop looked like the machine's own one sync later, so
+  a permission that the owner took back stayed in force where he does not look. Without a base nobody can tell whose a
+  rule is, and asking once more is cheaper than a command that runs unasked. The machine brings its own rules back, not
+  the laptop, which never sends what a machine wrote before the owner has seen it (SEC-1). Cost: at the first start of
+  this version, and after a stop in the middle of a join, the agent asks once more for what was allowed on the machine
+  itself, and a refusal that the laptop took back before that stays there as the machine's own. A rule that both had
+  goes with the laptop's. A project's settings file that is deleted on the laptop takes the machine's own rules in it
+  along, and a laptop asks the router once for the version before when it edits such a file while one waits. A laptop
+  whose settings are not the stored ones takes nothing back (D-391). **Deviation:** D-37 (a plain union), D-392 (a file
+  without a value changes nothing), state.md §10.4 (a laptop's edit of a protected file waits behind the review).
+  Source: https://code.claude.com/docs/en/permissions (where "don't ask again" is kept; `:*` is ` *`);
+  https://code.claude.com/docs/en/settings (a file that is no JSON is not in effect); state.md §10.4, §13.7, §14.1,
+  §14.2, §14.6; app/internal/agents/claude/sanitize.go, rulefiles.go; app/internal/agentstate/config_joined.go;
+  app/internal/sync/rulefiles.go.
+- **D-907 The base is taken away first and written last.** It is one file for each joined file, in the runner's state
+  folder, with the version and the content id of the text it holds; it counts only while the device's record names the
+  same ones. The order is: remove the base, write the joined file, save the record, write the new base, each on disk
+  before the next. Why: with the old base still there, a rule that had just come from the laptop would look like the
+  machine's own after a stop in between, and stay when the laptop takes it back; with the new base written first, a rule
+  that was just taken back would. With no base in between, both go. Version and content id are for an older version of
+  the runner that ran in between: it joins without touching the base, and the old base would then vouch for rules it
+  never saw, also when the same text is stored a second time. A file of its own, because the records are saved some
+  seconds later, and may be started over (D-394). The agent runs as another user, who cannot enter that folder. When the
+  joined file cannot be written, it is written in place, or the machine's file is removed: a full disk keeps no rule
+  that was taken back. Cost: one save of the records more for each change of the settings, and a stop within those
+  milliseconds costs the machine's own approvals. **Deviation:** none. Source: state.md §5.4, §14.6; machine.md §1.2;
+  app/internal/agentstate/config_base.go, store.go `save`, `writeAtomic`.
+- **D-908 The agent reads its settings again by itself, and a prompt waits until they are there.** A machine does not
+  restart an agent when a rule goes. Before it hands over a prompt, and before it starts an agent for a new session, it
+  takes what is stored, for at most `promptSetupWaitMs` (5 s); then the prompt goes on, also when that failed. The files
+  that are joined wait for nothing else on their way: the laptop sends them first, beside the upload of a big setup and
+  with the flush of a session, and a machine that is copying a big setup takes them in between. Why: Claude Code watches
+  its settings files and applies a change of `permissions` to the running session (since 1.0.90; a folder that is taken
+  out of `additionalDirectories` is closed at once since 2.1.98), so a restart would only cost time and what was allowed
+  for that session. But a machine looks at the setup every `fileSyncDebounceMs`, and a prompt sent right after a removal
+  could be faster. A command that runs when the rule goes is not stopped: it had its permission. A limit, because a
+  prompt must not hang on a slow answer of the router. Cost: one request to the router for each prompt on a machine, and
+  its round trip before the agent starts; Claude Code before 2.1.334 could miss a file that was replaced just as it
+  began to watch it, and before 2.1.341 it could write an older state of `settings.json` back, and laptops may bring
+  versions from `claudeCodeMinVersion` (2.1.327) on. **Deviation:** none. Source:
+  https://code.claude.com/docs/en/settings ("When edits take effect");
+  https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md (1.0.90, 2.1.98, 2.1.334, 2.1.341); state.md §6,
+  §13.6, §13.7, §14.6; app/internal/runtime/engine/turns.go `runTurn`, create.go.

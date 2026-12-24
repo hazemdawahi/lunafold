@@ -30,9 +30,9 @@ func jobj() *jvalue             { return &jvalue{kind: 'o'} }
 func jarr(v ...*jvalue) *jvalue { return &jvalue{kind: 'a', arr: v} }
 func jnum(n string) *jvalue     { return &jvalue{kind: 'n', num: json.Number(n)} }
 
-// parseJSON parses exactly one JSON value.
+// parseJSON parses exactly one JSON value. The byte order mark that some editors put before it is skipped.
 func parseJSON(data []byte) (*jvalue, error) {
-	dec := json.NewDecoder(bytes.NewReader(data))
+	dec := json.NewDecoder(bytes.NewReader(bytes.TrimPrefix(data, []byte("\ufeff"))))
 	dec.UseNumber()
 	v, err := parseValue(dec)
 	if err != nil {
@@ -102,6 +102,22 @@ func parseValue(dec *json.Decoder) (*jvalue, error) {
 
 func (v *jvalue) isObj() bool { return v != nil && v.kind == 'o' }
 func (v *jvalue) isArr() bool { return v != nil && v.kind == 'a' }
+
+// fields are the keys of an object with their values; none for anything else.
+func (v *jvalue) fields() []jfield {
+	if !v.isObj() {
+		return nil
+	}
+	return v.obj
+}
+
+// entries are the elements of a list; none for anything else.
+func (v *jvalue) entries() []*jvalue {
+	if !v.isArr() {
+		return nil
+	}
+	return v.arr
+}
 
 func (v *jvalue) get(key string) *jvalue {
 	if !v.isObj() {

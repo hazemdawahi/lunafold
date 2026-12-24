@@ -92,6 +92,11 @@ func (e *engine) reviewItem(p string) (reviewItem, error) {
 // acceptReview applies a held change: a protected path is materialized (or deleted); a rule file's
 // change now also governs uploads.
 func (e *engine) acceptReview(ctx context.Context, p string) error {
+	if e.rulesFile(p) && e.reviewHeld(p) { // a rule taken back a moment ago would come back with it (takeBack)
+		if err := e.scanAndUpload(ctx, false, []string{p}, stepRescan); err != nil {
+			return err
+		}
+	}
 	r, err := e.reviewItem(p)
 	if err != nil {
 		return err
@@ -135,8 +140,9 @@ func (e *engine) acceptReview(ctx context.Context, p string) error {
 // has no version at all, the held version is deleted. A held version of another kind (a machine's
 // folder over the laptop's file) is deleted first, in a commit of its own: a path changes kind only
 // through a delete. The commits carry the held version as base and get none of the upload's
-// conflict handling, so a reject the router refuses keeps the review and returns the error.
-func (e *engine) rejectReview(ctx context.Context, p string) error {
+// conflict handling, so a reject the router refuses keeps the review and returns the error. message is
+// that of the commits (takeBack), empty for the owner's reject.
+func (e *engine) rejectReview(ctx context.Context, p, message string) error {
 	r, err := e.reviewItem(p)
 	if err != nil {
 		return err
@@ -211,7 +217,7 @@ func (e *engine) rejectReview(ctx context.Context, p string) error {
 	deleted := false
 	if held != nil && held.Kind != kind {
 		del := change{path: p, name: e.localPath(p), op: contract.OpDelete, kind: held.Kind, base: base,
-			recursive: held.Kind == contract.EntryDir, phase: phasePre}
+			recursive: held.Kind == contract.EntryDir, phase: phasePre, message: message}
 		if err = e.commitExact(ctx, del); err == nil {
 			deleted, base = true, contract.BaseAbsent()
 		}
@@ -219,7 +225,7 @@ func (e *engine) rejectReview(ctx context.Context, p string) error {
 	switch {
 	case err != nil:
 	case put != nil:
-		put.base = base
+		put.base, put.message = base, message
 		err = e.commitExact(ctx, *put)
 	case restore != nil:
 		err = e.restoreVersion(ctx, p, restore, base)
@@ -370,5 +376,5 @@ func (s *Syncer) RejectReview(ctx context.Context, ns, path string) error {
 	if e == nil {
 		return unknownNamespace(ns)
 	}
-	return e.callFirst(ctx, func(ctx context.Context) error { return e.rejectReview(ctx, path) })
+	return e.callFirst(ctx, func(ctx context.Context) error { return e.rejectReview(ctx, path, "") })
 }

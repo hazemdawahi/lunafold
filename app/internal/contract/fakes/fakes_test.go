@@ -226,6 +226,14 @@ func TestStorage(t *testing.T) {
 	if len(deleted.Items) != 2 || len(hist.Versions) != 2 || hist.Versions[0].Op != contract.HistoryDelete {
 		t.Errorf("deleted %+v history %+v", deleted, hist)
 	}
+	// As the router: an entry of the history has no chunks, one read by its version has.
+	was := hist.Versions[1]
+	if en, err := s.EntryAt(ctx, ns, "archive/a.txt", was.Seq); err != nil || en.ContentID != put.ContentID || len(en.Chunks) == 0 || len(was.Entry.Chunks) != 0 {
+		t.Errorf("EntryAt %+v, %v; in the history %+v", en, err, was.Entry)
+	}
+	if _, err := s.EntryAt(ctx, ns, "archive/a.txt", hist.Versions[0].Seq); !contract.IsCode(err, contract.CodeNotFound) {
+		t.Errorf("EntryAt after the delete: %v", err)
+	}
 	restored, err := s.Restore(ctx, ns, contract.RestoreRequest{IdempotencyKey: "key-0000000000000006", Path: "archive/a.txt", Seq: 2})
 	if err != nil || restored.Results[0].Entry.ContentID != put.ContentID {
 		t.Errorf("restore %+v %v", restored, err)

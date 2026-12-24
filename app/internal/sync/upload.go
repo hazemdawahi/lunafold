@@ -42,7 +42,10 @@ func (e *engine) scanAndUpload(ctx context.Context, full bool, dirty []string, k
 		}
 	}
 	e.syncOwnerLocks(ctx, out)
-	err = e.upload(ctx, changes, kind)
+	back := e.takeBack(ctx, out)
+	if err = e.upload(ctx, changes, kind); err == nil {
+		err = back
+	}
 	if full {
 		if err == nil {
 			e.dropFormer()
@@ -564,6 +567,9 @@ func (e *engine) commit(ctx context.Context, batch []change, guard bool) (contra
 		opts.ClientGuard = contract.Some(contract.ClientGuard{Reason: "batch_threshold"})
 	}
 	req := contract.CommitRequest{Changes: changes, Options: opts}
+	if m := batch[0].message; m != "" {
+		req.Message = &m
+	}
 	// The same changes sent again before the pull read anything newer are the same logical commit:
 	// they keep the key (state.md §4.1), so a router that applied the lost attempt answers with its
 	// stored result. Once the pull moved on (it may have brought that commit, and a later one over
@@ -892,8 +898,8 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
 // resolveConflict handles one failed base (state.md §4.2, §8): an intended result that is already
 // current is done (CR-39); a path deleted remotely is put again with base absent; git's own objects
 // are the same object either way, and what git derives from them overwrites (two versions of any
-// other .git file: gitConflict); otherwise the local version becomes a conflict copy and the remote
-// one is materialized.
+// other .git file: gitConflict); a machine's version of a rules file waits for review (holdRules);
+// otherwise the local version becomes a conflict copy and the remote one is materialized.
 func (e *engine) resolveConflict(ctx context.Context, c change, current *contract.Entry) (change, bool) {
 	switch c.op {
 	case contract.OpPut:
@@ -908,6 +914,9 @@ func (e *engine) resolveConflict(ctx context.Context, c change, current *contrac
 		if inGit(c.path) && !c.base.Any {
 			c.base = contract.BaseAny()
 			return c, true
+		}
+		if e.holdRules(ctx, c, current) {
+			return change{}, false
 		}
 	case contract.OpMkdir:
 		if current != nil && current.Kind == contract.EntryDir {
@@ -925,6 +934,9 @@ func (e *engine) resolveConflict(ctx context.Context, c change, current *contrac
 	case contract.OpDelete:
 		if current == nil {
 			e.delTree(c.path)
+			return change{}, false
+		}
+		if e.holdRules(ctx, c, current) {
 			return change{}, false
 		}
 		// Outside .git the owner is told (commitFailed, warnChanged).

@@ -146,7 +146,7 @@ for laptop and web uploads of the same bytes; the `go-cdc-chunkers` pin was remo
 | `changes` | [Change] | yes | 1..`commitMaxChanges`; each path appears in at most one change (as `path`, `from` or `to`), and recursive subtrees do not overlap other changes → `422 invalid_request`. A recursive subtree is that of a `delete` with `recursive: true`, of a `move`'s `from` and `to` and of a `copy`'s `to`; a `delete` without `recursive` covers only its own path (D-328) |
 | `epochs` | {sessionId: integer} | conditional | required when any change touches `sessions/<sid>/…` in an agent namespace (§13.4) |
 | `options` | CommitOptions | no | |
-| `message` | string ≤ 200 chars | no | shown in history (e.g. `WebDAV PUT`, `restore`, `web edit`); `setup` marks a laptop's own changes of the config class (§13.7) |
+| `message` | string ≤ 200 chars | no | shown in history (e.g. `WebDAV PUT`, `restore`, `web edit`); `setup` marks a laptop's own changes of the config class (§13.7), `permission removed, was version 123` its version of a project's settings file over a machine's, where 123 is the version it had (§10.4) |
 
 CommitOptions:
 
@@ -293,10 +293,10 @@ or not at all. Order of checks and their errors:
    entry fails too) → `409 stale_epoch`.
 5. Locks (§11.3) → `423 locked`.
 6. Base preconditions: every failing change is collected → `409 conflict` with `details.conflicts: [{path, expected:
-   Base, current: Entry|null}]` (all of them, not only the first). For a device's change inside `.git`, objects apart, an
-   item also has `authorityDeviceId`, the repository's git authority (§12), or the device that asks when the repository
-   has none. A `.git/**` change with `base: {any: true}` from a device that is not the git authority → `409
-   not_git_authority` (§12).
+   Base, current: Entry|null}]` (all of them, not only the first; `current` has no `chunks`). For a device's change
+   inside `.git`, objects apart, an item also has `authorityDeviceId`, the repository's git authority (§12), or the
+   device that asks when the repository has none. A `.git/**` change with `base: {any: true}` from a device that is not
+   the git authority → `409 not_git_authority` (§12).
 7. Structure, with the changes applied in request order: parent missing without `autoParents` → `409 parent_missing`;
    an ancestor that is a file or symlink → `409 parent_not_dir` (§5.4); delete of a non-empty dir without `recursive`
    → `409 dir_not_empty` (a dir whose entries earlier changes of the same commit deleted is empty; a recursive delete
@@ -426,7 +426,7 @@ the newest `historyMaxVersionsPerPath` versions (§7.2, D-333): its
 `seq`, `deviceId`, `deviceName` and `committedAt` are those of the commit that wrote it, taken from its entry; its `op`
 is `put` (`mkdir` for a directory) whatever kind of change wrote it, and its `message` is null, because the record of
 that commit is pruned. Every listed version with an `entry` can be read with `atSeq` (files-api.md §7.3, §9) and
-restored (§7.3) with its `seq`.
+restored (§7.3) with its `seq`; the `entry` in the list has no `chunks`.
 
 ### 7.2 Retention
 
@@ -836,6 +836,29 @@ risk, documented in architecture.md §2: `CLAUDE.md`, `CLAUDE.local.md`, `.claud
 `memory/**` class are not protected, so content a remote writer or a prompt-injected agent puts there can steer later
 agent turns.
 
+**A rule that is taken back does not wait (D-906).** Two protected files hold what the owner allows an agent in a
+project, at any depth: for Claude Code `.claude/settings.json` and `.claude/settings.local.json`, where it also writes
+"don't ask again" for a command, on a machine as well. The adapter of an agent names them (`RuleFiles`,
+app/internal/contract/deps.go). While a machine's version of one waits for review, the laptop's own edits wait behind
+it, and the machine goes on by its version. So:
+
+- **On the laptop.** Its copy goes over the machine's version when it lacks a rule that the version it had before has
+  (the one it last sent, took or accepted). That is a commit of its own, whose message names that version, as in
+  `permission removed, was version 123`, and the review is over. A copy that is gone has no rules, as long as the folder
+  that held `.claude/` is still there. A copy that only adds something waits, and one that would stay on the laptop
+  (§10.3) stays. When the machine was a moment earlier (`409 conflict`), its version waits for review and the laptop's
+  file stays as it is, without a conflict copy (§8), and the same holds from there. An accept looks at the laptop's copy
+  first, so it brings back no rule that was taken back a moment ago.
+- **On the machine.** It takes a laptop's version over a machine's and looks at the first version since its own that no
+  machine wrote (§7.1). When that one carries the message, the machine joins what it has with the laptop's version,
+  three ways as in §14.6, with the named version as the base: what was added on the machine itself comes back. It
+  commits that, and the laptops hold it for review again. Without the message, as after a reject, or when the named
+  version is no longer stored, it takes the laptop's version as it is; so it does with a delete.
+- **When.** The version goes the way of the space's files: behind an upload that the laptop is in the middle of, and
+  behind what the machine is still fetching.
+- **Beside other versions.** An older machine takes the laptop's version as it is, and its agent asks once more for what
+  was allowed there. The edit of an older laptop waits behind the review.
+
 ## 11. Locks
 
 ### 11.1 Lock record (shared by the syncer, the web page and WebDAV)
@@ -1133,12 +1156,12 @@ The single files (`config/CLAUDE.md`, `config/settings.json`, `config/claude.jso
   files of that group for the pass; the next pass tries them again. There is no fallback to single requests.
 - **What is fetched.** A config entry is fetched when its device path is missing, or when the stored content id
   differs from the one this device recorded for the path. A recorded file that is present is left alone (presence
-  only: a file the agent edited on the machine is not reverted until the stored entry changes). A file that is
-  present without a matching record is **adopted**: when it is a regular file of the entry's size whose content id
-  and exec bit equal the entry's (the device hashes it), or a symlink with the entry's target, the device records it
-  and fetches nothing. The files stored tokenized (§13.2) are never adopted: they are merged (§14). So a restart
-  with the files kept fetches nothing, a lost state file costs one hashing pass, and a wiped or partly wiped config
-  dir gets exactly its missing files back.
+  only: a file the agent edited on the machine is not reverted until the stored entry changes). A file that is present
+  without a matching record is **adopted**: when it is a regular file of the entry's size whose content id and exec
+  bit equal the entry's (the device hashes it), or a symlink with the entry's target, the device records it and
+  fetches nothing. The files stored tokenized (§13.2) are never adopted: they are merged (§14), and the two that are
+  joined are fetched again when their base is missing (§14.6). So a restart with the files kept fetches nothing, a
+  lost state file costs one hashing pass, and a wiped or partly wiped config dir gets exactly its missing files back.
 - **Shared files a machine lost.** A machine's trees can be lost while its records in `/data/state` stay (an own
   machine's home volumes were deleted, or its container dates from before them; a Fly start could not mount its trees,
   machine.md §1.3). So a machine takes a recorded shared file that is missing for a delete (`memory/**`,
@@ -1154,7 +1177,8 @@ The single files (`config/CLAUDE.md`, `config/settings.json`, `config/claude.jso
      `tooling/*`), then the trees in path order, so the first group holds the files a session depends on most.
   3. One runs at a time. While one runs, `Apply` (a handoff) and the background pass skip the config class, and
      `SyncConfig` (the runner's set-up, machine.md §1.5) waits for it, without the lock, and then runs its own pass:
-     set-up never ends while files are still being copied.
+     set-up never ends while files are still being copied. `Apply` still takes the two files that a machine joins
+     (§14.6), and the one that runs reads the feed after each group and takes them when they changed.
   4. `Apply` is bounded: when none runs it materializes the shared class and at most the first group of the config
      class (the first that needs a fetch; symlinks and empty files before it need none and are written with it),
      wakes the background pass for the rest and returns the applied seq. A handoff picks up a small change made on
@@ -1171,7 +1195,8 @@ The single files (`config/CLAUDE.md`, `config/settings.json`, `config/claude.jso
   the same one-at-a-time rule keeps a second pass from uploading the same set. A release flush
   (`sleepFlushBudgetMs`) therefore never waits behind a config upload. The check of that upload counts for the commit
   too (§2.2, D-398): a second one would touch every chunk, and a touched chunk stays `gcGraceDays` after history released
-  it.
+  it. The two files that a machine joins (§14.6) go before all others, in a commit of their own: every
+  `fileSyncDebounceMs` while other blobs go up, and with the flush of a session, too.
 - **Progress.** While a config materialization runs, the namespace's `pendingDownloads` in `device.status` counts
   the files it still has to fetch (stream.md §7.6).
 
@@ -1213,8 +1238,13 @@ receives the class: what another laptop stored is not written to this one's disk
     middle of it.
   - **Files that Claude makes again** by itself, `config/settings.json`, `config/claude.json` and the two plugin lists,
     are never deleted: a machine would lose with them what Claude keeps in its own copy. A `settings.json` or
-    `claude.json` without any value in it (only empty objects and lists) is no change either, as if it were missing,
-    unless the file is as its record has it and a newer version of Lunafold dropped its last value (§14).
+    `claude.json` without any value in it (only empty objects and lists) counts as missing, unless the file is as its
+    record has it and a newer version of Lunafold dropped its last value (§14), or it still has a `permissions` key:
+    that is what is left when the owner removes his last rule, and it is sent as it is (D-906).
+  - **Their rules go all the same (D-906).** While one of these two is missing, Claude asks on that laptop before
+    everything. When that has lasted `fileSyncDebounceMs`, the laptop sends its own stored version again without the
+    rules (§14.6); the rest of it stays stored. For a file that is no JSON it leaves out only what allows, and what asks
+    or refuses stays. A wiped config dir takes nothing back.
   - **No half is left.** A file of a skill is deleted only while every stored file of that skill's folder is the
     laptop's own. A file of a plugin folder is deleted only while the stored list that names it is the laptop's own and
     on its disk: `installed_plugins.json` for `cache/`, `known_marketplaces.json` for `marketplaces/`. The machines use
@@ -1228,7 +1258,9 @@ receives the class: what another laptop stored is not written to this one's disk
   feed no longer reaches back that far, what is gone counts as deleted by the owner.
 - **Commits an hour.** A laptop sends something of the class in at most `configCommitsPerHourMax` passes an hour. Those
   that a quiet hour did not use are saved up, for one hour. When they are used up, the class waits for the next one, a
-  few minutes at most, so one file that changes at every pass cannot spend the deployment's requests of a day.
+  few minutes at most, so one file that changes at every pass cannot spend the deployment's requests of a day. The
+  commit of the two files that a machine joins (§13.6) counts as a pass, and one of theirs that failed holds back only
+  them, as one of the others holds back only the others.
 - **Generated lists** (`tooling/manifest.json`, `config/redactions.json`, `config/skipped.json`) describe one laptop. A
   laptop commits its list when it differs, `generatedAt` aside, from the one it last committed, over whatever is
   stored. With several laptops the list that changed last is stored.
@@ -1268,9 +1300,9 @@ laptop's version, or where nothing is stored, it sends nothing: that copy is cle
 3. `hooks`: drop matcher groups whose handler command is the `lunafold` binary (Lunafold's own hooks never run on the
    machine); tokenize the rest.
 4. Tokenize every string (hook commands, `statusLine.command`, paths).
-5. On the machine, the materializer keeps the machine's own `permissions.allow`, `permissions.deny`, `permissions.ask`
-   and `permissions.additionalDirectories` entries (union with the laptop's) so "allow always" chosen while running on
-   the cloud survives the next config sync (decision D-37).
+5. On the machine, the materializer joins `permissions.allow`, `permissions.deny`, `permissions.ask` and
+   `permissions.additionalDirectories` with the machine's own entries (§14.6): what was allowed on the machine itself
+   survives the next config sync, and what a laptop's settings no longer have goes (D-906).
 
 ### 14.2 `config/claude.json` (allowlist from `~/.claude.json`)
 
@@ -1282,7 +1314,9 @@ hasClaudeMdExternalIncludesApproved, hasClaudeMdExternalIncludesWarningShown} } 
 `command`, `args`, `url`, `env`, `headers`; hook commands; `statusLine.command`) is scanned with §14.3: a secret-looking
 `args` item or command word is replaced by `[redacted]`, URL userinfo and secret-named query parameters are stripped
 (reason `url_credentials`), and each removal is recorded in `redactions.json` (SEC-2). The machine merges this into its own
-`~/.claude.json` (machine-owned keys untouched).
+`~/.claude.json` (machine-owned keys untouched). It joins a project's `allowedTools`, `enabledMcpjsonServers` and
+`disabledMcpjsonServers` with its own entries, and takes the other keys above as the laptop has them. A project that is
+gone from the laptop's file counts as an empty one (§14.6).
 
 ### 14.3 Secret detection
 
@@ -1310,6 +1344,45 @@ Keychain items; `<cfg>/.credentials.json`; every `~/.claude.json` key not in §1
 `plugins/synced/`, `known_marketplaces_claudeai.json`, every unknown entry. Unknown entries stay `local` by default
 (allowlist). The project never-synced list (§10.3) applies to agent namespaces too: devices skip matching names in
 every agent listing, and the router refuses them there with `422 never_synced_path` (no overrides in agent namespaces).
+
+### 14.6 Joining permissions on a machine (D-906 to D-908)
+
+What a laptop's settings no longer allow, no machine allows. What was allowed on a machine itself stays there.
+
+- **The base.** For each file it joins (`config/settings.json`, `config/claude.json`) a machine keeps the stored text
+  that it last joined, with its paths written for this machine (§15), and that text's version and content id, in
+  `agentstate/base/<file name>` (0600) in its state folder, which the agent can neither read nor write (machine.md
+  §1.2). A base counts only while the device's record of the file names the same version and content id.
+- **The join** of one list: the stored list in its order, then the machine's entries that are neither in it nor in the
+  base. So an entry that the base has and the stored list has no more is taken out, one that only the machine ever had
+  stays, and a list, a `permissions` object or a project that is gone counts as empty. Two entries are the same when
+  their JSON values are, and `Bash(rm:*)` is `Bash(rm *)`, which Claude Code takes for one rule. An entry that the
+  machine had itself and a laptop had later, too, goes with the laptop's.
+- **Without a base** that counts (the first start of a version that keeps one, also after an older version ran in
+  between; a base or a state folder that is lost; a base that cannot be read) nobody knows whose an entry is. Then
+  what allows, `allow`, `additionalDirectories`, `allowedTools` and `enabledMcpjsonServers`, is the stored list alone,
+  also for a project that the stored file does not have; what asks or refuses, `ask`, `deny` and
+  `disabledMcpjsonServers`, keeps both. The agent then asks once more for what was allowed on the machine.
+- **When.** When the stored file changed (§13.6), when the machine's file is missing, and when no base counts for it,
+  also if its record says that it is there.
+- **The order of the writes.** The machine reads the base and removes it, writes the joined file, saves its record, and
+  writes the new base last. Each step is on disk before the next one starts. So wherever the machine stops, it has the
+  base that belongs to the file, or none that counts. A base that cannot be removed does not stop the join: it counts no
+  more once the record is saved.
+- **A disk that refuses, and links.** The joined file is written beside the old one and takes its place. When that
+  fails, as on a full disk, the machine writes over the old one, and when that fails, too, it removes it: a rule that
+  was taken back never stays. A link where the machine has the file counts as no file: the joined one takes its place,
+  and what the link names is not read. A laptop's `settings.json` that is a link itself is stored as a link and takes
+  the place of the machine's file, with nothing joined.
+- **When a removed rule stops to count.** The agent reads its settings again by itself when the file changes, also in
+  the middle of a reply: a command that runs goes on, the next one asks. Before a machine hands a prompt to the agent,
+  and before it starts one for a new session, it takes the setup that is stored (`Apply`, §13.6), for at most
+  `promptSetupWaitMs`; after that the prompt goes on, and the next pass takes the setup. A removal waits for nothing
+  else: not on the laptop, where these files go first, nor on a machine that is still copying a big setup (§13.6).
+- **What it does not reach.** A removal counts from the moment it is stored: a laptop that is off or offline sends it
+  when it is back, and one whose settings are not the stored ones does not send it (§13.7). A rule in a project's own
+  settings files goes with the files of the space (§10.4). A `settings.json` on the machine that is no JSON refuses
+  nothing for Claude either, and the joined file replaces it.
 
 ## 15. Path tokens and the rewrite algorithm
 

@@ -52,6 +52,8 @@ type change struct {
 	// keeps is the commit a kept git branch holds that this device commits for another one
 	// (keepStored): its file is not on this disk yet, and its content is on the router.
 	keeps string
+	// message is the message of the commit, for a change that is committed alone (commitExact).
+	message string
 }
 
 // since is the version of the path that the change was made on, 0 when there was none.

@@ -583,7 +583,7 @@ the same on both plans.
 | sync | `configFileMaxBytes` | 16777216 | | L | A2 | a file of the Claude config trees larger than this is not synced (state.md §13.5); 16 MiB is four chunks |
 | sync | `configDeleteWaitMs` | 300000 | | O | A2 | a laptop deletes a stored setup file once its own has been gone this long: removing a big Claude folder takes a while, and what is gone with the folder is never deleted (state.md §13.7) |
 | sync | `configLostResendHours` | 24 | | L | A2 | how often a laptop sends again a setup file of its own that a laptop from before D-390 deleted (state.md §13.7) |
-| sync | `configCommitsPerHourMax` | 30 | | L | A2 | passes of a laptop that send something of the config class, an hour; those of a quiet hour are saved up (state.md §13.7) |
+| sync | `configCommitsPerHourMax` | 30 | | L | A2 | commits of a laptop to the config class, an hour: one for the passes that send something, one for the two files that a machine joins; those of a quiet hour are saved up (state.md §13.7) |
 | storage | `maxFileBytes` | 5368709120 | | L | A1, B1, B2 | DESIGN §15 |
 | storage | `chunkMaxBytes` | 4194304 | | L | all writers, B1 | also the blob size cap |
 | storage | `singleChunkMaxBytes` | 1048576 | | L | all writers | files ≤ this are one chunk; larger files use fixed `workerChunkBytes` chunks (state.md §2.3, D-76) |
@@ -717,6 +717,7 @@ the same on both plans.
 | agents | `claudeAgentAcpVersion` | 0.118.1 | | L | A2, C1 | exact pin |
 | agents | `setModeWaitMs` | 30000 | | L | A3 | how long a runner waits for the agent's answer to ACP `session/set_mode`: a mode change, a new session, a resume, which tries once more (agents.md §2.4, §3.2, D-343) |
 | agents | `agentFollowUpMs` | 5000 | | L | A3 | how long a runner waits for what the agent does right after an answer: its report that it left plan mode (agents.md §2.4), the allow rule it writes (agents.md §3.9) |
+| agents | `promptSetupWaitMs` | 5000 | | L | A3 | how long a machine holds a prompt or a new session back while it takes the stored setup, so that a removed permission no longer counts (state.md §14.6, D-908) |
 | agents | `trustItemsMax` | 256 | | L | A2, A3, B1 | items a device lists for a session folder's own commands, and the router keeps in one record of a folder; those past it are folded into one item of group `more` (agents.md §3.9, D-344) |
 | agents | `trustNameMaxChars` | 64 | | L | A2, B1, B2 | a folder trust item's name is cut at this many characters (agents.md §3.9) |
 | agents | `trustNamesShown` | 2 | | L | A3, B2 | names the trust card and the "New in this folder" line show per group before "..." (agents.md §3.9) |

@@ -58,6 +58,7 @@ type engine struct {
 	blocked   map[string]blockedLock
 	owners    map[string]*ownerLock
 	refused   map[string]refusal
+	onlyAdds  map[string]lookedAt // held rules files whose local copy takes nothing back (takeBack)
 	deferred  map[string]applyItem
 	gitWait   map[string]time.Time
 	refetch   map[string]bool // path → force (overwrite local .git file)
@@ -148,7 +149,7 @@ type engine struct {
 func newEngine(s *Syncer, ns, root string) *engine {
 	e := &engine{s: s, ns: ns, root: root, log: s.log.With("namespace", ns),
 		recs: map[string]*record{}, dirtyRecs: map[string]bool{}, blocked: map[string]blockedLock{},
-		owners: map[string]*ownerLock{}, refused: map[string]refusal{}, deferred: map[string]applyItem{},
+		owners: map[string]*ownerLock{}, refused: map[string]refusal{}, onlyAdds: map[string]lookedAt{}, deferred: map[string]applyItem{},
 		gitWait: map[string]time.Time{}, refetch: map[string]bool{}, urgent: map[string]bool{}, urgentLater: map[string]bool{},
 		noSpace: map[string]bool{}, former: map[string]formerRecord{}, dirtyFormer: map[string]bool{}, packed: map[string]packedFile{},
 		wakeCh: make(chan struct{}, 1), done: make(chan struct{}), dirty: map[string]bool{}, wentAt: map[string]time.Time{},

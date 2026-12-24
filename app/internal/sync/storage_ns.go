@@ -139,6 +139,14 @@ func (s *HTTPStorage) History(ctx context.Context, ns string, opts contract.Hist
 	return page, err
 }
 
+// EntryAt reads the entry at path as it was right after commit atSeq, with its chunks (files-api.md §7.3).
+func (s *HTTPStorage) EntryAt(ctx context.Context, ns, path string, atSeq int64) (contract.Entry, error) {
+	var e contract.Entry
+	q := url.Values{"path": {path}, "chunks": {"1"}, "atSeq": {strconv.FormatInt(atSeq, 10)}}
+	err := s.getJSON(ctx, nsPath(ns, "/entry"), q, &e)
+	return e, err
+}
+
 // Restore creates a commit that puts back a path as it was after seq (files-api.md §8.4).
 func (s *HTTPStorage) Restore(ctx context.Context, ns string, req contract.RestoreRequest) (contract.CommitResult, error) {
 	var res contract.CommitResult

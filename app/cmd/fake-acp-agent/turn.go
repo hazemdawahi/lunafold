@@ -133,7 +133,9 @@ func (t *turnRun) run(cmd string) bool {
 			return "removed " + strings.Join(rels, " "), false, nil
 		})
 	case "permission":
-		t.permission()
+		t.permission("echo fake", false)
+	case "bash":
+		t.permission(arg, true)
 	case "elicit":
 		schema := json.RawMessage(arg)
 		if !json.Valid(schema) {
@@ -274,9 +276,10 @@ func (t *turnRun) tool(name string, input map[string]any, status string, run fun
 }
 
 // permission asks session/request_permission with the adapter's options and records the outcome
-// as the tool result. In Auto mode and Bypass permissions the tool runs unasked, as Claude Code does it.
-func (t *turnRun) permission() {
-	input := map[string]any{"command": "echo fake"}
+// as the tool result. In Auto mode and Bypass permissions the tool runs unasked, as Claude Code does it, and with rules
+// so does a command that settings.json allows.
+func (t *turnRun) permission(command string, rules bool) {
+	input := map[string]any{"command": command}
 	t.tool("Bash", input, "pending", func(id string) (string, bool, any) {
 		t.a.mu.Lock()
 		mode := t.a.sessions[t.sid].mode
@@ -284,9 +287,12 @@ func (t *turnRun) permission() {
 		if slices.Contains(contract.OwnerYesModes, mode) {
 			return "permission: not asked in " + mode, false, nil
 		}
+		if rule := "Bash(" + command + ")"; rules && t.a.allows(rule) {
+			return "permission: not asked, " + rule + " is allowed", false, nil
+		}
 		res, ok := t.a.request(t.ctx, "session/request_permission", map[string]any{
 			"sessionId": t.sid,
-			"toolCall": map[string]any{"toolCallId": id, "title": "echo fake", "kind": "execute",
+			"toolCall": map[string]any{"toolCallId": id, "title": command, "kind": "execute",
 				"status": "pending", "rawInput": input},
 			"options": []map[string]any{
 				{"optionId": "allow-once", "name": "Allow", "kind": "allow_once"},
@@ -307,6 +313,16 @@ func (t *turnRun) permission() {
 			strings.HasPrefix(answer.Outcome.OptionID, "allow")
 		return "permission: " + string(res), !allowed, json.RawMessage(res)
 	})
+}
+
+// allows: permissions.allow of settings.json has exactly this rule. The file is read at each question, as Claude Code
+// takes a change of it in a session that runs.
+func (a *agent) allows(rule string) bool {
+	var f struct {
+		Permissions struct{ Allow []string } `json:"permissions"`
+	}
+	data, err := os.ReadFile(filepath.Join(a.cfgDir, "settings.json"))
+	return err == nil && json.Unmarshal(data, &f) == nil && slices.Contains(f.Permissions.Allow, rule)
 }
 
 func (t *turnRun) plan(arg string) {

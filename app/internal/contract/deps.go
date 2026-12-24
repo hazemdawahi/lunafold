@@ -30,9 +30,23 @@ type SyncDeps struct {
 	// Owner is set by a machine runner that runs as root: the agent user, owner of every file and
 	// directory the Syncer creates (machine.md §1.2). nil keeps the process's own.
 	Owner *FileOwner
+	// Rules knows the agent's files of rules in a project; nil: there are none.
+	Rules RuleFiles
 	// Logger receives the Syncer's log lines (paths and codes, never file contents or tokens): the
 	// daemon's or the runner's log, with the component set (D-324). nil discards them.
 	Logger *slog.Logger
+}
+
+// RuleFiles is implemented by the adapter of an agent that keeps what its owner allows it in files of the project
+// (state.md §10.4).
+type RuleFiles interface {
+	// HasRules: the file at this path of a space is one.
+	HasRules(path string) bool
+	// TakesBack: now, nil when the file is gone, lacks a rule that before has.
+	TakesBack(before, now []byte) bool
+	// PutBack is taken, a laptop's version that took a rule back, with what own, this machine's copy, added to base
+	// itself. nil: nothing.
+	PutBack(taken, own, base []byte) ([]byte, error)
 }
 
 // FileOwner is the uid and gid A1 and A2 give the files and directories they create below the

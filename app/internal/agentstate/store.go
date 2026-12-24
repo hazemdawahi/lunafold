@@ -18,8 +18,8 @@ type fileRec struct {
 	DevicePath string `json:"dp"`
 	Version    int64  `json:"v"`   // remote version uploaded or materialized
 	ContentID  string `json:"cid"` // logical content id of that version
-	LocalSize  int64  `json:"ls"`
-	LocalMtime int64  `json:"lm"` // ns
+	LocalSize  int64  `json:"ls"`  // below 0: config_joined.go
+	LocalMtime int64  `json:"lm"`  // ns
 	// Checked: on the laptop, the config filters (state.md §13.5) passed for LocalSize and LocalMtime,
 	// so an unchanged file is not read again for them.
 	Checked bool `json:"fc,omitempty"`
@@ -145,8 +145,15 @@ func (s *Sync) load() error {
 }
 
 // diskTrace, when a test sets it, sees in order the device folders save flushes ("syncdir") and the
-// state file it then writes ("save").
+// state file it then writes ("save"), and the steps with the base of a joined file ("dropbase",
+// "dropped", "keepbase", config_base.go).
 var diskTrace func(op, path string)
+
+func trace(op, path string) {
+	if diskTrace != nil {
+		diskTrace(op, path)
+	}
+}
 
 func (s *Sync) save() error {
 	data, err := json.Marshal(s.st)
@@ -154,9 +161,7 @@ func (s *Sync) save() error {
 		return contract.Errorf(contract.CodeInternal, "agent state: %v", err)
 	}
 	s.flushChanged() // what the state is about to say was written must be on disk first
-	if diskTrace != nil {
-		diskTrace("save", s.statePath())
-	}
+	trace("save", s.statePath())
 	if err := writeAtomic(s.statePath(), data, 0o600); err != nil {
 		return contract.Errorf(contract.CodeInternal, "agent state: %v", err)
 	}

@@ -232,9 +232,11 @@ const (
 	SetupLinkOpenerMs         = 3000
 	SetupInotifyWatches       = 524288
 
-	// Added by explicit modes and folder trust (DECISIONS.md §37, D-343, D-344).
+	// Added by explicit modes and folder trust (DECISIONS.md §37, D-343, D-344), and PromptSetupWaitMs by removed
+	// permissions (§91, D-908).
 	SetModeWaitMs       = 30000
 	AgentFollowUpMs     = 5000
+	PromptSetupWaitMs   = 5000
 	TrustItemsMax       = 256
 	TrustNameMaxChars   = 64
 	TrustNamesShown     = 2
@@ -579,6 +581,7 @@ var Defaults = map[string]any{
 	"setupInotifyWatches":       int64(SetupInotifyWatches),
 	"setModeWaitMs":             int64(SetModeWaitMs),
 	"agentFollowUpMs":           int64(AgentFollowUpMs),
+	"promptSetupWaitMs":         int64(PromptSetupWaitMs),
 	"trustItemsMax":             int64(TrustItemsMax),
 	"trustNameMaxChars":         int64(TrustNameMaxChars),
 	"trustNamesShown":           int64(TrustNamesShown),

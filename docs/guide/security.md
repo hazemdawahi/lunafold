@@ -21,7 +21,8 @@ back](recovery.md) says how to end its access.
 - Lunafold runs in one container, `lunafold-machine`. It connects out to your hub, encrypted, and opens no port.
 - Your agent can install what a project needs, in an area of its own. Lunafold's token stays out of its reach. Lunafold
   asks you once per server, because its container then runs with fewer of Docker's protections.
-- Your allowed commands and hooks are copied from your computer. A command you remove there stays allowed on the server.
+- Your allowed commands and hooks are copied from your computer. A command you remove there is removed on the server
+  too. What you allowed on the server itself stays.
 - Each agent signs in there itself, for example with your Claude plan. Lunafold never sees, stores or copies that login.
   An API key, if you choose one, stays in plain text in `~/.lunafold/machine.env`, and never passes through your hub.
 - The programs an agent runs there can read that login or key, and the `.env` values of the projects you approved for

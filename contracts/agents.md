@@ -278,8 +278,8 @@ goes idle with no adapter.
   check that the model knows its history.
 - `allow_always` options (`allow-with-updates`, `allow-skill-exact`, `allow-skill-prefix`, `exit-plan-auto`,
   `exit-plan-bypass`, `exit-plan-accept-edits`) are relayed unchanged, except one into a mode the device does not take
-  from the web, which is left out (§2.4, D-342); rules they write on the machine stay there and are merged with the
-  laptop's on config sync (state.md §14.1 item 5).
+  from the web, which is left out (§2.4, D-342); rules they write on the machine stay there and are joined with the
+  laptop's on config sync (state.md §14.6).
 
 ### 3.3 Transcript tailer: records → canonical events
 
@@ -756,6 +756,7 @@ in for an existing transcript. A3 tests its ACP client against it; A2's binary m
 | `fake:ls <relpath>` | a `Bash` tool call `ls -1A <relpath>` whose result is the directory's names, one per line |
 | `fake:context` | say `context {"chain": [...]}`: the messages the agent would send to the model. Like Claude Code loading a session, it follows `parentUuid` from the transcript's last message back to the first record or the last `compact_boundary`; tool blocks are named, not quoted |
 | `fake:permission` | `session/request_permission` with the adapter's options (`allow-once`, `allow-with-updates`, `reject`); records the outcome as a tool result. In `auto` and `bypassPermissions` the tool runs unasked, and its result says so |
+| `fake:bash <command>` | as `fake:permission`, for that command; it also runs unasked when `permissions.allow` of the config dir's `settings.json` has exactly `Bash(<command>)`. The file is read at each question, as Claude Code takes a change of its settings |
 | `fake:elicit <json schema>` | `elicitation/create` (form) and echo the answer |
 | `fake:plan <item>;<item>` | `TodoWrite` tool call + `plan` update |
 | `fake:sleep <ms>` | keep the turn running (cancel and handoff tests) |

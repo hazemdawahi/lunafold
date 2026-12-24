@@ -32,6 +32,13 @@ var projectKeys = []string{"allowedTools", "mcpServers", "enabledMcpjsonServers"
 	"mcpContextUris", "hasTrustDialogAccepted", "hasClaudeMdExternalIncludesApproved",
 	"hasClaudeMdExternalIncludesWarningShown"}
 
+// permissionAllows are the lists of a settings file's permissions that allow something, projectAllows those of a project in
+// claude.json. Without a base they are the laptop's alone (state.md §14.6).
+var (
+	permissionAllows = []string{"allow", "additionalDirectories"}
+	projectAllows    = []string{"allowedTools", "enabledMcpjsonServers"}
+)
+
 type redactor struct {
 	file  string
 	items []contract.Redaction
@@ -311,55 +318,117 @@ func (a *Adapter) spaceRoots() []string {
 	return roots
 }
 
+// JoinsConfig: settings.json and claude.json have lists that are joined with the machine's own (state.md §14.6).
+func (a *Adapter) JoinsConfig(logicalPath string) bool {
+	return logicalPath == "config/settings.json" || logicalPath == "config/claude.json"
+}
+
 // MergeConfig merges a synced (detokenized) config file into this device's copy on the machine:
-// settings.json keeps the machine's permissions entries (D-37) and raises cleanupPeriodDays to at
+// settings.json joins the machine's permissions entries (D-906) and raises cleanupPeriodDays to at
 // least historyRetentionDays; claude.json is merged into the machine's ~/.claude.json, leaving
-// machine-owned keys untouched (state.md §14.1–§14.2). Other files are returned as synced.
-func (a *Adapter) MergeConfig(logicalPath string, synced, local []byte, historyRetentionDays int64) ([]byte, error) {
+// machine-owned keys untouched (state.md §14.1, §14.2). base is the synced text that local was last
+// joined with, nil when none is known (§14.6). Other files are returned as synced.
+func (a *Adapter) MergeConfig(logicalPath string, synced, local, base []byte, historyRetentionDays int64) ([]byte, error) {
 	switch logicalPath {
 	case "config/settings.json":
-		return MergeSettings(synced, local, historyRetentionDays)
+		return MergeSettings(synced, local, base, historyRetentionDays)
 	case "config/claude.json":
-		return MergeClaudeJSON(synced, local)
+		return MergeClaudeJSON(synced, local, base)
 	}
 	return synced, nil
 }
 
+// WithoutRules is a stored config file without its rules, for a laptop whose own copy has none any more (state.md §13.7):
+// all of them, or only those that allow when that copy cannot be read (broken). Everything else stays as stored.
+func (a *Adapter) WithoutRules(logicalPath string, stored []byte, broken bool) ([]byte, error) {
+	root, err := parseJSON(stored)
+	if err != nil || !root.isObj() {
+		return nil, contract.Errorf(contract.CodeInvalidRequest, "stored %s: %v", logicalPath, err)
+	}
+	drop := func(v *jvalue, keys ...string) {
+		for _, k := range keys {
+			if v.isObj() {
+				v.del(k)
+			}
+		}
+	}
+	switch projects := root.get("projects"); {
+	case logicalPath == "config/claude.json" && projects.isObj():
+		for _, p := range projects.obj {
+			drop(p.val, projectAllows...)
+			if !broken {
+				drop(p.val, "disabledMcpjsonServers")
+			}
+		}
+	case logicalPath == "config/settings.json" && broken:
+		drop(root.get("permissions"), permissionAllows...)
+	case logicalPath == "config/settings.json":
+		drop(root, "permissions")
+	}
+	return root.encode(), nil
+}
+
+// ruleKey is what two entries of a list are compared by: their text, with Bash(ls:*), the older way to write a trailing
+// wildcard, as Bash(ls *). Both permit the same (code.claude.com/docs/en/permissions).
+func ruleKey(el *jvalue) string {
+	if s, old := strings.CutSuffix(el.str, ":*)"); old && strings.HasPrefix(s, "Bash(") {
+		return string(jstr(s + " *)").encode())
+	}
+	return string(el.encode())
+}
+
+// joinList joins one list three ways (state.md §14.6): the stored entries, then the machine's own ones that the base
+// does not have. An entry that only the base still has was taken back on a laptop. Without a base (known is false) a
+// list that allows is the stored one alone. What is no list counts as empty; no entry comes twice.
+func joinList(stored, own, base *jvalue, known, allows bool) *jvalue {
+	out, seen := jarr(), map[string]bool{}
+	add := func(list *jvalue) {
+		for _, el := range list.entries() {
+			if key := ruleKey(el); !seen[key] {
+				seen[key] = true
+				out.arr = append(out.arr, el.clone())
+			}
+		}
+	}
+	add(stored)
+	for _, el := range base.entries() {
+		seen[ruleKey(el)] = true
+	}
+	if known || !allows {
+		add(own)
+	}
+	if len(out.arr) == 0 && !stored.isArr() {
+		return stored.clone()
+	}
+	return out
+}
+
+// parseObject is data as a JSON object, or nil.
+func parseObject(data []byte) *jvalue {
+	if v, err := parseJSON(data); err == nil && v.isObj() {
+		return v
+	}
+	return nil
+}
+
 // MergeSettings is MergeConfig for settings.json.
-func MergeSettings(synced, local []byte, historyRetentionDays int64) ([]byte, error) {
+func MergeSettings(synced, local, base []byte, historyRetentionDays int64) ([]byte, error) {
 	root, err := parseJSON(synced)
 	if err != nil || !root.isObj() {
 		return nil, contract.Errorf(contract.CodeInvalidRequest, "synced settings.json: %v", err)
 	}
-	if loc, err := parseJSON(local); err == nil && loc.isObj() {
-		if lp := loc.get("permissions"); lp.isObj() {
-			perms := root.get("permissions")
-			if !perms.isObj() {
-				perms = jobj()
-				root.set("permissions", perms)
-			}
-			for _, k := range []string{"allow", "deny", "ask", "additionalDirectories"} {
-				la := lp.get(k)
-				if !la.isArr() {
-					continue
-				}
-				sa := perms.get(k)
-				if !sa.isArr() {
-					sa = jarr()
-					perms.set(k, sa)
-				}
-				seen := map[string]bool{}
-				for _, el := range sa.arr {
-					seen[string(el.encode())] = true
-				}
-				for _, el := range la.arr {
-					if key := string(el.encode()); !seen[key] {
-						seen[key] = true
-						sa.arr = append(sa.arr, el.clone())
-					}
-				}
-			}
+	was := parseObject(base)
+	perms, own, old := root.get("permissions"), parseObject(local).get("permissions"), was.get("permissions")
+	for _, k := range []string{"allow", "deny", "ask", "additionalDirectories"} {
+		list := joinList(perms.get(k), own.get(k), old.get(k), was != nil, slices.Contains(permissionAllows, k))
+		if list == nil {
+			continue
 		}
+		if !perms.isObj() {
+			perms = jobj()
+			root.set("permissions", perms)
+		}
+		perms.set(k, list)
 	}
 	if historyRetentionDays > 0 {
 		cur := root.get("cleanupPeriodDays")
@@ -374,38 +443,59 @@ func MergeSettings(synced, local []byte, historyRetentionDays int64) ([]byte, er
 	return root.encode(), nil
 }
 
-// MergeClaudeJSON is MergeConfig for claude.json.
-func MergeClaudeJSON(synced, local []byte) ([]byte, error) {
+// MergeClaudeJSON is MergeConfig for claude.json. A project that is gone from the stored file and that the base has was
+// taken out on a laptop: only the machine's own rules stay in it. Without a base nothing tells whose a project is that
+// only the machine has: it loses what allows, and keeps the rest (its MCP servers and its trust may be its own).
+func MergeClaudeJSON(synced, local, base []byte) ([]byte, error) {
 	src, err := parseJSON(synced)
 	if err != nil || !src.isObj() {
 		return nil, contract.Errorf(contract.CodeInvalidRequest, "synced claude.json: %v", err)
 	}
-	dst, err := parseJSON(local)
-	if err != nil || !dst.isObj() {
+	dst, was := parseObject(local), parseObject(base)
+	if dst == nil {
 		dst = jobj()
 	}
 	if m := src.get("mcpServers"); m != nil {
 		dst.set("mcpServers", m.clone())
 	}
-	if sp := src.get("projects"); sp.isObj() {
-		dp := dst.get("projects")
-		if !dp.isObj() {
-			dp = jobj()
-			dst.set("projects", dp)
+	sp, dp, old := src.get("projects"), dst.get("projects"), was.get("projects")
+	if !dp.isObj() {
+		dp = jobj()
+	}
+	merge := func(proj *jvalue, key string) {
+		stored, before := sp.get(key), old.get(key)
+		for _, k := range projectKeys {
+			v := stored.get(k).clone()
+			if allows := slices.Contains(projectAllows, k); allows || k == "disabledMcpjsonServers" {
+				v = joinList(v, proj.get(k), before.get(k), was != nil, allows)
+			}
+			if v != nil {
+				proj.set(k, v)
+			} else {
+				proj.del(k)
+			}
 		}
+	}
+	for _, f := range dp.obj {
+		switch {
+		case !f.val.isObj() || sp.get(f.key) != nil:
+		case was == nil:
+			for _, k := range projectAllows {
+				f.val.del(k)
+			}
+		case old.get(f.key) != nil:
+			merge(f.val, f.key)
+		}
+	}
+	if sp.isObj() {
+		dst.set("projects", dp)
 		for _, f := range sp.obj {
 			proj := dp.get(f.key)
 			if !proj.isObj() {
 				proj = jobj()
 				dp.set(f.key, proj)
 			}
-			for _, k := range projectKeys {
-				if v := f.val.get(k); v != nil {
-					proj.set(k, v.clone())
-				} else {
-					proj.del(k)
-				}
-			}
+			merge(proj, f.key)
 		}
 	}
 	return dst.encode(), nil

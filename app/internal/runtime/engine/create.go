@@ -369,6 +369,7 @@ func (e *Engine) create(m *contract.SessionCreateMsg, mode string) {
 		e.createFailed(m, trustRequired(ft))
 		return
 	}
+	e.takeSetup(ctx)
 	if !e.leased(ctx, m.RequestID) {
 		return // the install can take minutes: the router has given the request on meanwhile
 	}

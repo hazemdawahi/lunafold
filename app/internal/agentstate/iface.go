@@ -33,7 +33,14 @@ type TranscriptCopier interface {
 
 // ConfigMerger merges a synced config file into this device's own copy (machine, state.md §14).
 type ConfigMerger interface {
-	MergeConfig(logicalPath string, synced, local []byte, historyRetentionDays int64) ([]byte, error)
+	// JoinsConfig: the file has lists that are joined with this device's own, so the syncer keeps its base
+	// (config_base.go, state.md §14.6).
+	JoinsConfig(logicalPath string) bool
+	// base is the synced text that local was last joined with; nil: none is known.
+	MergeConfig(logicalPath string, synced, local, base []byte, historyRetentionDays int64) ([]byte, error)
+	// WithoutRules is the stored text of such a file without its rules, or only without those that allow when the
+	// laptop's own copy is broken (state.md §13.7).
+	WithoutRules(logicalPath string, stored []byte, broken bool) ([]byte, error)
 }
 
 // DeviceRooter lists the directories the adapter's device paths live under; the syncer opens paths

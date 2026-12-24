@@ -967,6 +967,7 @@ type dlJob struct {
 	name   string
 	expect localStat // the local stat to find right before the rename; kindNone = absent
 	data   []byte    // content read ahead (.git refs and index, .git files)
+	rules  *ownRules // what this machine puts back into a rules file (putBack)
 	st     localStat
 	err    error
 }
@@ -989,6 +990,9 @@ func (e *engine) prepare(ctx context.Context, it applyItem) (*dlJob, error) {
 		return nil, nil
 	}
 	job := &dlJob{it: it, name: name, expect: cur}
+	if job.rules = e.ownRulesFor(ctx, it, name, cur); job.rules != nil {
+		return job, nil // no conflict copy: what is this machine's own comes back into the new version
+	}
 	if r != nil && r.observed() && unchanged(cur, r.Local) {
 		if it.refetch && r.Version == en.Version && r.ContentID == en.ContentID {
 			return nil, nil
@@ -1420,6 +1424,9 @@ func (e *engine) finishJobs(ctx context.Context, jobs []*dlJob) error {
 		case j.err == nil:
 			e.recordEntry(p, j.it.entry, j.st, j.name)
 			e.afterApply(j.it)
+			if j.rules != nil {
+				e.putBack(j)
+			}
 		case e.unsafePath(p, j.err), e.diskRefused(p, j.err):
 		case ctx.Err() != nil:
 			e.deferItem(j.it)

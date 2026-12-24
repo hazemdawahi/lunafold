@@ -56,8 +56,15 @@ func TestConfigAndSharedClasses(t *testing.T) {
 		t.Fatalf("unchanged config committed again: %v (head %d→%d)", err, head, w.storage.Head(ns))
 	}
 
-	// the machine materializes and merges; it keeps its own permissions
+	// the machine materializes and merges; it keeps its own permissions: what it was allowed after its first set-up
+	if _, err := mac.s.Apply(ctx); err != nil {
+		t.Fatal(err)
+	}
 	writeFile(t, filepath.Join(mac.cfg, "settings.json"), `{"permissions":{"allow":["Bash(make)"]}}`)
+	writeFile(t, filepath.Join(lap.cfg, "settings.json"), `{"model":"opus","permissions":{"allow":["Bash(ls)"]},"statusLine":{"command":"`+lap.home+`/bin/status"}}`)
+	if err := lap.s.SyncConfig(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := mac.s.Apply(ctx); err != nil {
 		t.Fatal(err)
 	}

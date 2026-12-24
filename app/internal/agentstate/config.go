@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -24,6 +25,12 @@ const redactionsLP = "config/redactions.json"
 
 // emptyJSON is a JSON text without a value: keys, and empty objects and lists.
 var emptyJSON = regexp.MustCompile(`^(?:[\s{}\[\],]|"(?:[^"\\]|\\.)*"\s*:)*$`)
+
+// hasPermissions: a settings file that still has the key says that its last rule was taken back (state.md §13.7, D-906).
+func hasPermissions(data []byte) bool {
+	var f map[string]json.RawMessage
+	return json.Unmarshal(data, &f) == nil && f["permissions"] != nil
+}
 
 // generatedPaths are config-class files without a device path that only their generator writes.
 var generatedPaths = map[string]bool{redactionsLP: true, skippedLP: true, "tooling/manifest.json": true}
@@ -56,8 +63,9 @@ func sameStat(info fs.FileInfo, rec *fileRec, dp string) bool {
 
 // syncSharedAndConfig runs the shared class both ways and the config class in this role's direction.
 // While a config pass runs with the lock released the config class is skipped (one at a time,
-// state.md §13.6); with first the machine copies at most the first group of it. Until the stored index
-// was read it does nothing: what is not known to be stored is not gone.
+// state.md §13.6), but for what the machine joins (applyJoined); with first the machine copies at most
+// the first group of it. Until the stored index was read it does nothing: what is not known to be
+// stored is not gone.
 func (s *Sync) syncSharedAndConfig(ctx context.Context, first bool) error {
 	if !s.indexed {
 		return nil
@@ -80,6 +88,8 @@ func (s *Sync) syncSharedAndConfig(ctx context.Context, first bool) error {
 		errs = append(errs, err)
 	}
 	switch {
+	case s.cfgBusy && first && s.deps.Role == contract.DeviceMachine:
+		err = s.applyJoined(ctx)
 	case s.cfgBusy:
 		err = nil
 	case s.deps.Role == contract.DeviceLaptop:
@@ -358,16 +368,23 @@ func (s *Sync) conflictName(p string) string {
 // (state.md §13.7): sanitized (fail closed), tokenized, with the version it replaces; entries it had
 // and no longer has are deleted; redactions.json lists what the sanitizer removed. What the config
 // filters skip is not uploaded, its own stored copies are deleted, and skipped.json lists it (§13.5).
-// The blobs are uploaded with the lock released (§13.6).
+// The files that a machine joins go first (sendJoined), and the blobs of the others are uploaded with
+// the lock released (§13.6).
 func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) error {
 	s.noteID()
 	if s.id == "" && s.deps.Router != nil {
 		return nil // which of the stored files this laptop committed is not known yet
 	}
-	if s.clock.Now().Before(s.cfgNext) {
-		return s.cfgErr
-	}
 	s.cfgHeld = false
+	joined, err := s.sendJoined(ctx)
+	if err != nil {
+		return err
+	}
+	if now := s.clock.Now(); now.Before(s.cfgHold.until) {
+		return s.cfgHold.err
+	} else if now.Before(s.cfgDue) {
+		return nil
+	}
 	seq := s.st.LastSeq
 	var puts []put
 	var errs []error
@@ -391,13 +408,20 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 			}
 			continue
 		}
-		p, red, skip, err := s.configPut(f)
+		j, done := joined[f.LogicalPath]
+		p, red, skip, err := (*put)(nil), j.red, (*contract.SkippedItem)(nil), j.err
+		if !done {
+			p, red, skip, err = s.configPut(f)
+		}
 		if skip != nil {
 			skipped = append(skipped, *skip)
 			skippedFiles[f.LogicalPath] = true
 			continue
 		}
 		listed[f.LogicalPath] = true
+		if errors.Is(err, errNoValue) {
+			err = nil // as Claude makes a missing one: no change, as if it were missing
+		}
 		if err != nil {
 			errs = append(errs, err) // never uploaded unsanitized; the stored copy and its redactions stay
 			items = append(items, s.st.Redact[f.LogicalPath]...)
@@ -424,13 +448,30 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 		}
 	}
 	puts = append(s.configDeletes(listed, skippedFiles), puts...)
-	// The blobs go up with the lock released, so a release flush never waits behind them; cfgBusy
-	// keeps another pass from uploading the same set meanwhile (state.md §13.6). The commit below
-	// then needs no check of its own.
-	var err error
+	// The blobs go up with the lock released, so a release flush never waits behind them, nor a rule that was taken
+	// back; cfgBusy keeps another pass from uploading the same set meanwhile (state.md §13.6). The commit below then
+	// needs no check of its own.
 	if len(puts) > 0 {
 		s.cfgBusy, s.cfgDone = true, make(chan struct{})
-		s.unlocked(func() { err = s.uploadBlobs(ctx, puts) })
+		up := make(chan error, 1)
+		go func() { up <- s.uploadBlobs(ctx, puts) }()
+		for busy := true; busy; {
+			t := s.clock.NewTimer(contract.FileSyncDebounceMs * time.Millisecond)
+			s.unlocked(func() {
+				select {
+				case err = <-up:
+					busy = false
+				case <-t.C():
+				}
+			})
+			t.Stop()
+			if !busy {
+				break
+			}
+			if _, jerr := s.sendJoined(ctx); jerr != nil {
+				s.logf().Warn("settings during an upload of the setup", "namespace", s.ns, "err", jerr)
+			}
+		}
 		s.cfgBusy = false
 		close(s.cfgDone)
 	}
@@ -517,7 +558,7 @@ func (s *Sync) configSkip(f contract.StateFile, info fs.FileInfo) *contract.Skip
 // configPut is the put of a config file that changed here since its record, or whose own stored copy this
 // build sanitizes in another way (nil when there is nothing to send), and the file's redactions, or the
 // skipped item of a file the config filters skip. A change over another laptop's version is recorded and
-// stays here (state.md §13.7).
+// stays here (state.md §13.7). A file whose shared form holds no value is errNoValue.
 func (s *Sync) configPut(f contract.StateFile) (*put, []contract.Redaction, *contract.SkippedItem, error) {
 	lp := f.LogicalPath
 	info, err := s.devLstat(f.DevicePath)
@@ -566,8 +607,8 @@ func (s *Sync) configPut(f contract.StateFile) (*put, []contract.Redaction, *con
 			if data, err = s.tok.TokenizeFile(lp, data); err != nil {
 				return nil, nil, nil, err
 			}
-			if !same && !strings.HasPrefix(lp, "config/plugins/") && emptyJSON.Match(data) {
-				return nil, red, nil, nil // as Claude makes a missing one: no change, as if it were missing
+			if !same && !strings.HasPrefix(lp, "config/plugins/") && emptyJSON.Match(data) && !hasPermissions(data) {
+				return nil, red, nil, errNoValue
 			}
 		}
 		c = memContent(data)
@@ -691,22 +732,46 @@ func (s *Sync) materializeConfig(ctx context.Context, e contract.Entry, dp strin
 	if data, err = s.tok.DetokenizeFile(e.Path, data); err != nil {
 		return err
 	}
-	local, err := s.devReadFile(dp)
+	joins := s.joins(e.Path)
+	var local []byte
+	info, err := s.devLstat(dp)
+	if err == nil && (!joins || info.Mode()&os.ModeSymlink == 0) { // else no copy of this machine's: the file takes the link's place
+		local, err = s.devReadFile(dp)
+	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return materializeErr(dp, err)
 	}
-	merged, err := merger.MergeConfig(e.Path, data, local, contract.HistoryRetentionDays)
+	var base []byte
+	if joins {
+		base = s.configBase(e.Path)
+	}
+	merged, err := merger.MergeConfig(e.Path, data, local, base, contract.HistoryRetentionDays)
 	if err != nil {
 		return err
 	}
-	if err := s.devWrite(dp, merged, false); err != nil {
+	if joins { // gone before the file changes, and written again last: the order is the safety (state.md §14.6, D-907)
+		if err := s.dropConfigBase(e.Path); err != nil { // no reason to keep a rule: it counts no more once the record is saved
+			s.logf().Warn("the old base of a joined file stays", "path", e.Path, "err", err)
+		}
+	}
+	err = s.devWrite(dp, merged, false)
+	if joins && err != nil && !unsafePath(err) {
+		err = s.devRewrite(dp, merged, err) // a full disk must not keep a rule that was taken back
+	}
+	if err != nil {
 		return materializeErr(dp, err)
 	}
-	info, err := s.devLstat(dp)
+	info, err = s.devLstat(dp)
 	if err != nil {
 		return materializeErr(dp, err)
 	}
 	s.st.Files[e.Path] = &fileRec{DevicePath: dp, Version: e.Version, ContentID: e.ContentID, LocalSize: info.Size(),
 		LocalMtime: info.ModTime().UnixNano()}
-	return nil
+	if !joins {
+		return nil
+	}
+	if err := s.save(); err != nil {
+		return err
+	}
+	return s.keepConfigBase(e, data)
 }

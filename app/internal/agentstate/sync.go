@@ -56,16 +56,17 @@ type Sync struct {
 	skippedRefused bool
 	// The laptop's config class (state.md §13.7): id is this device's id in the last welcome, cfgStays
 	// how many files this pass found to stay here, cfgHeld whether it found one as its record has it,
-	// cfgGone since when each missing file is gone (it is deleted after deleteWait). Until cfgNext the
-	// class is held back: after a failed commit (cfgErr) for cfgWait, and by the commits an hour (cfgDue).
+	// cfgGone since when each missing file is gone (it is deleted after deleteWait), noRules since when each
+	// joined file says that it has no rules (joinedPut). The class is held back after a failed commit
+	// (cfgHold, joinHold for the joined files) and until cfgDue by the commits an hour.
 	id         string
 	cfgStays   int
 	cfgHeld    bool
 	cfgGone    map[string]time.Time
+	noRules    map[string]time.Time
 	deleteWait time.Duration
-	cfgWait    time.Duration
-	cfgNext    time.Time
-	cfgErr     error
+	cfgHold    hold
+	joinHold   hold
 	cfgDue     time.Time
 	// seen are the shared-class files this process has found or written on this device's disk. A
 	// machine takes a recorded file that is missing for a delete only when it is one of them: its
@@ -134,7 +135,8 @@ func NewSync(deps contract.AgentDeps) (*Sync, error) {
 	}
 	s := &Sync{deps: deps, ns: contract.AgentNamespace(kind), dir: filepath.Join(deps.StateDir, "agentstate"), log: deps.Logger,
 		clock: deps.Clock, adapter: deps.Adapter, tok: deps.Tokenizer, leases: deps.Leases, events: deps.Events,
-		remote: map[string]contract.Entry{}, seen: map[string]bool{}, rewritten: map[string]bool{}, wake: make(chan struct{}, 1),
+		remote: map[string]contract.Entry{}, seen: map[string]bool{}, rewritten: map[string]bool{},
+		noRules: map[string]time.Time{}, wake: make(chan struct{}, 1),
 		debounce: contract.TranscriptSyncDebounceMs * time.Millisecond, conc: contract.UploadConcurrency,
 		deleteWait: contract.ConfigDeleteWaitMs * time.Millisecond}
 	if v := deps.Overrides.TranscriptSyncDebounceMs; v != nil && *v > 0 {

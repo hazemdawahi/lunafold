@@ -139,7 +139,8 @@ func (s *Sync) Apply(ctx context.Context) (int64, error) {
 }
 
 // FlushSession is R4 (2)–(3) and R5 for this namespace: the resume set and changed lazy files up to
-// sessionLazyWarnBytes under epoch, then the transcript events up to its last complete line.
+// sessionLazyWarnBytes under epoch, then the transcript events up to its last complete line, and on a
+// laptop the settings that a machine joins with its own (state.md §14.6).
 func (s *Sync) FlushSession(ctx context.Context, sessionID string, epoch int64) (contract.FlushResult, error) {
 	s.work.Lock()
 	defer s.work.Unlock()
@@ -155,6 +156,13 @@ func (s *Sync) FlushSession(ctx context.Context, sessionID string, epoch int64) 
 	}
 	if err == nil {
 		err = s.emitEvents(ctx, sessionID, epoch)
+	}
+	if err == nil && s.deps.Role == contract.DeviceLaptop {
+		// A rule taken back a moment ago goes along: this computer may sleep from here on. The session does not wait for it.
+		s.noteID()
+		if _, jerr := s.sendJoined(ctx); jerr != nil {
+			s.logf().Warn("settings at a release", "namespace", s.ns, "err", jerr)
+		}
 	}
 	if serr := s.save(); err == nil {
 		err = serr

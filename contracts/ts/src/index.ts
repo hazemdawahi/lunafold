@@ -291,6 +291,7 @@ export const DEFAULTS = {
   claudeAgentAcpVersion: "0.118.1",
   setModeWaitMs: 30000,
   agentFollowUpMs: 5000,
+  promptSetupWaitMs: 5000,
   trustItemsMax: 256,
   trustNameMaxChars: 64,
   trustNamesShown: 2,

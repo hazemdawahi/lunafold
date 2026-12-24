@@ -276,9 +276,10 @@ func New(cfg Config) (*Node, error) {
 	n.Redactor.Text = n.redactText
 	n.Events = events.New(events.Config{Router: n.WS, Leases: n.Leases, Storage: n.Storage, Keys: n.API, Clock: cfg.Clock,
 		Redact: n.Redactor, Logger: cfg.Logger.With("component", "events"), StateDir: cfg.StateDir})
+	rules, _ := n.Adapter.(contract.RuleFiles)
 	if n.Syncer, err = cfg.Components.Syncer(contract.SyncDeps{Storage: n.Storage, Router: n.WS, Clock: cfg.Clock, Leases: n.Leases,
 		Role: cfg.Role, StateDir: cfg.StateDir, Settings: n.Settings, Spaces: n.laptopSpaces, Overrides: cfg.Overrides, Owner: cfg.Owner,
-		Logger: componentLog(cfg.Logger, "sync")}); err != nil {
+		Rules: rules, Logger: componentLog(cfg.Logger, "sync")}); err != nil {
 		return nil, wrap("syncer", err)
 	}
 	if n.Agent, err = cfg.Components.AgentSync(contract.AgentDeps{Storage: n.Storage, Router: n.WS, Clock: cfg.Clock, Leases: n.Leases,

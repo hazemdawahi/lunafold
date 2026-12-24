@@ -142,7 +142,12 @@ func (s *session) deliver(p contract.QueuedPrompt, source string) (*wsclient.Def
 // runTurn runs one turn: content nil with cont set continues a cut turn instead of prompting.
 func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, written func(error), cont *contract.Continuation) {
 	ctx := s.ctx
+	s.e.takeSetup(ctx)
 	ap, err := s.ensureAgent(ctx)
+	if err == nil && t.cut.Load() {
+		// The session leaves, and nothing said that this reply began: the prompt is another holder's.
+		err = contract.NewError(contract.CodeInvalidState, "the session is leaving this device")
+	}
 	if err != nil {
 		written(err)
 		s.mu.Lock()

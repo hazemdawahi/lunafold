@@ -163,9 +163,25 @@ func (s *Sync) commitConfig(ctx context.Context, puts []put, stored bool) error 
 	}
 }
 
+// hold keeps a part of the config class back after a commit of it that failed (err), longer with every failure in a row.
+type hold struct {
+	wait  time.Duration
+	until time.Time
+	err   error
+}
+
+// end notes how a commit ended at now. Without a network nothing reached the router, and the next pass tries again.
+func (h *hold) end(ctx context.Context, now time.Time, err error) {
+	if err == nil || ctx.Err() != nil || contract.IsCode(err, contract.CodeUnavailable) {
+		*h = hold{}
+		return
+	}
+	h.wait = min(max(2*h.wait, contract.FileSyncDebounceMs*time.Millisecond), contract.FullRescanIntervalS*time.Second)
+	h.until, h.err = now.Add(h.wait), err
+}
+
 // endConfig ends a pass over the config class: it logs how many files it found to stay on this laptop, and holds the
-// class back after a commit that failed (err), longer with every failure in a row, or when passes that sent something
-// used up configCommitsPerHourMax. Without a network nothing reached the router, and the next pass tries again.
+// class back after a commit that failed (err), or when passes that sent something used up configCommitsPerHourMax.
 func (s *Sync) endConfig(ctx context.Context, sent bool, err error) {
 	if s.cfgStays > 0 {
 		s.logf().Warn("setup files stay on this laptop: other versions are stored, or the router refused them",
@@ -173,20 +189,19 @@ func (s *Sync) endConfig(ctx context.Context, sent bool, err error) {
 		s.cfgStays = 0
 	}
 	now := s.clock.Now()
-	if err != nil && ctx.Err() == nil && !contract.IsCode(err, contract.CodeUnavailable) {
-		s.cfgWait = max(2*s.cfgWait, contract.FileSyncDebounceMs*time.Millisecond)
-		s.cfgWait = min(s.cfgWait, contract.FullRescanIntervalS*time.Second)
-		s.cfgNext, s.cfgErr = now.Add(s.cfgWait), err
-		return
-	}
-	s.cfgWait, s.cfgErr = 0, nil
+	s.cfgHold.end(ctx, now, err)
 	if sent && err == nil {
-		if saved := now.Add(-time.Hour); s.cfgDue.Before(saved) {
-			s.cfgDue = saved
-		}
-		s.cfgDue = s.cfgDue.Add(time.Hour / contract.ConfigCommitsPerHourMax)
-		s.cfgNext = s.cfgDue
+		s.spendCommit(now)
 	}
+}
+
+// spendCommit takes one of the configCommitsPerHourMax commits an hour; those of a quiet hour are saved up. Until cfgDue
+// none is left.
+func (s *Sync) spendCommit(now time.Time) {
+	if saved := now.Add(-time.Hour); s.cfgDue.Before(saved) {
+		s.cfgDue = saved
+	}
+	s.cfgDue = s.cfgDue.Add(time.Hour / contract.ConfigCommitsPerHourMax)
 }
 
 // configDeletes are the deletes of this laptop's own stored entries whose file has been gone from its disk for
@@ -205,8 +220,8 @@ func (s *Sync) configDeletes(listed, skipped map[string]bool) []put {
 	del, gone, now := map[string]bool{}, map[string]time.Time{}, s.clock.Now()
 	var folded map[string]bool // the listed paths in lower case
 	for lp, rec := range s.st.Files {
-		if !configPath(lp) || rec.DevicePath == "" {
-			continue
+		if !configPath(lp) || rec.DevicePath == "" || s.joins(lp) {
+			continue // what is missing of a joined file is joinedPut's
 		}
 		if wiped {
 			if !listed[lp] || s.gone(lp) {

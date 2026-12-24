@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -530,6 +531,36 @@ func TestPermissionAndElicitation(t *testing.T) {
 	}
 	if last != "failed" {
 		t.Fatalf("rejected tool status = %s", last)
+	}
+}
+
+// fake:bash runs unasked when settings.json has the exact rule, which is read again at each question.
+func TestPermissionByARule(t *testing.T) {
+	e := newEnv(t)
+	c := e.start(t)
+	c.answer = func(string) any {
+		return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": "allow-once"}}
+	}
+	sid := c.newSession(e.cwd)
+	asked := func(allow string) int {
+		t.Helper()
+		err := os.MkdirAll(e.cfg, 0o700)
+		if err == nil {
+			err = os.WriteFile(filepath.Join(e.cfg, "settings.json"), []byte(`{"permissions":{"allow":[`+allow+`]}}`), 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.mu.Lock()
+		before := len(c.requests)
+		c.mu.Unlock()
+		c.prompt(sid, "fake:bash make test")
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return len(c.requests) - before
+	}
+	if got := []int{asked(`"Bash(make)"`), asked(`"Bash(make test)"`), asked(``)}; !slices.Equal(got, []int{1, 0, 1}) {
+		t.Fatalf("questions = %v, want 1, 0, 1", got)
 	}
 }
 

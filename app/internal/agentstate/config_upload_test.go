@@ -1078,8 +1078,10 @@ func TestClaudesOwnFilesComeAndGo(t *testing.T) {
 	server := w.device(t, contract.DeviceMachine, machineID, "cloud", "work/app")
 	serverGlobal, serverSettings := filepath.Join(server.home, ".claude.json"), filepath.Join(server.cfg, "settings.json")
 	writeFile(t, serverGlobal, `{"userID":"the server's"}`)
-	writeFile(t, serverSettings, `{"permissions":{"allow":["Bash(make:*)"]}}`)
 	all := []*device{mac.device, pc.device, server}
+	w.settle(t, all...) // what the server allows after its first set-up is its own (state.md §14.6)
+	writeFile(t, serverSettings, `{"permissions":{"allow":["Bash(make:*)"]}}`)
+	mac.writeConfig(t, map[string]string{"settings.json": `{"model":"opus","theme":"dark"}`})
 	check := func(when string) {
 		t.Helper()
 		for lp, want := range map[string]string{"config/settings.json": "opus", "config/claude.json": "github"} {
