@@ -80,14 +80,20 @@ func (d *macDisk) detach() {
 	}
 	d.there = false
 	_, err := hdiutil("detach", "-force", d.on)
-	for range 20 { // busy for a moment on a slow Mac
-		if err == nil {
+	for range 20 { // busy for a moment on a slow Mac, or gone although it says no
+		if err == nil || !d.mounted() {
 			return
 		}
 		time.Sleep(500 * time.Millisecond)
 		_, err = hdiutil("detach", "-force", d.on)
 	}
 	d.t.Error(err)
+}
+
+// mounted: the disk is at its place, and not the folder below it.
+func (d *macDisk) mounted() bool {
+	var at, above unix.Stat_t
+	return errors.Join(unix.Stat(d.on, &at), unix.Stat(filepath.Dir(d.on), &above)) == nil && at.Dev != above.Dev
 }
 
 // number is the one that macOS gave the disk.

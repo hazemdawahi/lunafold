@@ -671,8 +671,16 @@ func TestSyncADriveInsideTheWorkspaceGoesAndComes(t *testing.T) {
 	b.flush()
 	a.apply()
 	a.flush()
-	drive.now(func(e *engine) { e.volumes = drive.list; drive.swap() })
-	a.mustRead("drive/b.txt", "last week")
+	var back string
+	drive.now(func(e *engine) {
+		e.volumes = drive.list
+		drive.swap()
+		back, _ = a.read("drive/b.txt")
+	})
+	if back != "last week" {
+		t.Fatalf("the drive came back with %q", back)
+	}
+	a.flush() // it is seen: what is written on it from now on is a change made here
 	a.write("drive/sub/c.txt", "c, changed on the drive")
 	a.flush()
 	a.flush()
