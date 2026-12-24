@@ -75,7 +75,7 @@ e2e/           local end-to-end harness (integration step)
 ## 3. Core concepts
 
 - **Deployment**: one owner; one router (Worker + one Durable Object `Control`), one bucket, zero or one cloud machine,
-  one or more laptops (v1 tests one laptop).
+  one or more laptops.
 - **Device**: `laptop` or `machine`, each with its own token. Owner browsers use passkey web sessions.
 - **Space**: a synced folder root on the laptop (picked at init). Setup creates one; APIs are space-scoped.
 - **Project**: a directory inside a space where agent sessions run (session cwd).

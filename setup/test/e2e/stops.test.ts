@@ -2,6 +2,7 @@
 // ./texts, one file for a window of 80 columns and one for 50.
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { HAS } from "../../src/commands.ts";
 import { type Made } from "../../src/context.ts";
 import { ApiError } from "../../src/errors.ts";
 import { PATH_MARKER } from "../../src/lib/shell-path.ts";
@@ -218,7 +219,7 @@ describe("all saved texts", () => {
     }
     expect(prose).not.toMatch(/\b(?:beta|planned|coming soon|experimental)\b/i);
     expect(words).not.toMatch(/[–—]|\p{Extended_Pictographic}/u);
-    expect(words).not.toMatch(/\blunafold (?:add|join)\b/);
+    for (const [command, here] of Object.entries(HAS)) if (!here) expect(words).not.toMatch(new RegExp(`\\blunafold ${command}\\b`));
     expect(text).not.toMatch(/lfa_|lfd_|lfm_|lfe_|lfs_|lfp-|cf-oauth|cfut_|FlyV1|sk-ant/);
     const columns = Number(/-(\d+)\.txt$/.exec(name)?.[1]);
     // A line to copy, in a list of commands too, is never broken.

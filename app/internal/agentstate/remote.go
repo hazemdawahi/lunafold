@@ -2,6 +2,7 @@ package agentstate
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,7 +18,8 @@ import (
 
 // The remote view: the namespace index read once, then kept current from the change feed.
 
-func (s *Sync) readIndex(ctx context.Context) error {
+// readIndex reads the whole index; id is this device's, as far as the router said it.
+func (s *Sync) readIndex(ctx context.Context, id string) error {
 	remote := map[string]contract.Entry{}
 	cursor := ""
 	var asOf int64 = -1
@@ -37,9 +39,9 @@ func (s *Sync) readIndex(ctx context.Context) error {
 		}
 		cursor = *page.NextCursor
 	}
-	if asOf < s.st.Applied {
-		// another deployment, or one set up again: what this device recorded is not about it (state.md §13.7)
-		s.logf().Warn("the stored index is older than this device's state; starting over", "namespace", s.ns)
+	if asOf < s.st.Applied || s.anothers(id, remote) {
+		// another deployment, or one set up again, or this computer joined again: what was recorded is not about it (state.md §13.7)
+		s.logf().Warn("this device's state is of another device or of another index; starting over", "namespace", s.ns)
 		s.st = newPersisted()
 	}
 	s.remote, s.indexed, s.asOf = remote, true, max(asOf, 0)
@@ -51,6 +53,26 @@ func (s *Sync) readIndex(ctx context.Context) error {
 		s.setApplied(s.asOf)
 	}
 	return nil
+}
+
+// anothers reports that the state was made by another device than id, which is this one: the computer was removed and joined again,
+// here or at another hub (state.md §13.7, D-723). A state from before D-723 does not name its device: it is this one's when an entry
+// of remote is.
+func (s *Sync) anothers(id string, remote map[string]contract.Entry) bool {
+	switch {
+	case id == "" || s.st.Device == id:
+		return false
+	case s.st.Device != "":
+		return true
+	case s.st.Applied == 0 && len(s.st.Files) == 0:
+		return false
+	}
+	for _, e := range remote {
+		if e.DeviceID == id {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Sync) setApplied(seq int64) {
@@ -72,11 +94,13 @@ func (s *Sync) appliedSeq() int64 {
 // pull applies the change feed; with toHead it reads until the router reports no more pages,
 // else only while the known head is ahead.
 func (s *Sync) pull(ctx context.Context, toHead bool) error {
-	if !s.indexed {
-		if err := s.readIndex(ctx); err != nil {
+	id := s.lastWelcome().DeviceID
+	if !s.indexed || s.anothers(id, s.remote) { // the welcome can come after the index
+		if err := s.readIndex(ctx, id); err != nil {
 			return err
 		}
 	}
+	s.st.Device = cmp.Or(id, s.st.Device)
 	for {
 		s.mu.Lock()
 		behind := s.applied < s.head
@@ -100,7 +124,7 @@ func (s *Sync) pullPage(ctx context.Context) (bool, error) {
 	page, err := s.deps.Storage.Changes(ctx, s.ns, since, contract.ChangesOptions{Limit: contract.PageMax})
 	if contract.IsCode(err, contract.CodeFeedExpired) {
 		s.indexed = false
-		if err := s.readIndex(ctx); err != nil {
+		if err := s.readIndex(ctx, s.st.Device); err != nil {
 			return false, err
 		}
 		s.setApplied(s.asOf)

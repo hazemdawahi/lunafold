@@ -93,6 +93,7 @@ function makeIo(req: Request, calls: string[]): Io {
       routerClient((u, init) => fetch(u.startsWith(url) ? req.routerUrl + u.slice(url.length) : u, init), url, "lunafold-own-server-test"),
     lunafold: {
       keychainSetDeviceToken: never("lunafold keychain set"),
+      joinCheck: never("lunafold join-check"),
       hooksInstall: never("lunafold hooks install"),
       hooksUninstall: never("lunafold hooks uninstall"),
       machineStatus: never("lunafold machine status"),

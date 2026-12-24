@@ -509,9 +509,12 @@ does, and one in a folder the rules of both directions ignore is not asked.
 - `compact=1` collapses to the latest item per path (devices catching up after a long gap).
 - `since` older than the oldest retained log record → `410 feed_expired` (`details.oldestSeq`): the device re-lists the
   index (`GET /v1/ns/{ns}/index`, files-api.md §7.1) from `asOfSeq` and resumes the feed from there.
+- A first copy of a space that was cut lists the index again too. What the cut copy wrote and the new listing lacks was
+  deleted in between: it goes from the disk, as after `410`. What still waited to be written and is not in the listing
+  waits no more.
 - The agent state sync lists the index at every start. An `asOfSeq` below the seq it had applied is another deployment's:
-  the device drops its state (D-394). A laptop then reads the feed from the seq it had applied, for the deletes in it
-  (§13.7); what the index already has stays as the index says.
+  the device drops its state (D-394), and so does a computer that joined again (§13.7, D-723). A laptop then reads the
+  feed from the seq it had applied, for the deletes in it (§13.7); what the index already has stays as the index says.
 
 ## 7. History, retention, restore, GC, checkpoints
 
@@ -836,6 +839,13 @@ Another id of the volume's own is always another volume. Where the disk tells no
 to be the recorded one in every case. The record keeps the file system id up to date, since a version from before D-710
 compares nothing else of the volume. Records beside which no identity is kept are of no known folder, and are discarded
 too. One rule serves the config dir of a laptop (§13.7) and big files (data.md §4.3) as well.
+
+**Another device in the same folder (D-723)**: a computer that was removed and joins again is a new device, in the
+folder that it had (auth.md §4.7). So the records say whose they are, by the `deviceId` of the `welcome`. When it is
+another one's, no delete is inferred across the change: a recorded path that is gone is fetched again, a file that
+changed goes up as an edit of the recorded version (§8.1), and the deletes that were held for the device before are none
+of this one's. A folder that is suddenly empty is filled again. Records from before D-723 name no device: they are this
+one's when an entry among them was written by it.
 
 **An older state of the same folder (D-712)** is another folder too: a drive that was pulled forgets what it had only in
 memory, and an older copy of a whole disk has that disk's id. The record of a path keeps the entry's `ctime`, when the
@@ -1481,8 +1491,8 @@ receives the class: what another laptop stored is not written to this one's disk
   every failure, up to `fullRescanIntervalS`; one that did not reach the router (`unavailable`), by the next pass.
 - **Deletes.** Skipped paths aside (§13.5), a laptop deletes a stored entry when it is its own, a record says the file
   was on this disk, and the file has been gone for `configDeleteWaitMs` from a config dir that can be read. A new
-  laptop, a reinstalled one and one that lost its state have no record, so they delete nothing. A file or folder that
-  cannot be looked at is not gone.
+  laptop, a reinstalled one, one that joined again and one that lost its state have no record, so they delete nothing. A
+  file or folder that cannot be looked at is not gone.
   - **A wiped config dir deletes nothing.** `<cfg>` was wiped when it is missing, when it is another folder than the
     one the records were made in (its identity, §9; a state that names none counts as another folder), or when no file
     in it has the size and modification time of its record (`claude.json` does not count: it can outlive a removal of
@@ -1519,6 +1529,10 @@ receives the class: what another laptop stored is not written to this one's disk
   stored. With several laptops the list that changed last is stored.
 - **Before it sends anything** the laptop has read the stored index and knows its own `deviceId` (its first welcome).
   Until a device, laptop or machine, has read the index, it takes nothing of the shared and config classes for deleted.
+- **A computer that joined again (D-723)** is another device, here or at another hub, and its state is the one before's.
+  The state names its device, so it starts over as if it were lost: what went from the disk in between comes back, and
+  what only this disk has stays there and goes to the hub. A state from before D-723 names none: it is this device's
+  when it stored an entry of the index.
   An index with an `asOfSeq` below the seq a device had applied belongs to another deployment, or to one that was set
   up again: the device starts over as if its state file were lost, so nothing it recorded there counts here.
 - **A laptop from before D-390** puts every file that differs from the stored one and deletes every stored file it does

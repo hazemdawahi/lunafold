@@ -82,6 +82,7 @@ export function dryRunIo(real: Io): Io {
       stat: (p) => real.fs.stat(p),
       lstat: (p) => real.fs.lstat(p),
       readdir: (p) => real.fs.readdir(p),
+      space: (p) => real.fs.space(p),
       async writeFileAtomic(path, _data, mode) {
         would(`write ${path} (mode ${mode.toString(8)})`);
       },
@@ -205,6 +206,7 @@ export function dryRunIo(real: Io): Io {
     },
     router: (url) => ({
       health: async () => true,
+      clock: async () => now(),
       version: async () => null,
       async bootstrap(_t, req) {
         would(`POST ${url}/v1/bootstrap${req.recover ? " (recover)" : ""}`);
@@ -260,6 +262,7 @@ export function dryRunIo(real: Io): Io {
     }),
     lunafold: {
       keychainSetDeviceToken: async () => would("run `lunafold keychain set device-token` (token on stdin)"),
+      joinCheck: async () => (would("run `lunafold join-check` (the yes on stdin)"), { result: "ok" }),
       hooksInstall: async () => would("run `lunafold hooks install`"),
       hooksUninstall: async () => would("run `lunafold hooks uninstall`"),
       machineStatus: async () => (would("run `lunafold machine status --json`"), dryRunMachine),

@@ -355,6 +355,16 @@ const (
 	AddErrorsMaxBytes      = 4096
 	AddCallEndMs           = 2000
 
+	// Added by joining a computer (DECISIONS.md §72).
+	JoinDoorTtlMs       = 600000
+	JoinDoorMaxTries    = 5
+	JoinRequestTtlMs    = 600000
+	JoinRequestsOpenMax = 3
+	JoinNumberDigits    = 3
+	JoinNumbersMax      = 3
+	JoinPollMs          = 2000
+	JoinDiskFreePercent = 15
+
 	// Added by notifications (DECISIONS.md §40).
 	NotifyDelayMs          = 6000
 	NotifyTouchedMs        = 120000
@@ -879,6 +889,15 @@ var Defaults = map[string]any{
 	"addLineMaxChars":        int64(AddLineMaxChars),
 	"addErrorsMaxBytes":      int64(AddErrorsMaxBytes),
 	"addCallEndMs":           int64(AddCallEndMs),
+
+	"joinDoorTtlMs":       int64(JoinDoorTtlMs),
+	"joinDoorMaxTries":    int64(JoinDoorMaxTries),
+	"joinRequestTtlMs":    int64(JoinRequestTtlMs),
+	"joinRequestsOpenMax": int64(JoinRequestsOpenMax),
+	"joinNumberDigits":    int64(JoinNumberDigits),
+	"joinNumbersMax":      int64(JoinNumbersMax),
+	"joinPollMs":          int64(JoinPollMs),
+	"joinDiskFreePercent": int64(JoinDiskFreePercent),
 
 	"notifyDelayMs":           int64(NotifyDelayMs),
 	"notifyTouchedMs":         int64(NotifyTouchedMs),

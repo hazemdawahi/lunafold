@@ -155,9 +155,13 @@ async function signIn(ctx: Ctx, midway: boolean): Promise<void> {
   const { io } = ctx;
   // Without a network its page would not load either: the run stops here, with the words for that.
   await withRetry(io.clock, () => io.cloudflare("").reached());
-  const sign = ctx.state.cloudflare === undefined && !ctx.opts.recover ? "sign in or sign up" : "sign in";
-  const page = io.browser.here && !ctx.dryRun ? ` Your browser opens now: ${sign}, then choose Allow.` : "";
-  io.out.info(`Your hub runs in your own account there.${page}`);
+  if (ctx.opts.command === "join") {
+    io.out.info(`${io.browser.here ? "Cloudflare opens in your browser. Sign in" : "Sign in to Cloudflare"} with the account your hub is in.`);
+  } else {
+    const sign = ctx.state.cloudflare === undefined && !ctx.opts.recover ? "sign in or sign up" : "sign in";
+    const page = io.browser.here && !ctx.dryRun ? ` Your browser opens now: ${sign}, then choose Allow.` : "";
+    io.out.info(`Your hub runs in your own account there.${page}`);
+  }
   for (let who = await signInOnce(ctx); ; ) {
     const trouble = "code" in who ? who : await takeAccount(ctx, who, midway);
     if (trouble === null) return;
@@ -243,7 +247,7 @@ async function takeAccount(ctx: Ctx, who: WranglerWhoami, midway: boolean): Prom
     // An API token that may work in an account without the right to list it.
     account = unlisted;
     if (account === undefined) {
-      throw new SetupError("cloudflare_account_unknown", "Cannot list your Cloudflare accounts.", "name yours: `npx lunafold init --account-id <id>`");
+      throw new SetupError("cloudflare_account_unknown", "Cannot list your Cloudflare accounts.", `name yours: \`npx lunafold ${opts.command} --account-id <id>\``);
     }
   } else if (wanted !== undefined) {
     account = accounts.find((a) => a.id === wanted);
@@ -296,6 +300,8 @@ async function takeAccount(ctx: Ctx, who: WranglerWhoami, midway: boolean): Prom
   await persist(ctx);
   delete session.cloudflareGuess;
   if (guessed) session.cloudflareGuess = { others: accounts.filter((a) => a.id !== id), own: own?.id === id };
+  // It says next which hub it found.
+  if (opts.command === "join") return null;
   const signedIn = byToken ? "Signed in with CLOUDFLARE_API_TOKEN" : "Signed in";
   if (!guessed) io.out.success(`${signedIn}: ${name}.`);
   // The hub says which account it is, not this rule (steps/router-host.ts).

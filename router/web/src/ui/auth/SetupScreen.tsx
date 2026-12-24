@@ -5,6 +5,7 @@ import { createRegistration, fetchMe, guessPasskeyName, PasskeyCancelled, webAut
 import { unlockName } from "../../auth/unlock.ts";
 import { signedIn } from "../../state/app.ts";
 import { noteFirstPasskey } from "../../state/firstSession.ts";
+import { FirstDay } from "../home/HomeScreen.tsx";
 import { Button, Notice, Spinner } from "../kit.tsx";
 import { AuthHeader, AuthLayout, AuthMessage } from "./AuthLayout.tsx";
 
@@ -54,7 +55,7 @@ export function SetupScreen({ link }: { link: SetupLink }) {
     }
     setStep("made");
     try {
-      const [me] = await Promise.all([fetchMe(), noteFirstPasskey()]);
+      const [me] = await Promise.all([fetchMe(), noteFirstPasskey(), FirstDay.preload()]);
       signedIn(me);
     } catch {
       // The passkey is there and the code is used: Home asks the hub again.

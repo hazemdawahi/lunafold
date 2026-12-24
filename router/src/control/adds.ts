@@ -219,7 +219,7 @@ export class Adds {
       ...(a.by === undefined ? {} : { addedBy: a.by }),
       ...(a.address === undefined ? {} : { address: a.address }),
     };
-    const server = known ?? this.devices.create("machine", this.freeName(a.name!), at, added);
+    const server = known ?? this.devices.create("machine", this.devices.freeName(a.name!), at, added);
     const token = newSecret("lfd_");
     this.endToken(server.deviceId);
     this.db.run(
@@ -282,14 +282,6 @@ export class Adds {
 
   private endToken(deviceId: string): void {
     this.db.run("DELETE FROM cred WHERE kind = 'device' AND subject = ?", deviceId);
-  }
-
-  /** `name`, or with ` 2`, ` 3` and so on when another device has it. */
-  private freeName(name: string): string {
-    const taken = new Set(this.devices.active().map((d) => d.name));
-    let free = name;
-    for (let n = 2; taken.has(free); n++) free = `${name.slice(0, DEFAULTS.deviceNameMaxChars - ` ${n}`.length).trimEnd()} ${n}`;
-    return free;
   }
 
   // -- the owner -------------------------------------------------------------------------------

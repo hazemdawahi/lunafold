@@ -153,7 +153,8 @@ setup: setup/node_modules/.package-lock.json
 
 # End-to-end harness (e2e/, docs/integration/harness.md). It runs router/'s wrangler with the built web page as the
 # router's assets, and builds its own lunafold and fake ACP agent from app/ unless LUNAFOLD_E2E_BIN_DIR names them.
-e2e: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json web-build
+# A computer that joins runs setup's own code.
+e2e: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json setup/node_modules/.package-lock.json web-build
 	cd e2e && $(NPM) test
 
 # Chaos suite (e2e/chaos, docs/chaos/REPORT.md): faults injected into the same harness's stacks (sleep, network loss,

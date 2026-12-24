@@ -58,6 +58,11 @@ export class ApiError extends Error {
     this.retryAfterMs = retryAfterMs;
     this.details = details;
   }
+
+  /** Router, `invalid_state`: how it stands instead (`error.details.state`). */
+  get state(): string | undefined {
+    return typeof this.details.state === "string" ? this.details.state : undefined;
+  }
 }
 
 export const isApiError = (e: unknown, service?: Service): e is ApiError =>

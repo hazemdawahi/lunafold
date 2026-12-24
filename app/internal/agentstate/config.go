@@ -66,9 +66,9 @@ func sameStat(info fs.FileInfo, rec *fileRec, dp string) bool {
 // While a config pass runs with the lock released the config class is skipped (one at a time,
 // state.md §13.6), but for what the machine joins (applyJoined); with first the machine copies at most
 // the first group of it. Until the stored index was read it does nothing: what is not known to be
-// stored is not gone.
+// stored is not gone. Nor before the welcome: the state can be another device's (anothers).
 func (s *Sync) syncSharedAndConfig(ctx context.Context, first bool) error {
-	if !s.indexed {
+	if id := s.lastWelcome().DeviceID; !s.indexed || s.deps.Router != nil && (id == "" || s.st.Device != id) {
 		return nil
 	}
 	files, err := s.adapter.SharedAndConfigMap(ctx, s.spaces())

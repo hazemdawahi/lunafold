@@ -169,7 +169,9 @@ export async function saved(name: string, scene: (t: Terminal) => Promise<unknow
       Object.assign(process.stderr, { isTTY: true, columns: width });
       const terminal = sam(new Terminal(width));
       await scene(terminal);
-      await expect(terminal.text).toMatchFileSnapshot(`../e2e/texts/${name}-${width}.txt`);
+      // The sum of deploy/install.sh changes with each change of that file, and says nothing of setup's words.
+      const text = terminal.text.replace(/(?<== ")[0-9a-f]{64}(?=")/g, "<sha256 of install.sh>");
+      await expect(text).toMatchFileSnapshot(`../e2e/texts/${name}-${width}.txt`);
     }
   } finally {
     Object.assign(process.stderr, { isTTY, columns });

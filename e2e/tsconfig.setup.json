@@ -1,0 +1,7 @@
+{
+  // The one file that runs setup's own code, with the settings that setup is written with (setup/tsconfig.json).
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "exactOptionalPropertyTypes": false },
+  "include": ["src/join-program.ts"],
+  "exclude": []
+}

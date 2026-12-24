@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, type ReactNode } from "react";
 import type { SetupLink } from "../auth/links.ts";
 import { completeStepUp, stepUpState } from "../auth/stepUp.ts";
 import { app, toast, type Theme } from "../state/app.ts";
+import { joins, joinShown, watchJoins } from "../state/joins.ts";
 import { useStore } from "../state/store.ts";
 import { Splash } from "./auth/Splash.tsx";
 import { DialogHost } from "./dialogs.tsx";
@@ -23,6 +24,7 @@ export const SignInScreen = part(auth, (m) => m.SignInScreen, Splash);
 const SetupScreen = part(auth, (m) => m.SetupScreen, Splash);
 const ApproveScreen = part(auth, (m) => m.ApproveScreen, Splash);
 const StepUpSheet = part(auth, (m) => m.StepUpSheet, () => null);
+const JoinCard = part(() => import("./machines/JoinCard.tsx"), (m) => m.JoinCard, () => null);
 
 /** A toast that cannot be shown is dropped; the next change of the list shows the toasts again. */
 function ToastsPart() {
@@ -79,6 +81,19 @@ function StepUpPart() {
   );
 }
 
+/** A computer that asks to join shows by itself, on every signed-in page. While the owner unlocks something it waits. */
+function JoinPart() {
+  useEffect(watchJoins, []);
+  const join = useStore(joins, joinShown);
+  const unlocks = useStore(stepUpState, (s) => s.request !== null);
+  if (!join || unlocks) return null;
+  return (
+    <ScreenBoundary resetKey={join.requestId} fallback={null}>
+      <JoinCard key={join.requestId} join={join} />
+    </ScreenBoundary>
+  );
+}
+
 function PageFailed() {
   return (
     <div data-slot="page-error" role="alert" className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-background p-6 text-center type-row text-foreground">
@@ -126,6 +141,7 @@ export function App({ setup }: { setup: SetupLink | null }) {
       </ScreenBoundary>
       <ToastsPart />
       <DialogsPart />
+      <JoinPart />
       <StepUpPart />
     </>
   );

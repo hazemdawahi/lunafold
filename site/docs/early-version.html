@@ -5,12 +5,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Try the early version | Lunafold docs</title>
-  <meta name="description" content="Run Lunafold today from source, on one Mac or Linux computer and, if you want, one server.">
+  <meta name="description" content="Run Lunafold today from source, on your Mac and Linux computers and, if you want, one server.">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0a0814">
   <meta property="og:type" content="article">
   <meta property="og:title" content="Try the early version | Lunafold docs">
-  <meta property="og:description" content="Run Lunafold today from source, on one Mac or Linux computer and, if you want, one server.">
+  <meta property="og:description" content="Run Lunafold today from source, on your Mac and Linux computers and, if you want, one server.">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=d04be07add" defer></script>
+  <script src="/docs/docs.js?v=0c225f62f7" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -100,9 +100,9 @@
       </div>
       <div>
         <article class="docs-article">
-<p>Run Lunafold today from source, on one Mac or Linux computer and, if you want, one server. The other pages describe it as
-it launches. Not here yet: Windows computers, more machines, other agents, and jobs that outlast Claude. Also ports, Stop
-and Start, own copies for parallel sessions, and projects that get ready by themselves.</p>
+<p>Run Lunafold today from source, on your Mac and Linux computers and, if you want, one server. The other pages describe it
+as it launches. Not here yet: Windows computers, more servers, other agents, and jobs that outlast Claude. Also ports,
+Stop and Start, own copies for parallel sessions, and projects that get ready by themselves.</p>
 <ul>
 <li><strong>Your computer:</strong> macOS 13 or later, or Linux, with Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later.</li>
 <li><strong>Cloudflare:</strong> an account. Setup opens the page to turn on R2, which can need a card. R2 bills past 10 GB.</li>
@@ -127,21 +127,21 @@ Drive. For a server, add <code class="docs-wrap"><span>--own-host</span> user@ho
 <li>No SSH to the server? Use <code>--own-one-liner</code> instead of <code>--own-host user@host</code>, and follow the steps it prints.</li>
 <li>For the server&#39;s sign-in, paste an Anthropic API key, or later run <code class="docs-wrap">lunafold agent auth set <span>--ssh</span> user@host <span>--now</span></code>.</li>
 <li>Scan the QR code with your phone. If setup stops, run its command again. It goes on from there.</li>
+<li>Another computer? Build Lunafold there too, then run <code class="docs-wrap">node setup/dist/cli.js join <span>--dev</span> &quot;$PWD&quot;</code>. Your files and
+conversations come along. Your Claude settings don&#39;t yet, and nobody has tried it on two real computers.</li>
 </ul>
 <h2 id="how-it-works-today">How it works today <a class="docs-anchor" href="#how-it-works-today" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li>Start Claude with <code>lunafold claude</code> in your folder, so it can move. On a server, its Auto mode becomes Accept edits.</li>
-<li>Your Mac&#39;s sessions wait while it sleeps, and go on when it wakes. Or tap <strong>Continue on</strong> your server in the web app.</li>
-<li>To move a session, tap its machine in the web app. For your Mac, <code class="docs-wrap">lunafold bring-back &lt;sessionId&gt;</code> works too.</li>
+<li>Your Mac&#39;s sessions wait while it sleeps. To move one, tap its machine. <code class="docs-wrap">lunafold bring-back &lt;sessionId&gt;</code> brings one back.</li>
 <li>A new session starts where the project&#39;s last one ran. For a new project, the web app&#39;s settings name the machine.</li>
 <li>Your phone can&#39;t send prompts to a session that&#39;s open in a terminal. A question waits 1 hour for your answer.</li>
 <li>What Claude runs in the background ends soon after its reply. A command with a log file and <code>&amp;</code> at its end goes on.</li>
 <li>On your server, ask Claude to install what the project needs, such as <code>node_modules/</code>. It can&#39;t install system packages.</li>
 <li>Did an older build set up your server? Its next update loses files that aren&#39;t in the web app yet: look there first.</li>
 <li>Two machines committed on one branch? Both stay. Commit your files, then merge a branch like <code>main-from-MacBook-1a2b3c4d</code>.</li>
-<li>Delete a folder only while no other machine changes files in it.</li>
-<li>Check a file in the web app before you rely on it: <code>lunafold status</code> can say <code>idle</code> while files still move.</li>
-<li>If Lunafold can&#39;t read a subfolder, its scans fail while status still says <code>idle</code>. Move that subfolder out.</li>
+<li><code>lunafold status</code> can say <code>idle</code> while files still move, or while it can&#39;t read a subfolder: move that one out. Check a
+file in the web app before you rely on it. Delete a folder only while no other machine changes files in it.</li>
 </ul>
 <h2 id="repair-or-remove">Repair or remove <a class="docs-anchor" href="#repair-or-remove" aria-label="Link to this heading">#</a></h2>
 <ul>

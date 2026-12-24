@@ -107,11 +107,11 @@ export function describeError(e: unknown): string {
     case "queue_full":
       return `The queue is full (${String(d.limit ?? "")} messages).`;
     case "open_in_terminal":
-      return "This session is open in a terminal on your computer. Type there, or close the terminal.";
+      return "This session is open in a terminal. Type there, or close the terminal.";
     case "laptop_not_present":
-      return "Your computer is not awake and online.";
+      return "That computer is not awake and online.";
     case "state_unavailable":
-      return "The newest part of this session is still on your computer, which is offline.";
+      return "The newest part of this session is still on a computer that is offline.";
     case "machine_busy":
       return "Sessions are working on this server.";
     case "machine_not_configured":

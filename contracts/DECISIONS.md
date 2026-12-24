@@ -2599,7 +2599,7 @@ deleted the setup in storage and on every machine.
   laptop took the memory files that a new hub did not have for deleted ones and removed them from its own disk. So did
   an index that the router refused, after a token was revoked: a laptop lost its memory files at its next start, and a
   machine the whole setup. Cost: one full comparison. A new hub that already has more commits than the old one had is
-  not noticed: the setup is sent there all the same (D-396), but memory files that the new hub does not have are removed.
+  not noticed by this rule; there the device's id tells it since D-723.
   **Deviation:** none. Source: state.md §6, §13.7; app/internal/agentstate/remote.go `readIndex`.
 - **D-395 An older laptop beside a newer one is not refused.** It goes on with `{any: true}`: it puts back its own
   version of what the newer one changed and deletes what only the newer one has. Measured with the code from before
@@ -4552,6 +4552,108 @@ deleted stayed on every machine.
   Source: state.md §5.4 (D-323), §9 and §13.7; inode(7), "Last status change timestamp (ctime)"; utimensat(2); POSIX,
   Base Definitions, "File Times Update"; Linux Documentation/admin-guide/ext4.rst, `auto_da_alloc`;
   proc_pid_mountinfo(5); getfsstat(2) on macOS.
+
+## 72. Another computer joins with one command (2026-12-23)
+
+Inputs: the parts that were there (the request for an admin token, the claim of a new server, the yes that a passkey
+signs, setup's own Cloudflare sign-in and the names of the hubs in an account), and one measurement: a secret was
+written, and the Worker started anew, while the fake agent streamed a reply of 30 s under `wrangler dev`. The computer's
+socket was away for 0.35 s, the session showed `paused` for that time, the reply went on without a cut, and no request
+failed. On Cloudflare itself nothing was tried.
+
+- **D-720 `npx lunafold join` puts a computer into the workspace, and there are two ways to ask.** By the workspace's
+  name, or by nothing when there is one: setup signs in to Cloudflare and finds the hub. Or by a line that the web app
+  shows after a step-up, with the hub's address and a code of 8 characters: no Cloudflare sign-in, and wrangler never
+  starts. Both end in the same request, on every signed-in page. The computer has no question and waits for no key. Why:
+  the first is what somebody types who sits at the new computer; the second works where he is not signed in to
+  Cloudflare. Eight characters can be typed from a phone. A code of 40 bits is enough because it lives 10 minutes, opens
+  one request and closes after five wrong ones, and it opens no more than a request. A line can be read by somebody
+  else, who then uses it first: the owner's own computer is refused, and the card says that two computers showed the
+  line. Cost: whoever knows the hub's address can close an open door with five wrong codes; the owner opens another one.
+  The codes of an address over its limit do not count, so one address closes two lines in 15 minutes and no more. Many
+  addresses can close every line; the way by the name has no door that they could close. Source: auth.md §4.7, §10; NIST
+  SP 800-63B, "Rate Limiting".
+- **D-721 The proof of the Cloudflare account is a Worker secret that counts once.** Setup makes 32 random bytes with
+  the hub's time in front and stores their hash as `LUNAFOLD_JOIN_SHA256`. The hub takes it when the hashes agree, the
+  time is within 10 minutes and it never took that hash. Why: a recovery proves the account in the same way, so there is
+  no second kind of proof and no new right for setup's sign-in. The hub's clock is asked first, since a new computer's
+  can be wrong. A file in the bucket would need a bucket, which a free deployment has none of. Cost: Cloudflare makes a
+  new version of the Worker for each secret and deploys it at once, so a page or a computer can lose its connection for
+  a moment. Two computers that ask in the same minute can overwrite each other's secret: the first then gets
+  `code_invalid`, and setup makes one new proof. Source: auth.md §6;
+  developers.cloudflare.com/workers/configuration/secrets;
+  developers.cloudflare.com/durable-objects/best-practices/websockets.
+- **D-722 The computer picks the number, never sends it, and checks the yes itself.** It sends the hash of a random
+  claim and the hash of claim and number. The owner types the number on his page, and his passkey signs a text with it,
+  the request, the computer's name and the hash of the claim. The computer checks the signature, the host, its own hash
+  and its own number before it keeps anything, and only then shows its claim. Why: a number that the hub drew would only
+  say that two screens show the same hub. This one says that the owner looked at this computer: a hub cannot say yes in
+  his place, and a stranger's request beside his own fails, because its number is another one. The hash without the
+  claim gives nothing to try the 1000 numbers against. Three digits, because each try costs the owner's face, there are
+  three at most, and a wrong one is told.
+
+  A stranger's card can stand first, and the owner types his own number into it. The stranger reads it there, so a
+  number is good only on the computer that made it: the hub remembers what was typed for an hour, and takes a number
+  only from a computer that had made it before it was first typed. The number also stays while a request asks, so nobody
+  can put one that he saw on another screen on his own request. The page says how many computers ask, and begins with
+  the oldest number, so after a wrong one the owner's own card comes next. A yes that comes after the number changed is
+  told as that and signs nobody out. Cost: the computer takes the list of passkeys from the hub, as every device does at
+  its first contact: a hub that lies from the start and also shows the page is not caught, and one without a page can
+  guess three of 1000 numbers for each run. A number that by chance was typed within the hour counts as wrong, about
+  once in 1000 joins. What the owner typed stands on the hub for that hour. Source: auth.md §4.5, §4.7; WebAuthn Level
+  3, §7.2 "Verifying an Authentication Assertion"; RFC 8628, §5.4 "Remote Phishing".
+- **D-723 A device exists only once the claim has come.** So a wrong number, a no and a run that was stopped leave
+  nothing behind on the hub: no device, no token. The same claim gets the same device again while it has not said
+  `hello`, so an answer that was lost makes no second one. A computer that was removed comes back as a new device. Two
+  computers with one name become `MacBook-Air` and `MacBook-Air 2`. The name that a computer sends has no space, because
+  one with spaces could read like a sentence of the owner's card. Why: the rule for a new server (D-627 and after it),
+  for the same reasons.
+
+  A computer that comes back has the folder, the conversations and the records of the device that it was. Taken as its
+  own, a file that went from the folder in between was a delete, and it went from every computer; so did the agent's
+  memory files. So the records name their device: when that is another one, nothing is deleted, what is gone is fetched
+  again, and what changed is an edit. The computer also hands in the hash of the key that it still has, so the device
+  that it was leaves the list and its name is free. Cost: a run that is killed between the answer and the Keychain
+  leaves a device in the list. The owner can remove it, and it goes by itself when a computer that asked with its name
+  comes in 10 minutes later. What somebody deleted in the folder while it was not joined comes back, and he deletes it
+  once more. Source: auth.md §3.1, §4.7; state.md §6, §9, §13.7; app/internal/sync/joined_again_sync_test.go;
+  app/internal/agentstate/joined_again_test.go.
+- **D-724 Before the yes a computer learns that a hub is there, and nothing else.** Every code and proof that is not
+  good gets the same answer. The computer says how much its disk can take and hears only whether that is enough. The
+  size, the folder's place, the workspace and the other computers come after the yes. What setup reads in the owner's
+  Cloudflare account (the workspace's name, the computer that made it, the day) is his own sign-in's. Why: a code can be
+  seen over a shoulder, and 15 percent of a disk stay free, since a full disk stops the computer and not only Lunafold.
+  These routes ask nobody to sign in, so a wrong code writes nothing any more once its address is over the limit: each
+  refusal wrote two rows before, and a stranger could use up the rows of a free hub's day. Cost: "too small" says
+  something of the size to whoever holds a good code; setup cannot name the size that is missing. Many addresses at once
+  can still use up a day's rows. Source: auth.md §4.7, §10;
+  developers.cloudflare.com/durable-objects/platform/pricing.
+- **D-725 The folder comes to the same place below the home folder, and never into files that are there.** The hub knows
+  the place from the first computer's `hello`. When something is there, also something that cannot be read, the folder
+  goes beside it (`~/dev-2`), and one line says so. A place in iCloud Drive is left out, since a new Mac often has its
+  Documents there and iCloud takes files off the disk. A place that setup would never link is refused by the rule of the
+  first look, which needs the folder to be there: it is made, asked about, and taken away again. Nothing goes up before
+  the first download is through. A run that was cut, and a computer that comes back, find their own folder again by its
+  inode and the time it was made, not by its path alone: by the path, the work that somebody had put into a new folder
+  of that name went to every computer. Why: user names differ and the place below the home folder is what scripts and
+  habits know; two folders that were made apart have no common past, so a merge would guess. Cost: somebody who has a
+  clone of the same project there has it twice until he removes one. A folder that a backup brought back counts as
+  another one, so the files come beside it once more. Source: stream.md §7.7; config.md §7, "The linked folder"; state.md
+  §9.
+- **D-726 A computer is in one workspace, and an older hub is not updated from here.** On a computer that is set up,
+  `join` says in one line which workspace it is in and changes nothing. When that workspace's folder is gone, it says
+  that instead, with the way to get it back. A hub without these routes answers `404`: setup
+  says that `npx lunafold init` on the computer that made it updates it first. Why: the config has one hub, and an
+  update deploys code, storage and variables that only the first computer's record knows. Cost: one step on the other
+  computer, once. Source: config.md §1, §7; README.md §2.
+- **D-727 Lunafold is for several computers now, and a recovery signs the others out.** What stood in modes.md §2, that
+  one laptop is supported, is gone. The places that name one laptop hold with two: the primary one, which made the
+  deployment, is only the default home of a session, the one whose paths a server mirrors, and the one whose place a new
+  computer takes. A recovery deletes every token and gives a new one to the computer that runs it. The others keep what
+  is in their folders and join again. `lunafold first-look --hub` ends with 3 when the hub refuses the token, so setup
+  can tell such a computer from one that is in, and from a hub that does not answer. Why: a recovery is for a takeover,
+  and a computer that kept its token could be the one that was taken. Cost: after a recovery each other computer needs
+  one more `join` and one more yes. Source: modes.md §2; auth.md §6; architecture.md §4.2.
 
 ## 73. The list of agents (2026-12-23)
 

@@ -5,7 +5,9 @@ import { isApiError } from "../../api/errors.ts";
 import { statusApi } from "../../api/routes.ts";
 import { withStepUp } from "../../auth/stepUp.ts";
 import { unlockName } from "../../auth/unlock.ts";
+import { escapeRemote } from "../../render/remoteText.tsx";
 import { app, toast } from "../../state/app.ts";
+import { homeOf, useMachines } from "../../state/machines.ts";
 import { ADVANCED_FIELDS, draftFrom, KEEP_FIELDS, patchFrom, rebased, shownValue, type DraftKey, type NumberField, type SettingsDraft } from "../../state/settings.ts";
 import { WAIT } from "../../state/words.ts";
 import { useFocusKept } from "../focus.ts";
@@ -223,6 +225,9 @@ export function SettingsForm({ settings, late = false }: { settings: Settings; l
   // A value in there that cannot be saved is never out of sight.
   const problem = ADVANCED_KEYS.some((k) => form.errorFor(k) !== undefined);
   const changes = ownChanges(settings);
+  // A server has the paths of the computer that made the hub: with a second one it is named.
+  const machines = useMachines();
+  const home = machines.filter((m) => m.kind === "computer").length > 1 ? homeOf(machines)!.name : null;
   const dirty = form.changed || form.invalid;
   // Saved or taken back, the bar goes with the button that was pressed.
   const kept = useFocusKept<HTMLFormElement>();
@@ -260,7 +265,7 @@ export function SettingsForm({ settings, late = false }: { settings: Settings; l
               <Select className="scroll-mb-24" value={form.draft.pathMode} onChange={(e) => form.edit("pathMode", e.currentTarget.value)}>
                 {PATH_MODES.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.label}
+                    {m.id === "mirror" && home ? `The same as on ${escapeRemote(home)}` : m.label}
                   </option>
                 ))}
               </Select>

@@ -425,6 +425,7 @@ export class FakeRouter {
       spaceId: d.spaceId, name: d.spaceName, davName: d.spaceDavName, caseInsensitive: true, createdAt: 0, headSeq: 0, trackedFiles: 0, totalBytes: 0,
     });
     return {
+      clock: async () => (dep(), this.now()),
       status: async (token) => {
         const d = this.deployments.get(dep().name);
         if (d === undefined || !d.devices.some((x) => x.token === token && !x.revoked)) throw routerErr(401, "unauthorized");

@@ -31,6 +31,8 @@ export interface Env {
   S3_BUCKET?: string;
   S3_REGION?: string;
   LUNAFOLD_BOOTSTRAP_SHA256: string;
+  /** The newest proof that a new computer's owner holds this account (auth.md §4.7). */
+  LUNAFOLD_JOIN_SHA256?: string;
   FLY_API_TOKEN?: string;
   S3_ACCESS_KEY_ID?: string;
   S3_SECRET_ACCESS_KEY?: string;

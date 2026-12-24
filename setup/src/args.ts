@@ -6,7 +6,8 @@ import { validateHost, validateSubdomain, validateWorkerName } from "./lib/names
 import type { MachineChoice, Storage } from "./state.ts";
 
 export interface Options {
-  command: "init" | "uninstall" | "help" | "version";
+  /** `join` never comes from here: its own arguments make it (join/args.ts), and the steps that it shares word themselves by it. */
+  command: "init" | "join" | "uninstall" | "help" | "version";
   dryRun: boolean;
   recover: boolean;
   /** init --new: a second, separate hub in an account that has one (D-637). */

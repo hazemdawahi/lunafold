@@ -77,6 +77,14 @@ const EVENTS: Record<string, string> = {
   start_key_added: "A key that starts a server was added",
   start_key_removed: "A key that starts a server was removed",
   seal_key_changed: "A server has a new key for your .env files",
+  join_door_created: "A line for a new computer was made",
+  join_wrong_number: "A wrong number was typed for a new computer",
+  join_device_created: "A computer joined",
+};
+/** The same with the name in the sentence. */
+const NAMED: Record<string, (name: string) => string> = {
+  join_wrong_number: (name) => `A wrong number was typed for ${name}`,
+  join_device_created: (name) => `${name} joined`,
 };
 
 export const WARNING_WORDS: Record<WarningCode, Say> = {
@@ -137,8 +145,9 @@ export const WARNING_WORDS: Record<WarningCode, Say> = {
   security_event: (s) => {
     if (imageMismatch(s)) return { title: "Your server runs other software than setup put there", text: "If you did not change it yourself, set the server up again." };
     const name = str(s.d.name) ?? s.at?.name;
-    const what = EVENTS[str(s.d.event) ?? ""] ?? "Something on your account changed";
-    return { title: name ? `${what}: ${name}` : what };
+    const event = str(s.d.event) ?? "";
+    const what = EVENTS[event] ?? "Something on your account changed";
+    return { title: name ? (NAMED[event]?.(name) ?? `${what}: ${name}`) : what };
   },
 
   // A line on the machine.

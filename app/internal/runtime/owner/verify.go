@@ -40,15 +40,23 @@ func (rec *record) check(y contract.OwnerYes, host string) (contract.OwnerYesSta
 	if s.DeploymentID != rec.DeploymentID {
 		return s, errors.New("it is for another deployment")
 	}
-	i := slices.IndexFunc(rec.Passkeys, func(k contract.OwnerPasskey) bool { return k.PasskeyID == s.PasskeyID })
+	return s, signed(y, s.PasskeyID, rec.Passkeys, host)
+}
+
+// signed checks that the passkey passkeyID of keys signed the hash of y's statement on a page of host, after it verified
+// the owner.
+func signed(y contract.OwnerYes, passkeyID string, keys []contract.OwnerPasskey, host string) error {
+	i := slices.IndexFunc(keys, func(k contract.OwnerPasskey) bool { return k.PasskeyID == passkeyID })
 	if i < 0 {
-		return s, errUnknownPasskey
+		return errUnknownPasskey
 	}
 	var raw [4][]byte
-	for n, part := range []string{y.ClientDataJSON, y.AuthenticatorData, y.Signature, rec.Passkeys[i].PublicKey} {
-		if raw[n], err = base64.RawURLEncoding.DecodeString(part); err != nil {
-			return s, err
+	for n, part := range []string{y.ClientDataJSON, y.AuthenticatorData, y.Signature, keys[i].PublicKey} {
+		b, err := base64.RawURLEncoding.DecodeString(part)
+		if err != nil {
+			return err
 		}
+		raw[n] = b
 	}
 	clientData, authData, signature := raw[0], raw[1], raw[2]
 	var client struct {
@@ -58,45 +66,45 @@ func (rec *record) check(y contract.OwnerYes, host string) (contract.OwnerYesSta
 		CrossOrigin bool   `json:"crossOrigin"`
 	}
 	if err := json.Unmarshal(clientData, &client); err != nil {
-		return s, err
+		return err
 	}
 	origin, err := url.Parse(client.Origin)
 	if err != nil {
-		return s, err
+		return err
 	}
 	challenge, rpID := sha256.Sum256([]byte(y.Statement)), sha256.Sum256([]byte(host))
 	switch {
 	case client.Type != "webauthn.get":
-		return s, fmt.Errorf("it is a %q, not a sign-in", client.Type)
+		return fmt.Errorf("it is a %q, not a sign-in", client.Type)
 	case client.Challenge != base64.RawURLEncoding.EncodeToString(challenge[:]):
-		return s, errors.New("the passkey signed another statement")
+		return errors.New("the passkey signed another statement")
 	case client.CrossOrigin:
-		return s, errors.New("it was given inside another site's page")
+		return errors.New("it was given inside another site's page")
 	case host == "" || origin.Hostname() != host: // the port is not compared: a device can reach the router through another one
-		return s, fmt.Errorf("it was given at %s, not at this device's router", client.Origin)
+		return fmt.Errorf("it was given at %s, not at this device's router", client.Origin)
 	case len(authData) < authDataMin || !bytes.Equal(authData[:sha256.Size], rpID[:]):
-		return s, errors.New("the passkey is another site's")
+		return errors.New("the passkey is another site's")
 	case authData[sha256.Size]&flagUP == 0 || authData[sha256.Size]&flagUV == 0:
-		return s, errors.New("the passkey did not verify the owner")
+		return errors.New("the passkey did not verify the owner")
 	}
 	key, err := x509.ParsePKIXPublicKey(raw[3])
 	if err != nil {
-		return s, err
+		return err
 	}
 	clientHash := sha256.Sum256(clientData)
-	signed := slices.Concat(authData, clientHash[:])
-	digest := sha256.Sum256(signed)
+	message := slices.Concat(authData, clientHash[:])
+	digest := sha256.Sum256(message)
 	ok := false
 	switch k := key.(type) {
 	case *ecdsa.PublicKey: // ES256
 		ok = k.Curve == elliptic.P256() && ecdsa.VerifyASN1(k, digest[:], signature)
 	case ed25519.PublicKey: // EdDSA
-		ok = ed25519.Verify(k, signed, signature)
+		ok = ed25519.Verify(k, message, signature)
 	case *rsa.PublicKey: // RS256
 		ok = rsa.VerifyPKCS1v15(k, crypto.SHA256, digest[:], signature) == nil
 	}
 	if !ok {
-		return s, errors.New("the signature is not the passkey's")
+		return errors.New("the signature is not the passkey's")
 	}
-	return s, nil
+	return nil
 }

@@ -43,6 +43,7 @@ export const TOKEN_PREFIXES = {
   bootstrap: "lfb_",
   setupCode: "lfs_",
   enrollmentCode: "lfe_",
+  joinProof: "lfj_",
   appPassword: "lfp-",
 } as const;
 
@@ -71,6 +72,7 @@ export const ID_PREFIXES = {
   pushAddress: "psh_",
   dataTransfer: "dtr_",
   serverAdd: "add_",
+  joinRequest: "jrq_",
 } as const;
 
 /** Path tokens written into synced agent state instead of machine-specific absolute paths. */
@@ -343,6 +345,14 @@ export const DEFAULTS = {
   addLineMaxChars: 1024,
   addErrorsMaxBytes: 4096,
   addCallEndMs: 2000,
+  joinDoorTtlMs: 600000,
+  joinDoorMaxTries: 5,
+  joinRequestTtlMs: 600000,
+  joinRequestsOpenMax: 3,
+  joinNumberDigits: 3,
+  joinNumbersMax: 3,
+  joinPollMs: 2000,
+  joinDiskFreePercent: 15,
   awaitingInputMaxS: 3600,
   turnMaxDurationS: 14400,
   machineDailyRunMaxS: 43200,
@@ -1349,6 +1359,13 @@ export interface RunnerHealth {
 // ---------------------------------------------------------------------------------------------
 
 export * from "./power.ts";
+
+// ---------------------------------------------------------------------------------------------
+// A new computer joins (auth.md §4.7): bodies in files-api.json, the statement in auth.json
+// ---------------------------------------------------------------------------------------------
+
+import type { JoinRequest } from "./join.ts";
+export * from "./join.ts";
 
 // ---------------------------------------------------------------------------------------------
 // data.json: big files (data.md). Not switched on: no component uses these yet.
@@ -3327,10 +3344,12 @@ export interface DeploymentStatus {
   storage?: StorageStatus;
   /** Whether somebody can sign in with a passkey; absent from a router older than D-643. */
   passkeys?: PasskeysStatus;
-  /** What can be connected now: `server`, `line`; a reader skips a word it does not know (files-api.md §14.1). */
+  /** What can be connected now: `computer`, `server`, `line`; a reader skips a word it does not know (files-api.md §14.1). */
   connects?: string[];
   /** New servers that are not there yet, the newest first; absent when there is none. */
   adds?: ServerAdd[];
+  /** Computers that ask to join, the newest first; absent when there is none (auth.md §4.7). */
+  joins?: JoinRequest[];
 }
 /** The newest passkey, or null while there is none (auth.md §3). */
 export interface PasskeysStatus {

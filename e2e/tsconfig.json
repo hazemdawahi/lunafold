@@ -17,5 +17,6 @@
     "resolveJsonModule": true,
     "skipLibCheck": true
   },
-  "include": ["src", "test", "chaos", "vitest.config.ts", "vitest.chaos.config.ts"]
+  "include": ["src", "test", "chaos", "vitest.config.ts", "vitest.chaos.config.ts"],
+  "exclude": ["src/join-program.ts"]
 }

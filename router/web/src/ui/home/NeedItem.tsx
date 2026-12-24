@@ -13,6 +13,7 @@ import { askedOf } from "../../state/asked.ts";
 import { answerPermission, answerQuestion, useApproveStepUp } from "../../state/answers.ts";
 import { app, openNewSession } from "../../state/app.ts";
 import { takeRequest, useWordsComing } from "../../state/details.ts";
+import { systemWords } from "../../state/joining.ts";
 import { machineOf, type Machine } from "../../state/machines.ts";
 import { offersFor } from "../../state/moves.ts";
 import { useFileOf, type Need } from "../../state/needs.ts";
@@ -26,6 +27,7 @@ import { trustText, trustTitle } from "../../state/trustCard.ts";
 import { warningWords } from "../../state/warningWords.ts";
 import { HELD_LINE, heldWords, startWaitsWords } from "../../state/words.ts";
 import { useSettled, useSpaces } from "../hooks.ts";
+import { JoinAnswer } from "../machines/JoinCard.tsx";
 import { href } from "../router.ts";
 import { TrustButton } from "../sessions/TrustButton.tsx";
 import { AnswerButton, AnswerChoice, AnswerChoices, AnswerLink, answerLook, Answers, AskWords } from "../shared/Ask.tsx";
@@ -35,7 +37,8 @@ import { RequestWords, useRequest } from "../shared/RequestWords.tsx";
 import { UnlockButton } from "../shared/UnlockButton.tsx";
 import { Whose, writer } from "../shared/Whose.tsx";
 import { goOnEverywhere, heldChoice, putBack } from "./guards.ts";
-import { Late, SOON, useGhost, useJoined } from "./motion.tsx";
+import { useGhost } from "./ghost.ts";
+import { Late, SOON, useJoined } from "./motion.tsx";
 import { answersOf, mainAnswer, ownTitle, questionsOf, quickQuestion } from "./quick.ts";
 import { AskComing } from "./skeletons.tsx";
 import { asksWords, awayWords, mayWords, waitingWords, wakeWords } from "./words.ts";
@@ -653,6 +656,10 @@ function useFace(need: Need, machines: readonly Machine[], now: number): Face {
     </AnswerLink>
   );
   switch (need.kind) {
+    case "join": {
+      const who = <RemoteText text={need.join.name} />;
+      return { slot: "need-card", line: <>{who} wants to join</>, about: systemWords(need.join), card: (id) => <Card id={id} about={need.key} wide title={<>Add {who}?</>} more={<JoinAnswer join={need.join} />} /> };
+    }
     case "permission":
       return { slot: "need-card", line: asksWords(agent, askedOf(need.request.toolCall).kind), about, card: (id) => <Permission key={need.request.requestId} id={id} need={need} machines={machines} /> };
     case "question":

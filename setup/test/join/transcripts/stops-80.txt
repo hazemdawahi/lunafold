@@ -1,0 +1,343 @@
+== three wrong numbers, by name
+$ npx lunafold join my-workspace
+    Cloudflare opens in your browser. Sign in with the account
+    your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser. Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on Dec 12.
+    Looking for your hub
+    Asking your hub
+    Asking your hub
+    Type this number in Lunafold on your phone or your other
+    computer:
+
+      4 8 2
+
+    The page is https://lunafold-k3x9a2.sam.workers.dev
+    Waiting for your yes
+    Checking the number
+  ! That was not the number on this computer. Nothing was let in.
+    Type this number in Lunafold on your phone or your other
+    computer:
+
+      4 8 2
+
+    Waiting for your yes
+    Checking the number
+  ! That was not the number on this computer. Nothing was let in.
+    Type this number in Lunafold on your phone or your other
+    computer:
+
+      4 8 2
+
+    Waiting for your yes
+    Checking the number
+  × Three numbers were wrong, so this computer asks no more.
+    Fix: run the same command again.
+(1)
+
+== three wrong numbers, by the line
+$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
+    Looking for your hub
+    Asking your hub
+    Type this number in Lunafold on your phone or your other
+    computer:
+
+      4 8 2
+
+    The page is https://lunafold-k3x9a2.sam.workers.dev
+    Waiting for your yes
+    Checking the number
+  ! That was not the number on this computer. Nothing was let in.
+    Type this number in Lunafold on your phone or your other
+    computer:
+
+      4 8 2
+
+    Waiting for your yes
+    Checking the number
+  ! That was not the number on this computer. Nothing was let in.
+    Type this number in Lunafold on your phone or your other
+    computer:
+
+      4 8 2
+
+    Waiting for your yes
+    Checking the number
+  × Three numbers were wrong, so this computer asks no more.
+    Fix: make a new line in Lunafold, under Add a computer.
+(1)
+
+== nobody answers, by name
+$ npx lunafold join my-workspace
+    Cloudflare opens in your browser. Sign in with the account
+    your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser. Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on Dec 12.
+    Looking for your hub
+    Asking your hub
+    Asking your hub
+    Type this number in Lunafold on your phone or your other
+    computer:
+
+      4 8 2
+
+    The page is https://lunafold-k3x9a2.sam.workers.dev
+    Waiting for your yes
+    Nobody answered in 10 minutes. Here is a new number:
+
+      4 8 2
+
+    Waiting for your yes
+  × Nobody answered. Nothing was changed on this computer.
+    Fix: run the same command again when you are at your phone.
+(1)
+
+== nobody answers, by the line
+$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
+    Looking for your hub
+    Asking your hub
+    Type this number in Lunafold on your phone or your other
+    computer:
+
+      4 8 2
+
+    The page is https://lunafold-k3x9a2.sam.workers.dev
+    Waiting for your yes
+    Nobody answered in 10 minutes. Here is a new number:
+
+      4 8 2
+
+    Waiting for your yes
+  × Nobody answered. Nothing was changed on this computer.
+    Fix: make a new line in Lunafold, under Add a computer.
+(1)
+
+== the person says no
+$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
+    Looking for your hub
+    Asking your hub
+    Type this number in Lunafold on your phone or your other
+    computer:
+
+      4 8 2
+
+    The page is https://lunafold-k3x9a2.sam.workers.dev
+    Waiting for your yes
+  × You said no in Lunafold. Nothing was changed on this computer.
+(1)
+
+== a yes that is not for this computer
+$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
+    Looking for your hub
+    Asking your hub
+    Type this number in Lunafold on your phone or your other
+    computer:
+
+      4 8 2
+
+    The page is https://lunafold-k3x9a2.sam.workers.dev
+    Waiting for your yes
+    Checking the number
+  × The hub's answer was not signed for this computer. Nothing was
+    changed.
+    Fix: run the same command again. If it says this again, open
+    your hub's page and look at its passkeys.
+(1)
+
+== an older hub, by name
+$ npx lunafold join my-workspace
+    Cloudflare opens in your browser. Sign in with the account
+    your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser. Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on Dec 12.
+    Looking for your hub
+    Asking your hub
+    Asking your hub
+  × Your hub is an older version and cannot take a computer yet.
+    Fix: update it on MacBook-Pro: `npx lunafold init`
+    Then run this again.
+    Setup ended the Cloudflare sign-in it made.
+(1)
+
+== an older hub, by the line
+$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
+    Looking for your hub
+    Asking your hub
+  × Your hub is an older version and cannot take a computer yet.
+    Fix: update it on the computer that made it:
+    `npx lunafold init`
+    Then run this again.
+(1)
+
+== the address does not answer
+$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
+    Looking for your hub
+  × lunafold-k3x9a2.sam.workers.dev does not answer.
+    Fix: check the address and your network, then run this again.
+(1)
+
+== the hub goes away while it waits
+$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
+    Looking for your hub
+    Asking your hub
+    Type this number in Lunafold on your phone or your other
+    computer:
+
+      4 8 2
+
+    The page is https://lunafold-k3x9a2.sam.workers.dev
+    Waiting for your yes
+    Checking the number
+  × lunafold-k3x9a2.sam.workers.dev does not answer.
+    Fix: check the address and your network, then run this again.
+(1)
+
+== another page is at the address
+$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
+    Looking for your hub
+  × lunafold-k3x9a2.sam.workers.dev is not a Lunafold hub.
+    Fix: check the address, then run this again.
+(1)
+
+== the hub has another address
+$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
+    Looking for your hub
+    Asking your hub
+  × Your hub's address is hub.example.com, not
+    lunafold-k3x9a2.sam.workers.dev.
+    Fix: make a new line in Lunafold, under Add a computer.
+(1)
+
+== a line that is over
+$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/7777-7777
+    Looking for your hub
+    Asking your hub
+  × This line does not work any more. It lives 10 minutes and
+    works once.
+    Fix: make a new line in Lunafold, under Add a computer. If a
+    computer asks there that is not yours, tap Not mine.
+(1)
+
+== the proof is refused twice
+$ npx lunafold join my-workspace
+    Cloudflare opens in your browser. Sign in with the account
+    your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser. Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on Dec 12.
+    Looking for your hub
+    Asking your hub
+    Asking your hub
+    Asking your hub
+    Asking your hub
+  × Your hub did not take the proof from Cloudflare.
+    Fix: run the same command again in a minute.
+    Setup ended the Cloudflare sign-in it made.
+(1)
+
+== three computers ask already
+$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
+    Looking for your hub
+    Asking your hub
+  × Three computers ask already.
+    Fix: answer them in Lunafold, or wait 10 minutes.
+(1)
+
+== no passkey yet
+$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
+    Looking for your hub
+    Asking your hub
+  × Your hub has no signed-in phone or computer yet, so nobody can
+    say yes.
+    Fix: open https://lunafold-k3x9a2.sam.workers.dev on your
+    phone and sign in first.
+(1)
+
+== the disk is too small
+$ npx lunafold join my-workspace
+    Cloudflare opens in your browser. Sign in with the account
+    your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser. Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on Dec 12.
+    Looking for your hub
+    Asking your hub
+    Asking your hub
+  × Your workspace does not fit on this disk: 15 % of it must stay
+    free.
+    Fix: free some room, or name a folder on another disk: run the
+    same command with `--folder <path>`
+    Setup ended the Cloudflare sign-in it made.
+(1)
+
+== the yes ended too soon
+$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
+    Looking for your hub
+    Asking your hub
+    Type this number in Lunafold on your phone or your other
+    computer:
+
+      4 8 2
+
+    The page is https://lunafold-k3x9a2.sam.workers.dev
+    Waiting for your yes
+    Checking the number
+  × Your yes ended before this computer was ready.
+    Fix: run the same command again.
+(1)
+
+== --folder has files
+$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP --folder ~/work
+  × ~/work has files already.
+    Fix: name an empty folder, or leave `--folder` out.
+(1)
+
+== --folder is the home folder
+$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP --folder ~
+  × Your home folder cannot be a workspace.
+    Why: it holds your keys and sign-ins, and a workspace goes to
+    every device.
+    Fix: name another folder: run the same command with
+    `--folder <path>`
+(1)
+
+== the background program does not start
+$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
+    Looking for your hub
+    Asking your hub
+    Type this number in Lunafold on your phone or your other
+    computer:
+
+      4 8 2
+
+    The page is https://lunafold-k3x9a2.sam.workers.dev
+    Waiting for your yes
+    Checking the number
+  ✓ You said yes on your phone or computer.
+  ✓ This computer is MacBook-Air in my-workspace, made on
+    MacBook-Pro on Dec 12.
+  ✓ Your folder is ~/dev. Your files and conversations download in
+    the background.
+  ✓ Claude Code, signed in
+  × Lunafold did not start in the background.
+    Why: Bootstrap failed: 5: Input/output error
+    Fix: run the same command again. It goes on from here.
+  What exists now: the new folder ~/dev, Lunafold's program and
+  settings in ~/.lunafold, this computer's key in the Keychain,
+  hooks for Claude Code and the program in the background. To take
+  it off this computer: `npx lunafold uninstall`
+(1)
+

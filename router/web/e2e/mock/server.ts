@@ -7,6 +7,7 @@ import { later, stopTimers } from "./clock.ts";
 import { seedDemo } from "./demo.ts";
 import { filesRoutes, remoteWrite } from "./files.ts";
 import { askInTerminal, FIRST, SCENES, secondAgent, setScene, type Scene } from "./home.ts";
+import { joinControl, joinsRoutes } from "./joins.ts";
 import { longSession, streamReply } from "./long.ts";
 import { delayOf, isOffline, setDelay, setOffline } from "./net.ts";
 import { MOMENTS, setPicture, type Moment } from "./picture.ts";
@@ -134,6 +135,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
       projectsRoutes(state, r, viewers) ??
       sessionsRoutes(state, r, ws, viewers) ??
       statusRoutes(state, r, ws, viewers) ??
+      joinsRoutes(state, r, ws, viewers) ??
       pushRoutes(state, r, ws);
     if (!out) throw new HttpError(404, "not_found", `no route ${method} ${r.path}`);
     send(res, out, base);
@@ -225,6 +227,17 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
       if (!s) return send(res, { status: 404, body: { error: "no session" } }, {});
       sessionChanged(state, viewers, s, (body.patch ?? {}) as never);
       return reply(s);
+    }
+    case "/__mock/connects":
+      // What a newer hub says that it can take on.
+      state.status.connects = body.kinds as string[];
+      viewers.statusChanged(currentStatus(state));
+      return reply(null);
+    case "/__mock/join":
+    case "/__mock/join-check":
+    case "/__mock/join-hello": {
+      const said = joinControl(state, viewers, url.pathname.slice("/__mock/".length), body);
+      return said ? reply(said) : send(res, { status: 404, body: { error: "no request" } }, {});
     }
     case "/__mock/device": {
       // What a device's own reports would change, its presence above all: `{kind, patch}` for the first of that kind.

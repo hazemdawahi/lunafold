@@ -13,8 +13,13 @@ export interface SetupState {
   version: 1;
   /** setup version of the last run that changed something. */
   setupVersion?: string;
-  /** `made`: setup made the folder itself. `named`: the person named it, so it is linked at any size (D-639). */
-  folder?: { path: string; name: string; caseInsensitive: boolean; made?: true; named?: true };
+  /**
+   * `made`: setup made the folder itself. `named`: the person named it, so it is linked at any size (D-639). `id`: which
+   * folder it was when this computer's settings named it (`FileStat.id`).
+   */
+  folder?: { path: string; name: string; caseInsensitive: boolean; made?: true; named?: true; id?: string };
+  /** The folder that this computer had in the hub it left: `join` takes it again while it is that very folder (D-725). */
+  hadFolder?: { path: string; id?: string; deploymentId: string };
   deviceName?: string;
   cloudflare?: {
     plan: Plan;
@@ -87,8 +92,12 @@ export interface SetupState {
   pathLine?: { profile: string; created: boolean };
   /** The same for the line that starts the background program where no systemd user manager answers (config.md §7). */
   startLine?: { profile: string; created: boolean };
-  /** This computer joined a hub that another one made: update and uninstall here leave the hub alone. */
-  joined?: true;
+  /**
+   * This computer joined a hub that another one made: update and uninstall here leave the hub alone. `plan` stands here,
+   * because a joined computer keeps nothing of the Cloudflare account. `place`: where the folder lies on the computer that
+   * made the hub, for a run that was cut before it had its own.
+   */
+  joined?: { plan: Plan; place: string | null };
   /** init --no-modify-path ran: later runs leave the shell profile alone too and print the PATH line (D-126). */
   noModifyPath?: true;
   /** The last lines of the first setup are still to come: a run was cut after the phone. `here`: the passkey is this computer's. */
@@ -112,10 +121,11 @@ export const hasHub = ({ bootstrap, router }: SetupState): boolean =>
 
 /**
  * This computer was set up to its end: a run of today only looks after it. One that was cut between the phone and the
- * program, or that `uninstall` left with its hub, is not: its next run ends as a first one does.
+ * program, or that `uninstall` left with its hub, is not: its next run ends as a first one does. One that joined waited for
+ * no phone of its own, only for its key.
  */
 export const isSetUp = ({ bootstrap, done, joined }: SetupState): boolean =>
-  joined !== undefined || (bootstrap !== undefined && done.passkey !== undefined && done.launchd !== undefined);
+  bootstrap !== undefined && (joined === undefined ? done.passkey : done.keychain) !== undefined && done.launchd !== undefined;
 
 export async function loadState(fs: Fs, path: string): Promise<SetupState> {
   const text = await fs.readText(path);

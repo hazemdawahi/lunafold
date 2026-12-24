@@ -337,7 +337,7 @@ describe("another folder: f", () => {
     expect(w.prompt.asked).toEqual(["Folder (Enter keeps ~/my-workspace)"]);
     expect(linked(w)).toMatchObject({ path: at("~/other"), name: "other" });
     expect((await w.fs.stat(at("~/my-workspace"))) !== null).toBe(stays);
-    expect(w.state().folder).toEqual({ path: at("~/other"), name: "other", caseInsensitive: false, named: true });
+    expect(w.state().folder).toEqual({ path: at("~/other"), name: "other", caseInsensitive: false, named: true, id: expect.any(String) });
   });
 });
 
@@ -486,7 +486,7 @@ describe("a run that must not do anything", () => {
     expect(w.calls.filter((c) => !c.startsWith("> "))).toEqual([]);
     expect(w.fs.writes).toEqual([]);
     expect(w.output()).toBe(
-      "  Setup needs a terminal: it opens your browser and shows a code\n  to scan.\n\n  npx lunafold init        set up this computer\n  npx lunafold --help      all commands\n\n  Nothing was created or changed.",
+      "  Setup needs a terminal: it opens your browser and shows a code\n  to scan.\n\n  npx lunafold init        set up this computer\n  npx lunafold join        add this computer to a workspace\n  npx lunafold --help      all commands\n\n  Nothing was created or changed.",
     );
     await w.init(["--verbose"]);
     expect(w.status).toBe(2);

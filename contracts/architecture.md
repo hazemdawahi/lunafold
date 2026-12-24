@@ -195,6 +195,14 @@ Setup's other commands are parts of their own: the first word `add` goes to `set
 `setup/src/join/`, each with its own options. A version without one of them answers it with one line and exit 2, and
 names it nowhere else (`setup/src/commands.ts`).
 
+`npx lunafold join [<workspace> | <address> | <address>/<code>]` (C2) puts another computer into a deployment that is
+there (auth.md §4.7): what this computer has already → which hub, by the line's address or, with setup's own Cloudflare
+sign-in, in the account (config.md §7, "The hub in the account") → the proof as a Worker secret, and that sign-in ends →
+the request, the number, the owner's yes, checked here → the device's token into the Keychain → the folder (config.md
+§7, "The linked folder") → laptop binary, Claude's part, config, hooks and the background program with `init`'s own
+steps. With a line it never opens Cloudflare and never starts wrangler. Before the yes it writes nothing of the
+workspace, and the file sync sends nothing from the folder before its first download is through (state.md §9).
+
 ## 4. Repo layout and ownership
 
 ### 4.1 Directories
@@ -278,8 +286,17 @@ step.
     only when it exists, belongs to this user, lies below the home folder on the same disk and may be linked.
   - `--size <dir> --max-bytes <n>` → `FolderSize`: the files, folders and bytes that would sync (state.md §10), by names
     and sizes alone. It stops at the first byte over `n` (`over`).
-  - `--hub` → `DeploymentStatus`: `GET /v1/status` with this computer's token, for a setup run that holds none. Exit 4:
-    that token is not there or cannot be read, as over SSH, where a Mac's Keychain is locked.
+  - `--hub` → `DeploymentStatus`: `GET /v1/status` with this computer's token, for a setup run that holds none. Exit 3,
+    with nothing on stdout, says that the router refused the token (`401`): this computer was removed, or a recovery
+    signed it out, and it may join again (auth.md §4.7). Exit 4: the token is not there or cannot be read, as over SSH,
+    where a Mac's Keychain is locked. A router that does not answer is exit 1.
+- `lunafold join-check` (C2 ↔ A3, D-722) checks the owner's yes for a new computer (auth.md §4.7). It is internal, so
+  the help does not list it. It reads one JSON object on stdin, never on a terminal: `yes`, `passkeys`, `host`,
+  `requestId`, `claim`, `name`, `number` and, when setup knows it, the router's time `now`. It prints `{result: "ok" |
+  "wrong_number" | "false", reason?, oldTokenSha256?}` and exits 0 for `ok` alone, else 1; a wrong command line or input
+  is exit 2, and a record that cannot be read or written exit 1 with nothing on stdout. On `ok` it keeps the passkeys in
+  `owner.json` when no record is there (auth.md §4.5). `oldTokenSha256` comes with `ok` when this computer still has a
+  device token from before: the hash alone, for `JoinDeviceRequest`.
 - GitHub Release `v<version>` on `github.com/hazemdawahi/lunafold`: `lunafold-<version>-darwin-arm64.tar.gz`,
   `lunafold-<version>-darwin-amd64.tar.gz`, `lunafold-<version>-linux-amd64.tar.gz`,
   `lunafold-<version>-linux-arm64.tar.gz` (each holds one file, `lunafold`), `SHA256SUMS` (`sha256sum` format),

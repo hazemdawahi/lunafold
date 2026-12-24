@@ -44,6 +44,7 @@ import { inSubtree } from "./files/tree.ts";
 import { checkAllowed, matchRoute, type Req, type Route } from "./http.ts";
 import { Hub } from "./hub.ts";
 import { idemLookup, idemStore } from "./idem.ts";
+import { Joins } from "./joins.ts";
 import { Machine, type MachineHost } from "./machine.ts";
 import { Maintenance } from "./maintenance.ts";
 import { Notify, type NotifyHost } from "./notify/notify.ts";
@@ -53,6 +54,7 @@ import { providerFor } from "./provider.ts";
 import { RateLimiter } from "./ratelimit.ts";
 import { authRoutes, passkeys } from "./routes-auth.ts";
 import { filesRoutes } from "./routes-files.ts";
+import { joinRoutes } from "./routes-joins.ts";
 import { miscRoutes } from "./routes-misc.ts";
 import { sessionRoutes } from "./routes-sessions.ts";
 import { Sessions, type SessionsHost } from "./sessions/sessions.ts";
@@ -96,6 +98,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   readonly maintenance: Maintenance;
   readonly notify: Notify;
   readonly startKeys: StartKeys;
+  readonly joins: Joins;
   private readonly routes: Route[];
   private readonly commitEnv: CommitEnv;
   private statusDirty = false;
@@ -143,8 +146,10 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.maintenance = new Maintenance(this);
     this.notify = new Notify(this);
     this.startKeys = new StartKeys(this);
+    this.joins = new Joins(this);
     this.routes = [
       ...miscRoutes(), ...authRoutes(), ...filesRoutes(), ...sessionRoutes(), ...pushRoutes(), ...startKeyRoutes(), ...valuesRoutes(),
+      ...joinRoutes(),
     ];
     this.commitEnv = {
       engine: this.files,
@@ -685,6 +690,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     for (const d of this.devices.active()) {
       for (const w of d.report?.warnings ?? []) warnings.push({ ...w, deviceId: d.deviceId });
     }
+    const joins = this.joins.list(at);
     if (this.quotaWarning(at)) {
       const spent = this.quota.spent(at);
       const what = spent.quota === "doRequestsPerDay" ? "request" : "database write";
@@ -707,6 +713,8 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       warnings,
       ...(ownerYes === null ? {} : { ownerYes }),
       passkeys: { newest: newest === undefined ? null : { name: newest.name, createdAt: newest.createdAt } },
+      connects: this.joins.connects(),
+      ...(joins.length === 0 ? {} : { joins }),
       storage: this.storageStatus(),
     };
   }
@@ -866,6 +874,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       this.sessions.tick(at);
       this.machine.tick(at);
       this.doStorageWarning(at);
+      this.joins.tick(at);
       if (this.machine.state(at) !== before) this.statusChanged();
       this.lookAround(at);
     });
@@ -956,7 +965,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       this.resetCaches();
     }
     for (const ns of this.projects.takeWaiting()) this.waitUntil(this.readGitFiles(ns));
-    const deadlines = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at, this.cleaning), this.notify.nextDeadline(), this.startKeys.nextDeadline()];
+    const deadlines = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at, this.cleaning), this.notify.nextDeadline(), this.startKeys.nextDeadline(), this.joins.nextDeadline()];
     const times = deadlines.filter((t): t is number => t !== null);
     if (times.length === 0) return;
     const next = Math.max(Math.min(...times), at + 100);

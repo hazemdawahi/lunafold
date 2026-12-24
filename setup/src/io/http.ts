@@ -17,6 +17,20 @@ export interface RequestOptions {
   timeoutMs?: number;
 }
 
+class TooLong extends Error {}
+
+/** The text of an answer, up to what a router's own JSON may have: whoever answers can send without end. */
+async function textOf(res: Response): Promise<string> {
+  const pieces: Uint8Array[] = [];
+  let size = 0;
+  for await (const piece of res.body ?? []) {
+    size += piece.byteLength;
+    if (size > DEFAULTS.commitBodyMaxBytes) throw new TooLong();
+    pieces.push(piece);
+  }
+  return new TextDecoder().decode(Buffer.concat(pieces));
+}
+
 /** One HTTP exchange. Network failures and timeouts become a retryable `ApiError` with status 0. */
 export async function request(
   fetchFn: FetchFn,
@@ -31,14 +45,15 @@ export async function request(
     headers["content-type"] = "application/json";
     body = JSON.stringify(opts.body);
   }
-  let res: Response;
+  let res: Response | undefined;
   let text: string;
   try {
     const init: RequestInit = { method, headers, signal: AbortSignal.timeout(opts.timeoutMs ?? DEFAULTS.setupHttpTimeoutMs) };
     if (body !== undefined) init.body = body;
     res = await fetchFn(url, init);
-    text = await res.text();
+    text = await textOf(res);
   } catch (e) {
+    if (e instanceof TooLong) throw new ApiError(service, res?.status ?? 0, "invalid_response", `${method} ${redact(url)}: the answer is too long`, false);
     const reason = e instanceof Error ? e.message : String(e);
     throw new ApiError(service, 0, null, `${method} ${redact(url)}: ${reason}`, true);
   }

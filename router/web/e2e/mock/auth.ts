@@ -64,21 +64,21 @@ export function requireStepUp(ws: WebSessionRec | null, maxAgeMs = STEP_UP_MAX_A
 
 export const requireApproveStepUp = (ws: WebSessionRec | null) => requireStepUp(ws, APPROVE_MAX_AGE_MS);
 
-function ceremony(st: State, c: Omit<Ceremony, "challenge" | "expiresAt">): { id: string; challenge: string } {
+export function ceremony(st: State, c: Omit<Ceremony, "challenge" | "expiresAt">): { id: string; challenge: string } {
   const id = `cer_${ulid()}`;
   const challenge = c.statement ? b64url(createHash("sha256").update(c.statement).digest()) : b64url(randomBytes(32));
   st.ceremonies.set(id, { ...c, challenge, expiresAt: Date.now() + 300_000 });
   return { id, challenge };
 }
 
-function takeCeremony(st: State, id: unknown, kind: Ceremony["kind"]): Ceremony {
+export function takeCeremony(st: State, id: unknown, kind: Ceremony["kind"]): Ceremony {
   const c = typeof id === "string" ? st.ceremonies.get(id) : undefined;
   if (!c || c.kind !== kind || c.expiresAt < Date.now()) fail(400, "invalid_request", { field: "ceremonyId" });
   st.ceremonies.delete(id as string);
   return c!;
 }
 
-function checkClientData(r: ApiReq, raw: unknown, type: string, challenge: string): void {
+export function checkClientData(r: ApiReq, raw: unknown, type: string, challenge: string): void {
   let cd: { type?: string; challenge?: string; origin?: string };
   try {
     cd = JSON.parse(Buffer.from(String(raw), "base64url").toString("utf8")) as typeof cd;

@@ -14,6 +14,8 @@ export interface SpawnSpec {
   logFile: string;
   /** Written to stdin, then stdin is closed; without it stdin is closed at once. */
   stdin?: string | undefined;
+  /** The process asks the test over node's IPC, `{ id, what, args }`, and gets `{ id, value }` or `{ id, error }`. */
+  answer?: ((what: string, args: unknown[]) => Promise<unknown>) | undefined;
 }
 
 export interface ExitInfo {
@@ -57,8 +59,17 @@ export class ManagedProcess {
       cwd: spec.cwd,
       env: spec.env,
       detached: true,
-      stdio: ["pipe", "pipe", "pipe"],
+      stdio: spec.answer === undefined ? ["pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe", "ipc"],
     });
+    const { answer } = spec;
+    if (answer !== undefined) {
+      this.child.on("message", (m: { id: number; what: string; args: unknown[] }) => {
+        const say = (said: { value: unknown } | { error: string }): void => {
+          if (this.child.connected) this.child.send({ id: m.id, ...said }, () => {}); // it may be gone by now
+        };
+        answer(m.what, m.args).then((value) => say({ value }), (err: unknown) => say({ error: (err as Error).message }));
+      });
+    }
     this.child.stdout?.pipe(this.log, { end: false });
     this.child.stderr?.pipe(this.log, { end: false });
     this.child.stdin?.on("error", () => {});

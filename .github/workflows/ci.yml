@@ -318,7 +318,8 @@ jobs:
             e2e/package-lock.json
             router/package-lock.json
             router/web/package-lock.json
-      - run: make e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json web-build
+            setup/package-lock.json
+      - run: make e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json setup/node_modules/.package-lock.json web-build
       - run: cd e2e && npm test -- ${{ matrix.tests }}
       # A failed test keeps its run directory (e2e/src/stack.ts), and under CI no run directory is pruned
       # (e2e/src/paths.ts): the router, runner and daemon output, run.json, and the laptop's and the runner's own logs
@@ -332,7 +333,7 @@ jobs:
           path: |
             e2e/.state/*/logs/
             e2e/.state/*/run.json
-            e2e/.state/*/l/h/.lunafold/logs/
+            e2e/.state/*/l*/h/.lunafold/logs/
             e2e/.state/*/m/d/logs/
           include-hidden-files: true
           if-no-files-found: ignore

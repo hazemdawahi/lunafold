@@ -4,7 +4,7 @@ import { openInApp } from "../../files/records.ts";
 import { relativeTime } from "../../lib/format.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { forgetOpenInApp } from "../files/OpenInApp.tsx";
-import { useAsync } from "../kit.tsx";
+import { useAsync } from "../useAsync.ts";
 import { href } from "../router.ts";
 import { Loaded } from "../shared/Loaded.tsx";
 import { QUIET_TEXT, Rack, RackRow, SkeletonRack, WordButton } from "../shared/Rack.tsx";

@@ -5,8 +5,8 @@
   "type": "module",
   "description": "Lunafold end-to-end harness: router under wrangler dev, local machine provider, laptop daemon and cloud runner with the fake ACP agent (contracts/README.md §6.9)",
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json",
-    "test": "tsc -p tsconfig.json && vitest run",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.setup.json",
+    "test": "npm run typecheck && vitest run",
     "test:chaos": "tsc -p tsconfig.json && vitest run --config vitest.chaos.config.ts"
   },
   "engines": {

@@ -12,7 +12,7 @@ import { listed } from "./background.ts";
 export const NOTHING = "Nothing was created or changed.";
 
 /** `cut`: Ctrl-C or another signal, so it says how to go on too. After a `stop` that stands above, as its Fix. */
-export function whatExists({ io, state, made, dryRun }: Ctx, after: "stop" | "cut"): string {
+export function whatExists({ io, session, state, made, dryRun }: Ctx, after: "stop" | "cut"): string {
   const { done, folder, cloudflare, bucket, router } = state;
   const { home } = io.sys;
   /** This run is making it or has made it, or an earlier one wrote down that it did. */
@@ -50,5 +50,5 @@ export function whatExists({ io, state, made, dryRun }: Ctx, after: "stop" | "cu
   // Uninstall leaves the folder, the settings and the key, and takes the hooks out with the program alone.
   const away = program || part || line;
   if (after === "stop") return `What exists now: ${all}.${away ? " To take it off this computer: `npx lunafold uninstall`" : ""}`;
-  return `What exists now: ${all}. Run the same command again to go on${away ? ", or `npx lunafold uninstall` to take it off this computer" : ""}.`;
+  return `What exists now: ${all}. ${session.goOn ?? "Run the same command again to go on"}${away ? ", or `npx lunafold uninstall` to take it off this computer" : ""}.`;
 }

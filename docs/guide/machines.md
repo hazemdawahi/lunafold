@@ -14,7 +14,7 @@ Add a computer or a server with one command, then pick it for any session.
 
 1. On the new computer, with Node.js 22.19 or later, run the second command. Put your workspace's name for
    `my-workspace`: your phone and your first computer show the whole line, ready to copy.
-2. Sign in to Cloudflare. With the line from your phone, you skip this step.
+2. Sign in to Cloudflare. To skip this step, tap **Use this line** on your phone, and run the line that it shows.
 3. On your phone, type the number that the computer shows, and confirm with your face, fingerprint or screen lock.
 
 The other computer then has everything. [Your projects get ready](environments.md) by themselves, the one you used last

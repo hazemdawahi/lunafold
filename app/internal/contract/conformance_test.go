@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -91,6 +92,8 @@ var registry = map[string]func() any{
 	"auth/AppPassword":       ctor[AppPassword](),
 	"auth/OwnerYesStatement": ctor[OwnerYesStatement](),
 	"auth/OwnerProof":        ctor[OwnerProof](),
+	"auth/JoinStatement":     ctor[JoinStatement](),
+	"auth/JoinYes":           ctor[JoinYes](),
 
 	"config/LaptopConfig":             ctor[LaptopConfig](),
 	"config/Settings":                 ctor[Settings](),
@@ -271,6 +274,17 @@ var registry = map[string]func() any{
 	"files-api/AnswerAddRequest":      ctor[AnswerAddRequest](),
 	"files-api/AddHubAnswer":          ctor[AddHubAnswer](),
 	"files-api/AddFailure":            ctor[AddFailure](),
+
+	"files-api/JoinDoorResponse":      ctor[JoinDoorResponse](),
+	"files-api/CreateJoinRequest":     ctor[CreateJoinRequest](),
+	"files-api/JoinOpenResponse":      ctor[JoinOpenResponse](),
+	"files-api/JoinWaitResponse":      ctor[JoinWaitResponse](),
+	"files-api/JoinAgainRequest":      ctor[JoinAgainRequest](),
+	"files-api/JoinDeviceRequest":     ctor[JoinDeviceRequest](),
+	"files-api/JoinWithdrawRequest":   ctor[JoinWithdrawRequest](),
+	"files-api/JoinDeviceResponse":    ctor[JoinDeviceResponse](),
+	"files-api/JoinYesOptionsRequest": ctor[JoinYesOptionsRequest](),
+	"files-api/JoinRequest":           ctor[JoinRequest](),
 
 	"push/PushStatus":            ctor[PushStatus](),
 	"push/UpdatePushRequest":     ctor[UpdatePushRequest](),
@@ -1424,6 +1438,81 @@ func TestOwnerYesExample(t *testing.T) {
 	clientHash := sha256.Sum256(clientData)
 	signed := sha256.Sum256(append(b64(proof.Yes.AuthenticatorData), clientHash[:]...))
 	if !ecdsa.VerifyASN1(key.(*ecdsa.PublicKey), signed[:], b64(proof.Yes.Signature)) {
+		t.Fatal("the signature does not verify")
+	}
+}
+
+// D-722: the example of a new computer's yes has its one form, any other form is refused, its hashes are those of the claim
+// and the number in the other examples, and the passkey it names signed the statement's hash. contracts/ts checks the same
+// files.
+func TestJoinExample(t *testing.T) {
+	read := func(name string, v any) {
+		raw, err := os.ReadFile(filepath.Join(contractsDir, "examples", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := strictDecode(raw, v); err != nil {
+			t.Fatal(name, err)
+		}
+	}
+	var yes JoinYes
+	var want JoinStatement
+	var claim JoinDeviceRequest
+	var ask CreateJoinRequest
+	var wait JoinWaitResponse
+	read("auth/JoinYes.json", &yes)
+	read("auth/JoinStatement.json", &want)
+	read("files-api/JoinDeviceRequest.json", &claim)
+	read("files-api/CreateJoinRequest.json", &ask)
+	read("files-api/JoinWaitResponse.approved.json", &wait)
+	if wait.Yes == nil || *wait.Yes != yes {
+		t.Fatal("the waiting computer gets another yes than the example")
+	}
+	text := yes.Statement
+	got, err := ParseJoinStatement(text)
+	if err != nil || got != want || want.Text() != text {
+		t.Fatalf("parsed %+v (%v), want %+v written as %s", got, err, want, text)
+	}
+	for what, bad := range map[string]string{
+		"another kind":    strings.Replace(text, "join", "owner-yes", 1),
+		"another version": strings.Replace(text, `"v":1`, `"v":2`, 1),
+		"a repeated key":  strings.Replace(text, `"v":1`, `"v":1,"v":1`, 1),
+		"an unknown key":  strings.Replace(text, `"v":1`, `"v":1,"x":1`, 1),
+		"a space":         strings.Replace(text, `"v":1`, `"v": 1`, 1),
+		"more after it":   text + " ",
+		"no JSON":         "join",
+	} {
+		if s, err := ParseJoinStatement(bad); err == nil {
+			t.Errorf("%s: taken as %+v", what, s)
+		}
+	}
+	hash := func(s string) string { sum := sha256.Sum256([]byte(s)); return hex.EncodeToString(sum[:]) }
+	if hash(claim.Claim) != want.ClaimSha256 || ask.ClaimSha256 != want.ClaimSha256 || hash(JoinNumberText(claim.Claim, want.Number)) != ask.NumberSha256 {
+		t.Fatal("the hashes of the claim and of the number are not those of the examples")
+	}
+	b64 := func(s string) []byte {
+		b, err := base64.RawURLEncoding.DecodeString(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	clientData, sum := b64(yes.ClientDataJSON), sha256.Sum256([]byte(text))
+	var client struct{ Type, Challenge, Origin string }
+	if err := json.Unmarshal(clientData, &client); err != nil || client.Type != "webauthn.get" || client.Challenge != base64.RawURLEncoding.EncodeToString(sum[:]) || client.Origin != "https://"+want.Host {
+		t.Fatalf("clientDataJSON %s (%v)", clientData, err)
+	}
+	i := slices.IndexFunc(wait.Passkeys, func(p OwnerPasskey) bool { return p.PasskeyID == want.PasskeyID })
+	if i < 0 {
+		t.Fatal("the passkey that signs is not on the list")
+	}
+	key, err := x509.ParsePKIXPublicKey(b64(wait.Passkeys[i].PublicKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientHash := sha256.Sum256(clientData)
+	signed := sha256.Sum256(append(b64(yes.AuthenticatorData), clientHash[:]...))
+	if !ecdsa.VerifyASN1(key.(*ecdsa.PublicKey), signed[:], b64(yes.Signature)) {
 		t.Fatal("the signature does not verify")
 	}
 }

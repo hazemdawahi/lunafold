@@ -100,6 +100,7 @@ type ownRule struct {
 
 // spaceMeta is the per-space sync state besides the records.
 type spaceMeta struct {
+	Device       string                         `json:"device,omitempty"` // whose records these are (newDevice)
 	Applied      int64                          `json:"applied"`
 	Head         int64                          `json:"head"`
 	LastCommit   int64                          `json:"lastCommit"`

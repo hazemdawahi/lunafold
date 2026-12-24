@@ -88,6 +88,7 @@ func commands() map[string]command {
 		"doctor":     {"doctor [--json]", runDoctor},
 		"first-look": {"first-look --cwd <dir> [--folder <dir>] | --size <dir> --max-bytes <n> | --hub", runFirstLook},
 		"keychain":   {"keychain set device-token", runKeychain},
+		"join-check": {"join-check (one JSON object on stdin)", runJoinCheck},
 		"agent":      {"agent login claude --on <[user@]host> [--dir <dir>] [--if-needed] | agent logout claude | agent auth set (--app <fly app> --machine <machine id> [--mint] | --ssh <[user@]host> [--dir <dir>]) [--now]", runAgent},
 		"review":     {"review [accept|reject <namespace> <path>]", runReview},
 		"spaces":     {"spaces allow-secret <space> <pattern> [--yes]", runSpaces},

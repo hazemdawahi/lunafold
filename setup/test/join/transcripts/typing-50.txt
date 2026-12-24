@@ -1,0 +1,28 @@
+== --help
+$ npx lunafold join --help
+Two ways to add this computer to a workspace:
+
+  npx lunafold join my-workspace
+  You sign in to Cloudflare, and your phone asks for a number.
+
+  Or without Cloudflare: open Lunafold on your phone and choose Add a computer.
+  It shows a line to type here.
+
+Options:
+  --folder <path>       where the workspace goes (default: as on your first computer)
+  --account-id <id>     the Cloudflare account, when you have several
+  --no-modify-path      leave your shell's profile alone and print its line
+  --verbose             show what the programs that setup runs print
+  --dev <repo>          build the program from a Lunafold checkout
+(0)
+
+== an option it does not know
+$ npx lunafold join --force
+Unknown option '--force'. This shows every option: npx lunafold join --help
+(2)
+
+== a line that is none
+$ npx lunafold join hub.example.com/K7QM
+That is not a line from Lunafold. It ends in a code, as in hub.example.com/K7QM-4XWP.
+(2)
+

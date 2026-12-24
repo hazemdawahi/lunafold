@@ -184,7 +184,7 @@ export async function helloOf(ctx: Ctx): Promise<boolean> {
   try {
     for (;;) {
       const status = await io.look.hub(paths.bin);
-      if (status?.devices.some((d) => d.deviceId === state.bootstrap?.laptopDeviceId && d.presence !== "offline")) return true;
+      if (typeof status !== "string" && status?.devices.some((d) => d.deviceId === state.bootstrap?.laptopDeviceId && d.presence !== "offline")) return true;
       if (io.clock.now() >= until) return false;
       await io.clock.sleep(DEFAULTS.cliPollIntervalMs);
     }

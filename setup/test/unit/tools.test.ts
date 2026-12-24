@@ -29,20 +29,20 @@ describe("what `lunafold first-look` says", () => {
   };
   const ask = async (what: keyof typeof SAID, answer: Partial<ExecResult>) => {
     const { exec, ran } = fakeExec(() => answer);
-    const noKey = vi.fn();
     const its = look(exec);
-    const said = await { first: () => its.first("/b", { cwd: "/dev/app", folder: "/dev" }), size: () => its.size("/b", "/dev", 9), hub: () => its.hub("/b", noKey) }[what]();
+    const said = await { first: () => its.first("/b", { cwd: "/dev/app", folder: "/dev" }), size: () => its.size("/b", "/dev", 9), hub: () => its.hub("/b") }[what]();
     expect(ran).toMatchObject([{ cmd: "/b", args: ["first-look", ...ASKS[what]], opts: { timeoutMs: expect.any(Number) } }]);
-    return { said, noKey: noKey.mock.calls.length };
+    return said;
   };
   it.each(["first", "size", "hub"] as const)("%s: an older program, a late answer and another shape say nothing", async (what) => {
-    expect(await ask(what, { stdout: JSON.stringify(SAID[what]) })).toEqual({ said: SAID[what], noKey: 0 });
+    expect(await ask(what, { stdout: JSON.stringify(SAID[what]) })).toEqual(SAID[what]);
     for (const answer of [{ code: 2, stderr: "unknown command" }, { code: 1 }, { stdout: "" }, { stdout: "[]" }, { stdout: '{"later":1}' }]) {
-      expect(await ask(what, answer)).toEqual({ said: null, noKey: 0 });
+      expect(await ask(what, answer)).toBeNull();
     }
   });
   it("a key that is not there is told from a hub that refuses it", async () => {
-    expect(await ask("hub", { code: 4 })).toEqual({ said: null, noKey: 1 });
+    expect(await ask("hub", { code: 3 })).toBe("refused");
+    expect(await ask("hub", { code: 4 })).toBe("no_key");
   });
 });
 

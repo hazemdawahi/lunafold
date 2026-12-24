@@ -1,0 +1,20 @@
+{
+  "ceremonyId": "cer_01m9zn4a1b2c3d4e5f6g7h8j9k",
+  "optionsJSON": {
+    "challenge": "-EWoLZpWC_26_McUxuQco8R6_n-g33A38YzD3OGqBS4",
+    "timeout": 120000,
+    "rpId": "lunafold.example.com",
+    "allowCredentials": [
+      {
+        "id": "Y3JlZGVudGlhbEVYQU1QTEU",
+        "type": "public-key",
+        "transports": [
+          "internal",
+          "hybrid"
+        ]
+      }
+    ],
+    "userVerification": "required"
+  },
+  "statement": "{\"lunafold\":\"join\",\"v\":1,\"deploymentId\":\"dep_01m1kd33y8hkhye7qrcdejqwks\",\"host\":\"lunafold.example.com\",\"requestId\":\"jrq_01m9zn3d1cr8v5w2x6y4z0k7mb\",\"claimSha256\":\"289dcc3a85a5b409d8bd7fe64914c1cabe174353407a4b8551efb36088f5bfd6\",\"name\":\"MacBook-Air\",\"number\":\"482\",\"passkeyId\":\"psk_01m7674jy84czdz9ccgj27e4q9\",\"at\":1797431435000,\"nonce\":\"_dOAtA5D4OYfTIoRsyR-w7Y5AvNyQxnR6x7dC2OHaoY\"}"
+}

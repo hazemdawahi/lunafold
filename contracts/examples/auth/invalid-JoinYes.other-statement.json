@@ -1,0 +1,6 @@
+{
+  "statement": "{\"lunafold\":\"owner-yes\",\"v\":1,\"deploymentId\":\"dep_01m1kd33y8hkhye7qrcdejqwks\",\"host\":\"lunafold.example.com\",\"requestId\":\"jrq_01m9zn3d1cr8v5w2x6y4z0k7mb\",\"claimSha256\":\"289dcc3a85a5b409d8bd7fe64914c1cabe174353407a4b8551efb36088f5bfd6\",\"name\":\"MacBook-Air\",\"number\":\"482\",\"passkeyId\":\"psk_01m7674jy84czdz9ccgj27e4q9\",\"at\":1797431435000,\"nonce\":\"_dOAtA5D4OYfTIoRsyR-w7Y5AvNyQxnR6x7dC2OHaoY\"}",
+  "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiLUVXb0xacFdDXzI2X01jVXh1UWNvOFI2X24tZzMzQTM4WXpEM09HcUJTNCIsIm9yaWdpbiI6Imh0dHBzOi8vbHVuYWZvbGQuZXhhbXBsZS5jb20iLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+  "authenticatorData": "uklS68ZeP3emmjlay-KRdYgEORO36r0HEW5FO0ITTUMdAAAAAA",
+  "signature": "MEUCIDWpmnYRSEN4BBvJfNoz2Ns6t_UNGHYJw6o1PEEl4kYlAiEAvkhHnNKqCNr0UTtCNJsvzWV1osOKt5H-2RvkJVBmHmg"
+}

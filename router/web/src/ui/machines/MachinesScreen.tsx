@@ -19,7 +19,7 @@ import { Page } from "../shared/Page.tsx";
 import { QUIET_TEXT, Rack, RackRow, SkeletonRack, UnderRows, WordButton } from "../shared/Rack.tsx";
 import { SkeletonValue } from "../shared/Skeletons.tsx";
 import { ConnectSheet } from "./ConnectSheet.tsx";
-import { CONNECT_HREF, useConnects } from "./connects.ts";
+import { CONNECT_HREF, connectWords, useConnects } from "./connects.ts";
 import { storedWords } from "./hub.ts";
 import { limitsWords } from "./limits.ts";
 import { LimitsSheet } from "./LimitsSheet.tsx";
@@ -92,7 +92,7 @@ function Machines({ status, onLimits }: { status: DeploymentStatus; onLimits: ()
         {machines.map((m) => (
           <MachineItem key={m.id} m={m} counted={counted.get(m.id) ?? NOTHING} work={work.get(m.id) ?? NOTHING} warnings={warnings.filter((w) => w.place.at === "machine" && w.place.id === m.id && w.place.group === "line")} now={now} />
         ))}
-        {connects.length > 0 ? <RackRow slot="connect-row" part="connect" icon={Plus} empty name="Connect a machine" href={CONNECT_HREF} /> : null}
+        {connects.length > 0 ? <RackRow slot="connect-row" part="connect" icon={Plus} empty name={connectWords(connects)} href={CONNECT_HREF} /> : null}
       </Rack>
       <UnderRows className="flex flex-col gap-4 md:gap-5">
         {machines.length === 0 || machines.some((m) => m.kind === "server") ? null : (

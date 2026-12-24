@@ -10,7 +10,6 @@ import { EMPTY, WORKSPACE } from "../../state/words.ts";
 import { useNow } from "../hooks.ts";
 import { SlowLine } from "../shared/Lines.tsx";
 import { part } from "../shell/part.tsx";
-import { FirstDay } from "./FirstDay.tsx";
 import { Leaves, useGlide, useSlide } from "./motion.tsx";
 import { NeedsPanel, useWordsOf } from "./needs.tsx";
 import { MoonFrame } from "./MoonFrame.tsx";
@@ -21,6 +20,8 @@ import { MachineLines, ProjectTree, SkeletonTree } from "./Tree.tsx";
 // then the machines. One column at every width, under the big line with the moon. Beside these it shows one card at a
 // time at most, and none before the first reply.
 
+/** Whoever has sessions never loads it. The page that makes the first passkey has it ready for Home (auth/SetupScreen.tsx). */
+export const FirstDay = part(() => import("./FirstDay.tsx"), (m) => m.FirstDay, () => null);
 const PhoneCard = part(() => import("../shell/parts/notifications.ts"), (m) => m.PhoneCard, () => null);
 
 /** So many cards, then the way to all of them. */

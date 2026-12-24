@@ -7,7 +7,7 @@ are written. The scenarios wait for the needs below. Section "What passes now" h
 ## How to run
 
 ```sh
-make e2e                       # installs e2e/ and router/ npm deps, builds the web page, then: cd e2e && npm test
+make e2e                       # installs e2e/, router/ and setup/ npm deps, builds the web page, then: cd e2e && npm test
 cd e2e && npm ci && npm test   # the same once router/node_modules and router/web/dist exist
 ```
 
@@ -16,7 +16,8 @@ cd e2e && npm ci && npm test   # the same once router/node_modules and router/we
 - Go (app/go.mod);
 - `openssl` on PATH;
 - `router/node_modules` (wrangler 4.175.0);
-- `router/web/dist` (the router's assets).
+- `router/web/dist` (the router's assets);
+- `setup/node_modules`, for `test/join.test.ts` alone.
 
 The harness builds `lunafold` (`go build -tags lunafold_wire ./cmd/lunafold`; no file carries that tag any more, N6, so it changes nothing) and `fake-acp-agent` from `app/` into `e2e/.state/bin/`.
 
@@ -35,7 +36,7 @@ Each run gets a fresh directory `e2e/.state/<runId>/` with these files:
 - `logs/`: `router.log`, `daemon.log`, `runner.log`, `standin-runner.log`;
 - `tls/`: the run's CA and server certificate;
 - `router/`: the derived `wrangler.json`, `.dev.vars`, the source snapshot `src/` and `assets/`, `state/` (`--persist-to`), the wrangler home and cache;
-- `l/`: the laptop (`h` HOME, `space`, `t` temp, `k` secrets);
+- `l/`: the laptop (`h` HOME, `space`, `t` temp, `k` secrets), and `l2/`, `l3/` for the owner's other computers (with `npm/`, the package that one of them joined with);
 - `m/`: the machine (`h` HOME, `d` LUNAFOLD_DATA, `t` temp);
 - `stubs/`: the stand-ins and `stub-calls.log`.
 
@@ -61,6 +62,7 @@ The package is Node and TypeScript in strict mode, tested with vitest 5.1.2. Dep
 | `src/stubs.ts` | Stand-in `claude` and `npm` on the instances' PATH, each call logged |
 | `src/instances.ts` | The laptop (`lunafold daemon`) and the runner (`lunafold runner`, started by the provider) |
 | `src/binaries.ts`, `src/use-stack.ts` | Builds and probes the binaries, also those of an earlier release from its tag, gates the scenarios, and runs one stack per test file |
+| `src/new-computer.ts`, `src/join-program.ts` | A computer that joins: setup's own `npx lunafold join` in a process of its own (see "A computer that joins") |
 | `src/stack.ts` | One run: certificates, provider, router, owner setup, laptop and runner, teardown |
 | `src/scenario.ts`, `src/wait.ts` | Named steps that say what they depend on; file trees and hashes per side; transcript comparison; polling with the last seen value in timeout errors |
 
@@ -73,6 +75,10 @@ The package is Node and TypeScript in strict mode, tested with vitest 5.1.2. Dep
 - `.dev.vars` (mode 0600) holds `LUNAFOLD_BOOTSTRAP_SHA256` of a fresh `lfb_` token;
 - flags: `--ip 127.0.0.1 --port --inspector-ip 127.0.0.1 --inspector-port --local-protocol https --https-key-path --https-cert-path --persist-to <run>/router/state`;
 - environment: HOME, XDG_CONFIG_HOME, the miniflare cache and the wrangler logs all point into the run directory; `CLOUDFLARE_CF_FETCH_ENABLED=false` and `WRANGLER_SEND_METRICS=false`. Nothing remote is called.
+
+`vars` can name another `LUNAFOLD_ORIGIN`. `test/join.test.ts` uses `https://localhost`, since a hub at Cloudflare has no port: the phone sends that origin and connects to the port.
+
+`putSecret(name, value)` is `wrangler secret put` on the hub that runs. It writes `.dev.vars` and then the config again, whose `secrets.required` names every secret: `wrangler dev` starts the Worker anew only for a change of the config, and gives it only the secrets that the config names. It returns when wrangler's own log says that the new Worker is up.
 
 The harness waits for `GET /v1/health` before going on. Both a Worker and a Durable Object under wrangler dev can reach the provider at `http://127.0.0.1` (checked with throwaway workers, awaited and in `ctx.waitUntil`).
 
@@ -98,6 +104,17 @@ Reason: wrangler dev has no option to stop watching, and every change in a watch
 - `LUNAFOLD_ACP_AGENT_COMMAND=["<fake-acp-agent>"]`.
 
 The harness writes `config.json` as setup would (config.md §1, executable = the stand-in `claude`), with a short `configDeleteWaitMs`, and signs that `claude` in with a made-up login in `CLAUDE_CONFIG_DIR`. It stores the device token with `lunafold keychain set device-token`, giving the token on stdin, and then checks that the token landed in the test store. That check fails, naming N1, if the binary went elsewhere.
+
+**A computer that joins** (`stack.newComputer(hostname)`, auth.md §4.7). It starts with a home folder that holds only the signed-in stand-in `claude`: no config, no key, no linked folder. `join(...args)` runs setup's own `main(["join", ...])` in a process of its own, with setup's real screen, files, requests and record. It downloads and checks a release that is packed from the program under test, and installs and starts that one.
+
+`src/join-program.ts` replaces only what would leave this computer or reach the owner's own things. Those calls go over node's IPC to the test, which answers them:
+- the Cloudflare account and wrangler: one account with one hub; `putSecrets` is `putSecret` of the running hub. `cloudflareCalls` has every call, so a test can say that there was none;
+- launchd, systemd and `lunafold daemon start` and `stop`: the harness starts the installed program itself, with the laptop's environment. The real calls would act on the owner's own Lunafold, whose launchd label is the same;
+- the release download, `npm ci` of Claude's adapter, `gh` and the browser;
+- the free room of the disk, since a disk with less than 15 % free takes no workspace;
+- questions: each one fails the join, because it asks none.
+
+Setup writes the hub's address without a port into `config.json`; the harness adds the port before the program starts. The file has a type check of its own (`tsconfig.setup.json`), because setup's code is written with other compiler settings.
 
 **Runner instance.** The local provider spawns `lunafold runner` with the environment of machine.md §5:
 - `LUNAFOLD_ROUTER_URL`;
@@ -195,6 +212,20 @@ Each step runs through `step(name, dependsOn, fn)`. A failure names the step and
 | 4 | WebDAV GET of the laptop's file, then PUT `If-Match` → the edit lands on both | R2; A1 |
 | 5 | MOVE → both devices drop the old name and have the new one | router MOVE; A1 moves |
 | 6 | Laptop, machine and router hold the same files; no `npm install` | A1; N4 |
+
+**Another computer joins** (`test/join.test.ts`, about 1 minute). The first computer has 300 files and 24 MB more in `~/dev`, a repository with uncommitted work, an `.env` file, a key, `node_modules`, a git hook, Claude's setup and a conversation.
+
+| # | Step | Depends on |
+|---|---|---|
+| 1 | The second computer joins with the page's line and its number, without a call to Cloudflare. Before the yes it has no folder, no config and no name of the workspace | auth.md §4.7; setup's join |
+| 2 | Its daemon is killed at the first file of the first download. Nothing went up. Started again it goes on, and a file that was written meanwhile goes up only after the whole download | state.md §9 |
+| 3 | The same tree byte for byte, with links, empty folders and files that run; the same `git status` and log; none of what stays on its computer | state.md §10 |
+| 4 | The first computer's files were never written; its conversation is on the second; the hub keeps its setup; its session did not move | D-390, D-450, D-725 |
+| 5 | Edits and a delete go both ways; a session of the second one moves to the first and back, and each prompt runs on one computer | A1; run-on (modes.md §4.1) |
+| 6 | Removed on the phone, nothing reaches it and nothing comes from it; it joins again as a new device in the same folder, and what was deleted there meanwhile is deleted nowhere and comes back | D-723, D-725; state.md §9 |
+| 7 | With the first computer off, a third one with the same host name joins by the workspace's name. A wrong number lets nobody in. It becomes `MacBook-Air 2`, and its folder goes beside the one that is there | D-721 to D-725 |
+
+Claude's setup is not written to another computer (state.md §13.7), so the test does not look for it there.
 
 ## Needs from components
 

@@ -1,5 +1,5 @@
 // Device registry (files-api.md §12, stream.md §3, §7.6).
-import type { AgentAuthStatus, Device, PathProfile, Presence } from "../../../contracts/ts/src/index.ts";
+import { DEFAULTS, type AgentAuthStatus, type Device, type PathProfile, type Presence } from "../../../contracts/ts/src/index.ts";
 import { newId } from "../lib/ids.ts";
 import type { Db } from "./db.ts";
 import { showReport, type Report } from "./reports.ts";
@@ -51,6 +51,8 @@ export interface StoredDevice {
    */
   ownerActive?: boolean;
   ownerUsedAt?: number;
+  /** Laptop: the name that it asked to join with (auth.md §4.7); absent for the one that made the deployment. */
+  joinedAs?: string;
   /** Machine: the public half of its seal key, from its `hello` (values.md §3.2); absent until it sent one. */
   sealKey?: string;
 }
@@ -107,6 +109,14 @@ export class Devices {
     };
     this.save(d);
     return d;
+  }
+
+  /** `name`, or with ` 2`, ` 3` and so on when another device has it. */
+  freeName(name: string): string {
+    const taken = new Set(this.active().map((d) => d.name));
+    let free = name;
+    for (let n = 2; taken.has(free); n++) free = `${name.slice(0, DEFAULTS.deviceNameMaxChars - ` ${n}`.length).trimEnd()} ${n}`;
+    return free;
   }
 
   save(d: StoredDevice): void {

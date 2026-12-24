@@ -25,6 +25,14 @@ export class FakeFs implements Fs {
   /** path → its owner, where that is not the user of the run (501). */
   owners = new Map<string, number>();
   private seq = 0;
+  /** path → `FileStat.id`, given when somebody first asks. */
+  private ids = new Map<string, string>();
+  private given = 0;
+  private idOf(path: string): string {
+    const id = this.ids.get(path) ?? `${++this.given}-0`;
+    this.ids.set(path, id);
+    return id;
+  }
 
   /** Makes `method` fail with `code` (EACCES, ENOSPC...) on `path` and everything under it. */
   fault(method: keyof Fs, path: string, code: string): this {
@@ -97,6 +105,12 @@ export class FakeFs implements Fs {
     await this.writeFileAtomic(path, data, mode);
     return true;
   }
+  /** The disk; null: it does not say. */
+  disk: { total: number; free: number } | null = { total: 1e12, free: 5e11 };
+  async space(path: string) {
+    this.check("space", path);
+    return this.disk;
+  }
   async mkdir(path: string, mode?: number) {
     this.check("mkdir", path);
     if (mode !== undefined || !this.isDir(path)) this.mkdirSync(path, mode);
@@ -113,19 +127,20 @@ export class FakeFs implements Fs {
     const prefix = `${path}/`;
     for (const k of [...this.files.keys()]) if (k === path || k.startsWith(prefix)) this.files.delete(k);
     for (const k of [...this.dirs.keys()]) if (k === path || k.startsWith(prefix)) this.dirs.delete(k);
+    for (const k of [...this.ids.keys()]) if (k === path || k.startsWith(prefix)) this.ids.delete(k);
     this.links.delete(path);
   }
   async stat(path: string): Promise<FileStat | null> {
     this.check("stat", path);
     const f = this.files.get(path);
-    if (f) return { isFile: true, isDirectory: false, mode: f.mode, size: f.data.byteLength };
-    if (this.isDir(path)) return { isFile: false, isDirectory: true, mode: this.dirs.get(path) ?? 0o755, size: 0 };
+    if (f) return { isFile: true, isDirectory: false, mode: f.mode, size: f.data.byteLength, id: this.idOf(path) };
+    if (this.isDir(path)) return { isFile: false, isDirectory: true, mode: this.dirs.get(path) ?? 0o755, size: 0, id: this.idOf(path) };
     return null;
   }
   async lstat(path: string): Promise<LinkStat | null> {
     this.check("lstat", path);
     const uid = this.owners.get(path) ?? 501;
-    if (this.links.has(path)) return { isFile: false, isDirectory: false, isLink: true, mode: 0o755, size: 0, uid };
+    if (this.links.has(path)) return { isFile: false, isDirectory: false, isLink: true, mode: 0o755, size: 0, uid, id: this.idOf(path) };
     const s = await this.stat(path);
     return s === null ? null : { ...s, isLink: false, uid };
   }
@@ -173,6 +188,7 @@ export class FakeFs implements Fs {
     };
     move(this.files);
     move(this.dirs);
+    move(this.ids);
     this.ops.push(`rename ${from} ${to}`);
   }
   async syncDir(path: string) {

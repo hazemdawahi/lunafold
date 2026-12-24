@@ -23,6 +23,7 @@ events and states that every agent has (stream.md §7, §8). Each ring has a key
 | `failed` | a reply ended with another error; state `error`; a session request `failed`; `paused` with `machine_start_failed`, `space_too_large` or `budget_exceeded` | the next reply starts; the state changes; the owner closes the request (files-api.md §10.3) | `waits` |
 | `asleep` | §3 | the computer is back | `waits` |
 | `device` | a computer asks for the owner's approval: an admin-token request (auth.md §4.1) | its page is opened; it is answered or expires | `waits` |
+| `device` | a new computer asks to join (auth.md §4.7) | it is answered, or its time ends | `waits` |
 | `device` | a new server shows its word and waits for the owner's answer (auth.md §3.1; not switched on) | it is answered, or its code ends | `waits` |
 | `finished` | a reply longer than `notifyLongReplyMs` ended | the next reply starts | `finished` |
 | `job_ended` | reserved: a program that an agent left running ended | the program's record goes | `finished` |

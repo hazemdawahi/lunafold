@@ -14,12 +14,13 @@ import { twoVersions, useNeeds, type Need } from "../src/state/needs.ts";
 import { projectsOf } from "../src/state/projects.ts";
 import { push } from "../src/state/push.ts";
 import { DialogHost } from "../src/ui/dialogs.tsx";
-import { HomeScreen } from "../src/ui/home/HomeScreen.tsx";
+import { FirstDay, HomeScreen } from "../src/ui/home/HomeScreen.tsx";
 import { Leaves } from "../src/ui/home/motion.tsx";
 import { arrange, NeedsPanel, type Shown } from "../src/ui/home/NeedsPanel.tsx";
 import { answersOf, mainAnswer, ownTitle, questionsOf, quickQuestion } from "../src/ui/home/quick.ts";
 import { PROJECTS_SHOWN, steady, treeOf } from "../src/ui/home/tree.ts";
-import { agentThere, asksWords, awayWords, doneWords, machineNow, mayWords, nowWords, or, waitingWords, wakeWords } from "../src/ui/home/words.ts";
+import { agentThere, or } from "../src/ui/home/FirstDay.tsx";
+import { asksWords, awayWords, doneWords, machineNow, mayWords, nowWords, waitingWords, wakeWords } from "../src/ui/home/words.ts";
 import { apiError, json } from "./helpers/fakeRouter.ts";
 import { AGENT_PROFILES } from "../../../contracts/ts/src/agent-profiles.ts";
 import { byId, device, LAPTOP, NS, power, SERVER, serverDevice, session, status } from "./helpers/hub.ts";
@@ -37,8 +38,8 @@ const DAY = 24 * HOUR;
 
 let root: HTMLElement | null = null;
 // A button that asks for the device unlock loads that code when it shows. It is here before the first test, so that what
-// it asks the hub for falls into the test that shows the button and not into a later one.
-beforeAll(async () => void (await import("../src/auth/passkeys.ts")));
+// it asks the hub for falls into the test that shows the button and not into a later one. So is the first day's text.
+beforeAll(async () => void (await Promise.all([import("../src/auth/passkeys.ts"), FirstDay.preload()])));
 afterEach(() => {
   if (root) render(null, root);
   root?.remove();

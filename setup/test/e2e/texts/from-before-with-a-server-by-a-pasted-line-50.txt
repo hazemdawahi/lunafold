@@ -13,7 +13,7 @@
     ghcr.io/hazemdawahi/lunafold-machine:0.4.0@sha256:e8a884a93fc7376dc3c034441cba4bc48c4a5df82bedd76e0babcf31facdf8ec:
     run this on it (it keeps the machine's
     settings):
-f=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/hazemdawahi/lunafold/v0.4.0/deploy/install.sh -o "$f" && if [ "$(sha256sum "$f" | cut -d' ' -f1)" = "a8b9d1d049e86740e707ed6ee1449adf2169b6cb18ea4c7a6299af44e32761f6" ]; then sh "$f" --image 'ghcr.io/hazemdawahi/lunafold-machine:0.4.0@sha256:e8a884a93fc7376dc3c034441cba4bc48c4a5df82bedd76e0babcf31facdf8ec'; else echo "install.sh: checksum mismatch" >&2; fi; rm -f "$f"
+f=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/hazemdawahi/lunafold/v0.4.0/deploy/install.sh -o "$f" && if [ "$(sha256sum "$f" | cut -d' ' -f1)" = "<sha256 of install.sh>" ]; then sh "$f" --image 'ghcr.io/hazemdawahi/lunafold-machine:0.4.0@sha256:e8a884a93fc7376dc3c034441cba4bc48c4a5df82bedd76e0babcf31facdf8ec'; else echo "install.sh: checksum mismatch" >&2; fi; rm -f "$f"
     Waiting for the machine to come online in
     Lunafold (at most 2 minutes).
   ✓ Own machine updated to

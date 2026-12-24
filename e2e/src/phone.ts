@@ -1,6 +1,7 @@
 // The owner's phone: the HTTP routes the web page uses (files-api.md), with a web session cookie obtained through
 // the real flows (auth.md §2–§7): bootstrap, setup code, passkey registration, sign-in, step-up, app passwords.
 import { createHash, randomBytes } from "node:crypto";
+import type { JoinDoorResponse, JoinRequest } from "../../contracts/ts/src/join.ts";
 import type { ValuesProject, ValuesView, ValuesYes } from "../../contracts/ts/src/values.ts";
 import { HttpError, idempotencyKey, requestJson, type JsonResponse } from "./http.ts";
 import { SoftAuthenticator, type CreationOptionsJSON, type RequestOptionsJSON } from "./webauthn.ts";
@@ -269,6 +270,33 @@ export class Phone {
 
   async spaces(): Promise<Space[]> {
     return (await this.web<{ spaces: Space[] }>("GET", "/v1/spaces")).body.spaces;
+  }
+
+  // ---- A new computer (auth.md §4.7) ----
+
+  /** "Add a computer": the line for the new computer, after a step-up. */
+  async addComputer(): Promise<JoinDoorResponse> {
+    await this.stepUp();
+    return (await this.web<JoinDoorResponse>("POST", "/v1/join-doors", {})).body;
+  }
+
+  /** The cards of the computers that ask to join, as every signed-in page shows them. */
+  async joins(): Promise<JoinRequest[]> {
+    return ((await this.status()).joins as JoinRequest[] | undefined) ?? [];
+  }
+
+  /** The number typed on a card, then "Let it in": the passkey signs the statement that has the number. */
+  async letIn(requestId: string, number: string): Promise<JoinRequest> {
+    const path = `/v1/join-requests/${requestId}/yes`;
+    const { ceremonyId, optionsJSON, statement } = (await this.web<{ ceremonyId: string; optionsJSON: RequestOptionsJSON; statement?: string }>("POST", `${path}/options`, { number })).body;
+    if (createHash("sha256").update(statement ?? "").digest("base64url") !== optionsJSON.challenge) throw new Error("the challenge is not the hash of the statement");
+    return (await this.web<JoinRequest>("POST", path, { ceremonyId, response: this.authenticator.get(optionsJSON, this.origin) })).body;
+  }
+
+  /** "Remove" at a device (DELETE /v1/devices/{id}). */
+  async removeDevice(deviceId: string): Promise<void> {
+    await this.stepUp();
+    await this.web("DELETE", `/v1/devices/${deviceId}`);
   }
 
   /** Where a new session starts that names no device (PUT /v1/mode, D-451). It moves none. */

@@ -116,7 +116,7 @@ describe("the last line of a stop", () => {
   });
 
   it("leaves out the account of a hub that this computer only joined", async () => {
-    const joined = { joined: true, router: { ...HUB, deployedAt: 1 }, bucket: { name: "lunafold-x4t9b2", privateCheckedAt: 1 }, binary: RELEASE } as const;
+    const joined = { joined: { plan: "free", place: "dev" }, router: { ...HUB, deployedAt: 1 }, bucket: { name: "lunafold-x4t9b2", privateCheckedAt: 1 }, binary: RELEASE } as const;
     expect(await line(joined)).toBe(`What exists now: Lunafold's program in ~/.lunafold. ${AWAY}`);
   });
 

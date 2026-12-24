@@ -5,6 +5,7 @@ import { gzipSync } from "node:zlib";
 import { parseOptions } from "../../src/args.ts";
 import { type Ctx, exitWork, pathsFor } from "../../src/context.ts";
 import { DEFAULTS, type FirstLook, type FolderSize } from "../../src/contract.ts";
+import type { ApiError } from "../../src/errors.ts";
 import { dryRunIo } from "../../src/io/dry-run.ts";
 import type { Choice, ExecResult, Io, Key, Prompter, SystemInfo, TextOptions } from "../../src/io/types.ts";
 import { archiveName, archiveUrl, imageReference, type ReleaseDigests } from "../../src/lib/release.ts";
@@ -356,14 +357,13 @@ export class World {
           const size = w.folderSizes.get(folder);
           return size === undefined ? { files: 3, folders: 2, bytes: 4_096, over: false } : size;
         },
-        hub: async (bin, noKey) => {
+        hub: async (bin) => {
           w.looks.push("--hub");
           const host = (w.state().router as { host?: string } | undefined)?.host;
           const token = w.keychain.get("device-token");
           if (host === undefined || (await w.fs.stat(bin)) === null) return null;
-          if (token === undefined) noKey?.();
-          if (token === undefined) return null;
-          return w.router.client(`https://${host}`).status(token).catch(() => null);
+          if (token === undefined) return "no_key";
+          return w.router.client(`https://${host}`).status(token).catch((e: ApiError) => (e.status === 401 ? "refused" : null));
         },
       },
       keys: this.keys(),
@@ -415,6 +415,9 @@ export class World {
             throw new Error("keychain failure");
           }
           w.keychain.set("device-token", token);
+        },
+        joinCheck: async () => {
+          throw new Error("this world has no join (test/join/world.ts)");
         },
         hooksInstall: async () => {
           if (w.hooksFailures > 0) {

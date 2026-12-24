@@ -1,12 +1,15 @@
 import { randomBytes } from "node:crypto";
-import type { Dirent } from "node:fs";
-import { type FileHandle, chmod, cp, link, lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import type { Dirent, Stats } from "node:fs";
+import { type FileHandle, chmod, cp, link, lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, rmdir, stat, statfs, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { FileStat, Fs, LinkStat } from "./types.ts";
 
 const missing = (e: unknown) => (e as NodeJS.ErrnoException).code === "ENOENT";
 /** The file beside `path` that becomes it once it is whole. A run that was killed can leave one (lib/temp.ts). */
 const beside = (path: string) => join(dirname(path), `.${basename(path)}.${randomBytes(6).toString("hex")}.tmp`);
+
+/** The number of a deleted one is given again soon, so the time it was made goes with it; 0 on a disk that keeps none. */
+const idOf = ({ ino, birthtimeMs }: Pick<Stats, "ino" | "birthtimeMs">): string => `${ino}-${Math.trunc(birthtimeMs)}`;
 
 /** fsync(2) of a file or a folder. libuv's fsync is F_FULLFSYNC on macOS: through the drive's cache. */
 async function syncPath(path: string): Promise<void> {
@@ -108,7 +111,7 @@ export function nodeFs(): Fs {
     async stat(path): Promise<FileStat | null> {
       try {
         const s = await stat(path);
-        return { isFile: s.isFile(), isDirectory: s.isDirectory(), mode: s.mode & 0o7777, size: s.size };
+        return { isFile: s.isFile(), isDirectory: s.isDirectory(), mode: s.mode & 0o7777, size: s.size, id: idOf(s) };
       } catch (e) {
         if (missing(e) || (e as NodeJS.ErrnoException).code === "ENOTDIR") return null;
         throw e;
@@ -117,7 +120,7 @@ export function nodeFs(): Fs {
     async lstat(path): Promise<LinkStat | null> {
       try {
         const s = await lstat(path);
-        return { isFile: s.isFile(), isDirectory: s.isDirectory(), isLink: s.isSymbolicLink(), mode: s.mode & 0o7777, size: s.size, uid: s.uid };
+        return { isFile: s.isFile(), isDirectory: s.isDirectory(), isLink: s.isSymbolicLink(), mode: s.mode & 0o7777, size: s.size, uid: s.uid, id: idOf(s) };
       } catch (e) {
         if (missing(e) || (e as NodeJS.ErrnoException).code === "ENOTDIR") return null;
         throw e;
@@ -158,6 +161,14 @@ export function nodeFs(): Fs {
     },
     async copyDir(src, dst) {
       await cp(src, dst, { recursive: true, errorOnExist: false, force: true });
+    },
+    async space(path) {
+      try {
+        const { blocks, bavail, bsize } = await statfs(path);
+        return { total: blocks * bsize, free: bavail * bsize };
+      } catch {
+        return null;
+      }
     },
     async rename(from, to) {
       await rename(from, to);

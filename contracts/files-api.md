@@ -83,6 +83,9 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `POST /v1/enrollment-codes` | admin; for a new server also laptop and web (step-up) (auth.md §3.1; not switched on) | 12 |
 | `POST /v1/enroll` | code | 12 |
 | `POST /v1/adds/{id}/answer`, `DELETE /v1/adds/{id}` (not switched on) | answer: web (a yes: step-up); DELETE owner | 12 |
+| `POST /v1/join-doors` | web (step-up) (auth.md §4.7) | 12 |
+| `POST /v1/join-requests`, `GET /v1/join-requests/{id}`, `POST /v1/join-requests/{id}/again`, `/device`, `/withdraw` | join: a door or a proof; GET: the id; the others: the claim | 12 |
+| `POST /v1/join-requests/{id}/yes/options`, `/yes`, `/deny` | web (yes: the passkey signs it) | 12 |
 | `PUT /v1/devices/{id}/start-key`, `GET /v1/devices/{id}/start-key`, `DELETE /v1/devices/{id}/start-key` | PUT admin; GET owner, laptop; DELETE owner (web: step-up) | power.md §8.5 |
 | `GET /v1/values`, `PUT /v1/values/files` | GET owner, laptop; PUT laptop | values.md §4.3 |
 | `GET /v1/values/mine`, `GET /v1/values/mine/copy` | machine | values.md §6.1 |
@@ -134,7 +137,7 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 | `invalid_path` | 400 | no | path breaks state.md §5 | `{path, rule}` |
 | `unsupported_version` | 400 | no | WS subprotocol or `v` unknown | `{supported: [1]}` |
 | `unauthorized` | 401 | no | missing, invalid, expired or revoked credential | `{reason?: "expired"\|"revoked"\|"missing"}` |
-| `code_invalid` | 401 | no | setup, enrollment or bootstrap code unknown, used or expired | — |
+| `code_invalid` | 401 | no | setup, enrollment or bootstrap code, or a new computer's door, proof or claim, unknown, used or expired | — |
 | `forbidden` | 403 | no | the principal's scope does not allow this (auth.md §12) | `{required?}` |
 | `origin_mismatch` | 403 | no | `Origin` missing or not `LUNAFOLD_ORIGIN` | — |
 | `csrf_required` | 403 | no | cookie request without `Lunafold-Request: 1` | — |
@@ -819,6 +822,15 @@ when it opens.
 | `POST /v1/enroll` | `{ "code", "appVersion" (≤ 64 chars), "os": "darwin"\|"linux", "arch": "arm64"\|"amd64", "claim"?, "hostname"? }` (the last two: auth.md §3.1; not switched on, and a router from before ignores them) | `201 { "deploymentId", "device": Device, "token" }`; for a line `202 { "waiting": true, "word", "retryAfterMs", "expiresAt" }` until the owner has answered; a code for a new server while the router has another → `409 already_exists {name}`; a string that is not a valid code → `401 code_invalid`; a `code` that is not a string or another invalid field → `422 invalid_request`. A machine code while an unrevoked machine device exists re-tokens that device, revokes its other tokens, forgets its start key (power.md §8.2) and its last report (`hardware`, `diskFreeBytes`, its warnings) and closes its open connection with `4401` (one machine device per deployment): the computer that enrolls takes its place, and the one that had it stops for good (modes.md §5.5). Only a code of `device.copied` (auth.md §3, D-403) makes another machine device and leaves the first one as it is |
 | `POST /v1/adds/{id}/answer` (not switched on) | `{ "yes": bool }` (web; a yes: step-up) | `204`; `409 invalid_state {state}` while no server asks; `409 already_resolved`; `410 expired` once the code has ended; a yes while the router has a server → `409 already_exists {name}`; `404 not_found` |
 | `DELETE /v1/adds/{id}` (not switched on) | — | `204`: the add leaves the list and its code ends; a server that was let in stays among the devices; `404 not_found` |
+| `POST /v1/join-doors` | `{}` (web with step-up; auth.md §4.7) | `201 { "code": "ABCD-EFGH", "command": "npx lunafold join <host>/ABCD-EFGH", "expiresAt" }`; an open door before it ends; `409 invalid_state {state: "no_passkey"}` |
+| `POST /v1/join-requests` | `{ "name", "os", "arch", "appVersion", "claimSha256", "numberSha256", "roomBytes"?: int }` and one of `"door"` and `"accountProof"`; `name` in letters, digits, `-` and `_` | `201 { "requestId": "jrq_…", "host", "expiresAt" }`, again for the same body while the request asks; `401 code_invalid` for every door and proof that is not good; then `429 rate_limited` while `joinRequestsOpenMax` are open, `409 invalid_state` with `{state: "no_passkey"}` or `{state: "disk_too_small"}` |
+| `GET /v1/join-requests/{id}` | — (no credential: the id) | `200 { "state": "asks"\|"approved"\|"denied"\|"ended", "expiresAt", "yes"?, "passkeys"? }`, the last two while `approved`, which it stays until the first `hello` of the device: `yes` = `{ "statement", "clientDataJSON", "authenticatorData", "signature" }`, `passkeys` = `[{ "passkeyId", "publicKey" }]` as in `OwnerProof`; `404 not_found` |
+| `POST /v1/join-requests/{id}/again` | `{ "claim", "claimSha256", "numberSha256" }`: the claim before, the hashes of the new number | `200` as for a new request, again for the same body while it asks; `401 code_invalid` for another claim; `409 invalid_state {state}` while the number that it has still counts (`asks`), and when the right number was typed (`approved`), the owner said no (`denied`) or the device is made (`joined`); `410 expired` when the numbers are used up or it is too late; `429 rate_limited` as for a new request, when its time was over |
+| `POST /v1/join-requests/{id}/device` | `{ "claim", "oldTokenSha256"? }`, the second of a device token that this computer still has from before | `201 { "deploymentId", "device": Device, "token": "lfd_…", "space": Space, "place": string\|null, "plan": "free"\|"paid", "madeOn": string, "madeAt": int }`, again for the same claim until the first `hello`; `401 code_invalid`; `409 invalid_state` with `{state: "asks"}`, `{state: "denied"}` or `{state: "wrong_number"}`; `410 expired` |
+| `POST /v1/join-requests/{id}/withdraw` | `{ "claim" }`: the computer stops before it is in | `204`; `401 code_invalid`; `409 invalid_state {state: "joined"}` once the device is made |
+| `POST /v1/join-requests/{id}/yes/options` | `{ "number": "482" }` (web) | `200` as `/v1/auth/login/options`, with `statement`; `409 invalid_state {state}` unless it asks; `410 expired`; `404 not_found` |
+| `POST /v1/join-requests/{id}/yes` | `{ "ceremonyId", "response": AuthenticationResponseJSON }` (web) | `200 JoinRequest` (`approved`); errors as `/v1/auth/login/verify`, and those of its options; `409 invalid_state {state: "asks"}`, and not `401`, when the question is over or the computer shows a new number since |
+| `POST /v1/join-requests/{id}/deny` | `{}` (web; no step-up) | `204`; `409 already_resolved` once the device is made; `404 not_found` |
 
 On a computer, `lunafold machines [--json]` (A3, D-613) lists them with the laptop's device token, from
 `GET /v1/status` and `GET /v1/sessions`. One line for each device that is not removed
@@ -888,7 +900,7 @@ Fly machine through the provider; the runner's SIGTERM handling turns running tu
 [ { "namespace", "headSeq", "trackedFiles", "totalBytes" } ] }, "guards": [GuardConfirmation] (pending),
 "sessions": { "total", "running", "awaitingPermission", "paused", "error" }, "warnings": [Warning], "ownerYes"?: { "at":
 int, "modes": { <agent kind>: [mode id] }, "refusedBy"?: [deviceId] }, "passkeys"?: { "newest": { "name", "createdAt" } |
-null }, "connects"?: [string], "adds"?: [ServerAdd] }`.
+null }, "connects"?: [string], "adds"?: [ServerAdd], "joins"?: [JoinRequest] }`.
 Pushed to viewers as `status.changed`.
 `ownerYes` is there while the owner's yes stands (auth.md §4.5); `refusedBy` names the devices that answered
 `mode_not_allowed` to one of its modes since it was given and took none after: there the two modes are not on.
@@ -905,15 +917,19 @@ deployment's own storage is copied to its bucket (state.md §2.4) and goes when 
 is its size when the move began, so `copiedBytes` can end a little below it. When the bucket refuses later and the own
 storage takes what comes, there is no `move`: `cleanup_failing` says it, with the part `gc` or `move`.
 
-What a person can connect next (not switched on, so both are absent):
+What a person can connect next (`server`, `line` and `adds` are not switched on, so they are absent):
 
-- `connects` says what the router takes on now: `server` while it has none (one that was let in and never said `hello`
+- `connects` says what the router takes on now: `computer` while it has a passkey, which lets a new computer in (auth.md
+  §4.7); `server` while it has none (one that was let in and never said `hello`
   counts as in auth.md §3.1), and beside it `line` while it can offer the line to paste, which needs
   `LUNAFOLD_INSTALL_SHA256` and `LUNAFOLD_MACHINE_IMAGE` (config.md §4) and a release version. An empty list: nothing. No
   list: a router from before. A reader skips a word that it does not know.
 - `adds`, the newest first, are the new servers that are not there yet: `ServerAdd` = `{ "addId", "via":
   "ssh"|"line", "state": "waiting"|"asks"|"stopped", "name": string|null, "address"?, "by"?: deviceId, "word"?,
   "createdAt", "expiresAt" }` (auth.md §3.1).
+- `joins`, the newest first, are the computers that ask to join: `JoinRequest` = `{ "requestId": "jrq_…", "via":
+  "account"|"line", "state": "asks"|"approved"|"joined"|"wrong_number", "name", "os", "arch", "wrongNumbers"?: int,
+  "lineUsedTwice"?: true, "deviceId"?, "createdAt", "expiresAt" }` (auth.md §4.7). Absent when there is none.
 
 ### 14.2 Health
 
@@ -1008,6 +1024,14 @@ Error bodies are `common.json` `ErrorResponse`; `{}` bodies are `common.json` `E
 | `POST /v1/enrollment-codes` | `CreateEnrollmentCodeRequest` | `EnrollmentCodeResponse` |
 | `POST /v1/enroll` | `EnrollRequest` | `EnrollResponse`, `EnrollWaitingResponse` (`202`) |
 | `POST /v1/adds/{id}/answer` | `AnswerAddRequest` | — |
+| `POST /v1/join-doors` | — | `JoinDoorResponse` |
+| `POST /v1/join-requests` | `CreateJoinRequest` | `JoinOpenResponse` |
+| `GET /v1/join-requests/{id}` | — | `JoinWaitResponse` |
+| `POST /v1/join-requests/{id}/again` | `JoinAgainRequest` | `JoinOpenResponse` |
+| `POST /v1/join-requests/{id}/device` | `JoinDeviceRequest` | `JoinDeviceResponse` |
+| `POST /v1/join-requests/{id}/withdraw` | `JoinWithdrawRequest` | — |
+| `POST /v1/join-requests/{id}/yes/options` | `JoinYesOptionsRequest` | `LoginOptionsResponse` |
+| `POST /v1/join-requests/{id}/yes` | `LoginVerifyRequest` | `JoinRequest` |
 | `PUT`, `GET /v1/devices/{id}/start-key` | `power.json` `StartKeyRequest` (PUT) | `power.json` `StartKeyStatus` |
 | `GET /v1/machine`, `POST /v1/machine/start` | — / `{}` | `MachineStatus` |
 | `GET /v1/machine/sizes` | — | `MachineSizesResponse` |

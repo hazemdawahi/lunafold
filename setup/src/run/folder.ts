@@ -24,10 +24,10 @@ export interface Chosen {
 }
 
 /** `dir` itself or in it. */
-const within = (dir: string, path: string): boolean => path === dir || path.startsWith(dir.endsWith(sep) ? dir : `${dir}${sep}`);
+export const within = (dir: string, path: string): boolean => path === dir || path.startsWith(dir.endsWith(sep) ? dir : `${dir}${sep}`);
 
 /** A path as a person writes it: `~` is home, and one that is not absolute starts where he is. */
-const absolute = ({ io: { sys } }: Ctx, path: string): string => resolve(sys.cwd, /^~(?=\/|$)/.test(path) ? join(sys.home, path.slice(1)) : path);
+export const absolute = ({ io: { sys } }: Ctx, path: string): string => resolve(sys.cwd, /^~(?=\/|$)/.test(path) ? join(sys.home, path.slice(1)) : path);
 
 const ask = (ctx: Ctx, folder?: string): Promise<FirstLook | null> =>
   ctx.io.look.first(ctx.paths.bin, { cwd: ctx.io.sys.cwd, ...(folder === undefined ? {} : { folder }) });
@@ -43,11 +43,15 @@ const PERSONAL =
   /^(?:documents|desktop|downloads|pictures|music|movies|videos|public|(?:dropbox|onedrive|google drive|my drive|nextcloud|owncloud|sync|mega|pclouddrive|insync|proton drive|box)(?: .*)?)$/i;
 
 /** What setup can say of a folder by itself: not where its links lead, what its disk can or how a desktop calls its folders. */
-async function refusalOf({ io }: Ctx, path: string): Promise<FolderRefusal | null> {
-  const { home, env, platform } = io.sys;
-  const it = await io.fs.stat(path);
+async function refusalOf(ctx: Ctx, path: string): Promise<FolderRefusal | null> {
+  const it = await ctx.io.fs.stat(path);
   if (it === null) return "missing";
-  if (!it.isDirectory) return "not_a_folder";
+  return it.isDirectory ? neverLinked(ctx, path) : "not_a_folder";
+}
+
+/** The part of it that the path alone says, also of a folder that is not there yet. */
+export function neverLinked({ io }: Ctx, path: string): FolderRefusal | null {
+  const { home, env, platform } = io.sys;
   if (within(path, home)) return "home";
   const settings = AGENT_PROFILES.flatMap(({ home: { dirEnv } }) => (dirEnv && env[dirEnv]) || []);
   if (settings.some((dir) => within(dir, path) || within(path, dir))) return "agent_settings";
@@ -72,7 +76,7 @@ const NAME_IT = "name the folder you want: `npx lunafold init --folder <path>`";
 const BILLS = "Cloudflare's storage is free up to 10 GB, then it bills by the gigabyte.";
 
 /** Why a folder that was named is not linked. */
-function refusal({ io: { sys } }: Ctx, look: FirstLook): Problem {
+export function refusal({ io: { sys } }: Ctx, look: { refused?: FirstLook["refused"] }): Problem {
   const { path, why } = look.refused ?? { path: "", why: "missing" };
   const it = tilde(sys.home, path);
   switch (why) {
@@ -117,13 +121,22 @@ const stop = (code: string, { what, why, fix }: Problem): SetupError =>
   new SetupError(code, what, fix ?? NAME_IT, why === undefined ? {} : { why });
 
 /** iCloud Drive syncs the same files and can take them off the disk. A check that fails counts as no. */
-async function inICloud({ io }: Ctx, path: string): Promise<boolean> {
+export async function inICloud({ io }: Ctx, path: string): Promise<boolean> {
   if (io.sys.platform !== "darwin") return false;
   return within(join(io.sys.home, "Library", "Mobile Documents"), path) || io.icloud.holds(path).catch(() => false);
 }
 
 /** `f` is heard: somebody can press it, and the hub is not one that already has a workspace (`--recover`). */
 const canChange = ({ io, opts }: Ctx): boolean => io.prompt.interactive && !opts.recover;
+
+/** Why setup itself does not take a folder there. */
+export const cloudMoves = ({ io }: Ctx, path: string): string => `${tilde(io.sys.home, path)} is in iCloud Drive, which moves files off this Mac.`;
+
+/** One more line about a folder that the person named. */
+export async function sayICloud(ctx: Ctx, path: string): Promise<void> {
+  if (!(await inICloud(ctx, path))) return;
+  ctx.io.out.info(`${tilde(ctx.io.sys.home, path)} is in iCloud Drive too. To save space, iCloud can take its files off this Mac until you open them.`);
+}
 
 /** Stands behind a line while another folder can still be named. */
 const another = (ctx: Ctx): string => (canChange(ctx) ? " Another\u00a0folder?\u00a0Press\u00a0f" : "");
@@ -132,15 +145,14 @@ const another = (ctx: Ctx): string => (canChange(ctx) ? " Another\u00a0folder?\u
  * "Your folder: ~/dev, 12 projects, this one too.": which one, and why when the person is not in it. A number that is not
  * whole is not said. `inCloud`: the better one that was left out, because it is in iCloud Drive.
  */
-async function lineOf({ io }: Ctx, look: FirstLook | null, folder: LookFolder, inCloud?: string): Promise<string> {
+async function lineOf(ctx: Ctx, look: FirstLook | null, folder: LookFolder, inCloud?: string): Promise<string> {
+  const { io } = ctx;
   const { path, why, projects, lastProject } = folder;
   const it = `Your folder: ${tilde(io.sys.home, path)}`;
   const known = look?.complete === true && projects > 0;
   const all = known ? `${it}, ${projects} project${projects === 1 ? "" : "s"}` : it;
   const made = why === "new" && (await io.fs.stat(path)) === null ? `${it}, a new folder` : it;
-  if (inCloud !== undefined) {
-    return `${why === "new" ? made : all}. ${tilde(io.sys.home, inCloud)} is in iCloud Drive, which moves files off this Mac.`;
-  }
+  if (inCloud !== undefined) return `${why === "new" ? made : all}. ${cloudMoves(ctx, inCloud)}`;
   switch (why) {
     case "named":
     case "here":
@@ -161,12 +173,8 @@ const chosen = ({ path, why, lastProject }: LookFolder, smaller: Chosen | null =
 
 /** Links a folder that the person named, with one more line when it is in iCloud Drive. */
 async function linkNamed(ctx: Ctx, look: FirstLook, folder: LookFolder): Promise<Chosen> {
-  const { io } = ctx;
-  io.out.success(`${await lineOf(ctx, look, folder)}${another(ctx)}`);
-  if (await inICloud(ctx, folder.path)) {
-    const it = tilde(io.sys.home, folder.path);
-    io.out.info(`${it} is in iCloud Drive too. To save space, iCloud can take its files off this Mac until you open them.`);
-  }
+  ctx.io.out.success(`${await lineOf(ctx, look, folder)}${another(ctx)}`);
+  await sayICloud(ctx, folder.path);
   return chosen(folder);
 }
 

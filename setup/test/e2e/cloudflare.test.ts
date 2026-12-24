@@ -2,7 +2,7 @@
 // is or is not in it, its storage and its address, and what a run that was cut leaves behind. It asks no question. The
 // program behind the sign-in is tested as a real process in unit/wrangler.test.ts.
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { HAS } from "../../src/commands.ts";
 import { SIGN_IN_PERMISSIONS } from "../../src/constants.ts";
 import { type Ctx, persist } from "../../src/context.ts";
@@ -94,7 +94,7 @@ async function signIn(w: World, args: string[] = [], record: Partial<SetupState>
   return ctx;
 }
 
-afterEach(() => {
+beforeEach(() => {
   HAS.join = false;
 });
 

@@ -174,13 +174,23 @@ func (e *engine) relist(ctx context.Context, initial bool) error {
 		}
 		items = append(items, applyItem{seq: en.Version, path: en.Path, op: op, entry: en, writer: en.DeviceID, initial: initial})
 	}
-	if !initial {
-		for p, r := range e.recs {
-			if r.remote() && !seen[p] {
-				// The index does not say who deleted it: an unknown device counts as a machine.
-				items = append(items, applyItem{seq: asOf, path: p, op: contract.OpDelete, writer: contract.IDPrefixDevice})
-			}
+	// In a first copy that was cut too: what it wrote is recorded, what it could not write yet waits, and the hub may have
+	// neither any more.
+	for p, r := range e.recs {
+		if r.remote() && !seen[p] {
+			// The index does not say who deleted it: an unknown device counts as a machine.
+			items = append(items, applyItem{seq: asOf, path: p, op: contract.OpDelete, writer: contract.IDPrefixDevice})
 		}
+	}
+	for p, it := range e.deferred {
+		if it.op != contract.OpDelete && !seen[p] {
+			delete(e.deferred, p)
+			delete(e.noSpace, p)
+		}
+	}
+	if initial {
+		e.showCopy(items)
+		defer e.showCopy(nil)
 	}
 	if err := e.applyItems(ctx, items); err != nil {
 		return err
@@ -613,6 +623,8 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
 		}
 		if j != nil {
 			jobs = append(jobs, j)
+		} else {
+			e.arrived(1)
 		}
 	}
 	jobs, unread, err := e.preload(ctx, phase, jobs)
@@ -1206,21 +1218,22 @@ func (e *engine) gitdirInside(p string, data []byte) bool {
 func (e *engine) runJobs(ctx context.Context, jobs []*dlJob) {
 	sem := make(chan struct{}, e.s.opts.UploadConcurrency)
 	var wg gosync.WaitGroup
-	run := func(unit func()) {
+	run := func(files int, unit func()) {
 		sem <- struct{}{}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
 			unit()
+			e.arrived(files)
 		}()
 	}
 	groups, single := e.batchJobs(jobs)
 	for _, g := range groups {
-		run(func() { e.downloadGroup(ctx, g) })
+		run(len(g), func() { e.downloadGroup(ctx, g) })
 	}
 	for _, j := range single {
-		run(func() { j.st, j.err = e.download(ctx, j) })
+		run(1, func() { j.st, j.err = e.download(ctx, j) })
 	}
 	wg.Wait()
 }

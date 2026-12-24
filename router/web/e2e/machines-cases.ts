@@ -874,8 +874,8 @@ export async function connectSheet(page: Page, mock: MockClient, browserName: st
   await row.getByRole("link").click();
   const sheet = page.getByRole("dialog", { name: "Connect a machine" });
   await settled(sheet);
-  const host = new URL(page.url()).host;
-  const commands = { "Add a computer": `npx lunafold join ${host}`, "Add a server": "npx lunafold add user@server" };
+  const { spaces } = (await (await page.request.get("/v1/status")).json()) as { spaces: Array<{ name: string }> };
+  const commands = { "Add a computer": `npx lunafold join ${spaces[0]!.name}`, "Add a server": "npx lunafold add user@server" };
   for (const [title, command] of Object.entries(commands)) {
     const line = sheet.getByRole("group", { name: `${title}: command` });
     await expect(line).toHaveText(command);
@@ -892,7 +892,7 @@ export async function connectSheet(page: Page, mock: MockClient, browserName: st
   // It connects while the sheet is open.
   overlay.hub((router) => ({ connects: ["computer", "server"], devices: [...(router.devices as Array<Record<string, unknown>>), { ...(router.devices as Array<Record<string, unknown>>)[0], deviceId: "dev_new", name: "Mac mini", primary: false, presence: "online" }] }));
   await mock.patchDevice("laptop", { lastSeenAt: Date.now() });
-  await expect(sheet.locator('[data-slot="connect-state"]')).toContainText("Mac mini is connected.");
+  await expect(sheet.locator('[data-slot="connect-state"]')).toContainText("Mac mini is in. Your folder is on its way.");
   await sheet.getByRole("link", { name: "Open" }).click();
   await expect(sheet).toHaveCount(0);
   await expect(page.locator('[data-slot="machine-page"] h1')).toHaveText("Mac mini");

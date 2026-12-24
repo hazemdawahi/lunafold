@@ -160,13 +160,18 @@ func TestFirstLookHub(t *testing.T) {
 		t.Errorf("exit %d, %s, %s", code, out, errOut)
 	}
 	answer, status = `{"error":{"code":"unauthorized","message":"no","retryable":false}}`, http.StatusUnauthorized
+	if code, out, errOut := r.run(t, "", "first-look", "--hub"); code != exitSignedOut || out != "" || errOut != "" {
+		t.Errorf("the hub refuses this computer: exit %d, %q, %q", code, out, errOut)
+	}
+	answer, status = `{"error":{"code":"forbidden","message":"no","retryable":false}}`, http.StatusForbidden
 	if code, out, errOut := r.run(t, "", "first-look", "--hub"); code != exitError || out != "" || errOut == "" {
-		t.Errorf("the hub refuses: exit %d, %q, %q", code, out, errOut)
+		t.Errorf("another error of the hub: exit %d, %q, %q", code, out, errOut)
 	}
 	if err := r.secrets.Delete(t.Context(), contract.KeychainDeviceToken); err != nil {
 		t.Fatal(err)
 	}
-	if code, out, _ := r.run(t, "", "first-look", "--hub"); code != exitNoToken || out != "" {
+	// Not the hub's no: a computer that only cannot read its key would join a second time.
+	if code, out, _ := r.run(t, "", "first-look", "--hub"); code != exitNoToken || exitNoToken == exitSignedOut || out != "" {
 		t.Errorf("without a token: exit %d, %q", code, out)
 	}
 }

@@ -82,6 +82,7 @@ type sessRec struct {
 }
 
 type persisted struct {
+	Device   string              `json:"device,omitempty"` // whose state this is (anothers)
 	Applied  int64               `json:"applied"`
 	LastSeq  int64               `json:"lastSeq"` // seq of this device's last commit in the namespace
 	Files    map[string]*fileRec `json:"files"`

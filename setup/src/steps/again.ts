@@ -55,7 +55,8 @@ export function older(a: string | undefined, b: string | undefined): boolean {
 /** A package that is older than what is here stops before it changes anything: npx can start an old copy from its cache. */
 export async function olderPackage(ctx: Ctx): Promise<void> {
   const { io, paths, pkg, state } = ctx;
-  const status = state.bootstrap !== undefined && (await io.fs.stat(paths.bin)) !== null ? await io.look.hub(paths.bin) : null;
+  const said = state.bootstrap !== undefined && (await io.fs.stat(paths.bin)) !== null ? await io.look.hub(paths.bin) : null;
+  const status = typeof said === "string" ? null : said;
   const [here] = [state.binary?.version, state.router?.deployedVersion, status?.routerVersion].filter((v) => older(pkg.version, v)).sort((a, b) => (older(a, b) ? 1 : -1));
   if (here === undefined) return;
   throw new SetupError("package_older", `This is Lunafold ${pkg.version}, and ${here} is set up here.`, "`npx lunafold@latest init`", { changedNothing: true });
@@ -65,17 +66,21 @@ export async function olderPackage(ctx: Ctx): Promise<void> {
 
 const TAKE_BACK = "`npx lunafold --recover` takes the hub back. Every other device then has to be connected again.";
 
-/** The hub answers, but not to this computer's token. */
-export const hubRefuses = ({ io }: Ctx, changedNothing: boolean): SetupError =>
-  new SetupError("hub_refuses", `Your hub does not know ${platformOf(io).thisComputer} any more.`, TAKE_BACK, {
+/** The hub answers, but not to this computer's token. A computer that joined asks again; the one that made the hub takes it back. */
+export const hubRefuses = ({ io, state }: Ctx, changedNothing: boolean): SetupError =>
+  new SetupError("hub_refuses", `Your hub does not know ${platformOf(io).thisComputer} any more.`, state.joined === undefined ? TAKE_BACK : "join it again: `npx lunafold join`", {
     why: "it was removed on another device, or another computer took the hub back.",
     changedNothing,
   });
 
+/** Off this computer first: `join` never takes a key that is only locked for one that is gone. */
+const JOIN_ANEW = "take Lunafold off this computer, then join again: `npx lunafold uninstall`";
+
 /** This computer's token is not there, or a locked Keychain does not give it. */
-const keyGone = ({ io }: Ctx, changedNothing: boolean): SetupError => {
+export const keyGone = ({ io, state }: Ctx, changedNothing: boolean): SetupError => {
   const { os, thisComputer } = platformOf(io);
-  return new SetupError("key_gone", `The key of ${thisComputer} for your hub cannot be read.`, os === "darwin" ? `${AT_IT}\nIf it says the same there: ${TAKE_BACK}` : TAKE_BACK, {
+  const back = state.joined === undefined ? TAKE_BACK : JOIN_ANEW;
+  return new SetupError("key_gone", `The key of ${thisComputer} for your hub cannot be read.`, os === "darwin" ? `${AT_IT}\nIf it says the same there: ${back}` : back, {
     why: os === "darwin" ? "it was deleted, or the Keychain is locked, as it is over SSH." : "it was deleted.",
     changedNothing,
   });
@@ -87,9 +92,9 @@ async function asked(ctx: Ctx, changedNothing: boolean): Promise<DeploymentStatu
   const wait = io.out.wait("Asking your hub");
   try {
     for (let n = 1; ; n++) {
-      const status = await io.look.hub(paths.bin, () => {
-        throw keyGone(ctx, changedNothing);
-      });
+      const status = await io.look.hub(paths.bin);
+      if (status === "no_key") throw keyGone(ctx, changedNothing);
+      if (status === "refused") throw hubRefuses(ctx, changedNothing);
       if (status !== null) return status;
       const answers = await routerFor(ctx).health();
       // Twice: the network may have come back between the two questions.

@@ -29,12 +29,14 @@ export interface LaptopOptions {
   caFile: string;
   boot: BootstrapResult;
   deviceName: string;
+  /** Its linked folder, below its home folder; by default one beside it. null: setup makes one (NewComputer). */
+  folder?: string | null;
 }
 
 export class Laptop {
   readonly o: LaptopOptions;
   readonly home: string;
-  readonly spacePath: string;
+  spacePath: string;
   readonly claudeConfigDir: string;
   readonly tmpDir: string;
   readonly secretsDir: string;
@@ -45,7 +47,7 @@ export class Laptop {
   constructor(o: LaptopOptions) {
     this.o = o;
     this.home = join(o.dir, "h");
-    this.spacePath = join(o.dir, "space");
+    this.spacePath = typeof o.folder === "string" ? join(this.home, o.folder) : join(o.dir, "space");
     this.claudeConfigDir = join(this.home, ".claude");
     this.tmpDir = join(o.dir, "t");
     this.secretsDir = join(o.dir, "k");
@@ -53,11 +55,17 @@ export class Laptop {
     if (Buffer.byteLength(this.socketPath) > MAX_SOCKET_PATH) {
       throw new Error(`control socket path is ${Buffer.byteLength(this.socketPath)} bytes (macOS max ${MAX_SOCKET_PATH}): use a shorter LUNAFOLD_E2E_STATE_DIR`);
     }
-    for (const d of [this.home, this.spacePath, this.claudeConfigDir, this.tmpDir]) mkdirSync(d, { recursive: true, mode: 0o700 });
+    for (const d of [this.home, this.claudeConfigDir, this.tmpDir]) mkdirSync(d, { recursive: true, mode: 0o700 });
+    if (o.folder !== null) mkdirSync(this.spacePath, { recursive: true, mode: 0o700 });
     mkdirSync(this.secretsDir, { recursive: true, mode: 0o700 });
     // The owner uses Claude on his own computer: the stand-in is signed in there (fake-claude-auth.sh).
     writeFileSync(join(this.claudeConfigDir, ".credentials.json"), `{"fake":"${LAPTOP_LOGIN}","loginExpiresAt":"2099-12-31T00:00:00.000Z"}\n`, { mode: 0o600 });
     this.control = new ControlClient(this.socketPath);
+  }
+
+  /** The program that runs in the background. */
+  protected get program(): string {
+    return this.o.binaries.lunafold;
   }
 
   /** The daemon's whole environment: nothing from the harness's own environment leaks in. */
@@ -137,14 +145,19 @@ export class Laptop {
   }
 
   async start(): Promise<void> {
+    this.launch();
+    await this.waitConnected();
+  }
+
+  /** Starts the daemon and waits for nothing. */
+  launch(): void {
     this.daemon = new ManagedProcess("daemon", {
-      command: this.o.binaries.lunafold,
+      command: this.program,
       args: ["daemon"],
       env: this.env(),
       cwd: this.home,
       logFile: this.o.logFile,
     });
-    await this.waitConnected();
   }
 
   async waitConnected(timeoutMs = 60_000): Promise<DaemonStatus> {

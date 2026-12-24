@@ -330,7 +330,9 @@ device, which means neither (files-api.md §10.3).
 `{ "sync": { "state": SyncState (config.md §3), "namespaces": [ { "namespace", "appliedSeq": int, "pendingUploads": int,
 "pendingDownloads": int, "lastError": ErrorBody|null } ], "guards": [LocalGuard] }, "agents": [AgentAuthStatus],
 "diskFreeBytes": int|null, "uptimeS": int, "warnings": [Warning] }`. `warnings` are the device's current warnings
-(files-api.md §3.2 codes, §4 shape); `GET /v1/status` shows them.
+(files-api.md §3.2 codes, §4 shape); `GET /v1/status` shows them. While a device makes its first copy of a space, as a
+computer that just joined does, its state is `syncing`, `pendingDownloads` counts the files still to come, and
+`lastError` says nothing of the time before the router answered.
 
 `"hardware"?: Hardware` is what the device is made of, computers too (D-610).
 
@@ -378,7 +380,9 @@ here, the commands of its sessions that run on the device or ended there lately,
 ### 7.7 PathProfile
 
 `{ "home": string, "spaces": {spaceId: absolute path}, "tmpRoot": string (Claude temp root, e.g. "/private/tmp/claude-501"),
-"claudeConfigDir": string, "uid": int }` (state.md §15).
+"claudeConfigDir": string, "uid": int }` (state.md §15). The router keeps the one of a laptop's newest `hello`. From the
+primary laptop's `home` and `spaces` it tells a new computer where the folder goes, below its home folder (auth.md
+§4.7).
 
 ## 8. Session events
 

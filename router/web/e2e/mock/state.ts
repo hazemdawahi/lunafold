@@ -59,7 +59,7 @@ export interface WebSessionRec {
 }
 
 export interface Ceremony {
-  kind: "register" | "login";
+  kind: "register" | "login" | "join";
   challenge: string;
   stepUp: boolean;
   /** The text the passkey signs for the owner's yes (auth.md §4.5). */

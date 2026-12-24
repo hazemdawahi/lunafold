@@ -530,7 +530,7 @@ describe("uninstall on Linux", () => {
 
   it("a computer that only joined says that the hub stays", async () => {
     const ctx = await pc.background();
-    Object.assign(ctx.state, { joined: true, router: { workerName: "lunafold-ab12cd", host: "h", customDomain: false }, bucket: { name: "b" } });
+    Object.assign(ctx.state, { joined: { plan: "free", place: "dev" }, router: { workerName: "lunafold-ab12cd", host: "h", customDomain: false }, bucket: { name: "b" } });
     pc.w.fs.writeSync(ctx.paths.state, JSON.stringify(ctx.state));
     pc.said();
     await pc.uninstall();

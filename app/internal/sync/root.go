@@ -81,6 +81,7 @@ func (e *engine) ensureRoot() error {
 			}
 		}
 	}
+	e.newDevice()
 	if e.rootIssue == "empty" {
 		names, err := readDirNames(e.fs.fd)
 		if err != nil || len(names) == 0 {
@@ -94,6 +95,37 @@ func (e *engine) ensureRoot() error {
 		return e.ensureRoot() // what is on the drive may be older than its records: that is asked when the root is opened
 	}
 	return nil
+}
+
+// newDevice looks whose records these are, once the hub said who this device is. A computer that was removed and joined again is
+// a new one: what went from its folder in between is no delete and is fetched again, what changed there is an edit of the
+// recorded version, and the deletes that the hub held for the one before are none of its own (state.md §9, D-723).
+func (e *engine) newDevice() {
+	if !e.s.id.known() || e.meta.Device == e.deviceID() {
+		return
+	}
+	id, own := e.deviceID(), false
+	if e.meta.Device == "" { // from before D-723: what the device wrote tells
+		for _, r := range e.recs {
+			own = own || r.Writer == id
+		}
+	}
+	e.meta.Device, e.metaDirty = id, true
+	if own {
+		return
+	}
+	for p, r := range e.recs {
+		if !r.observed() || !r.remote() || e.away(p, r.Local) {
+			continue
+		}
+		if st, err := e.lstatPath(p); err == nil && st.Kind != r.Local.Kind && !e.packedAway(p) {
+			e.fetchAgain(p)
+		}
+	}
+	e.meta.HadFiles, e.meta.Guards, e.fullDue = false, nil, true
+	if e.rootIssue == "empty" {
+		e.rootIssue = ""
+	}
 }
 
 // volume is a filesystem mounted below the space root: its mount point relative to the root,

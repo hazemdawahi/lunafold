@@ -47,6 +47,8 @@ export interface Session {
   laptopToken?: string;
   machineToken?: string;
   enrollment?: { code: string; expiresAt: number };
+  /** No secret: how the person goes on after Ctrl-C, where it is not init's way. A sentence without its full stop. */
+  goOn?: string;
 }
 
 export interface Paths {

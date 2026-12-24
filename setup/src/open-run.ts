@@ -4,7 +4,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Options } from "./args.ts";
-import { type Ctx, exitWork, pathsFor } from "./context.ts";
+import { type Ctx, exitWork, pathsFor, type Session } from "./context.ts";
 import { DEFAULTS } from "./contract.ts";
 import { report, SetupError } from "./errors.ts";
 import { dryRunIo } from "./io/dry-run.ts";
@@ -55,6 +55,7 @@ export async function openRun(opts: Options, deps: MainDeps): Promise<Ctx> {
   const exit = exitWork();
   exit.add(() => io.keys.close());
   exit.add(() => io.exec.stopAll());
+  const session: Session = {};
   let ctx: Ctx | undefined;
   if (deps.installSignalHandlers) {
     onSignals({
@@ -78,7 +79,7 @@ export async function openRun(opts: Options, deps: MainDeps): Promise<Ctx> {
     opts,
     pkg: { root, version, digests },
     paths,
-    session: {},
+    session,
     state,
     dryRun: opts.dryRun,
     exit,
@@ -92,6 +93,12 @@ const atMargin = (text: string): string => (text === "" ? "" : `${lay(lookOf(pro
 /** What stands last when a run ends before its end. `uninstall` and `init --adapter` say themselves what they did. */
 function lastLine(ctx: Ctx, after: "stop" | "cut"): string {
   if (ctx.opts.command === "init" && !ctx.opts.adapter) return whatExists(ctx, after);
+  if (ctx.opts.command === "join") {
+    // A stop of `join` that made nothing says so itself, or its fix is all there is to say.
+    if (after === "stop") return ctx.made !== undefined && ctx.made.size > 0 ? whatExists(ctx, after) : "";
+    const there = whatExists(ctx, after);
+    return there === NOTHING && ctx.session.goOn !== undefined ? `${NOTHING} ${ctx.session.goOn}.` : there;
+  }
   return after === "cut" ? "Run the same command again to go on." : "";
 }
 

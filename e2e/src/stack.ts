@@ -9,6 +9,7 @@ import { Laptop, Runner } from "./instances.ts";
 import { harnessEnv, newRunDir, port, type HarnessEnv } from "./paths.ts";
 import { newBootstrapToken, Phone, type BootstrapResult, type Device, type Space } from "./phone.ts";
 import { liveProcesses, type SpawnSpec } from "./proc.ts";
+import { NewComputer } from "./new-computer.ts";
 import { LocalProviderServer } from "./provider-server.ts";
 import { startRouter, type RouterInstance } from "./router.ts";
 import { writeStubs, type Stubs } from "./stubs.ts";
@@ -42,6 +43,8 @@ export interface StackOptions {
    */
   laptopRouterUrl?: string;
   runnerRouterUrl?: string;
+  /** The laptop's linked folder, below its home folder (`Laptop`'s `folder`). */
+  laptopFolder?: string;
   /** Extra router vars, e.g. the documented LUNAFOLD_WEBDAV_PUT_MAX_BYTES override (config.md §4). */
   routerVars?: Record<string, string>;
 }
@@ -120,6 +123,20 @@ export class Stack {
     await l.storeToken(made.token);
     await l.start();
     return l;
+  }
+
+  /**
+   * A computer that Lunafold has never seen: a home folder with a signed-in stand-in `claude`, and no config, key or
+   * linked folder. `npx lunafold join` runs on it (NewComputer.join). `hostname` is what it calls itself.
+   */
+  newComputer(hostname: string): NewComputer {
+    const first = this.laptop;
+    if (first === null) throw new Error("the stack has no laptop that made the hub");
+    const n = this.moreLaptops.length + 2;
+    const o = { ...first.o, dir: join(this.runDir, `l${n}`), logFile: join(this.logsDir, `daemon-${n}.log`), deviceName: hostname, folder: null };
+    const c = new NewComputer(o, { router: this.router, workspace: this.space.name, madeOn: LAPTOP_NAME, logFile: join(this.logsDir, `join-${n}.log`) });
+    this.moreLaptops.push(c);
+    return c;
   }
 
   /** Tears everything down; keeps the run directory when a test failed or LUNAFOLD_E2E_KEEP=1. */
@@ -229,6 +246,7 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
         caFile: s.certs.caCertPath,
         boot: s.boot,
         deviceName: LAPTOP_NAME,
+        ...(o.laptopFolder === undefined ? {} : { folder: o.laptopFolder }),
       });
       s.laptop.writeConfig();
       await s.laptop.storeToken(s.boot.laptop.token);

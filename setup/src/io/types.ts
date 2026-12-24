@@ -11,9 +11,11 @@ import type {
   EnrollmentCodeResponse,
   FirstLook,
   FolderSize,
+  JoinYes,
   MachineProvider,
   MachineProviderSetup,
   MachineStatus,
+  OwnerPasskey,
   Passkey,
   Plan,
   SetupCodeResponse,
@@ -77,6 +79,8 @@ export interface FileStat {
   isDirectory: boolean;
   mode: number;
   size: number;
+  /** Which one it is: another that takes its place has another. */
+  id: string;
 }
 /** What `path` itself is: a link is not followed. */
 export interface LinkStat extends FileStat {
@@ -110,6 +114,8 @@ export interface Fs {
   /** A fresh directory `<prefix>XXXXXX`, mode 0700. */
   mkdtemp(prefix: string): Promise<string>;
   copyDir(src: string, dst: string): Promise<void>;
+  /** The disk that holds `path`, in bytes; `free`: what this user may still write. null: it does not say. */
+  space(path: string): Promise<{ total: number; free: number } | null>;
   /** rename(2): atomic; fails when `to` is a directory that is not empty. */
   rename(from: string, to: string): Promise<void>;
   /** fsync(2) of a directory: the renames into and out of it are on disk. */
@@ -295,6 +301,8 @@ export interface FlyCtl {
 export interface RouterClient {
   /** true when `GET /v1/health` answers 200 `{ok: true}`. */
   health(): Promise<boolean>;
+  /** The router's own time in ms: the `Date` of that answer. An `ApiError` where no router answers. */
+  clock(): Promise<number>;
   /** `GET /v1/health` with the admin token: the router's `version` (files-api.md §14.2), null when it reports none. */
   version(admin: string): Promise<string | null>;
   bootstrap(bootstrapToken: string, req: BootstrapRequest): Promise<BootstrapResponse>;
@@ -323,10 +331,35 @@ export interface RouterClient {
 
 // ---- local tools --------------------------------------------------------------------------------------------------
 
+/** What a new computer knows of its request, and the hub's answer to it. It holds the claim: it travels on stdin alone. */
+export interface JoinCheck {
+  yes: JoinYes;
+  passkeys: OwnerPasskey[];
+  /** As the hub named it, without a port. */
+  host: string;
+  requestId: string;
+  claim: string;
+  name: string;
+  number: string;
+  /** The hub's time in ms: a new computer's clock can be wrong. */
+  now: number;
+}
+
+export interface JoinChecked {
+  result: "ok" | "wrong_number" | "false";
+  /** With "ok", when this computer has a device token from before: the hub takes that device away with the yes. */
+  oldTokenSha256?: string;
+}
+
 /** The installed `lunafold` binary (A3's CLI). */
 export interface LunafoldCli {
   /** `lunafold keychain set device-token`, token on stdin. */
   keychainSetDeviceToken(bin: string, token: string): Promise<void>;
+  /**
+   * `lunafold join-check` with `yes` as JSON on stdin (auth.md §4.7): whether the owner signed for this computer and for
+   * the number on its screen. After "ok" the program trusts the passkeys that came with it, until a new token is kept.
+   */
+  joinCheck(bin: string, yes: JoinCheck): Promise<JoinChecked>;
   hooksInstall(bin: string): Promise<void>;
   hooksUninstall(bin: string): Promise<void>;
   /**
@@ -349,10 +382,10 @@ export interface Look {
   /** `first-look --size <dir> --max-bytes <n>` */
   size(bin: string, folder: string, maxBytes: number): Promise<FolderSize | null>;
   /**
-   * `first-look --hub`: `GET /v1/status` with the token this computer keeps, for a run that no longer holds it. `noKey` is
-   * called when that token is not there or cannot be read.
+   * `first-look --hub`: `GET /v1/status` with the token this computer keeps, for a run that no longer holds it. `refused`:
+   * the hub does not take that token any more, so this computer may join again. `no_key`: it is not there or cannot be read.
    */
-  hub(bin: string, noKey?: () => void): Promise<DeploymentStatus | null>;
+  hub(bin: string): Promise<DeploymentStatus | "refused" | "no_key" | null>;
 }
 
 /**

@@ -1,10 +1,11 @@
 import { useEffect, useMemo } from "react";
-import { D, type DeploymentStatus, type Entry, type GuardConfirmation, type PendingElicitation, type PendingPermission, type SessionDetail, type SessionRequest, type SessionSummary, type TrustCard } from "../contract.ts";
+import { D, type DeploymentStatus, type Entry, type GuardConfirmation, type JoinRequest, type PendingElicitation, type PendingPermission, type SessionDetail, type SessionRequest, type SessionSummary, type TrustCard } from "../contract.ts";
 import { isApiError } from "../api/errors.ts";
 import { filesApi } from "../api/routes.ts";
 import { backoffDelay } from "../lib/backoff.ts";
 import { app, filesChanged, whenSignedOut } from "./app.ts";
 import { openRequests } from "./details.ts";
+import { joins } from "./joins.ts";
 import { machinesOf, startWaitsFor, waitsFor, type Machine } from "./machines.ts";
 import { continueOn } from "./moves.ts";
 import { pauseNeedsOwner, requestNeedsOwner, type SessionMap } from "./sessions.ts";
@@ -16,6 +17,8 @@ import { placeWarnings, type PlacedWarning } from "./warnings.ts";
 // it. So the count is the same before and after the requests' own words have arrived.
 
 export type Need = { key: string; at: number } & (
+  /** A new computer shows a number and waits for it. */
+  | { kind: "join"; join: JoinRequest }
   /**
    * A session that waits for a machine that is away, and the one that could go on with it now. Where there is none (`to`
    * is null) only waking the computer helps: that is one card for all that wait for it, `more` beside this session.
@@ -46,7 +49,7 @@ export type Need = { key: string; at: number } & (
 export type NeedKind = Need["kind"];
 
 /** What an agent asks has one rank, so that a card stays where it is when the words of its request arrive. */
-const RANK: Record<NeedKind, number> = { asleep: 0, permission: 1, question: 1, asks: 1, asks_in_terminal: 1, trust: 2, stopped: 3, start_waits: 3, not_started: 3, held_delete: 4, two_versions: 5, many_versions: 5, warning: 6 };
+const RANK: Record<NeedKind, number> = { join: -1, asleep: 0, permission: 1, question: 1, asks: 1, asks_in_terminal: 1, trust: 2, stopped: 3, start_waits: 3, not_started: 3, held_delete: 4, two_versions: 5, many_versions: 5, warning: 6 };
 /** What only a machine can set going again comes after what a tap here can. */
 const rankOf = (n: Need): number => ((n.kind === "asleep" && n.to === null) || (n.kind === "start_waits" && !requestNeedsOwner(n.request)) ? RANK.stopped + 0.5 : RANK[n.kind]);
 
@@ -62,6 +65,8 @@ export interface NeedsInput {
   /** Files that two machines changed at once, by space. */
   copies: Readonly<Record<string, readonly Entry[]>>;
   warnings: readonly PlacedWarning[];
+  /** The computers that ask to join. */
+  joins?: readonly JoinRequest[];
 }
 
 function ofSession(s: SessionSummary, input: NeedsInput): Need | null {
@@ -112,6 +117,7 @@ export function needsOf(input: NeedsInput): Need[] {
     else if (r.pausedReason && r.pausedReason !== "trust_needed") out.push({ key, at, kind: "start_waits", request: r, on: startWaitsFor(r, input.machines) });
     else out.push({ key, at, kind: "trust", session: null, request: r, trust: r.trust ?? null });
   }
+  for (const j of input.joins ?? []) if (j.state === "asks") out.push({ key: `join:${j.requestId}`, at: j.expiresAt, kind: "join", join: j });
   for (const g of input.guards) out.push({ key: `guard:${g.confirmationId}`, at: g.createdAt, kind: "held_delete", guard: g });
   const copies = Object.entries(input.copies).flatMap(([ns, list]) => list.map((copy) => ({ ns, copy })));
   if (copies.length > COPIES_MAX) out.push({ key: "copies", at: 0, kind: "many_versions", copies });
@@ -273,7 +279,8 @@ export function useNeeds(): { needs: Need[]; count: number; loading: boolean; co
   const last = useStore(app, (s) => s.lastNeeds);
   const details = useStore(openRequests, (s) => s.byId);
   const copies = useStore(twoVersions, (s) => s.byNs);
-  const needs = useMemo(() => listOf(status, sessions, requests, details, copies), [status, sessions, requests, details, copies]);
+  const asking = useStore(joins, (s) => s.list);
+  const needs = useMemo(() => listOf(status, sessions, requests, details, copies, asking), [status, sessions, requests, details, copies, asking]);
   const copiesKnown = status !== null && status.spaces.every((s) => copies[s.spaceId] !== undefined);
   return { needs, count: countOf(needs.length, last, loading, copiesKnown), loading, copiesKnown };
 }
@@ -281,10 +288,10 @@ export function useNeeds(): { needs: Need[]; count: number; loading: boolean; co
 /** The same list outside of a component. */
 export function needsNow(): Need[] {
   const s = app.get();
-  return listOf(s.status, s.sessions, s.requests, openRequests.get().byId, twoVersions.get().byNs);
+  return listOf(s.status, s.sessions, s.requests, openRequests.get().byId, twoVersions.get().byNs, joins.get().list);
 }
 
-function listOf(status: DeploymentStatus | null, sessions: SessionMap, requests: readonly SessionRequest[], details: NeedsInput["details"], copies: NeedsInput["copies"]): Need[] {
+function listOf(status: DeploymentStatus | null, sessions: SessionMap, requests: readonly SessionRequest[], details: NeedsInput["details"], copies: NeedsInput["copies"], asking: readonly JoinRequest[]): Need[] {
   const machines = machinesOf(status, sessions);
-  return needsOf({ sessions, requests, details, copies, machines, guards: status?.guards ?? NO_GUARDS, warnings: placeWarnings(status, { machines, sessions, now: Date.now() }) });
+  return needsOf({ sessions, requests, details, copies, joins: asking, machines, guards: status?.guards ?? NO_GUARDS, warnings: placeWarnings(status, { machines, sessions, now: Date.now() }) });
 }

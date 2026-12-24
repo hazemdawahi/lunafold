@@ -14,6 +14,7 @@ type statusData struct {
 	state       contract.SyncState
 	pendingUp   int64
 	pendingDown int64
+	toCome      int64 // the files a first copy that runs now still has to bring (showCopy)
 	lastErr     *contract.ErrorBody
 	warnings    map[string]contract.Warning
 	guards      []contract.LocalGuard
@@ -117,7 +118,7 @@ func (e *engine) publish() {
 	defer e.mu.Unlock()
 	e.st.guards, e.st.reviews, e.st.pending = guards, reviews, pending
 	e.st.whole = e.looked && len(e.urgent) == 0
-	e.st.pendingUp, e.st.pendingDown = int64(len(e.pending)), pendingDown
+	e.st.pendingUp, e.st.pendingDown = int64(len(e.pending)), max(pendingDown, e.st.toCome)
 	if full := len(e.noSpace) > 0; full != e.st.noSpace {
 		e.st.noSpace = full
 		if full { // wake WaitApplied callers
@@ -138,6 +139,31 @@ func (e *engine) publish() {
 		e.st.state = contract.SyncSyncing
 	default:
 		e.st.state = contract.SyncIdle
+	}
+}
+
+// showCopy tells of a first copy, which is one long round: syncing, with the files of items still to come (arrived lowers the
+// number). The router just answered, so an error from before is over. Without items the copy ended.
+func (e *engine) showCopy(items []applyItem) {
+	var files int64
+	for _, it := range items {
+		if it.op == contract.OpPut {
+			files++
+		}
+	}
+	e.mu.Lock()
+	e.st.toCome, e.st.lastErr = files, nil
+	e.mu.Unlock()
+	e.publish()
+}
+
+// arrived counts files of a first copy that are here now, or that need no download.
+func (e *engine) arrived(files int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.st.toCome > 0 {
+		e.st.toCome -= int64(files)
+		e.st.pendingDown = e.st.toCome
 	}
 }
 

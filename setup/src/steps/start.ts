@@ -6,6 +6,7 @@ import { initOptions, type Options } from "../args.ts";
 import { HAS } from "../commands.ts";
 import { type Ctx, persist } from "../context.ts";
 import type { FirstLook, PasskeyNote } from "../contract.ts";
+import { SetupError } from "../errors.ts";
 import type { Wait } from "../io/types.ts";
 import { platformOf } from "../platform/index.ts";
 import { agentLines, agentSignIn, FIRST_AGENT, withKeys } from "../run/agents.ts";
@@ -26,7 +27,7 @@ import { acpAdapter, hooks, keychain, launchAgent, writeConfig } from "./laptop.
 import { agentCredential, machineChoice } from "./machine-choice.ts";
 import { ownMachine, serverSignIn } from "./own-machine.ts";
 import { acquireLock, checkPlatform, clearLeft } from "./preflight.ts";
-import { hubInAccount, hubOfThisComputer, routerHost } from "./router-host.ts";
+import { forgetHub, hubInAccount, hubOfThisComputer, routerHost } from "./router-host.ts";
 
 const COMMANDS: [string, string][] = [
   ["npx lunafold init", "set up this computer"],
@@ -65,6 +66,15 @@ export async function runInit(ctx: Ctx): Promise<number> {
   await endLeftSignIns(ctx);
   // Before the program is there: after an uninstall it is missing.
   await hubOfThisComputer(ctx);
+  if (state.joined !== undefined) {
+    if (opts.recover) {
+      // It takes a hub back from here: that it had only joined one is over.
+      forgetHub(ctx);
+      delete state.cloudflare;
+    } else if (!isSetUp(state)) {
+      throw new SetupError("join_unfinished", "This computer has not finished joining its workspace.", "go on with it: `npx lunafold join`", { changedNothing: true });
+    }
+  }
   try {
     if (isSetUp(state) && !opts.recover && !opts.newHub) return await again(ctx, await hubHere(ctx));
     return await firstSetup(ctx);

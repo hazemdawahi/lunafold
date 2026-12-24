@@ -2,7 +2,8 @@ import { D, isNeverSyncedIn, isProtectedIn, type Base, type Entry } from "../con
 import { describeError } from "../api/errors.ts";
 import { withStepUp } from "../auth/stepUp.ts";
 import { caseInsensitiveOf } from "./pathRules.ts";
-import { pathProblem, ruleText } from "./paths.ts";
+import { pathProblem } from "./paths.ts";
+import { ruleText } from "./ruleText.ts";
 import {
   commit,
   conflictsOf,

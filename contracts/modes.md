@@ -83,9 +83,9 @@ place or machine changes.
 - **Home laptop** of a session = the laptop the owner picked for it or used it on last (its last lease there, §6), else the
   one that registered it first; for sessions created on the web page with no pick of a laptop, the **primary laptop** (the
   laptop enrolled by setup, `device.primary = true`; exactly one). A revoked home laptop is replaced by the primary
-  laptop: so recovery, which gives the laptop a new device, keeps its sessions. v1 supports and tests one laptop; a
-  second laptop can still take a session explicitly (`lease.request`, §6; `run-on`, §4.1), and sends its own changes to
-  Claude's setup (state.md §13.7).
+  laptop: so recovery, which gives the laptop a new device, keeps its sessions. A deployment has as many laptops as the
+  owner adds (auth.md §4.7). Another laptop takes a session only when he says so (`lease.request`, §6; `run-on`, §4.1),
+  and sends its own changes to Claude's setup (state.md §13.7).
 
 ## 3. Session states
 

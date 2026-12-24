@@ -737,7 +737,9 @@ func (e *engine) noteResult(err error) {
 		e.mu.Lock()
 		e.pullsOn = e.pulled
 		e.mu.Unlock()
-		e.setLastError(err)
+		if !errors.Is(err, errNoWelcome) { // the connection is on its way, and no error of the sync
+			e.setLastError(err)
+		}
 		e.log.Warn("sync round failed", "err", err, "retryIn", e.backoff)
 	}
 }

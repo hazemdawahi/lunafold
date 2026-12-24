@@ -45,7 +45,7 @@ export interface StoredPasskey extends Passkey {
 }
 
 interface Ceremony {
-  type: "register" | "login" | "values-yes";
+  type: "register" | "login" | "values-yes" | "join-yes";
   challenge: string;
   createdAt: number;
   setupCodeHash?: string;
@@ -58,7 +58,7 @@ interface Ceremony {
  * What a passkey signs a text about, by the text's `lunafold` field, and the ceremony that asks for it (auth.md §4.6).
  * askForYes and verifyAssertion serve every row, and the answer to one row never counts as the answer to another.
  */
-const YES_CEREMONIES = { "owner-yes": "login", "values-yes": "values-yes" } as const;
+const YES_CEREMONIES = { "owner-yes": "login", "values-yes": "values-yes", join: "join-yes" } as const;
 export type YesAbout = keyof typeof YES_CEREMONIES;
 
 interface StoredAppPassword extends AppPassword {}
@@ -110,9 +110,9 @@ export function storeCeremony(app: App, c: Ceremony): string {
     app.db.run("DELETE FROM ceremony WHERE created_at <= ?", c.createdAt - DEFAULTS.webauthnChallengeTtlMs);
     const open = app.db.one<{ n: number }>("SELECT count(*) AS n FROM ceremony")!.n;
     if (open >= DEFAULTS.webauthnOpenCeremoniesMax) {
-      // auth.md §10: open ceremonies are capped, oldest dropped.
+      // auth.md §10: open ceremonies are capped, oldest dropped, and first those that nobody signed in asked for.
       app.db.run(
-        "DELETE FROM ceremony WHERE id IN (SELECT id FROM ceremony ORDER BY created_at, id LIMIT ?)",
+        "DELETE FROM ceremony WHERE id IN (SELECT id FROM ceremony ORDER BY json_extract(data, '$.sessionHash') IS NOT NULL, created_at, id LIMIT ?)",
         open - DEFAULTS.webauthnOpenCeremoniesMax + 1,
       );
     }
@@ -242,6 +242,7 @@ async function recoverDeployment(req: Req, hash: string, used: string[], laptopI
     app.db.run("DELETE FROM ceremony");
     app.notify.wipe();
     app.values.dropYeses(null);
+    app.joins.wipe(at);
     if (laptop === null) laptop = app.devices.create("laptop", laptopInfo.name, at, { ...laptopInfo, primary: true });
     // The new computer gets the old one's identity, whose process may still run a reply: a `bootId` that is no one's
     // makes its sessions wait for that, also when the old one never named its system (modes.md §2).
@@ -413,12 +414,13 @@ async function loginOptions(req: Req) {
 
 /**
  * Asks for a yes of the owner (auth.md §4.6): this web session's next touch of the deployment's oldest passkey, which the
- * most devices know, signs the hash of the text that `write` makes.
+ * most devices know, signs the hash of the text that `write` makes. A new computer knows none of them, so for `join` it is
+ * the one of the web session, which is in the owner's hand.
  */
 export async function askForYes(req: Req, about: YesAbout, write: (by: { deploymentId: string; passkeyId: string; at: number; nonce: string }) => string) {
   const { app, at } = req;
-  const sessionHash = currentSession(req).hash;
-  const signer = passkeys(app)[0] ?? notFound("no passkey");
+  const { hash: sessionHash, session } = currentSession(req);
+  const signer = passkeys(app).find((p) => about !== "join" || p.passkeyId === session.passkeyId) ?? notFound("no passkey");
   const { passkeyId } = signer;
   const statement = write({ deploymentId: app.deployment()!.deploymentId, passkeyId, at, nonce: base64url(randomBytes(32)) });
   const optionsJSON = await generateAuthenticationOptions({
@@ -438,7 +440,7 @@ export async function askForYes(req: Req, about: YesAbout, write: (by: { deploym
  * there, and steps it up whatever it signed (§4.4). `yes` is the text that it signed, if the ceremony had one, with the
  * bytes that were checked in the one form the contracts have for them: base64url with no padding.
  */
-export async function verifyAssertion(req: Req, type: "login" | "values-yes"): Promise<{ passkey: StoredPasskey; session: StoredWebSession | null; yes: OwnerYes | null }> {
+export async function verifyAssertion(req: Req, type: "login" | "values-yes" | "join-yes"): Promise<{ passkey: StoredPasskey; session: StoredWebSession | null; yes: OwnerYes | null }> {
   const { app, at } = req;
   const ip = req.call.auth.ip;
   const b = bodyOf(req);
@@ -447,6 +449,8 @@ export async function verifyAssertion(req: Req, type: "login" | "values-yes"): P
   if (!isRecord(response) || typeof response["id"] !== "string") throw invalid("response", "required");
   const failed = () => app.rate.fail("login", ip, at, new FilesError("unauthorized", "passkey sign-in failed"));
   const c = takeCeremony(app, ceremonyId, type, at);
+  // The computer took a new number while the face was asked: the page asks for that one, and stays signed in.
+  if (c === null && type === "join-yes") throw new FilesError("invalid_state", "this question is over", { state: "asks" });
   if (c === null) throw failed();
   const row = app.db.one<{ data: string }>("SELECT data FROM passkey WHERE cred_id = ?", response["id"]);
   if (row === null) throw failed();
@@ -548,6 +552,7 @@ function deletePasskey(req: Req) {
     else app.settingsChanged();
     // values.md §5.3: only a recovery's admin token gets here, for a passkey that the owner does not know.
     if (isAdmin(req.principal)) app.values.dropYeses(p.passkeyId);
+    app.joins.passkeyGone(p.passkeyId, at);
   });
   for (const s of sessions) app.hub.closeViewer(s.session.webSessionId, 4401, "unauthorized");
   app.warnings.security("passkey_deleted", { passkeyId: p.passkeyId }, at);

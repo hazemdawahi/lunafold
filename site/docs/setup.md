@@ -8,7 +8,7 @@ Every machine takes one command. Start on the computer that has your projects.
 | Add another computer | `npx lunafold join my-workspace` |
 | Connect any server | `npx lunafold add user@server` |
 
-Launching early 2027. [Build it from source](https://lunafold-snowy.vercel.app/docs/early-version.md) today, for one Mac or Linux computer and one server.
+Launching early 2027. [Build it from source](https://lunafold-snowy.vercel.app/docs/early-version.md) today, for your Mac and Linux computers and one server.
 
 `my-workspace` is your workspace's name. Your phone and your first computer show the whole line, ready to copy.
 

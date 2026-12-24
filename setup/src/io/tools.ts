@@ -36,6 +36,19 @@ export function lunafoldCli(exec: Exec): LunafoldCli {
       const r = await exec.run(bin, ["keychain", "set", "device-token"], { stdin: token });
       if (r.code !== 0) throw new SetupError("keychain_failed", "This computer's key could not be stored.", AT_IT, { why: saidBy("lunafold keychain set", r) });
     },
+    async joinCheck(bin, yes) {
+      const r = await exec.run(bin, ["join-check"], { stdin: JSON.stringify(yes), timeoutMs: DEFAULTS.setupHttpTimeoutMs });
+      let result: unknown;
+      let oldTokenSha256: unknown;
+      try {
+        ({ result, oldTokenSha256 } = asObject(JSON.parse(r.stdout)));
+      } catch {
+        // The program itself failed: that says nothing about the yes.
+      }
+      if (r.code === 0 && result === "ok") return { result, ...(typeof oldTokenSha256 === "string" ? { oldTokenSha256 } : {}) };
+      if (result === "wrong_number" || result === "false") return { result };
+      throw new SetupError("join_check_failed", "Lunafold's program could not check the answer of your hub.", "run the same command again.", { why: lastUsefulLine(r.stderr) ?? undefined });
+    },
     async hooksInstall(bin) {
       const r = await exec.run(bin, ["hooks", "install"]);
       if (r.code !== 0) throw new SetupError("hooks_failed", `lunafold hooks install failed (exit ${r.code}).\n${tail(r)}`);
@@ -285,9 +298,8 @@ export function browser(io: { exec: Exec; fs: Fs; home: string }, env: Readonly<
 
 /** `lunafold first-look` (architecture.md §4.2): a program without it, a late answer and another shape are all null. */
 export function look(exec: Exec): Look {
-  async function ask<T>(bin: string, args: string[], timeoutMs: number, readable: (o: Record<string, unknown>) => boolean, noKey?: () => void): Promise<T | null> {
-    const r = await exec.run(bin, ["first-look", ...args], { timeoutMs });
-    if (r.code === 4) noKey?.();
+  const run = (bin: string, args: string[], timeoutMs: number): Promise<ExecResult> => exec.run(bin, ["first-look", ...args], { timeoutMs });
+  function read<T>(r: ExecResult, readable: (o: Record<string, unknown>) => boolean): T | null {
     if (r.code !== 0) return null;
     try {
       const o = asObject(JSON.parse(r.stdout));
@@ -296,6 +308,8 @@ export function look(exec: Exec): Look {
       return null;
     }
   }
+  const ask = async <T>(bin: string, args: string[], timeoutMs: number, readable: (o: Record<string, unknown>) => boolean): Promise<T | null> =>
+    read(await run(bin, args, timeoutMs), readable);
   return {
     // It stops by itself after `setupLookMs`; twice that is for a program that hangs.
     first: (bin, { cwd, folder }) =>
@@ -312,8 +326,12 @@ export function look(exec: Exec): Look {
         DEFAULTS.setupHttpTimeoutMs,
         (o) => [o.files, o.folders, o.bytes].every((n) => typeof n === "number") && typeof o.over === "boolean",
       ),
-    hub: (bin, noKey) =>
-      ask(bin, ["--hub"], DEFAULTS.setupHttpTimeoutMs, (o) => typeof o.deploymentId === "string" && Array.isArray(o.devices) && Array.isArray(o.spaces), noKey),
+    async hub(bin) {
+      const r = await run(bin, ["--hub"], DEFAULTS.setupHttpTimeoutMs);
+      if (r.code === 3) return "refused";
+      if (r.code === 4) return "no_key";
+      return read(r, (o) => typeof o.deploymentId === "string" && Array.isArray(o.devices) && Array.isArray(o.spaces));
+    },
   };
 }
 

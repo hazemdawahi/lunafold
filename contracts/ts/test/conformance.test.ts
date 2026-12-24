@@ -34,10 +34,18 @@ import {
   POWER_PROVIDERS,
   PUSH_HOSTS,
   classifyPower,
+  joinNumberText,
+  joinText,
+  parseJoin,
   SCHEMA_BASE,
   SESSION_MODE_NAMES,
   TRUST_GROUPS,
   WARNING_CODES,
+  type CreateJoinRequest,
+  type JoinDeviceRequest,
+  type JoinStatement,
+  type JoinWaitResponse,
+  type JoinYes,
   type LoginOptionsResponse,
   type OwnerProof,
   type OwnerYesStatement,
@@ -289,6 +297,55 @@ describe("the owner's yes", () => {
     const options = readJson(join(examplesDir, "files-api", "LoginOptionsResponse.owner-yes.json")) as LoginOptionsResponse;
     expect(options.statement).toBe(text);
     expect(options.optionsJSON.challenge).toBe(sha256(text).toString("base64url"));
+  });
+});
+
+// auth.md §4.7 (D-722): app/internal/contract TestJoinExample checks the same files in Go.
+describe("the yes for a new computer", () => {
+  const example = (path: string) => readJson(join(examplesDir, path));
+  const yes = example("auth/JoinYes.json") as JoinYes;
+  const parsed = example("auth/JoinStatement.json") as JoinStatement;
+  const wait = example("files-api/JoinWaitResponse.approved.json") as JoinWaitResponse;
+  const text = yes.statement;
+  const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest();
+
+  it("has one written form, and every other form is refused", () => {
+    expect(parseJoin(text)).toEqual(parsed);
+    expect(joinText(parsed)).toBe(text);
+    expect(wait.yes).toEqual(yes);
+    for (const bad of [text.replace("join", "owner-yes"), text.replace('"v":1', '"v":2'), text.replace('"v":1', '"v":1,"x":1'), text.replace('"v":1', '"v": 1'), `${text} `, "join"]) {
+      expect(parseJoin(bad), bad).toBeNull();
+    }
+  });
+
+  it("names the claim of the computer that asks, and the number that opens its hash", () => {
+    const { claim } = example("files-api/JoinDeviceRequest.json") as JoinDeviceRequest;
+    const ask = example("files-api/CreateJoinRequest.json") as CreateJoinRequest;
+    expect(sha256(claim).toString("hex")).toBe(parsed.claimSha256);
+    expect(ask.claimSha256).toBe(parsed.claimSha256);
+    expect(sha256(joinNumberText(claim, parsed.number)).toString("hex")).toBe(ask.numberSha256);
+  });
+
+  it("is a passkey's signature over the statement's hash, for this host, with the owner verified", () => {
+    const clientData = Buffer.from(yes.clientDataJSON, "base64url");
+    const authData = Buffer.from(yes.authenticatorData, "base64url");
+    expect(JSON.parse(clientData.toString("utf8"))).toMatchObject({ type: "webauthn.get", challenge: sha256(text).toString("base64url"), origin: `https://${parsed.host}` });
+    expect(authData.subarray(0, 32)).toEqual(sha256(parsed.host));
+    expect(authData[32]! & 0x05, "user present and user verified").toBe(0x05);
+    const key = wait.passkeys!.find((p) => p.passkeyId === parsed.passkeyId)!;
+    const publicKey = createPublicKey({ key: Buffer.from(key.publicKey, "base64url"), format: "der", type: "spki" });
+    expect(verify("sha256", Buffer.concat([authData, sha256(clientData)]), publicKey, Buffer.from(yes.signature, "base64url"))).toBe(true);
+  });
+
+  it("is what the options ask for", () => {
+    const options = example("files-api/LoginOptionsResponse.join.json") as LoginOptionsResponse;
+    expect(options.statement).toBe(text);
+    expect(options.optionsJSON.challenge).toBe(sha256(text).toString("base64url"));
+  });
+
+  it("the number's pattern has the length of the default", () => {
+    const auth = schemaFiles.find((f) => f.stem === "auth")!.schema.$defs;
+    expect(auth.JoinNumber.pattern).toBe(`^[0-9]{${DEFAULTS.joinNumberDigits}}$`);
   });
 });
 

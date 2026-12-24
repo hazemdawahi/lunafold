@@ -65,6 +65,13 @@ export function routerClient(fetchFn: FetchFn, routerUrl: string, userAgent: str
         return false;
       }
     },
+    async clock() {
+      const { status, headers, json } = await request(fetchFn, "router", "GET", `${routerUrl}/v1/health`, { headers: { "user-agent": userAgent } });
+      const at = Date.parse(headers.get("date") ?? "");
+      if (isRetryableStatus(status)) throw new ApiError("router", status, null, `Router GET /v1/health: HTTP ${status}`, true);
+      if (status !== 200 || asObject(json).ok !== true) throw invalid("GET /v1/health");
+      return Number.isNaN(at) ? Date.now() : at;
+    },
     async version(admin) {
       return asString(asObject(await call("GET", "/v1/health", admin)).version);
     },

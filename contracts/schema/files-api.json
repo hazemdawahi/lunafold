@@ -31,7 +31,11 @@
     { "$ref": "#/$defs/BlobBatchGetRequest" }, { "$ref": "#/$defs/PurgeRequest" }, { "$ref": "#/$defs/PurgeResponse" },
     { "$ref": "#/$defs/LoginOptionsRequest" }, { "$ref": "#/$defs/AdminTokenRequestCreateRequest" }, { "$ref": "#/$defs/AdminTokenRequest" },
     { "$ref": "#/$defs/AdminTokenRequestApproveRequest" }, { "$ref": "#/$defs/EnrollWaitingResponse" }, { "$ref": "#/$defs/AnswerAddRequest" },
-    { "$ref": "#/$defs/AddHubAnswer" }, { "$ref": "#/$defs/AddFailure" }
+    { "$ref": "#/$defs/AddHubAnswer" }, { "$ref": "#/$defs/AddFailure" },
+    { "$ref": "#/$defs/JoinDoorResponse" }, { "$ref": "#/$defs/CreateJoinRequest" }, { "$ref": "#/$defs/JoinOpenResponse" },
+    { "$ref": "#/$defs/JoinWaitResponse" }, { "$ref": "#/$defs/JoinAgainRequest" }, { "$ref": "#/$defs/JoinDeviceRequest" },
+    { "$ref": "#/$defs/JoinWithdrawRequest" },
+    { "$ref": "#/$defs/JoinDeviceResponse" }, { "$ref": "#/$defs/JoinYesOptionsRequest" }, { "$ref": "#/$defs/JoinRequest" }
   ],
   "$defs": {
     "Cursor": { "type": ["string", "null"], "description": "opaque; null at the end" },
@@ -538,6 +542,120 @@
       ],
       "unevaluatedProperties": false
     },
+    "JoinVia": { "enum": ["account", "line"], "description": "why a new computer may ask: the owner's Cloudflare account, or a line from the web app" },
+    "JoinDoorResponse": {
+      "description": "201 of POST /v1/join-doors: the line for the new computer, shown this once (auth.md §4.7)",
+      "type": "object", "required": ["code", "command", "expiresAt"],
+      "properties": {
+        "code": { "$ref": "auth.json#/$defs/JoinDoorCode" },
+        "command": { "type": "string", "pattern": "^npx lunafold join [a-z0-9.-]+/[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$" },
+        "expiresAt": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "unevaluatedProperties": false
+    },
+    "CreateJoinRequest": {
+      "description": "a new computer asks to join (auth.md §4.7), with exactly one of door and accountProof",
+      "type": "object", "required": ["name", "os", "arch", "appVersion", "claimSha256", "numberSha256"],
+      "properties": {
+        "name": { "$ref": "common.json#/$defs/DeviceName", "pattern": "^[^ ]+$", "description": "the computer's own name, cut to a device name, with no space in it" },
+        "os": { "$ref": "common.json#/$defs/Os" },
+        "arch": { "$ref": "common.json#/$defs/Arch" },
+        "appVersion": { "$ref": "common.json#/$defs/Semver" },
+        "claimSha256": { "$ref": "common.json#/$defs/Sha256", "description": "SHA-256 of the claim" },
+        "numberSha256": { "$ref": "common.json#/$defs/Sha256", "description": "SHA-256 of `<claim>:<number>`" },
+        "roomBytes": { "$ref": "common.json#/$defs/Bytes", "description": "what the disk can take, less what stays free; absent when the computer cannot tell" },
+        "door": { "$ref": "auth.json#/$defs/JoinDoorCode" },
+        "accountProof": { "$ref": "auth.json#/$defs/JoinProof" }
+      },
+      "oneOf": [ { "required": ["door"] }, { "required": ["accountProof"] } ],
+      "unevaluatedProperties": false
+    },
+    "JoinOpenResponse": {
+      "description": "the request waits for the owner; also the answer of `again` (auth.md §4.7)",
+      "type": "object", "required": ["requestId", "host", "expiresAt"],
+      "properties": {
+        "requestId": { "$ref": "common.json#/$defs/JoinRequestId" },
+        "host": { "type": "string", "pattern": "^[a-z0-9.-]+$", "description": "the router's own host, which the owner's passkey signs for" },
+        "expiresAt": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "unevaluatedProperties": false
+    },
+    "JoinWaitResponse": {
+      "description": "how a request stands, for the computer that asked (auth.md §4.7)",
+      "type": "object", "required": ["state", "expiresAt"],
+      "properties": {
+        "state": { "enum": ["asks", "approved", "denied", "ended"], "description": "ended: the time is over, the numbers are used up, or the computer is in" },
+        "expiresAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "yes": { "$ref": "auth.json#/$defs/JoinYes" },
+        "passkeys": { "type": "array", "minItems": 1, "items": { "$ref": "auth.json#/$defs/OwnerPasskey" } }
+      },
+      "if": { "properties": { "state": { "const": "approved" } }, "required": ["state"] },
+      "then": { "required": ["yes", "passkeys"] },
+      "else": { "properties": { "yes": false, "passkeys": false } },
+      "unevaluatedProperties": false
+    },
+    "JoinAgainRequest": {
+      "description": "another number in the same request (auth.md §4.7)",
+      "type": "object", "required": ["claim", "claimSha256", "numberSha256"],
+      "properties": {
+        "claim": { "$ref": "auth.json#/$defs/JoinClaim", "description": "the claim of the number before" },
+        "claimSha256": { "$ref": "common.json#/$defs/Sha256" },
+        "numberSha256": { "$ref": "common.json#/$defs/Sha256" }
+      },
+      "unevaluatedProperties": false
+    },
+    "JoinDeviceRequest": {
+      "description": "sent only once the computer has checked the yes itself (auth.md §4.7)",
+      "type": "object", "required": ["claim"],
+      "properties": {
+        "claim": { "$ref": "auth.json#/$defs/JoinClaim" },
+        "oldTokenSha256": { "$ref": "common.json#/$defs/Sha256", "description": "of the device token that this computer has from before: the device that it was goes in the same step" }
+      },
+      "unevaluatedProperties": false
+    },
+    "JoinWithdrawRequest": {
+      "description": "the computer stopped before it was in (auth.md §4.7)",
+      "type": "object", "required": ["claim"], "properties": { "claim": { "$ref": "auth.json#/$defs/JoinClaim" } }, "unevaluatedProperties": false
+    },
+    "JoinDeviceResponse": {
+      "type": "object", "required": ["deploymentId", "device", "token", "space", "place", "plan", "madeOn", "madeAt"],
+      "properties": {
+        "deploymentId": { "$ref": "common.json#/$defs/DeploymentId" },
+        "device": { "$ref": "#/$defs/Device" },
+        "token": { "$ref": "auth.json#/$defs/DeviceToken" },
+        "space": { "$ref": "#/$defs/Space" },
+        "place": { "anyOf": [ { "$ref": "common.json#/$defs/RelPath" }, { "type": "null" } ], "description": "where the space lies on the computer that made the deployment, below its home folder; null when it is not in there" },
+        "plan": { "enum": ["free", "paid"] },
+        "madeOn": { "$ref": "common.json#/$defs/DeviceName", "description": "the computer that made the deployment" },
+        "madeAt": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "unevaluatedProperties": false
+    },
+    "JoinYesOptionsRequest": {
+      "description": "the number as the owner typed it (auth.md §4.7)",
+      "type": "object", "required": ["number"], "properties": { "number": { "$ref": "auth.json#/$defs/JoinNumber" } }, "unevaluatedProperties": false
+    },
+    "JoinRequest": {
+      "description": "a computer that asks to join (auth.md §4.7); it never holds a number, a claim, a code or a proof",
+      "type": "object", "required": ["requestId", "via", "state", "name", "os", "arch", "createdAt", "expiresAt"],
+      "properties": {
+        "requestId": { "$ref": "common.json#/$defs/JoinRequestId" },
+        "via": { "$ref": "#/$defs/JoinVia" },
+        "state": { "enum": ["asks", "approved", "joined", "wrong_number"] },
+        "name": { "$ref": "common.json#/$defs/DeviceName", "description": "as the computer says it" },
+        "os": { "$ref": "common.json#/$defs/Os" },
+        "arch": { "$ref": "common.json#/$defs/Arch" },
+        "wrongNumbers": { "type": "integer", "minimum": 1, "description": "numbers that were typed and not the computer's; absent for none" },
+        "lineUsedTwice": { "const": true, "description": "another computer showed the line that let this one ask" },
+        "deviceId": { "$ref": "common.json#/$defs/DeviceId", "description": "there while the state is joined" },
+        "createdAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "expiresAt": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "if": { "properties": { "state": { "const": "joined" } }, "required": ["state"] },
+      "then": { "required": ["deviceId"] },
+      "else": { "properties": { "deviceId": false } },
+      "unevaluatedProperties": false
+    },
     "AddHubAnswer": {
       "description": "the one JSON object of `lunafold add --hub` (machine.md §6.7)",
       "type": "object", "required": ["hub", "connects"],
@@ -665,8 +783,9 @@
         "ownerYes": { "$ref": "#/$defs/OwnerYesStatus", "description": "absent when none stands" },
         "storage": { "$ref": "#/$defs/StorageStatus" },
         "passkeys": { "$ref": "#/$defs/PasskeysStatus" },
-        "connects": { "type": "array", "items": { "type": "string" }, "description": "what can be connected now: `server`, `line`; a reader skips a word it does not know (files-api.md §14.1)" },
-        "adds": { "type": "array", "items": { "$ref": "#/$defs/ServerAdd" }, "description": "new servers that are not there yet, the newest first; absent when there is none" }
+        "connects": { "type": "array", "items": { "type": "string" }, "description": "what can be connected now: `computer`, `server`, `line`; a reader skips a word it does not know (files-api.md §14.1)" },
+        "adds": { "type": "array", "items": { "$ref": "#/$defs/ServerAdd" }, "description": "new servers that are not there yet, the newest first; absent when there is none" },
+        "joins": { "type": "array", "items": { "$ref": "#/$defs/JoinRequest" }, "description": "computers that ask to join, the newest first; absent when there is none" }
       },
       "unevaluatedProperties": false
     },

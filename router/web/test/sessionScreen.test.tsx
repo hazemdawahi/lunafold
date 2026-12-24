@@ -561,7 +561,7 @@ describe("SessionScreen prompts", () => {
     await type("Go on");
     await press("Send");
     expect(calls).toEqual(["/resume"]);
-    expect(words(root!.querySelector('[data-slot="not-sent"]'))).toContain("The newest part of this session is still on your computer");
+    expect(words(root!.querySelector('[data-slot="not-sent"]'))).toContain("The newest part of this session is still on a computer that is offline.");
   });
 
   it("Cmd+Enter and Ctrl+Enter send where Enter starts a new line", async () => {

@@ -14,6 +14,7 @@ C1 (machine secrets). Routes and bodies are in files-api.md §15; limits are con
 | `app_password` | HTTP Basic, password `lfp-…` | `/dav/*` only | SHA-256 hex of the normalized password |
 | `bootstrap` | bootstrap token `lfb_…` in `Authorization: Bearer` | `POST /v1/bootstrap` only | Worker secret `LUNAFOLD_BOOTSTRAP_SHA256` |
 | `code` | setup code `lfs_…` or enrollment code `lfe_…` in a JSON body | registration options/verify, `POST /v1/enroll` | SHA-256 hex, single use |
+| `join` | the code of a door, a proof `lfj_…` or a claim in a JSON body; the id of the request in the path (§4.7) | `/v1/join-requests` and its `GET`, `/again`, `/device`, `/withdraw` | SHA-256 hex; the proof's also as Worker secret `LUNAFOLD_JOIN_SHA256` |
 
 **Owner** = `web` or `admin`. There is exactly one owner per deployment; Lunafold has no sign-up and no other users.
 
@@ -24,6 +25,8 @@ Secret formats (all random bytes from a CSPRNG: `crypto.getRandomValues` in TS, 
 | device, admin, bootstrap tokens; setup, enrollment codes; web session cookie value | prefix (`lfd_`, `lfa_`, `lfb_`, `lfs_`, `lfe_`; cookie: none) + 43 characters base64url without padding (32 bytes) | 256 bits |
 | app password | `lfp-` + 7 groups of 4 characters from `0123456789abcdefghjkmnpqrstvwxyz` (Crockford base32, lowercase) joined by `-`, e.g. `lfp-7k2m-9xq4-…` | 140 bits |
 | claim of a new server (§3.1; not switched on) | 43 characters base64url without padding (32 bytes), made and kept on that server; the router keeps only its SHA-256 | 256 bits |
+| code of a door for a new computer (§4.7) | `ABCD-EFGH`, 8 characters of `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`; `joinDoorMaxTries` wrong ones close the door | 40 bits |
+| proof of the Cloudflare account, and claim of a new computer (§4.7) | `lfj_<13 digits>_` + 43 characters base64url (32 bytes); 43 characters base64url (32 bytes) | 256 bits |
 | data pipe key (data.md §6.1; not switched on) | an Ed25519 SSH key without a passphrase, one for each own machine, in the laptop's files (0600); the router never sees it | 128 bits |
 | secret of a data transfer (data.md §6.5; not switched on) | 64 lowercase hex digits (32 bytes), for one transfer, in memory only | 256 bits |
 
@@ -199,21 +202,20 @@ A **step-up** is a passkey assertion with user verification on the same web sess
 web actions need `now − stepUpAt ≤ stepUpMaxAgeMs`, else `403 step_up_required`: adding a passkey with an existing
 session, deleting a passkey, revoking another web session, creating an app password, minting a setup code, changing
 settings (for `newSessionModes` alone see below), deleting a device, removing a start key (power.md §8.5), making a line
-for a new server and saying yes to its word (§3.1), confirming a mass-delete guard, purging (files-api.md §8.9),
-writing protected paths (state.md §10.4), approving an admin-token
-request, sending a prompt that changes plugins or Claude's own settings (files-api.md §10.6, D-350) and trusting a
-folder's own commands (`POST /v1/session-requests/{id}/trust`, `POST /v1/sessions/{id}/trust`, files-api.md §10.3,
-D-344): only the router checks the assertion, and the device still compares the folder's files with what was trusted
-(agents.md §3.9, D-346). Answering an
-`allow_*` permission option of a session running on a laptop needs `now − stepUpAt ≤ stepUpApproveMaxAgeMs`. So does
-putting a session a laptop runs, or would run, into a mode that approves by itself, at its start (files-api.md §10.3,
-D-378) or later (files-api.md §10.9, D-143), and making such a mode the default for new sessions (files-api.md §14,
-D-377): it is a standing allow for everything it covers. None of these needs a step-up while the owner's yes covers the
-session's agent (§4.5, D-378). A mode in which the agent asks before every change (`ASK_FIRST_AGENT_MODES`: `default`,
-`plan`) grants nothing and needs no step-up; a mode the router does not know counts as one that approves by itself.
-Every such action, and every passkey, app password, admin token and device token created, approved or rotated, raises
-status warning `security_event` (shown on the web page). Trusting a folder, a prompt, an answer, a mode and the owner's
-yes raise none: the folder's record, the session and the settings show them.
+for a new server and saying yes to its word (§3.1), making a line for a new computer (§4.7), confirming a mass-delete
+guard, purging (files-api.md §8.9), writing protected paths (state.md §10.4), approving an admin-token request, sending
+a prompt that changes plugins or Claude's own settings (files-api.md §10.6, D-350) and trusting a folder's own commands
+(`POST /v1/session-requests/{id}/trust`, `POST /v1/sessions/{id}/trust`, files-api.md §10.3, D-344): only the router
+checks the assertion, and the device still compares the folder's files with what was trusted (agents.md §3.9, D-346).
+Answering an `allow_*` permission option of a session running on a laptop needs `now − stepUpAt ≤
+stepUpApproveMaxAgeMs`. So does putting a session a laptop runs, or would run, into a mode that approves by itself, at
+its start (files-api.md §10.3, D-378) or later (files-api.md §10.9, D-143), and making such a mode the default for new
+sessions (files-api.md §14, D-377): it is a standing allow for everything it covers. None of these needs a step-up while
+the owner's yes covers the session's agent (§4.5, D-378). A mode in which the agent asks before every change
+(`ASK_FIRST_AGENT_MODES`: `default`, `plan`) grants nothing and needs no step-up; a mode the router does not know counts
+as one that approves by itself. Every such action, and every passkey, app password, admin token and device token
+created, approved or rotated, raises status warning `security_event` (shown on the web page). Trusting a folder, a
+prompt, an answer, a mode and the owner's yes raise none: the folder's record, the session and the settings show them.
 
 A mode asked for a session on the cloud machine needs no step-up, and it does not follow the session to a laptop unless
 the request had one of that age: the router ends such a wish, or starts the session in `default`, when it grants the
@@ -227,7 +229,7 @@ reply goes on.
 Letting a machine have a project's environment values (values.md §5) is more than a step-up: the passkey signs a text
 that names the project and the machine, and the router keeps it with the signature (§4.6). It asks at every yes,
 whatever `stepUpAt` says, and sets `stepUpAt` as a step-up does. It raises no `security_event`; `GET /v1/values` lists
-it.
+it. So does letting a new computer in (§4.7): the passkey signs a text with the number that the computer shows.
 
 ### 4.5 The owner's yes (D-370 to D-379)
 
@@ -262,7 +264,8 @@ nor put a key of its own in the place of the owner's.
   names another deployment, no yes counts and no key is trusted afresh. Only an act on the device itself
   deletes the record: on a laptop `lunafold keychain set device-token` (config.md §2), which setup runs at a bootstrap
   and a recovery (§6); on a machine a start with another `LUNAFOLD_MACHINE_TOKEN` or `LUNAFOLD_ENROLL_CODE` in its
-  environment (machine.md §1.4). An answer of the router, a `401` included, never does.
+  environment (machine.md §1.4). An answer of the router, a `401` included, never does. A computer that joined (§4.7)
+  has checked a yes against a list already: once its token is stored it keeps that list, as its first `owner`.
 - **What a device checks** before it keeps a yes: the statement's form and its `deploymentId`; a key of its record under
   `passkeyId`; in `clientDataJSON` the `type` `webauthn.get`, the `challenge`, an `origin` with the host of the device's
   own router URL, and no `crossOrigin: true`; in `authenticatorData` the SHA-256 of that host, user present and user
@@ -303,13 +306,125 @@ router keeps the text with the assertion. The text's first field, `lunafold`, sa
 |---|---|---|---|
 | `owner-yes` (§4.5) | every device run the modes that do not ask | `POST /v1/auth/login/options`, `/v1/auth/login/verify` | `DELETE /v1/owner-yes`, a recovery (§6) |
 | `values-yes` (values.md §5) | a machine have a project's environment values | `POST /v1/values/yes/options`, `/v1/values/yes` | `DELETE /v1/values/yes/{yesId}`, the project moved, the machine was removed, a recovery (§6) |
+| `join` (§4.7) | one new computer in | `POST /v1/join-requests/{id}/yes/options`, `/v1/join-requests/{id}/yes` | the computer came in or took its request back, another number, a no, `joinRequestTtlMs`, a recovery (§6) |
 
 **One function of the router asks for every yes, and one checks it** (router/src/control/routes-auth.ts). Asked is one
-passkey, the oldest of the deployment. The answer counts once, in the web session that asked and while its ceremony is
-open, at the route of its own kind only, and is verified as a sign-in is (§2). It sets `stepUpAt` too; a sign-in or a
-step-up is never a yes. The assertion's three parts are kept in base64url without padding, the one form that a device
-reads (`OwnerYes`, `ValuesYes`), whatever padding a browser sent. When a yes of one kind ends, the ceremonies that are
-open for it end, and never those of the other kind.
+passkey, the oldest of the deployment; for `join` the one of the web session that asks, which is in the owner's hand,
+and which the statement names. The answer counts once, in the web session that asked and while its ceremony is open, at
+the route of its own kind only, and is verified as a sign-in is (§2). It sets `stepUpAt` too; a sign-in or a step-up is
+never a yes. The assertion's three parts are kept in base64url without padding, the one form that a device reads
+(`OwnerYes`, `ValuesYes`, `JoinYes`), whatever padding a browser sent. When a yes of one kind ends, the ceremonies that
+are open for it end, and never those of the other kind. An answer whose ceremony is over gets `401`, and one to `join`
+gets `409 invalid_state {state: "asks"}`: the computer may have taken a new number while the owner's face was asked, so
+the page asks for the number again and stays signed in.
+
+### 4.7 A new computer joins
+
+A computer gets its own device through a yes that the owner's passkey signs (D-720 to D-727). `npx lunafold join` asks
+for it, in one of two ways:
+
+| `via` | What the computer shows | How it gets it |
+|---|---|---|
+| `line` | a **door**: a code of 8 characters in the letters of a user code | the web app makes it after a step-up (`POST /v1/join-doors`) and shows `npx lunafold join <host>/<code>` |
+| `account` | a **proof**: `lfj_<time>_<43 characters>`, its random part 32 bytes | setup makes it and stores its SHA-256 as the Worker secret `LUNAFOLD_JOIN_SHA256`, with the owner's own Cloudflare sign-in |
+
+- **A door** lives `joinDoorTtlMs`, takes one computer, and closes at the `joinDoorMaxTries`th wrong code. A newer door
+  ends the older one. The router keeps its SHA-256 alone. The codes of an address over its limit (§10) do not count
+  against the door, or one address could close every line.
+- **A proof** counts when its hash is the secret's, its time is within `joinDoorTtlMs` of the router's clock, and the
+  router never took that hash before. Setup reads that clock from the `Date` of `GET /v1/health`. The secret may stay:
+  it opens nothing twice.
+- **A stranger learns nothing.** A wrong or old code or proof, and one that another computer used, gets `401
+  code_invalid` and counts as a code failure (§10), and so does one while no door is open. Only what comes with a good
+  one is looked at further. Before the yes the computer learns that a router is there, and nothing of the workspace, its
+  size, its devices or its files.
+- **A line that two computers show.** The second one gets that same `401`. The request of the first says `lineUsedTwice`
+  while it stands, and so does its card: one of the two may be a stranger's.
+- **Few and short.** At most `joinRequestsOpenMax` requests are open; one more gets `429 rate_limited`. A request ends
+  `joinRequestTtlMs` after it was made. Without a passkey there is nobody to say yes: `409 invalid_state {state:
+  "no_passkey"}`.
+- **The disk.** The computer sends what its disk can take, `roomBytes`: what is free, less `joinDiskFreePercent` of the
+  disk. When the space is bigger, the answer is `409 invalid_state {state: "disk_too_small"}`, without the size.
+- **Only a `201` uses up** a door or a proof: after every other answer the same one counts again while it lives.
+- **An answer that was lost.** The same door or proof with the same two hashes is the same computer: while its request
+  asks it gets that one again, and nothing opens or counts twice. The same holds for `again`.
+
+**The number.** For each number the computer makes a claim (32 random bytes, base64url) and picks `joinNumberDigits`
+digits at random. The request has only two hashes, `claimSha256` = SHA-256 of the claim and `numberSha256` = SHA-256 of
+`<claim>:<number>`. So the router cannot know the number before the owner types it, and nobody can work it out from what
+the computer sent.
+
+1. The computer shows the number and asks `GET /v1/join-requests/{id}` every `joinPollMs`. The id is all that this route
+   needs. It says how the request stands, and from the yes until the first `hello` also the yes, with the number that the
+   owner typed, and the public keys of the passkeys. The computer never sends the claim with it.
+2. Every signed-in page shows the request by itself (`DeploymentStatus.joins`), and a phone rings (push.md §2). When
+   several ask, a page says so and begins with the oldest number. The owner types the number. The page asks for the
+   options with it, and his passkey signs the statement (§4.6). The page does not know yet whether the number is right.
+3. The computer reads the yes and checks it **itself, before it keeps or sends anything**: the statement has its one
+   form, the passkey that it names is on the list and signed its SHA-256, for the host that the request's answer named,
+   with user presence and user verification; `requestId`, `claimSha256` and `name` are its own; `at` is within
+   `joinRequestTtlMs` of the router's time; and the number is the one on its screen.
+4. Only then it shows its claim (`POST /v1/join-requests/{id}/device`). The router checks that the claim is the
+   request's, that the typed number opens `numberSha256`, and that the computer made it before the owner first typed it.
+   It makes the device in that same transaction, with a token, and answers with the space and its place.
+
+**A number is good only on the computer that made it.** Whoever asked reads what the owner typed into his card, so two
+rules keep a stranger from showing it as his own (D-722):
+
+- While a request asks, its number stays: `again` gets `409 invalid_state {state: "asks"}` until the number was wrong or
+  its time is over. Otherwise somebody who sees the new computer's screen could put that number on his own request.
+- The router keeps the numbers that the owner typed for 2 × `joinNumbersMax` × `joinRequestTtlMs`, each with its place
+  in their order. One that was typed before the computer made its own opens nothing there, and counts as wrong. So a
+  number typed into a stranger's card is lost for him, and still lets the owner's own computer in, which shows it.
+
+**The statement** is compact JSON with the keys in this order, and no other text is one (`joinText`, `parseJoin` in
+contracts/ts/src/join.ts; `JoinStatement` in Go):
+
+```json
+{"lunafold":"join","v":1,"deploymentId":"dep_…","host":"lunafold.example.com","requestId":"jrq_…","claimSha256":"…","name":"MacBook-Air","number":"482","passkeyId":"psk_…","at":1797431435000,"nonce":"…"}
+```
+
+- **A wrong number** gives nothing to anybody: no device was made and no token exists. The computer says so, keeps
+  nothing, and asks for another number in the same request (`POST …/again`, with the claim of the number before and two
+  new hashes). The router then sees that the typed number did not open the old hash, counts it in `wrongNumbers`, and
+  raises `security_event {event: "join_wrong_number", name}`. At most `joinNumbersMax` numbers for one request; after
+  the last one it is over (`wrong_number`). A computer that sends the claim of a wrong number gets `409 invalid_state
+  {state: "wrong_number"}`, and its request is over too.
+- **Nobody answered.** `again` also takes a request whose time is over, for `joinRequestTtlMs` more, when fewer than
+  `joinRequestsOpenMax` are open. Setup does it once by itself, then it stops. A new number ends the ceremonies that are
+  open for the request.
+- **The computer stops** before it is in, by Ctrl-C or an error: it takes the request back with its claim
+  (`POST …/withdraw`), and nobody is asked for it any more. A door that it used stays used.
+- **A run that was cut.** The same claim gets the same device however often it asks, each time with a new token that ends
+  the one before, for `joinRequestTtlMs` after the yes and until that device says its first `hello`.
+- **The name** is the computer's own, in letters, digits, `-` and `_`: in the card one with spaces could read like a
+  sentence of the page. Where another device has it already, ` 2`, ` 3` and so on follows, so two computers never have
+  one name. A laptop gives its name free when a computer that asked with the same one comes in, and is removed, when it
+  joined and said no `hello` for `joinRequestTtlMs`, or has no token any more because of a recovery (§6).
+- **A computer that was here before** is a new device, and never the one that it was. The token of a removed device goes
+  on answering `revoked`. A computer that still holds one from before sends its SHA-256 with the claim
+  (`oldTokenSha256`): the router removes the device that it was in the same step.
+- **The place** is where the space lies on the laptop that made the deployment, below its home folder (`PathProfile`,
+  stream.md §7.7), or null when it is not in there. No other path of that computer is told, only its name
+  and the day the deployment was made (`madeOn`, `madeAt`).
+- **Seen.** Each of these raises `security_event`: a door was made (`join_door_created`), a wrong number
+  (`join_wrong_number`), a computer came in (`join_device_created {deviceId, name, via}`). A no needs no step-up and
+  grants nothing. It also takes back a yes that the computer has not used.
+- **What it cannot stop.** A router that lies from the first contact on, lists a passkey of its own and gets the number
+  typed on its page is believed (§4.5). Without a page it can only guess: `joinNumbersMax` of 1000 numbers for each run.
+
+`DeploymentStatus.joins` lists each request, without a number, a claim, a code or a proof:
+
+| `state` | While |
+|---|---|
+| `asks` | the number waits for the owner |
+| `approved` | he signed, and the computer has not come for its device |
+| `joined` | the device is made and has not said `hello` yet |
+| `wrong_number` | the last number was wrong too, and the request is over |
+
+A request leaves the list with the first `hello` of its device, with a no, when the computer takes it back, and at its
+`expiresAt`. A router from before this knows none of these routes and answers `404 not_found`: setup then says that `npx
+lunafold init` on the computer that made the deployment updates it.
 
 ## 5. Web sessions and cookies
 
@@ -346,17 +461,18 @@ open for it end, and never those of the other kind.
   `POST /v1/bootstrap {recover: true}`. The DO accepts it only if the hash equals the current secret and was never used
   before; it then revokes every admin token, web session, app password and device token (SEC-5; the hashes of a removed
   device's tokens stay: they open nothing and go on answering `revoked`, D-546), forgets every start key, which whoever
-  had the router may have had (power.md §8.2), deletes every outstanding enrollment code with its add (§3.1), setup code and
-  open WebAuthn ceremony (sec-router F6), the push key and every push address (push.md §6) and every yes for environment values
-  (values.md §5.3), mints a new admin token (in memory) and a new laptop token, and returns them. Setup re-tokens the
-  machine: Fly: `GET /v1/devices`, the
-  unrevoked `machine` device, `POST /v1/devices/{id}/rotate-token` with the admin token, the result as the Fly secret
+  had the router may have had (power.md §8.2), deletes every outstanding enrollment code with its add (§3.1), door and
+  join request (§4.7), setup code and open WebAuthn ceremony (sec-router F6), the push key and every push address
+  (push.md §6) and every yes for environment values (values.md §5.3), mints a new admin token (in memory) and a new
+  laptop token, and returns them. Setup re-tokens the machine: Fly: `GET /v1/devices`, the unrevoked `machine` device, `POST /v1/devices/{id}/rotate-token` with the admin token, the result as the Fly secret
   `LUNAFOLD_MACHINE_TOKEN` (`POST /v1/devices {kind: "machine"}` only when no machine device exists; while one exists
   it answers `409 already_exists`); own machine: a new enrollment code and one-liner. The router marks this admin
   token as a recovery token: until it expires it may also `DELETE /v1/passkeys/{id}` (`force=1` for the last one).
   With no passkey left the admin token may mint a setup code (§4.2), and setup shows it. With a Fly server it prints how to revoke Fly tokens (`fly tokens list`, `fly tokens revoke <id>`,
   research fly.md). Spaces, history and sessions stay; what somebody read or ran before is not undone. The owner's yes
-  ends as if he took it back (§4.5), and every device that gets its new token or code trusts the passkeys afresh.
+  ends as if he took it back (§4.5), and every device that gets its new token or code trusts the passkeys afresh. The other computers have no token
+  any more: each one joins again (§4.7), and setup tells such a computer from one that is in by the answer of `lunafold
+  first-look --hub` (architecture.md §4.2).
 - **What `--recover` takes along** (D-643): it sends `passkeys: "delete"` and asks nothing. In the recovery's own
   transaction every passkey goes, every lease ends (modes.md §5.5) and nothing that waits runs any more: requests for a
   session, queued prompts, a cut reply that would go on, a picked mode, and the folders' trust records (agents.md §3.9).
@@ -450,12 +566,16 @@ open for it end, and never those of the other kind.
 
 - Counters live in the DO, keyed by (kind, client IP from `CF-Connecting-IP`; IPv6 addresses by their /64), window
   `rateWindowMs`: app-password failures (`appPasswordFailuresMax`), passkey sign-in failures (`loginFailuresMax`), code
-  failures (`codeFailuresMax`). A presented credential is checked first: valid credentials always pass, and above the
-  limit only failing attempts of that kind from that IP get `429 rate_limited` with `Retry-After` until the window ends
-  (a neighbour behind the same address cannot lock the owner out). Only failures write rows. Failures of all IPs above
-  `authFailuresWarnPerWindow` per window raise status warning `auth_failures_high` (SEC-17).
+  failures (`codeFailuresMax`), which a wrong door, proof or claim of a new computer is too (§4.7). A presented
+  credential is checked first: valid credentials always pass, and above the limit only failing attempts of that kind
+  from that IP get `429 rate_limited` with `Retry-After` until the window ends (a neighbour behind the same address
+  cannot lock the owner out). Only failures write rows, two each, and above the limit none: whoever goes on would use up
+  the rows that Cloudflare's free plan has for a day. A wrong device token has no limit of its own and writes one row.
+  Failures of all IPs above `authFailuresWarnPerWindow` per window raise status warning `auth_failures_high` (SEC-17);
+  those above an address's limit are not among them.
 - Unauthenticated surface (SEC-17): `GET /v1/health` answers only `{ok}` without credentials; open WebAuthn
-  ceremonies are capped at `webauthnOpenCeremoniesMax` per deployment, oldest dropped.
+  ceremonies are capped at `webauthnOpenCeremoniesMax` per deployment, oldest dropped, and first those that nobody
+  signed in asked for.
 - Device WebSocket message rate: stream.md §8.8. Fly API calls: at most `flyActionRateLimitPerS` per action.
 
 ## 11. Rotation and revocation
@@ -465,6 +585,7 @@ open for it end, and never those of the other kind.
 | Device token | `POST /v1/devices/{id}/rotate-token` by that device, or by an admin token for a machine device (never a web session, SEC-3): a pending token; the daemon stores it in the Keychain, then reconnects; the runner rotates its own token once after enrollment or first start and keeps it only in `/data/state` (SHOULD, SEC-8); an admin rotation of a machine token is setup's recovery path (§6), which writes the Fly secret; the laptop CLI does not rotate machine tokens in v1 | `DELETE /v1/devices/{id}` (deletes its locks too, CR-25); the router keeps the hashes of its tokens, so that they go on answering `401 {reason: "revoked"}` (D-546) | the old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; `security_event`; revoked → socket closed `4401` |
 | Admin token | `POST /v1/admin/rotate-token` (SHOULD; same expiry) | expiry (`adminTokenTtlMs`), revoking its laptop device, recovery (§6) | immediate |
 | Web session | idle and absolute expiry (§5) | logout, `DELETE /v1/web-sessions/{id}` (step-up for other sessions), passkey deletion | immediate |
+| Door and proof of a new computer (§4.7) | a newer one | used once, `joinDoorTtlMs`; a door also after `joinDoorMaxTries` wrong codes; recovery (§6) | immediate |
 | Passkey | — | `DELETE /v1/passkeys/{id}` (step-up, or a recovery admin token, §6; last one needs `force=1`), a recovery with `passkeys: "delete"` (§6) | its web sessions revoked; it can give no new yes; those it gave stand, but not when a recovery deletes the passkey (§4.5, values.md §5.3) |
 | The owner's yes (§4.5) | giving it again | `DELETE /v1/owner-yes` (no step-up), recovery (§6) | at once on every connected device, on the others at their next `welcome` |
 | App password | create a new one | `DELETE /v1/app-passwords/{id}` (its locks, lock-null and seen records go too); exposure over `http:` (§7) | immediate |
@@ -506,6 +627,8 @@ open for it end, and never those of the other kind.
 | Enrollment codes for a new server (§3.1; not switched on) | yes (`ssh`) | no | yes (`line`: step-up) | yes (`ssh`, as the computer it was issued to) | no |
 | A new server's word: answer (§3.1; not switched on) | no | no | yes (a yes: step-up) | no | no |
 | An add: take it off the list (§3.1; not switched on) | no | no | yes | yes | no |
+| New computer (§4.7): open a door | no | no | yes (step-up) | no | no |
+| New computer: say yes, say no | no | no | yes (yes: the passkey signs it) | no | no |
 | Devices: rename, revoke | no | no | yes (revoke: step-up) | yes | no |
 | Own token rotation | yes | yes | — | yes (same expiry) | — |
 | A machine device's token rotation | no | no | no (SEC-3) | yes | no |

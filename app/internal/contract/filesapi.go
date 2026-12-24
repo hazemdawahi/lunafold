@@ -672,10 +672,12 @@ type DeploymentStatus struct {
 	Storage *StorageStatus `json:"storage,omitempty"`
 	// Passkeys says whether somebody can sign in with a passkey. Nil: a hub from before D-643.
 	Passkeys *PasskeysStatus `json:"passkeys,omitempty"`
-	// Connects is what can be connected now: `server`, `line` (files-api.md §14.1). Nil: a hub from before.
+	// Connects is what can be connected now: `computer`, `server`, `line` (files-api.md §14.1). Nil: a hub from before.
 	Connects []string `json:"connects,omitzero"`
 	// Adds are the new servers that are not there yet, the newest first.
 	Adds []ServerAdd `json:"adds,omitempty"`
+	// Joins are the computers that ask to join, the newest first (auth.md §4.7).
+	Joins []JoinRequest `json:"joins,omitempty"`
 }
 
 // PasskeysStatus is DeploymentStatus.Passkeys; Newest is nil while there is no passkey (auth.md §3).

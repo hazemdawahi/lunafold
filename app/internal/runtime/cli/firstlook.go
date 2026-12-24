@@ -23,11 +23,12 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
-// exitSignedOut is the answer of `first-look --signed-in` for an agent that is signed out.
+// exitSignedOut is the answer of `first-look --signed-in` for an agent that is signed out, and of `first-look --hub` when the
+// router does not take this computer's token any more: it was removed, or a recovery signed it out (auth.md §4.7).
 const exitSignedOut = 3
 
 // exitNoToken is the answer of `first-look --hub` on a computer that holds no token for its hub or cannot read it, as over
-// SSH, where a Mac's Keychain is locked.
+// SSH, where a Mac's Keychain is locked. Nobody knows then whether the router would take it.
 const exitNoToken = 4
 
 // runFirstLook is `lunafold first-look`, which only setup calls (architecture.md §4.2). It writes nothing, and prints one
@@ -66,6 +67,9 @@ func runFirstLook(ctx context.Context, e *Env, args []string) error {
 		}
 		var status json.RawMessage
 		if _, err := api.Do(ctx, routerapi.Request{Method: http.MethodGet, Path: "/v1/status", Retry: true}, &status); err != nil {
+			if refused, ok := errors.AsType[*contract.Error](err); ok && refused.Status == http.StatusUnauthorized {
+				return exitStatus(exitSignedOut)
+			}
 			return err
 		}
 		e.printf("%s\n", status)

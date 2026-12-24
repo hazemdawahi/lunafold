@@ -10,7 +10,7 @@ import { warningLine, warningWords } from "../../state/warningWords.ts";
 import { machineChip } from "../../state/words.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
 import { useNow } from "../hooks.ts";
-import { CONNECT_HREF, useConnects } from "../machines/connects.ts";
+import { CONNECT_HREF, connectWords, useConnects } from "../machines/connects.ts";
 import { Sentence } from "./Lines.tsx";
 import { machineIcon } from "./machineIcon.ts";
 import { PickGroup, PickMore, PickRow } from "./Pick.tsx";
@@ -63,7 +63,7 @@ export function MachineOptions({ options }: { options: readonly MachineOption[] 
       ))}
       {connects.length > 0 ? (
         <PickMore icon={Plus} href={CONNECT_HREF} slot="connect-machine">
-          Connect a machine
+          {connectWords(connects)}
         </PickMore>
       ) : null}
     </>

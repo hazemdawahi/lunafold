@@ -9,7 +9,7 @@ your work stays.
 | Add another computer | `npx lunafold join my-workspace` |
 | Connect any server | `npx lunafold add user@server` |
 
-Launching early 2027. [Build it from source](early-version.md) today, for one Mac or Linux computer and one server.
+Launching early 2027. [Build it from source](early-version.md) today, for your Mac and Linux computers and one server.
 
 Pick a computer, pick an AI, start.
 

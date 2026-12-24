@@ -17,7 +17,7 @@ import { machineName, need } from "./common.ts";
 
 // ---- a hub that somebody made ---------------------------------------------------------------------------------------
 
-interface Hub extends AccountWorker {
+export interface Hub extends AccountWorker {
   account: CloudflareAccount;
   settings: WorkerSettings;
   /** Its address, `https://...`. */
@@ -25,22 +25,22 @@ interface Hub extends AccountWorker {
 }
 
 /** What a look found: the hubs, and the names of the Workers of which Cloudflare says nothing. */
-interface Seen {
+export interface Seen {
   hubs: Hub[];
   silent: string[];
 }
 
 /** A name that setup gave: `lunafold`, and `lunafold-<rand6>`. */
-const OUR_NAME = new RegExp(`^${DEFAULT_WORKER_NAME}(-[a-z0-9]{6})?$`);
+export const OUR_NAME = new RegExp(`^${DEFAULT_WORKER_NAME}(-[a-z0-9]{6})?$`);
 
 /** The address in a hub's settings. A Worker with none, or with something else there, is no hub. */
 const ADDRESS = /^https:\/\/[a-z\d](?:[a-z\d.-]*[a-z\d])?$/i;
 
 /**
  * The hubs of the account that setup took, whatever their names. Where that account was a guess, the others that this
- * sign-in opens are looked at too: `--recover` reads all their Workers, `init` those with a name that setup gives.
+ * sign-in opens are looked at too: `--recover` and `join` read all their Workers, `init` those with a name that setup gives.
  */
-async function lookForHubs(ctx: Ctx): Promise<Seen> {
+export async function lookForHubs(ctx: Ctx): Promise<Seen> {
   const { io, opts, session, state } = ctx;
   const cf = cloudflareFor(ctx);
   const seen: Seen = { hubs: [], silent: [] };
@@ -63,7 +63,7 @@ async function lookForHubs(ctx: Ctx): Promise<Seen> {
   await look({ id: accountId, name: accountName }, true);
   for (const other of session.cloudflareGuess?.others ?? []) {
     try {
-      await look(other, opts.recover);
+      await look(other, opts.recover || opts.command === "join");
     } catch (e) {
       // Nobody who may not look into an account has a hub there. A login that ran out is another matter.
       if (!(e instanceof ApiError) || e.retryable || e.status === 401) throw e;
@@ -75,17 +75,17 @@ async function lookForHubs(ctx: Ctx): Promise<Seen> {
 const DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 const DAY_OF_YEAR = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
 /** "Dec 12"; with its year when that is another one. */
-const day = (at: number, now: number): string =>
+export const day = (at: number, now: number): string =>
   (new Date(at).getFullYear() === new Date(now).getFullYear() ? DAY : DAY_OF_YEAR).format(at);
 
 /** What a hub is called and who made it: whoever may write the account's Workers writes these texts. */
-const told = (hub: Hub, name: "LUNAFOLD_WORKSPACE" | "LUNAFOLD_MADE_ON"): string => oneLine(hub.settings.vars[name] ?? "");
+export const told = (hub: Hub, name: "LUNAFOLD_WORKSPACE" | "LUNAFOLD_MADE_ON"): string => oneLine(hub.settings.vars[name] ?? "");
 
 /** A hub from before the two variables is called by its address. */
-const nameOf = (hub: Hub): string => told(hub, "LUNAFOLD_WORKSPACE") || hub.origin;
+export const nameOf = (hub: Hub): string => told(hub, "LUNAFOLD_WORKSPACE") || hub.origin;
 
 /** "dev, made on MacBook-Pro on Dec 12"; with its account where the sign-in opens several. */
-function described({ io, session }: Ctx, hub: Hub): string {
+export function described({ io, session }: Ctx, hub: Hub): string {
   const madeOn = told(hub, "LUNAFOLD_MADE_ON");
   const made = `${madeOn ? ` on ${madeOn}` : ""}${hub.createdAt === null ? "" : ` on ${day(hub.createdAt, io.clock.now())}`}`;
   const where = session.cloudflareGuess === undefined ? "" : `, in ${hub.account.name}`;
@@ -93,7 +93,7 @@ function described({ io, session }: Ctx, hub: Hub): string {
 }
 
 /** The word after `join`: the name, or the address where a shell would read more than a name in it. */
-function joinWord(hub: Hub): string {
+export function joinWord(hub: Hub): string {
   const name = told(hub, "LUNAFOLD_WORKSPACE");
   if (name === "" || /^-|["$\\!]/.test(name)) return hub.origin.replace(/^https:\/\//, "");
   return /^[\w.-]+$/.test(name) ? name : `"${name}"`;
@@ -177,7 +177,7 @@ function hubToRecover(ctx: Ctx, seen: Seen): Hub {
 }
 
 /** What the record knows of the hub from before, and of all that hung on it. The folder and this computer's name stay. */
-function forgetHub({ state }: Ctx): void {
+export function forgetHub({ state }: Ctx): void {
   for (const part of ["bucket", "router", "machine", "fly", "own", "credential", "bootstrap", "joined"] as const) {
     delete state[part];
   }
@@ -194,7 +194,8 @@ async function stillThere(ctx: Ctx): Promise<boolean> {
   const bound = bucketOf(its);
   if (bound === null || bucket === undefined || bound === bucket.name) return true;
   // The person can have given it another storage by hand (D-353). Then it still knows this computer.
-  return (await ctx.io.look.hub(ctx.paths.bin)) !== null;
+  const known = await ctx.io.look.hub(ctx.paths.bin);
+  return known !== null && typeof known !== "string";
 }
 
 /**
@@ -212,7 +213,7 @@ export async function hubOfThisComputer(ctx: Ctx): Promise<void> {
     delete state.cloudflare;
     return;
   }
-  if (opts.newHub && state.done.passkey === undefined) return;
+  if (opts.newHub && state.done.passkey === undefined && state.joined === undefined) return;
   const here = platformOf(io).thisComputer;
   throw new SetupError("hub_here", `T${here.slice(1)} has a hub already: ${routerUrl(ctx)}`, `take it off ${here} first: \`npx lunafold uninstall\``);
 }

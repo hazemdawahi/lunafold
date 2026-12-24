@@ -1,0 +1,11 @@
+{
+  "name": "MacBook-Air",
+  "os": "darwin",
+  "arch": "arm64",
+  "appVersion": "0.2.0",
+  "claimSha256": "289dcc3a85a5b409d8bd7fe64914c1cabe174353407a4b8551efb36088f5bfd6",
+  "numberSha256": "dc7b65416ca78bc71ecdb4f6317a53bc0e1db916912ed309df04f8d184e62f57",
+  "roomBytes": 312000000000,
+  "door": "K7QM-4XWP",
+  "number": "482"
+}

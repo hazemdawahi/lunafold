@@ -3,7 +3,7 @@
 // output, state (--persist-to), cache and home all stay inside the run directory. The Worker is built from a copy of
 // its sources taken at start: wrangler dev reloads the Worker whenever a watched file changes, which would restart
 // the runtime (and drop the Durable Object's pending work) mid-run whenever someone edits router/.
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ManagedProcess, type SpawnSpec } from "./proc.ts";
 import { REPO_ROOT } from "./paths.ts";
@@ -20,7 +20,7 @@ export interface RouterOptions {
   keyPath: string;
   certPath: string;
   bootstrapSha256: string;
-  /** Extra or overriding vars (LUNAFOLD_MACHINE_PROVIDER, LOCAL_PROVIDER_URL, ...). */
+  /** Extra or overriding vars (LUNAFOLD_MACHINE_PROVIDER, LOCAL_PROVIDER_URL, ..., also LUNAFOLD_ORIGIN). */
   vars: Record<string, string>;
   /** The router had storage of its own before this start: it stays bound beside the bucket (config.md §4). */
   hadOwnStorage?: boolean;
@@ -29,17 +29,22 @@ export interface RouterOptions {
 
 export interface RouterInstance {
   options: RouterOptions;
-  /** `https://<host>:<port>`, also LUNAFOLD_ORIGIN. */
+  /** `https://<host>:<port>`: where it answers. */
   url: string;
+  /** LUNAFOLD_ORIGIN, the address that its pages say: `url`, but where `vars` name another. */
   origin: string;
   rpId: string;
   process: ManagedProcess;
   stop(): Promise<void>;
   /** Ends the Worker's runtime and starts it on the same storage: what the hub held in memory and every socket are gone. */
   restart(): Promise<void>;
+  /** `wrangler secret put` on the hub that runs: the Worker starts anew with it, on the same storage. */
+  putSecret(name: string, value: string): Promise<void>;
 }
 
 const ROUTER_DIR = join(REPO_ROOT, "router");
+/** What wrangler dev writes into its own log (WRANGLER_LOG_PATH) each time that it has started the Worker anew. */
+const STARTED_ANEW = "Local server updated and ready";
 
 /** Variables every harness router gets; `vars` may override them. */
 function baseVars(origin: string, host: string): Record<string, string> {
@@ -102,13 +107,22 @@ export function snapshotRouter(dir: string): { routerRoot: string; assetsDir: st
 }
 
 export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
-  const origin = `https://${o.host}:${o.port}`;
+  const url = `https://${o.host}:${o.port}`;
+  const origin = o.vars.LUNAFOLD_ORIGIN ?? url;
   mkdirSync(o.dir, { recursive: true, mode: 0o700 });
   const { routerRoot, assetsDir } = snapshotRouter(o.dir);
   const configPath = join(o.dir, "wrangler.json");
-  writeFileSync(configPath, JSON.stringify(deriveWranglerConfig(origin, o.host, o.vars, routerRoot, assetsDir, o.hadOwnStorage), null, 2));
-  // Local secrets for wrangler dev; the value is a hash, but it is a Worker secret, so it stays out of argv.
-  writeFileSync(join(o.dir, ".dev.vars"), `LUNAFOLD_BOOTSTRAP_SHA256=${o.bootstrapSha256}\n`, { mode: 0o600 });
+  // Local secrets for wrangler dev; the values are hashes, but they are Worker secrets, so they stay out of argv.
+  const secrets: Record<string, string> = { LUNAFOLD_BOOTSTRAP_SHA256: o.bootstrapSha256 };
+  const writeSetUp = (): void => {
+    writeFileSync(join(o.dir, ".dev.vars"), Object.entries(secrets).map(([k, v]) => `${k}=${v}\n`).join(""), { mode: 0o600 });
+    // After the secrets: a change of this file makes wrangler dev start the Worker anew, one of the secrets does not.
+    // wrangler dev gives the Worker only the secrets that the config names; Cloudflare gives it all that it has.
+    const config = { ...deriveWranglerConfig(origin, o.host, o.vars, routerRoot, assetsDir, o.hadOwnStorage), secrets: { required: Object.keys(secrets) } };
+    writeFileSync(configPath, JSON.stringify(config, null, 2));
+  };
+  writeSetUp();
+  const wranglerLogs = join(o.dir, "wrangler-logs");
   const home = join(o.dir, "home");
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const env: Record<string, string> = {
@@ -117,7 +131,7 @@ export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
     XDG_CONFIG_HOME: join(home, ".config"),
     TMPDIR: process.env.TMPDIR ?? "/tmp",
     WRANGLER_SEND_METRICS: "false",
-    WRANGLER_LOG_PATH: join(o.dir, "wrangler-logs"),
+    WRANGLER_LOG_PATH: wranglerLogs,
     CLOUDFLARE_CF_FETCH_ENABLED: "false",
     MINIFLARE_CACHE_DIR: join(o.dir, "cache"),
     NO_COLOR: "1",
@@ -145,7 +159,7 @@ export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
   };
   const instance: RouterInstance = {
     options: o,
-    url: origin,
+    url,
     origin,
     rpId: o.host,
     process: new ManagedProcess("router", spec),
@@ -157,15 +171,23 @@ export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
       instance.process = new ManagedProcess("router", spec);
       await healthy();
     },
+    async putSecret(name, value) {
+      const starts = (): number => readdirSync(wranglerLogs).map((f) => readFileSync(join(wranglerLogs, f), "utf8")).join("").split(STARTED_ANEW).length;
+      const before = starts();
+      secrets[name] = value;
+      writeSetUp();
+      await waitFor(`wrangler dev started the Worker anew with ${name}`, () => (starts() > before ? true : undefined), { timeoutMs: 60_000 });
+      await healthy();
+    },
   };
   const healthy = (): Promise<boolean> =>
     waitFor(
-      `router health at ${origin}/v1/health`,
+      `router health at ${url}/v1/health`,
       async () => {
         const proc = instance.process;
         if (!proc.running) throw new Error(`wrangler dev exited (${JSON.stringify(proc.exit)}); see ${o.logFile}`);
         try {
-          const res = await fetch(`${origin}/v1/health`, { signal: AbortSignal.timeout(5_000) });
+          const res = await fetch(`${url}/v1/health`, { signal: AbortSignal.timeout(5_000) });
           return res.status === 200 ? true : undefined;
         } catch {
           return undefined;

@@ -146,7 +146,7 @@ describe("the hub", () => {
 describe("connecting a machine", () => {
   const hub = (connects: unknown) => ({ ...status(), connects }) as unknown as DeploymentStatus;
 
-  it("is offered only by a hub that says it can: today's does not", () => {
+  it("is offered only by a hub that says it can: an older one does not", () => {
     expect(connectsOf(null)).toEqual([]);
     expect(connectsOf(status())).toEqual([]);
     expect(connectsOf(hub(true))).toEqual([]);
@@ -154,7 +154,7 @@ describe("connecting a machine", () => {
     expect(connectsOf(hub(["computer"]))).toEqual(["computer"]);
   });
 
-  it("the line for a new computer names this hub", () => {
-    expect(joinCommand("lunafold-k3x9a2.you.workers.dev")).toBe("npx lunafold join lunafold-k3x9a2.you.workers.dev");
+  it("the line for a new computer names the workspace", () => {
+    expect(joinCommand("my-workspace", "lunafold-k3x9a2.you.workers.dev")).toBe("npx lunafold join my-workspace");
   });
 });

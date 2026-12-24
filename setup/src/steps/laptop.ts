@@ -218,11 +218,13 @@ async function installAdapter(ctx: Ctx, root: string, staging: string, without: 
   return true;
 }
 
-export async function keychain(ctx: Ctx): Promise<void> {
+/** `next`: what belongs to the key and has to be there before the record says that the key is. */
+export async function keychain(ctx: Ctx, next?: () => Promise<unknown>): Promise<void> {
   const { io, session, state, paths } = ctx;
   const token = session.laptopToken;
   if (token === undefined) return;
   await making(ctx, "token", () => io.lunafold.keychainSetDeviceToken(paths.bin, token));
+  await next?.();
   delete session.laptopToken;
   state.done.keychain = io.clock.now();
   await persist(ctx);
@@ -249,7 +251,7 @@ export async function writeConfig(ctx: Ctx): Promise<void> {
     deviceId: b.laptopDeviceId,
     deviceName: need(state.deviceName, "device name"),
     space: { spaceId: b.spaceId, path: folder.path, name: b.spaceName },
-    plan: need(state.cloudflare, "Cloudflare plan").plan,
+    plan: (state.joined ?? need(state.cloudflare, "Cloudflare plan")).plan,
     claudeConfigDir: configDir !== undefined && configDir !== "" ? configDir : null,
   });
   const text = `${JSON.stringify(next, null, 2)}\n`;
@@ -258,6 +260,8 @@ export async function writeConfig(ctx: Ctx): Promise<void> {
     inPassing(ctx, `Wrote ${paths.config}.`);
   }
   state.done.config = io.clock.now();
+  const which = (await io.fs.stat(folder.path))?.id;
+  if (which !== undefined) folder.id = which;
   await persist(ctx);
 }
 

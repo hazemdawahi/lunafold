@@ -5,8 +5,6 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { expect } from "vitest";
-import common from "../../../contracts/schema/common.json";
-import schema from "../../../contracts/schema/push.json";
 import { FakeMachineProvider } from "../../../contracts/ts/src/machine-provider.ts";
 import type { App } from "../../src/control/app.ts";
 import type { Control } from "../../src/control/control.ts";
@@ -15,50 +13,13 @@ import { setClock } from "../../src/lib/clock.ts";
 import { base64url, fromBase64url, randomBytes, sha256Hex } from "../../src/lib/crypto.ts";
 import { newId } from "../../src/lib/ids.ts";
 import { bootstrap, call, device, ok, viewer, webLogin, type Deployment, type Json, type Peer, type Web } from "./client.ts";
+import { expectFits } from "./schema.ts";
+
+export { expectFits };
 
 export const MIN = 60_000;
 const enc = new TextEncoder();
 const bytes = (s: string) => fromBase64url(s) as Uint8Array<ArrayBuffer>;
-
-// -- the contract's schema -----------------------------------------------------------------------------------
-
-const DEFS: Record<string, Json> = { "": schema.$defs, "common.json": common.$defs };
-const KNOWN = new Set(["$ref", "description", "const", "enum", "anyOf", "type", "pattern", "minLength", "maxLength", "minimum", "maximum", "items", "required", "properties", "minProperties", "unevaluatedProperties"]);
-
-/** What of `v` does not fit; only the words of JSON Schema that push.json uses, and any other word fails. */
-function problems(v: Json, s: Json, at: string): string[] {
-  const out: string[] = [];
-  const bad = (what: string) => out.push(`${at}: ${what} (${JSON.stringify(v)})`);
-  for (const word of Object.keys(s)) if (!KNOWN.has(word)) throw new Error(`the test does not know the schema word ${word}`);
-  if (s.$ref !== undefined) {
-    const [file, name] = s.$ref.split("#/$defs/");
-    out.push(...problems(v, DEFS[file][name], at));
-  }
-  const type = v === null ? "null" : Array.isArray(v) ? "array" : Number.isInteger(v) ? "integer" : typeof v;
-  if (s.type !== undefined && ![s.type].flat().includes(type)) bad(`is ${type}`);
-  if (s.const !== undefined && v !== s.const) bad(`is not ${s.const}`);
-  if (s.enum !== undefined && !s.enum.includes(v)) bad("is not in the list");
-  if (s.anyOf !== undefined && !s.anyOf.some((one: Json) => problems(v, one, at).length === 0)) bad("fits none of the forms");
-  if (typeof v === "string") {
-    if (s.pattern !== undefined && !new RegExp(s.pattern, "u").test(v)) bad("does not match");
-    if (Array.from(v).length < (s.minLength ?? 0) || Array.from(v).length > (s.maxLength ?? Infinity)) bad("has a wrong length");
-  }
-  if (typeof v === "number" && (v < (s.minimum ?? -Infinity) || v > (s.maximum ?? Infinity))) bad("is out of range");
-  if (type === "array" && s.items !== undefined) v.forEach((x: Json, i: number) => out.push(...problems(x, s.items, `${at}[${i}]`)));
-  if (type === "object") {
-    for (const k of s.required ?? []) if (!(k in v)) bad(`has no ${k}`);
-    if (Object.keys(v).length < (s.minProperties ?? 0)) bad("is empty");
-    for (const [k, x] of Object.entries(v)) {
-      if (s.properties?.[k] !== undefined) out.push(...problems(x, s.properties[k], `${at}.${k}`));
-      else if (s.unevaluatedProperties === false) bad(`has ${k}`);
-    }
-  }
-  return out;
-}
-
-export function expectFits(v: Json, def: string): void {
-  expect(problems(v, DEFS[""]![def], def)).toEqual([]);
-}
 
 // -- the push services and the browsers ------------------------------------------------------------------------
 

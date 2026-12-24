@@ -56,7 +56,7 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `agents/claude-agent-acp/<claudeAgentAcpVersion>/` (0755) | C2 | Claude's ACP adapter, which the daemon starts; setup installs it from the pinned lockfile (agents.md §2.1). |
 | `agents/<name>.json` | owner | An agent the owner added himself (agent-profiles.md §8; no daemon reads it yet). Never synced. |
 | `agents/codex-acp/<codexAcpVersion>/` (0755) | C2 | Codex's ACP adapter, in the same way (agents.md §8.1). Setup does not install it yet. |
-| `setup-state.json` | C2 | Non-secret progress of `npx lunafold init` for idempotent re-runs (setup.md not needed: fields are private to C2). |
+| `setup-state.json` | C2 | Non-secret progress of `npx lunafold init` and `npx lunafold join` for idempotent re-runs (setup.md not needed: fields are private to C2). |
 | `jobs/` (0700), `runs/` (0700) | A3 | A folder for each command that Lunafold keeps; a file for each agent process (jobs.md §2). Not switched on: the daemon makes neither yet. |
 | `machine-setup.sh` | owner | Optional script run on the cloud machine at every start, so it must be safe to run again (agents.md §5, machine.md §1.5). |
 | `machine.env` | C2 | Own-machine mode only, on the remote host, mode 0600 (machine.md §6). Never on the laptop. |
@@ -197,6 +197,7 @@ Names are exact. B1 reads them; C2 writes them; B3 and B2 never read env directl
 | `LOCAL_PUSH_URL` | var | `http://127.0.0.1:<port>` | no | Tests only (push.md §9): every push goes to this fake push service. Any other form is ignored with a log line, so that no deployment can send pushes elsewhere; setup never writes it. |
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION` | vars | | if storage `s3` | aws4fetch target (`region` `auto` for R2's S3 API). |
 | `LUNAFOLD_BOOTSTRAP_SHA256` | secret | 64 lowercase hex | yes | SHA-256 of the one-time bootstrap token (auth.md §6). |
+| `LUNAFOLD_JOIN_SHA256` | secret | 64 lowercase hex | no | SHA-256 of the newest proof that a new computer's owner holds this account (auth.md §4.7). Only `lunafold join` writes it. The router takes each value once, so an old one opens nothing. |
 | `FLY_API_TOKEN` | secret | `FlyV1 fm2_…` app-scoped deploy token | if provider `fly` | Sent verbatim as `Authorization`. |
 | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | secrets | | if storage `s3` | |
 | `LUNAFOLD_START_KEY_SECRET` | secret | 43 base64url characters (32 random bytes) | no | Seals the start keys of servers at AWS and Azure (power.md §8.2). While it is unset the router takes none (`409 start_key_unavailable`); setup does not make it yet. Losing or changing it loses the start keys, nothing else. |
@@ -450,6 +451,11 @@ Setup asks nothing about the Cloudflare account, the names or the hub (D-636, D-
 - **A bucket that is gone** under a hub that is there held its files: setup stops, says so, and never makes an empty one
   in its place. The way on is an uninstall, then `init --new`.
 - **A deployment that exists** keeps its name, its address, its bucket and its plan.
+- **Which hub `join` takes:** the one whose `LUNAFOLD_WORKSPACE` is the name it was given, whatever its case, spaces
+  and dashes, or whose `LUNAFOLD_ORIGIN` is the address; without either the only one. When none fits, or several do, it
+  stops and names each with its computer, its day and its command. It asks nothing, takes no second best, and changes no
+  hub. It writes one secret there, `LUNAFOLD_JOIN_SHA256`, and Cloudflare starts the Worker anew for it: a page or a
+  computer may lose its connection for a moment and takes it up by itself.
 
 ### The last lines
 
@@ -494,6 +500,21 @@ workspace the new folder's name (`PATCH /v1/spaces/{spaceId}`), writes the new p
 hub's `LUNAFOLD_WORKSPACE` again. A folder that setup had made goes away again when it is empty. The next run after a cut
 takes `--folder` and `f` as long as no passkey was made and the program in the background has never run here. After that
 the folder stays, and both say how another folder gets a hub of its own: an uninstall, then `init --new --folder`.
+
+**On a computer that joins** (D-725) the folder lies at the same place below the home folder as on the computer that
+made the deployment (`JoinDeviceResponse.place`), else at `~/<workspace's name>`. `--folder` wins.
+
+- What is there stays as it is. Where a folder holds anything or cannot be read, or something is no folder, the
+  workspace goes beside it (`~/dev-2`, `~/dev-3`). Where iCloud Drive has the place, or the rule below refuses it, it
+  goes to `~/<workspace's name>`. One line says the first reason and where it goes. With `--folder` each of these is a
+  stop.
+- An empty folder is taken, and so is one with the Finder's `.DS_Store` alone. A folder is made first and asked about
+  then, and taken away again when it is refused.
+- A run that was cut, and a computer that was taken off this workspace and joins it again, get back the folder they had.
+  It is known by its path, its inode and the time it was made: another folder at that path is one that holds something.
+  A computer that joins another deployment does not get it.
+- A computer that is in already hears that from `join`, in one line. When its folder is gone the line says so, and the
+  way out: an empty folder at that path gets the files again (state.md §9).
 
 **Never linked**, asked of the path and of the place a link leads to (`FolderRefusal`):
 
@@ -839,6 +860,14 @@ the value is the same on both plans.
 | add | `addLineMaxChars` | 1024 | | L | C2 | a longer line of a server loses its end |
 | add | `addErrorsMaxBytes` | 4096 | | L | C2 | the most that an add keeps of what ssh itself says |
 | add | `addCallEndMs` | 2000 | | L | C2 | after its last word a call of ssh has this long to end by itself, and after a signal before it gets the next one |
+| join | `joinDoorTtlMs` | 600000 | | L | B1, C2 | 10 minutes: the line for a new computer, and how far the time in an account's proof may be from the router's clock (auth.md §4.7) |
+| join | `joinDoorMaxTries` | 5 | | L | B1 | so many wrong codes close a door |
+| join | `joinRequestTtlMs` | 600000 | | L | B1, C2 | 10 minutes for the owner to answer, then as long to ask again; and how long a yes counts |
+| join | `joinRequestsOpenMax` | 3 | | L | B1 | computers that ask at one time |
+| join | `joinNumberDigits` | 3 | | L | B1, B2, C2 | a guess is right once in 1000, and each needs the owner's passkey |
+| join | `joinNumbersMax` | 3 | | L | B1, C2 | numbers for one request, each after a wrong one or a time that ran out |
+| join | `joinPollMs` | 2000 | | L | C2 | how often the new computer asks how its request stands |
+| join | `joinDiskFreePercent` | 15 | | L | C2 | of the new computer's disk stays free after the folder is there |
 | limits | `awaitingInputMaxS` | 3600 | | S | B1, A3 | then `paused(input_timeout)` (modes.md §11) |
 | limits | `turnMaxDurationS` | 14400 | | S | A3 | cloud turns only |
 | limits | `machineDailyRunMaxS` | 43200 | | S | B1 | then `paused(budget_exceeded)` |

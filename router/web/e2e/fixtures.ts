@@ -27,6 +27,12 @@ export interface MockClient {
   patchDevice(kind: string, patch: Record<string, unknown>): Promise<void>;
   /** Changes what the hub says of its server's power, and tells the open pages: `{state: "failed"}` is one that did not start. */
   patchMachine(patch: Record<string, unknown>): Promise<void>;
+  /** What a newer hub says that it can take on: `["computer"]`. */
+  connects(kinds: string[]): Promise<void>;
+  /** A new computer asks to join and shows a number, 482 where none is given (mock/joins.ts); gives the request's id. */
+  join(asks?: { name?: string; os?: string; via?: "account" | "line"; number?: string; ttlMs?: number; agoMs?: number; lineUsedTwice?: boolean }): Promise<string>;
+  /** That computer goes on: it checks the number (after a wrong one it shows `number`), or says hello. */
+  joinStep(step: "check" | "hello", requestId: string, number?: string): Promise<{ state: string; typed: string | null; deviceId: string | null }>;
   /** Changes what the router knows about notifications (mock/push.ts), and says what it knows now. */
   push(patch?: Partial<PushState>): Promise<PushState>;
   /** Adds the demo session and its document (mock/demo.ts, ids `S_DEMO` and `DEMO_DOC`). */
@@ -107,6 +113,9 @@ function mockClient(request: APIRequestContext, baseURL: string): MockClient {
     patchSession: async (sessionId, patch) => void (await post("session", { sessionId, patch })),
     patchDevice: async (kind, patch) => void (await post("device", { kind, patch })),
     patchMachine: async (patch) => void (await post("machine", patch)),
+    connects: async (kinds) => void (await post("connects", { kinds })),
+    join: async (asks = {}) => ((await post("join", asks)) as { requestId: string }).requestId,
+    joinStep: (step, requestId, number) => post(`join-${step}`, { requestId, number }) as ReturnType<MockClient["joinStep"]>,
     push: (patch = {}) => post("push", patch) as Promise<PushState>,
     demo: async () => void (await post("demo")),
     forgetSession: async (sessionId) => void (await post("forget-session", { sessionId })),
@@ -230,7 +239,8 @@ function scriptedCredentials({ credentialId, userHandle }: { credentialId: strin
   Object.defineProperty(window, "__webauthnCalls", { get: () => ({ ...calls }) });
 }
 
-async function scriptedAuthenticator(page: Page, withCredential: boolean): Promise<Authenticator> {
+/** For a page of a test's own context: it answers a passkey's question at once. Call it before the page opens. */
+export async function scriptedAuthenticator(page: Page, withCredential = true): Promise<Authenticator> {
   await page.addInitScript(scriptedCredentials, { credentialId: withCredential ? TEST_CREDENTIAL_ID : "", userHandle: withCredential ? TEST_USER_HANDLE : null });
   return { calls: () => page.evaluate(() => (window as unknown as { __webauthnCalls: { create: number; get: number } }).__webauthnCalls) };
 }

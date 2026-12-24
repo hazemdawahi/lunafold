@@ -49,6 +49,7 @@ const (
 	TokenPrefixBootstrap      = "lfb_"
 	TokenPrefixSetupCode      = "lfs_"
 	TokenPrefixEnrollmentCode = "lfe_"
+	TokenPrefixJoinProof      = "lfj_"
 	TokenPrefixAppPassword    = "lfp-"
 )
 
@@ -74,6 +75,7 @@ const (
 	IDPrefixDataTransfer       = "dtr_"
 	IDPrefixValuesYes          = "yes_"
 	IDPrefixServerAdd          = "add_"
+	IDPrefixJoinRequest        = "jrq_"
 	// IDPrefixAgentNamespace is followed by the agent kind, not a ULID: agt_claude.
 	IDPrefixAgentNamespace = "agt_"
 )

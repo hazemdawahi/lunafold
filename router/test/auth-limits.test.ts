@@ -188,7 +188,9 @@ describe("rate limits (auth.md §10)", () => {
     expect(w?.details).toEqual({ failures: DEFAULTS.authFailuresWarnPerWindow + 1, windowMs: DEFAULTS.rateWindowMs });
   }, 60_000);
 
-  it("caps open WebAuthn ceremonies and drops the oldest first", async () => {
+  it("caps open WebAuthn ceremonies and drops the oldest first, but none of a page that is signed in", async () => {
+    const cookie = await login(web.auth);
+    const mine = await ok(call("POST", "/v1/auth/login/options", { cookie }, { stepUp: true }));
     const first = await ok(call("POST", "/v1/auth/login/options", {}, {}));
     clock.t += 1;
     for (let i = 0; i < DEFAULTS.webauthnOpenCeremoniesMax; i++) {
@@ -200,5 +202,6 @@ describe("rate limits (auth.md §10)", () => {
     await fails(call("POST", "/v1/auth/login/verify", {}, { ceremonyId: first.ceremonyId, response }), 401, "unauthorized");
     // A ceremony inside the cap still works.
     await login(web.auth);
+    await ok(call("POST", "/v1/auth/login/verify", { cookie }, { ceremonyId: mine.ceremonyId, response: await web.auth.assert(mine.optionsJSON) }));
   }, 120_000);
 });

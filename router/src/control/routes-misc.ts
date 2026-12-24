@@ -3,6 +3,8 @@ import { DEFAULTS, type SettingsPatch } from "../../../contracts/ts/src/index.ts
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import { DAY_MS } from "../lib/clock.ts";
 import { DEVICE_NAME, bodyOf, forbid, invalid, isAdmin, isDevice, isWeb, notFound, optBool, optStr, queryInt, reply, requireStepUp, route, str, type Req, type Route } from "./http.ts";
+import type { App } from "./app.ts";
+import type { StoredDevice } from "./devices.ts";
 import { asksFirst, modeAllowed, yesCovers } from "./owner-yes.ts";
 import { mintEnrollmentCode, takeCode } from "./routes-auth.ts";
 import { onDeviceRevoked } from "./sessions/device.ts";
@@ -47,8 +49,12 @@ function renameDevice(req: Req) {
 
 function deleteDevice(req: Req) {
   if (isWeb(req.principal)) requireStepUp(req);
-  const { app, at } = req;
-  const d = deviceOf(req);
+  removeDevice(req.app, deviceOf(req), req.at);
+  return reply(204);
+}
+
+/** The device goes, with its tokens and what it holds. */
+export function removeDevice(app: App, d: StoredDevice, at: number): void {
   d.revokedAt = at;
   app.devices.save(d);
   app.auth.removeDeviceCredentials(d.deviceId);
@@ -61,7 +67,6 @@ function deleteDevice(req: Req) {
   app.warnings.security("device_revoked", { deviceId: d.deviceId }, at);
   app.sessions.evaluateAll(at);
   app.statusChanged();
-  return reply(204);
 }
 
 async function rotateToken(req: Req) {

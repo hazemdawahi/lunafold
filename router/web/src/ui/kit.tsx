@@ -165,35 +165,6 @@ export function ActionButton({
 // Fields are in a file of their own (kitForms.tsx): the first screen has none.
 export { Checkbox, Field, Input, Select, Textarea, Tick, useField } from "./kitForms.tsx";
 
-export interface AsyncState<T> {
-  data: T | undefined;
-  error: unknown;
-  loading: boolean;
-  reload(): void;
-  setData(d: T): void;
-}
-
-/** Loads data on mount and when `deps` change; `reload()` fetches again. */
-export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]): AsyncState<T> {
-  const [state, setState] = useState<{ data: T | undefined; error: unknown; loading: boolean }>({ data: undefined, error: null, loading: true });
-  const [tick, setTick] = useState(0);
-  const fnRef = useRef(fn);
-  fnRef.current = fn;
-  useEffect(() => {
-    let live = true;
-    setState((s) => ({ ...s, loading: true, error: null }));
-    fnRef.current().then(
-      (data) => live && setState({ data, error: null, loading: false }),
-      (error: unknown) => live && setState((s) => ({ data: s.data, error, loading: false })),
-    );
-    return () => void (live = false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, tick]);
-  const reload = useCallback(() => setTick((t) => t + 1), []);
-  const setData = useCallback((data: T) => setState({ data, error: null, loading: false }), []);
-  return { ...state, reload, setData };
-}
-
 // Sheets and dialogs. One frame for both: a sheet from the bottom of a phone, a dialog in the middle of a wider window.
 // The two looks are the same element under different class names, so a phone turned on its side keeps what was typed.
 // Modal and ChoiceDialog themselves are in kitDialogs.tsx, with shadcn/ui's Dialog and what it needs: a download of its

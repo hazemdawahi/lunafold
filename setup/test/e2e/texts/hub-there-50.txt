@@ -13,12 +13,14 @@
   ✓ Signed in: Sam's Account.
   × This Cloudflare account has a hub already:
     dev, made on MacBook-Pro on Dec 12, 2026.
-    Fix: set up a second, separate hub:
-    `npx lunafold init --new`
+    Fix: add this computer to it:
+    `npx lunafold join dev`
     MacBook-Pro is gone?
     `npx lunafold --recover` takes the hub back.
     Every other device then has to be connected
     again.
+    A second, separate hub:
+    `npx lunafold init --new`
     Setup ended the Cloudflare sign-in it made.
   What exists now: Lunafold's program in
   ~/.lunafold. To take it off this computer:
