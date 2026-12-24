@@ -213,6 +213,9 @@ func TestSecretScanners(t *testing.T) {
 		`{"permissions":{"allow":["Bash(ls:*)","Bash(curl -H \"k: sk-ant-FAKEFAKEFAKE\")"]}}`:   "[/permissions/allow/1]",
 		`{"permissions":{"allow":["Bash(curl -H \"a: Bearer eyJhbGci.eyJmYWtl.ZmFrZQ\")"]}}`:    "[/permissions/allow/0]",
 		`{"env":{"MAX_THINKING_TOKENS":"8000","MAX_MCP_OUTPUT_TOKENS":9},"apiKeyHelper":"~/k"}`: "[]",
+		// Names that begin as some keys do (D-923): a rule that forbids them syncs.
+		`{"permissions":{"deny":["Bash(npm_publish:*)","Bash(python hf_upload.py *)","mcp__hf_jobs__run"]}}`: "[]",
+		`{"permissions":{"allow":["Bash(echo hf_FAKEfakeFAKEfakeFAKEfakeFAKEfake)"]}}`:                       "[/permissions/allow/0]",
 	} {
 		if got := fmt.Sprint(settingsSecretKeys([]byte(data))); got != want+" true" {
 			t.Errorf("settings %s: keys, whole = %s, want %s", data, got, want)

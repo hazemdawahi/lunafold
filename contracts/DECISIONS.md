@@ -5458,4 +5458,14 @@ named the fault first.
   records before its end would need none of this for new turns; the hub's older events would. Source: stream.md §8.2,
   §8.5, §8.6; router/web/src/state/chatView.ts `inOrder`, timeline.ts `leaveTurn`, sessionController.ts
   `turnBoundaries`.
-  files-api.md §10.6; auth.md §4.4; router/src/control/routes-sessions.ts `guardPlugins`.
+
+## 95. A name that looks like a key (2026-12-24)
+
+- **D-923 `npm_publish` is a name.** A `deny` rule for `Bash(npm_publish:*)` reached a server as `[redacted]` and forbade
+  nothing there, a project's settings file with such a rule stayed on the computer, and a chat showed
+  `[redacted:huggingface_token]` for `hf_hub_download`. The prefixes `sk-`, `npm_`, `pypi-` and `hf_` count only before 20
+  characters or more with a digit or a capital letter among them. The makers' own keys have 32 characters at least, and not
+  one in ten billion of those has neither. All other prefixes count as before, whatever follows
+  them: no ordinary name begins with `sk-ant-` or `glpat-`. Cost: a short key that somebody chose for a program of their
+  own, such as `sk-1234`, is found by the name of its variable only. Source: a review of the setup that goes to a server,
+  2026-12-24.

@@ -3,6 +3,7 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -206,13 +207,14 @@ func TestSanitizeClaudeJSON(t *testing.T) {
 }
 
 func TestSecretDetectors(t *testing.T) {
+	const long = "x1y2z3x1y2z3x1y2z3" // these four prefixes are the beginning of ordinary names, too (state.md §14.3)
 	yes := []string{"sk-ant-api03-FAKE", "x oat01-FAKE", "AKIAABCDEFGHIJKLMNOP", "ASIAABCDEFGHIJKLMNOP",
 		"ghp_" + strings.Repeat("a", 36), "github_pat_FAKE", "xoxb-1-FAKE", "xoxe-1-FAKE",
 		"-----BEGIN RSA PRIVATE KEY-----\nMIIfake\n-----END RSA PRIVATE KEY-----", "FlyV1 fm2_fake", "fm2_fake",
 		"lfd_fake", "lfa_fake", "lfp-fake", "AIza" + strings.Repeat("b", 35), "eyJhbGciOi.eyJzdWIi.sig",
-		"sk-proj-FAKE", "sk-FAKE", "sk_live_FAKE", "rk_live_FAKE", "glpat-FAKE", "npm_FAKE", "pypi-FAKE", "hf_FAKE",
-		"ya29.FAKE", "GOCSPX-FAKE", "SG.FAKE.FAKE", "dop_v1_FAKE", "https://u:p@example.com", "(sk-FAKE)"}
-	no := []string{"task-x", "disk-usage", "mask-FAKE", "ask_live", "AKIA123", "my_npm_thing", "plain text", "eyJnot",
+		"sk-proj-FAKE", "sk-FAKE" + long, "sk_live_FAKE", "rk_live_FAKE", "glpat-FAKE", "npm_FAKE" + long, "pypi-FAKE" + long, "hf_FAKE" + long,
+		"ya29.FAKE", "GOCSPX-FAKE", "SG.FAKE.FAKE", "dop_v1_FAKE", "https://u:p@example.com", "(sk-FAKE" + long + ")"}
+	no := []string{"npm_publish", "hf_hub_download", "sk-deploy", "pypi-publish.yml", "npm_run_everything_again_please", "sk-FAKE", "task-x", "disk-usage", "mask-FAKE", "ask_live", "AKIA123", "my_npm_thing", "plain text", "eyJnot",
 		"https://example.com/a:b", ""}
 	for _, s := range yes {
 		if redacted, ok := redactWords(s); !ok || strings.Contains(redacted, "FAKE") {
@@ -223,6 +225,20 @@ func TestSecretDetectors(t *testing.T) {
 		if out, ok := redactWords(s); ok {
 			t.Errorf("%q detected as a secret (%q)", s, out)
 		}
+	}
+}
+
+// A rule that forbids a command reaches the machine with the command in it, also when that begins as some keys do.
+func TestARuleKeepsItsWords(t *testing.T) {
+	deny := []string{"Bash(npm_publish:*)", "Bash(python3 hf_upload.py *)", "mcp__hf_jobs__run"}
+	in, err := json.Marshal(map[string]any{"permissions": map[string]any{"deny": deny}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, reds, err := SanitizeSettings(in)
+	var got struct{ Permissions struct{ Deny []string } }
+	if err != nil || json.Unmarshal(out, &got) != nil || !slices.Equal(got.Permissions.Deny, deny) || len(reds) != 0 {
+		t.Errorf("%s, %v, %v", out, reds, err)
 	}
 }
 

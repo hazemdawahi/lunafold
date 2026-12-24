@@ -33,6 +33,28 @@ func prefixDetector(name, prefix string, extraBody string) detector {
 	}}
 }
 
+// wordDetector is prefixDetector for a prefix that ordinary names have too: npm_publish, hf_hub_download, sk-deploy. What
+// follows it is a key only when it is as long as the maker's shortest one and has a digit or a capital letter, as every
+// random one of that length has. Cut out of a rule that says no, such a name would turn the rule off.
+func wordDetector(name, prefix string) detector {
+	d := prefixDetector(name, prefix, "")
+	match := d.match
+	d.match = func(s string, i int) int {
+		end := match(s, i)
+		if end >= 0 {
+			body := s[i+len(prefix) : end]
+			if len(body) < wordKeyMin || !strings.ContainsFunc(body, func(r rune) bool { return r >= '0' && r <= '9' || r >= 'A' && r <= 'Z' }) {
+				return -1
+			}
+		}
+		return end
+	}
+	return d
+}
+
+// wordKeyMin is the least number of characters behind the prefix of a wordDetector's key.
+const wordKeyMin = 20
+
 func regexDetector(name string, first byte, re *regexp.Regexp) detector {
 	return detector{name: name, first: first, match: func(s string, i int) int {
 		loc := re.FindStringIndex(s[i:])
@@ -69,7 +91,7 @@ var (
 		prefixDetector("anthropic_key", "sk-ant-", ""),
 		prefixDetector("openai_key", "sk-proj-", ""),
 		prefixDetector("stripe_key", "sk_live_", ""),
-		prefixDetector("secret_key", "sk-", ""),
+		wordDetector("secret_key", "sk-"),
 		prefixDetector("stripe_key", "rk_live_", ""),
 		prefixDetector("anthropic_oauth_token", "oat01-", ""),
 		prefixDetector("anthropic_oauth_token", "oat02-", ""),
@@ -96,9 +118,9 @@ var (
 		prefixDetector("lunafold_token", "lfa_", ""),
 		prefixDetector("lunafold_token", "lfp-", ""),
 		regexDetector("jwt", 'e', regexp.MustCompile(`^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.`)),
-		prefixDetector("npm_token", "npm_", ""),
-		prefixDetector("pypi_token", "pypi-", ""),
-		prefixDetector("huggingface_token", "hf_", ""),
+		wordDetector("npm_token", "npm_"),
+		wordDetector("pypi_token", "pypi-"),
+		wordDetector("huggingface_token", "hf_"),
 		prefixDetector("google_oauth_token", "ya29.", ""),
 		prefixDetector("google_client_secret", "GOCSPX-", ""),
 		prefixDetector("sendgrid_key", "SG.", ""),

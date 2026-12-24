@@ -15,16 +15,18 @@ import (
 // project_file_contains_secret (state.md §10.3). Findings carry names and key paths, never values.
 var (
 	secretNameRe  = regexp.MustCompile(`(?i)(api[_-]?key|token|secret|passw(or)?d|credential|private[_-]?key|auth|cookie|session[_-]?key|access[_-]?key)`)
-	secretValueRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(?:sk-ant-|oat01-|oat02-|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_|xox[abprs]-|-----BEGIN [A-Z ]*PRIVATE KEY-----|FlyV1 |fm2_|lfd_|lfa_|lfp-|AIza[0-9A-Za-z_-]{35}|sk-proj-|sk-|sk_live_|rk_live_|glpat-|npm_|pypi-|hf_|ya29\.|GOCSPX-|xoxe-|SG\.|dop_v1_)`)
-	jwtRe         = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.`)
-	userinfoRe    = regexp.MustCompile(`://[^/\s:@]+:[^/\s@]+@`)
-	urlRe         = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"']+`)
+	secretValueRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(?:sk-ant-|oat01-|oat02-|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_|xox[abprs]-|-----BEGIN [A-Z ]*PRIVATE KEY-----|FlyV1 |fm2_|lfd_|lfa_|lfp-|AIza[0-9A-Za-z_-]{35}|sk-proj-|sk_live_|rk_live_|glpat-|ya29\.|GOCSPX-|xoxe-|SG\.|dop_v1_)`)
+	// The prefixes that ordinary names have too (npm_publish, sk-deploy): wordKey asks for more than the prefix.
+	wordKeyRe  = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(?:sk-|npm_|pypi-|hf_)([A-Za-z0-9_+/=.~-]{20,})`)
+	jwtRe      = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.`)
+	userinfoRe = regexp.MustCompile(`://[^/\s:@]+:[^/\s@]+@`)
+	urlRe      = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"']+`)
 )
 
 // secretValue reports whether a string value looks like a credential (value patterns, JWTs, URL
 // userinfo, secret-named query parameters).
 func secretValue(v string) bool {
-	if secretValueRe.MatchString(v) || jwtRe.MatchString(v) || userinfoRe.MatchString(v) {
+	if secretValueRe.MatchString(v) || wordKey(v) || jwtRe.MatchString(v) || userinfoRe.MatchString(v) {
 		return true
 	}
 	for _, raw := range urlRe.FindAllString(v, -1) {
@@ -39,6 +41,14 @@ func secretValue(v string) bool {
 		}
 	}
 	return false
+}
+
+// wordKey reports a key behind a prefix that ordinary names have too: 20 characters at least, with a digit or a capital letter
+// among them, as every random one has.
+func wordKey(v string) bool {
+	return slices.ContainsFunc(wordKeyRe.FindAllStringSubmatch(v, -1), func(m []string) bool {
+		return strings.ContainsFunc(m[1], func(r rune) bool { return r >= '0' && r <= '9' || r >= 'A' && r <= 'Z' })
+	})
 }
 
 // secretEntry reports whether a name/value pair is secret-looking (name or value, §14.3).

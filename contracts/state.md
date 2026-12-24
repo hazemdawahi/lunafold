@@ -1709,6 +1709,9 @@ gone from the laptop's file counts as an empty one (§14.6).
   userinfo `://<user>:<password>@`.
 - Value prefixes match at the start of the value or after a character outside `[A-Za-z0-9_-]` (so `task-x` does not
   match `sk-`).
+- `sk-`, `npm_`, `pypi-` and `hf_` are the beginning of ordinary names, too. What follows one of them is a key only with 20
+  characters or more, and with a digit or a capital letter among them. `npm_publish` and `hf_hub_download` are names, and
+  a rule that forbids one keeps its word (D-923).
 
 ### 14.4 `config/redactions.json`
 
