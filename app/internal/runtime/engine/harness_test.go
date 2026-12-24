@@ -405,8 +405,8 @@ func (h *harness) summary() string {
 // waits in real time: a step takes about 2 ms, which is not enough for a slow machine to do all that was due.
 func (h *harness) advanceUntil(what string, step, max time.Duration, cond func() bool) time.Duration {
 	h.t.Helper()
-	start := h.clk.Now()
-	realEnd := time.Now().Add(20 * time.Second)
+	start, began, steps := h.clk.Now(), time.Now(), 0
+	realEnd := began.Add(20 * time.Second)
 	for {
 		for i := 0; i < 20; i++ {
 			if cond() {
@@ -418,11 +418,19 @@ func (h *harness) advanceUntil(what string, step, max time.Duration, cond func()
 			break
 		}
 		h.clk.Advance(step)
+		steps++
 	}
-	for end := time.Now().Add(waitMax); time.Now().Before(end); time.Sleep(time.Millisecond) {
+	// A machine that needed over 10 ms a step was behind the clock all the time: what set its timer late never saw it end. There,
+	// and only there, the clock goes on for as long again, with 20 ms a step.
+	slow := time.Since(began) > time.Duration(steps)*10*time.Millisecond
+	for i, end := 1, time.Now().Add(waitMax); time.Now().Before(end); i++ {
 		if cond() {
 			return h.clk.Now().Sub(start)
 		}
+		if slow && i%20 == 0 && h.clk.Now().Sub(start) < 2*max {
+			h.clk.Advance(step)
+		}
+		time.Sleep(time.Millisecond)
 	}
 	h.t.Fatalf("%s: not reached after %v fake; sent: %s", what, h.clk.Now().Sub(start), h.summary())
 	return 0

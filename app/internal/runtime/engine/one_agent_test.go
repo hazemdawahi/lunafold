@@ -457,6 +457,85 @@ func TestANewSessionThatGoesBackWhileItStartsDoesNotFail(t *testing.T) {
 	}
 }
 
+// The program of an agent is there a moment before the engine lists it. A handoff that looks for the session's agents in that
+// moment sees none: the new one ends by itself, and lease.release does not wait for it. The same holds for a new session.
+func TestAnAgentThatWasNotListedYetEndsByItself(t *testing.T) {
+	for _, id := range []string{sidA, "req_1"} {
+		t.Run(id, func(t *testing.T) {
+			h := newHarness(t)
+			never := make(chan struct{})
+			t.Cleanup(func() { close(never) })
+			h.script = func(p *fakes.Process) {
+				serveScripted(p, func(*scripted, rpcIn) { <-never }) // it hangs in its first request
+			}
+			spawning, hold := make(chan struct{}), make(chan struct{})
+			h.adapter.SpawnFunc = func(ctx context.Context, o contract.SpawnOptions) (contract.AgentProcess, error) {
+				close(spawning)
+				<-hold
+				return h.spawn(ctx, o)
+			}
+			if id == sidA {
+				h.grant(sidA, 1)
+			} else {
+				h.mustAck(h.createMsg(id, "", "hi"))
+			}
+			<-spawning
+			ms := int64(contract.RevokeDeadlineMs)
+			h.mustAck(&contract.LeaseRevokeMsg{SessionID: id, Epoch: 1, Reason: contract.RevokeModeChange, When: "now", DeadlineMs: &ms})
+			settle() // the look for agents that finds none
+			close(hold)
+			h.waitFor("SIGKILL", func([]contract.Message) bool { return h.spawns() == 1 && killed(h.proc(0)) })
+			h.waitRelease(id)
+		})
+	}
+	t.Run("in place of one that ended", func(t *testing.T) {
+		save := &heldSave{began: make(chan struct{}), gate: make(chan struct{})}
+		h := newHarness(t, func(d *Deps) {
+			d.Timing.AgentExitWait = 300 * time.Millisecond
+			save.AgentState = d.Agent.(*fakes.AgentState)
+			d.Agent = save
+		})
+		firstStopsReading(h)
+		h.ready(sidA, 2)
+		h.mustPrompt(sidA, 2, "prm_1", "x")
+		p := h.proc(0)
+		t.Cleanup(func() { p.Exit(nil) })
+		never := make(chan struct{})
+		t.Cleanup(func() { close(never) })
+		laterAgents(h, never)
+		spawning, hold := make(chan struct{}), make(chan struct{})
+		h.adapter.SpawnFunc = func(ctx context.Context, o contract.SpawnOptions) (contract.AgentProcess, error) {
+			close(spawning)
+			<-hold
+			return h.spawn(ctx, o)
+		}
+		h.mustAck(&contract.SessionCancelMsg{SessionID: sidA, Epoch: 2, Reason: "owner"})
+		agentEnded(t, h, p)
+		<-spawning
+		ms := int64(contract.RevokeDeadlineMs)
+		h.mustAck(&contract.LeaseRevokeMsg{SessionID: sidA, Epoch: 2, Reason: contract.RevokeModeChange, When: "now", DeadlineMs: &ms})
+		<-save.began // the release has looked for agents, and looks once more before it goes out
+		close(hold)
+		h.waitFor("the new agent", func([]contract.Message) bool { return h.spawns() == 2 })
+		settle()
+		close(save.gate)
+		h.waitFor("SIGKILL", func([]contract.Message) bool { return killed(h.proc(1)) })
+		h.waitRelease(sidA)
+	})
+}
+
+// heldSave is an agent state whose FlushSession says that it began and waits for gate.
+type heldSave struct {
+	*fakes.AgentState
+	began, gate chan struct{}
+}
+
+func (a *heldSave) FlushSession(ctx context.Context, sid string, epoch int64) (contract.FlushResult, error) {
+	close(a.began)
+	<-a.gate
+	return a.AgentState.FlushSession(ctx, sid, epoch)
+}
+
 // A grant or a new session that was on its way when the lid closed starts no agent, which would sleep at its
 // work and go on at the wake beside the next holder's (D-185, D-402): it goes back as it came. The first grant
 // here is just being recorded when the lid closes, the other one and the new session come after that.

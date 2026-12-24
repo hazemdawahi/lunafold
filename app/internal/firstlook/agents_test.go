@@ -246,6 +246,9 @@ func TestAgentsHang(t *testing.T) {
 				t.Fatal("it was not started: ", err)
 			}
 			if name == "with a child" {
+				for end := time.Now().Add(5 * time.Second); alive(pid) && time.Now().Before(end); { // killed, and the system may need a moment
+					time.Sleep(5 * time.Millisecond)
+				}
 				if alive(pid) {
 					t.Error("the program's child is still there")
 				}

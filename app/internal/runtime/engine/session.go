@@ -224,10 +224,10 @@ func (e *Engine) spawnAgent(ctx context.Context, id, cwd, picked string, h *acpH
 		close(ap.exited)
 		onExit(ap)
 	}()
-	if stopped {
+	if stopped || e.leaves(id, h.s.Load()) { // what stops the agents (agentsOf) looked a moment before this one was listed
 		ap.stopping.Store(true)
 		_ = proc.Kill()
-		return nil, contract.NewError(contract.CodeNotLeaseHolder, "the router stopped this device")
+		return nil, contract.NewError(contract.CodeNotLeaseHolder, "the session does not run here any more")
 	}
 	go e.endStuck(id, ap)
 	ictx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -239,6 +239,17 @@ func (e *Engine) spawnAgent(ctx context.Context, id, cwd, picked string, h *acpH
 		return nil, contract.Errorf(contract.CodeAgentStartFailed, "initialize: %v", err)
 	}
 	return ap, nil
+}
+
+// leaves reports whether s, or the session.create request id before there is a session, is on its way off this device.
+func (e *Engine) leaves(id string, s *session) bool {
+	if s == nil {
+		l, ok := e.d.Leases.Lease(id)
+		return !ok || l.Status == contract.LeaseRevoking
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.phase == phaseDone || s.phase == phaseFenced || s.phase == phaseReleasing
 }
 
 // startAgent spawns the session's adapter, opened for its pick.
