@@ -106,6 +106,26 @@ func (d *ConfinedDir) Changed() []string {
 // SyncDir flushes the entries of directory rel to disk; no component is followed.
 func (d *ConfinedDir) SyncDir(rel string) error { return d.l.syncDir(rel) }
 
+// RemoveTemps removes the temp files that a cut write left in directory rel (state.md §5.4), where no scan does it.
+func (d *ConfinedDir) RemoveTemps(rel string) error {
+	fd, err := d.l.openDir(rel, false)
+	if err != nil {
+		return err
+	}
+	f := os.NewFile(uintptr(fd), rel)
+	defer f.Close()
+	names, err := f.Readdirnames(-1)
+	for _, n := range names {
+		if p := joinPath(rel, n); strings.HasPrefix(n, tmpPrefix) {
+			if st, e := d.Lstat(p); e != nil || st.IsDir() { // our temps are files and links
+				continue
+			}
+			err = errors.Join(err, d.Remove(p))
+		}
+	}
+	return err
+}
+
 // WriteFile creates or replaces rel with data; missing parents are created.
 func (d *ConfinedDir) WriteFile(rel string, data []byte, exec bool) error {
 	_, err := d.l.writeFile(rel, exec, 0, func(w io.Writer) error {

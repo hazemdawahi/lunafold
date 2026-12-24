@@ -18,6 +18,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/secrets"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/wsclient"
 )
 
@@ -71,9 +72,10 @@ type runner struct {
 	n        *node.Node
 	tok      *tokens
 	versions *claudeVersions
+	values   *values.Machine
 	health   *healthFile
 	rebuild  chan struct{}
-	bg       sync.WaitGroup // tool setup
+	bg       sync.WaitGroup // tool setup, environment values
 	tools    sync.Once
 	// installTried is closed after the start's first install attempt (nil with the test agent).
 	installTried chan struct{}
@@ -165,6 +167,7 @@ func Run(ctx context.Context, o Options) error {
 	if err := r.initLayout(); err != nil {
 		return err
 	}
+	r.makeValues(*api)
 	r.health = &healthFile{path: r.healthPath(), version: o.Version, clock: r.clock, probe: r.probe}
 	if err := r.build(tok); err != nil {
 		return err
@@ -199,12 +202,16 @@ func (r *runner) stoppedBy(err error) error {
 }
 
 // enrollAsNew makes this server a device of its own (machine.md §1.4): it forgets the leases, which are the
-// first server's, exchanges the code for a token, keeps that in the state directory and builds the runtime
-// again. Its files are checked against the index as at any start.
+// first server's, and its environment values and seal key (values.md §6.4), exchanges the code for a token, keeps
+// that in the state directory and builds the runtime again. Its files are checked against the index as at any start.
 func (r *runner) enrollAsNew(ctx context.Context, c copiedError) error {
 	r.log.Warn("this server runs on a copy of another one, which is connected; it joins as a server of its own", "copyOf", c.of)
 	if err := os.Remove(filepath.Join(r.stateDir(), "leases.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	// Before the token: until that is replaced, a start after a cut hears again that this is a copy, and goes on here.
+	if err := r.values.Copied(); err != nil {
+		return fmt.Errorf("the first server's seal key is still here: %w", err)
 	}
 	if err := r.tok.enrollAs(ctx, c.code); err != nil {
 		return err
@@ -282,7 +289,7 @@ func (r *runner) makeDataDirs() error {
 		mode     os.FileMode
 		uid, gid int
 	}
-	dirs := []dir{{r.data, 0o755, 0, 0}, {r.stateDir(), 0o700, 0, 0}, {filepath.Join(r.data, "cache"), 0o700, 0, 0},
+	dirs := []dir{{r.data, 0o755, 0, 0}, {r.stateDir(), 0o700, 0, 0}, {filepath.Join(r.stateDir(), "values"), 0o700, 0, 0}, {filepath.Join(r.data, "cache"), 0o700, 0, 0},
 		{filepath.Join(r.data, "cache", "npm"), 0o700, 0, 0}, {filepath.Join(r.data, "claude"), 0o755, 0, 0},
 		{filepath.Join(r.data, "acp"), 0o755, 0, 0}, {filepath.Join(r.data, "logs"), 0o700, 0, 0},
 		{filepath.Join(r.data, "logs", "agents"), 0o700, 0, 0}, {filepath.Join(r.data, "npm-global"), 0o755, LunaUID, LunaGID}}
@@ -422,8 +429,9 @@ func (r *runner) build(tok *tokens) error {
 	var err error
 	n, err = node.New(node.Config{Role: contract.DeviceMachine, Version: o.Version, RouterURL: r.env.RouterURL, Components: o.Components, AgentHome: agentHome,
 		Owner: r.fileOwner(), Executable: r.versions.pinnedExecutable(context.Background()),
-		Token: tok.get, OnUnauthorized: tok.onUnauthorized, Secrets: secretValues, StateDir: r.stateDir(),
+		Token: tok.get, OnUnauthorized: r.onUnauthorized, Secrets: secretValues, StateDir: r.stateDir(),
 		OwnerModes: func() []string { return contract.OwnerYesModes }, OwnerCredential: ownerCredential(r.env),
+		SealKey: r.values.PublicKey, OnValuesChanged: r.values.Changed,
 		AgentLogDir: filepath.Join(r.data, "logs", "agents"), Profile: l.Profile, PathMode: &mode, ConfigDir: l.Profile.ClaudeConfigDir,
 		DataDir: r.data, Capabilities: []contract.Capability{contract.CapabilityACP, contract.CapabilityAgentMode, contract.CapabilityOwnerYes},
 		Setup: r.setupState, Spaces: r.spaces, Spawn: r.spawn,
@@ -541,7 +549,9 @@ func (r *runner) primaryVersion(ctx context.Context) (string, error) {
 // reconnects once before anything pushed on it runs (stream.md §5, IM-11). New agent paths
 // before set-up replace the node (serve); after it they apply at the next start.
 func (r *runner) acceptWelcome(n *node.Node, w contract.DeviceWelcomeMsg) bool {
-	if err := saveWelcome(filepath.Join(r.stateDir(), "welcome.json"), welcomeState{LaptopPaths: w.LaptopPaths, Spaces: w.Spaces, PathMode: w.Settings.PathMode}); err != nil {
+	defer r.values.Welcome(w.DeploymentID, w.DeviceID) // with the spaces of this welcome
+	if err := saveWelcome(filepath.Join(r.stateDir(), "welcome.json"), welcomeState{LaptopPaths: w.LaptopPaths, Spaces: w.Spaces, PathMode: w.Settings.PathMode,
+		DeploymentID: w.DeploymentID, DeviceID: w.DeviceID}); err != nil {
 		r.log.Warn("welcome.json not saved", "error", logsafe.Err(err))
 		r.log.Debug("welcome.json not saved", "error", err.Error())
 	}
@@ -644,6 +654,7 @@ func (r *runner) restartSync(profile contract.PathProfile, mode contract.PathMod
 		}
 		r.mu.Unlock()
 		close(moved)
+		r.values.Changed() // it waited for the new folders
 	}()
 	if err := makeDirs(r.layoutNow(), r.pathRoot(), r.owner()); err != nil {
 		r.log.Error("mirror paths not created", "error", logsafe.Err(err))

@@ -1,0 +1,15 @@
+{
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "root": "shop",
+  "name": ".env",
+  "names": ["CACHE_PREFIX", "DATABASE_URL", "MAIL_FROM"],
+  "copies": [
+    {
+      "to": "dev_01m3f0e8y8fyaaajtar921sh8d",
+      "sealKey": "BCkpP9ogP_UaQb4mxVsLceMyKjco0VyQB2vOrboAK_VbhRGUH5UTyfsIh-KJCfuPw2JdSWkzOd97xJRez6SPZPA",
+      "version": 1,
+      "replaces": 0,
+      "sealed": "BEIkzBedLh342ffbDBRVC1gfLK8RHumanR45NihrSga02RlDNMS87QfnJPbzqLAkGhJ-h3LU5RXcD5tGUeooA0Sqgaezv5zHV7A8LYB9gcVAOcD9KBDfq7brqolhMWLP5UWCImGt5W6wJ2LN0l6gH6S4KpA73Z2XewchwS4sZcN39lyfkAmgtQA8f28ImesKXd19l1QcBiwwRHw7SO3u_rh_ArA-P-lYknvUNgZDP3Pj9xf11rRQfZCS5LHlwbjS6UuGHaoICrWpaHcSsbXyQBPNG9XBuDzvIqFG2Vl3qq6iEDJFrak73Pm2l5NuoKgY0xiOnOZPDCaxL7S7oi97aV5pa-G2OlE-RGVrkAmbwtRfDtEyivpN_yyUYsZefjU-NrrBVDgugnPArnnrxaJQo9XFRehs0zF5S0W2ImxNF00-eVdl75qfqtd45OUa3F-RDp4EpkgNF5GvpkcsGa6j_zskQEx1-7RW6Mp4Zrn8aMNWI1pDugD4brmf13Uv-HNUpLAaF0nsSrOtG1Tvfrs8WveKs24dEj6D9I2pcfAuRp0G3FvcFT2rPFKL7L7qT6q8UQO7Hv8cwdBZYOboUTQF6KigpvgNWwfJk4qeIexn9_n_BEj_KDVgp2uXwenNMHFd2z5t4rhQh-_tJOBWkWc-cTo9PGM2TTGPolQEVr3kM_3c89rYZJ7sE0LawWOACJ-ElyUGDqrYeT5aaC82N7z3WsIVgj4iY61ZfEdotlgNHvtQ5xefKI0wWu4NY7HfbJeM7cAa-TSlcdas0lcLI6w6kDo"
+    }
+  ]
+}

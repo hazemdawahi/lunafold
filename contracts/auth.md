@@ -155,6 +155,11 @@ Plan, else `default`. It does so too when the router knows the session in one of
 transcript, which the machine's programs could write into, may say another mode. The laptop sets the wish before any
 reply goes on.
 
+Letting a machine have a project's environment values (values.md §5) is more than a step-up: the passkey signs a text
+that names the project and the machine, and the router keeps it with the signature (§4.6). It asks at every yes,
+whatever `stepUpAt` says, and sets `stepUpAt` as a step-up does. It raises no `security_event`; `GET /v1/values` lists
+it.
+
 ### 4.5 The owner's yes (D-370 to D-379)
 
 Auto mode and Bypass permissions (`OWNER_YES_MODES`: a model or nothing answers the agent's permission questions) can be
@@ -220,6 +225,23 @@ nor put a key of its own in the place of the owner's.
   rewrite `owner.json` there, a file of the same user (on a machine the record is root's, and the agent is not); a device
   trusts the router of its first contact; and on Fly the router's deploy token can change the machine itself.
 
+### 4.6 What a passkey says yes to
+
+A yes is more than a step-up: the passkey signs a text that the router wrote, whose SHA-256 is the challenge, and the
+router keeps the text with the assertion. The text's first field, `lunafold`, says what it is about:
+
+| `lunafold` | It lets | Asked and answered at | Ends |
+|---|---|---|---|
+| `owner-yes` (§4.5) | every device run the modes that do not ask | `POST /v1/auth/login/options`, `/v1/auth/login/verify` | `DELETE /v1/owner-yes`, a recovery (§6) |
+| `values-yes` (values.md §5) | a machine have a project's environment values | `POST /v1/values/yes/options`, `/v1/values/yes` | `DELETE /v1/values/yes/{yesId}`, the project moved, the machine was removed, a recovery (§6) |
+
+**One function of the router asks for every yes, and one checks it** (router/src/control/routes-auth.ts). Asked is one
+passkey, the oldest of the deployment. The answer counts once, in the web session that asked and while its ceremony is
+open, at the route of its own kind only, and is verified as a sign-in is (§2). It sets `stepUpAt` too; a sign-in or a
+step-up is never a yes. The assertion's three parts are kept in base64url without padding, the one form that a device
+reads (`OwnerYes`, `ValuesYes`), whatever padding a browser sent. When a yes of one kind ends, the ceremonies that are
+open for it end, and never those of the other kind.
+
 ## 5. Web sessions and cookies
 
 - Created by registration or sign-in. Cookie:
@@ -248,10 +270,12 @@ nor put a key of its own in the place of the owner's.
   stops when it cannot: whoever took the router over may have changed its code, and every device trusts after a recovery
   what the router names (§4.5). Then it generates a new bootstrap token, sets the new hash as the Worker secret, and calls
   `POST /v1/bootstrap {recover: true}`. The DO accepts it only if the hash equals the current secret and was never used
-  before; it then revokes every admin token, web session, app password and device token (SEC-5), forgets every start
-  key, which whoever had the router may have had (power.md §8.2), deletes every outstanding enrollment code, setup code
-  and open WebAuthn ceremony (sec-router F6), the push key and every push address (push.md §6), mints a new admin token
-  (in memory) and a new laptop token, and returns them. Setup re-tokens the machine: Fly: `GET /v1/devices`, the
+  before; it then revokes every admin token, web session, app password and device token (SEC-5; the hashes of a removed
+  device's tokens stay: they open nothing and go on answering `revoked`, D-546), forgets every start key, which whoever
+  had the router may have had (power.md §8.2), deletes every outstanding enrollment code, setup code and open WebAuthn
+  ceremony (sec-router F6), the push key and every push address (push.md §6) and every yes for environment values
+  (values.md §5.3), mints a new admin token (in memory) and a new laptop token, and returns them. Setup re-tokens the
+  machine: Fly: `GET /v1/devices`, the
   unrevoked `machine` device, `POST /v1/devices/{id}/rotate-token` with the admin token, the result as the Fly secret
   `LUNAFOLD_MACHINE_TOKEN` (`POST /v1/devices {kind: "machine"}` only when no machine device exists; while one exists
   it answers `409 already_exists`); own machine: a new enrollment code and one-liner. The router marks this admin
@@ -344,15 +368,16 @@ nor put a key of its own in the place of the owner's.
 
 | Secret | Rotate | Revoke | Effect |
 |---|---|---|---|
-| Device token | `POST /v1/devices/{id}/rotate-token` by that device, or by an admin token for a machine device (never a web session, SEC-3): a pending token; the daemon stores it in the Keychain, then reconnects; the runner rotates its own token once after enrollment or first start and keeps it only in `/data/state` (SHOULD, SEC-8); an admin rotation of a machine token is setup's recovery path (§6), which writes the Fly secret; the laptop CLI does not rotate machine tokens in v1 | `DELETE /v1/devices/{id}` (deletes its locks too, CR-25) | the old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; `security_event`; revoked → socket closed `4401` |
+| Device token | `POST /v1/devices/{id}/rotate-token` by that device, or by an admin token for a machine device (never a web session, SEC-3): a pending token; the daemon stores it in the Keychain, then reconnects; the runner rotates its own token once after enrollment or first start and keeps it only in `/data/state` (SHOULD, SEC-8); an admin rotation of a machine token is setup's recovery path (§6), which writes the Fly secret; the laptop CLI does not rotate machine tokens in v1 | `DELETE /v1/devices/{id}` (deletes its locks too, CR-25); the router keeps the hashes of its tokens, so that they go on answering `401 {reason: "revoked"}` (D-546) | the old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; `security_event`; revoked → socket closed `4401` |
 | Admin token | `POST /v1/admin/rotate-token` (SHOULD; same expiry) | expiry (`adminTokenTtlMs`), revoking its laptop device, recovery (§6) | immediate |
 | Web session | idle and absolute expiry (§5) | logout, `DELETE /v1/web-sessions/{id}` (step-up for other sessions), passkey deletion | immediate |
-| Passkey | — | `DELETE /v1/passkeys/{id}` (step-up, or a recovery admin token, §6; last one needs `force=1`) | its web sessions revoked; it can give no new yes; the one it gave stands, but not when a recovery deletes the passkey (§4.5) |
+| Passkey | — | `DELETE /v1/passkeys/{id}` (step-up, or a recovery admin token, §6; last one needs `force=1`) | its web sessions revoked; it can give no new yes; those it gave stand, but not when a recovery deletes the passkey (§4.5, values.md §5.3) |
 | The owner's yes (§4.5) | giving it again | `DELETE /v1/owner-yes` (no step-up), recovery (§6) | at once on every connected device, on the others at their next `welcome` |
 | App password | create a new one | `DELETE /v1/app-passwords/{id}` (its locks, lock-null and seen records go too); exposure over `http:` (§7) | immediate |
 | Agent API key (DESIGN §16.12) | `lunafold agent auth set` on the laptop writes the provider secret directly (Fly API with a short-lived token the owner pastes or the CLI mints with `fly tokens create deploy -a <app> --expiry 1h`, never stored; or SSH to the own machine's env file) and updates the machine with `min_secrets_version` at a safe point | same, and the owner deletes the old key in Anthropic's Console | never passes through the router or storage; the phone cannot change it |
 | Agent's own login on a machine (D-355) | the agent renews it; `lunafold agent login claude --on <server>` signs in again (agents.md §3.10) | `lunafold agent logout claude` in the container, or Claude's own account settings | made and kept on that machine by the agent's own program: never in Lunafold's memory, its settings, the router or a sync |
 | Push key pair and push addresses (push.md §6) | never by itself | the key: recovery (§6); an address: `DELETE /v1/push/addresses/{pushId}`, logout or revocation of its web session, deletion of its passkey, recovery | every browser subscribes again at its next opening; until then it gets nothing |
+| Machine's seal key (values.md §3) | the machine makes a new one when its own is gone; the private half never leaves it | `DELETE /v1/devices/{id}` deletes its sealed copies and the yeses that name only it; the machine takes the values out when it is told `revoked` (values.md §6.4) | new key: its copies are dropped, a yes for it covers it no more, `security_event`; no computer seals for the new key until the owner trusts it |
 | Fly deploy token (`FLY_API_TOKEN`, Worker secret) | setup re-mints it with expiry `flyTokenExpiryHours` (machine.md §3, SEC-12) and re-sets the Worker secret | `fly tokens revoke <id>` or the Fly dashboard | — |
 | Start key of a server at AWS or Azure (power.md §8) | a laptop makes a new one with the owner's own sign-in, and deletes the old one there once the router has the new one | `DELETE /v1/devices/{id}/start-key`, `DELETE /v1/devices/{id}`, the machine's next enrollment and a recovery (§6): the router forgets it. At the provider a laptop with the owner's sign-in deletes the IAM user or the app and its role `lunafold-<device id>` | in the router immediate, `security_event`; at the provider when that laptop has done it |
 
@@ -392,6 +417,11 @@ nor put a key of its own in the place of the owner's.
 | Status, settings, devices, machine: read | yes | yes | yes | yes | no |
 | Guard: confirm | no | no | yes | yes | no |
 | Guard: reject | the writing device | the writing device | yes | yes | no |
+| Environment values: names, sealed copies' versions, yeses (values.md §4.3) | yes | no | yes | yes | no |
+| Environment values: store names and sealed copies | yes | no | no | no | no |
+| Environment values: sealed bytes | no | its own copies, with a yes | no | no | no |
+| Environment values: give a yes | no | no | yes (the passkey signs it) | no | no |
+| Environment values: take a yes back | no | no | yes | yes | no |
 | `/v1/ws/device` | yes | yes | no | no | no |
 | `/v1/ws/view` | no | no | yes | no | no |
 

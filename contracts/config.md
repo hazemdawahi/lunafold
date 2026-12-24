@@ -48,6 +48,8 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `state/` (0700) | A1/A2 | Local sync databases (index mirror, upload queues, tailer checkpoints). Format private to A1/A2. |
 | `state/power.json` | A3 | The servers this laptop may stop and start with a provider's own tool: ids, the tool's path, the name of its sign-in; never a credential (power.md §5.2). Nothing writes it yet. |
 | `state/owner.json` | A3 | The owner's passkeys (public keys) that this device trusts, and his yes to Auto mode and Bypass permissions (auth.md §4.5). A machine keeps it as `/data/state/owner.json`. Read again at every `welcome`. |
+| `state/values.json` | A3 | What `lunafold values send` last sent or saw: places, versions, hashes and the machines' public keys, never a value, and the projects that were ever sent (values.md §4.4). Losing it only makes the computer look again. |
+| `seal-keys.json` | A3 | The keys this computer seals environment files for: public halves, pinned by `lunafold values trust` (values.md §3.3). |
 | `logs/daemon.log` | A3 | JSON lines, rotated at `logMaxBytes`, `logFilesKept` files kept. Every part of the daemon logs here under its `component` (`router`, `leases`, `events`, `engine`, `claude`, `control`, `power`), since D-324 also the file sync (`sync`, with the space's `namespace`) and the agent state sync (`agentstate`). No file path at `info` or above (machine.md §1.8). |
 | `bin/lunafold` (0755) | C2 | The laptop binary from GitHub Releases (architecture.md §4.2); dev mode builds it from the repo. |
 | `agents/claude-agent-acp/<claudeAgentAcpVersion>/` (0755) | C2 | Claude's ACP adapter, which the daemon starts; setup installs it from the pinned lockfile (agents.md §2.1). |
@@ -763,6 +765,15 @@ the same on both plans.
 | projects | `projectFormerRootsMax` | 5 | | L | B1 | former places kept per project, newest first, each with the time it was left, for the sessions that were started there; an older one stays too while such a session is there (state.md §17.4) |
 | projects | `projectActiveDays` | 30 | | L | A3, B2 | lists show the projects used this recently first, and only count the others until asked |
 | projects | `gitFileMaxBytes` | 4096 | | L | B1 | the router reads at most this much of a `.git` file (state.md §17.3) |
+| values | `sealPadBytes` | 256 | | L | A3, B2 | a value is padded to a multiple of this before it is sealed, so that the length shows little (values.md §2.3) |
+| values | `valueFileMaxBytes` | 65536 | | L | A3, B1 | the largest environment file that is sealed; a larger one is left out and named (values.md §4.1) |
+| values | `valueNamesMax` | 500 | | L | A3, B1 | names of values the router keeps for one file; those past it are sealed all the same (values.md §4.1) |
+| values | `valueNameMaxChars` | 64 | | L | A3, B1 | a longer name never reaches the router (values.md §4.1) |
+| values | `valueFilesPerProjectMax` | 50 | | L | A3 | environment files found in one project; those past it are left out and named (values.md §4.1) |
+| values | `valueScanEntriesMax` | 50000 | | L | A3 | files and folders a computer looks at in one project to find them (values.md §4.1) |
+| values | `valueFilesMax` | 2000 | | L | B1 | environment files the router keeps in all; a new one past it → `413 too_large` (values.md §4.2) |
+| values | `valueCopiesPerRequestMax` | 8 | | L | A3, B1 | copies in one `PUT /v1/values/files`, which keeps its body under `jsonBodyMaxBytes`; a computer sends the others in further requests (values.md §4.2) |
+| values | `valuesPassIntervalMs` | 30000 | | L | A3 | how often a machine compares its environment files with what it was given, and how long an empty one makes a new text wait (values.md §6.2) |
 | laptop | `controlBodyMaxBytes` | 16777216 | | L | A3 | control socket request body (§3); larger → `413 too_large` (hooks fail open) |
 | laptop | `wrapperBringBackPollMs` | 1000 | | L | A3 | after a bring-back, `lunafold claude` polls the session's lease at this interval |
 | laptop | `wrapperBringBackWaitMs` | 120000 | | L | A3 | then gives up and reports the session still on the machine; no limit while the switch waits for the cloud machine's reply to end (`switchAtTurnEnd`, D-129): the wait counts from that reply's end |

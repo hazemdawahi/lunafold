@@ -9,7 +9,8 @@
     ".": "./src/index.ts",
     "./agent-profiles": "./src/agent-profiles.ts",
     "./files-service": "./src/files-service.ts",
-    "./machine-provider": "./src/machine-provider.ts"
+    "./machine-provider": "./src/machine-provider.ts",
+    "./values": "./src/values.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

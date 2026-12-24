@@ -519,6 +519,30 @@ func TestCloseCodes(t *testing.T) {
 	}
 }
 
+// machine.md §1.4: a token that is refused while the socket is open (close 4401) moves to the next token source as a 401
+// at the upgrade does, and the client stops when there is none left.
+func TestAClosedSocketAsksForAnotherToken(t *testing.T) {
+	fr := newFakeRouter(t)
+	cfg := testConfig(fr)
+	var asked atomic.Int32
+	cfg.OnUnauthorized = func(context.Context) bool { return asked.Add(1) == 1 }
+	_, done := start(t, New(cfg))
+	for range 2 {
+		rc := fr.accept(t)
+		_ = rc.ws.Close(contract.CloseUnauthorized, "unauthorized")
+	}
+	select {
+	case err := <-done:
+		var se *StopError
+		if !errors.As(err, &se) || se.Reason != StopUnauthorized || asked.Load() != 2 {
+			t.Fatalf("asked %d times, then %v", asked.Load(), err)
+		}
+		done <- nil
+	case <-time.After(5 * time.Second):
+		t.Fatal("no stop without another token")
+	}
+}
+
 func TestReplacedThreeTimesStops(t *testing.T) {
 	fr := newFakeRouter(t)
 	c := New(testConfig(fr))

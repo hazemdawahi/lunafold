@@ -48,6 +48,25 @@ export interface Move {
   by?: string;
 }
 
+/**
+ * Which of a commit's moves takes the folder `root` along (state.md §17.2): the one whose `from` is the longest at or above
+ * it. None when it stays: also when another writer put it there, unseen by the one that moved the folder around it, whose
+ * disk does not have it. `index` reads the space as it was before the commit.
+ */
+export function moverOf(moves: readonly Move[], fold: (path: string) => string, index: Get): (root: string) => Move | undefined {
+  const byFrom = new Map<string, Move>();
+  for (const m of moves) if (!byFrom.has(fold(m.from))) byFrom.set(fold(m.from), m);
+  return (root) => {
+    let d = fold(root);
+    while (d !== "" && !byFrom.has(d)) d = parentOf(d);
+    const m = byFrom.get(d);
+    return m === undefined || (d !== fold(root) && unseen(m, index(root))) ? undefined : m;
+  };
+}
+
+/** Whether another writer wrote this entry after what the one that moved a folder had seen. */
+export const unseen = (m: Move, e: Entry | null): boolean => m.seen !== undefined && e !== null && e.version > m.seen && e.deviceId !== m.by;
+
 /** What a `.git` file held when it was read, by the folder it is in. */
 export type GitTexts = ReadonlyMap<string, { contentId: string; text: string }>;
 
@@ -298,20 +317,12 @@ export class ProjectList {
 
   /** Every project at or below a folder that moved goes with it. Returns those that have another place now. */
   private follow(moves: readonly Move[]): ProjectRec[] {
-    const byFrom = new Map<string, Move>();
-    for (const m of moves) if (!byFrom.has(this.fold(m.from))) byFrom.set(this.fold(m.from), m);
-    if (byFrom.size === 0) return [];
+    if (moves.length === 0) return [];
+    const mover = moverOf(moves, this.fold, this.index);
     const going: { p: ProjectRec; m: Move; to: string }[] = [];
     for (const p of this.byRoot.values()) {
-      // The longest `from` at or above its root counts.
-      let d = this.fold(p.root);
-      while (d !== "" && !byFrom.has(d)) d = parentOf(d);
-      const m = byFrom.get(d);
-      if (m === undefined) continue;
-      // What another writer put there, unseen by the one that moved the folder around it, is not on that one's disk.
-      const e = m.seen === undefined || this.fold(p.root) === d ? null : this.index(p.root);
-      if (e !== null && e.version > m.seen! && e.deviceId !== m.by) continue;
-      going.push({ p, m, to: [m.to, ...p.root.split("/").slice(m.from.split("/").length)].join("/") });
+      const m = mover(p.root);
+      if (m !== undefined) going.push({ p, m, to: [m.to, ...p.root.split("/").slice(m.from.split("/").length)].join("/") });
     }
     // Where two come to one folder, the one whose `to` is the longest has it.
     going.sort((a, b) => a.m.to.length - b.m.to.length);

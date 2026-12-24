@@ -1,0 +1,16 @@
+{
+  "lunafold": "values-yes",
+  "v": 1,
+  "deploymentId": "dep_01m1kd33y8hkhye7qrcdejqwks",
+  "passkeyId": "psk_01m7674jy84czdz9ccgj27e4q9",
+  "project": { "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz", "root": "shop" },
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "keys": [
+    {
+      "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+      "sealKey": "BCkpP9ogP_UaQb4mxVsLceMyKjco0VyQB2vOrboAK_VbhRGUH5UTyfsIh-KJCfuPw2JdSWkzOd97xJRez6SPZPA"
+    }
+  ],
+  "at": 1797431405000,
+  "nonce": "f7JzKz9g3LkPtmzqbMyb_KOwFpql9EwVaEvAW_PbJto"
+}

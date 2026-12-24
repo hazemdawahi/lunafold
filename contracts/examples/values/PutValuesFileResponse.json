@@ -1,0 +1,7 @@
+{
+  "copies": [
+    { "to": "dev_01m3f0e8y8fyaaajtar921sh8d", "status": "stored", "version": 1 },
+    { "to": "dev_01m9zkyarbg4k5m6n7p8q9r0s1", "status": "stale", "version": 4 },
+    { "to": "dev_01m9zkxhfgt1v2w3x4y5z6a7b8", "status": "no_key", "version": 0 }
+  ]
+}

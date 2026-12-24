@@ -15,7 +15,7 @@
     { "$ref": "#/$defs/SessionSetModeMsg" }, { "$ref": "#/$defs/SessionTrustNeededMsg" }, { "$ref": "#/$defs/SessionTrustNeededResult" },
     { "$ref": "#/$defs/SessionPermissionResponseMsg" }, { "$ref": "#/$defs/SessionElicitationResponseMsg" },
     { "$ref": "#/$defs/SessionUploadRequestMsg" }, { "$ref": "#/$defs/DeviceDrainMsg" }, { "$ref": "#/$defs/GuardResolvedMsg" },
-    { "$ref": "#/$defs/LockChangedMsg" },
+    { "$ref": "#/$defs/LockChangedMsg" }, { "$ref": "#/$defs/ValuesChangedMsg" },
     { "$ref": "#/$defs/ViewerHelloMsg" }, { "$ref": "#/$defs/ViewerWelcomeMsg" }, { "$ref": "#/$defs/SubscribeMsg" },
     { "$ref": "#/$defs/UnsubscribeMsg" }, { "$ref": "#/$defs/SessionSubscribeMsg" }, { "$ref": "#/$defs/SessionUnsubscribeMsg" },
     { "$ref": "#/$defs/ViewerScreenMsg" },
@@ -446,7 +446,8 @@
         "capabilities": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Capability" } },
         "held": { "type": "array", "items": { "$ref": "#/$defs/HeldLease" } },
         "heads": { "$ref": "#/$defs/SeqMap" },
-        "setup": { "enum": ["running", "done"], "description": "from machines: running until the runner's start-up set-up has ended; absent means done (machine.md §1.5)" }
+        "setup": { "enum": ["running", "done"], "description": "from machines: running until the runner's start-up set-up has ended; absent means done (machine.md §1.5)" },
+        "sealKey": { "$ref": "values.json#/$defs/SealKey", "description": "this device's seal key; absent when it has none (values.md §3.1)" }
       },
       "allOf": [
         {
@@ -781,6 +782,11 @@
         "path": { "$ref": "common.json#/$defs/RelPathOrRoot" },
         "lock": { "anyOf": [ { "$ref": "state.json#/$defs/Lock" }, { "type": "null" } ] }
       },
+      "unevaluatedProperties": false
+    },
+    "ValuesChangedMsg": {
+      "$ref": "#/$defs/Envelope",
+      "properties": { "type": { "const": "values.changed" }, "id": false },
       "unevaluatedProperties": false
     },
 

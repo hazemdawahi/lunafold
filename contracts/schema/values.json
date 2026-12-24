@@ -1,0 +1,234 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.lunafold.invalid/v1/values.json",
+  "title": "Environment values: names, copies sealed for one machine, and the owner's yes (values.md)",
+  "anyOf": [
+    { "$ref": "#/$defs/ValuesView" }, { "$ref": "#/$defs/PutValuesFileRequest" }, { "$ref": "#/$defs/PutValuesFileResponse" },
+    { "$ref": "#/$defs/MyValuesResponse" }, { "$ref": "#/$defs/MyValuesCopy" }, { "$ref": "#/$defs/ValuesYesOptionsRequest" },
+    { "$ref": "#/$defs/ValuesYesOptionsResponse" }, { "$ref": "#/$defs/ValuesYes" }, { "$ref": "#/$defs/ValuesYesStatement" },
+    { "$ref": "#/$defs/SealVectors" }
+  ],
+  "$defs": {
+    "YesId": { "type": "string", "pattern": "^yes_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+    "Base64Url": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$" },
+    "SealKey": { "type": "string", "pattern": "^B[A-P][A-Za-z0-9_-]{85}$", "description": "the public half: a P-256 point, 65 bytes uncompressed (the first is 0x04), base64url" },
+    "SealPrivateKey": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "32 bytes, base64url; on the wire never" },
+    "Sealed": { "type": "string", "pattern": "^B[A-P][A-Za-z0-9_-]{448,}$", "description": "the 65 byte encapsulated key, then the ciphertext of at least sealPadBytes and its 16 byte tag, base64url" },
+    "CopyVersion": { "type": "integer", "minimum": 1 },
+    "ValueName": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$", "description": "isValueName" },
+    "ValuesFileName": {
+      "allOf": [
+        { "$ref": "common.json#/$defs/RelPath" },
+        { "pattern": "(^|/)(\\.env|\\.dev\\.vars|\\.env\\.(?!([eE][xX][aA][mM][pP][lL][eE]|[sS][aA][mM][pP][lL][eE]|[tT][eE][mM][pP][lL][aA][tT][eE])$)[^/]+)$" }
+      ],
+      "description": "a file's path in its project, with the name of an environment file (isValuesFile)"
+    },
+    "ProjectPlace": {
+      "type": "object",
+      "required": ["spaceId", "root"],
+      "properties": {
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "root": { "$ref": "common.json#/$defs/RelPathOrRoot", "description": "the project's folder in the space, \"\" for the space's own" }
+      }
+    },
+    "FilePlace": {
+      "$ref": "#/$defs/ProjectPlace",
+      "required": ["name"],
+      "properties": { "name": { "$ref": "#/$defs/ValuesFileName" } }
+    },
+    "ValuesProject": { "$ref": "#/$defs/ProjectPlace", "unevaluatedProperties": false },
+    "ValuesFileRef": { "$ref": "#/$defs/FilePlace", "unevaluatedProperties": false },
+    "ValueNames": { "type": "array", "maxItems": 500, "uniqueItems": true, "items": { "$ref": "#/$defs/ValueName" }, "description": "at most valueNamesMax" },
+
+    "SealedCopy": {
+      "type": "object",
+      "required": ["to", "sealKey", "version", "replaces", "sealed"],
+      "properties": {
+        "to": { "$ref": "common.json#/$defs/DeviceId" },
+        "sealKey": { "$ref": "#/$defs/SealKey", "description": "the key it is sealed for" },
+        "version": { "$ref": "#/$defs/CopyVersion", "description": "above the version it replaces" },
+        "replaces": { "type": "integer", "minimum": 0, "description": "the version of the router's copy that it replaces, 0 for none" },
+        "sealed": { "$ref": "#/$defs/Sealed" }
+      },
+      "unevaluatedProperties": false
+    },
+    "PutValuesFileRequest": {
+      "$ref": "#/$defs/FilePlace",
+      "required": ["names", "copies"],
+      "properties": {
+        "names": { "$ref": "#/$defs/ValueNames" },
+        "copies": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/SealedCopy" }, "description": "at most valueCopiesPerRequestMax; empty: only the names" }
+      },
+      "unevaluatedProperties": false
+    },
+    "CopyStatus": { "enum": ["stored", "stale", "no_key"] },
+    "CopyResult": {
+      "type": "object",
+      "required": ["to", "status", "version"],
+      "properties": {
+        "to": { "$ref": "common.json#/$defs/DeviceId" },
+        "status": { "$ref": "#/$defs/CopyStatus" },
+        "version": { "type": "integer", "minimum": 0, "description": "what the router holds now, 0 for none" }
+      },
+      "unevaluatedProperties": false
+    },
+    "PutValuesFileResponse": {
+      "type": "object",
+      "required": ["copies"],
+      "properties": { "copies": { "type": "array", "items": { "$ref": "#/$defs/CopyResult" } } },
+      "unevaluatedProperties": false
+    },
+
+    "ValuesCopy": {
+      "type": "object",
+      "required": ["to", "version", "sealKey", "by", "at"],
+      "properties": {
+        "to": { "$ref": "common.json#/$defs/DeviceId" },
+        "version": { "$ref": "#/$defs/CopyVersion" },
+        "sealKey": { "anyOf": [ { "$ref": "#/$defs/SealKey" }, { "type": "null" } ], "description": "null: no bytes are kept for the machine's key any more, or the project moved, and the version goes on from here" },
+        "by": { "$ref": "common.json#/$defs/DeviceId" },
+        "at": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "unevaluatedProperties": false
+    },
+    "ValuesFile": {
+      "$ref": "#/$defs/FilePlace",
+      "required": ["names", "by", "at", "copies"],
+      "properties": {
+        "names": { "$ref": "#/$defs/ValueNames" },
+        "by": { "$ref": "common.json#/$defs/DeviceId", "description": "the computer whose names these are" },
+        "at": { "$ref": "common.json#/$defs/TimestampMs" },
+        "copies": { "type": "array", "items": { "$ref": "#/$defs/ValuesCopy" } }
+      },
+      "unevaluatedProperties": false
+    },
+    "ValuesView": {
+      "type": "object",
+      "required": ["files", "yeses"],
+      "properties": {
+        "files": { "type": "array", "items": { "$ref": "#/$defs/ValuesFile" } },
+        "yeses": { "type": "array", "items": { "$ref": "#/$defs/ValuesYes" } }
+      },
+      "unevaluatedProperties": false
+    },
+    "MyValuesFile": {
+      "$ref": "#/$defs/FilePlace",
+      "required": ["version"],
+      "properties": { "version": { "$ref": "#/$defs/CopyVersion" } },
+      "unevaluatedProperties": false
+    },
+    "MyValuesCopy": {
+      "type": "object",
+      "required": ["version", "sealed"],
+      "properties": { "version": { "$ref": "#/$defs/CopyVersion" }, "sealed": { "$ref": "#/$defs/Sealed" } },
+      "unevaluatedProperties": false
+    },
+    "MyValuesResponse": {
+      "type": "object",
+      "required": ["files", "ended", "yeses"],
+      "properties": {
+        "files": { "type": "array", "items": { "$ref": "#/$defs/MyValuesFile" }, "description": "the copies for this machine that a yes covers" },
+        "ended": { "type": "array", "items": { "$ref": "#/$defs/ValuesFileRef" }, "description": "the files whose yes the owner took back, or whose project moved away" },
+        "yeses": { "type": "array", "items": { "$ref": "#/$defs/ValuesYes" }, "description": "the yeses that cover files" }
+      },
+      "unevaluatedProperties": false
+    },
+
+    "ValuesYesOptionsRequest": {
+      "type": "object",
+      "required": ["project", "deviceId"],
+      "properties": {
+        "project": { "anyOf": [ { "$ref": "#/$defs/ValuesProject" }, { "type": "null" } ], "description": "null: every project" },
+        "deviceId": { "anyOf": [ { "$ref": "common.json#/$defs/DeviceId" }, { "type": "null" } ], "description": "null: every machine, also one that is added later" }
+      },
+      "unevaluatedProperties": false
+    },
+    "ValuesYesOptionsResponse": {
+      "type": "object",
+      "required": ["ceremonyId", "optionsJSON", "statement"],
+      "properties": {
+        "ceremonyId": { "$ref": "common.json#/$defs/CeremonyId" },
+        "optionsJSON": { "$ref": "auth.json#/$defs/PublicKeyCredentialRequestOptionsJSON" },
+        "statement": { "$ref": "#/$defs/StatementText", "description": "its SHA-256 is the challenge" }
+      },
+      "unevaluatedProperties": false
+    },
+    "StatementText": { "type": "string", "pattern": "^\\{\"lunafold\":\"values-yes\",\"v\":1," },
+    "ValuesYes": {
+      "description": "the statement as the owner's passkey signed it, and the parts of the WebAuthn assertion over its hash (base64url)",
+      "type": "object",
+      "required": ["yesId", "statement", "clientDataJSON", "authenticatorData", "signature"],
+      "properties": {
+        "yesId": { "$ref": "#/$defs/YesId" },
+        "statement": { "$ref": "#/$defs/StatementText" },
+        "clientDataJSON": { "$ref": "#/$defs/Base64Url" },
+        "authenticatorData": { "$ref": "#/$defs/Base64Url" },
+        "signature": { "$ref": "#/$defs/Base64Url" }
+      },
+      "unevaluatedProperties": false
+    },
+    "YesKey": {
+      "type": "object",
+      "required": ["deviceId", "sealKey"],
+      "properties": { "deviceId": { "$ref": "common.json#/$defs/DeviceId" }, "sealKey": { "$ref": "#/$defs/SealKey" } },
+      "unevaluatedProperties": false
+    },
+    "ValuesYesStatement": {
+      "description": "what the owner's passkey signs, parsed: the challenge is the SHA-256 of its one written form (values.md §5.1)",
+      "type": "object",
+      "required": ["lunafold", "v", "deploymentId", "passkeyId", "project", "deviceId", "keys", "at", "nonce"],
+      "properties": {
+        "lunafold": { "const": "values-yes" },
+        "v": { "const": 1 },
+        "deploymentId": { "$ref": "common.json#/$defs/DeploymentId" },
+        "passkeyId": { "$ref": "common.json#/$defs/PasskeyId", "description": "the passkey that signs" },
+        "project": { "anyOf": [ { "$ref": "#/$defs/ValuesProject" }, { "type": "null" } ] },
+        "deviceId": { "anyOf": [ { "$ref": "common.json#/$defs/DeviceId" }, { "type": "null" } ] },
+        "keys": { "type": "array", "items": { "$ref": "#/$defs/YesKey" }, "description": "the keys it was given for, sorted by device" },
+        "at": { "$ref": "common.json#/$defs/TimestampMs" },
+        "nonce": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "32 random bytes, base64url" }
+      },
+      "if": { "properties": { "deviceId": { "type": "string" } }, "required": ["deviceId"] },
+      "then": { "properties": { "keys": { "minItems": 1, "maxItems": 1 } } },
+      "unevaluatedProperties": false
+    },
+
+    "SealContext": {
+      "description": "what a sealed value is bound to (values.md §2.2)",
+      "type": "object",
+      "required": ["kind", "deploymentId", "to", "spaceId", "root", "name", "version"],
+      "properties": {
+        "kind": { "const": "env" },
+        "deploymentId": { "$ref": "common.json#/$defs/DeploymentId" },
+        "to": { "$ref": "common.json#/$defs/DeviceId" },
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "root": { "$ref": "common.json#/$defs/RelPathOrRoot" },
+        "name": { "$ref": "#/$defs/ValuesFileName" },
+        "version": { "$ref": "#/$defs/CopyVersion" }
+      },
+      "unevaluatedProperties": false
+    },
+    "SealVector": {
+      "type": "object",
+      "required": ["name", "sealedBy", "context", "info", "privateKey", "publicKey", "value", "sealed"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "sealedBy": { "enum": ["go", "browser"] },
+        "context": { "$ref": "#/$defs/SealContext" },
+        "info": { "$ref": "#/$defs/Base64Url", "description": "the context as HPKE's info" },
+        "privateKey": { "$ref": "#/$defs/SealPrivateKey", "description": "made for this file; it opens nothing else" },
+        "publicKey": { "$ref": "#/$defs/SealKey" },
+        "value": { "type": "string", "description": "the bytes that were sealed, as UTF-8 text" },
+        "sealed": { "$ref": "#/$defs/Sealed" }
+      },
+      "unevaluatedProperties": false
+    },
+    "SealVectors": {
+      "description": "normative: Go and the browser each open all of them (values.md §2.1)",
+      "type": "object",
+      "required": ["vectors"],
+      "properties": { "vectors": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/SealVector" } } },
+      "unevaluatedProperties": false
+    }
+  }
+}

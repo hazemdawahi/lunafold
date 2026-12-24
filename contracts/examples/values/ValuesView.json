@@ -1,0 +1,37 @@
+{
+  "files": [
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "root": "shop",
+      "name": ".env",
+      "names": ["CACHE_PREFIX", "DATABASE_URL", "MAIL_FROM"],
+      "by": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "at": 1797431405000,
+      "copies": [
+        {
+          "to": "dev_01m3f0e8y8fyaaajtar921sh8d",
+          "version": 1,
+          "sealKey": "BCkpP9ogP_UaQb4mxVsLceMyKjco0VyQB2vOrboAK_VbhRGUH5UTyfsIh-KJCfuPw2JdSWkzOd97xJRez6SPZPA",
+          "by": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+          "at": 1797431405000
+        },
+        {
+          "to": "dev_01m9zkyarbg4k5m6n7p8q9r0s1",
+          "version": 4,
+          "sealKey": null,
+          "by": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+          "at": 1797431300000
+        }
+      ]
+    }
+  ],
+  "yeses": [
+    {
+      "yesId": "yes_01m9zm50nr6v5t8w2x4y6z8a0b",
+      "statement": "{\"lunafold\":\"values-yes\",\"v\":1,\"deploymentId\":\"dep_01m1kd33y8hkhye7qrcdejqwks\",\"passkeyId\":\"psk_01m7674jy84czdz9ccgj27e4q9\",\"project\":{\"spaceId\":\"spc_01m4ct3ve8hmpcbsmmqz5y9jyz\",\"root\":\"shop\"},\"deviceId\":\"dev_01m3f0e8y8fyaaajtar921sh8d\",\"keys\":[{\"deviceId\":\"dev_01m3f0e8y8fyaaajtar921sh8d\",\"sealKey\":\"BCkpP9ogP_UaQb4mxVsLceMyKjco0VyQB2vOrboAK_VbhRGUH5UTyfsIh-KJCfuPw2JdSWkzOd97xJRez6SPZPA\"}],\"at\":1797431405000,\"nonce\":\"f7JzKz9g3LkPtmzqbMyb_KOwFpql9EwVaEvAW_PbJto\"}",
+      "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiXzN5UnF4MTE4VVlkN3FQV1BkX1NJSXlXNS16RC1zZWNxdlNlNG52N3lBWSIsIm9yaWdpbiI6Imh0dHBzOi8vbHVuYWZvbGQuZXhhbXBsZS5jb20iLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+      "authenticatorData": "uklS68ZeP3emmjlay-KRdYgEORO36r0HEW5FO0ITTUMdAAAAAA",
+      "signature": "MEUCIGE2ESF47rW9dxE2zTWA4CdctMXySfd4ROAVv-e12XZcAiEAkaobzsjbbbVTnbe-GHcj_6BwUYkmIb2LaurVpmkLL-s"
+    }
+  ]
+}

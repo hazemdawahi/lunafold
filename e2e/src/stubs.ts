@@ -1,7 +1,8 @@
 // Stand-ins on the instances' PATH. `claude` answers only `--version` and `auth` (fake-claude-auth.sh: the binaries ask
 // for its status, and `lunafold agent login` runs its sign-in; sessions run the fake ACP agent), so the real Claude Code
 // never runs. `npm` always fails: E2E never installs agent tools or Claude Code versions (machine.md §1.7, agents.md
-// §5). Every call is logged, so tests can prove it.
+// §5). `ssh` and `docker` reach no other machine: they stand for the server of a runner on this one (values.md §3.3).
+// Every call is logged, so tests can prove it.
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { E2E_ROOT } from "./paths.ts";
@@ -27,9 +28,19 @@ export const FAKE_TUI_PIDS = "fake-tui.pids";
  */
 export const FAKE_TUI_SLOW_STOP_ENV = "LUNAFOLD_E2E_FAKE_TUI_SLOW_STOP";
 
+/**
+ * The `lunafold` binary and a runner's LUNAFOLD_DATA, in the environment of a command that asks that runner's server over
+ * ssh: `ssh ... <host> "sh -s"` (sshArgs) runs its script here, and `docker exec <container> lunafold ...` runs that
+ * binary there.
+ */
+export const SERVER_BIN_ENV = "LUNAFOLD_E2E_SERVER_BIN";
+export const SERVER_DATA_ENV = "LUNAFOLD_E2E_SERVER_DATA";
+/** How `lunafold` runs a script on a server: ssh gives it nothing of the owner's (D-359). */
+export const sshArgs = (host: string): string => `-T -a -k -x -o ClearAllForwardings=yes -- ${host} sh -s`;
+
 export interface StubCall {
   at: number;
-  tool: "claude" | "npm";
+  tool: "claude" | "npm" | "ssh" | "docker";
   args: string;
 }
 
@@ -91,8 +102,20 @@ export function writeStubs(dir: string): Stubs {
     npm,
     ["#!/bin/sh", "# Lunafold E2E: npm must not run in E2E.", log("npm"), 'echo "lunafold e2e: npm is disabled" >&2', "exit 1", ""].join("\n"),
   );
-  chmodSync(claude, 0o755);
-  chmodSync(npm, 0o755);
+  const ssh = ["#!/bin/sh", "# Lunafold E2E stand-in for ssh.", log("ssh"), `[ "$*" = "${sshArgs("$8")}" ] && exec /bin/sh -s`];
+  writeFileSync(join(binDir, "ssh"), [...ssh, 'echo "lunafold e2e: the ssh stand-in refuses: $*" >&2', "exit 255", ""].join("\n"));
+  const docker = [
+    "#!/bin/sh",
+    "# Lunafold E2E stand-in for docker on a server.",
+    log("docker"),
+    '[ "$1" = info ] && exit 0',
+    `if [ "$1 $3" = "exec lunafold" ] && [ -n "$${SERVER_DATA_ENV}" ]; then`,
+    "  shift 3",
+    `  LUNAFOLD_DATA="$${SERVER_DATA_ENV}" exec "$${SERVER_BIN_ENV}" "$@"`,
+    "fi",
+  ];
+  writeFileSync(join(binDir, "docker"), [...docker, 'echo "lunafold e2e: the docker stand-in refuses: $*" >&2', "exit 1", ""].join("\n"));
+  for (const tool of ["claude", "npm", "ssh", "docker"]) chmodSync(join(binDir, tool), 0o755);
   return {
     binDir,
     logFile,

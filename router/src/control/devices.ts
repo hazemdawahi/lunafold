@@ -47,6 +47,8 @@ export interface StoredDevice {
    */
   ownerActive?: boolean;
   ownerUsedAt?: number;
+  /** Machine: the public half of its seal key, from its `hello` (values.md §3.2); absent until it sent one. */
+  sealKey?: string;
 }
 
 export class Devices {
@@ -131,7 +133,7 @@ export class Devices {
   }
 
   view(d: StoredDevice, presence: Presence): Device {
-    return {
+    const view: Device = {
       deviceId: d.deviceId,
       kind: d.kind,
       name: d.name,
@@ -146,5 +148,7 @@ export class Devices {
       claudeCodeVersion: d.claudeCodeVersion as Device["claudeCodeVersion"],
       revokedAt: d.revokedAt,
     };
+    if (d.sealKey !== undefined) view.sealKey = d.sealKey;
+    return view;
   }
 }

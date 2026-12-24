@@ -164,6 +164,18 @@ func TestIgnoreRules(t *testing.T) {
 			t.Errorf("%s excluded: %+v", p, d)
 		}
 	}
+	// A .lunafoldignore that takes everything back in takes no temp file along: it may hold a file that never syncs.
+	for _, pattern := range []string{"!*", "!.*", "!/shop/**", "!.lunafold-tmp-*"} {
+		top := (&frame{}).child(nil, []byte(pattern+"\n"), nil, "")
+		for p, f := range map[string]*frame{tmpPrefix + "abc": top, "shop/" + tmpPrefix + "abc": top.child(nil, nil, nil, "shop")} {
+			if d := r.decide(f, p, false); !d.excluded || d.reason != "builtin" {
+				t.Errorf("%s in a folder with %q: %+v", p, pattern, d)
+			}
+		}
+	}
+	if d := r.decide((&frame{}).child(nil, []byte("!*\n"), nil, ""), "a.swp", false); d.excluded {
+		t.Errorf("!* takes a.swp back in: %+v", d)
+	}
 	// neverSyncOverrides apply on laptops only.
 	laptop, machine := newRules([]string{".env", "certs/"}, true), newRules([]string{".env", "certs/"}, false)
 	for _, p := range []string{".env", "certs/server.pem"} {

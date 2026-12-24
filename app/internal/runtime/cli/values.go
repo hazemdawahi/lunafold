@@ -1,0 +1,266 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/envfile"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/runner"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
+	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
+)
+
+// runValues is `lunafold values send|trust|make` (values.md §7). None of them prints a value, and none is in the help:
+// nothing of environment values is offered yet (D-548).
+func runValues(ctx context.Context, e *Env, args []string) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "send":
+			return runValuesSend(ctx, e, args[1:])
+		case "trust":
+			return runValuesTrust(ctx, e, args[1:])
+		case "make":
+			return runValuesMake(e, args[1:])
+		}
+	}
+	return usageError{"expected send, trust or make"}
+}
+
+// leftOut says why an environment file is not sent.
+var leftOut = map[string]string{
+	envfile.WhyTracked:    "git tracks it (or its index cannot be read), and git takes it along",
+	envfile.WhyTooLarge:   fmt.Sprintf("larger than %d KiB", contract.ValueFileMaxBytes>>10),
+	envfile.WhyNotText:    "not a text file",
+	envfile.WhyLink:       "a link",
+	envfile.WhyUnreadable: "it cannot be read",
+	envfile.WhyTooMany:    fmt.Sprintf("a project can have %d of them", contract.ValueFilesPerProjectMax),
+	values.WhyInner:       "it belongs to a project inside this one: send it from there",
+}
+
+var outcomes = map[values.Outcome]string{
+	values.Sent:    "sealed and sent",
+	values.Same:    "sealed for it already",
+	values.Other:   "it has the file of another computer; change the one here to send it",
+	values.Refused: "not taken, since something changed just now: run this again",
+}
+
+var keyStates = map[values.KeyState]string{
+	values.KeyNone:    "its Lunafold is older and has no key: update it",
+	values.KeyUnknown: "this computer does not know its key: run `lunafold values trust --ssh [user@]host`",
+	values.KeyChanged: "it has another key than the one this computer knows. If you set it up again or gave it a new disk, run `lunafold values trust --ssh [user@]host`; if not, somebody may be in its place",
+}
+
+// runValuesSend is `lunafold values send [folder]`: it seals the environment files of the folder's project for each machine
+// whose key this computer knows (values.md §4).
+func runValuesSend(ctx context.Context, e *Env, args []string) error {
+	f, pos, err := flags(args)
+	if err == nil {
+		err = onlyFlags(f)
+	}
+	if err != nil {
+		return err
+	}
+	if len(pos) > 1 {
+		return usageError{"expected one folder"}
+	}
+	c, err := e.valuesComputer(ctx)
+	if err != nil {
+		return err
+	}
+	cfg, err := e.loadConfig()
+	if err != nil {
+		return err
+	}
+	space, folder, err := spaceOf(cfg.Spaces, strings.Join(pos, "")) // without one: the current folder
+	if err != nil {
+		return err
+	}
+	rep, err := c.Send(ctx, space, folder)
+	project := rep.Project.Root
+	if project == "" {
+		project = space.Name
+	}
+	if len(rep.Files) > 0 {
+		e.printf("%s\n", project)
+	} else if err == nil {
+		e.printf("%s has no environment file to send\n", project)
+	}
+	sealed := false
+	for _, f := range rep.Files {
+		e.printf("  %s: %s\n", f.Name, count(f.Values, "value"))
+		for _, m := range rep.Machines {
+			if o, ok := f.Outcomes[m.DeviceID]; ok {
+				e.printf("    %s: %s\n", m.Name, outcomes[o])
+				sealed = true
+			}
+		}
+		if lfsync.Allowed(space.NeverSyncOverrides, path.Join(rep.Project.Root, f.Name)) {
+			e.printf("    you let it sync (`lunafold spaces allow-secret`): your hub can read it, unless a .gitignore leaves it out\n")
+		}
+	}
+	for _, l := range rep.Left {
+		e.printf("  %s is not sent: %s\n", l.Name, leftOut[l.Why])
+	}
+	if rep.Cut {
+		e.printf("  the project has more than %d files and folders; an environment file further down may be missing here\n", contract.ValueScanEntriesMax)
+	}
+	for _, m := range rep.Machines {
+		if m.Key != values.KeyKnown {
+			e.printf("nothing is sealed for %s: %s\n", m.Name, keyStates[m.Key])
+		}
+	}
+	if sealed {
+		e.printf("your hub cannot read what is sealed, and a server gets it only after your yes\n")
+	}
+	return err
+}
+
+func count(n int, what string) string {
+	if n != 1 {
+		what += "s"
+	}
+	return fmt.Sprintf("%d %s", n, what)
+}
+
+// spaceOf finds the workspace that holds a folder of this computer, and the folder's path in there. Both may be spelled in
+// another way than the disk does, or lead through links.
+func spaceOf(spaces []contract.LocalSpace, folder string) (contract.LocalSpace, string, error) {
+	at, err := filepath.Abs(folder)
+	if err == nil {
+		at, err = filepath.EvalSymlinks(at)
+	}
+	if err != nil {
+		return contract.LocalSpace{}, "", err
+	}
+	if st, err := os.Stat(at); err != nil || !st.IsDir() {
+		return contract.LocalSpace{}, "", errors.New("not a folder")
+	}
+	for in := ""; ; at = filepath.Dir(at) {
+		st, err := os.Stat(at)
+		if err != nil {
+			return contract.LocalSpace{}, "", err
+		}
+		for _, s := range spaces {
+			if top, err := os.Stat(s.Path); err == nil && os.SameFile(st, top) {
+				return s, in, nil
+			}
+		}
+		if at == filepath.Dir(at) {
+			return contract.LocalSpace{}, "", errors.New("this folder is not in your workspace")
+		}
+		in = path.Join(filepath.Base(at), in)
+	}
+}
+
+// runValuesMake is `lunafold values make NAME... [--file path]`: random values that nobody sees (values.md §6.3).
+func runValuesMake(e *Env, args []string) error {
+	f, names, err := flags(args, "file")
+	if err == nil {
+		err = onlyFlags(f, "file")
+	}
+	if err != nil {
+		return err
+	}
+	if len(names) == 0 {
+		return usageError{"expected the names of the values"}
+	}
+	file := f["file"]
+	if file == "" {
+		file = ".env"
+	}
+	if real, err := filepath.EvalSymlinks(file); err == nil {
+		file = real // a link stays, and what it names is changed
+	}
+	name := filepath.Base(file)
+	if !contract.IsValuesFile(name) {
+		return errors.New("an environment file is named .env, .env.<something> or .dev.vars; others sync, and a value in them would be readable at your hub")
+	}
+	dir, err := filepath.Abs(filepath.Dir(file))
+	if err == nil {
+		dir, err = filepath.EvalSymlinks(dir)
+	}
+	if err != nil {
+		return err
+	}
+	st, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	var owner *contract.FileOwner
+	if sys, ok := st.Sys().(*syscall.Stat_t); ok && os.Geteuid() == 0 && sys.Uid != 0 { // for the agents' user, whose folder it is
+		owner = &contract.FileOwner{UID: int(sys.Uid), GID: int(sys.Gid)}
+	}
+	d, err := lfsync.OpenConfinedDir(dir, false, owner)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	// The index is read here, as for sending: git itself tells root nothing in a folder of another user.
+	disk, err := os.OpenRoot("/")
+	if err != nil {
+		return err
+	}
+	tracked := envfile.Tracked(disk, filepath.Join(dir, name)[1:])
+	disk.Close()
+	if tracked {
+		return errors.New("git tracks this file (or its index cannot be read), so the next commit would take the values along: use another one, such as --file .env.local")
+	}
+	var text []byte
+	mode := os.FileMode(0o600)
+	switch r, err := d.Open(name); {
+	case err == nil:
+		text, err = io.ReadAll(r)
+		if info, serr := r.Stat(); serr == nil {
+			mode = info.Mode().Perm()
+		}
+		r.Close()
+		if err != nil {
+			return err
+		}
+	case !errors.Is(err, fs.ErrNotExist):
+		return err
+	}
+	text, made, err := envfile.Make(text, names, e.onMachine())
+	if err != nil {
+		return err
+	}
+	if len(made) == 0 {
+		e.printf("%s: there already\n", strings.Join(names, ", "))
+		return nil
+	}
+	if err := d.WriteFile(name, text, false); err != nil {
+		return err
+	}
+	if owner == nil { // one's own file keeps its mode; root changes none by a path in a folder of another user
+		if err := os.Chmod(filepath.Join(dir, name), mode); err != nil {
+			return err
+		}
+	}
+	if err := d.SyncDir(""); err != nil {
+		return err
+	}
+	e.printf("%s: new in %s\n", strings.Join(made, ", "), file)
+	return nil
+}
+
+// onMachine reports whether this is a server's container: it has the runner's folder and nobody set up a computer here.
+func (e *Env) onMachine() bool {
+	if _, err := os.Stat(e.paths().ConfigFile); err == nil {
+		return false
+	}
+	data := e.getenv(runner.EnvData)
+	if data == "" {
+		data = "/data"
+	}
+	st, err := os.Stat(filepath.Join(data, "state"))
+	return err == nil && st.IsDir()
+}

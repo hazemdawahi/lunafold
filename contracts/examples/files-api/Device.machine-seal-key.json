@@ -1,0 +1,16 @@
+{
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "kind": "machine",
+  "name": "cloud",
+  "primary": false,
+  "createdAt": 1797000100000,
+  "lastSeenAt": 1797431405000,
+  "presence": "online",
+  "appVersion": "0.2.0",
+  "os": "linux",
+  "arch": "amd64",
+  "agents": [],
+  "claudeCodeVersion": null,
+  "revokedAt": null,
+  "sealKey": "BCkpP9ogP_UaQb4mxVsLceMyKjco0VyQB2vOrboAK_VbhRGUH5UTyfsIh-KJCfuPw2JdSWkzOd97xJRez6SPZPA"
+}

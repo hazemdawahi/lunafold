@@ -30,6 +30,7 @@ import {
   type Conn,
 } from "./sessions/device.ts";
 import type { AuthInput } from "./types.ts";
+import { takeSealKey, tellValuesChanged } from "./values.ts";
 
 const TYPE = /^[a-z][a-z_]*(\.[a-z][a-z_]*)*$/;
 const MSG_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -319,6 +320,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
   if (at - seenAt < DEFAULTS.duplicateCheckMs && !sameSystem(d.bootId, bootId)) return secondSystem(app, ws, d, instanceId, seenAt, id, at);
   for (const o of older) app.hub.close(o, 4409, "replaced");
   const agents = Array.isArray(m["agents"]) ? m["agents"].filter(isRecord).slice(0, 16) : [];
+  const { sealKey } = d;
   const welcome = app.run(() => {
     d.appVersion = typeof m["appVersion"] === "string" ? m["appVersion"].slice(0, 64) : d.appVersion;
     d.os = typeof m["os"] === "string" ? m["os"].slice(0, 16) : d.os;
@@ -335,6 +337,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
         if (isTheMachine(app, d)) app.warnings.clear("machine_setup_slow", "machine_setup_slow");
       }
     }
+    takeSealKey(app, d, m["sealKey"], at);
     d.instanceId = instanceId;
     d.awake = true;
     d.ownerActive = false;
@@ -375,6 +378,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
   });
   app.hub.send(ws, welcome);
   for (const msg of app.hub.pending(d.deviceId)) app.hub.send(ws, msg);
+  if (d.sealKey !== sealKey) tellValuesChanged(app, (o) => o.kind === "laptop"); // values.md §4.3
   app.run(() => {
     app.sessions.evaluateAll(at);
     app.statusChanged();

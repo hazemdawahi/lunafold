@@ -202,6 +202,9 @@ func runRunner(ctx context.Context, e *Env, args []string) error {
 	if len(args) > 0 && args[0] == "helper" {
 		return runRunnerHelper(e, args[1:])
 	}
+	if len(args) == 1 && args[0] == "seal-key" {
+		return runRunnerSealKey(e)
+	}
 	if len(args) != 0 {
 		return usageError{"unexpected arguments"}
 	}

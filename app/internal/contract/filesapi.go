@@ -368,6 +368,8 @@ type Device struct {
 	Agents            []AgentAuthStatus `json:"agents"`
 	ClaudeCodeVersion *string           `json:"claudeCodeVersion"`
 	RevokedAt         *int64            `json:"revokedAt"`
+	// SealKey is the public half of the device's seal key; empty for a device that has none (values.md §3).
+	SealKey string `json:"sealKey,omitempty"`
 }
 
 // DevicesResponse is GET /v1/devices.

@@ -43,6 +43,7 @@ const (
 	TypeDeviceDrain                = "device.drain"
 	TypeGuardResolved              = "guard.resolved"
 	TypeLockChanged                = "lock.changed"
+	TypeValuesChanged              = "values.changed"
 	TypeSubscribe                  = "subscribe"
 	TypeUnsubscribe                = "unsubscribe"
 	TypeSessionSubscribe           = "session.subscribe"
@@ -147,6 +148,7 @@ var channelMessages = map[Channel]map[string]func() Message{
 		TypeDeviceDrain:                func() Message { return new(DeviceDrainMsg) },
 		TypeGuardResolved:              func() Message { return new(GuardResolvedMsg) },
 		TypeLockChanged:                func() Message { return new(LockChangedMsg) },
+		TypeValuesChanged:              func() Message { return new(ValuesChangedMsg) },
 	},
 	ViewerChannel: {
 		TypeHello:              func() Message { return new(ViewerHelloMsg) },
@@ -262,6 +264,8 @@ type DeviceHelloMsg struct {
 	Heads SeqMap      `json:"heads"`
 	// Setup is sent by machines only (laptops leave it empty).
 	Setup SetupState `json:"setup,omitempty"`
+	// SealKey is the public half of this device's seal key; empty when it has none (values.md §3.1).
+	SealKey string `json:"sealKey,omitempty"`
 }
 
 // DeviceWelcomeMsg answers DeviceHelloMsg.
@@ -556,6 +560,11 @@ type LockChangedMsg struct {
 	Lock      *Lock  `json:"lock"`
 }
 
+// ValuesChangedMsg says that something about environment values changed for this device: ask again (values.md §4.3).
+type ValuesChangedMsg struct {
+	Header
+}
+
 // ViewerHelloMsg opens a viewer connection.
 type ViewerHelloMsg struct {
 	Envelope
@@ -711,6 +720,7 @@ func (*SessionUploadRequestMsg) MsgType() string       { return TypeSessionUploa
 func (*DeviceDrainMsg) MsgType() string                { return TypeDeviceDrain }
 func (*GuardResolvedMsg) MsgType() string              { return TypeGuardResolved }
 func (*LockChangedMsg) MsgType() string                { return TypeLockChanged }
+func (*ValuesChangedMsg) MsgType() string              { return TypeValuesChanged }
 func (*ViewerHelloMsg) MsgType() string                { return TypeHello }
 func (*ViewerWelcomeMsg) MsgType() string              { return TypeWelcome }
 func (*SubscribeMsg) MsgType() string                  { return TypeSubscribe }

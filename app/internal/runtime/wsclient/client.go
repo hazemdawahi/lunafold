@@ -350,7 +350,8 @@ func (c *Client) Run(ctx context.Context) error {
 		if res.manual {
 			continue
 		}
-		if res.stop == StopUnauthorized && c.cfg.OnUnauthorized != nil && c.cfg.OnUnauthorized(ctx) {
+		refused := res.stop == StopUnauthorized || res.code == contract.CloseUnauthorized
+		if refused && c.cfg.OnUnauthorized != nil && c.cfg.OnUnauthorized(ctx) {
 			continue
 		}
 		var d decision

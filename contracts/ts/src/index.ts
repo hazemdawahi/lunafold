@@ -63,6 +63,7 @@ export const ID_PREFIXES = {
   sessionRequest: "req_",
   wrapper: "wrp_",
   ceremony: "cer_",
+  valuesYes: "yes_",
   agentNamespace: "agt_",
   adminTokenRequest: "atr_",
   pushAddress: "psh_",
@@ -328,6 +329,15 @@ export const DEFAULTS = {
   projectFormerRootsMax: 5,
   projectActiveDays: 30,
   gitFileMaxBytes: 4096,
+  sealPadBytes: 256,
+  valueFileMaxBytes: 65536,
+  valueNamesMax: 500,
+  valueNameMaxChars: 64,
+  valueFilesPerProjectMax: 50,
+  valueScanEntriesMax: 50000,
+  valueFilesMax: 2000,
+  valueCopiesPerRequestMax: 8,
+  valuesPassIntervalMs: 30000,
   workerRequestBodyMaxBytes: 100000000,
   workerCpuMs: 60000,
   workerSubrequests: 50000,
@@ -2133,6 +2143,8 @@ export type DeviceHelloMsg = Acked<"hello"> & {
   heads: SeqMap;
   /** From machines; absent means `done`. */
   setup?: SetupState;
+  /** The public half of this device's seal key (values.md §3.1); absent when it has none. */
+  sealKey?: string;
 };
 /**
  * In place of `welcome`, then close 4403: another computer is connected with this identity and keeps it (D-403). A
@@ -2284,6 +2296,8 @@ export type GuardResolvedMsg = Acked<"guard.resolved"> & {
   seq: number | null;
 };
 export type LockChangedMsg = Unacked<"lock.changed"> & { namespace: NamespaceId; path: RelPathOrRoot; lock: Lock | null };
+/** Something about environment values changed for this device: ask again (values.md §4.3). */
+export type ValuesChangedMsg = Unacked<"values.changed">;
 
 export type ViewerHelloMsg = Acked<"hello"> & { appVersion: Semver; topics?: Topic[] };
 export type ViewerWelcomeMsg = Unacked<"welcome"> & {
@@ -2412,6 +2426,7 @@ export const MESSAGE_TYPES = {
   DeviceDrainMsg: "device.drain",
   GuardResolvedMsg: "guard.resolved",
   LockChangedMsg: "lock.changed",
+  ValuesChangedMsg: "values.changed",
   ViewerHelloMsg: "hello",
   ViewerWelcomeMsg: "welcome",
   SubscribeMsg: "subscribe",
@@ -2472,7 +2487,8 @@ export type RouterToDeviceMsg =
   | SessionUploadRequestMsg
   | DeviceDrainMsg
   | GuardResolvedMsg
-  | LockChangedMsg;
+  | LockChangedMsg
+  | ValuesChangedMsg;
 /** Viewer → router frames on `/v1/ws/view`. */
 export type ViewerToRouterMsg = PingMsg | ViewerHelloMsg | SubscribeMsg | UnsubscribeMsg | SessionSubscribeMsg | SessionUnsubscribeMsg | ViewerScreenMsg;
 /** Router → viewer frames on `/v1/ws/view`. */
@@ -2932,6 +2948,8 @@ export interface Device {
   agents: AgentAuthStatus[];
   claudeCodeVersion: Semver | null;
   revokedAt: TimestampMs | null;
+  /** The public half of the device's seal key; absent for a device that has none (values.md §3). */
+  sealKey?: string;
 }
 export interface DevicesResponse {
   devices: Device[];

@@ -141,6 +141,7 @@ var registry = map[string]func() any{
 	"stream/DeviceDrainMsg":                ctor[DeviceDrainMsg](),
 	"stream/GuardResolvedMsg":              ctor[GuardResolvedMsg](),
 	"stream/LockChangedMsg":                ctor[LockChangedMsg](),
+	"stream/ValuesChangedMsg":              ctor[ValuesChangedMsg](),
 	"stream/ViewerHelloMsg":                ctor[ViewerHelloMsg](),
 	"stream/ViewerWelcomeMsg":              ctor[ViewerWelcomeMsg](),
 	"stream/SubscribeMsg":                  ctor[SubscribeMsg](),
@@ -260,6 +261,17 @@ var registry = map[string]func() any{
 	"push/PushTestRequest":       ctor[PushTestRequest](),
 	"push/PushTestResponse":      ctor[PushTestResponse](),
 	"push/PushMessage":           ctor[PushMessage](),
+
+	"values/ValuesView":               ctor[ValuesView](),
+	"values/PutValuesFileRequest":     ctor[PutValuesFileRequest](),
+	"values/PutValuesFileResponse":    ctor[PutValuesFileResponse](),
+	"values/MyValuesResponse":         ctor[MyValuesResponse](),
+	"values/MyValuesCopy":             ctor[MyValuesCopy](),
+	"values/ValuesYesOptionsRequest":  ctor[ValuesYesOptionsRequest](),
+	"values/ValuesYesOptionsResponse": ctor[ValuesYesOptionsResponse](),
+	"values/ValuesYes":                ctor[ValuesYes](),
+	"values/ValuesYesStatement":       ctor[ValuesYesStatement](),
+	"values/SealVectors":              ctor[SealVectors](),
 }
 
 // eventDataDefs are the per-type event data defs (checked through DecodeData, not as roots).

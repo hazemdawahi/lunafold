@@ -16,7 +16,7 @@ import {
 } from "../../../contracts/ts/src/index.ts";
 import type { App } from "./app.ts";
 import type { Db } from "./db.ts";
-import type { StoredPasskey } from "./routes-auth.ts";
+import { dropYesCeremonies, type StoredPasskey } from "./routes-auth.ts";
 
 /** The yes that stands. Devices need the key of the passkey that gave it also once that passkey is deleted. */
 interface StandingYes extends Omit<OwnerYesStatus, "refusedBy"> {
@@ -97,12 +97,9 @@ export function noteYesAnswer(host: Host & { statusChanged(): void }, deviceId: 
   host.statusChanged();
 }
 
-/** Keeps the yes that `passkey` gave and tells every device. The caller verified `assertion` over the hash of `statement`. */
-export function giveYes(app: App, statement: string, passkey: StoredPasskey, assertion: Record<string, unknown>): void {
-  // The bytes that were verified, in the one form the contract has for them: base64url with no padding.
-  const part = (name: string) => isoBase64URL.fromBuffer(isoBase64URL.toBuffer(assertion[name] as string));
-  const yes: OwnerYes = { statement, clientDataJSON: part("clientDataJSON"), authenticatorData: part("authenticatorData"), signature: part("signature") };
-  const { at, modes } = JSON.parse(statement) as OwnerYesStatement;
+/** Keeps the yes that `passkey` gave, which verifyAssertion checked, and tells every device. */
+export function giveYes(app: App, yes: OwnerYes, passkey: StoredPasskey): void {
+  const { at, modes } = JSON.parse(yes.statement) as OwnerYesStatement;
   app.db.setMeta(META, { yes, passkey: ownerPasskey(passkey), at, modes } satisfies StandingYes);
   app.db.deleteMeta(REFUSED);
   app.settingsChanged();
@@ -120,7 +117,7 @@ export function endYes(app: App, at: number): void {
   if (standing === null) return;
   app.db.deleteMeta(META);
   app.db.setMeta(ENDED, Math.max(app.db.getMeta<number>(ENDED) ?? 0, standing.at));
-  app.db.run("DELETE FROM ceremony WHERE json_extract(data, '$.yes') IS NOT NULL");
+  dropYesCeremonies(app, "owner-yes");
   for (const s of app.sessions.store.list()) {
     const w = s.agentModeWish ?? null;
     const before = JSON.stringify([s.request, w, s.pickedModeId, s.laptopModeId]);

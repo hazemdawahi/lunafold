@@ -138,6 +138,9 @@ func (n *Node) hello(ctx context.Context) (*contract.DeviceHelloMsg, error) {
 	if n.cfg.Setup != nil {
 		h.Setup = n.cfg.Setup()
 	}
+	if n.cfg.SealKey != nil {
+		h.SealKey = n.cfg.SealKey()
+	}
 	return h, nil
 }
 

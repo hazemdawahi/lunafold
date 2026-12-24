@@ -51,7 +51,8 @@ function deleteDevice(req: Req) {
   const d = deviceOf(req);
   d.revokedAt = at;
   app.devices.save(d);
-  app.auth.revokeDeviceCredentials(d.deviceId);
+  app.auth.removeDeviceCredentials(d.deviceId);
+  app.values.deviceRemoved(d.deviceId);
   app.hub.closeDevice(d.deviceId, 4401, "unauthorized");
   app.hub.clearOutbox(d.deviceId);
   onDeviceRevoked(app.sessions, d, at);

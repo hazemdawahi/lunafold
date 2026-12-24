@@ -1,11 +1,14 @@
 // Chaos: one machine at a time for a session (modes.md §2, §5.6; handoff.md §2.1; D-401 to D-405), with the real daemon,
 // the real runner and the real hub. The agent takes 4 s to start, as the real one can.
+import { execFile } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { harnessEnv } from "../src/paths.ts";
 import { ManagedProcess } from "../src/proc.ts";
 import { MACHINE_NAME } from "../src/stack.ts";
+import { SERVER_BIN_ENV, SERVER_DATA_ENV } from "../src/stubs.ts";
 import { scenarioGate } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
 import { machineOnline, world } from "./lib/files-world.ts";
@@ -107,34 +110,60 @@ describe.skipIf(gate.binaries === null)("chaos: one machine at a time", () => {
   });
 
   it("S1e: a copy of the server starts while the first one runs a reply: the first keeps it, the copy joins as a server of its own", async () => {
-    const { s, runner, machineId, machineRoot } = parts();
+    const { s, laptop, runner, machineId, machineRoot } = parts();
+    // The first server has a project's .env after the owner's yes, and a value of its own in it (values.md §5, §6.2).
+    await openLaptop();
+    await machineOnline(world(s));
+    const project = join(laptop.spacePath, "s1e-env");
+    mkdirSync(project);
+    for (const [name, text] of [["README.md", "s1e-env\n"], [".env", "API_KEY=chaos-canary\n"]] as const) writeFileSync(join(project, name), text, { mode: 0o600 });
+    const lunafold = gate.binaries!.lunafold;
+    for (const args of [["trust", "--ssh", "owner@box"], ["send"]]) {
+      await promisify(execFile)(lunafold, ["values", ...args], { cwd: project, env: { ...laptop.env(), [SERVER_BIN_ENV]: lunafold, [SERVER_DATA_ENV]: runner.data }, timeout: 60_000 });
+    }
+    await s.phone.allowValues({ spaceId: s.space.spaceId, root: "s1e-env" }, machineId);
+    const envFile = join(machineRoot, "s1e-env", ".env");
+    await waitFor("the values on the first server", () => (existsSync(envFile) ? true : undefined), { timeoutMs: 60_000 });
+    writeFileSync(envFile, "API_KEY=chaos-canary\nOWN=1\n");
     const sid = await onServer();
     await s.phone.prompt(sid, beating("s1e", 45));
     await works(join(machineRoot, "s1e"));
     const { epoch } = await s.phone.session(sid);
     const dir = join(s.runDir, "m2");
     for (const sub of ["h", "t"]) mkdirSync(join(dir, sub), { recursive: true });
-    cpSync(runner.data, join(dir, "d"), { recursive: true, verbatimSymlinks: true });
+    const data = join(dir, "d");
+    cpSync(runner.data, data, { recursive: true, verbatimSymlinks: true });
+    // Two real servers have their folders at the same path, each on its own disk. Here the copy must not reach the first one's.
+    const kept = join(data, "state", "values");
+    for (const f of readdirSync(kept, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".json"))) {
+      writeFileSync(join(kept, f), readFileSync(join(kept, f), "utf8").replaceAll(runner.data, data));
+    }
     const spec = runner.spec(99);
     const logFile = join(s.logsDir, "runner-copy.log");
     const copy = new ManagedProcess("runner-copy", {
       ...spec,
-      env: { ...spec.env, HOME: join(dir, "h"), TMPDIR: join(dir, "t"), CLAUDE_CODE_TMPDIR: join(dir, "t"), LUNAFOLD_DATA: join(dir, "d"), LUNAFOLD_TEST_BOOT_ID: "the-copied-computer" },
+      env: { ...spec.env, HOME: join(dir, "h"), TMPDIR: join(dir, "t"), CLAUDE_CODE_TMPDIR: join(dir, "t"), LUNAFOLD_DATA: data, LUNAFOLD_TEST_BOOT_ID: "the-copied-computer" },
       cwd: join(dir, "h"),
       logFile,
     });
+    // By name: `claude auth status`, which every start asks, runs outside the server's process group too.
+    const agents = () => agentsOf(copy).filter((p) => p.command.includes("acp-agent")).length;
     let mostAgents = 0;
     try {
       await waitFor("the copy joins", async (seen) => {
-        mostAgents = Math.max(mostAgents, agentsOf(copy).length);
+        mostAgents = Math.max(mostAgents, agents());
         const ds = await s.phone.devices();
         seen.value = ds.map((d) => `${d.name}:${d.presence}`);
         return ds.find((d) => d.name === `${MACHINE_NAME} 2` && d.presence === "online");
       }, { timeoutMs: 90_000, intervalMs: 250 });
       const end = await waitSession(s.phone, sid, "the first server's reply ends", (x) => x.state === "idle" && x.queueLength === 0, 90_000);
-      mostAgents = Math.max(mostAgents, agentsOf(copy).length);
+      mostAgents = Math.max(mostAgents, agents());
       expect([end.lastHolderDeviceId, end.epoch, beats(join(machineRoot, "s1e")).length, mostAgents]).toEqual([machineId, epoch, 45, 0]);
       expect(readFileSync(logFile, "utf8")).toContain("joins as a server of its own");
+      // What the owner allowed was for the first server: the copy has a key of its own, and only what was made there.
+      const keys = (await s.phone.devices()).filter((d) => d.kind === "machine").map((d) => d.sealKey);
+      expect([keys.length, new Set(keys).size, keys.includes(undefined)]).toEqual([2, 2, false]);
+      expect([readFileSync(join(data, relative(runner.data, envFile)), "utf8"), readFileSync(envFile, "utf8")]).toEqual(["OWN=1\n", "API_KEY=chaos-canary\nOWN=1\n"]);
     } finally {
       await copy.stop({ graceMs: 20_000 });
     }

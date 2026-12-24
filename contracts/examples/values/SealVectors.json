@@ -1,0 +1,40 @@
+{
+  "vectors": [
+    {
+      "name": "go-one-block-of-padding",
+      "sealedBy": "go",
+      "context": {
+        "kind": "env",
+        "deploymentId": "dep_01m1kd33y8hkhye7qrcdejqwks",
+        "to": "dev_01m3f0e8y8fyaaajtar921sh8d",
+        "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+        "root": "shop",
+        "name": ".env",
+        "version": 1
+      },
+      "info": "bHVuYWZvbGQvc2VhbC92MQBlbnYAZGVwXzAxbTFrZDMzeThoa2h5ZTdxcmNkZWpxd2tzAGRldl8wMW0zZjBlOHk4ZnlhYWFqdGFyOTIxc2g4ZABzcGNfMDFtNGN0M3ZlOGhtcGNic21tcXo1eTlqeXoAc2hvcAAuZW52ADE",
+      "privateKey": "-XKlTiMmuMplz-uFZSRqGt5cij2-yuQG55PBjQce5-0",
+      "publicKey": "BCkpP9ogP_UaQb4mxVsLceMyKjco0VyQB2vOrboAK_VbhRGUH5UTyfsIh-KJCfuPw2JdSWkzOd97xJRez6SPZPA",
+      "value": "# shop, on this computer\nDATABASE_URL=postgres://localhost:5432/shop\nMAIL_FROM=\"Shop <shop@example.com>\"\nCACHE_PREFIX=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n",
+      "sealed": "BEIkzBedLh342ffbDBRVC1gfLK8RHumanR45NihrSga02RlDNMS87QfnJPbzqLAkGhJ-h3LU5RXcD5tGUeooA0Sqgaezv5zHV7A8LYB9gcVAOcD9KBDfq7brqolhMWLP5UWCImGt5W6wJ2LN0l6gH6S4KpA73Z2XewchwS4sZcN39lyfkAmgtQA8f28ImesKXd19l1QcBiwwRHw7SO3u_rh_ArA-P-lYknvUNgZDP3Pj9xf11rRQfZCS5LHlwbjS6UuGHaoICrWpaHcSsbXyQBPNG9XBuDzvIqFG2Vl3qq6iEDJFrak73Pm2l5NuoKgY0xiOnOZPDCaxL7S7oi97aV5pa-G2OlE-RGVrkAmbwtRfDtEyivpN_yyUYsZefjU-NrrBVDgugnPArnnrxaJQo9XFRehs0zF5S0W2ImxNF00-eVdl75qfqtd45OUa3F-RDp4EpkgNF5GvpkcsGa6j_zskQEx1-7RW6Mp4Zrn8aMNWI1pDugD4brmf13Uv-HNUpLAaF0nsSrOtG1Tvfrs8WveKs24dEj6D9I2pcfAuRp0G3FvcFT2rPFKL7L7qT6q8UQO7Hv8cwdBZYOboUTQF6KigpvgNWwfJk4qeIexn9_n_BEj_KDVgp2uXwenNMHFd2z5t4rhQh-_tJOBWkWc-cTo9PGM2TTGPolQEVr3kM_3c89rYZJ7sE0LawWOACJ-ElyUGDqrYeT5aaC82N7z3WsIVgj4iY61ZfEdotlgNHvtQ5xefKI0wWu4NY7HfbJeM7cAa-TSlcdas0lcLI6w6kDo"
+    },
+    {
+      "name": "browser-own-folder-of-the-space",
+      "sealedBy": "browser",
+      "context": {
+        "kind": "env",
+        "deploymentId": "dep_01m1kd33y8hkhye7qrcdejqwks",
+        "to": "dev_01m3f0e8y8fyaaajtar921sh8d",
+        "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+        "root": "",
+        "name": "apps/büro/.env.local",
+        "version": 7
+      },
+      "info": "bHVuYWZvbGQvc2VhbC92MQBlbnYAZGVwXzAxbTFrZDMzeThoa2h5ZTdxcmNkZWpxd2tzAGRldl8wMW0zZjBlOHk4ZnlhYWFqdGFyOTIxc2g4ZABzcGNfMDFtNGN0M3ZlOGhtcGNic21tcXo1eTlqeXoAAGFwcHMvYsO8cm8vLmVudi5sb2NhbAA3",
+      "privateKey": "49SUHoVBbraBzufxCtPHEF8HSh3gIqLhJr21BGNuKJg",
+      "publicKey": "BKJs5NsagEpqoWVXSufjHSiRnh-vuGFtesjm2hDEL4F2PZ5akhQ-d27OfWy1ZEccnS3bm6hoerlSzQ5CPKEMVII",
+      "value": "GRUSS='schöne Grüße'\nLEER=\n",
+      "sealed": "BI--3UnbXs5MlhQSfYI5JfOD5UC7_Payn3cONESkr_NYXYFLYLAxoqCqr9Ouly2qNSfBheXPt4hncS_oKfJ8y89wnYqFL76L985gTv1FBgIUr_9Y_1UlCSxXJo9tZJLuIEIfjOWkDxcoXWQU8RVMWnq-EOjdooJ0GWv4Luc5YUB4Ev9l5jQh1pUm7zjZhWT3Y-tnPb90W-oqemeW51Gg0CXuIfRO2KzqLIE0KZkxS4p86KIk7DR9pwwky4YSUOUopJqkPJetx76-GH-6x6X2d_uIrvTg6kwNJ6NgbJwrel660DADeCkpwVriA3Vi-45rVJlhWeb_urxqj58OJJubzZRbIJi20TeMNZ2B0Q3iXNgmCZaYehmvUQbEUHFjcqeIpNAc4x3jxathKZ6xtwELeZvkYxvVErQuElr0O2QVj4VhHgSm2jYBiOnv7rASiEB62w"
+    }
+  ]
+}

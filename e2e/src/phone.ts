@@ -1,6 +1,7 @@
 // The owner's phone: the HTTP routes the web page uses (files-api.md), with a web session cookie obtained through
 // the real flows (auth.md §2–§7): bootstrap, setup code, passkey registration, sign-in, step-up, app passwords.
 import { createHash, randomBytes } from "node:crypto";
+import type { ValuesProject, ValuesView, ValuesYes } from "../../contracts/ts/src/values.ts";
 import { HttpError, idempotencyKey, requestJson, type JsonResponse } from "./http.ts";
 import { SoftAuthenticator, type CreationOptionsJSON, type RequestOptionsJSON } from "./webauthn.ts";
 
@@ -27,6 +28,7 @@ export interface Device {
   primary: boolean;
   presence: "online" | "sleeping" | "offline";
   claudeCodeVersion: string | null;
+  sealKey?: string;
 }
 
 export interface BootstrapResult {
@@ -311,6 +313,23 @@ export class Phone {
   async trustSession(sessionId: string, card: TrustCard): Promise<void> {
     await this.stepUp();
     await this.web("POST", `/v1/sessions/${encodeURIComponent(sessionId)}/trust`, { listedAt: card.listedAt }, [202]);
+  }
+
+  /** GET /v1/values (values.md §4.3): the names of environment values, who has a copy of them, and the yeses. */
+  async values(): Promise<ValuesView> {
+    return (await this.web<ValuesView>("GET", "/v1/values")).body;
+  }
+
+  /** The owner's yes to a project's values on a machine (values.md §5.2), signed by the passkey; null: every one of them. */
+  async allowValues(project: ValuesProject | null, deviceId: string | null): Promise<ValuesYes> {
+    const opts = await this.web<{ ceremonyId: string; optionsJSON: RequestOptionsJSON }>("POST", "/v1/values/yes/options", { project, deviceId });
+    const response = this.authenticator.get(opts.body.optionsJSON, this.origin);
+    return (await this.web<ValuesYes>("POST", "/v1/values/yes", { ceremonyId: opts.body.ceremonyId, response })).body;
+  }
+
+  /** DELETE /v1/values/yes/{id} (values.md §5.4). */
+  async takeValuesBack(yesId: string): Promise<void> {
+    await this.web("DELETE", `/v1/values/yes/${yesId}`);
   }
 
   async session(sessionId: string): Promise<SessionSummary & Record<string, unknown>> {

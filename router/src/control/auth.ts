@@ -111,9 +111,18 @@ export class Auth {
     return { token, expiresAt };
   }
 
-  /** Revokes a device's tokens and the admin tokens issued to it (auth.md §4). */
+  /** Revokes the tokens of a device that lives on, and the admin tokens issued to it (auth.md §4). */
   revokeDeviceCredentials(deviceId: string): void {
     this.db.run("DELETE FROM cred WHERE subject = ? AND kind IN ('device', 'admin')", deviceId);
+  }
+
+  /**
+   * The same for a device that is removed. The hashes of its own tokens stay, without an expiry, so that each of them
+   * answers `revoked` from now on (auth.md §11, D-546): only that word makes a machine take its values out.
+   */
+  removeDeviceCredentials(deviceId: string): void {
+    this.db.run("DELETE FROM cred WHERE subject = ? AND kind = 'admin'", deviceId);
+    this.db.run("UPDATE cred SET expires_at = NULL WHERE subject = ? AND kind = 'device'", deviceId);
   }
 
   revokeAdminToken(hash: string): void {

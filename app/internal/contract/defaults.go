@@ -353,6 +353,16 @@ const (
 	GpuCheckBytes     = 16777216
 	GpuNewServerMaxS  = 3600
 	GpuTextMaxChars   = 160
+	// Added by environment values (DECISIONS.md §56, D-549).
+	SealPadBytes             = 256
+	ValueFileMaxBytes        = 65536
+	ValueNamesMax            = 500
+	ValueNameMaxChars        = 64
+	ValueFilesPerProjectMax  = 50
+	ValueScanEntriesMax      = 50000
+	ValueFilesMax            = 2000
+	ValueCopiesPerRequestMax = 8
+	ValuesPassIntervalMs     = 30000
 )
 
 // MachineStartRetryDelaysMs are the delays between machine start retries (config.md §9).
@@ -699,25 +709,34 @@ var Defaults = map[string]any{
 	"dataPipeFirstFrameMaxBytes": int64(DataPipeFirstFrameMaxBytes),
 	"dataPipeUnprovenMax":        int64(DataPipeUnprovenMax),
 
-	"movedLooksMax":         int64(MovedLooksMax),
-	"projectsPerSpaceMax":   int64(ProjectsPerSpaceMax),
-	"projectListMaxBytes":   int64(ProjectListMaxBytes),
-	"projectFormerRootsMax": int64(ProjectFormerRootsMax),
-	"projectActiveDays":     int64(ProjectActiveDays),
-	"gitFileMaxBytes":       int64(GitFileMaxBytes),
-	"gpuDriverBranches":     GpuDriverBranches,
-	"gpuPciIdMin":           int64(GpuPciIdMin),
-	"gpuFabricMinCount":     int64(GpuFabricMinCount),
-	"gpuToolkitVersion":     GpuToolkitVersion,
-	"gpuDiskMinMb":          int64(GpuDiskMinMb),
-	"gpuBootDiskMinMb":      int64(GpuBootDiskMinMb),
-	"gpuAptLockWaitS":       int64(GpuAptLockWaitS),
-	"gpuQueryTimeoutS":      int64(GpuQueryTimeoutS),
-	"gpuDockerWaitS":        int64(GpuDockerWaitS),
-	"gpuCheckTimeoutS":      int64(GpuCheckTimeoutS),
-	"gpuCheckBytes":         int64(GpuCheckBytes),
-	"gpuNewServerMaxS":      int64(GpuNewServerMaxS),
-	"gpuTextMaxChars":       int64(GpuTextMaxChars),
+	"movedLooksMax":            int64(MovedLooksMax),
+	"projectsPerSpaceMax":      int64(ProjectsPerSpaceMax),
+	"projectListMaxBytes":      int64(ProjectListMaxBytes),
+	"projectFormerRootsMax":    int64(ProjectFormerRootsMax),
+	"projectActiveDays":        int64(ProjectActiveDays),
+	"gitFileMaxBytes":          int64(GitFileMaxBytes),
+	"gpuDriverBranches":        GpuDriverBranches,
+	"gpuPciIdMin":              int64(GpuPciIdMin),
+	"gpuFabricMinCount":        int64(GpuFabricMinCount),
+	"gpuToolkitVersion":        GpuToolkitVersion,
+	"gpuDiskMinMb":             int64(GpuDiskMinMb),
+	"gpuBootDiskMinMb":         int64(GpuBootDiskMinMb),
+	"gpuAptLockWaitS":          int64(GpuAptLockWaitS),
+	"gpuQueryTimeoutS":         int64(GpuQueryTimeoutS),
+	"gpuDockerWaitS":           int64(GpuDockerWaitS),
+	"gpuCheckTimeoutS":         int64(GpuCheckTimeoutS),
+	"gpuCheckBytes":            int64(GpuCheckBytes),
+	"gpuNewServerMaxS":         int64(GpuNewServerMaxS),
+	"gpuTextMaxChars":          int64(GpuTextMaxChars),
+	"sealPadBytes":             int64(SealPadBytes),
+	"valueFileMaxBytes":        int64(ValueFileMaxBytes),
+	"valueNamesMax":            int64(ValueNamesMax),
+	"valueNameMaxChars":        int64(ValueNameMaxChars),
+	"valueFilesPerProjectMax":  int64(ValueFilesPerProjectMax),
+	"valueScanEntriesMax":      int64(ValueScanEntriesMax),
+	"valueFilesMax":            int64(ValueFilesMax),
+	"valueCopiesPerRequestMax": int64(ValueCopiesPerRequestMax),
+	"valuesPassIntervalMs":     int64(ValuesPassIntervalMs),
 }
 
 // FreePlanDefaults maps the config.md §9 names whose Free-plan value differs.

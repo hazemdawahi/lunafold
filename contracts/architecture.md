@@ -85,12 +85,13 @@ flowchart LR
 | Router ↔ AWS, Azure (not switched on, power.md §8) | a start key: one server, start and stop only | sealed in the DO under a Worker secret, checked every day, refused when it may do more, never returned |
 | Runner ↔ its host (not switched on, power.md §6) | a file in a folder that only root can enter | a root script on the host powers it off only where its own copy says so, and does nothing else |
 | Daemon, runner ↔ Anthropic | each device's own Claude login, made there with Claude Code (agents.md §3.10), or a server's API key | never leaves its device: not in the bucket, not through the router, not in the agent namespace (state.md §14.5) |
+| Computer → machine, through the router | the machine's own seal key; a yes that the owner's passkey signed | environment files are sealed on the computer for one machine's key; the router keeps names and sealed bytes, never a value (values.md) |
 | Agent ↔ files | the OS user | Claude runs as the device user (on the machine the runner runs as root and agents as `luna`, machine.md §1.2); Lunafold adds no sandbox beyond Claude's permission modes. Protected paths (state.md §10.4) keep web and app-password writers away from hooks, settings and git config; `CLAUDE.md` and memory stay writable, a residual prompt-injection risk |
 | CLI, hooks, wrapper ↔ daemon | Unix socket, mode 0600 in a 0700 directory | same OS user only (config.md §3) |
 | Laptop → own machine's runner (the data pipe, data.md §6; not switched on) | an SSH key of the laptop's own, one for each machine, which the host allows to run `lunafold runner data-pipe` and nothing else; then a proof of the transfer's secret, the machine first | big files only; `ssh` reads one config file of Lunafold's and nothing of the owner's; a machine never holds a key; each side checks every path and every piece it receives |
 
 Never stored outside its home: agent credentials and logins, Lunafold tokens (only SHA-256 hashes in the DO), passkey
-private keys, app passwords (only hashes), start keys (only sealed, in the DO).
+private keys, app passwords (only hashes), start keys (only sealed, in the DO), the private half of a machine's seal key.
 
 ## 3. Data flows
 
@@ -194,7 +195,8 @@ step.
 | `app/internal/data/` | A1; `inuse/`: A3 | big files (data.md): what is data, versions and records; `disk/` its bytes, room and trash; `inuse/` who uses a file |
 | `app/internal/agentstate/` | A2 | state capture, sanitizer, tokenizer, agent-state sync |
 | `app/internal/agents/claude/` | A2 | Claude adapter, transcript tailer, hooks, tool setup |
-| `app/internal/runtime/` | A3 | router client, ACP client, session runner, leases, handoff, power events, control socket, wrapper, tray, Keychain, config, the data pipe |
+| `app/internal/runtime/` | A3 | router client, ACP client, session runner, leases, handoff, power events, control socket, wrapper, tray, Keychain, config, the data pipe, environment values (`values/`) |
+| `app/internal/envfile/` | A3 | environment files: finding, reading and merging them (values.md §4.1, §6.2) |
 | `router/` (except below) | B1 | Worker, DO, `wrangler.json`, router tests |
 | `router/src/webdav/` | B3 | WebDAV endpoint |
 | `router/web/` | B2 | web page (own `package.json`; build output becomes Worker assets) |

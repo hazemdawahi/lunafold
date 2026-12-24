@@ -138,7 +138,7 @@ describe("tokens", () => {
     await ok(call("PATCH", `/v1/devices/${created.device.deviceId}`, { token: dep.admin.token }, { name: "Renamed" }));
     await fails(call("DELETE", `/v1/devices/${created.device.deviceId}`, { token }), 403, "forbidden");
     await ok(call("DELETE", `/v1/devices/${created.device.deviceId}`, { token: dep.admin.token }), 204);
-    await fails(call("GET", "/v1/status", { token }), 401, "unauthorized");
+    expect((await fails(call("GET", "/v1/status", { token }), 401, "unauthorized")).details).toEqual({ reason: "revoked" });
   });
 });
 

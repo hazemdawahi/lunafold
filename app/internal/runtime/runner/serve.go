@@ -128,6 +128,7 @@ func (r *runner) setUp(ctx, stop context.Context) {
 	r.mu.Lock()
 	r.syncedUp, r.changed = true, false
 	r.mu.Unlock()
+	r.startValues(ctx, stop)
 	if err := r.n.Agent.SyncConfig(stop); err == nil {
 		r.setUpTools(ctx, stop)
 	} else if stop.Err() == nil {

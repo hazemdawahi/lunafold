@@ -1,0 +1,55 @@
+package runner
+
+import (
+	"context"
+	"log/slog"
+	"path/filepath"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
+)
+
+// makeValues makes this machine's side of environment values (values.md §6). api is the client that enrolled; the device
+// token is resolved by now. The ids of the last welcome come from welcome.json, since a machine often learns that it was
+// removed before any welcome.
+func (r *runner) makeValues(api routerapi.Client) {
+	api.Token = r.tok.get
+	last, _, _ := loadWelcome(filepath.Join(r.stateDir(), "welcome.json"))
+	r.values = values.NewMachine(values.MachineDeps{Dir: filepath.Join(r.stateDir(), "values"), API: &api, Spaces: r.valuesSpaces, Owner: r.fileOwner(),
+		DeploymentID: last.DeploymentID, DeviceID: last.DeviceID, Clock: r.clock,
+		Logger: slog.New(logsafe.Handler(r.log.Handler())).With("component", "values")})
+}
+
+// valuesSpaces are the folders that environment files may be written to: none while file sync moves to new ones, since
+// sessions still run in the old ones (restartSync asks again after it).
+func (r *runner) valuesSpaces() []contract.LocalSpace {
+	r.mu.Lock()
+	moving := r.moving != nil
+	r.mu.Unlock()
+	if moving {
+		return nil
+	}
+	return r.spaces()
+}
+
+// startValues runs it until the node or the process stops.
+func (r *runner) startValues(ctx, stop context.Context) {
+	ctx, end := context.WithCancel(ctx)
+	context.AfterFunc(stop, end)
+	r.bg.Go(func() {
+		defer end()
+		r.values.Run(ctx)
+	})
+}
+
+// onUnauthorized runs when the router refuses the device token. A machine that the owner removed empties its environment
+// files first; the token goes only when that is done, so that the next start goes on where this one stopped.
+func (r *runner) onUnauthorized(ctx context.Context) bool {
+	if err := r.values.Removed(ctx); err != nil {
+		r.log.Error("this machine was removed, and its environment files still hold values", "error", logsafe.Err(err))
+		return false
+	}
+	return r.tok.onUnauthorized(ctx)
+}

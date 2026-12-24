@@ -3428,7 +3428,9 @@ seen here: a real server at any provider, and a computer that really wakes.
 Inputs: the pages of NVIDIA, Ubuntu, Docker and AMD named below; Ubuntu's package archive for 22.04, 24.04 and 26.04,
 with apt's own plans for the package lists of Ubuntu's cloud images; the driver's and the toolkit's packages, opened;
 and trials with Docker 29.1.3 from Ubuntu's archive in a throwaway container, with a stand-in for the driver's library.
-No GPU was at hand: what only a real card can show is not proven yet.
+No GPU was at hand then. On 2026-12-23 the script ran on a rented server with Ubuntu 24.04, a Tesla T4 and `nouveau` loaded:
+ready after about a minute, without a restart, as a CDI device; PyTorch trained on it in a container, a second `setup`
+changed nothing, and the card was there again after a restart. No AMD card has run it yet.
 
 - **D-530 One script sets up a server's GPU, and no GPU problem stops a server.** `deploy/gpu.sh` has two commands:
   `look` changes nothing, `setup` runs as root, goes on from what the server shows each time it runs, and ends with
@@ -3515,6 +3517,149 @@ No GPU was at hand: what only a real card can show is not proven yet.
   https://rocm.docs.amd.com/en/latest/install/docker-containers.html;
   https://instinct.docs.amd.com/projects/container-toolkit/en/latest/container-runtime/requirements.html;
   `include/uapi/linux/kfd_ioctl.h` in Linux; `50-udev-default.rules` of Ubuntu's `udev`.
+
+## 56. Environment values, sealed for one machine (2026-12-21)
+
+Inputs: RFC 9180 (HPKE); Go's `crypto/hpke`; the npm package `hpke` 1.1.10 and its source; the age file format
+(c2sp.org/age); MDN's browser compatibility data for `SubtleCrypto`; Apple's page on keys in the Secure Enclave; Web
+Authentication Level 3; git's index-format page; the README of the dotenv package; and a check in which Go, Chromium 160
+and WebKit 27.2 opened each other's bytes. The owner's wish: the values a project needs reach a server after one yes,
+and the hub cannot read them.
+
+- **D-535 Environment files reach a machine sealed, on a way of their own.** They stay on the never-synced list. A
+  computer seals each one for one machine's key, the router keeps the bytes, a yes of the owner hands them over
+  (values.md). This change is the foundation: the commands are not in the help, and no card, setup step or daemon starts
+  anything. Why: a project does not run on a server without its values. In the file sync they would lie readable in the
+  bucket and in its history; copied by hand they end in chats and in the shell's history. Cost: a key per machine,
+  three tables, seven routes, one message and four commands, before the owner sees anything of it. Source: state.md
+  §10.3; files-api.md §8.3; docs/guide/what-syncs.md.
+- **D-536 The seal is HPKE with P-256, and every step of it is a library's.** Base mode, DHKEM(P-256, HKDF-SHA256),
+  HKDF-SHA256, AES-256-GCM: `crypto/hpke` of Go's standard library, and in the browser the npm package `hpke` 1.1.10,
+  which has no dependency and calls WebCrypto. The suite is part of the format's name; nothing on the wire chooses one.
+  Why: it is the published standard for "encrypt to a public key, bound to a context". P-256 is in the WebCrypto of
+  every browser the page runs in (from Safari 16.4, Chrome 111 and Firefox 128, D-142), while X25519 needs Safari 17,
+  Chrome 133 and Firefox 130; and it is the only curve of Apple's Secure Enclave, where a computer's key can live later.
+  Not age: its format has no place for a context (its AEAD calls have an empty `aad`), so a file for one project would
+  open as another's. Not WebCrypto calls of our own: HKDF there cannot do HPKE's two steps apart, which leads to
+  home-made code. Cost: 81 bytes a value; no protection from a quantum computer; the browser package has one author, so
+  its version is pinned, it is loaded only where it is used, and Go opens what it sealed in a test. Source: RFC 9180 §4,
+  §5.1.1, §7; the inputs above; contracts/examples/values/SealVectors.json; app/internal/contract/seal.go.
+- **D-537 A sealed value names its hub, machine, project, file, kind and version, and hides its length.** The eight
+  parts of values.md §2.2, joined by NUL, are HPKE's `info`; a part with a NUL is refused; padding goes to
+  `sealPadBytes`. A machine keeps the highest version it took, also after the values are out of its files. Why: nothing
+  opens under another `info`, so the router cannot use bytes in another place or as a newer version, and with that number
+  kept, an old copy does not come back after a yes was taken back and given again. With a separator that no part can
+  hold, two places never give one text. Cost: a folder that moves needs its files sealed again; up to 256 bytes a value;
+  a small record stays on the machine as long as its key. HPKE's base mode does not say who sealed, its authenticated
+  mode is not in Go's library, and a signature of the computer would need trust in one more key: values.md §8 says what
+  follows. Source: RFC 9180 §9.1, §9.7.3, §9.7.6; values.md §6.1, §6.2; app/internal/contract/seal.go.
+- **D-538 A machine makes its own key, and a lost key is a new key.** The runner makes it before its first `hello`; the
+  private half stays in root's folder on that machine. A missing or damaged file gives a new key, a file that cannot be
+  read gives none for that run. On another key the router drops the machine's copies, keeps their versions and raises a
+  `security_event`. Why: a key that was never anywhere else is the only one whose values nobody else reads, and nothing
+  is lost with it, since a computer can seal again. A passing disk error must not throw a key away. Cost: a server with
+  a new disk is trusted and allowed once more; whoever gets the private key opens every copy he recorded.
+  **Widened (2026-12-23):** two machines never share a key. A server that runs on a copy of another one's disk (D-403)
+  deletes that one's key before it joins as a server of its own, and the router takes no key that another machine has.
+  Source: machine.md §1.2, §1.4; RFC 9180 §9.7.4; values.md §3; router/src/control/values.ts `takeSealKey`.
+- **D-539 A computer seals only for a key that the machine told it over SSH.** `lunafold values trust` asks the server
+  over the owner's own SSH and pins the answer. A key that differs from the pinned one stops the sending, and a machine
+  that was removed loses its pin. A yes names the machine's key and vouches for none. Why: the router hands out the
+  machines' keys, and a router that somebody took over would hand out its own: sealing for a key that comes only from the
+  party it should keep out keeps nothing out. The owner's SSH does not pass through the router, checks the host's key,
+  and set the server up already. A signature of his passkey is no second way: the router writes the text that he signs
+  and the prompt shows only the host, so a key in that text is still only the router's word. Cost: one command per server
+  until setup runs it by itself, and again after a new key; a server without SSH gets no values. Source: machine.md §6;
+  values.md §3.3, §8.
+- **D-540 The router keeps names and sealed bytes, and a counter orders the copies.** Names, paths, times and rough
+  sizes are readable there. A copy is stored only over the version that it says it `replaces`, and only with a higher
+  one; a repeat of the same copy answers `stored`; a dropped copy keeps its version. A computer counts on from the last
+  version that it sent or saw when the router's is lower. A machine gets a list of versions and fetches the bytes one
+  file at a time. Why: the names let the page say what a yes covers. Clocks of two computers differ, and the version is
+  part of the seal, so it is a counter that never goes back. The router's storage can come back from an earlier time, and
+  a machine takes no version twice: if the count began again there, new values would stay away without a word. A lost
+  answer must not look like a conflict. A machine asks after every reconnect: with the bytes in the list, each ask would
+  send all of them again, and at the limits one answer would not fit into the Worker's memory. Cost: somebody who reads
+  the router's storage learns which services a project uses; one request per new copy; versions skip numbers. Source:
+  values.md §4.2, §4.4, §6.1; config.md §9.
+- **D-541 A project is its folder, and an environment file is known by its name.** `.env`, `.env.*` but the example
+  files, and `.dev.vars`, in the project's folders; not in ignored folders, projects inside it or symlinks, not what
+  git tracks, not above the limits, and what is left out is named. Names that reach the router have a variable's form and
+  a value: one that is empty or only `=` keeps its name off the list. Why: a device that writes in the space can move
+  whatever id a project has to another folder, but an environment file does not move through the sync. Git carries a
+  tracked file, and a server's value written into one would be committed and synced in the clear. `.gitignore` names
+  these files in nearly every project, so it says nothing here. A secret in base64 or base32 that stands alone on its
+  line ends in `=` and so reads as a name without a value: its text would stand readable in the list. The example names
+  count in any case, since a space that does not tell cases apart syncs them. The check reads `.git/index` with a small
+  reader, since go-git's needs a module that is not in `go.sum`. Cost: secrets in files with other names do not travel; a
+  name that waits for its value is not listed.
+  **Widened (2026-12-23):** a project that moves keeps its id (D-381) and leaves its values. The move ends them at the
+  old place, with the yes for it; at the new place it ends what is known of the project before it, and a computer sends
+  the files again from there. Why: on every device but the one that renamed the folder, its `.env` stays in the old one.
+  A server went on writing the values there, and the next project of that name got them. Cost: a renamed project needs
+  its values sent again, and a new yes where the old one named its folder; a device that writes in the space can end
+  values by a move, and never gets any by it. Source: git's index-format; the README of dotenv; state.md §10, §17.2;
+  values.md §5.4; app/internal/envfile/tracked.go; router/src/control/values.ts `foldersChanged`.
+- **D-542 The yes is a signature over what it allows.** The router writes a text that names the hub, the project, the
+  machine and the machine's key, its hash is the WebAuthn challenge, and text and assertion are kept. The text has one
+  written form, and a reader refuses any other. Why: `stepUpAt` says that a passkey was used a moment ago for
+  something; a signature says for what, cannot be used for another project or machine, and lets a device see that the
+  owner's passkey gave it (values.md §5.5). With two ways to write one text, two readers could read one signature
+  differently. The deployment's oldest passkey is asked, since a device can only check with a key it learned before. The
+  router asks for this yes and the one to modes (D-371) with one function and checks both with one (auth.md §4.6).
+  Cost: every yes asks for the passkey, even right after another; a passkey prompt does not show the text, so the owner
+  trusts the page's words; until a machine checks it with the public keys that it keeps for the modes (D-372), only the
+  router does. Source: Web Authentication Level 3 §13.4.3, §7.2; auth.md §4.4, §4.6; values.md §5.
+- **D-543 One yes covers a project on a machine, also what is added later, until the owner takes it back.** It can
+  cover every project or every machine. Taking it back needs no passkey, and the router then names the files that end;
+  an empty answer, an error, a new key or a recovery takes nothing away. Why: one question, asked once. A yes to a list
+  of values would ask again at every new name and teach the owner to tap without reading. A router that lost a table must
+  not empty the files of a running server. Cost: a key that is added next month reaches the machine without a question,
+  and everything that runs there can read it: the page says so before the yes. Source: values.md §5.2 to §5.4.
+- **D-544 The machine writes the project's own file, and its own values win.** The text goes to the `.env` that the
+  tools read. Name by name, a value that differs on the machine from the one it was given stays, and one that is only
+  written in another way does not differ; the rest follows the computer; nothing flows back. It creates no folder,
+  follows no link and never writes over a file that git tracks.
+  Why: a value in the agent's environment alone does not reach a terminal, a container or a tool that the project
+  starts by itself. A server has its own database, and its address must survive the next change on the computer. Cost:
+  the values lie readable on the server's disk, for every session there; a value that was changed there no longer
+  follows the computer; a machine that lost its records takes every value that differs from the new text for its own.
+  Source: values.md §6.2; app/internal/sync/confined.go.
+- **D-545 A machine can make a value itself.** `lunafold values make NAME` writes a random one that is never printed and
+  marks its line, so that the command can run at every start and the next text leaves it alone. Why: the password of a
+  database that lives on one server is nobody else's business, and a real one must not go there for it. Cost: a comment
+  line in the file; whole values only, so an address that holds the password must refer to it by its name. Source: Go
+  `crypto/rand.Text`; values.md §6.3.
+- **D-546 A removed machine takes the values out by itself, and only the word `revoked` makes it do so.** All of them,
+  those of an earlier hub too. The router keeps the token hashes of a removed device, so that its token answers `401
+  {reason: "revoked"}`. Why: until now the rows were deleted and the answer was that of a wrong token, which a recovery,
+  a new enrollment or a typing mistake give too: none of them may empty a server's files. Enrolling a machine again
+  deletes its earlier tokens as before, since that device lives on. Cost: a small row per removed device; a machine that
+  is off, or does not do as it is told, keeps what it had: the secrets must be changed.
+  **Widened (2026-12-23):** a server that hears that it runs on a copy of another one's disk (D-403) does the same
+  before it joins as a server of its own: the owner said yes to the other one. A file that is in the way is tried again
+  and keeps no server from joining; a key that cannot be deleted does (D-538). Source:
+  router/src/control/auth.ts `fromToken`, `revokeDeviceCredentials`; router/src/control/routes-misc.ts `deleteDevice`,
+  `enroll`.
+- **D-547 With two computers the latest edit wins, and nothing unseen is overwritten.** A computer that finds a copy of
+  another one for the first time only remembers it, and sends when its own file changes after that. A deleted file
+  deletes nothing. A file once sent under a project inside another one never goes out under the outer one. Why: these
+  files do not sync, so two computers can hold different ones, and the second must not undo the first by looking. A
+  machine that writes in the space can delete the inner project's `.git`. Cost: a computer whose file was right all
+  along sends it only after an edit; an inner project that was never sent before is not protected. Source: values.md
+  §4.4.
+- **D-548 Nothing of this is offered before two gaps are closed.** An agent on a server can print a value into its chat,
+  or commit or stash the file, and both go to the router in the clear; and no device checks the owner's signature yet,
+  so a router that somebody took over can hand a copy to its machine without him. What is stopped and what is not
+  stands in values.md §8, and the page and the docs never promise more than it. Why: "the hub cannot read them" must
+  hold for what the owner does every day, not only for the way there. Cost: this change shows him nothing. Source:
+  README.md §7; D-29; values.md §5.5, §8.
+- **D-549 Limits, and parts of different ages.** 64 KiB a file, 50 files a project, 500 names a file, 2,000 files in all
+  and 8 copies a request, which keeps the largest body under `jsonBodyMaxBytes`; a machine looks at its files every 30
+  seconds. Every field, route and message is new and optional: an older router answers `404`, an older machine has no
+  key and gets nothing, an older device ignores the message. Why: a real environment file has a few kilobytes, and what
+  is larger is data, not settings. Cost: a larger file is left out and named. Source: config.md §9; README.md §2;
+  values.md §9.
 
 ## 64. Setup without questions, part 1 (2026-12-23)
 

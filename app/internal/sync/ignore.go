@@ -220,6 +220,10 @@ func (r *rules) decide(f *frame, p string, isDir bool) decision {
 	case m == -1:
 		d = decision{}
 	}
+	// A temp file is never synced, whatever a rule file says: it may hold what the file it becomes may not send.
+	if !isDir && strings.HasPrefix(baseOf(p), tmpPrefix) {
+		return decision{excluded: true, reason: "builtin"}
+	}
 	if inGit && inner != "" && lastMatch(gitInternalPatterns, inner, isDir) > 0 {
 		return decision{excluded: true, reason: "git_internal"}
 	}

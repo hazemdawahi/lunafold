@@ -60,6 +60,7 @@ import { SettingsStore } from "./settings.ts";
 import { startKeyRoutes } from "./startkey/routes.ts";
 import { StartKeys } from "./startkey/startkeys.ts";
 import type { ApiCall, ApiReply, BlobWrite, FromWorker, Principal, Result, Uploader } from "./types.ts";
+import { foldersChanged, Values, valuesRoutes } from "./values.ts";
 import { Warnings } from "./warnings.ts";
 import * as ws from "./ws.ts";
 
@@ -90,6 +91,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   readonly hub: Hub;
   readonly machine: Machine;
   readonly sessions: Sessions;
+  readonly values: Values;
   readonly quota: RowQuota;
   readonly maintenance: Maintenance;
   readonly notify: Notify;
@@ -137,11 +139,14 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.hub = new Hub(ctx, this.db, now);
     this.machine = new Machine(this);
     this.sessions = new Sessions(this);
+    this.values = new Values(this.db);
     this.quota = new RowQuota(this.db, this.plan === "free" ? FREE_PLAN_DEFAULTS.doRowsWrittenPerDay : null);
     this.maintenance = new Maintenance(this);
     this.notify = new Notify(this);
     this.startKeys = new StartKeys(this);
-    this.routes = [...miscRoutes(), ...authRoutes(), ...filesRoutes(), ...sessionRoutes(), ...pushRoutes(), ...startKeyRoutes()];
+    this.routes = [
+      ...miscRoutes(), ...authRoutes(), ...filesRoutes(), ...sessionRoutes(), ...pushRoutes(), ...startKeyRoutes(), ...valuesRoutes(),
+    ];
     this.commitEnv = {
       engine: this.files,
       db: this.db,
@@ -164,7 +169,10 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       pendingGuard: (ns, hash, at) => this.guards.pendingFor(ns, hash, at) as unknown as JsonObject | null,
       guardWindow: (ns, principal, since) => this.guards.window(ns, principal, since),
       run: (fn) => this.run(fn),
-      projects: (ns, items, moves, get, at) => this.projects.commit(ns, items, moves, get, at),
+      projects: (ns, items, moves, get, at) => {
+        foldersChanged(this, ns, items, moves, at);
+        this.projects.commit(ns, items, moves, get, at);
+      },
       committed: (ev) => this.onCommitted(ev),
     };
   }

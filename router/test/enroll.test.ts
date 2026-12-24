@@ -33,7 +33,8 @@ describe("own machine enrollment", () => {
     const fresh = await ok(call("POST", "/v1/enrollment-codes", { token: dep.admin.token }, { kind: "machine", name: "box" }), 201);
     const r = await ok(call("POST", "/v1/enroll", {}, { code: fresh.code, ...INFO }), 201);
     expect(r.device.deviceId).toBe(machineId);
-    await fails(call("GET", "/v1/status", { token }), 401, "unauthorized");
+    // Not `revoked`: the device lives on, and that word makes a machine take its values out (values.md §6.4, D-546).
+    expect((await fails(call("GET", "/v1/status", { token }), 401, "unauthorized")).details).toBeUndefined();
     token = r.token;
     await ok(call("GET", "/v1/status", { token }));
   });
@@ -42,7 +43,7 @@ describe("own machine enrollment", () => {
     const { peer } = await device(token, "machine");
     await ok(call("DELETE", `/v1/devices/${machineId}`, { token: dep.admin.token }), 204);
     expect((await peer.waitClosed()).code).toBe(4401);
-    await fails(call("GET", "/v1/status", { token }), 401, "unauthorized");
+    expect((await fails(call("GET", "/v1/status", { token }), 401, "unauthorized")).details).toEqual({ reason: "revoked" });
     const listed = await ok(call("GET", "/v1/devices", { token: dep.admin.token }));
     const m = (listed.devices as Json[]).find((d) => d.deviceId === machineId);
     expect(m?.revokedAt ?? null).not.toBeNull();

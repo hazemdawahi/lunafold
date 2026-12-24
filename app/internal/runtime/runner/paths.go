@@ -27,11 +27,14 @@ const (
 )
 
 // welcomeState is /data/state/welcome.json: what the last welcome said about paths (stream.md §5,
-// IM-11), so the next start's first hello already carries the mirror profile.
+// IM-11), so the next start's first hello already carries the mirror profile; and which device of which deployment this
+// is, for environment values (values.md §6.4).
 type welcomeState struct {
-	LaptopPaths *contract.PathProfile `json:"laptopPaths"`
-	Spaces      []contract.Space      `json:"spaces"`
-	PathMode    contract.PathMode     `json:"pathMode,omitempty"`
+	LaptopPaths  *contract.PathProfile `json:"laptopPaths"`
+	Spaces       []contract.Space      `json:"spaces"`
+	PathMode     contract.PathMode     `json:"pathMode,omitempty"`
+	DeploymentID string                `json:"deploymentId,omitempty"`
+	DeviceID     string                `json:"deviceId,omitempty"`
 }
 
 func loadWelcome(path string) (welcomeState, bool, error) {

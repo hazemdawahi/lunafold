@@ -132,7 +132,9 @@ type Config struct {
 	PathMode *contract.PathMode
 	// Setup is the machine's hello.setup (stream.md §5): running until the runner's start-up set-up has ended. nil on
 	// laptops, whose hello leaves the field out.
-	Setup        func() contract.SetupState
+	Setup func() contract.SetupState
+	// SealKey is the public half of the machine's seal key for hello (values.md §3.1), "" while it has none; nil on laptops.
+	SealKey      func() string
 	Capabilities []contract.Capability
 	// Spaces returns the local spaces (laptop: config.json; machine: welcome spaces by path mode).
 	Spaces func() []contract.LocalSpace
@@ -168,6 +170,8 @@ type Config struct {
 	OnSettings func(s contract.Settings, c contract.Caps)
 	// OwnerIdle is engine.Deps.OwnerIdle; nil on machines.
 	OwnerIdle func(pids []int64) (time.Duration, bool)
+	// OnValuesChanged runs on values.changed: this device asks the router again (values.md §4.3). It must return at once.
+	OnValuesChanged func()
 	// Warnings (device.status) and AgentWarnings (agent auth status) of this device; nil: none.
 	Warnings      func() []contract.Warning
 	AgentWarnings func() []contract.WarningCode
@@ -294,6 +298,12 @@ func New(cfg Config) (*Node, error) {
 		Settings: n.Settings, SetOnline: n.WS.SetOnline, Storage: n.Storage, HolderOf: n.holderOf,
 		Sessions: n.API.ListSessions, OwnerIdle: cfg.OwnerIdle, Warnings: cfg.Warnings, AgentWarnings: cfg.AgentWarnings, Timing: cfg.Timing})
 	n.WS.Handle(contract.TypeSettingsChanged, n.onSettingsChanged)
+	if changed := cfg.OnValuesChanged; changed != nil {
+		n.WS.Handle(contract.TypeValuesChanged, func(context.Context, contract.Message) (any, error) {
+			changed()
+			return nil, nil
+		})
+	}
 	n.WS.OnState(func(s contract.ConnState) {
 		if s == contract.ConnReady {
 			n.Leases.RenewNow() // the welcome gave the leases only what they had left

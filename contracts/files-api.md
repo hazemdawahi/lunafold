@@ -83,6 +83,9 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `POST /v1/enrollment-codes` | admin | 12 |
 | `POST /v1/enroll` | code | 12 |
 | `PUT /v1/devices/{id}/start-key`, `GET /v1/devices/{id}/start-key`, `DELETE /v1/devices/{id}/start-key` | PUT admin; GET owner, laptop; DELETE owner (web: step-up) | power.md §8.5 |
+| `GET /v1/values`, `PUT /v1/values/files` | GET owner, laptop; PUT laptop | values.md §4.3 |
+| `GET /v1/values/mine`, `GET /v1/values/mine/copy` | machine | values.md §6.1 |
+| `POST /v1/values/yes/options`, `POST /v1/values/yes`, `DELETE /v1/values/yes/{yesId}` | POST web (the passkey signs it); DELETE owner | values.md §5 |
 | `GET /v1/machine`, `GET /v1/machine/sizes`, `POST /v1/machine/start`, `/stop`, `/resize` | GET owner, device; POST owner | 13 |
 | `POST /v1/bootstrap` | bootstrap | 15 |
 | `POST /v1/setup-codes` | web (step-up); admin only while no passkey exists | 15 |
@@ -237,7 +240,8 @@ similar project file holds a credential, state.md §10.3; names only, the file s
 token or device token was created, approved or rotated, or a start key added or removed, auth.md §11; a browser got a
 push address, details `{event: "push_address_added", pushId}`, push.md §6; or details `{event: "machine_image_mismatch",
 expected, actual}`: a runner `hello` reported a `ProviderStatus.image` other than `LUNAFOLD_MACHINE_IMAGE`, config.md
-§4), `unsafe_path` (materialization refused a path,
+§4; or `{event: "seal_key_changed", deviceId}`: a machine came with another seal key, values.md §3.2),
+`unsafe_path` (materialization refused a path,
 state.md §5.4, or a remote change was not written on the device, state.md §8.1; details `{path, rule}`: `rule` says
 why, such as `name_collision`, `kept_local`, `disk_refused`, `no_permission`, `blob_missing`, `git_locked`, `write_failed` or the path
 rule an invalid remote path breaks, and is absent for a path under a symlink; one warning per space has rule
@@ -765,14 +769,15 @@ Worker answers `303` to `/#/share?error=no_service_worker` without reading the b
 
 `Device` = `{ "deviceId", "kind": "laptop"|"machine", "name", "primary": bool, "createdAt", "lastSeenAt": int|null,
 "presence": "online"|"sleeping"|"offline", "appVersion": string|null, "os": string|null, "arch": string|null,
-"agents": [AgentAuthStatus], "claudeCodeVersion": string|null, "revokedAt": int|null }`.
+"agents": [AgentAuthStatus], "claudeCodeVersion": string|null, "revokedAt": int|null, "sealKey"?: string }`; `sealKey`
+is the public half of a machine's seal key (values.md §3), absent for a device that has none.
 
 | Route | Request | Response |
 |---|---|---|
 | `GET /v1/devices` | — | `{ "devices": [Device] }`, revoked devices included (`revokedAt` set) |
 | `POST /v1/devices` | `{ "kind", "name" }` | `201 { "device": Device, "token": "lfd_…" }` (token shown once); `409 already_exists` for `kind: "machine"` while an unrevoked machine device exists (re-token it with `rotate-token` instead) |
 | `PATCH /v1/devices/{id}` | `{ "name"? }` | `200 Device` |
-| `DELETE /v1/devices/{id}` | — | `204`; tokens revoked, socket closed `4401`, its leases cleared (`lease.lost {device_revoked}` is not deliverable; the next grant fences it, and waits until the lease's time ran out, modes.md §5.6), its start key forgotten (power.md §8.2) |
+| `DELETE /v1/devices/{id}` | — | `204`; tokens revoked (from then on they answer `401 unauthorized {reason: "revoked"}`), socket closed `4401`, its leases cleared (`lease.lost {device_revoked}` is not deliverable; the next grant fences it, and waits until the lease's time ran out, modes.md §5.6), its start key forgotten (power.md §8.2), its sealed copies and the yeses that name only it deleted (values.md §3.4) |
 | `POST /v1/devices/{id}/rotate-token` | — | `200 { "token" }`: a pending new token. The old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; a second rotation before that replaces the pending token. Callers: the device itself (the runner rotates its own token, auth.md §11), or an admin token for a machine device (setup's recovery, which then writes the Fly secret `LUNAFOLD_MACHINE_TOKEN`, auth.md §6); never a web session (SEC-3). Router adds status warning `security_event`. |
 | `POST /v1/enrollment-codes` | `{ "kind": "machine", "name" }` | `201 { "code": "lfe_…", "expiresAt" }` |
 | `POST /v1/enroll` | `{ "code", "appVersion" (≤ 64 chars), "os": "darwin"\|"linux", "arch": "arm64"\|"amd64" }` | `201 { "deploymentId", "device": Device, "token" }`; a string that is not a valid code → `401 code_invalid`; a `code` that is not a string or another invalid field → `422 invalid_request`. A machine code while an unrevoked machine device exists re-tokens that device, revokes its other tokens, forgets its start key (power.md §8.2) and closes its open connection with `4401` (one machine device per deployment): the computer that enrolls takes its place, and the one that had it stops for good (modes.md §5.5). Only a code of `device.copied` (auth.md §3, D-403) makes another machine device and leaves the first one as it is |
@@ -880,6 +885,7 @@ a valid device, admin or web credential; `503` with the error body when the DO i
 Every JSON body in this file is a def in `contracts/schema/files-api.json` unless another file is named (`state.json`,
 `stream.json`, `config.json`, `auth.json`, `power.json`, `push.json`; `$id` base `https://schema.lunafold.invalid/v1/`, D-65). TypeScript
 (`contracts/ts/src/index.ts`) and Go (`app/internal/contract`) use the same names (Go spells initialisms `ID`, `URL`).
+The bodies of `/v1/values…` are defs in `values.json` (values.md §4.3) and types in `contracts/ts/src/values.ts`.
 Error bodies are `common.json` `ErrorResponse`; `{}` bodies are `common.json` `EmptyObject`; routes that answer only
 `204` or bytes are not listed.
 

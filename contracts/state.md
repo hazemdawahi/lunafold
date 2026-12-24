@@ -857,7 +857,8 @@ held paths stay as they are locally.
    `core.excludesFile`).
 3. Force-includes, re-included even if gitignored: `CLAUDE.md`, `CLAUDE.local.md`, `.claude/**`, `.mcp.json`.
 4. `.lunafoldignore` files at any level, gitignore syntax; may exclude anything or re-include with `!` (git rule: a file
-   cannot be re-included when a parent directory is excluded).
+   cannot be re-included when a parent directory is excluded). No line takes a device's temp file (`.lunafold-tmp-*`,
+   §5.4) back in: it may hold a file that never syncs.
 5. The never-synced list (§10.3) overrides everything except this laptop's `neverSyncOverrides` for the space
    (`LocalSpace.neverSyncOverrides`, config.md §1).
 
@@ -910,6 +911,9 @@ and other devices materialize such entries only on laptops. Additionally, A1 doe
 `settings_contains_secret`. The space files `.mcp.json` and `.git/config` are scanned the same way (§14.3, plus URL
 userinfo, `Authorization`/`extraHeader` values and secret-named query parameters): a hit → warning
 `project_file_contains_secret {path, keyPath}` (names only, no rewrite; the file still syncs).
+
+Environment files (`.env`, `.env.*` but the three exceptions, `.dev.vars`) stay on this list. They reach a machine only
+sealed for it, outside the file sync, after a yes of the owner (values.md).
 
 ### 10.4 Protected paths (SEC-1)
 
@@ -1657,6 +1661,8 @@ the id, and the other folder is a new project.
 
 An id names a project and says nothing about its files. What the owner trusts or approves for files needs a key of its
 own, as folder trust has (agents.md §3.9): every device that writes in the space can move an id to another folder.
+Environment values and a yes for them are for the project's place, so they move with no id: a move ends them there
+(values.md §5.4).
 
 ### 17.3 How the router finds them
 

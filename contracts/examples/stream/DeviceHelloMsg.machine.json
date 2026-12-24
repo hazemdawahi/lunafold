@@ -33,5 +33,6 @@
   "pathMode": "mirror",
   "capabilities": ["acp", "agent_mode", "owner_yes"],
   "held": [],
-  "heads": {}
+  "heads": {},
+  "sealKey": "BCkpP9ogP_UaQb4mxVsLceMyKjco0VyQB2vOrboAK_VbhRGUH5UTyfsIh-KJCfuPw2JdSWkzOd97xJRez6SPZPA"
 }

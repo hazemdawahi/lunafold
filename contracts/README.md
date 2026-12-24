@@ -23,6 +23,7 @@ Go/TypeScript types. Scope comes from the owner's plan, which is private; decisi
 | machine.md | machine image, `MachineProvider`, Fly provider, local provider, own machine, a server's GPU | C1, A3, B1, C2 |
 | power.md | stopping and starting an own machine: where its host runs, each provider's commands, the helper on the host, Wake-on-LAN, the start key (not switched on yet) | A3, B1 |
 | data.md | big files: which files are data, manifests, versions and deletes, the bytes on a disk, room and trash, the data pipe between a laptop and an own machine; not switched on | A1, A3 |
+| values.md | environment files: the seal, a machine's key, names and copies at the router, the owner's yes, writing them on a machine, what it stops | A3, B1, B2 |
 | config.md | laptop config, Keychain, control socket, Worker config, machine env, settings, setup outputs, caps, **all defaults** | all |
 | DECISIONS.md | decisions `D-n`, deviations from DESIGN and PLAN, open questions | all |
 
@@ -109,6 +110,7 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 | `cnf_` | guard confirmation | `cer_` | WebAuthn ceremony |
 | `lck_` | lock | `psh_` | push address |
 | `dtr_` | data transfer | `prj_` | project |
+| `yes_` | yes for environment values | | |
 
   Not ULIDs: agent namespaces `agt_<agent>` (`agt_claude`); session ids are the agent's own (Claude: UUID), for a basic
   agent a UUID of Lunafold's (agent-profiles.md §6.1); WebDAV lock tokens `urn:uuid:<uuid>`; secrets use the formats of
@@ -132,9 +134,9 @@ Paths: architecture.md §4.1. A builder changes only its own paths and asks the 
 |---|---|---|
 | A1 sync | `app/internal/sync/` | `Storage`, `Syncer`; state.md §2–§12 device side; files-api.md §5–§9 client side |
 | A2 state + agents | `app/internal/agentstate/`, `app/internal/agents/claude/`, `app/cmd/fake-acp-agent/` | `AgentAdapter`, `AgentStateSync`, `Tokenizer`; state.md §13–§16; agents.md |
-| A3 runtime | `app/cmd/lunafold/`, `app/internal/runtime/` | `LeaseOracle`, `EventSink`; stream.md device side; modes.md §5–§6 device side; handoff.md; config.md §1–§3; machine.md §1.2–§1.8 runner side; the CLI commands setup calls (architecture.md §4.2) |
-| B1 router | `router/` except below | files-api.md; stream.md router side; modes.md; state.md router side; auth.md; config.md §4, §6, §8; `FilesService` |
-| B2 web page | `router/web/` | stream.md §6 viewer side; files-api.md client side; auth.md browser side |
+| A3 runtime | `app/cmd/lunafold/`, `app/internal/runtime/`, `app/internal/envfile/` | `LeaseOracle`, `EventSink`; stream.md device side; modes.md §5–§6 device side; handoff.md; config.md §1–§3; machine.md §1.2–§1.8 runner side; values.md device side; the CLI commands setup calls (architecture.md §4.2) |
+| B1 router | `router/` except below | files-api.md; stream.md router side; modes.md; state.md router side; auth.md; config.md §4, §6, §8; values.md §4, §5; `FilesService` |
+| B2 web page | `router/web/` | stream.md §6 viewer side; files-api.md client side; auth.md browser side; values.md §2 in the browser |
 | B3 WebDAV | `router/src/webdav/` | webdav.md |
 | C1 machine | `machine/`, `providers/`, `deploy/`, `.github/workflows/image.yml` | machine.md; `MachineProvider` and `MachineProviderSetup` (the one Fly client); `deploy/install.sh` (the one installer) |
 | C2 setup | `setup/`, `.github/workflows/release.yml` | config.md §7; auth.md §3, §6 setup side; machine.md §3.3, §6 setup side (through `providers/` and `deploy/install.sh`); architecture.md §4.2 |
@@ -226,6 +228,8 @@ COULD = only if time remains. Every item names the section that defines it; test
 - MUST `LeaseOracle` and `EventSink` (architecture.md §5.6–§5.7); wiring of all seams (architecture.md §5.1).
 - MUST `presence.owner` while a session is open in a terminal: how long the computer and that terminal were idle (push.md
   §4).
+- MUST environment values: a machine's key, finding, sealing, asking, writing, making and taking out (values.md §2 to
+  §7).
 - SHOULD `lunafold claude` PTY wrapper (agents.md §4.5); tray (build-tagged) with status and mode; token rotation.
 - SHOULD the pieces that stop and start an own machine, which nothing calls yet: `runner facts` and `runner helper`, the
   provider's own tool on a laptop, Wake-on-LAN, making a start key (power.md §1, §5–§8.1).
@@ -263,6 +267,8 @@ COULD = only if time remains. Every item names the section that defines it; test
   §10–§15); `FilesService` for B3 (webdav.md §12); Free caps and `platform_quota_exceeded` (config.md §8–§9).
 - MUST push notifications: the rules, the key and addresses, sending with retries on the one alarm, the routes, and a
   test that decrypts every byte that goes out (push.md §1–§3, §5–§7, §9).
+- MUST environment values: names, sealed copies with their versions, key changes, the owner's yes (values.md §3.2,
+  §4.2, §4.3, §5).
 - SHOULD `lock.changed`, `POST /v1/admin/rotate-token`, share target route, checkpoints to the bucket, DO storage
   warnings (files-api.md §3.2).
 - SHOULD the start key of a server at AWS or Azure: sealed, checked every day, its three routes (power.md §8.2–§8.5).
@@ -290,6 +296,7 @@ COULD = only if time remains. Every item names the section that defines it; test
   permission and elicitation display; SheetJS 0.20.3 from the CDN tarball, not npm (SEC-19).
 - MUST push notifications: turning them on, the switches, "Send a test", the Home Screen step on an iPhone, the service
   worker, `viewer.screen`, and showing what rang on opening (push.md §4, §8).
+- MUST the browser's half of the seal, loaded only where it is used, tested in Chromium and WebKit (values.md §2).
 - SHOULD share target with caps, hold and an explicit confirm (files-api.md §11.4); history, restore, recently
   deleted, purge; devices, passkeys, web sessions and WebDAV lock screens.
 - COULD offline shell, image prompts.
@@ -347,7 +354,7 @@ COULD = only if time remains. Every item names the section that defines it; test
 ### 6.9 Integration step
 
 - MUST conformance: every example validates against its schema in Go and TypeScript; the PathRules, EncVectors,
-  PowerProviders and PowerErrors examples match both languages' constants and functions.
+  PowerProviders, PowerErrors and SealVectors examples match both languages' constants and functions.
 - MUST E2E harness: router under `wrangler dev`, a laptop instance and a runner instance with different HOME and space
   paths (`rewrite`), the fake ACP agent, the local provider (machine.md §5; DESIGN §14).
 - MUST the demo loop above, plus a phone edit over WebDAV landing on both devices.

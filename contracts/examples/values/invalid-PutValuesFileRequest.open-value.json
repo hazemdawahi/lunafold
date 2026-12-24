@@ -1,0 +1,15 @@
+{
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "root": "shop",
+  "name": ".env",
+  "names": ["DATABASE_URL"],
+  "copies": [
+    {
+      "to": "dev_01m3f0e8y8fyaaajtar921sh8d",
+      "sealKey": "BCkpP9ogP_UaQb4mxVsLceMyKjco0VyQB2vOrboAK_VbhRGUH5UTyfsIh-KJCfuPw2JdSWkzOd97xJRez6SPZPA",
+      "version": 1,
+      "replaces": 0,
+      "sealed": "REFUQUJBU0VfVVJMPXBvc3RncmVzOi8vbG9jYWxob3N0OjU0MzIvc2hvcAo"
+    }
+  ]
+}

@@ -104,14 +104,16 @@ integration: docs/integration/decisions-machine.md.
   mirror mode, agents.md §2.2). `/work` and `/Users` are created in the image root:root 0755, so an agent cannot replace
   a space root below them (sec-device F1). On Fly `/Users`, `/work` and `/home/luna` are the volume's directories of
   §1.3, with the same owners and modes, and `/data/trees` above them is root 0700.
-- `/data` layout (a disposable cache: losing it costs only a re-sync and a new install of the agent software, §1.7). A
-  Fly volume starts empty (Docker named volumes copy the image's `/data` once), so the runner creates every directory
-  below and resets its owner and mode at every start, before it reads anything from `/data`:
+- `/data` layout (a disposable cache: losing it costs only a re-sync, a new install of the agent software, §1.7, and a
+  new seal key, values.md §3.4). A Fly volume starts empty (Docker named volumes copy the image's `/data` once), so the
+  runner creates every directory below and resets its owner and mode at every start, before it reads anything from
+  `/data`:
 
 | Path | Owner, mode | Content |
 |---|---|---|
 | `/data/` | root 0755 | |
 | `/data/state/` | root 0700 | runner sync database, tailer checkpoints, `device-token` (0600, after enrollment or rotation), `health.json` (0600), `welcome.json`, `agentstate/` (the agent state sync's records, and in `base/` what the machine last took of the laptops' permissions, state.md §14.6), `agent-sign-in.json` (0600: when an agent last signed in here, `{"<agent>": <ms>}`, agents.md §3.10), `owner.json` (0600: the owner's passkeys and yes, auth.md §4.5; one that is not root's is never read); for big files `data/`, `data.db` and the socket `data.sock` of the data pipe (data.md §5.1, §6.3; not switched on) |
+| `/data/state/values/` | root 0700 | `key` (0600): the private half of the machine's seal key; `<deploymentId>/`: what it was given of each environment file, in the clear (values.md §3.1, §6.2) |
 | `/data/cache/` | root 0700 | `npm/claude-code/`, `npm/acp/` root's npm caches of the agent software installs, emptied after each install that succeeded (§1.7) |
 | `/data/claude/` | root 0755 | `<version>/`: Claude Code, the pinned version and laptop versions (§1.7; the newest `claudeVersionsKept`, the laptop's and the pinned one kept); `.lock`; readable and executable by `luna` |
 | `/data/acp/` | root 0755 | `<claudeAgentAcpVersion>/`: the ACP adapter (§1.7); `.lock`; readable by `luna` |
@@ -201,9 +203,11 @@ integration: docs/integration/decisions-machine.md.
 - The runner rotates a token that came from the environment or an enrollment once after it connects and keeps the new
   one only in `/data/state/device-token` (auth.md §11).
 - **A copied server** (D-403): a runner that gets `device.copied` runs on a copy of another server's `/data`, while that
-  server is connected. It ends all it runs (modes.md §5.5), exchanges the code it got with `POST /v1/enroll`, keeps the
-  new token in `/data/state/device-token`, deletes `/data/state/leases.json` (the leases of the first server) and starts
-  again as the new device. Its files are checked against the index as at any start.
+  server is connected. It ends all it runs (modes.md §5.5) and deletes `/data/state/leases.json` (the leases of the
+  first server). It takes the environment values that the first server was given out of its files and deletes that
+  server's seal key (values.md §6.4). Then it exchanges the code it got with `POST /v1/enroll`, keeps the new token in
+  `/data/state/device-token` and starts again as the new device, with a seal key of its own. Its files are checked
+  against the index as at any start. A start after a cut hears again that it is a copy, and goes on here.
 - `owner.json` holds the SHA-256 of `<LUNAFOLD_MACHINE_TOKEN>\n<LUNAFOLD_ENROLL_CODE>` (an unset one empty) of the start
   that made it. A start with other values deletes the file, so the machine trusts the owner's passkeys afresh (auth.md
   §4.5, D-372); one with neither value set changes nothing. The router can refuse a token, but it cannot change an own
@@ -218,7 +222,8 @@ integration: docs/integration/decisions-machine.md.
 the agents' process groups). No `CMD`. Steps:
 
 1. Mark itself not dumpable, recreate the `/data` layout, mount the trees (Fly, §1.3) and lock `/.fly` (§1.2), read
-   env, resolve the device token (§1.4; enroll if needed), start installing the agent software in the background
+   env, resolve the device token (§1.4; enroll if needed), read or make the seal key (values.md §3.1; its public half
+   goes into every `hello` as `sealKey`), start installing the agent software in the background
    (§1.7: it does not delay `hello`; at a first start step 2 waits for it, so the router grants once it is installed
    or `machineSetupTimeoutMs` after the `hello`, modes.md §8), open `/v1/ws/device`, `hello {role: machine, pathMode,
    paths, capabilities: ["acp"], agents, setup: "running"}`.

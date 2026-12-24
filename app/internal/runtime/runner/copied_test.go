@@ -26,7 +26,15 @@ const (
 // device.copied (copied), its code can be exchanged as often as uses says.
 func copiedRig(t *testing.T, uses int32) (g *rig, copied func(), enrolls *atomic.Int32) {
 	t.Helper()
-	g = newRig(t, func(e *Env) { e.MachineToken = "" })
+	g = newRig(t, nil)
+	copied, enrolls = g.onACopy(t, uses, func() {})
+	return g, copied, enrolls
+}
+
+// onACopy puts g on such a data folder; enrolling runs before the hub answers the exchange of a code.
+func (g *rig) onACopy(t *testing.T, uses int32, enrolling func()) (copied func(), enrolls *atomic.Int32) {
+	t.Helper()
+	g.opts.Env.MachineToken = ""
 	state := filepath.Join(g.data, "state")
 	writeTestFile(t, filepath.Join(state, "device-token"), firstToken)
 	writeTestFile(t, filepath.Join(state, "leases.json"), `{"lastHolder":{"ses_1":4},"registrar":["ses_1"],"held":{"ses_1":4}}`)
@@ -34,6 +42,7 @@ func copiedRig(t *testing.T, uses int32) (g *rig, copied func(), enrolls *atomic
 	g.router.Handle("POST /v1/enroll", func(w http.ResponseWriter, r *http.Request) {
 		var req contract.EnrollRequest
 		_ = json.NewDecoder(r.Body).Decode(&req)
+		enrolling()
 		if enrolls.Add(1) > uses || req.Code != copyCode || r.Header.Get("Authorization") != "" {
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(`{"error":{"code":"code_invalid","message":"no","retryable":false}}`))
@@ -41,7 +50,7 @@ func copiedRig(t *testing.T, uses int32) (g *rig, copied func(), enrolls *atomic
 		}
 		_ = json.NewEncoder(w).Encode(contract.EnrollResponse{DeploymentID: "dep_1", Token: ownToken})
 	})
-	return g, func() {
+	return func() {
 		g.router.Refuse(func(h *contract.DeviceHelloMsg) (contract.Message, websocket.StatusCode) {
 			if toks := g.router.Tokens(); toks[len(toks)-1] != firstToken {
 				return nil, 0
@@ -115,5 +124,42 @@ func TestACopiedServerWhoseCodeIsRefusedStops(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(filepath.Join(g.data, "state", "device-token")); string(data) != firstToken || enrolls.Load() != 1 {
 		t.Fatalf("token %q after %d tries", data, enrolls.Load())
+	}
+}
+
+// The copy has the first server's disk, and so its seal key and the values that the owner allowed there. Both are gone
+// before it is a server of its own: its hello brings another key, and its files hold only what that disk's machine made
+// for itself (values.md §6.4).
+func TestACopiedServerKeepsNoValueAndNoKeyOfTheFirst(t *testing.T) {
+	g, _, shop, _ := valuesRig(t)
+	env, key := filepath.Join(shop, ".env"), filepath.Join(g.data, "state", "values", "key")
+	cancel, done := g.run(t)
+	eventually(t, "the first server's file", fileIs(env, "A=s3cret-1\n"))
+	cancel()
+	<-done
+	first := g.router.Hellos()[0].SealKey
+	writeTestFile(t, env, "A=s3cret-1\nOWN=s3cret-own\n")
+
+	atExchange := make(chan bool, 1)
+	copied, _ := g.onACopy(t, 1, func() {
+		_, err := os.Stat(key)
+		atExchange <- os.IsNotExist(err) && fileIs(env, "OWN=s3cret-own\n")()
+	})
+	copied()
+	g.run(t)
+	eventually(t, "the new device at work", func() bool {
+		toks, h := g.router.Tokens(), g.health(t)
+		return toks[len(toks)-1] == ownToken && h.State == StateReady && h.RouterConnected
+	})
+	if !<-atExchange {
+		t.Error("the first server's key or a value of its files was still here when this one joined")
+	}
+	hs := g.router.Hellos()
+	if own := hs[len(hs)-1].SealKey; own == first || own == "" {
+		t.Errorf("the new device's key is %q, the first one's %q", own, first)
+	}
+	if !fileIs(env, "OWN=s3cret-own\n")() {
+		data, _ := os.ReadFile(env)
+		t.Errorf("the copy's file is %q", data)
 	}
 }
