@@ -119,12 +119,13 @@ case "$1 $2" in
   mkdir -p "$GOMODCACHE/cache" ;;
 esac`
 
-// Managers puts stand-ins on the machine and into the web: the machine's own Node 24.11.0 with its npm, and uv. The web has
+// Managers puts stand-ins on the machine and into the web: the machine's own Node 24.11.0 with its npm, and uv, but no Go. The web has
 // Node 22.5.0, 22.22.1, 25.2.0 and 26.1.0, Go 1.27.5, and pnpm, yarn and bun at the versions that a test names with Package.
 func (w *World) Managers() {
 	w.Program("node", `echo "24.11.0 Krypton"`)
 	w.Program("npm", npmScript)
 	w.Program("uv", uvScript)
+	w.Program("go", "exit 127") // none, whatever the computer of the test has
 	w.File(filepath.Join(w.Bin, "poetry-tool"), 0o755, w.Script("poetry", toolScript))
 	w.File(filepath.Join(w.Bin, "pipenv-tool"), 0o755, w.Script("pipenv", toolScript))
 

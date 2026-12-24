@@ -25,6 +25,7 @@ else
   if [ -f go.sum ]; then cp go.sum "$tmp/"; fi
   GOWORK=off go mod download "-modfile=$tmp/go.mod"
 fi
+mkdir -p "$GOMODCACHE/cache" # a module without packages leaves none
 rm -rf "$tmp"`
 
 // golang fetches the modules into the cache on the volume. Nothing of it lies in the project, so there is no mark.

@@ -100,9 +100,9 @@ jobs:
       - &take
         name: The newest versions into this checkout
         if: ${{ !cancelled() && env.PINS_SHA256 != '' }}
-        # -b: on Windows shasum reads a file as text without it.
+        # openssl: it is on all three systems, and sha256sum or shasum is not.
         run: |
-          [ "$(shasum -b -a 256 pins.tar | cut -d ' ' -f 1)" = "$PINS_SHA256" ] || { echo "::error::these are not the pins that were made"; exit 1; }
+          [ "$(openssl dgst -sha256 -r pins.tar | cut -d ' ' -f 1)" = "$PINS_SHA256" ] || { echo "::error::these are not the pins that were made"; exit 1; }
           cp contracts/agent-list.json "$RUNNER_TEMP/release-list.json"
           tar -xf pins.tar
           cp pins/agent-list.json contracts/agent-list.json
@@ -117,7 +117,7 @@ jobs:
           sh tools/agents/box.sh --jobs 3 --newer-than "$RUNNER_TEMP/release-list.json" --out "$newest" || [ -s "$newest" ]
       - id: results
         if: ${{ !cancelled() }}
-        run: echo "${{ matrix.system }}=$(cat "$RUNNER_TEMP"/results/*.json | shasum -b -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+        run: echo "${{ matrix.system }}=$(cat "$RUNNER_TEMP"/results/*.json | openssl dgst -sha256 -r | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -164,7 +164,7 @@ jobs:
           sh tools/agents/realjob.sh --only goose,cline --out "$RUNNER_TEMP/job/newest" || echo "::notice::a new version did not do the real job"
       - id: results
         if: ${{ !cancelled() }}
-        run: echo "sha256=$(cat "$RUNNER_TEMP"/job/*/*.json | shasum -b -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+        run: echo "sha256=$(cat "$RUNNER_TEMP"/job/*/*.json | openssl dgst -sha256 -r | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
