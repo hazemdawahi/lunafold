@@ -563,6 +563,13 @@ const (
 	DaemonLockRetryMs       = 2000
 	SupervisorRestartMinMs  = 1000
 	SupervisorRestartMaxMs  = 60000
+
+	// Added by the tools for own copies (DECISIONS.md §82, D-826 to D-829).
+	CopyChangesMaxBytes      = 1048576
+	CopyChangesFileMaxBytes  = 131072
+	CopyChangesFilesMax      = 500
+	CopyChangesNamesMaxBytes = 16384
+	CopyCloneMaxMs           = 60000
 )
 
 // MachineStartRetryDelaysMs are the delays between machine start retries (config.md §9).
@@ -1138,6 +1145,12 @@ var Defaults = map[string]any{
 	"daemonLockRetryMs":       int64(DaemonLockRetryMs),
 	"supervisorRestartMinMs":  int64(SupervisorRestartMinMs),
 	"supervisorRestartMaxMs":  int64(SupervisorRestartMaxMs),
+
+	"copyChangesMaxBytes":      int64(CopyChangesMaxBytes),
+	"copyChangesFileMaxBytes":  int64(CopyChangesFileMaxBytes),
+	"copyChangesFilesMax":      int64(CopyChangesFilesMax),
+	"copyChangesNamesMaxBytes": int64(CopyChangesNamesMaxBytes),
+	"copyCloneMaxMs":           int64(CopyCloneMaxMs),
 }
 
 // FreePlanDefaults maps the config.md §9 names whose Free-plan value differs.

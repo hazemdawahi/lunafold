@@ -5771,6 +5771,93 @@ Counts of rows and requests are those of workerd with the router's own storage.
   `config/gitleaks.toml` of gitleaks; AWS IAM "IAM identifiers"; Cloudflare API "Token formats"; Claude API "Prefix
   checks on thinking blocks" and "Change tools or instructions without failing the prefix check".
 
+## 82. Tools for several sessions on one project (2026-12-24)
+
+Tools in Go, not switched on: nothing calls them yet. `app/internal/gitwork` saves the work of a git
+folder and says what a commit changes, `app/internal/agentstate/keyshape.go` finds keys in text, and
+`app/internal/cowcopy` gives a second folder of a project its packages. Inputs: the code as it is; git's own pages; and
+trials with git 2.38.0, 2.54.0 and 2.56.1, npm 10.9.4 and CocoaPods.
+
+- **D-826 Work that is not committed is saved as a commit beside the branch, and nothing in the folder changes.** Save
+  takes a copy of the folder's index, with the time of the original, puts the files into it as they are on the disk, and
+  makes one commit that stands on the commit that the folder was at. One ref of its own names it. The folder's files,
+  index, `HEAD`, branch and logs stay byte for byte, no hook runs, nothing is fetched, and no replacement of an object is
+  followed. When nothing changed since the last save, nothing is written. What git put aside for a merge or a rebase
+  (`autostash`) is the commit's second parent. The caller says what may not be in it: what the file sync keeps on a
+  device (state.md §10.1 to §10.3), and what is too large. That holds for a new file, also a staged one, and for an edit
+  of a file that the project has: an edited `.env` stays as the last commit has it. What is not saved, or not as it is
+  here, is named and never dropped without a word: those files; one that the owner hid from git; one that git ignores and
+  the file sync has all the same; one that git cannot read, whose filter fails, or whose name git does not take; one that
+  a filter or an encoding of the project changes; a pipe; a folder that nobody can open; and a repository or another
+  worktree inside the folder with work that is not committed there. Put writes such a commit into another folder that is
+  at its first parent and has no work of its own: the files change, and git shows them as not committed. It changes that
+  folder's own index only for files that git would not show or would fail on: a new file that git ignores there, a file
+  hidden by skip-worktree or assume-unchanged, and a link where a repository was. A change of a protected file (state.md
+  §10.4) needs a yes before the first write, and two files whose names the disk takes for one are refused. A call that
+  was cut runs again, also with a newer save or with none, and until it has ended the folder is nobody's. The commit that
+  a folder is at is the last one in the folder's own log of `HEAD`, read from the file, not the one its branch names.
+  Whether a disk ignores case and keeps modes and links is asked from the disk, since the settings in `.git` can come
+  from another machine. Why: the sync carries `.git` already, so a saved commit reaches every machine and outlives a
+  computer that dies; a commit on the branch would change the history that the owner sees. The hub has it then, and
+  somebody can merge it, so it holds no key that he typed into a tracked `.env` and no file that he told git to ignore.
+  An index that is copied with a new time makes git take an edit of the same size for none (20 of 20 tries, 0 of 20 with
+  its time). Another machine's sync can move a branch, or delete it, under a folder that slept: measured against the new
+  tip, the folder would seem to take that machine's commits back, and `git log -g` fails when the branch is gone, while
+  the log still has the right line. `git add` with a list ends without adding anything when one file has just gone, so
+  the files go in through `git update-index`. A `git gc --prune=now` in between can take an object away, a power cut can
+  leave an empty one or half an index, and git goes on without a word, so the index is checked first and the whole
+  commit is read before the ref names it, and made once more when that fails. Cost: git objects for each save that has
+  something new (18 for 5 changed files among 20,000), which every device gets and which stay until git's own clean-up;
+  about 20 calls of git, half a second; what was staged comes back as changed; a merge or rebase half way comes back as
+  its files only; an empty folder is not saved. As with every commit, line ends come back as the project's settings write
+  them, and where they say that modes do not count, a new mode of an old file is not seen; a file of Git LFS whose content
+  has not come yet is its pointer. Without a log of `HEAD` the branch's commit counts, and the caller gets to know it.
+  `git push --mirror` sends the saves too. **Deviation:** none. Source: git-scm.com/docs/git-update-index, /git-read-tree,
+  /git-commit-tree, /git-update-ref, /git-rebase (`--autostash`), /gitattributes; git's
+  Documentation/technical/racy-git.txt; state.md §10.1 to §10.4, §12.
+- **D-827 What a commit changes is one small JSON, and no key is in it.** Each file with its kind, its counts, its mode
+  when that is another one, and git's own text of the change as far as it fits: the small files first, a large one with
+  its first whole hunks. What is left out is said for that file. At most `copyChangesFilesMax` files,
+  `copyChangesFileMaxBytes` for one and `copyChangesMaxBytes` in all. Git is told which files to compare, with at most
+  `copyChangesNamesMaxBytes` of names in one command, so it never reads a large photo beside a changed line. No program
+  of the repository and no setting of the owner changes the text. In every line of it, also the unchanged ones around a
+  change, `...` stands for a key (D-828); what git writes behind the second `@@` of a hunk is left out, since that is a
+  line of the file too. A file that the never-synced list names, or that the caller calls a copy of one (D-592), comes
+  without its text. Why: a phone must open this at once while the computer sleeps, so it is stored at the hub, and a key
+  that a session wrote into a file must not be copied to a second place. Cost: a text file above `copyChangesMaxBytes`
+  has no counts; when a file above it was added and another one deleted, a file that was renamed and changed shows as
+  deleted and added; a key of a shape that nobody knows stays as it is; a changed key shows that it changed, not to
+  what. **Deviation:** none. Source: git-scm.com/docs/git-diff-tree, /git-config (`core.bigFileThreshold`),
+  /gitattributes; state.md §10.3, §14.3.
+- **D-828 A key in a text that a person looks at is found as in an old conversation.** The filter of D-812 goes over the
+  text until it finds nothing more, and a password in an address always counts, however short it is. Each key shows as
+  `...` alone, and the text keeps its lines: a private key has `...` on every line that it is on. A line holds something
+  shaped like a key when that filter finds one. Why: two lists of shapes drift apart, and a short one with the
+  beginnings of state.md §14.3 left 25 of 46 usual kinds in the text, this filter 9. It also knows that
+  `hf_hub_download` and `sk-chase-dot` are no keys, and a warning that is wrong most of the time is not read. The first
+  letters of a key help nobody. Cost: what D-812 names as still going up stays here too, such as a password of plain
+  words in a sentence. **Deviation:** none. Source: D-812; state.md §14.3; app/internal/agentstate/oldkeys.go.
+- **D-829 A second folder of a project gets its packages only where the disk can share them.** `node_modules`, `vendor`
+  and `Pods`, where git ignores them and tracks nothing in them, are cloned file by file: on APFS with `clonefile`, on
+  btrfs and XFS with `FICLONE`. Any other disk gets nothing, and that is said: a full copy is no small thing. A folder is
+  left out as well when a lock file beside it or above it differs in the two places, or none is there; when a link in it
+  or such a lock file leads by a full path into the project, to a folder around it or to nothing; when a link in it leads
+  to another place from the copy; when git does not ignore its place in the copy; when it changed meanwhile; or after
+  `copyCloneMaxMs`. It counts as changed while an install has not ended: the file that its manager writes last is not
+  there, or a package is younger than that file, which is npm's own rule too. At the end every folder, and the size and
+  the time of every file, has to be as it was cloned. The clone is made under another name that git ignores, and gets its
+  place in one step. The project is only read. Why: a new worktree has no packages, so an agent installs for minutes, and
+  hundreds of megabytes are there twice; Apple advises against cloning a whole folder with one call; `.venv`, `target`
+  and build folders hold the project's full path, so an install in a clone would write into the project. A package's own
+  script can fetch a program for minutes while nothing changes: npm calls a clone from that time complete, and keeps the
+  half program for good. Cost: on ext4, which most servers have, packages are installed again, and so they are where a
+  tool adds files to a package after the install; bun, bundler and cargo write no such last file, and yarn from version
+  2 on writes it before the packages' own scripts run, so there only a change during the clone is seen; hard links
+  become files; a clone costs the disk its list of files, about 0.3 KB for each on APFS, 0.5 KB on XFS and 1 KB on btrfs.
+  **Deviation:** none. Source: `man 2 clonefile` (macOS); man7.org "ioctl_ficlone(2)"; docs.python.org/3/library/venv
+  (not movable or copyable); https://github.com/npm/cli (`workspaces/arborist/lib/shrinkwrap.js`, `assertNoNewer`);
+  https://github.com/yarnpkg/berry (`packages/yarnpkg-core/sources/Project.ts`, `linkEverything`); environment.md §6.
+
 ## 83. A job seen from outside its machine (2026-12-24)
 
 Not switched on. The four parts below are packages, classes and functions that nothing calls yet: a server's runner is one

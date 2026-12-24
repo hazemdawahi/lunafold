@@ -1046,6 +1046,11 @@ the value is the same on both plans.
 | values | `valueSecretMinBytes` | 8 | | L | A3 | a shorter value stays in chats as it is; also the shortest run of letters and digits that makes a value look like a secret (values.md §6.7) |
 | values | `valueSecretPlainMinBytes` | 16 | | L | A3 | a word of lower case letters, and a value whose name does not say that it is a secret, is replaced in chats from this length on (values.md §6.7) |
 | values | `valueSecretLineMinBytes` | 24 | | L | A3 | one line of a value on several lines is replaced in chats from this length on; also the shortest base64 text that starts with `/` and is no path (values.md §6.7) |
+| copies | `copyChangesMaxBytes` | 1048576 | | L | A3 | the whole list of what a commit changes, as JSON; also, a larger file is not compared line by line (D-827) |
+| copies | `copyChangesFileMaxBytes` | 131072 | | L | A3 | the text of one file's changes in it; past it the first whole hunks stay (D-827) |
+| copies | `copyChangesFilesMax` | 500 | | L | A3 | the files in it; the others are only counted (D-827) |
+| copies | `copyChangesNamesMaxBytes` | 16384 | | L | A3 | the names of files that one git command gets, half of what a command may have on Windows; more files take more commands (D-827) |
+| copies | `copyCloneMaxMs` | 60000 | | L | A3 | the most that cloning one package folder may take; past it the folder is left out. 60,000 small files took 4 to 23 s on a busy Mac on 2026-12-24 (D-829) |
 | laptop | `controlBodyMaxBytes` | 16777216 | | L | A3 | control socket request body (§3); larger → `413 too_large` (hooks fail open) |
 | laptop | `wrapperBringBackPollMs` | 1000 | | L | A3 | after a bring-back, `lunafold claude` polls the session's lease at this interval |
 | laptop | `wrapperBringBackWaitMs` | 120000 | | L | A3 | then gives up and reports the session still on the machine; no limit while the switch waits for the cloud machine's reply to end (`switchAtTurnEnd`, D-129): the wait counts from that reply's end |
