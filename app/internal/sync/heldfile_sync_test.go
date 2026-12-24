@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -479,6 +480,28 @@ func TestWindowsDiskNamesAHeldFileAsUnsent(t *testing.T) {
 		r.settle()
 		check("at the end", nil, contract.SyncIdle, 0)
 		r.d.stop()
+	}
+}
+
+// A release waits only a moment for the file sync. While that works on something long, as on the slow disk of a busy PC,
+// it still names the file that a program holds, and the one that never stood still (handoff.md §2.1).
+func TestWindowsDiskNamesAHeldFileWhileTheSyncWorks(t *testing.T) {
+	h := holdEntries(t)
+	r := newRetryRig(t, contract.DeviceLaptop, onWindowsDisk(), withFiles(map[string]string{"report.docx": "one", "notes.md": "one"}))
+	h.keep(1, always, "report.docx")
+	big := strings.Repeat("x", contract.BlobBatchItemMaxBytes+1)
+	r.d.onMissingCheck(func() { big += "x"; r.d.write("model.bin", big) })
+	r.edit("report.docx", "two, by an editor")
+	r.edit("model.bin", big)
+	r.edit("notes.md", "two")
+	r.d.flush()
+	works, over := make(chan struct{}), make(chan struct{})
+	r.e.post(func(context.Context) { close(works); <-over })
+	<-works
+	unsent, pending := r.d.s.UnsentPaths(testNS), r.d.s.PendingPaths(testNS)
+	close(over)
+	if want := []string{"model.bin", "report.docx"}; !slices.Equal(unsent, want) || !slices.Equal(pending, want) {
+		t.Fatalf("unsent %q, pending %q, want %q", unsent, pending, want)
 	}
 }
 

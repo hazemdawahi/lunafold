@@ -26,6 +26,7 @@ type statusData struct {
 	reviews     []ReviewItem
 	flushCopies []string
 	pending     []string
+	unsent      []string // stuckNames when the last round ended
 	lastSyncAt  int64
 	// noSpace: a remote version waits because the disk is full (Apply and WaitApplied fail fast).
 	noSpace bool
@@ -130,9 +131,10 @@ func (e *engine) publish() {
 	if up == 0 {
 		up = e.putOff()
 	}
+	stuck := e.stuckNames()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.st.guards, e.st.reviews, e.st.pending = guards, reviews, pending
+	e.st.guards, e.st.reviews, e.st.pending, e.st.unsent = guards, reviews, pending, stuck
 	e.st.whole = e.looked && len(e.urgent) == 0
 	e.st.pendingUp, e.st.pendingDown = up, max(pendingDown, e.st.toCome)
 	if full := len(e.noSpace) > 0; full != e.st.noSpace {
@@ -351,7 +353,8 @@ func (e *engine) pendingPaths() []string {
 }
 
 // unsentPaths asks the engine goroutine, which knows the rules and what went up (unsentNames). When it does not answer within
-// unsentNamesWaitMs (it reads a huge file), the watcher's names stand for it, but for those that no computer ever syncs.
+// unsentNamesWaitMs (it reads a huge file), the watcher's names and those that its last round left stand for it, but for those
+// that no computer ever syncs.
 func (e *engine) unsentPaths() []string {
 	ctx, cancel := context.WithTimeout(context.Background(), contract.UnsentNamesWaitMs*time.Millisecond)
 	defer cancel()
@@ -362,7 +365,7 @@ func (e *engine) unsentPaths() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	var out []string
-	names := slices.Clone(e.taken) // the round that runs has not said yet what became of them
+	names := append(slices.Clone(e.st.unsent), e.taken...) // the round that runs has not said yet what became of them
 	for name := range e.dirty {
 		names = append(names, name)
 	}
@@ -391,18 +394,26 @@ func (e *engine) unreadPaths() []string {
 	return paths
 }
 
+// movingNames are the files that changed while a round read or sent them, and those that never stand still.
+func (e *engine) movingNames() (names []string) {
+	for _, waits := range []map[string]bool{e.left, e.busy} {
+		for p := range waits {
+			names = append(names, e.localPath(p))
+		}
+	}
+	return names
+}
+
+// stuckNames are the files that a round could not read or send as they are, without another look at the disk.
+func (e *engine) stuckNames() []string { return append(e.movingNames(), e.unreadPaths()...) }
+
 // unsentNames are the files whose latest bytes are nowhere but here: they changed while a round read or sent them, they
 // never stand still, they changed since, or nobody can read them now (state.md §4.1). No name that stays on this device.
 func (e *engine) unsentNames() []string {
 	if e.fs == nil {
 		return nil
 	}
-	names := e.wrote()
-	for _, waits := range []map[string]bool{e.left, e.busy} {
-		for p := range waits {
-			names = append(names, e.localPath(p))
-		}
-	}
+	names := append(e.wrote(), e.movingNames()...)
 	e.mu.Lock()
 	for name := range e.dirty {
 		names = append(names, name)

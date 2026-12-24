@@ -574,8 +574,9 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 // gets them back as they were and runs again at once.
 func (e *engine) scanRound(ctx context.Context, full bool, dirty []string, kind stepKind) error {
 	defer func() {
+		stuck := e.stuckNames()
 		e.mu.Lock()
-		e.taken = nil
+		e.taken, e.st.unsent = nil, stuck
 		e.mu.Unlock()
 	}()
 	var urgent []string
@@ -1056,11 +1057,7 @@ func (e *engine) flushRest(ctx context.Context) (int64, error) {
 	for _, c := range e.pending {
 		names = append(names, c.name) // looked at again, or upload would forget that they wait
 	}
-	for _, waits := range []map[string]bool{e.left, e.busy} {
-		for p := range waits {
-			names = append(names, e.localPath(p))
-		}
-	}
+	names = append(names, e.movingNames()...)
 	for _, p := range e.unreadPaths() {
 		names = append(names, e.localPath(p)) // a program may have let go of it by now
 	}
