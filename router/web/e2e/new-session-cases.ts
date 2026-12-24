@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, idOf, leaveApp, openSignedIn, type MockClient } from "./fixtures.ts";
 import { settled, VIOLET, WHITE } from "./kit-cases.ts";
-import { css, cutNames, drawnAt, keyboardReachesAll, named, noSidewaysScroll, readable, wants } from "./look.ts";
+import { css, cutNames, drawnAt, keyboardReachesAll, named, noSidewaysScroll, readable, stands, wants } from "./look.ts";
 import { SCENE, type Scene } from "./mock/home.ts";
 import { NS } from "./mock/ids.ts";
 
@@ -231,7 +231,7 @@ export async function answeredBeforeItsCode(page: Page, mock: MockClient, size: 
   await readable(page, picture, "New session before its code");
   await noSidewaysScroll(page);
   // Its way in is over: from here on nothing of it may fade or move again.
-  await expect.poll(() => picture.evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => a.playState === "running" && a.effect?.getComputedTiming().iterations !== Infinity).length)).toBe(0);
+  await stands(page);
 
   const PARTS = ['[data-slot="moon-line"] h1','[data-slot="moon"]', '[data-slot="bar"]', "textarea", 'button[aria-label="Close"]'];
   const places = () =>
@@ -270,8 +270,9 @@ export async function answeredBeforeItsCode(page: Page, mock: MockClient, size: 
   const moved = after.flatMap((b, i) => (b.some((n, k) => Math.abs(n - before[i]![k]!) > 1) ? [`${before[i]!.join(" ")} to ${b.join(" ")}`] : []));
   expect(moved).toEqual([]);
   await page.waitForTimeout(500);
-  const seen = await page.evaluate(() => (window as unknown as { __room: { frames: number; without: number; again: number } }).__room);
-  expect(seen.frames).toBeGreaterThan(10);
+  const watched = () => page.evaluate(() => (window as unknown as { __room: { frames: number; without: number; again: number } }).__room);
+  await expect.poll(async () => (await watched()).frames).toBeGreaterThan(10);
+  const seen = await watched();
   expect([seen.without, seen.again]).toEqual([0, 0]);
   // The room knows who opened it, although its picture stood between them.
   await dialog.getByRole("button", { name: "Close" }).click();
@@ -570,7 +571,8 @@ export async function awayMovesNothing(page: Page, mock: MockClient): Promise<vo
   await readable(page, line, "the hub is away");
   await noSidewaysScroll(page);
   await mock.offline(false);
-  await line.getByRole("button", { name: "Try again" }).click();
+  // The page asks again by itself, too: the line can be gone before the tap.
+  await line.getByRole("button", { name: "Try again" }).click({ timeout: 3000 }).catch(() => undefined);
   await expect(line).toHaveCount(0, { timeout: 20_000 });
   expect(await places()).toEqual(before);
 }

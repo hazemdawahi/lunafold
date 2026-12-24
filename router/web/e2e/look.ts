@@ -40,6 +40,22 @@ export async function wholeShot(page: Page, name: string, size: Size): Promise<v
   await page.setViewportSize(size);
 }
 
+/**
+ * Waits until nothing of the page moves any more, but for what goes round for ever. Two frames in a row: what is asked for in
+ * the first one begins in the second.
+ */
+export async function stands(page: Page): Promise<void> {
+  const still = () =>
+    page.evaluate(async () => {
+      for (let i = 0; i < 2; i++) {
+        if (document.getAnimations().some((a) => a.playState === "running" && a.effect?.getComputedTiming().iterations !== Infinity)) return false;
+        await new Promise((done) => requestAnimationFrame(done));
+      }
+      return true;
+    });
+  await expect.poll(still, { timeout: 15_000 }).toBe(true);
+}
+
 export const css = (target: Locator, property: string) => target.evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), property);
 
 /** The page at another size, once it is drawn: what follows the sidebar moves in that frame (ui/sessions/columnLeft.ts). */
