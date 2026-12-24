@@ -47,15 +47,19 @@ func TestTerminalIdleCountsFromTheLastInput(t *testing.T) {
 	waitLine("ready")
 	pid := int64(cmd.Process.Pid)
 	hourAgo := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(tty.Name(), hourAgo, hourAgo); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tty.WriteString("printed\n"); err != nil {
-		t.Fatal(err)
-	}
-	waitLine("printed")
-	if d, ok := terminalIdle(pid); !ok || d < 59*time.Minute {
-		t.Fatalf("nobody typed for an hour: %v %v", d, ok)
+	for end := time.Now().Add(10 * time.Second); ; { // the shell starts to read a moment after "ready", which a Mac counts as a use
+		if err := os.Chtimes(tty.Name(), hourAgo, hourAgo); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tty.WriteString("printed\n"); err != nil {
+			t.Fatal(err)
+		}
+		waitLine("printed")
+		if d, ok := terminalIdle(pid); ok && d >= 59*time.Minute {
+			break
+		} else if time.Now().After(end) {
+			t.Fatalf("nobody typed for an hour: %v %v", d, ok)
+		}
 	}
 	if _, err := ptmx.WriteString("hello\n"); err != nil {
 		t.Fatal(err)

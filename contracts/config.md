@@ -123,7 +123,9 @@ secret store and may run without it; its store then refuses every access), trust
 `LUNAFOLD_TEST_CA_FILE` besides the system roots, serves the test routes above, starts no power source (IOKit, logind,
 the freeze watch) and claims `sleep_events` as a Mac does, and lets
 `POST /v1/test/network {online: false}` fail every router HTTP call; `lunafold version --json` lists `testHooks` only
-then. Without `LUNAFOLD_TEST_HOOKS=1` the other two variables are ignored with a warning.
+then. Without `LUNAFOLD_TEST_HOOKS=1` the other two variables are ignored with a warning. Two more count only with it:
+`LUNAFOLD_TEST_BOOT_ID` (stream.md §4.1) and `LUNAFOLD_TEST_IDLE_PULL_MS`, which replaces both gaps between the pulls of a
+machine without work (stream.md §7.6) by its milliseconds.
 
 `DaemonStatus`: `{ "version": string, "deviceId": string, "router": { "connected": bool, "lastConnectedAt": int\|null,
 "lastError": ErrorBody\|null }, "mode": "auto"\|"laptop"\|"cloud"\|null, "awake": bool, "spaces": [ { "spaceId", "path",

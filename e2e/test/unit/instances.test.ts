@@ -40,6 +40,7 @@ describe("device instances", () => {
       LUNAFOLD_ACP_AGENT_COMMAND: JSON.stringify([binaries.fakeAgent]),
       LUNAFOLD_TEST_HOOKS: "1",
       LUNAFOLD_TEST_CA_FILE: caFile,
+      LUNAFOLD_TEST_IDLE_PULL_MS: "1000",
       LUNAFOLD_E2E_RUNNER_START: "1",
     });
     expect(r.spaceRoot("Demo")).toBe(join(r.data, "work", "Demo"));

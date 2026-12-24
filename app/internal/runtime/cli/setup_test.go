@@ -50,7 +50,7 @@ func TestSetupRunsTheWizardOfThisVersion(t *testing.T) {
 func TestVersionJSON(t *testing.T) {
 	r := newRig(t, false)
 	for env, want := range map[string]string{
-		"LUNAFOLD_TEST_HOOKS=1": `{"version":"0.1.0","testHooks":["power","network","secrets_dir","ca_file","no_power_source","local_runner","boot_id"]}` + "\n",
+		"LUNAFOLD_TEST_HOOKS=1": `{"version":"0.1.0","testHooks":["power","network","secrets_dir","ca_file","no_power_source","local_runner","boot_id","idle_pull"]}` + "\n",
 		"LUNAFOLD_TEST_HOOKS=0": `{"version":"0.1.0","testHooks":[]}` + "\n",
 	} {
 		e, out, _ := r.env("", "version", "--json")

@@ -2,17 +2,25 @@ package runner
 
 import (
 	"context"
+	"os"
+	"strconv"
 	"sync"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 )
+
+// TestIdlePullEnv is every gap in milliseconds under LUNAFOLD_TEST_HOOKS=1: the end to end tests look many times whether
+// a machine without work has the newest files.
+const TestIdlePullEnv = "LUNAFOLD_TEST_IDLE_PULL_MS"
 
 // Quiet holds back the hints that other devices' commits send to a machine without work (stream.md §7.6, D-612): each
 // one costs the router a pull. The newest hint that waits always goes on in the end.
 type Quiet struct {
-	ctx   context.Context
-	clock contract.Clock
+	ctx          context.Context
+	clock        contract.Clock
+	files, state time.Duration // the gaps of a space and of the agent state
 
 	mu     sync.Mutex
 	spaces map[string]*quietSpace // by namespace, the agent state's too
@@ -31,16 +39,22 @@ type quietHint struct {
 
 // NewQuiet makes a gate whose waiting hints end with ctx.
 func NewQuiet(ctx context.Context, clock contract.Clock) *Quiet {
-	return &Quiet{ctx: ctx, clock: clock, spaces: map[string]*quietSpace{}}
+	q := &Quiet{ctx: ctx, clock: clock, spaces: map[string]*quietSpace{},
+		files: contract.MachineSpaceIdlePullIntervalMs * time.Millisecond, state: contract.MachineIdlePullIntervalMs * time.Millisecond}
+	if ms, err := strconv.Atoi(os.Getenv(TestIdlePullEnv)); err == nil && os.Getenv(control.TestHooksEnv) == "1" {
+		q.files = time.Duration(ms) * time.Millisecond
+		q.state = q.files
+	}
+	return q
 }
 
 // Head takes the hint that ns is at seq and calls deliver with the newest one, now or when the gap since the last one is
 // over. state: ns is the agent state. leased: a session that reads ns has a lease here, for the agent state any session,
 // so nothing waits. deliver is called without a lock, for a hint that waited on a goroutine of its own.
 func (q *Quiet) Head(ns string, seq int64, state, leased bool, deliver func(ns string, seq int64)) {
-	gap := contract.MachineSpaceIdlePullIntervalMs * time.Millisecond
+	gap := q.files
 	if state {
-		gap = contract.MachineIdlePullIntervalMs * time.Millisecond
+		gap = q.state
 	}
 	if leased {
 		gap = 0

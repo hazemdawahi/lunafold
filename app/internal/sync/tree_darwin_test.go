@@ -44,7 +44,14 @@ func newMacDiskOf(t *testing.T, fs string) *macDisk {
 	}
 	t.Cleanup(d.detach)
 	d.attach(filepath.Join(dir, "disk"))
-	return d
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		try := filepath.Join(d.on, "try")
+		if err = errors.Join(os.Mkdir(try, 0o755), os.Remove(try)); err == nil {
+			return d
+		} else if time.Now().After(end) {
+			t.Skipf("this Mac shows a disk of the kind %s and does not let us write to it: %v", fs, err)
+		}
+	}
 }
 
 func hdiutil(args ...string) (out string, err error) {
@@ -72,9 +79,15 @@ func (d *macDisk) detach() {
 		return
 	}
 	d.there = false
-	if _, err := hdiutil("detach", "-force", d.on); err != nil {
-		d.t.Error(err)
+	_, err := hdiutil("detach", "-force", d.on)
+	for range 20 { // busy for a moment on a slow Mac
+		if err == nil {
+			return
+		}
+		time.Sleep(500 * time.Millisecond)
+		_, err = hdiutil("detach", "-force", d.on)
 	}
+	d.t.Error(err)
 }
 
 // number is the one that macOS gave the disk.

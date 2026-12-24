@@ -232,6 +232,7 @@ export class Runner {
       LUNAFOLD_ACP_AGENT_COMMAND: JSON.stringify([this.o.binaries.fakeAgent]),
       LUNAFOLD_TEST_HOOKS: "1",
       LUNAFOLD_TEST_CA_FILE: this.o.caFile,
+      LUNAFOLD_TEST_IDLE_PULL_MS: "1000", // not a minute: the scenarios wait for an idle server's files many times
       LUNAFOLD_E2E_RUNNER_START: String(start),
     };
     return { command: this.o.binaries.lunafold, args: ["runner"], env, cwd: this.home, logFile: this.o.logFile };

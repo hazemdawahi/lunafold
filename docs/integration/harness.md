@@ -110,7 +110,7 @@ The harness writes `config.json` as setup would (config.md §1, executable = the
 - one fake agent credential (`ANTHROPIC_API_KEY=lunafold-e2e-fake-api-key`), or another or none (`machineCredential` of `startStack`), as where a test signs Claude in;
 - `PATH`.
 
-The harness adds `TMPDIR`, `CLAUDE_CODE_TMPDIR`, `LUNAFOLD_LOG_LEVEL=debug`, `LUNAFOLD_TEST_HOOKS=1` and `LUNAFOLD_TEST_CA_FILE`. The space root on the machine is `<run>/m/d/work/Demo`.
+The harness adds `TMPDIR`, `CLAUDE_CODE_TMPDIR`, `LUNAFOLD_LOG_LEVEL=debug`, `LUNAFOLD_TEST_HOOKS=1`, `LUNAFOLD_TEST_CA_FILE` and `LUNAFOLD_TEST_IDLE_PULL_MS=1000`. The space root on the machine is `<run>/m/d/work/Demo`.
 
 **Local provider server (machine.md §5), checked against `providers/src/local.ts`:**
 - Routes: `GET /status`, `POST /start`, `POST /stop` and `POST /resize {"size"}`, each answering ProviderStatus.
@@ -240,13 +240,15 @@ Test: runner tests with an `InstallClaude` fake that fails when called while the
 
 **N5 (app-runtime): `lunafold version --json`.**
 - It prints one line `{"version": "<semver>", "testHooks": [...]}`.
-- With `LUNAFOLD_TEST_HOOKS=1` in its environment, `testHooks` lists the switches this binary honours, out of `power`, `network`, `secrets_dir`, `ca_file`, `no_power_source`, `local_runner`, `boot_id`. Without the hooks it lists none.
+- With `LUNAFOLD_TEST_HOOKS=1` in its environment, `testHooks` lists the switches this binary honours, out of `power`, `network`, `secrets_dir`, `ca_file`, `no_power_source`, `local_runner`, `boot_id`, `idle_pull`. Without the hooks it lists none.
 - It reads no config, Keychain or network.
 - `lunafold version` without the flag is unchanged.
 
 Test: CLI test for both cases. The harness side is `test/unit/binaries.test.ts`.
 
 **Boot id (app-runtime): two test runners on one computer.** With `LUNAFOLD_TEST_HOOKS=1`, `LUNAFOLD_TEST_BOOT_ID=<any text>` replaces the kernel's boot id in `hello.bootId` (stream.md §4.1), so that a second runner counts as another computer. A machine still adds its host name. `testHooks` reports `boot_id`.
+
+**Idle pull (app-runtime): a test server without work.** With `LUNAFOLD_TEST_HOOKS=1`, `LUNAFOLD_TEST_IDLE_PULL_MS=<n>` replaces the minute and the 5 minutes between two pulls of a machine without a lease (stream.md §7.6, D-612). The scenarios set 1000, since they look many times whether an idle server has the newest files; the real gaps are tested in `app/internal/runtime/runner/quiet_test.go`. `testHooks` reports `idle_pull`.
 
 **N6 (app-runtime, not blocking E2E): release wiring.** Release binaries need A1/A2 wired. Remove `cmd/lunafold/wire_stub.go` and the `lunafold_wire` tag once they build, or build releases with the tag. The harness passes the tag by default (`LUNAFOLD_E2E_GO_TAGS`).
 

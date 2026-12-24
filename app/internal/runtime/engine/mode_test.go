@@ -345,9 +345,7 @@ func TestTheRouterShowsTheModeTheAgentIsIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.waitFor("both records", func([]contract.Message) bool { return len(h.modeEvents(sidA)) == 2 })
-	if got := h.shows(sidA); got != bypassMode {
-		t.Errorf("the agent is in Bypass permissions, the router shows %q; records %v", got, h.modeEvents(sidA))
-	}
+	h.waitFor("Bypass permissions; the router shows "+h.shows(sidA), func([]contract.Message) bool { return h.shows(sidA) == bypassMode })
 
 	// The agent left his Plan by itself and was put back, both while there was no connection.
 	h, _, p = newPickHarness(t, contract.OwnerYesModes)
@@ -361,9 +359,7 @@ func TestTheRouterShowsTheModeTheAgentIsIn(t *testing.T) {
 	h.knows(sidA, planMode)
 	h.r.SetState(contract.ConnReady)
 	h.waitFor("both records", func([]contract.Message) bool { return len(h.modeEvents(sidA)) == 2 })
-	if got := h.shows(sidA); got != planMode {
-		t.Errorf("the agent is in Plan, the router shows %q; records %v", got, h.modeEvents(sidA))
-	}
+	h.waitFor("Plan; the router shows "+h.shows(sidA), func([]contract.Message) bool { return h.shows(sidA) == planMode }) // a late state is sent again
 
 	// The session.state that says that the reply runs is late, and names the mode the agent has left since.
 	var replies atomic.Bool

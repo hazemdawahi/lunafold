@@ -258,3 +258,17 @@ func TestQuietLosesNothing(t *testing.T) {
 		}
 	})
 }
+
+// The end to end tests have a gap of their own; without their switch it counts for nothing.
+func TestQuietGapOfTheTests(t *testing.T) {
+	for hooks, waits := range map[string]time.Duration{"1": time.Second, "": spaceGap} {
+		t.Setenv("LUNAFOLD_TEST_HOOKS", hooks)
+		t.Setenv(TestIdlePullEnv, "1000")
+		inQuiet(t, func(t *testing.T, g *gate) {
+			g.Head("space", 1, false, false, g.deliver)
+			g.Head("space", 2, false, false, g.deliver)
+			time.Sleep(spaceGap)
+			g.want(t, pass{"space", 1, 0}, pass{"space", 2, waits})
+		})
+	}
+}
