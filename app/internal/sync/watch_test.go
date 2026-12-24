@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"math/rand"
@@ -43,6 +44,78 @@ func TestWatcherSeesFilesInRenamedFolders(t *testing.T) {
 	arrive("work/b/sub/three.txt")
 	d.write("work/b/three.txt", "3")
 	arrive("work/b/three.txt")
+}
+
+// A folder can move between the look at it and its watch. Two that swap their places are watched under the names they have then:
+// the watch of the one must not go when the other is found. And one that moved, and moves on out of the space, takes the
+// watches of the folders in it along.
+func TestInotifyAFolderMovesWhileItIsLookedAt(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("inotify")
+	}
+	root, out := t.TempDir(), t.TempDir()
+	a, b, c := filepath.Join(root, "a"), filepath.Join(root, "b"), filepath.Join(root, "c")
+	mv := func(moves ...string) {
+		t.Helper()
+		for i := 0; i < len(moves); i += 2 {
+			if err := os.Rename(moves[i], moves[i+1]); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := errors.Join(os.MkdirAll(filepath.Join(a, "sub"), 0o755), os.Mkdir(b, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	w, err := fsnotify.NewWatcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	made := make(chan string, 100)
+	go func() {
+		for ev := range w.Events {
+			if ev.Has(fsnotify.Create) {
+				made <- ev.Name
+			}
+		}
+	}()
+	fw := &fsnotifyWatcher{w: w, root: root, at: map[dirID]string{}, ids: map[string]dirID{}}
+	look := func(at string, then func()) {
+		t.Helper()
+		fw.looked = func(p string) {
+			if p == at {
+				fw.looked = nil
+				then()
+			}
+		}
+	}
+
+	look(a, func() { mv(a, a+".x", b, a, a+".x", b) })
+	if err := fw.addTree(root); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{a, b, filepath.Join(b, "sub")} {
+		f := filepath.Join(dir, "new.txt")
+		if err := os.WriteFile(f, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for got, late := "", time.After(10*time.Second); got != f; {
+			select {
+			case got = <-made:
+			case <-late:
+				t.Fatalf("nobody told of %s; watched are %q", f, w.WatchList())
+			}
+		}
+	}
+
+	mv(b, c)
+	look(c, func() { mv(c, filepath.Join(out, "c")) })
+	if err := fw.addTree(c); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if got := w.WatchList(); slices.Contains(got, filepath.Join(b, "sub")) || len(fw.ids) != 2 || len(fw.at) != 2 {
+		t.Errorf("watched are %q (%d names, %d folders), and only the space's folder and a are there", got, len(fw.ids), len(fw.at))
+	}
 }
 
 // inotify has a watch for every folder of the space and for no other, whatever was made, moved and deleted in it.

@@ -44,6 +44,8 @@ type fsnotifyWatcher struct {
 	// and fsnotify keeps the path it was added under: it is taken out there before it is added again (add).
 	at  map[dirID]string
 	ids map[string]dirID
+	// looked runs between the look at a directory and its watch (tests).
+	looked func(p string)
 }
 
 type dirID struct{ dev, ino uint64 }
@@ -80,26 +82,47 @@ func (fw *fsnotifyWatcher) addTree(dir string) error {
 		if rel, ok := relPath(fw.root, p); ok && rel != "" && fw.skip != nil && fw.skip(rel) {
 			return filepath.SkipDir
 		}
-		var st unix.Stat_t
-		if unix.Lstat(p, &st) != nil {
-			return nil // gone, or renamed meanwhile: the events tell
-		}
-		if err := fw.add(p, dirID{uint64(st.Dev), st.Ino}); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := fw.add(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		return nil
 	})
 }
 
-func (fw *fsnotifyWatcher) add(p string, id dirID) error {
-	if old, ok := fw.at[id]; ok && old != p {
-		fw.drop(old)
+// add watches the directory at p. Another one can take its place between the look at its identity and the watch, so it is
+// looked at once more: that watch would keep the name p when its directory goes to another place, and be taken away there
+// when the first one shows up again.
+func (fw *fsnotifyWatcher) add(p string) error {
+	id, there := dirAt(p)
+	for there {
+		if old, ok := fw.at[id]; ok && old != p {
+			fw.dropTree(old)
+		}
+		if old, ok := fw.ids[p]; ok && old != id {
+			fw.dropTree(p) // the one that was here, with what was in it
+		}
+		fw.at[id], fw.ids[p] = p, id
+		if fw.looked != nil {
+			fw.looked(p)
+		}
+		err := fw.w.Add(p)
+		now, still := dirAt(p)
+		if err == nil && still && now == id {
+			return nil
+		}
+		fw.dropTree(p)
+		if err != nil {
+			return err
+		}
+		id, there = now, still
 	}
-	if old, ok := fw.ids[p]; ok && old != id {
-		delete(fw.at, old)
-	}
-	fw.at[id], fw.ids[p] = p, id
-	return fw.w.Add(p)
+	return nil // gone, or renamed meanwhile: the events tell
+}
+
+func dirAt(p string) (dirID, bool) {
+	var st unix.Stat_t
+	err := unix.Lstat(p, &st)
+	return dirID{uint64(st.Dev), st.Ino}, err == nil
 }
 
 // drop forgets the directory watched at p, if there is one.
@@ -109,6 +132,17 @@ func (fw *fsnotifyWatcher) drop(p string) {
 		delete(fw.at, id)
 		delete(fw.ids, p)
 	}
+}
+
+// dropTree forgets the directory watched at p, which moved, with all below it. They are watched at their new place when it is
+// looked at, and not at all when that is out of the space.
+func (fw *fsnotifyWatcher) dropTree(p string) {
+	for below := range fw.ids {
+		if strings.HasPrefix(below, p+"/") {
+			fw.drop(below)
+		}
+	}
+	fw.drop(p)
 }
 
 // errors reads fsnotify's errors apart from the loop: fsnotify can hold its lock until one is read (a directory that was
@@ -142,14 +176,9 @@ func (fw *fsnotifyWatcher) loop() {
 			if !ok {
 				continue
 			}
-			if _, ok := fw.ids[ev.Name]; ok && ev.Has(fsnotify.Rename) { // it may be out of the space now
-				for p := range fw.ids {
-					if strings.HasPrefix(p, ev.Name+"/") {
-						fw.drop(p)
-					}
-				}
-			}
-			if ev.Has(fsnotify.Rename) || ev.Has(fsnotify.Remove) {
+			if _, ok := fw.ids[ev.Name]; ok && ev.Has(fsnotify.Rename) {
+				fw.dropTree(ev.Name)
+			} else if ev.Has(fsnotify.Remove) {
 				fw.drop(ev.Name)
 			}
 			if ev.Has(fsnotify.Create) {
