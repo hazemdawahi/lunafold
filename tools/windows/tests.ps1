@@ -52,6 +52,7 @@ function Round([string]$name) {
     whoami /groups /priv | Add-Content "$out\about.txt"
     if ($admin -ne ($name -eq 'admin')) { throw "the round $name runs as the wrong user" }
     $env:LUNAFOLD_TEST_THROWAWAY = '1'
+    $env:GODEBUG = 'schedtrace=2147483647'  # app/internal/proc/awake.go: Go 1.27.5 can stand still for a minute without it
     if ($name -eq 'user') { $env:LUNAFOLD_TEST_NO_LINKS = '1' }  # AsUser took the right to make links away
     $env:LUNAFOLD_TEST_FAKE_AGENT = "$work\bin\fake-acp-agent.exe"
     $env:LUNAFOLD_TEST_OTHER_USER, $env:LUNAFOLD_TEST_OTHER_PASSWORD = Get-Content "$work\other.txt"

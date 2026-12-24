@@ -28,6 +28,7 @@ import (
 var version = "0.0.0-dev"
 
 func main() {
+	proc.StayAwake()
 	if filepath.Base(os.Args[0]) == contract.JobShellName { // the wrapper of an agent's commands: nothing else is set up
 		os.Exit(keeper.Main(os.Args[1:]))
 	}

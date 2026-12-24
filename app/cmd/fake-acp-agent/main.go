@@ -12,12 +12,15 @@ package main
 import (
 	"os"
 	"path/filepath"
+
+	"github.com/hazemdawahi/lunafold/app/internal/proc"
 )
 
 // version is reported in agentInfo and written to transcript records.
 const version = "0.118.1-fake"
 
 func main() {
+	proc.StayAwake()
 	if name := os.Getenv("FAKE_ACP_PROFILE"); name != "" { // an agent that is not Claude (profiles.go)
 		os.Exit(runProfile(name, os.Args[1:]))
 	}
