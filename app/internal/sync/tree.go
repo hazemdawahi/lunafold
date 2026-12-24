@@ -52,7 +52,7 @@ func (e *engine) older() bool {
 		if e.away(p, was) {
 			continue
 		}
-		if st.Kind == kindFile && st.CtimeNs == was.CtimeNs && st.Size < was.Size {
+		if st.Kind == kindFile && st.CtimeNs == was.CtimeNs && st.Size < was.Size && !e.knownElsewhere(st) {
 			return true // the disk has the name of a new file and not all of its text yet
 		}
 		for q, last := p, was.CtimeNs-1; err == nil && st.CtimeNs <= last; st, err = e.lstatPath(q) {
@@ -62,6 +62,22 @@ func (e *engine) older() bool {
 			// It is gone, or another one is there: the folder above has the time when that was done. The recorded one is too early
 			// for that as well: a rename gives the file and its folder one time, and the clock of a disk goes in steps of up to 2 s.
 			q, last = parentOf(q), was.CtimeNs
+		}
+	}
+	return false
+}
+
+// knownElsewhere reports whether st is a file that is known at some path as it is, or was until lately, so it has all of its text: it
+// was moved. Its time can be that of the file which was there before, since many files get the same one when they are written at once.
+func (e *engine) knownElsewhere(st localStat) bool {
+	for _, r := range e.recs {
+		if st.sameFile(r.Local) {
+			return true
+		}
+	}
+	for _, f := range e.former {
+		if f.record != nil && st.sameFile(f.record.Local) {
+			return true
 		}
 	}
 	return false

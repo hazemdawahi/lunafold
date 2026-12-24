@@ -846,7 +846,8 @@ back when one that is not has no later time:
 - the entry is there with the recorded inode, and its time is before the recorded one;
 - it is missing, or another one with an older time is there, and the time of its folder is not after the recorded one.
   When that folder is itself missing or another one than recorded, the folder above it counts, up to the root;
-- it is a file with the recorded time and a shorter text: the rest never reached the disk.
+- it is a file with the recorded time and a shorter text, and no other path recorded it as it is: the rest never reached
+  the disk. Files that are written at once can have one time, so one that swapped places with another is only moved.
 
 The file sync asks every record this each time it opens the root, and it opens the root again when a drive or volume was
 mounted inside it. One from before D-712 has no time and says nothing. It gets the time at the first start that finds

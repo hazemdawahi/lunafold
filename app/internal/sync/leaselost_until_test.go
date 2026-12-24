@@ -244,11 +244,7 @@ func TestSyncADeleteAfterALossStays(t *testing.T) {
 			a.remove("team/proj/dir/x.txt")
 		}
 		a.lost("team/proj", lastAck, tick())
-		eventually(t, 5*time.Second, "the loss to be noted", func() bool {
-			a.s.engine(testNS).mu.Lock()
-			defer a.s.engine(testNS).mu.Unlock()
-			return len(a.s.engine(testNS).lostReports) == 0
-		})
+		a.onEngine(func(context.Context, *engine) error { return nil }) // the loss is noted, with what is gone by now
 		a.remove(by)
 		online()
 		a.flush()

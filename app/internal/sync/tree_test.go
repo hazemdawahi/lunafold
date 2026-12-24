@@ -481,6 +481,32 @@ func TestSyncARecordFromBeforeGetsItsTime(t *testing.T) {
 	})
 }
 
+// Files that are written at once have one time. Two of them that swapped places before a restart are no older state of the disk,
+// also when the one that is shorter stands where the longer one was.
+func TestSyncFilesOfOneMomentThatSwapped(t *testing.T) {
+	c := newCluster(t)
+	a := c.device("Alpha", contract.DeviceLaptop)
+	a.write("one/who.txt", "the longer text")
+	a.write("two/who.txt", "short")
+	a.flush()
+	a.stop()
+	a.mv("one", "aside")
+	a.mv("two", "one")
+	a.mv("aside", "two")
+	a.editRecords(func(_ *treeID, recs map[string]*record) {
+		recs["one/who.txt"].Local.CtimeNs = changed(t, a.abs("one/who.txt"))
+	})
+	a.start()
+	a.flush()
+	for p, text := range map[string]string{"one/who.txt": "short", "two/who.txt": "the longer text"} {
+		a.mustRead(p, text)
+		if got := c.remoteContent(p); got != text {
+			t.Errorf("the hub has %q at %s, want %q", got, p, text)
+		}
+	}
+	noConflictCopies(t, c, a)
+}
+
 // A first copy that is cut in the middle, and the refill of a folder that is, lie in the folder of then. When another one is there at
 // the next start, nobody deleted what that one lacks, and its older text is no change.
 func TestSyncACopyThatWasCut(t *testing.T) {
