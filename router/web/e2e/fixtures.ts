@@ -55,6 +55,8 @@ export interface MockClient {
   holdStarts(reason?: string | null | false): Promise<void>;
   /** A machine takes a new session from now on and cannot make it: it says why, and the hub keeps that until the owner has closed it. */
   failStarts(why?: string | false): Promise<void>;
+  /** From now on the record of a reply comes this long after its end, and so after the next message when one waits. */
+  lateRecords(ms: number): Promise<void>;
   /** The machine of a new session begins with its first prompt this late: until then the hub has it in the queue. */
   lateFirst(ms: number): Promise<void>;
   /** As after a pause: the machine of a session at rest starts its agent for the next prompt, and that takes this long. The hub calls it a move. */
@@ -111,6 +113,7 @@ function mockClient(request: APIRequestContext, baseURL: string): MockClient {
     models: async (on = true) => void (await post("models", { on })),
     holdStarts: async (reason = null) => void (await post("hold-starts", reason === false ? { on: false } : { reason })),
     failStarts: async (why = "npm is missing") => void (await post("fail-starts", { why })),
+    lateRecords: async (ms) => void (await post("late-records", { ms })),
     lateFirst: async (ms) => void (await post("late-first", { ms })),
     startsAgain: async (ms) => void (await post("starts-again", { ms })),
     projects: async (projects) => void (await post("projects", projects ? { projects } : {})),

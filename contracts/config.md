@@ -701,6 +701,7 @@ the value is the same on both plans.
 | web | `webLastLookMaxAgeMs` | 604800000 | | L | B2 | the copy is gone after this, or when the web session ends if that is sooner |
 | web | `webLastLookSessionsMax` | 60 | | L | B2 | the newest sessions that the copy holds |
 | web | `webLastLookWriteAfterMs` | 2000 | | L | B2 | the copy is written this long after a change, and at once when the page is hidden |
+| web | `webRecordsWaitMs` | 30000 | | L | B2 | what was written live of a reply that has ended stays at most this long without its records (stream.md §8.6, D-916) |
 | web | `webShellFallbackMs` | 300 | | L | B2 | the service worker shows the page it has when the network has not answered after this |
 | web | `webSlowAfterMs` | 2000 | | L | B2 | a wait longer than this says what the page waits for |
 | web | `webOfflineAfterMs` | 8000 | | L | B2 | without the live connection the page says "Offline" after this, or after `webSlowAfterMs` when a request has failed too |

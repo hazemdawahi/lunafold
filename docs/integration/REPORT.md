@@ -516,9 +516,8 @@ That job's first run on GitHub failed six tests of `files.test.ts`, its second S
     emulated amd64). CI's two runs did run E2E (passed both times) and the chaos suite on ubuntu-24.04.
 - CI `web` job: the Linux WebKit races are fixed (bug 3, then the screenshot and expired-session tests after the first
   CI run); `npm run e2e` passed every full run on Linux since (ci.md "Notes for the final step").
-- Page, after D-107: the continuation's answer can show below the next prompt, because a turn's transcript records
-  often reach the router after the next `turn.started` (the fix belongs in the runtime: send a turn's records before
-  its `turn.ended`). The page cannot tell Lunafold's continuation prompt from the owner's on the terminal wrapper's
+- Page, after D-107: the continuation's answer could show below the next prompt, because a turn's transcript records
+  often reach the router after the next `turn.started`. Fixed in the page (D-916). The page cannot tell Lunafold's continuation prompt from the owner's on the terminal wrapper's
   restart (`lunafold claude`) or the engine's re-runs (CR-3, agent restart), and a wrapped terminal turn cut by a
   move still reads "Interrupted"; that needs a marker from app/. If the old holder's final flush misses the cut
   turn's records, the next holder sends them after the `handoff` event and that interrupt marker shows as the

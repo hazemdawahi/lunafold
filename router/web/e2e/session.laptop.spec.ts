@@ -27,6 +27,7 @@ import {
   sessionMenu,
   streamedReply,
   theReplyNeverJumps,
+  theReplyStaysAboveWhatWaited,
   twoTapsOnSend,
   workingStates,
 } from "./session-cases.ts";
@@ -103,6 +104,10 @@ test("laptop: Enter sends, Shift+Enter is a new line, and the message is there a
   await expect(messages(page).locator('[data-slot="msg-user"]').last()).toHaveText("one\ntwo");
   // The words that go on keep the focus, so the next message can be typed.
   await expect(box(page)).toBeFocused();
+});
+
+test("laptop: a reply stays above the message that waited behind it, also before its record is there", async ({ page, mock }) => {
+  await theReplyStaysAboveWhatWaited(page, mock);
 });
 
 test("laptop: queued prompts go now, come back into the box, or go away", async ({ page, mock }) => {

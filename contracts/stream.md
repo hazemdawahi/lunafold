@@ -486,7 +486,10 @@ For each CanonicalEventInput with key K and hash H, under the fencing check (mod
    `turn.started` / `turn.ended` maintain `currentTurn`.
 
 Viewers keep a render map keyed by `eventKey`: a later event with the same key replaces the earlier one; `retract`
-removes keys; ordering on screen follows the seq of the **first** insert of a key. A prompt shows once: viewers show a
+removes keys; ordering on screen follows the seq of the **first** insert of a key, but for records that come late. The
+tailer reads them after the reply has ended, and after the next message when that one waited in the queue. So a record of
+the transcript (`source: transcript`) goes before the first `turn.started` or `turn.ended` that its device sent before it
+and whose `ts` is later than its own (D-916). A prompt shows once: viewers show a
 `turn.started` prompt and hide the transcript copy of a viewer prompt (the `acp.update` user message carrying its
 `promptId`) and, for a `turn.started {source: continuation}` (no `promptId`), one `promptId`-less user message with the
 same text. A move shows as one marker, the `handoff` event, which says where the session went. A turn that a move, a
@@ -505,8 +508,10 @@ Allowed variants: `agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `to
 
 Viewer rules: append chunks per (`messageId`, variant) into a live buffer; a canonical `acp.update` with the same
 `messageId` and variant drops that buffer; a canonical `tool:<id>` / `tool:<id>:result` drops ephemeral state for that
-`toolCallId`; `turn.ended` drops all ephemeral state of the session after the canonical events of the turn are in (or
-after 2 s). The runner coalesces chunks and sends at most one `session.ephemeral` per session per
+`toolCallId`. After `turn.ended` the ephemeral state of the turn stays until its canonical events are there: all of it goes
+2 s after the first of them, and after `webRecordsWaitMs` at the latest; 2 s after the end when no message and no tool
+call waits. When the next turn starts before that, it stands above that turn's message, no longer as text being written
+(D-916). The runner coalesces chunks and sends at most one `session.ephemeral` per session per
 `ephemeralFlushIntervalMs`. An ephemeral event that does not fit in one frame (`wsMessageMaxBytes`) is dropped.
 
 **Live text of a terminal turn** (D-145). A plain `claude` in a terminal (lease kind `tui`) sends no ACP updates. Its

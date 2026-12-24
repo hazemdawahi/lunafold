@@ -15,10 +15,10 @@ type Detail = SessionDetail;
 
 const OWNER_RETRY_REASONS = new Set(["machine_start_failed", "input_timeout", "agent_auth_failed", "space_too_large", "state_unavailable"]);
 
-function emit(st: State, viewers: Viewers, id: string, type: string, eventKey: string, data: Record<string, unknown>): CanonicalEvent {
+function emit(st: State, viewers: Viewers, id: string, type: string, eventKey: string, data: Record<string, unknown>, ts = Date.now()): CanonicalEvent {
   const list = st.events.get(id) ?? [];
   const seq = (list[list.length - 1]?.seq ?? 0) + 1;
-  const e = { seq, eventKey, type, ts: Date.now(), contentHash: `${id.slice(0, 8)}-${seq}`, data, deviceId: "dev_01m3f0e8y8fyaaajtar921sh8d", epoch: 4 } as unknown as CanonicalEvent;
+  const e = { seq, eventKey, type, ts, contentHash: `${id.slice(0, 8)}-${seq}`, data, deviceId: "dev_01m3f0e8y8fyaaajtar921sh8d", epoch: 4 } as unknown as CanonicalEvent;
   list.push(e);
   st.events.set(id, list);
   const s = st.sessions.get(id);
@@ -103,6 +103,10 @@ const textOf = (blocks: readonly Block[]) => blocks.flatMap((b) => (typeof b.tex
 const BLOB_URI = /^lunafold-blob:([0-9a-f]{64})$/;
 const isPicture = (st: State, b: Block) => b.type === "image" && /^image\/[a-z0-9.+-]+$/.test(b.mimeType ?? "") && b.data === "" && st.blobs.has(BLOB_URI.exec(b.uri ?? "")?.[1] ?? "");
 
+/** How long after the end of a reply its record comes, as a machine reads it from the agent's conversation; 0: before the end. */
+const lateRecords = new WeakMap<State, number>();
+export const setLateRecords = (st: State, ms: number): void => void lateRecords.set(st, ms);
+
 /** The scripted agent: streams a reply as ephemeral chunks, then the canonical message, then ends the turn. */
 function runTurn(st: State, viewers: Viewers, s: Detail, promptId: string | null, blocks: readonly Block[], source = "viewer"): void {
   const text = textOf(blocks);
@@ -129,7 +133,11 @@ function runTurn(st: State, viewers: Viewers, s: Detail, promptId: string | null
       viewers.sessionEphemeral(s.sessionId, afterSeq(), [{ n, ts: Date.now(), update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: piece }, messageId: mid } }]);
       return later(120, step);
     }
-    emit(st, viewers, s.sessionId, "acp.update", `msg:${mid}:0`, { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply }, messageId: mid }, source: "transcript", promptId: null, recordUuid: null, truncated: null });
+    const written = Date.now() - 1;
+    const record = () => emit(st, viewers, s.sessionId, "acp.update", `msg:${mid}:0`, { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply }, messageId: mid }, source: "transcript", promptId: null, recordUuid: null, truncated: null }, written);
+    const late = lateRecords.get(st) ?? 0;
+    if (late > 0) later(late, record);
+    else record();
     endTurn(st, viewers, s, turnId, "end_turn");
   };
   later(150, step);

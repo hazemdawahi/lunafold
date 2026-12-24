@@ -583,6 +583,42 @@ export async function queuedPrompts(page: Page, mock: MockClient): Promise<void>
 }
 
 /**
+ * A message that waited starts in the moment the reply before it ends, seconds before the hub has the records of that one.
+ * In no frame is that reply gone, or below the message.
+ */
+export async function theReplyStaysAboveWhatWaited(page: Page, mock: MockClient): Promise<void> {
+  await mock.lateRecords(3500);
+  await openSignedIn(page, mock, chat(S_LONG));
+  await expect(page.getByText("Step 450 of the long refactor.")).toBeVisible();
+  await box(page).fill("The first of two");
+  await send(page).click();
+  await expect(replies(page).last()).toContainText("Done: The first of two.");
+  await messages(page).evaluate((list) => {
+    const seen = { frames: 0, waited: 0, wrong: [] as string[] };
+    const look = () => {
+      const all = [...list.querySelectorAll('[data-slot="msg-user"], [data-slot="msg-assistant"]')].map((el) => el.textContent ?? "");
+      const reply = all.findIndex((text) => text.startsWith("Done: The first of two."));
+      const next = all.indexOf("And the second");
+      seen.frames++;
+      if (next >= 0) seen.waited++;
+      if (reply < 0 || (next >= 0 && next < reply)) seen.wrong.push(all.slice(-3).join(" | "));
+      requestAnimationFrame(look);
+    };
+    look();
+    (window as unknown as { __order: typeof seen }).__order = seen;
+  });
+  await box(page).fill("And the second");
+  await send(page).click();
+  await expect(replies(page).last()).toContainText("Done: And the second. I updated one file and ran the tests.", { timeout: 10_000 });
+  // The first record is there now, and what the page kept of the reply is gone: one of it stays.
+  await page.waitForTimeout(4500);
+  const seen = await page.evaluate(() => (window as unknown as { __order: { frames: number; waited: number; wrong: string[] } }).__order);
+  expect(seen.wrong).toEqual([]);
+  expect(seen.waited).toBeGreaterThan(20);
+  await expect(messages(page).getByText("Done: The first of two.")).toHaveCount(1);
+}
+
+/**
  * Two quick taps on Send are one prompt, and end no reply. The first one empties the box, and Stop comes over Send: for a
  * moment it takes no tap, and the words keep the focus. Then it is there for who wants it.
  */

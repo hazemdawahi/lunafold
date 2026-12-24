@@ -246,6 +246,27 @@ describe("buildChat", () => {
     expect((blocks[1] as Extract<ViewBlock, { kind: "user" }>).source).toBe("transcript");
   });
 
+  it("puts a record that comes late at the time at which the agent wrote it: before the end of its turn and before the next message", () => {
+    const at = (e: CanonicalEvent, ts: number): CanonicalEvent => ({ ...e, ts });
+    const t = new Timeline();
+    t.add([
+      at(turnStarted(1, "t1", "viewer", [{ type: "text", text: "one?" }], "p1"), 100),
+      at(turnEnded(2, "t1", "cancelled"), 200),
+      at(turnStarted(3, "t2", "viewer", [{ type: "text", text: "two?" }], "p2"), 201),
+      at(ev(4, "perm:per_1", "permission.requested", { requestId: "per_1", toolCall: {}, options: [], source: "acp" }), 210),
+      at(userChunk(5, "u1", "one?", "p1"), 101),
+      at(agentChunk(6, "m1", 0, "One."), 150),
+      at(acp(7, "tool:tc1", { sessionUpdate: "tool_call", toolCallId: "tc1", title: "Run" }), 160),
+      at(userChunk(8, "u2", "two?", "p2"), 202),
+      at(agentChunk(9, "m2", 0, "Two."), 220),
+      at(acp(10, "tool:tc1:result", { sessionUpdate: "tool_call_update", toolCallId: "tc1", status: "completed" }), 170),
+    ]);
+    expect(buildChat(t.items(), null).map((b) => b.key)).toEqual(["turn:t1:start", "msg:m1:0", "tool:tc1", "turn:t1:end", "turn:t2:start", "perm:per_1", "msg:m2:0"]);
+    // The clock of another machine says nothing: what the server recorded stays where it came.
+    t.add([{ ...at(agentChunk(11, "m3", 0, "From a machine whose clock is behind."), 50), deviceId: "dev_01m2h6rpe8nq3q1hhw4qwhkr9d" } as CanonicalEvent]);
+    expect(buildChat(t.items(), null).at(-1)).toMatchObject({ key: "msg:m3:0" });
+  });
+
   describe("a move that cuts a turn (handoff.md §2.1)", () => {
     const prompt = [{ type: "text", text: "write the notes, then sleep" }];
     const resume = "Lunafold stopped your last turn before it ended, and now continues this session on the cloud machine.";

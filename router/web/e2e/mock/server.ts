@@ -12,7 +12,7 @@ import { delayOf, isOffline, setDelay, setOffline } from "./net.ts";
 import { MOMENTS, setPicture, type Moment } from "./picture.ts";
 import { projectsRoutes, setProjects } from "./projects.ts";
 import { pushRoutes } from "./push.ts";
-import { emitEvent, forgetSession, sessionChanged, sessionsRoutes, setFolderCommands } from "./sessions.ts";
+import { emitEvent, forgetSession, sessionChanged, sessionsRoutes, setFolderCommands, setLateRecords } from "./sessions.ts";
 import { failStarts, holdStarts, offerModels, setLateFirst, setStartsAgain } from "./start.ts";
 import { createState, TEST_CREDENTIAL_ID, type Failure, type State } from "./state.ts";
 import { currentStatus, statusRoutes } from "./status.ts";
@@ -295,6 +295,9 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
       return reply(null);
     case "/__mock/fail-starts":
       failStarts(state, typeof body.why === "string" && body.why);
+      return reply(null);
+    case "/__mock/late-records":
+      setLateRecords(state, Number(body.ms ?? 0));
       return reply(null);
     case "/__mock/late-first":
       setLateFirst(state, Number(body.ms ?? 0));

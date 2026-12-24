@@ -134,11 +134,35 @@ function updateOf(e: CanonicalEvent): Record<string, unknown> | null {
   return e.type === "acp.update" ? (e.data.update as Record<string, unknown>) : null;
 }
 
+/**
+ * The records of a reply come after its end, since its machine reads them from the agent's conversation, and after the next
+ * message when that one waited in the queue. Each has the time at which the agent wrote it (stream.md §8.2): a late one goes
+ * before the first end or start of a turn that its machine told of at a later time.
+ */
+function inOrder(items: readonly RenderItem[]): readonly RenderItem[] {
+  const out: RenderItem[] = [];
+  /** The ends and starts of turns so far, with their place in `out`. */
+  const marks: Array<{ at: number; event: CanonicalEvent }> = [];
+  for (const item of items) {
+    const e = item.event;
+    let i = marks.length;
+    if (e.type === "acp.update" && e.data.source === "transcript") {
+      while (i > 0 && marks[i - 1]!.event.ts > e.ts && marks[i - 1]!.event.deviceId === e.deviceId) i--;
+    }
+    const at = marks[i]?.at ?? out.length;
+    out.splice(at, 0, item);
+    for (; i < marks.length; i++) marks[i]!.at++;
+    if (e.type === "turn.started" || e.type === "turn.ended") marks.push({ at, event: e });
+  }
+  return out;
+}
+
 /** A message has one key from its first live piece to its record, also when a terminal first knew it by another id. */
 const messageKey = (messageId: string, names: ReadonlyMap<string, string> | undefined): string => `msg:${names?.get(messageId) ?? messageId}`;
 
 /** The blocks of the records alone. */
-function fromRecords(items: readonly RenderItem[], names: ReadonlyMap<string, string> | undefined): ViewBlock[] {
+function fromRecords(records: readonly RenderItem[], names: ReadonlyMap<string, string> | undefined): ViewBlock[] {
+  const items = inOrder(records);
   const out: ViewBlock[] = [];
   const tools = new Map<string, BlockOf<"tool">>();
   const perms = new Map<string, BlockOf<"permission">>();
@@ -335,9 +359,10 @@ const textOf = (b: BlockOf<"assistant">): string => b.parts.map((p) => (!p.thoug
 
 /**
  * The live state over the records: a live text joins the block of its message, a live tool call the row of its call.
- * What no record holds yet stands after them, in the order in which it was first seen.
+ * What no record holds yet stands after them, in the order in which it was first seen: at the end, or for a reply that is
+ * over `before` the message that came next.
  */
-function withLive(records: readonly ViewBlock[], live: LiveState): ViewBlock[] {
+function withLive(records: readonly ViewBlock[], live: LiveState, before?: string): ViewBlock[] {
   const out = [...records];
   const added = new Map<string, ViewBlock>();
   const since = (key: string) => live.since.get(key) ?? 0;
@@ -346,7 +371,7 @@ function withLive(records: readonly ViewBlock[], live: LiveState): ViewBlock[] {
     if (i >= 0) out[i] = { ...(out[i] as BlockOf<"tool">), live: state };
     else added.set(`tool:${id}`, { kind: "tool", key: `tool:${id}`, ts: since(`tool:${id}`), toolCallId: id, call: null, result: null, live: state, truncated: false });
   }
-  if (live.plan) added.set("plan", { kind: "plan", key: "live-plan", ts: since("plan"), entries: planEntries(live.plan), live: true });
+  if (live.plan) added.set("plan", { kind: "plan", key: before === undefined ? "live-plan" : `live-plan:${before}`, ts: since("plan"), entries: planEntries(live.plan), live: !live.over });
   for (const t of live.texts) {
     const key = messageKey(t.messageId, live.names);
     const part: Part = { n: Number.MAX_SAFE_INTEGER, thought: t.variant === "agent_thought_chunk", block: { type: "text", text: t.text } };
@@ -363,15 +388,19 @@ function withLive(records: readonly ViewBlock[], live: LiveState): ViewBlock[] {
     const i = t.messageId ? lastIndex(out, (b) => b.kind === "assistant" && b.messageId === t.messageId) : -1;
     if (i >= 0) {
       const b = out[i] as BlockOf<"assistant">;
-      out[i] = { ...b, parts: [...b.parts, part], live: true };
-    } else added.set(key, { kind: "assistant", key: `${key}:0`, ts: since(key), messageId: t.messageId, parts: [part], live: true, truncated: false });
+      out[i] = { ...b, parts: [...b.parts, part], live: !live.over };
+    } else added.set(key, { kind: "assistant", key: `${key}:0`, ts: since(key), messageId: t.messageId, parts: [part], live: !live.over, truncated: false });
   }
+  const rest: ViewBlock[] = [];
   for (const key of live.since.keys()) {
     const b = added.get(key);
-    if (b) out.push(b);
+    if (b) rest.push(b);
     added.delete(key);
   }
-  out.push(...added.values());
+  rest.push(...added.values());
+  // A turn that shows no message of its own, as a terminal's: its message comes with the records, and so does the reply before it.
+  const at = before === undefined ? out.length : out.findIndex((b) => b.key === before);
+  if (at >= 0) out.splice(at, 0, ...rest);
   return out;
 }
 
@@ -414,6 +443,9 @@ export function buildChat(items: RenderItem[], live: LiveState | null, before: r
     chat = { blocks: keepSame(fromRecords(items, live?.names), before), names };
     built.set(items, chat);
   }
-  const quiet = !live || (live.texts.length === 0 && live.tools.size === 0 && !live.plan);
-  return quiet && (before.length === 0 || before === chat.blocks) ? chat.blocks : keepSame(quiet ? chat.blocks : withLive(chat.blocks, live), before);
+  const left = live?.left ?? [];
+  const quiet = !live || (live.texts.length === 0 && live.tools.size === 0 && !live.plan && left.length === 0);
+  if (quiet) return before.length === 0 || before === chat.blocks ? chat.blocks : keepSame(chat.blocks, before);
+  const over = left.reduce<ViewBlock[]>((blocks, l) => withLive(blocks, l.live, l.before), chat.blocks);
+  return keepSame(withLive(over, live), before);
 }

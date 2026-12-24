@@ -54,6 +54,10 @@ export class SessionController {
   private unsubscribe: (() => void) | null = null;
   private offMessages: (() => void) | null = null;
   private turnTimer: unknown = null;
+  /** A turn has started since the last one ended. */
+  private inTurn = false;
+  /** Of what waits for its records: the first of them are in. */
+  private recordsCame = false;
   private renderQueued = false;
   /** Loaded, and the messages wait for the next frame: the phase changes with them, so nothing shows in between. */
   private readyAtRender = false;
@@ -307,28 +311,41 @@ export class SessionController {
     if (res.changed) this.render();
   }
 
-  /** Live state of a turn is dropped 2 s after its `turn.ended`, or at once when the next turn starts (§8.6). */
+  /**
+   * What is live of a reply that has ended stays until its records are there (stream.md §8.6): `TURN_END_EPHEMERAL_GRACE_MS`
+   * after the first of them, `webRecordsWaitMs` after the end at the latest. When the next turn starts before that, it stays
+   * above that one's message. `turnTimer` runs while something waits like this.
+   */
   private turnBoundaries(events: CanonicalEvent[], replay: boolean): void {
-    let last: "started" | "ended" | null = null;
     for (const e of events) {
-      if (e.type === "turn.started") last = "started";
-      else if (e.type === "turn.ended") last = "ended";
+      if (e.type === "turn.ended") {
+        this.inTurn = false;
+        this.recordsCame = !this.timeline.waitsForRecords();
+        this.dropLiveIn(this.recordsCame ? TURN_END_EPHEMERAL_GRACE_MS : D.webRecordsWaitMs);
+      } else if (e.type === "turn.started") {
+        this.inTurn = true;
+        if (this.turnTimer === null) continue;
+        // A replayed start: the live state was emptied at the ack, and what the router replays after these events is the
+        // new turn's. The timer of the ended turn must not fire into it.
+        if (replay || !this.timeline.leaveTurn(e.eventKey)) this.dropLiveIn(null);
+      } else if (e.type === "acp.update" && e.data.source === "transcript" && this.turnTimer !== null && !this.recordsCame) {
+        this.recordsCame = true;
+        this.dropLiveIn(TURN_END_EPHEMERAL_GRACE_MS);
+      }
     }
-    if (last === "ended") {
-      if (this.turnTimer !== null) this.deps.clearTimeout(this.turnTimer);
-      this.turnTimer = this.deps.setTimeout(() => {
-        this.turnTimer = null;
-        this.timeline.endTurn();
-        this.render();
-      }, TURN_END_EPHEMERAL_GRACE_MS);
-    } else if (last === "started" && this.turnTimer !== null) {
-      // The next turn started within the 2 s: the timer of the ended turn must not fire into the new one. A live
-      // start drops the ended turn's live state at once. A replayed start does not: the live state was emptied at
-      // the ack, and what the router replays after these events is the new turn's.
-      this.deps.clearTimeout(this.turnTimer);
+  }
+
+  /** Drops what is live of the replies that are over, in `ms`; null: never. */
+  private dropLiveIn(ms: number | null): void {
+    if (this.turnTimer !== null) this.deps.clearTimeout(this.turnTimer);
+    this.turnTimer = null;
+    if (ms === null) return;
+    this.turnTimer = this.deps.setTimeout(() => {
       this.turnTimer = null;
-      if (!replay) this.timeline.endTurn();
-    }
+      if (this.inTurn) this.timeline.dropLeft();
+      else this.timeline.endTurn();
+      this.render();
+    }, ms);
   }
 
   private render(): void {

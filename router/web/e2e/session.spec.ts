@@ -32,6 +32,7 @@ import {
   sessionMenu,
   streamedReply,
   theReplyNeverJumps,
+  theReplyStaysAboveWhatWaited,
   twoTapsOnSend,
   workingStates,
 } from "./session-cases.ts";
@@ -147,6 +148,10 @@ test("live ephemeral text shows while streaming and the canonical message replac
   });
   await expect(page.getByText("Partial answer, now complete.")).toBeVisible();
   await expect(page.getByText("Partial answer", { exact: true })).toHaveCount(0);
+});
+
+test("a reply stays above the message that waited behind it, also before its record is there", async ({ page, mock }) => {
+  await theReplyStaysAboveWhatWaited(page, mock);
 });
 
 test("prompts queue while a turn waits; a queued prompt can be removed", async ({ page, mock }) => {

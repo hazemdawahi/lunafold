@@ -34,6 +34,16 @@ export interface LiveState {
   since: Map<string, number>;
   /** By a canonical message's id, the id its live text had in a terminal: the message keeps its place on the page. */
   names: ReadonlyMap<string, string>;
+  /** The reply has ended: what stands here is as it stays, until its records take its place. */
+  over?: boolean;
+  /** Replies before this one that are over and whose records are not in yet, the oldest first. */
+  left?: LeftReply[];
+}
+
+/** What was live of a reply when the next turn started: it stands above that turn's message, `before` (its event's key). */
+export interface LeftReply {
+  live: LiveState;
+  before: string;
 }
 
 export interface AddResult {
@@ -42,7 +52,7 @@ export interface AddResult {
   changed: boolean;
 }
 
-/** Delay after `turn.ended` before all live (ephemeral) state of the turn is dropped (stream.md §8.6). */
+/** What was live of a reply that has ended goes this long after the first of its records (stream.md §8.6). */
 export const TURN_END_EPHEMERAL_GRACE_MS = 2000;
 
 export class Timeline {
@@ -65,6 +75,8 @@ export class Timeline {
   private endedTerminal = new Set<string>();
   /** Seq of the newest `turn.ended`: a live frame sent before it belongs to a turn that is over. */
   private lastTurnEnd = 0;
+  /** Seq of the newest start or end of a turn. */
+  private lastTurn = 0;
 
   get size(): number {
     return this.bySeq.size;
@@ -81,7 +93,7 @@ export class Timeline {
     this.keys.clear();
     this.canonicalMessages.clear();
     this.ordered = null;
-    this.maxSeq = this.minSeq = this.lastContiguous = this.lastTurnEnd = 0;
+    this.maxSeq = this.minSeq = this.lastContiguous = this.lastTurnEnd = this.lastTurn = 0;
     this.reachedStart = false;
     this.names.clear();
     this.clearLive();
@@ -107,7 +119,12 @@ export class Timeline {
     }
     this.maxSeq = Math.max(this.maxSeq, fresh[fresh.length - 1]!.seq);
     while (this.bySeq.has(this.lastContiguous + 1)) this.lastContiguous++;
-    for (const e of fresh) this.supersedeLive(e);
+    for (const e of fresh) {
+      this.supersedeLive(e);
+      if ((e.type !== "turn.started" && e.type !== "turn.ended") || e.seq < this.lastTurn) continue;
+      this.lastTurn = e.seq;
+      this.live.over = e.type === "turn.ended";
+    }
     this.ordered = null;
     this.version++;
     return { gap: this.maxSeq > this.lastContiguous, changed: true };
@@ -237,26 +254,39 @@ export class Timeline {
 
   /** Canonical events supersede live buffers (stream.md §8.6). */
   private supersedeLive(e: CanonicalEvent): void {
-    if (e.type === "acp.update") {
-      const up = e.data.update as Record<string, unknown>;
-      const variant = up.sessionUpdate;
-      if ((variant === "agent_message_chunk" || variant === "agent_thought_chunk") && typeof up.messageId === "string") {
-        this.live.texts = this.live.texts.filter((t) => !(t.messageId === up.messageId && t.variant === variant));
-        const kind = variant === "agent_thought_chunk" ? "thought" : "message";
-        if (this.live.last?.kind === kind && !this.live.texts.some((t) => t.variant === variant)) this.live.last = null;
-      }
-      if (variant === "plan") this.live.plan = null;
-    }
-    const m = /^tool:(.+?)(:result)?$/.exec(e.eventKey);
-    if (m) {
-      this.live.tools.delete(m[1]!);
-      if (this.live.last?.kind === "tool" && this.live.last.toolCallId === m[1]) this.live.last = null;
-    }
+    supersede(this.live, e);
+    if (!this.live.left) return;
+    for (const { live } of this.live.left) supersede(live, e);
+    this.live.left = this.live.left.filter(({ live }) => holds(live));
   }
 
-  /** Drops all live state of the turn (after `turn.ended` plus the grace period). */
+  /** Drops all live state of the turn, and of those before it (after `turn.ended` plus the grace period). */
   endTurn(): void {
     this.clearLive();
+  }
+
+  /** Words or a tool call of the agent are here that no record has yet. */
+  waitsForRecords(): boolean {
+    const waits = (live: LiveState) => live.tools.size > 0 || live.texts.some((t) => t.variant === "agent_message_chunk");
+    return waits(this.live) || (this.live.left ?? []).some((l) => waits(l.live));
+  }
+
+  /**
+   * The next turn starts, with the event `before`: what is still live of the one that is over stays above its message.
+   * Whether there is any of it, or of a reply before that.
+   */
+  leaveTurn(before: string): boolean {
+    const { left = [], ...live } = this.live;
+    this.clearLive();
+    if (holds(live)) left.push({ live: { ...live, over: true }, before });
+    if (left.length > 0) this.live.left = left;
+    return left.length > 0;
+  }
+
+  /** Drops what is left of the replies before the turn that runs. */
+  dropLeft(): void {
+    delete this.live.left;
+    this.version++;
   }
 
   private apply(e: CanonicalEvent): void {
@@ -279,6 +309,26 @@ export class Timeline {
     this.canonicalMessages.clear();
     const seqs = [...this.bySeq.keys()].sort((a, b) => a - b);
     for (const s of seqs) this.apply(this.bySeq.get(s)!);
+  }
+}
+
+const holds = (live: LiveState): boolean => live.texts.length > 0 || live.tools.size > 0 || live.plan !== null;
+
+function supersede(live: LiveState, e: CanonicalEvent): void {
+  if (e.type === "acp.update") {
+    const up = e.data.update as Record<string, unknown>;
+    const variant = up.sessionUpdate;
+    if ((variant === "agent_message_chunk" || variant === "agent_thought_chunk") && typeof up.messageId === "string") {
+      live.texts = live.texts.filter((t) => !(t.messageId === up.messageId && t.variant === variant));
+      const kind = variant === "agent_thought_chunk" ? "thought" : "message";
+      if (live.last?.kind === kind && !live.texts.some((t) => t.variant === variant)) live.last = null;
+    }
+    if (variant === "plan") live.plan = null;
+  }
+  const m = /^tool:(.+?)(:result)?$/.exec(e.eventKey);
+  if (m) {
+    live.tools.delete(m[1]!);
+    if (live.last?.kind === "tool" && live.last.toolCallId === m[1]) live.last = null;
   }
 }
 

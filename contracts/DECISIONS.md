@@ -4365,3 +4365,21 @@ permissions, and its changelog up to the version that the server image pins.
   https://code.claude.com/docs/en/settings ("When edits take effect");
   https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md (1.0.90, 2.1.98, 2.1.334, 2.1.341); state.md §6,
   §13.6, §13.7, §14.6; app/internal/runtime/engine/turns.go `runTurn`, create.go.
+
+## 93. The order of a conversation on the page (2026-12-23)
+
+Inputs: the video of an end to end run with the real page, hub, daemon and runner; docs/integration/REPORT.md, which
+named the fault first.
+
+- **D-916 A reply stays above the message that came after it, before and after its records are there.** The page puts a
+  record of the transcript at the time at which the agent wrote it, among the starts and ends of turns that the same
+  device sent. What it showed live of a reply that has ended stays until the records come, for at most
+  `webRecordsWaitMs`, and above the next message when that one starts first. Why: a device sends `turn.ended` at once and
+  the records about a second later, since it reads them from the agent's file. A message that waits in the queue starts
+  in the moment the reply ends. Then the reply vanished from the page and came back below the next message, as if it
+  answered that one, and it stood there for good. The time is the record's own (§8.2), and only events of one device are
+  compared, since the clocks of two machines differ. Cost: a live text that no record ever names stays up to 30 s
+  instead of 2; a record whose device has set its clock back in between stands where it came. A device that sent a turn's
+  records before its end would need none of this for new turns; the hub's older events would. Source: stream.md §8.2,
+  §8.5, §8.6; router/web/src/state/chatView.ts `inOrder`, timeline.ts `leaveTurn`, sessionController.ts
+  `turnBoundaries`.

@@ -427,6 +427,7 @@ export const DEFAULTS = {
   webLastLookMaxAgeMs: 604800000,
   webLastLookSessionsMax: 60,
   webLastLookWriteAfterMs: 2000,
+  webRecordsWaitMs: 30000,
   webShellFallbackMs: 300,
   webSlowAfterMs: 2000,
   webOfflineAfterMs: 8000,

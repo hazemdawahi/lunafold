@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import detailExample from "../../../contracts/examples/stream/SessionDetail.json";
-import type { CanonicalEvent, EventsPage, RouterToViewerMsg, SessionDetail } from "../src/contract.ts";
+import { D, type CanonicalEvent, type EventsPage, type RouterToViewerMsg, type SessionDetail } from "../src/contract.ts";
 import { ApiError } from "../src/api/errors.ts";
 import type { SessionSubscription } from "../src/api/viewer.ts";
 import { isCanonicalEvent, SessionController, type SessionDeps } from "../src/state/sessionController.ts";
 import { TURN_END_EPHEMERAL_GRACE_MS } from "../src/state/timeline.ts";
-import { agentChunk, chunkEph, turnEnded, turnStarted } from "./helpers/events.ts";
+import { agentChunk, chunkEph, eph, turnEnded, turnStarted } from "./helpers/events.ts";
 import { FakeTimers, flush } from "./helpers/timers.ts";
 
 // One open session over HTTP pages and the viewer socket (stream.md §6, §8.8, §9; files-api.md §10.4).
@@ -330,22 +330,73 @@ describe("SessionController", () => {
     expect(liveTexts(h)).toEqual(["Working on it"]);
   });
 
-  it("drops live state 2 s after turn.ended, or at once when the next turn starts", async () => {
-    const h = harness({ pages: [page([turnStarted(1, "t1", "viewer", [{ type: "text", text: "go" }], "p1")], false)] });
-    await h.ctrl.start();
-    h.ack({ lastSeq: 1 });
-    h.send({ v: 1, type: "session.ephemeral", ts: 1, sessionId: SID, afterSeq: 1, events: [chunkEph(1, "mx", "partial")] });
-    h.send(eventsMsg([turnEnded(2, "t1")]));
-    h.timers.advance(TURN_END_EPHEMERAL_GRACE_MS - 1);
-    expect(h.ctrl.timeline.getLive().texts).toHaveLength(1);
-    h.timers.advance(1);
-    expect(h.ctrl.timeline.getLive().texts).toHaveLength(0);
+  describe("a reply that has ended before its records are there (stream.md §8.6)", () => {
+    const at = (e: CanonicalEvent, ts: number): CanonicalEvent => ({ ...e, ts });
+    /** The chat in one line: a message of the owner as "> text", one of the agent as its text. */
+    const lines = (h: Harness) =>
+      h.ctrl.store.get().blocks.flatMap((b) => {
+        if (b.kind === "user") return [`> ${(b.blocks[0] as { text: string }).text}`];
+        return b.kind === "assistant" ? [b.parts.map((p) => (p.thought ? `(${(p.block as { text: string }).text})` : (p.block as { text: string }).text)).join("") + (b.live ? " …" : "")] : [];
+      });
+    /** `go` was asked and answered with `One.`, live: the reply has ended, and no record of it is there. */
+    const answered = async () => {
+      const h = harness({ pages: [page([at(turnStarted(1, "t1", "viewer", [{ type: "text", text: "go" }], "p1"), 1000)], false)] });
+      await h.ctrl.start();
+      h.ack({ lastSeq: 1 });
+      liveFrame(h, chunkEph(1, "m1", "One."));
+      expect(lines(h)).toEqual(["> go", "One. …"]);
+      h.send(eventsMsg([at(turnEnded(2, "t1"), 2000)]));
+      return h;
+    };
+    const record = (seq: number) => at(agentChunk(seq, "m1", 0, "One."), 1900);
 
-    h.send({ v: 1, type: "session.ephemeral", ts: 1, sessionId: SID, afterSeq: 2, events: [chunkEph(2, "my", "more")] });
-    h.send(eventsMsg([turnEnded(3, "t2")]));
-    h.send(eventsMsg([turnStarted(4, "t3", "viewer", [{ type: "text", text: "next" }], "p3")]));
-    expect(h.ctrl.timeline.getLive().texts).toHaveLength(0);
-    expect(h.timers.pending).toBe(0);
+    it("stays until they come, and what they do not hold goes 2 s later", async () => {
+      const h = await answered();
+      h.timers.advance(D.webRecordsWaitMs - 1);
+      expect(lines(h)).toEqual(["> go", "One."]);
+      liveFrame(h, chunkEph(2, "m0", "Never recorded."));
+      h.send(eventsMsg([record(3)]));
+      expect(lines(h)).toEqual(["> go", "One.", "Never recorded."]);
+      h.timers.advance(TURN_END_EPHEMERAL_GRACE_MS);
+      expect(lines(h)).toEqual(["> go", "One."]);
+      expect(h.timers.pending).toBe(0);
+    });
+
+    it("goes 30 s after its end when they do not come, and after 2 s when only a thought is left", async () => {
+      const h = await answered();
+      h.timers.advance(D.webRecordsWaitMs);
+      expect(lines(h)).toEqual(["> go"]);
+      h.send(eventsMsg([at(turnStarted(3, "t2", "viewer", [{ type: "text", text: "next" }], "p2"), 40_000)]));
+      liveFrame(h, eph(2, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Hm" }, messageId: "m2" }));
+      h.send(eventsMsg([at(turnEnded(4, "t2"), 41_000)]));
+      expect(lines(h)).toEqual(["> go", "> next", "(Hm)"]);
+      h.timers.advance(TURN_END_EPHEMERAL_GRACE_MS);
+      expect(lines(h)).toEqual(["> go", "> next"]);
+    });
+
+    it("stands above a message that waited and starts at once, first as it was written and then as its records", async () => {
+      const h = await answered();
+      h.send(eventsMsg([at(turnStarted(3, "t2", "viewer", [{ type: "text", text: "next" }], "p2"), 2001)]));
+      expect(lines(h)).toEqual(["> go", "One.", "> next"]);
+      liveFrame(h, chunkEph(2, "m2", "Two"));
+      expect(lines(h)).toEqual(["> go", "One.", "> next", "Two …"]);
+      // The records of the first reply: one message comes, and one that was never shown.
+      h.send(eventsMsg([record(4), at(agentChunk(5, "m1b", 0, "And more."), 1950)]));
+      expect(lines(h)).toEqual(["> go", "One.", "And more.", "> next", "Two …"]);
+      h.timers.advance(TURN_END_EPHEMERAL_GRACE_MS);
+      expect(liveTexts(h)).toEqual(["Two"]);
+      h.send(eventsMsg([at(turnEnded(6, "t2"), 9000), at(agentChunk(7, "m2", 0, "Two."), 8000)]));
+      expect(lines(h)).toEqual(["> go", "One.", "And more.", "> next", "Two."]);
+    });
+
+    it("does not take the live words of the turn that runs along when it goes", async () => {
+      const h = await answered();
+      h.send(eventsMsg([at(turnStarted(3, "t2", "viewer", [{ type: "text", text: "next" }], "p2"), 2001)]));
+      liveFrame(h, chunkEph(2, "m2", "Two"));
+      h.timers.advance(D.webRecordsWaitMs);
+      expect(lines(h)).toEqual(["> go", "> next", "Two …"]);
+      expect(h.timers.pending).toBe(0);
+    });
   });
 
   it("updates the detail from session.changed for this session only", async () => {

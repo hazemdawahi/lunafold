@@ -217,6 +217,7 @@ const (
 	WebLastLookMaxAgeMs       = 604800000
 	WebLastLookSessionsMax    = 60
 	WebLastLookWriteAfterMs   = 2000
+	WebRecordsWaitMs          = 30000
 	WebShellFallbackMs        = 300
 	WebSlowAfterMs            = 2000
 	WebOfflineAfterMs         = 8000
@@ -662,6 +663,7 @@ var Defaults = map[string]any{
 	"webLastLookMaxAgeMs":       int64(WebLastLookMaxAgeMs),
 	"webLastLookSessionsMax":    int64(WebLastLookSessionsMax),
 	"webLastLookWriteAfterMs":   int64(WebLastLookWriteAfterMs),
+	"webRecordsWaitMs":          int64(WebRecordsWaitMs),
 	"webShellFallbackMs":        int64(WebShellFallbackMs),
 	"webSlowAfterMs":            int64(WebSlowAfterMs),
 	"webOfflineAfterMs":         int64(WebOfflineAfterMs),
