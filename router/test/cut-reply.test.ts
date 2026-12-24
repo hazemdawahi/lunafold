@@ -1020,6 +1020,8 @@ describe("the brake (modes.md §5.2 item 8, D-606)", () => {
 
   it("1,000 give-backs in a row: no more than one grant a minute, and a handful of rows for each", { timeout: 240_000 }, async () => {
     const { p, id } = await onServer();
+    await stepUp(bed.web);
+    await ok(call("PATCH", "/v1/settings", web(), { machineDailyRunMaxS: 0 })); // these are 17 hours, and a rented server's day ends after 12
     const before = await rows();
     const { grants, at } = await bounces(p, id, Infinity, 1000);
     const written = (await rows()) - before;
