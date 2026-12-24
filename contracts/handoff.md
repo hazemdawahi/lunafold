@@ -256,10 +256,10 @@ switches internally (stops its ACP agent for S before the TUI starts).
 
 1. A continuation is **needed** when a turn was cut: release with a cut turn, revoke `now` while busy, lease expiry
    while the last reported state was `running` or `awaiting_permission`. A prompt whose `turn.started` is not out yet,
-   since it waits for a server's setup, the agent, a picture or the look of rule 7, is no turn to go on with: the router
-   still has it in its queue. A release then says `needed: false` and no `turn.ended` goes out, and the next holder runs
-   the prompt. `turnState: unknown` (no hooks, no report) → the new holder decides from the transcript tail (agents.md
-   §3.4): ended turn → not needed.
+   since it waits for a server's setup, the agent, a picture, the connection or the look of rule 7, is no turn to go on
+   with: the router still has it in its queue. A release then says `needed: false` and no `turn.ended` goes out, and the
+   next holder runs the prompt. `turnState: unknown` (no hooks, no report) → the new holder decides from the transcript
+   tail (agents.md §3.4): ended turn → not needed.
 2. ACP holders start every agent with `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1` (and `CLAUDE_CODE_RESUME_SHOWS_CUT_OFF_CALLS=1`).
    After `session/resume` returns, if the agent starts producing a turn without a prompt within `continuationDetectMs`
    (a `session/update` with `agent_message_chunk`, `agent_thought_chunk` or `tool_call`), that is the continuation: the

@@ -51,7 +51,8 @@ type session struct {
 	snapshot   contract.SessionSnapshot
 	state      contract.HolderState
 	grantCont  *contract.Continuation
-	grantTrust *contract.TrustGrant // lease.granted's trust: the router's records of the folder (nil: none)
+	crashCont  *contract.Continuation // a reply whose agent crashed, until it goes on here or a prompt runs
+	grantTrust *contract.TrustGrant   // lease.granted's trust: the router's records of the folder (nil: none)
 	fenceCut   *contract.Continuation
 	touched    []string
 	lastUsage  json.RawMessage
@@ -129,8 +130,8 @@ type turn struct {
 	source   string
 	done     chan struct{}
 	cut      atomic.Bool
-	// begun: its turn.started is out, or it goes on with a reply that was cut. A prompt that was cut before is still in the
-	// router's queue: nothing is there to go on with (handoff.md §11 rule 1). Guarded by session.mu, as the cut is set.
+	// begun: the router took its turn.started, or it goes on with a reply that was cut. A prompt that was cut before is still
+	// in the router's queue: nothing is there to go on with (handoff.md §11 rule 1). Guarded by session.mu.
 	begun    bool
 	timedOut atomic.Bool
 	// cancelled: session/cancel went to the agent for this turn (session.cancel or the turn limit).
@@ -165,6 +166,13 @@ func (s *session) currentEpoch() int64 {
 // restsLocked reports whether the session is ready and no reply runs, starts again or may go on by itself; s.mu is held.
 func (s *session) restsLocked() bool {
 	return s.phase == phaseReady && s.turn == nil && s.detect == nil && !s.replacing
+}
+
+// goesOnLocked reports whether the session came with a cut reply that did not go on yet. No session.state goes out until then:
+// the first one ends that wait at the router (modes.md §5.2 item 5), which would send the next prompt in the reply's place.
+// s.mu is held.
+func (s *session) goesOnLocked() bool {
+	return !s.stateSent && s.grantCont != nil && s.grantCont.Needed
 }
 
 // finish ends the session locally (after release or loss). A delivered prompt whose transcript copy is not at the router
@@ -580,7 +588,7 @@ func (s *session) update(u contract.AcpSessionUpdate, modeKey string) {
 			}
 		}
 	}
-	idle := s.turn == nil && s.phase == phaseReady
+	idle := s.turn == nil && s.phase == phaseReady && !s.goesOnLocked()
 	s.mu.Unlock()
 	s.e.d.Events.Ephemeral(s.id, epoch, []contract.EphemeralEvent{{TS: now.UnixMilli(), Update: u}})
 	if h.SessionUpdate == "current_mode_update" {
@@ -702,11 +710,11 @@ func (s *session) sendState() {
 	}
 }
 
-// setState sets what sendState reports next. The idle of a turn that ended does not replace the state of
-// a prompt that came meanwhile and runs.
+// setState sets what sendState reports next. The idle of a turn that ended does not replace the state of a prompt that came
+// meanwhile and runs, nor the start of a reply that of a question which its agent asked already.
 func (s *session) setState(st contract.HolderState) {
 	s.mu.Lock()
-	if st != contract.HolderIdle || s.turn == nil {
+	if st == contract.HolderIdle && s.turn == nil || st == contract.HolderRunning && len(s.inputs) == 0 {
 		s.state = st
 	}
 	s.mu.Unlock()

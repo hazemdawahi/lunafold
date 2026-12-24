@@ -108,7 +108,7 @@ func (s *session) deliver(p contract.QueuedPrompt, source string) (*wsclient.Def
 	s.started[p.PromptID] = true
 	pid := p.PromptID
 	t := &turn{id: contract.NewID(contract.IDPrefixTurn, s.e.now()), promptID: &pid, source: source, done: make(chan struct{})}
-	s.turn = t
+	s.turn, s.crashCont = t, nil
 	s.unprompted = false
 	s.touched = nil
 	s.lastUsage = nil
@@ -126,14 +126,13 @@ func (s *session) deliver(p contract.QueuedPrompt, source string) (*wsclient.Def
 			s.runTurn(t, p.Content, func(err error) { d.Resolve(nil, err) }, nil)
 			return
 		}
-		if !s.begins(t) { // it goes back to the queue, and the next holder looks for it in the transcript again
+		// CR-3: the prompt reached the transcript in an earlier epoch: announce it so the router
+		// drops it, and treat the rest as a continuation instead of sending it again.
+		if !s.announce(t, p.Content) { // it goes back to the queue, and the next holder looks for it in the transcript again
 			d.Resolve(nil, contract.NewError(contract.CodeInvalidState, "the session is leaving this device"))
 			s.endTurn(t, "", nil)
 			return
 		}
-		// CR-3: the prompt reached the transcript in an earlier epoch: announce it so the router
-		// drops it, and treat the rest as a continuation instead of sending it again.
-		_ = s.e.emit(s.ctx, s.id, epoch, s.e.event(contract.TurnStartEventKey(t.id), &contract.TurnStartedData{TurnID: t.id, PromptID: &pid, Source: source, Prompt: p.Content}))
 		d.Resolve(nil, nil)
 		if !cut {
 			s.endTurn(t, string(contract.TurnEndEndTurn), nil) // its turn ended: nothing to continue (§11 rule 1)
@@ -158,7 +157,7 @@ func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, writte
 		}
 		// Before turn.started, for a picture can take a while to come: a cut until then leaves the prompt in the queue.
 		blocks, noImage = s.e.inlineImages(ctx, content)
-		if !s.begins(t) {
+		if t.cut.Load() {
 			// The session leaves, and nothing said that this reply began: the prompt is another holder's.
 			err = contract.NewError(contract.CodeInvalidState, "the session is leaving this device")
 		}
@@ -179,27 +178,24 @@ func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, writte
 		return // else what ended the lease ends the session
 	}
 	s.mu.Lock()
-	epoch := s.epoch
 	s.state = contract.HolderRunning
 	s.mu.Unlock()
-	if !announced {
-		_ = s.e.emit(ctx, s.id, epoch, s.e.event(contract.TurnStartEventKey(t.id), &contract.TurnStartedData{TurnID: t.id, PromptID: t.promptID, Source: t.source, Prompt: content}))
-		if t.promptID != nil {
-			s.e.d.Events.SetTurnPrompt(s.id, *t.promptID, promptText(content))
-		}
-	}
+	runs := announced || s.announce(t, content)
 	go s.sendState()
+	if !runs || t.cut.Load() {
+		// turn.started waited for the connection, and the lease went meanwhile: the prompt is another holder's.
+		written(contract.NewError(contract.CodeInvalidState, "the session is leaving this device"))
+		s.endTurn(t, "", nil)
+		return
+	}
 	if noImage != nil {
 		// The prompt was taken (turn.started is out); the turn fails with the reason.
 		written(nil)
 		s.endTurn(t, "", noImage)
 		return
 	}
-	if t.cut.Load() {
-		// turn.started waited for the connection, and the lease went meanwhile: the prompt is another holder's.
-		written(contract.NewError(contract.CodeInvalidState, "the session is leaving this device"))
-		s.endTurn(t, "", nil)
-		return
+	if !announced && t.promptID != nil {
+		s.e.d.Events.SetTurnPrompt(s.id, *t.promptID, promptText(content)) // the agent gets it now: a copy comes
 	}
 	stopTimer := s.turnLimit(t, ap)
 	t.began = s.e.now()
@@ -208,15 +204,25 @@ func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, writte
 	s.endTurn(t, stop, err)
 }
 
-// begins is false for a turn that was cut. Else its turn.started goes out now, and a cut from here on is one to go on with.
-func (s *session) begins(t *turn) bool {
+// announce tells the router that t began, which takes its prompt out of the queue. It is false when the session was on its
+// way off this device by then: the prompt is another holder's. A turn that the router knows of, or that runs here, is one to
+// go on with once it is cut. One whose turn.started waited for the connection until the lease went is not.
+func (s *session) announce(t *turn, prompt []contract.PromptContentBlock) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	epoch := s.epoch
+	s.mu.Unlock()
 	if t.cut.Load() {
 		return false
 	}
-	t.begun = true
-	return true
+	err := s.e.emit(s.ctx, s.id, epoch, s.e.event(contract.TurnStartEventKey(t.id), &contract.TurnStartedData{TurnID: t.id, PromptID: t.promptID, Source: t.source, Prompt: prompt}))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if contract.IsCode(err, contract.CodeNotLeaseHolder) {
+		t.cut.Store(true) // the lease went, and stopDriving may come a moment later
+	}
+	cut := t.cut.Load()
+	t.begun = err == nil || !cut
+	return !cut
 }
 
 // turnLimit cancels cloud turns longer than turnMaxDurationS (modes.md §11).
@@ -444,17 +450,16 @@ func (s *session) authFailed(t *turn, err error) {
 
 // crashed restarts the agent mid-turn and continues (CR-24, continuation agent_restarted).
 func (s *session) crashed(t *turn) {
+	me, cut, tid := s.e.deviceID(), s.e.now().UnixMilli(), t.id
+	cont := contract.Continuation{Needed: true, Reason: contract.ContinuationAgentRestarted, TurnState: contract.TurnMidTurn, TurnID: &tid, CutAt: &cut, FromDeviceID: &me}
 	s.mu.Lock()
 	s.restarts++
 	n := s.restarts
 	epoch := s.epoch
+	s.crashCont = &cont
 	s.mu.Unlock()
 	b := contract.NewError(contract.CodeAgentCrashed, "the agent process ended during the turn").Body()
 	_ = s.e.emit(s.ctx, s.id, epoch, s.e.event(contract.TurnEndEventKey(t.id), &contract.TurnEndedData{TurnID: t.id, StopReason: contract.TurnEndError, Error: &b}))
-	me := s.e.deviceID()
-	cut := s.e.now().UnixMilli()
-	tid := t.id
-	cont := contract.Continuation{Needed: true, Reason: contract.ContinuationAgentRestarted, TurnState: contract.TurnMidTurn, TurnID: &tid, CutAt: &cut, FromDeviceID: &me}
 	if n > maxCrashRestarts {
 		s.e.sessionError(s.ctx, s.id, epoch, contract.NewError(contract.CodeAgentCrashed, "the agent keeps crashing"))
 		go s.releaseWith(cont, 0, false)
@@ -922,7 +927,7 @@ func (s *session) awaitBuiltIn() (detected, ok bool) {
 // continuationLocked makes a new continuation turn the session's turn; s.mu is held.
 func (s *session) continuationLocked() *turn {
 	t := &turn{id: contract.NewID(contract.IDPrefixTurn, s.e.now()), source: "continuation", begun: true, done: make(chan struct{})}
-	s.turn = t
+	s.turn, s.crashCont = t, nil
 	s.stopIdleLocked()
 	return t
 }

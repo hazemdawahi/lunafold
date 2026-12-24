@@ -277,34 +277,33 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 	inputs := s.openInputsLocked()
 	epoch, spaceID := s.epoch, s.spaceID
 	touched := append([]string(nil), s.touched...)
-	granted, stateSent, grantedFrom := s.grantCont, s.stateSent, s.resumeFrom
-	cutTurn := t != nil && cut
-	begun := cutTurn && t.begun
+	granted, stateSent, grantedFrom, crashed := s.grantCont, s.stateSent, s.resumeFrom, s.crashCont
+	cutTurn, cutAt := t != nil && cut, start.UnixMilli()
 	if cutTurn {
 		t.cut.Store(true)
 	}
 	s.mu.Unlock()
+	// A turn that is cut while its turn.started is on its way says only at its end whether the router knows of it.
+	begun := func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return cutTurn && t.begun
+	}
 	s.takesWork() // a question waiting for the start ends
 	me := e.deviceID()
 	cont := base
 	if !stateSent && granted != nil && granted.Needed {
 		// The continuation was never consumed (modes.md §5.2 item 8): hand it on unchanged.
 		cont = *granted
+	} else if crashed != nil {
+		cont = *crashed // the reply was about to go on here, under a new agent
+		cont.Reason = base.Reason
 	}
 	if wasAcquiring && fixedFrom == nil {
 		fixedFrom = &grantedFrom
 	}
 	if cont.FromDeviceID == nil {
 		cont.FromDeviceID = &me
-	}
-	if begun {
-		ts := contract.TurnMidTurn
-		if len(inputs) > 0 {
-			ts = contract.TurnAwaitingPermission
-		}
-		cutAt := e.now().UnixMilli()
-		tid := t.id
-		cont = contract.Continuation{Needed: true, Reason: base.Reason, TurnState: ts, TurnID: &tid, CutAt: &cutAt, FromDeviceID: &me}
 	}
 	bg := context.WithoutCancel(s.ctx)
 	var flushDeadline time.Time
@@ -322,7 +321,7 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 			}
 			s.waitTurn(t, inputs, ap, e.d.Timing.AcpCancelWait)
 		}
-		if begun {
+		if begun() {
 			ctx, cancel := withDeadline(flushDeadline)
 			_ = e.emit(ctx, s.id, epoch, e.event(contract.TurnEndEventKey(t.id), &contract.TurnEndedData{TurnID: t.id, StopReason: contract.TurnEndHandoff}))
 			cancel()
@@ -366,6 +365,14 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 		half.Stop()
 	} else {
 		<-stopDone
+	}
+	if begun() {
+		ts := contract.TurnMidTurn
+		if len(inputs) > 0 {
+			ts = contract.TurnAwaitingPermission
+		}
+		tid := t.id
+		cont = contract.Continuation{Needed: true, Reason: base.Reason, TurnState: ts, TurnID: &tid, CutAt: &cutAt, FromDeviceID: &me}
 	}
 	// R4 (2)+(3): resume set, transcript tail and its canonical events.
 	var flush contract.FlushResult
@@ -586,6 +593,11 @@ func (s *session) stopDriving(fenced bool) {
 		return
 	}
 	t, ap := s.turn, s.agent
+	if fenced && s.crashCont != nil {
+		c := *s.crashCont
+		c.Reason = contract.ContinuationSelfFence
+		s.fenceCut = &c
+	}
 	if t != nil {
 		t.cut.Store(true)
 		if fenced && t.begun {

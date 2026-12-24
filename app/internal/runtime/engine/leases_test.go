@@ -362,12 +362,14 @@ func TestAPromptThatWaitsForItsCopyOverALostLease(t *testing.T) {
 	const words = "fake:sleep 600000"
 	for _, tc := range []struct {
 		name     string
+		early    bool  // the network goes with the answer to its turn.started: the agent never gets it
 		listed   bool  // the welcome still lists the fenced lease, so this device releases it
 		flushErr error // of that release
 		last     string
 		want     string
 	}{
 		{name: "lost, goes on here", last: devID, want: "prm_1"},
+		{name: "lost before the agent had it, goes on here", early: true, last: devID},
 		{name: "lost, another device had it", last: "dev_machine"},
 		{name: "released, its last lines did not go up", listed: true, flushErr: contract.NewError(contract.CodeUnavailable, "no network"), last: devID, want: "prm_1"},
 		{name: "released with all of it", listed: true, last: devID},
@@ -375,10 +377,35 @@ func TestAPromptThatWaitsForItsCopyOverALostLease(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
 			h.ready(sidA, 2)
-			h.mustPrompt(sidA, 2, "prm_1", words)
+			sent, answer := make(chan struct{}), make(chan struct{})
+			if tc.early {
+				h.on(contract.TypeSessionEvents, func(m contract.Message) (any, error) {
+					if m.(*contract.SessionEventsMsg).Events[0].Type != contract.EventTurnStarted {
+						return nil, nil
+					}
+					close(sent)
+					<-answer
+					return nil, contract.NewError(contract.CodeUnavailable, "the connection closed")
+				})
+				d, err := h.prompt(sidA, 2, "prm_1", words)
+				if err != nil {
+					t.Fatal(err)
+				}
+				<-sent
+				defer func() {
+					ctx, cancel := context.WithTimeout(context.Background(), waitMax)
+					defer cancel()
+					if _, err := d.Wait(ctx); !contract.IsCode(err, contract.CodeInvalidState) || h.received(0, "session/prompt") != 0 {
+						t.Errorf("the prompt was answered with %v, the agent got %d", err, h.received(0, "session/prompt"))
+					}
+				}()
+			} else {
+				h.mustPrompt(sidA, 2, "prm_1", words)
+			}
 			h.r.SetState(contract.ConnDisconnected)
 			h.e.OnDisconnect()
 			h.leases.Fence(sidA)
+			close(answer)
 			h.agent.Err["FlushSession"] = tc.flushErr
 			h.r.SetState(contract.ConnReady)
 			w := contract.DeviceWelcomeMsg{ServerTime: h.clk.Now().UnixMilli()}

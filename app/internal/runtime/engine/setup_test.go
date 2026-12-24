@@ -116,9 +116,12 @@ func TestAPromptThatWaitsForTheSetupIsNoReplyToGoOnWith(t *testing.T) {
 	pick := func(h *harness) {
 		h.mustAck(&contract.LeaseRevokeMsg{SessionID: sidA, Epoch: 2, Reason: contract.RevokeOwner, When: "now", DeadlineMs: &deadline})
 	}
-	fence := func(h *harness) {
+	away := func(h *harness) {
 		h.r.SetState(contract.ConnDisconnected)
 		h.e.OnDisconnect()
+	}
+	fence := func(h *harness) {
+		away(h)
 		h.leases.Fence(sidA)
 	}
 	granted := contract.Continuation{Needed: true, Reason: contract.ContinuationSleep, TurnState: contract.TurnMidTurn, PendingPaths: []string{"a.txt"}}
@@ -126,11 +129,13 @@ func TestAPromptThatWaitsForTheSetupIsNoReplyToGoOnWith(t *testing.T) {
 		name    string
 		cut     func(*harness)
 		fenced  bool
+		waits   bool // the setup comes while there is no connection, so its turn.started waits for one
 		granted *contract.Continuation
 		reason  contract.ContinuationReason
 	}{
 		{name: "a pick", cut: pick, reason: contract.ContinuationOwner},
 		{name: "a lost connection", cut: fence, fenced: true, reason: contract.ContinuationSelfFence},
+		{name: "a lost connection, and the setup came", cut: fence, fenced: true, waits: true, reason: contract.ContinuationSelfFence},
 		{name: "a pick before a cut reply went on", cut: pick, granted: &granted, reason: contract.ContinuationOwner},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -153,9 +158,21 @@ func TestAPromptThatWaitsForTheSetupIsNoReplyToGoOnWith(t *testing.T) {
 				h.advanceUntil("the setup", 100*time.Millisecond, 30*time.Second, func() bool { return len(held.began) > 0 })
 			}
 			held.wait(t)
+			if tc.waits {
+				away(h)
+				close(held.gate)
+				h.waitFor("the start of the reply", func([]contract.Message) bool {
+					s := h.e.session(sidA)
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					return s.state == contract.HolderRunning
+				})
+			}
 			tc.cut(h)
 			h.waitFor("the cut", func([]contract.Message) bool { return h.received(0, "session/cancel") == 1 })
-			close(held.gate)
+			if !tc.waits {
+				close(held.gate)
+			}
 			if refused != nil {
 				if err := refused(); !contract.IsCode(err, contract.CodeInvalidState) {
 					t.Fatalf("the prompt was answered with %v", err)
@@ -274,6 +291,33 @@ func TestAPickWhileAPromptWaitsForItsPicture(t *testing.T) {
 	}
 	if n := len(h.eventsOf(sidA, contract.EventTurnStarted)); n != 0 || h.received(0, "session/prompt") != 0 {
 		t.Fatalf("%d turn.started events, %d prompts to the agent", n, h.received(0, "session/prompt"))
+	}
+}
+
+// The start of a reply can be on its way to the router as the pick comes. The router takes the prompt out of its queue with it,
+// so the release says that a reply was cut: only the answer tells.
+func TestAPickWhileTheStartOfAReplyIsOnItsWay(t *testing.T) {
+	h := newHarness(t)
+	h.ready(sidA, 2)
+	sent, answer := make(chan struct{}), make(chan struct{})
+	h.on(contract.TypeSessionEvents, func(m contract.Message) (any, error) {
+		if m.(*contract.SessionEventsMsg).Events[0].Type == contract.EventTurnStarted {
+			close(sent)
+			<-answer
+		}
+		return nil, nil
+	})
+	if _, err := h.prompt(sidA, 2, "prm_1", "fake:echo hello"); err != nil {
+		t.Fatal(err)
+	}
+	<-sent
+	deadline := int64(30000)
+	h.mustAck(&contract.LeaseRevokeMsg{SessionID: sidA, Epoch: 2, Reason: contract.RevokeOwner, When: "now", DeadlineMs: &deadline})
+	h.waitFor("the cut", func([]contract.Message) bool { return h.received(0, "session/cancel") == 1 })
+	close(answer)
+	c := h.waitRelease(sidA).Continuation
+	if ended := lastOf[*contract.TurnEndedData](t, h, sidA, contract.EventTurnEnded); !c.Needed || c.TurnID == nil || *c.TurnID != ended.TurnID || ended.StopReason != contract.TurnEndHandoff {
+		t.Fatalf("the release says %+v after %+v", c, ended)
 	}
 }
 

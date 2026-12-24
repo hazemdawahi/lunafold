@@ -193,6 +193,44 @@ func TestContinuationPromptAfterDetectWindow(t *testing.T) {
 	h.waitState(sidA, contract.HolderIdle)
 }
 
+// What an agent tells of itself right after its start, its commands or its title, is no sign that the session rests: a cut
+// reply is about to go on. The first session.state ends that wait at the router, which would send the next prompt of the queue
+// in its place (modes.md §5.2 item 5), and a session that he picks away now would forget the reply.
+func TestTheAgentsCommandsComeBeforeACutReplyGoesOn(t *testing.T) {
+	cut := contract.Continuation{Needed: true, Reason: contract.ContinuationOwner, TurnState: contract.TurnMidTurn, PendingPaths: []string{"a.txt"}}
+	start := func(t *testing.T) *harness {
+		h := newHarness(t)
+		h.grant(sidA, 3, withContinuation(cut))
+		h.waitFor("resume", func([]contract.Message) bool { return h.spawns() == 1 && h.received(0, "session/resume") == 1 })
+		settle()
+		line := `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sidA + `","update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"deploy","description":"Deploys"}]}}}` + "\n"
+		if _, err := h.proc(0).AgentOut().Write([]byte(line)); err != nil {
+			t.Fatal(err)
+		}
+		settle()
+		if st := h.states(sidA); len(st) != 0 {
+			t.Errorf("the session says %s before the reply goes on", st[0].State)
+		}
+		return h
+	}
+	t.Run("it goes on", func(t *testing.T) {
+		h := start(t)
+		h.advanceUntil("turn.started", 250*time.Millisecond, 6*time.Second, func() bool { return len(h.eventsOf(sidA, contract.EventTurnStarted)) > 0 })
+		h.waitState(sidA, contract.HolderIdle)
+		if cmds, ok := h.states(sidA)[0].Snapshot.AvailableCommands.Get(); !ok || len(cmds) != 1 {
+			t.Fatalf("the first state has the commands %v", cmds)
+		}
+	})
+	t.Run("he picks another device", func(t *testing.T) {
+		h := start(t)
+		deadline := int64(30000)
+		h.mustAck(&contract.LeaseRevokeMsg{SessionID: sidA, Epoch: 3, Reason: contract.RevokeOwner, When: "now", DeadlineMs: &deadline})
+		if c := h.waitRelease(sidA).Continuation; !c.Needed || c.TurnState != contract.TurnMidTurn || !slices.Equal(c.PendingPaths, cut.PendingPaths) {
+			t.Fatalf("the release says %+v", c)
+		}
+	})
+}
+
 // A6: an agent that continues by itself within continuationDetectMs gets no prompt.
 func TestBuiltInContinuationDetected(t *testing.T) {
 	h := newHarness(t)
@@ -217,6 +255,43 @@ func TestBuiltInContinuationDetected(t *testing.T) {
 	}
 	if h.received(0, "session/prompt") != 0 {
 		t.Fatal("a prompt was sent although the agent continued by itself")
+	}
+}
+
+// An agent that goes on by itself can ask at once: the cut reply waited for a permission when he picked this device. The
+// question can come before the router answered turn.started, and the session still waits for him then.
+func TestAReplyThatGoesOnWithAQuestion(t *testing.T) {
+	h := newHarness(t)
+	h.grant(sidA, 3, withContinuation(contract.Continuation{Needed: true, Reason: contract.ContinuationOwner, TurnState: contract.TurnAwaitingPermission}))
+	h.waitFor("resume", func([]contract.Message) bool { return h.spawns() == 1 && h.received(0, "session/resume") == 1 })
+	settle()
+	sent, answer := make(chan struct{}), make(chan struct{})
+	h.on(contract.TypeSessionEvents, func(m contract.Message) (any, error) {
+		if m.(*contract.SessionEventsMsg).Events[0].Type == contract.EventTurnStarted {
+			close(sent)
+			<-answer
+		}
+		return nil, nil
+	})
+	call := `{"toolCallId":"tc_1","title":"rm -rf build","kind":"execute"}`
+	for _, line := range []string{
+		`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sidA + `","update":{"sessionUpdate":"tool_call",` + call[1:] + `}}`,
+		`{"jsonrpc":"2.0","id":900,"method":"session/request_permission","params":{"sessionId":"` + sidA + `","toolCall":` + call + `,"options":[{"optionId":"allow-once","name":"Yes","kind":"allow_once"}]}}`,
+	} {
+		if _, err := h.proc(0).AgentOut().Write([]byte(line + "\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	<-sent
+	h.waitEvent(sidA, contract.EventPermissionRequested, nil)
+	close(answer)
+	h.waitFor("a state with the reply", func([]contract.Message) bool {
+		st := h.states(sidA)
+		return len(st) > 0 && st[len(st)-1].TurnID != nil
+	})
+	settle()
+	if st := h.states(sidA); st[len(st)-1].State != contract.HolderAwaitingPermission {
+		t.Fatalf("the session says %s while the question is open", st[len(st)-1].State)
 	}
 }
 

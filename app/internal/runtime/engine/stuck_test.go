@@ -184,6 +184,43 @@ func TestTurnLimitWithAnAgentThatStoppedReading(t *testing.T) {
 	}
 }
 
+// He picks another device, or the network goes, while an agent that crashed in a reply starts again: the reply was about to go
+// on, so the release hands it to the next holder.
+func TestAPickWhileACrashedReplyStartsAgain(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		fenced bool
+		reason contract.ContinuationReason
+	}{{"a pick", false, contract.ContinuationOwner}, {"a lost connection", true, contract.ContinuationSelfFence}} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.ready(sidA, 2)
+			h.mustPrompt(sidA, 2, "prm_1", "fake:crash")
+			h.waitFor("the new agent", func([]contract.Message) bool { return h.spawns() == 2 && h.received(1, "session/resume") == 1 })
+			settle()
+			if tc.fenced {
+				h.r.SetState(contract.ConnDisconnected)
+				h.e.OnDisconnect()
+				h.leases.Fence(sidA)
+				settle()
+				h.r.SetState(contract.ConnReady)
+				l := h.lease(sidA, 2, contract.RunnerACP)
+				l.Status = contract.LeaseActive
+				h.welcomeWith(l)
+			} else {
+				deadline := int64(30000)
+				h.mustAck(&contract.LeaseRevokeMsg{SessionID: sidA, Epoch: 2, Reason: contract.RevokeOwner, When: "now", DeadlineMs: &deadline})
+			}
+			if n := len(h.eventsOf(sidA, contract.EventTurnStarted)); n != 1 {
+				t.Fatalf("the reply went on already: %d turn.started", n)
+			}
+			if c := h.waitRelease(sidA).Continuation; !c.Needed || c.TurnState != contract.TurnMidTurn || c.Reason != tc.reason {
+				t.Fatalf("the release says %+v", c)
+			}
+		})
+	}
+}
+
 // A crash with no cancel sent still restarts the agent and continues the turn (CR-24).
 func TestCrashWithoutCancelStillContinues(t *testing.T) {
 	h, p := stuckHarness(t, false)
