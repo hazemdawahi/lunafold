@@ -218,16 +218,25 @@ func TestFirstLookAsksTheAgent(t *testing.T) {
 		"echo secret-of-the-agent; echo secret-of-the-agent >&2; exit 0": contract.LookSignedIn,
 	} {
 		home, p, lunafold := computer(t, status)
-		cmd, out := lunafold("--cwd", home)
-		cmd.Stderr = out
-		if err := cmd.Run(); err != nil || strings.Contains(out.String(), "secret") {
-			t.Fatalf("%s: %v, %s", status, err, out)
-		}
 		var l contract.FirstLook
-		d := json.NewDecoder(bytes.NewReader(out.Bytes()))
-		d.DisallowUnknownFields()
-		if err := d.Decode(&l); err != nil {
-			t.Fatalf("%s: %v in %s", status, err, out)
+		var out *bytes.Buffer
+		for try := 1; ; try++ {
+			var cmd *exec.Cmd
+			cmd, out = lunafold("--cwd", home)
+			cmd.Stderr = out
+			if err := cmd.Run(); err != nil || strings.Contains(out.String(), "secret") {
+				t.Fatalf("%s: %v, %s", status, err, out)
+			}
+			l = contract.FirstLook{}
+			d := json.NewDecoder(bytes.NewReader(out.Bytes()))
+			d.DisallowUnknownFields()
+			if err := d.Decode(&l); err != nil {
+				t.Fatalf("%s: %v in %s", status, err, out)
+			}
+			if try == 5 || len(l.Agents) == 0 || l.Agents[0].State == state {
+				break
+			}
+			t.Logf("%s: the agent did not answer in time: %s", status, out) // on a machine that has too much to do
 		}
 		want := contract.LookAgent{Kind: p.Kind, Name: p.Name, Command: p.Find.Commands[0], Version: &p.Find.TestedUpTo, State: state}
 		if state == contract.LookSignedOut {

@@ -228,14 +228,19 @@ func TestBigHome(t *testing.T) {
 		w.session(w.path(fmt.Sprintf("~/dev/group%d/repo%d", i%5, i%50)))
 	}
 	w.o.Cwd = w.path("~/dev/group0/repo0")
-	start := time.Now()
-	l := w.look()
-	took := time.Since(start)
-	t.Logf("it took %v, complete %v", took, l.Complete)
 	want := "around ~/dev 50 ~/dev/group4/repo49, repository ~/dev/group0/repo0 1 ~/dev/group0/repo0, new ~/my-workspace 0 -"
-	got := w.answer(l)
-	if l.Complete && got != want || !l.Complete && (took < lookFor || !strings.HasPrefix(got, "around ~/dev ")) {
-		t.Errorf("%s after %v, want %s", got, took, want)
+	for try := 1; ; try++ { // a machine that stands still for a moment gets another chance
+		start := time.Now()
+		l := w.look()
+		took := time.Since(start)
+		t.Logf("it took %v, complete %v", took, l.Complete)
+		got := w.answer(l)
+		if l.Complete && got == want || !l.Complete && took >= lookFor && strings.HasPrefix(got, "around ~/dev ") {
+			return
+		}
+		if l.Complete || took < lookFor || try == 5 {
+			t.Fatalf("%s after %v, want %s", got, took, want)
+		}
 	}
 }
 

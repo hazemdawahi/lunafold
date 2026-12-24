@@ -595,19 +595,23 @@ func TestReplaceKeysTakesTimeInAStraightLine(t *testing.T) {
 		}
 		return b.String()
 	}
-	took := func(s string) time.Duration {
+	took := func(s string, times int) time.Duration {
 		start := time.Now()
-		ReplaceKeysText(s)
+		for range times {
+			ReplaceKeysText(s)
+		}
 		return time.Since(start)
 	}
+	// 8 times the small text against the large one, which has 8 times as much: both take equally long, so a busy machine that
+	// stands still now and then does so in both. A square would take 8 times as long. The best of ten tries counts.
 	check := func(name, small, large string) {
 		a, b := time.Hour, time.Hour
-		for range 10 { // the best of its tries: a busy machine stands still now and then
-			if a, b = min(a, took(small)), min(b, took(large)); b <= 24*a+20*time.Millisecond { // 8 times the text; 64 times the time is a square
+		for range 10 {
+			if a, b = min(a, took(small, 8)), min(b, took(large, 1)); b <= 3*a+20*time.Millisecond {
 				return
 			}
 		}
-		t.Errorf("%s: %v for %d bytes, %v for %d", name, a, len(small), b, len(large))
+		t.Errorf("%s: %v for 8 times %d bytes, %v for %d", name, a, len(small), b, len(large))
 	}
 	check("20,000 keys", keys(2500), keys(20000))
 	for _, piece := range []string{
