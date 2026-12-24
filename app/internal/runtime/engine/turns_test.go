@@ -529,6 +529,36 @@ func TestInputTimeoutReleases(t *testing.T) {
 	}
 }
 
+// The limit cuts the reply before its agent hears of it: an agent that ends its reply in that moment would else leave the
+// session here, with nothing to go on with.
+func TestInputTimeoutAsTheReplyEnds(t *testing.T) {
+	h := newHarness(t, func(d *Deps) {
+		d.Settings = func() contract.Settings { return contract.Settings{AwaitingInputMaxS: 60} }
+	})
+	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", "fake:permission")
+	h.waitEvent(sidA, contract.EventPermissionRequested, nil)
+	s := h.e.session(sidA)
+	s.mu.Lock()
+	reply := s.turn
+	s.mu.Unlock()
+	h.on(contract.TypeSessionEvents, func(m contract.Message) (any, error) {
+		if ev, ok := m.(*contract.SessionEventsMsg); ok && ev.Events[0].Type == contract.EventPermissionResolved {
+			<-reply.done // the agent hears of the limit only after this event: its reply is over by then
+		}
+		return nil, nil
+	})
+	h.advanceUntil("the question's end", 500*time.Millisecond, 65*time.Second, func() bool { return h.hasEvent(sidA, contract.EventPermissionResolved, nil) })
+	h.mustAck(&contract.SessionCancelMsg{SessionID: sidA, Epoch: 2, Reason: "owner"})
+	h.waitFor("the release", func([]contract.Message) bool { return len(h.releases(sidA)) > 0 })
+	if c := h.releases(sidA)[0].Continuation; !c.Needed || c.Reason != contract.ContinuationInputTimeout || c.TurnID == nil || *c.TurnID != reply.id {
+		t.Fatalf("continuation %+v", c)
+	}
+	if ends := h.eventsOf(sidA, contract.EventTurnEnded); len(ends) != 1 {
+		t.Fatalf("turn.ended %d times", len(ends))
+	}
+}
+
 // CR-18: a credential rejected inside a turn ends the turn with agent_auth_failed, reports
 // AgentAuthStatus ok:false and releases with the continuation; no session.error.
 func TestAuthFailureInsideTurn(t *testing.T) {

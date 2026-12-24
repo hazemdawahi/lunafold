@@ -602,9 +602,17 @@ func (s *session) waitInput(ctx context.Context, in *input, epoch int64) (json.R
 		s.resolvedCancelled(in, epoch)
 		return nil, false
 	case <-timer.C():
+		// The turn is cut before its agent hears of it: an agent that then ends its reply at once would leave nothing to
+		// hand on, and the session would stay here.
+		s.mu.Lock()
+		t := s.turn
+		first := t != nil && !t.cut.Swap(true) // else a release, or the limit of another question, ends it
+		s.mu.Unlock()
 		s.closeInput(in.id)
 		s.resolvedCancelled(in, epoch)
-		go s.inputTimeout()
+		if first {
+			go s.inputTimeout(t)
+		}
 		return nil, false
 	}
 }
@@ -789,22 +797,22 @@ func (s *session) askElicitation(ctx context.Context, params json.RawMessage) (c
 	return contract.AcpCreateElicitationResponse(ans), nil
 }
 
-// inputTimeout cancels the turn and releases with continuation input_timeout (modes.md §11).
-func (s *session) inputTimeout() {
+// inputTimeout ends t, which waitInput cut, and releases with continuation input_timeout (modes.md §11).
+func (s *session) inputTimeout(t *turn) {
 	s.mu.Lock()
-	t := s.turn
 	ap := s.agent
 	inputs := s.openInputsLocked()
 	s.mu.Unlock()
-	if t == nil || ap == nil {
-		return
+	if ap != nil {
+		_ = ap.acp.Cancel(s.id)
 	}
-	t.cut.Store(true)
-	_ = ap.acp.Cancel(s.id)
 	s.waitTurn(t, inputs, ap, s.e.d.Timing.AcpCancelWait)
 	s.mu.Lock()
 	epoch := s.epoch
-	s.turn, s.turnEnd = nil, s.e.now()
+	if s.turn == t {
+		s.turn = nil
+	}
+	s.turnEnd = s.e.now()
 	s.mu.Unlock()
 	_ = s.e.emit(s.ctx, s.id, epoch, s.e.event(contract.TurnEndEventKey(t.id), &contract.TurnEndedData{TurnID: t.id, StopReason: contract.TurnEndCancelled}))
 	me := s.e.deviceID()
