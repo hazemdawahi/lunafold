@@ -118,7 +118,12 @@
         "AGY_CLI_DISABLE_AUTO_UPDATE": "1"
       },
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-arm64",
+        "windows-x64"
       ],
       "modes": [],
       "signIn": [
@@ -181,7 +186,11 @@
         "AUTOHAND_SKIP_UPDATE_CHECK": "1"
       },
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-x64"
       ],
       "modes": [
         {
@@ -231,7 +240,12 @@
         "acp"
       ],
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-arm64",
+        "windows-x64"
       ],
       "modes": [],
       "signIn": [
@@ -264,7 +278,12 @@
         "CLINE_NO_AUTO_UPDATE": "1"
       },
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-arm64",
+        "windows-x64"
       ],
       "modes": [
         {
@@ -353,6 +372,7 @@
       "license": "GPL-3.0-or-later",
       "terms": "https://github.com/Corust-ai/corust-agent-release/blob/main/LICENSE",
       "version": "0.6.0",
+      "says": "0.1.0",
       "archives": {
         "darwin-arm64": {
           "url": "https://github.com/Corust-ai/corust-agent-release/releases/download/v0.6.0/agent-darwin-arm64.tar.gz",
@@ -376,9 +396,20 @@
         }
       },
       "args": [],
-      "systems": [],
+      "systems": [
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-x64",
+        "windows-x64"
+      ],
       "modes": [],
-      "signIn": []
+      "signIn": [
+        {
+          "id": "oauth_browser",
+          "name": "Login via browser",
+          "type": "agent"
+        }
+      ]
     },
     {
       "kind": "crow",
@@ -472,7 +503,11 @@
         "acp"
       ],
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-arm64"
       ],
       "modes": [],
       "signIn": [
@@ -530,7 +565,10 @@
         "acp"
       ],
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64"
       ],
       "modes": [
         {
@@ -594,7 +632,11 @@
         "DIMCODE_NO_DOWNLOAD": "1"
       },
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-x64"
       ],
       "modes": [],
       "signIn": [
@@ -635,7 +677,12 @@
         "DIRAC_NO_AUTO_UPDATE": "1"
       },
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-arm64",
+        "windows-x64"
       ],
       "modes": [
         {
@@ -689,7 +736,12 @@
         "FACTORY_DROID_AUTO_UPDATE_ENABLED": "false"
       },
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-arm64",
+        "windows-x64"
       ],
       "modes": [],
       "signIn": [
@@ -723,7 +775,11 @@
         "COPILOT_AUTO_UPDATE": "false"
       },
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-arm64",
+        "windows-x64"
       ],
       "modes": [],
       "signIn": [
@@ -787,7 +843,12 @@
         "GITLAB_DUO_UPDATE_CHECK": "false"
       },
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-arm64",
+        "windows-x64"
       ],
       "modes": [],
       "signIn": [
@@ -819,7 +880,12 @@
       },
       "args": [],
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-arm64",
+        "windows-x64"
       ],
       "modes": [
         {
@@ -887,7 +953,11 @@
         "acp"
       ],
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-x64"
       ],
       "modes": [
         {
@@ -1013,7 +1083,12 @@
         "--acp=true"
       ],
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-arm64",
+        "windows-x64"
       ],
       "modes": [],
       "signIn": [
@@ -1047,7 +1122,12 @@
         "KILO_DISABLE_AUTOUPDATE": "1"
       },
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-arm64",
+        "windows-x64"
       ],
       "modes": [
         {
@@ -1131,7 +1211,11 @@
         "KIMCHI_NO_UPDATE_CHECK": "1"
       },
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-x64"
       ],
       "modes": [],
       "signIn": [
@@ -1200,7 +1284,12 @@
         "KIMI_CODE_NO_AUTO_UPDATE": "1"
       },
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-arm64",
+        "windows-x64"
       ],
       "modes": [],
       "signIn": [
@@ -1254,7 +1343,10 @@
         "KIRO_NO_AUTO_UPDATE": "1"
       },
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64"
       ],
       "modes": [],
       "signIn": [
@@ -1338,7 +1430,12 @@
       },
       "args": [],
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-arm64",
+        "windows-x64"
       ],
       "modes": [],
       "signIn": [
@@ -1398,7 +1495,12 @@
         "MUSE_EXPERIMENTAL_ACP": "on"
       },
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-arm64",
+        "windows-x64"
       ],
       "modes": [],
       "signIn": [
@@ -1429,7 +1531,12 @@
         "acp"
       ],
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-arm64",
+        "windows-x64"
       ],
       "modes": [],
       "signIn": [
@@ -1489,7 +1596,12 @@
         "acp"
       ],
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-arm64",
+        "windows-x64"
       ],
       "modes": [],
       "signIn": [
@@ -1526,7 +1638,12 @@
         "QODERSEC_SKIP_ASYNC_UPDATE": "1"
       },
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-arm64",
+        "windows-x64"
       ],
       "modes": [],
       "signIn": [
@@ -1559,7 +1676,12 @@
         "--acp"
       ],
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-arm64",
+        "windows-x64"
       ],
       "modes": [],
       "signIn": [
@@ -1590,7 +1712,12 @@
       },
       "args": [],
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-arm64",
+        "windows-x64"
       ],
       "modes": [
         {
@@ -1655,7 +1782,11 @@
         "acp"
       ],
       "systems": [
-        "linux-arm64"
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "windows-x64"
       ],
       "modes": [],
       "signIn": [
@@ -1676,6 +1807,7 @@
       "license": "MIT",
       "terms": "https://github.com/vinhnx/VTCode/blob/main/LICENSE",
       "version": "0.96.14",
+      "says": "0.96.12",
       "archives": {
         "darwin-arm64": {
           "url": "https://github.com/vinhnx/VTCode/releases/download/0.96.14/vtcode-0.96.14-aarch64-apple-darwin.tar.gz",
@@ -1705,9 +1837,46 @@
         "VT_ACP_ENABLED": "1",
         "VT_ACP_ZED_ENABLED": "1"
       },
-      "systems": [],
-      "modes": [],
-      "signIn": []
+      "systems": [
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-x64",
+        "windows-x64"
+      ],
+      "modes": [
+        {
+          "id": "code",
+          "name": "Code"
+        },
+        {
+          "id": "ask",
+          "name": "Ask"
+        },
+        {
+          "id": "architect",
+          "name": "Architect"
+        }
+      ],
+      "signIn": [
+        {
+          "id": "oauth-openai",
+          "name": "OpenAI OAuth",
+          "type": "agent"
+        },
+        {
+          "id": "oauth-openrouter",
+          "name": "OpenRouter OAuth",
+          "type": "agent"
+        },
+        {
+          "id": "terminal-login",
+          "name": "Terminal Login",
+          "type": "terminal",
+          "args": [
+            "login"
+          ]
+        }
+      ]
     }
   ]
 }
