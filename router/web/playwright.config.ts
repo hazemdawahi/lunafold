@@ -28,7 +28,9 @@ export default defineConfig({
   // The phone projects run every spec but the laptop ones; `*.laptop.spec.ts` runs at laptop size (the sidebar layout).
   projects: [
     { name: "chromium-phone", testIgnore: "**/*.laptop.spec.ts", use: { ...devices["Pixel 7"] } },
-    { name: "webkit-iphone", testIgnore: "**/*.laptop.spec.ts", use: { ...devices["iPhone 15"] } },
+    // No trace on a Mac: there WebKit keeps the frames of each one in graphics memory, up to 400 MB for one test, and never
+    // gives them back. CI runs on Linux and has them.
+    { name: "webkit-iphone", testIgnore: "**/*.laptop.spec.ts", use: { ...devices["iPhone 15"], trace: process.platform === "darwin" ? "off" : "retain-on-failure" } },
     { name: "chromium-laptop", testMatch: "**/*.laptop.spec.ts", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } } },
   ],
   webServer: {
