@@ -110,7 +110,7 @@ func (d *dir) openat(name string, flags int) (*os.File, error) {
 		} else if err == nil {
 			// Looked at again by its name: a second one can come and go while the file is opened. Most often a record was only
 			// written anew meanwhile, and then that one is opened.
-			if err = d.leads(name, &st); err == errNotPlain && tries < 10 {
+			if err = d.leads(name, &st); err == errNotPlain && tries < 100 {
 				unix.Close(fd)
 				continue
 			}

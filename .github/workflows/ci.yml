@@ -235,6 +235,17 @@ jobs:
           printf '%s\n' "$current" | jq '.features."containerd-snapshotter" = true' | sudo tee "$conf" >/dev/null
           sudo systemctl restart docker
           docker info --format '{{json .DriverStatus}}' | grep -F io.containerd.snapshotter
+      # Docker Hub turns a machine away at times, for a minute: what the image is built on is asked for up to four times.
+      - name: The images that ours is built on
+        run: |
+          grep -hoE '^FROM (--platform=[^ ]+ )?[a-z][a-z/]*:[^ ]+@sha256:[0-9a-f]{64}' machine/Dockerfile | awk '{print $NF}' | sort -u |
+            while read -r image; do
+              for try in 1 2 3 4; do
+                docker pull -q "$image" && break
+                echo "::warning::try $try: Docker Hub did not give $image"
+                sleep 30
+              done
+            done
       - run: ${{ matrix.run }}
 
   setup:
