@@ -150,6 +150,7 @@ func (s *Sync) FlushSession(ctx context.Context, sessionID string, epoch int64) 
 	if !validSessionID(sessionID) {
 		return contract.FlushResult{}, contract.Errorf(contract.CodeInvalidRequest, "bad session id %q", sessionID)
 	}
+	s.tryNow()
 	err := s.pull(ctx, false)
 	if err == nil {
 		err = s.uploadSession(ctx, sessionID, epoch, scopeFull, contract.SessionLazyWarnBytes, true)
@@ -237,6 +238,7 @@ func (s *Sync) PrepareSession(ctx context.Context, sessionID string, epoch int64
 func (s *Sync) prepare(ctx context.Context, sid string, epoch int64, lastHolder bool) error {
 	r := s.session(sid)
 	r.Fenced = false
+	s.tryNow()
 	e, stored := s.remote[transcriptLP(sid)]
 	if local := s.localTranscript(ctx, sid); local != "" && (!stored || s.placedHere(local)) {
 		if _, err := s.updateMirror(sid, local); err != nil {
@@ -250,8 +252,8 @@ func (s *Sync) prepare(ctx context.Context, sid string, epoch int64, lastHolder 
 			if err := s.dropOpenCompaction(sid, local); err != nil {
 				return err
 			}
-			if err := s.uploadSession(ctx, sid, epoch, scopeResume, 0, false); err != nil {
-				return err
+			if err := s.uploadSession(ctx, sid, epoch, scopeResume, 0, false); err != nil && !contract.IsNoRoom(err) {
+				return err // without room the session goes on here all the same: this copy has everything
 			}
 			return s.emitEvents(ctx, sid, epoch)
 		}
@@ -385,6 +387,7 @@ func (s *Sync) Upload(ctx context.Context, sessionID, scope string) error {
 	if !ok {
 		return contract.Errorf(contract.CodeNotLeaseHolder, "session %s is not written from this device", sessionID)
 	}
+	s.tryNow()
 	err := s.pull(ctx, false)
 	if err == nil {
 		err = s.uploadSession(ctx, sessionID, epoch, scope, 0, false)

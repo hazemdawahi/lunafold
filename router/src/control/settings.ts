@@ -75,6 +75,8 @@ export class SettingsStore {
   constructor(
     private readonly db: Db,
     private readonly region: string | null,
+    /** The most storageBudgetBytes can be: the room of the hub's own storage. */
+    private readonly room: number = Infinity,
   ) {}
 
   get(): Settings {
@@ -82,11 +84,13 @@ export class SettingsStore {
       const stored = this.db.getMeta<Partial<Settings>>("settings");
       this.cached = { ...defaultSettings(this.region), ...(stored ?? {}) };
     }
-    return structuredClone(this.cached);
+    return { ...structuredClone(this.cached), storageBudgetBytes: Math.min(this.cached.storageBudgetBytes, this.room) };
   }
 
   update(patch: Partial<Settings>): Settings {
-    const current = this.get();
+    if ((patch.storageBudgetBytes ?? 0) > this.room) throw invalid("storageBudgetBytes", "range");
+    this.get();
+    const current = this.cached!;
     const next = { ...current, ...patch };
     // config.md §6: a patch changes the agents it names, and one that starts in the mode that asks needs no entry.
     const modes = Object.entries({ ...current.newSessionModes, ...patch.newSessionModes }).filter(([, mode]) => mode !== DEFAULT_SESSION_MODE);
@@ -94,7 +98,7 @@ export class SettingsStore {
     else delete next.newSessionModes;
     this.db.setMeta("settings", next);
     this.cached = next;
-    return structuredClone(next);
+    return this.get();
   }
 
   /** Forgets the cache (after a rolled-back transaction). */

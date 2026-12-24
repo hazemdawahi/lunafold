@@ -34,7 +34,8 @@ const BODY_INLINE_MAX = 1024 * 1024;
 export class Guards {
   constructor(
     private readonly db: Db,
-    private readonly store: () => BlobStore,
+    /** `write`: something is about to be stored there. */
+    private readonly store: (write?: true) => BlobStore,
     private readonly resolved: (row: { guard: GuardConfirmation; principal: FilesPrincipal }) => void,
     /** Runs bucket clean-up that synchronous callers cannot await (the DO's waitUntil). */
     private readonly background: (p: Promise<unknown>) => void,
@@ -89,7 +90,7 @@ export class Guards {
     const body = JSON.stringify(d.req);
     let inline: string | null = body;
     if (body.length > BODY_INLINE_MAX) {
-      await this.store().put(`guards/${guard.confirmationId}.json`, body);
+      await this.store(true).put(`guards/${guard.confirmationId}.json`, body);
       inline = null;
     }
     const again = this.pendingFor(d.ns, d.hash, d.at);

@@ -12,6 +12,7 @@ import { contentIdOf, crc32, crc32Hex } from "../../contracts/ts/src/files-servi
 import { DAY_MS, HOUR_MS, setClock } from "../src/lib/clock.ts";
 import { sha256Hex } from "../src/lib/crypto.ts";
 import { bootstrap, call, cookieOf, fails, key, ok, stepUp, webLogin, type Deployment, type Json, type Web, type Who } from "./helpers/client.ts";
+import { inStore } from "./helpers/store.ts";
 
 const clock = { t: Date.now() };
 const enc = new TextEncoder();
@@ -78,7 +79,7 @@ async function read(path: string, atSeq?: number): Promise<string> {
 }
 
 const absent = (path: string) => fails(call("GET", `/v1/ns/${ns}/entry?path=${encodeURIComponent(path)}`, laptop), 404, "not_found");
-const stored = async (sha: string) => (await env.BUCKET!.head(`blobs/${sha}`)) !== null;
+const stored = async (sha: string) => (await inStore.head(`blobs/${sha}`)) !== null;
 const restore = (who: Who, body: Json) => call("POST", `/v1/ns/${ns}/restore`, who, { idempotencyKey: nextKey(), ...body });
 const history = (who: Who, path: string, q = "") => ok(call("GET", `/v1/ns/${ns}/history?path=${encodeURIComponent(path)}${q}`, who));
 

@@ -227,6 +227,7 @@ func (s *Sync) applyShared(ctx context.Context, byLP map[string]contract.StateFi
 	}
 	var changed []contract.Entry
 	var dps []string
+	held := s.held() != nil
 	for _, lp := range sortedRemote(s.remote, sharedPath) {
 		e := s.remote[lp]
 		if !isContent(e) {
@@ -246,6 +247,9 @@ func (s *Sync) applyShared(ctx context.Context, byLP map[string]contract.StateFi
 		}
 		if dp == "" {
 			continue
+		}
+		if info, err := s.devLstat(dp); held && err == nil && !copied[lp] && !sameStat(info, rec, dp) {
+			continue // its conflict copy finds no room now: the stored version is not fetched before that
 		}
 		changed, dps = append(changed, e), append(dps, dp)
 	}
@@ -454,7 +458,7 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 	if len(puts) > 0 {
 		s.cfgBusy, s.cfgDone = true, make(chan struct{})
 		up := make(chan error, 1)
-		go func() { up <- s.uploadBlobs(ctx, puts) }()
+		go func() { up <- s.uploadBlobs(ctx, puts, true) }()
 		for busy := true; busy; {
 			t := s.clock.NewTimer(contract.FileSyncDebounceMs * time.Millisecond)
 			s.unlocked(func() {

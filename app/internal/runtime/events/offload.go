@@ -67,12 +67,14 @@ func (s *Sink) offload(ctx context.Context, data json.RawMessage) (json.RawMessa
 	return nil, false, contract.Errorf(contract.CodeTooLarge, "event data stays over %d bytes after cutting", contract.EventPayloadMaxBytes)
 }
 
+// putBlob stores b for an event that names it. An event waits for no room on the router: without its picture or its
+// full text, a question of the agent still reaches the phone.
 func (s *Sink) putBlob(ctx context.Context, b []byte, contentType string) (contract.BlobRef, error) {
 	sum := contract.SHA256Hex(b)
 	err := s.cfg.Storage.PutBlobs(ctx, []contract.BlobSource{{SHA256: sum, Size: int64(len(b)), Open: func() (io.ReadCloser, error) {
 		return io.NopCloser(bytes.NewReader(b)), nil
 	}}})
-	if err != nil {
+	if err != nil && !contract.IsNoRoom(err) {
 		return contract.BlobRef{}, err
 	}
 	return contract.BlobRef{SHA256: sum, Size: int64(len(b)), ContentType: contentType}, nil

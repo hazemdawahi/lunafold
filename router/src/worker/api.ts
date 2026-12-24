@@ -9,7 +9,7 @@ import { blobStore } from "../lib/store.ts";
 import { blobBatch, blobBatchGet, blobPut, blobsMissing } from "./blobs.ts";
 import { readLimited } from "./bytes.ts";
 import { blobResponse, fileResponse } from "./download.ts";
-import { control, unreachable } from "./rpc.ts";
+import { control, fromWorker, unreachable } from "./rpc.ts";
 import { zipResponse } from "./zip.ts";
 
 const isBlobPut = (method: string, path: string) => method === "PUT" && /^\/v1\/blobs\/[^/]+$/.test(path);
@@ -65,7 +65,7 @@ export async function handleApi(request: Request, env: Env, ctx: ExecutionContex
   const query: Record<string, string> = {};
   for (const [k, v] of url.searchParams) if (!(k in query)) query[k] = v;
   const length = contentLengthOf(request.headers);
-  const call: ApiCall = { method, path: url.pathname, query, auth: authInput(request), contentLength: length };
+  const call: ApiCall = { method, path: url.pathname, query, auth: authInput(request), contentLength: length, ...fromWorker(env) };
   const bytesRoute = isBlobPut(method, url.pathname) || isBlobBatch(method, url.pathname);
   if (!bytesRoute && method !== "GET" && method !== "HEAD") Object.assign(call, await jsonBody(request, url.pathname, length));
   let reply: ApiReply;

@@ -18,6 +18,7 @@ code seams between builders who share a process.
 | WebDAV endpoint `/dav/*` | inside the Worker | B3 | `FilesService` (implemented by B1) | webdav.md |
 | Web page (PWA) | owner's browsers; Worker static assets | B2 | `/v1/*`, `/v1/ws/view`, `/share-target`; its service worker gets pushes | files-api.md, stream.md §6, auth.md, push.md |
 | Bucket | R2 (binding) or S3-compatible | — | the Worker only | state.md §2 |
+| DOs `Blobs` (`doShards` objects, SQLite), in place of a bucket, and beside one that came later | owner's Cloudflare account | B1 | the Worker and `Control` only | state.md §2.4 |
 | Machine provider | inside the Worker (called by the DO) and in setup (the same `providers/` code) | C1 | Fly Machines API; nothing for an own machine | machine.md §2–§6 |
 | Machine image | Fly Machine or the owner's Linux host (Docker) | C1 | — | machine.md §1 |
 | Setup `npx lunafold init` | owner's Mac | C2 | Cloudflare (wrangler), Fly API (through `providers/`), own Linux host (SSH, `deploy/install.sh`), `POST /v1/bootstrap`, Keychain, laptop files, the `lunafold` CLI | config.md §7, auth.md §6, machine.md §3.3, §6 |

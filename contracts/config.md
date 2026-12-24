@@ -168,12 +168,13 @@ Names are exact. B1 reads them; C2 writes them; B3 and B2 never read env directl
 | Name | Kind | Type / values | Req | Meaning |
 |---|---|---|---|---|
 | `CONTROL` | Durable Object namespace binding | class `Control`, SQLite-backed | yes | The single DO; always addressed as `env.CONTROL.getByName("control")`. |
+| `BLOBS` | Durable Object namespace binding | class `Blobs`, SQLite-backed | when `LUNAFOLD_STORAGE=do`, and from then on for good | The router's own storage (state.md §2.4): `doShards` objects. A deployment that never had it gets neither the binding nor the class. |
 | `BUCKET` | R2 bucket binding | | when `LUNAFOLD_STORAGE=r2` | Blob storage. |
 | `ASSETS` | static assets binding | | yes | The web page build (B2). |
 | `LUNAFOLD_PLAN` | var | `free` \| `paid` | yes | Selects plan caps (§9). |
 | `LUNAFOLD_ORIGIN` | var | `https://<host>` | yes | Expected `Origin`; WebAuthn `expectedOrigin`. |
 | `LUNAFOLD_RP_ID` | var | the router host name | yes | WebAuthn RP ID (auth.md §2). |
-| `LUNAFOLD_STORAGE` | var | `r2` \| `s3` | yes | |
+| `LUNAFOLD_STORAGE` | var | `do` \| `r2` \| `s3` | yes | Where the contents of files are: the router's own storage for a deployment without a bucket (`do`, state.md §2.4, D-500), the bucket `BUCKET` (`r2`), or a bucket behind its S3 API (`s3`). A deploy from `do` to a bucket moves the files, and one back to `do` is refused (state.md §2.4). The router does not notice another bucket (another name, or `r2` to `s3`): copy the files there first. |
 | `LUNAFOLD_MACHINE_PROVIDER` | var | `fly` \| `own` \| `local` \| `none` | yes | `local`: E2E tests only (machine.md §5). The machine lifecycle takes the provider kind from this var only; the bootstrap body's `machine.provider` decides only which machine device, token or enrollment code bootstrap creates. |
 | `LUNAFOLD_MACHINE_IMAGE` | var | image reference with digest, `<repository>:<version>@sha256:<64 hex>` | if provider `fly`, `own` or `none` | The expected machine image (SEC-12, machine.md §1.1): `image.reference` of `release-digests.json` (dev mode: the `--image` value; with `none` it may be missing there). At every runner `hello` the router compares it with `ProviderStatus.image` by digest (`sameImage`, contracts/ts/src/machine-provider.ts); a mismatch raises status warning `security_event {event: "machine_image_mismatch", expected, actual}`. Unset, or a provider that reports no image (an own machine), → no comparison. With `none` it is the image that a server added later gets. |
 | `LUNAFOLD_WORKSPACE` | var | the workspace's name, 1 to 64 characters | no | The router reads none of these three: they are for the setup program of another computer, which reads them in the Cloudflare account (§7, "The hub in the account"; D-637). The workspace's name at the last deploy. |
@@ -243,6 +244,11 @@ Deploy: `wrangler deploy --config <file> --secrets-file <temp JSON>`; upgrades a
 - **Development config**: `router/wrangler.json` (development and tests only) differs from the template on purpose:
   `main: "src/index.ts"` with wrangler's bundling, `assets.directory: "./web/dist"` (B2's build output), no
   `account_id`, local bucket name, vars for `localhost`.
+- **Own storage** (`LUNAFOLD_STORAGE=do`, D-500; C2 does not generate it yet): no `r2_buckets`, the second binding
+  `{ "name": "BLOBS", "class_name": "Blobs" }`, and after `v1` the migration
+  `{ "tag": "v2", "new_sqlite_classes": ["Blobs"] }`. Both stay when the deployment gets a bucket, which then comes
+  beside them. No other deployment gets them: a class goes only together with its data, and Cloudflare rolls no Worker
+  back to a version from before a class change.
 
 - **Secrets file** (SEC-25): it lives in a fresh mode-0700 `mkdtemp` directory outside the repo, mode 0600, is deleted
   in `finally`, and setup removes stale `lunafold-secrets-*` directories at start. B1 logs per the logging rule of
@@ -299,7 +305,7 @@ Stored in the DO; read with `GET /v1/settings`, changed with `PATCH /v1/settings
 | `massDeletePercent` | integer | §9 | 1–100 |
 | `historyRetentionDays` | integer | §9 | 1–365; a lower value needs a confirmation (below) |
 | `webdavLockTimeoutDefaultS` | integer | §9 | 1–`webdavLockTimeoutMaxS` |
-| `storageBudgetBytes` | integer | §9 | 1073741824–1099511627776; bucket budget (files-api.md §3.3) |
+| `storageBudgetBytes` | integer | §9 | 1073741824–1099511627776; bucket budget (files-api.md §3.3). On the router's own storage (state.md §2.4) at most `doRoomBytes`: a higher stored value counts and reads as that, and a PATCH above it answers `422 invalid_request` (`reason: "range"`) |
 | `awaitingInputMaxS` | integer | §9 | 60–86400; an unanswered permission/elicitation is cancelled after this (modes.md §11) |
 | `turnMaxDurationS` | integer | §9 | 300–86400; a cloud turn running longer is cancelled (modes.md §11) |
 | `machineDailyRunMaxS` | integer | §9 | 0 (no limit) or 600–86400; machine run time per UTC day (modes.md §11) |
@@ -341,7 +347,7 @@ until the owner has seen what goes:
 
 | Output | Where | Notes |
 |---|---|---|
-| R2 bucket `lunafold-<rand6>` | Cloudflare account | `<rand6>` = 6 chars `[a-z0-9]`. |
+| R2 bucket `lunafold-<rand6>` | Cloudflare account | `<rand6>` = 6 chars `[a-z0-9]`. None with `LUNAFOLD_STORAGE=do` (§4). |
 | Worker `<workerName>` + DO `Control` + assets | Cloudflare | `lunafold-<rand6>` (`--worker-name` for another; the first deployments are called `lunafold`). URL `https://<workerName>.<subdomain>.workers.dev` or custom domain. "The hub in the account" below. |
 | The account's `workers.dev` subdomain, only when it has none | Cloudflare | `lunafold-<rand4>` (`--subdomain` for another). All Workers of the account share it, so uninstall leaves it. |
 | Worker secrets/vars | Cloudflare | §4. |
@@ -486,6 +492,9 @@ that Cloudflare bills more than 10 GB.
 `LUNAFOLD_PLAN=free`. The router reports the effective caps as `Caps` in `GET /v1/status` and `welcome`:
 `{ "plan": "free"|"paid", "webdavPutMaxBytes": int, "downloadMaxChunkReads": int, "zipMaxChunkReads": int,
 "blobBatchMaxCount": int, "blobMissingQueryMax": int, "workerCpuMs": int }`.
+On the router's own storage (state.md §2.4) a chunk takes `chunkMaxBytes / doPieceMaxBytes` calls, so
+`downloadMaxChunkReads` is reported and enforced divided by that number. A zip is counted by the calls it takes
+(files-api.md §9.2).
 
 ## 9. Defaults (the one table)
 
@@ -632,6 +641,19 @@ the same on both plans.
 | data | `dataPipeIdleMs` | 60000 | | L | A3 | either side closes a data pipe after this long without a transfer, and a receiver one on which no byte of what it asked for comes (data.md §6.6) |
 | data | `dataPipeFirstFrameMaxBytes` | 1024 | | L | A3 | the longest frame that a side of the data pipe reads before the other side has proven itself (data.md §6.5) |
 | data | `dataPipeUnprovenMax` | 4 | | L | A3 | connections to a machine's data pipe that have proven nothing yet; one more is closed at once (data.md §6.5) |
+| storage | `doShards` | 8 | | L | B1 | objects of the router's own storage (state.md §2.4); fixed for good once a deployment holds files there |
+| storage | `doPieceMaxBytes` | 1048576 | | L | B1 | the most contents in one row of that storage and in one call to one of its objects (D-501); 4194304 would save three of four rows and calls of a large file, once a Free account has shown that an object may use the CPU for it |
+| storage | `doRoomBytes` | 3500000000 | | L | B1 | the room of that storage, for every writer (files-api.md §3.3): what a Free account's 5 GB leave beside `Control` (up to 1 GB) and a margin |
+| storage | `doRowsReservePercent` | 10 | | L | B1 | uploads to that storage, and the move out of it, stop when this share of `doRowsWrittenPerDay` or `doRequestsPerDay` is left (files-api.md §3.3) |
+| storage | `doMoveStepMaxBytes` | 16777216 | | L | B1 | one step of the move to a bucket ends after this many bytes (state.md §2.4) |
+| storage | `doMoveOverlapMs` | 3600000 | | L | B1 | how far before a refusal of the bucket the next pass of the move begins: longer than any request takes, and any difference between two clocks |
+| storage | `doBucketAnswerMs` | 15000 | | L | B1 | beside that storage a bucket that does not answer a call for this long has refused it, and is asked nothing for as long again (state.md §2.4) |
+| storage | `doKeepPercent` | 50 | | L | B1 | the share of its room that this storage fills with work the bucket has too; the rest is for what comes while the bucket refuses |
+| storage | `doDropRowsPercent` | 50 | | L | B1 | nothing is dropped there to make room once this share of a free day is used: a drop costs as many rows as a store |
+| storage | `doDropStepPercent` | 10 | | L | B1 | how far above `doKeepPercent` an object goes before it drops down to that share again, so that a drop comes once in a while and not each hour |
+| storage | `doMoveListMaxCount` | 1000 | | L | B1 | objects that one step of the move lists |
+| storage | `doLeftoverMaxAgeMs` | 86400000 | | L | B1 | rows of an upload that broke off go after this long (state.md §2.4) |
+| storage | `doSessionVersionsMax` | 3 | | L | B1 | stored versions of one session file on a router that has this storage, in place of `historyMaxVersionsPerPath` (state.md §7.2) |
 | locks | `fileLockDefaultTtlS` | 600 | | L | A1, B1 | advisory locks |
 | locks | `fileLockMaxTtlS` | 3600 | | L | B1 | |
 | locks | `locksPerPrincipalMax` | 500 | | L | B1, B3 | live locks per principal; more → `429 rate_limited` |

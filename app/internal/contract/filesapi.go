@@ -542,6 +542,8 @@ type DeploymentStatus struct {
 	Warnings      []Warning           `json:"warnings"`
 	// OwnerYes is nil when none stands.
 	OwnerYes *OwnerYesStatus `json:"ownerYes,omitempty"`
+	// Storage is absent from a router older than D-505, whose files are in a bucket.
+	Storage *StorageStatus `json:"storage,omitempty"`
 }
 
 // OwnerYesStatus is the owner's yes that stands: when he gave it and the modes it covers, by agent kind (auth.md §4.5).
@@ -550,6 +552,28 @@ type OwnerYesStatus struct {
 	Modes map[string][]string `json:"modes"`
 	// RefusedBy are the devices that refused one of the modes since then and took none after.
 	RefusedBy []string `json:"refusedBy,omitempty"`
+}
+
+// StorageKind says where the contents of files are (files-api.md §14.1).
+type StorageKind string
+
+const (
+	StorageOwn StorageKind = "do" // the router's own storage (state.md §2.4)
+	StorageR2  StorageKind = "r2"
+	StorageS3  StorageKind = "s3"
+)
+
+// StorageStatus is DeploymentStatus.Storage.
+type StorageStatus struct {
+	Kind      StorageKind  `json:"kind"`
+	UsedBytes int64        `json:"usedBytes"`
+	Move      *StorageMove `json:"move,omitempty"`
+}
+
+// StorageMove is the copy of the router's own storage to the deployment's bucket (state.md §2.4).
+type StorageMove struct {
+	CopiedBytes int64 `json:"copiedBytes"`
+	TotalBytes  int64 `json:"totalBytes"`
 }
 
 // HealthResponse is GET /v1/health.

@@ -254,6 +254,29 @@ func TestOffloadOverCapAndImages(t *testing.T) {
 	}
 }
 
+// A router without room takes neither a picture nor a full text. The event goes out all the same: it may be
+// the agent's question. Any other refusal still fails it.
+func TestAnEventNeedsNoRoom(t *testing.T) {
+	r := testrouter.New()
+	r.SetRespond(seqResponder())
+	st := fakes.NewStorage("dev_1", "mac", time.Now)
+	s := New(Config{Router: r, Storage: st})
+	evs := []contract.CanonicalEventInput{msgEvent(t, "msg:big", strings.Repeat("x", 400_000))}
+	for i, code := range []contract.ErrorCode{contract.CodeInsufficientStorage, contract.CodePlatformQuotaExceeded} {
+		st.FailNext("PutBlobs", contract.NewError(code, "no room"))
+		if _, err := s.Canonical(context.Background(), "s", 1, evs); err != nil {
+			t.Fatalf("%s: %v", code, err)
+		}
+		if sent := testrouter.OfType[*contract.SessionEventsMsg](r)[i].Events[0]; !strings.Contains(string(sent.Data), `"truncated"`) {
+			t.Fatalf("%s: %d bytes sent", code, len(sent.Data))
+		}
+	}
+	st.FailNext("PutBlobs", contract.NewError(contract.CodeUnavailable, "away"))
+	if _, err := s.Canonical(context.Background(), "s", 1, evs); !contract.IsCode(err, contract.CodeUnavailable) {
+		t.Fatalf("a router that is away: %v", err)
+	}
+}
+
 // S4: a Mac's disk opens ".ENV" and "credentialſ.json" as ".env" and "credentials.json", so tool
 // calls naming them are redacted there; on other systems they are other files.
 func TestNeverSyncedRedactionFoldsOnMac(t *testing.T) {

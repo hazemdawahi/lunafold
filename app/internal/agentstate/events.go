@@ -56,6 +56,8 @@ type outEvent struct {
 
 // emitEvents sends sid's transcript events under epoch, from the checkpoint when it belongs to epoch,
 // else reconciled with the router's keys. The checkpoint advances only after every page is acked.
+// While the router has no room the events go out without the pictures and long outputs they name; those
+// are stored once it takes them (Owes, stream.md §8.7).
 func (s *Sync) emitEvents(ctx context.Context, sid string, epoch int64) error {
 	r := s.session(sid)
 	f, err := os.Open(s.mirrorPath(sid))
@@ -67,7 +69,8 @@ func (s *Sync) emitEvents(ctx context.Context, sid string, epoch int64) error {
 	}
 	defer f.Close()
 	size := r.Transcript.LogicalSize
-	cp, reconcile := r.Tail, r.TailEpoch != epoch
+	owed := r.Owes && s.held() == nil
+	cp, reconcile := r.Tail, r.TailEpoch != epoch || owed
 	if reconcile {
 		cp = contract.TailCheckpoint{}
 	}
@@ -115,12 +118,23 @@ func (s *Sync) emitEvents(ctx context.Context, sid string, epoch int64) error {
 		return err
 	}
 	var blobs []contract.BlobSource // images and full data: stored before the events that name them
-	for _, o := range send {
+	naming := send
+	if owed {
+		naming = prepared
+	}
+	for _, o := range naming {
 		blobs = append(blobs, o.blobs...)
+	}
+	for _, o := range send {
 		evs = append(evs, o.ev)
 	}
-	if err := s.putMissing(ctx, blobs); err != nil {
+	switch err := s.putMissing(ctx, blobs); {
+	case contract.IsNoRoom(err):
+		r.Owes = true
+	case err != nil:
 		return err
+	case owed:
+		r.Owes = false
 	}
 	if err := s.sendEvents(ctx, sid, epoch, evs); err != nil {
 		return err

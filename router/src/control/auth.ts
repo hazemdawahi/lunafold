@@ -237,8 +237,7 @@ export class Auth {
     let setCookie: string | undefined;
     if (at - s.lastUsedAt >= DEFAULTS.webSessionTouchIntervalMs) {
       s.lastUsedAt = at;
-      this.saveWebSession(hash, s);
-      setCookie = sessionCookieHeader(secret, cookieMaxAgeS(s, at));
+      if (this.db.note(() => this.saveWebSession(hash, s))) setCookie = sessionCookieHeader(secret, cookieMaxAgeS(s, at));
     }
     const principal: Principal = { kind: "web_session", id: s.webSessionId, name: "Web", passkeyId: s.passkeyId, sessionHash: hash };
     if (s.stepUpAt !== undefined) principal.stepUpAt = s.stepUpAt;

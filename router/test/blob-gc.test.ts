@@ -17,6 +17,7 @@ import { DAY_MS, HOUR_MS, setClock } from "../src/lib/clock.ts";
 import { sha256Hex } from "../src/lib/crypto.ts";
 import { blobKey, blobStore, KeptObjects, setBlobStoreForTests, type StoredObject } from "../src/lib/store.ts";
 import { bootstrap, call, fails, key, ok, ORIGIN, sleep, type Deployment, type Json, type Who } from "./helpers/client.ts";
+import { inStore } from "./helpers/store.ts";
 
 // A test makes 500 to 1,000 commits: a quarter of a second, and much more on a busy computer.
 vi.setConfig({ testTimeout: 60_000 });
@@ -134,8 +135,8 @@ async function piece(text: string): Promise<Piece> {
   return { sha: await sha256Hex(bytes), bytes };
 }
 
-const stored = async (p: Piece) => (await env.BUCKET!.head(blobKey(p.sha))) !== null;
-const keysUnder = async (prefix: string) => (await env.BUCKET!.list({ prefix })).objects.map((o) => o.key);
+const stored = async (p: Piece) => (await inStore.head(blobKey(p.sha))) !== null;
+const keysUnder = async (prefix: string) => (await inStore.list({ prefix })).objects.map((o) => o.key);
 const upload = (p: Piece) => call("PUT", `/v1/blobs/${p.sha}`, laptop, p.bytes);
 /** The missing check of a device; what it lists as missing. */
 const check = async (...pieces: Piece[]) => (await ok(call("POST", "/v1/blobs/missing", laptop, { sha256s: pieces.map((p) => p.sha) }))).missing as string[];
@@ -306,15 +307,15 @@ describe("what GC takes", () => {
   it("a run ends with a new index copy, so the newest copy names no piece that the run deleted", async () => {
     /** The pieces that the newest index copy names and the bucket does not have. */
     const broken = async (): Promise<string[]> => {
-      const copies = (await env.BUCKET!.list({ prefix: `checkpoints/${ns}/` })).objects.map((o) => o.key);
+      const copies = (await inStore.list({ prefix: `checkpoints/${ns}/` })).objects.map((o) => o.key);
       const newest = Math.max(...copies.map((key) => Number(key.split("/")[2])));
       const shas = new Set<string>();
       for (const key of copies.filter((x) => x.startsWith(`checkpoints/${ns}/${newest}/index-`))) {
-        for (const m of (await (await env.BUCKET!.get(key))!.text()).matchAll(/"sha256":"([0-9a-f]{64})"/g)) shas.add(m[1]!);
+        for (const m of (await (await inStore.get(key))!.text()).matchAll(/"sha256":"([0-9a-f]{64})"/g)) shas.add(m[1]!);
       }
       expect(shas.size).toBeGreaterThan(0);
       const out: string[] = [];
-      for (const sha of shas) if ((await env.BUCKET!.head(blobKey(sha))) === null) out.push(sha);
+      for (const sha of shas) if ((await inStore.head(blobKey(sha))) === null) out.push(sha);
       return out;
     };
     const hot = await piece("in the index when it is copied");
@@ -353,7 +354,7 @@ describe("what GC takes", () => {
     expect((await maint()).nextCheckpoint).toBe(clock.t + DAY_MS - 1);
     const parts = await keysUnder(`checkpoints/${ns}/${seq}/index-`);
     expect(parts.length).toBe(2);
-    const lines = (await (await env.BUCKET!.get(parts[1]!))!.text()).split("\n").filter((l) => l.includes('"path":"zz/'));
+    const lines = (await (await inStore.get(parts[1]!))!.text()).split("\n").filter((l) => l.includes('"path":"zz/'));
     expect(lines.map((l) => JSON.parse(l) as Json).map((e) => [e.path, e.chunks[0].sha256])).toEqual([["zz/last.txt", before.sha], ["zz/日本語 ñ 🚀.txt", before.sha]]);
     await withApp((app) => app.db.run("DELETE FROM dirent WHERE dir LIKE 'big/%'"));
   });
@@ -370,7 +371,7 @@ describe("what GC takes", () => {
     await run;
     const parts = await keysUnder(`checkpoints/${ns}/${seq}/index-`);
     expect(parts.length).toBe(1);
-    expect(await (await env.BUCKET!.get(parts[0]!))!.text()).toContain(late.sha);
+    expect(await (await inStore.get(parts[0]!))!.text()).toContain(late.sha);
   });
 
   it("counts what a deletion took when the bucket kept one piece of it, and takes that one with the next try", async () => {
@@ -724,7 +725,7 @@ describe("GC in the middle of a check or an upload", () => {
     const run = gc();
     await deleting.reached();
     // The old piece is gone already, but the bucket's answer is late, and the deletion is sent once more.
-    await env.BUCKET!.delete(blobKey(p.sha));
+    await inStore.delete(blobKey(p.sha));
     const answer = upload(p);
     await sleep(50);
     expect(await stored(p)).toBe(true);
@@ -925,7 +926,7 @@ describe("a commit that names a piece GC took", () => {
     await gc();
     expect(await stored(p)).toBe(false);
     // The version before D-352 runs again for a day: it stores the chunk and takes its commit, and knows no list.
-    await env.BUCKET!.put(blobKey(p.sha), p.bytes);
+    await inStore.put(blobKey(p.sha), p.bytes);
     await withApp((app) => Object.assign(app.maintenance, { isGone: () => false }));
     const seq = await name("undone/config.json", p);
     await withApp((app) => delete (app.maintenance as unknown as { isGone?: unknown }).isGone);
@@ -1245,7 +1246,7 @@ describe("two hubs on one bucket", () => {
   }
   /** What the sentence asks the owner to do once the other hub has left. */
   const release = async () => {
-    for (const key of [...(await keysUnder("hubs/")), ...(await keysUnder("checkpoints/"))]) await env.BUCKET!.delete(key);
+    for (const key of [...(await keysUnder("hubs/")), ...(await keysUnder("checkpoints/"))]) await inStore.delete(key);
   };
   let orphan: Piece;
   let photo: Piece;
@@ -1284,7 +1285,7 @@ describe("two hubs on one bucket", () => {
   it("a hub from before the signatures shows by its index copies", async () => {
     await release();
     const space = await withOther((app) => app.files.firstSpace()!.spaceId);
-    await env.BUCKET!.put(`checkpoints/${space}/1/manifest.json`, "{}");
+    await inStore.put(`checkpoints/${space}/1/manifest.json`, "{}");
     await hours(3 * 24, false);
     expect(await withApp(warning)).toBe(says(space));
     expect([await stored(photo), await stored(orphan)]).toEqual([true, true]);

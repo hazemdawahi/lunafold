@@ -172,6 +172,19 @@ const (
 	WebDailyUploadBytes           = 10737418240
 	HistoryMaxVersionsPerPath     = 500
 	SessionEventsMaxBytes         = 268435456
+	DoShards                      = 8
+	DoPieceMaxBytes               = 1048576
+	DoRoomBytes                   = 3500000000
+	DoRowsReservePercent          = 10
+	DoMoveStepMaxBytes            = 16777216
+	DoMoveOverlapMs               = 3600000
+	DoBucketAnswerMs              = 15000
+	DoKeepPercent                 = 50
+	DoDropRowsPercent             = 50
+	DoDropStepPercent             = 10
+	DoMoveListMaxCount            = 1000
+	DoLeftoverMaxAgeMs            = 86400000
+	DoSessionVersionsMax          = 3
 	WebdavDeadPropsSpaceMaxBytes  = 16777216
 	LocksPerPrincipalMax          = 500
 	WebdavLockInfinityMaxEntries  = 1000
@@ -521,6 +534,19 @@ var Defaults = map[string]any{
 	"webDailyUploadBytes":           int64(WebDailyUploadBytes),
 	"historyMaxVersionsPerPath":     int64(HistoryMaxVersionsPerPath),
 	"sessionEventsMaxBytes":         int64(SessionEventsMaxBytes),
+	"doShards":                      int64(DoShards),
+	"doPieceMaxBytes":               int64(DoPieceMaxBytes),
+	"doRoomBytes":                   int64(DoRoomBytes),
+	"doRowsReservePercent":          int64(DoRowsReservePercent),
+	"doMoveStepMaxBytes":            int64(DoMoveStepMaxBytes),
+	"doMoveOverlapMs":               int64(DoMoveOverlapMs),
+	"doBucketAnswerMs":              int64(DoBucketAnswerMs),
+	"doKeepPercent":                 int64(DoKeepPercent),
+	"doDropRowsPercent":             int64(DoDropRowsPercent),
+	"doDropStepPercent":             int64(DoDropStepPercent),
+	"doMoveListMaxCount":            int64(DoMoveListMaxCount),
+	"doLeftoverMaxAgeMs":            int64(DoLeftoverMaxAgeMs),
+	"doSessionVersionsMax":          int64(DoSessionVersionsMax),
 	"webdavDeadPropsSpaceMaxBytes":  int64(WebdavDeadPropsSpaceMaxBytes),
 	"locksPerPrincipalMax":          int64(LocksPerPrincipalMax),
 	"webdavLockInfinityMaxEntries":  int64(WebdavLockInfinityMaxEntries),

@@ -218,6 +218,19 @@ export const DEFAULTS = {
   dataPipeIdleMs: 60000,
   dataPipeFirstFrameMaxBytes: 1024,
   dataPipeUnprovenMax: 4,
+  doShards: 8,
+  doPieceMaxBytes: 1048576,
+  doRoomBytes: 3500000000,
+  doRowsReservePercent: 10,
+  doMoveStepMaxBytes: 16777216,
+  doMoveOverlapMs: 3600000,
+  doBucketAnswerMs: 15000,
+  doKeepPercent: 50,
+  doDropRowsPercent: 50,
+  doDropStepPercent: 10,
+  doMoveListMaxCount: 1000,
+  doLeftoverMaxAgeMs: 86400000,
+  doSessionVersionsMax: 3,
   fileLockDefaultTtlS: 600,
   fileLockMaxTtlS: 3600,
   locksPerPrincipalMax: 500,
@@ -3024,6 +3037,8 @@ export interface DeploymentStatus {
   warnings: Warning[];
   /** Absent when none stands. */
   ownerYes?: OwnerYesStatus;
+  /** Absent from a router older than D-505: its files are in a bucket. */
+  storage?: StorageStatus;
 }
 /** The owner's yes that stands: when he gave it and the modes it covers (auth.md §4.5). */
 export interface OwnerYesStatus {
@@ -3031,6 +3046,18 @@ export interface OwnerYesStatus {
   modes: AgentModes;
   /** Devices that refused one of the modes since then and took none after; absent when none did. */
   refusedBy?: DeviceId[];
+}
+/** Where the contents of files are (files-api.md §14.1). `do`: the router's own storage (state.md §2.4). */
+export type StorageKind = "do" | "r2" | "s3";
+export interface StorageStatus {
+  kind: StorageKind;
+  usedBytes: Bytes;
+  move?: StorageMove;
+}
+/** The router's own storage is copied to the deployment's bucket. */
+export interface StorageMove {
+  copiedBytes: Bytes;
+  totalBytes: Bytes;
 }
 /** `version` and `durableObject` only for authenticated callers. */
 export interface HealthResponse {

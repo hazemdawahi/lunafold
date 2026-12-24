@@ -31,6 +31,7 @@ docs/research/x.md.
 - **D-7 One SQLite Durable Object.** `Control`, reached with `env.CONTROL.getByName("control")`, declared through
   `migrations` (`new_sqlite_classes`), with a compact schema (DESIGN §16.1) so a 100k-file first sync fits Free's
   daily row quota. Why: one consistency point for leases, commits, locks and events. Source: research cloudflare.md.
+  **Superseded in part by D-500:** a deployment without a bucket has more objects, for the contents of files only.
 - **D-8 Routing.** WebSocket upgrades and `/dav/*` are routed before any framework; no Hono 5; `run_worker_first` for
   `/v1/*`, `/dav`, `/dav/*`, `/share-target`. Source: DESIGN §16.14; research cloudflare.md.
 - **D-9 Hashing and chunks.** Devices and browsers hash and chunk; R2 checks each chunk's `sha256` on put; only WebDAV
@@ -3139,6 +3140,166 @@ design rules.
   tree known by that number would be another one after each restart: a change made just before it would come back as a
   conflict, and a delete would be forgotten. Cost: a stat for each file that did not change; until a look has seen a new
   tree, nothing comes to it. Source: getattrlist(2) on macOS (`ATTR_VOL_UUID`); state.md §9; data.md §4.3, §5.3.
+
+## 52. Files without a bucket (2026-12-21 to 2026-12-23)
+
+Inputs: Cloudflare's pages, read on these three days, under developers.cloudflare.com: Durable Objects limits
+(durable-objects/platform/limits), pricing (durable-objects/platform/pricing) and SQLite storage
+(durable-objects/api/sqlite-storage-api), RPC (workers/runtime-apis/rpc), Workers limits (workers/platform/limits) and
+R2 (r2/get-started). Measurements in workerd 1.20261210.1 on an Apple M4 Pro; CPU times are those of the whole process,
+so its disk work is in them. Nothing here is switched on: setup makes a bucket for every deployment.
+
+- **D-500 A deployment without a bucket keeps its files in Durable Objects of its own.** With `LUNAFOLD_STORAGE=do` the
+  class `Blobs` holds everything a bucket would hold, under the same keys and behind the same `BlobStore`. No route, no
+  message and no device changes. The deploy names the storage, and a missing bucket binding is an error as before, not a
+  reason to use the other storage. Only a deployment that has, or had, its own storage gets the class. **Deviation:**
+  DESIGN §4 (one bucket per deployment), D-7 (one Durable Object). Why: R2 starts with a checkout and a payment method,
+  also for its free part; Durable Objects need neither. A deploy that lost its bucket by mistake would otherwise show an
+  empty deployment and take new files into the wrong place. A class change also ends the way back: Cloudflare rolls no
+  Worker back to a version from before one, so deployments that do not need the class do not get it. Cost: 5 GB for all
+  Durable Objects of a Free account, where R2 gives 10 GB; the contents take requests and written rows out of the same
+  free day as everything else (D-504); Cloudflare's own advice is R2 for large payloads. Source: state.md §2.4;
+  config.md §4; the pages above; billing/get-started/create-billing-profile ("A primary payment method is required to
+  purchase Cloudflare products and services"); workers/versions-and-deployments/rollbacks;
+  durable-objects/best-practices/architecture-guidance.
+- **D-501 A stored piece is a row of at most `doPieceMaxBytes` (1 MiB) under a number, and the first row of an object
+  comes last.** A chunk of 4 MiB is four rows and four calls. A row's primary key is an integer, the first free of the
+  64 places that its key gives (state.md §2.4). Two keys with the same number lie side by side there. The first rows
+  and the others have a table each. The object checks the digest of a blob of one row, the Worker that of a longer
+  one. The object exists once its first row is there, and that row is refused unless the others reach from its end to
+  `size`. Why a number: a piece has to cost one written row of the free day. With the key itself as an ordinary
+  primary key it costs two, the row and its entry in the index. `WITHOUT ROWID` costs one, but there SQLite reads a
+  whole row, contents included, at every step of a search. In an object with 480 rows of 1 MiB a check of 60 names
+  took 80 ms of CPU that way and 0.2 ms with the number, to read a row 1.6 and 0.3 ms, and to delete one 2.3 and 0.2
+  ms. The number has 46 bits and the place 6, because a value goes in and out as a JavaScript number, which holds 53.
+  Blobs lie from 0 on and all other keys below, so a listing of checkpoints reads no blob. Why two tables: a check and
+  a listing never meet the later rows, and the daily search for broken uploads reads only them. In one table it took
+  13 ms over 12,500 small files. Why 1 MiB: to store one row of 4 MiB took 19 ms of CPU, and one of 1 MiB 4 ms; to
+  read them back 1.0 ms and 0.3 ms; to hash 4 MiB 1.5 ms. Cloudflare's limits page gives an object 30 s of CPU a call
+  in its table, and in its FAQ the limits of a Worker, which on Free are 10 ms. With 1 MiB a call stayed below both
+  here, and a file of up to `singleChunkMaxBytes` is still one row. The number can go up to 4 MiB later without any
+  other change: rows of every length stay readable, and no device knows it. Why the first row last: a call can fail
+  between two rows, and a reader must never get a part for the whole. A view of a buffer crosses RPC as the whole
+  buffer, so the Worker copies each piece out of a batch before it sends it. Cost: three more rows and calls for each
+  large chunk; about 1.1 KB more than its contents for a file of 3 KB; the rule of the places is fixed for good, like
+  that of the object. Source: state.md §2.4; sqlite.org/withoutrowid.html ("traditional rowid tables tend to work
+  faster for large row sizes"); SQLite's src/btree.c, `sqlite3BtreeIndexMoveto`;
+  durable-objects/api/sqlite-storage-api ("every row update of an index counts as an additional row").
+- **D-502 `doShards` (8) objects, found by the key alone.** The object of a key is the sum of its character codes modulo
+  8. Why: a Free account's object may hold 1 GB by the FAQ of the limits page and 10 GB by its table; an eighth of
+  `doRoomBytes` is far below both. 830 random blobs of 4 MiB, a full room, put between 86 and 123 on one object, so at
+  most about 0.5 GB. One rule serves blobs, checkpoints and held commits, and the Worker finds an object without a
+  lookup. Cost: a check, a batch or a listing is up to 8 calls; the number is fixed for good once files are stored.
+  Source: state.md §2.4; config.md §9.
+- **D-503 The room of the own storage ends for every writer, and is counted exactly once a day.** `storageBudgetBytes`
+  is at most `doRoomBytes` (3.5 GB) there, and at 100 % a laptop's upload is refused too. The end of a GC run takes the
+  objects' `databaseSize` as the count. **Deviation:** files-api.md §3.3 (laptops are never refused), for this storage
+  only. Why: what stops at Cloudflare's 5 GB for the account is not documented. If it is every write, `Control` stops
+  too, and nobody can sign in or move a session. A refusal here keeps a file waiting on its computer; the platform's
+  limit could stop the whole router. `databaseSize` is free to read and leaves freed pages out: after half of 126 MB was
+  deleted it said 63 MB, while the file on the disk stayed at 126 MB. Later writes use those pages, and no other way
+  gives them back, since `VACUUM` and its settings are refused. A session file keeps `doSessionVersionsMax` (3) versions
+  there and not 500. Why: a conversation that grows is stored again each second with its whole last chunk, so the
+  versions of one could take 2 GB and hold nothing that the newest lacks. In a test with 883 versions a day the room was
+  full on the second day with 500 of them. With 3 it held 1.9 GB after the first day and 2.4 GB after the twelfth. Cost:
+  until the next GC run the count is the estimate, which misses a report that got lost and the overhead; whether the
+  5 GB count freed pages is not documented either; a conversation that was stored damaged comes back only from a
+  computer that still has it whole; the newest files alone of somebody who works a lot, 50 MB more each day in that
+  test, can be more than the room. Source: files-api.md §3.3; state.md §7.2, §15.4; durable-objects/platform/limits
+  ("Accounts on the Workers Free plan are limited to 5 GB total Durable Objects storage").
+- **D-504 The index and the files share one free day, and uploads leave a tenth of it.** Rows that the own storage
+  writes count with those of `Control`, and so do requests: each call to an object is one. Uploads there stop with `503
+  platform_quota_exceeded` when `doRowsReservePercent` (10) of the day's rows or requests is left. A router whose day is
+  used up still starts and answers reads: at its start it runs no statement that could write, and an alarm that cannot
+  be set does not fail the request. The count is saved every 100 rows and requests. `Control` sleeps after ten quiet
+  seconds and forgets the rest: of ten versions of a conversation, one every 12 s, it counted none. So its first save
+  after a sleep comes at a random point, and what is added right then counts for a hundred. That costs no row more, and
+  over a day the count is right, to a few percent. Why: the limits are the account's, and past one of them "further
+  operations on your Durable Objects may fail with an error". Others saw every statement that may write refused, in
+  every object, also a `CREATE TABLE IF NOT EXISTS` for a table that is there
+  (github.com/samson8964/chatgpt-eve/pull/46, github.com/yaohuangguan/family-photo-web/issues/1). So a first copy of
+  many small files could take the last row, and until 00:00 UTC no prompt, lease or sign-in would work; the router as it
+  was would not even start. The messages are `Exceeded allowed rows written in Durable Objects free tier.`, and the same
+  with `rows read`, `duration` and `volume of requests`. The devices help to stay inside the day.
+  After a refusal the conversation sync sends nothing for a while that grows up to an hour (files-api.md §3.3): it runs
+  each second, and against a full router one small conversation took 3.3 requests a second, so 90 % of a day was gone
+  after 7.6 hours. It never waits for the next day in the middle of a pass, since everything of a session waits for that
+  pass. The events go out meanwhile, without the pictures and long outputs that they name, so a session can be followed
+  and answered on every screen (stream.md §8.7). It checks only the chunks that the stored version does not name
+  (state.md §2.2), which saves 8 of 16 requests of a version. Cost: a first copy of 100,000 small files needs a second
+  day; in the last tenth a session that moves cannot upload its newest part. That tenth also ends: leases, events and
+  alarms write 700 to 3,600 rows an hour while turns run, so it lasts 2.8 to 14 hours of them. Both stay so until
+  devices say which uploads can wait, and those stop earlier. Source: files-api.md §3.3;
+  durable-objects/platform/pricing (also "Deletes are counted as rows written"); sqlite.org/c3ref/stmt_readonly.html.
+- **D-505 The router remembers where its files are, and refuses a deploy that names another place.** At each start until
+  the deployment is set up, `Control` records the storage that the deploy names. From then on the record changes before
+  the first contents go to a bucket, when the move ends, and when the bucket refuses a file. A deployment without a
+  record has a bucket. When the deploy names another storage, contents answer `503 unavailable` with the reason, and
+  devices wait; sign-in, sessions and the index go on. A Worker names its storage too, and `Control` tells it to try
+  again when its own is another one. `GET /v1/status` has `storage`. Why: the index would name blobs that the other
+  storage does not have, `blobs/missing` would call them all missing, and every device would copy everything into the
+  wrong place. Setup that lost its record of a deployment can make that mistake, and so can somebody who takes the
+  Worker back to the version from before the bucket. After a deploy a new Worker can run beside an old `Control` for up
+  to five minutes (D-506). It would store in the bucket while the record still says that nothing is there, and a way
+  back in those minutes would leave these files where nobody reads them. Cost: one row at the first start; a deployment
+  whose files were moved by hand needs its record changed by hand; up to five minutes of "try again" after the one
+  deploy that brings a bucket, while `Control` is busy without a break. Source: state.md §2.4; files-api.md §14.1.
+- **D-506 The move to a bucket starts with the deploy, copies everything, and deletes nothing.** New files go to the
+  bucket from the first moment, and reads ask both. The objects refuse the writes of a Worker from before the deploy,
+  and each closes to them for good before the move lists it. The steps run in the alarm after the rest of the
+  maintenance, a small one each second, and what a step did before it failed counts. Why: a step that breaks off is
+  then only done again, and a bucket that refuses in the middle loses nothing. A request that a Worker from before the
+  deploy still serves could store a piece behind the move. The variable alone does not prevent that: Cloudflare defers
+  a new version for a busy object by up to five minutes, and until then it runs with the old variables. The mark that
+  closes an object is stored in it, so every version honours it. Cost: each read that the bucket cannot answer is one
+  request more; a piece that nothing names any more waits its `gcGraceDays` from the copy; two written rows for the
+  mark of each object. A deployment whose files went to a bucket cannot go back to one without. Source: state.md §2.4,
+  §7.4; durable-objects/deployments/durable-objects-code-updates ("An active object can keep running its current code
+  until it hibernates or reaches this delay").
+- **D-507 A purge and a deleted Worker mean more on the own storage.** A purge deletes the pieces with the next GC run,
+  as in a bucket, but Cloudflare's recovery points can bring an object back for 30 days. Deleting the Worker deletes
+  files, history and checkpoints at once. The contract says both, and every text that offers a purge or a removal must
+  say so before the own storage is switched on. Why: the platform gives no way to shorten the 30 days. Cost: a leaked
+  key has to be changed even after a purge, which was always the only safe answer. Source: files-api.md §8.9;
+  durable-objects/api/sqlite-storage-api ("to any point in time in the past 30 days"); Cloudflare's API page for
+  deleting a Worker ("Durable Object namespaces implemented by the deleted Worker are deleted even if other Workers
+  reference them").
+- **D-508 A call to one of the objects is sent once more when the platform fails it, unless it deletes.** An object
+  answers its own errors as values, so what a call throws comes from the platform: the object was replaced under it, or
+  the connection broke. An object that has too much to do and a limit that is used up get no second try. After the
+  second failure the answer is `503 unavailable`. Why: a deploy or an update of the runtime replaces objects under their
+  calls, and the runtime repeats only a call that never arrived. A download of a large file takes hundreds of calls, and
+  one that fails would cut it. A piece is create-only and a read changes nothing, so these can come twice. A deletion
+  cannot: nobody promises an order between two calls, so the first could land after the second was answered, and take a
+  blob that a writer stored again since. As with an S3 API, a deletion that failed may still come for a minute (D-352),
+  and the next run sends it again. Cost: a blob whose answer got lost counts as met and not as new until the next exact
+  count (D-503); a deletion that breaks off fails that run of the maintenance. Source: state.md §2.4, §7.4;
+  durable-objects/best-practices/automatic-retries ("Errors that happen after the request reaches the Durable Object"
+  are not retried); durable-objects/best-practices/error-handling (`.overloaded`: "retrying will worsen the
+  overload").
+- **D-509 After the move the own storage keeps the newest work, and carries on when the bucket refuses.** A new file is
+  stored in both, and a file that the bucket refuses in the own storage alone; the move then goes over what came since.
+  Half of the room (`doKeepPercent`) is for work that the bucket has too, the other half for an outage. What is there
+  longest goes first, and only right after the bucket took it once more. Why: when a payment fails, Cloudflare answers
+  every call to R2 with an error, and a hub with everything in R2 would stop: no upload, no move of a session. With
+  both, people go on with what they work on, and only older work waits. The order of a read, bucket, own storage, bucket
+  again, needs no lock with the copy that runs beside it; the bucket comes first because a read there takes nothing of
+  the free day. The own storage takes a new file after the bucket and not beside it: a Worker ends with its request, for
+  example when a laptop closes, and `Control` would know nothing of a piece that only this storage had by then. GC
+  leaves in the bucket what is here still. An upload that breaks off or gives up can still leave a piece here that the
+  bucket does not get. So the binding stays for good, a deletion here is listed like one in the bucket, and a drop takes
+  only what the bucket took right before, whatever went wrong earlier.
+  A bucket that is silent would cost its wait at every piece, and a device that takes over a session gives up after
+  `handoffSyncStallMs`; so after one wait the Worker does without it for as long again. Cost: a new file takes the time
+  of both stores; on the Free plan it is a row more, and one more when it is dropped, so the copies stop in the day's
+  last tenth and the drops after its first half. After one call without an answer, what only the bucket has cannot be
+  read for `doBucketAnswerMs`. A hub whose bucket refuses is full after about 1.4 GB of new work. Nobody knows how R2
+  answers an account whose payment failed; an error or silence are both a refusal here. After 30 days without a payment
+  the older files can be gone for good. Source: state.md §2.4; handoff.md §2.2;
+  developers.cloudflare.com/billing/understand/billing-policy (a failed payment: "requests will return errors, but your
+  data will remain secure", and "If you do not update your payment method within 30 days, the data related to any
+  usage-based billing service(s) may be deleted"); durable-objects/platform/pricing; workers/platform/limits ("When the
+  client disconnects or the response is complete, tasks associated with that request may be canceled").
 
 ## 53. Stopping and starting an own machine (2026-12-21, 2026-12-22)
 

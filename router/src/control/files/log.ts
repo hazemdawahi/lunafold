@@ -45,7 +45,15 @@ const withoutChunks = (e: Entry | null): Entry | null => {
 };
 
 export class CommitLog {
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    private readonly sessionVersionsMax: number = DEFAULTS.historyMaxVersionsPerPath,
+  ) {}
+
+  /** The newest so many versions of a path are listed and restorable, and keep their blobs (state.md §7.2). */
+  private versionsMax(ns: string, path: string): number {
+    return ns.startsWith("agt_") && path.startsWith("sessions/") ? this.sessionVersionsMax : DEFAULTS.historyMaxVersionsPerPath;
+  }
 
   append(ns: string, r: LogRecord): void {
     const parts: string[] = [];
@@ -154,8 +162,9 @@ export class CommitLog {
     return records;
   }
 
-  /** History of one path, newest first (state.md §7.1), at most `cap` versions overall (historyMaxVersionsPerPath). */
-  history(ns: string, path: string, beforeSeq: number, limit: number, cap: number): { versions: HistoryVersion[]; nextBeforeSeq: number | null } {
+  /** History of one path, newest first (state.md §7.1), at most `versionsMax` versions overall. */
+  history(ns: string, path: string, beforeSeq: number, limit: number): { versions: HistoryVersion[]; nextBeforeSeq: number | null } {
+    const cap = this.versionsMax(ns, path);
     const needle = `"p":${JSON.stringify(path)}`;
     const versions: HistoryVersion[] = [];
     const newer = this.db.one<{ n: number }>(
@@ -210,11 +219,11 @@ export class CommitLog {
   }
 
   /**
-   * state.md §7.2 (B1 M8): a version with `historyMaxVersionsPerPath` newer versions of its path is neither listed nor
-   * restorable, and GC does not keep its blobs. `e.version` is the commit that wrote it.
+   * state.md §7.2 (B1 M8): a version with `versionsMax` newer versions of its path is neither listed nor restorable, and
+   * GC does not keep its blobs. `e.version` is the commit that wrote it.
    */
   hidden(ns: string, head: number, e: Entry): boolean {
-    const cap = DEFAULTS.historyMaxVersionsPerPath;
+    const cap = this.versionsMax(ns, e.path);
     if (head - e.version < cap) return false;
     const needle = `"p":${JSON.stringify(e.path)}`;
     return this.db.one<{ n: number }>("SELECT count(DISTINCT seq) AS n FROM log WHERE ns = ? AND seq > ? AND instr(items, ?) > 0", ns, e.version, needle)!.n >= cap;
@@ -225,7 +234,6 @@ export class CommitLog {
    * those of the hidden ones to `released`, each with the time of the last commit that named it in one.
    */
   liveRefs(refs: Set<string>, released: Map<string, number>): void {
-    const cap = DEFAULTS.historyMaxVersionsPerPath;
     const add = (e: Entry | null) => {
       for (const c of e?.chunks ?? []) refs.add(c.sha256);
     };
@@ -245,6 +253,7 @@ export class CommitLog {
           seen.set(key, c);
         }
         const newer = c.commits - 1;
+        const cap = this.versionsMax(r.ns, i.p);
         if (newer < cap) add(i.e);
         else release(i.e);
         // `v` is the version before this commit: one rank older.

@@ -1,5 +1,7 @@
+import { DEFAULTS, FREE_PLAN_DEFAULTS } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import { DAY_MS, nextUtcMidnight, now, utcDay } from "../lib/clock.ts";
+import { platformLimit } from "../lib/platform.ts";
 import { SCHEMA_SQL, SCHEMA_VERSION } from "./schema.ts";
 
 export type SqlValue = ArrayBuffer | string | number | null;
@@ -15,10 +17,15 @@ export class Db {
     readonly sql: SqlStorage = storage.sql,
   ) {}
 
+  /**
+   * Makes only what is missing. On a day whose free rows are used up Cloudflare refuses every statement that may write,
+   * also CREATE TABLE IF NOT EXISTS for a table that is there, and then the object could not even start (D-504).
+   */
   migrate(): void {
-    this.sql.exec(SCHEMA_SQL);
-    // A column that came later than its table (`CREATE TABLE IF NOT EXISTS` leaves a table as it is).
-    if (!this.all<{ name: string }>("PRAGMA table_info(ns)").some((c) => c.name === "proj_seq")) this.sql.exec("ALTER TABLE ns ADD COLUMN proj_seq INTEGER NOT NULL DEFAULT 0");
+    const made = new Set(this.all<{ name: string }>("SELECT name FROM sqlite_master").map((r) => r.name));
+    for (const [sql, name] of SCHEMA_SQL.matchAll(/CREATE (?:TABLE|(?:UNIQUE )?INDEX) IF NOT EXISTS (\w+)[^;]*/g)) if (!made.has(name!)) this.run(sql);
+    // A column that came later than its table.
+    if (!this.all<{ name: string }>("SELECT name FROM pragma_table_info('ns')").some((c) => c.name === "proj_seq")) this.run("ALTER TABLE ns ADD COLUMN proj_seq INTEGER NOT NULL DEFAULT 0");
     const row = this.one<{ v: string }>("SELECT v FROM meta WHERE k = 'schema_version'");
     if (row === null) this.run("INSERT INTO meta (k, v) VALUES ('schema_version', ?)", String(SCHEMA_VERSION));
   }
@@ -70,6 +77,25 @@ export class Db {
 
   private depth = 0;
 
+  /**
+   * A write that only notes a time. On a day whose free rows are used up it is left out, and the request goes on (D-504);
+   * then the answer is false.
+   */
+  note(write: () => void): boolean {
+    try {
+      write();
+      return true;
+    } catch (err) {
+      if (err instanceof FilesError && err.code === "platform_quota_exceeded") return false;
+      throw err;
+    }
+  }
+
+  /** Rows that Cloudflare counts beside those of the statements here: alarms, and the contents in the own storage. */
+  addRows(n: number): void {
+    this.written += n;
+  }
+
   takeRowsWritten(): number {
     const n = this.written;
     this.written = 0;
@@ -94,75 +120,96 @@ export class Db {
   }
 }
 
-function mapSqlError(err: unknown): unknown {
-  if (err instanceof FilesError) return err;
-  const text = String((err as Error)?.message ?? err);
-  if (/SQLITE_FULL|database or disk is full/i.test(text)) {
-    return new FilesError("insufficient_storage", "the router's database is full", { limitName: "doStorage" });
-  }
-  if (/exceeded.*(rows|quota)|quota.*exceeded/i.test(text)) {
-    const at = now();
-    return new FilesError("platform_quota_exceeded", "a Cloudflare daily quota is used up", {
-      quota: "doRowsWrittenPerDay",
-      resetAt: nextUtcMidnight(at),
-      retryAfterMs: nextUtcMidnight(at) - at,
-    });
-  }
-  return err;
-}
+const mapSqlError = (err: unknown): unknown => (err instanceof FilesError ? err : (platformLimit(err) ?? err));
 
-/** Free-plan row-write budget per UTC day (config.md §9 `doRowsWrittenPerDay`), persisted lazily in `meta`. */
+/** Rows and requests between two saves of their count, which is a row itself. */
+const SAVE_EVERY = 100;
+
+/**
+ * What the hub used of the Free plan's UTC day (config.md §9 `doRowsWrittenPerDay`, `doRequestsPerDay`), saved in `meta`
+ * now and then. Cloudflare does not say how much is left, so this is the hub's own count.
+ */
 export class RowQuota {
   private day = "";
   private used = 0;
+  private requests = 0;
   private unsaved = 0;
+  /** The count as it was saved when the object woke up, until it saves one itself. */
+  private woken: { used: number; requests: number } | null = null;
 
   constructor(
     private readonly db: Db,
     private readonly limit: number | null,
+    private readonly requestLimit: number = FREE_PLAN_DEFAULTS.doRequestsPerDay,
   ) {}
 
   private load(at: number): void {
     const day = utcDay(at);
     if (day === this.day) return;
-    const saved = this.db.getMeta<{ day: string; used: number }>("rows_written");
+    const saved = this.db.getMeta<{ day: string; used: number; requests?: number }>("rows_written");
+    const today = saved?.day === day ? saved : null;
     this.day = day;
-    this.used = saved !== null && saved.day === day ? saved.used : 0;
-    this.unsaved = 0;
+    this.used = today?.used ?? 0;
+    this.requests = today?.requests ?? 0;
+    this.woken = { used: this.used, requests: this.requests };
+    this.unsaved = Math.random() * SAVE_EVERY; // see record
   }
 
-  /** Throws `platform_quota_exceeded` when today's budget is spent (writes refused before they start). */
+  /** Throws `platform_quota_exceeded` when today's rows are spent: writes are refused before they start. */
   check(at: number): void {
     if (this.limit === null) return;
     this.load(at);
-    if (this.used >= this.limit) {
-      throw new FilesError("platform_quota_exceeded", "the Free plan's daily row-write quota is used up", {
-        quota: "doRowsWrittenPerDay",
-        resetAt: nextUtcMidnight(at),
-        retryAfterMs: nextUtcMidnight(at) - at,
-      });
-    }
+    if (this.used >= this.limit) throw this.exceeded(at, "doRowsWrittenPerDay");
   }
 
-  /** Adds the rows the DB wrote; persists every 1000 rows so a restart loses little. */
-  record(at: number): void {
-    const n = this.db.takeRowsWritten();
+  /** Throws it already when only the reserve is left that uploads leave to the rest of the hub (D-504). */
+  checkReserve(at: number): void {
+    const { percent, quota } = this.spent(at);
+    if (percent >= 100 - DEFAULTS.doRowsReservePercent) throw this.exceeded(at, quota);
+  }
+
+  private exceeded(at: number, quota: string): FilesError {
+    const resetAt = nextUtcMidnight(at);
+    return new FilesError("platform_quota_exceeded", "the Free plan's daily quota is used up", { quota, resetAt, retryAfterMs: resetAt - at });
+  }
+
+  /**
+   * Adds the rows that the DB wrote, and requests. `Control` sleeps after ten quiet seconds and forgets what it has not
+   * saved: with one person at work, nearly all. So its first save comes at a random point, and what is added right then
+   * counts for a hundred. That makes up for what was forgotten: over a day the count is right.
+   */
+  record(at: number, requests = 0): void {
+    const rows = this.db.takeRowsWritten();
+    const n = rows + requests;
     if (this.limit === null || n === 0) return;
     this.load(at);
-    this.used += n;
+    this.used += rows;
+    this.requests += requests;
     this.unsaved += n;
-    if (this.unsaved >= 1000) {
-      this.unsaved = 0;
-      this.db.setMeta("rows_written", { day: this.day, used: this.used });
-      this.db.takeRowsWritten();
+    if (this.unsaved < SAVE_EVERY) return;
+    this.unsaved = 0;
+    if (this.woken !== null) {
+      const times = Math.max(1, SAVE_EVERY / n);
+      this.used = this.woken.used + Math.round(rows * times);
+      this.requests = this.woken.requests + requests * times;
+      this.woken = null;
     }
+    this.used += 1; // this save
+    this.db.note(() => this.db.setMeta("rows_written", { day: this.day, used: this.used, requests: Math.ceil(this.requests) }));
+    this.db.takeRowsWritten();
   }
 
-  /** Percent of the daily quota used (0 on Paid). */
-  percent(at: number): number {
-    if (this.limit === null) return 0;
+  /** How much of the day is used, in percent, and of which quota: the one that ends first (0 on Paid). */
+  spent(at: number): { percent: number; quota: "doRowsWrittenPerDay" | "doRequestsPerDay" } {
+    if (this.limit === null) return { percent: 0, quota: "doRowsWrittenPerDay" };
     this.load(at);
-    return Math.floor((this.used * 100) / this.limit);
+    const rows = Math.floor((this.used * 100) / this.limit);
+    const requests = Math.floor((this.requests * 100) / this.requestLimit);
+    return requests > rows ? { percent: requests, quota: "doRequestsPerDay" } : { percent: rows, quota: "doRowsWrittenPerDay" };
+  }
+
+  percent(at: number): number {
+    return this.spent(at).percent;
   }
 }
 

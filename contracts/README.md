@@ -50,11 +50,11 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 
 | Term | Meaning |
 |---|---|
-| Deployment | One owner's installation: one router, one bucket, zero or one cloud machine, one or more laptops (`dep_…`). |
+| Deployment | One owner's installation: one router, one bucket (or the router's own storage, state.md §2.4), zero or one cloud machine, one or more laptops (`dep_…`). |
 | Owner | The one person who uses the deployment; signs in with passkeys. |
 | Owner's yes | One passkey signature, given once, that opens Auto mode and Bypass permissions; every device checks it itself (auth.md §4.5). |
 | Pick | The agent mode the owner chose for a session, in the picker or in New session (modes.md §6.1). |
-| Router | The Cloudflare Worker plus its one Durable Object `Control`. |
+| Router | The Cloudflare Worker plus its one Durable Object `Control`, and the objects that hold the files (`Blobs`) of a deployment that has, or had, no bucket. |
 | Device | A laptop or the machine; has a device token (`dev_…`). |
 | Laptop / home laptop / primary laptop | A Mac running the daemon; the session's laptop that may take it back; the laptop enrolled by setup (modes.md §2). |
 | Machine | The cloud machine running `lunafold runner` (Fly Machine or own Linux host). |

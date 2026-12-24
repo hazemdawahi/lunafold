@@ -21,7 +21,15 @@ export interface AuthInput {
   userAgent: string | null;
 }
 
-export interface ApiCall {
+/** What a Worker says of itself with a call after which it may read or write contents. */
+export interface FromWorker {
+  /** Where its deploy keeps the files (state.md §2.4). */
+  storage?: string;
+  /** Calls to the objects of the own storage that it made since it last said so (files-api.md §3.3). */
+  calls?: number;
+}
+
+export interface ApiCall extends FromWorker {
   method: string;
   path: string;
   query: Record<string, string>;
@@ -41,6 +49,8 @@ export interface Uploader {
   kind: Principal["kind"];
   id: string;
   laptop: boolean;
+  /** Beside a bucket: the free day has room to store these in the own storage too (state.md §2.4). */
+  keep?: true;
 }
 
 export type BytesPlan =

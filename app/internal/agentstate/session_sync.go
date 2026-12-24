@@ -43,15 +43,17 @@ func (s *Sync) syncLocalSession(ctx context.Context, ls contract.LocalSession, s
 		return nil // older sessions upload on demand (session.upload_request)
 	}
 	scope := ""
-	if scanFiles {
+	if scanFiles && s.held() == nil {
 		scope = scopeResume
 		if ts, err := s.adapter.TurnState(ctx, sid); err == nil && ts == contract.TurnIdle {
 			scope = scopeFull
 		}
 	}
-	if err := s.uploadSession(ctx, sid, epoch, scope, 0, false); err != nil {
+	err := s.uploadSession(ctx, sid, epoch, scope, 0, false)
+	if err != nil && !(contract.IsNoRoom(err) && (epoch == 1 || s.goesOn(sid, epoch))) {
 		return err
 	}
+	// Without room the session still goes on here, and its events reach the other devices.
 	if e, held := s.leases.Held(sid); held {
 		if e == epoch {
 			r.PreparedEpoch = e // this device's copy is the stored transcript's basis under e
@@ -60,7 +62,7 @@ func (s *Sync) syncLocalSession(ctx context.Context, ls contract.LocalSession, s
 			return err // a stale epoch here means the lease just moved; the oracle catches up
 		}
 	}
-	return nil
+	return err
 }
 
 // awaitsPreparation: this device holds sid at epoch, a transcript is stored, and this device's copy
@@ -78,12 +80,15 @@ func (s *Sync) syncLocalSession(ctx context.Context, ls contract.LocalSession, s
 // terminal's next prompt after a sleep), which nothing prepares: waiting, the terminal's messages
 // left the device only when it closed.
 func (s *Sync) awaitsPreparation(sid string, epoch int64) bool {
-	r := s.session(sid)
-	if p := r.PreparedEpoch; p == epoch || (p > 0 && p == epoch-1) || (epoch == 1 && r.Registered) {
-		return false
-	}
 	_, stored := s.remote[transcriptLP(sid)]
-	return stored
+	return stored && !s.goesOn(sid, epoch)
+}
+
+// goesOn reports that this device's copy of sid already is the basis under epoch (awaitsPreparation).
+func (s *Sync) goesOn(sid string, epoch int64) bool {
+	r := s.session(sid)
+	p := r.PreparedEpoch
+	return p == epoch || (p > 0 && p == epoch-1) || (epoch == 1 && r.Registered)
 }
 
 // uploadSession commits the session's changed files under epoch: the transcript always, the rest
@@ -114,7 +119,7 @@ func (s *Sync) uploadSession(ctx context.Context, sid string, epoch int64, scope
 			if err != nil {
 				return err
 			}
-			if p := s.transcriptPut(sid); p != nil {
+			if p := s.transcriptPut(sid, flush); p != nil {
 				puts = append(puts, *p)
 				branchable[f.LogicalPath] = p.content
 			}
@@ -158,7 +163,7 @@ func (s *Sync) uploadSession(ctx context.Context, sid string, epoch int64, scope
 	if contract.IsCode(err, contract.CodeConflict) {
 		// our view of the transcript entry was old: refresh and retry once
 		if perr := s.pull(ctx, true); perr == nil {
-			if p := s.transcriptPut(sid); p != nil {
+			if p := s.transcriptPut(sid, flush); p != nil {
 				for i := range puts {
 					if puts[i].change.Path == p.change.Path {
 						puts[i] = *p
@@ -199,8 +204,9 @@ func (s *Sync) uploadSession(ctx context.Context, sid string, epoch int64, scope
 	return nil
 }
 
-// transcriptPut is the put of the mirror when it differs from the stored entry (nil when equal).
-func (s *Sync) transcriptPut(sid string) *put {
+// transcriptPut is the put of the mirror when it differs from the stored entry (nil when equal). The router is asked
+// for the chunks that the stored version does not name, with all for every one.
+func (s *Sync) transcriptPut(sid string, all bool) *put {
 	lp := transcriptLP(sid)
 	t := &s.session(sid).Transcript
 	if t.LogicalSize == 0 && len(t.Chunks) == 0 {
@@ -223,12 +229,16 @@ func (s *Sync) transcriptPut(sid string) *put {
 	if has {
 		base = contract.BaseVersion(e.Version)
 	}
+	var based []contract.Chunk
+	if has && !all {
+		based = e.Chunks
+	}
 	mtime := s.clock.Now().UnixMilli()
 	if info, err := s.devLstat(t.LocalPath); err == nil {
 		mtime = info.ModTime().UnixMilli()
 	}
 	return &put{change: contract.PutFile(lp, base, t.Chunks, contract.CRC32Hex(t.CRC), mtime, false),
-		content: s.mirrorContent(sid), done: func(e *contract.Entry) {
+		content: s.mirrorContent(sid), based: based, done: func(e *contract.Entry) {
 			if e != nil {
 				t.RemoteVersion, t.RemoteCID = e.Version, e.ContentID
 			}
@@ -321,11 +331,16 @@ func (s *Sync) branchLocalChanges(ctx context.Context, sid, transcript string) e
 	if _, stored := s.remote[transcriptLP(sid)]; !stored {
 		return nil // nothing stored yet: a new local session waits for its registration or lease
 	}
-	diverged, err := s.mirrorDiverges(ctx, sid)
-	if err != nil {
-		return err
+	if r.diverges != cid {
+		diverged, err := s.mirrorDiverges(ctx, sid)
+		if err != nil {
+			return err
+		}
+		if diverged {
+			r.diverges = cid
+		}
 	}
-	if diverged {
+	if r.diverges == cid {
 		if err := s.branch(ctx, sid, map[string]*content{transcriptLP(sid): s.mirrorContent(sid)}); err != nil {
 			return err
 		}

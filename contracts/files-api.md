@@ -38,6 +38,9 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
   that error; a request that makes progress is never given up. A missing check that is older than `blobRecheckAfterMs`
   by the wall clock once its uploads end (a device that slept in the middle of either) runs again before the commit
   (§5).
+- **A day that is used up (devices).** `platform_quota_exceeded` holds until the next UTC day (`resetAt`), so a device
+  does not send that request again within the same call. The caller gets the answer at once and tries again later
+  (§3.3): a call that waited for the next day would hold up everything that waits for it.
 - **Pagination**: list routes take `limit` (default and max `pageMax` unless stated) and `cursor` (opaque string) and
   return `nextCursor` (null at the end). Feed-like routes use their own position fields (`since`, `beforeSeq`, `afterSeq`).
 - Every response carries `Cache-Control: no-store` unless stated, and the security headers of auth.md §9. No CORS
@@ -191,12 +194,12 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 | `machine_not_found` | 502 | no | the provider machine no longer exists | — |
 | `machine_crashed` | 502 | yes | runner exited non-zero or OOM (machine.md §3.4) | `{exitCode, oomKilled}` |
 | `unavailable` | 503 | yes | DO overloaded, maintenance | — |
-| `platform_quota_exceeded` | 503 | yes | Free daily quota (requests, rows written) | `{quota, resetAt}` |
+| `platform_quota_exceeded` | 503 | yes | Free daily quota (requests, rows written), or for an upload to the router's own storage the share of it that is kept back (§3.3) | `{quota, resetAt}` |
 | `provider_unavailable` | 503 | yes | provider API down | — |
 | `provider_rate_limited` | 503 | yes | provider 429 | `{retryAfterMs}` |
 | `machine_insufficient_capacity` | 503 | yes | no capacity in the region | `{region}` |
 | `machine_start_timeout` | 504 | yes | no runner `hello` within `machineStartTimeoutMs`, or the runner went away during its set-up (modes.md §8, D-134) | — |
-| `insufficient_storage` | 507 | no | DO storage full (`SQLITE_FULL`), or `storageBudgetBytes` reached for a non-laptop add (§3.3) | `{limitName?}` |
+| `insufficient_storage` | 507 | no | DO storage full (`SQLITE_FULL`), or `storageBudgetBytes` reached for a non-laptop add, and for any upload to the router's own storage (§3.3) | `{limitName?}` |
 
 Codes that appear only inside events (`session.error`, `session.create_failed`) and statuses: `resume_failed`,
 `sync_timeout`, `agent_start_failed`, `agent_crashed`, `install_failed`, `create_failed`, `agent_auth_missing`,
@@ -244,9 +247,10 @@ over plain HTTP and revoked, webdav.md §2), `storage_over_budget` (router: buck
 of `storageBudgetBytes`, details `{limitName: "storageBudgetBytes", percent}`; or the DO's own database,
 `ctx.storage.sql.databaseSize`, above 50 % and again above 80 % of 10 GB, details `{limitName: "doStorage", percent}`;
 SEC-10. Research cloudflare.md found 10 GB and 1 GB for Free on the same page, so on Free the router also warns at
-50 % and 80 % of 1 GB), `cleanup_failing` (router: the alarm's maintenance, that is the hourly prune, blob GC or the
-index checkpoints, failed 3 times in a row; details `{part: "prune"|"gc"|"checkpoints"|"state", failures, since,
-retryAt, error}` with the part that failed (`state`: the router could not store the maintenance's own state), the
+50 % and 80 % of 1 GB), `cleanup_failing` (router: the alarm's maintenance, that is the hourly prune, blob GC, the
+index checkpoints or the move to a bucket, failed 3 times in a row; details `{part: "prune"|"gc"|"checkpoints"|"move"|
+"state", failures, since, retryAt, error}` with the part that failed (`move`: state.md §2.4; `state`: the router could
+not store the maintenance's own state), the
 times of the first failure and of the next try and the error text of the last one; it goes when a run works again,
 state.md §7.4, D-336), `start_key_failed` (router: the key that starts a server with every laptop off no longer
 works; details `{deviceId, class}` with the machine and a `PowerClass`; it goes when a check passes again, power.md
@@ -265,13 +269,34 @@ device path in tokenized form (state.md §15.1).
   for its daily time (state.md §7.4).
 - New blob bytes per UTC day: `appPasswordDailyUploadBytes` per app password, `webDailyUploadBytes` for all web
   sessions together → `429 upload_budget_exceeded`. Devices have no daily cap.
-- Row caps: live locks per principal ≤ `locksPerPrincipalMax`; history versions per path ≤ `historyMaxVersionsPerPath`
-  (versions older than the newest N, current one included, are not listed, not restorable, not readable with `atSeq`
-  (`404 not_found`) and keep no blob alive, even before `historyRetentionDays`; the rows may be pruned later); stored events per session ≤ `sessionEventsMaxBytes` (oldest
-  purged first, `410 events_purged` for reads below the new oldest seq).
+- Row caps: live locks per principal ≤ `locksPerPrincipalMax`; history versions per path ≤ `historyMaxVersionsPerPath`,
+  or `doSessionVersionsMax` for a session file on a router that has storage of its own (state.md §7.2; versions older
+  than the newest N, current one included, are not listed, not restorable, not readable with `atSeq` (`404 not_found`)
+  and keep no blob alive, even before `historyRetentionDays`; the rows may be pruned later); stored events per session ≤
+  `sessionEventsMaxBytes` (oldest purged first, `410 events_purged` for reads below the new oldest seq).
 - Cloudflare and Fly spending limits are the owner's backstop where usage is billed: setup names Cloudflare's page with
   `--plan paid` (config.md §4), and Fly's with a Fly machine (machine.md §3). The exact provider settings are not verified
   (DECISIONS.md open questions).
+- **The router's own storage** (state.md §2.4) has a room that ends, `doRoomBytes`, so `storageBudgetBytes` is at most
+  that (config.md §6) and holds for laptops too (D-503): at 100 % every upload answers `507 insufficient_storage
+  {limitName: "storageBudgetBytes"}`. A device keeps what it could not send and tries again with its next change or
+  rescan. Reads, deletes and a laptop's commits of blobs that are stored go on. The bytes are the estimate above, and
+  the end of each GC run replaces it with the exact size of the objects (`databaseSize`, their overhead included).
+- **The Free plan's day on that storage** (D-504). A stored or deleted blob takes one of the account's
+  `doRowsWrittenPerDay` for each started `doPieceMaxBytes`, and the router counts them with its own. Uploads (`PUT
+  /v1/blobs/…`, a batch, a WebDAV `PUT`) answer `503 platform_quota_exceeded` with `resetAt` as soon as only
+  `doRowsReservePercent` of the day is left: sign-in, leases, prompts and events live on the rest. When the whole day is
+  used up, on any storage, the router still starts and answers what only reads: status, listings, downloads.
+- **Requests** (D-504). The same holds for `doRequestsPerDay`, whichever of the two ends first; `quota` names it, in the
+  error and in `free_plan_quota`. The router counts every call to `Control`, an incoming WebSocket message as a
+  twentieth, each alarm, and every call to the objects of its own storage, which a Worker reports with its next request.
+  It is a count of its own: Cloudflare does not say how much is left, and other apps of the account use the same day.
+- **Sessions on a router without room** (D-504). A pass of the agent-state sync runs every second. After
+  `insufficient_storage` or `platform_quota_exceeded` it stores nothing for `fileSyncDebounceMs`, after each further
+  refusal for twice as long, up to `fullRescanIntervalS`, and never beyond the end of a day that is used up. What needs
+  no room goes on: pulls, the events of its sessions (stream.md §8.7), and commits that only delete while the day has
+  something left. A session goes on where it is although its newest part is not stored. One that is released, prepared
+  or asked for (`session.upload_request`) does not wait for the next try.
 
 ## 4. Common shapes
 
@@ -313,6 +338,9 @@ Rules:
   day's row budget is spent) ends the device's round, which comes again after `retryAfterMs` (D-320). One
   `batch-get` is one Durable Object request and at most `blobBatchMaxCount` R2 reads, inside the Free plan's limits
   (config.md §9).
+- **The router's own storage** (state.md §2.4): the routes and their answers are the same. In place of one R2 request
+  for each hash, a check is one call for each object that holds some of the hashes, and a batch, written or read, one
+  for each `doPieceMaxBytes` of an object.
 
 ## 6. Spaces
 
@@ -461,7 +489,10 @@ laptop's guards.
 `409 invalid_state` (bring it back or let it end first). |
 
 Purge is the only way to remove leaked secrets from history; the status screen links it from
-`project_file_contains_secret` and `settings_contains_secret` warnings.
+`project_file_contains_secret` and `settings_contains_secret` warnings. The blobs leave the storage with the next GC
+run. On the router's own storage (state.md §2.4) Cloudflare can still bring an object back as it was at any time of the
+last 30 days, for whoever may deploy to the account, as it always could for the index in `Control` (D-507). A leaked key
+has to be changed at its maker, purged or not.
 
 ## 9. Downloads
 
@@ -500,7 +531,9 @@ c h cpp sh rb php sql svg` → text types (text served inline as `text/plain`); 
   `symlinks=1` the zip includes symlinks whose target is relative and resolves inside `path`; the others are still only
   listed.
 - Pre-flight before any byte: entries under `path` (files, symlinks, directories; excluding names `.DS_Store` and
-  `._*`) ≤ `zipMaxEntries` and total chunks ≤ `zipMaxChunkReads`, else `413 zip_too_large`.
+  `._*`) ≤ `zipMaxEntries` and total chunks ≤ `zipMaxChunkReads`, else `413 zip_too_large`. On the router's own storage
+  a chunk counts once for each started `doPieceMaxBytes`, the calls that read it, and once more while the files move to
+  a bucket, which is asked first.
 - Format: PKZIP with every entry **stored** (method 0, no compression, so the Worker does no compression or hashing); the
   CRC-32 written for each file is `Entry.crc32`; sizes are known up front, so local headers carry final values (no data
   descriptors); names UTF-8 (general-purpose bit 11), relative to `path`, directories end with `/`; mtime as DOS time
@@ -800,6 +833,13 @@ Fly machine through the provider; the runner's SIGTERM handling turns running tu
 int, "modes": { <agent kind>: [mode id] }, "refusedBy"?: [deviceId] } }`. Pushed to viewers as `status.changed`.
 `ownerYes` is there while the owner's yes stands (auth.md §4.5); `refusedBy` names the devices that answered
 `mode_not_allowed` to one of its modes since it was given and took none after: there the two modes are not on.
+
+`"storage": StorageStatus` (optional; absent from a router older than D-505, which has a bucket) says where the contents
+of files are: `{ "kind": "do"|"r2"|"s3", "usedBytes", "move"?: { "copiedBytes", "totalBytes" } }`. `kind` is where new
+ones go (`LUNAFOLD_STORAGE`), `usedBytes` what §3.3 counts against `storageBudgetBytes`. `move` is there while a
+deployment's own storage is copied to its bucket (state.md §2.4) and goes when the bucket has everything; `totalBytes`
+is its size when the move began, so `copiedBytes` can end a little below it. When the bucket refuses later and the own
+storage takes what comes, there is no `move`: `cleanup_failing` says it, with the part `gc` or `move`.
 
 ### 14.2 Health
 

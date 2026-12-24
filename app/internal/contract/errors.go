@@ -323,3 +323,9 @@ func CodeOf(err error) ErrorCode {
 
 // IsCode reports whether err carries code.
 func IsCode(err error, code ErrorCode) bool { return err != nil && CodeOf(err) == code }
+
+// IsNoRoom reports whether err is the router's refusal of new contents: its room is used up, or the part of its day
+// that uploads get (files-api.md §3.3). Reads, events and leases go on there.
+func IsNoRoom(err error) bool {
+	return IsCode(err, CodeInsufficientStorage) || IsCode(err, CodePlatformQuotaExceeded)
+}

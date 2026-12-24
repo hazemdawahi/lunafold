@@ -26,4 +26,24 @@ describe("router snapshot", () => {
     expect((config.assets as { directory: string }).directory).toBe(assetsDir);
     expect(config.vars).toMatchObject({ LUNAFOLD_ORIGIN: "https://localhost:18900", LUNAFOLD_RP_ID: "localhost", LUNAFOLD_MACHINE_PROVIDER: "local" });
   });
+
+  it("binds the storage that the router uses, and what it used before (config.md §4)", () => {
+    const bound = (storage: string, hadOwnStorage?: boolean) => {
+      const c = deriveWranglerConfig("https://localhost:18900", "localhost", { LUNAFOLD_STORAGE: storage }, "/r", "/a", hadOwnStorage) as {
+        durable_objects: { bindings: { name: string }[] };
+        migrations: { tag: string }[];
+        r2_buckets?: unknown[];
+      };
+      return [c.durable_objects.bindings.map((b) => b.name), c.migrations.map((m) => m.tag), c.r2_buckets?.length ?? 0];
+    };
+    expect(bound("r2")).toEqual([["CONTROL"], ["v1"], 1]);
+    expect(bound("do")).toEqual([["CONTROL", "BLOBS"], ["v1", "v2"], 0]);
+    expect(bound("r2", true)).toEqual([["CONTROL", "BLOBS"], ["v1", "v2"], 1]);
+  });
+
+  it("copies into a folder that a router used before", () => {
+    const dir = join(run.dir, "again");
+    snapshotRouter(dir);
+    expect(existsSync(join(snapshotRouter(dir).routerRoot, "node_modules"))).toBe(true);
+  });
 });

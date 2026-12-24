@@ -502,6 +502,10 @@ and no log line carries an update's content. Device reasons: `router_not_ready` 
   halved down to 256 bytes, then only the scalar fields of `update` stay.
 - Images are always offloaded: an ACP `image` ContentBlock keeps `mimeType`, gets `data: ""` and
   `uri: "lunafold-blob:<sha256>"`; the blob holds the decoded image bytes. Viewers fetch `GET /v1/blobs/{sha256}`.
+- An event waits for no room. When the router refuses the blob for `insufficient_storage` or `platform_quota_exceeded`
+  (files-api.md §3.3), the emitter sends the event all the same: it may be a question of the agent. The blobs that the
+  tailer's events name are stored once there is room, the others are not. Until then `GET /v1/blobs/{sha256}` answers
+  `404 not_found`, and a viewer shows the rest of the event.
 - Transcript lines of any size (24 MB+ seen) are handled this way; the tailer never drops a record for size.
 - **Redaction before sending** (SEC-2): events are display copies, so the emitter redacts them before step (1); the
   byte-exact transcript (state.md §14) is unaffected. For a `tool_call` or `tool_call_update` whose `locations`,

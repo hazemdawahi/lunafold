@@ -1,16 +1,18 @@
-import type { Plan, ProviderKind } from "../../contracts/ts/src/index.ts";
-import type { Control } from "./index.ts";
+import type { Plan, ProviderKind, StorageKind } from "../../contracts/ts/src/index.ts";
+import type { Blobs, Control } from "./index.ts";
 
 /** Worker bindings, vars and secrets (contracts/config.md §4). Only the router reads them; B2 and B3 never do. */
 export interface Env {
   CONTROL: DurableObjectNamespace<Control>;
+  /** The router's own storage (state.md §2.4): bound where a deployment has it, or had it before its bucket. */
+  BLOBS?: DurableObjectNamespace<Blobs>;
   /** Present when `LUNAFOLD_STORAGE` is `r2`. */
   BUCKET?: R2Bucket;
   ASSETS: Fetcher;
   LUNAFOLD_PLAN: Plan;
   LUNAFOLD_ORIGIN: string;
   LUNAFOLD_RP_ID: string;
-  LUNAFOLD_STORAGE: "r2" | "s3";
+  LUNAFOLD_STORAGE: StorageKind;
   LUNAFOLD_MACHINE_PROVIDER: ProviderKind | "none";
   LUNAFOLD_ZONE_BODY_LIMIT_BYTES?: string;
   LUNAFOLD_WEBDAV_PUT_MAX_BYTES?: string;
@@ -44,7 +46,7 @@ declare global {
     interface Env extends RouterEnv {}
     interface GlobalProps {
       mainModule: typeof import("./index.ts");
-      durableNamespaces: "Control";
+      durableNamespaces: "Control" | "Blobs";
     }
   }
 }

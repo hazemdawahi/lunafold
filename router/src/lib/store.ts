@@ -1,8 +1,12 @@
-// Bucket access (state.md §2): R2 binding, or any S3 API through aws4fetch when LUNAFOLD_STORAGE=s3.
+// Where the contents of files are (state.md §2), by LUNAFOLD_STORAGE: the router's own storage (do, src/blobs/), a bucket
+// behind the R2 binding (r2), or behind any S3 API through aws4fetch (s3).
 import { AwsClient } from "aws4fetch";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import { DEFAULTS } from "../../../contracts/ts/src/index.ts";
+import { MovingStore } from "../blobs/moving.ts";
+import { OwnStore } from "../blobs/own.ts";
 import type { Env } from "../env.ts";
+import { control, unwrap } from "../worker/rpc.ts";
 import { sha256Hex } from "./crypto.ts";
 
 export interface StoredObject {
@@ -17,11 +21,18 @@ export interface BlobStore {
   get(key: string, range?: { offset: number; length: number }): Promise<{ body: ReadableStream<Uint8Array>; size: number } | null>;
   getText(key: string): Promise<string | null>;
   /** Create-only blob write with digest verification (state.md §2.2). */
-  putBlob(sha256: string, bytes: Uint8Array): Promise<{ existed: boolean }>;
+  putBlob(sha256: string, bytes: Uint8Array, keep?: boolean): Promise<{ existed: boolean }>;
   put(key: string, body: string | Uint8Array): Promise<void>;
   list(prefix: string, cursor: string | null, limit: number): Promise<{ objects: StoredObject[]; cursor: string | null }>;
   /** Throws `KeptObjects` when only some of them are gone. */
   delete(keys: string[]): Promise<void>;
+  /** Many at once, answered in their order, where the store has a call for it; else the caller goes one by one. */
+  heads?(keys: string[]): Promise<(StoredObject | null)[]>;
+  putBlobs?(blobs: { sha256: string; bytes: Uint8Array }[], keep?: boolean): Promise<("stored" | "existed" | "digest_mismatch")[]>;
+  /** Whole objects, all in memory at once: the caller bounds their sizes. Null for one that is gone. */
+  getAll?(objects: StoredObject[]): Promise<(Uint8Array | null)[]>;
+  /** The bytes this store takes, exactly; absent where only an estimate exists. */
+  used?(): Promise<number>;
 }
 
 /** A deletion that took all of its objects but these. */
@@ -38,7 +49,7 @@ export const blobKey = (sha256: string) => `blobs/${sha256}`;
 
 const unescapeXml = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
 
-const digestMismatch = (sha256: string) => new FilesError("digest_mismatch", "the bytes do not hash to the blob name", { sha256 });
+export const digestMismatch = (sha256: string) => new FilesError("digest_mismatch", "the bytes do not hash to the blob name", { sha256 });
 
 class R2Store implements BlobStore {
   constructor(private readonly bucket: R2Bucket) {}
@@ -222,7 +233,16 @@ export function setBlobStoreForTests(store: BlobStore | null): void {
 
 export function blobStore(env: Env): BlobStore {
   if (testStore !== null) return testStore;
-  if (env.LUNAFOLD_STORAGE === "s3") return new S3Store(env);
+  if (env.LUNAFOLD_STORAGE === "do") {
+    if (env.BLOBS === undefined) throw new FilesError("internal", "the BLOBS binding is missing");
+    return new OwnStore(env.BLOBS);
+  }
+  const bucket = env.LUNAFOLD_STORAGE === "s3" ? new S3Store(env) : r2Store(env);
+  if (env.BLOBS === undefined) return bucket;
+  return new MovingStore(bucket, new OwnStore(env.BLOBS, true), () => unwrap(control(env).bucketRefused()));
+}
+
+function r2Store(env: Env): BlobStore {
   if (env.BUCKET === undefined) throw new FilesError("internal", "the BUCKET binding is missing");
   return new R2Store(env.BUCKET);
 }

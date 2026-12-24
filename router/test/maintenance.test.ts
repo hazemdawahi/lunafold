@@ -12,6 +12,7 @@ import { setClock } from "../src/lib/clock.ts";
 import { sha256Hex } from "../src/lib/crypto.ts";
 import { blobStore, setBlobStoreForTests } from "../src/lib/store.ts";
 import { bootstrap, call, key, ok, stepUp, webLogin, type Deployment, type Json, type Web } from "./helpers/client.ts";
+import { inStore } from "./helpers/store.ts";
 
 const clock = { t: Date.now() };
 const HOUR = 3_600_000;
@@ -39,7 +40,7 @@ async function put(path: string, text: string): Promise<string> {
   return sha;
 }
 
-const exists = async (sha: string) => (await env.BUCKET!.head(`blobs/${sha}`)) !== null;
+const exists = async (sha: string) => (await inStore.head(`blobs/${sha}`)) !== null;
 
 beforeAll(async () => {
   setClock(() => clock.t);
@@ -75,12 +76,12 @@ describe("garbage collection and checkpoints", () => {
   });
 
   it("writes index checkpoints with a manifest", async () => {
-    const listed = await env.BUCKET!.list({ prefix: `checkpoints/${dep.space.spaceId}/` });
+    const listed = await inStore.list({ prefix: `checkpoints/${dep.space.spaceId}/` });
     const manifests = listed.objects.filter((o) => o.key.endsWith("/manifest.json"));
     expect(manifests.length).toBeGreaterThan(0);
-    const m = (await (await env.BUCKET!.get(manifests[manifests.length - 1]!.key))!.json()) as { namespace: string; parts: string[] };
+    const m = (await (await inStore.get(manifests[manifests.length - 1]!.key))!.json()) as { namespace: string; parts: string[] };
     expect(m.namespace).toBe(dep.space.spaceId);
-    const part = await (await env.BUCKET!.get(manifests[manifests.length - 1]!.key.replace("manifest.json", m.parts[0]!)))!.text();
+    const part = await (await inStore.get(manifests[manifests.length - 1]!.key.replace("manifest.json", m.parts[0]!)))!.text();
     expect(part).toContain('"path":"kept.txt"');
   });
 
@@ -239,8 +240,8 @@ describe("garbage collection and checkpoints", () => {
       });
     await refuseState(true);
     try {
-      // Nothing is due, and every part before the save works: three runs in a row end at the save.
-      await advance(100);
+      // The prune is due, so there is something to store, and every part before the save works: three runs in a row end at the save.
+      await advance(HOUR);
       await advance(60_000);
       expect(await cleanupWarnings()).toEqual([]);
       await advance(120_000);

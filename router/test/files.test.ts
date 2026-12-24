@@ -140,7 +140,9 @@ describe("blobs (files-api.md §5)", () => {
     const sha = await sha256Hex(bytes);
     await withApp((app) => app.db.setMeta("storage_bytes", app.settings().storageBudgetBytes));
     await fails(call("PUT", `/v1/blobs/${sha}`, { cookie: web.cookie }, bytes), 507, "insufficient_storage");
-    await ok(call("PUT", `/v1/blobs/${sha}`, laptop, bytes), 201);
+    // A laptop goes on past the budget (files-api.md §3.3), but not on the router's own storage: its room ends (D-503).
+    if (env.LUNAFOLD_STORAGE === "do") await fails(call("PUT", `/v1/blobs/${sha}`, laptop, bytes), 507, "insufficient_storage");
+    else await ok(call("PUT", `/v1/blobs/${sha}`, laptop, bytes), 201);
     await withApp((app) => {
       app.db.setMeta("storage_bytes", 0);
       const day = new Date().toISOString().slice(0, 10);

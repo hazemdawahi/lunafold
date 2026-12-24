@@ -6,7 +6,7 @@ import type { FilesPrincipal } from "../../../contracts/ts/src/files-service.ts"
 import type { Env } from "../env.ts";
 import { App } from "./app.ts";
 import type { FilesCall } from "./files-rpc.ts";
-import type { ApiCall, ApiReply, BlobWrite, Result, Uploader } from "./types.ts";
+import type { ApiCall, ApiReply, BlobWrite, FromWorker, Result, Uploader } from "./types.ts";
 
 /** stream.md §2: answered by the runtime without waking the object. */
 export const PING = '{"v":1,"type":"ping"}';
@@ -26,7 +26,7 @@ export class Control extends DurableObject<Env> {
     return this.app.api(call);
   }
 
-  filesCall(call: FilesCall): Promise<Result<unknown>> {
+  filesCall(call: FilesCall & FromWorker): Promise<Result<unknown>> {
     return this.app.filesRpc(call);
   }
 
@@ -40,6 +40,10 @@ export class Control extends DurableObject<Env> {
 
   blobsReported(up: Uploader | null, writes: BlobWrite[]): Promise<Result<string[]>> {
     return this.app.blobsReported(up, writes);
+  }
+
+  bucketRefused(): Promise<Result<void>> {
+    return this.app.rpc((at) => this.app.maintenance.move.refused(at));
   }
 
   getSettings(): Promise<Result<Settings>> {

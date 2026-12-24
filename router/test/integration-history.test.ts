@@ -10,6 +10,7 @@ import { contentIdOf, crc32, crc32Hex } from "../../contracts/ts/src/files-servi
 import { HOUR_MS, setClock } from "../src/lib/clock.ts";
 import { sha256Hex } from "../src/lib/crypto.ts";
 import { bootstrap, call, fails, key, ok, type Deployment, type Json } from "./helpers/client.ts";
+import { inStore } from "./helpers/store.ts";
 
 const clock = { t: Date.now() };
 const N = DEFAULTS.historyMaxVersionsPerPath;
@@ -38,7 +39,7 @@ async function put(b: Json, mtimeMs: number, path = PATH): Promise<number> {
   return r.seq as number;
 }
 
-const exists = async (sha: string) => (await env.BUCKET!.head(`blobs/${sha}`)) !== null;
+const exists = async (sha: string) => (await inStore.head(`blobs/${sha}`)) !== null;
 const ns = () => `/v1/ns/${dep.space.spaceId}`;
 const q = (seq: number) => `path=${encodeURIComponent(PATH)}&atSeq=${seq}`;
 

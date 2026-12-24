@@ -31,7 +31,7 @@ import { now } from "../lib/clock.ts";
 import { blobStore, type BlobStore } from "../lib/store.ts";
 import { reportStored } from "./blobs.ts";
 import { chunkParts, streamParts } from "./bytes.ts";
-import { control, unwrap } from "./rpc.ts";
+import { control, fromWorker, unwrap } from "./rpc.ts";
 
 /** webdav.md §8: node:zlib's native CRC-32 when the runtime has it, else the contract's table version (IM-22). */
 const crc32: (bytes: Uint8Array, previous: number) => number =
@@ -49,7 +49,7 @@ export class RouterFilesService implements FilesService {
   }
 
   private call<T>(c: FilesCall): Promise<T> {
-    return unwrap(control(this.env).filesCall(c)) as Promise<T>;
+    return unwrap(control(this.env).filesCall({ ...c, ...fromWorker(this.env) })) as Promise<T>;
   }
 
   async caps(): Promise<Caps> {
@@ -120,7 +120,7 @@ export class RouterFilesService implements FilesService {
       if (fill === 0) return;
       const bytes = buf.slice(0, fill);
       const sha256 = await sha256Hex(bytes);
-      const put = await this.store.putBlob(sha256, bytes);
+      const put = await this.store.putBlob(sha256, bytes, up.keep);
       writes.push({ sha256, size: fill, existed: put.existed });
       chunks.push({ sha256, size: fill });
       crc = crc32(bytes, crc);

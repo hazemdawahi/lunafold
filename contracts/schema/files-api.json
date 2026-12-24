@@ -547,7 +547,8 @@
         "guards": { "type": "array", "items": { "$ref": "state.json#/$defs/GuardConfirmation" } },
         "sessions": { "$ref": "#/$defs/SessionCounts" },
         "warnings": { "type": "array", "items": { "$ref": "common.json#/$defs/Warning" } },
-        "ownerYes": { "$ref": "#/$defs/OwnerYesStatus", "description": "absent when none stands" }
+        "ownerYes": { "$ref": "#/$defs/OwnerYesStatus", "description": "absent when none stands" },
+        "storage": { "$ref": "#/$defs/StorageStatus" }
       },
       "unevaluatedProperties": false
     },
@@ -558,6 +559,25 @@
         "at": { "$ref": "common.json#/$defs/TimestampMs" },
         "modes": { "$ref": "auth.json#/$defs/AgentModes" },
         "refusedBy": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "common.json#/$defs/DeviceId" }, "description": "devices that refused one of the modes since then and took none after" }
+      },
+      "unevaluatedProperties": false
+    },
+    "StorageStatus": {
+      "description": "where the contents of files are (files-api.md §14.1, state.md §2.4); do = the router's own storage",
+      "type": "object", "required": ["kind", "usedBytes"],
+      "properties": {
+        "kind": { "enum": ["do", "r2", "s3"] },
+        "usedBytes": { "$ref": "common.json#/$defs/Bytes" },
+        "move": { "$ref": "#/$defs/StorageMove" }
+      },
+      "unevaluatedProperties": false
+    },
+    "StorageMove": {
+      "description": "the router's own storage is copied to the deployment's bucket (state.md §2.4)",
+      "type": "object", "required": ["copiedBytes", "totalBytes"],
+      "properties": {
+        "copiedBytes": { "$ref": "common.json#/$defs/Bytes" },
+        "totalBytes": { "$ref": "common.json#/$defs/Bytes" }
       },
       "unevaluatedProperties": false
     },

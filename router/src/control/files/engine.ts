@@ -60,9 +60,10 @@ export class FilesEngine {
   constructor(
     readonly db: Db,
     onLockChanged: (ns: string, path: string, lock: import("../../../../contracts/ts/src/index.ts").Lock | null) => void,
+    sessionVersionsMax?: number,
   ) {
     this.tree = new Tree(db);
-    this.log = new CommitLog(db);
+    this.log = new CommitLog(db, sessionVersionsMax);
     this.locks = new Locks(db, onLockChanged);
     this.props = new Props(db);
   }

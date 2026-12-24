@@ -306,6 +306,7 @@ func TestStorageFinalErrorsAreNotRetried(t *testing.T) {
 		{403, contract.CodeNeverSyncedPath, false, map[string]any{"path": ".env"}},
 		{401, contract.CodeUnauthorized, false, nil},
 		{422, contract.CodeIdempotencyMismatch, false, nil},
+		{503, contract.CodePlatformQuotaExceeded, true, map[string]any{"quota": "doRowsWrittenPerDay", "retryAfterMs": 36_000_000}},
 	}
 	for _, tc := range cases {
 		t.Run(string(tc.code), func(t *testing.T) {

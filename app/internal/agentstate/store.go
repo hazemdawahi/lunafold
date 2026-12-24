@@ -61,6 +61,9 @@ type sessRec struct {
 	// Branched is the mirror content id last sent to a conflict branch or materialized from the
 	// store: that content is not checked or branched again.
 	Branched string `json:"br,omitempty"`
+	// diverges is the mirror content id found to hold lines that the store lacks: until those are in a conflict
+	// branch, a try reads no stored lines again.
+	diverges string
 	// Fenced marks a stale_epoch refusal at FencedEpoch: no uploads under that epoch again.
 	Fenced      bool  `json:"f,omitempty"`
 	FencedEpoch int64 `json:"fe,omitempty"`
@@ -72,6 +75,8 @@ type sessRec struct {
 	// Registered: this device uploaded the session before any lease, as the device whose
 	// registration created it (epoch 0). Its copy is then the basis under the first lease too.
 	Registered bool `json:"reg,omitempty"`
+	// Owes: events went out while the router had no room for contents that they name (emitEvents).
+	Owes bool `json:"ow,omitempty"`
 }
 
 type persisted struct {

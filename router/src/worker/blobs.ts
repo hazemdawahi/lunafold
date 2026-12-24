@@ -6,8 +6,7 @@ import type { BlobWrite, Uploader } from "../control/types.ts";
 import type { Env } from "../env.ts";
 import { isRecord } from "../lib/json.ts";
 import { applySecurityHeaders, jsonResponse } from "../lib/http.ts";
-import { blobKey, type BlobStore } from "../lib/store.ts";
-import { readLimited } from "./bytes.ts";
+import { blobKey, type BlobStore, type StoredObject } from "../lib/store.ts";
 import { control, unwrap } from "./rpc.ts";
 
 export const BATCH_TYPE = "application/vnd.lunafold.blob-batch";
@@ -46,10 +45,19 @@ export async function pooled<T, R>(items: readonly T[], limit: number, fn: (item
   return out;
 }
 
+/**
+ * The whole body of an upload, of a length that `Control` took. The runtime puts it together: done here, part by part, it
+ * was more than half of the CPU time of a request, which has 10 ms on the Free plan.
+ */
+async function bytesOf(request: Request, length: number): Promise<Uint8Array<ArrayBuffer>> {
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  if (bytes.byteLength !== length) throw bad("the body does not have the length that Content-Length says", { field: "Content-Length" });
+  return bytes;
+}
+
 export async function blobPut(request: Request, sha256: string, length: number, up: Uploader, store: BlobStore, env: Env): Promise<Response> {
-  const bytes = await readLimited(request.body, length, "chunkMaxBytes");
-  if (bytes.byteLength !== length) throw bad("the body is shorter than Content-Length", { field: "Content-Length" });
-  const put = await store.putBlob(sha256, bytes);
+  const bytes = await bytesOf(request, length);
+  const put = await store.putBlob(sha256, bytes, up.keep);
   await reportStored(env, up, [{ sha256, size: length, existed: put.existed }]);
   return jsonResponse({ sha256, size: length, existed: put.existed }, put.existed ? 200 : 201);
 }
@@ -90,13 +98,16 @@ export function parseBatch(body: Uint8Array): { sha256: string; size: number; by
 export async function blobBatch(request: Request, length: number, up: Uploader, store: BlobStore, env: Env): Promise<Response> {
   const type = (request.headers.get("Content-Type") ?? "").split(";")[0]!.trim().toLowerCase();
   if (type !== BATCH_TYPE) throw new FilesError("unsupported_media_type", `the batch needs Content-Type: ${BATCH_TYPE}`);
-  const body = await readLimited(request.body, Math.min(length, DEFAULTS.blobBatchMaxBytes), "blobBatchMaxBytes");
-  if (body.byteLength !== length) throw bad("the body is shorter than Content-Length", { field: "Content-Length" });
-  const items = parseBatch(body);
+  const items = parseBatch(await bytesOf(request, length));
   const writes: BlobWrite[] = [];
+  if (store.putBlobs !== undefined) {
+    const written = await store.putBlobs(items, up.keep);
+    await reportStored(env, up, items.flatMap((it, i) => (written[i] === "digest_mismatch" ? [] : [{ sha256: it.sha256, size: it.size, existed: written[i] === "existed" }])));
+    return jsonResponse({ results: items.map((it, i) => ({ sha256: it.sha256, status: written[i]! })) });
+  }
   const results = await pooled(items, 6, async (it) => {
     try {
-      const put = await store.putBlob(it.sha256, it.bytes);
+      const put = await store.putBlob(it.sha256, it.bytes, up.keep);
       writes.push({ sha256: it.sha256, size: it.size, existed: put.existed });
       return { sha256: it.sha256, status: put.existed ? "existed" : "stored" };
     } catch (err) {
@@ -110,7 +121,7 @@ export async function blobBatch(request: Request, length: number, up: Uploader, 
 
 export async function blobsMissing(sha256s: string[], probe: boolean, store: BlobStore, env: Env): Promise<Response> {
   if (!probe) return jsonResponse({ missing: sha256s });
-  const heads = await pooled(sha256s, 8, (s) => store.head(blobKey(s)));
+  const heads = store.heads !== undefined ? await store.heads(sha256s.map(blobKey)) : await pooled(sha256s, 8, (s) => store.head(blobKey(s)));
   const present: BlobWrite[] = [];
   const missing = new Set<string>();
   for (const [i, h] of heads.entries()) {
@@ -121,11 +132,25 @@ export async function blobsMissing(sha256s: string[], probe: boolean, store: Blo
   return jsonResponse({ missing: sha256s.filter((s) => missing.has(s)) });
 }
 
+const shaOf = (o: StoredObject) => o.key.slice(blobKey("").length);
+
 /** POST /v1/blobs/batch-get: stored blobs in request order, absent ones left out, stopping before blobBatchMaxBytes. */
 export async function blobBatchGet(sha256s: string[], store: BlobStore): Promise<Response> {
   const enc = new TextEncoder();
   const kept: { sha256: string; size: number; bytes: Uint8Array }[] = [];
   let used = 4 + enc.encode('{"items":[]}').byteLength;
+  if (store.heads !== undefined && store.getAll !== undefined) {
+    const chosen: StoredObject[] = [];
+    for (const o of await store.heads(sha256s.map(blobKey))) {
+      if (o === null) continue;
+      const item = enc.encode(JSON.stringify({ sha256: shaOf(o), size: o.size })).byteLength + (chosen.length > 0 ? 1 : 0);
+      if (used + item + o.size > DEFAULTS.blobBatchMaxBytes) break;
+      used += item + o.size;
+      chosen.push(o);
+    }
+    for (const [i, bytes] of (await store.getAll(chosen)).entries()) if (bytes !== null) kept.push({ sha256: shaOf(chosen[i]!), size: bytes.byteLength, bytes });
+    return batchResponse(kept);
+  }
   const window = 4;
   outer: for (let i = 0; i < sha256s.length; i += window) {
     const got = await pooled(sha256s.slice(i, i + window), window, async (s) => {
@@ -140,6 +165,11 @@ export async function blobBatchGet(sha256s: string[], store: BlobStore): Promise
       kept.push({ sha256: g.sha256, size: g.bytes.byteLength, bytes: g.bytes });
     }
   }
+  return batchResponse(kept);
+}
+
+function batchResponse(kept: { sha256: string; size: number; bytes: Uint8Array }[]): Response {
+  const enc = new TextEncoder();
   const manifest = enc.encode(JSON.stringify({ items: kept.map((k) => ({ sha256: k.sha256, size: k.size })) }));
   const out = new Uint8Array(4 + manifest.byteLength + kept.reduce((n, k) => n + k.size, 0));
   new DataView(out.buffer).setUint32(0, manifest.byteLength, false);

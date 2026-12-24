@@ -57,6 +57,7 @@ func (s *Sync) sendJoined(ctx context.Context) (map[string]joinedFile, error) {
 	if len(puts) == 0 {
 		return found, nil
 	}
+	s.tryNow() // a rule that was taken back does not wait until the router may have room again (noteRoom); joinHold paces it
 	err := s.commitConfig(ctx, puts, false)
 	s.joinHold.end(ctx, now, err)
 	if err == nil {

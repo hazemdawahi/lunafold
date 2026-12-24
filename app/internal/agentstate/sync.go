@@ -83,9 +83,13 @@ type Sync struct {
 	pendingUp int64
 	pendingDn int64
 	cfgLeft   int64 // files a running config materialization still has to fetch
-	warnings  []contract.Warning
-	wake      chan struct{}
-	stopped   chan struct{} // closed when the loop of Start has ended
+	// The router has no room (noteRoom): until roomAt nothing is stored. roomErr is its refusal, roomWait the last wait.
+	roomAt   time.Time
+	roomErr  error
+	roomWait time.Duration
+	warnings []contract.Warning
+	wake     chan struct{}
+	stopped  chan struct{} // closed when the loop of Start has ended
 
 	// name is the device name of the last welcome, still used while the socket is down.
 	name atomic.Pointer[string]
@@ -256,6 +260,7 @@ func (s *Sync) RunOnce(ctx context.Context) error {
 		errs = append(errs, err)
 	}
 	scanFiles := now.Sub(s.lastScan) >= contract.FileSyncDebounceMs*time.Millisecond
+	unsaved := map[string]bool{} // what this device wrote there may be stored nowhere yet
 	for _, ls := range locals {
 		if err := ctx.Err(); err != nil {
 			return s.fail(ctxError(ctx))
@@ -265,9 +270,10 @@ func (s *Sync) RunOnce(ctx context.Context) error {
 		}
 		if err := s.syncLocalSession(ctx, ls, scanFiles); err != nil {
 			errs = append(errs, err)
+			unsaved[ls.SessionID] = true
 		}
 	}
-	if err := s.materializeRecent(ctx, locals); err != nil {
+	if err := s.materializeRecent(ctx, unsaved); err != nil {
 		errs = append(errs, err)
 	}
 	if scanFiles {

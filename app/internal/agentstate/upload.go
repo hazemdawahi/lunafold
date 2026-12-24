@@ -2,6 +2,7 @@ package agentstate
 
 import (
 	"context"
+	"errors"
 	"path"
 	"slices"
 	"strings"
@@ -15,7 +16,10 @@ import (
 type put struct {
 	change  contract.Change
 	content *content
-	done    func(e *contract.Entry)
+	// based are the chunks of the version that change replaces: the router has them as long as it can take change
+	// (state.md §2.2), so the first try does not ask for them.
+	based []contract.Chunk
+	done  func(e *contract.Entry)
 }
 
 // writerEpoch is the epoch this device may commit a session's state under (modes.md §5.3):
@@ -78,8 +82,11 @@ func (s *Sync) commitStored(ctx context.Context, puts []put, epochs map[string]i
 					return p.content == nil || !slices.ContainsFunc(p.content.chunks, again)
 				})
 			}
-			if err := s.uploadBlobs(ctx, check); err != nil {
+			if err := s.uploadBlobs(ctx, check, try == 1); err != nil {
 				return err
+			}
+			if err := s.held(); contract.IsCode(err, contract.CodePlatformQuotaExceeded) {
+				return err // a day that is used up takes no commit either; a full storage takes one that deletes
 			}
 			req := contract.CommitRequest{IdempotencyKey: contract.NewULID(s.clock.Now()), Epochs: epochs, Options: opts}
 			if message != "" {
@@ -90,7 +97,9 @@ func (s *Sync) commitStored(ctx context.Context, puts []put, epochs map[string]i
 				req.Changes = append(req.Changes, p.change)
 			}
 			var err error
-			if res, err = s.deps.Storage.Commit(ctx, s.ns, req); err == nil {
+			res, err = s.deps.Storage.Commit(ctx, s.ns, req)
+			s.noteRoom(err)
+			if err == nil {
 				break
 			}
 			// The router's cleanup took a chunk after the check (state.md §2.2): check, upload and commit again
@@ -138,20 +147,65 @@ func (s *Sync) commitStored(ctx context.Context, puts []put, epochs map[string]i
 	return flush()
 }
 
-func (s *Sync) uploadBlobs(ctx context.Context, puts []put) error {
+// uploadBlobs stores the chunks of puts that the router lacks; with trust it does not ask for those in put.based.
+func (s *Sync) uploadBlobs(ctx context.Context, puts []put, trust bool) error {
 	var blobs []contract.BlobSource
 	for _, p := range puts {
-		if p.content != nil {
-			blobs = append(blobs, p.content.blobs()...)
+		if p.content == nil {
+			continue
+		}
+		for _, b := range p.content.blobs() {
+			if !trust || !slices.ContainsFunc(p.based, func(c contract.Chunk) bool { return c.SHA256 == b.SHA256 }) {
+				blobs = append(blobs, b)
+			}
 		}
 	}
 	return s.putMissing(ctx, blobs)
 }
 
+// noteRoom takes the answer of a request that stores. After a refusal for room nothing is stored for a while, twice as
+// long as after the one before: a pass runs every second, and each try takes requests of the router's day. The wait
+// ends with that day at the latest, by the wall clock, and a commit that worked ends the doubling.
+func (s *Sync) noteRoom(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err == nil {
+		s.roomWait = 0
+	}
+	if !contract.IsNoRoom(err) {
+		return
+	}
+	s.roomWait = min(max(2*s.roomWait, contract.FileSyncDebounceMs*time.Millisecond), contract.FullRescanIntervalS*time.Second)
+	wait := s.roomWait
+	var e *contract.Error
+	if errors.As(err, &e) && e.RetryAfterMs > 0 {
+		wait = min(wait, time.Duration(e.RetryAfterMs)*time.Millisecond)
+	}
+	s.roomAt, s.roomErr = s.clock.Now().Round(0).Add(wait), err
+}
+
+// held is the refusal because of which nothing is stored now; nil when there is none.
+func (s *Sync) held() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.clock.Now().Before(s.roomAt) {
+		return s.roomErr
+	}
+	return nil
+}
+
+// tryNow ends that wait. A session that is handed over or taken up does not wait for it: there may be room by now.
+func (s *Sync) tryNow() {
+	s.mu.Lock()
+	s.roomAt = time.Time{}
+	s.mu.Unlock()
+}
+
 // putMissing stores the blobs that the router lacks before a commit or an event names them
 // (state.md §2.2): the missing check, then the puts. When both together took longer than
 // blobRecheckAfterMs by the wall clock (the device slept in the middle of them), the check runs
-// again: the router's cleanup may have removed chunks that nothing names yet.
+// again: the router's cleanup may have removed chunks that nothing names yet. While the router has
+// no room it is not asked (noteRoom).
 func (s *Sync) putMissing(ctx context.Context, blobs []contract.BlobSource) error {
 	srcs := map[string]contract.BlobSource{}
 	var hashes []string
@@ -162,6 +216,9 @@ func (s *Sync) putMissing(ctx context.Context, blobs []contract.BlobSource) erro
 		}
 	}
 	for len(hashes) > 0 {
+		if err := s.held(); err != nil {
+			return err
+		}
 		checked := s.clock.Now().Round(0) // wall time: Round drops the reading that stands still in a suspend
 		missing, err := s.deps.Storage.MissingBlobs(ctx, hashes)
 		if err == nil && len(missing) > 0 {
@@ -171,8 +228,12 @@ func (s *Sync) putMissing(ctx context.Context, blobs []contract.BlobSource) erro
 			}
 			err = s.deps.Storage.PutBlobs(ctx, list)
 		}
-		if err != nil || s.clock.Now().Round(0).Sub(checked) < contract.BlobRecheckAfterMs*time.Millisecond {
+		if err != nil {
+			s.noteRoom(err)
 			return err
+		}
+		if s.clock.Now().Round(0).Sub(checked) < contract.BlobRecheckAfterMs*time.Millisecond {
+			return nil
 		}
 		s.logf().Info("the check is older than blobRecheckAfterMs; checking the chunks again", "chunks", len(hashes))
 	}

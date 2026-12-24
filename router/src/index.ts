@@ -8,6 +8,7 @@ import { handleApi } from "./worker/api.ts";
 import { davContext } from "./worker/files-service.ts";
 import { control, unreachable } from "./worker/rpc.ts";
 
+export { Blobs } from "./blobs/shard.ts";
 export { Control } from "./control/control.ts";
 export type { Env } from "./env.ts";
 

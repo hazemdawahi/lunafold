@@ -2,6 +2,7 @@
 // guards, purge, and the plans the Worker executes for blob, download and zip bytes.
 import { DEFAULTS, capsFor, type Base, type Change, type CommitRequest, type Entry } from "../../../contracts/ts/src/index.ts";
 import { FilesError, validatePath, type FilesPrincipal, type LockRequest } from "../../../contracts/ts/src/files-service.ts";
+import { chunkReads } from "../lib/caps.ts";
 import { canonicalJson, isRecord } from "../lib/json.ts";
 import { sha256Hex } from "../lib/crypto.ts";
 import type { App } from "./app.ts";
@@ -146,7 +147,7 @@ function history(req: Req) {
   const path = pathParam(req);
   const before = queryInt(req.query, "beforeSeq", { min: 1 }) ?? Number.MAX_SAFE_INTEGER;
   const limit = pageLimit(req.query, DEFAULTS.historyPageMax);
-  return reply(200, req.app.files.log.history(n.id, path, before, limit, DEFAULTS.historyMaxVersionsPerPath));
+  return reply(200, req.app.files.log.history(n.id, path, before, limit));
 }
 
 async function restore(req: Req) {
@@ -190,7 +191,7 @@ async function restore(req: Req) {
     const current = app.files.subtree(n, path, DEFAULTS.commitMaxAffectedEntries, (actual) => {
       throw new FilesError("too_large", "the subtree is too large to restore at once", { limitName: "commitMaxAffectedEntries", limit: DEFAULTS.commitMaxAffectedEntries, actual });
     });
-    // Versions beyond historyMaxVersionsPerPath are gone (state.md §7.2): those paths keep their current entry.
+    // Versions beyond the newest ones that are kept are gone (state.md §7.2): those paths keep their current entry.
     const state = [...app.files.log.subtreeAt(n.id, path, asOf, current).values()]
       .filter((e) => !app.files.log.hidden(n.id, n.head_seq, e))
       .sort((x, y) => cmpCodePoints(x.path, y.path));
@@ -378,7 +379,7 @@ function file(req: Req) {
   const e = req.app.files.stat(n, path, atSeq);
   if (e === null) notFound("no such file", { path });
   if (e.kind !== "file") throw invalid("path", "not_a_file");
-  const caps = capsFor(req.app.plan);
+  const { caps } = req.app;
   const chunks = e.chunks?.length ?? 0;
   if (chunks > caps.downloadMaxChunkReads) {
     throw new FilesError("too_large", "too many chunks for one download", { limitName: "downloadMaxChunkReads", limit: caps.downloadMaxChunkReads, actual: chunks });
@@ -392,7 +393,7 @@ function zip(req: Req) {
   const root = pathParam(req, "path", true);
   const top = root === "" ? req.app.files.rootEntry(n) : req.app.files.tree.get(n.id, root);
   if (top === null || top.kind !== "dir") notFound("no such directory", { path: root });
-  const caps = capsFor(req.app.plan);
+  const { caps } = req.app;
   const tooBig = (limitName: string, limit: number, actual: number): never => {
     throw new FilesError("zip_too_large", "the folder is too large to zip", { limitName, limit, actual });
   };
@@ -402,8 +403,8 @@ function zip(req: Req) {
   const skipped = (p: string) => rel(p).split("/").some((s) => s === ".DS_Store" || s.startsWith("._"));
   const kept = all.filter((e) => !skipped(e.path)).sort((a, b) => cmpCodePoints(a.path, b.path));
   if (kept.length > DEFAULTS.zipMaxEntries) tooBig("zipMaxEntries", DEFAULTS.zipMaxEntries, kept.length);
-  const chunkReads = kept.reduce((s, e) => s + (e.chunks?.length ?? 0), 0);
-  if (chunkReads > caps.zipMaxChunkReads) tooBig("zipMaxChunkReads", caps.zipMaxChunkReads, chunkReads);
+  const reads = kept.reduce((s, e) => s + chunkReads(e.chunks ?? [], req.app.env, req.app.moving), 0);
+  if (reads > caps.zipMaxChunkReads) tooBig("zipMaxChunkReads", caps.zipMaxChunkReads, reads);
   const withSymlinks = queryBool(req.query, "symlinks");
   const items: ZipItem[] = [];
   const listed: { path: string; target: string }[] = [];

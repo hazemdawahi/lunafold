@@ -14,6 +14,7 @@ import { DAY_MS, setClock } from "../src/lib/clock.ts";
 import { normalizeAppPassword, sha256Hex as sha256Text } from "../src/lib/crypto.ts";
 import { RouterFilesService } from "../src/worker/files-service.ts";
 import { bootstrap, call, cookieOf, device, fails, key, ok, sleep, stepUp, webLogin, type Deployment, type Json, type Web, type Who } from "./helpers/client.ts";
+import { inStore } from "./helpers/store.ts";
 
 const clock = { t: Date.now() + 3_600_000 };
 const enc = new TextEncoder();
@@ -117,7 +118,7 @@ describe("guards (state.md §9, files-api.md §8.8)", () => {
       });
       return g.confirmationId;
     });
-    expect(await env.BUCKET!.head(`guards/${bigId}.json`)).not.toBeNull();
+    expect(await inStore.head(`guards/${bigId}.json`)).not.toBeNull();
 
     clock.t += DEFAULTS.guardConfirmationTtlDays * DAY_MS;
     const all = await ok(call("GET", "/v1/guards?state=all", laptop));
@@ -136,8 +137,8 @@ describe("guards (state.md §9, files-api.md §8.8)", () => {
         [bigId, "expired", null],
       ].sort(),
     );
-    for (let i = 0; i < 200 && (await env.BUCKET!.head(`guards/${bigId}.json`)) !== null; i++) await sleep(5);
-    expect(await env.BUCKET!.head(`guards/${bigId}.json`)).toBeNull();
+    for (let i = 0; i < 200 && (await inStore.head(`guards/${bigId}.json`)) !== null; i++) await sleep(5);
+    expect(await inStore.head(`guards/${bigId}.json`)).toBeNull();
     peer.close();
   });
 

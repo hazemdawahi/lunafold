@@ -263,8 +263,9 @@ func (s *Sync) sessionNeedsMaterialize(sid string) bool {
 }
 
 // materializeRecent materializes stored sessions active within sessionRecentDays that this device
-// does not hold, when no local process has them open.
-func (s *Sync) materializeRecent(ctx context.Context, locals []contract.LocalSession) error {
+// does not hold, when no local process has them open. The copy of an unsaved one stays: what the
+// device wrote there last is in no conflict branch yet (a router without room takes none).
+func (s *Sync) materializeRecent(ctx context.Context, unsaved map[string]bool) error {
 	if _, ok := s.adapter.(Placer); !ok {
 		return nil
 	}
@@ -276,7 +277,7 @@ func (s *Sync) materializeRecent(ctx context.Context, locals []contract.LocalSes
 		if !strings.HasPrefix(p, "sessions/") || !ok || rest != "transcript.jsonl" || e.MtimeMs < cutoff {
 			continue
 		}
-		if _, held := s.leases.Held(sid); held || !s.sessionNeedsMaterialize(sid) {
+		if _, held := s.leases.Held(sid); held || unsaved[sid] || !s.sessionNeedsMaterialize(sid) {
 			continue
 		}
 		if r := s.st.Sessions[sid]; r != nil && r.Transcript.LocalPath != "" && !r.Fenced {

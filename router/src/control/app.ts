@@ -18,10 +18,12 @@ import {
   type Settings,
   type SettingsPatch,
   type SizeId,
+  type StorageStatus,
   type Warning,
 } from "../../../contracts/ts/src/index.ts";
 import { FilesError, type FilesPrincipal } from "../../../contracts/ts/src/files-service.ts";
 import type { MachineProvider } from "../../../contracts/ts/src/machine-provider.ts";
+import { takeCalls } from "../blobs/calls.ts";
 import type { Env } from "../env.ts";
 import { capsOf } from "../lib/caps.ts";
 import { DAY_MS, nextUtcMidnight, now, utcDay } from "../lib/clock.ts";
@@ -57,7 +59,7 @@ import { Sessions, type SessionsHost } from "./sessions/sessions.ts";
 import { SettingsStore } from "./settings.ts";
 import { startKeyRoutes } from "./startkey/routes.ts";
 import { StartKeys } from "./startkey/startkeys.ts";
-import type { ApiCall, ApiReply, BlobWrite, Principal, Result, Uploader } from "./types.ts";
+import type { ApiCall, ApiReply, BlobWrite, FromWorker, Principal, Result, Uploader } from "./types.ts";
 import { Warnings } from "./warnings.ts";
 import * as ws from "./ws.ts";
 
@@ -67,6 +69,8 @@ export const ROUTER_VERSION = typeof LUNAFOLD_ROUTER_VERSION === "string" ? LUNA
 
 type CommitPrincipal = FilesPrincipal & { deviceKind?: "laptop" | "machine"; stepUpAt?: number };
 type AppPasswordPrincipal = Extract<FilesPrincipal, { kind: "app_password" }>;
+/** Where this hub's files are (state.md §2.4): in its own storage, in a bucket, or some only here and some only there. */
+type Home = "own" | "bucket" | "both";
 
 export class App implements SessionsHost, MachineHost, NotifyHost {
   readonly db: Db;
@@ -93,6 +97,9 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   private readonly routes: Route[];
   private readonly commitEnv: CommitEnv;
   private statusDirty = false;
+  private homeRead: Home | null = null;
+  /** Requests as Cloudflare counts them, since the last flush. */
+  private requests = 0;
   private alarmAt: number | null = null;
   /** The alarm waits for the cleanup now (`cleanUp`). */
   private cleaning = false;
@@ -111,16 +118,19 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.rpId = env.LUNAFOLD_RP_ID;
     this.plan = env.LUNAFOLD_PLAN === "free" ? "free" : "paid";
     this.caps = capsOf(env);
-    this.settingsStore = new SettingsStore(this.db, env.FLY_REGION ?? null);
+    this.settingsStore = new SettingsStore(this.db, env.FLY_REGION ?? null, env.LUNAFOLD_STORAGE === "do" ? DEFAULTS.doRoomBytes : Infinity);
     this.warnings = new Warnings(this.db, () => this.statusChanged());
     this.rate = new RateLimiter(this.db, this.warnings);
     this.auth = new Auth(this.db, this.rate, this.origin);
     this.devices = new Devices(this.db);
-    this.files = new FilesEngine(this.db, (ns, path, lock) => this.lockChanged(ns, path, lock));
+    this.files = new FilesEngine(this.db, (ns, path, lock) => this.lockChanged(ns, path, lock), env.BLOBS === undefined ? undefined : DEFAULTS.doSessionVersionsMax);
     this.projects = new Projects(this.db, this.files, this.warnings, () => this.sessions.sessions());
     this.guards = new Guards(
       this.db,
-      () => this.store(),
+      (write) => {
+        if (write) this.intoBucket();
+        return this.store();
+      },
       (row) => this.guardResolved(row.guard, row.principal),
       (p) => this.waitUntil(p),
     );
@@ -161,13 +171,64 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
 
   async init(): Promise<void> {
     this.db.migrate();
+    // Until the hub is set up its files are where its deploy says.
+    if (this.deployment() === null) this.setHome(this.ownStorage ? "own" : "bucket");
     this.alarmAt = await this.ctx.storage.getAlarm();
   }
 
   // -- plumbing -------------------------------------------------------------------------------
 
-  store(): BlobStore {
+  /** state.md §2.4: this deploy keeps files in the hub's own storage. */
+  get ownStorage(): boolean {
+    return this.env.LUNAFOLD_STORAGE === "do";
+  }
+
+  /** This deploy has a bucket and the hub's own storage beside it. */
+  get besideBucket(): boolean {
+    return !this.ownStorage && this.env.BLOBS !== undefined;
+  }
+
+  /** This deploy has a bucket, and the own storage has something that the bucket lacks, as far as the hub knows. */
+  get moving(): boolean {
+    return !this.ownStorage && !this.settled;
+  }
+
+  /** The record says that the bucket has everything, also in an object that still runs with the variables of another deploy. */
+  get settled(): boolean {
+    return this.home === "bucket";
+  }
+
+  private get home(): Home {
+    // A hub from before the own storage has no record: its files are in a bucket.
+    return (this.homeRead ??= this.db.getMeta<Home>("home") ?? "bucket");
+  }
+
+  private setHome(home: Home): void {
+    if (home === this.home) return;
+    this.db.setMeta("home", home);
+    this.homeRead = home;
+  }
+
+  /** From here on something may be in the bucket alone. */
+  private intoBucket(): void {
+    if (this.besideBucket && this.home === "own") this.setHome("both");
+  }
+
+  /**
+   * The store of this hub's files. A deploy that names another one is refused, before anything is read or written there.
+   * So is a Worker of another deploy than this object's (`asked`, state.md §2.4): it would store where this one does not look.
+   */
+  store(asked: string = this.env.LUNAFOLD_STORAGE): BlobStore {
+    if (asked !== this.env.LUNAFOLD_STORAGE) throw new FilesError("unavailable", "the router is being replaced by another version; try again", { retryAfterMs: 5_000 });
+    if (this.deployment() !== null && (this.ownStorage ? this.home !== "own" : this.home !== "bucket" && this.env.BLOBS === undefined)) {
+      throw new FilesError("unavailable", `the files of this hub are in ${this.ownStorage ? "a bucket" : "its own storage"}, and it was deployed without it; run setup again`, { retryAfterMs: 60_000 });
+    }
     return blobStore(this.env);
+  }
+
+  /** Rows of the free day that stored or deleted objects of these sizes take in the own storage. */
+  countRows(sizes: number[]): void {
+    this.db.addRows(sizes.reduce((n, size) => n + Math.ceil(size / DEFAULTS.doPieceMaxBytes), 0));
   }
 
   /** Runs `fn` in one SQLite transaction; in-memory caches are dropped when it fails. */
@@ -181,6 +242,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   }
 
   resetCaches(): void {
+    this.homeRead = null;
     this.sessions.reset();
     this.devices.reset();
     this.settingsStore.reset();
@@ -489,7 +551,8 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     if (p.kind === "admin") throw new FilesError("forbidden", "admin tokens do not upload blobs", { required: ["laptop", "machine", "web"] });
     if (p.kind === "app_password" && p.readOnly) throw new FilesError("read_only", "this app password is read-only");
     const laptop = p.kind === "device" && p.deviceKind === "laptop";
-    if (!laptop && this.storageFull()) throw new FilesError("insufficient_storage", "the storage budget is used up", { limitName: "storageBudgetBytes" });
+    if (this.ownStorage) this.quota.checkReserve(at);
+    if ((!laptop || this.ownStorage) && this.storageFull()) throw new FilesError("insufficient_storage", "the storage budget is used up", { limitName: "storageBudgetBytes" });
     const daily = this.dailyKey(p, at);
     if (daily !== null) {
       const used = this.db.one<{ bytes: number }>("SELECT bytes FROM upl WHERE k = ?", daily.key)?.bytes ?? 0;
@@ -497,7 +560,12 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
         throw new FilesError("upload_budget_exceeded", "today's upload budget is used up", { limitName: daily.limitName, limit: daily.limit, resetAt: nextUtcMidnight(at) });
       }
     }
-    return { kind: p.kind, id: p.id, laptop };
+    const up: Uploader = { kind: p.kind, id: p.id, laptop };
+    if (this.besideBucket) {
+      this.intoBucket();
+      if (this.quota.percent(at) < 100 - DEFAULTS.doRowsReservePercent) up.keep = true;
+    }
+    return up;
   }
 
   private dailyKey(p: { kind: string; id: string }, at: number): { key: string; limit: number; limitName: string } | null {
@@ -510,6 +578,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   blobsStored(up: Uploader, writes: BlobWrite[], at: number): void {
     this.run(() => {
       const fresh = writes.filter((w) => !w.existed).reduce((s, w) => s + w.size, 0);
+      if (this.ownStorage || up.keep === true) this.countRows(writes.filter((w) => !w.existed).map((w) => w.size));
       if (fresh > 0) {
         this.db.setMeta("storage_bytes", this.storageBytes() + fresh);
         const daily = this.dailyKey(up, at);
@@ -528,9 +597,34 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     }
   }
 
-  blobsDeleted(bytes: number): void {
-    this.db.setMeta("storage_bytes", Math.max(0, this.storageBytes() - bytes));
+  blobsDeleted(sizes: number[]): void {
+    if (this.ownStorage) this.countRows(sizes);
+    this.setStorageBytes(this.storageBytes() - sizes.reduce((a, b) => a + b, 0));
+  }
+
+  /** The own storage knows its size: the end of a GC run puts it in place of the estimate. */
+  async recount(): Promise<void> {
+    const used = await this.store().used?.();
+    if (used !== undefined) this.setStorageBytes(used);
+  }
+
+  private setStorageBytes(bytes: number): void {
+    this.db.setMeta("storage_bytes", Math.max(0, bytes));
     this.storageWarning(now());
+  }
+
+  /** The bucket has everything (state.md §2.4). */
+  filesMoved(): void {
+    this.run(() => {
+      this.setHome("bucket");
+      this.db.deleteMeta("move");
+    });
+    this.statusChanged();
+  }
+
+  /** The move began, or the bucket refused something that the own storage has alone now. */
+  filesApart(): void {
+    this.setHome("both");
   }
 
   private storageWarning(at: number): void {
@@ -563,6 +657,11 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
 
   // -- status (files-api.md §14.1) -------------------------------------------------------------------
 
+  private storageStatus(): StorageStatus {
+    const move = this.maintenance.move.view();
+    return { kind: this.env.LUNAFOLD_STORAGE, usedBytes: this.storageBytes(), ...(move === undefined ? {} : { move }) };
+  }
+
   status(at: number): DeploymentStatus {
     const settings = this.settings();
     const ownerYes = yesStatus(this, (id) => this.devices.get(id)?.revokedAt === null);
@@ -579,8 +678,10 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     for (const d of this.devices.active()) {
       for (const w of d.runtime?.warnings ?? []) warnings.push({ ...w, deviceId: d.deviceId });
     }
-    if (this.plan === "free" && this.quota.percent(at) >= 80) {
-      warnings.push({ code: "free_plan_quota", message: "The Free plan's daily database write quota is almost used", details: { percent: this.quota.percent(at), quota: "doRowsWrittenPerDay" }, deviceId: null });
+    const spent = this.quota.spent(at);
+    if (spent.percent >= 80) {
+      const what = spent.quota === "doRequestsPerDay" ? "request" : "database write";
+      warnings.push({ code: "free_plan_quota", message: `The Free plan's daily ${what} quota is almost used`, details: { ...spent }, deviceId: null });
     }
     return {
       deploymentId: this.deployment()?.deploymentId ?? "",
@@ -598,6 +699,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       sessions: counts,
       warnings,
       ...(ownerYes === null ? {} : { ownerYes }),
+      storage: this.storageStatus(),
     };
   }
 
@@ -606,6 +708,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   /** One RPC entry: errors travel as an ErrorBody (custom error fields do not survive RPC); then flush and reschedule. */
   async rpc<T>(fn: (at: number) => T | Promise<T>): Promise<Result<T>> {
     const at = now();
+    this.requests += 1;
     let out: Result<T>;
     try {
       out = { ok: true, value: await fn(at) };
@@ -617,8 +720,13 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     return out;
   }
 
-  filesRpc(call: FilesCall): Promise<Result<unknown>> {
-    return this.rpc((at) => filesCall(this, call, at));
+  filesRpc(call: FilesCall & FromWorker): Promise<Result<unknown>> {
+    this.requests += call.calls ?? 0;
+    return this.rpc((at) => {
+      // The two calls after which the Worker reads or writes contents.
+      if (call.op === "openRead" || call.op === "ingest") this.store(call.storage);
+      return filesCall(this, call, at);
+    });
   }
 
   /**
@@ -634,7 +742,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
         // lastUsedAt is coarse (one write per appPasswordTouchIntervalMs) to spare DO row writes.
         if (ap.lastUsedAt === null || at - ap.lastUsedAt >= DEFAULTS.appPasswordTouchIntervalMs) {
           ap.lastUsedAt = at;
-          this.db.run("UPDATE apppw SET data = ? WHERE id = ?", JSON.stringify(ap), ap.appPasswordId);
+          this.db.note(() => this.db.run("UPDATE apppw SET data = ? WHERE id = ?", JSON.stringify(ap), ap.appPasswordId));
         }
         return { principal: { kind: "app_password", id: ap.appPasswordId, name: ap.name, spaces: ap.spaces, readOnly: ap.readOnly } };
       });
@@ -677,6 +785,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
 
   async api(call: ApiCall): Promise<ApiReply> {
     const at = now();
+    this.requests += 1 + (call.calls ?? 0);
     const cookies: string[] = [];
     let out: ApiReply;
     try {
@@ -691,6 +800,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       const req: Req = { app: this, call, at, principal: resolved.principal, params: m.params, query: call.query, cookies };
       if (resolved.bootstrapToken !== undefined) req.bootstrapToken = resolved.bootstrapToken;
       out = await m.route.handler(req);
+      if (out.plan !== undefined) this.store(call.storage);
     } catch (err) {
       this.resetCaches();
       out = errorReply(err);
@@ -702,6 +812,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
 
   async upgrade(request: Request): Promise<Response> {
     const at = now();
+    this.requests += 1;
     const res = await ws.upgrade(this, request, at);
     await this.afterEntry(at);
     return res;
@@ -709,6 +820,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
 
   async wsMessage(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
     const at = now();
+    this.requests += 1 / 20; // twenty messages are one request
     ws.onMessage(this, socket, data, at);
     await this.afterEntry(at);
   }
@@ -725,6 +837,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   }
 
   async alarm(): Promise<void> {
+    this.requests += 1;
     this.alarmAt = null;
     this.pushed = 0;
     try {
@@ -811,7 +924,9 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       this.statusDirty = false;
       if (this.hub.hasViewers("status")) this.hub.toViewers("status", { type: "status.changed", status: this.status(at) });
     }
-    this.quota.record(at);
+    const requests = this.requests + takeCalls();
+    this.requests = 0;
+    this.quota.record(at, requests);
   }
 
   async afterEntry(at: number): Promise<void> {
@@ -828,8 +943,14 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     const next = Math.max(Math.min(...times), at + 100);
     if (this.alarmAt !== null && Math.abs(this.alarmAt - next) < 500) return;
     if (this.alarmAt !== null && this.alarmAt > now() && this.alarmAt <= next) return;
-    await this.ctx.storage.setAlarm(next);
-    this.alarmAt = next;
+    try {
+      await this.ctx.storage.setAlarm(next);
+      this.alarmAt = next;
+      this.db.addRows(1);
+    } catch (err) {
+      // The free day's rows are used up, and an alarm is a row (D-504). The answer stands; the next entry tries again.
+      console.error("the alarm was not set", err);
+    }
   }
 }
 

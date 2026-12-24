@@ -26,6 +26,8 @@ about 100,000 files fits the Free plan's `doRowsWrittenPerDay`. Over a quota the
 
 ## 2. Bucket layout, blobs and chunks
 
+A deployment without a bucket keeps the same keys in storage of its own (§2.4). "The bucket" in this file means either.
+
 ### 2.1 Bucket keys
 
 | Key | Content | Written by | Deleted by |
@@ -56,12 +58,15 @@ A deployment from before the signatures does not look by itself.
   R2 error 10058 (1 write/s per key, two writers racing on one blob) → `head()`; present = success.
 - No multipart uploads for blobs: every blob is one put of ≤ `chunkMaxBytes` (4 MiB).
 - The router does not verify at commit time that referenced chunks exist (cost); **writers guarantee it**: upload (or
-  confirm with `POST /v1/blobs/missing`) every chunk before a commit or a session event names it. When the check is
+  confirm with `POST /v1/blobs/missing`) every chunk before a commit or a session event names it (an event without room
+  is the one exception, stream.md §8.7). When the check is
   older than `blobRecheckAfterMs` by the wall clock once the uploads end (a device that slept in the middle of either),
   the writer checks again, also when nothing was missing. An upload covers a chunk until a commit names it. From then on
   the stored version keeps it (§7.4), and history may release that version. So a device that splits one pass into
   several commits checks before each; when it has checked the whole pass a moment before (§13.6), only the chunks that
-  a commit of the pass named since. Only a chunk that GC deleted is refused (below).
+  a commit of the pass named since. A put needs no check for a chunk that the version of its `base` names too: it is
+  applied only while that version is the stored one, which keeps its chunks. Only a chunk that GC deleted is refused
+  (below).
 - Nothing of a commit is stored before all of its chunks are uploaded, and a chunk that no commit named stays
   `gcGraceDays` only (§7.4). So the file sync ends a commit at `commitContentMaxBytes` of file content (a larger file
   goes alone): an upload of weeks goes in commits of hours.
@@ -110,6 +115,102 @@ for laptop and web uploads of the same bytes; the `go-cdc-chunkers` pin was remo
   empty file). Writers compute it while chunking; the zip endpoint uses it (files-api.md §9).
 - **etag** = `"` + contentId + `"` (quoted, strong) for files and symlinks; `null` for directories. Same bytes ⇒ same
   ETag on any path; metadata-only changes (mtime, exec) do not change it.
+
+### 2.4 The router's own storage (D-500 to D-509)
+
+With `LUNAFOLD_STORAGE=do` (config.md §4) a deployment has no bucket. Everything of §2.1 is in Durable Objects of the
+class `Blobs` (binding `BLOBS`), under the same keys and by the same rules: create-only blobs with a checked digest
+(§2.2), GC (§7.4), checkpoints (§7.5). No route changes, and a device or a page needs to know nothing of it. Setup
+does not choose this storage yet: it makes a bucket for every deployment.
+
+**Which object** (D-502). `doShards` objects with the names `"0"`, `"1"` and so on. A key is in the object whose name is
+the sum of the key's character codes modulo `doShards`. Neither the number nor the rule ever changes for a deployment
+that holds files here.
+
+**Rows** (D-501). Each object has two tables with the same columns, made by its first write: `obj` has the first row of
+each stored object, `rest` the others. An object that holds nothing answers without a write.
+
+```sql
+CREATE TABLE obj (place INTEGER PRIMARY KEY, key TEXT NOT NULL, offset INTEGER NOT NULL, size INTEGER NOT NULL,
+  at INTEGER NOT NULL, data BLOB NOT NULL)
+```
+
+- **The place.** Each key has a number *n*: from 0 on, `n = (31 n + c) mod 2^46` for each of its character codes *c*. In
+  each table its rows take the first free of 64 places: from `64 n` on for a blob, and from `64 (n - 2^46)` on for every
+  other key. Two keys can have the same number, so each row names its key and every search compares it. This rule never
+  changes either.
+- A row holds at most `doPieceMaxBytes` of a stored object, from `offset` on. `size` is the size of the whole object,
+  and `at` is what R2 calls `uploaded`. Rows of another length, from before a change of that number, stay readable.
+- The row at offset 0 is written last, and with it the object exists: `head`, `list` and a read go by that row. It is
+  refused with `503 unavailable` unless the other rows go on from its end up to `size` without a gap. A row replaces
+  those it overlaps, which an earlier try cut in another way: every row under a blob's key holds the right bytes for its
+  offset, whoever wrote it.
+- The digest is checked before anything is stored: by the object for a blob of one row, and by the Worker, which has
+  all the bytes, for a longer one.
+- An upload that broke off leaves rows without a first one. The end of a GC run deletes those older than
+  `doLeftoverMaxAgeMs`.
+
+**Calls.** One call to an object carries at most `doPieceMaxBytes` of contents, in either direction, so a chunk of
+4 MiB takes four. A check, a deletion or a batch of many keys is one call for each object that holds some of them (a
+batch: one for each `doPieceMaxBytes`). An object lists its keys in the order of their places. A listing goes through
+the objects one after another, and its cursor is the last key, also when that key is gone by the next page. A call that
+the platform fails, because the object was replaced or the connection broke, is sent once more (D-508). Only a deletion
+is not, as over an S3 API (§7.4).
+
+**One store for each deployment** (D-505). `Control` records where the files are: all in its own storage (`own`), all in
+a bucket (`bucket`, and so does a deployment without a record), or some only here and some only there (`both`). Until
+the deployment is set up the record is what the deploy names. `own` becomes `both` before the first contents go to a
+bucket: an upload, the body of a held commit (§2.1) or a step of the move. A deploy has to fit the record: `do` fits
+`own`, a bucket without the binding `BLOBS` fits `bucket`, and a bucket beside `BLOBS` fits all three. Under any other
+deploy every route that reads or writes contents answers `503 unavailable` and says which store is missing, GC does not
+run, and the rest of the router works.
+
+For up to five minutes after a deploy a Worker and `Control` can run with different variables. So the Worker names its
+storage in each call after which it reads or writes contents, and `Control` answers `503 unavailable` ("try again") when
+its own is another one. Else a new Worker could store in the bucket while the record still says `own`.
+
+**Beside a bucket** (D-506, D-509). A deploy that has a bucket and still binds `BLOBS` moves the files by itself, and
+the own storage stays as a second place for the newest work. The record `bucket` says that the bucket has, as far as the
+router knows, everything that is here. A piece can still be here alone, after an upload that broke off or gave up. Rule
+3 finds it and rule 5 copies it, so a deployment that ever had this storage keeps the binding `BLOBS` for good.
+
+1. **New contents** go to the bucket. After that the own storage gets them too (the object's call `keep`), as long as
+   the free day has more than its reserve left (files-api.md §3.3) and the object has not used its part of the room,
+   `doRoomBytes / doShards`. In this order a request that breaks off leaves nothing there that the bucket lacks. The
+   call `write` of an instance of the Worker from before the deploy is refused (`503 unavailable`), so it stores nothing
+   behind the move.
+2. **A bucket that refuses**, with an error or with no answer after `doBucketAnswerMs`, stops no writer: the own storage
+   takes the contents alone. The Worker tells `Control` before that, and the record says `both`. It tells it once more
+   afterwards, because the move can have gone by meanwhile. After a silence it asks the bucket nothing for
+   `doBucketAnswerMs`: else a file of a hundred pieces would wait for it a hundred times.
+3. **A read** asks the bucket, then the own storage, then the bucket once more: objects only ever go from the own
+   storage to the bucket, so one that goes between two looks is found. When the bucket refuses and the own storage does
+   not have the object either, the read fails and can be tried again. A writer's check (files-api.md §5) asks the own
+   storage first, in one call for each of its objects, and the bucket for the rest. It lists what neither shows as
+   missing, also when the bucket refuses: the writer sends it again, and rule 2 takes it.
+4. **The move.** The alarm copies the keys object by object, a step a second, after the prune, GC and the checkpoints.
+   Before it lists an object for the first time it closes it for `write`, with a mark that the object stores (the table
+   `sealed`): a busy object goes on with the version from before a deploy for up to five minutes, and that version still
+   takes writes. A step ends after `doMoveStepMaxBytes`, and copies at most `blobBatchMaxCount` keys. The bucket checks
+   every digest, and a copy is create-only, so a step that broke off is just done again from the last recorded key.
+   After the last key the record says `bucket`. When the bucket refuses something while the copy is under way, or later,
+   the copy goes over the keys once more, for what was stored from `doMoveOverlapMs` before that on. A refusal before
+   the first step changes nothing: that copy takes everything. Before each step the router looks whether another one
+   uses the bucket (§2.1, D-353): its GC would delete what it does not know, so then nothing is copied and nothing
+   leaves the own storage.
+5. **Room for the newest work.** Each hour, an object whose use is `doDropStepPercent` of its part of the room above
+   `doKeepPercent` of that part gives up what it has longest, down to that share. The rest of the room is for what comes
+   while the bucket refuses. Everything is put into the bucket once more right before it is deleted here, and only what
+   the bucket took then is deleted. So nothing leaves the own storage that the bucket does not have, whatever went wrong
+   before, and a piece that was gone from here and came back meanwhile stays.
+6. The move waits for the next free day when the reserve of this one is reached, and rule 5 from `doDropRowsPercent` of
+   it on. A step that fails waits like the rest of the maintenance (§7.4), with the part `move` in `cleanup_failing`.
+
+The status shows the first move (files-api.md §14.1, `storage.move`). A deployment whose files went to a bucket cannot
+go back to one without.
+
+**What Cloudflare keeps** (D-507). A deletion here, a purge too (files-api.md §8.9), stays in Cloudflare's recovery
+points of the object for 30 days. Deleting the Worker deletes this storage with it, the checkpoints of §7.5 included.
 
 ## 3. Index entry
 
@@ -437,6 +538,12 @@ does not prune those records before `historyRetentionDays`. A purge (files-api.m
 move brought from the purged path to another one. That other path then has fewer versions, so one that was beyond the
 cap can be listed again, though GC may have deleted its chunks: its restore answers `500 blob_missing` (§2.2, §7.3).
 
+A deployment that binds `BLOBS` (§2.4), also one whose files went to a bucket, keeps `doSessionVersionsMax` versions of
+a file below `sessions/` of an agent-state namespace (§13): that number then stands wherever this file says
+`historyMaxVersionsPerPath` (D-503). A conversation that grows is stored again each second with its last chunk of up to
+4 MiB, so 500 versions of one could fill more than half of the room. As a rule the newest one has the lines of those
+before it (§15.4), and only devices reach that namespace, so no page lists the others.
+
 A log record holds, for each path it changed, the entry it wrote and the entry it replaced or deleted. So a version
 stays stored, listed (§7.1) and restorable until `historyRetentionDays` after the commit that **replaced or deleted**
 it, however long before that it was written (D-333): a file that nobody touched for a year and that was overwritten or
@@ -510,6 +617,12 @@ never comes back in its place. A deleted path can be restored until the record o
   fails the step, but only once the other blobs of the step are deleted and counted (files-api.md §3.3).
 - A router that was updated from a version before D-351 keeps the grace of every upload for `blobRecheckAfterMs` after
   the update: a writer that met a young blob before it left no touch.
+- Beside a bucket (§2.4) a run goes through both storages, the router's own first. It takes the times of the storage it
+  lists and deletes there: a blob can be old in the one and new in the other. The bucket keeps what the own storage
+  still has. A purged blob leaves both. A run that is not over `gcIntervalHours` after its start begins again, so the
+  own storage is also cleaned while the bucket refuses, unless a held commit (§2.1) waits whose body only the bucket
+  has. A deletion in one of the two is listed like any other: a writer that met the blob is told to send it again when
+  the bucket does not have it. The own storage carries no signature (§2.1): no other deployment can use it.
 - A maintenance run that fails (the bucket answers with an error, an S3 API gives no answer for `s3TimeoutMs`, a limit
   of the platform is hit) is tried again after a wait and not at the next alarm: 1 minute, doubled for each failure in a
   row, at most 1 hour (D-335). Until then no part
@@ -527,8 +640,9 @@ never comes back in its place. A deleted path can be restored until the record o
   alarm is a minute away at most meanwhile, so an instance that ends in the middle goes on with the cleanup then.
 - No R2 bucket lock by age on prefix `blobs/`: it would refuse the deletion of a young blob that history released, and
   with it the whole run (D-351).
-- Over an S3 API a deletion is sent once: the client may not repeat one that failed by itself, because it can still land
-  after a later try worked, and take what a writer stored anew in between.
+- Over an S3 API, and to an object of the own storage (§2.4), a deletion is sent once: the client may not repeat one
+  that failed by itself, because it can still land after a later try worked, and take what a writer stored anew in
+  between.
 
 ### 7.5 Checkpoints
 
@@ -1099,7 +1213,8 @@ device must be the lease holder, or — while no lease is held — the last hold
 1. commits its divergent files to `conflicts/sessions/<sid>/<deviceName>-<UTC YYYYMMDDTHHMMSSZ>/<path under sessions/<sid>/>`
    (no epoch needed; `<deviceName>` is the name in the device's latest `welcome`, also while it is disconnected,
    reduced as in §8), and
-2. re-materializes the canonical session state from storage once no local process has the session open.
+2. re-materializes the canonical session state from storage once no local process has the session open, and not before
+   the commit of step 1: while the router has no room (files-api.md §3.3), the local copy stays as it is.
 
 A device commits a session file only when its local copy differs from the copy it last synced. A local copy equal to
 that copy while the stored version has moved on (another holder continued the session) has nothing to upload: the

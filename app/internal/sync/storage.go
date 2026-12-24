@@ -130,8 +130,9 @@ type attemptError struct {
 	unknown bool
 }
 
-// do sends req, retrying retryable errors (except locked, which the caller handles) until ctx ends.
-// The same body bytes, and so the same idempotencyKey, go out on every attempt. It returns the
+// do sends req, retrying retryable errors until ctx ends, except two that the caller handles: locked, and
+// platform_quota_exceeded, which holds until the next UTC day: a call that slept that long would keep the locks of its
+// caller. The same body bytes, and so the same idempotencyKey, go out on every attempt. It returns the
 // response of an accepted status; the caller closes its body. unknownBefore reports whether an
 // earlier attempt may have been processed by the router.
 func (s *HTTPStorage) do(ctx context.Context, req request) (resp *http.Response, unknownBefore bool, err error) {
@@ -146,7 +147,7 @@ func (s *HTTPStorage) do(ctx context.Context, req request) (resp *http.Response,
 			return nil, unknownBefore, fmt.Errorf("storage %s %s: %w", req.method, req.path, ctx.Err())
 		}
 		e := aerr.err
-		if !e.Retryable || e.Code == contract.CodeLocked {
+		if !e.Retryable || e.Code == contract.CodeLocked || e.Code == contract.CodePlatformQuotaExceeded {
 			return nil, unknownBefore, e
 		}
 		unknownBefore = unknownBefore || aerr.unknown

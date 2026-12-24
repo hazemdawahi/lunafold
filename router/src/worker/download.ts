@@ -114,10 +114,18 @@ export async function blobResponse(request: Request, sha256: string, store: Blob
     "Accept-Ranges": "bytes",
   });
   applySecurityHeaders(headers, { userContent: true });
+  const asked = request.headers;
+  if (request.method === "GET" && !asked.has("Range") && !asked.has("If-None-Match")) {
+    // What devices send: the answer to the read has the size, and a look before it would be one request more.
+    const got = await store.get(blobKey(sha256));
+    if (got === null) return errorResponse(new FilesError("not_found", "no such blob"));
+    if (got.size > 0) headers.set("Content-Length", String(got.size)); // an S3 API may leave it out
+    return new Response(got.body, { headers });
+  }
   const head = await store.head(blobKey(sha256));
   if (head === null) return errorResponse(new FilesError("not_found", "no such blob"));
-  if (noneMatch(request.headers.get("If-None-Match"), etag)) return new Response(null, { status: 304, headers });
-  const range = parseRange(request.headers.get("Range"), head.size);
+  if (noneMatch(asked.get("If-None-Match"), etag)) return new Response(null, { status: 304, headers });
+  const range = parseRange(asked.get("Range"), head.size);
   if (range === "unsatisfiable") {
     const res = errorResponse(new FilesError("range_not_satisfiable", "the range is outside the blob", { size: head.size }));
     res.headers.set("Content-Range", `bytes */${head.size}`);

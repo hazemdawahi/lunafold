@@ -3,14 +3,14 @@
 // output, state (--persist-to), cache and home all stay inside the run directory. The Worker is built from a copy of
 // its sources taken at start: wrangler dev reloads the Worker whenever a watched file changes, which would restart
 // the runtime (and drop the Durable Object's pending work) mid-run whenever someone edits router/.
-import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ManagedProcess } from "./proc.ts";
 import { REPO_ROOT } from "./paths.ts";
 import { waitFor } from "./wait.ts";
 
 export interface RouterOptions {
-  /** Directory of this router instance (config, state, home, cache). */
+  /** Directory of this router instance (config, state, home, cache). A start in a used one goes on with its state. */
   dir: string;
   logFile: string;
   port: number;
@@ -22,10 +22,13 @@ export interface RouterOptions {
   bootstrapSha256: string;
   /** Extra or overriding vars (LUNAFOLD_MACHINE_PROVIDER, LOCAL_PROVIDER_URL, ...). */
   vars: Record<string, string>;
+  /** The router had storage of its own before this start: it stays bound beside the bucket (config.md §4). */
+  hadOwnStorage?: boolean;
   startTimeoutMs?: number;
 }
 
 export interface RouterInstance {
+  options: RouterOptions;
   /** `https://<host>:<port>`, also LUNAFOLD_ORIGIN. */
   url: string;
   origin: string;
@@ -47,9 +50,21 @@ function baseVars(origin: string, host: string): Record<string, string> {
   };
 }
 
-export function deriveWranglerConfig(origin: string, host: string, vars: Record<string, string>, routerRoot: string, assetsDir: string): Record<string, unknown> {
-  const base = JSON.parse(readFileSync(join(ROUTER_DIR, "wrangler.json"), "utf8")) as Record<string, unknown>;
+/** What this function needs to know of router/wrangler.json. */
+interface WranglerConfig extends Record<string, unknown> {
+  durable_objects: { bindings: { name: string; class_name: string }[] };
+  migrations: { tag: string; new_sqlite_classes: string[] }[];
+}
+
+export function deriveWranglerConfig(origin: string, host: string, vars: Record<string, string>, routerRoot: string, assetsDir: string, hadOwnStorage = false): Record<string, unknown> {
+  const base = JSON.parse(readFileSync(join(ROUTER_DIR, "wrangler.json"), "utf8")) as WranglerConfig;
   delete base.$schema;
+  const own = vars.LUNAFOLD_STORAGE === "do";
+  if (own) delete base.r2_buckets;
+  if (own || hadOwnStorage) {
+    base.durable_objects.bindings.push({ name: "BLOBS", class_name: "Blobs" });
+    base.migrations.push({ tag: "v2", new_sqlite_classes: ["Blobs"] });
+  }
   return {
     ...base,
     main: join(routerRoot, String(base.main)),
@@ -65,6 +80,7 @@ export function deriveWranglerConfig(origin: string, host: string, vars: Record<
  */
 export function snapshotRouter(dir: string): { routerRoot: string; assetsDir: string } {
   const snap = join(dir, "src");
+  rmSync(snap, { recursive: true, force: true });
   // LUNAFOLD_E2E_ROUTER_SRC: a root laid out like the repository, from which all of these are copied instead (a chaos
   // check breaks a router mechanism in a scratch copy to see its scenario fail).
   const from = process.env.LUNAFOLD_E2E_ROUTER_SRC ?? REPO_ROOT;
@@ -88,7 +104,7 @@ export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
   mkdirSync(o.dir, { recursive: true, mode: 0o700 });
   const { routerRoot, assetsDir } = snapshotRouter(o.dir);
   const configPath = join(o.dir, "wrangler.json");
-  writeFileSync(configPath, JSON.stringify(deriveWranglerConfig(origin, o.host, o.vars, routerRoot, assetsDir), null, 2));
+  writeFileSync(configPath, JSON.stringify(deriveWranglerConfig(origin, o.host, o.vars, routerRoot, assetsDir, o.hadOwnStorage), null, 2));
   // Local secrets for wrangler dev; the value is a hash, but it is a Worker secret, so it stays out of argv.
   writeFileSync(join(o.dir, ".dev.vars"), `LUNAFOLD_BOOTSTRAP_SHA256=${o.bootstrapSha256}\n`, { mode: 0o600 });
   const home = join(o.dir, "home");
@@ -126,6 +142,7 @@ export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
     logFile: o.logFile,
   });
   const instance: RouterInstance = {
+    options: o,
     url: origin,
     origin,
     rpId: o.host,

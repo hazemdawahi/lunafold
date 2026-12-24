@@ -718,10 +718,10 @@ func TestARemovalDoesNotWaitForAnotherFile(t *testing.T) {
 	w := newWorld()
 	mac := w.computer(t, laptopID, "MacBook", map[string]string{"settings.json": allowText("Bash(ls)", "Bash(rm:*)")})
 	w.round(t, mac.device)
-	fails := "config/CLAUDE.md"
+	fails, code := "config/CLAUDE.md", contract.CodeInsufficientStorage
 	mac.hub.onCommit = func(req contract.CommitRequest) error {
 		if slices.ContainsFunc(req.Changes, func(c contract.Change) bool { return c.Path == fails }) {
-			return contract.NewError(contract.CodeInsufficientStorage, "the router's database is full")
+			return contract.NewError(code, "the router does not take it")
 		}
 		return nil
 	}
@@ -729,7 +729,7 @@ func TestARemovalDoesNotWaitForAnotherFile(t *testing.T) {
 		t.Helper()
 		for range 120 {
 			w.clock.Advance(30 * time.Second)
-			if err := mac.s.RunOnce(context.Background()); !contract.IsCode(err, contract.CodeInsufficientStorage) {
+			if err := mac.s.RunOnce(context.Background()); !contract.IsCode(err, code) {
 				t.Fatalf("RunOnce = %v, want the failure", err)
 			}
 		}
@@ -742,13 +742,22 @@ func TestARemovalDoesNotWaitForAnotherFile(t *testing.T) {
 	if got, _ := w.stored(t, "config/settings.json"); strings.Contains(got, "Bash(rm:*)") {
 		t.Errorf("stored: %q", got)
 	}
-	fails = "config/settings.json"
-	mac.writeConfig(t, map[string]string{"settings.json": allowText()})
-	w.clock.Advance(time.Hour)
-	mac.hub.commits = nil
-	hour()
-	if n := len(mac.hub.commits); n < 5 || n > 13 {
-		t.Errorf("%d commits in an hour in which the settings fail", n)
+	// Without room nothing else goes up either; after any other refusal the other files do.
+	for _, code = range []contract.ErrorCode{contract.CodeInsufficientStorage, contract.CodeInternal} {
+		fails = ""
+		mac.writeConfig(t, map[string]string{"settings.json": allowText("Bash(ls)", "Bash("+string(code)+")")})
+		w.clock.Advance(time.Hour)
+		if err := mac.s.RunOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		fails = "config/settings.json"
+		mac.writeConfig(t, map[string]string{"settings.json": allowText()})
+		w.clock.Advance(time.Hour)
+		mac.hub.commits = nil
+		hour()
+		if n := len(mac.hub.commits); n < 5 || n > 13 {
+			t.Errorf("%s: %d commits in an hour in which the settings fail", code, n)
+		}
 	}
 	w.checkStored(t, map[string]string{"CLAUDE.md": "be brief\n"})
 }
