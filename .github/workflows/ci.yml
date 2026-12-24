@@ -168,6 +168,9 @@ jobs:
       - run: make web-build
       - name: Browser tests
         run: cd router/web && npm run e2e -- --shard=${{ matrix.part }}/4
+      - name: The demo
+        if: matrix.part == 1
+        run: make demo-check
       # The traces and screenshots of failed browser tests, also of one that was green at its second try
       # (playwright.config.ts); `npx playwright show-trace` opens one.
       - name: Upload the failed browser tests' traces
@@ -175,7 +178,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-test-results-${{ matrix.part }}
-          path: router/web/test-results/
+          path: |
+            router/web/test-results/
+            router/web/demo/test-results/
           if-no-files-found: ignore
           retention-days: 7
 

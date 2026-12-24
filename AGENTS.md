@@ -39,6 +39,8 @@ make test       # everything: contracts app router web providers machine setup e
 make app        # one part; each name in the line above is a target
 make chaos      # the end to end stack with faults injected: about 33 minutes, not part of make test
 make binaries   # lunafold for Linux, for macOS on a Mac, and bin/fake-acp-agent
+make demo       # site/demo/: the app to try in a browser, with the tests' hub inside the page
+make demo-check # the same in a folder of its own, tried in Chromium and WebKit
 cd app && go test -race -count=1 ./internal/sync/   # one Go package
 cd router && npm test -- test/files.test.ts         # one test file of a Node package
 cd e2e && npm test -- test/router.test.ts
@@ -71,7 +73,7 @@ What keeps a test away from your own setup:
 
 | Ports | Used by | Variable |
 | --- | --- | --- |
-| 18510 | The web app's tests | `LF_MOCK_PORT` |
+| 18510 | The web app's tests and `make demo-check` | `LF_MOCK_PORT` |
 | 18900 to 18929; `make chaos` also 18930 to 18932, 18950 and 18951 | `make e2e`, `make chaos` | `LUNAFOLD_E2E_PORT_BASE`, and `LUNAFOLD_E2E_STATE_DIR` for the run folders |
 | 18960 to 18963 | The server image's tests | `LUNAFOLD_TEST_ROUTER_PORT`; Docker names come from `LUNAFOLD_TEST_IMAGE` and `LUNAFOLD_TEST_PREFIX` |
 
@@ -98,6 +100,7 @@ What keeps a test away from your own setup:
 | `contracts/agent-list.json`, its copy in `app/internal/contract/agentlist/`, `app/internal/agents/agentlist/locks/` | `tools/agents/choices.json`, the public registry and what the tests saw | `make agents` |
 | `machine/requirements.txt` | `machine/requirements.in` | `python3 machine/lock-requirements.py > machine/requirements.txt` (needs Docker) |
 | `router/web/screenshots/` | `router/web/e2e/screenshots.spec.ts` | `make web` |
+| `site/demo/` (not in git; `site/.vercelignore` keeps it off the website until a release) | `router/web/src/`, `router/web/e2e/mock/` and `router/web/demo/` | `make demo` |
 
 ## Docs
 

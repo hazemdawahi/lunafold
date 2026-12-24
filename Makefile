@@ -7,6 +7,9 @@
 #                      machine/Dockerfile reads them) and, on a macOS host, darwin/arm64 and darwin/amd64
 #                      (dist/darwin-<arch>/lunafold); the fake ACP agent for this host (bin/fake-acp-agent)
 #   make web-build     the web page (router/web/dist)
+#   make demo          the app to try in a browser, with the tests' hub inside the page (site/demo/, not in git)
+#   make demo-check    the demo built into router/web/dist-demo and tried in Chromium and WebKit. CI runs it; make test
+#                      does not
 #   make image         the local machine image $(IMAGE) with the real linux binary
 #   make docs          the website's docs (site/docs/, site/llms.txt, site/llms-full.txt) from docs/guide/
 #   make docs-check    writes nothing; fails when a generated file is stale, a link is broken or a page breaks a
@@ -51,7 +54,7 @@ gofmt_check = files=$$($(GOFMT) -l $(1)) && \
 
 NODE_PACKAGES := contracts/ts router router/web providers setup e2e tools/docs
 
-.PHONY: test contracts contracts-go contracts-ts app app-fmt app-vet app-test app-build router web web-build providers \
+.PHONY: test contracts contracts-go contracts-ts app app-fmt app-vet app-test app-build router web web-build demo demo-check providers \
 	machine machine-image-test machine-server-test deploy-test setup e2e chaos binaries binaries-darwin binaries-linux \
 	fake-acp-agent image docs docs-check agents agents-check agents-test
 
@@ -119,6 +122,15 @@ web: router/web/node_modules/.package-lock.json
 
 web-build: router/web/node_modules/.package-lock.json
 	cd router/web && $(NPM) run build
+
+# The app with the browser tests' hub in the page (router/web/demo/, contracts/DECISIONS.md section 87).
+demo: router/web/node_modules/.package-lock.json
+	cd router/web && node demo/build.mjs && node demo/check.mjs
+
+demo-check: router/web/node_modules/.package-lock.json
+	cd router/web && node demo/build.mjs --check && node demo/check.mjs --check
+	cd router/web && ./node_modules/.bin/playwright install chromium webkit && \
+		./node_modules/.bin/playwright test --config demo/playwright.config.ts
 
 # C1 fly, own and local providers.
 providers: providers/node_modules/.package-lock.json

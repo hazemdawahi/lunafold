@@ -1,6 +1,7 @@
 import { isNeverSyncedIn, isProtectedIn, type Base, type Entry } from "../../src/contract.ts";
 import { requireStepUp } from "./auth.ts";
 import type { FileRec, Namespace, State, WebSessionRec } from "./state.ts";
+import { devicesOf } from "./story.ts";
 import { crc32, fail, hashContent, noContent, ok, sha256Hex, ulid, type ApiReq, type Out } from "./util.ts";
 import type { Viewers } from "./viewer.ts";
 
@@ -183,7 +184,8 @@ export function applyCommit(st: State, nsId: string, body: Record<string, unknow
   const changes = Array.isArray(body.changes) ? (body.changes as Array<Record<string, unknown>>) : [];
   if (changes.length === 0 || changes.length > 1000) fail(422, "invalid_request", { field: "changes" });
   const options = (body.options ?? {}) as { autoParents?: boolean; allowProtected?: boolean };
-  const w: Writer = writer ?? { id: ws?.webSessionId ?? "wss_unknown", name: "Safari on iPhone" };
+  // The hub's own name for every browser (router/src/control/auth.ts).
+  const w: Writer = writer ?? { id: ws?.webSessionId ?? "wss_unknown", name: "Web" };
 
   const ci = foldsCase(st, nsId);
   const conflicts: Array<{ path: string; expected: Base; current: Entry | null }> = [];
@@ -270,6 +272,7 @@ export function applyCommit(st: State, nsId: string, body: Record<string, unknow
 export function remoteWrite(st: State, nsId: string, path: string, text: string | null, viewers: Viewers): void {
   const bytes = text === null ? null : Buffer.from(text, "utf8");
   const ns = getNs(st, nsId);
+  const { home } = devicesOf(st);
   if (bytes) {
     const h = hashContent(bytes);
     let off = 0;
@@ -279,10 +282,10 @@ export function remoteWrite(st: State, nsId: string, path: string, text: string 
     }
     const cur = ns.files.get(path);
     const change = { op: "put", path, base: cur ? { version: cur.entry.version } : { absent: true }, kind: "file", size: bytes.length, chunks: h.chunks, crc32: h.crc32, contentId: h.contentId, exec: false, mtimeMs: Date.now() };
-    applyCommit(st, nsId, { idempotencyKey: ulid(), changes: [change], options: { autoParents: true } }, null, viewers, { id: "dev_01m2h6rpe8nq3q1hhw4qwhkr9d", name: "Studio MacBook" });
+    applyCommit(st, nsId, { idempotencyKey: ulid(), changes: [change], options: { autoParents: true } }, null, viewers, { id: home.deviceId, name: home.name });
   } else {
     const cur = ns.files.get(path);
-    if (cur) applyCommit(st, nsId, { idempotencyKey: ulid(), changes: [{ op: "delete", path, base: { version: cur.entry.version } }] }, null, viewers, { id: "dev_01m2h6rpe8nq3q1hhw4qwhkr9d", name: "Studio MacBook" });
+    if (cur) applyCommit(st, nsId, { idempotencyKey: ulid(), changes: [{ op: "delete", path, base: { version: cur.entry.version } }] }, null, viewers, { id: home.deviceId, name: home.name });
   }
 }
 
@@ -482,7 +485,7 @@ export function filesRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, view
         kind: "advisory",
         reason: body.reason ?? "user",
         informational: body.informational === true,
-        holder: { kind: "web_session", id: ws?.webSessionId ?? "", name: "Safari on iPhone" },
+        holder: { kind: "web_session", id: ws?.webSessionId ?? "", name: "Web" },
         owner: null,
         timeoutS: body.timeoutS ?? 600,
         createdAt: now,

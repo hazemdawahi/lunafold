@@ -19,5 +19,5 @@
     "paths": { "@/*": ["./src/*"] }
   },
   "include": ["src", "test"],
-  "exclude": ["src/sw", "src/workers"]
+  "exclude": ["src/sw", "src/workers", "test/demo-*.test.ts", "test/helpers/demo.ts"]
 }

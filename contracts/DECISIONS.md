@@ -5157,6 +5157,59 @@ packages and tests. Nothing calls the packages yet, so nothing changes for anyon
   its count stays full and only the state and the time left say so; without a steady speed there is no time left on the
   screen. **Deviation:** none. Source: state.md §13.1, §13.2, §13.8.
 
+## 87. The app in the browser, to try (2026-12-24)
+
+Inputs: this repository's code; a build of the app with the browser tests' hub inside the page, driven in Chromium,
+WebKit and Firefox on 2026-12-24; Vercel's documentation and its package that turns vercel.json into routes. No
+message, route or number of the protocol changes, and the app itself does not change.
+
+- **D-882 The demo is the app itself with the browser tests' hub in the page.** `make demo` builds `router/web/src` a
+  second time, for the address `/demo/app/`, and puts the parts of `router/web/e2e/mock/` beside it. The app's requests
+  go to them through `setFetch`, its socket through the page's `WebSocket`. What these parts take from Node (`Buffer`,
+  a hash, random bytes, a socket server) gets a small stand-in for this build only, chosen by the file that imports it,
+  since the app uses one of the same packages. The page `/demo/` around it shows the app in a frame and holds the lid of
+  the laptop. The app's page is made from `router/web/index.html`, not copied. Why: a screen or a hub that is written
+  again for a demo is wrong after the next change, and a test hub that the browser tests use every day is right. Cost:
+  code of the tests is in a public page; a part of it that takes something new from Node needs a stand-in, or the build
+  fails; a new group of routes is added in two places, which a test compares. Source: router/web/src/api/http.ts
+  `setFetch`; router/web/src/api/viewer.ts `createSocket`; router/web/e2e/mock/server.ts `api`;
+  https://vite.dev/config/shared-options.html#base.
+- **D-883 Nothing leaves the page, and nothing stays.** The page's policy has `connect-src 'none'`, once in the page and
+  once as a header, since a worker takes its policy from its own answer. A request that the hub does not know is `404
+  not_found` and never a real one. No service worker is registered: it would hold the whole website. The visitor's
+  passkeys are never asked for: a stand-in answers. `localStorage` and the app's database are in memory, because the
+  demo shares its address with the website, and what a visitor typed ends with the page. The app is told that the
+  network is there, since its hub is in the page, and it loads the small parts that a first tap needs right after its
+  start. For `/demo/` the website allows a frame of its own (`X-Frame-Options: SAMEORIGIN`), for every other path none.
+  Vercel does not say what two rules do that set one header for one path, so each header has one rule for each path.
+  Why: a visitor who types something into a page that looks like the app must be able to trust the line "Nothing leaves
+  this page", also one who turns the network off to see it. Cost: a host that sends no headers has only the policy in
+  the page, which does not reach the worker that reads tables; a new store of the browser that the app uses needs a
+  stand-in here, or it stays on the visitor's device; without a network the editor of a file does not open and code has
+  no colours, since their code comes when it is first asked for. Source: https://www.w3.org/TR/CSP3/;
+  https://vercel.com/docs/project-configuration/vercel-json (`headers`, `trailingSlash`); auth.md §9;
+  router/web/src/lib/idb.ts.
+- **D-884 It shows Lunafold as it launches, says that it is a simulation, and is not online before.** The line is always
+  in view. The sample projects are those of the public pictures, so they also show things that
+  docs/guide/early-version.md lists as not here yet, such as other agents. A session waits for a closed laptop and goes
+  on elsewhere only after a tap, as in modes.md §4.1. The stand-in agent never says that it did work: a message that no
+  script knows gets the answer that no agent runs here. A step stands in the demo only when the app of the same build
+  has it, and what is missing is left out, never drawn. `site/demo/` is made by `make demo` and is not in git, and
+  `site/.vercelignore` keeps it out of every deploy, since the host's program does not read `.gitignore` when it sends
+  the folder. The first release in which that page lists nothing that the demo shows takes the line out of
+  `site/.vercelignore`. From then on every deploy of the website builds the demo of the last release first, because a
+  deploy is always the whole folder. Why: whoever tries it and then installs Lunafold must find the same thing. Cost:
+  before that release only somebody who builds it can try it, and later it is as old as the last release. Source:
+  modes.md §3.2, §4.1; router/web/e2e/mock/picture.ts; docs/guide/early-version.md;
+  https://vercel.com/docs/deployments/vercel-ignore.
+- **D-885 The first screen takes at most 330 KB, gzipped.** Counted are the HTML, the scripts and the styles of both
+  pages that load before the app's first screen shows. The letters and the moon's picture are not: they are compressed
+  already, and the website has the same letters. Measured on the day of this decision: 274 KB. The app keeps its own
+  budget. `make demo` fails above the number, which is a limit of a build and no setting of a device, so it stands in
+  the check beside the build and not in config.md §9. Why: people open it from a link on a phone, and the whole hub
+  comes with it. Cost: the check names the parts of the first screen, and a new one is added there. Source:
+  router/web/scripts/check-build.mjs (`START_BUDGET_GZ`).
+
 ## 88. Folder trust: nothing of a folder hides from its list (2026-12-23)
 
 Inputs: folders made to hide something from the list of agents.md §3.9, run on macOS and in a Linux container, there as

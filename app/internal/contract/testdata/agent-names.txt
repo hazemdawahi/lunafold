@@ -60,6 +60,7 @@
 1 router/src/control/trust.ts
 2 router/src/control/ws.ts
 1 router/src/webdav/errors.ts
+2 router/web/demo/page/index.html
 3 router/web/src/render/tokens.ts
 4 router/web/src/state/agentMode.ts
 2 router/web/src/state/agents.ts

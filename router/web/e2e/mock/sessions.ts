@@ -18,10 +18,11 @@ const OWNER_RETRY_REASONS = new Set(["machine_start_failed", "input_timeout", "a
 function emit(st: State, viewers: Viewers, id: string, type: string, eventKey: string, data: Record<string, unknown>, ts = Date.now()): CanonicalEvent {
   const list = st.events.get(id) ?? [];
   const seq = (list[list.length - 1]?.seq ?? 0) + 1;
-  const e = { seq, eventKey, type, ts, contentHash: `${id.slice(0, 8)}-${seq}`, data, deviceId: "dev_01m3f0e8y8fyaaajtar921sh8d", epoch: 4 } as unknown as CanonicalEvent;
+  const s = st.sessions.get(id);
+  const deviceId = s?.lastHolderDeviceId ?? devicesOf(st).server.deviceId;
+  const e = { seq, eventKey, type, ts, contentHash: `${id.slice(0, 8)}-${seq}`, data, deviceId, epoch: 4 } as unknown as CanonicalEvent;
   list.push(e);
   st.events.set(id, list);
-  const s = st.sessions.get(id);
   if (s) s.lastSeq = seq;
   viewers.sessionEvents(id, [e]);
   return e;
@@ -107,6 +108,17 @@ const isPicture = (st: State, b: Block) => b.type === "image" && /^image\/[a-z0-
 const lateRecords = new WeakMap<State, number>();
 export const setLateRecords = (st: State, ms: number): void => void lateRecords.set(st, ms);
 
+/** What the agent says and does, for a page that plays the hub. A state without one has the words the browser tests know. */
+export interface Script {
+  reply(s: Detail, text: string, source: string): string;
+  /** What a command prints that the owner allowed. */
+  output(s: Detail, title: string): string;
+  /** After a reply, or the owner's answer: true when the turn does not end there, and the script goes on with it. */
+  worksOn?(s: Detail, after: "reply" | "yes" | "no"): boolean;
+}
+const scripts = new WeakMap<State, Script>();
+export const setScript = (st: State, script: Script): void => void scripts.set(st, script);
+
 /** The scripted agent: streams a reply as ephemeral chunks, then the canonical message, then ends the turn. */
 function runTurn(st: State, viewers: Viewers, s: Detail, promptId: string | null, blocks: readonly Block[], source = "viewer"): void {
   const text = textOf(blocks);
@@ -121,7 +133,8 @@ function runTurn(st: State, viewers: Viewers, s: Detail, promptId: string | null
     const uuid = crypto.randomUUID();
     emit(st, viewers, s.sessionId, "acp.update", `msg:${uuid}:0`, { update: { sessionUpdate: "user_message_chunk", content: { type: "text", text }, messageId: uuid }, source: "transcript", promptId: null, recordUuid: uuid, truncated: null });
   }
-  const reply = source === "continuation" ? "Picked up where I left off: the files are as I left them." : `Done: ${text.slice(0, 80)}. I updated **one** file and ran the tests.`;
+  const script = scripts.get(st);
+  const reply = script ? script.reply(s, text, source) : source === "continuation" ? "Picked up where I left off: the files are as I left them." : `Done: ${text.slice(0, 80)}. I updated **one** file and ran the tests.`;
   const words = reply.split(" ");
   let n = 0;
   const afterSeq = () => st.events.get(s.sessionId)!.at(-1)!.seq;
@@ -138,7 +151,7 @@ function runTurn(st: State, viewers: Viewers, s: Detail, promptId: string | null
     const late = lateRecords.get(st) ?? 0;
     if (late > 0) later(late, record);
     else record();
-    endTurn(st, viewers, s, turnId, "end_turn");
+    if (!script?.worksOn?.(s, "reply")) endTurn(st, viewers, s, turnId, "end_turn");
   };
   later(150, step);
 }
@@ -255,7 +268,7 @@ function giveBack(st: State, viewers: Viewers, s: Detail): void {
   cutTurn(st, viewers, s, turn.turnId);
   // The router grants the session again in the same step: the page never sees it without a lease.
   const epoch = s.epoch + 1;
-  const holder = { deviceId: s.lastHolderDeviceId ?? "dev_01m3f0e8y8fyaaajtar921sh8d", where: s.where };
+  const holder = { deviceId: s.lastHolderDeviceId ?? devicesOf(st).server.deviceId, where: s.where };
   emit(st, viewers, s.sessionId, "handoff", `handoff:${epoch}`, { from: holder, to: holder, epoch, reason: "handoff", continued: true });
   changed(st, viewers, s, { state: "handoff", epoch, lease: lease && { ...lease, epoch }, currentTurn: null });
   later(700, () => {
@@ -698,16 +711,20 @@ export function sessionsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, v
     emit(st, viewers, s.sessionId, "permission.resolved", `perm:${rid}:resolved`, { requestId: rid, outcome: { outcome: "selected", optionId: option!.optionId }, by: "viewer", principal: { kind: "web_session", id: ws?.webSessionId } });
     changed(st, viewers, s, { state: "running" });
     const turn = s.currentTurn;
+    const script = scripts.get(st);
     later(400, () => {
+      // The turn was cut in the meantime: its machine sleeps, or the owner picked another one.
+      if (turn && s.currentTurn?.turnId !== turn.turnId) return;
       const allowed = option!.kind.startsWith("allow");
+      const printed = script ? script.output(s, p!.toolCall.title ?? "") : "ok  \tall 42 tests passed";
       emit(st, viewers, s.sessionId, "acp.update", `tool:${p!.toolCall.toolCallId}:result`, {
-        update: { sessionUpdate: "tool_call_update", toolCallId: p!.toolCall.toolCallId, status: allowed ? "completed" : "failed", content: [{ type: "content", content: { type: "text", text: allowed ? "ok  \tall 42 tests passed" : "The user rejected this." } }] },
+        update: { sessionUpdate: "tool_call_update", toolCallId: p!.toolCall.toolCallId, status: allowed ? "completed" : "failed", content: [{ type: "content", content: { type: "text", text: allowed ? printed : "The user rejected this." } }] },
         source: "transcript",
         promptId: null,
         recordUuid: null,
         truncated: null,
       });
-      if (turn) endTurn(st, viewers, s, turn.turnId, "end_turn");
+      if (turn && !script?.worksOn?.(s, allowed ? "yes" : "no")) endTurn(st, viewers, s, turn.turnId, "end_turn");
     });
     return ok({ resolved: true });
   }
@@ -738,4 +755,4 @@ export function forgetSession(st: State, id: string): boolean {
   return st.sessions.delete(id);
 }
 
-export { emit as emitEvent, changed as sessionChanged };
+export { cutTurn, emit as emitEvent, endTurn, runTurn, changed as sessionChanged };

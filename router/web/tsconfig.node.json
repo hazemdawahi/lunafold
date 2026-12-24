@@ -2,8 +2,9 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "lib": ["es2023", "dom"],
-    "types": ["node"]
+    "types": ["node"],
+    "allowJs": true
   },
-  "include": ["e2e", "scripts", "vite.config.ts", "vite.sw.config.ts", "playwright.config.ts"],
+  "include": ["e2e", "scripts", "demo", "src/env.d.ts", "test/demo-*.test.ts", "vite.config.ts", "vite.sw.config.ts", "playwright.config.ts"],
   "exclude": []
 }

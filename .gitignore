@@ -7,6 +7,8 @@ coverage/
 # what vitest writes for the agent that ran it, with the paths of this computer in it
 .vitest/
 bin/
+# the app to try in a browser (make demo): it goes on the website with a release
+/site/demo/
 # `go build ./cmd/...` run inside app/
 /app/lunafold
 /app/fake-acp-agent
