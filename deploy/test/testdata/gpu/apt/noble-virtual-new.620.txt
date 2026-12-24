@@ -1,0 +1,42 @@
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following additional packages will be installed:
+  libnvidia-cfg1-620-server libnvidia-compute-620-server libpciaccess0
+  nvidia-compute-utils-620-server nvidia-firmware-620-server-620.70.06
+  nvidia-kernel-common-620-server nvidia-kernel-source-620-server-open
+  ocl-icd-libopencl1
+Suggested packages:
+  nvidia-driver-620-server
+The following NEW packages will be installed:
+  libnvidia-cfg1-620-server libnvidia-compute-620-server libpciaccess0
+  linux-modules-nvidia-620-server-open-6.8.0-155-generic
+  linux-modules-nvidia-620-server-open-generic nvidia-compute-utils-620-server
+  nvidia-firmware-620-server-620.70.06 nvidia-headless-no-dkms-620-server-open
+  nvidia-kernel-common-620-server nvidia-kernel-source-620-server-open
+  nvidia-utils-620-server ocl-icd-libopencl1
+0 upgraded, 12 newly installed, 0 to remove and 2 not upgraded.
+Inst libpciaccess0 (0.17-3ubuntu0.24.04.3 Ubuntu:24.04/noble-updates [amd64])
+Inst nvidia-firmware-620-server-620.70.06 (620.70.06-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Inst nvidia-kernel-common-620-server (620.70.06-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Inst libnvidia-cfg1-620-server (620.70.06-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Inst ocl-icd-libopencl1 (2.3.2-1build1 Ubuntu:24.04/noble, Ubuntu:24.04/noble-updates [amd64])
+Inst libnvidia-compute-620-server (620.70.06-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Inst linux-modules-nvidia-620-server-open-6.8.0-155-generic (6.8.0-155.155 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Inst linux-modules-nvidia-620-server-open-generic (6.8.0-155.155 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Inst nvidia-compute-utils-620-server (620.70.06-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Inst nvidia-kernel-source-620-server-open (620.70.06-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Inst nvidia-headless-no-dkms-620-server-open (620.70.06-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Inst nvidia-utils-620-server (620.70.06-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf libpciaccess0 (0.17-3ubuntu0.24.04.3 Ubuntu:24.04/noble-updates [amd64])
+Conf nvidia-firmware-620-server-620.70.06 (620.70.06-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf nvidia-kernel-common-620-server (620.70.06-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf libnvidia-cfg1-620-server (620.70.06-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf ocl-icd-libopencl1 (2.3.2-1build1 Ubuntu:24.04/noble, Ubuntu:24.04/noble-updates [amd64])
+Conf libnvidia-compute-620-server (620.70.06-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf linux-modules-nvidia-620-server-open-6.8.0-155-generic (6.8.0-155.155 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf linux-modules-nvidia-620-server-open-generic (6.8.0-155.155 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf nvidia-compute-utils-620-server (620.70.06-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf nvidia-kernel-source-620-server-open (620.70.06-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf nvidia-headless-no-dkms-620-server-open (620.70.06-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf nvidia-utils-620-server (620.70.06-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])

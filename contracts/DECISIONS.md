@@ -3423,6 +3423,99 @@ seen here: a real server at any provider, and a computer that really wakes.
   and 257, "Inhibitor Locks", systemd.unit; EC2 "eventual consistency"; Go `time`, "Monotonic Clocks"; Azure "States
   and billing".
 
+## 55. A server's GPU (2026-12-21)
+
+Inputs: the pages of NVIDIA, Ubuntu, Docker and AMD named below; Ubuntu's package archive for 22.04, 24.04 and 26.04,
+with apt's own plans for the package lists of Ubuntu's cloud images; the driver's and the toolkit's packages, opened;
+and trials with Docker 29.1.3 from Ubuntu's archive in a throwaway container, with a stand-in for the driver's library.
+No GPU was at hand: what only a real card can show is not proven yet.
+
+- **D-530 One script sets up a server's GPU, and no GPU problem stops a server.** `deploy/gpu.sh` has two commands:
+  `look` changes nothing, `setup` runs as root, goes on from what the server shows each time it runs, and ends with
+  status 0 whatever the GPU does. Every outcome is a state, for `unavailable` a reason from a closed list, and one plain
+  line; it asks nothing. install.sh does not call it yet. Why: a server with a GPU joins like any other, and its owner
+  can read one file that runs as root on it; a script that goes on from what the server shows survives a restart and a
+  lost connection. Cost: a second script beside install.sh, and lines that are part of the contract. Source: machine.md
+  §7.1, §7.2; deploy/gpu.sh.
+- **D-531 The NVIDIA driver is Ubuntu's own signed package of a long-term branch, planned by apt before anything
+  changes, and never installed over another driver.** Only on Ubuntu 22.04, 24.04 and 26.04 with one of Ubuntu's
+  kernels: the first of `gpuDriverBranches` whose package lists the card, the open kernel module, prebuilt, without a
+  desktop. apt's simulation decides: nothing is installed when a package would be removed, a held one changed, one
+  would come from outside Ubuntu, or a half installed one of somebody else's would be finished too. The packages come
+  in the version for the kernel that is installed, and with a module for the running one where Ubuntu builds it: then
+  no kernel comes and no restart is needed. Only where the archive has none for that kernel, or only one that takes an
+  older driver, does a newer kernel come, through the system's own kernel packages, and only after its downloaded
+  packages were seen to have every module that the server needs now. A driver that another job of the server brings
+  while setup waits stays the only one. A kernel that an update of Ubuntu's brought without the driver gets it at the
+  next `setup`. Why: Canonical signs these modules, so they load with Secure Boot on or off, and Ubuntu's guide warns
+  that other drivers may break it; NVIDIA supports 580 until June 2028 and 620 until September 2029, and 595, the only
+  other branch with an end date, until March 2027; the newest module package brings its kernel, and a server that takes
+  security updates only is usually behind it, so a network driver built by hand for the running kernel would be gone
+  after the next restart, and one that dkms cannot build would leave apt broken for everybody (both tried); the module
+  package alone brings a bare kernel image, on the older kernels of 22.04 and 24.04 without the package that holds many
+  network and disk drivers; Ubuntu's own installer tool removes a driver it conflicts with; and Ubuntu builds a new
+  driver for the newest kernels only, so the module of an older kernel holds the driver back while the kernel moves on
+  (tried), which is why that one package may be removed. The device id floor `gpuPciIdMin` stands beside the package's
+  list because that list has been wrong: 620's names a Volta card (`10de:1db2`) that the open module cannot drive, and
+  both miss the T4G (`10de:1eb4`), a T4 that AWS's own ARM images run with the open module. A shared GPU gets no driver,
+  since only the provider's works on it. Cost: other systems, older cards, desktops, shared GPUs, and servers whose GPUs
+  are linked by switches get a line instead of a driver; a server a few kernels behind gets a kernel update and one
+  restart; after an update that brought a kernel without the driver the GPU is away from the server's next start until
+  `setup` runs again; and who holds the kernel's packages later still gets new kernels, with the module's package and
+  without the package that has many network drivers. Source: machine.md §7.4;
+  https://ubuntu.com/server/docs/how-to/graphics/install-nvidia-drivers/;
+  https://docs.nvidia.com/datacenter/tesla/drivers/supported-drivers-and-cuda-toolkit-versions.html;
+  https://github.com/NVIDIA/open-gpu-kernel-modules ("any Turing or later GPU");
+  https://docs.nvidia.com/datacenter/tesla/fabric-manager-user-guide/index.html;
+  https://launchpad.net/ubuntu/+source/linux-restricted-modules (the module packages and the driver each takes);
+  https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/install-nvidia-driver.html (G6f and Gr6f: GRID driver only);
+  https://docs.aws.amazon.com/dlami/latest/devguide/aws-deep-learning-ami-gpubaseossarm64-ul2404-2026-12-14.html (G5g,
+  the T4G's server); `IsVGPUDevice` in https://github.com/NVIDIA/k8s-device-plugin.
+- **D-532 Docker gets an NVIDIA GPU as a CDI device, so its settings and its containers stay as they are.** The toolkit
+  writes `/var/run/cdi/nvidia.yaml`, at every start of the server before Docker starts, and Docker 28.2 and newer takes
+  `--device nvidia.com/gpu=all` from it at once. Only an older Docker gets the runtime `nvidia` in `daemon.json`,
+  checked by `dockerd --validate` and made known by a reload. A server where a container can use the GPU already is not
+  changed. The four toolkit packages come from NVIDIA's repository at one pinned version, and the repository's key is
+  part of gpu.sh. Why: NVIDIA's guide changes `daemon.json` and restarts Docker, which stops every container; tried
+  here, a CDI device worked with no reload, while `--gpus all` was refused until a restart; NVIDIA names CDI as the way
+  around containers that lose their GPU when systemd reloads; Ubuntu's archive has no toolkit on 22.04 and 24.04 and an
+  older half of it on 26.04; and a key that comes with Lunafold needs no trust in a download. Cost: a new toolkit or a
+  new key needs a Lunafold release; the owner's own `--gpus all` works on Ubuntu's Docker only after Docker's next
+  restart. Source: machine.md §7.5;
+  https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/cdi-support.html, install-guide.html,
+  troubleshooting.html and release-notes.html there (1.20.1: before Docker);
+  https://packages.ubuntu.com/resolute/libnvidia-container-tools; https://docs.docker.com/engine/release-notes/28/
+  (28.2.0: CDI by default); https://docs.docker.com/reference/cli/dockerd/ (CDI devices, `--validate`, configuration
+  reload).
+- **D-533 The script restarts neither a server nor Docker.** `restart` is a word to the caller. It comes with `now`
+  only for a server in its first hour, at its first start, with no other container, login, listening program or startup
+  script; everywhere else with `owner`, what runs there and the command. One install asks for at most one restart, and
+  the request for one that Ubuntu's own scripts leave goes again where a restart is of no use. An older Docker learns of
+  the GPU by a reload, and where it does not, it gets its old settings back and the line says why. Why: a restart ends
+  work that Lunafold cannot see, and a new server has none; a server whose updates restart it at night would do so for a
+  driver that runs already (tried); Docker stops its containers when it restarts, only some come back by themselves, and
+  `docker ps` does not show an image that is being built; a reload makes a runtime known, and in each state that was
+  tried where it did not (settings that contradict the options that dockerd was started with, another settings file), a
+  restart did not help either, or Docker did not start again. Cost: on a server in use the GPU waits for its owner; a
+  new server whose image brings a listening program of its own counts as in use. Source: machine.md §7.3, §7.4, §7.5;
+  https://docs.docker.com/reference/cli/dockerd/#configuration-reload-behavior (`runtimes`);
+  https://docs.docker.com/engine/daemon/live-restore/;
+  https://docs.cloud.google.com/compute/docs/instances/startup-scripts/linux; logind, journald and cloud-init on the
+  three releases, tried.
+- **D-534 "Ready" means that a small run in Lunafold's own image used the GPU as the agents' user.** It runs in a
+  throwaway container without a network, before any container of Lunafold's gets the GPU. It opens the device files in
+  the container's own `/dev` and gives up root first, since agents have no supplementary group (machine.md §1.2). An
+  NVIDIA card fills and returns memory through `libcuda.so.1`, which the driver brings. An AMD card needs Linux's
+  `amdgpu` and two device files, `/dev/kfd` and `/dev/dri`, and no package; there the run opens the card and asks its
+  driver. Why: a list from `nvidia-smi` does not show that a program of the agent can use the card, and PyTorch would be
+  a download of more than 2 GB; on Ubuntu AMD's device files are `root:render` with mode 0660, so an agent could not
+  open them; Docker's `--gpus` takes an AMD card only with AMD's own toolkit installed. Cost: the run proves no
+  framework, and for AMD no computing; whoever starts a container with a GPU must open the same files before an agent
+  starts. Source: machine.md §7.6, §7.7; https://gitlab.com/nvidia/headers/cuda-individual/cudart (`cuda.h`);
+  https://rocm.docs.amd.com/en/latest/install/docker-containers.html;
+  https://instinct.docs.amd.com/projects/container-toolkit/en/latest/container-runtime/requirements.html;
+  `include/uapi/linux/kfd_ioctl.h` in Linux; `50-udev-default.rules` of Ubuntu's `udev`.
+
 ## 64. Setup without questions, part 1 (2026-12-23)
 
 Inputs: this repository's code; wrangler 4.175.0 as npm has it, read and never signed in with; npm 10's code;
@@ -3660,3 +3753,4 @@ permissions, and its changelog up to the version that the server image pins.
   https://code.claude.com/docs/en/settings ("When edits take effect");
   https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md (1.0.90, 2.1.98, 2.1.334, 2.1.341); state.md §6,
   §13.6, §13.7, §14.6; app/internal/runtime/engine/turns.go `runTurn`, create.go.
+  files-api.md §10.6; auth.md §4.4; router/src/control/routes-sessions.ts `guardPlugins`.

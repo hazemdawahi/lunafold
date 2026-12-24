@@ -653,3 +653,261 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
 - Router view: always on (§4). `POST /v1/machine/start|stop` → `409 machine_always_on`; resize → `501 not_supported`;
   `machine.state` = `starting` while the connected runner is setting up, `ready` after, else `offline` (modes.md §8);
   sizes = `[]`. power.md defines the pieces that will stop and start an own machine; nothing uses them yet.
+
+## 7. A server's GPU (`deploy/gpu.sh`, `deploy/gpu-check.py`)
+
+`deploy/gpu.sh` finds the GPU of an own machine's server (§6), sets up what is missing and proves the GPU with a small
+run in a container (D-530 to D-534). **Nothing calls it yet:** install.sh starts the container without a GPU, as §6
+says, and no message carries a GPU's state. gpu.sh is POSIX sh in one file and also runs as a stream (`sh -s -- look <
+deploy/gpu.sh`); `deploy/gpu-check.py` is the small run. Their numbers are the `gpu…` names of config.md §9, each set
+once, on a line of its own, under the same name. Tests only: `LUNAFOLD_TEST_ROOT` names a folder that stands in for `/`
+wherever gpu.sh reads or writes a file.
+
+### 7.1 Commands and output
+
+- `gpu.sh look [--server NAME] [--container NAME]`: as any user, without Docker, an image or the network. It changes
+  nothing and says what `setup` would do.
+- `gpu.sh setup --image REF [--check FILE] [--server NAME] [--container NAME]`: as root (else `needs_root`, where there
+  is a GPU). It works step by step from what the server shows, so it can always run again: after a restart or a failure
+  it goes on, and where the GPU is ready it changes nothing. One run at a time: a second one waits for the first, for at
+  most `gpuAptLockWaitS`, then looks for itself.
+- `--image` is the machine image (§1), on the server already. `--check` is gpu-check.py (default: next to gpu.sh).
+  `--server` is the name in the lines (default: the host name). `--container` is Lunafold's own container (default
+  `lunafold-machine`), which does not count as other work; with an empty value it does, for a caller whose sessions run
+  in it. Names have letters, digits, `.`, `_` and `-`, an image reference also `:`, `/` and `@`; other characters are
+  wrong arguments.
+- It asks nothing. Whoever runs `setup` has shown the owner before that NVIDIA's driver comes under NVIDIA's license, as
+  the line of `look` says.
+- Exit status 0 for every outcome, 2 for wrong arguments: a GPU never stops an install. On stderr: one line before each
+  step that takes longer than a moment. On stdout, at the end: every key of this table, in this order, as `key=value`,
+  empty where it has no value.
+
+| Key | Value |
+|---|---|
+| `gpu_state`, `gpu_reason` | the outcome (§7.2) |
+| `gpu_maker` | `nvidia` \| `amd` |
+| `gpu_card`, `gpu_count`, `gpu_memory_mb` | the first GPU's name (`NVIDIA L4`), how many there are, the first one's memory in MiB |
+| `gpu_driver`, `gpu_cuda` | the NVIDIA driver's version, and the newest major version of CUDA it runs (`13`) |
+| `gpu_needs` | with `found`: what `setup` will add, of `driver` and `toolkit`; empty when nothing |
+| `gpu_mode` | with `ready`: how a container gets the GPU (§7.5) |
+| `gpu_kernel` | the Linux kernel that starts next, where it is not the running one; with `next_kernel_incomplete` always, and in a container never |
+| `gpu_restart`, `gpu_seen` | with `found` and `restart`: who may restart the server, `now` (Lunafold itself) or `owner`, and what speaks against `now` (§7.3); without root always `owner` and `not known without root` |
+| `gpu_detail` | what a tool said, or what is missing |
+| `gpu_line` | the one line for the owner (§7.2) |
+
+What the server or a tool gave (names, versions, error lines) is cut to letters, digits, spaces and `._()/+:-`, and to
+`gpuTextMaxChars`, so it cannot start a line or carry a command.
+
+### 7.2 Outcomes
+
+Each outcome has one line, word for word as below. `{name}` is `--server`; `{card}` is `gpu_card`, as `2 x NVIDIA L4`
+when there are several; `{memory}` is `gpu_memory_mb` / 1024 rounded up, as `23 GB`, or `23 GB each`, and is left out
+with its comma where the size is not known; `{driver}`, `{cuda}`, `{kernel}`, `{seen}` and `{detail}` are the keys. Text
+in square brackets is there only where it applies. A reader takes a state or reason it does not know as `unavailable`.
+
+| State | Line |
+|---|---|
+| `none` | {name} has no NVIDIA or AMD GPU. |
+| `found`, needs `driver` | Found on {name}: {card}. Lunafold installs NVIDIA's driver from Ubuntu[ and NVIDIA's Container Toolkit], with a newer Ubuntu kernel and one restart if the driver needs them. Using NVIDIA's driver means you accept NVIDIA's license for it. |
+| `found`, needs `toolkit` | Found on {name}: {card}. Its driver works. Lunafold adds NVIDIA's Container Toolkit, so that containers can use it. |
+| `found`, needs nothing | Found on {name}: {card}. Its driver works. Lunafold tries it in a container. |
+| `ready` | The GPU on {name} is ready: {card}, {memory}[, driver {driver}, runs CUDA {cuda} and older].[ Other programs use it now.] |
+| `restart`, `now` | NVIDIA's driver is installed on {name} and starts with a restart. {name} is new and nothing else runs there, so Lunafold can restart it now. |
+| `restart`, `owner` | NVIDIA's driver is installed on {name} and starts at its next restart. Lunafold does not restart a server in use ({seen}). When it suits you, on {name}: sudo reboot |
+| `unavailable` | the line of its reason: |
+
+| Reason | Line |
+|---|---|
+| `needs_root` | Setting up the GPU on {name} needs root: run it as root or with sudo. |
+| `in_container` | Found on {name}: {card}. {name} runs inside another system, and a GPU's driver belongs on that one. |
+| `system_unsupported` | Found on {name}: {card}, without a driver. Lunafold installs NVIDIA's driver on Ubuntu 22.04, 24.04 and 26.04 with one of Ubuntu's kernels. Elsewhere follow NVIDIA's guide: https://docs.nvidia.com/datacenter/tesla/driver-installation-guide/ |
+| `passed_through` | Found on {name}: {card}, set aside for a virtual machine. Lunafold leaves it alone. |
+| `shared_gpu` | Found on {name}: {card}, shared with others. A shared GPU needs the driver of your provider (NVIDIA GRID or vGPU), which Lunafold does not install. |
+| `needs_fabric_manager` | Found on {name}: {card}, without a driver. So many GPUs, or GPUs linked by a switch, can also need NVIDIA's Fabric Manager, which Lunafold does not set up: start {name} from your provider's image for GPUs, which has both. |
+| `card_unsupported` | Found on {name}: {card}. The drivers that Lunafold installs do not support it. |
+| `has_desktop` | Found on {name}: {card}, without NVIDIA's driver. {name} has a desktop, which a new driver would change, so Lunafold leaves it alone. On {name}: sudo ubuntu-drivers install |
+| `low_disk` | Found on {name}: {card}, without a driver. There is too little free disk space to install it: {detail}. |
+| `packages_conflict` | Ubuntu cannot install what the GPU on {name} needs without changing something that Lunafold leaves alone: {detail}. |
+| `no_network` | {name} could not download what its GPU needs: {detail}. |
+| `install_failed` | Installing what the GPU on {name} needs stopped: {detail}. |
+| `driver_broken` | {name} has an NVIDIA driver that does not answer, and Lunafold never changes a driver that is there: {detail}. |
+| `driver_failed` | NVIDIA's driver is installed on {name} and does not start: {detail}. |
+| `next_kernel_incomplete` | Do not restart {name} yet: Linux {kernel}, which starts next, lacks {detail}. Until that is repaired, the GPU waits. |
+| `toolkit_unsupported` | Found on {name}: {card}. Its driver works, but containers need NVIDIA's Container Toolkit too, which Lunafold installs on Ubuntu 22.04, 24.04 and 26.04. Elsewhere follow NVIDIA's guide: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html |
+| `docker_missing` | Docker on {name} does not answer, so no container can use the GPU: {detail}. |
+| `docker_unsupported` | Docker on {name} cannot use the GPU as it is, and Lunafold does not change this kind of Docker: {detail}. |
+| `docker_failed` | Docker on {name} did not take the GPU's settings, so its old ones are back: {detail}. |
+| `check_failed` | A small run in a container on {name} could not use the GPU: {detail}. |
+| `amd_driver_missing` | Found on {name}: {card}. Linux's driver for it, amdgpu, does not run: {detail}. |
+| `amd_no_compute` | Found on {name}: {card}. Linux drives it for pictures only, so programs cannot compute on it. |
+
+### 7.3 What it looks at
+
+- **The GPU.** A PCI function under `/sys/bus/pci/devices` of vendor `0x10de` (NVIDIA) and class `0x03…`, or of vendor
+  `0x1002` (AMD) and class `0x03…` or `0x1200…`; where none shows, a GPU that `nvidia-smi` lists. With both makers,
+  NVIDIA's counts. AMD's do not where no program computes on them: the small graphics inside a Ryzen 7000 or 9000
+  (`0x164e`, `0x13c0`), and a card that the old driver `radeon` holds. The name comes from `nvidia-smi`, else from
+  `lspci` where it is there, else it is `NVIDIA GPU` or `AMD GPU`.
+- **NVIDIA's driver** *works* when `nvidia-smi` lists a GPU. It *waits for a restart* when `nvidia-smi` says "version
+  mismatch" and the next kernel has another version of the module (`modinfo`) than the one that runs
+  (`/sys/module/nvidia/version`); where both are the same, a restart changes nothing. It *is there* when one of these
+  shows: a package of it, installed or half installed (`nvidia-driver`, `nvidia-headless`, `nvidia-utils`,
+  `nvidia-kernel`, `nvidia-dkms`, `nvidia-open`, `libnvidia-compute`, `linux-modules-nvidia`, `linux-objects-nvidia`,
+  `cuda-drivers`, whatever follows the name); a file `nvidia.ko*` under `/lib/modules`; `/proc/driver/nvidia/version`;
+  `nvidia-smi`, `nvidia-installer` or `nvidia-uninstall` on `PATH`. The Container Toolkit and `nvidia-cuda-…` are no
+  driver. It is *Lunafold's* when an earlier `setup` noted its packages (§7.8). Else it is *missing*.
+- **New and unused**, which makes `gpu_restart` `now`. New: up for at most `gpuNewServerMaxS`, and the journal, kept on
+  disk, knows one start. Unused: no running container but Lunafold's; no login but the one this run came through (of
+  logind's sessions of a user, one that closed and left a program running counts too); no program listening on a TCP
+  port but sshd, systemd's own, containerd and Docker; no process left of the server's startup script (in the control
+  groups of `cloud-final.service`, `cloud-init-main.service` and `google-startup-scripts.service`). Anything else makes
+  it `owner`, a look that fails included, and `gpu_seen` names it, each thing once with commas between: `up 12 days`,
+  `restarted before`, `container postgres`, `login ubuntu`, `nginx on port 80`, `startup script`, `not known: logins`.
+  It holds for the moment of the look: whoever restarts the server looks again right before.
+
+### 7.4 NVIDIA's driver
+
+It is installed only where it is missing and none of these holds; the first that does is the reason, and `look` finds
+each that needs no fresh package lists:
+
+| Reason | When |
+|---|---|
+| `in_container` | `systemd-detect-virt --container` names one, or the kernel is WSL2's |
+| `system_unsupported` | another system than Ubuntu 22.04, 24.04 and 26.04 on amd64 and arm64, or a kernel that none of Ubuntu's kernel packages brought (step 3) |
+| `passed_through` | a driver for virtual machines holds a GPU (`vfio…`, `pci-stub`, `pciback`), or settings name one for a machine that is off now: its address in `/etc/libvirt/qemu/*.xml`, or `vfio` with an id of NVIDIA's in `/etc/modprobe.d` or on the kernel's command line |
+| `shared_gpu` | a GPU is a part of one: NVIDIA marks it with `VF` in a vendor's capability (`09`) of its PCI configuration, which only root can read |
+| `needs_fabric_manager` | an NVIDIA function of class `0x0680…` that no other driver holds (a switch between GPUs), or `gpuFabricMinCount` GPUs |
+| `card_unsupported` | a GPU with a device id below `gpuPciIdMin`, or one that no branch lists |
+| `has_desktop` | `/etc/X11/default-display-manager` or `/etc/systemd/system/display-manager.service` is there |
+| `low_disk` | less than `gpuDiskMinMb` free on `/`, or than `gpuBootDiskMinMb` on `/boot` |
+
+1. **Lists:** `apt-get update`. A source of the owner's that fails does not stop it; the plan of step 5 decides. A
+   driver that another job of the server brings during a wait counts as one that is there: setup looks again after this
+   step, and apt itself, by a hook, once it has dpkg's lock.
+2. **Branch:** the first of `gpuDriverBranches` whose package `nvidia-driver-<branch>-server-open` lists every NVIDIA
+   GPU of the server in its `Modaliases`. The T4G (`10de:1eb4`), which that list forgets, counts as the T4
+   (`10de:1eb8`), the same chip. Where apt knows no such package at all: `no_network` when the lists did not come, else
+   `packages_conflict`.
+3. **Flavour:** the installed package `linux-image-<flavour>` that depends on the newest installed kernel of the running
+   one's kind (what follows the last `-` of `uname -r`). `virtual…` takes the modules of `generic…`.
+4. **Set:** `nvidia-headless-no-dkms-<branch>-server-open`, `nvidia-utils-<branch>-server` and
+   `linux-modules-nvidia-<branch>-server-open-<flavour>`, which follows the kernel. That one comes in the version for
+   the newest kernel that is installed, so that no other kernel comes, and in its newest version where the archive has
+   none for that kernel or only one for an older driver. Where apt can plan it too, the running kernel's own
+   `linux-modules-nvidia-<branch>-server-open-$(uname -r)` joins: then the driver starts without a restart.
+5. **Plan:** `apt-get -s -y install --no-install-recommends <set>` changes nothing and shows every package. When a newer
+   kernel comes, the installed ones of `linux-<flavour>`, `linux-image-<flavour>` and `linux-headers-<flavour>` join the
+   set and apt plans again, so that a kernel comes as in any update of the system, never alone. `packages_conflict`, and
+   nothing is installed, when apt refuses the plan (as for a held or an unknown package), when it would remove a
+   package, when a package of it does not come from Ubuntu or is an unsigned kernel, when it brings an older kernel than
+   the installed one, or when a package of somebody else's is only half installed, which apt would finish too. One
+   removal is allowed: Lunafold's own module package for a kernel that is neither running nor next.
+6. **A newer kernel** is downloaded first and installed only when its packages have every module that the server needs
+   now, else `packages_conflict`. Needed is a loaded module that a program or a device uses, or that was built outside
+   Linux, and each module that dkms built for the running kernel. Not needed are helpers of other modules, those that
+   the running kernel keeps under `arch`, `crypto` or `lib`, the drivers of the server's own screen and floppy disk,
+   `nouveau`, `nova_core`, `nft_counter` (newer kernels have it inside `nf_tables`) and live patches.
+7. **Install:** the same command without `-s`, one transaction: `no_network` when a download fails, else
+   `install_failed`, or `next_kernel_incomplete` where the newer kernel came by half (step 9). The next `setup` finishes
+   one that was cut off, with the same packages. Before that it installs a package again that dpkg does not finish by
+   itself (`reinstreq` and `unpacked`), because every other package job of the server fails until then. `apt-mark auto`
+   gives the running kernel's own module package the mark that it has when Ubuntu brings it, so that it goes when its
+   kernel goes.
+8. **Start:** with a module for the running kernel, `nouveau` and `nova_core` are unloaded, `nvidia` and `nvidia_uvm`
+   loaded, and `nvidia-smi` lists the GPU: no restart. modprobe reads no settings for the unloading (`-C /dev/null`):
+   Ubuntu's driver package names both modules `off` there, and then `modprobe -r` ends with 0 and unloads nothing. Where
+   the driver does not run: `driver_failed`, except after `nouveau` had the card, which can need the reset that only a
+   restart gives. "Key was rejected" is `driver_failed` always.
+9. **Else a restart:** without such a module, when they do not let go, or for that reset. The toolkit's packages come
+   first (§7.5, step 2). Then the kernel that starts next must have its `vmlinuz` and `initrd.img` in `/boot`, the
+   module `nvidia`, and every module that the server needs now (step 6); else `next_kernel_incomplete`. Then `restart`.
+
+- Every apt call has `DEBIAN_FRONTEND=noninteractive`, `NEEDRESTART_SUSPEND=1`, `--force-confdef`, `--force-confold` and
+  `DPkg::Lock::Timeout` at `gpuAptLockWaitS`. That wait covers dpkg's lock only: while another job holds the one of
+  apt's lists or downloads, or dpkg's when gpu.sh calls dpkg itself, the job is tried again each second, for as long.
+  Nothing ends a package job half way: no time limit, no lost connection.
+- One restart per install: when the server has started again since and Lunafold's driver still does not run, the outcome
+  is `driver_failed`.
+- Ubuntu writes `/var/run/reboot-required` for a driver's module as it does for a new kernel, and some servers then
+  restart by themselves at night. One that came during this run goes again when it names only the kernel that runs (and
+  `linux-base`, which stands there for any kernel), and with `next_kernel_incomplete`. It stays with `restart`, for a
+  new kernel that is whole, and for any other package.
+- An update of Ubuntu's can bring a kernel without Lunafold's driver (D-531). Once the server runs one, and the kernel
+  that starts next has none either, `look` says `found` and `setup` installs the driver again, from step 1 on.
+- A driver that is there and is not Lunafold's is used when it works, gives `restart` when it waits for one, and else
+  gives `driver_broken`: nothing is installed over it, removed, loaded or changed.
+- Secure Boot needs no look: Canonical signs these modules, and gpu.sh never installs others.
+
+### 7.5 The toolkit and Docker
+
+| `gpu_mode` | `docker run` | Compose, in the service |
+|---|---|---|
+| `nvidia-cdi` | `--device nvidia.com/gpu=all` | `devices: ["nvidia.com/gpu=all"]` |
+| `nvidia-runtime` | `--runtime nvidia -e NVIDIA_VISIBLE_DEVICES=all -e NVIDIA_DRIVER_CAPABILITIES=compute,utility` | `runtime: nvidia` and the two variables under `environment:` |
+| `amd-devices` | `--device /dev/kfd --device /dev/dri` | `devices: ["/dev/kfd", "/dev/dri"]` |
+
+With an NVIDIA driver that works:
+
+1. **No change first:** each NVIDIA mode that Docker lists (the device `nvidia.com/gpu=all`, then the runtime `nvidia`)
+   gets the small run (§7.6). The first that passes is the mode, and nothing was changed. A run that started and found
+   the GPU unusable is `check_failed`; one that Docker could not start leads to the next step.
+2. **Toolkit,** when `nvidia-ctk` is missing (`toolkit_unsupported` on another system than the three of §7.4): NVIDIA's
+   repository in `/etc/apt/sources.list.d/nvidia-container-toolkit.list` with its key in
+   `/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg`, the file names of NVIDIA's own guide, unless an apt
+   source names that repository already; then `nvidia-container-toolkit`, `nvidia-container-toolkit-base`,
+   `libnvidia-container-tools` and `libnvidia-container1`, each at `gpuToolkitVersion`. The key is part of gpu.sh. A
+   list or a key of that name that is there is the owner's: it is used and never written or removed. When the packages
+   do not come, the files that this run added go again. A toolkit that is there stays as it is; one whose install an
+   earlier `setup` did not finish is finished first. `packages_conflict` where a package of somebody else's is half
+   installed.
+3. **Device file:** `systemctl restart nvidia-cdi-refresh.service` writes `/var/run/cdi/nvidia.yaml`, and Docker (28.2
+   and newer) lists the device by itself: no change to its settings, no reload, no restart.
+4. **An older Docker,** or one with CDI off: a copy of `/etc/docker/daemon.json` is kept, and another copy gets the
+   runtime by `nvidia-ctk runtime configure --runtime=docker`. `dockerd --validate`, with the options of the Docker that
+   runs, checks that copy, and only then it takes the file's place. `systemctl reload docker` makes it known while every
+   container keeps running. Settings that Docker refuses, or does not know within `gpuDockerWaitS`, go again
+   (`docker_failed`). Docker is never restarted.
+
+After step 3 or 4 the small run decides: `ready`, or `check_failed`. Docker from snap, rootless Docker, Docker Desktop
+and Podman get step 1 only, then `docker_unsupported`; a Docker that does not answer is `docker_missing`.
+
+### 7.6 The small run
+
+- gpu.sh runs `docker run --rm -i --pull never --network none --name lunafold-gpu-check <the mode's options>
+  --entrypoint /usr/bin/python3 <image> -I - <maker> [light] < gpu-check.py`, for at most `gpuCheckTimeoutS`, and
+  removes a container that is still there after it. gpu-check.py uses Python's standard library only.
+- It starts as root, opens the GPU's device files in the container's own `/dev` to everyone (`/dev/nvidia*`, `/dev/kfd`,
+  `/dev/dri/renderD*`; the server's own files stay as they are), then becomes the agents' user (1000:1000, no
+  supplementary groups, §1.2) before it touches the GPU. A container that gets a mode needs the same opening before an
+  agent starts in it.
+- NVIDIA: through `libcuda.so.1`, which is part of the driver, it counts the GPUs and has each fill `gpuCheckBytes` of
+  its memory with two patterns, copies them back and compares. No download, no CUDA toolkit. Where a program computes on
+  a GPU already (`nvidia-smi --query-compute-apps`), `light` leaves the filling out. A GPU with no free memory, or that
+  one program holds for itself, passes as `busy`.
+- AMD: it opens `/dev/kfd` and each render node and asks the driver for its version. The card computes nothing here,
+  since AMD's compute library is not in the image.
+- It prints `check=ok|busy|failed`, `card`, `count`, `memory_mb`, `cuda` and `detail` as `key=value` lines, always all
+  six in this order, cleaned as in §7.1. It exits 0 for `ok` and `busy`, 1 for `failed`, 2 for wrong arguments. `busy`
+  is `ready` with "Other programs use it now."
+
+### 7.7 AMD
+
+The driver, `amdgpu`, is part of Linux; gpu.sh installs nothing for AMD. `in_container` when `systemd-detect-virt` names
+one and it has no `/dev/kfd`. `amd_driver_missing` when another driver or none holds the card, with what is missing in
+`gpu_detail` (the module, its loading, or the card's firmware). `amd_no_compute` when `/dev/kfd` is missing or every
+`gpu_id` under `/sys/class/kfd/kfd/topology/nodes` is 0. Else the small run in mode `amd-devices`: a container needs the
+two device files and no package. On Ubuntu they belong to the group `render` with mode 0660, which is why §7.6 opens
+them.
+
+### 7.8 What it leaves, and what it never does
+
+- `/var/lib/lunafold/gpu/` (root 0755): `state` (the driver's packages, whether they are in, until the driver runs the
+  start of the server, `/proc/sys/kernel/random/boot_id`, at which it asked for a restart or `nouveau` gave up the card,
+  whether the toolkit's install is unfinished, and whether Docker still has to take new settings), `changes.txt` (each
+  change with its date and the command that undoes it), `setup.log` (what the package tools said) and
+  `daemon.json.before`. No secrets.
+- Where `state` says that an install was cut off, `setup` runs `dpkg --configure -a` before anything else: until then
+  apt refuses every package job on the server, the owner's too.
+- It never restarts or stops the server or Docker: `restart` is a word to the caller. It never makes `nvidia` Docker's
+  default runtime, never builds a kernel module, never enrolls a Secure Boot key, and installs no package from outside
+  Ubuntu but the toolkit's four.

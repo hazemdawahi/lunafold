@@ -1,0 +1,3 @@
+installed linux-image-5.15.0-208-generic kmod, linux-base (>= 4.5ubuntu1~16.04.1), linux-modules-5.15.0-208-generic
+not-installed linux-image-unsigned-5.15.0-208-generic 
+installed linux-image-virtual linux-image-5.15.0-208-generic

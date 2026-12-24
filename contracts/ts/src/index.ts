@@ -421,6 +421,19 @@ export const DEFAULTS = {
   pushAddressIdleDays: 90,
   pushSeenIntervalMs: 86400000,
   pushEndpointMaxChars: 2048,
+  gpuDriverBranches: [580, 620],
+  gpuPciIdMin: 7680,
+  gpuFabricMinCount: 8,
+  gpuToolkitVersion: "1.20.3-1",
+  gpuDiskMinMb: 2048,
+  gpuBootDiskMinMb: 300,
+  gpuAptLockWaitS: 1800,
+  gpuQueryTimeoutS: 30,
+  gpuDockerWaitS: 60,
+  gpuCheckTimeoutS: 120,
+  gpuCheckBytes: 16777216,
+  gpuNewServerMaxS: 3600,
+  gpuTextMaxChars: 160,
 } as const;
 export type DefaultName = keyof typeof DEFAULTS;
 

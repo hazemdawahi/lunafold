@@ -1,0 +1,31 @@
+jammy-virtual-new.running	0	linux-modules-nvidia-580-server-open-generic=5.15.0-208.218 linux-modules-nvidia-580-server-open-5.15.0-208-generic nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server
+jammy-virtual-old.base	0	linux-modules-nvidia-580-server-open-generic nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server
+jammy-virtual-old.kernel	0	linux-modules-nvidia-580-server-open-generic nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server linux-virtual linux-image-virtual linux-headers-virtual
+jammy-virtual-old.running	100	linux-modules-nvidia-580-server-open-generic linux-modules-nvidia-580-server-open-5.15.0-190-generic nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server
+noble-aws-1018.running	0	linux-modules-nvidia-580-server-open-aws linux-modules-nvidia-580-server-open-7.0.0-1018-aws nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server
+noble-aws-1018.running-kernel	0	linux-modules-nvidia-580-server-open-aws linux-modules-nvidia-580-server-open-7.0.0-1018-aws nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server linux-aws linux-image-aws linux-headers-aws
+noble-azure-new.running	0	linux-modules-nvidia-580-server-open-azure=7.0.0-1020.21~24.04.2+1 linux-modules-nvidia-580-server-open-7.0.0-1020-azure nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server
+noble-virtual-held.base	0	linux-modules-nvidia-580-server-open-generic nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server
+noble-virtual-held.kernel	100	linux-modules-nvidia-580-server-open-generic nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server linux-virtual linux-image-virtual linux-headers-virtual
+noble-virtual-held.running	100	linux-modules-nvidia-580-server-open-generic linux-modules-nvidia-580-server-open-6.8.0-136-generic nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server
+noble-virtual-lost.again	0	linux-modules-nvidia-580-server-open-generic=6.8.0-163.163 linux-modules-nvidia-580-server-open-6.8.0-163-generic nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server
+noble-virtual-new.620	0	linux-modules-nvidia-620-server-open-generic=6.8.0-155.155 linux-modules-nvidia-620-server-open-6.8.0-155-generic nvidia-headless-no-dkms-620-server-open nvidia-utils-620-server
+noble-virtual-new.base	0	linux-modules-nvidia-580-server-open-generic=6.8.0-155.155 nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server
+noble-virtual-new.running	0	linux-modules-nvidia-580-server-open-generic=6.8.0-155.155 linux-modules-nvidia-580-server-open-6.8.0-155-generic nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server
+noble-virtual-old.base	0	linux-modules-nvidia-580-server-open-generic nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server
+noble-virtual-old.kernel	0	linux-modules-nvidia-580-server-open-generic nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server linux-virtual linux-image-virtual linux-headers-virtual
+noble-virtual-old.running	100	linux-modules-nvidia-580-server-open-generic linux-modules-nvidia-580-server-open-6.8.0-136-generic nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server
+noble-virtual-pending.base	0	linux-modules-nvidia-580-server-open-generic=6.8.0-163.163 nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server
+noble-virtual-pending.running	100	linux-modules-nvidia-580-server-open-generic=6.8.0-163.163 linux-modules-nvidia-580-server-open-6.8.0-136-generic nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server
+noble-virtual-security.fits	0	linux-modules-nvidia-580-server-open-generic=6.8.0-155.155 linux-modules-nvidia-580-server-open-6.8.0-155-generic nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server
+noble-virtual-security.newest	0	linux-modules-nvidia-580-server-open-generic linux-modules-nvidia-580-server-open-6.8.0-155-generic nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server
+resolute-virtual-first.base	0	linux-modules-nvidia-580-server-open-generic nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server
+resolute-virtual-first.fits	100	linux-modules-nvidia-580-server-open-generic=7.0.0-14.14 nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server
+resolute-virtual-first.fits-running	100	linux-modules-nvidia-580-server-open-generic=7.0.0-14.14 linux-modules-nvidia-580-server-open-7.0.0-14-generic nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server
+resolute-virtual-first.kernel	0	linux-modules-nvidia-580-server-open-generic nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server linux-virtual linux-image-virtual linux-headers-virtual
+resolute-virtual-first.running	100	linux-modules-nvidia-580-server-open-generic linux-modules-nvidia-580-server-open-7.0.0-14-generic nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server
+resolute-virtual-new.running	0	linux-modules-nvidia-580-server-open-generic=7.0.0-48.48 linux-modules-nvidia-580-server-open-7.0.0-48-generic nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server
+resolute-virtual-old.base	0	linux-modules-nvidia-580-server-open-generic nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server
+resolute-virtual-old.kernel	0	linux-modules-nvidia-580-server-open-generic nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server linux-virtual linux-image-virtual linux-headers-virtual
+resolute-virtual-old.running	100	linux-modules-nvidia-580-server-open-generic linux-modules-nvidia-580-server-open-7.0.0-30-generic nvidia-headless-no-dkms-580-server-open nvidia-utils-580-server
+toolkit	0	libnvidia-container-tools=1.20.3-1 libnvidia-container1=1.20.3-1 nvidia-container-toolkit-base=1.20.3-1 nvidia-container-toolkit=1.20.3-1

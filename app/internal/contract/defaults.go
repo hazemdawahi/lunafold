@@ -340,6 +340,19 @@ const (
 	ProjectFormerRootsMax = 5
 	ProjectActiveDays     = 30
 	GitFileMaxBytes       = 4096
+	// Added by the setup of a server's GPU (DECISIONS.md §55).
+	GpuPciIdMin       = 7680
+	GpuFabricMinCount = 8
+	GpuToolkitVersion = "1.20.3-1"
+	GpuDiskMinMb      = 2048
+	GpuBootDiskMinMb  = 300
+	GpuAptLockWaitS   = 1800
+	GpuQueryTimeoutS  = 30
+	GpuDockerWaitS    = 60
+	GpuCheckTimeoutS  = 120
+	GpuCheckBytes     = 16777216
+	GpuNewServerMaxS  = 3600
+	GpuTextMaxChars   = 160
 )
 
 // MachineStartRetryDelaysMs are the delays between machine start retries (config.md §9).
@@ -347,6 +360,9 @@ var MachineStartRetryDelaysMs = []int64{5000, 15000, 45000}
 
 // PushRetryDelaysMs are the delays before the router sends a push again (config.md §9).
 var PushRetryDelaysMs = []int64{10000, 60000, 300000}
+
+// GpuDriverBranches are the NVIDIA driver branches deploy/gpu.sh installs, in the order it tries them (config.md §9).
+var GpuDriverBranches = []int64{580, 620}
 
 // Free-plan values (config.md §9 "Free" column). DoRowsWrittenPerDay and DoRequestsPerDay have no
 // Paid daily quota.
@@ -689,6 +705,19 @@ var Defaults = map[string]any{
 	"projectFormerRootsMax": int64(ProjectFormerRootsMax),
 	"projectActiveDays":     int64(ProjectActiveDays),
 	"gitFileMaxBytes":       int64(GitFileMaxBytes),
+	"gpuDriverBranches":     GpuDriverBranches,
+	"gpuPciIdMin":           int64(GpuPciIdMin),
+	"gpuFabricMinCount":     int64(GpuFabricMinCount),
+	"gpuToolkitVersion":     GpuToolkitVersion,
+	"gpuDiskMinMb":          int64(GpuDiskMinMb),
+	"gpuBootDiskMinMb":      int64(GpuBootDiskMinMb),
+	"gpuAptLockWaitS":       int64(GpuAptLockWaitS),
+	"gpuQueryTimeoutS":      int64(GpuQueryTimeoutS),
+	"gpuDockerWaitS":        int64(GpuDockerWaitS),
+	"gpuCheckTimeoutS":      int64(GpuCheckTimeoutS),
+	"gpuCheckBytes":         int64(GpuCheckBytes),
+	"gpuNewServerMaxS":      int64(GpuNewServerMaxS),
+	"gpuTextMaxChars":       int64(GpuTextMaxChars),
 }
 
 // FreePlanDefaults maps the config.md §9 names whose Free-plan value differs.

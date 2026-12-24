@@ -1,0 +1,70 @@
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following additional packages will be installed:
+  libnvidia-cfg1-580-server libnvidia-compute-580-server libpciaccess0
+  linux-aws-7.0-headers-7.0.0-1021 linux-headers-7.0.0-1021-aws
+  linux-image-7.0.0-1021-aws linux-modules-7.0.0-1021-aws
+  linux-modules-nvidia-580-server-open-7.0.0-1021-aws
+  nvidia-compute-utils-580-server nvidia-firmware-580-server-580.196.07
+  nvidia-kernel-common-580-server nvidia-kernel-source-580-server-open
+  ocl-icd-libopencl1
+Suggested packages:
+  linux-perf linux-aws-7.0-doc-7.0.0 | linux-aws-7.0-source-7.0.0
+  linux-aws-7.0-tools nvidia-driver-580-server
+Recommended packages:
+  linux-tools-7.0.0-1021-aws
+The following NEW packages will be installed:
+  libnvidia-cfg1-580-server libnvidia-compute-580-server libpciaccess0
+  linux-aws-7.0-headers-7.0.0-1021 linux-headers-7.0.0-1021-aws
+  linux-image-7.0.0-1021-aws linux-modules-7.0.0-1021-aws
+  linux-modules-nvidia-580-server-open-7.0.0-1018-aws
+  linux-modules-nvidia-580-server-open-7.0.0-1021-aws
+  linux-modules-nvidia-580-server-open-aws nvidia-compute-utils-580-server
+  nvidia-firmware-580-server-580.196.07
+  nvidia-headless-no-dkms-580-server-open nvidia-kernel-common-580-server
+  nvidia-kernel-source-580-server-open nvidia-utils-580-server
+  ocl-icd-libopencl1
+The following packages will be upgraded:
+  linux-aws linux-headers-aws linux-image-aws
+3 upgraded, 17 newly installed, 0 to remove and 2 not upgraded.
+Inst libpciaccess0 (0.17-3ubuntu0.24.04.3 Ubuntu:24.04/noble-updates [amd64])
+Inst nvidia-firmware-580-server-580.196.07 (580.196.07-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Inst nvidia-kernel-common-580-server (580.196.07-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Inst libnvidia-cfg1-580-server (580.196.07-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Inst ocl-icd-libopencl1 (2.3.2-1build1 Ubuntu:24.04/noble, Ubuntu:24.04/noble-updates [amd64])
+Inst libnvidia-compute-580-server (580.196.07-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Inst linux-modules-7.0.0-1021-aws (7.0.0-1021.22~24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64]) []
+Inst linux-image-7.0.0-1021-aws (7.0.0-1021.22~24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Inst linux-aws [7.0.0-1018.22~24.04.1] (7.0.0-1021.22~24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64]) []
+Inst linux-image-aws [7.0.0-1018.22~24.04.1] (7.0.0-1021.22~24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64]) []
+Inst linux-aws-7.0-headers-7.0.0-1021 (7.0.0-1021.22~24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [all]) []
+Inst linux-headers-7.0.0-1021-aws (7.0.0-1021.22~24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64]) []
+Inst linux-headers-aws [7.0.0-1018.22~24.04.1] (7.0.0-1021.22~24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Inst linux-modules-nvidia-580-server-open-7.0.0-1018-aws (7.0.0-1018.19~24.04.1+1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Inst linux-modules-nvidia-580-server-open-7.0.0-1021-aws (7.0.0-1021.22~24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Inst linux-modules-nvidia-580-server-open-aws (7.0.0-1021.22~24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Inst nvidia-compute-utils-580-server (580.196.07-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Inst nvidia-kernel-source-580-server-open (580.196.07-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Inst nvidia-headless-no-dkms-580-server-open (580.196.07-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Inst nvidia-utils-580-server (580.196.07-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf libpciaccess0 (0.17-3ubuntu0.24.04.3 Ubuntu:24.04/noble-updates [amd64])
+Conf nvidia-firmware-580-server-580.196.07 (580.196.07-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf nvidia-kernel-common-580-server (580.196.07-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf libnvidia-cfg1-580-server (580.196.07-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf ocl-icd-libopencl1 (2.3.2-1build1 Ubuntu:24.04/noble, Ubuntu:24.04/noble-updates [amd64])
+Conf libnvidia-compute-580-server (580.196.07-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf linux-modules-7.0.0-1021-aws (7.0.0-1021.22~24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf linux-image-7.0.0-1021-aws (7.0.0-1021.22~24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf linux-aws (7.0.0-1021.22~24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf linux-image-aws (7.0.0-1021.22~24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf linux-aws-7.0-headers-7.0.0-1021 (7.0.0-1021.22~24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [all])
+Conf linux-headers-7.0.0-1021-aws (7.0.0-1021.22~24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf linux-headers-aws (7.0.0-1021.22~24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf linux-modules-nvidia-580-server-open-7.0.0-1018-aws (7.0.0-1018.19~24.04.1+1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf linux-modules-nvidia-580-server-open-7.0.0-1021-aws (7.0.0-1021.22~24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf linux-modules-nvidia-580-server-open-aws (7.0.0-1021.22~24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf nvidia-compute-utils-580-server (580.196.07-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf nvidia-kernel-source-580-server-open (580.196.07-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf nvidia-headless-no-dkms-580-server-open (580.196.07-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+Conf nvidia-utils-580-server (580.196.07-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])

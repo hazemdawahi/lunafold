@@ -810,6 +810,19 @@ the same on both plans.
 | push | `pushAddressIdleDays` | 90 | | L | B1 | a browser that did not open Lunafold for this long gets no more pushes |
 | push | `pushSeenIntervalMs` | 86400000 | | L | B1 | min gap between two writes of when a browser last opened Lunafold (`seenAt`) |
 | push | `pushEndpointMaxChars` | 2048 | | L | B1 | longest address of a browser |
+| gpu | `gpuDriverBranches` | [580, 620] | | L | C1 | the NVIDIA driver branches gpu.sh installs, tried in this order: long-term ones only, 580 until June 2028, 620 until September 2029 (machine.md §7.4, D-531) |
+| gpu | `gpuPciIdMin` | 7680 | | P | C1 | 0x1E00, the first PCI device id of NVIDIA's Turing cards: the open kernel module drives these and newer ones |
+| gpu | `gpuFabricMinCount` | 8 | | L | C1 | with this many NVIDIA GPUs a server counts as one that needs NVIDIA's Fabric Manager (machine.md §7.4) |
+| gpu | `gpuToolkitVersion` | 1.20.3-1 | | L | C1 | exact pin of the four packages of NVIDIA's Container Toolkit (machine.md §7.5) |
+| gpu | `gpuDiskMinMb` | 2048 | | L | C1 | free room on `/` that installing a driver needs, its downloads and a kernel included (1.7 GB at most, measured in December 2026) |
+| gpu | `gpuBootDiskMinMb` | 300 | | L | C1 | free room on `/boot` that installing a driver needs, for the kernel that can come with it |
+| gpu | `gpuAptLockWaitS` | 1800 | | L | C1 | longest wait for another package job, which a new server runs at its first start, and for another run of gpu.sh |
+| gpu | `gpuQueryTimeoutS` | 30 | | L | C1 | each `nvidia-smi` call |
+| gpu | `gpuDockerWaitS` | 60 | | L | C1 | longest wait for Docker: each call of it, and until it lists the GPU once the toolkit wrote its files or a reload gave it the runtime |
+| gpu | `gpuCheckTimeoutS` | 120 | | L | C1 | the small run in a container (machine.md §7.6) |
+| gpu | `gpuCheckBytes` | 16777216 | | L | C1 | memory that the small run has each NVIDIA GPU fill |
+| gpu | `gpuNewServerMaxS` | 3600 | | L | C1 | a server that has been up for longer is not new (machine.md §7.3, D-533) |
+| gpu | `gpuTextMaxChars` | 160 | | L | C1 | gpu.sh cuts each piece of text that the server or a tool gave it to this length |
 | platform | `workerRequestBodyMaxBytes` | 100000000 | | P | B1, B3 | workers.dev, Free/Pro zones (Business 200 MB, Enterprise ≤ 5 GB) |
 | platform | `workerCpuMs` | 60000 | 10 | P/L | B1 | Free: 10 ms fixed; Paid: set by `limits.cpu_ms` |
 | platform | `workerSubrequests` | 50000 | 1000 | P/L | B1 | Free internal-service limit 1000; Paid set by `limits.subrequests` |

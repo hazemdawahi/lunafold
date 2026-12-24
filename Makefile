@@ -138,7 +138,7 @@ deploy-test: machine-image-test
 		live='$(LUNAFOLD_TEST_IMAGE)'"@$$id" && \
 		if ! $(DOCKER) image inspect "$$live" >/dev/null 2>&1; then \
 			echo "deploy-test: this Docker image store does not resolve $$live; TestLiveInstall skips" >&2; live=; fi && \
-		DEPLOY_TEST_SHELL_IMAGE='$(LUNAFOLD_TEST_IMAGE)' DEPLOY_TEST_LIVE_IMAGE="$$live" $(GO) test -race -count=1 ./...
+		DEPLOY_TEST_SHELL_IMAGE='$(LUNAFOLD_TEST_IMAGE)' DEPLOY_TEST_LIVE_IMAGE="$$live" $(GO) test -race -count=1 -timeout 30m ./...
 
 # C2 setup CLI (npm package lunafold): typecheck and tests, then the bundle (setup/dist/).
 setup: setup/node_modules/.package-lock.json

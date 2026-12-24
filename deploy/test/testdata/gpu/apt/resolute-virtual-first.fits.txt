@@ -1,0 +1,28 @@
+Reading package lists...
+Building dependency tree...
+Reading state information...
+Solving dependencies...
+Some packages could not be installed. This may mean that you have
+requested an impossible situation or if you are using the unstable
+distribution that some required packages have not yet been created
+or been moved out of Incoming.
+The following information may help to resolve the situation:
+
+The following packages have unmet dependencies:
+ linux-modules-nvidia-580-server-open-generic : Depends: linux-modules-nvidia-580-server-open-7.0.0-14-generic (= 7.0.0-14.14) but it is not going to be installed
+                                                Depends: nvidia-kernel-common-580-server (>= 580.126.20) but it is not going to be installed
+ nvidia-headless-no-dkms-580-server-open : Depends: nvidia-kernel-common-580-server (<= 580.196.07-1) but it is not going to be installed
+                                           Depends: nvidia-kernel-common-580-server (>= 580.196.07) but it is not going to be installed
+                                           Depends: nvidia-kernel-source-580-server-open (= 580.196.07-0ubuntu0.26.04.1) but it is not going to be installed
+                                           Depends: libnvidia-compute-580-server (= 580.196.07-0ubuntu0.26.04.1) but it is not going to be installed
+                                           Depends: nvidia-compute-utils-580-server (= 580.196.07-0ubuntu0.26.04.1) but it is not going to be installed
+                                           Depends: libnvidia-cfg1-580-server (= 580.196.07-0ubuntu0.26.04.1) but it is not going to be installed
+ nvidia-utils-580-server : Depends: nvidia-kernel-common-580-server-580.196.07
+                           Depends: libnvidia-compute-580-server (>= 580.196.07) but it is not going to be installed
+E: Unable to satisfy dependencies. Reached two conflicting assignments:
+   1. linux-modules-nvidia-580-server-open-7.0.0-14-generic:amd64 is selected for install because:
+      1. linux-modules-nvidia-580-server-open-generic:amd64=7.0.0-14.14 is selected for install
+      2. linux-modules-nvidia-580-server-open-generic:amd64=7.0.0-14.14 Depends linux-modules-nvidia-580-server-open-7.0.0-14-generic (= 7.0.0-14.14)
+   2. linux-modules-nvidia-580-server-open-7.0.0-14-generic:amd64 Depends nvidia-kernel-common-580-server (<= 580.126.20-1)
+      but none of the choices are installable:
+      - nvidia-kernel-common-580-server:amd64=580.126.20-0ubuntu3 is not selected for install

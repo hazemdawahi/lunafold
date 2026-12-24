@@ -200,7 +200,7 @@ step.
 | `router/web/` | B2 | web page (own `package.json`; build output becomes Worker assets) |
 | `providers/` | C1 | `fly`, `own`, `local` providers; the only Fly Machines API client in TypeScript (router and setup) |
 | `machine/` | C1 | Dockerfile, managed settings, image tests |
-| `deploy/` | C1 | `compose.yaml`, `install.sh` (the only own-machine installer, machine.md §6) |
+| `deploy/` | C1 | `compose.yaml`, `install.sh` (the only own-machine installer, machine.md §6), `gpu.sh` and `gpu-check.py` (a server's GPU, machine.md §7) |
 | `setup/` | C2 | npm package `lunafold` (imports `providers/` by relative path; ships `deploy/install.sh`) |
 | `e2e/` | integration step | E2E harness, local provider server |
 | `.github/workflows/` | C1 `image.yml`; C2 `release.yml`; integration `ci.yml` | |

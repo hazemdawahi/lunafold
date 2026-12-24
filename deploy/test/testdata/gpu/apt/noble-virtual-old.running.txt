@@ -1,0 +1,12 @@
+Reading package lists...
+Building dependency tree...
+Reading state information...
+Some packages could not be installed. This may mean that you have
+requested an impossible situation or if you are using the unstable
+distribution that some required packages have not yet been created
+or been moved out of Incoming.
+The following information may help to resolve the situation:
+
+The following packages have unmet dependencies:
+ linux-modules-nvidia-580-server-open-6.8.0-136-generic : Depends: nvidia-kernel-common-580-server (<= 580.173.02-1) but 580.196.07-0ubuntu0.24.04.1 is to be installed
+E: Unable to correct problems, you have held broken packages.

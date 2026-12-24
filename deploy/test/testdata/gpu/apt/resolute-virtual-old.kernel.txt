@@ -1,0 +1,84 @@
+Reading package lists...
+Building dependency tree...
+Reading state information...
+Solving dependencies...
+The following additional packages will be installed:
+  bpftool libnvidia-cfg1-580-server libnvidia-compute-580-server libpciaccess0
+  linux-headers-7.0.0-48 linux-headers-7.0.0-48-generic linux-headers-generic
+  linux-image-7.0.0-48-generic linux-libc-dev
+  linux-main-modules-v4l2loopback-7.0.0-48-generic
+  linux-main-modules-zfs-7.0.0-48-generic linux-modules-7.0.0-48-generic
+  linux-modules-nvidia-580-server-open-7.0.0-48-generic linux-perf
+  linux-tools-common nvidia-compute-utils-580-server
+  nvidia-firmware-580-server-580.196.07 nvidia-kernel-common-580-server
+  nvidia-kernel-source-580-server-open ocl-icd-libopencl1
+Suggested packages:
+  linux-tools nvidia-driver-580-server
+The following NEW packages will be installed:
+  libnvidia-cfg1-580-server libnvidia-compute-580-server libpciaccess0
+  linux-headers-7.0.0-48 linux-headers-7.0.0-48-generic
+  linux-image-7.0.0-48-generic
+  linux-main-modules-v4l2loopback-7.0.0-48-generic
+  linux-main-modules-zfs-7.0.0-48-generic linux-modules-7.0.0-48-generic
+  linux-modules-nvidia-580-server-open-7.0.0-48-generic
+  linux-modules-nvidia-580-server-open-generic nvidia-compute-utils-580-server
+  nvidia-firmware-580-server-580.196.07
+  nvidia-headless-no-dkms-580-server-open nvidia-kernel-common-580-server
+  nvidia-kernel-source-580-server-open nvidia-utils-580-server
+  ocl-icd-libopencl1
+The following packages will be upgraded:
+  bpftool linux-headers-generic linux-headers-virtual linux-image-virtual
+  linux-libc-dev linux-perf linux-tools-common linux-virtual
+8 upgraded, 18 newly installed, 0 to remove and 3 not upgraded.
+Inst bpftool [7.7.0+7.0.0-30.48] (7.7.0+7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Inst libpciaccess0 (0.18.1-1ubuntu4.1 Ubuntu:26.04/resolute-updates [amd64])
+Inst nvidia-firmware-580-server-580.196.07 (580.196.07-0ubuntu0.26.04.1 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Inst nvidia-kernel-common-580-server (580.196.07-0ubuntu0.26.04.1 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Inst libnvidia-cfg1-580-server (580.196.07-0ubuntu0.26.04.1 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Inst ocl-icd-libopencl1 (2.3.4-1 Ubuntu:26.04/resolute [amd64])
+Inst libnvidia-compute-580-server (580.196.07-0ubuntu0.26.04.1 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Inst linux-headers-7.0.0-48 (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [all])
+Inst linux-headers-7.0.0-48-generic (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Inst linux-main-modules-zfs-7.0.0-48-generic (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64]) []
+Inst linux-main-modules-v4l2loopback-7.0.0-48-generic (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64]) []
+Inst linux-modules-7.0.0-48-generic (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64]) []
+Inst linux-image-7.0.0-48-generic (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Inst linux-virtual [7.0.0-30.48] (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64]) []
+Inst linux-image-virtual [7.0.0-30.48] (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64]) []
+Inst linux-headers-virtual [7.0.0-30.48] (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64]) []
+Inst linux-headers-generic [7.0.0-30.48] (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Inst linux-libc-dev [7.0.0-30.48] (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Inst linux-modules-nvidia-580-server-open-7.0.0-48-generic (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Inst linux-modules-nvidia-580-server-open-generic (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Inst linux-perf [7.0.0-30.48] (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Inst linux-tools-common [7.0.0-30.48] (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [all])
+Inst nvidia-compute-utils-580-server (580.196.07-0ubuntu0.26.04.1 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Inst nvidia-kernel-source-580-server-open (580.196.07-0ubuntu0.26.04.1 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Inst nvidia-headless-no-dkms-580-server-open (580.196.07-0ubuntu0.26.04.1 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Inst nvidia-utils-580-server (580.196.07-0ubuntu0.26.04.1 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Conf bpftool (7.7.0+7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Conf libpciaccess0 (0.18.1-1ubuntu4.1 Ubuntu:26.04/resolute-updates [amd64])
+Conf nvidia-firmware-580-server-580.196.07 (580.196.07-0ubuntu0.26.04.1 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Conf nvidia-kernel-common-580-server (580.196.07-0ubuntu0.26.04.1 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Conf libnvidia-cfg1-580-server (580.196.07-0ubuntu0.26.04.1 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Conf ocl-icd-libopencl1 (2.3.4-1 Ubuntu:26.04/resolute [amd64])
+Conf libnvidia-compute-580-server (580.196.07-0ubuntu0.26.04.1 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Conf linux-headers-7.0.0-48 (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [all])
+Conf linux-headers-7.0.0-48-generic (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Conf linux-main-modules-zfs-7.0.0-48-generic (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Conf linux-main-modules-v4l2loopback-7.0.0-48-generic (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Conf linux-modules-7.0.0-48-generic (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Conf linux-image-7.0.0-48-generic (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Conf linux-virtual (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Conf linux-image-virtual (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Conf linux-headers-virtual (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Conf linux-headers-generic (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Conf linux-libc-dev (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Conf linux-modules-nvidia-580-server-open-7.0.0-48-generic (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Conf linux-modules-nvidia-580-server-open-generic (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Conf linux-perf (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Conf linux-tools-common (7.0.0-48.48 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [all])
+Conf nvidia-compute-utils-580-server (580.196.07-0ubuntu0.26.04.1 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Conf nvidia-kernel-source-580-server-open (580.196.07-0ubuntu0.26.04.1 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Conf nvidia-headless-no-dkms-580-server-open (580.196.07-0ubuntu0.26.04.1 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])
+Conf nvidia-utils-580-server (580.196.07-0ubuntu0.26.04.1 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])

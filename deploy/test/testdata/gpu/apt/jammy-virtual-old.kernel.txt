@@ -1,0 +1,65 @@
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following additional packages will be installed:
+  libnvidia-cfg1-580-server libnvidia-compute-580-server libpciaccess0
+  linux-headers-5.15.0-208 linux-headers-5.15.0-208-generic
+  linux-headers-generic linux-image-5.15.0-208-generic
+  linux-modules-5.15.0-208-generic
+  linux-modules-nvidia-580-server-open-5.15.0-208-generic
+  nvidia-compute-utils-580-server nvidia-firmware-580-server-580.196.07
+  nvidia-kernel-common-580-server nvidia-kernel-source-580-server-open
+Suggested packages:
+  fdutils linux-doc | linux-source-5.15.0 linux-tools
+  linux-modules-extra-5.15.0-208-generic nvidia-driver-580-server
+The following NEW packages will be installed:
+  libnvidia-cfg1-580-server libnvidia-compute-580-server libpciaccess0
+  linux-headers-5.15.0-208 linux-headers-5.15.0-208-generic
+  linux-image-5.15.0-208-generic linux-modules-5.15.0-208-generic
+  linux-modules-nvidia-580-server-open-5.15.0-208-generic
+  linux-modules-nvidia-580-server-open-generic nvidia-compute-utils-580-server
+  nvidia-firmware-580-server-580.196.07
+  nvidia-headless-no-dkms-580-server-open nvidia-kernel-common-580-server
+  nvidia-kernel-source-580-server-open nvidia-utils-580-server
+The following packages will be upgraded:
+  linux-headers-generic linux-headers-virtual linux-image-virtual
+  linux-virtual
+4 upgraded, 15 newly installed, 0 to remove and 0 not upgraded.
+Inst libpciaccess0 (0.16-3 Ubuntu:22.04/jammy [amd64])
+Inst nvidia-firmware-580-server-580.196.07 (580.196.07-0ubuntu0.22.04.1 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Inst nvidia-kernel-common-580-server (580.196.07-0ubuntu0.22.04.1 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Inst libnvidia-cfg1-580-server (580.196.07-0ubuntu0.22.04.1 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Inst libnvidia-compute-580-server (580.196.07-0ubuntu0.22.04.1 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Inst linux-headers-5.15.0-208 (5.15.0-208.218 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [all])
+Inst linux-headers-5.15.0-208-generic (5.15.0-208.218 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Inst linux-modules-5.15.0-208-generic (5.15.0-208.218 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64]) []
+Inst linux-image-5.15.0-208-generic (5.15.0-208.218 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Inst linux-virtual [5.15.0.190.180] (5.15.0.208.180 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64]) []
+Inst linux-image-virtual [5.15.0.190.180] (5.15.0.208.180 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64]) []
+Inst linux-headers-virtual [5.15.0.190.180] (5.15.0.208.180 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64]) []
+Inst linux-headers-generic [5.15.0.190.180] (5.15.0.208.180 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Inst linux-modules-nvidia-580-server-open-5.15.0-208-generic (5.15.0-208.218 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Inst linux-modules-nvidia-580-server-open-generic (5.15.0-208.218 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Inst nvidia-compute-utils-580-server (580.196.07-0ubuntu0.22.04.1 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Inst nvidia-kernel-source-580-server-open (580.196.07-0ubuntu0.22.04.1 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Inst nvidia-headless-no-dkms-580-server-open (580.196.07-0ubuntu0.22.04.1 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Inst nvidia-utils-580-server (580.196.07-0ubuntu0.22.04.1 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Conf libpciaccess0 (0.16-3 Ubuntu:22.04/jammy [amd64])
+Conf nvidia-firmware-580-server-580.196.07 (580.196.07-0ubuntu0.22.04.1 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Conf nvidia-kernel-common-580-server (580.196.07-0ubuntu0.22.04.1 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Conf libnvidia-cfg1-580-server (580.196.07-0ubuntu0.22.04.1 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Conf libnvidia-compute-580-server (580.196.07-0ubuntu0.22.04.1 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Conf linux-headers-5.15.0-208 (5.15.0-208.218 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [all])
+Conf linux-headers-5.15.0-208-generic (5.15.0-208.218 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Conf linux-modules-5.15.0-208-generic (5.15.0-208.218 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Conf linux-image-5.15.0-208-generic (5.15.0-208.218 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Conf linux-virtual (5.15.0.208.180 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Conf linux-image-virtual (5.15.0.208.180 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Conf linux-headers-virtual (5.15.0.208.180 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Conf linux-headers-generic (5.15.0.208.180 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Conf linux-modules-nvidia-580-server-open-5.15.0-208-generic (5.15.0-208.218 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Conf linux-modules-nvidia-580-server-open-generic (5.15.0-208.218 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Conf nvidia-compute-utils-580-server (580.196.07-0ubuntu0.22.04.1 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Conf nvidia-kernel-source-580-server-open (580.196.07-0ubuntu0.22.04.1 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Conf nvidia-headless-no-dkms-580-server-open (580.196.07-0ubuntu0.22.04.1 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Conf nvidia-utils-580-server (580.196.07-0ubuntu0.22.04.1 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
