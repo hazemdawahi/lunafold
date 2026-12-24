@@ -71,7 +71,7 @@ const EVENTS: Record<string, string> = {
   device_revoked: "A machine was removed",
   device_token_rotated: "A machine renewed its key",
   enrollment_code_created: "A code for a new server was made",
-  machine_enrolled: "A server connected for the first time",
+  machine_enrolled: "A server was added",
   settings_changed: "Settings were changed",
   push_address_added: "A browser gets notifications now",
   start_key_added: "A key that starts a server was added",
@@ -146,7 +146,9 @@ export const WARNING_WORDS: Record<WarningCode, Say> = {
     if (imageMismatch(s)) return { title: "Your server runs other software than setup put there", text: "If you did not change it yourself, set the server up again." };
     const name = str(s.d.name) ?? s.at?.name;
     const event = str(s.d.event) ?? "";
-    const what = EVENTS[event] ?? "Something on your account changed";
+    // The computer that let a new server in: the owner sees where one comes from that he did not add himself.
+    const by = event === "machine_enrolled" && s.ctx.machines.find((m) => m.device?.deviceId === s.d.by)?.name;
+    const what = event === "add_answered" ? `A new server was ${s.d.yes === true ? "" : "not "}let in` : `${EVENTS[event] ?? "Something on your account changed"}${by ? ` by ${by}` : ""}`;
     return { title: name ? (NAMED[event]?.(name) ?? `${what}: ${name}`) : what };
   },
 

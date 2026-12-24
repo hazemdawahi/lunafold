@@ -28,6 +28,7 @@ const (
 	EnvData            = "LUNAFOLD_DATA"
 	EnvPathMode        = "LUNAFOLD_PATH_MODE"
 	EnvLogLevel        = "LUNAFOLD_LOG_LEVEL"
+	EnvHostName        = "LUNAFOLD_HOST_NAME"
 	EnvTestAgent       = "LUNAFOLD_ACP_AGENT_COMMAND"
 )
 
@@ -36,6 +37,8 @@ type Env struct {
 	RouterURL    string
 	MachineToken string
 	EnrollCode   string
+	// HostName is the server's own name, for the hub (machine.md §1.4).
+	HostName string
 	// Credential is the one agent credential (OAuth token preferred); nil when none is set.
 	Credential      *contract.AgentCredential
 	CredentialWarns []contract.WarningCode
@@ -63,7 +66,7 @@ func ParseEnv(env []string) (Env, error) {
 			m[k] = v
 		}
 	}
-	e := Env{RouterURL: strings.TrimRight(m[EnvRouterURL], "/"), MachineToken: m[EnvMachineToken], EnrollCode: m[EnvEnrollCode],
+	e := Env{RouterURL: strings.TrimRight(m[EnvRouterURL], "/"), MachineToken: m[EnvMachineToken], EnrollCode: m[EnvEnrollCode], HostName: m[EnvHostName],
 		Provider: m[EnvProvider], Data: m[EnvData], Fly: map[string]string{}}
 	if e.RouterURL == "" {
 		return Env{}, missing(EnvRouterURL)

@@ -114,7 +114,7 @@ Each is also cleared by a pick of another device (§4.1).
 | PausedReason | When | Cleared by |
 |---|---|---|
 | `laptop_away` | the session's place is its home laptop, which is away: it sleeps, is off or has no connection | laptop becomes present |
-| `machine_not_configured` | the session's place is the machine but no provider is set up | setup adds a machine |
+| `machine_not_configured` | the session's place is the machine, and there is none (yet, or any more) | a server is added (auth.md §3.1) |
 | `machine_start_failed` | start retries exhausted (§8) | owner retry (`POST /v1/machine/start` or `POST /v1/sessions/{id}/retry`) |
 | `machine_offline` | own machine (always on) not connected, or a machine the owner stopped and nobody started since (§8) | the runner connects; for a stopped one, the owner starts it, or sends a prompt to a session there |
 | `agent_auth_missing` | the target device reports no usable credential for the session's agent (`AgentAuthStatus.kind = none`, agents.md §3.6) | the device reports a credential or a login (agents.md §3.10) |

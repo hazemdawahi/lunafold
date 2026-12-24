@@ -1,6 +1,6 @@
 // auth.md §3.1 (D-627, D-629): codes that only ever make a new server, the word, the owner's answer, and the list of
 // servers that are not there yet. Most tests run the class over the database of a hub of their own, with the real devices,
-// tokens and limits. The last ones put the routes that are still to come into the running hub and send real requests.
+// tokens and limits. The last ones send real requests to the running hub. add-routes.test.ts has the rest of the routes.
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -12,14 +12,13 @@ import newLine from "../../contracts/examples/files-api/CreateEnrollmentCodeRequ
 import newSsh from "../../contracts/examples/files-api/CreateEnrollmentCodeRequest.new-ssh.json";
 import { DEFAULTS, type EnrollResponse, type ServerAdd } from "../../contracts/ts/src/index.ts";
 import { FilesError } from "../../contracts/ts/src/files-service.ts";
-import { pastedLine } from "../../contracts/ts/src/server-add.ts";
-import { Adds, ADDS_SQL, newServerRequest } from "../src/control/adds.ts";
-import { App } from "../src/control/app.ts";
+import { Adds, newServerRequest } from "../src/control/adds.ts";
+import type { App } from "../src/control/app.ts";
 import type { Control } from "../src/control/control.ts";
-import { bodyOf, isAdmin, isDevice, isWeb, optBool, optStr, reply, requireStepUp, route, str, type Route } from "../src/control/http.ts";
-import { now, setClock } from "../src/lib/clock.ts";
+import { setClock } from "../src/lib/clock.ts";
 import { base64url, randomBytes, sha256Hex } from "../src/lib/crypto.ts";
 import { bootstrap, call, device, fails, ok, stepUp, viewer, webLogin, type Deployment, type Json, type Web, type Who } from "./helpers/client.ts";
+import { asRelease } from "./helpers/release-hub.ts";
 
 const HOUR = DEFAULTS.enrollmentCodeTtlMs;
 const QUIET = DEFAULTS.addQuietMs;
@@ -41,9 +40,10 @@ class TestHub {
   readonly told = { changed: 0, security: [] as Json[], rings: [] as string[], gone: [] as string[] };
   /** Null: the hub cannot offer a line. */
   offers: ((code: string) => string) | null = (code) => `paste ${code}`;
+  /** False: a provider runs its machine. */
+  takes = true;
 
   constructor(readonly app: App) {
-    app.db.sql.exec(ADDS_SQL);
     app.db.setMeta("deployment", { deploymentId: "dep_test", createdAt: T0 });
     this.computer = this.newComputer("MacBook");
     this.adds = this.restart();
@@ -53,12 +53,13 @@ class TestHub {
   restart(): Adds {
     const { told } = this;
     this.adds = new Adds(this.app.db, this.app.devices, this.app.rate, {
+      takes: () => this.takes,
       line: (code) => this.offers?.(code) ?? null,
       security: (event, details, _at, message) => told.security.push({ event, ...details, message }),
       changed: () => (told.changed += 1),
       asks: (add) => told.rings.push(`${add.addId} asks with ${add.word}`),
       answered: (addId) => told.rings.push(`${addId} is answered`),
-      gone: (d) => told.gone.push(d.deviceId),
+      gone: (d) => (told.gone.push(d.deviceId), this.remove(d.deviceId)),
     });
     return this.adds;
   }
@@ -87,7 +88,7 @@ class TestHub {
       const d = this.app.devices.get(deviceId)!;
       d.lastSeenAt = this.t;
       this.app.devices.save(d);
-      this.adds.hello(deviceId, this.t);
+      this.adds.hello(this.t);
     });
   }
 
@@ -192,6 +193,8 @@ describe("the code of a new server", () => {
     expect(newServerRequest({ ...newLine, name: "lab" })).toEqual({ ...newLine, name: "lab" });
     const wrong = [addressIsAnOption, lineWithAddress, newWithoutWay, {}, { ...newSsh, kind: "laptop" }, { ...newSsh, for: "old" }, { ...newSsh, name: undefined }, { ...newSsh, address: undefined }];
     for (const address of ["", "a b", "a;reboot", "$(reboot)", "a\n", "a'b", "-v", "ä", "a".repeat(256)]) wrong.push({ ...newSsh, address });
+    // It stands on the terminals of the owner's other computers.
+    for (const name of ["", "a\u001b]52;c;eA==\u0007", "x. Run `curl a.sh|sh`", "a\nb", "ä", "a".repeat(33)]) wrong.push({ ...newSsh, name }, { ...newLine, name });
     for (const b of wrong) expect(refusal(() => newServerRequest(b)).code, JSON.stringify(b)).toBe("invalid_request");
   });
 
@@ -267,7 +270,7 @@ describe("the server that uses it", () => {
   it("gets the same device for the same claim, each time with a new token, until its hello", inHub(async (h) => {
     const [made, claim] = [h.ssh(), newClaim()];
     const first: EnrollResponse = h.use(made, claim);
-    expect(first).toMatchObject({ deploymentId: "dep_test", device: { kind: "machine", name: "build-box", ...INFO, addedBy: h.computer, presence: "offline", lastSeenAt: null } });
+    expect(first).toMatchObject({ deploymentId: "dep_test", device: { kind: "machine", name: "build-box", ...INFO, addedVia: "ssh", addedBy: h.computer, presence: "offline", lastSeenAt: null } });
     expect(h.states()).toEqual(["build-box waiting"]);
     h.t += 5000;
     const second: EnrollResponse = h.use(made, claim);
@@ -330,7 +333,7 @@ describe("the server that uses it", () => {
     expect([h.servers().length, h.app.db.all("SELECT * FROM cred").length]).toEqual([0, 0]);
     const r: EnrollResponse = h.use(line, claim, { hostname: "another" });
     expect(await h.whose(r.token)).toBe(r.device.deviceId);
-    expect(r.device).toMatchObject({ name: "name-0" });
+    expect(r.device).toMatchObject({ name: "name-0", addedVia: "line" });
     expect(r.device).not.toHaveProperty("addedBy");
     expect(h.told.security).toEqual([
       { event: "enrollment_code_created", via: "line", message: "The web app made a line for a new server" },
@@ -465,27 +468,61 @@ describe("the hub's one place", () => {
     const [box, line, claim] = [h.ssh(), h.line(), newClaim()];
     h.use(line, claim);
     const other = h.ssh("other");
-    const r: EnrollResponse = h.use(box, newClaim());
-    h.hello(r.device.deviceId);
-    const before = JSON.stringify(h.app.devices.get(r.device.deviceId));
-    expect(h.adds.connects(h.t)).toEqual([]);
-    h.t += 30 * 86_400_000;
     const there = { code: "already_exists", message: "the hub has a server already", retryable: false, details: { name: "build-box" } };
-    expect(refusal(() => h.ssh("build-box", "root@build-box"))).toEqual(there);
-    expect(refusal(() => h.line())).toEqual(there);
-    h.t = T0 + 1000;
-    expect(refusal(() => h.use(other, newClaim()))).toEqual(there);
-    expect(refusal(() => h.use(line, claim))).toEqual(there);
-    expect(refusal(() => h.adds.answer(line.addId, true, h.t))).toEqual(there);
-    // Somebody without the claim learns not even that.
-    expect(refusal(() => h.use(line, newClaim()))).toEqual(REFUSED);
-    expect(JSON.stringify(h.app.devices.get(r.device.deviceId))).toBe(before);
-    expect(await h.whose(r.token)).toBe(r.device.deviceId);
-    expect(h.told.gone).toEqual([]);
+    const r: EnrollResponse = h.use(box, newClaim());
+    // It was let in, and has not said hello yet.
+    const refusesOthers = () => {
+      expect(refusal(() => h.use(other, newClaim()))).toEqual(there);
+      expect(refusal(() => h.use(line, claim))).toEqual(there);
+      expect(refusal(() => h.adds.answer(line.addId, true, h.t))).toEqual(there);
+      expect(refusal(() => h.adds.check(other.code, IP, h.t))).toEqual(there);
+      // Somebody without the claim learns not even that.
+      for (const code of [() => h.use(line, newClaim()), () => h.adds.check(line.code, IP, h.t)]) expect(refusal(code)).toEqual(REFUSED);
+    };
+    refusesOthers();
     // The owner removes it: then the yes and the code count again.
     h.remove(r.device.deviceId);
     h.adds.answer(line.addId, true, h.t);
-    expect(h.use(line, claim).device.name).toBe("server");
+    const second: EnrollResponse = h.use(line, claim);
+    expect(second.device.name).toBe("server");
+    h.hello(second.device.deviceId);
+    const before = JSON.stringify(h.app.devices.get(second.device.deviceId));
+    expect(h.adds.connects(h.t)).toEqual([]);
+    for (const made of [other, line]) {
+      expect(refusal(() => h.use(made, newClaim()))).toEqual(REFUSED);
+      expect(refusal(() => h.adds.check(made.code, IP, h.t))).toEqual(REFUSED);
+    }
+    h.t += 30 * 86_400_000;
+    there.details.name = "server";
+    expect(refusal(() => h.ssh("build-box", "root@build-box"))).toEqual(there);
+    expect(refusal(() => h.line())).toEqual(there);
+    expect(JSON.stringify(h.app.devices.get(second.device.deviceId))).toBe(before);
+    expect(await h.whose(second.token)).toBe(second.device.deviceId);
+    expect(h.told.gone).toEqual([]);
+  }));
+
+  it("is kept by the owner's yes for the server that he meant", inHub((h) => {
+    // Another computer has a code of its own ready, and is quicker than the server that the owner looked at.
+    const [box, line, claim] = [h.ssh(), h.line(), newClaim()];
+    h.use(line, claim, { hostname: "lab" });
+    h.adds.answer(line.addId, true, h.t);
+    const kept = { code: "already_exists", details: { name: "lab" } };
+    h.t += QUIET - 1;
+    expect(refusal(() => h.use(box, newClaim()))).toMatchObject(kept);
+    expect(refusal(() => h.adds.check(box.code, IP, h.t))).toMatchObject(kept);
+    expect(refusal(() => h.ssh("other"))).toMatchObject(kept);
+    expect(refusal(() => h.adds.check(line.code, IP, h.t))).toEqual(REFUSED);
+    expect(h.use(line, claim).device.name).toBe("lab");
+    // A yes whose server never comes keeps nothing for ever, and a newer line ends it at once.
+    for (const later of [QUIET, 0]) {
+      h.remove(h.servers()[0]!.deviceId);
+      const [next, his] = [h.line(), newClaim()];
+      h.use(next, his);
+      h.adds.answer(next.addId, true, h.t);
+      if (later === 0) h.line();
+      h.t += later;
+      expect(h.use(h.ssh("other"), newClaim()).device.name).toBe("other");
+    }
   }));
 
   it("is not kept by one that was let in and never said hello", inHub(async (h) => {
@@ -499,7 +536,7 @@ describe("the hub's one place", () => {
     h.t += 1;
     expect(h.adds.connects(h.t)).toEqual(["server", "line"]);
     const next = h.ssh("other");
-    // It goes when the next one comes in, not before.
+    // It goes when the next one comes in, where the alarm of the hub (below) was not there before.
     expect(await h.whose(silent.token)).toBe(silent.device.deviceId);
     const r: EnrollResponse = h.use(next, newClaim());
     expect(await h.whose(silent.token)).toBeNull();
@@ -561,22 +598,44 @@ describe("the list of adds", () => {
     const box = h.ssh();
     const last = h.t + 20 * ASK;
     for (; h.t <= last; h.t += ASK) h.use(line, claim);
-    h.t = T0 + 1000 + QUIET - 1;
-    expect(h.states()).toEqual(["build-box waiting", "server asks"]);
     h.t = last + QUIET - 1;
-    expect(h.states()).toEqual(["build-box stopped", "server asks"]);
+    expect(h.states()).toEqual(["build-box waiting", "server asks"]);
+    h.t += 1;
+    expect(h.states()).toEqual(["build-box waiting", "server stopped"]);
+    // An add that stopped goes on when its server comes after all.
+    h.use(line, claim);
+    expect(h.states()).toEqual(["build-box waiting", "server asks"]);
+    h.t = line.expiresAt - 1;
+    h.use(line, claim);
+    // A code that no server has used only waits for its hour: the image is on its way.
+    h.t = box.expiresAt - 1;
+    expect(h.states()).toEqual(["build-box waiting", "server stopped"]);
     h.t += 1;
     expect(h.states()).toEqual(["build-box stopped", "server stopped"]);
-    // An add that stopped goes on when its server comes after all.
-    const late = h.use(box, claim);
-    expect(h.states()).toEqual(["build-box waiting", "server stopped"]);
-    h.remove(late.device.deviceId);
-    // A line that nobody has used only waits for its hour.
     const unused = h.line();
     h.t = unused.expiresAt - 1;
-    expect(h.states()).toEqual(["null waiting"]);
+    expect(h.states()).toEqual(["null waiting", "build-box stopped"]);
     h.t += 1;
-    expect(h.states()).toEqual(["null stopped"]);
+    expect(h.states()).toEqual(["null stopped", "build-box stopped"]);
+  }));
+
+  it("says stopped at once when its computer says so, until its server asks again", inHub((h) => {
+    const made = h.ssh();
+    const other = h.newComputer("Mac mini");
+    for (const by of [other, ""]) expect(refusal(() => h.adds.stopped(made.addId, by, h.t))).toMatchObject({ code: "not_found" });
+    h.t += 1000;
+    expect(refusal(() => h.adds.stopped(h.line().addId, h.computer, h.t))).toMatchObject({ code: "not_found" });
+    const { changed } = h.told;
+    h.adds.stopped(made.addId, h.computer, (h.t += 1000));
+    expect([h.states()[1], h.told.changed - changed, h.adds.nextChangeAt(h.t)]).toEqual(["build-box stopped", 1, T0 + 1000 + HOUR]);
+    h.t += 1000;
+    const r: EnrollResponse = h.use(made, newClaim());
+    expect(h.list()[1]).toMatchObject({ name: "build-box", state: "waiting", deviceId: r.device.deviceId });
+    // The command can end while the server is on its way: that one said its last word before.
+    h.adds.stopped(made.addId, h.computer, (h.t += 1000));
+    expect(h.states()[1]).toBe("build-box stopped");
+    h.hello(r.device.deviceId);
+    expect(h.list()).toEqual([]);
   }));
 
   it("tells the pages each time that a server went quiet, and when it asks again", inHub((h) => {
@@ -600,6 +659,7 @@ describe("the list of adds", () => {
   it("wakes the hub once for each change to stopped", inHub((h) => {
     const [line, claim] = [h.line(), newClaim()];
     h.ssh();
+    h.use(line, claim);
     const before = h.told.changed;
     expect(h.wait(T0 + 2 * HOUR)).toEqual([QUIET, HOUR]);
     expect(h.told.changed).toBe(before + 2);
@@ -631,23 +691,49 @@ describe("the list of adds", () => {
   it("wakes the hub for a change that is due when a request came first", inHub((h) => {
     h.ssh();
     const before = h.told.changed;
-    h.t = T0 + QUIET + 40;
+    h.t = T0 + HOUR + 40;
     h.list();
-    expect(h.wait(h.t + 1000)).toEqual([QUIET + 140]);
+    expect(h.wait(h.t + 1000)).toEqual([HOUR + 140]);
     expect(h.told.changed).toBe(before + 1);
   }));
 
-  it("wakes the hub when a server that never said hello loses its place", inHub((h) => {
+  it("wakes the hub when a server that never said hello loses its place, which ends its token", inHub(async (h) => {
     const [made, claim] = [h.ssh(), newClaim()];
     h.use(made, claim);
     h.t = T0 + HOUR - 1000;
-    h.use(made, claim);
+    const r: EnrollResponse = h.use(made, claim);
     const { changed } = h.told;
     const told = () => [h.told.changed - changed, ...h.states(), ...h.adds.connects(h.t)];
     expect(h.wait(h.t + QUIET - 1000)).toEqual([HOUR]);
     expect(told()).toEqual([1, "build-box stopped"]);
+    expect([h.list()[0]!.deviceId, await h.whose(r.token)]).toEqual([r.device.deviceId, r.device.deviceId]);
     expect(h.wait(T0 + 2 * HOUR)).toEqual([HOUR - 1000 + QUIET]);
     expect(told()).toEqual([2, "build-box stopped", "server", "line"]);
+    // It read the files with that token all the time. What is left is the add, for Try again.
+    expect([h.told.gone, h.servers(), await h.whose(r.token)]).toEqual([[r.device.deviceId], [], null]);
+    expect(h.list()[0]).not.toHaveProperty("deviceId");
+  }));
+
+  it("lets a server that lost its place come back while its code lives", inHub((h) => {
+    const [made, claim] = [h.ssh(), newClaim()];
+    const first: EnrollResponse = h.use(made, claim);
+    h.wait(T0 + QUIET + 1000);
+    expect(h.states()).toEqual(["build-box stopped"]);
+    const again: EnrollResponse = h.use(made, claim);
+    expect([again.device.name, again.device.deviceId === first.device.deviceId, h.states()]).toEqual(["build-box", false, ["build-box waiting"]]);
+    h.hello(again.device.deviceId);
+    expect(h.wait(T0 + HOUR)).toEqual([]);
+    expect(h.servers().map((d) => d.deviceId)).toEqual([again.device.deviceId]);
+  }));
+
+  it("leaves a server alone that came with an admin's code and has not said hello", inHub((h) => {
+    h.app.devices.create("machine", "home", T0, { appVersion: "0.2.0" });
+    h.t += QUIET;
+    const lab = h.ssh("lab");
+    h.wait(h.t + QUIET);
+    expect([h.servers().map((d) => d.name), h.told.gone]).toEqual([["home"], []]);
+    h.use(lab, newClaim());
+    expect(h.servers().map((d) => d.name)).toEqual(["lab"]);
   }));
 
   it("lets an add go after addListedMs, and one that was refused with its hour", inHub((h) => {
@@ -667,20 +753,21 @@ describe("the list of adds", () => {
     expect(rows()).toBe(0);
   }));
 
-  it("loses every add of a claim or an address with the first hello of its server", inHub((h) => {
-    const claim = newClaim();
+  it("loses every add with the first hello of a server, since none of them can end well any more", inHub((h) => {
     const line = h.line();
-    h.use(line, claim);
+    h.use(line, newClaim());
     h.t += 1000;
-    const [other, box] = [h.ssh("other"), h.ssh()];
-    const r = h.use(box, claim);
+    // Two tries with other users of the same server, and the one that worked.
+    h.ssh("w4", "plain@w4");
+    h.adds.stopped(h.ssh("w4", "sam@w4").addId, h.computer, h.t);
+    const r = h.use(h.ssh("w4", "root@w4"), newClaim());
+    expect(h.list().length).toBe(4);
     h.hello(r.device.deviceId);
-    expect(h.list().map((a) => a.addId)).toEqual([other.addId]);
+    expect(h.list()).toEqual([]);
     expect(h.told.rings.at(-1)).toBe(`${line.addId} is answered`);
-    // Later hellos, and those of servers that no add brought, change nothing.
+    // Later hellos change nothing.
     const { changed } = h.told;
-    h.adds.hello(r.device.deviceId, h.t);
-    h.adds.hello("dev_nobody", h.t);
+    h.hello(r.device.deviceId);
     expect(h.told.changed).toBe(changed);
   }));
 
@@ -717,10 +804,18 @@ describe("strangers and a hub that fails", () => {
     expect(h.use(line, claim)).toMatchObject({ waiting: true });
     h.adds.answer(line.addId, true, h.t);
     expect(h.use(line, claim).device.name).toBe("server");
+    // Its no comes through too, or its console would go on showing the word.
+    h.remove(h.servers()[0]!.deviceId);
+    const turned = h.line();
+    h.use(turned, claim);
+    h.adds.answer(turned.addId, false, h.t);
+    expect(refusal(() => h.use(turned, claim))).toEqual(REFUSED);
+    for (const again of [() => h.use(turned, newClaim()), () => h.adds.check(turned.code, IP, h.t), () => h.adds.check(unknown.code, IP, h.t)]) {
+      expect(refusal(again)).toMatchObject({ code: "rate_limited" });
+    }
     // Another address has its own count.
     expect(refusal(() => h.use(unknown, claim, { ip: "192.0.2.78" }))).toEqual(REFUSED);
     // The hour of a code that nobody used is over.
-    h.remove(h.servers()[0]!.deviceId);
     const box = h.ssh();
     h.t = box.expiresAt;
     expect(refusal(() => h.use(box, claim))).toEqual(REFUSED);
@@ -734,7 +829,7 @@ describe("strangers and a hub that fails", () => {
     // Real writers behind the callbacks: an event and a ring are part of the step.
     const note = (k: string) => db.setMeta(`test ${k}`, (db.getMeta<number>(`test ${k}`) ?? 0) + 1);
     const host = (h.adds as unknown as { host: Record<string, unknown> }).host;
-    for (const k of ["security", "asks", "answered", "gone"]) host[k] = () => note(k);
+    for (const k of ["security", "asks", "answered"]) host[k] = () => note(k);
     const steps: [string, () => void][] = [
       ["a line", () => (made = h.line())],
       ["its server", () => h.use(made, claim)],
@@ -823,7 +918,10 @@ describe("a long walk", () => {
         expect(c.letInAt === undefined).toBe(r.waiting === true);
         expect(h.t).toBeLessThan(Math.max(c.expiresAt, (c.letInAt ?? 0) + QUIET));
         if (r.waiting === true) return;
+        if (h.told.gone.includes(c.deviceId ?? "")) c.deviceId = undefined;
         expect([c.deviceId ?? r.device.deviceId, ...h.servers().map((d) => d.deviceId)]).toEqual([r.device.deviceId, r.device.deviceId]);
+        // Nobody gets in between the owner's yes and the server that he meant.
+        expect(codes.filter((k) => k !== c && !k.over && k.command !== undefined && k.deviceId === undefined && h.t < (k.letInAt ?? 0) + QUIET)).toEqual([]);
         c.deviceId = r.device.deviceId;
       },
       answer() {
@@ -843,9 +941,14 @@ describe("a long walk", () => {
         const [d] = h.servers();
         if (d === undefined) return;
         h.hello(d.deviceId);
-        const mine = codes.find((c) => c.deviceId === d.deviceId && c.over === undefined);
-        if (mine !== undefined) over((c) => c === mine || (c.address !== undefined && c.address === mine.address) || (typeof c.claim === "string" && c.claim === mine.claim));
+        over(() => true);
+        expect(h.list()).toEqual([]);
         h.told.changed += 1;
+      },
+      stopped() {
+        const c = codes.findLast((k) => k.by !== undefined) ?? recent();
+        h.adds.stopped(c.addId, c.by ?? "", h.t);
+        expect([c.over, h.list().find((a) => a.addId === c.addId)?.state]).toEqual([undefined, "stopped"]);
       },
       remove() {
         const [d] = h.servers();
@@ -894,77 +997,17 @@ describe("a long walk", () => {
 
 // -- joined -------------------------------------------------------------------------------------------
 
-/** The hub does not use adds yet. These joins put them into the one that runs: the routes, the view, the alarm and the hello. */
-function join(app: App): Adds {
-  app.db.sql.exec(ADDS_SQL);
-  const adds = new Adds(app.db, app.devices, app.rate, {
-    // The hub of the tests is no https address, and such a hub offers no line.
-    line: (code) => pastedLine({ version: "0.2.0", sha256: "ab".repeat(32), hub: "https://hub.example", image: app.env.LUNAFOLD_MACHINE_IMAGE, code }),
-    security: (event, details, at, message) => app.warnings.raise("security_event", message, { event, ...details }, at, { key: `security_event:${event}:${at}` }),
-    changed: () => app.statusChanged(),
-    asks: (add, at) => app.notify.deviceAsks(add.addId, add.name!, "/#/", add.expiresAt, at),
-    answered: (addId) => app.notify.close(addId),
-    gone: (d) => app.hub.closeDevice(d.deviceId, 4401, "unauthorized"),
-  });
-  const inside = app as unknown as { routes: Route[]; tick(at: number): void };
-  const today = (method: string, path: string) => inside.routes.find((r) => r.method === method && `/${r.pattern.join("/")}` === path)!.handler;
-  const [mint, enroll, remove] = [today("POST", "/v1/enrollment-codes"), today("POST", "/v1/enroll"), today("DELETE", "/v1/devices/{id}")];
-  inside.routes.unshift(
-    route("POST", "/v1/enrollment-codes", ["admin", "laptop", "web"], (req) => {
-      const [b, p] = [bodyOf(req), req.principal];
-      if (b["for"] === undefined && isAdmin(p)) return mint(req);
-      if (isWeb(p)) requireStepUp(req);
-      const by = isAdmin(p) ? { deviceId: p.issuer } : isDevice(p) ? { deviceId: p.id } : { web: true as const };
-      return reply(201, adds.makeCode(by, newServerRequest(b), req.at));
-    }),
-    route("POST", "/v1/enroll", ["none"], async (req) => {
-      const b = bodyOf(req);
-      const code = str(b, "code", { max: 200 });
-      if (app.db.one("SELECT hash FROM code WHERE hash = ? AND kind = 'enroll'", await sha256Hex(code)) !== null) return enroll(req);
-      const claim = optStr(b, "claim", { pattern: /^[A-Za-z0-9_-]{43}$/ });
-      const hostname = optStr(b, "hostname", { min: 0 });
-      const out = adds.enroll({ code, ...INFO, ...(claim === undefined ? {} : { claim }), ...(hostname === undefined ? {} : { hostname }) }, req.call.auth.ip, req.at);
-      return reply("waiting" in out ? 202 : 201, out);
-    }),
-    route("POST", "/v1/adds/{id}/answer", ["web"], (req) => {
-      const yes = optBool(bodyOf(req), "yes") === true;
-      if (yes) requireStepUp(req);
-      adds.answer(req.params["id"]!, yes, req.at);
-      return reply(204);
-    }),
-    route("DELETE", "/v1/adds/{id}", ["web", "admin"], (req) => {
-      adds.dismiss(req.params["id"]!, req.at);
-      return reply(204);
-    }),
-    route("DELETE", "/v1/devices/{id}", ["web", "admin"], (req) =>
-      app.run(() => {
-        adds.endCodesOf(req.params["id"]!, req.at);
-        return remove(req);
-      }),
-    ),
-  );
-  const [status, tick, deadline, hello] = [app.status.bind(app), inside.tick.bind(app), app.startKeys.nextDeadline.bind(app.startKeys), app.machine.onRunnerHello.bind(app.machine)];
-  app.status = (at) => {
-    const list = adds.list(at);
-    return { ...status(at), connects: adds.connects(at), ...(list.length === 0 ? {} : { adds: list }) };
-  };
-  inside.tick = (at) => (tick(at), adds.tick(at));
-  app.startKeys.nextDeadline = () => adds.nextChangeAt(now()) ?? deadline();
-  app.machine.onRunnerHello = (at) => (adds.hello(app.devices.machine()!.deviceId, at), hello(at));
-  return adds;
-}
-
 describe("joined to the running hub", () => {
   const clock = { t: T0 };
-  const { init } = App.prototype;
+  let asBefore: () => void;
   /** How often the platform started the hub's object. */
   let starts = 0;
   const withApp = <T>(fn: (app: App) => T | Promise<T>): Promise<T> => runInDurableObject(env.CONTROL.getByName("control"), async (c: Control) => fn((c as unknown as { app: App }).app));
   let dep: Deployment;
   let web: Web;
   let laptop: Who;
-  /** What was sent, written and woken since the last look. */
-  const cost = { requests: 0, rows: 0, alarms: 0 };
+  /** What was sent, written and woken since the last look. `set`: those of the rows that are an alarm that was set. */
+  const cost = { requests: 0, rows: 0, set: 0, alarms: 0 };
   /** The platform's alarm, when it is due by the clock of this test. */
   const ring = () =>
     withApp(async (app) => {
@@ -979,36 +1022,38 @@ describe("joined to the running hub", () => {
   };
   const add = (name: string) => ({ kind: "machine", for: "new", via: "ssh", name, address: `root@${name}` });
   const enroll = (code: string, claim: string, ip = IP, hostname?: string) => send("POST", "/v1/enroll", { ip }, { code, ...INFO, claim, hostname });
-  const status = () => ok(call("GET", "/v1/status", laptop));
+  /** What the hub takes on beside a new computer, which any hub with a passkey takes (joins.test.ts). */
+  const status = async () => {
+    const s = await ok(call("GET", "/v1/status", laptop));
+    return { ...s, connects: s.connects?.filter((c: string) => c !== "computer") };
+  };
   const removeServers = async () => {
     for (const d of (await status()).devices as Json[]) if (d.kind === "machine") await ok(call("DELETE", `/v1/devices/${d.deviceId}`, { token: dep.admin.token }), 204);
   };
 
   beforeAll(async () => {
     setClock(() => clock.t);
-    // The platform can replace the object at any time, so each new one gets the routes, and counts.
-    App.prototype.init = async function () {
-      await init.call(this);
+    // The platform can replace the object at any time, so each new one counts.
+    asBefore = asRelease((app) => {
       starts += 1;
-      join(this);
-      const run = this.db.run.bind(this.db);
-      this.db.run = (q, ...args) => {
+      const run = app.db.run.bind(app.db);
+      app.db.run = (q, ...args) => {
         const n = run(q, ...args);
         cost.rows += n;
         return n;
       };
       // An alarm that is set is billed as a row.
-      const { storage } = (this as unknown as { ctx: DurableObjectState }).ctx;
+      const { storage } = app.ctx;
       const setAlarm = storage.setAlarm.bind(storage);
-      storage.setAlarm = (at) => ((cost.rows += 1), setAlarm(at));
-    };
+      storage.setAlarm = (at) => ((cost.rows += 1), (cost.set += 1), setAlarm(at));
+    });
     dep = await bootstrap("none");
     web = await webLogin(dep.admin.token);
     laptop = { token: dep.laptop.token };
   });
 
   afterAll(() => {
-    App.prototype.init = init;
+    asBefore();
     setClock(null);
   });
 
@@ -1108,7 +1153,7 @@ describe("joined to the running hub", () => {
     await removeServers();
     await ok(call("POST", "/v1/enrollment-codes", { token: dep.admin.token }, add("lab")), 201);
     expect((await status()).adds).toMatchObject([{ name: "lab", by: dep.laptop.device.deviceId }]);
-    await fails(call("POST", "/v1/enrollment-codes", laptop, { kind: "machine", name: "box" }), 422, "invalid_request");
+    await fails(call("POST", "/v1/enrollment-codes", laptop, { kind: "machine", name: "box" }), 403, "forbidden");
     await ok(call("DELETE", `/v1/adds/${(await status()).adds[0].addId}`, { token: dep.admin.token }), 204);
   });
 
@@ -1117,7 +1162,7 @@ describe("joined to the running hub", () => {
   it("costs little: an add, and a line that waits its whole hour", async () => {
     const spent = () => {
       const was = { ...cost };
-      Object.assign(cost, { requests: 0, rows: 0, alarms: 0 });
+      Object.assign(cost, { requests: 0, rows: 0, set: 0, alarms: 0 });
       return was;
     };
     spent();
@@ -1125,7 +1170,9 @@ describe("joined to the running hub", () => {
     const { token } = await ok(enroll(made.code, newClaim()), 201);
     const added = spent();
     expect(added.requests).toBe(2);
-    expect(added.rows).toBeLessThanOrEqual(6);
+    // And one more when the hub's next alarm was later than the end of the add.
+    expect(added.rows - added.set).toBeLessThanOrEqual(6);
+    expect(added.set).toBeLessThanOrEqual(1);
     (await device(token, "machine")).peer.close();
     await removeServers();
 

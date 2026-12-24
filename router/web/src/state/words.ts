@@ -1,4 +1,4 @@
-import type { AgentKind, ErrorReason, GuardConfirmation, MachineStatus, PausedReason } from "../contract.ts";
+import type { AgentKind, ErrorReason, MachineStatus, PausedReason } from "../contract.ts";
 import { relativeTime } from "../lib/format.ts";
 import { agentName, FIRST_AGENT } from "./agents.ts";
 import type { Machine } from "./machines.ts";
@@ -67,13 +67,14 @@ function newKeyCommand(at: At | null, agent: AgentKind): string | null {
 }
 
 /**
- * How an agent signs in on a machine (agents.md §3.10). Claude's sign-in on a server comes from a computer, and on a
- * computer Claude asks for it itself. A server whose Claude uses an API key needs a new key, not a sign-in. Any other agent
- * has its own way, where it runs.
+ * How an agent signs in on a machine (agents.md §3.10). Claude's sign-in on a server comes from a computer, or from the
+ * server's own console where a line brought it in: that one may have no SSH. On a computer Claude asks for it itself. A
+ * server whose Claude uses an API key needs a new key, not a sign-in. Any other agent has its own way, where it runs.
  */
 export function signInWords(at: At | null, agent: AgentKind = FIRST_AGENT): string {
   if (agent !== FIRST_AGENT) return `Sign in to ${agentName(agent)} there`;
   if (at?.kind === "computer") return "Run `claude` there and sign in";
+  if (at?.device?.addedVia === "line") return `On the server, run \`docker exec -it lunafold-machine lunafold agent login ${agent}\``;
   return `On your computer, run \`${newKeyCommand(at, agent) ?? "lunafold agent login claude --on user@server"}\``;
 }
 
@@ -253,27 +254,6 @@ const ASKS: Record<string, string> = {
 export function askWords(agent: string, kind: string | null | undefined): string {
   return `${agent} asks ${ASKS[kind ?? ""] ?? "to use a tool"}`;
 }
-
-// Held deletes and changes
-
-/** "412 files were deleted on Studio MacBook": what a held change did, and who did it. */
-export function heldWords(g: Pick<GuardConfirmation, "reason" | "principal" | "deleteCount" | "changeCount">): string {
-  const { name, kind } = g.principal;
-  const where = kind === "device" ? `on ${name}` : `by ${name}`;
-  switch (g.reason) {
-    case "server_threshold":
-    case "client_batch_threshold":
-      return `${plural(g.deleteCount, "file")} ${g.deleteCount === 1 ? "was" : "were"} deleted ${where}`;
-    case "mass_change":
-      return `${plural(g.changeCount ?? g.deleteCount, "file")} changed at once ${where}`;
-    case "recent_other_writer":
-      return `Files that another machine had just changed were ${g.deleteCount > 0 ? "deleted or " : ""}written over ${where}`;
-    default:
-      return `A large change ${where} waits for you`;
-  }
-}
-
-export const HELD_LINE = "Your other machines keep the files as they were until you choose.";
 
 // Waiting, offline, empty, failed
 

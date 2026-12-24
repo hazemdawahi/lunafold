@@ -1,12 +1,15 @@
 #!/bin/sh
-# curl on the stand-in server. $SERVER/net/<scheme>-<host> has the status that this host answers over that scheme; what
-# is downloaded to a file is $SERVER/download.
+# curl on the stand-in server. $SERVER/net/<scheme>-<host> has the status that this host answers over that scheme, net/line
+# the hub's answer about a pasted line, whose question goes to $SERVER.asked and has to say that it is JSON, as the hub
+# wants it; what is downloaded to a file is $SERVER/download.
 . "${0%/*}/stand-in"
-url='' file=''
+url='' file='' body='' type=''
 while [ "$#" -gt 0 ]; do
   case $1 in
     -o) file=$2 && shift ;;
     -m | -D | -w) shift ;;
+    -H) type=$2 && shift ;;
+    --data-binary) body=${2#@} && shift ;;
     http*) url=$1 ;;
   esac
   shift
@@ -17,6 +20,11 @@ if [ "$file" != /dev/null ]; then
 fi
 host=${url#*://}
 state "net/${url%%://*}-${host%%/*}"
+if [ -n "$body" ]; then
+  echo "$url $(cat "$body")" >> "$SERVER.asked"
+  state net/line
+  [ "$type" = Content-Type:application/json ] || text=415
+fi
 if [ -z "$text" ]; then
   echo 'HTTP/ 000'
   exit 7

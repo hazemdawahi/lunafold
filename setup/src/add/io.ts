@@ -1,6 +1,6 @@
 // What `npx lunafold add` needs from outside: the program ssh, the installed lunafold, setup's record and lock, the clock
-// and the screen. `nodeAddIo` is all of it but the screen, which its caller has. Of the rest of setup this folder needs
-// io/exec.ts and io/fs.ts alone, and this file is the only one of it that imports the contract package.
+// and the screen. `nodeAddIo` is all of it but the screen, which its caller has (main.ts). This file is the only one of the
+// folder that imports the contract package.
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -12,7 +12,7 @@ import type { AddOptions } from "./args.ts";
 
 export { type AddFailure, type AddHubAnswer, DEFAULTS, type EnrollmentCodeResponse, MACHINE_IMAGE_REF };
 export { type AgentProfile, agentsOn } from "../../../contracts/ts/src/agent-profiles.ts";
-export { agreement, type AgreementPart } from "../../../contracts/ts/src/server-add.ts";
+export { agreement, type AgreementPart, SERVER_ADDRESS } from "../../../contracts/ts/src/server-add.ts";
 
 /**
  * What a line of the screen is; the screen gives each its mark. `command` is one command or link to copy, never broken.
@@ -42,7 +42,7 @@ export interface SshEnd {
 /** The fields of setup's state (`~/.lunafold/setup-state.json`) that an add reads and writes, as `init` does. */
 export interface ServerRecord {
   machine?: { provider: string; name: string };
-  own?: { mode: string; host?: string; image?: string; onlineAt?: number; signIn?: "wanted" | "confirmed" };
+  own?: { mode: string; host?: string; deviceId?: string; image?: string; onlineAt?: number; signIn?: "wanted" | "confirmed" };
   credential?: { kind: string; setAt: number };
   done: { machineSecrets?: number };
 }
@@ -70,8 +70,13 @@ export interface AddIo {
   hub(): Promise<Answer<AddHubAnswer>>;
   /** `lunafold add --code`. */
   code(name: string, address: string): Promise<Answer<EnrollmentCodeResponse>>;
-  /** `lunafold agent login <agent> --on <address> --if-needed`, on this terminal. Whether the agent can work there. */
-  login(agent: string, address: string): Promise<boolean>;
+  /** `lunafold add --stopped`: nobody works on that add any more. What comes of it changes nothing here. */
+  stopped(addId: string): Promise<unknown>;
+  /**
+   * `lunafold agent login <agent> --on <address> --if-needed`, on this terminal, through the connection of `socket`. Whether
+   * the agent can work there.
+   */
+  login(agent: string, address: string, socket: string | null): Promise<boolean>;
   record: { read(): Promise<ServerRecord>; write(record: ServerRecord): Promise<void> };
   /** Setup's lock; null while another setup has it. */
   lock(): Promise<(() => Promise<void>) | null>;
@@ -86,8 +91,8 @@ export interface AddIo {
   wait(words: string): () => void;
   /** What was typed, without its line end; null when the input is over. `hidden`: it does not show. */
   ask(question: string, hidden?: boolean): Promise<string | null>;
-  /** Text without a line of its own: what sudo asks on the server. */
-  raw(text: string): void;
+  /** Text without a line of its own: what sudo asks on the server. With `screen` all that a sign-in there shows, as it is. */
+  raw(text: string, screen?: boolean): void;
 }
 
 export type AddScreen = Pick<AddIo, "terminal" | "line" | "wait" | "ask" | "raw">;
@@ -162,7 +167,11 @@ export function nodeAddIo(setup: AddSetup, screen: AddScreen): AddIo {
       return ask<AddHubAnswer>(["add", "--hub"], (a) => typeof a.hub === "string" && Array.isArray(a.connects));
     },
     code: (name, address) => ask<EnrollmentCodeResponse>(["add", "--code", "--name", name, "--address", address], (a) => typeof a.code === "string"),
-    login: async (agent, address) => (await exec.run(program, ["agent", "login", agent, "--on", address, "--if-needed"], { inherit: true })).code === 0,
+    stopped: (addId) => ask(["add", "--stopped", addId], () => true),
+    async login(agent, address, socket) {
+      const environment = { ...childEnv(env), ...(socket !== null && { LUNAFOLD_SSH_SOCKET: socket }) };
+      return (await exec.run(program, ["agent", "login", agent, "--on", address, "--if-needed"], { inherit: true, env: environment })).code === 0;
+    },
     record: {
       async read() {
         const { machine, own, credential, done } = await readState();

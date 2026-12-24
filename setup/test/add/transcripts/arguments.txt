@@ -4,8 +4,8 @@ Two ways to add a server to your hub:
   npx lunafold add user@server
   Over SSH, from this computer.
 
-  Or without SSH: open Lunafold on your phone and choose Add a server.
-  It shows a line to paste on the server.
+  Or without SSH: on your phone, Connect a machine, then No SSH?
+  It shows one line to paste on the server.
 (2)
 
 $ npx lunafold add --help
@@ -14,8 +14,8 @@ Two ways to add a server to your hub:
   npx lunafold add user@server
   Over SSH, from this computer.
 
-  Or without SSH: open Lunafold on your phone and choose Add a server.
-  It shows a line to paste on the server.
+  Or without SSH: on your phone, Connect a machine, then No SSH?
+  It shows one line to paste on the server.
 
 Options:
   --name <name>    what the server is called (default: the name in its address)

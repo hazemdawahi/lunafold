@@ -93,8 +93,10 @@ export class Machine {
 
   constructor(private readonly host: MachineHost) {}
 
+  /** `none` means none yet (D-631): with a server that was added it is `own`, for as long as that server is there. */
   private get kind(): Env["LUNAFOLD_MACHINE_PROVIDER"] {
-    return this.host.env.LUNAFOLD_MACHINE_PROVIDER;
+    const kind = this.host.env.LUNAFOLD_MACHINE_PROVIDER;
+    return kind === "none" && this.host.machineDevice() !== null ? "own" : kind;
   }
 
   private load(at: number): MachineRec {

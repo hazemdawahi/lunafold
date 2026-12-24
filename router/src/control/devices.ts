@@ -55,6 +55,10 @@ export interface StoredDevice {
   joinedAs?: string;
   /** Machine: the public half of its seal key, from its `hello` (values.md §3.2); absent until it sent one. */
   sealKey?: string;
+  /** Machine: how it came in, the computer that added it, and the address it has there for SSH (auth.md §3.1). */
+  addedVia?: "ssh" | "line";
+  addedBy?: string;
+  address?: string;
 }
 
 export class Devices {
@@ -163,6 +167,8 @@ export class Devices {
       ...showReport(d.report),
     };
     if (d.sealKey !== undefined) view.sealKey = d.sealKey;
+    if (d.addedBy !== undefined) view.addedBy = d.addedBy as Device["deviceId"];
+    if (d.addedVia !== undefined) view.addedVia = d.addedVia;
     return view;
   }
 }

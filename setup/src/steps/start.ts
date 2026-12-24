@@ -24,7 +24,7 @@ import { alwaysUseHttps, checkRouterVersion, deployRouter, waitForRouter } from 
 import { commandOnPath, endOfSetup, flyLogout, helloOf } from "./finish.ts";
 import { flyFirstStart, flyResources, flySecrets } from "./fly.ts";
 import { acpAdapter, hooks, keychain, launchAgent, writeConfig } from "./laptop.ts";
-import { agentCredential, machineChoice } from "./machine-choice.ts";
+import { agentCredential, machineChoice, serverComesByAdd } from "./machine-choice.ts";
 import { ownMachine, serverSignIn } from "./own-machine.ts";
 import { acquireLock, checkPlatform, clearLeft } from "./preflight.ts";
 import { forgetHub, hubInAccount, hubOfThisComputer, routerHost } from "./router-host.ts";
@@ -53,6 +53,7 @@ export async function runInit(ctx: Ctx): Promise<number> {
     return 2;
   }
   checkPlatform(ctx);
+  serverComesByAdd(ctx);
   io.out.title(ctx.pkg.version);
   if (ctx.dryRun) io.out.warn("Dry run: every step is printed, nothing is changed or contacted.");
   if (opts.recover) io.out.warn("This takes your hub back: every phone, browser and other device has to be connected again.");

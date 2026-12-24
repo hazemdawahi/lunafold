@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/runner"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
 )
@@ -84,7 +85,7 @@ func runValuesTrust(ctx context.Context, e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	e.printf("%s: this computer knows its key now and can seal values for it\n", d.Name)
+	e.printf("%s: this computer knows its key now and can seal values for it\n", contract.HardwareText(d.Name))
 	return nil
 }
 

@@ -342,6 +342,7 @@ const (
 	DockerAgainS           = 2
 	AptWaitS               = 900
 	AptAgainS              = 5
+	ServerJoinWaitS        = 30
 	InstallFollowS         = 1
 	InstallLockTries       = 10
 	SudoAgainS             = 60
@@ -353,6 +354,7 @@ const (
 	AddReplyMaxBytes       = 65536
 	AddLineMaxChars        = 1024
 	AddErrorsMaxBytes      = 4096
+	AddSignInSeenMs        = 20000
 	AddCallEndMs           = 2000
 
 	// Added by joining a computer (DECISIONS.md §72).
@@ -877,6 +879,7 @@ var Defaults = map[string]any{
 	"dockerAgainS":           int64(DockerAgainS),
 	"aptWaitS":               int64(AptWaitS),
 	"aptAgainS":              int64(AptAgainS),
+	"serverJoinWaitS":        int64(ServerJoinWaitS),
 	"installFollowS":         int64(InstallFollowS),
 	"installLockTries":       int64(InstallLockTries),
 	"sudoAgainS":             int64(SudoAgainS),
@@ -888,6 +891,7 @@ var Defaults = map[string]any{
 	"addReplyMaxBytes":       int64(AddReplyMaxBytes),
 	"addLineMaxChars":        int64(AddLineMaxChars),
 	"addErrorsMaxBytes":      int64(AddErrorsMaxBytes),
+	"addSignInSeenMs":        int64(AddSignInSeenMs),
 	"addCallEndMs":           int64(AddCallEndMs),
 
 	"joinDoorTtlMs":       int64(JoinDoorTtlMs),

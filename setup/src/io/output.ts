@@ -75,9 +75,9 @@ export function consoleOutput(stdout: NodeJS.WriteStream, stderr: NodeJS.WriteSt
     success,
     fail,
     block: (text) => print(plain(text).split("\n")),
-    raw(text) {
+    raw(text, screen = false) {
       last = undefined;
-      bottom.raw(plain(text).replaceAll("\n", lineEnd(stdout)));
+      bottom.raw(screen ? text : plain(text).replaceAll("\n", lineEnd(stdout)));
     },
     wait: (words) => waiting({ words, since: Date.now(), head: () => [] }),
     code(link, words, over): CodeWait {

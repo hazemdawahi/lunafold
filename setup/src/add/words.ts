@@ -20,19 +20,19 @@ export const OUTCOMES = {
     line: "This system is not a 64 bit x86 or ARM one. Put a 64 bit system on the server, or take another server.",
     next: "stop",
   },
-  busy: { line: "Another add is at work on this server. This one waits for it.", next: "wait" },
+  busy: { line: "A setup is still at work on this server. This one waits for it.", next: "wait" },
   other_hub: {
-    line: "This server belongs to another hub, {hub_there}. To move it to yours, run this on it first. It deletes the Lunafold there, with its files and sign-ins:",
+    line: "This server belongs to another hub, {hub_there}. To move it to yours, run this first. It deletes the Lunafold there, with its files and sign-ins:",
     command: "sudo docker stop -t 30 {container}; sudo docker rm {container}; sudo docker volume rm -f {volumes}; rm {dir}/machine.env {dir}/compose.yaml",
     next: "stop",
   },
   connected: { line: "Lunafold runs here and is connected to your hub.", next: "sign-in" },
   docker_impossible: {
-    line: "Docker cannot run on this server: it is a container itself, without the rights for it. Take a server with a Linux system of its own.",
+    line: "This server shares its system with others, so Docker cannot run on it. Take a server with a Linux system of its own.",
     next: "stop",
   },
   docker_snap: {
-    line: "Docker is here as a snap, which cannot read Lunafold's settings. Add the server again after this, which removes the snap with its containers and volumes:",
+    line: "Docker is here as a snap, which cannot read Lunafold's settings. Add the server again after this, which removes that Docker and everything in it:",
     command: "sudo snap remove docker",
     next: "stop",
   },
@@ -119,7 +119,8 @@ export const ENDS = {
   image_failed: { line: "The download of Lunafold stopped: {reason}. Add the server again to go on." },
   files_failed: { line: "Lunafold cannot write its settings to {dir}: {reason}. Repair that, then add the server again." },
   start_failed: { line: "Lunafold did not start: {reason}. This shows more:", command: "sudo docker logs --tail 20 {container}" },
-  refused: { line: "This server was not let in. Make a new line on your phone to try again." },
+  line_over: { line: "This line does not work any more. Your phone shows what is next." },
+  refused: { line: "This server was not let in. Your phone shows why." },
   expired: { line: "The hour of this line is over. Make a new one on your phone." },
 } satisfies Record<string, Row>;
 
@@ -135,6 +136,10 @@ export const STOPS = {
   hub_refused: { line: "Your hub did not take this server: {reason}." },
   server_there: { line: "Your hub has a server already, {server}, and takes one for now. Remove it on your phone to add this one." },
   key_lost: { line: "Your hub knows {server}, but this server lost its key. Remove {server} on your phone, then add it again." },
+  no_name: { line: "There is no server named {typed}. Check the name, then add the server again." },
+  no_reply: { line: "{typed} does not answer. Check that it is on and lets SSH in, then add it again." },
+  ssh_closed: { line: "{typed} is on, but SSH does not run there. When this works, add the server again:", command: "ssh {address}" },
+  not_let_in: { line: "{typed} does not let {user} in. When this works, add the server again:", command: "ssh {address}" },
   no_ssh: { line: "This computer cannot connect to {address}. When this works, add the server again:", command: "ssh {address}" },
   other_key: {
     line: "{address} shows another key than last time. If you made this server new, run this, then add it again:",
@@ -165,7 +170,7 @@ export const WAITS = {
   hub: "Asking your hub, a few seconds",
   connect: "Connecting to {name}, a few seconds",
   look: "Looking at {name}, a few seconds",
-  busy: "Waiting for the other add on {name}. This takes about 2 min",
+  busy: "Waiting for the setup on {name}. This takes about 2 min",
   docker_by_hand: "Waiting for Docker on {name}. This goes on by itself",
   prepare: "Preparing {name}, a few seconds",
   docker_install: "Setting up Docker on {name}. This takes about 1 min",
@@ -174,6 +179,7 @@ export const WAITS = {
   start: "Starting Lunafold on {name}, a few seconds",
   lost: "Reaching {name} again. The connection was lost",
   online: "Waiting for {name} in your hub. This takes about 1 min",
+  sign_in: "Waiting for your hub to see the sign-in, a few seconds",
 };
 
 /** Ctrl-C: what is so on the server at that moment. */

@@ -5,7 +5,7 @@
 - **Launching early 2027.** Until then `npx lunafold` only prints a notice and sets nothing up, so don't tell a person to run the commands of these pages yet: only [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md), built from source, describes what runs now.
 - **Three commands.** `npx lunafold init` sets up this computer, `npx lunafold join my-workspace` adds another computer by the workspace's name, and `npx lunafold add user@server` connects any server.
 - **Start here.** To help a person use Lunafold, read [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md) first: the commands, how to check a setup, and what an agent must never do. Every page is also plain Markdown at its address plus `.md`.
-- **Names.** A "computer" is a machine you work at, a "server" is a Linux machine with Docker that you connected, and a "machine" is either. The "hub" runs in the developer's own Cloudflare account. A "workspace" is the linked folder with its projects, settings and conversations. A "project" is a git repository, or a folder where a session ran, inside the workspace. A "session" is one conversation with an agent. A "job" is work that goes on without the agent, such as a test run or a training.
+- **Names.** A "computer" is a machine you work at, a "server" is a Linux machine that you connected, and a "machine" is either. The "hub" runs in the developer's own Cloudflare account. A "workspace" is the linked folder with its projects, settings and conversations. A "project" is a git repository, or a folder where a session ran, inside the workspace. A "session" is one conversation with an agent. A "job" is work that goes on without the agent, such as a test run or a training.
 
 Every page of the Lunafold docs follows, one after another. Each page starts with its title and its address. The list of the pages, one line each, is https://lunafold-snowy.vercel.app/llms.txt
 
@@ -282,8 +282,8 @@ Stop and Start, own copies for parallel sessions, and projects that get ready by
 
 - **Your computer:** macOS 13 or later, or Linux, with Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later.
 - **Cloudflare:** an account. Setup opens the page to turn on R2, which can need a card. R2 bills past 10 GB.
-- **A server, if you want one:** Linux, Docker your SSH user can run (or `sudo` with no password), an Anthropic API key.
-  No Claude plan, GPU, Auto mode or Bypass permissions there yet. It's untested with your build and on any real server.
+- **A server, if you want one:** Linux, an SSH user who can use `sudo`, and an Anthropic API key. No Claude plan, GPU,
+  Auto mode or Bypass permissions there yet. It's untested with your build and on any real server.
 
 ## Build and set up
 
@@ -298,15 +298,15 @@ npm run build && npm run package-assets && cd ..
 ```
 
 Keep this folder: repair and removal run from it. Sync a folder such as `~/dev/my-app`, not your home folder or iCloud
-Drive. For a server, add `--own-host user@host --image <ref>` now: you can't add one later.
+Drive. You can't change it later, but a server can come at any time:
 
 ```sh
 node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app
 ```
 
 - `<ref>` is the older server image: `image.reference` in `release-digests.json`, from the newest GitHub release.
-- No SSH to the server? Use `--own-one-liner` instead of `--own-host user@host`, and follow the steps it prints.
-- For the server's sign-in, paste an Anthropic API key, or later run `lunafold agent auth set --ssh user@host --now`.
+- Add a server with `node setup/dist/cli.js add user@server --dev "$PWD" --image <ref> --key`. It asks for the API key.
+- No SSH to it? Add `--own-one-liner --image <ref>` to the first command, and follow the steps it prints.
 - Scan the QR code with your phone. If setup stops, run its command again. It goes on from there.
 - Another computer? Build Lunafold there too, then run `node setup/dist/cli.js join --dev "$PWD"`. Your files and
   conversations come along. Your Claude settings don't yet, and nobody has tried it on two real computers.
@@ -479,17 +479,17 @@ first. An agent there uses the computer's own graphics card, without any setup.
 
 ## A server
 
-Any Linux machine with Docker works, at any provider or at home, on x86 or ARM. On your computer, run
-`npx lunafold add user@server`. It uses your SSH keys, and also adds a Mac that you reach over SSH, such as a rented one.
+Any Linux server works, at any provider or at home, on x86 or ARM. On your computer, run `npx lunafold add user@server`.
+It goes over SSH, with your key or a password. It also adds a Mac that you reach over SSH, such as a rented one.
 
-No SSH? Run the line that your phone shows on the server, or use it as the startup script of a new one. Your phone then
-asks you to compare one word, so that only your server gets in.
+No SSH? Paste the line that your phone shows into the server's console, or use it as the startup script of a new one.
+Your phone then asks you to compare one word, so that only your server gets in.
 
 - **Your agent there** signs in itself. Claude uses your Claude plan: once the server is ready, its own sign-in opens in
-  your terminal. Open its link, sign in, and paste the code. Prefer an API key? Paste that when Lunafold asks. After a
+  your terminal. Open its link, sign in, and paste the code. Prefer an API key? Add `--key` to the command. After a
   startup script, or when your phone says that the sign-in ends, run `lunafold agent login claude --on user@server`.
-- **Docker:** the user you connect as must be able to run it, or to use `sudo` without a password. On Debian and
-  Ubuntu, Lunafold offers to install it.
+- **Docker:** on Ubuntu and Debian, Lunafold installs it after one yes. Elsewhere it shows you how, and goes on once
+  Docker runs. Connect as root, or as a user who can use `sudo`.
 - **A GPU?** A card that already works there is used as it is, AMD too. On Ubuntu 22.04, 24.04 and 26.04, Lunafold sets
   up an NVIDIA card from the RTX 20 series on, driver included. Elsewhere, install NVIDIA's driver and Container Toolkit
   first. RunPod pods don't work.
@@ -1033,7 +1033,7 @@ Most days you need two commands: `lunafold claude` to start Claude, and `lunafol
 | Command | What it does |
 | --- | --- |
 | `npx lunafold join my-workspace` | Adds another computer, by your workspace's name. Your phone shows the whole line |
-| `npx lunafold add user@server` | Adds a server over SSH, with your SSH keys |
+| `npx lunafold add user@server` | Adds a server over SSH. Did it stop half way? Run it again, and it goes on |
 | `lunafold machines` | Lists your machines with their CPU, memory, disk, GPU and state |
 | `lunafold machine` | Your server's state, its Claude Code version and today's API cost |
 | `lunafold stop <name>`, `lunafold start <name>` | Powers a server off, and starts it again |

@@ -93,7 +93,7 @@ and no Lunafold account.
 
 | Your computers | ⇄ Your Cloudflare account ⇄ | Your servers |
 | :---: | :---: | :---: |
-| Mac, Linux, Windows | Free plan, no card | Any Linux with Docker |
+| Mac, Linux, Windows | Free plan, no card | Any Linux, x86 or ARM |
 
 ## How it's tested
 
@@ -109,7 +109,7 @@ These tests use a stand-in for the agent, not the real Claude.
 
 A Mac, a Linux PC or a Windows PC with Node.js 22.19 or later, and a free Cloudflare account. And an agent you use
 already: [Claude Code, Codex, OpenCode or Antigravity CLI](https://lunafold-snowy.vercel.app/docs/agents). A server
-needs Linux and Docker. On Debian and Ubuntu, Lunafold offers to install Docker. Setup finds your projects by itself and
+needs Linux. On Ubuntu and Debian, Lunafold installs Docker there after one yes. Setup finds your projects by itself and
 asks for no card. [All steps](https://lunafold-snowy.vercel.app/docs/setup).
 </details>
 <details><summary><b>Which GPUs work?</b></summary>

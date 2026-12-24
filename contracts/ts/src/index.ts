@@ -333,6 +333,7 @@ export const DEFAULTS = {
   dockerAgainS: 2,
   aptWaitS: 900,
   aptAgainS: 5,
+  serverJoinWaitS: 30,
   installFollowS: 1,
   installLockTries: 10,
   sudoAgainS: 60,
@@ -344,6 +345,7 @@ export const DEFAULTS = {
   addReplyMaxBytes: 65536,
   addLineMaxChars: 1024,
   addErrorsMaxBytes: 4096,
+  addSignInSeenMs: 20000,
   addCallEndMs: 2000,
   joinDoorTtlMs: 600000,
   joinDoorMaxTries: 5,
@@ -3161,6 +3163,8 @@ export interface Device {
   diskFreeBytes?: Bytes;
   /** The computer that let this server in, also after that computer was removed (auth.md §3.1); absent for any other device. */
   addedBy?: DeviceId;
+  /** How this server came in; absent for any other device. */
+  addedVia?: AddVia;
 }
 export interface DevicesResponse {
   devices: Device[];
@@ -3221,6 +3225,10 @@ export interface EnrollWaitingResponse {
   /** When the code ends. */
   expiresAt: TimestampMs;
 }
+/** `POST /v1/enroll/check`: whether this code would let a server in now; asking changes nothing (auth.md §3.1). */
+export interface EnrollCheckRequest {
+  code: EnrollmentCode;
+}
 /** The owner's answer to the question that names the word (auth.md §3.1). */
 export interface AnswerAddRequest {
   yes: boolean;
@@ -3237,6 +3245,8 @@ export interface ServerAdd {
   address?: string;
   /** The computer that adds it; absent for a line of the web app. */
   by?: DeviceId;
+  /** The server among the devices, from when it was let in until its first `hello`. */
+  deviceId?: DeviceId;
   /** There while the state is `asks`. */
   word?: string;
   createdAt: TimestampMs;
@@ -3249,8 +3259,8 @@ export interface AddHubAnswer {
   hub: string;
   /** `DeploymentStatus.connects` as it came. */
   connects: string[];
-  /** The server that the hub has; absent when it has none. */
-  server?: { deviceId: DeviceId; name: DeviceName; state: MachineState };
+  /** The server that the hub has; absent when it has none. `signedIn`: the agents of which the hub knows that they are signed in there. */
+  server?: { deviceId: DeviceId; name: DeviceName; state: MachineState; signedIn?: AgentKind[] };
 }
 /** What `lunafold add --hub` and `--code` answer when they cannot (machine.md §6.7); it never crosses the network. */
 export interface AddFailure {

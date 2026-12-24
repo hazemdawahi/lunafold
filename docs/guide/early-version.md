@@ -6,8 +6,8 @@ Stop and Start, own copies for parallel sessions, and projects that get ready by
 
 - **Your computer:** macOS 13 or later, or Linux, with Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later.
 - **Cloudflare:** an account. Setup opens the page to turn on R2, which can need a card. R2 bills past 10 GB.
-- **A server, if you want one:** Linux, Docker your SSH user can run (or `sudo` with no password), an Anthropic API key.
-  No Claude plan, GPU, Auto mode or Bypass permissions there yet. It's untested with your build and on any real server.
+- **A server, if you want one:** Linux, an SSH user who can use `sudo`, and an Anthropic API key. No Claude plan, GPU,
+  Auto mode or Bypass permissions there yet. It's untested with your build and on any real server.
 
 ## Build and set up
 
@@ -22,15 +22,15 @@ npm run build && npm run package-assets && cd ..
 ```
 
 Keep this folder: repair and removal run from it. Sync a folder such as `~/dev/my-app`, not your home folder or iCloud
-Drive. For a server, add `--own-host user@host --image <ref>` now: you can't add one later.
+Drive. You can't change it later, but a server can come at any time:
 
 ```sh
 node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app
 ```
 
 - `<ref>` is the older server image: `image.reference` in `release-digests.json`, from the newest GitHub release.
-- No SSH to the server? Use `--own-one-liner` instead of `--own-host user@host`, and follow the steps it prints.
-- For the server's sign-in, paste an Anthropic API key, or later run `lunafold agent auth set --ssh user@host --now`.
+- Add a server with `node setup/dist/cli.js add user@server --dev "$PWD" --image <ref> --key`. It asks for the API key.
+- No SSH to it? Add `--own-one-liner --image <ref>` to the first command, and follow the steps it prints.
 - Scan the QR code with your phone. If setup stops, run its command again. It goes on from there.
 - Another computer? Build Lunafold there too, then run `node setup/dist/cli.js join --dev "$PWD"`. Your files and
   conversations come along. Your Claude settings don't yet, and nobody has tried it on two real computers.

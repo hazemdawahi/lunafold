@@ -28,10 +28,18 @@ const ALWAYS = [
 /** Below this a socket's path fits into the system's own field for it; ssh adds 17 characters while it makes the socket. */
 const socketMax = (platform: string): number => (platform === "darwin" ? 103 : 107) - 17;
 
-export type Opened = "open" | "no_ssh" | "other_key";
+/** Why there is no connection, by what ssh said of it, in this order. */
+const WHY = [
+  ["no_name", /Could not resolve hostname/],
+  ["ssh_closed", /Connection refused/],
+  ["no_reply", /timed out|No route to host|Network is unreachable|Host is down/],
+  ["not_let_in", /Permission denied|Too many authentication failures/],
+] as const;
+export type Opened = "open" | "no_ssh" | "other_key" | (typeof WHY)[number][0];
 export interface Target {
-  /** The host that ssh's configuration names for the address. */
+  /** The host and the user that ssh's configuration names for the address. */
   host: string;
+  user: string;
   /** What the server's key is saved under: `[host]:port` for another port than 22. */
   known: string;
 }
@@ -39,6 +47,8 @@ export interface Target {
 /** `heard` gets what ssh itself said, call by call. */
 export function connection(io: AddIo, address: string, heard: (errors: string) => void) {
   let socket: string | null = null;
+  /** Another host stands in between, and what ssh says can be about that one. */
+  let jumps = false;
   /** A new server's key is saved without a question, but not where the owner's own configuration forbids it. */
   let newKeys = ["-o", "StrictHostKeyChecking=accept-new"];
   const shared = (path: string): string[] => ["-o", `ControlPath="${path.replaceAll("%", "%%")}"`];
@@ -53,6 +63,9 @@ export function connection(io: AddIo, address: string, heard: (errors: string) =
   }
 
   return {
+    /** Where the connection is shared, for another program of this add; null: each call has its own. */
+    socket: (): string | null => socket,
+
     async target(): Promise<Target> {
       const said = new Map<string, string>();
       let text = "";
@@ -62,7 +75,8 @@ export function connection(io: AddIo, address: string, heard: (errors: string) =
       const host = said.get("hostname") || hostOf(address);
       const port = said.get("port") ?? "22";
       if (said.get("stricthostkeychecking") === "true") newKeys = [];
-      return { host, known: said.get("hostkeyalias") || (port === "22" ? host : `[${host}]:${port}`) };
+      jumps = ["proxyjump", "proxycommand"].some((key) => (said.get(key) ?? "none") !== "none");
+      return { host, user: said.get("user") || "you", known: said.get("hostkeyalias") || (port === "22" ? host : `[${host}]:${port}`) };
     },
 
     /**
@@ -85,7 +99,8 @@ export function connection(io: AddIo, address: string, heard: (errors: string) =
       // A key that the owner does not let in unknown is no other one than last time.
       const unknown = end.errors.includes("host key is known for");
       if (!unknown && /IDENTIFICATION HAS CHANGED|Host key verification failed/.test(end.errors)) return "other_key";
-      return end.status === null || end.status === 255 ? "no_ssh" : "open";
+      if (end.status !== null && end.status !== 255) return "open";
+      return (jumps ? undefined : WHY.find(([, says]) => says.test(end.errors))?.[0]) ?? "no_ssh";
     },
 
     call: (command: string, how: Omit<SshCall, "args">): Promise<SshEnd> => call(command, how),

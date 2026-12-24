@@ -338,6 +338,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
     app.devices.save(d);
     app.notify.close(`asleep:${d.deviceId}`);
     app.notify.back(d.deviceId, at);
+    if (d.kind === "machine") app.adds.hello(at);
     if (isTheMachine(app, d)) app.machine.onRunnerHello(at);
     info.welcomed = true;
     info.instanceId = instanceId;

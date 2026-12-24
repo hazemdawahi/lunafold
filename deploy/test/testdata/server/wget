@@ -5,9 +5,15 @@ if [ "$1" = -qO ]; then
   cat "$SERVER/download" > "$2"
   exit
 fi
-for url; do :; done
+body='' type=''
+for url; do case $url in --post-file=*) body=${url#*=} ;; --header=*) type=${url#*=} ;; esac; done
 host=${url#*://}
 state "net/${url%%://*}-${host%%/*}"
+if [ -n "$body" ]; then
+  echo "$url $(cat "$body")" >> "$SERVER.asked"
+  state net/line
+  [ "$type" = Content-Type:application/json ] || text=415
+fi
 echo "Connecting to ${host%%/*} (192.0.2.7:443)" >&2
 if [ -z "$text" ]; then
   echo "wget: can't connect to remote host (192.0.2.7): Connection refused" >&2

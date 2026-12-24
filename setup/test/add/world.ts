@@ -2,7 +2,13 @@
 // installed lunafold, and a screen that keeps what it was told, to be drawn at any width.
 import type { AddOptions } from "../../src/add/args.ts";
 import type { AddFailure, AddHubAnswer, AddIo, LineKind, ServerRecord, SshCall, SshEnd } from "../../src/add/io.ts";
+import { DEFAULTS } from "../../src/add/io.ts";
+import { screenOf } from "../../src/add/main.ts";
 import { run } from "../../src/add/run.ts";
+import { consoleOutput } from "../../src/io/output.ts";
+import type { Prompter } from "../../src/io/types.ts";
+import { lay, lookOf } from "../../src/ui/look.ts";
+import { vi } from "vitest";
 
 export const HUB = "https://lunafold-k3x9q2.sam.workers.dev";
 export const IMAGE = `ghcr.io/hazemdawahi/lunafold-machine:0.2.0@sha256:${"9c1f0a7d".repeat(8)}`;
@@ -45,16 +51,27 @@ const HEALTHY: Facts = {
 };
 const KEYS = "check os arch system family hostname cpus memory_mb disk_free_mb root docker hub registry clock_off_s image container files volumes version hub_there who device busy notes outcome end".split(" ");
 
+/** What ssh says where it does not get in. */
+const NO_WAY = {
+  nameless: "ssh: Could not resolve hostname build-box: nodename nor servname provided, or not known\r\n",
+  off: "ssh: connect to host 203.0.113.7 port 22: Operation timed out\r\n",
+  shut: "ssh: connect to host 203.0.113.7 port 22: Connection refused\r\n",
+  foreign: "sam@203.0.113.7: Permission denied (publickey).\r\n",
+  odd: "kex_exchange_identification: Connection closed by remote host\r\n",
+  changed: "@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\r\nHost key verification failed.\r\n",
+};
+
 interface JobLine {
   at: number;
-  text: string;
+  /** A function: what is so once the time has come. */
+  text: string | (() => string);
   effect?: () => void;
 }
 
 export class Server {
   facts: Facts = { ...HEALTHY };
-  /** How ssh gets in: with a key, with a password that somebody types, not at all, or with another key than last time. */
-  door: "key" | "password" | "shut" | "changed" = "key";
+  /** How ssh gets in: with a key, with a password that somebody types, or not at all, for one of these reasons. */
+  door: "key" | "password" | keyof typeof NO_WAY = "key";
   /** Answers instead of install.sh. */
   says: ((what: "look" | "install") => string | null) | null = null;
   /** What it takes and never answers. */
@@ -73,6 +90,12 @@ export class Server {
   job: JobLine[] | null = null;
   /** The settings that an install brought. */
   settings: Record<string, string> = {};
+  /** The id that its volume has; null: the hub does not take it any more. Not set: it is the hub's server. */
+  id: string | null | undefined;
+  /** An image from before: it runs, and never says who it is. */
+  mute = false;
+  /** The sign-ins that its volume has, and since when. */
+  signedIn: { agent: string; at: number }[] = [];
 
   readonly #world: World;
   constructor(world: World) {
@@ -108,7 +131,7 @@ export class Server {
     const busy = this.job !== null ? "yes" : "no";
     // Where sudo asks for a password, Docker tells a look nothing.
     const blind = { image: "unknown", container: "unknown", volumes: "unknown", version: "", who: "", device: "" };
-    const seen: Facts = { ...this.facts, ...(this.facts.docker === "refused" && blind) };
+    const seen: Facts = { ...this.facts, ...(this.facts.docker === "refused" && blind), ...(this.mute && { who: "", device: "" }) };
     const all: Facts = { check: "1", busy, ...seen, outcome: this.outcome(seen), end: "1" };
     return KEYS.map((key) => `${key}=${all[key] ?? ""}\n`).join("");
   }
@@ -124,12 +147,15 @@ export class Server {
     if (outcome === "connected" && same) return [{ at: 0, text: `step=look\n${device}outcome=connected\n` }];
     if (outcome.startsWith("docker_") && outcome !== "docker_password" && !docker) return [{ at: 0, text: `outcome=${outcome}\n` }];
     const f = this.facts;
+    // The end of an install that started Lunafold, or found it started.
+    const told = () => (this.mute ? "who=\ndevice=\n" : `who=${f.who ?? ""}\ndevice=${f.device ?? ""}\n`);
     if (f.container === "running" && same) {
       // It runs with these settings already, so it is left alone.
-      return [device, "step=image\n", "step=files\n", "step=start\n", "outcome=done\n"].map((text) => ({ at: 0, text }));
+      return [device, "step=image\n", "step=files\n", "step=start\n", told, "outcome=done\n"].map((text) => ({ at: 0, text }));
     }
     this.started++;
     this.settings = all;
+    if (f.device) this.id = f.device;
     const lines: JobLine[] = [];
     let at = this.#world.clock.time;
     const tell = (text: string, took = 0, effect?: () => void) => lines.push({ at: (at += took), text, effect });
@@ -157,10 +183,15 @@ export class Server {
       step("image", 38_000, "0.2.0: Pull complete", () => void (f.image = "yes")) &&
       step("files", 0, "", () => void Object.assign(f, { files: "yes", hub_there: HUB.slice(8) })) &&
       step("start", 2_000, "Container lunafold-machine  Started", () => {
-        Object.assign(f, { container: "running", volumes: "yes", who: "connecting" });
+        Object.assign(f, { container: "running", volumes: "yes", who: "connecting", device: "" });
         this.#world.hub.started(this.settings.LUNAFOLD_ENROLL_CODE);
       });
-    if (done) tell("outcome=done\n");
+    if (done) {
+      const { hub } = this.#world;
+      tell("", Math.min(hub.takes, DEFAULTS.serverJoinWaitS * 1000), () => hub.settle());
+      lines.push({ at, text: told });
+      tell("outcome=done\n");
+    }
     return lines;
   }
 }
@@ -179,6 +210,10 @@ export class Hub {
   names: string | null = null;
   /** How many of the next codes somebody else ends before their server is there. */
   ends = 0;
+  /** How long it takes until it hears of a sign-in. */
+  hears = 2_000;
+  /** The adds that a computer ended. */
+  stopped: string[] = [];
   #used = new Set<string>();
   #ready: { at: number; code: string | undefined } | null = null;
 
@@ -192,16 +227,22 @@ export class Hub {
     this.#ready = { at: this.#world.clock.time + this.takes, code };
   }
   settle(): void {
-    const { facts } = this.#world.server;
+    const there = this.#world.server;
+    const { facts } = there;
     if (this.#ready === null || this.#world.clock.time < this.#ready.at) return;
     const { code } = this.#ready;
     this.#ready = null;
+    const id = there.id === undefined ? this.server?.deviceId : there.id;
     if (code !== undefined && !this.#used.has(code)) {
       this.#used.add(code);
       if (this.ends-- > 0 || (this.server !== undefined && this.connects === null)) return void (facts.who = "refused");
       this.server = { deviceId: `dev_${this.#used.size}`, name: this.names ?? this.codes.at(-1)?.name ?? "", state: "ready" };
       this.connects = null;
-    } else if (this.server !== undefined) this.server.state = "ready";
+      there.id = this.server.deviceId;
+    } else if (this.server !== undefined) {
+      if (id !== this.server.deviceId) return void Object.assign(facts, { who: "refused", device: id ?? "" });
+      this.server.state = "ready";
+    }
     if (this.server !== undefined) Object.assign(facts, { who: "connected", device: this.server.deviceId });
   }
   status(): AddHubAnswer | AddFailure {
@@ -210,7 +251,10 @@ export class Hub {
     this.asked++;
     const failure = this.failures.shift();
     if (failure) return failure;
-    return { hub: HUB, connects: this.connects ?? (this.server === undefined ? ["server", "line"] : []), ...(this.server && { server: { ...this.server } }) };
+    const { signedIn, settings } = this.#world.server;
+    const agents = signedIn.filter(({ at }) => at + this.hears <= this.#world.clock.time).map(({ agent }) => agent);
+    const server = this.server && { ...this.server, signedIn: settings.ANTHROPIC_API_KEY ? ["claude"] : agents };
+    return { hub: HUB, connects: this.connects ?? (this.server === undefined ? ["server", "line"] : []), ...(server && { server }) };
   }
   code(name: string, address: string) {
     this.#world.server.settle();
@@ -244,6 +288,8 @@ export class World {
   /** How each sign-in ends. */
   signIns: boolean[] = [];
   logins: string[] = [];
+  /** The socket that each sign-in was given. */
+  loginSockets: (string | null)[] = [];
   /** Every call of ssh, as it was made. */
   readonly calls: SshCall[] = [];
   /** What was asked of the outside, in this order. */
@@ -291,13 +337,13 @@ export class World {
         await this.#next("code");
         return hub.code(name, address);
       },
-      login: async (agent, address) => {
+      login: async (agent, address, socket) => {
         this.logins.push(`${agent} ${address}`);
+        this.loginSockets.push(socket);
         this.events.push({ kind: "raw", text: "    (the agent's own sign-in)\n" });
-        if (await this.#next("login")) return false;
-        clock.time += 30_000;
-        return this.signIns.shift() ?? true;
+        return this.#login(agent);
       },
+      stopped: async (addId) => void this.hub.stopped.push(addId),
       record: {
         read: async () => structuredClone(this.record),
         write: async (r) => {
@@ -352,11 +398,11 @@ export class World {
     const quiet = args.includes("BatchMode=yes");
     if (!this.shared) {
       clock.time += 800;
-      if (server.away > 0 || server.door === "shut") {
+      if (server.away > 0) {
         server.away--;
-        return { status: 255, errors: "ssh: connect to host 203.0.113.7 port 22: Connection refused\r\n" };
+        return { status: 255, errors: NO_WAY.shut };
       }
-      if (server.door === "changed") return { status: 255, errors: "@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\r\nHost key verification failed.\r\n" };
+      if (server.door !== "key" && server.door !== "password") return { status: 255, errors: NO_WAY[server.door] };
       if (server.door === "password") {
         if (quiet || !terminal) return { status: 255, errors: "sam@203.0.113.7: Permission denied (publickey,password).\r\n" };
         clock.time += 6_000;
@@ -416,9 +462,25 @@ export class World {
         cut();
         return { status: 255, errors: "" };
       }
-      if (onOutput?.(terminal ? line.text.replace("\n", "\r\n") : line.text) === true) break;
+      const text = typeof line.text === "string" ? line.text : line.text();
+      if (onOutput?.(terminal ? text.replaceAll("\n", "\r\n") : text) === true) break;
     }
-    return { status: 0, errors: "" };
+    // The sign-in that the call asked for opens in it, once the server is in the hub, and its end is the end of the call.
+    const agent = /--sign-in ([a-z]+)/.exec(command)?.[1];
+    if (agent === undefined || server.facts.who !== "connected" || onOutput?.(`sign_in=${agent}\r\n`) === true) return { status: 0, errors: "" };
+    this.logins.push(`${agent} in the install`);
+    onOutput?.("    (the agent's own sign-in)\r\n");
+    const works = await this.#login(agent);
+    return this.stop.signal.aborted ? ended : { status: works ? 0 : 1, errors: "" };
+  }
+
+  /** An agent's own sign-in, with a person at it. */
+  async #login(agent: string): Promise<boolean> {
+    if (await this.#next("login")) return false;
+    this.clock.time += 30_000;
+    const works = this.signIns.shift() ?? true;
+    if (works) this.server.signedIn.push({ agent, at: this.clock.time });
+    return works;
   }
 
   /** One run of the command. A second one on the same world is a second run on the same server. */
@@ -442,49 +504,30 @@ export class World {
   text(): string {
     return this.events.map((e) => `${e.text}${e.answer ?? ""}`).join("\n");
   }
-  /** The screen as setup draws it: a margin, a mark, at most 64 columns, and no command broken. Waits go again on a terminal. */
+  /** The screen as setup draws it. Waits go again on a terminal. */
   drawn(columns: number): string {
     return draw(this.events, columns);
   }
 }
 
-const MARKS: Partial<Record<Event["kind"], string>> = { done: "✓", note: "!", stop: "×", wait: "⠋", full: "○ ●", almost: "○ ◕" };
-
-function wrap(text: string, width: number): string[] {
-  const lines: string[] = [];
-  for (const word of text.split(" ")) {
-    const line = lines.at(-1);
-    if (line === undefined || line.length + 1 + word.length > width) lines.push(word);
-    else lines[lines.length - 1] = `${line} ${word}`;
-  }
-  return lines;
-}
-
-/** In a small window a wait loses its last sentence, then its last letters. */
-function short(words: string, width: number): string {
-  const sentences = words.split(/(?<=\.) /);
-  while (sentences.length > 1 && sentences.join(" ").length > width) sentences.pop();
-  return sentences.join(" ").slice(0, width);
-}
-
+/** The events on setup's own screen, in a window without color. There a wait is a line, and a command stands in backticks. */
 function draw(events: readonly Event[], columns: number): string {
-  let out = "";
-  let last = false;
-  const print = (line: string) => (out += `${line.trimEnd()}\n`);
+  vi.stubEnv("NO_COLOR", "1").stubEnv("TERM", "xterm").stubEnv("LC_ALL", "en_US.UTF-8");
+  let drawn = "";
+  const stream = { isTTY: true, columns, rows: 24, on: () => stream, write: (s: string) => ((drawn += s), true) } as unknown as NodeJS.WriteStream;
+  /** A question as io/prompt.ts shows it, with what was typed. */
+  const asked = (answer = "") => async (question: string) => {
+    stream.write(`${lay(lookOf(stream), `${question}:`).join("\n")} ${answer}\n`);
+    return "";
+  };
+  const out = consoleOutput(stream, stream, { verbose: true });
   for (const { kind, text, answer } of events) {
-    const mark = MARKS[kind];
-    const pad = mark === undefined ? (last || kind === "step" ? 2 : 4) : mark.length + 3;
-    const width = Math.min(columns - 4, 64) - (pad - 2);
-    if (kind === "raw") out += text.replaceAll("\r", "");
-    else if (kind === "command") print(`${" ".repeat(pad)}${text}`);
-    else if (kind === "wait") print(`  ${mark} ${short(text, columns - 5)}`);
-    else if (kind === "program") print(`    server: ${text}`);
-    else {
-      last ||= kind === "full" || kind === "almost";
-      if (kind === "step" || kind === "full" || kind === "almost") print("");
-      const words = kind === "full" ? `Full moon: ${text}` : kind === "almost" ? `Almost full: ${text}` : answer === undefined ? text : `${text} ${answer}`;
-      wrap(words, width).forEach((line, i) => print(i === 0 && mark !== undefined ? `  ${mark} ${line}` : `${" ".repeat(pad)}${line}`));
-    }
+    const screen = screenOf({ out, prompt: { interactive: true, text: asked(answer), secret: asked(answer) } as unknown as Prompter }, new AbortController());
+    if (kind === "ask") void screen.ask(text);
+    else if (kind === "wait") screen.wait(text);
+    else if (kind === "raw") screen.raw(text);
+    else screen.line(kind, text);
   }
-  return out;
+  vi.unstubAllEnvs();
+  return drawn.replaceAll("\r", "");
 }

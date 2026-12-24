@@ -1,4 +1,5 @@
-import type { SessionSummary } from "../../contract.ts";
+import type { ServerAdd, SessionSummary } from "../../contract.ts";
+import { getsReady, stoppedOnItsWay } from "../../state/adds.ts";
 import { machineOf, works, type Machine } from "../../state/machines.ts";
 import { sessionTitle } from "../../state/sessions.ts";
 import { sessionChip } from "../../state/sessionWords.ts";
@@ -50,6 +51,17 @@ export function countedByMachine(sessions: readonly SessionSummary[], machines: 
 }
 
 const QUIET: Omit<Now, "text"> = { needs: null, making: false, away: false, asleep: false, failed: false };
+
+const ADD_NOW: Record<ServerAdd["state"], Now> = {
+  waiting: { ...QUIET, text: "Getting ready", making: true },
+  asks: { ...QUIET, text: "Waits for your answer" },
+  stopped: { ...QUIET, text: "Stopped before it was ready", away: true },
+};
+/** The same line for a new server that is not there yet. A state of a newer hub reads as on its way. */
+export const addNow = (a: ServerAdd): Now => ADD_NOW[a.state] ?? ADD_NOW.waiting;
+/** The add of a server that the hub has let in and not heard from yet: it gets ready, or stopped on its way. */
+export const addOf = (m: Machine, adds: readonly ServerAdd[]): ServerAdd | undefined =>
+  m.device !== null && m.since === null ? adds.find((a) => a.deviceId === m.device!.deviceId && (getsReady(a) || stoppedOnItsWay(a))) : undefined;
 
 /** `counted` is what its line counts (countedByMachine). `locale` is for the tests; the page uses the browser's. */
 export function nowOf(m: Machine, counted: readonly SessionSummary[], now: number, locale?: string): Now {

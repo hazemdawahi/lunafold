@@ -4227,9 +4227,9 @@ the new fields.
 Inputs: `apt-get -s` in containers of Ubuntu 22.04, 24.04 and 26.04 and of Debian 12 and 13, on amd64 and arm64; dry
 runs of the package managers of Fedora 45, Amazon Linux 2023, AlmaLinux 9 and 10, openSUSE Leap 16.0 and Tumbleweed,
 Arch and Alpine 3.25; sudo 1.9.9 to 1.9.17 and sudo-rs 0.2.13 in containers; what DNS says of ghcr.io,
-raw.githubusercontent.com and workers.dev; the pages named below, read on the same day; this repository's code. The
-section adds contracts, and parts that nothing calls yet: the routes, the runner, the command lines and the web app
-follow. Not seen here: a real server with AppArmor or SELinux, and one with an IPv6 address alone.
+raw.githubusercontent.com and workers.dev; the pages named below, read on the same day; this repository's code. D-625 to
+D-629 made the parts, and D-630 to D-634 join them and switch them on. Not seen here: a real server with AppArmor or
+SELinux, and one with an IPv6 address alone.
 
 - **D-625 An add looks first, does what the look says is missing, and saves no progress.** `install.sh --check` prints
   facts and one outcome, by two tables that the script, setup and their tests share. The same command, run again, looks
@@ -4295,7 +4295,62 @@ follow. Not seen here: a real server with AppArmor or SELinux, and one with an I
   and takes it away with one tap. If it is quicker than the owner's own add, that add says that the hub has another
   server. A new token for a server that exists still needs the admin token and the yes on the phone. Cost: a server that
   such a program added is seen in the list and not stopped before. No phone rings for it, and its warning can be pushed
-  out by others, since the router keeps 50. Not switched on. Source: auth.md §3.1, §12; machine.md §6.7; state.md §14.
+  out by others, since the router keeps 50. Source: auth.md §3.1, §12; machine.md §6.7; state.md §14.
+- **D-630 Three kinds of code, and the one for a new server never takes another's place.** An admin's code gives the
+  server that is there a new token, a copied server's code makes a device beside the first one (D-403), and a code with
+  `for: "new"` makes a device only while there is no server. The router looks for an admin's code first, then for an
+  add. An admin's code that moves a server to another token ends the add that this server came with, and the first
+  `hello` of any server ends them all. The owner's yes to a line keeps the place for the server that he meant, and a
+  server that was let in and never says `hello` loses its place and its token, both after `addQuietMs`. install.sh asks
+  whether a line still counts before it changes anything. Why: a computer may make the third kind without the owner's
+  yes, so it must not be able to push out a server that works, nor be quicker than the one that he has just let in. An
+  add whose claim could still ask would take the token back from the server that the admin's code was for. A token
+  reads the files without a `hello`, so a server that keeps silent would hold the one place and read on. And a line
+  that is over, or that another server used first, would leave Docker and a container on a server that nobody lets in.
+  Cost: to put a new server in the place of one that is lost, the owner removes the old one first; a hub has one server
+  until it can have several, and a copied one is the only second; a server that needs longer than `addQuietMs` for its
+  first `hello` has to be added again; a pasted line asks the hub once more. Source: auth.md §3, §3.1; machine.md §6.6;
+  router/src/control/adds.ts.
+- **D-631 The kind `none` means none yet.** `LUNAFOLD_MACHINE_PROVIDER=none` with a server that was added counts as `own`
+  in the machine's state, in `MachineStatus.provider`, for sessions and for the machine routes, and as `none` again when
+  it is removed. Why: setup makes the hub before there is a server, and a variable of the Worker changes only with a
+  deploy, for which a phone and a second computer have no sign-in. Without this a session on the new server would wait
+  for a server that is there. Cost: the variable alone no longer says whether there is a server; the router has to ask
+  its list of devices. Source: machine.md §4; config.md §4.
+- **D-632 An add that is not finished shows on the phone, and its ring opens the question.** The list of adds is in the
+  status, and one that stopped has Try again: a new line, or the command for the computer that reaches the server. That
+  computer tells the hub when its command stopped and nothing is at work there, so the phone shows it at once. The push
+  of a server that asks leads to `/#/machines?connect=1`, the page with its word. The agreement stands above the line
+  on the phone, and the console asks nothing but the word. A server's page says how it came in (`Device.addedVia`).
+  Why: an add ends half way when a connection drops or a lid closes, and nobody would look for it at a terminal that is
+  gone; a ring that opened the first screen would leave the owner to look for a question that ends within the hour. Who
+  pastes the line has just read the agreement, so a second question in a slow console holds him up for nothing. And a
+  server without SSH needs another command for its sign-ins than one that a computer reaches. Cost: for an add over SSH
+  the phone can only show the command, since the hub cannot reach the server; one that ends with Ctrl-C or a lost
+  connection shows only after `addQuietMs`, since there the work can go on; one more address that a push may carry.
+  Source: auth.md §3.1; push.md §5; machine.md §6.6, §6.7.
+- **D-633 Adding a server is switched on, and a part that is older says one line.** The hub needs one update by `npx
+  lunafold init`, which brings the routes and the two variables of the line together. Until then `add` stops with
+  `hub_too_old` and that command, before it has reached the server. A computer whose Lunafold is older stops with
+  `old_program`. An older server image comes in over SSH without a claim, and cannot use a line. `init --own-host`
+  stays as it was, for a hub that is made with a server, and an `init` after an add knows the server that was added.
+  That the hub's server is this one only its id says: a server that cannot tell it gets an install without a code and
+  without a key, and then has to tell the id. The sign-ins use the add's SSH connection, and open for each agent that
+  the hub does not show as signed in there; where sudo asked for a password the first one opens in the install's own
+  call, so sudo asks once. Why: half an add is worse than none, and one command cures each case. The
+  hub's address in a server's settings proves nothing, since the look itself names the hub to the server: an add that
+  believed it would give an API key to the server of somebody else. And a note on the computer about a sign-in is wrong
+  as soon as the server was made new. Cost: an owner with an older hub runs `init` once more; a hub that was deployed
+  from a checkout is no release, so it offers the command and no line; where sudo asks for a password a look tells no
+  id, so each run there starts an install, which changes nothing, and a second agent's sign-in would ask once more.
+  Source: machine.md §6.1, §6.6, §6.7; files-api.md §14.1; ssh_config(5), `ControlPath`; sudoers(5), `timestamp_type`.
+- **D-634 A server that comes to another hub starts with an empty sync state.** The deployment in `welcome.json` is
+  compared with the one that came with the token. Where they differ, the runner deletes its state folder but its claim,
+  what `runner who` tells and the environment values, which know their deployment themselves. Why: the namespace of an
+  agent has the same name in every hub, so a position in the old hub's feed would skip what the new one has. `/data` is a
+  cache, and losing it costs a new sync. The owner's files and the agents' sign-ins are on other volumes and stay. Cost:
+  one full comparison of the files; a file that only that server had goes up to the new hub, as at every first start; a
+  state from before the name was in `welcome.json` is kept. Source: machine.md §1.2, §1.4; state.md §2.
 
 ## 64. Setup without questions (2026-12-23)
 

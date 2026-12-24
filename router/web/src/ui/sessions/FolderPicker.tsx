@@ -12,7 +12,8 @@ import { useSpaces } from "../hooks.ts";
 import { Button } from "../kit.tsx";
 import { SlowLine } from "../shared/Lines.tsx";
 import { SMALL } from "../shared/Page.tsx";
-import { PickGroup, PickMore, PickRow, PickWaiting } from "../shared/Pick.tsx";
+import { PickRow, PickWaiting } from "../shared/Pick.tsx";
+import { PickGroup, PickMore } from "../shared/PickParts.tsx";
 
 // Where a new session works: a project with one tap, or any folder inside a linked one, picked from its folders and
 // never typed. The list of projects is there at once; the folders are asked for one level at a time.

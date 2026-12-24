@@ -25,8 +25,11 @@ export interface Install {
   settings: string[];
   /** The owner agreed: install.sh may install or start Docker. */
   docker: boolean;
+  /** Where sudo asks for a password: the agent whose sign-in opens in the same call, since sudo knows only its terminal. */
+  signIn?: string;
 }
-const options = ({ image, docker }: Install): string => `--image ${quoted(image)} --env-stdin --report${docker ? " --install-docker" : ""}`;
+const options = ({ image, docker, signIn }: Install): string =>
+  `--image ${quoted(image)} --env-stdin --report${docker ? " --install-docker" : ""}${signIn === undefined ? "" : ` --sign-in ${quoted(signIn)}`}`;
 /** `printf` is a part of the shell, so the settings stand in no list of processes. */
 const print = ({ settings }: Install): string => `printf '%s\\n' ${settings.map(quoted).join(" ")}`;
 
@@ -136,14 +139,19 @@ export interface Report {
   program(text: string): void;
   /** Between `step=password` and the next step: what sudo asks, as it comes. */
   password(text: string): void;
+  /** The server is in the hub as `device`, and its sign-in opens in this call. false: not on this one. */
+  signIn(device: string): boolean;
+  /** What that sign-in shows, as it is: it has the terminal until the call ends. */
+  screen(text: string): void;
 }
 
-const OURS = ["step=", "device=", "reason=", "outcome="];
+const OURS = ["step=", "device=", "who=", "reason=", "outcome=", "sign_in="];
 
-/** Reads an install along. */
-export function reportReader(tell: Report, secrets: string[]) {
-  const said = { lines: 0, device: "", reason: "", end: undefined as End | undefined };
+/** Reads an install along. `opens`: a sign-in can follow its outcome. */
+export function reportReader(tell: Report, secrets: string[], opens = false) {
+  const said = { lines: 0, device: "", who: "", reason: "", end: undefined as End | undefined };
   let asks = false;
+  let screen = false;
   /** How much of the line that has not ended was passed on. */
   let passed = 0;
   const pass = (line: string) => {
@@ -152,21 +160,25 @@ export function reportReader(tell: Report, secrets: string[]) {
   };
   const read = inLines(
     (line) => {
-      const [, key, value = ""] = /^(step|device|reason|outcome)=(.*)$/s.exec(line) ?? [];
+      if (screen) return tell.screen(`${line}\r\n`);
+      const [, key, value = ""] = /^(step|device|who|reason|outcome|sign_in)=(.*)$/s.exec(line) ?? [];
       // While install.sh only looks, nothing goes on there without its caller.
       if (key === "step" ? value !== "look" : line.startsWith("> ")) said.lines++;
       if (key === "step") {
         asks = value === "password";
         tell.step(value);
       } else if (key === "device") said.device = value;
+      else if (key === "who") said.who = value;
       else if (key === "reason") said.reason = reasonThere(value, secrets);
       else if (key === "outcome") {
         if (Object.hasOwn(ENDS, value) || Object.hasOwn(OUTCOMES, value)) said.end ??= value as End;
-      } else if (asks) pass(`${line}\r\n`);
+      } else if (key === "sign_in") opens = screen = opens && said.end !== undefined && tell.signIn(said.device);
+      else if (asks) pass(`${line}\r\n`);
       else if (line.startsWith("> ")) tell.program(cleaned(line.slice(2), secrets));
       passed = 0;
     },
     (open) => {
+      if (screen) return tell.screen(open);
       // What may become a line of ours waits for its end.
       if (asks && !OURS.some((word) => word.startsWith(open) || open.startsWith(word))) pass(open);
     },
@@ -175,8 +187,9 @@ export function reportReader(tell: Report, secrets: string[]) {
     said,
     /** true: the last word is there. */
     read(text: string): boolean {
-      read(text);
-      return said.end !== undefined;
+      if (screen) tell.screen(text);
+      else read(text);
+      return said.end !== undefined && !opens;
     },
   };
 }

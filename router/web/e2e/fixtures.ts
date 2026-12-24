@@ -33,6 +33,8 @@ export interface MockClient {
   join(asks?: { name?: string; os?: string; via?: "account" | "line"; number?: string; ttlMs?: number; agoMs?: number; lineUsedTwice?: boolean }): Promise<string>;
   /** That computer goes on: it checks the number (after a wrong one it shows `number`), or says hello. */
   joinStep(step: "check" | "hello", requestId: string, number?: string): Promise<{ state: string; typed: string | null; deviceId: string | null }>;
+  /** What a new server and the computer that adds it do, away from the page (mock/adds.ts `newServer`): "none" is a hub without one. */
+  server(does: "none" | "asks" | "ssh" | "in" | "stopped" | "ended" | "hello", more?: Record<string, unknown>): Promise<void>;
   /** Changes what the router knows about notifications (mock/push.ts), and says what it knows now. */
   push(patch?: Partial<PushState>): Promise<PushState>;
   /** Adds the demo session and its document (mock/demo.ts, ids `S_DEMO` and `DEMO_DOC`). */
@@ -116,6 +118,7 @@ function mockClient(request: APIRequestContext, baseURL: string): MockClient {
     connects: async (kinds) => void (await post("connects", { kinds })),
     join: async (asks = {}) => ((await post("join", asks)) as { requestId: string }).requestId,
     joinStep: (step, requestId, number) => post(`join-${step}`, { requestId, number }) as ReturnType<MockClient["joinStep"]>,
+    server: async (does, more = {}) => void (await post("server", { does, ...more })),
     push: (patch = {}) => post("push", patch) as Promise<PushState>,
     demo: async () => void (await post("demo")),
     forgetSession: async (sessionId) => void (await post("forget-session", { sessionId })),

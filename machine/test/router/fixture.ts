@@ -4,12 +4,16 @@
 // container --add-host host.docker.internal:host-gateway). The router keeps running and answers one JSON command per
 // stdin line until stdin closes.
 //
-//   node machine/test/router/fixture.ts <state dir> <port> <inspector port>
+//   node machine/test/router/fixture.ts <state dir> <port> <inspector port> [none]
+//
+// With `none` it is a router as `npx lunafold init` makes one without a server: its own address is SERVER_HOST, and the
+// command `release` makes it one that offers the line to paste. A second one with the certificates of the first
+// (<state dir>/tls) takes that one's place.
 //
 // stdout, one JSON line each: {"ready": Info} once, then {"id", "result"} or {"id", "error"} per command
 // {"id", "op", "args"}. The router logs to <state dir>/router.log. Every token here belongs to this throwaway router.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { deviceHello } from "../../../e2e/src/device-probe.ts";
@@ -17,6 +21,7 @@ import { requestJson } from "../../../e2e/src/http.ts";
 import { newBootstrapToken, Phone, type BootstrapResult } from "../../../e2e/src/phone.ts";
 import { startRouter, type RouterInstance } from "../../../e2e/src/router.ts";
 import { trustCa } from "../../../e2e/src/tls.ts";
+import { DavClient } from "../../../e2e/src/webdav.ts";
 
 /** The name containers use for the host (Docker Desktop; host-gateway on Linux). */
 const CONTAINER_HOST = "host.docker.internal";
@@ -26,6 +31,8 @@ const CONTAINER_HOST = "host.docker.internal";
  * there a forwarder under this name answers on 443 and hands the connection to this router.
  */
 const SERVER_HOST = "router.lunafold.test";
+/** The name of somebody else's hub, for a server that belongs to another one. */
+const OTHER_HUB_HOST = "other-hub.lunafold.test";
 
 interface Info {
   url: string;
@@ -39,7 +46,7 @@ interface Info {
 
 type Args = Record<string, unknown>;
 
-/** A CA (valid 2 days) and a server certificate for localhost, the loopback addresses, CONTAINER_HOST and SERVER_HOST. */
+/** A CA (valid 2 days) and a server certificate for localhost, the loopback addresses and the three names above. */
 function makeCertificates(dir: string): { caFile: string; caPem: string; keyPath: string; certPath: string } {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const caKey = join(dir, "ca.key");
@@ -49,10 +56,12 @@ function makeCertificates(dir: string): { caFile: string; caPem: string; keyPath
   const csr = join(dir, "server.csr");
   const caExt = join(dir, "ca.ext");
   const ext = join(dir, "server.ext");
+  const made = () => ({ caFile, caPem: readFileSync(caFile, "utf8"), keyPath, certPath });
+  if (existsSync(certPath)) return made();
   writeFileSync(caExt, "[req]\ndistinguished_name = dn\nx509_extensions = v3_ca\nprompt = no\n[dn]\nCN = Lunafold image test CA\n" +
     "[v3_ca]\nbasicConstraints = critical, CA:TRUE\nkeyUsage = critical, keyCertSign, cRLSign\nsubjectKeyIdentifier = hash\n");
   writeFileSync(ext, "basicConstraints = critical, CA:FALSE\nkeyUsage = critical, digitalSignature, keyEncipherment\n" +
-    `extendedKeyUsage = serverAuth\nsubjectAltName = DNS:localhost, DNS:${CONTAINER_HOST}, DNS:${SERVER_HOST}, IP:127.0.0.1, IP:::1\n` +
+    `extendedKeyUsage = serverAuth\nsubjectAltName = DNS:localhost, DNS:${CONTAINER_HOST}, DNS:${SERVER_HOST}, DNS:${OTHER_HUB_HOST}, IP:127.0.0.1, IP:::1\n` +
     "subjectKeyIdentifier = hash\nauthorityKeyIdentifier = keyid\n");
   const openssl = (args: string[]): void => {
     execFileSync("openssl", args, { cwd: dir, stdio: ["ignore", "ignore", "pipe"] });
@@ -60,7 +69,7 @@ function makeCertificates(dir: string): { caFile: string; caPem: string; keyPath
   openssl(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", caKey, "-out", caFile, "-days", "2", "-config", caExt]);
   openssl(["req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", keyPath, "-out", csr, "-subj", "/CN=localhost"]);
   openssl(["x509", "-req", "-in", csr, "-CA", caFile, "-CAkey", caKey, "-CAcreateserial", "-days", "2", "-sha256", "-extfile", ext, "-out", certPath]);
-  return { caFile, caPem: readFileSync(caFile, "utf8"), keyPath, certPath };
+  return made();
 }
 
 function str(args: Args, key: string): string {
@@ -114,7 +123,7 @@ class Fixture {
         return { type: f.type };
       }
       case "createSession":
-        return p.createSession(this.boot.space.spaceId, str(args, "prompt"));
+        return p.createSession(this.boot.space.spaceId, str(args, "prompt"), "", undefined, args.deviceId === undefined ? undefined : str(args, "deviceId"));
       case "sessionRequest":
         return p.sessionRequest(str(args, "requestId"));
       case "session":
@@ -139,6 +148,46 @@ class Fixture {
       case "prompt":
         // One more prompt for a session that exists (files-api.md §10.6).
         return p.prompt(str(args, "sessionId"), str(args, "text"));
+      case "putFile": {
+        // A file of the space, as an app of the phone saves it (webdav.md).
+        const { password } = await p.createAppPassword("image test files");
+        return new DavClient(this.router.url, this.boot.space.davName, password).put(str(args, "path"), str(args, "text"));
+      }
+      case "computer":
+        // What `init` leaves on the computer that made this router (config.md §1, §2).
+        return { deploymentId: this.boot.deploymentId, deviceId: this.boot.laptop.device.deviceId, token: this.boot.laptop.token };
+      case "release": {
+        // A deploy of a release: its version in the bundle, and the variables of the line to paste (config.md §4).
+        const file = join(this.router.options.dir, "wrangler.json");
+        const config = JSON.parse(readFileSync(file, "utf8")) as { vars: Record<string, string>; define?: Record<string, string> };
+        config.define = { LUNAFOLD_ROUTER_VERSION: JSON.stringify(str(args, "version")) };
+        config.vars.LUNAFOLD_MACHINE_IMAGE = str(args, "image");
+        config.vars.LUNAFOLD_INSTALL_SHA256 = str(args, "installSha256");
+        writeFileSync(file, JSON.stringify(config, null, 2));
+        await this.router.restart();
+        return {};
+      }
+      case "serverLine":
+        // "Connect a machine" on the phone: the line for a server without SSH, after Face ID (auth.md §3.1).
+        await p.stepUp();
+        return (await p.web("POST", "/v1/enrollment-codes", { kind: "machine", for: "new", via: "line" })).body;
+      case "answerAdd":
+        // The owner's answer to the word.
+        if (args.yes === true) await p.stepUp();
+        await p.web("POST", `/v1/adds/${str(args, "addId")}/answer`, { yes: args.yes === true });
+        return {};
+      case "removeDevice":
+        await p.stepUp();
+        await p.web("DELETE", `/v1/devices/${str(args, "deviceId")}`);
+        return {};
+      case "enroll": {
+        // Whoever has a code asks to be let in, from anywhere: the status and the answer, whatever they are.
+        const res = await requestJson<unknown>(`${this.router.url}/v1/enroll`, {
+          body: { code: str(args, "code"), claim: str(args, "claim"), hostname: str(args, "hostname"), appVersion: "0.0.1", os: "linux", arch: "amd64" },
+          accept: [201, 202, 401],
+        });
+        return { status: res.status, body: res.body };
+      }
       default:
         throw new Error(`unknown op ${op}`);
     }
@@ -146,12 +195,13 @@ class Fixture {
 }
 
 async function main(): Promise<void> {
-  const [stateArg, portArg, inspectorArg] = process.argv.slice(2);
+  const [stateArg, portArg, inspectorArg, kindArg = "own"] = process.argv.slice(2);
   const port = Number(portArg);
   const inspectorPort = Number(inspectorArg);
-  if (stateArg === undefined || !Number.isInteger(port) || !Number.isInteger(inspectorPort)) {
-    throw new Error("usage: fixture.ts <state dir> <port> <inspector port>");
+  if (stateArg === undefined || !Number.isInteger(port) || !Number.isInteger(inspectorPort) || (kindArg !== "own" && kindArg !== "none")) {
+    throw new Error("usage: fixture.ts <state dir> <port> <inspector port> [none]");
   }
+  const none = kindArg === "none";
   const dir = resolve(stateArg);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const certs = makeCertificates(join(dir, "tls"));
@@ -160,17 +210,19 @@ async function main(): Promise<void> {
   const router = await startRouter({
     dir: join(dir, "router"), logFile: join(dir, "router.log"), port, inspectorPort, host: "localhost",
     keyPath: certs.keyPath, certPath: certs.certPath, bootstrapSha256: bootstrap.sha256,
-    vars: { LUNAFOLD_MACHINE_PROVIDER: "own" },
+    vars: none
+      ? { LUNAFOLD_MACHINE_PROVIDER: "none", LUNAFOLD_ORIGIN: `https://${SERVER_HOST}`, LUNAFOLD_RP_ID: SERVER_HOST }
+      : { LUNAFOLD_MACHINE_PROVIDER: "own" },
   });
   let closing: Promise<void> | null = null;
   const close = (): Promise<void> => (closing ??= router.stop());
   for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => void close().finally(() => process.exit(0)));
   try {
-    const phone = new Phone(router.url, router.origin);
+    const phone = new Phone(router.url, none ? `https://${SERVER_HOST}` : router.origin);
     const boot = await phone.bootstrap(bootstrap.token, {
       laptop: { name: "image-laptop", appVersion: "0.0.0", os: "darwin", arch: "arm64" },
       space: { name: "Demo", caseInsensitive: true },
-      machine: { provider: "own", name: "image-machine" },
+      machine: none ? { provider: "none", name: "" } : { provider: "own", name: "image-machine" },
     });
     await phone.registerPasskey((await phone.mintSetupCode(boot.admin.token)).code, "image test phone");
     const fx = new Fixture(router, phone, boot, certs.caPem);

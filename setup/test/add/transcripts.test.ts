@@ -30,6 +30,7 @@ const there = (w: World): void => {
 };
 const recorded = (w: World): void => {
   w.record = { own: { mode: "ssh", host: "sam@build-box", signIn: "confirmed" }, done: { machineSecrets: 1 } };
+  w.server.signedIn = [{ agent: "claude", at: 0 }];
 };
 const yes = (w: World): void => void (w.answers = [""]);
 
@@ -185,7 +186,11 @@ const stopping: Case[] = [
   },
   { is: "server_there", set: (w) => void (w.hub.server = { deviceId: "dev_9", name: "attic", state: "ready" }) },
   { is: "key_lost", set: (w) => (recorded(w), void (w.hub.server = { deviceId: "dev_9", name: "build-box", state: "offline" })) },
-  { is: "no_ssh", set: (w) => void (w.server.door = "shut") },
+  { is: "no_name", set: (w) => void (w.server.door = "nameless") },
+  { is: "no_reply", set: (w) => void (w.server.door = "off") },
+  { is: "ssh_closed", set: (w) => void (w.server.door = "shut") },
+  { is: "not_let_in", set: (w) => void (w.server.door = "foreign") },
+  { is: "no_ssh", set: (w) => void (w.server.door = "odd") },
   { is: "other_key", set: (w) => void (w.server.door = "changed") },
   { is: "no_answer", set: (w) => void (w.server.says = () => "Welcome to RouterOS!\n[admin@MikroTik] > sh -s\nbad command name sh\n") },
   { is: "lost", set: (w) => (yes(w), void (w.server.cuts = [3]), void (w.before = (what) => void (what === "sleep" && (w.server.away = 9)))) },
@@ -219,7 +224,7 @@ const stopped: Case[] = [
   { is: "while it looks", set: (w) => stopAt(w, "look") },
   { is: "at the question", set: (w) => stopAt(w, "ask") },
   { is: "while Docker is set up", set: (w) => (yes(w), stopAt(w, "line", 2)) },
-  { is: "while the hub waits for the server", set: (w) => (yes(w), stopAt(w, "hub", 5)) },
+  { is: "while the hub waits for the server", set: (w) => (yes(w), void (w.hub.takes = 40_000), stopAt(w, "hub", 4)) },
   { is: "during the sign-in", set: (w) => (yes(w), stopAt(w, "login")) },
 ];
 const interrupted = stopped.map((c) => ({ status: 130, ...c }));

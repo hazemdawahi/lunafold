@@ -11,8 +11,9 @@ import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
 import { agentName } from "../../state/agents.ts";
 import { askedOf } from "../../state/asked.ts";
 import { answerPermission, answerQuestion, useApproveStepUp } from "../../state/answers.ts";
-import { app, openNewSession } from "../../state/app.ts";
+import { app, openNewSession, toast } from "../../state/app.ts";
 import { takeRequest, useWordsComing } from "../../state/details.ts";
+import { HELD_LINE, heldWords } from "../../state/heldWords.ts";
 import { systemWords } from "../../state/joining.ts";
 import { machineOf, type Machine } from "../../state/machines.ts";
 import { offersFor } from "../../state/moves.ts";
@@ -24,13 +25,17 @@ import { sessionWords } from "../../state/sessionWords.ts";
 import { placeName } from "../../state/start.ts";
 import { draftAgain, lastDraft } from "../../state/startDraft.ts";
 import { trustText, trustTitle } from "../../state/trustCard.ts";
+import { useStore } from "../../state/store.ts";
 import { warningWords } from "../../state/warningWords.ts";
-import { HELD_LINE, heldWords, startWaitsWords } from "../../state/words.ts";
+import { startWaitsWords } from "../../state/words.ts";
 import { useSettled, useSpaces } from "../hooks.ts";
+import { AddAnswers, AddMore, AddTitle } from "../machines/AddWords.tsx";
+import { CONNECT_HREF, offersLine } from "../machines/connects.ts";
 import { JoinAnswer } from "../machines/JoinCard.tsx";
-import { href } from "../router.ts";
+import { href, navigate } from "../router.ts";
 import { TrustButton } from "../sessions/TrustButton.tsx";
-import { AnswerButton, AnswerChoice, AnswerChoices, AnswerLink, answerLook, Answers, AskWords } from "../shared/Ask.tsx";
+import { AnswerChoice, AnswerChoices } from "../shared/AnswerChoices.tsx";
+import { AnswerButton, AnswerLink, answerLook, Answers, AskWords } from "../shared/Ask.tsx";
 import { Sentence } from "../shared/Lines.tsx";
 import { takeOffer } from "../shared/PickLists.tsx";
 import { RequestWords, useRequest } from "../shared/RequestWords.tsx";
@@ -606,6 +611,28 @@ function TwoVersions({ id, need, now }: { id: string; need: Of<"two_versions">; 
   );
 }
 
+/** A new server that asks to come in, or whose add stopped: the same words and answers as in the sheet that adds machines. */
+function NewServer({ id, need: { key, kind, add }, machines }: { id: string; need: Of<"server_asks" | "server_stopped">; machines: readonly Machine[] }) {
+  const answered = useAnswered();
+  const asks = kind === "server_asks";
+  // The line is made in the sheet, and shows nowhere else.
+  const line = useStore(app, (s) => offersLine(s.status));
+  const gone = async (done: Promise<boolean>) => {
+    await answered(done);
+    if (asks && (await done)) toast("It was not let in. Make a new line.", "info", D.webUndoMs, line ? { label: "New line", run: () => navigate(CONNECT_HREF) } : undefined);
+  };
+  return (
+    <Card id={id} about={`${key}:${kind}`} title={<AddTitle add={add} />} more={<AddMore add={add} machines={machines} className="mt-2" />}>
+      {!asks && add.via === "line" && line ? (
+        <AnswerLink look="main" href={CONNECT_HREF}>
+          Try again
+        </AnswerLink>
+      ) : null}
+      <AddAnswers add={add} gone={gone} />
+    </Card>
+  );
+}
+
 function Warned({ id, need }: { id: string; need: Of<"warning"> }) {
   const { title, text, detail, links = [] } = warningWords(need.warning);
   return (
@@ -732,6 +759,9 @@ function useFace(need: Need, machines: readonly Machine[], now: number): Face {
         about: need.request.error ? <RemoteText text={describeError(need.request.error)} /> : undefined,
         card: (id) => <NotStarted id={id} need={need} />,
       };
+    case "server_asks":
+    case "server_stopped":
+      return { slot: "need-card", line: need.kind === "server_asks" ? "A new server asks to come in" : "Adding a server stopped", about: <RemoteText text={need.add.name} />, card: (id) => <NewServer id={id} need={need} machines={machines} /> };
     case "held_delete": {
       const space = spaces.find((x) => x.spaceId === need.guard.namespace);
       const folder = space ? <RemoteText text={space.name} /> : "Claude's files";

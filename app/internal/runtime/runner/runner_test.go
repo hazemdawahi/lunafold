@@ -227,6 +227,7 @@ func TestEnrollmentKeepsTokenInState(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(contract.EnrollResponse{DeploymentID: "dep_1", Token: "lfd_FAKE-enrolled"})
 	})
 	g.run(t)

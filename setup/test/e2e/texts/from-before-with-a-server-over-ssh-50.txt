@@ -47,9 +47,10 @@
     there):
       CLOUDFLARE_ACCOUNT_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa npx wrangler delete --name lunafold
       Cloudflare dashboard → R2 → lunafold-5cjqx4 → empty it, then delete it
+      your server is box; where docker says "permission denied" there, put sudo in front of it
       on the Linux machine, sign out of Claude there:
         docker exec lunafold-machine lunafold agent logout claude
       then stop and remove the container:
         docker compose --project-directory ~/.lunafold -f ~/.lunafold/compose.yaml down
         (installed without compose: docker stop -t 30 lunafold-machine && docker rm lunafold-machine)
-      then delete its data and settings: docker volume rm -f lunafold-data lunafold-home lunafold-users && rm ~/.lunafold/machine.env ~/.lunafold/compose.yaml
+      then delete its data and settings: docker volume rm -f lunafold-data lunafold-home lunafold-users && rm ~/.lunafold/machine.env ~/.lunafold/compose.yaml; rm -rf ~/.lunafold/install.*

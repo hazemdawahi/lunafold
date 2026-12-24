@@ -177,6 +177,7 @@ func newServer(t *testing.T, sh addShell) *server {
 			}
 		}
 	}
+	s.started("download")
 	for _, name := range tools {
 		target := "/usr/bin/" + name
 		if name == "sh" {
@@ -191,7 +192,9 @@ func newServer(t *testing.T, sh addShell) *server {
 
 	for name, text := range map[string]string{
 		"os": "Linux", "machine": "x86_64", "bits": "64", "hostname": addHost + ".internal.example", "cpus": "2", "uid": "1000",
-		"disk_kb": "74583780", "sudo": "free", "hangs": "", "timeout_status": "124", "login": "0", "who": "nothing",
+		"disk_kb": "74583780", "sudo": "free", "hangs": "", "timeout_status": "124", "login": "0",
+		"who":              "old", // its image is one from before the question, so that nothing waits for an answer
+		"net/line":         "204",
 		"net/https-" + hub: "200", "net/http-" + hub: "301", "net/https-ghcr.io": "401", "net/http-ghcr.io": "301",
 		"net/date":      time.Now().UTC().Format("Mon, 02 Jan 2006 15:04:05 GMT"),
 		"docker/daemon": "running", "docker/version": "Docker version 29.1.3, build 29.1.3-0ubuntu3~24.04.2", "docker/compose": "",
@@ -482,7 +485,7 @@ func TestAddNumbers(t *testing.T) {
 	}
 	for _, name := range []string{"serverDiskMinMb", "serverDiskLowMb", "serverMemoryLowMb", "serverCheckTimeoutS", "serverClockOffMaxS",
 		"serverTextMaxChars", "dockerStartWaitS", "dockerAgainS", "aptWaitS", "aptAgainS", "installFollowS", "installLockTries", "sudoAgainS",
-		"enrollAskIntervalMs", "enrollmentCodeTtlMs", "deviceNameMaxChars"} {
+		"enrollAskIntervalMs", "enrollmentCodeTtlMs", "deviceNameMaxChars", "serverJoinWaitS", "setupOwnMachineOnlineMs"} {
 		if mine[name] == "" {
 			t.Errorf("install.sh does not have %s", name)
 		}
@@ -932,12 +935,17 @@ func TestAddCheckWithoutAHome(t *testing.T) {
 	})
 }
 
-// What an outcome says on the console, from the contract: its line and its command for this server.
+// What an outcome says on the console, from the contract: its line, for somebody who pasted one, and its command for this
+// server.
 func (s *server) words(row []string, reason string) (line, command string) {
+	if inBackticks(row[0])[0] == "image_failed" {
+		reason = reason[strings.LastIndex(": "+reason, ": "):]
+	}
 	fill := strings.NewReplacer("{hub}", hub, "{hub_there}", otherHub, "{registry}", "ghcr.io", "{disk}", "7", "{min}", "8",
 		"{memory}", "2", "{reason}", reason, "{dir}", s.dir(), "{container}", "lunafold-machine",
 		"{volumes}", strings.Join(volumes("lunafold-data"), " "))
-	line = fill.Replace(row[2])
+	line = strings.NewReplacer("Add the server again", "Paste the same line again", "add the server again", "paste the same line again",
+		"add it again", "paste the same line again", "Add the server with ", "Paste the same line as ", ", or with a user", ", or as a user").Replace(fill.Replace(row[2]))
 	if len(row) > 3 {
 		command = fill.Replace(strings.Trim(row[3], "`"))
 	}

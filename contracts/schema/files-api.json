@@ -30,7 +30,7 @@
     { "$ref": "#/$defs/AppPasswordsResponse" }, { "$ref": "#/$defs/CreateAppPasswordRequest" }, { "$ref": "#/$defs/CreateAppPasswordResponse" },
     { "$ref": "#/$defs/BlobBatchGetRequest" }, { "$ref": "#/$defs/PurgeRequest" }, { "$ref": "#/$defs/PurgeResponse" },
     { "$ref": "#/$defs/LoginOptionsRequest" }, { "$ref": "#/$defs/AdminTokenRequestCreateRequest" }, { "$ref": "#/$defs/AdminTokenRequest" },
-    { "$ref": "#/$defs/AdminTokenRequestApproveRequest" }, { "$ref": "#/$defs/EnrollWaitingResponse" }, { "$ref": "#/$defs/AnswerAddRequest" },
+    { "$ref": "#/$defs/AdminTokenRequestApproveRequest" }, { "$ref": "#/$defs/EnrollWaitingResponse" }, { "$ref": "#/$defs/EnrollCheckRequest" }, { "$ref": "#/$defs/AnswerAddRequest" },
     { "$ref": "#/$defs/AddHubAnswer" }, { "$ref": "#/$defs/AddFailure" },
     { "$ref": "#/$defs/JoinDoorResponse" }, { "$ref": "#/$defs/CreateJoinRequest" }, { "$ref": "#/$defs/JoinOpenResponse" },
     { "$ref": "#/$defs/JoinWaitResponse" }, { "$ref": "#/$defs/JoinAgainRequest" }, { "$ref": "#/$defs/JoinDeviceRequest" },
@@ -436,7 +436,8 @@
         "sealKey": { "$ref": "values.json#/$defs/SealKey", "description": "absent for a device that has none (values.md §3)" },
         "hardware": { "$ref": "stream.json#/$defs/Hardware" },
         "diskFreeBytes": { "type": "integer", "minimum": 0, "maximum": 1125899906842624 },
-        "addedBy": { "$ref": "common.json#/$defs/DeviceId", "description": "the computer that let this server in, also after that computer was removed (auth.md §3.1); absent for any other device" }
+        "addedBy": { "$ref": "common.json#/$defs/DeviceId", "description": "the computer that let this server in, also after that computer was removed (auth.md §3.1); absent for any other device" },
+        "addedVia": { "$ref": "#/$defs/AddVia", "description": "how this server came in (auth.md §3.1); absent for any other device" }
       },
       "unevaluatedProperties": false
     },
@@ -518,6 +519,10 @@
       },
       "unevaluatedProperties": false
     },
+    "EnrollCheckRequest": {
+      "description": "whether this code would let a server in now; asking changes nothing (auth.md §3.1)",
+      "type": "object", "required": ["code"], "properties": { "code": { "$ref": "auth.json#/$defs/EnrollmentCode" } }, "unevaluatedProperties": false
+    },
     "AnswerAddRequest": {
       "description": "the owner's answer to the question that names the word (auth.md §3.1)",
       "type": "object", "required": ["yes"], "properties": { "yes": { "type": "boolean" } }, "unevaluatedProperties": false
@@ -532,6 +537,7 @@
         "name": { "anyOf": [ { "$ref": "common.json#/$defs/DeviceName" }, { "type": "null" } ], "description": "null: a line that no server has used" },
         "address": { "$ref": "#/$defs/ServerAddress", "description": "there for `via: \"ssh\"`" },
         "by": { "$ref": "common.json#/$defs/DeviceId", "description": "the computer that adds it; absent for a line of the web app" },
+        "deviceId": { "$ref": "common.json#/$defs/DeviceId", "description": "the server among the devices, from when it was let in until its first hello" },
         "word": { "$ref": "auth.json#/$defs/AddWord", "description": "there while the state is asks" },
         "createdAt": { "$ref": "common.json#/$defs/TimestampMs" },
         "expiresAt": { "$ref": "common.json#/$defs/TimestampMs", "description": "when its code ends" }
@@ -668,7 +674,8 @@
           "properties": {
             "deviceId": { "$ref": "common.json#/$defs/DeviceId" },
             "name": { "$ref": "common.json#/$defs/DeviceName" },
-            "state": { "$ref": "#/$defs/MachineState" }
+            "state": { "$ref": "#/$defs/MachineState" },
+            "signedIn": { "type": "array", "items": { "$ref": "common.json#/$defs/AgentKind" }, "description": "the agents of which the hub knows that they are signed in there" }
           },
           "unevaluatedProperties": false
         }

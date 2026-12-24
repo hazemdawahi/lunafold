@@ -2,13 +2,15 @@
 # Start of a "server in a box" (see Dockerfile): the login key, a host key of its own, then the SSH server. Where
 # Docker is installed it also starts the Docker daemon, as a server's init system would.
 #
-#   SERVERBOX_AUTHORIZED_KEY   the public key that may log in as owner, plain and root (required)
+#   SERVERBOX_AUTHORIZED_KEY   the public keys, a line each, that may log in as root, owner, plain and asks (required)
 #   SERVERBOX_TRUSTED_CA       the certificate (PEM) of the authority that signs for the test's stand-in internet, added
 #                              to the trusted roots before anything starts (optional)
+#   SERVERBOX_PACKAGES         the package source that stands in for Ubuntu's (optional)
+#   SERVERBOX_DNS              the resolver for the containers of a Docker that is installed later (optional)
 set -eu
 
 key=${SERVERBOX_AUTHORIZED_KEY:?set SERVERBOX_AUTHORIZED_KEY to the public key that may log in}
-for user in root owner plain; do
+for user in root owner plain asks; do
   home=$(getent passwd "$user" | cut -d: -f6)
   install -d -m 0700 -o "$user" -g "$user" "$home/.ssh"
   printf '%s\n' "$key" > "$home/.ssh/authorized_keys"
@@ -24,6 +26,18 @@ fi
 rm -f /etc/ssh/ssh_host_*
 ssh-keygen -A > /dev/null
 mkdir -p /run/sshd
+
+if [ -n "${SERVERBOX_PACKAGES:-}" ]; then
+  printf 'Types: deb\nURIs: %s\nSuites: ./\nTrusted: yes\n' "$SERVERBOX_PACKAGES" > /etc/apt/sources.list.d/ubuntu.sources
+fi
+
+if [ -n "${SERVERBOX_DNS:-}" ]; then
+  mkdir -p /etc/docker
+  printf '{"dns": ["%s"]}\n' "$SERVERBOX_DNS" > /etc/docker/daemon.json
+fi
+
+# The stage server: its init system starts the SSH server, and Docker once that is installed.
+if [ -x /sbin/init ]; then exec /sbin/init; fi
 
 if command -v dockerd > /dev/null 2>&1; then
   # cgroup v2: move this container's processes out of its root group, so the daemon can give its containers their

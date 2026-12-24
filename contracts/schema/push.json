@@ -20,7 +20,7 @@
       "pattern": "^https://((?:[a-z0-9-]+\\.)+(?:push\\.apple\\.com|notify\\.windows\\.com)|fcm\\.googleapis\\.com|updates\\.push\\.services\\.mozilla\\.com)/[^\\s#]+$",
       "description": "the push services of Apple, Microsoft, Google and Mozilla and nothing else: PUSH_HOSTS (push.md §6)"
     },
-    "PushPath": { "type": "string", "pattern": "^/(#/(s/[A-Za-z0-9._%-]+)?|approve#atr_[0-7][0-9a-hjkmnp-tv-z]{25})$", "description": "the page a ring opens, without the origin" },
+    "PushPath": { "type": "string", "pattern": "^/(#/(s/[A-Za-z0-9._%-]+|machines\\?connect=1)?|approve#atr_[0-7][0-9a-hjkmnp-tv-z]{25})$", "description": "the page a ring opens, without the origin" },
     "PushLast": {
       "type": "object",
       "required": ["at", "path"],
@@ -131,7 +131,7 @@
         "body": { "$ref": "#/$defs/PushBody" },
         "navigate": {
           "type": "string",
-          "pattern": "^https?://[^/?#\\s]+/(#/(s/[A-Za-z0-9._%-]+)?|approve#atr_[0-7][0-9a-hjkmnp-tv-z]{25})$",
+          "pattern": "^https?://[^/?#\\s]+/(#/(s/[A-Za-z0-9._%-]+|machines\\?connect=1)?|approve#atr_[0-7][0-9a-hjkmnp-tv-z]{25})$",
           "description": "LUNAFOLD_ORIGIN and the page a tap opens; http only on a development router"
         },
         "tag": { "type": "string", "pattern": "^[A-Za-z0-9_-]{32}$", "description": "also the Topic header" },

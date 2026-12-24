@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { Check, ChevronDown, type LucideIcon } from "lucide-react";
 import "../../look.css";
 import { Modal, useModalClose } from "../kit.tsx";
@@ -171,26 +171,11 @@ export function Pick({
   );
 }
 
-/** The name of a group of choices in a Pick: an agent over its models. */
-export function PickGroup({ icon: Icon, title, note, children }: { icon?: LucideIcon; title: ReactNode; note?: ReactNode; children: ReactNode }) {
-  const id = useId();
-  return (
-    <div role="group" aria-labelledby={id} className="flex min-w-0 flex-col not-first:mt-1.5">
-      <p id={id} className="flex min-w-0 items-center gap-2 px-3 pt-1.5 pb-0.5 text-[13px] leading-5 font-semibold text-muted-foreground">
-        {Icon ? <Icon aria-hidden="true" className="size-4 shrink-0" /> : null}
-        <span className="min-w-0 truncate">{title}</span>
-        {note ? <span className="shrink-0 font-normal">{note}</span> : null}
-      </p>
-      {children}
-    </div>
-  );
-}
-
 /** The row that was pressed shows it for a moment, then the list goes. What was chosen counts from the press on. */
 const PRESSED_MS = 140;
 
-const PICK_ROW = "flex min-h-[58px] w-full min-w-0 items-center gap-3.5 rounded-2xl px-3 py-2 text-left md:min-h-12 md:rounded-[14px]";
-const PICK_BUTTON = "outline-none press hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:ring-[3px] focus-visible:ring-ring/60 focus-visible:ring-inset disabled:opacity-60";
+export const PICK_ROW = "flex min-h-[58px] w-full min-w-0 items-center gap-3.5 rounded-2xl px-3 py-2 text-left md:min-h-12 md:rounded-[14px]";
+export const PICK_BUTTON = "outline-none press hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:ring-[3px] focus-visible:ring-ring/60 focus-visible:ring-inset disabled:opacity-60";
 
 /** The rows of a list that is on its way: the same height, with a bar for each name. */
 export function PickWaiting({ rows = 3 }: { rows?: number }) {
@@ -203,27 +188,6 @@ export function PickWaiting({ rows = 3 }: { rows?: number }) {
         </div>
       ))}
     </Waiting>
-  );
-}
-
-/** A row that leads on instead of choosing, quieter than the others: "Another folder", "Connect a machine". */
-export function PickMore({ icon: Icon, after: After, href, onClick, slot, children }: { icon: LucideIcon; /** At the right: where it leads. */ after?: LucideIcon; href?: string; onClick?: () => void; slot?: string; children: ReactNode }) {
-  const look = cn(PICK_ROW, PICK_BUTTON, "type-row font-medium text-muted-foreground");
-  const inside = (
-    <>
-      <Icon aria-hidden="true" strokeWidth={1.8} className="size-[22px] shrink-0" />
-      <span className="min-w-0 flex-1 truncate">{children}</span>
-      {After ? <After aria-hidden="true" className="size-4 shrink-0" /> : null}
-    </>
-  );
-  return href ? (
-    <a href={href} data-slot={slot} data-pick-row className={look}>
-      {inside}
-    </a>
-  ) : (
-    <button type="button" data-slot={slot} data-pick-row onClick={onClick} className={look}>
-      {inside}
-    </button>
   );
 }
 

@@ -13,7 +13,8 @@ import { useNow } from "../hooks.ts";
 import { CONNECT_HREF, connectWords, useConnects } from "../machines/connects.ts";
 import { Sentence } from "./Lines.tsx";
 import { machineIcon } from "./machineIcon.ts";
-import { PickGroup, PickMore, PickRow } from "./Pick.tsx";
+import { PickRow } from "./Pick.tsx";
+import { PickGroup, PickMore } from "./PickParts.tsx";
 import { cn } from "@/lib/utils";
 
 // The lists that every choice opens: the machines, the agents, and the models by agent. The first half draws them from

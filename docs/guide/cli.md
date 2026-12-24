@@ -20,7 +20,7 @@ Most days you need two commands: `lunafold claude` to start Claude, and `lunafol
 | Command | What it does |
 | --- | --- |
 | `npx lunafold join my-workspace` | Adds another computer, by your workspace's name. Your phone shows the whole line |
-| `npx lunafold add user@server` | Adds a server over SSH, with your SSH keys |
+| `npx lunafold add user@server` | Adds a server over SSH. Did it stop half way? Run it again, and it goes on |
 | `lunafold machines` | Lists your machines with their CPU, memory, disk, GPU and state |
 | `lunafold machine` | Your server's state, its Claude Code version and today's API cost |
 | `lunafold stop <name>`, `lunafold start <name>` | Powers a server off, and starts it again |

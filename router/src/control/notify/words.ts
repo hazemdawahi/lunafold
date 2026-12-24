@@ -18,6 +18,8 @@ export interface Facts {
   /** asleep: how many replies wait, and what cannot be reached; without `lost` the computer said it falls asleep. */
   replies?: number;
   lost?: "computer" | "server";
+  /** device: what asks. */
+  who?: "computer" | "server";
 }
 
 // Maps, not objects: the keys come from agents, and "constructor" must not find anything.
@@ -90,7 +92,7 @@ export function sentence(kind: RingKind, f: Facts): string {
       if (f.lost === undefined) return `The computer fell asleep in the middle of ${n === 1 ? "a reply" : `${n} replies`}.`;
       return `The ${f.lost} cannot be reached. ${n === 1 ? "A reply waits" : `${n} replies wait`} there.`;
     case "device":
-      return "This computer asks for your approval.";
+      return `This ${f.who ?? "computer"} asks for your approval.`;
   }
 }
 

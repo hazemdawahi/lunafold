@@ -1,0 +1,209 @@
+// `npx lunafold add` as a process of its own, with setup's real screen, keys and end. ssh and the installed lunafold are
+// stand-ins; the home, its lock and its record are real files of the test. No server, no account.
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Screen } from "../terminal/screen.ts";
+import { CODE, HUB, IMAGE, KEY, World } from "./world.ts";
+
+const here = import.meta.dirname;
+const repo = resolve(here, "../../..");
+const python = spawnSync("python3", ["-c", "import pty"]).status === 0;
+const CTRL_C = "\u0003";
+const FROM = ["--dev", repo, "--image", IMAGE];
+
+let home: string;
+const at = (...path: string[]) => join(home, ...path);
+const read = (name: string) => (existsSync(at(name)) ? readFileSync(at(name), "utf8") : "");
+const calls = (name: string) => read(`${name}.log`).trim().split("\n").filter(Boolean);
+
+/**
+ * `now` holds the state that the look and the hub tell of: 1 before the install, 2 after it. A file `password` lets ssh ask
+ * once, and `slow` keeps the install at Docker.
+ */
+const SSH = `echo "$*" >> "$HOME/ssh.log"
+for last; do :; done
+case "$*" in
+  -G*) printf 'hostname 203.0.113.7\\nport 22\\n'; exit ;;
+  '-O exit'*) exit ;;
+esac
+if [ "$last" = true ]; then
+  [ -e "$HOME/password" ] || exit 0
+  case "$*" in *BatchMode=yes*) echo 'sam@build-box: Permission denied (password).' >&2; exit 255 ;; esac
+  printf "sam@build-box's password: " > /dev/tty
+  stty -echo < /dev/tty; read -r typed < /dev/tty; stty echo < /dev/tty
+  echo "$typed" > "$HOME/typed-password"
+  exit 0
+fi
+case $(tail -n 1) in
+  *--check*) cat "$HOME/look-$(cat "$HOME/now")" ;;
+  *)
+    echo install >> "$HOME/ssh.log"
+    echo step=docker
+    if [ -e "$HOME/slow" ]; then exec sleep 30; fi
+    printf 'step=image\\nstep=files\\nstep=start\\n'
+    echo 2 > "$HOME/now"
+    echo outcome=done ;;
+esac`;
+const LUNAFOLD = `echo "$*" >> "$HOME/lunafold.log"
+case "$*" in
+  'add --hub') cat "$HOME/hub-$(cat "$HOME/now")"; exit $(cat "$HOME/hub-status") ;;
+  'add --code'*) echo '{"code":"${CODE}"}' ;;
+  'agent login'*)
+    printf %s "$LUNAFOLD_SSH_SOCKET" > "$HOME/socket"
+    printf 'Paste the code of your sign-in: '
+    read -r typed
+    echo "$typed" > "$HOME/typed-code" ;;
+esac`;
+
+const program = (path: string, body: string) => {
+  mkdirSync(dirname(at(path)), { recursive: true });
+  writeFileSync(at(path), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+};
+const hubSays = (now: 1 | 2, answer: unknown, status = 0) => {
+  writeFileSync(at(`hub-${now}`), JSON.stringify(answer));
+  writeFileSync(at("hub-status"), String(status));
+};
+
+beforeEach(() => {
+  // Short: the path of the shared connection has to fit.
+  home = realpathSync(mkdtempSync("/tmp/lfadd-"));
+  program("bin/ssh", SSH);
+  program(".lunafold/bin/lunafold", LUNAFOLD);
+  writeFileSync(at(".lunafold/config.json"), "{}");
+  writeFileSync(at("now"), "1");
+  const w = new World();
+  writeFileSync(at("look-1"), w.server.look());
+  Object.assign(w.server.facts, { docker: "sudo", image: "yes", container: "running", files: "yes", volumes: "yes", version: "0.2.0", who: "connected", device: "dev_1" });
+  writeFileSync(at("look-2"), w.server.look());
+  hubSays(1, { hub: HUB, connects: ["server", "line"] });
+  hubSays(2, { hub: HUB, connects: [], server: { deviceId: "dev_1", name: "build-box", state: "ready" } });
+});
+afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+const environment = (more: Record<string, string> = {}) => ({
+  PATH: `${at("bin")}:${dirname(process.execPath)}:/usr/bin:/bin`,
+  HOME: home,
+  TERM: "xterm-256color",
+  LANG: "en_US.UTF-8",
+  NODE_OPTIONS: "--experimental-transform-types --disable-warning=ExperimentalWarning",
+  ...more,
+});
+const argv = (args: string[]) => [process.execPath, join(here, "program.ts"), "add", ...args];
+
+/** Without a terminal, as a coding agent runs it. */
+function piped(args: string[], env = environment()) {
+  const [node = "", ...rest] = argv(args);
+  const { status, stdout, stderr } = spawnSync(node, rest, { env, cwd: home, encoding: "utf8", timeout: 30_000 });
+  return { status, stdout, stderr };
+}
+
+/** In a terminal of 80 x 24, with a person who types. */
+async function inTerminal(args: string[], steps: { after: string; send?: string }[], more: Record<string, string> = {}) {
+  const child = spawn("python3", [join(here, "../terminal/person.py")], { cwd: home, stdio: ["pipe", "pipe", "inherit"] });
+  child.stdin.end(JSON.stringify({ argv: argv(args), env: environment(more), columns: 80, rows: 24, seconds: 40, steps }));
+  let answer = "";
+  for await (const data of child.stdout.setEncoding("utf8")) answer += data;
+  const { pieces, status } = JSON.parse(answer) as { pieces: string[]; status: number };
+  const screen = new Screen(80, 24);
+  for (const text of pieces) screen.feed(text);
+  return { status, done: pieces.length - 1, lines: screen.window().map((line) => line.trimEnd()), all: pieces.join("") };
+}
+
+/** Nothing of a run is left: no lock, and the shared connection was closed. */
+const clean = () => {
+  expect(existsSync(at(".lunafold/setup.lock"))).toBe(false);
+  expect(calls("ssh").at(-1)).toMatch(/^-O exit -o ControlPath=".*\/\.lunafold\/ssh\/\w+" -- sam@build-box$/);
+};
+
+describe("what is older or not there yet: one line, one command, and no ssh before it", () => {
+  const AGAIN = "\n    `npx lunafold init`\n";
+  it.each([
+    ["a computer that is not set up", () => rmSync(at(".lunafold"), { recursive: true }), "This computer is not connected to a hub yet. Run this first:"],
+    ["an older hub", () => hubSays(1, { error: { code: "hub_too_old", message: "old" } }, 1), "Your hub is an older version. Run this, then add the server again:"],
+    ["an older lunafold", () => hubSays(1, "", 2), "Lunafold on this computer is an older version. Run this, then add the server again:"],
+  ])("%s", (_, set, line) => {
+    set();
+    const { status, stdout, stderr } = piped(["sam@build-box", ...FROM]);
+    expect({ status, stderr }).toEqual({ status: 1, stderr: `  × ${line}\n` });
+    expect(stdout).toBe(`    Asking your hub, a few seconds${AGAIN}`);
+    expect(calls("ssh")).toEqual([]);
+    expect(existsSync(at(".lunafold/setup.lock"))).toBe(false);
+  });
+});
+
+it("refuses a second server after the look and before any change there", () => {
+  hubSays(1, { hub: HUB, connects: [], server: { deviceId: "dev_9", name: "attic", state: "ready" } });
+  const { status, stderr } = piped(["sam@build-box", "--yes", ...FROM]);
+  expect(status).toBe(1);
+  expect(stderr).toBe("  × Your hub has a server already, attic, and takes one for now. Remove it on your phone to add this one.\n");
+  expect(calls("lunafold").every((call) => call === "add --hub")).toBe(true);
+  expect(calls("ssh")).not.toContain("install");
+  expect(calls("ssh").filter((call) => call.endsWith("sh -s"))).toHaveLength(1);
+  expect(existsSync(at(".lunafold/setup-state.json"))).toBe(false);
+  clean();
+});
+
+it("shows its help on stdout, and what is wrong with a command line on stderr", () => {
+  expect(piped(["--help"])).toMatchObject({ status: 0, stderr: "", stdout: expect.stringContaining("--dev <repo>") });
+  expect(piped(["a b"])).toEqual({ status: 2, stdout: "", stderr: "That is not an address of a server. It looks like user@server.\n" });
+});
+
+it("starts no ssh of a project", () => {
+  writeFileSync(at(".lunafold/setup-state.json"), JSON.stringify({ version: 1, folder: { path: at("dev"), name: "dev" }, done: {} }));
+  program("dev/tools/ssh", 'echo wrong >> "$HOME/wrong"');
+  const env = environment();
+  const { status } = piped(["sam@build-box", "--yes", ...FROM], { ...env, PATH: `${at("dev/tools")}:${env.PATH}` });
+  expect([status, existsSync(at("wrong"))]).toEqual([0, false]);
+});
+
+describe.skipIf(!python)("in a terminal", () => {
+  it("adds a server: ssh asks once, one agreement, the sign-in through the same connection, and the record of init", async () => {
+    writeFileSync(at("password"), "");
+    const { status, done, lines, all } = await inTerminal(
+      ["sam@build-box", ...FROM],
+      [
+        { after: "password: ", send: "hunter2\r" },
+        { after: "every change: ", send: "\r" },
+        { after: "your sign-in: ", send: "a-code\r" },
+      ],
+    );
+    expect({ status, done }, all).toEqual({ status: 0, done: 3 });
+    expect([read("typed-password"), read("typed-code")]).toEqual(["hunter2\n", "a-code\n"]);
+    expect(all).not.toContain("hunter2");
+    expect(all).not.toContain(CODE.slice(0, 20));
+    const text = lines.join("\n");
+    expect(text).toContain("  ✓ build-box is connected to your hub.\n\n  Sign in to Claude on build-box\n");
+    expect(text).toMatch(/\n {2}○ ● {2}Full moon: build-box is connected, in \d+ s\.\n {2}Next: start a session on your phone and pick build-box\.\n/);
+    expect(text).not.toMatch(/a few seconds|This takes/);
+    clean();
+    // One connection for all of it.
+    const socket = read("socket");
+    expect(socket).toMatch(/\/\.lunafold\/ssh\/\w+$/);
+    for (const call of calls("ssh").filter((c) => !c.startsWith("-G") && c !== "install")) expect(call).toContain(`ControlPath="${socket}"`);
+    expect(JSON.parse(read(".lunafold/setup-state.json"))).toMatchObject({
+      version: 1,
+      machine: { provider: "own", name: "build-box" },
+      own: { mode: "ssh", host: "sam@build-box", image: IMAGE, signIn: "confirmed", onlineAt: expect.any(Number) },
+      done: { machineSecrets: expect.any(Number) },
+    });
+  });
+
+  it.each([
+    ["at the question", [], [{ after: "every change: ", send: CTRL_C }], "Stopped. Nothing changed on build-box. The same command starts again."],
+    ["while a key is pasted, which does not show", ["--key", "--yes"], [{ after: "not show: ", send: `${KEY.slice(0, 20)}${CTRL_C}` }], "Stopped. Nothing changed on build-box. The same command starts again."],
+    ["while Docker is set up", ["--yes"], [{ after: "Setting up Docker", send: CTRL_C }], "Stopped here. What has begun on build-box goes on there. The same command shows how it ended."],
+    ["while the agent signs in", ["--yes"], [{ after: "your sign-in: ", send: CTRL_C }], "Stopped. build-box is connected to your hub. The same command opens the sign-in that is left."],
+  ])("ends at Ctrl-C %s, with add's words", async (where, args, steps, words) => {
+    if (where.startsWith("while Docker")) writeFileSync(at("slow"), "");
+    const { status, lines, all } = await inTerminal(["sam@build-box", ...args, ...FROM], steps);
+    expect(status, all).toBe(130);
+    const text = lines.join(" ").replace(/\s+/g, " ").trim();
+    expect(text.endsWith(`× ${words}`), text).toBe(true);
+    expect(all).not.toContain("Re-run setup");
+    expect(all).not.toContain(KEY.slice(0, 20));
+    clean();
+    expect(readdirSync(at(".lunafold"))).not.toContain("setup.lock");
+  });
+});

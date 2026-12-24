@@ -139,9 +139,37 @@ func TestAddAnswersWhatTheHubHas(t *testing.T) {
 	hub("AddHubAnswer")
 	server := addExample(t, "AddHubAnswer.server")["server"].(map[string]any)
 	status["connects"] = []string{}
-	status["devices"] = []contract.Device{{DeviceID: server["deviceId"].(string), Name: "build-box"}, {DeviceID: "dev_01m2h6rpe8nq3q1hhw4qwhkr9d", Name: "Mac"}}
+	agents := []contract.AgentAuthStatus{{Agent: "claude", OK: true}, {Agent: "codex"}}
+	status["devices"] = []contract.Device{{DeviceID: server["deviceId"].(string), Name: "build-box", Agents: agents}, {DeviceID: "dev_01m2h6rpe8nq3q1hhw4qwhkr9d", Name: "Mac"}}
 	status["machine"] = contract.MachineStatus{State: contract.MachineOffline, DeviceID: ptr(server["deviceId"].(string))}
 	hub("AddHubAnswer.server")
+}
+
+// The computer that adds a server tells the hub that its command ended.
+func TestAddTellsThatItStopped(t *testing.T) {
+	r := newRig(t, true)
+	id := addExample(t, "EnrollmentCodeResponse.new-ssh")["addId"].(string)
+	var asked atomic.Int32
+	r.router.Handle("POST /v1/adds/{id}/stopped", func(w http.ResponseWriter, req *http.Request) {
+		if asked.Add(1); req.Header.Get("Authorization") != "Bearer "+cliToken || req.PathValue("id") != id {
+			addAnswer(404, contract.ErrorResponse{Error: contract.NewError(contract.CodeNotFound, "no such add").Body()})(w, req)
+			return
+		}
+		w.WriteHeader(204)
+	})
+	for given, want := range map[string]struct {
+		status int
+		out    string
+	}{id: {0, "{}\n"}, "add_" + strings.Repeat("0", 26): {1, `"not_found"`}} {
+		e, out, errOut := r.env("")
+		e.HTTPClient = &http.Client{Transport: addLimit{t}}
+		if status := addStatus(t, e, "--stopped", given); status != want.status || !strings.Contains(out.String(), want.out) || errOut.Len() != 0 {
+			t.Fatalf("%s: exit %d, %q %q", given, status, out, errOut)
+		}
+	}
+	if asked.Load() != 2 {
+		t.Fatalf("asked %d times", asked.Load())
+	}
 }
 
 // The code is in the one JSON object, and nowhere else.
@@ -286,6 +314,7 @@ func TestAddAnswersNoPersonAndNoOtherArguments(t *testing.T) {
 		{"--code", "--name", "", "--address", "build-box"}, {"--code", "--name", "build.box", "--address", "build-box"},
 		{"--code", "--name", strings.Repeat("a", 33), "--address", "build-box"}, {"--code", "--name", "build-box", "--address", ""},
 		{"--code", "--name", "build-box", "--address", "-oProxyCommand=id"}, {"--code", "--name", "build-box", "--address", "build-box;id"},
+		{"--stopped"}, {"--stopped", "add_1"}, {"--stopped", "../devices"}, {"--stopped", "add_01mc4x2j5k8m1n4p7q0r3s6t9v", "--hub"},
 		append(slices.Clone(addCodeArgs), "more"), append(slices.Clone(addCodeArgs), "--yes"), append(slices.Clone(addCodeArgs), "--yes=1"),
 	} {
 		e, out, errOut := r.env("")

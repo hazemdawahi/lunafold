@@ -201,14 +201,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Together all that `make machine image` runs: the own-server test and its first part each on a machine of their own.
+        # Together all that `make machine image` runs, each own-server test on a machine of its own.
         include:
           - part: image
             run: LUNAFOLD_TEST_OWN_SERVER=0 make machine image
           - part: own server
-            run: GOFLAGS='-skip=^TestOwnServerLatePaths$' make machine-server-test
+            run: GOFLAGS='-skip=^Test(OwnServerLatePaths|AddServer)$' make machine-server-test
           - part: own server, late paths
             run: LUNAFOLD_TEST_OWN_SERVER=late-paths make machine-server-test
+          - part: add server
+            run: LUNAFOLD_TEST_OWN_SERVER=add make machine-server-test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -6,7 +6,7 @@ import { canRetry, sessionTitle } from "../../state/sessions.ts";
 import { confirm } from "../dialogs.tsx";
 import { Button, Field, Input, ModalActions, useModalClose } from "../kit.tsx";
 import { navigate } from "../router.ts";
-import { MenuRow, MenuRule } from "../shared/Menu.tsx";
+import { MenuRow, MenuRule } from "../shared/MenuRow.tsx";
 
 // What the session's menu holds (SessionHeader.tsx): retry, rename, archive and delete (files-api.md §10.2, §10.5). Where
 // a session runs is the machine in its bar, one tap away. What the actions do is in state/sessionActions.ts.

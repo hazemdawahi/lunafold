@@ -256,7 +256,7 @@ func runDevices(ctx context.Context, e *Env, args []string) error {
 			if d.Primary {
 				primary = " (primary)"
 			}
-			e.printf("%s  %-7s %s%s  %s\n", d.DeviceID, d.Kind, d.Name, primary, d.Presence)
+			e.printf("%s  %-7s %s%s  %s\n", d.DeviceID, d.Kind, contract.HardwareText(d.Name), primary, d.Presence)
 		}
 		return nil
 	case len(args) == 2 && args[0] == "revoke":

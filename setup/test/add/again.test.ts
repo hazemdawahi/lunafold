@@ -2,10 +2,11 @@
 import { describe, expect, it } from "vitest";
 import type { AddOptions } from "../../src/add/args.ts";
 import { DEFAULTS } from "../../src/add/io.ts";
-import { fill, LEFT } from "../../src/add/words.ts";
+import { fill, LEFT, STOPS } from "../../src/add/words.ts";
 import { HUB, KEY, World } from "./world.ts";
 
 const left = (here: keyof typeof LEFT): string => fill(LEFT[here], { name: "build-box" });
+const halfWay = fill(STOPS.half_way.line, { name: "build-box" });
 
 interface Way {
   way: string;
@@ -64,9 +65,10 @@ describe.each(ways)("$way", (way) => {
       const said = w.lines().at(-1);
       const { events } = w;
       expect(events.at(-1)?.kind, at).toBe("stop");
-      // What it says is so.
-      if (w.server.started === 0) expect(said, at).toBe(left(w.trace.includes("install") || w.trace.includes("sh -") ? "working" : "untouched"));
-      else expect([left("working"), left("installed"), left("connected")], at).toContain(said);
+      // What it says is so. Work on the owner's terminal ends with it.
+      const working = way.tied ? halfWay : left("working");
+      if (w.server.started === 0) expect(said, at).toBe(w.trace.includes("install") || w.trace.includes("sh -") ? working : left("untouched"));
+      else expect([working, left("installed"), left("connected")], at).toContain(said);
       if (said === left("installed") || said === left("connected")) expect(w.server.facts.container, at).toBe("running");
       if (said === left("connected")) expect(w.hub.server?.state, at).toBe("ready");
       expect(w.locked, at).toBe(false);
@@ -181,7 +183,7 @@ describe("the server that the hub shows", () => {
   it("is not taken for this one when another one was quicker with its name", async () => {
     const w = world(ways[0] as Way);
     // It comes in while this one starts, and the hub refuses this one's code.
-    w.before = (what) => void (what === "hub" && w.server.started > 0 && (w.hub.server ??= { ...other }));
+    w.before = () => void (w.server.started > 0 && (w.hub.server ??= { ...other }));
     expect(await w.add()).toBe(1);
     expect(w.lines().at(-1)).toBe("Your hub has a server already, build-box, and takes one for now. Remove it on your phone to add this one.");
     expect(w.text()).not.toContain("is connected to your hub");
@@ -197,6 +199,8 @@ describe("the server that the hub shows", () => {
 
   it("is waited for while this one does not know yet that it is in", async () => {
     const w = world(ways[0] as Way);
+    // Longer than the install waits for it.
+    w.hub.takes = DEFAULTS.serverJoinWaitS * 1000 + 5_000;
     let slow = 3;
     w.server.says = (what) =>
       what === "look" && w.server.facts.who === "connected" && slow-- > 0 ? w.server.look().replace("who=connected", "who=connecting").replace(/^device=.*$/m, "device=") : null;
@@ -207,9 +211,10 @@ describe("the server that the hub shows", () => {
 
   it("counts where nothing there can tell: an image from before", async () => {
     const w = world(ways[0] as Way);
-    w.server.says = (what) => (what === "look" ? w.server.look().replace(/^(who|device)=.*$/gm, "$1=") : null);
+    w.server.mute = true;
     expect(await w.add(), w.drawn(80)).toBe(0);
     expect(w.logins).toEqual(["claude sam@build-box"]);
+    expect(w.loginSockets).toEqual([expect.stringMatching(/^\/Users\/sam\/\.lunafold\/ssh\/\w+$/)]);
   });
 
   it("is known by the hub in its settings where another computer added it and sudo asks for a password", async () => {
@@ -226,6 +231,175 @@ describe("the server that the hub shows", () => {
       if (!mine) expect(w.lines().at(-1)).toContain("Your hub has a server already, build-box");
     }
   });
+});
+
+describe("a server whose id a look cannot tell", () => {
+  /** sudo asks for a password there, so Docker tells a look nothing. The hub has `dev_1`. */
+  function blind(device: string, more: Record<string, string> = {}): World {
+    const facts = { root: "password", docker: "refused", container: "running", who: "connected", device, hub_there: HUB.slice(8), ...more };
+    const w = world({ ...(ways[0] as Way), set: (v) => known(v, facts) });
+    w.record = { done: {} };
+    w.hub.server!.state = "ready";
+    w.env = { ANTHROPIC_API_KEY: KEY };
+    return w;
+  }
+
+  it("gets no key of the owner before it has told it", async () => {
+    // Its settings name this hub, as anybody can write there. It is another server.
+    const other = blind("dev_7");
+    expect(await other.add({ key: true })).toBe(1);
+    expect(other.lines().at(-1)).toContain("Your hub has a server already, build-box");
+    expect(other.server.settings.LUNAFOLD_ROUTER_URL).toBe(HUB);
+    expect(JSON.stringify([other.server.settings, other.calls.map((c) => c.stdin)])).not.toContain(KEY);
+    expect(other.text()).not.toContain("connected");
+
+    const mine = blind("dev_1");
+    expect(await mine.add({ key: true }), mine.drawn(80)).toBe(0);
+    expect(mine.server.settings.ANTHROPIC_API_KEY).toBe(KEY);
+    expect(mine.server.settings).not.toHaveProperty("LUNAFOLD_ENROLL_CODE");
+    expect(mine.hub.codes).toEqual([]);
+    expect(mine.record.own?.deviceId).toBe("dev_1");
+  });
+
+  it("is not the hub's server when it never tells it", async () => {
+    const w = blind("dev_1");
+    w.server.mute = true;
+    w.env = {};
+    w.server.says = (what) => (what === "install" ? "step=password\r\nstep=start\r\nwho=\r\ndevice=\r\noutcome=done\r\n" : null);
+    expect(await w.add()).toBe(1);
+    expect(w.lines().at(-1)).toBe(halfWay);
+    expect(w.logins).toEqual([]);
+    expect(w.text()).not.toContain("connected to your hub");
+  });
+
+  it("has lost its key when the hub does not know it any more, and when its settings are gone", async () => {
+    const lost = "Your hub knows build-box, but this server lost its key. Remove build-box on your phone, then add it again.";
+    for (const [files, installs] of [["yes", true], ["no", false]] as const) {
+      const w = blind("", { files });
+      w.server.id = null;
+      w.env = {};
+      w.record = { own: { mode: "ssh", host: "sam@build-box", deviceId: "dev_1", signIn: "confirmed" }, done: { machineSecrets: 1 } };
+      expect(await w.add()).toBe(1);
+      expect(w.lines().at(-1)).toBe(lost);
+      expect(w.calls.some((c) => c.terminal)).toBe(installs);
+      expect(w.logins).toEqual([]);
+    }
+  });
+});
+
+describe("the sign-in where sudo asks for a password", () => {
+  const passwords = (w: World): number => w.events.filter((e) => e.text.startsWith("[sudo]")).length;
+
+  it("opens in the call of the install, so sudo asks once", async () => {
+    for (const docker of ["missing", "refused"]) {
+      const w = world({ ...(ways[0] as Way), set: (v) => void Object.assign(v.server.facts, { root: "password", docker }) });
+      w.signIns = [false];
+      expect(await w.add(), w.drawn(80)).toBe(0);
+      expect([passwords(w), w.logins]).toEqual([1, ["claude in the install"]]);
+      expect(w.lines().slice(-4)).toEqual([
+        "build-box is connected to your hub.",
+        "Sign in to Claude on build-box",
+        "build-box is connected. One thing is left, the sign-in to Claude. This opens it:",
+        "npx lunafold add sam@build-box",
+      ]);
+      // That command, now that the hub has the server: the look cannot tell the id there, the install does.
+      expect(await w.add(), w.drawn(80)).toBe(0);
+      expect([passwords(w), w.logins.length, w.server.started]).toEqual([1, 2, 1]);
+      expect(w.lines().at(-1)).toBe("Next: start a session on your phone and pick build-box.");
+      whole(w, ways[0] as Way);
+    }
+  });
+
+  it("opens there on the hub's own server alone, and for no API key", async () => {
+    const facts = { root: "password", docker: "refused", container: "running", who: "connected", device: "dev_7", hub_there: HUB.slice(8) };
+    const other = world({ ...(ways[0] as Way), set: (v) => known(v, facts) });
+    other.hub.server!.state = "ready";
+    expect(await other.add()).toBe(1);
+    expect(other.lines().at(-1)).toContain("Your hub has a server already, build-box");
+    expect(other.logins).toEqual([]);
+    expect(other.text()).not.toContain("Sign in to");
+
+    const key = world({ ...(ways[1] as Way), set: (v) => void ((v.env = { ANTHROPIC_API_KEY: KEY }), (v.server.facts.root = "password")) });
+    expect(await key.add({ key: true })).toBe(0);
+    expect([key.logins, key.calls.some((c) => c.args.join(" ").includes("--sign-in"))]).toEqual([[], false]);
+  });
+});
+
+describe("the sign-in", () => {
+  it("is asked for on a new server at the address of an older one, also after Ctrl-C", async () => {
+    const w = world(ways[0] as Way);
+    await w.add();
+    expect(w.record.own).toMatchObject({ deviceId: "dev_1", signIn: "confirmed" });
+    // Removed on the phone, and made new.
+    const again = world(ways[0] as Way);
+    again.record = w.record;
+    let lines = 0;
+    again.before = (what) => void (what === "line" && ++lines === 2 && again.stop.abort());
+    expect(await again.add()).toBe(130);
+    expect(again.record.own).toMatchObject({ signIn: "wanted" });
+    expect(again.record.own?.deviceId).toBeUndefined();
+    again.before = null;
+    expect(await again.add(), again.drawn(80)).toBe(0);
+    expect(again.logins).toEqual(["claude sam@build-box"]);
+    whole(again, ways[0] as Way);
+  });
+
+  it("is asked for again once it has ended there", async () => {
+    const w = world(ways[0] as Way);
+    await w.add();
+    w.server.signedIn = [];
+    w.logins = [];
+    expect(await w.add()).toBe(0);
+    expect(w.logins).toEqual(["claude sam@build-box"]);
+    expect(w.lines()).not.toContain("build-box is connected, and nothing is missing.");
+    expect(w.server.started).toBe(1);
+  });
+
+  it("is waited for in the hub, and not for ever", async () => {
+    for (const [hears, at, most] of [[6_000, 6_000, 6_000 + DEFAULTS.cliPollIntervalMs + 1_000], [Infinity, DEFAULTS.addSignInSeenMs, DEFAULTS.addSignInSeenMs + 10_000]] as const) {
+      const w = world(ways[0] as Way);
+      w.hub.hears = hears;
+      expect(await w.add()).toBe(0);
+      const took = w.clock.time - (w.server.signedIn[0]?.at ?? 0);
+      expect(took).toBeGreaterThanOrEqual(at);
+      expect(took).toBeLessThan(most);
+      expect(w.lines().at(-1)).toBe("Next: start a session on your phone and pick build-box.");
+    }
+  });
+});
+
+describe("the hub", () => {
+  const ADD = "add_01mc4y8n7q2r5s8t1v4w7x0y3z";
+  const fails = (at: "image" | "start", outcome: string) => (w: World) => void (w.server.ends = { at, outcome, reason: "no space left on device" });
+  it.each<[string, (w: World) => void, number, boolean]>([
+    ["hears of a download that broke", fails("image", "image_failed"), 1, true],
+    ["hears of a start that failed", fails("start", "start_failed"), 1, true],
+    ["hears of work that ended with its terminal", (w) => (Object.assign(w.server.facts, { root: "password" }), void (w.server.cuts = [2])), 1, true],
+    ["hears nothing when no code was made", (w) => void (w.answers = ["no"]), 1, false],
+    ["hears nothing after Ctrl-C: the server goes on", (w) => void (w.before = (what) => void (what === "line" && w.stop.abort())), 130, false],
+    ["hears nothing when the connection is lost", (w) => void ((w.server.cuts = [3]), (w.before = (what) => void (what === "sleep" && (w.server.away = 9)))), 1, false],
+    ["hears nothing while the server is on its way", (w) => void (w.hub.takes = 3_600_000), 1, false],
+    ["hears nothing when all is well", () => undefined, 0, false],
+  ])("%s", async (_, set, status, told) => {
+    const w = world(ways[0] as Way);
+    set(w);
+    expect(await w.add(), w.drawn(80)).toBe(status);
+    expect(w.hub.stopped).toEqual(told ? [ADD] : []);
+  });
+
+  it("does not steer this screen with a name that somebody else gave its server", async () => {
+    const w = world(ways[0] as Way);
+    w.hub.server = { deviceId: "dev_9", name: "gpu\u001b[2J\u202e`box`", state: "ready" };
+    expect(await w.add()).toBe(1);
+    expect(w.lines().at(-1)).toBe("Your hub has a server already, gpubox, and takes one for now. Remove it on your phone to add this one.");
+  });
+});
+
+it("shows only the last part of why a download broke", async () => {
+  const w = world(ways[0] as Way);
+  w.server.ends = { at: "image", outcome: "image_failed", reason: "failed to resolve reference ghcr.io/a/b@sha256:1f: dial tcp 127.0.0.1:443: connect: connection refused" };
+  expect(await w.add()).toBe(1);
+  expect(w.lines().at(-1)).toBe("The download of Lunafold stopped: connection refused. Add the server again to go on.");
 });
 
 it("makes a new code when somebody else ended the first one, and not for ever", async () => {

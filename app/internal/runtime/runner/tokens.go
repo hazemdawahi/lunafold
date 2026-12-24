@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/secrets"
 )
 
@@ -61,9 +62,12 @@ func (t *tokens) enrollAs(ctx context.Context, code string) error {
 	return t.enrollLocked(ctx, code)
 }
 
+// enrollLocked is called with mu held and returns with it held.
 func (t *tokens) enrollLocked(ctx context.Context, code string) error {
 	t.enrolled = true
+	t.mu.Unlock() // it can wait an hour for the owner's yes, and get must not wait with it
 	tok, err := t.enroll(ctx, code)
+	t.mu.Lock()
 	if err != nil {
 		return fmt.Errorf("runner: enrollment failed: %w", err)
 	}
@@ -101,6 +105,9 @@ func (t *tokens) onUnauthorized(ctx context.Context) bool {
 	if t.env.EnrollCode != "" && !t.enrolled {
 		t.log.Warn("device token rejected; trying the enrollment code")
 		return t.enrollLocked(ctx, t.env.EnrollCode) == nil
+	}
+	if err := SaveWho(t.store.Dir, WhoRefused, "", t.env.EnrollCode); err != nil {
+		t.log.Warn("who not saved", "error", logsafe.Err(err))
 	}
 	return false
 }

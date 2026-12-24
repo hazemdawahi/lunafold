@@ -1,66 +1,65 @@
 == not_linux
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: 4 CPUs, 8 GB memory.
   × This is not a Linux server. Take one with Linux and a 64 bit
     x86 or ARM processor.
 (1)
 
 == wrong_cpu
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory.
   × This system is not a 64 bit x86 or ARM one. Put a 64 bit
     system on the server, or take another server.
 (1)
 
 == other_hub
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory.
   × This server belongs to another hub, lunafold.example.com. To
-    move it to yours, run this on it first. It deletes the
-    Lunafold there, with its files and sign-ins:
-    ssh -t sam@build-box 'sudo docker stop -t 30 lunafold-machine; sudo docker rm lunafold-machine; sudo docker volume rm -f lunafold-data lunafold-home lunafold-users; rm ~/.lunafold/machine.env ~/.lunafold/compose.yaml'
+    move it to yours, run this first. It deletes the Lunafold
+    there, with its files and sign-ins:
+    `ssh -t sam@build-box 'sudo docker stop -t 30 lunafold-machine; sudo docker rm lunafold-machine; sudo docker volume rm -f lunafold-data lunafold-home lunafold-users; rm ~/.lunafold/machine.env ~/.lunafold/compose.yaml'`
 (1)
 
 == docker_impossible
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory.
-  × Docker cannot run on this server: it is a container itself,
-    without the rights for it. Take a server with a Linux system
-    of its own.
+  × This server shares its system with others, so Docker cannot
+    run on it. Take a server with a Linux system of its own.
 (1)
 
 == docker_snap
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory.
   × Docker is here as a snap, which cannot read Lunafold's
-    settings. Add the server again after this, which removes the
-    snap with its containers and volumes:
-    ssh -t sam@build-box 'sudo snap remove docker'
+    settings. Add the server again after this, which removes that
+    Docker and everything in it:
+    `ssh -t sam@build-box 'sudo snap remove docker'`
 (1)
 
 == docker_rootless
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory.
   × This user's Docker runs without root and can end when the user
     signs out. Add the server with another user, such as root.
 (1)
 
 == docker_podman
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory.
   × The docker command here is Podman's, which does not start
     Lunafold again after a restart. Remove the package
@@ -68,9 +67,9 @@
 (1)
 
 == docker_desktop
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory.
   × Docker Desktop ends when its user signs out. Put Docker Engine
     on this server instead, then add it again:
@@ -78,28 +77,28 @@
 (1)
 
 == no_root
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory.
   × This user may not use Docker here and cannot become root. Add
     the server with root, or with a user who may use sudo.
 (1)
 
 == clock_wrong
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory.
   × This server's clock is wrong, so its secure connections fail.
     Set it with this, then add the server again:
-    ssh -t sam@build-box 'sudo timedatectl set-ntp true'
+    `ssh -t sam@build-box 'sudo timedatectl set-ntp true'`
 (1)
 
 == no_hub
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory.
   × This server cannot reach your hub,
     lunafold-k3x9q2.sam.workers.dev. Let it open connections to
@@ -107,209 +106,216 @@
 (1)
 
 == no_registry
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory.
   × This server cannot reach ghcr.io, where Lunafold comes from.
     It needs an IPv4 address and port 443.
 (1)
 
 == disk_full
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory.
   × Only 3 GB are free on this server, and Lunafold needs 8. Free
     some space or take a bigger disk, then add it again.
 (1)
 
 == other_user
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory.
   × Another user of this server set up Lunafold here. Add the
     server with that user.
 (1)
 
 == leftover
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory.
   × This server has the files and sign-ins of an earlier Lunafold,
     and nothing says of which hub. Add the server again after
     this, which deletes them:
-    ssh -t sam@build-box 'docker volume rm -f lunafold-data lunafold-home lunafold-users'
+    `ssh -t sam@build-box 'docker volume rm -f lunafold-data lunafold-home lunafold-users'`
 (1)
 
 == docker_missing
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is
     missing.
     Lunafold sets up Docker on build-box. Your provider bills this
     server.
-    Press Enter to go on, or type ? to see every change. (Enter)
-  ⠋ Preparing build-box, a few seconds
-  ⠋ Setting up Docker on build-box. This takes about 1 min
+    Press Enter to go on, or type ? to see every change: (Enter)
+    Preparing build-box, a few seconds
+    Setting up Docker on build-box. This takes about 1 min
   ✓ Docker runs on build-box.
-  ⠋ Downloading Lunafold to build-box. This takes about 1 min
-  ⠋ Starting Lunafold on build-box, a few seconds
-  ⠋ Waiting for build-box in your hub. This takes about 1 min
+    Downloading Lunafold to build-box. This takes about 1 min
+    Starting Lunafold on build-box, a few seconds
+    Waiting for build-box in your hub. This takes about 1 min
   ✓ build-box is connected to your hub.
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
+    Waiting for your hub to see the sign-in, a few seconds
 
-  ○ ● Full moon: build-box is connected, in 1 min 33 s.
+  ○ ●  Full moon: build-box is connected, in 1 min 30 s.
   Next: start a session on your phone and pick build-box.
 (0)
 
 == docker_by_hand
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: AlmaLinux 10.1, 4 CPUs, 8 GB memory.
     Docker is missing. This installs it:
-    ssh -t sam@build-box 'sudo dnf install -y dnf-plugins-core && sudo dnf config-manager --add-repo https://download.docker.com/linux/rhel/docker-ce.repo && sudo dnf install -y docker-ce && sudo systemctl enable --now docker'
-  ⠋ Waiting for Docker on build-box. This goes on by itself
+    `ssh -t sam@build-box 'sudo dnf install -y dnf-plugins-core && sudo dnf config-manager --add-repo https://download.docker.com/linux/rhel/docker-ce.repo && sudo dnf install -y docker-ce && sudo systemctl enable --now docker'`
+    Waiting for Docker on build-box. This goes on by itself
   ✓ Docker runs on build-box.
-  ⠋ Preparing build-box, a few seconds
-  ⠋ Downloading Lunafold to build-box. This takes about 1 min
-  ⠋ Starting Lunafold on build-box, a few seconds
-  ⠋ Waiting for build-box in your hub. This takes about 1 min
+    Preparing build-box, a few seconds
+    Downloading Lunafold to build-box. This takes about 1 min
+    Starting Lunafold on build-box, a few seconds
+    Waiting for build-box in your hub. This takes about 1 min
   ✓ build-box is connected to your hub.
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
+    Waiting for your hub to see the sign-in, a few seconds
 
-  ○ ● Full moon: build-box is connected, in 1 min 17 s.
+  ○ ●  Full moon: build-box is connected, in 1 min 14 s.
   Next: start a session on your phone and pick build-box.
 (0)
 
 == docker_stopped
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is here
     but does not run.
     Lunafold starts Docker on build-box, now and at every boot.
     Your provider bills this server.
-    Press Enter to go on, or type ? to see every change. (Enter)
-  ⠋ Preparing build-box, a few seconds
-  ⠋ Starting Docker on build-box, a few seconds
+    Press Enter to go on, or type ? to see every change: (Enter)
+    Preparing build-box, a few seconds
+    Starting Docker on build-box, a few seconds
   ✓ Docker runs on build-box.
-  ⠋ Downloading Lunafold to build-box. This takes about 1 min
-  ⠋ Starting Lunafold on build-box, a few seconds
-  ⠋ Waiting for build-box in your hub. This takes about 1 min
+    Downloading Lunafold to build-box. This takes about 1 min
+    Starting Lunafold on build-box, a few seconds
+    Waiting for build-box in your hub. This takes about 1 min
   ✓ build-box is connected to your hub.
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
+    Waiting for your hub to see the sign-in, a few seconds
 
-  ○ ● Full moon: build-box is connected, in 55 s.
+  ○ ●  Full moon: build-box is connected, in 52 s.
   Next: start a session on your phone and pick build-box.
 (0)
 
 == docker_password
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Docker is here.
     sudo asks for your password to use it.
-  ⠋ Preparing build-box, a few seconds
+    Preparing build-box, a few seconds
 [sudo] password for sam: 
-  ⠋ Downloading Lunafold to build-box. This takes about 1 min
-  ⠋ Starting Lunafold on build-box, a few seconds
-  ⠋ Waiting for build-box in your hub. This takes about 1 min
+    Downloading Lunafold to build-box. This takes about 1 min
+    Starting Lunafold on build-box, a few seconds
   ✓ build-box is connected to your hub.
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
+    Waiting for your hub to see the sign-in, a few seconds
 
-  ○ ● Full moon: build-box is connected, in 52 s.
+  ○ ●  Full moon: build-box is connected, in 48 s.
   Next: start a session on your phone and pick build-box.
 (0)
 
 == older
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Lunafold here is
     an older version.
-  ⠋ Preparing build-box, a few seconds
-  ⠋ Downloading Lunafold to build-box. This takes about 1 min
-  ⠋ Starting Lunafold on build-box, a few seconds
-  ⠋ Waiting for build-box in your hub. This takes about 1 min
+    Preparing build-box, a few seconds
+    Downloading Lunafold to build-box. This takes about 1 min
+    Starting Lunafold on build-box, a few seconds
+    Waiting for build-box in your hub. This takes about 1 min
   ✓ build-box is connected to your hub.
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
+    Waiting for your hub to see the sign-in, a few seconds
 
-  ○ ● Full moon: build-box is connected, in 52 s.
+  ○ ●  Full moon: build-box is connected, in 49 s.
   Next: start a session on your phone and pick build-box.
 (0)
 
 == stopped
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Lunafold is here
     but does not run.
-  ⠋ Preparing build-box, a few seconds
-  ⠋ Downloading Lunafold to build-box. This takes about 1 min
-  ⠋ Starting Lunafold on build-box, a few seconds
-  ⠋ Waiting for build-box in your hub. This takes about 1 min
+    Preparing build-box, a few seconds
+    Downloading Lunafold to build-box. This takes about 1 min
+    Starting Lunafold on build-box, a few seconds
+    Waiting for build-box in your hub. This takes about 1 min
   ✓ build-box is connected to your hub.
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
+    Waiting for your hub to see the sign-in, a few seconds
 
-  ○ ● Full moon: build-box is connected, in 52 s.
+  ○ ●  Full moon: build-box is connected, in 49 s.
   Next: start a session on your phone and pick build-box.
 (0)
 
 == not_connected
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Lunafold is
     here. This connects it to your hub.
-  ⠋ Preparing build-box, a few seconds
-  ⠋ Downloading Lunafold to build-box. This takes about 1 min
-  ⠋ Starting Lunafold on build-box, a few seconds
-  ⠋ Waiting for build-box in your hub. This takes about 1 min
+    Preparing build-box, a few seconds
+    Downloading Lunafold to build-box. This takes about 1 min
+    Starting Lunafold on build-box, a few seconds
+    Waiting for build-box in your hub. This takes about 1 min
   ✓ build-box is connected to your hub.
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
+    Waiting for your hub to see the sign-in, a few seconds
 
-  ○ ● Full moon: build-box is connected, in 52 s.
+  ○ ●  Full moon: build-box is connected, in 49 s.
   Next: start a session on your phone and pick build-box.
 (0)
 
 == ready
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 2 GB memory. Ready for
     Lunafold.
   ! 11 GB are free. That is enough to start, but little for big
     projects.
   ! This server has 2 GB of memory. Agents ask for 4.
-  ⠋ Preparing build-box, a few seconds
-  ⠋ Downloading Lunafold to build-box. This takes about 1 min
-  ⠋ Starting Lunafold on build-box, a few seconds
-  ⠋ Waiting for build-box in your hub. This takes about 1 min
+    Preparing build-box, a few seconds
+    Downloading Lunafold to build-box. This takes about 1 min
+    Starting Lunafold on build-box, a few seconds
+    Waiting for build-box in your hub. This takes about 1 min
   ✓ build-box is connected to your hub.
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
+    Waiting for your hub to see the sign-in, a few seconds
 
-  ○ ● Full moon: build-box is connected, in 52 s.
+  ○ ●  Full moon: build-box is connected, in 49 s.
   Next: start a session on your phone and pick build-box.
 (0)
 

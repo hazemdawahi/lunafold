@@ -182,7 +182,7 @@ func (e *Enrollment) Run(ctx context.Context, code string) (contract.EnrollRespo
 			return none, ctx.Err()
 		default:
 			if text := err.Error(); text != told {
-				log.Warn("the hub gave this server no answer; asking again", "error", text)
+				log.Warn("enrollment failed; asking again", "error", text)
 				told = text
 			}
 			wait = mrand.Int64N(pause + 1)

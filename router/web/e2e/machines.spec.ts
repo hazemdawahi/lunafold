@@ -25,11 +25,15 @@ import {
   save,
   SERVER,
   SERVER_SAYS,
+  serverAsksOnHome,
+  serverByLine,
   serverRow,
+  serverWhileAway,
   sessionsKeepTheirPlaces,
   settingsUnits,
   sheetsKeepTheirHeight,
   statusOverlay,
+  stoppedAdds,
   theCopyKeepsItsPlaces,
   waitsInItsShape,
 } from "./machines-cases.ts";
@@ -286,6 +290,26 @@ test.describe(() => {
 
   test("phone: a hub that can take on a machine says how, until the machine is there", async ({ page, mock, browserName }) => {
     await connectSheet(page, mock, browserName);
+  });
+
+  test("phone: a server without SSH comes in by one line and its word", async ({ page, mock, browserName }) => {
+    test.slow();
+    await serverByLine(page, mock, browserName);
+  });
+
+  test("phone: a new server asks on Home too, and every open page follows the one answer", async ({ page, mock, browserName }) => {
+    test.slow();
+    await serverAsksOnHome(page, mock, browserName);
+  });
+
+  test("phone: a line leaves nothing behind when the page was away or signed out", async ({ page, mock }) => {
+    test.slow();
+    await serverWhileAway(page, mock);
+  });
+
+  test("phone: an add that stopped says how to go on, until the owner takes it away", async ({ page, mock, browserName }) => {
+    test.slow();
+    await stoppedAdds(page, mock, browserName);
   });
 
   test("phone: a machine's line counts what its page lists, and a stop asks only about what works there", async ({ page, mock }) => {

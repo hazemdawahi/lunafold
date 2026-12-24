@@ -17,7 +17,7 @@
 #
 # Variables: VERSION (main.version of the binaries, version label of the image), IMAGE, LUNAFOLD_TEST_IMAGE and
 # LUNAFOLD_TEST_PREFIX (Docker names the machine and deploy tests use), LUNAFOLD_TEST_OWN_SERVER (1, the default, runs
-# the own-server test with the image tests; 0 leaves it out), GO, GOFMT, NPM, DOCKER.
+# the own-server tests with the image tests; 0 leaves them out), GO, GOFMT, NPM, DOCKER.
 # There is no router bundle target: wrangler bundles only through `wrangler deploy --dry-run` (`wrangler build` runs
 # the same command), which release.yml's package job runs.
 
@@ -130,11 +130,11 @@ machine: machine-image-test deploy-test
 # Builds the image with the real runner (linux binaries from app/) for this host's architecture as
 # $(LUNAFOLD_TEST_IMAGE), then runs the image tests; their router fixture runs router/'s wrangler through the e2e
 # harness library (machine/test/router/fixture.ts), on LUNAFOLD_TEST_ROUTER_PORT (default 18960) and the next port.
-# With LUNAFOLD_TEST_OWN_SERVER=1 they include the own-server tests (TestOwnServerLatePaths, TestOwnServer): setup's
-# own code installs the machine over SSH on a local Linux server in Docker with its own Docker daemon
-# (machine/test/serverbox), about five minutes more. They need ssh, ssh-keygen and either Docker Desktop or the Docker
-# engine of this Linux computer, with the containerd image store (as deploy-test's live install); with another Docker
-# they skip themselves and say why.
+# With LUNAFOLD_TEST_OWN_SERVER=1 they include the own-server tests (TestAddServer with a hub on the two ports after
+# those, TestOwnServerLatePaths, TestOwnServer): setup's own code installs the machine over SSH on a local Linux server
+# in Docker with its own Docker daemon (machine/test/serverbox), about ten minutes more. They need ssh, ssh-keygen and
+# either Docker Desktop or the Docker engine of this Linux computer, with the containerd image store (as deploy-test's
+# live install); with another Docker they skip themselves and say why.
 machine-image-test: router/node_modules/.package-lock.json e2e/node_modules/.package-lock.json setup/node_modules/.package-lock.json
 	sh machine/test/run.sh
 

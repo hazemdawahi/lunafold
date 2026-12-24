@@ -27,6 +27,8 @@ export interface Env {
    * `ProviderStatus.image` (machine.md §1.1, SEC-12). Not in config.md §4: B1 contract issue; optional.
    */
   LUNAFOLD_MACHINE_IMAGE?: string;
+  /** SHA-256 of this release's `deploy/install.sh`, for the line that a person pastes on a new server (machine.md §6.6). */
+  LUNAFOLD_INSTALL_SHA256?: string;
   S3_ENDPOINT?: string;
   S3_BUCKET?: string;
   S3_REGION?: string;

@@ -45,6 +45,10 @@ describe("the agreement", () => {
     expect(agreement(["docker_install"], "build-box", "sam@build-box")?.sentence).toBe(
       "Lunafold sets up Docker on build-box. Your provider bills this server.",
     );
+    // Nobody has looked at that server yet, so the line of the web app names everything that can change.
+    const line = agreement(["docker_install", "docker_start"], null);
+    expect(line?.sentence).toBe("Lunafold sets up Docker on your server if it is missing or stopped. Your provider bills that server.");
+    expect(line?.changes).toContain("A Docker that is there already starts now, and at every boot from now on.");
   });
 
   it("is not asked for where the server itself does not change", () => {
@@ -187,7 +191,7 @@ describe("the tables of machine.md §6", () => {
 
   it("give each outcome one plain line, and a command exactly where the line ends with a colon", () => {
     const known = ["{hub}", "{hub_there}", "{registry}", "{disk}", "{min}", "{memory}", "{reason}", "{dir}", "{container}", "{volumes}"];
-    const ofAdd = ["{name}", "{address}", "{host}", "{server}", "{reason}", "{container}", "{env}", "{maker}", "{prefix}"];
+    const ofAdd = ["{name}", "{address}", "{typed}", "{user}", "{host}", "{server}", "{reason}", "{container}", "{env}", "{maker}", "{prefix}"];
     const all = [...outcomes, ...ends, ...stops];
     expect(new Set(all.map((r) => word(r[0]))).size).toBe(all.length);
     for (const [rows, names] of [[[...outcomes, ...ends, ...notes], known], [stops, ofAdd]] as const) {

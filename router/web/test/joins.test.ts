@@ -98,7 +98,7 @@ describe("the card", () => {
 
   it("is the first thing on Home", () => {
     say([ask()]);
-    const kinds = needsOf({ sessions: {}, requests: [{ requestId: "req_1", state: "pending", pausedReason: "trust_needed", updatedAt: 5 } as never], details: {}, machines: [], guards: [], copies: {}, warnings: [], joins: joins.get().list }).map((n) => n.kind);
+    const kinds = needsOf({ sessions: {}, requests: [{ requestId: "req_1", state: "pending", pausedReason: "trust_needed", updatedAt: 5 } as never], details: {}, machines: [], guards: [], copies: {}, warnings: [], adds: [], joins: joins.get().list }).map((n) => n.kind);
     expect(kinds).toEqual(["join", "trust"]);
   });
 

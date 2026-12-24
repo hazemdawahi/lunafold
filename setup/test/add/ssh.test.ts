@@ -14,7 +14,7 @@ const QUIET = "-o BatchMode=yes";
 const lines = (w: World): string[] =>
   w.calls.map(({ args }) => args.map((a) => a.replace(/"[^"]*\/ssh\/[0-9a-z]+"/, "SOCKET")).join(" "));
 const SHARED = "-o ControlMaster=auto -o ControlPersist=600 -o ControlPath=SOCKET";
-const INSTALL = `sh -c '{ rm -f ~/.lunafold/install.env; sh ~/.lunafold/install.sh --image ${IMAGE} --env-stdin --report --install-docker; } < ~/.lunafold/install.env'`;
+const INSTALL = `sh -c '{ rm -f ~/.lunafold/install.env; sh ~/.lunafold/install.sh --image ${IMAGE} --env-stdin --report --install-docker --sign-in claude; } < ~/.lunafold/install.env'`;
 
 /** The world with ssh answering `-G` with these lines more, and with `door` in place of its own first calls. */
 function configured(w: World, config: string, door: (call: SshCall) => SshEnd | null = () => null): void {
@@ -47,8 +47,7 @@ describe("the calls of ssh", () => {
       "-G -- sam@build-box",
       `${call} true`,
       `${call} sh -s`, // the look
-      `${call} sh -s`, // the install
-      `${call} sh -s`, // is it the server that the hub shows?
+      `${call} sh -s`, // the install, which tells its id in the hub
       "-O exit -o ControlPath=SOCKET -- sam@build-box",
     ]);
     // One socket, with an absolute path.
@@ -74,7 +73,27 @@ describe("the calls of ssh", () => {
     w.terminal = false;
     expect(await w.add({ yes: true })).toBe(1);
     expect(w.calls.some((c) => c.terminal)).toBe(false);
-    expect(w.lines()).toEqual(["This computer cannot connect to sam@build-box. When this works, add the server again:", "ssh sam@build-box"]);
+    expect(w.lines()).toEqual(["build-box does not let sam in. When this works, add the server again:", "ssh sam@build-box"]);
+  });
+
+  it("says why there is no connection in plain words, unless another host stands in between", async () => {
+    const any = "This computer cannot connect to sam@build-box. When this works, add the server again:";
+    for (const [door, line] of [
+      ["nameless", "There is no server named build-box. Check the name, then add the server again."],
+      ["off", "build-box does not answer. Check that it is on and lets SSH in, then add it again."],
+      ["shut", "build-box is on, but SSH does not run there. When this works, add the server again:"],
+      ["foreign", "build-box does not let deploy in. When this works, add the server again:"],
+      ["odd", any],
+    ] as const) {
+      for (const [between, said] of [["", line], ["proxyjump none\n", line], ["proxyjump gate\n", any], ["proxycommand nc -X 5 %h %p\n", any]] as const) {
+        const w = new World();
+        w.server.door = door;
+        w.terminal = false;
+        configured(w, `hostname 203.0.113.7\nuser deploy\nport 22\n${between}`);
+        expect(await w.add()).toBe(1);
+        expect(w.lines(), door + between).toEqual(said.endsWith(":") ? [said, "ssh sam@build-box"] : [said]);
+      }
+    }
   });
 
   it("is one connection for each call where the socket's path is too long for the system", async () => {

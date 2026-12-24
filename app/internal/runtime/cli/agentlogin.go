@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -178,20 +180,43 @@ func (e *Env) loginOn(ctx context.Context, dest, dir string, ifNeeded bool) erro
 }
 
 // lookScript reads the server's files and which docker works, and prints it as lunafold:<key>=<value> lines, which no
-// output of a login script is taken for. It never prints a value of machine.env.
-const lookScript = `if [ ! -f "$dir/machine.env" ] || [ ! -f "$dir/compose.yaml" ]; then
-  echo "lunafold: there is no Lunafold server in $dir. Name its folder with --dir, or sign in on the server itself: docker exec -it lunafold-machine lunafold agent login claude" >&2
-  exit 1
+// output of a login script is taken for. It never prints a value of machine.env. Where another user of the server set
+// Lunafold up, the files are his: a container that runs under Lunafold's name is enough for a sign-in, and changes nothing
+// of them.
+const lookScript = `at=$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2> /dev/null) || at=${DOCKER_HOST:-unix:}
+clean='' own=''
+case $at in unix:* | '') ;; *) clean='env DOCKER_TLS= DOCKER_TLS_VERIFY= ' own=' -H unix:///var/run/docker.sock' ;; esac
+if ${clean}docker$own info > /dev/null 2>&1; then docker="${clean}docker$own" quiet=$docker
+elif sudo -n docker$own info > /dev/null 2>&1; then docker="sudo -n docker$own" quiet=$docker
+else docker="sudo docker$own" quiet=false; fi
+if [ -f "$dir/machine.env" ] && [ -f "$dir/compose.yaml" ]; then
+  echo "lunafold:name=$(sed -n 's/^name: //p' "$dir/compose.yaml")"
+  if grep -q ':/home/luna$' "$dir/compose.yaml" && grep -q ':/Users$' "$dir/compose.yaml"; then echo lunafold:homes=yes; fi
+  for k in ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN; do
+    if grep -q "^$k=." "$dir/machine.env"; then echo "lunafold:credential=$k"; fi
+  done
+else
+  there=''
+  [ "$dir" != "$HOME/.lunafold" ] ||
+    there=$($quiet inspect --format '{{.State.Running}}{{range .Mounts}} {{.Destination}}{{end}} .' lunafold-machine 2> /dev/null) || there=''
+  case $there in
+    true*) echo lunafold:name=lunafold-machine ;;
+    *)
+      echo "lunafold: there is no Lunafold server in $dir. Name its folder with --dir, or sign in on the server itself: docker exec -it lunafold-machine lunafold agent login claude" >&2
+      exit 1
+      ;;
+  esac
+  case $there in *' /home/luna '*) case $there in *' /Users '*) echo lunafold:homes=yes ;; esac ;; esac
 fi
-echo "lunafold:name=$(sed -n 's/^name: //p' "$dir/compose.yaml")"
-if grep -q ':/home/luna$' "$dir/compose.yaml" && grep -q ':/Users$' "$dir/compose.yaml"; then echo lunafold:homes=yes; fi
-for k in ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN; do
-  if grep -q "^$k=." "$dir/machine.env"; then echo "lunafold:credential=$k"; fi
-done
-if docker info > /dev/null 2>&1; then echo lunafold:docker=docker
-elif sudo -n docker info > /dev/null 2>&1; then echo 'lunafold:docker=sudo -n docker'
-else echo 'lunafold:docker=sudo docker'; fi
+echo "lunafold:docker=$docker"
 `
+
+// ownDockers are the answers of lookScript that count. The server's own docker is meant: a context or DOCKER_HOST can lead
+// this user's docker to another machine (D-626).
+var ownDockers = []string{"docker", "sudo -n docker", "sudo docker", "env DOCKER_TLS= DOCKER_TLS_VERIFY= docker" + ownDocker,
+	"sudo -n docker" + ownDocker, "sudo docker" + ownDocker}
+
+const ownDocker = " -H unix:///var/run/docker.sock"
 
 func (e *Env) lookAt(ctx context.Context, dest, dir string) (ownServer, error) {
 	var out bytes.Buffer
@@ -210,7 +235,7 @@ func (e *Env) lookAt(ctx context.Context, dest, dir string) (ownServer, error) {
 			s.homes = true
 		case k == "credential" && (v == envAPIKey || v == envOAuthToken):
 			s.credential = v
-		case k == "docker" && (v == "docker" || v == "sudo -n docker" || v == "sudo docker"):
+		case k == "docker" && slices.Contains(ownDockers, v):
 			s.docker = v
 		}
 	}
@@ -222,6 +247,8 @@ func (e *Env) lookAt(ctx context.Context, dest, dir string) (ownServer, error) {
 
 // ssh runs cmd on dest without the owner's SSH agent, Kerberos tickets, X11 or forwardings (D-359); tty gives it the
 // owner's terminal, where ssh then says nothing of its own but errors: no "Connection to box closed." below the last line.
+// Within an add it goes through the connection that the add has open, so that a password is asked once (machine.md §6.7);
+// where nothing answers there, ssh opens one of its own.
 func (e *Env) ssh(ctx context.Context, tty bool, dest, cmd string, stdin io.Reader, stdout io.Writer) error {
 	if e.RunInput == nil {
 		return errors.New("cannot run ssh")
@@ -230,7 +257,12 @@ func (e *Env) ssh(ctx context.Context, tty bool, dest, cmd string, stdin io.Read
 	if tty {
 		args = []string{"-tt", "-o", "LogLevel=ERROR"}
 	}
-	args = append(args, "-a", "-k", "-x", "-o", "ClearAllForwardings=yes", "--", dest, cmd)
+	args = append(args, "-a", "-k", "-x", "-o", "ClearAllForwardings=yes", "-o", "RemoteCommand=none")
+	// The path stands in quotes there: one that could end them is not taken.
+	if socket := e.getenv(envSSHSocket); filepath.IsAbs(socket) && !strings.ContainsAny(socket, "\"\\\n") {
+		args = append(args, "-o", `ControlPath="`+strings.ReplaceAll(socket, "%", "%%")+`"`, "-o", "ControlMaster=no")
+	}
+	args = append(args, "--", dest, cmd)
 	err := e.RunInput(ctx, stdin, stdout, e.Stderr, "ssh", args...)
 	switch exitCode(err) {
 	case exitError:
@@ -242,6 +274,9 @@ func (e *Env) ssh(ctx context.Context, tty bool, dest, cmd string, stdin io.Read
 	}
 	return err
 }
+
+// envSSHSocket names the socket of the connection that an add shares.
+const envSSHSocket = "LUNAFOLD_SSH_SOCKET"
 
 // exitCode is the exit status in err: 0 for nil, -1 when the program did not run or was stopped.
 func exitCode(err error) int {

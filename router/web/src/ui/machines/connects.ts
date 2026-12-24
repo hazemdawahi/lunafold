@@ -1,19 +1,24 @@
 import { useMemo } from "react";
+import { SERVER_ADDRESS } from "../../../../../contracts/ts/src/server-add.ts";
 import type { DeploymentStatus } from "../../contract.ts";
 import { app } from "../../state/app.ts";
 import { useStore } from "../../state/store.ts";
 
-// What this hub can take on besides the machines it has. An older hub got its machines when it was set up and takes no
-// more after that, so the page offers nothing it could not keep: the last row of every list of machines shows once a hub
-// says that it takes a computer or a server.
+// What this hub can take on besides the machines it has, as it says itself (contracts/files-api.md §14.1). One that says
+// nothing is from before: the page offers nothing it could not keep, and no list of machines has its last row.
 
 export type Connectable = "computer" | "server";
 const KINDS: readonly Connectable[] = ["computer", "server"];
 
+const saidBy = (status: DeploymentStatus | null): readonly string[] => (Array.isArray(status?.connects) ? status.connects : []);
+
 export function connectsOf(status: DeploymentStatus | null): Connectable[] {
-  const said: unknown = status?.connects;
-  return Array.isArray(said) ? KINDS.filter((k) => (said as unknown[]).includes(k)) : [];
+  const said = saidBy(status);
+  return KINDS.filter((k) => said.includes(k));
 }
+
+/** Whether the hub can make the line for a server without SSH: a way to add a server, no kind of its own. */
+export const offersLine = (status: DeploymentStatus | null): boolean => ["server", "line"].every((k) => saidBy(status).includes(k));
 
 export function useConnects(): readonly Connectable[] {
   const status = useStore(app, (s) => s.status);
@@ -34,5 +39,14 @@ export function joinCommand(workspace: string, host: string = location.host): st
   const name = /^[\w.][\w.-]*$/.test(workspace) ? workspace : /^[^-"'$\\!`/\p{C}][^"'$\\!`/\p{C}]*$/u.test(workspace) ? `"${workspace}"` : host;
   return `npx lunafold join ${name}`;
 }
-/** Typed on a computer that is there already: the line of the guide (docs/guide/machines.md). */
-export const ADD_COMMAND = "npx lunafold add user@server";
+
+/**
+ * Typed on a computer that is there already: the line of the guide (docs/guide/machines.md), or with the address of a
+ * server whose add stopped. The owner pastes it into a terminal, so an address of another form, which could start another
+ * command, is never in it. zsh reads the brackets of an IPv6 address as a pattern, unless they are quoted.
+ */
+export function addCommand(address = ""): string {
+  const known = SERVER_ADDRESS.test(address) ? address : "user@server";
+  return `npx lunafold add ${/[[\]]/.test(known) ? `'${known}'` : known}`;
+}
+export const ADD_COMMAND = addCommand();

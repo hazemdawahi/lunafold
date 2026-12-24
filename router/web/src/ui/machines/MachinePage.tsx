@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { D, type DeploymentStatus, type Device, type SessionSummary } from "../../contract.ts";
 import { statusApi } from "../../api/routes.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
+import { useAdds } from "../../state/adds.ts";
 import { app, refreshStatus, toast } from "../../state/app.ts";
 import { machineOf, SERVER_ID, useMachines, type Machine } from "../../state/machines.ts";
 import { optimistic } from "../../state/optimistic.ts";
@@ -30,7 +31,7 @@ import { agentWords } from "./agentWords.ts";
 import { FactGrid } from "./FactGrid.tsx";
 import { factsOf, syncWords } from "./facts.ts";
 import { todayFacts } from "./limits.ts";
-import { countedByMachine, nowOf, workByMachine } from "./now.ts";
+import { addNow, addOf, countedByMachine, nowOf, workByMachine } from "./now.ts";
 import { NowLine } from "./NowLine.tsx";
 import { startServer, stopServer } from "./power.ts";
 import { UnlockQuestion, useQuestions } from "./questions.ts";
@@ -88,8 +89,10 @@ function RenameForm({ d }: { d: Device }) {
   );
 }
 
-function RemoveQuestion({ d, onRemoving, onClose }: { d: Device; onRemoving(): void; onClose(): void }) {
+function RemoveQuestion({ d, machines, onRemoving, onClose }: { d: Device; machines: readonly Machine[]; onRemoving(): void; onClose(): void }) {
   const server = d.kind === "machine";
+  // They came in through this computer, and their own sign-ins go on without it (auth.md §3.1).
+  const added = machines.filter((m) => m.device?.addedBy === d.deviceId);
   return (
     <UnlockQuestion
       title={`Remove ${escapeRemote(d.name)}?`}
@@ -105,7 +108,12 @@ function RemoveQuestion({ d, onRemoving, onClose }: { d: Device; onRemoving(): v
         void refreshStatus().catch(() => undefined);
       }}
     >
-      {server ? "It is signed out at once. Its files stay on it. To use it again, set it up again from your computer." : "It is signed out at once. Its files stay on it, and stop syncing until you set Lunafold up on it again."}
+      <p>{server ? "It is signed out at once. Its files and the sign-ins of its agents stay on it. To use it again, add it again." : "It is signed out at once. Its files stay on it, and stop syncing until you set Lunafold up on it again."}</p>
+      {added.map((m) => (
+        <p key={m.id}>
+          <RemoteText text={m.name} />, the server that it added, stays connected.
+        </p>
+      ))}
     </UnlockQuestion>
   );
 }
@@ -131,7 +139,8 @@ function Power({ m, work }: { m: Machine; work: readonly SessionSummary[] }) {
 
 /** What it does now, since when, and its power. `work` is what a stop would cut. */
 function Head({ m, counted, work, now }: { m: Machine; counted: readonly SessionSummary[]; work: readonly SessionSummary[]; now: number }) {
-  const does = nowOf(m, counted, now);
+  const add = addOf(m, useAdds());
+  const does = add ? addNow(add) : nowOf(m, counted, now);
   const s = m.server;
   const setUp = m.state !== "not_set_up";
   const more = [
@@ -202,7 +211,9 @@ function Whole({ m, status, onRemoving }: { m: Machine; status: DeploymentStatus
     keep,
   );
   const shown = [...here.filter(goesOn), ...here.filter((x) => !goesOn(x)).slice(0, DONE_SHOWN)];
-  const facts = [...factsOf(m, stale), ...(s ? todayFacts(s, status.settings) : [])];
+  // The server goes on also after that computer was removed.
+  const by = d?.addedBy ? [{ label: "Added by", value: machines.find((x) => x.device?.deviceId === d.addedBy)?.name ?? "A computer that is gone" }] : [];
+  const facts = [...factsOf(m, stale), ...by, ...(s ? todayFacts(s, status.settings) : [])];
   const agents = (d?.agents ?? []).map((a) => ({ a, words: agentWords(a, now) }));
   const tools = mine("tools");
   const help = m.state === "not_set_up" && s ? notSetUpWords(s.provider) : null;
@@ -211,8 +222,8 @@ function Whole({ m, status, onRemoving }: { m: Machine; status: DeploymentStatus
     <>
       <Head m={m} counted={counted.get(m.id) ?? []} work={work.get(m.id) ?? []} now={now} />
       {help ? (
-        // Setup cannot add a server to a deployment set up without one (machine-choice.ts), and a plain re-run leaves a
-        // server it set up alone: only recovery mints a device or an enrollment code for one (setup bootstrap.ts).
+        // A server that setup made and that never got its key: a plain re-run leaves it alone, and only recovery mints a
+        // device or an enrollment code for one (setup bootstrap.ts). One that an add brings in is not in this state.
         <p data-slot="machine-help" className="max-w-xl type-read">
           <Sentence text={[help.line, help.help].filter(Boolean).join(" ")} />
         </p>
@@ -267,7 +278,7 @@ function Whole({ m, status, onRemoving }: { m: Machine; status: DeploymentStatus
           <RenameForm d={d} />
         </Modal>
       ) : null}
-      {open === "remove" && d ? <RemoveQuestion d={d} onRemoving={onRemoving} onClose={close} /> : null}
+      {open === "remove" && d ? <RemoveQuestion d={d} machines={machines} onRemoving={onRemoving} onClose={close} /> : null}
     </>
   );
 }

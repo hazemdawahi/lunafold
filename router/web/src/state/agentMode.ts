@@ -1,5 +1,4 @@
 import { ASK_FIRST_AGENT_MODES, DEFAULT_SESSION_MODE, OWNER_YES_MODES, SESSION_MODE_NAMES, type AgentKind, type DeploymentStatus, type SessionDetail, type SessionSummary, type Settings } from "../contract.ts";
-import { isApiError } from "../api/errors.ts";
 import { FIRST_AGENT } from "./agents.ts";
 
 // The agent's permission mode of an open session (files-api.md §10.9, D-143). The mode is the agent's (ACP
@@ -85,31 +84,4 @@ export function offeredModes(s: Partial<Pick<SessionDetail, "agentModes">> | nul
  */
 export function modeNeedsStepUp(modeId: string, s: Pick<SessionSummary, "where"> | null, yes = false): boolean {
   return !yes && !(ASK_FIRST_AGENT_MODES as readonly string[]).includes(modeId) && s?.where === "laptop";
-}
-
-/** What a refused change means for the person; null for any other failure. */
-export function modeChangeProblem(e: unknown): string | null {
-  if (isApiError(e, "invalid_request") && e.details.field === "agentModeId") {
-    switch (e.details.reason) {
-      case "not_offered":
-        return "This session does not have this mode.";
-      case "device_outdated":
-        return "The machine that would run this session is too old for this mode. Update Lunafold there, then try again.";
-      default:
-        return "This mode cannot be picked.";
-    }
-  }
-  if (isApiError(e, "invalid_state")) {
-    switch (e.details.state) {
-      case "handoff":
-        return "The session is starting or moving. Pick the mode again in a moment.";
-      case "paused":
-        return "The session is paused. Its mode can change once it runs again.";
-      case "error":
-        return "The session stopped with an error. Retry it, then pick the mode.";
-      default:
-        return "No machine can change this session's mode now. A session open in a terminal keeps the mode it has there.";
-    }
-  }
-  return null;
 }

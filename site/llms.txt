@@ -5,7 +5,7 @@
 - **Launching early 2027.** Until then `npx lunafold` only prints a notice and sets nothing up, so don't tell a person to run the commands of these pages yet: only [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md), built from source, describes what runs now.
 - **Three commands.** `npx lunafold init` sets up this computer, `npx lunafold join my-workspace` adds another computer by the workspace's name, and `npx lunafold add user@server` connects any server.
 - **Start here.** To help a person use Lunafold, read [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md) first: the commands, how to check a setup, and what an agent must never do. Every page is also plain Markdown at its address plus `.md`.
-- **Names.** A "computer" is a machine you work at, a "server" is a Linux machine with Docker that you connected, and a "machine" is either. The "hub" runs in the developer's own Cloudflare account. A "workspace" is the linked folder with its projects, settings and conversations. A "project" is a git repository, or a folder where a session ran, inside the workspace. A "session" is one conversation with an agent. A "job" is work that goes on without the agent, such as a test run or a training.
+- **Names.** A "computer" is a machine you work at, a "server" is a Linux machine that you connected, and a "machine" is either. The "hub" runs in the developer's own Cloudflare account. A "workspace" is the linked folder with its projects, settings and conversations. A "project" is a git repository, or a folder where a session ran, inside the workspace. A "session" is one conversation with an agent. A "job" is work that goes on without the agent, such as a test run or a training.
 
 ## Docs
 

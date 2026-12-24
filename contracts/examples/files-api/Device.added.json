@@ -12,5 +12,6 @@
   "agents": [],
   "claudeCodeVersion": null,
   "revokedAt": null,
-  "addedBy": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d"
+  "addedBy": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+  "addedVia": "ssh"
 }

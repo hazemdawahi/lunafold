@@ -43,6 +43,7 @@ func (g *rig) onACopy(t *testing.T, uses int32, enrolling func()) (copied func()
 		var req contract.EnrollRequest
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		enrolling()
+		w.Header().Set("Content-Type", "application/json")
 		if enrolls.Add(1) > uses || req.Code != copyCode || r.Header.Get("Authorization") != "" {
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(`{"error":{"code":"code_invalid","message":"no","retryable":false}}`))

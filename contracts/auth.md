@@ -24,7 +24,7 @@ Secret formats (all random bytes from a CSPRNG: `crypto.getRandomValues` in TS, 
 |---|---|---|
 | device, admin, bootstrap tokens; setup, enrollment codes; web session cookie value | prefix (`lfd_`, `lfa_`, `lfb_`, `lfs_`, `lfe_`; cookie: none) + 43 characters base64url without padding (32 bytes) | 256 bits |
 | app password | `lfp-` + 7 groups of 4 characters from `0123456789abcdefghjkmnpqrstvwxyz` (Crockford base32, lowercase) joined by `-`, e.g. `lfp-7k2m-9xq4-…` | 140 bits |
-| claim of a new server (§3.1; not switched on) | 43 characters base64url without padding (32 bytes), made and kept on that server; the router keeps only its SHA-256 | 256 bits |
+| claim of a new server (§3.1) | 43 characters base64url without padding (32 bytes), made and kept on that server; the router keeps only its SHA-256 | 256 bits |
 | code of a door for a new computer (§4.7) | `ABCD-EFGH`, 8 characters of `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`; `joinDoorMaxTries` wrong ones close the door | 40 bits |
 | proof of the Cloudflare account, and claim of a new computer (§4.7) | `lfj_<13 digits>_` + 43 characters base64url (32 bytes); 43 characters base64url (32 bytes) | 256 bits |
 | data pipe key (data.md §6.1; not switched on) | an Ed25519 SSH key without a passphrase, one for each own machine, in the laptop's files (0600); the router never sees it | 128 bits |
@@ -92,11 +92,23 @@ NIST SP 800-63B look-up secret rule: ≥ 112 bits may use a plain approved hash)
 - Wrong or used codes → `401 code_invalid` (no distinction); attempts count toward `codeFailuresMax` (§10). A code
   that is not a string → `422 invalid_request`.
 
+Three kinds of code let a server in (D-630). All start with `lfe_` and live `enrollmentCodeTtlMs`, and the runner sends
+each to `POST /v1/enroll`:
+
+| Code | Who may make it | What it may touch | When it ends |
+|---|---|---|---|
+| an admin's (`POST /v1/enrollment-codes` without `for`; bootstrap with `own`) | an admin token | the server that is there, of which it ends the token, or the first one while there is none | its first use; its hour |
+| of a copied server (`device.copied`) | the router itself, for the copy of a server that is connected | only a new device beside the first one | its first use; its hour; the next code for the same process |
+| for a new server (`for: "new"`, §3.1) | a computer; the web app, after a step-up | only a new device, and only while the router has no server | the first `hello` of a server; its hour; a no; a newer one in its place; the removal of its computer; a recovery |
+
+An admin's code that gives a server a new token also ends the add that this server came with (§3.1), so the one that had
+it before cannot ask its token back.
+
 ### 3.1 A code for a new server
 
 An admin's code above gives the machine that is there a new token. A code with `for: "new"` only ever makes a new
-server, so a computer may make one, and so may the web app (D-627, D-629). **Not switched on:** no router answers it
-yet. One from before refuses a computer and a page with `403`.
+server, so a computer may make one, and so may the web app (D-627, D-629). A router from before refuses a computer and
+a page with `403`.
 
 | `via` | Made by | What lets the server in |
 |---|---|---|
@@ -105,20 +117,26 @@ yet. One from before refuses a computer and a page with `403`.
 
 - **A new server only.** While the router has a server it refuses such a code with `409 already_exists {name}`, when the
   code is made and again when it is used, in one transaction. No device that exists ever gets a token through it. A
-  server that was let in and never said `hello` keeps no place for ever: after `addQuietMs` without a request from it,
-  or at once when an add names its address again, it goes with its token as the next one comes in. That holds for a server
-  that came with an admin's code too.
+  router whose machine a provider runs (`fly`, `local`) takes no new server: `409 invalid_state {state:
+  "other_provider"}`.
+- **One place.** The owner's yes to a line keeps the router's place for the server that he meant: until that one comes for
+  its token, at most `addQuietMs`, an add over SSH gets the same `409`. A server that was let in and never said `hello`
+  keeps no place for ever. After `addQuietMs` without a request from it the router removes it, since its token reads the
+  files without a `hello` too, and its add stays in the list as `stopped`. An add that names its address again takes its
+  place at once. One that came with an admin's code goes only as the next one comes in. The first `hello` of any server
+  ends every add: none of them can end well any more.
 - **Few and short.** A code lives `enrollmentCodeTtlMs`. One computer has at most `enrollmentCodesOpenMax`, and one more
   ends its oldest; the list below holds no more of it, open and stopped together. A newer line ends the older line. A
   newer code for an address ends the older one of the same computer alone, so two computers that add one server do not
   end each other's code, and no computer ends the line that the owner made. Removing a computer ends the codes that it
   made, in the same transaction; a recovery ends them all (§6).
 - **Seen.** The server stands in the list of machines at once, with Remove, for as long as it is there. Its
-  `Device.addedBy` is the computer that let it in: the page names these servers when the owner removes that computer,
-  because their own tokens go on. Each step also raises `security_event`, with the names of the computer and the server
-  in its message: a code was made (`enrollment_code_created {via, by?, name?}`), a word was answered (`add_answered {yes,
-  name}`), a server came in (`machine_enrolled {deviceId, by?}`). These are warnings of the status, of which the router
-  keeps the newest 50 of all kinds, and no phone rings for them.
+  `Device.addedBy` is the computer that let it in: the server's page and the page of recent changes say so, and the
+  question that removes that computer names these servers, because their own tokens go on. `Device.addedVia` says how it
+  came in: the page then names a sign-in that works there. Each step also raises `security_event`, with the names of the
+  computer and the server in its message: a code was made (`enrollment_code_created {via, by?, name?}`), a word was
+  answered (`add_answered {yes, name}`), a server came in (`machine_enrolled {deviceId, by?}`). These are warnings of
+  the status, of which the router keeps the newest 50 of all kinds, and no phone rings for them.
 - **The claim.** Before its first request the runner makes 32 random bytes, keeps them in `/data/state/claim` (0600) for
   as long as that volume lives, and sends them as `claim`. The router ties the code to the first claim that uses it. Any
   other gets `401 code_invalid`, without a hint that somebody was first. The same claim gets the same server however
@@ -129,7 +147,11 @@ yet. One from before refuses a computer and a page with `403`.
   `retryAfterMs`, also after a restart. No device and no token exist before the yes: they are made when that claim asks
   next. A yes that came while the code lived counts for `addQuietMs`, also past the end of the code. After a no, or when
   the code has ended, the answer is `401 code_invalid`, and the runner asks nothing more until it is started with another
-  code. A line used without a claim gets `401 code_invalid` and stays unspent: a runner older than this cannot use one.
+  code. To the claim that has the code this `401` is no wrong code and counts for no limit, so it comes however many
+  others guess from the same address. A line used without a claim gets `401 code_invalid` and stays unspent: a runner
+  older than this cannot use one.
+- **Before anything changes on a server** install.sh asks about the code of a line with `POST /v1/enroll/check`, which
+  ties it to no claim (machine.md §6.6). So a line that is over, or that comes second, changes nothing there.
 - **The word** is four characters of `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`. The router draws them at random for the first
   claim of a line and sends the same word in each `202`, so no server can choose its own. The server's console shows it,
   and none once the router refused that server. The page asks "Does your server's console end with the word K7QM?" If
@@ -146,12 +168,16 @@ yet. One from before refuses a computer and a page with `403`.
 |---|---|
 | `waiting` | the code is unused, or its server was let in and has not said `hello` yet |
 | `asks` | a server used the line, and its `word` waits for the owner |
-| `stopped` | nothing came for `addQuietMs`, from the server or from an add of it (an unused line: only once its code has ended), or the code has ended |
+| `stopped` | the code has ended; or a server used it and nothing came from it for `addQuietMs`; or the computer that adds the server said that its command ended and nothing is at work there (`POST /v1/adds/{id}/stopped`). A later request of the server takes that back while its code lives |
 
-An add leaves the list with the first `hello` of its server, and with it every other add of the same claim or address;
-with a no, when a newer one takes its place, when the owner takes it away (which ends its code too), and after
-`addListedMs`. The router wakes itself once for the change to `stopped`, and once when a server that never said `hello`
-loses its place.
+An add leaves the list with the first `hello` of a server, with a no, when a newer one takes its place, when the owner
+takes it away (which ends its code too), and after `addListedMs`. The router wakes itself once for the change to
+`stopped`, and once when a server that never said `hello` loses its place.
+
+The web app shows the list beside the machines (D-632). One that `asks` opens the question, and its ring leads there too
+(push.md §5). One that `stopped` has **Try again**: for a `line` a new line, after a step-up; for `ssh` the command with
+its `address`, to run on the computer that `by` names, since only that one reaches the server. The router keeps no line,
+so a page that was loaded again offers a new one, which ends the old one.
 
 ## 4. Device and admin tokens
 
@@ -624,9 +650,10 @@ lunafold init` on the computer that made the deployment updates it.
 | Admin-token requests: create, poll | yes (its own) | no | read only, no code or token (SHOULD) | no | no |
 | Admin-token requests: approve, deny | no | no | yes (approve: step-up) | no | no |
 | Devices: create; enrollment codes for the machine that is there | no | no | no | yes | no |
-| Enrollment codes for a new server (§3.1; not switched on) | yes (`ssh`) | no | yes (`line`: step-up) | yes (`ssh`, as the computer it was issued to) | no |
-| A new server's word: answer (§3.1; not switched on) | no | no | yes (a yes: step-up) | no | no |
-| An add: take it off the list (§3.1; not switched on) | no | no | yes | yes | no |
+| Enrollment codes for a new server (§3.1) | yes (`ssh`) | no | yes (`line`: step-up) | yes (`ssh`, as the computer it was issued to) | no |
+| A new server's word: answer (§3.1) | no | no | yes (a yes: step-up) | no | no |
+| An add: take it off the list (§3.1) | no | no | yes | yes | no |
+| An add: say that it stopped (§3.1) | yes (its own) | no | no | yes (those of the computer it was issued to) | no |
 | New computer (§4.7): open a door | no | no | yes (step-up) | no | no |
 | New computer: say yes, say no | no | no | yes (yes: the passkey signs it) | no | no |
 | Devices: rename, revoke | no | no | yes (revoke: step-up) | yes | no |

@@ -6,7 +6,8 @@ import { MACHINE_IMAGE_REF } from "./machine-provider.ts";
 
 /**
  * What of the server itself changes: Docker is installed, or a Docker that stands still is started. Lunafold's own folder
- * and container are no part: where only they come, nobody is asked.
+ * and container are no part: where only they come, nobody is asked. The line of the web app names both, since nobody has
+ * looked at that server yet.
  */
 export type AgreementPart = "docker_install" | "docker_start";
 
@@ -24,9 +25,10 @@ export interface Agreement {
  */
 export function agreement(parts: readonly AgreementPart[], server: string | null, address?: string): Agreement | null {
   const install = parts.includes("docker_install");
-  if (!install && !parts.includes("docker_start")) return null;
+  const start = parts.includes("docker_start");
+  if (!install && !start) return null;
   const does = install
-    ? `Lunafold sets up Docker on ${server ?? "your server if it is missing"}.`
+    ? `Lunafold sets up Docker on ${server ?? `your server if it is missing${start ? " or stopped" : ""}`}.`
     : `Lunafold starts Docker on ${server ?? "your server"}, now and at every boot.`;
   const bill = address !== undefined && isPrivateAddress(address) ? "" : ` Your provider bills ${server === null ? "that" : "this"} server.`;
   return {
@@ -37,14 +39,18 @@ export function agreement(parts: readonly AgreementPart[], server: string | null
             "Docker comes from the system's own packages (docker.io and what it needs), never from a script or another source.",
             "Docker starts at every boot and adds its own rules to the server's firewall.",
           ]
-        : ["Docker is there already. It starts now, and at every boot from now on."]),
-      "Lunafold runs in one container, with its settings in ~/.lunafold and its data in three Docker volumes.",
+        : []),
+      ...(start ? [`${install ? "A Docker that is there already" : "Docker is there already. It"} starts now, and at every boot from now on.`] : []),
+      "Lunafold runs inside Docker, with its settings in ~/.lunafold and its data in three Docker volumes.",
       "No user of the server gets new rights: nobody joins the docker group.",
       "When Lunafold goes, Docker stays.",
       "Lunafold never creates, resizes or deletes a server.",
     ],
   };
 }
+
+/** The form of `ServerAddress` (schema files-api.json): `[user@]host`, or a name of the owner's ssh configuration. */
+export const SERVER_ADDRESS = /^[A-Za-z0-9._@:%[\]][A-Za-z0-9._@:%[\]-]{0,254}$/;
 
 /** Whether `[user@]host` is a machine in a private network or at home, which nobody bills. */
 export function isPrivateAddress(address: string): boolean {

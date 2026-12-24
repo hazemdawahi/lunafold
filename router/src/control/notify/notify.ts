@@ -309,9 +309,9 @@ export class Notify {
     });
   }
 
-  /** A computer asks for the owner's approval; `path` is where he answers. Its asker closes the key. */
-  deviceAsks(key: string, name: string, path: string, until: number, at: number): void {
-    this.open(key, at, { kind: "device", sid: null, title: titleOf(name), body: sentence("device", {}), path, until });
+  /** A computer or a new server asks for the owner's approval; `path` is where he answers. Its asker closes the key. */
+  deviceAsks(key: string, name: string, who: "computer" | "server", path: string, until: number, at: number): void {
+    this.open(key, at, { kind: "device", sid: null, title: titleOf(name), body: sentence("device", { who }), path, until });
   }
 
   /**

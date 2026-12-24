@@ -3,7 +3,7 @@ import { describeError, isApiError } from "../api/errors.ts";
 import { sessionsApi } from "../api/routes.ts";
 import { isCancelled } from "../auth/stepUp.ts";
 import { idempotencyKey } from "../lib/ulid.ts";
-import { modeChangeProblem } from "./agentMode.ts";
+import { modeChangeProblem } from "./modeProblem.ts";
 import { app, leaveRequest, toast, type AppState } from "./app.ts";
 import { createStore, type Store } from "./store.ts";
 

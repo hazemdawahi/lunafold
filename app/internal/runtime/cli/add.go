@@ -13,10 +13,10 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
-// runAdd is `lunafold add <[user@]host>`, which starts the package's `add`, and the two answers that the package asks this
-// program for (machine.md §6.7).
+// runAdd is `lunafold add <[user@]host>`, which starts the package's `add`, and the three answers that the package asks
+// this program for (machine.md §6.7).
 func runAdd(ctx context.Context, e *Env, args []string) error {
-	if len(args) > 0 && (args[0] == "--hub" || args[0] == "--code") {
+	if len(args) > 0 && (args[0] == "--hub" || args[0] == "--code" || args[0] == "--stopped") {
 		return e.answerAdd(ctx, args)
 	}
 	return e.runPackage(ctx, "add", "add", args)
@@ -39,19 +39,24 @@ func (e *Env) runPackage(ctx context.Context, name, command string, args []strin
 	return err
 }
 
-var addNameRE = regexp.MustCompile(fmt.Sprintf(`^[A-Za-z0-9 _-]{1,%d}$`, contract.DeviceNameMaxChars))
+var (
+	addNameRE = regexp.MustCompile(fmt.Sprintf(`^[A-Za-z0-9 _-]{1,%d}$`, contract.DeviceNameMaxChars))
+	addIDRE   = regexp.MustCompile("^" + contract.IDPrefixServerAdd + "[0-9a-z]{26}$")
+)
 
-// answerAdd is `lunafold add --hub` and `lunafold add --code --name <name> --address <address>`: one JSON object on stdout,
-// also when it is a failure. The second holds a code, so a terminal gets neither.
+// answerAdd is `lunafold add --hub`, `lunafold add --code --name <name> --address <address>` and `lunafold add --stopped
+// <addId>`: one JSON object on stdout, also when it is a failure. The second holds a code, so a terminal gets none.
 func (e *Env) answerAdd(ctx context.Context, args []string) error {
-	f, rest, _ := flags(args, "name", "address") // after an error f is empty, so it is not right either
+	f, rest, _ := flags(args, "name", "address", "stopped") // after an error f is empty, so it is not right either
 	_, hub := f["hub"]
-	right := hub && len(f) == 1 || !hub && len(f) == 3 && addNameRE.MatchString(f["name"]) && sshDestRE.MatchString(f["address"])
+	_, code := f["code"]
+	right := len(f) == 1 && (hub || addIDRE.MatchString(f["stopped"])) ||
+		len(f) == 3 && code && addNameRE.MatchString(f["name"]) && sshDestRE.MatchString(f["address"])
 	wrong := ""
 	if out, ok := e.Stdout.(*os.File); ok && term.IsTerminal(int(out.Fd())) {
-		wrong = "add --hub and add --code answer a program, never a terminal"
+		wrong = "add --hub, add --code and add --stopped answer a program, never a terminal"
 	} else if len(rest) > 0 || !right {
-		wrong = "expected add --hub, or add --code --name <name> --address <[user@]host>"
+		wrong = "expected add --hub, add --code --name <name> --address <[user@]host>, or add --stopped <id>"
 	}
 	if wrong != "" {
 		fmt.Fprintln(e.Stderr, "lunafold: "+wrong)
@@ -59,7 +64,7 @@ func (e *Env) answerAdd(ctx context.Context, args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, contract.SetupHttpTimeoutMs*time.Millisecond)
 	defer cancel()
-	answer, failure := e.addAnswer(ctx, f["name"], f["address"])
+	answer, failure := e.addAnswer(ctx, f["name"], f["address"], f["stopped"])
 	if failure != nil {
 		if err := e.printJSON(contract.AddFailure{Error: *failure}); err != nil {
 			return err
@@ -69,8 +74,9 @@ func (e *Env) answerAdd(ctx context.Context, args []string) error {
 	return e.printJSON(answer)
 }
 
-// addAnswer is a code for the server at address, or without one what the hub has.
-func (e *Env) addAnswer(ctx context.Context, name, address string) (any, *contract.AddFailureError) {
+// addAnswer is a code for the server at address, nothing once the hub knows that the add stopped has ended, or without
+// either what the hub has.
+func (e *Env) addAnswer(ctx context.Context, name, address, stopped string) (any, *contract.AddFailureError) {
 	api, cfg, err := e.api(ctx)
 	if err != nil {
 		return nil, &contract.AddFailureError{Code: contract.AddErrNotSetUp, Message: err.Error()}
@@ -78,6 +84,9 @@ func (e *Env) addAnswer(ctx context.Context, name, address string) (any, *contra
 	if address != "" {
 		code, err := api.NewServerCode(ctx, name, address)
 		return code, addFailure(err)
+	}
+	if stopped != "" {
+		return struct{}{}, addFailure(api.AddStopped(ctx, stopped))
 	}
 	st, err := api.Status(ctx)
 	if err != nil {
@@ -89,7 +98,12 @@ func (e *Env) addAnswer(ctx context.Context, name, address string) (any, *contra
 	answer := contract.AddHubAnswer{Hub: cfg.RouterURL, Connects: st.Connects}
 	for _, d := range st.Devices {
 		if id := st.Machine.DeviceID; id != nil && d.DeviceID == *id {
-			answer.Server = &contract.AddHubServer{DeviceID: d.DeviceID, Name: d.Name, State: st.Machine.State}
+			answer.Server = &contract.AddHubServer{DeviceID: d.DeviceID, Name: d.Name, State: st.Machine.State, SignedIn: []string{}}
+			for _, a := range d.Agents {
+				if a.OK {
+					answer.Server.SignedIn = append(answer.Server.SignedIn, a.Agent)
+				}
+			}
 		}
 	}
 	return answer, nil

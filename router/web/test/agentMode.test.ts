@@ -4,7 +4,8 @@ import settingsExample from "../../../contracts/examples/config/Settings.new-ses
 import statusExample from "../../../contracts/examples/files-api/DeploymentStatus.owner-yes.json";
 import { DEFAULT_REMOTE_SESSION_MODES, OWNER_YES_MODES, SESSION_MODE_NAMES, type DeploymentStatus, type JsonObject, type SessionDetail, type Settings } from "../src/contract.ts";
 import { ApiError } from "../src/api/errors.ts";
-import { AGENT_MODES, canSetAgentMode, currentModeId, modeChangeProblem, modeLabel, modeNeedsStepUp, needsYes, offeredModes, shownModeId, startMode, yesStands } from "../src/state/agentMode.ts";
+import { AGENT_MODES, canSetAgentMode, currentModeId, modeLabel, modeNeedsStepUp, needsYes, offeredModes, shownModeId, startMode, yesStands } from "../src/state/agentMode.ts";
+import { modeChangeProblem } from "../src/state/modeProblem.ts";
 
 // The mode picker's rules (files-api.md §10.9, D-143; modes.md §6.1, D-370).
 

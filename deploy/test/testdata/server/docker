@@ -108,7 +108,8 @@ case $1 in
   network) ;;
   pull)
     echo "$2: Pulling from hazemdawahi/lunafold-machine"
-    while [ -e "$docker/pull_waits" ]; do sleep 0.1; done
+    # The real one takes Ctrl-C back, also where it was started without it. No shell can do that.
+    [ ! -e "$docker/pull_waits" ] || "$bin/download" "$docker/pull_waits" || exit 1
     if [ -e "$docker/pull_fails" ]; then
       cat "$docker/pull_fails" >&2
       exit 1
@@ -178,15 +179,15 @@ Run 'docker run --help' for more information"
     state "docker/containers/$2/status"
     [ "$text" = running ] || fail 1 "Error response from daemon: container $2 is not running"
     # Each line of $SERVER/who is one answer; the last one stays.
-    { read -r state word device && read -r text; } < "$SERVER/who" &&
+    { read -r state word device online && read -r text; } < "$SERVER/who" &&
       sed 1d "$SERVER/who" > "$SERVER.who" && mv "$SERVER.who" "$SERVER/who"
     case $state in
       old) fail 2 'lunafold runner: unexpected argument "who"' ;;
-      nothing) printf 'state=\nword=\ndevice=\n' && exit 1 ;;
+      nothing) printf 'state=\nword=\ndevice=\nonline=no\n' && exit 1 ;;
     esac
     [ "$word" != - ] || word=''
     [ "$device" != - ] || device=''
-    printf 'state=%s\nword=%s\ndevice=%s\n' "$state" "$word" "$device"
+    printf 'state=%s\nword=%s\ndevice=%s\nonline=%s\n' "$state" "$word" "$device" "${online:-yes}"
     ;;
   *) fail 64 "a new call: $*" ;;
 esac

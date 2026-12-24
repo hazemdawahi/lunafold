@@ -386,8 +386,10 @@ type Device struct {
 	// Hardware and DiskFreeBytes are what the device said in its last device.status (files-api.md §12).
 	Hardware      *Hardware `json:"hardware,omitempty"`
 	DiskFreeBytes *int64    `json:"diskFreeBytes,omitempty"`
-	// AddedBy is the computer that let this server in (auth.md §3.1); empty for any other device.
-	AddedBy string `json:"addedBy,omitempty"`
+	// AddedBy is the computer that let this server in (auth.md §3.1), and AddedVia is how it came in; empty for any other
+	// device.
+	AddedBy  string `json:"addedBy,omitempty"`
+	AddedVia AddVia `json:"addedVia,omitempty"`
 }
 
 // DevicesResponse is GET /v1/devices.
@@ -485,6 +487,11 @@ type EnrollWaitingResponse struct {
 	ExpiresAt int64 `json:"expiresAt"`
 }
 
+// EnrollCheckRequest is POST /v1/enroll/check: whether this code would let a server in now. Asking changes nothing.
+type EnrollCheckRequest struct {
+	Code string `json:"code"`
+}
+
 // AnswerAddRequest is POST /v1/adds/{id}/answer: the owner's answer to the question that names the word.
 type AnswerAddRequest struct {
 	Yes bool `json:"yes"`
@@ -510,6 +517,8 @@ type ServerAdd struct {
 	Address string `json:"address,omitempty"`
 	// By is the computer that adds it; empty for a line of the web app.
 	By string `json:"by,omitempty"`
+	// DeviceID is the server among the devices, from when it was let in until its first hello.
+	DeviceID string `json:"deviceId,omitempty"`
 	// Word is there while State is ServerAddAsks.
 	Word      string `json:"word,omitempty"`
 	CreatedAt int64  `json:"createdAt"`
@@ -531,6 +540,8 @@ type AddHubServer struct {
 	DeviceID string       `json:"deviceId"`
 	Name     string       `json:"name"`
 	State    MachineState `json:"state"`
+	// SignedIn are the agents of which the hub knows that they are signed in there. A program from before leaves it out.
+	SignedIn []string `json:"signedIn,omitzero"`
 }
 
 // The codes of an AddFailure that the program makes itself; any other is the hub's own.

@@ -1,6 +1,6 @@
 // The options of `npx lunafold add <[user@]host>` (machine.md §6.7). They are its own: args.ts of setup never sees them.
 import { parseArgs } from "node:util";
-import { DEFAULTS, MACHINE_IMAGE_REF } from "./io.ts";
+import { DEFAULTS, MACHINE_IMAGE_REF, SERVER_ADDRESS } from "./io.ts";
 
 export interface AddOptions {
   /** As ssh takes it, and as the owner typed it: `[user@]host`, or a name of his ssh configuration. */
@@ -21,8 +21,8 @@ const WAYS = `Two ways to add a server to your hub:
   npx lunafold add user@server
   Over SSH, from this computer.
 
-  Or without SSH: open Lunafold on your phone and choose Add a server.
-  It shows a line to paste on the server.
+  Or without SSH: on your phone, Connect a machine, then No SSH?
+  It shows one line to paste on the server.
 `;
 
 export const USAGE = `${WAYS}
@@ -35,8 +35,6 @@ Options:
   --image <ref>    the server image with its digest, together with --dev
 `;
 
-/** The rule of `ServerAddress` (contracts/schema/files-api.json): never an option of ssh, never a part of a command. */
-const ADDRESS = /^[A-Za-z0-9._@:%[\]][A-Za-z0-9._@:%[\]-]{0,254}$/;
 const NAME = new RegExp(`^[A-Za-z0-9_-](?:[A-Za-z0-9 _-]{0,${DEFAULTS.deviceNameMaxChars - 2}}[A-Za-z0-9_-])?$`);
 
 /** What stands after `add`. Without options there is a text to print and the status to end with. */
@@ -73,7 +71,9 @@ export function parseAdd(argv: readonly string[]): AddOptions | { text: string; 
   if (/^[^:[\]]+:\d+$|\]:\d+$/.test(typed)) return inConfig("Another port", "a Port");
   // ssh knows an IPv6 address only without its brackets.
   const address = typed.replace(/\[(.*)\]$/, "$1");
-  if (!ADDRESS.test(address)) return wrong("That is not an address of a server. It looks like user@server.");
+  if (!SERVER_ADDRESS.test(address)) return wrong("That is not an address of a server. It looks like user@server.");
+  // As it stands on the phone and on the website.
+  if (address === "user@server") return wrong("Put your own server's user and address in place of user@server.");
   if (name !== undefined && !NAME.test(name)) {
     return wrong(`--name takes letters, digits, spaces, _ and -, at most ${DEFAULTS.deviceNameMaxChars} of them.`);
   }

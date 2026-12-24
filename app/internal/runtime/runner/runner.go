@@ -57,6 +57,8 @@ type Options struct {
 	IdleCheck   time.Duration
 	Timing      engine.Timing
 	TuneWS      func(*wsclient.Config)
+	// Exit ends the process at once (default os.Exit).
+	Exit func(status int)
 }
 
 // ErrStopped wraps a terminal stop by the router (revoked token, another instance): the process
@@ -77,6 +79,10 @@ type runner struct {
 	rebuild  chan struct{}
 	bg       sync.WaitGroup // tool setup, environment values
 	tools    sync.Once
+	// asks is set while the hub waits for the owner's yes to this server. otherHub is set once a code brought it to another
+	// hub while it is at work: then it ends at once (onUnauthorized).
+	asks     atomic.Bool
+	otherHub bool
 	// installTried is closed after the start's first install attempt (nil with the test agent).
 	installTried chan struct{}
 	// setupDone is set once step 2 has ended in this process: hello.setup says done from then on (D-133).
@@ -133,6 +139,7 @@ func Run(ctx context.Context, o Options) error {
 	if err := r.makeDataDirs(); err != nil {
 		return err
 	}
+	writeStarting(r.healthPath(), o.Version, r.clock.Now(), false)
 	r.mountTrees()
 	if err := r.lockFly(); err != nil {
 		return err
@@ -150,17 +157,15 @@ func Run(ctx context.Context, o Options) error {
 	}
 	r.signedIn() // before anything reads the credential: a restart brings the container's old environment back
 	api := &routerapi.Client{BaseURL: r.env.RouterURL, UserAgent: contract.UserAgent(o.Version, contract.OSLinux, hostArch(), contract.DeviceMachine), HTTP: o.HTTPClient}
-	tok := newTokens(secrets.FileStore{Dir: r.stateDir()}, r.env, func(ctx context.Context, code string) (string, error) {
-		res, err := api.Enroll(ctx, contract.EnrollRequest{Code: code, AppVersion: o.Version, OS: contract.OSLinux, Arch: hostArch()})
-		if err != nil {
-			return "", err
-		}
-		if err := secrets.ValidateDeviceToken(res.Token); err != nil {
-			return "", err
-		}
-		return res.Token, nil
-	}, r.log)
-	if err := tok.resolve(ctx); err != nil {
+	tok := newTokens(secrets.FileStore{Dir: r.stateDir()}, r.env, r.enrollment(api), r.log)
+	switch err := tok.resolve(ctx); {
+	case errors.Is(err, ErrRefused), errors.Is(err, ErrExpired): // another code comes with another container (machine.md §6.5)
+		r.log.Error("this server waits for another code", "error", err.Error())
+		<-ctx.Done()
+		return nil
+	case err != nil && ctx.Err() != nil: // stopped while it asked
+		return nil
+	case err != nil:
 		return err
 	}
 	r.tok = tok
@@ -185,6 +190,57 @@ func Run(ctx context.Context, o Options) error {
 	}
 }
 
+// enrollment takes a code through the hub (Enrollment). While the owner's yes is awaited the server is healthy: Docker must
+// not call it anything else. A token of another hub than the last one's comes after the state of that one is gone (D-634).
+func (r *runner) enrollment(api *routerapi.Client) func(ctx context.Context, code string) (string, error) {
+	e := &Enrollment{Dir: r.stateDir(), Hostname: r.env.HostName, Clock: r.clock, Log: r.log,
+		Enroll: func(ctx context.Context, code, claim, hostname string) (routerapi.EnrollAnswer, error) {
+			ans, err := api.EnrollServer(ctx, contract.EnrollRequest{Code: code, AppVersion: r.o.Version, OS: contract.OSLinux, Arch: hostArch(), Claim: claim, Hostname: hostname})
+			r.asks.Store(ans.Waiting != nil)
+			if ans.Waiting != nil && r.health == nil { // later the health loop writes it
+				writeStarting(r.healthPath(), r.o.Version, r.clock.Now(), true)
+			}
+			return ans, err
+		}}
+	return func(ctx context.Context, code string) (string, error) {
+		res, err := e.Run(ctx, code)
+		r.asks.Store(false)
+		if err != nil {
+			return "", err
+		}
+		last, _, err := loadWelcome(filepath.Join(r.stateDir(), "welcome.json"))
+		if err == nil && last.DeploymentID != "" && last.DeploymentID != res.DeploymentID {
+			r.log.Warn("this server comes to another hub: what it knew of the last one goes")
+			r.otherHub = r.health != nil
+			err = forgetHub(r.stateDir())
+		}
+		return res.Token, err
+	}
+}
+
+// forgetHub deletes what the state directory holds of a hub, before the token of another one is kept (machine.md §1.4,
+// D-634). The claim, what `runner who` tells and the environment values are this server's own. welcome.json, by which the
+// next start knows that it has to go on after a cut, goes last.
+func forgetHub(dir string) error {
+	all, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("runner: %w", err)
+	}
+	for _, f := range all {
+		switch f.Name() {
+		case "claim", "who", "values", "welcome.json":
+		default:
+			if err := os.RemoveAll(filepath.Join(dir, f.Name())); err != nil {
+				return fmt.Errorf("runner: %w", err)
+			}
+		}
+	}
+	if err := os.Remove(filepath.Join(dir, "welcome.json")); err != nil {
+		return fmt.Errorf("runner: %w", err)
+	}
+	return nil
+}
+
 // copiedError ends serve on a server that runs on a copy of another one's data folder while that one is
 // connected; code enrolls it as a server of its own (D-403).
 type copiedError struct{ of, code string }
@@ -201,13 +257,15 @@ func (r *runner) stoppedBy(err error) error {
 	return fmt.Errorf("%w: %v", ErrStopped, err)
 }
 
-// enrollAsNew makes this server a device of its own (machine.md §1.4): it forgets the leases, which are the
-// first server's, and its environment values and seal key (values.md §6.4), exchanges the code for a token, keeps
+// enrollAsNew makes this server a device of its own (machine.md §1.4): it forgets the leases, the claim and
+// `who`, which are the first server's, and its environment values and seal key (values.md §6.4), exchanges the code for a token, keeps
 // that in the state directory and builds the runtime again. Its files are checked against the index as at any start.
 func (r *runner) enrollAsNew(ctx context.Context, c copiedError) error {
 	r.log.Warn("this server runs on a copy of another one, which is connected; it joins as a server of its own", "copyOf", c.of)
-	if err := os.Remove(filepath.Join(r.stateDir(), "leases.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	for _, first := range []string{"leases.json", "claim", "who"} {
+		if err := os.Remove(filepath.Join(r.stateDir(), first)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	// Before the token: until that is replaced, a start after a cut hears again that this is a copy, and goes on here.
 	if err := r.values.Copied(); err != nil {
@@ -465,7 +523,7 @@ func (r *runner) node() *node.Node {
 
 func (r *runner) probe() (connected bool, leases int, agentHome string) {
 	n := r.node()
-	return n.WS.State() == contract.ConnReady, n.Leases.Count(), r.layoutNow().Profile.Home
+	return n.WS.State() == contract.ConnReady || r.asks.Load(), n.Leases.Count(), r.layoutNow().Profile.Home
 }
 
 // spaceTooLarge reports a space A1 does not materialize because it exceeds machineSpaceMaxPercent
@@ -554,6 +612,9 @@ func (r *runner) acceptWelcome(n *node.Node, w contract.DeviceWelcomeMsg) bool {
 		DeploymentID: w.DeploymentID, DeviceID: w.DeviceID}); err != nil {
 		r.log.Warn("welcome.json not saved", "error", logsafe.Err(err))
 		r.log.Debug("welcome.json not saved", "error", err.Error())
+	}
+	if err := SaveWho(r.stateDir(), WhoConnected, w.DeviceID, r.env.EnrollCode); err != nil {
+		r.log.Warn("who not saved", "error", logsafe.Err(err))
 	}
 	r.mu.Lock()
 	if n != r.cur {

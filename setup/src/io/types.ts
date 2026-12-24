@@ -544,9 +544,9 @@ export interface Output {
   block(text: string): void;
   /**
    * What another program that has the terminal says, such as its question for a password: no line end is added, and the
-   * waiting line stands back until the next line begins.
+   * waiting line stands back until the next line begins. With `screen` the terminal is all its own: nothing is taken out.
    */
-  raw(text: string): void;
+  raw(text: string, screen?: boolean): void;
   /** Without words nothing turns until it ends, whatever else is waited for: a person has something to read and to do. */
   wait(words: string): Wait;
   /**

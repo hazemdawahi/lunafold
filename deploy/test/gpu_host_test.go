@@ -196,6 +196,7 @@ func TestMain(m *testing.M) {
 	if filepath.Base(os.Args[0]) == "nvidia-container-runtime" { // Docker starts it, without this test's variables
 		gpuRuntime()
 	}
+	addProgram(filepath.Base(os.Args[0]), os.Args[1:])
 	if dir := os.Getenv("GPU_TEST_SERVER"); dir != "" {
 		os.Exit(standIn(dir, filepath.Base(os.Args[0]), os.Args[1:]))
 	}

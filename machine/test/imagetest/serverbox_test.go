@@ -89,6 +89,7 @@ type serverWorld struct {
 	dir  string
 
 	network, hub, routerEdge, releaseEdge, server, bare, volume string
+	more                                                        []string          // containers of one test alone
 	images                                                      map[string]string // stage → tag
 
 	desktop     bool   // Docker Desktop: containers reach this computer's loopback as host.docker.internal
@@ -116,10 +117,11 @@ type release struct {
 	pkg     string // the package root: package.json, assets/deploy/install.sh, release-digests.json
 }
 
-func newServerWorld(t *testing.T) *serverWorld {
+// needBoxes skips a test whose boxes this Docker cannot hold, and tells whether it is Docker Desktop.
+func needBoxes(t *testing.T) (desktop bool) {
 	t.Helper()
 	testImage(t)
-	desktop := routerfixture.DockerDesktop()
+	desktop = routerfixture.DockerDesktop()
 	if !desktop && runtime.GOOS != "linux" {
 		t.Skip("needs Docker Desktop, or the Docker engine of a Linux computer: with another Docker in a virtual machine the boxes have no known way to this computer's loopback, where the test router listens")
 	}
@@ -128,6 +130,12 @@ func newServerWorld(t *testing.T) *serverWorld {
 	if store, _ := docker("info", "--format", "{{json .DriverStatus}}"); !strings.Contains(store, "io.containerd.snapshotter") {
 		t.Skip("needs Docker's containerd image store, which Docker Desktop has and ci.yml's machine job turns on: the classic store cannot push the test's releases to the test's registry")
 	}
+	return desktop
+}
+
+func newServerWorld(t *testing.T) *serverWorld {
+	t.Helper()
+	desktop := needBoxes(t)
 	repo, err := routerfixture.RepoRoot()
 	if err != nil {
 		t.Fatal(err)
@@ -166,15 +174,9 @@ func newServerWorld(t *testing.T) *serverWorld {
 		"-p", "127.0.0.1::443", "-p", "127.0.0.1::2201", "-p", "127.0.0.1::2202", "-e", "SERVERBOX_TLS_CERT", "-e", "SERVERBOX_TLS_KEY",
 		"--entrypoint", "serverbox-hub", w.images["net"], "2201="+w.server, "2202="+w.bare)
 	mustDocker(t, "network", "connect", "--alias", registryHost, w.network, w.hub)
-	w.forward(t, w.routerEdge, w.routerHost(t), routerURL.Port())
-	w.forward(t, w.releaseEdge, releaseFilesHost, w.files.port)
-	// Where this computer's Docker pushes the releases' images: on Docker Desktop the build runs in its virtual machine
-	// and reaches the hub's published port through this computer; on a Linux engine it reaches the hub's own address.
-	if w.desktop {
-		w.registry = "host.docker.internal:" + w.publishedPort(t, "443")
-	} else {
-		w.registry = strings.TrimSpace(mustDocker(t, "inspect", "-f", "{{.NetworkSettings.Networks.bridge.IPAddress}}", w.hub)) + ":443"
-	}
+	w.forward(t, w.routerEdge, routerURL.Port(), w.routerHost(t))
+	w.forward(t, w.releaseEdge, w.files.port, releaseFilesHost)
+	w.registry = w.registryAddress(t)
 
 	sshDir := filepath.Join(w.dir, "ssh")
 	if err := os.Mkdir(sshDir, 0o700); err != nil {
@@ -276,8 +278,8 @@ func (w *serverWorld) claim(t *testing.T) {
 		// as running until its network is an hour old (go test stops a run after 30 minutes).
 		alive := owner != me && pidErr == nil && (ownerHost != host || processAlive(pid))
 		if alive && (timeErr != nil || time.Since(at) < time.Hour) {
-			t.Fatalf("another run of the own-server test (%s, its network %s was made at %s) holds the Docker names that start with %ssbx-: wait for it to end, or give this run another LUNAFOLD_TEST_PREFIX",
-				owner, w.network, strings.Trim(created, `"`), testPrefix())
+			t.Fatalf("another run of the own-server test (%s, its network %s was made at %s) holds the Docker names beside %s: wait for it to end, or give this run another LUNAFOLD_TEST_PREFIX",
+				owner, w.network, strings.Trim(created, `"`), w.network)
 		}
 		if attempt > 1 {
 			t.Fatalf("docker network create %s, after removing what an earlier run left: %v\n%s", w.network, err, out)
@@ -383,12 +385,27 @@ func (w *serverWorld) routerHost(t *testing.T) string {
 	return u.Hostname()
 }
 
-// forward puts a container on the boxes' network that answers on 443 under alias and hands every connection to a port
-// of this computer.
-func (w *serverWorld) forward(t *testing.T, name, alias, port string) {
+// registryAddress is where this computer's Docker pushes the releases' images: on Docker Desktop the build runs in its
+// virtual machine and reaches the hub's published port through this computer; on a Linux engine it reaches the hub's own
+// address.
+func (w *serverWorld) registryAddress(t *testing.T) string {
+	t.Helper()
+	if w.desktop {
+		return "host.docker.internal:" + w.publishedPort(t, "443")
+	}
+	return strings.TrimSpace(mustDocker(t, "inspect", "-f", "{{.NetworkSettings.Networks.bridge.IPAddress}}", w.hub)) + ":443"
+}
+
+// forward puts a container on the boxes' network that answers on 443 under each alias and hands every connection to a
+// port of this computer.
+func (w *serverWorld) forward(t *testing.T, name, port string, aliases ...string) {
 	t.Helper()
 	mustDocker(t, "run", "-d", "--name", name, "--entrypoint", "socat", w.images["net"], "TCP-LISTEN:443,fork,reuseaddr", "TCP:"+w.hostPort(t, port))
-	mustDocker(t, "network", "connect", "--alias", alias, w.network, name)
+	connect := []string{"network", "connect"}
+	for _, alias := range aliases {
+		connect = append(connect, "--alias", alias)
+	}
+	mustDocker(t, append(connect, w.network, name)...)
 }
 
 // publishedPort is the port of this computer's loopback that leads to a port of the hub.
@@ -403,7 +420,7 @@ func (w *serverWorld) publishedPort(t *testing.T, port string) string {
 
 // remove takes away everything the world made in this computer's Docker; what is not there is skipped.
 func (w *serverWorld) remove() {
-	_, _ = docker("rm", "-f", "-v", w.server, w.bare, w.hub, w.routerEdge, w.releaseEdge)
+	_, _ = docker(append([]string{"rm", "-f", "-v", w.server, w.bare, w.hub, w.routerEdge, w.releaseEdge}, w.more...)...)
 	_, _ = docker("volume", "rm", "-f", w.volume)
 	_, _ = docker("network", "rm", w.network)
 	for _, tag := range w.images {
@@ -741,6 +758,9 @@ type terminal struct {
 	mu   sync.Mutex
 	out  bytes.Buffer
 	done chan struct{}
+	// Of a program at a real terminal (startAtTerminal): when it started, and up to where person has read.
+	began time.Time
+	heard int
 }
 
 func (x *terminal) Write(p []byte) (int, error) {

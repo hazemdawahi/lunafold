@@ -196,6 +196,22 @@ func runRunner(ctx context.Context, e *Env, args []string) error {
 		e.printf("healthy\n")
 		return nil
 	}
+	if len(args) == 1 && args[0] == "who" {
+		data := e.getenv(runner.EnvData)
+		if data == "" {
+			data = "/data"
+		}
+		who, err := runner.WhoNow(filepath.Join(data, "state"), e.getenv(runner.EnvEnrollCode))
+		if err != nil {
+			return errSilent
+		}
+		online := "no"
+		if runner.CheckHealth(filepath.Join(data, "state", "health.json"), e.Now()) == nil {
+			online = "yes"
+		}
+		e.printf("%sonline=%s\n", who, online)
+		return nil
+	}
 	if len(args) > 0 && args[0] == "facts" {
 		return runRunnerFacts(ctx, e, args[1:])
 	}

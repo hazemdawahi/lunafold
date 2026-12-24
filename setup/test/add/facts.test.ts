@@ -61,11 +61,18 @@ describe("the answer to the look", () => {
 });
 
 /** Everything that a report tells, in its order. */
-function report(pieces: string[], secrets: string[] = []) {
+function report(pieces: string[], secrets: string[] = [], opens?: (device: string) => boolean) {
   const told: string[] = [];
   const reader = reportReader(
-    { step: (name) => told.push(`step ${name}`), program: (text) => told.push(`> ${text}`), password: (text) => told.push(text) },
+    {
+      step: (name) => told.push(`step ${name}`),
+      program: (text) => told.push(`> ${text}`),
+      password: (text) => told.push(text),
+      signIn: (device) => (told.push(`sign in ${device}`), opens?.(device) ?? true),
+      screen: (text) => told.push(text),
+    },
     secrets,
+    opens !== undefined,
   );
   let done = false;
   for (const piece of pieces) done = reader.read(piece) || done;
@@ -81,6 +88,13 @@ describe("the report of an install", () => {
       expect(told.slice(0, 3)).toEqual(["step docker", "> Get:1 http://archive.ubuntu.com", "step image"]);
       expect({ done, end, reason, lines: lines >= 4 }).toEqual({ done: true, end: "image_failed" satisfies End, reason: "no space left", lines: true });
     }
+  });
+
+  it("ends with what the server's runner says of itself, and the last id counts", () => {
+    const { told, ...said } = report(["step=password\r\nPassword:", "\r\nstep=docker\r\ndevice=dev_1\r\nstep=start\r\nwho=connected\r\ndevice=dev_2\r\noutcome=done\r\n"]);
+    expect(said).toMatchObject({ end: "done", who: "connected", device: "dev_2" });
+    expect(told.join("|")).toBe("step password|Password:|\r\n|step docker|step start");
+    expect(report(["step=start\noutcome=done\n"])).toMatchObject({ end: "done", who: "", device: "" });
   });
 
   it("ends with a word of the tables alone, and with its first one", () => {
@@ -103,6 +117,19 @@ describe("the report of an install", () => {
     expect(told.join("|")).toBe(
       "> hidden before|step password|[sudo] password| for sam: |**\b \b|\r\n|Sorry, try again.\r\n|[sudo] password for sam: |\r\n|step image|> Pulling",
     );
+  });
+
+  it("gives the terminal to the sign-in that follows the outcome, and takes nothing out of it", () => {
+    const end = "step=start\r\nwho=connected\r\ndevice=dev_2\r\noutcome=done\r\n";
+    const screen = "\u001b[1mOpen this\u001b[0m\r\nstep=late\r\n> code: ";
+    for (const pieces of [[`${end}sign_in=claude\r\n${screen}`, "**\b \b"], [end, "sign_i", "n=claude\r\n", screen, "**\b \b"]]) {
+      const { told, done, ...said } = report(pieces, [], () => true);
+      expect({ done, end: said.end, told: told.join("") }).toEqual({ done: false, end: "done", told: `step startsign in dev_2${screen}**\b \b` });
+    }
+    // Not on this server, not before the outcome, and not where nobody asked for it.
+    expect(report([`${end}sign_in=claude\r\n`], [], (device) => device === "dev_1")).toMatchObject({ done: true, told: ["step start", "sign in dev_2"] });
+    expect(report([`step=start\r\nsign_in=claude\r\n${screen}`], [], () => true).told).toEqual(["step start", "step late"]);
+    expect(report([`${end}sign_in=claude\r\n${screen}`]).told).toEqual(["step start", "step late"]);
   });
 
   it("keeps the rest of a line that never ends to itself, and what it was sent as well", () => {

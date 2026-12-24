@@ -76,7 +76,7 @@ type command struct {
 func commands() map[string]command {
 	return map[string]command{
 		"daemon":     {"daemon [start [--quiet]|stop]", runDaemon},
-		"runner":     {"runner [health]", runRunner},
+		"runner":     {"runner [health|who]", runRunner},
 		"status":     {"status [--watch] [--json]", runStatus},
 		"mode":       {"mode [laptop|cloud]", runMode},
 		"machine":    {"machine [status|start|stop|size [small|medium|large]] [--yes] [--json]", runMachine},
@@ -101,6 +101,7 @@ func commands() map[string]command {
 		"devices":    {"devices [revoke <deviceId>]", runDevices},
 		"values":     {"values send [folder] | values trust --ssh [user@]host [--name <container>] | values make NAME... [--file <path>]", runValues},
 		"setup":      {"setup [setup options]", runSetup},
+		"add":        {"add <[user@]host> [add options]", runAdd},
 		"version":    {"version [--json]", runVersion},
 	}
 }
@@ -191,7 +192,7 @@ func message(err error) string {
 func (e *Env) usage(cmds map[string]command) {
 	fmt.Fprintln(e.Stderr, "usage: lunafold <command>")
 	for _, name := range []string{"daemon", "runner", "status", "mode", "machine", "machines", "sessions", "projects", "hooks", "hook", "doctor", "keychain", "agent",
-		"review", "spaces", "bring-back", "claude", "tray", "sync", "devices", "setup", "version"} {
+		"review", "spaces", "bring-back", "claude", "tray", "sync", "devices", "setup", "add", "version"} {
 		fmt.Fprintf(e.Stderr, "  lunafold %s\n", cmds[name].usage)
 	}
 }

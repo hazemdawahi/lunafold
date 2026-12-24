@@ -40,6 +40,7 @@ describe("the command line", () => {
     ["an image without its digest", ["build-box", "--dev", ".", "--image", "ghcr.io/lunafold/machine:1.0.0"], /^--image needs a digest/],
     ["an option that nobody knows", ["build-box", "--no-hub"], /^Unknown option '--no-hub'\. This shows every option/],
     ["an option without its value", ["build-box", "--name"], /--help\n$/],
+    ["the example as it stands on the phone", ["user@server"], /^Put your own server's user and address in place of user@server\.\n$/],
   ])("refuses %s", (_, argv, why) => {
     const answer = parseAdd(argv);
     expect(answer).toMatchObject({ status: 2, text: expect.stringMatching(why) });

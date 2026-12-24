@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { AgentAuthStatus, DeploymentStatus } from "../src/contract.ts";
+import type { AgentAuthStatus, DeploymentStatus, ServerAdd } from "../src/contract.ts";
 import { machinesOf, type Machine } from "../src/state/machines.ts";
 import { agentWords } from "../src/ui/machines/agentWords.ts";
-import { connectsOf, joinCommand } from "../src/ui/machines/connects.ts";
+import { ADD_COMMAND, addCommand, connectsOf, joinCommand, offersLine } from "../src/ui/machines/connects.ts";
 import { barOf, hubFacts, storedOf, storedWords } from "../src/ui/machines/hub.ts";
 import { limitsWords, todayFacts } from "../src/ui/machines/limits.ts";
-import { countedByMachine, nowOf, workByMachine } from "../src/ui/machines/now.ts";
+import { addNow, addOf, countedByMachine, nowOf, workByMachine } from "../src/ui/machines/now.ts";
 import { device, LAPTOP, power, SERVER, serverDevice, session, status } from "./helpers/hub.ts";
 
 // The words of Machines (src/ui/machines): what a machine does now, what its agents say, what a day may cost, what the
@@ -152,6 +152,36 @@ describe("connecting a machine", () => {
     expect(connectsOf(hub(true))).toEqual([]);
     expect(connectsOf(hub(["server", "toaster", "computer"]))).toEqual(["computer", "server"]);
     expect(connectsOf(hub(["computer"]))).toEqual(["computer"]);
+  });
+
+  it("has the line for a server without SSH only beside the server itself", () => {
+    expect([null, status(), hub(["server"]), hub(["line"]), hub(["server", "line"])].map(offersLine)).toEqual([false, false, false, false, true]);
+    // It is no machine of its own.
+    expect(connectsOf(hub(["server", "line"]))).toEqual(["server"]);
+  });
+
+  it("puts only an address into the command that the owner pastes", () => {
+    expect(ADD_COMMAND).toBe("npx lunafold add user@server");
+    expect(addCommand("ubuntu@203.0.113.7")).toBe("npx lunafold add ubuntu@203.0.113.7");
+    // zsh would look for a file by that pattern.
+    expect(addCommand("root@[2001:db8::7]")).toBe("npx lunafold add 'root@[2001:db8::7]'");
+    for (const bad of ["a;reboot", "$(reboot)", "-oProxyCommand=reboot", "a b", "a\nreboot", "a'b", ""]) expect(addCommand(bad), bad).toBe(ADD_COMMAND);
+  });
+
+  it("says of a new server that it gets ready, asks or stopped, and of nothing else", () => {
+    const add = (state: ServerAdd["state"], deviceId = SERVER) => ({ addId: "add_1", via: "ssh", state, name: "fsn1", deviceId }) as ServerAdd;
+    expect(addNow(add("waiting"))).toMatchObject({ text: "Getting ready", making: true });
+    expect(addNow(add("asks")).text).toBe("Waits for your answer");
+    expect(addNow(add("stopped"))).toMatchObject({ text: "Stopped before it was ready", away: true });
+    expect(addNow(add("resting" as never)).text).toBe("Getting ready");
+    // Let in and not heard yet: the add is its line. One that was there before is only offline.
+    const fresh = server({ state: "offline", provider: "own" }, { lastSeenAt: null, presence: "offline" });
+    expect(addOf(fresh, [add("waiting")])).toBeDefined();
+    expect(addOf(fresh, [add("asks")])).toBeUndefined();
+    expect(addOf(fresh, [])).toBeUndefined();
+    // Another server's add is not its line.
+    expect(addOf(fresh, [add("stopped", "dev_other")])).toBeUndefined();
+    expect(addOf(server({ state: "offline", provider: "own" }, { lastSeenAt: at1820 }), [add("waiting")])).toBeUndefined();
   });
 
   it("the line for a new computer names the workspace", () => {

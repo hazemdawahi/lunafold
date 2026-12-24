@@ -1,13 +1,19 @@
-# The "server in a box" of the own-server test (machine/test/imagetest/ownserver_test.go): containers that stand in for
-# a rented Linux server and for the parts of the internet it talks to, so the whole own-machine path (machine.md §6)
-# runs on one computer. Build one stage at a time, from this directory:
+# The "server in a box" of the own-server tests (ownserver_test.go and addserver_test.go in machine/test/imagetest):
+# containers that stand in for a rented Linux server and for the parts of the internet it talks to, so the whole
+# own-machine path (machine.md §6) runs on one computer. Build one stage at a time, from this directory:
 #   docker buildx build --target docker -t <name> machine/test/serverbox
 #
-#   bare    Ubuntu LTS with an SSH server (keys only), sudo and curl, as a provider hands a server over; no Docker.
-#           Users: owner and plain, both with sudo and no password, and root, who may log in with a key.
+#   bare    Ubuntu LTS with an SSH server, sudo and curl, as a provider hands a server over; no Docker.
+#           Users: owner and plain, both with sudo and no password, and root, who log in with a key; asks, who logs in
+#           with a key and whose sudo wants a password; typed, who logs in with a password alone and whose sudo wants
+#           none. The password of both is "correct horse".
+#   server  bare with systemd, which Ubuntu's own Docker package needs for its start (run it privileged): a server that
+#           gets Docker from the test.
 #   docker  bare with Docker and compose from Ubuntu's own packages, and its own Docker daemon (run it privileged).
 #           owner is in the docker group; plain is not, as a user is right after Docker was installed.
 #   net     the tools of the stand-in internet: a registry for the machine image and TCP forwarders.
+#   source  net with a package source: Ubuntu's own packages of Docker and what they need, for a box that gets Docker
+#           with apt-get and has no way out.
 ARG UBUNTU=ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
 
 FROM ${UBUNTU} AS bare
@@ -17,13 +23,25 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --shell /bin/bash owner \
  && useradd --create-home --shell /bin/bash plain \
- && printf '%s\n' 'owner ALL=(ALL) NOPASSWD:ALL' 'plain ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/90-serverbox \
+ && useradd --create-home --shell /bin/bash asks \
+ && useradd --create-home --shell /bin/bash typed \
+ && printf '%s\n' 'asks:correct horse' 'typed:correct horse' | chpasswd \
+ && printf '%s\n' 'owner ALL=(ALL) NOPASSWD:ALL' 'plain ALL=(ALL) NOPASSWD:ALL' 'typed ALL=(ALL) NOPASSWD:ALL' 'asks ALL=(ALL) ALL' \
+      > /etc/sudoers.d/90-serverbox \
  && chmod 0440 /etc/sudoers.d/90-serverbox \
  && printf '%s\n' 'PasswordAuthentication no' 'KbdInteractiveAuthentication no' 'PermitRootLogin prohibit-password' \
-      > /etc/ssh/sshd_config.d/10-serverbox.conf
+      > /etc/ssh/sshd_config.d/10-serverbox.conf \
+ && printf '%s\n' 'Match User typed' '  PasswordAuthentication yes' '  PubkeyAuthentication no' \
+      > /etc/ssh/sshd_config.d/20-typed.conf
 COPY --chmod=0755 entrypoint.sh /usr/local/sbin/serverbox-entrypoint
 EXPOSE 22
 ENTRYPOINT ["/usr/local/sbin/serverbox-entrypoint"]
+
+FROM bare AS server
+ARG DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv dbus
+# Docker's data cannot live on the container's own overlay filesystem, so both of its folders are volumes.
+VOLUME /var/lib/docker /var/lib/containerd
 
 FROM bare AS docker
 ARG DEBIAN_FRONTEND=noninteractive
@@ -43,3 +61,20 @@ RUN apt-get update \
  && printf '%s\n' 'version: 0.1' 'storage:' '  filesystem:' '    rootdirectory: /var/lib/registry' 'http:' '  addr: :5000' \
       > /etc/serverbox-registry.yml
 COPY --chmod=0755 hub.sh /usr/local/bin/serverbox-hub
+
+# What apt-get takes for Docker on the stage server, as Ubuntu has it on the day of the build. apparmor: install.sh asks for
+# it where the kernel uses it, which is the kernel of the computer that runs the test.
+FROM server AS packages
+ARG DEBIAN_FRONTEND=noninteractive
+RUN mkdir -p /srv/packages/partial \
+ && apt-get update \
+ && apt-get install -y --download-only --no-install-recommends -o Dir::Cache::archives=/srv/packages docker.io docker-compose-v2 apparmor \
+ && apt-get install -y --no-install-recommends dpkg-dev \
+ && cd /srv/packages \
+ && dpkg-scanpackages . > Packages
+
+FROM net AS source
+ARG DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends busybox-static dnsmasq-base
+COPY --from=packages /srv/packages /srv/packages
+COPY --chmod=0755 door.sh /usr/local/bin/serverbox-door

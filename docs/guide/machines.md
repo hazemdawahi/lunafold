@@ -22,17 +22,17 @@ first. An agent there uses the computer's own graphics card, without any setup.
 
 ## A server
 
-Any Linux machine with Docker works, at any provider or at home, on x86 or ARM. On your computer, run
-`npx lunafold add user@server`. It uses your SSH keys, and also adds a Mac that you reach over SSH, such as a rented one.
+Any Linux server works, at any provider or at home, on x86 or ARM. On your computer, run `npx lunafold add user@server`.
+It goes over SSH, with your key or a password. It also adds a Mac that you reach over SSH, such as a rented one.
 
-No SSH? Run the line that your phone shows on the server, or use it as the startup script of a new one. Your phone then
-asks you to compare one word, so that only your server gets in.
+No SSH? Paste the line that your phone shows into the server's console, or use it as the startup script of a new one.
+Your phone then asks you to compare one word, so that only your server gets in.
 
 - **Your agent there** signs in itself. Claude uses your Claude plan: once the server is ready, its own sign-in opens in
-  your terminal. Open its link, sign in, and paste the code. Prefer an API key? Paste that when Lunafold asks. After a
+  your terminal. Open its link, sign in, and paste the code. Prefer an API key? Add `--key` to the command. After a
   startup script, or when your phone says that the sign-in ends, run `lunafold agent login claude --on user@server`.
-- **Docker:** the user you connect as must be able to run it, or to use `sudo` without a password. On Debian and
-  Ubuntu, Lunafold offers to install it.
+- **Docker:** on Ubuntu and Debian, Lunafold installs it after one yes. Elsewhere it shows you how, and goes on once
+  Docker runs. Connect as root, or as a user who can use `sudo`.
 - **A GPU?** A card that already works there is used as it is, AMD too. On Ubuntu 22.04, 24.04 and 26.04, Lunafold sets
   up an NVIDIA card from the RTX 20 series on, driver included. Elsewhere, install NVIDIA's driver and Container Toolkit
   first. RunPod pods don't work.

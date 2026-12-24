@@ -9,14 +9,16 @@
 #
 #   sh machine/test/run.sh              test linux/<host arch>, tagged $LUNAFOLD_TEST_IMAGE (default lunafold-c1-machine:test)
 #   sh machine/test/run.sh --all-arch   also build linux/amd64 and linux/arm64 together (build check, nothing loaded)
-#   sh machine/test/run.sh --own-server build the same, then run only the own-server tests (TestOwnServerLatePaths and
-#                                       TestOwnServer): setup's own code installs the machine over SSH on a local
-#                                       Linux server in Docker (machine/test/serverbox). The other two forms skip
-#                                       them unless LUNAFOLD_TEST_OWN_SERVER=1 is set; then they run with the rest.
+#   sh machine/test/run.sh --own-server build the same, then run only the own-server tests (TestAddServer,
+#                                       TestOwnServerLatePaths and TestOwnServer): setup's own code installs the
+#                                       machine over SSH on a local Linux server in Docker (machine/test/serverbox).
+#                                       The other two forms skip them unless LUNAFOLD_TEST_OWN_SERVER=1 is set; then
+#                                       they run with the rest.
 #                                       They need ssh, ssh-keygen and either Docker Desktop or the Docker engine of
 #                                       this Linux computer with the containerd image store; with another Docker
 #                                       they skip themselves and say why. LUNAFOLD_TEST_OWN_SERVER=late-paths runs
-#                                       TestOwnServerLatePaths alone.
+#                                       TestOwnServerLatePaths alone, and =add TestAddServer: `npx lunafold add` and
+#                                       the line from the phone, on a hub of its own at LUNAFOLD_TEST_ROUTER_PORT + 2.
 set -eu
 case ${1:-} in
   '' | --all-arch | --own-server) ;;
@@ -74,9 +76,11 @@ fi
 
 cd "$here"
 if [ "${1:-}" = "--own-server" ]; then
-  # LUNAFOLD_TEST_OWN_SERVER=late-paths runs only the test of a first init's order (TestOwnServerLatePaths).
-  own=1 tests='^TestOwnServer'
-  if [ "${LUNAFOLD_TEST_OWN_SERVER:-}" = late-paths ]; then own=late-paths tests='^TestOwnServerLatePaths$'; fi
+  own=1 tests='^Test(Own|Add)Server'
+  case ${LUNAFOLD_TEST_OWN_SERVER:-} in
+    late-paths) own=late-paths tests='^TestOwnServerLatePaths$' ;;
+    add) own=add tests='^TestAddServer$' ;;
+  esac
   LUNAFOLD_TEST_OWN_SERVER=$own LUNAFOLD_TEST_IMAGE=$image LUNAFOLD_TEST_TOOLS="$here/.tools/linux-$arch" \
     go test -race -count=1 -timeout 30m -v -run "$tests" ./imagetest/
 else

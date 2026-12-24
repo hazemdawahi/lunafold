@@ -172,8 +172,8 @@ func TestEnrollSendsNoToken(t *testing.T) {
 		}
 		writeJSON(w, 201, contract.EnrollResponse{DeploymentID: "dep_x", Token: "lfd_FAKE-new", Device: contract.Device{DeviceID: "dev_m"}})
 	}))
-	out, err := c.Enroll(context.Background(), contract.EnrollRequest{Code: "lfe_FAKE", AppVersion: "1.0.0", OS: contract.OSLinux, Arch: contract.ArchARM64})
-	if err != nil || out.Token != "lfd_FAKE-new" {
+	out, err := c.EnrollServer(context.Background(), contract.EnrollRequest{Code: "lfe_FAKE", AppVersion: "1.0.0", OS: contract.OSLinux, Arch: contract.ArchARM64})
+	if err != nil || out.Server == nil || out.Server.Token != "lfd_FAKE-new" {
 		t.Fatalf("%+v %v", out, err)
 	}
 }

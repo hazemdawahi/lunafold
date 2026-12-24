@@ -221,7 +221,9 @@ describe("scope matrix (auth.md §12)", () => {
     ["PUT", "/v1/mode", ["laptop", "web", "admin"]],
     ["GET", "/v1/devices", ALL],
     ["POST", "/v1/devices", ["admin"]],
-    ["POST", "/v1/enrollment-codes", ["admin"]],
+    ["POST", "/v1/enrollment-codes", ["admin"]], // without `for`; add-routes.test.ts has the codes for a new server
+    ["POST", "/v1/adds/add_x/answer", ["web"]],
+    ["DELETE", "/v1/adds/add_x", OWNER],
     ["GET", "/v1/machine", ALL],
     ["POST", "/v1/machine/start", OWNER],
     ["POST", "/v1/machine/stop", OWNER],

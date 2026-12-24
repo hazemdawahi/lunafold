@@ -92,16 +92,22 @@ export function appPasswords(app: App): StoredAppPassword[] {
     .sort((a, b) => a.createdAt - b.createdAt);
 }
 
-/**
- * Looks up a one-time code (setup or enrollment) by hash; `code_invalid` (counted, auth.md §10) when unusable. A valid
- * code always passes; only failing attempts above `codeFailuresMax` get `429 rate_limited`.
- */
-async function takeCode(req: Req, code: string, kind: "setup" | "enroll"): Promise<{ hash: string; data: Record<string, unknown> }> {
-  const { app, at } = req;
-  const hash = await sha256Hex(code);
+/** A one-time code (setup or enrollment) by its hash, or null. It waits for nothing, so whoever uses it up at once is alone. */
+export function findCode(app: App, code: string, kind: "setup" | "enroll", at: number): { hash: string; data: Record<string, unknown> } | null {
+  const hash = sha256HexSync(code);
   const row = app.db.one<{ kind: string; expires_at: number; data: string }>("SELECT kind, expires_at, data FROM code WHERE hash = ?", hash);
-  if (row === null || row.kind !== kind || row.expires_at <= at) throw app.rate.fail("code", req.call.auth.ip, at, codeInvalid());
+  if (row === null || row.kind !== kind || row.expires_at <= at) return null;
   return { hash, data: JSON.parse(row.data) as Record<string, unknown> };
+}
+
+/**
+ * `findCode`, or `code_invalid` (counted, auth.md §10) when unusable. A valid code always passes; only failing attempts
+ * above `codeFailuresMax` get `429 rate_limited`.
+ */
+function takeCode(req: Req, code: string, kind: "setup" | "enroll"): { hash: string; data: Record<string, unknown> } {
+  const found = findCode(req.app, code, kind, req.at);
+  if (found === null) throw req.app.rate.fail("code", req.call.auth.ip, req.at, codeInvalid());
+  return found;
 }
 
 export function storeCeremony(app: App, c: Ceremony): string {
@@ -239,6 +245,7 @@ async function recoverDeployment(req: Req, hash: string, used: string[], laptopI
     app.db.run("DELETE FROM apppw");
     app.db.run("DELETE FROM atr");
     app.db.run("DELETE FROM code");
+    app.adds.endAll(at);
     app.db.run("DELETE FROM ceremony");
     app.notify.wipe();
     app.values.dropYeses(null);
@@ -311,7 +318,7 @@ async function registerOptions(req: Req) {
   const setup = optStr(b, "setupCode", { max: 200 });
   const ceremony: Ceremony = { type: "register", challenge: "", createdAt: at };
   if (setup !== undefined) {
-    ceremony.setupCodeHash = (await takeCode(req, setup, "setup")).hash;
+    ceremony.setupCodeHash = takeCode(req, setup, "setup").hash;
   } else {
     const s = currentSession(req);
     requireStepUp(req);
@@ -693,7 +700,7 @@ function createAtr(req: Req) {
     expiresAt: at + DEFAULTS.setupCodeTtlMs,
   };
   saveAtr(app, r);
-  app.notify.deviceAsks(requestId, p.name, `/approve#${requestId}`, r.expiresAt, at);
+  app.notify.deviceAsks(requestId, p.name, "computer", `/approve#${requestId}`, r.expiresAt, at);
   return reply(201, r);
 }
 
@@ -775,4 +782,4 @@ export function authRoutes(): Route[] {
   ];
 }
 
-export { mintEnrollmentCode, takeCode };
+export { mintEnrollmentCode };

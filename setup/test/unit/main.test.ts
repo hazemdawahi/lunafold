@@ -44,14 +44,14 @@ describe("main", () => {
     expect(r).toEqual({ code: 2, errors: "  × Unknown command: deploy\n    Fix: run `npx lunafold --help`.\n" });
   });
 
-  it("add and join get what stands after them; add ends with one line while this version does not have it", async () => {
+  it("add and join get what stands after them", async () => {
     const w = new World();
     const io = vi.fn(() => w.io());
     const root = packageRoot(w, null);
     // `--mystery` is no option of init: the other commands read their own.
     expect(await run(["add", "me@box", "--mystery"], w, root, io)).toEqual({
       code: 2,
-      errors: "This version adds a server only while it sets up the hub: `npx lunafold init --own-host <user@server>`.\n",
+      errors: "Unknown option '--mystery'. This shows every option: npx lunafold add --help\n",
     });
     expect(await run(["join", "dev", "--mystery"], w, root, io)).toEqual({ code: 2, errors: "Unknown option '--mystery'. This shows every option: npx lunafold join --help\n" });
     expect(io).not.toHaveBeenCalled();

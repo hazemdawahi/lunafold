@@ -2,6 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, leaveApp, openSignedIn, test, type MockClient } from "./fixtures.ts";
 import { LAPTOP, PHONE, shot, SHOTS_DIR, TABLET, wants, wantsWidth, wholeShot, type Size } from "./look.ts";
 import {
+  addPictures,
   awayMachines,
   backToTheRow,
   cleanupFailing,
@@ -25,11 +26,13 @@ import {
   openAdvanced,
   save,
   SERVER,
+  serverByLine,
   sessionsKeepTheirPlaces,
   settingsUnits,
   sheetsKeepTheirHeight,
   signInOn,
   statusOverlay,
+  stoppedAdds,
   theCopyKeepsItsPlaces,
   waitsInItsShape,
   type StatusOverlay,
@@ -101,6 +104,16 @@ for (const size of [TABLET, LAPTOP]) {
       await connectSheet(page, mock, browserName);
     });
 
+    test("a server without SSH comes in by one line and its word", async ({ page, mock, browserName }) => {
+      test.slow();
+      await serverByLine(page, mock, browserName);
+    });
+
+    test("an add that stopped says how to go on, until the owner takes it away", async ({ page, mock, browserName }) => {
+      test.slow();
+      await stoppedAdds(page, mock, browserName);
+    });
+
     test("a machine's line counts what its page lists, and a stop asks only about what works there", async ({ page, mock }) => {
       await lineAndListAgree(page, mock);
     });
@@ -165,6 +178,14 @@ test.describe("1440 wide, in English", () => {
 
 test.describe("pictures of Machines", () => {
   test.use({ deviceScaleFactor: 2, locale: "en-US" });
+
+  test("a new server: the sheet, its line, its word, and an add that stopped", async ({ page, mock }) => {
+    test.skip(SHOTS_DIR === "" || !wants("add"), "LF_SHOTS_DIR=<dir> writes them");
+    test.setTimeout(300_000);
+    for (const size of [PHONE, LAPTOP].filter((s) => wantsWidth(s.width))) {
+      for (const scheme of ["dark", "light"] as const) await addPictures(page, mock, size, scheme);
+    }
+  });
 
   // `LF_SHOTS_DIR=<dir> npx playwright test machines.laptop -g pictures` writes them: every screen of the place and its
   // sheets at 390, 820 and 1440 px, dark and light, on its way, loaded, empty and failing.

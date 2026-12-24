@@ -68,7 +68,13 @@ func RepoRoot() (string, error) {
 
 // Start runs the fixture with its state in dir, the router on 127.0.0.1:port and its inspector on port+1. It returns
 // once the owner is set up (wrangler's first start can take a minute).
-func Start(dir string, port int) (*Router, error) {
+func Start(dir string, port int) (*Router, error) { return start(dir, port, "own") }
+
+// StartNone is Start for a router that was made without a server, whose own address is ServerURL. Where dir has the
+// folder tls of an earlier fixture, the new one has its certificates.
+func StartNone(dir string, port int) (*Router, error) { return start(dir, port, "none") }
+
+func start(dir string, port int, kind string) (*Router, error) {
 	root, err := RepoRoot()
 	if err != nil {
 		return nil, err
@@ -83,7 +89,7 @@ func Start(dir string, port int) (*Router, error) {
 		return nil, err
 	}
 	defer logf.Close()
-	cmd := exec.Command("node", filepath.Join(root, "machine", "test", "router", "fixture.ts"), dir, strconv.Itoa(port), strconv.Itoa(port+1))
+	cmd := exec.Command("node", filepath.Join(root, "machine", "test", "router", "fixture.ts"), dir, strconv.Itoa(port), strconv.Itoa(port+1), kind)
 	cmd.Dir = root
 	cmd.Stderr = logf
 	stdin, err := cmd.StdinPipe()

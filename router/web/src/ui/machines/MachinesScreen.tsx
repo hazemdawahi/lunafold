@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Cloud, Gauge, Plus } from "lucide-react";
-import type { DeploymentStatus, SessionSummary } from "../../contract.ts";
+import type { DeploymentStatus, ServerAdd, SessionSummary } from "../../contract.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
+import { getsReady, useAdds } from "../../state/adds.ts";
 import { app, askStored } from "../../state/app.ts";
 import { hasServer, useMachines, type Machine } from "../../state/machines.ts";
 import { sortedSessions } from "../../state/sessions.ts";
@@ -19,11 +20,11 @@ import { Page } from "../shared/Page.tsx";
 import { QUIET_TEXT, Rack, RackRow, SkeletonRack, UnderRows, WordButton } from "../shared/Rack.tsx";
 import { SkeletonValue } from "../shared/Skeletons.tsx";
 import { ConnectSheet } from "./ConnectSheet.tsx";
-import { CONNECT_HREF, connectWords, useConnects } from "./connects.ts";
+import { CONNECT_HREF, connectWords, offersLine, useConnects } from "./connects.ts";
 import { storedWords } from "./hub.ts";
 import { limitsWords } from "./limits.ts";
 import { LimitsSheet } from "./LimitsSheet.tsx";
-import { countedByMachine, nowOf, workByMachine } from "./now.ts";
+import { addNow, addOf, countedByMachine, nowOf, workByMachine, type Now } from "./now.ts";
 import { NowLine } from "./NowLine.tsx";
 import { startServer, stopServer } from "./power.ts";
 import { SLOW, useMachinesThere } from "./waiting.tsx";
@@ -33,11 +34,19 @@ import { SLOW, useMachinesThere } from "./waiting.tsx";
 
 const NOTHING: readonly SessionSummary[] = [];
 
-/** `counted` is what the line counts; `work` is the part of it that a stop would cut. */
-function MachineItem({ m, counted, work, warnings, now }: { m: Machine; counted: readonly SessionSummary[]; work: readonly SessionSummary[]; warnings: readonly PlacedWarning[]; now: number }) {
+/** The hub has one place for a server. Its row is the same one from its way in until it is there, so that nothing blinks. */
+const THE_SERVER = "server";
+
+/** A new server that is not there yet, in the shape of the others' rows. */
+const comingServer = (a: ServerAdd): Machine => ({ id: a.addId, kind: "server", name: a.name ?? "", fact: null, state: "offline", since: null, startsNew: false, can: { start: false, stop: false }, sessions: 0, device: null, server: null });
+
+/**
+ * `work` is the part of what its line counts that a stop would cut. `opens` is where the row leads: its own page, the
+ * sheet for a server that asks or whose add stopped, and nowhere for one that only gets ready.
+ */
+function MachineItem({ m, does, part, opens, work, warnings }: { m: Machine; does: Now; part: string; opens: string | undefined; work: readonly SessionSummary[]; warnings: readonly PlacedWarning[] }) {
   // The copy of last time is not the hub's word: what a tap would do may be long done.
   const stale = useStore(app, (s) => s.stale);
-  const does = nowOf(m, counted, now);
   const name = escapeRemote(m.name);
   // The second of two quick taps on Start is not one on Stop.
   const settled = useSettled(m.can.start ? "start" : "stop", true);
@@ -46,7 +55,7 @@ function MachineItem({ m, counted, work, warnings, now }: { m: Machine; counted:
     <RackRow
       slot="machine-row"
       data-machine={m.id}
-      part={m.id}
+      part={part}
       region={name}
       icon={machineIcon(m)}
       on={does.making && m.state === "online"}
@@ -56,7 +65,7 @@ function MachineItem({ m, counted, work, warnings, now }: { m: Machine; counted:
       fact={m.fact ? <RemoteText text={m.fact} /> : null}
       line={<NowLine now={does} />}
       below={warnings.length > 0 ? <Notices warnings={warnings} first /> : null}
-      href={href(["machines", m.id])}
+      href={opens}
       action={
         m.can.stop ? (
           <WordButton label={`Stop ${name}`} disabled={stale} className={waits} onClick={() => settled && void stopServer(m, work)}>
@@ -80,22 +89,42 @@ function Machines({ status, onLimits }: { status: DeploymentStatus; onLimits: ()
   const now = useNow();
   const warnings = usePlacedWarnings(now);
   const connects = useConnects();
+  const adds = useAdds().filter((a) => a.name !== null);
   const [counted, work] = useMemo(() => {
     const all = sortedSessions(sessions);
     return [countedByMachine(all, machines), workByMachine(all, machines)];
   }, [sessions, machines]);
   const ofHub = warnings.filter((w) => w.place.at === "hub");
+  // One that came in and was not heard yet is among the machines already: its add is its line. Any other has a row of its own.
+  const own = machines.find((m) => m.server !== null);
+  const ofOwn = own && addOf(own, adds);
+  const coming = adds.filter((a) => a !== ofOwn);
+  const placed = own ? undefined : (coming.find(getsReady) ?? coming[0]);
+  const rows: Array<Parameters<typeof MachineItem>[0]> = [
+    ...machines.map((m) => {
+      const add = m === own ? ofOwn : undefined;
+      return {
+        m,
+        part: m === own ? THE_SERVER : m.id,
+        does: add ? addNow(add) : nowOf(m, counted.get(m.id) ?? NOTHING, now),
+        opens: href(["machines", m.id]),
+        work: work.get(m.id) ?? NOTHING,
+        warnings: warnings.filter((w) => w.place.at === "machine" && w.place.id === m.id && w.place.group === "line"),
+      };
+    }),
+    ...coming.map((a) => ({ m: comingServer(a), part: a === placed ? THE_SERVER : a.addId, does: addNow(a), opens: getsReady(a) ? undefined : CONNECT_HREF, work: NOTHING, warnings: [] })),
+  ];
   return (
     <>
       {machines.length === 0 ? <EmptyState title={EMPTY.computers} hint="Start Lunafold on the computer where your folders are, and it shows up here." /> : null}
       <Rack label="Your machines">
-        {machines.map((m) => (
-          <MachineItem key={m.id} m={m} counted={counted.get(m.id) ?? NOTHING} work={work.get(m.id) ?? NOTHING} warnings={warnings.filter((w) => w.place.at === "machine" && w.place.id === m.id && w.place.group === "line")} now={now} />
+        {rows.map((row) => (
+          <MachineItem key={row.part} {...row} />
         ))}
         {connects.length > 0 ? <RackRow slot="connect-row" part="connect" icon={Plus} empty name={connectWords(connects)} href={CONNECT_HREF} /> : null}
       </Rack>
       <UnderRows className="flex flex-col gap-4 md:gap-5">
-        {machines.length === 0 || machines.some((m) => m.kind === "server") ? null : (
+        {machines.length === 0 || coming.length > 0 || machines.some((m) => m.kind === "server") ? null : (
           <p data-slot="no-server" className={QUIET_TEXT}>
             {EMPTY.server}
           </p>
@@ -147,6 +176,7 @@ export function MachinesScreen() {
   const there = useMachinesThere();
   const machines = useMachines();
   const connects = useConnects();
+  const adds = useAdds();
   const { query } = useRoute();
   const [limits, setLimits] = useState(false);
   useEffect(askStored, []);
@@ -155,6 +185,10 @@ export function MachinesScreen() {
     setLimits(false);
     if (query.size > 0) navigate("#/machines", true);
   };
+  // It opens where there is something to add or to answer, and stays while a server comes in: the hub's one place is taken then.
+  const asked = status !== null && query.has("connect");
+  const connecting = useRef(false);
+  connecting.current = asked && (connecting.current || connects.length > 0 || adds.some((a) => a.name !== null));
   return (
     <Page slot="machines-screen" title="Machines" place plus={false}>
       <Loaded loading={!there} skeleton={<SkeletonRack rows={5} />} className="gap-4 md:gap-5">
@@ -162,7 +196,7 @@ export function MachinesScreen() {
       </Loaded>
       <SlowLine active={!there || stale} className={SLOW} />
       {status && (limits || query.has("limits")) ? <LimitsSheet onClose={leave} /> : null}
-      {status && query.has("connect") && connects.length > 0 ? <ConnectSheet kinds={connects} machines={machines} onClose={leave} /> : null}
+      {connecting.current ? <ConnectSheet kinds={connects} line={offersLine(status)} machines={machines} onClose={leave} /> : null}
     </Page>
   );
 }

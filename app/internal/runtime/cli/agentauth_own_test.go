@@ -23,7 +23,8 @@ const (
 
 // fakeServer is an own server as the commands find it over ssh: a home folder with install.sh's files, sh, and
 // stand-ins for docker and sudo. Files in the home steer them: no-docker (the daemon refuses this user), sudo-password
-// (sudo asks for one), no-compose, and login-status, the exit status of `lunafold agent login` in the container.
+// (sudo asks for one), no-compose, context (where this user's docker leads), and login-status, the exit status of
+// `lunafold agent login` in the container.
 type fakeServer struct {
 	t         *testing.T
 	home, bin string
@@ -38,9 +39,12 @@ func newFakeServer(t *testing.T) *fakeServer {
 	for name, script := range map[string]string{
 		"docker": `#!/bin/sh
 echo "${BY_SUDO}docker $*" >> "$HOME/docker-calls"
+[ "$1" != -H ] || shift 2
+if [ "$1 $2" = "context inspect" ] && [ -e "$HOME/context" ]; then cat "$HOME/context"; exit; fi
 if [ -e "$HOME/no-docker" ] && [ -z "$BY_SUDO" ]; then echo "permission denied" >&2; exit 1; fi
 case "$1 $2" in
 "compose version") [ ! -e "$HOME/no-compose" ] || exit 1 ;;
+"inspect --format") cat "$HOME/inspect" 2> /dev/null || exit 1 ;;
 "exec -it")
   cp "$HOME/.lunafold/machine.env" "$HOME/env-at-login" 2> /dev/null
   printf 'Paste code here if prompted > '
@@ -110,11 +114,11 @@ func (s *fakeServer) ssh(ctx context.Context, stdin io.Reader, stdout, stderr io
 	return cmd.Run()
 }
 
-// calls are the docker commands but the look whether docker works.
+// calls are the docker commands but the look whether docker works, and which.
 func (s *fakeServer) calls() []string {
 	var out []string
 	for _, l := range strings.Split(strings.TrimSpace(s.read("docker-calls")), "\n") {
-		if l != "" && !strings.HasSuffix(l, "docker info") && !strings.HasSuffix(l, "docker compose version") {
+		if l != "" && !strings.HasSuffix(l, " info") && !strings.HasSuffix(l, "docker info") && !strings.Contains(l, "docker context inspect ") && !strings.HasSuffix(l, "docker compose version") {
 			out = append(out, l)
 		}
 	}
@@ -128,7 +132,7 @@ func sshArgv(tty, dest, cmd string) []string {
 	if tty == "-tt" {
 		argv = append(argv, "-o", "LogLevel=ERROR")
 	}
-	return append(argv, "-a", "-k", "-x", "-o", "ClearAllForwardings=yes", "--", dest, cmd)
+	return append(argv, "-a", "-k", "-x", "-o", "ClearAllForwardings=yes", "-o", "RemoteCommand=none", "--", dest, cmd)
 }
 
 func TestAgentAuthSetOnOwnMachine(t *testing.T) {

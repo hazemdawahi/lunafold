@@ -24,7 +24,7 @@ events and states that every agent has (stream.md §7, §8). Each ring has a key
 | `asleep` | §3 | the computer is back | `waits` |
 | `device` | a computer asks for the owner's approval: an admin-token request (auth.md §4.1) | its page is opened; it is answered or expires | `waits` |
 | `device` | a new computer asks to join (auth.md §4.7) | it is answered, or its time ends | `waits` |
-| `device` | a new server shows its word and waits for the owner's answer (auth.md §3.1; not switched on) | it is answered, or its code ends | `waits` |
+| `device` | a new server shows its word and waits for the owner's answer (auth.md §3.1) | it is answered, or its code ends | `waits` |
 | `finished` | a reply longer than `notifyLongReplyMs` ended | the next reply starts | `finished` |
 | `job_ended` | reserved: a program that an agent left running ended | the program's record goes | `finished` |
 
@@ -134,7 +134,7 @@ near a phone reads its lock screen.
 |---|---|
 | `title` | `<project> on <machine>`; `<machine>` when several sessions fell asleep, or several projects wait for one cause; for `device` the name of the computer or the server; for a test `Lunafold`. The project is the session's (state.md §17.4), by its name; a worktree of Claude Code (in `.claude/worktrees`) goes by its repository, or by the folder above. A session in no project but the linked folder goes by the last part of the folder it was started in, or by the space's name at its root |
 | `body` | one of the sentences below |
-| `navigate` | `LUNAFOLD_ORIGIN` with `/#/s/<sessionId>`; `/#/` for a request, several sessions or a server that asks; `/approve#atr_…` for a computer that asks |
+| `navigate` | `LUNAFOLD_ORIGIN` with `/#/s/<sessionId>`; `/#/` for a request or several sessions; `/approve#atr_…` for a computer that asks; `/#/machines?connect=1` for a server that asks: the page with its word and the question |
 | `tag` | the first 32 characters of base64url(SHA-256(the session's id, or the ring's key without one)): a newer ring of a session takes the place of the older one, where the system does that |
 
 Names are cut at `pushNameMaxChars`, without control, bidi and zero-width characters. `<Agent>` is the

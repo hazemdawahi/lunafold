@@ -88,6 +88,11 @@ describe("the words of a warning", () => {
     expect(unsent("data/all.tar", "maxFileBytes")).toBe("data/all.tar is too big to sync. A file can have up to 5 GB.");
     expect(unsent(".claude/settings.json", "invalid_json")).toBe(".claude/settings.json is not valid JSON. The file does not sync until you repair it on build-box.");
     expect(say(warning("security_event"))).toBe("A passkey was added: iPhone.");
+    const answered = (yes: boolean) => say(warning("security_event", { deviceId: null, details: { event: "add_answered", yes, name: "fsn1" } }));
+    expect([answered(true), answered(false)]).toEqual(["A new server was let in: fsn1.", "A new server was not let in: fsn1."]);
+    // Who let a new server in: a computer, or the owner himself with a line.
+    const added = (by?: string) => say(warning("security_event", { deviceId: null, details: { event: "machine_enrolled", deviceId: SERVER, ...(by && { by }) } }));
+    expect([added(LAPTOP), added(), added("dev_gone")]).toEqual(["A server was added by Studio MacBook: build-box.", "A server was added: build-box.", "A server was added: build-box."]);
     // One about a machine has only its id: the machine's name stands there.
     expect(say(warning("security_event", { deviceId: null, details: { event: "seal_key_changed", deviceId: SERVER } }))).toBe("A server has a new key for your .env files: build-box.");
     expect(warningWords(place([warning("project_file_contains_secret")])[0]!)).toMatchObject({

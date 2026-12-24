@@ -73,7 +73,7 @@ What keeps a test away from your own setup:
 | --- | --- | --- |
 | 18510 | The web app's tests | `LF_MOCK_PORT` |
 | 18900 to 18929; `make chaos` also 18930 to 18932, 18950 and 18951 | `make e2e`, `make chaos` | `LUNAFOLD_E2E_PORT_BASE`, and `LUNAFOLD_E2E_STATE_DIR` for the run folders |
-| 18960 and 18961 | The server image's tests | `LUNAFOLD_TEST_ROUTER_PORT`; Docker names come from `LUNAFOLD_TEST_IMAGE` and `LUNAFOLD_TEST_PREFIX` |
+| 18960 to 18963 | The server image's tests | `LUNAFOLD_TEST_ROUTER_PORT`; Docker names come from `LUNAFOLD_TEST_IMAGE` and `LUNAFOLD_TEST_PREFIX` |
 
 ## Rules that keep a change safe
 

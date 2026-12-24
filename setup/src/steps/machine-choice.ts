@@ -6,6 +6,16 @@ import { apiKeyProblem } from "../lib/remote-script.ts";
 import type { MachineChoice } from "../state.ts";
 import { machineName, need, serverName } from "./common.ts";
 
+/** `init` installs a server only while it makes the hub: later `add` does. Asked before the first step (machine.md §6.7). */
+export function serverComesByAdd({ opts, state }: Ctx): void {
+  if (state.bootstrap === undefined || state.machine?.provider !== "none" || opts.machine !== "own") return;
+  throw new SetupError(
+    "hub_without_server",
+    "Your hub was made without a server.",
+    `add yours to it: \`npx lunafold add ${opts.ownHost ?? "user@server"}\``,
+  );
+}
+
 /**
  * The server of this hub: the one that is there from before, or `--machine own` for whoever types it (D-647). Nobody is
  * asked for one, and nothing new is made at Fly.
@@ -19,11 +29,16 @@ export async function machineChoice(ctx: Ctx): Promise<void> {
     wanted = undefined;
   }
   if (before !== undefined && state.bootstrap !== undefined && wanted !== undefined && wanted !== before) {
-    const what = `Your hub was set up ${before === "none" ? "without a server" : "with a server"}, and setup does not change that.`;
-    throw new SetupError("machine_change_unsupported", what, "leave `--machine` and `--own-host` out.");
+    if (before !== "own" || wanted !== "none") {
+      const what = `Your hub was set up ${before === "none" ? "without a server" : "with a server"}, and setup does not change that.`;
+      throw new SetupError("machine_change_unsupported", what, "leave `--machine` and `--own-host` out.");
+    }
+    // `--machine none` makes no server, and one that was added since then stays (machine.md §6.7).
+    wanted = undefined;
   }
   const provider: MachineChoice = wanted ?? before ?? "none";
-  state.machine = { provider, name: provider === "none" ? "No machine" : machineName(provider) };
+  // A server that was added has a name of its own.
+  if (before !== provider) state.machine = { provider, name: provider === "none" ? "No machine" : machineName(provider) };
   if (provider === "own" && state.done.machineSecrets === undefined) {
     const mode =
       opts.ownOneLiner ? "oneliner" : opts.ownHost !== undefined ? "ssh" : state.own?.mode ??

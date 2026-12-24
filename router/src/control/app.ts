@@ -23,6 +23,7 @@ import {
 } from "../../../contracts/ts/src/index.ts";
 import { FilesError, type FilesPrincipal } from "../../../contracts/ts/src/files-service.ts";
 import type { MachineProvider } from "../../../contracts/ts/src/machine-provider.ts";
+import { pastedLine } from "../../../contracts/ts/src/server-add.ts";
 import { takeCalls } from "../blobs/calls.ts";
 import type { Env } from "../env.ts";
 import { capsOf } from "../lib/caps.ts";
@@ -31,6 +32,7 @@ import { sha256Hex } from "../lib/crypto.ts";
 import { retryAfterOf, toFilesError } from "../lib/http.ts";
 import { canonicalJson } from "../lib/json.ts";
 import { blobKey, blobStore, type BlobStore } from "../lib/store.ts";
+import { Adds } from "./adds.ts";
 import { Auth } from "./auth.ts";
 import { Db, RowQuota } from "./db.ts";
 import { Devices, type StoredDevice } from "./devices.ts";
@@ -55,7 +57,7 @@ import { RateLimiter } from "./ratelimit.ts";
 import { authRoutes, passkeys } from "./routes-auth.ts";
 import { filesRoutes } from "./routes-files.ts";
 import { joinRoutes } from "./routes-joins.ts";
-import { miscRoutes } from "./routes-misc.ts";
+import { miscRoutes, removeDevice } from "./routes-misc.ts";
 import { sessionRoutes } from "./routes-sessions.ts";
 import { Sessions, type SessionsHost } from "./sessions/sessions.ts";
 import { SettingsStore } from "./settings.ts";
@@ -99,6 +101,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   readonly notify: Notify;
   readonly startKeys: StartKeys;
   readonly joins: Joins;
+  readonly adds: Adds;
   private readonly routes: Route[];
   private readonly commitEnv: CommitEnv;
   private statusDirty = false;
@@ -147,6 +150,18 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.notify = new Notify(this);
     this.startKeys = new StartKeys(this);
     this.joins = new Joins(this);
+    this.adds = new Adds(this.db, this.devices, this.rate, {
+      takes: () => ["own", "none"].includes(this.env.LUNAFOLD_MACHINE_PROVIDER),
+      line: (code) => {
+        const { LUNAFOLD_ORIGIN: hub, LUNAFOLD_INSTALL_SHA256: sha256, LUNAFOLD_MACHINE_IMAGE: image } = this.env;
+        return pastedLine({ version: this.version, sha256, hub, image, code });
+      },
+      security: (event, details, at, message) => this.warnings.raise("security_event", message, { event, ...details }, at, { key: `security_event:${event}:${at}` }),
+      changed: () => this.statusChanged(),
+      asks: (add, at) => this.notify.deviceAsks(add.addId, add.name!, "server", "/#/machines?connect=1", add.expiresAt, at),
+      answered: (addId) => this.notify.close(addId),
+      gone: (server, at) => removeDevice(this, server, at),
+    });
     this.routes = [
       ...miscRoutes(), ...authRoutes(), ...filesRoutes(), ...sessionRoutes(), ...pushRoutes(), ...startKeyRoutes(), ...valuesRoutes(),
       ...joinRoutes(),
@@ -686,6 +701,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       else if (d.state === "paused") counts.paused += 1;
       else if (d.state === "error") counts.error += 1;
     }
+    const adds = this.adds.list(at);
     const warnings: Warning[] = [...this.warnings.list(at)];
     for (const d of this.devices.active()) {
       for (const w of d.report?.warnings ?? []) warnings.push({ ...w, deviceId: d.deviceId });
@@ -713,9 +729,10 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       warnings,
       ...(ownerYes === null ? {} : { ownerYes }),
       passkeys: { newest: newest === undefined ? null : { name: newest.name, createdAt: newest.createdAt } },
-      connects: this.joins.connects(),
       ...(joins.length === 0 ? {} : { joins }),
       storage: this.storageStatus(),
+      connects: [...this.joins.connects(), ...this.adds.connects(at)],
+      ...(adds.length === 0 ? {} : { adds }),
     };
   }
 
@@ -879,6 +896,11 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       this.lookAround(at);
     });
     this.sendDuePushes(at);
+    try {
+      this.run(() => this.adds.tick(at)); // apart from the sessions' own run, as the pushes are
+    } catch (err) {
+      console.error("the adds failed", err);
+    }
   }
 
   /**
@@ -965,7 +987,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       this.resetCaches();
     }
     for (const ns of this.projects.takeWaiting()) this.waitUntil(this.readGitFiles(ns));
-    const deadlines = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at, this.cleaning), this.notify.nextDeadline(), this.startKeys.nextDeadline(), this.joins.nextDeadline()];
+    const deadlines = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at, this.cleaning), this.notify.nextDeadline(), this.startKeys.nextDeadline(), this.joins.nextDeadline(), this.adds.nextChangeAt(at)];
     const times = deadlines.filter((t): t is number => t !== null);
     if (times.length === 0) return;
     const next = Math.max(Math.min(...times), at + 100);

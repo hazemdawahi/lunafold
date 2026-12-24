@@ -19,7 +19,7 @@ export function NeedsScreen({ filesOnly }: { filesOnly: boolean }) {
   const copies = useStore(twoVersions, (s) => s.byNs);
   const machines = useMachines();
   const now = useNow();
-  const files = Object.entries(copies).flatMap(([ns, list]) => list.flatMap((copy) => needsOf({ sessions: {}, requests: [], details: {}, machines: [], guards: [], warnings: [], copies: { [ns]: [copy] } })));
+  const files = Object.entries(copies).flatMap(([ns, list]) => list.flatMap((copy) => needsOf({ sessions: {}, requests: [], details: {}, machines: [], guards: [], warnings: [], adds: [], copies: { [ns]: [copy] } })));
   const shown = filesOnly ? files : needs;
   useWordsOf(loading ? [] : shown);
   const coming = loading || (shown.length === 0 && (filesOnly ? !copiesKnown : count > 0));

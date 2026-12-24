@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { cn } from "@/lib/utils";
@@ -32,7 +32,7 @@ export function CopyLine({ label, title, what, text, cut = false, className }: {
  * the box: an address is not cut at its hyphen while it has room, so whoever types it reads a new line as a space. To a
  * screen reader and to a selection the text is the same as in one piece.
  */
-export function CommandLine({ label, where, text, className }: { label: string; where: string; text: string; className?: string }) {
+export function CommandLine({ label, where, text, className }: { label: string; where: ReactNode; text: string; className?: string }) {
   return (
     <div data-slot="copy-line" className={cn(BOX, "pb-3", className)}>
       <div className="flex items-center justify-between gap-2">

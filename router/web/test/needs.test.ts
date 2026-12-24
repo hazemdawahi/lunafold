@@ -1,6 +1,6 @@
 import guardExample from "../../../contracts/examples/state/GuardConfirmation.json";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Entry, GuardConfirmation, PendingElicitation, PendingPermission, SessionDetail, Warning } from "../src/contract.ts";
+import type { Entry, GuardConfirmation, PendingElicitation, PendingPermission, ServerAdd, SessionDetail, Warning } from "../src/contract.ts";
 import { setFetch } from "../src/api/http.ts";
 import { app, filesChanged, onViewerState, signedOut } from "../src/state/app.ts";
 import { loadOpenRequests, openRequests, takeRequest } from "../src/state/details.ts";
@@ -20,7 +20,7 @@ const guard = guardExample as unknown as GuardConfirmation;
 
 const machines = machinesOf(status());
 function input(patch: Partial<NeedsInput> = {}): NeedsInput {
-  return { sessions: {}, requests: [], details: {}, machines, guards: [], copies: {}, warnings: [], ...patch };
+  return { sessions: {}, requests: [], details: {}, machines, guards: [], copies: {}, warnings: [], adds: [], ...patch };
 }
 const kinds = (i: NeedsInput) => needsOf(i).map((n) => [n.kind, n.key]);
 const wait = (id: string, lastActivityAt: number, patch = {}) => session({ sessionId: id, lastActivityAt, state: "awaiting_permission", pendingInputs: 1, ...patch });
@@ -116,6 +116,22 @@ describe("needsOf", () => {
   it("asks nothing from a detail that is older than an answer given elsewhere", () => {
     const details = { a: { ...session(), permissions: [permission("answered", 1), permission("open", 2)] } } as unknown as Record<string, SessionDetail>;
     expect(kinds(input({ sessions: byId(wait("a", 1)), details }))).toEqual([["asks", "session:a"]]);
+  });
+
+  it("has a card for a new server that asks and for an add that stopped, and none for one that gets ready or a line nobody used", () => {
+    const add = (addId: string, patch: Partial<ServerAdd>): ServerAdd => ({ addId, via: "line", state: "waiting", name: "fsn1", createdAt: 5, expiresAt: 9, ...patch });
+    const adds = [
+      add("stopped", { state: "stopped" }),
+      add("asks", { state: "asks", word: "K7QM" }),
+      add("ready", {}),
+      add("unused", { name: null }),
+      add("over", { state: "stopped", name: null }),
+    ];
+    expect(kinds(input({ adds, guards: [guard] }))).toEqual([
+      ["server_asks", "add:asks"],
+      ["server_stopped", "add:stopped"],
+      ["held_delete", `guard:${guard.confirmationId}`],
+    ]);
   });
 
   it("makes one card of many files that changed on two machines", () => {

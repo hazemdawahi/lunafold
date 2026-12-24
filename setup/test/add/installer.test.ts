@@ -53,7 +53,8 @@ function server(command: string, input = ""): { status: number | null; stdout: s
 const install: Install = { script: INSTALLER, image: IMAGE, settings: [`LUNAFOLD_ROUTER_URL=${HUB}`, `LUNAFOLD_ENROLL_CODE=${CODE}`], docker: false };
 function reported(text: string) {
   const steps: string[] = [];
-  const reader = reportReader({ step: (name) => steps.push(name), program: () => undefined, password: () => undefined }, []);
+  const nothing = () => undefined;
+  const reader = reportReader({ step: (name) => steps.push(name), program: nothing, password: nothing, signIn: () => false, screen: nothing }, []);
   reader.read(text);
   return { steps, end: reader.said.end };
 }

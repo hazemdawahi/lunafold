@@ -1,12 +1,13 @@
 // Devices, enrollment, machine, settings, mode, status and health (files-api.md §12–§14).
-import { DEFAULTS, type SettingsPatch } from "../../../contracts/ts/src/index.ts";
+import { DEFAULTS, type EnrollRequest, type SettingsPatch } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import { DAY_MS } from "../lib/clock.ts";
+import { newServerRequest } from "./adds.ts";
 import { DEVICE_NAME, bodyOf, forbid, invalid, isAdmin, isDevice, isWeb, notFound, optBool, optStr, queryInt, reply, requireStepUp, route, str, type Req, type Route } from "./http.ts";
 import type { App } from "./app.ts";
 import type { StoredDevice } from "./devices.ts";
 import { asksFirst, modeAllowed, yesCovers } from "./owner-yes.ts";
-import { mintEnrollmentCode, takeCode } from "./routes-auth.ts";
+import { findCode, mintEnrollmentCode } from "./routes-auth.ts";
 import { onDeviceRevoked } from "./sessions/device.ts";
 import { parseSettingsPatch } from "./settings.ts";
 
@@ -53,20 +54,23 @@ function deleteDevice(req: Req) {
   return reply(204);
 }
 
-/** The device goes, with its tokens and what it holds. */
+/** All of it or nothing: a computer that is gone leaves no code that lets a server in (auth.md §3.1). */
 export function removeDevice(app: App, d: StoredDevice, at: number): void {
-  d.revokedAt = at;
-  app.devices.save(d);
-  app.auth.removeDeviceCredentials(d.deviceId);
-  app.values.deviceRemoved(d.deviceId);
-  app.hub.closeDevice(d.deviceId, 4401, "unauthorized");
-  app.hub.clearOutbox(d.deviceId);
-  onDeviceRevoked(app.sessions, d, at);
-  app.files.dropPrincipalState("device", d.deviceId);
-  app.startKeys.remove(d.deviceId, at);
-  app.warnings.security("device_revoked", { deviceId: d.deviceId }, at);
-  app.sessions.evaluateAll(at);
-  app.statusChanged();
+  app.run(() => {
+    d.revokedAt = at;
+    app.devices.save(d);
+    app.auth.removeDeviceCredentials(d.deviceId);
+    app.adds.endCodesOf(d.deviceId, at);
+    app.values.deviceRemoved(d.deviceId);
+    app.hub.closeDevice(d.deviceId, 4401, "unauthorized");
+    app.hub.clearOutbox(d.deviceId);
+    onDeviceRevoked(app.sessions, d, at);
+    app.files.dropPrincipalState("device", d.deviceId);
+    app.startKeys.remove(d.deviceId, at);
+    app.warnings.security("device_revoked", { deviceId: d.deviceId }, at);
+    app.sessions.evaluateAll(at);
+    app.statusChanged();
+  });
 }
 
 async function rotateToken(req: Req) {
@@ -81,63 +85,95 @@ async function rotateToken(req: Req) {
   return reply(200, { token });
 }
 
+/** The code of an admin gives the server that is there a new token; one with `for: "new"` only makes a server (auth.md §3). */
 function enrollmentCode(req: Req) {
+  const { app, at, principal: p } = req;
   const b = bodyOf(req);
+  if (b["for"] !== undefined) {
+    if (isWeb(p)) requireStepUp(req);
+    const by = isAdmin(p) ? { deviceId: p.issuer } : isDevice(p) ? { deviceId: p.id } : { web: true as const };
+    return reply(201, app.adds.makeCode(by, newServerRequest(b), at));
+  }
+  if (!isAdmin(p)) forbid("only an admin token makes a code for the server that is there", { required: ["admin"] });
   if (b["kind"] !== "machine") throw invalid("kind", "enum");
   const name = str(b, "name", DEVICE_NAME);
-  const out = mintEnrollmentCode(req.app, name, req.at);
-  req.app.warnings.security("enrollment_code_created", {}, req.at);
+  const out = mintEnrollmentCode(app, name, at);
+  app.warnings.security("enrollment_code_created", {}, at);
   return reply(201, { code: out.enrollmentCode, expiresAt: out.expiresAt });
 }
 
-/** `<name> 2`, or the next number that no device has yet. */
-function nextName(req: Req, name: string): string {
-  const taken = new Set(req.app.devices.active().map((d) => d.name));
-  for (let n = 2; ; n++) {
-    const end = ` ${n}`;
-    const next = name.slice(0, DEFAULTS.deviceNameMaxChars - end.length).trimEnd() + end;
-    if (!taken.has(next)) return next;
-  }
-}
-
 /**
- * `POST /v1/enroll` (code): the machine gets its device token; an existing machine device is re-used. The code of a
- * copied server (D-403) makes a machine device of its own and leaves the first one as it is.
+ * `POST /v1/enroll` (code). An admin's code gives the server that is there a new token, or makes the first one; that of a
+ * copied server (D-403) makes one of its own and leaves the first as it is; any other is one for a new server, or none.
  */
-async function enroll(req: Req) {
+function enroll(req: Req) {
   const { app, at } = req;
   const b = bodyOf(req);
   // auth.md §3: wrong codes (malformed ones included) → `401 code_invalid`, counted towards codeFailuresMax.
   const code = str(b, "code", { max: 200 });
   const info = { appVersion: str(b, "appVersion", { max: 64 }), os: str(b, "os", { pattern: /^(darwin|linux)$/ }), arch: str(b, "arch", { pattern: /^(arm64|amd64)$/ }) };
+  const claim = optStr(b, "claim", { pattern: /^[A-Za-z0-9_-]{43}$/ });
+  const hostname = optStr(b, "hostname", { min: 0 });
   const dep = app.deployment();
   if (dep === null) throw new FilesError("invalid_state", "the deployment is not set up", { state: "not_bootstrapped" });
-  const taken = await takeCode(req, code, "enroll");
+  const taken = findCode(app, code, "enroll", at);
+  if (taken === null) {
+    const more = { ...(claim === undefined ? {} : { claim }), ...(hostname === undefined ? {} : { hostname }) };
+    const out = app.adds.enroll({ code, ...info, ...more } as EnrollRequest, req.call.auth.ip, at);
+    return reply("waiting" in out ? 202 : 201, out);
+  }
   const name = typeof taken.data["name"] === "string" ? taken.data["name"] : "machine";
   const copyOf = typeof taken.data["copyOf"] === "string" ? taken.data["copyOf"] : null;
-  let device = copyOf === null ? app.devices.machine() : null;
-  // The machine may be another server now: its old start key would start and stop the old one. A copy that joins as a
-  // server of its own (D-403) changes nothing for the first one.
-  if (device !== null) app.startKeys.remove(device.deviceId, at);
-  app.db.tx(() => {
+  return app.run(() => {
+    let device = copyOf === null ? app.devices.machine() : null;
     app.db.run("DELETE FROM code WHERE hash = ?", taken.hash);
-    if (device === null) device = app.devices.create("machine", copyOf === null ? name : nextName(req, name), at, info);
+    if (device === null) device = app.devices.create("machine", copyOf === null ? name : app.devices.freeName(name), at, info);
     else {
+      // The machine may be another server now: its old start key would start and stop the old one, and the add that it
+      // came with would give the old one its token back.
+      app.startKeys.remove(device.deviceId, at);
+      app.adds.endCodesOf(device.deviceId, at);
       // The computer that had it may still run a reply: a `bootId` that is no one's makes its sessions wait for that,
       // also when it never named its system (as in a recovery, modes.md §2). What it said it is made of is not true of
       // this one, and an older program never says it.
       Object.assign(device, info, { bootId: device.bootId ?? "", report: undefined });
       app.devices.save(device);
+      // It moved to the computer that enrolls: the one that had it loses its connection with its token, or its sign of
+      // life would make this one a copy (modes.md §2).
+      app.hub.closeDevice(device.deviceId, 4401, "unauthorized");
     }
+    const token = app.adds.newToken(device.deviceId, at);
+    app.warnings.security("machine_enrolled", { deviceId: device.deviceId, ...(copyOf === null ? {} : { copyOf }) }, at);
+    app.statusChanged();
+    return reply(201, { deploymentId: dep.deploymentId, device: app.deviceView(device), token });
   });
-  app.auth.revokeDeviceCredentials(device!.deviceId);
-  // The device moved to the computer that enrolls: the one that had it loses its connection with its token, or its
-  // sign of life would make this one a copy (modes.md §2).
-  app.hub.closeDevice(device!.deviceId, 4401, "unauthorized");
-  const token = await app.auth.issueDeviceToken(device!.deviceId, at);
-  app.warnings.security("machine_enrolled", { deviceId: device!.deviceId, ...(copyOf === null ? {} : { copyOf }) }, at);
-  app.statusChanged();
-  return reply(201, { deploymentId: dep.deploymentId, device: app.deviceView(device!), token });
+}
+
+/** `POST /v1/enroll/check`: install.sh asks before it changes the server that a line was pasted on (auth.md §3.1). */
+function checkCode(req: Req) {
+  req.app.adds.check(str(bodyOf(req), "code", { max: 200 }), req.call.auth.ip, req.at);
+  return reply(204);
+}
+
+/** `POST /v1/adds/{id}/answer`: a no grants nothing and needs no unlock (auth.md §3.1). */
+function answerAdd(req: Req) {
+  const yes = optBool(bodyOf(req), "yes");
+  if (yes === undefined) throw invalid("yes", "required");
+  if (yes) requireStepUp(req);
+  req.app.adds.answer(req.params["id"]!, yes, req.at);
+  return reply(204);
+}
+
+/** `POST /v1/adds/{id}/stopped`, from the computer that adds the server. */
+function stoppedAdd(req: Req) {
+  const p = req.principal;
+  req.app.adds.stopped(req.params["id"]!, isAdmin(p) ? p.issuer : isDevice(p) ? p.id : "", req.at);
+  return reply(204);
+}
+
+function dismissAdd(req: Req) {
+  req.app.adds.dismiss(req.params["id"]!, req.at);
+  return reply(204);
 }
 
 // -- machine (files-api.md §13) ------------------------------------------------------------------------
@@ -261,8 +297,12 @@ export function miscRoutes(): Route[] {
     route("PATCH", "/v1/devices/{id}", [...owner], renameDevice),
     route("DELETE", "/v1/devices/{id}", [...owner], deleteDevice),
     route("POST", "/v1/devices/{id}/rotate-token", ["admin", "laptop", "machine"], rotateToken),
-    route("POST", "/v1/enrollment-codes", ["admin"], enrollmentCode),
+    route("POST", "/v1/enrollment-codes", ["admin", "laptop", "web"], enrollmentCode),
     route("POST", "/v1/enroll", ["none"], enroll),
+    route("POST", "/v1/enroll/check", ["none"], checkCode),
+    route("POST", "/v1/adds/{id}/answer", ["web"], answerAdd),
+    route("POST", "/v1/adds/{id}/stopped", ["admin", "laptop"], stoppedAdd),
+    route("DELETE", "/v1/adds/{id}", [...owner], dismissAdd),
     route("GET", "/v1/machine", [...readers], machineStatus),
     route("GET", "/v1/machine/sizes", [...readers], machineSizes),
     route("POST", "/v1/machine/start", [...owner], machineStart),

@@ -1,5 +1,5 @@
 {
   "hub": "https://lunafold-k3x9q2.sam.workers.dev",
   "connects": [],
-  "server": { "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d", "name": "build-box", "state": "offline" }
+  "server": { "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d", "name": "build-box", "state": "offline", "signedIn": ["claude"] }
 }

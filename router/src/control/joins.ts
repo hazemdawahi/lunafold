@@ -357,7 +357,7 @@ export class Joins {
   }
 
   private rings(j: StoredJoin, at: number): void {
-    this.app.notify.deviceAsks(ring(j), j.name, "/#/", j.expiresAt, at);
+    this.app.notify.deviceAsks(ring(j), j.name, "computer", "/#/", j.expiresAt, at);
     this.app.statusChanged();
   }
 

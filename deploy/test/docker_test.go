@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -15,6 +17,39 @@ import (
 
 // The work of an add on the stand-in server of check_test.go (contracts/machine.md §6.1 and §6.4): Docker, the image, the
 // files and the start, also when it is cut off, when two come at once, and when a step fails.
+
+// addProgram runs one of the two programs of the stand-in server that no shell can be, when this test was started as it:
+// setsid, which no Mac has, and download, which goes on until its file is gone and takes Ctrl-C back as Docker's do.
+func addProgram(name string, args []string) {
+	switch name {
+	case "setsid":
+		path, err := exec.LookPath(args[0])
+		must(err)
+		_, err = syscall.Setsid()
+		must(err)
+		must(syscall.Exec(path, args, os.Environ()))
+	case "download":
+		stop := make(chan os.Signal, 1)
+		signal.Notify(stop, os.Interrupt)
+		for has("", args[0]) {
+			select {
+			case <-stop:
+				fmt.Fprintln(os.Stderr, "context canceled")
+				os.Exit(1)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+		os.Exit(0)
+	}
+}
+
+// started puts a program of addProgram on the server.
+func (s *server) started(name string) {
+	s.t.Helper()
+	if err := os.Symlink(self(), s.bin(name)); err != nil {
+		s.t.Fatal(err)
+	}
+}
 
 // installed checks a server after an add that worked: one container with this image and these settings, its files with
 // their rights, nothing half written, and no secret but in machine.env and in the container.
@@ -338,6 +373,21 @@ func TestAddSaysWhatFailed(t *testing.T) {
 				s.write("docker/start_fails", "Error response from daemon: failed to create task\n")
 			}, "failed to create task"},
 			{func(s *server) { s.write("docker/start_status", "restarting\n") }, "lunafold runner: the hub does not answer"},
+			// The runner's own log: its last error, and never a line that is none.
+			{func(s *server) {
+				s.write("docker/start_status", "restarting\n")
+				s.write("docker/last_words", `{"time":"2026-12-24T09:24:46Z","level":"ERROR","msg":"mirror paths not created","error":"mkdir /Users: read-only file system"}
+{"time":"2026-12-24T09:24:47Z","level":"INFO","msg":"presence.sleeping not acked","code":"unavailable"}
+`)
+			}, "mkdir /Users: read-only file system"},
+			{func(s *server) {
+				s.write("docker/start_status", "restarting\n")
+				s.write("docker/last_words", `{"time":"2026-12-24T09:24:46Z","level":"ERROR","msg":"file sync did not start","code":"internal"}`+"\n")
+			}, "file sync did not start"},
+			{func(s *server) {
+				s.write("docker/start_status", "restarting\n")
+				s.write("docker/last_words", `{"time":"2026-12-24T09:24:47Z","level":"INFO","msg":"presence.sleeping not acked","code":"unavailable"}`+"\n")
+			}, "it did not say why"},
 			// A reason with a secret in it is none.
 			{func(s *server) { s.write("docker/start_fails", "unexpected character in "+enrollCode+"\n") }, "it did not say why"},
 		},
@@ -346,7 +396,7 @@ func TestAddSaysWhatFailed(t *testing.T) {
 	for _, row := range contractTable(t, "6.3", "Outcome", "When", "Line", "Command") {
 		rows[inBackticks(row[0])[0]] = row
 	}
-	for _, elsewhere := range []string{"done", "sudo_again", "refused", "expired"} {
+	for _, elsewhere := range []string{"done", "sudo_again", "line_over", "refused", "expired"} {
 		delete(rows, elsewhere)
 	}
 	eachShell(t, func(t *testing.T, sh addShell) {
@@ -640,6 +690,37 @@ func TestAddLooksAgainAfterDocker(t *testing.T) {
 	})
 }
 
+// At its end an add tells a program what the runner says of its way into the hub: once this server is connected, once it is
+// clear that it will not be, or when the time is over. Only that says whether the hub's server is this one.
+func TestAddTellsWhichServerThisIs(t *testing.T) {
+	const id = "dev_0a1b2c3d4e5f6071"
+	eachShell(t, func(t *testing.T, sh addShell) {
+		each(t, map[string][2]string{ // what the runner says, and what the add tells
+			"connected":            {"connected - " + id, "who=connected\ndevice=" + id},
+			"after a while":        {"nothing\nconnecting - -\nconnecting - -\nconnected - " + id, "who=connected\ndevice=" + id},
+			"not online yet":       {"connected - " + id + " no\nconnected - " + id + " no\nconnected - " + id, "who=connected\ndevice=" + id},
+			"never online":         {"connected - " + id + " no", "who=connected\ndevice=" + id},
+			"refused":              {"connecting - -\nrefused - -", "who=refused\ndevice="},
+			"refused, with an id":  {"refused - " + id, "who=refused\ndevice=" + id},
+			"over":                 {"expired - -", "who=expired\ndevice="},
+			"asks":                 {"asks K7QM -", "who=asks\ndevice="},
+			"never":                {"connecting - -", "who=connecting\ndevice="},
+			"nothing":              {"nothing", "who=\ndevice="},
+			"an image from before": {"old", "who=\ndevice="},
+		}, func(t *testing.T, name string, one [2]string) {
+			s := newServer(t, sh)
+			s.number("serverJoinWaitS", "4")
+			s.write("who", one[0]+"\n")
+			if r := s.report(); r.code != 0 || !strings.HasSuffix(r.stdout, "\nstep=start\n>  Container lunafold-machine  Started\n"+one[1]+"\noutcome=done\n") {
+				t.Errorf("%+v, instead of\n%s", r, one[1])
+			}
+			if !strings.Contains(s.read("home/.lunafold/install.log"), "\n"+one[1]+"\noutcome=done\n") {
+				t.Errorf("install.log has\n%s", s.read("home/.lunafold/install.log"))
+			}
+		})
+	})
+}
+
 // The power goes after any change that an add makes, and the next add goes on from what is there: one container in the
 // end, whole files and no lock. That also finishes an install of Docker that stopped in the middle.
 func TestAddCutOffAnywhere(t *testing.T) {
@@ -782,6 +863,57 @@ func TestAddBehindOneOfAnotherHub(t *testing.T) {
 		}
 		if r := <-second; r.code != 1 || !strings.HasSuffix(r.stdout, "\noutcome=other_hub\n") || s.count("server.starts") != 1 {
 			t.Errorf("the second: %+v", r)
+		}
+	})
+}
+
+// sudo knows its password on that terminal alone. So the sign-in that the add asks for opens there too, once the server is
+// in the hub: sudo asks once in all. It is the last thing of the run, and its status is the one of the run.
+func TestAddOpensTheSignInWhereSudoAsked(t *testing.T) {
+	const password = "opensesame"
+	eachShell(t, func(t *testing.T, sh addShell) {
+		// As the add from a computer runs it (contracts/machine.md §6.7).
+		add := func(s *server) (string, int) {
+			s.write("sudo", password+"\n")
+			return onTerminal(t, s.command("-c", `sh "$1" --image "$2" --env-stdin --report --install-docker --sign-in claude < "$3"`, "sh", s.script, image, s.settings()),
+				"password for sam: ", password+"\n")
+		}
+		for login, status := range map[string]int{"0": 0, "1": 1, "3": 0} {
+			for name, prepare := range map[string]func(s *server){"docker is missing": (*server).noDocker, "docker is there": func(s *server) {}, "connected": looks["connected"]} {
+				s := newServer(t, sh)
+				prepare(s)
+				s.write("who", "connected - dev_0a1b2c3d4e5f6071\n")
+				s.write("login", login+"\n")
+				screen, code := add(s)
+				if code != status || strings.Count(screen, "password for sam") != 1 ||
+					!regexp.MustCompile(`\r\n(who=connected\r\n)?device=dev_0a1b2c3d4e5f6071\r\noutcome=(done|connected)\r\nsign_in=claude\r\nSIGN-IN SCREEN\r\n$`).MatchString(screen) {
+					t.Errorf("%s, sign-in %s: status %d\n%s", name, login, code, screen)
+				}
+				if !strings.HasSuffix(s.calls(), "\ndocker exec -it lunafold-machine lunafold agent login claude --if-needed\n") {
+					t.Errorf("%s: the last calls are not the sign-in:\n%s", name, s.calls())
+				}
+			}
+		}
+
+		for name, prepare := range map[string]func(s *server){
+			"not in the hub": func(s *server) { s.write("who", "refused - -\n") },
+			"an API key": func(s *server) {
+				s.write("who", "connected - dev_0a1b2c3d4e5f6071\n")
+				s.file("home/.lunafold/machine.env", envLines("LUNAFOLD_ROUTER_URL="+router, "ANTHROPIC_API_KEY="+apiKey, "LUNAFOLD_AGENT_CREDENTIAL_SET_AT=1797431405000"))
+			},
+		} {
+			s := newServer(t, sh)
+			prepare(s)
+			if screen, code := add(s); code != 0 || !strings.HasSuffix(screen, "\r\noutcome=done\r\n") {
+				t.Errorf("%s: status %d\n%s", name, code, screen)
+			}
+		}
+
+		// Where sudo asked for nothing the add opens the sign-in itself.
+		s := newServer(t, sh)
+		s.write("who", "connected - dev_0a1b2c3d4e5f6071\n")
+		if r := s.run("", "--router-url", router, "--enroll-code", enrollCode, "--image", image, "--report", "--sign-in", "claude"); r.code != 0 || !strings.HasSuffix(r.stdout, "\noutcome=done\n") {
+			t.Errorf("no password: %+v", r)
 		}
 	})
 }

@@ -120,13 +120,6 @@ func (c *Client) Devices(ctx context.Context) ([]contract.Device, error) {
 	return out.Devices, err
 }
 
-// Enroll is POST /v1/enroll with a one-time enrollment code (no token).
-func (c *Client) Enroll(ctx context.Context, req contract.EnrollRequest) (contract.EnrollResponse, error) {
-	var out contract.EnrollResponse
-	_, err := c.Do(ctx, Request{Method: http.MethodPost, Path: "/v1/enroll", Body: req, NoAuth: true}, &out)
-	return out, err
-}
-
 // RotateToken is POST /v1/devices/{id}/rotate-token; the caller stores the new token before using it.
 func (c *Client) RotateToken(ctx context.Context, deviceID string) (string, error) {
 	var out contract.TokenResponse

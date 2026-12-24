@@ -69,6 +69,14 @@ func (h *healthFile) set(state string) {
 	h.write()
 }
 
+// writeStarting is the health file of a server before anything runs: connected once the hub answers that it waits for the
+// owner's yes. What the run before was says nothing about this one, but its agents' home stays, for initLayout.
+func writeStarting(path, version string, now time.Time, connected bool) {
+	last, _ := readHealth(path)
+	data, _ := json.Marshal(Health{TS: now.UnixMilli(), State: StateStarting, RouterConnected: connected, Version: version, AgentHome: last.AgentHome})
+	_ = config.WriteFileAtomic(path, data, 0o600)
+}
+
 func (h *healthFile) write() {
 	connected, leases, home := h.probe()
 	h.mu.Lock()

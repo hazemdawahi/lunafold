@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"log/slog"
+	"os"
 	"path/filepath"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -51,5 +52,15 @@ func (r *runner) onUnauthorized(ctx context.Context) bool {
 		r.log.Error("this machine was removed, and its environment files still hold values", "error", logsafe.Err(err))
 		return false
 	}
-	return r.tok.onUnauthorized(ctx)
+	again := r.tok.onUnauthorized(ctx)
+	if r.otherHub {
+		// What is open here still belongs to the last hub, and could be written again: Docker starts the program anew.
+		exit := r.o.Exit
+		if exit == nil {
+			exit = os.Exit
+		}
+		exit(1)
+		return false
+	}
+	return again
 }

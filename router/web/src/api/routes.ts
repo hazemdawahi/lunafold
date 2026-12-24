@@ -1,6 +1,7 @@
 import type {
   AddPushAddressRequest,
   AdminTokenRequest,
+  AnswerAddRequest,
   AnswerResponse,
   AppPasswordsResponse,
   BlobPutResponse,
@@ -12,6 +13,7 @@ import type {
   ConflictsPage,
   CreateAppPasswordRequest,
   CreateAppPasswordResponse,
+  CreateEnrollmentCodeRequest,
   CreateLockRequest,
   CreateSessionRequest,
   DeletedPage,
@@ -19,6 +21,7 @@ import type {
   Device,
   DevicesResponse,
   ElicitationAnswer,
+  EnrollmentCodeResponse,
   EntriesPage,
   Entry,
   EventsPage,
@@ -132,6 +135,15 @@ export const statusApi = {
   confirmGuard: (id: string) => http.post<GuardConfirmResponse>(`/v1/guards/${seg(id)}/confirm`, {}),
   rejectGuard: (id: string) => http.post<GuardRejectResponse>(`/v1/guards/${seg(id)}/reject`, {}),
   spaces: () => http.get<SpacesResponse>("/v1/spaces"),
+};
+
+// New servers (files-api.md §12, auth.md §3.1); state/adds.ts is the one place that calls this.
+export const addsApi = {
+  /** The line to paste on a server without SSH: its answer has it this once, and nothing keeps it. Needs a step-up. */
+  line: () => http.post<EnrollmentCodeResponse>("/v1/enrollment-codes", { kind: "machine", for: "new", via: "line" } satisfies CreateEnrollmentCodeRequest),
+  /** A yes needs a step-up; a no grants nothing. */
+  answer: (id: string, yes: boolean) => http.post<void>(`/v1/adds/${seg(id)}/answer`, { yes } satisfies AnswerAddRequest),
+  remove: (id: string) => http.del<void>(`/v1/adds/${seg(id)}`),
 };
 
 // Push notifications (push.md §7)

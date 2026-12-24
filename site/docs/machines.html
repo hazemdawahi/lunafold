@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=0c225f62f7" defer></script>
+  <script src="/docs/docs.js?v=49ef0ed5bc" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -117,16 +117,16 @@
 <p>The other computer then has everything. <a href="/docs/environments">Your projects get ready</a> by themselves, the one you used last
 first. An agent there uses the computer&#39;s own graphics card, without any setup.</p>
 <h2 id="a-server">A server <a class="docs-anchor" href="#a-server" aria-label="Link to this heading">#</a></h2>
-<p>Any Linux machine with Docker works, at any provider or at home, on x86 or ARM. On your computer, run
-<code>npx lunafold add user@server</code>. It uses your SSH keys, and also adds a Mac that you reach over SSH, such as a rented one.</p>
-<p>No SSH? Run the line that your phone shows on the server, or use it as the startup script of a new one. Your phone then
-asks you to compare one word, so that only your server gets in.</p>
+<p>Any Linux server works, at any provider or at home, on x86 or ARM. On your computer, run <code>npx lunafold add user@server</code>.
+It goes over SSH, with your key or a password. It also adds a Mac that you reach over SSH, such as a rented one.</p>
+<p>No SSH? Paste the line that your phone shows into the server&#39;s console, or use it as the startup script of a new one.
+Your phone then asks you to compare one word, so that only your server gets in.</p>
 <ul>
 <li><strong>Your agent there</strong> signs in itself. Claude uses your Claude plan: once the server is ready, its own sign-in opens in
-your terminal. Open its link, sign in, and paste the code. Prefer an API key? Paste that when Lunafold asks. After a
+your terminal. Open its link, sign in, and paste the code. Prefer an API key? Add <code>--key</code> to the command. After a
 startup script, or when your phone says that the sign-in ends, run <code class="docs-wrap">lunafold agent login claude <span>--on</span> user@server</code>.</li>
-<li><strong>Docker:</strong> the user you connect as must be able to run it, or to use <code>sudo</code> without a password. On Debian and
-Ubuntu, Lunafold offers to install it.</li>
+<li><strong>Docker:</strong> on Ubuntu and Debian, Lunafold installs it after one yes. Elsewhere it shows you how, and goes on once
+Docker runs. Connect as root, or as a user who can use <code>sudo</code>.</li>
 <li><strong>A GPU?</strong> A card that already works there is used as it is, AMD too. On Ubuntu 22.04, 24.04 and 26.04, Lunafold sets
 up an NVIDIA card from the RTX 20 series on, driver included. Elsewhere, install NVIDIA&#39;s driver and Container Toolkit
 first. RunPod pods don&#39;t work.</li>

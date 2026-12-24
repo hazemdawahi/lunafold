@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
-import { expect, leaveApp, openSignedIn, unlock, type MockClient } from "./fixtures.ts";
+import { confirmStepUp, expect, idOf, leaveApp, openSignedIn, signInButton, signOut, unlock, type MockClient } from "./fixtures.ts";
 import { settled, tabKey } from "./kit-cases.ts";
 import { css, keyboardReachesAll, named, newLook, noSidewaysScroll, readable, sheetFromTheKeyboard, SHOTS_DIR, type Size } from "./look.ts";
 import { SECOND_COMPUTER } from "./mock/home.ts";
@@ -896,4 +896,301 @@ export async function connectSheet(page: Page, mock: MockClient, browserName: st
   await sheet.getByRole("link", { name: "Open" }).click();
   await expect(sheet).toHaveCount(0);
   await expect(page.locator('[data-slot="machine-page"] h1')).toHaveText("Mac mini");
+}
+
+const connectOf = (page: Page) => page.getByRole("dialog", { name: "Connect a machine" });
+const QUESTION = "Does your server's console end with the word K7QM?";
+/** The answers of a question take no tap in the moment in which it comes. */
+const answerable = (scope: Page | Locator, name: "Yes" | "No") => {
+  const answer = scope.getByRole("button", { name, exact: true });
+  return { tap: async () => (await expect(answer.locator("xpath=..")).not.toHaveCSS("pointer-events", "none"), answer.click()), answer };
+};
+
+/** Everything that the page keeps beyond itself: its storage, its caches, its address and its title. */
+const keptBy = (page: Page) =>
+  page.evaluate(async () => {
+    const databases = (await indexedDB.databases?.()) ?? [];
+    const cached = await Promise.all((await caches.keys()).map(async (name) => (await (await caches.open(name)).keys()).map((r) => r.url)));
+    return JSON.stringify([{ ...localStorage }, { ...sessionStorage }, databases.map((d) => d.name), cached, location.href, document.title, history.state]);
+  });
+
+/**
+ * A server without SSH: one unlock makes the line, which only this open sheet has. The server asks with its word, a yes
+ * lets it in, and it goes from the question to the list and is there, with nothing between that comes and goes.
+ */
+export async function serverByLine(page: Page, mock: MockClient, browserName: string): Promise<void> {
+  await mock.home("first");
+  await mock.server("none");
+  await openSignedIn(page, mock, "/#/machines?connect=1");
+  const sheet = connectOf(page);
+  await settled(sheet);
+  const way = sheet.getByRole("button", { name: "No SSH? One line for the server itself" });
+  await way.click();
+  await sheet.getByRole("button", { name: "What changes on the server" }).click();
+  await expect(sheet.locator('[data-slot="agreed-changes"]')).toContainText("When Lunafold goes, Docker stays.");
+  await named(sheet);
+  await readable(page, sheet, "the line for a server");
+  await keyboardReachesAll(page, sheet, browserName);
+  await noSidewaysScroll(page);
+  const make = sheet.getByRole("button", { name: /^Make the line with ./ });
+  await unlock(page, () => make.click());
+  const line = sheet.getByRole("group", { name: "The line for the server" });
+  await expect(line).toContainText("LUNAFOLD_ENROLL_CODE=lfe_");
+  await expect(sheet).toContainText(/Works until .+\. Paste it on the server\./);
+  const box = sheet.locator('[data-slot="server-line"] [data-slot="copy-line"]');
+  const command = await copied(page, box);
+  expect(command).toBe(await line.textContent());
+  await readable(page, sheet, "the line itself");
+  await noSidewaysScroll(page);
+  expect(await keptBy(page)).not.toContain("lfe_");
+
+  // Loaded again, the sheet offers a new line and says that the old one still counts, which nothing has any more.
+  await page.reload();
+  await settled(sheet);
+  await way.click();
+  await expect(make).toBeVisible();
+  await expect(sheet.locator('[data-slot="line-out"]')).toHaveText(/^A line from .+ still works, until .+\. A new one ends it\.$/);
+  expect(await page.content()).not.toContain("lfe_");
+  await make.click();
+  await expect(line).toBeVisible();
+  expect(await line.textContent()).not.toBe(command);
+
+  // The server uses it. From here on every state of the sheet is written down.
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    Object.assign(window, { __sheet: seen });
+    const look = () => {
+      const text = document.querySelector('[data-slot="connect-sheet"]')?.textContent ?? "closed";
+      const state = text === "closed" ? "closed" : text.includes("console end with") ? "asks" : text.includes("is getting ready") ? "ready" : text.includes("fsn1 is connected") ? "there" : "ways";
+      if (seen.at(-1) !== state) seen.push(state);
+    };
+    look();
+    new MutationObserver(look).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+  await mock.server("asks");
+  await expect(sheet.getByRole("heading", { name: QUESTION })).toBeFocused();
+  await expect(sheet).toContainText("The server calls itself fsn1.");
+  await expect(sheet).toContainText("No word there? Tap No.");
+  expect(await page.content()).not.toContain("lfe_");
+  await named(sheet);
+  await readable(page, sheet, "the word");
+  await keyboardReachesAll(page, sheet, browserName);
+  await noSidewaysScroll(page);
+  await mock.clearLog();
+  await answerable(sheet, "Yes").tap();
+  await expect(sheet.locator('[data-slot="connect-state"]')).toContainText("fsn1 is getting ready.");
+  const row = page.locator('[data-slot="machine-row"]', { hasText: "fsn1" });
+  await expect(row).toContainText("Getting ready");
+  // The unlock for the line was a moment ago: the yes asked for no other.
+  expect((await mock.log()).filter((r) => r.method !== "GET").map((r) => [r.path.replace(/add_\w+/, "add"), r.body])).toEqual([["/v1/adds/add/answer", { yes: true }]]);
+  await expect.poll(async () => (await mock.log()).length).toBeGreaterThan(0);
+  await expect.poll(() => idOf(page, "fsn1").catch(() => null)).not.toBeNull();
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("Getting ready");
+  await mock.server("hello");
+  await expect(sheet.locator('[data-slot="connect-state"]')).toContainText("fsn1 is connected.");
+  await expect(sheet.locator('[data-slot="connect-state"]')).toContainText("Its console now opens the sign-in.");
+  await readable(page, sheet, "the server is there");
+  await noSidewaysScroll(page);
+  expect(await page.evaluate(() => (window as unknown as { __sheet: string[] }).__sheet)).toEqual(["ways", "asks", "ready", "there"]);
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("Ready");
+  await sheet.getByRole("link", { name: "Open" }).click();
+  await expect(page.locator('[data-slot="machine-page"] h1')).toHaveText("fsn1");
+}
+
+/**
+ * The question on Home, for a page that was away while the line was used: the unlock when the last one is old, a refusal of
+ * the hub in one line, a second page that follows, and a No.
+ */
+export async function serverAsksOnHome(page: Page, mock: MockClient, browserName: string): Promise<void> {
+  await mock.home("first");
+  await mock.server("none");
+  await openSignedIn(page, mock);
+  await mock.offline(true);
+  await expect(page.getByText(/offline|not answer/i).first()).toBeVisible({ timeout: 15_000 });
+  const name = '<img src=x onerror="document.title=1">\u202Egpj';
+  await mock.server("asks", { name });
+  await mock.offline(false);
+  const card = page.locator('[data-slot="need-card"]', { hasText: "console end with" });
+  await expect(card.getByRole("heading", { name: QUESTION })).toBeVisible({ timeout: 20_000 });
+  // The server's own name is only text, and what is hidden in it shows.
+  await expect(card).toContainText('<img src=x onerror="document.title=1">U+202Egpj');
+  await expect(card.locator("img")).toHaveCount(0);
+  await expect(card).toContainText(/Yes asks for ./);
+  await named(card);
+  await readable(page, card, "the word on Home");
+  await noSidewaysScroll(page);
+
+  const other = await page.context().newPage();
+  await other.goto("/#/machines?connect=1");
+  await expect(connectOf(other).getByRole("heading", { name: QUESTION })).toBeVisible();
+
+  // The hub's one place is taken meanwhile: one line says so, and the question stands.
+  await mock.fail({ method: "POST", path: "/v1/adds/*", status: 409, code: "already_exists", details: { name: "gpu-box" } });
+  const yes = answerable(card, "Yes");
+  await unlock(page, yes.tap);
+  await expect(page.getByText("Your hub has a server already: gpu-box.")).toHaveCount(1);
+  await expect(yes.answer).toBeEnabled();
+  await answerable(card, "No").tap();
+  await expect(card).toHaveCount(0);
+  await expect(page.getByText("It was not let in. Make a new line.")).toBeVisible();
+  // The other page has nothing to answer any more, and offers the ways again.
+  await expect(connectOf(other).getByRole("heading", { name: QUESTION })).toHaveCount(0);
+  await expect(connectOf(other)).toContainText("npx lunafold add user@server");
+  await other.close();
+  await page.getByRole("button", { name: "New line" }).click();
+  await settled(connectOf(page));
+  if (browserName === "chromium") expect(await page.title()).not.toBe("1");
+}
+
+/** A page with a line that was away the whole time says what the hub says, not what it knew; signing out leaves nothing of a line. */
+export async function serverWhileAway(page: Page, mock: MockClient): Promise<void> {
+  await mock.server("none");
+  await openSignedIn(page, mock, "/#/machines?connect=1", { stepUp: true });
+  const sheet = connectOf(page);
+  const line = sheet.getByRole("group", { name: "The line for the server" });
+  const make = async () => {
+    await sheet.getByRole("button", { name: "No SSH? One line for the server itself" }).click();
+    await sheet.getByRole("button", { name: /^Make the line with ./ }).click();
+    // A page that does not know of the unlock of this session asks for it.
+    const confirm = page.getByRole("dialog", { name: "Confirm it is you" });
+    await expect(line.or(confirm).first()).toBeVisible();
+    if (await confirm.isVisible()) await confirmStepUp(page);
+    await expect(line).toBeVisible();
+  };
+  await make();
+  // Signed out in another tab, this one keeps nothing of it.
+  const other = await page.context().newPage();
+  await other.goto("/#/settings");
+  await signOut(other);
+  await expect(signInButton(other)).toBeVisible();
+  await expect(signInButton(page)).toBeVisible();
+  await other.close();
+  expect(await page.content()).not.toContain("lfe_");
+  expect(await keptBy(page)).not.toContain("lfe_");
+
+  await openAgain(page, mock);
+  await make();
+  await mock.offline(true);
+  await mock.server("asks");
+  await mock.server("in");
+  await mock.server("hello");
+  await mock.offline(false);
+  await expect(sheet.locator('[data-slot="connect-state"]')).toContainText("fsn1 is connected.", { timeout: 20_000 });
+  await expect(line).toHaveCount(0);
+  await expect(sheet.getByRole("heading", { name: QUESTION })).toHaveCount(0);
+  await expect(sheet).not.toContainText("npx lunafold add");
+}
+
+async function openAgain(page: Page, mock: MockClient): Promise<void> {
+  await leaveApp(page);
+  await openSignedIn(page, mock, "/#/machines?connect=1", { stepUp: true });
+}
+
+/** An add that stopped: a computer's has its command and its computer, a line's makes a new one, and one tap takes the card away. */
+export async function stoppedAdds(page: Page, mock: MockClient, browserName: string): Promise<void> {
+  await mock.home("first");
+  await mock.server("none");
+  await mock.server("ssh", { name: "gpu-box", address: "ubuntu@203.0.113.7" });
+  await openSignedIn(page, mock, "/#/machines", { stepUp: true });
+  const row = machineRow(page, "gpu-box");
+  await expect(row).toContainText("Getting ready");
+  await expect(row.getByRole("link")).toHaveCount(0);
+  await mock.server("stopped");
+  await expect(row).toContainText("Stopped before it was ready");
+  await row.getByRole("link").click();
+  const sheet = connectOf(page);
+  await settled(sheet);
+  const card = sheet.locator('[data-slot="add-card"]');
+  await expect(card).toContainText("Adding gpu-box stopped.");
+  await expect(card).toContainText("On Studio MacBook");
+  expect(await copied(page, card)).toBe("npx lunafold add ubuntu@203.0.113.7");
+  await named(sheet);
+  await readable(page, sheet, "an add that stopped");
+  await keyboardReachesAll(page, sheet, browserName);
+  await noSidewaysScroll(page);
+
+  // Home has the same card, and one tap takes it away in both places.
+  await page.goto("/#/");
+  const need = page.locator('[data-slot="need-card"]', { hasText: "Adding gpu-box stopped." });
+  await expect(need).toContainText("npx lunafold add ubuntu@203.0.113.7");
+  await readable(page, need, "an add that stopped, on Home");
+  await need.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(need).toHaveCount(0);
+  await expect.poll(async () => (await mock.log()).filter((r) => r.method === "DELETE" && r.path.startsWith("/v1/adds/")).length).toBe(1);
+
+  // One that came by a line has a new line behind its Try again.
+  await mock.server("asks");
+  await mock.server("stopped");
+  const stopped = page.locator('[data-slot="need-card"]', { hasText: "Adding fsn1 stopped." });
+  await stopped.getByRole("link", { name: "Try again" }).click();
+  await settled(sheet);
+  const again = sheet.getByRole("button", { name: /^Try again with ./ });
+  await expect(again.locator("xpath=..")).not.toHaveCSS("pointer-events", "none");
+  await again.click();
+  const confirm = page.getByRole("dialog", { name: "Confirm it is you" });
+  const line = sheet.getByRole("group", { name: "The line for the server" });
+  await expect(line.or(confirm).first()).toBeVisible();
+  if (await confirm.isVisible()) await confirmStepUp(page);
+  await expect(line).toBeVisible();
+  await expect(card).toHaveCount(0);
+
+  // The server that a computer added stays when that computer goes, and the question says so.
+  await mock.server("ssh", { name: "gpu-box" });
+  await mock.server("in");
+  await mock.server("hello");
+  await page.goto(`/#/machines/${COMPUTER}`);
+  await page.getByRole("button", { name: "Remove this computer" }).click();
+  await expect(page.getByText("gpu-box, the server that it added, stays connected.")).toBeVisible();
+}
+
+/** The pictures of adding a server: the sheet, the line, the word in the sheet and on Home, and an add that stopped. */
+export async function addPictures(page: Page, mock: MockClient, size: Size, scheme: "dark" | "light"): Promise<void> {
+  const name = (scene: string) => join(SHOTS_DIR, `add-${scene}-${size.width}-${scheme}.png`);
+  const take = async (scene: string) => {
+    await page.mouse.move(1, 1);
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: name(scene), animations: "disabled" });
+  };
+  await leaveApp(page);
+  await mock.reset();
+  await page.context().clearCookies();
+  await page.evaluate(() => localStorage.clear());
+  await page.setViewportSize(size);
+  await page.emulateMedia({ colorScheme: scheme });
+  await mock.home("first");
+  await mock.server("none");
+  await signInOn(page, size);
+  await page.goto("/#/machines?connect=1");
+  const sheet = connectOf(page);
+  await settled(sheet);
+  await take("sheet");
+  await sheet.getByRole("button", { name: "No SSH? One line for the server itself" }).click();
+  await take("sheet-line");
+  await sheet.getByRole("button", { name: /^Make the line with ./ }).click();
+  await expect(sheet.getByRole("group", { name: "The line for the server" })).toBeVisible();
+  await take("line");
+  await mock.server("asks");
+  await expect(sheet.getByRole("heading", { name: QUESTION })).toBeVisible();
+  await take("word");
+  await page.keyboard.press("Escape");
+  await take("list-asks");
+  await page.goto("/#/");
+  await expect(page.getByRole("heading", { name: QUESTION })).toBeVisible();
+  await take("word-home");
+  await answerable(page, "Yes").tap();
+  await page.goto("/#/machines");
+  await expect(page.locator('[data-slot="machine-row"]', { hasText: "fsn1" })).toContainText("Getting ready");
+  await take("list-ready");
+  await mock.server("none");
+  await mock.server("ssh", { name: "gpu-box", address: "ubuntu@203.0.113.7" });
+  await mock.server("stopped");
+  await page.goto("/#/machines?connect=1");
+  await expect(sheet.locator('[data-slot="add-card"]')).toBeVisible();
+  await settled(sheet);
+  await take("stopped");
+  await page.goto("/#/");
+  await expect(page.getByRole("heading", { name: "Adding gpu-box stopped." })).toBeVisible();
+  await take("stopped-home");
 }

@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { OWNER_YES_MODES } from "../../src/contract.ts";
+import { addsRoutes, newServer } from "./adds.ts";
 import { authRoutes, COOKIE, createWebSession, reqSession } from "./auth.ts";
 import { later, stopTimers } from "./clock.ts";
 import { seedDemo } from "./demo.ts";
@@ -136,6 +137,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
       sessionsRoutes(state, r, ws, viewers) ??
       statusRoutes(state, r, ws, viewers) ??
       joinsRoutes(state, r, ws, viewers) ??
+      addsRoutes(state, r, ws, viewers) ??
       pushRoutes(state, r, ws);
     if (!out) throw new HttpError(404, "not_found", `no route ${method} ${r.path}`);
     send(res, out, base);
@@ -251,6 +253,8 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
       Object.assign(state.status.machine, body);
       viewers.statusChanged(currentStatus(state));
       return reply(null);
+    case "/__mock/server":
+      return reply(newServer(state, viewers, body));
     case "/__mock/push":
       // What the router would know by itself: the last ring, other browsers, how a test push ends (mock/push.ts).
       return reply(Object.assign(state.push, body));

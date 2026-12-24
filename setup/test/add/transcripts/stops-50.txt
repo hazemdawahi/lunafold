@@ -1,51 +1,51 @@
 == not_set_up
-  ⠋ Asking your hub, a few seconds
+    Asking your hub, a few seconds
   × This computer is not connected to a hub yet.
     Run this first:
-    npx lunafold init
+    `npx lunafold init`
 (1)
 
 == old_program
-  ⠋ Asking your hub, a few seconds
+    Asking your hub, a few seconds
   × Lunafold on this computer is an older
     version. Run this, then add the server
     again:
-    npx lunafold init
+    `npx lunafold init`
 (1)
 
 == hub_too_old
-  ⠋ Asking your hub, a few seconds
+    Asking your hub, a few seconds
   × Your hub is an older version. Run this, then
     add the server again:
-    npx lunafold init
+    `npx lunafold init`
 (1)
 
 == hub_away
-  ⠋ Asking your hub, a few seconds
+    Asking your hub, a few seconds
   × This computer cannot reach your hub. Check
     its internet, then add the server again.
 (1)
 
 == hub_refused
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
     Lunafold sets up Docker on build-box. Your
     provider bills this server.
     Press Enter to go on, or type ? to see every
-    change. (Enter)
-  ⠋ Preparing build-box, a few seconds
+    change: (Enter)
+    Preparing build-box, a few seconds
   × Your hub did not take this server:
     Cloudflare's daily limit is reached until
     midnight UTC.
 (1)
 
 == server_there
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory.
   × Your hub has a server already, attic, and
@@ -54,9 +54,9 @@
 (1)
 
 == key_lost
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory.
   × Your hub knows build-box, but this server
@@ -64,91 +64,128 @@
     phone, then add it again.
 (1)
 
+== no_name
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+  × There is no server named build-box. Check
+    the name, then add the server again.
+(1)
+
+== no_reply
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+  × build-box does not answer. Check that it is
+    on and lets SSH in, then add it again.
+(1)
+
+== ssh_closed
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+  × build-box is on, but SSH does not run there.
+    When this works, add the server again:
+    `ssh sam@build-box`
+(1)
+
+== not_let_in
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+  × build-box does not let sam in. When this
+    works, add the server again:
+    `ssh sam@build-box`
+(1)
+
 == no_ssh
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
   × This computer cannot connect to
     sam@build-box. When this works, add the
     server again:
-    ssh sam@build-box
+    `ssh sam@build-box`
 (1)
 
 == other_key
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
   × sam@build-box shows another key than last
     time. If you made this server new, run this,
     then add it again:
-    ssh-keygen -R '203.0.113.7'
+    `ssh-keygen -R '203.0.113.7'`
 (1)
 
 == no_answer
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   × sam@build-box answers, but not as a server
     does. This must print Linux:
-    ssh sam@build-box uname
+    `ssh sam@build-box uname`
 (1)
 
 == lost
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
     Lunafold sets up Docker on build-box. Your
     provider bills this server.
     Press Enter to go on, or type ? to see every
-    change. (Enter)
-  ⠋ Preparing build-box, a few seconds
-  ⠋ Setting up Docker on build-box.
+    change: (Enter)
+    Preparing build-box, a few seconds
+    Setting up Docker on build-box. This takes
+    about 1 min
   ✓ Docker runs on build-box.
-  ⠋ Downloading Lunafold to build-box.
-  ⠋ Reaching build-box again.
+    Downloading Lunafold to build-box. This
+    takes about 1 min
+    Reaching build-box again. The connection was
+    lost
   × The connection to build-box was lost. The
     setup goes on there. Add the server again to
     see how it ended.
 (1)
 
 == not_online
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
     Lunafold sets up Docker on build-box. Your
     provider bills this server.
     Press Enter to go on, or type ? to see every
-    change. (Enter)
-  ⠋ Preparing build-box, a few seconds
-  ⠋ Setting up Docker on build-box.
+    change: (Enter)
+    Preparing build-box, a few seconds
+    Setting up Docker on build-box. This takes
+    about 1 min
   ✓ Docker runs on build-box.
-  ⠋ Downloading Lunafold to build-box.
-  ⠋ Starting Lunafold on build-box, a few seconds
-  ⠋ Waiting for build-box in your hub.
+    Downloading Lunafold to build-box. This
+    takes about 1 min
+    Starting Lunafold on build-box, a few
+    seconds
+    Waiting for build-box in your hub. This
+    takes about 1 min
   × build-box is set up, but your hub does not
     show it yet. This shows why:
-    ssh -t sam@build-box 'sudo docker logs --tail 20 lunafold-machine'
+    `ssh -t sam@build-box 'sudo docker logs --tail 20 lunafold-machine'`
 (1)
 
 == not_agreed
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
     Lunafold sets up Docker on build-box. Your
     provider bills this server.
     Press Enter to go on, or type ? to see every
-    change. no
-  × Nothing changed on build-box.
+    change: no
+    Nothing changed on build-box.
 (1)
 
 == needs_yes
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
     Lunafold sets up Docker on build-box. Your
@@ -159,15 +196,15 @@
 (1)
 
 == setup_running
-  ⠋ Asking your hub, a few seconds
+    Asking your hub, a few seconds
   × Another setup is at work in another window.
     Let it finish, then add the server again.
 (1)
 
 == no_password
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
   × sudo on build-box asks for a password, and
@@ -176,30 +213,32 @@
 (1)
 
 == half_way
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Docker is missing.
     Lunafold sets up Docker on build-box. Your
     provider bills this server.
     Press Enter to go on, or type ? to see every
-    change. (Enter)
-  ⠋ Preparing build-box, a few seconds
+    change: (Enter)
+    Preparing build-box, a few seconds
 [sudo] password for sam: 
-  ⠋ Setting up Docker on build-box.
+    Setting up Docker on build-box. This takes
+    about 1 min
   × The setup on build-box stopped half way. Add
     the server again to go on from there.
 (1)
 
 == waited_long
-  ⠋ Asking your hub, a few seconds
-  ⠋ Connecting to build-box, a few seconds
-  ⠋ Looking at build-box, a few seconds
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
   ✓ build-box: Arch Linux, 4 CPUs, 8 GB memory.
     Docker is missing. This installs it:
-    ssh -t sam@build-box 'sudo pacman -S --noconfirm docker && sudo systemctl enable --now docker'
-  ⠋ Waiting for Docker on build-box.
+    `ssh -t sam@build-box 'sudo pacman -S --noconfirm docker && sudo systemctl enable --now docker'`
+    Waiting for Docker on build-box. This goes
+    on by itself
   × This add waited an hour for build-box and
     ends here. Add the server again to go on
     from there.
@@ -219,7 +258,7 @@
 (1)
 
 == failed_here
-  ⠋ Asking your hub, a few seconds
+    Asking your hub, a few seconds
   × This computer could not go on:
     /Users/sam/.lunafold/setup-state.json is no
     JSON. Repair that, then add the server

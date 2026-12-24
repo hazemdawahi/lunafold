@@ -119,13 +119,14 @@ function cloudSide({ state }: Ctx): string[] {
   if (state.machine?.provider === "own") {
     // docker stop gives the runner its grace period to hand turns back (machine.md §6); never docker rm -f.
     lines.push(
+      `  your server is ${state.own?.host ?? "the one you added"}; where docker says "permission denied" there, put sudo in front of it`,
       "  on the Linux machine, sign out of Claude there:",
       `    docker exec ${OWN_CONTAINER_NAME} lunafold agent logout claude`,
       "  then stop and remove the container:",
       "    docker compose --project-directory ~/.lunafold -f ~/.lunafold/compose.yaml down",
       `    (installed without compose: docker stop -t 30 ${OWN_CONTAINER_NAME} && docker rm ${OWN_CONTAINER_NAME})`,
       // -f: a server from before D-356 has only the first volume.
-      `  then delete its data and settings: docker volume rm -f ${OWN_VOLUME_NAMES.join(" ")} && rm ~/.lunafold/machine.env ~/.lunafold/compose.yaml`,
+      `  then delete its data and settings: docker volume rm -f ${OWN_VOLUME_NAMES.join(" ")} && rm ~/.lunafold/machine.env ~/.lunafold/compose.yaml; rm -rf ~/.lunafold/install.*`,
     );
   }
   return lines;

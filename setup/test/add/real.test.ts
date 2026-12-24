@@ -130,13 +130,17 @@ describe("the installed program", () => {
     lunafold(`case $2 in --hub) echo '${JSON.stringify(ANSWER)}' ;; --code) echo '{"code":"abc"}' ;; esac`);
     expect(await io().hub()).toEqual(ANSWER);
     expect(await io().code("Build box", "sam@build-box")).toEqual({ code: "abc" });
-    expect(await io().login("claude", "sam@build-box")).toBe(true);
+    await io().stopped("add_01mc4y8n7q2r5s8t1v4w7x0y3z");
+    expect(await io().login("claude", "sam@build-box", "/s/m1")).toBe(true);
     expect(started("lunafold")).toEqual([
       ["add", "--hub"],
       ["add", "--code", "--name", "Build box", "--address", "sam@build-box"],
+      ["add", "--stopped", "add_01mc4y8n7q2r5s8t1v4w7x0y3z"],
       ["agent", "login", "claude", "--on", "sam@build-box", "--if-needed"],
     ]);
-    expect(readFileSync(join(home, "lunafold.env"), "utf8")).not.toContain("not-for-a-child");
+    const env = readFileSync(join(home, "lunafold.env"), "utf8");
+    expect(env).not.toContain("not-for-a-child");
+    expect(env).toContain("LUNAFOLD_SSH_SOCKET=/s/m1\n");
   });
 
   it("is not there, or belongs to no hub yet", async () => {
@@ -179,7 +183,8 @@ describe("the installed program", () => {
 
   it("tells whether the sign-in happened", async () => {
     lunafold("exit 1");
-    expect(await io().login("claude", "build-box")).toBe(false);
+    expect(await io().login("claude", "build-box", null)).toBe(false);
+    expect(readFileSync(join(home, "lunafold.env"), "utf8")).not.toContain("LUNAFOLD_SSH_SOCKET");
   });
 });
 

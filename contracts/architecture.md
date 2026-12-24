@@ -267,12 +267,13 @@ step.
   (copied in when packing); the release job checks that each is in the packed tarball.
 - The `lunafold` CLI commands setup calls (C2 ↔ A3): `lunafold version` (prints `lunafold <version>`), `lunafold
   keychain set device-token` (the token on stdin), `lunafold hooks install|uninstall`, `lunafold machine status --json`
-  (D-339), `lunafold add --hub` and `lunafold add --code` (one JSON object each, machine.md §6.7; not switched on),
+  (D-339), `lunafold add --hub` and `lunafold add --code` (one JSON object each, machine.md §6.7),
   `lunafold agent login claude --on <host> [--if-needed]` (on the owner's terminal; exit 0 when Claude can work
   on the server, machine.md §6), `lunafold doctor` (exit 1 when a check with severity error fails, 2 on usage errors) and
   the launchd agent's `lunafold daemon`; on Linux `lunafold daemon start` (exit 0 once it answers), `lunafold daemon stop`
   (exit 0 also when none runs) and `lunafold status --json` (exit 0 when it runs). `lunafold setup [args]` runs
-  `npx --yes lunafold@<its own version> init [args]` (a dev build refuses, exit 2).
+  `npx --yes lunafold@<its own version> init [args]`, and `lunafold add <[user@]host> [options]` the same with `add` (a
+  dev build refuses both, exit 2).
 - `lunafold first-look` (C2 ↔ A3, D-640) tells setup what this computer knows before there is a hub. It is internal, so
   the help does not list it. It prints one JSON document and exits 0; a wrong command line is exit 2, anything else
   exit 1 with nothing on stdout. It writes nothing and needs no config, no token and no hub, but for `--hub`:

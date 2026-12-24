@@ -3,7 +3,7 @@
   "notification": {
     "title": "build-box",
     "body": "This server asks for your approval.",
-    "navigate": "https://lunafold-k3x9q2.sam.workers.dev/#/",
+    "navigate": "https://lunafold-k3x9q2.sam.workers.dev/#/machines?connect=1",
     "tag": "kqV0oCJ3p1n5Yb7Tz2WfXhLrS8uEaG4d",
     "renotify": true
   }

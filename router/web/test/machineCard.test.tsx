@@ -85,9 +85,20 @@ describe("a server's page", () => {
       "Not signed in. On your computer, run lunafold agent login claude --on user@server.",
       "Not signed in. Sign in to Codex there.",
     ]);
+    // A line brought it in: it may have no SSH, and its own console can do it.
+    expect(agents(serverDevice({ agents: [out], addedVia: "line" })).textContent).toContain("Not signed in. On the server, run docker exec -it lunafold-machine lunafold agent login claude.");
+    expect(agents(serverDevice({ agents: [out], addedVia: "ssh" })).textContent).toContain("Not signed in. On your computer, run lunafold agent login claude --on user@server.");
     expect(agents(device({ agents: [out] })).textContent).toContain("Not signed in. Run claude there and sign in.");
     expect(agents(serverDevice({ agents: [{ ...out, warnings: ["agent_auth_failed"] }] })).textContent).toContain("Its sign-in was refused. On your computer, run lunafold agent login");
     expect(agents(serverDevice({ agents: [{ ...out, ok: true, kind: "subscription" }] })).textContent).toMatch(/Signed in with your Claude plan\.$/);
+  });
+
+  it("names the computer that added a server, also once that one is gone", () => {
+    const facts = (server: Device, more: Device[] = []) => show(<MachinePage id={server.deviceId} />, running as MachineStatus, [...more, server]).querySelector('[data-slot="facts"]')!.textContent;
+    const mac = device();
+    expect(facts(serverDevice(), [mac])).not.toContain("Added by");
+    expect(facts(serverDevice({ addedBy: mac.deviceId }), [mac])).toContain(`Added by${mac.name}`);
+    expect(facts(serverDevice({ addedBy: mac.deviceId }))).toContain("Added byA computer that is gone");
   });
 
   it("an address of a machine that is gone says so, with the way to the others", () => {

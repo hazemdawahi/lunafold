@@ -182,11 +182,11 @@ Names are exact. B1 reads them; C2 writes them; B3 and B2 never read env directl
 | `LUNAFOLD_ORIGIN` | var | `https://<host>` | yes | Expected `Origin`; WebAuthn `expectedOrigin`. |
 | `LUNAFOLD_RP_ID` | var | the router host name | yes | WebAuthn RP ID (auth.md §2). |
 | `LUNAFOLD_STORAGE` | var | `do` \| `r2` \| `s3` | yes | Where the contents of files are: the router's own storage for a deployment without a bucket (`do`, state.md §2.4, D-500), the bucket `BUCKET` (`r2`), or a bucket behind its S3 API (`s3`). A deploy from `do` to a bucket moves the files, and one back to `do` is refused (state.md §2.4). The router does not notice another bucket (another name, or `r2` to `s3`): copy the files there first. |
-| `LUNAFOLD_MACHINE_PROVIDER` | var | `fly` \| `own` \| `local` \| `none` | yes | `local`: E2E tests only (machine.md §5). The machine lifecycle takes the provider kind from this var only; the bootstrap body's `machine.provider` decides only which machine device, token or enrollment code bootstrap creates. |
+| `LUNAFOLD_MACHINE_PROVIDER` | var | `fly` \| `own` \| `local` \| `none` | yes | `local`: E2E tests only (machine.md §5). The machine lifecycle takes the provider kind from this var only; the bootstrap body's `machine.provider` decides only which machine device, token or enrollment code bootstrap creates. `none` means none yet: once a server was added, the router treats it as `own` (machine.md §4, D-631). |
 | `LUNAFOLD_MACHINE_IMAGE` | var | image reference with digest, `<repository>:<version>@sha256:<64 hex>` | if provider `fly`, `own` or `none` | The expected machine image (SEC-12, machine.md §1.1): `image.reference` of `release-digests.json` (dev mode: the `--image` value; with `none` it may be missing there). At every runner `hello` the router compares it with `ProviderStatus.image` by digest (`sameImage`, contracts/ts/src/machine-provider.ts); a mismatch raises status warning `security_event {event: "machine_image_mismatch", expected, actual}`. Unset, or a provider that reports no image (an own machine), → no comparison. With `none` it is the image that a server added later gets. |
-| `LUNAFOLD_WORKSPACE` | var | the workspace's name, 1 to 64 characters | no | The router reads none of these three: they are for the setup program of another computer, which reads them in the Cloudflare account (§7, "The hub in the account"; D-637). The workspace's name at the last deploy. |
+| `LUNAFOLD_WORKSPACE` | var | the workspace's name, 1 to 64 characters | no | The router does not read this one and the next: they and `LUNAFOLD_INSTALL_SHA256` are for the setup program of another computer, which reads them in the Cloudflare account (§7, "The hub in the account"; D-637). The workspace's name at the last deploy. |
 | `LUNAFOLD_MADE_ON` | var | a device name | no | The computer that made this deployment. A deploy replaces every plain variable, so setup reads this one before each and writes it again. One that was made before this variable gets the name of the computer that deploys it next. |
-| `LUNAFOLD_INSTALL_SHA256` | var | 64 lowercase hex | no | SHA-256 of the `deploy/install.sh` in the npm package that was deployed: the installer of a server added later has to be this one. |
+| `LUNAFOLD_INSTALL_SHA256` | var | 64 lowercase hex | no | SHA-256 of the `deploy/install.sh` in the npm package that was deployed: the installer of a server added later has to be this one. The router puts it into the line to paste (machine.md §6.6), and offers none without it. |
 | `LUNAFOLD_ZONE_BODY_LIMIT_BYTES` | var | integer string | no | Zone request-body limit when on a Business/Enterprise custom domain; default `100000000`. |
 | `LUNAFOLD_WEBDAV_PUT_MAX_BYTES` | var | integer string | no | Overrides `webdavPutMaxBytes`; must be ≤ the zone body limit. |
 | `FLY_APP_NAME` | var | Fly app name | if provider `fly` | |
@@ -835,7 +835,7 @@ the value is the same on both plans.
 | auth | `agentAuthCheckTimeoutMs` | 60000 | | L | A2 | then such a check is given up, on every device; its caller never cuts it short (agents.md §3.6) |
 | add | `enrollmentCodesOpenMax` | 5 | | L | B1 | codes for new servers that one computer, or the web app, has open at once; one more ends its oldest (auth.md §3.1) |
 | add | `enrollAskIntervalMs` | 3000 | | L | B1, A3, C1 | how often a server that waits for the owner's answer asks the router, and install.sh its runner (auth.md §3.1, machine.md §6.5) |
-| add | `addQuietMs` | 1800000 | | L | B1 | an add without a sign of its server for so long is `stopped`; a server that was let in and never said hello keeps its place for so long, and a yes counts for so long (auth.md §3.1) |
+| add | `addQuietMs` | 1800000 | | L | B1 | an add whose server used the code and was not heard for so long is `stopped`; a server that was let in and never said hello keeps its place for so long, and a yes counts for so long (auth.md §3.1) |
 | add | `addListedMs` | 604800000 | | L | B1 | 7 days: then an add that came to nothing leaves the list |
 | add | `agreementWordsMax` | 40 | | L | C2, B2 | words of the one agreement of an add (machine.md §6.8) |
 | add | `serverDiskMinMb` | 8192 | | L | C1 | MiB free where Docker keeps its data; with less, an add stops before the download: the image takes 2 GB, and the workspace comes after it |
@@ -848,7 +848,8 @@ the value is the same on both plans.
 | add | `dockerAgainS` | 2 | | L | C1 | between two questions to a Docker that was started, and how long a new container has to run before an add believes in it |
 | add | `aptWaitS` | 900 | | L | C1, C2 | longest wait for another package job: a new server runs one at its first start; and the longest call of an install over ssh, after which the next one reads along (machine.md §6.7) |
 | add | `aptAgainS` | 5 | | L | C1 | between two tries while another package job holds the lists |
-| add | `installFollowS` | 1 | | L | C1 | how often an add that reads along with another one looks for its next lines |
+| add | `serverJoinWaitS` | 30 | | L | C1 | how long install.sh waits until the hub let a server in, before it tells the program that reads along what the runner says (machine.md §6.1) |
+| add | `installFollowS` | 1 | | L | C1 | how often an add that reads along with another one looks for its next lines, and one that waits for the hub asks the runner |
 | add | `installLockTries` | 10 | | L | C1 | tries to take the lock of an add whose process has ended |
 | add | `sudoAgainS` | 60 | | L | C1 | how often an add renews the answer that sudo remembers |
 | add | `addConnectTimeoutMs` | 15000 | | L | C2 | ssh's `ConnectTimeout` and `ServerAliveInterval` in an add (machine.md §6.7) |
@@ -859,6 +860,7 @@ the value is the same on both plans.
 | add | `addReplyMaxBytes` | 65536 | | L | C2 | the most that an add keeps of a look; the rest is dropped |
 | add | `addLineMaxChars` | 1024 | | L | C2 | a longer line of a server loses its end |
 | add | `addErrorsMaxBytes` | 4096 | | L | C2 | the most that an add keeps of what ssh itself says |
+| add | `addSignInSeenMs` | 20000 | | L | C2 | how long an add waits after a sign-in until the hub knows of it (machine.md §6.7) |
 | add | `addCallEndMs` | 2000 | | L | C2 | after its last word a call of ssh has this long to end by itself, and after a signal before it gets the next one |
 | join | `joinDoorTtlMs` | 600000 | | L | B1, C2 | 10 minutes: the line for a new computer, and how far the time in an account's proof may be from the router's clock (auth.md §4.7) |
 | join | `joinDoorMaxTries` | 5 | | L | B1 | so many wrong codes close a door |
