@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react";
 
-// The widths of the app shell (docs/LAUNCH.md item 14). They are Tailwind's md, lg and xl breakpoints, which the
-// shell's classes and components/ui/sidebar.tsx (its "mobile" is under 768 px) use too. The shell is one tree for
-// every width (AppShell.tsx): these only say which of its parts show, never which tree is built.
+// The widths of the app shell. They are Tailwind's md, lg and xl breakpoints, which the shell's classes and
+// components/ui/sidebar.tsx (its "mobile" is under 768 px) use too. The shell is one tree for every width
+// (AppShell.tsx): these only say which of its parts show, never which tree is built.
 
 export type Layout = "phone" | "tablet" | "laptop";
 

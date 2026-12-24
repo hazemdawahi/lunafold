@@ -5,7 +5,6 @@ import type {
   AppPasswordsResponse,
   BlobPutResponse,
   BlobsMissingResponse,
-  BringBackRequest,
   BringBackUnchangedResponse,
   CancelResponse,
   CommitRequest,
@@ -31,13 +30,13 @@ import type {
   LocksResponse,
   LoginOptionsRequest,
   LoginOptionsResponse,
-  MachineSizesResponse,
   MachineStatus,
   MeResponse,
   Mode,
   ModeResponse,
   Passkey,
   PasskeysResponse,
+  Project,
   PromptContentBlock,
   PromptResponse,
   PurgeResponse,
@@ -50,6 +49,7 @@ import type {
   RegisterVerifyResponse,
   RestoreRequest,
   ResumeSessionResponse,
+  RunOnRequest,
   SessionActionResponse,
   SessionDetail,
   SessionRequest,
@@ -59,9 +59,9 @@ import type {
   Settings,
   SettingsPatch,
   SetupCodeResponse,
-  SizeId,
   SpacesResponse,
   TrustFolderRequest,
+  UpdateProjectRequest,
   UpdatePushRequest,
   UpdateSessionRequest,
   WebSessionResponse,
@@ -84,7 +84,8 @@ export const authApi = {
     http.post<WebSessionResponse>("/v1/auth/login/verify", { ceremonyId, response }),
   /** Takes the owner's yes back on every device; no step-up, since it grants nothing (auth.md §4.5). */
   endOwnerYes: () => http.del<void>("/v1/owner-yes"),
-  logout: () => http.post<void>("/v1/auth/logout", {}),
+  /** Goes through when the page is closed right after it too. */
+  logout: () => http.post<void>("/v1/auth/logout", {}, { keepalive: true }),
   passkeys: () => http.get<PasskeysResponse>("/v1/passkeys"),
   renamePasskey: (id: string, name: string) => http.patch<Passkey>(`/v1/passkeys/${seg(id)}`, { name }),
   deletePasskey: (id: string, force: boolean) => http.del<void>(`/v1/passkeys/${seg(id)}`, { force }),
@@ -108,11 +109,8 @@ export const statusApi = {
   settings: () => http.get<Settings>("/v1/settings"),
   patchSettings: (patch: SettingsPatch, confirmHistoryRetentionDays?: number) => http.patch<Settings>("/v1/settings", patch, { query: { confirmHistoryRetentionDays } }),
   machine: () => http.get<MachineStatus>("/v1/machine"),
-  machineSizes: () => http.get<MachineSizesResponse>("/v1/machine/sizes"),
   startMachine: () => http.post<MachineStatus>("/v1/machine/start", {}),
   stopMachine: (force: boolean) => http.post<MachineStatus>("/v1/machine/stop", force ? { force: true } : {}),
-  resizeMachine: (size: SizeId, force: boolean) =>
-    http.post<MachineStatus>("/v1/machine/resize", force ? { size, force: true } : { size }),
   devices: () => http.get<DevicesResponse>("/v1/devices"),
   renameDevice: (id: string, name: string) => http.patch<Device>(`/v1/devices/${seg(id)}`, { name }),
   deleteDevice: (id: string) => http.del<void>(`/v1/devices/${seg(id)}`),
@@ -152,9 +150,9 @@ export const sessionsApi = {
     http.post<PromptResponse>(`${sess(id)}/prompt`, { idempotencyKey, content }, { retries: 3 }),
   deleteQueued: (id: string, promptId: string) => http.del<void>(`${sess(id)}/queue/${seg(promptId)}`),
   cancel: (id: string) => http.post<CancelResponse>(`${sess(id)}/cancel`, {}),
-  /** "Switch to laptop" (files-api.md §10.7): `turn_end` lets a running reply finish on the cloud machine first. */
-  bringBack: (id: string, when: NonNullable<BringBackRequest["when"]>) =>
-    http.post<SessionActionResponse | BringBackUnchangedResponse>(`${sess(id)}/bring-back`, { when } satisfies BringBackRequest),
+  /** Moves a session to the machine the owner picks (files-api.md §10.7): `turn_end` lets a running reply finish first. */
+  runOn: (id: string, deviceId: string, when: NonNullable<RunOnRequest["when"]>) =>
+    http.post<SessionActionResponse | BringBackUnchangedResponse>(`${sess(id)}/run-on`, { deviceId, when } satisfies RunOnRequest),
   retry: (id: string) => http.post<SessionActionResponse>(`${sess(id)}/retry`, {}),
   /**
    * Changes the agent's permission mode of an open session (files-api.md §10.9, D-143): offered while the session's
@@ -167,6 +165,12 @@ export const sessionsApi = {
   answerElicitation: (id: string, requestId: string, response: ElicitationAnswer) =>
     http.post<AnswerResponse>(`${sess(id)}/elicitations/${seg(requestId)}`, { response }),
   purge: (id: string) => http.del<void>(sess(id), { purge: true }),
+};
+
+// Projects (files-api.md §6.1). Their list comes with `projects.changed`; state/projects.ts is the one place that calls this.
+export const projectsApi = {
+  /** null gives the project its folder's name again. */
+  rename: (id: string, name: string | null) => http.patch<Project>(`/v1/projects/${seg(id)}`, { name } satisfies UpdateProjectRequest),
 };
 
 // Files (files-api.md §5, §7–§9)

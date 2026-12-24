@@ -126,7 +126,7 @@ describe("errors and retries (files-api.md §3)", () => {
     expect(sleeps).toHaveLength(2);
     expect(e).toBeInstanceOf(ApiError);
     expect(e).toMatchObject({ status: 0, code: "unavailable", retryable: true });
-    expect(describeError(e)).toMatch(/reach your router/);
+    expect(describeError(e)).toMatch(/^Your hub did not answer\./);
   });
 
   it("does not retry an aborted request", async () => {
@@ -176,10 +176,11 @@ describe("errors and retries (files-api.md §3)", () => {
 
 describe("describeError", () => {
   it("gives owner-facing text for codes, bare error bodies and other values", () => {
-    expect(describeError(new ApiError(409, { code: "queue_full", details: { limit: 20 } }))).toBe("The prompt queue is full (20 prompts).");
+    expect(describeError(new ApiError(409, { code: "queue_full", details: { limit: 20 } }))).toBe("The queue is full (20 messages).");
     expect(describeError(new ApiError(403, { code: "protected_path", details: { path: ".claude/settings.json" } }))).toContain(".claude/settings.json");
-    expect(describeError({ code: "machine_busy", message: "x", retryable: true })).toBe("The cloud machine is running turns.");
+    expect(describeError({ code: "machine_busy", message: "x", retryable: true })).toBe("Sessions are working on this server.");
     expect(describeError(new ApiError(500, { code: "something_new", message: "Router says hi" }))).toBe("Router says hi");
+    expect(describeError(new ApiError(500, { code: "internal", message: "unexpected router error" }))).toBe("Something went wrong at your hub. Try again in a moment.");
     expect(describeError(new Error("plain"))).toBe("plain");
     expect(describeError("text")).toBe("text");
   });

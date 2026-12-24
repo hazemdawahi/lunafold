@@ -89,7 +89,7 @@ describe("agent mode", () => {
 
   it("says what a refused change means: a mode the agent lacks, and why the session cannot change now", () => {
     const err = (status: number, code: string, details: Record<string, unknown>) => new ApiError(status, { code, message: code, details: details as JsonObject });
-    expect(modeChangeProblem(err(422, "invalid_request", { field: "agentModeId", reason: "not_offered" }))).toBe("Claude does not offer this mode in this session.");
+    expect(modeChangeProblem(err(422, "invalid_request", { field: "agentModeId", reason: "not_offered" }))).toBe("This session does not have this mode.");
     expect(modeChangeProblem(err(422, "invalid_request", { field: "agentModeId", reason: "format" }))).toBe("This mode cannot be picked.");
     expect(modeChangeProblem(err(422, "invalid_request", { field: "agentModeId", reason: "device_outdated" }))).toBe("The machine that would run this session is too old for this mode. Update Lunafold there, then try again.");
     expect(modeChangeProblem(err(409, "invalid_state", { state: "handoff" }))).toBe("The session is starting or moving. Pick the mode again in a moment.");

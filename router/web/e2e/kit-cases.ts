@@ -1,10 +1,10 @@
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
-import { CONFIRM, expect, leaveApp, openSignedIn, UNLOCK, type MockClient } from "./fixtures.ts";
-import { ADMIN_REQUEST_ID, ADMIN_USER_CODE, S_MAIN, SETUP_CODE } from "./mock/ids.ts";
+import { expect, leaveApp, openSignedIn, unlockOf, type MockClient } from "./fixtures.ts";
+import { ADMIN_REQUEST_ID, ADMIN_USER_CODE, NS, S_MAIN } from "./mock/ids.ts";
 
-// The shared parts (src/ui/kit.tsx) and the screens before sign-in (src/ui/auth), in cases that hold at phone size and
-// at laptop size: kit.spec.ts runs them at 390x844 in both phone browsers, kit.laptop.spec.ts at 1440x900.
+// The shared parts (src/ui/kit.tsx), in cases that hold at phone size and at laptop size: kit.spec.ts runs them at
+// 390x844 in both phone browsers, kit.laptop.spec.ts at 1440x900.
 
 export type Size = "phone" | "laptop";
 
@@ -149,96 +149,16 @@ export async function settled(target: Locator): Promise<void> {
   await expect.poll(() => target.evaluate((el) => el.getAnimations().filter((a) => a.playState === "running").length)).toBe(0);
 }
 
-/** A screen before the app: new look, one column on a phone, a card in the middle of a wider window. */
-async function authLayout(page: Page, size: Size): Promise<void> {
-  const view = page.viewportSize()!;
-  const screen = page.locator('[data-slot="auth-screen"]');
-  const card = page.locator('[data-slot="auth-card"]');
-  await expect(card).toBeVisible();
-  // Not inside the old screens' wrapper, where Tailwind's reset is undone.
-  expect(await screen.evaluate((el) => el.closest(".lf-legacy") === null)).toBe(true);
-  expect(await css(page.getByRole("heading", { level: 1 }), "margin-top")).toBe("0px");
-  // Nothing is wider than the window.
-  expect(await pageWidth(page)).toBe(view.width);
-  const box = (await card.boundingBox())!;
-  expect(Math.abs(box.x + box.width / 2 - view.width / 2)).toBeLessThanOrEqual(1);
-  if (size === "laptop") {
-    // A card in the middle of the window, not a phone's column at the top of an empty page.
-    expect(await css(card, "border-top-width")).toBe("1px");
-    expect(box.width).toBeLessThanOrEqual(417);
-    expect(Math.abs(box.y + box.height / 2 - view.height / 2)).toBeLessThanOrEqual(2);
-    expect(box.y).toBeGreaterThan(80);
-  } else {
-    expect(await css(card, "border-top-width")).toBe("0px");
-    expect(box.x).toBeGreaterThanOrEqual(16);
-    expect(box.x + box.width).toBeLessThanOrEqual(view.width - 16);
-    expect(box.y + box.height).toBeLessThanOrEqual(view.height);
-  }
-}
-
-/** The sign-in screen, and the moment before it while the page asks the router who is signed in. */
-export async function signIn(page: Page, size: Size): Promise<void> {
-  // The first moment of a start: logo and spinner in the same frame, no button yet.
-  let answer!: () => void;
-  const held = new Promise<void>((resolve) => (answer = resolve));
-  await page.route("**/v1/auth/me", async (route) => {
-    await held;
-    await route.continue();
-  });
-  await page.goto("/");
-  await expect(page.locator('[data-slot="auth-screen"]').getByRole("status", { name: "Loading" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Sign in with passkey" })).toHaveCount(0);
-  expect(await page.locator('[data-slot="auth-screen"]').evaluate((el) => el.closest(".lf-legacy") === null)).toBe(true);
-  answer();
-  const button = page.getByRole("button", { name: "Sign in with passkey" });
-  await expect(button).toBeVisible();
-  await page.unroute("**/v1/auth/me");
-  for (const scheme of ["dark", "light"] as const) {
-    await page.emulateMedia({ colorScheme: scheme });
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lunafold");
-    await authLayout(page, size);
-    // The main button is the brand's violet with white text in both themes.
-    expect(await css(button, "background-color"), scheme).toBe(VIOLET);
-    expect(await css(button, "color"), scheme).toBe(WHITE);
-    await readable(page.locator('[data-slot="auth-screen"]').locator("h1, h1 span, p, code, button"), `${scheme} sign-in text`);
-  }
-}
-
-/** The setup screen: a labelled field with its hint, in the same frame. */
-export async function setup(page: Page, size: Size): Promise<void> {
-  await page.goto(`/setup#code=${SETUP_CODE}`);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Set up Lunafold");
-  const name = page.getByLabel("Passkey name");
-  await expect(name).toHaveAccessibleName("Passkey name");
-  await expect(name).toHaveAccessibleDescription("Shown in your passkey list, for example “iPhone”.");
-  const create = page.getByRole("button", { name: "Create passkey" });
-  for (const scheme of ["dark", "light"] as const) {
-    await page.emulateMedia({ colorScheme: scheme });
-    await authLayout(page, size);
-    expect(await css(create, "background-color"), scheme).toBe(VIOLET);
-    expect(await css(create, "color"), scheme).toBe(WHITE);
-    await readable(page.locator('[data-slot="auth-screen"]').locator("h1, h1 span, p, label, input, button"), `${scheme} setup text`);
-  }
-  // The field and the button are one size, and the field shows the ring when it has the focus.
-  const field = (await name.boundingBox())!;
-  expect(Math.round(field.height)).toBe(size === "phone" ? 44 : 40);
-  await create.focus();
-  const atRest = await css(name, "box-shadow");
-  await name.focus();
-  expect(await css(name, "box-shadow")).not.toBe(atRest);
-  // Without a name there is nothing to create.
-  await name.fill("  ");
-  await expect(create).toBeDisabled();
-}
-
-async function tabsStayInside(page: Page, dialog: Locator, browserName: string, presses: number): Promise<Set<string>> {
+/** Tab moves the focus round inside a dialog, never out of it; gives the names of the controls it stopped at. */
+export async function tabsStayInside(page: Page, dialog: Locator, browserName: string, presses: number): Promise<Set<string>> {
   const seen = new Set<string>();
   for (let i = 0; i < presses; i++) {
     await page.keyboard.press(tabKey(browserName));
     const where = await dialog.evaluate((el) => {
       const a = document.activeElement;
       if (!a || !el.contains(a)) return null;
-      return a === el ? "(the dialog)" : (a.getAttribute("aria-label") ?? a.textContent ?? a.tagName).trim();
+      const named = document.getElementById(a.getAttribute("aria-labelledby") ?? "");
+      return a === el ? "(the dialog)" : (a.getAttribute("aria-label") ?? (named ?? a).textContent ?? a.tagName).trim();
     });
     expect(where, `where the focus is after ${i + 1} Tab`).not.toBeNull();
     seen.add(where!);
@@ -247,16 +167,18 @@ async function tabsStayInside(page: Page, dialog: Locator, browserName: string, 
 }
 
 /** A sheet from the bottom of a phone, a dialog in the middle of a wider window. */
-async function frame(page: Page, dialog: Locator, size: Size, maxWidth: number): Promise<void> {
+export async function frame(page: Page, dialog: Locator, size: Size, maxWidth: number): Promise<void> {
   const view = page.viewportSize()!;
   await settled(dialog);
   const box = (await dialog.boundingBox())!;
-  const grabber = dialog.locator(':scope > div[aria-hidden="true"]').first();
+  const grabber = dialog.locator('[data-slot="sheet-handle"][aria-hidden="true"]');
   if (size === "phone") {
     expect(Math.round(box.x)).toBe(0);
     expect(Math.round(box.width)).toBe(view.width);
     expect(Math.round(box.y + box.height)).toBe(view.height);
-    await expect(grabber).toBeVisible();
+    // What can be pulled down has a handle. A question goes with its answer alone, and has none.
+    if ((await dialog.getAttribute("role")) === "alertdialog") await expect(grabber).toHaveCount(0);
+    else await expect(grabber).toBeVisible();
   } else {
     expect(Math.abs(box.x + box.width / 2 - view.width / 2)).toBeLessThanOrEqual(1);
     expect(Math.abs(box.y + box.height / 2 - view.height / 2)).toBeLessThanOrEqual(1);
@@ -268,78 +190,54 @@ async function frame(page: Page, dialog: Locator, size: Size, maxWidth: number):
   expect(await pageWidth(page)).toBe(view.width);
 }
 
+/** The three dots of a session, and its menu: a sheet on a phone, a panel at the dots from 768 px. */
+const dots = (page: Page) => page.getByRole("button", { name: "Session actions" });
+const sessionMenu = (page: Page) => page.getByRole("dialog", { name: "Session", exact: true });
+
 /**
- * The approve screen and the passkey sheet over it: the sheet keeps the focus inside, closes on Escape and gives the
- * focus back to the button that asked.
+ * A sheet that a screen opens, and gives the focus back to the session's dots: its menu on a phone; from 768 px, where a
+ * menu is no sheet, what its Rename opens. `open` does it with the keyboard.
  */
-export async function approveAndStepUp(page: Page, mock: MockClient, size: Size, browserName: string): Promise<void> {
-  await mock.signIn(page.context());
-  await page.goto(`/approve#${ADMIN_REQUEST_ID}`);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Approve laptop request");
-  await expect(page.locator('dl[aria-label="Request details"]')).toContainText("Studio MacBook");
-  for (const scheme of ["dark", "light"] as const) {
-    await page.emulateMedia({ colorScheme: scheme });
-    await authLayout(page, size);
-    await readable(page.locator('[data-slot="auth-screen"]').locator("h1, p, dt, dd, label, button"), `${scheme} approve text`);
-  }
-  const code = page.getByLabel("Code shown in your terminal");
-  await expect(code).toHaveAccessibleDescription("8 letters and digits. Approving asks for your passkey.");
-  await code.fill(ADMIN_USER_CODE);
-  const approve = page.getByRole("button", { name: "Approve" });
-  await approve.focus();
-  await page.keyboard.press("Enter");
-  const sheet = page.getByRole("dialog", { name: "Confirm it is you" });
-  await frame(page, sheet, size, 448);
-  await expect(sheet).toHaveAccessibleDescription(new RegExp(`^Approve the command-line request\\. This asks for ${UNLOCK.source}\\.$`));
-  // The dialog has the focus, and Tab goes round its three controls without leaving it.
-  await expect(sheet).toBeFocused();
-  const seen = await tabsStayInside(page, sheet, browserName, 7);
-  expect([...seen].sort()).toEqual(expect.arrayContaining(["Cancel", "Close", expect.stringMatching(CONFIRM)]));
-  // The page behind is out of reach for a screen reader too.
-  await expect(page.getByRole("button", { name: "Deny" })).toHaveCount(0);
-  const confirm = sheet.getByRole("button", { name: CONFIRM });
-  expect(await css(confirm, "background-color")).toBe(VIOLET);
-  expect(await css(confirm, "color")).toBe(WHITE);
-  for (const scheme of ["dark", "light"] as const) {
-    await page.emulateMedia({ colorScheme: scheme });
-    await readable(sheet.locator("h2, p, button:not([aria-label])"), `${scheme} passkey sheet text`);
-  }
-  // Escape closes it; the request is cancelled and the focus is back on the button that opened it.
-  await page.keyboard.press("Escape");
-  await expect(sheet).toHaveCount(0);
-  await expect(page.getByRole("alert")).toHaveText("Passkey confirmation was cancelled.");
-  await expect(approve).toBeFocused();
-  expect((await mock.log()).some((r) => r.path.endsWith("/approve"))).toBe(false);
+function sheetOf(page: Page, size: Size) {
+  const press = async () => {
+    await dots(page).focus();
+    await page.keyboard.press("Enter");
+  };
+  if (size === "phone") return { sheet: sessionMenu(page), open: press, first: sessionMenu(page), stops: ["Rename", "Archive", "Delete forever", "Close"], stop: "Archive" };
+  const sheet = page.getByRole("dialog", { name: "Rename this session" });
+  const open = async () => {
+    await press();
+    await sessionMenu(page).getByRole("button", { name: "Rename" }).press("Enter");
+  };
+  // The one field of it is what it was opened for.
+  return { sheet, open, first: sheet.getByLabel("Title"), stops: ["Save", "Close"], stop: "Save" };
 }
 
-/** A sheet opened by a screen (the session menu): the frame, the focus kept inside and given back, Escape, a click beside it. */
+/** A sheet opened by a screen: the frame, the focus kept inside and given back, Escape, a click beside it. */
 export async function sheetKeepsTheFocus(page: Page, mock: MockClient, size: Size, browserName: string): Promise<void> {
   await openSignedIn(page, mock, chat(S_MAIN));
-  const opener = page.getByRole("button", { name: "Session actions" });
-  await opener.focus();
-  await page.keyboard.press("Enter");
-  const sheet = page.getByRole("dialog", { name: "Session" });
-  await frame(page, sheet, size, 512);
-  await expect(sheet).toBeFocused();
+  const { sheet, open, first, stops, stop } = sheetOf(page, size);
+  await open();
+  await frame(page, sheet, size, 496);
+  await expect(first).toBeFocused();
   const seen = await tabsStayInside(page, sheet, browserName, 9);
-  expect([...seen]).toEqual(expect.arrayContaining(["Rename", "Archive", "Delete forever", "Close"]));
-  // A control with the focus shows it: the menu's rows with a ring, like the Close button (the menu is redone; its
-  // old buttons showed an outline).
-  await sheet.getByRole("button", { name: "Archive" }).focus();
+  expect([...seen]).toEqual(expect.arrayContaining(stops));
+  // A control with the focus shows it with a ring.
+  await sheet.getByRole("button", { name: stop }).focus();
   await page.keyboard.press(tabKey(browserName));
   await page.keyboard.press(`Shift+${tabKey(browserName)}`);
-  await expect(sheet.getByRole("button", { name: "Archive" })).toBeFocused();
-  expect(await css(sheet.getByRole("button", { name: "Archive" }), "box-shadow")).not.toBe("none");
+  await expect(sheet.getByRole("button", { name: stop })).toBeFocused();
+  expect(await css(sheet.getByRole("button", { name: stop }), "box-shadow")).not.toBe("none");
   // The chat behind it is out of reach.
   await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(sheet).toHaveCount(0);
-  await expect(opener).toBeFocused();
+  await expect(dots(page)).toBeFocused();
   // Its Close button and a click beside it close it too.
-  await opener.click();
+  await open();
   await sheet.getByRole("button", { name: "Close" }).click();
   await expect(sheet).toHaveCount(0);
-  await opener.click();
+  await open();
   await settled(sheet);
   await page.mouse.click(8, 8);
   await expect(sheet).toHaveCount(0);
@@ -352,11 +250,11 @@ export async function sheetKeepsTheFocus(page: Page, mock: MockClient, size: Siz
  */
 export async function aBusyButtonKeepsTheFocus(page: Page, mock: MockClient): Promise<void> {
   // The page takes its last passkey confirmation for fresh; the router does not, and says so after the request.
-  await openSignedIn(page, mock, "/#/more/settings", { stepUp: true });
+  await openSignedIn(page, mock, "/#/machines/hub", { stepUp: true });
   await mock.staleStepUp();
-  const recent = page.getByLabel("Recent sessions");
-  await expect(recent).toHaveValue("14");
-  await recent.fill("30");
+  const history = page.getByLabel("Keep file history");
+  await expect(history).toHaveValue("30");
+  await history.fill("45");
   const save = page.getByRole("button", { name: "Save" });
   await save.focus();
   await page.keyboard.press("Enter");
@@ -367,28 +265,43 @@ export async function aBusyButtonKeepsTheFocus(page: Page, mock: MockClient): Pr
   await expect(sheet).toHaveCount(0);
   await expect(save).toBeFocused();
   await expect(save).toBeEnabled();
-  // Nothing was saved, and the button works again.
+  // Nothing was saved: one request went out, and the hub refused it.
+  const sent = async () => (await mock.log()).filter((r) => r.method === "PATCH" && r.path === "/v1/settings").length;
+  const saved = page.locator('[data-slot="toast"]', { hasText: "Settings saved." });
+  expect(await sent()).toBe(1);
+  await expect(saved).toHaveCount(0);
+  // And the button works again: its request goes out once more, and the unlock is asked for again. That is the sheet as
+  // before, or the device's own prompt in the button's tap once its code is there (shared/UnlockButton.tsx): the tests'
+  // authenticator answers that one, and the change is saved.
   await page.keyboard.press("Enter");
-  await expect(sheet).toBeVisible();
+  await expect.poll(sent).toBeGreaterThanOrEqual(2);
+  await expect(sheet.or(saved).first()).toBeVisible();
 }
 
-/** confirm(): an alert dialog over the sheet that asked. It starts on Cancel and only an answer or Escape closes it. */
+/** confirm(): an alert dialog over what asked. It starts on Cancel and only an answer or Escape closes it. */
 export async function confirmIsAnAlertDialog(page: Page, mock: MockClient, size: Size, browserName: string): Promise<void> {
   await openSignedIn(page, mock, chat(S_MAIN));
-  await page.getByRole("button", { name: "Session actions" }).click();
-  const sheet = page.getByRole("dialog", { name: "Session" });
-  const opener = sheet.getByRole("button", { name: "Delete forever" });
+  await dots(page).click();
+  const menu = sessionMenu(page);
+  const opener = menu.getByRole("button", { name: "Delete forever" });
   await opener.focus();
   await page.keyboard.press("Enter");
   const dialog = page.getByRole("alertdialog", { name: "Delete this session for good?" });
-  await frame(page, dialog, size, 448);
+  await frame(page, dialog, size, 496);
   await expect(dialog).toHaveAccessibleDescription(/its events and its agent files are removed from Lunafold and cannot be restored\.$/);
   await expect(dialog.getByRole("button")).toHaveText(["Delete forever", "Cancel"]);
   await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
-  // The sheet under it waits: out of reach until the question is answered.
-  await expect(page.getByRole("dialog", { name: "Session" })).toHaveCount(0);
+  // Two short answers: one row in a window, under each other on a phone.
+  const tops = await dialog.getByRole("button").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+  expect(tops[1]! > tops[0]!, `the answers at ${tops.join(" and ")}`).toBe(size === "phone");
+  // The menu it came from is out of reach until the question is answered.
+  await expect(menu).toHaveCount(0);
   await tabsStayInside(page, dialog, browserName, 5);
-  // The answer that cannot be undone is red with white text.
+  // The answer that cannot be undone is red words in an outline, and nothing of it is violet.
+  const [bad, no] = [dialog.getByRole("button", { name: "Delete forever" }), dialog.getByRole("button", { name: "Cancel" })];
+  expect(await css(bad, "background-color")).toBe("rgba(0, 0, 0, 0)");
+  expect(await css(bad, "border-top-style")).toBe("solid");
+  expect(await css(bad, "color")).not.toBe(await css(no, "color"));
   for (const scheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await readable(dialog.locator("h2, [data-slot=alert-dialog-description], button"), `${scheme} confirm text`);
@@ -397,15 +310,74 @@ export async function confirmIsAnAlertDialog(page: Page, mock: MockClient, size:
   await page.mouse.click(8, 8);
   await page.waitForTimeout(300);
   await expect(dialog).toBeVisible();
-  // Escape is "no": nothing was deleted, the sheet is back in reach and its button has the focus again.
+  // Escape is "no": nothing was deleted. A phone's sheet is back in reach and its button has the focus again; a panel went
+  // when the question came, and its dots have it.
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
-  await expect(sheet).toBeVisible();
-  await expect(opener).toBeFocused();
+  if (size === "phone") await expect(opener).toBeFocused();
+  else await expect(dots(page)).toBeFocused();
+  await expect(menu).toHaveCount(size === "phone" ? 1 : 0);
   expect((await mock.log()).some((r) => r.method === "DELETE")).toBe(false);
 }
 
-/** toast(): each toast is added to a polite live region, an error as an alert; it takes no taps and motion can be off. */
+/**
+ * A question that a sheet asks stands over the sheet, which waits: out of reach until the answer, and after a "no" as it
+ * was, with the focus on the button that asked.
+ */
+export async function sheetWaitsUnderItsQuestion(page: Page, mock: MockClient): Promise<void> {
+  await openSignedIn(page, mock, `/#/file/${NS}?path=README.md&full=1`);
+  await page.getByRole("button", { name: "File actions" }).click();
+  await page.getByRole("dialog", { name: "README.md" }).getByRole("button", { name: "Rename or move" }).click();
+  const sheet = page.getByRole("dialog", { name: "Rename or move" });
+  await settled(sheet);
+  // A place whose files can make tools run code.
+  const folder = sheet.getByRole("textbox", { name: "Folder" });
+  await folder.fill(".vscode");
+  await sheet.getByRole("button", { name: "Save" }).focus();
+  await page.keyboard.press("Enter");
+  const question = page.getByRole("alertdialog", { name: "Change a protected file?" });
+  await settled(question);
+  await expect(sheet).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(question).toHaveCount(0);
+  await expect(folder).toHaveValue(".vscode");
+  await expect(sheet.getByRole("button", { name: "Save" })).toBeFocused();
+  expect((await mock.log()).some((r) => r.path === `/v1/ns/${NS}/commit`)).toBe(false);
+}
+
+/**
+ * choose() with answers that do not fit in one row of the dialog (a file that is uploaded and is there already): they
+ * stand under each other, each as wide as the dialog lets it, as on a phone. None is left alone in a row of its own.
+ */
+export async function longAnswersStandUnderEachOther(page: Page, mock: MockClient): Promise<void> {
+  await openSignedIn(page, mock, `/#/files/${NS}?path=docs`);
+  await page.locator("input[type=file][multiple]").setInputFiles({ name: "hello.txt", mimeType: "text/plain", buffer: Buffer.from("mine\n") });
+  const dialog = page.getByRole("alertdialog", { name: "hello.txt is already there" });
+  await frame(page, dialog, "laptop", 496);
+  const answers = dialog.getByRole("button");
+  await expect(answers).toHaveText(["Keep both, choose later", "Replace it with mine", "Cancel"]);
+  const boxes = await answers.evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom) })));
+  const foot = (await dialog.locator('[data-slot="alert-dialog-footer"]').boundingBox())!;
+  for (const [i, b] of boxes.entries()) {
+    // Each from the foot's left edge to its right one, and under the one before.
+    expect([b.left, b.right], `answer ${i + 1}`).toEqual([boxes[0]!.left, boxes[0]!.right]);
+    expect(b.right - b.left, `answer ${i + 1}`).toBeGreaterThan(foot.width - 48);
+    if (i > 0) expect(b.top, `answer ${i + 1}`).toBeGreaterThanOrEqual(boxes[i - 1]!.bottom);
+  }
+  // The question starts on Cancel as any other, and Escape is "no": after the commit that the hub refused, which is why
+  // the page asks, no other one goes out, and the file is as it was.
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page.waitForTimeout(300);
+  expect((await mock.log()).filter((r) => r.path === `/v1/ns/${NS}/commit`)).toHaveLength(1);
+  await expect(page.locator('a[data-slot="file-row"]', { hasText: "hello.txt" })).toContainText("12 B");
+}
+
+/**
+ * toast(): each toast is added to a polite live region, an error as an alert; it takes no taps but on its one button,
+ * and motion can be off.
+ */
 export async function toastsAreAnnounced(page: Page, mock: MockClient): Promise<void> {
   const view = page.viewportSize()!;
   await openSignedIn(page, mock, chat(S_MAIN));
@@ -419,13 +391,16 @@ export async function toastsAreAnnounced(page: Page, mock: MockClient): Promise<
   const status = region.getByRole("status").filter({ hasText: "Archived." });
   await expect(status).toBeVisible();
   await expect(status).toHaveAttribute("data-slot", "toast");
-  // Once it has slid in, it stands over the prompt box, inside the window, and lets taps through to what is under it.
-  await expect.poll(async () => Math.round((await status.boundingBox())!.y + (await status.boundingBox())!.height)).toBe(view.height - 76);
+  // Once it has slid in, it stands over a phone's tabs, inside the window, and lets taps through to what is under it.
+  await expect.poll(async () => Math.round((await status.boundingBox())!.y + (await status.boundingBox())!.height)).toBe(view.height - 88);
   const box = (await status.boundingBox())!;
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(view.width);
   expect(Math.abs(box.x + box.width / 2 - view.width / 2)).toBeLessThanOrEqual(2);
   expect(await css(status, "pointer-events")).toBe("none");
+  expect(await css(status.getByRole("button", { name: "Undo" }), "pointer-events")).toBe("auto");
+  // In the page's own font, whatever sonner's styles set on the list.
+  expect(await css(status, "font-family")).toBe(await css(page.locator("body"), "font-family"));
   expect(await pageWidth(page)).toBe(view.width);
   for (const scheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
@@ -446,15 +421,109 @@ export async function toastsAreAnnounced(page: Page, mock: MockClient): Promise<
   await expect(status).toHaveCount(0, { timeout: 10_000 });
 }
 
+/** Undo in a toast does back what was done, with one tap, and the toast goes with it. */
+export async function undoInAToast(page: Page, mock: MockClient): Promise<void> {
+  await openSignedIn(page, mock, chat(S_MAIN));
+  await page.getByRole("button", { name: "Session actions" }).click();
+  await page.getByRole("dialog", { name: "Session" }).getByRole("button", { name: "Archive" }).click();
+  const toast = page.locator('[data-slot="toast"]').filter({ hasText: "Archived." });
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await expect(toast).toHaveCount(0);
+  await expect.poll(async () => (await mock.log()).filter((r) => r.method === "PATCH").map((r) => r.body)).toEqual([{ archived: true }, { archived: false }]);
+  await page.getByRole("button", { name: "Session actions" }).click();
+  await expect(page.getByRole("dialog", { name: "Session" }).getByRole("button", { name: "Archive", exact: true })).toBeVisible();
+}
+
+/**
+ * A sheet plays its way out: for a moment it is still there, on its way, and cannot be used; then it is gone and the
+ * focus is back. With less motion it is gone at once.
+ */
+export async function sheetPlaysItsWayOut(page: Page, mock: MockClient, size: Size): Promise<void> {
+  await openSignedIn(page, mock, chat(S_MAIN));
+  const { open } = sheetOf(page, size);
+  const sheet = page.locator(`[role="dialog"][aria-label="${size === "phone" ? "Session" : "Rename this session"}"]`);
+  /** What the sheet did from the key on: how it left, and how many frames it was still there. */
+  const leaves = async () => {
+    await open();
+    await settled(sheet);
+    await sheet.evaluate((el) => {
+      const seen = { names: [] as string[], frames: 0, opacity: [] as number[] };
+      (window as unknown as { __out: typeof seen }).__out = seen;
+      const look = () => {
+        if (!el.isConnected) return;
+        if (el.hasAttribute("data-leaving")) {
+          seen.frames += 1;
+          const name = getComputedStyle(el).animationName;
+          if (!seen.names.includes(name)) seen.names.push(name);
+        }
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await expect(dots(page)).toBeFocused();
+    return page.evaluate(() => (window as unknown as { __out: { names: string[]; frames: number } }).__out);
+  };
+  const moving = await leaves();
+  expect(moving.frames).toBeGreaterThanOrEqual(2);
+  expect(moving.names).toEqual([expect.stringMatching(/out/)]);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect((await leaves()).frames).toBe(0);
+}
+
+/**
+ * On a phone a finger pulls a sheet down by its top: it follows the finger, comes back when it is let go early, and
+ * goes away past a quarter of its height. Its buttons keep their taps.
+ */
+export async function sheetFollowsTheFinger(page: Page, mock: MockClient): Promise<void> {
+  await openSignedIn(page, mock, chat(S_MAIN));
+  await page.getByRole("button", { name: "Session actions" }).click();
+  const sheet = page.getByRole("dialog", { name: "Session" });
+  await settled(sheet);
+  const top = (await sheet.boundingBox())!;
+  const head = sheet.locator('[data-slot="modal-header"]');
+  /** A finger on the sheet's top that goes down by `by` px in small slow steps; `up` lets go. */
+  const pull = async (by: number, up: boolean) => {
+    await head.evaluate(
+      async (el, [by, up]) => {
+        const box = el.getBoundingClientRect();
+        const at = { x: box.x + box.width / 2, y: box.y + 8 };
+        const send = (type: string, y: number) =>
+          el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, pointerType: "touch", isPrimary: true, clientX: at.x, clientY: y, button: type === "pointermove" ? -1 : 0, buttons: type === "pointerup" ? 0 : 1 }));
+        send("pointerdown", at.y);
+        for (let i = 1; i <= 10; i++) {
+          send("pointermove", at.y + (by * i) / 10);
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        // It stood still before it was let go: no flick.
+        await new Promise((r) => setTimeout(r, 60));
+        send("pointermove", at.y + by);
+        if (up) send("pointerup", at.y + by);
+      },
+      [by, up] as const,
+    );
+  };
+  await pull(60, false);
+  expect(Math.round((await sheet.boundingBox())!.y - top.y)).toBe(60);
+  await head.dispatchEvent("pointerup", { pointerId: 7, pointerType: "touch", isPrimary: true, clientY: top.y + 68, bubbles: true });
+  await expect.poll(async () => Math.round((await sheet.boundingBox())!.y)).toBe(Math.round(top.y));
+  await expect(sheet.getByRole("button", { name: "Rename" })).toBeVisible();
+  await pull(Math.ceil(top.height / 4) + 24, true);
+  await expect(sheet).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+}
+
 /**
  * The main button, the passkey sheet's: the brand's violet with white text in the light and in the dark theme, in
- * the app's size. (It was measured against the old look's "btn primary" too, until the last old screen went.)
+ * the app's size, as a pill.
  */
 export async function mainButtonLook(page: Page, mock: MockClient, size: Size): Promise<void> {
   const look = (target: Locator) =>
     target.evaluate((el) => {
       const s = getComputedStyle(el);
-      return { background: s.backgroundColor, color: s.color, radius: s.borderTopLeftRadius, height: Math.round(el.getBoundingClientRect().height), weight: s.fontWeight, size: s.fontSize };
+      const height = Math.round(el.getBoundingClientRect().height);
+      return { background: s.backgroundColor, color: s.color, pill: parseFloat(s.borderTopLeftRadius) >= height / 2, height, weight: s.fontWeight, size: s.fontSize };
     });
   await mock.signIn(page.context());
   for (const scheme of ["dark", "light"] as const) {
@@ -465,51 +534,62 @@ export async function mainButtonLook(page: Page, mock: MockClient, size: Size): 
     await page.getByLabel("Code shown in your terminal").fill(ADMIN_USER_CODE);
     await page.getByRole("button", { name: "Approve" }).click();
     await settled(page.getByRole("dialog", { name: "Confirm it is you" }));
-    const button = await look(page.getByRole("dialog", { name: "Confirm it is you" }).getByRole("button", { name: CONFIRM }));
-    expect(button, scheme).toEqual({ background: VIOLET, color: WHITE, radius: "16px", height: size === "phone" ? 44 : 40, weight: "600", size: size === "phone" ? "15px" : "14px" });
+    const button = await look(page.getByRole("dialog", { name: "Confirm it is you" }).getByRole("button", { name: `Confirm with ${await unlockOf(page)}` }));
+    expect(button, scheme).toEqual({ background: VIOLET, color: WHITE, pill: true, height: size === "phone" ? 48 : 44, weight: "600", size: size === "phone" ? "16px" : "15px" });
   }
 }
 
 /** Less motion when the system asks for it: a dialog opens at once. */
-export async function dialogsOpenWithoutMotion(page: Page, mock: MockClient): Promise<void> {
+export async function dialogsOpenWithoutMotion(page: Page, mock: MockClient, size: Size): Promise<void> {
   await openSignedIn(page, mock, chat(S_MAIN));
-  const sheet = page.getByRole("dialog", { name: "Session" });
-  const duration = () => sheet.evaluate((el) => parseFloat(getComputedStyle(el).animationDuration));
-  await page.getByRole("button", { name: "Session actions" }).click();
+  const { sheet, open } = sheetOf(page, size);
+  const duration = (of: Locator) => of.evaluate((el) => parseFloat(getComputedStyle(el).animationDuration));
+  await open();
   await expect(sheet).toBeVisible();
-  expect(await duration()).toBeGreaterThan(0.1);
+  expect(await duration(sheet)).toBeGreaterThan(0.1);
   await page.keyboard.press("Escape");
   await expect(sheet).toHaveCount(0);
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.getByRole("button", { name: "Session actions" }).click();
+  await open();
   await expect(sheet).toBeVisible();
-  expect(await duration()).toBeLessThan(0.001);
+  expect(await duration(sheet)).toBeLessThan(0.001);
+  if (size === "phone") return;
+  // A menu's panel too.
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await dots(page).click();
+  expect(await duration(sessionMenu(page))).toBeLessThan(0.001);
 }
 
-/** More > Devices, the cloud machine's Revoke: a confirm, and then (without a recent step-up) the passkey sheet. */
-async function revokeTheMachine(page: Page, mock: MockClient): Promise<{ revoke: Locator; confirm: Locator }> {
-  await openSignedIn(page, mock, "/#/more/devices", { stepUp: false });
-  const revoke = page.locator('[data-slot="list-row"]', { hasText: "cloud" }).first().getByRole("button", { name: "Revoke", exact: true });
-  await revoke.focus();
+/**
+ * A session's menu, its Delete forever: a confirm, and then (without a recent step-up) the passkey sheet. `opener` is what
+ * has the focus once both are gone: the row of a phone's sheet, or the dots of a panel, which goes with the question.
+ */
+async function deleteTheSession(page: Page, mock: MockClient, size: Size): Promise<{ opener: Locator; confirm: Locator; answer: Locator }> {
+  await openSignedIn(page, mock, chat(S_MAIN), { stepUp: false });
+  await dots(page).click();
+  const row = sessionMenu(page).getByRole("button", { name: "Delete forever" });
+  await row.focus();
   await page.keyboard.press("Enter");
   const confirm = page.getByRole("alertdialog");
   await settled(confirm);
-  return { revoke, confirm };
+  return { opener: size === "phone" ? row : dots(page), confirm, answer: confirm.getByRole("button", { name: "Delete forever", exact: true }) };
 }
 
 /**
  * A confirm whose answer asks for the passkey: Escape on the passkey sheet gives the focus back to what opened the
  * confirm, though the confirm's button that opened the sheet is gone by then.
  */
-export async function focusBackAfterConfirmAndPasskey(page: Page, mock: MockClient): Promise<void> {
-  const { revoke, confirm } = await revokeTheMachine(page, mock);
-  await confirm.getByRole("button", { name: "Revoke", exact: true }).focus();
+export async function focusBackAfterConfirmAndPasskey(page: Page, mock: MockClient, size: Size): Promise<void> {
+  const { opener, answer } = await deleteTheSession(page, mock, size);
+  await answer.focus();
   await page.keyboard.press("Enter");
   const sheet = page.getByRole("dialog", { name: "Confirm it is you" });
   await settled(sheet);
   await page.keyboard.press("Escape");
   await expect(sheet).toHaveCount(0);
-  await expect(revoke).toBeFocused();
+  await expect(opener).toBeFocused();
+  expect((await mock.log()).some((r) => r.method === "DELETE")).toBe(false);
 }
 
 /**
@@ -519,9 +599,8 @@ export async function focusBackAfterConfirmAndPasskey(page: Page, mock: MockClie
  */
 export async function tabStaysInDialogs(page: Page, mock: MockClient, browserName: string): Promise<void> {
   const key = tabKey(browserName);
-  const { confirm } = await revokeTheMachine(page, mock);
+  const { confirm, answer } = await deleteTheSession(page, mock, "phone");
   const cancel = confirm.getByRole("button", { name: "Cancel" });
-  const answer = confirm.getByRole("button", { name: "Revoke", exact: true });
   await expect(cancel).toBeFocused();
   await page.keyboard.press(key);
   await expect(answer).toBeFocused();
@@ -540,15 +619,25 @@ export async function tabStaysInDialogs(page: Page, mock: MockClient, browserNam
     stops.push(await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent?.trim() ?? ""));
   }
   // Its three buttons, twice round.
-  const round = [expect.stringMatching(CONFIRM), "Cancel", "Close"];
-  expect(stops).toEqual([...round, ...round]);
+  const unlock = `Confirm with ${await unlockOf(page)}`;
+  expect(stops).toEqual([unlock, "Cancel", "Close", unlock, "Cancel", "Close"]);
 }
 
-/** With less motion a busy button's spinner stands still (the button behind the passkey sheet is busy). */
-export async function spinnerStandsStill(page: Page, mock: MockClient): Promise<void> {
+/**
+ * With less motion a busy button's spinner stands still. It is the button behind the passkey sheet: the row of a phone's
+ * menu, or, where a menu goes with its question, the one that makes a folder in a protected place.
+ */
+export async function spinnerStandsStill(page: Page, mock: MockClient, size: Size): Promise<void> {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  const { confirm } = await revokeTheMachine(page, mock);
-  await confirm.getByRole("button", { name: "Revoke", exact: true }).click();
+  if (size === "phone") await (await deleteTheSession(page, mock, size)).answer.click();
+  else {
+    await openSignedIn(page, mock, `/#/files/${NS}?path=.claude`, { stepUp: false });
+    await page.getByRole("button", { name: "Folder actions" }).click();
+    await page.getByRole("button", { name: "New folder" }).click();
+    const sheet = page.getByRole("dialog", { name: "New folder" });
+    await sheet.getByLabel("Name").fill("hooks");
+    await sheet.getByRole("button", { name: "Create" }).click();
+  }
   await settled(page.getByRole("dialog", { name: "Confirm it is you" }));
   // Behind the sheet, so hidden from the accessibility tree: found by its look.
   const spinner = page.locator('.spinner[aria-label="Working"]');

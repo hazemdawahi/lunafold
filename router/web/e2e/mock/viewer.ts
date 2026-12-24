@@ -2,7 +2,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import { D, type CanonicalEvent, type DeploymentStatus, type SessionDetail } from "../../src/contract.ts";
-import { projectsOf } from "./projects.ts";
+import { projectsOf, stampProject } from "./projects.ts";
 import type { State, WebSessionRec } from "./state.ts";
 
 // The viewer WebSocket of the mock router (stream.md §1, §3, §6, §9).
@@ -201,11 +201,12 @@ export class Viewers {
   }
 
   sessionChanged(detail: SessionDetail): void {
+    stampProject(this.state(), detail);
     for (const c of this.conns) if (c.sessions.has(detail.sessionId)) this.send(c, { type: "session.changed", session: detail });
     this.topic("sessions", { type: "sessions.changed", sessions: [summary(detail)], removed: [] });
   }
 
-  /** The requests that wait, whenever that list changed (stream.md §6). */
+  /** The requests that wait, whatever for, or that failed (start.ts), whenever that list changed (stream.md §6). */
   requestsChanged(): void {
     this.topic("sessions", { type: "sessions.changed", sessions: [], removed: [], requests: waitingRequests(this.state()) });
   }
@@ -239,13 +240,18 @@ export class Viewers {
     for (const c of this.conns) c.ws.close(code, reason);
   }
 
+  /** The network is gone: every socket breaks without a word. */
+  dropAll(): void {
+    for (const c of this.conns) c.ws.terminate();
+  }
+
   /** Signs out a web session: its sockets close with 4401. */
   closeSession(webSessionId: string): void {
     for (const c of this.conns) if (c.webSessionId === webSessionId) c.ws.close(4401, "unauthorized");
   }
 }
 
-const waitingRequests = (st: State) => [...st.requests.values()].filter((r) => r.pausedReason !== null);
+const waitingRequests = (st: State) => [...st.requests.values()].filter((r) => r.pausedReason !== null || r.state === "failed");
 
 const DETAIL_ONLY = ["queue", "permissions", "elicitations", "currentTurn", "agentModes", "availableCommands", "configOptions", "trust"];
 

@@ -31,7 +31,7 @@ export function isApiError(e: unknown, ...codes: string[]): e is ApiError {
 
 /** Network failures surface as `unavailable` (retryable). */
 export function networkError(cause: unknown): ApiError {
-  const err = new ApiError(0, { code: "unavailable", message: "Network error: the router could not be reached", retryable: true });
+  const err = new ApiError(0, { code: "unavailable", message: "Network error: the hub could not be reached", retryable: true });
   (err as { cause?: unknown }).cause = cause;
   return err;
 }
@@ -80,7 +80,10 @@ function fallbackCode(status: number): ErrorCode {
   }
 }
 
-/** Short human text for an error code; the router's `message` stays available for details. */
+/**
+ * An error in the words of the app (state/words.ts has the names of things); a code this page does not know shows the
+ * hub's own message, never the code.
+ */
 export function describeError(e: unknown): string {
   if (!(e instanceof ApiError) && !(e instanceof Error) && e && typeof e === "object" && typeof (e as { code?: unknown }).code === "string") {
     // A bare ErrorBody (machine lastError, turn error, session.error data).
@@ -90,39 +93,39 @@ export function describeError(e: unknown): string {
   const d = e.details as Record<string, unknown>;
   switch (e.code) {
     case "unavailable":
-      return e.status === 0 ? "Can't reach your router. Check the connection." : "The router is busy. Try again shortly.";
+      return e.status === 0 ? "Your hub did not answer. Check the connection." : "Your hub is busy. Try again in a moment.";
     case "unauthorized":
       return "You are signed out.";
     case "step_up_required":
-      return "Confirm with your passkey to continue.";
+      return "Confirm it is you to go on.";
     case "protected_path":
-      return `“${String(d.path ?? "")}” is protected (hooks, settings, git config). Changing it needs a passkey confirmation.`;
+      return `“${String(d.path ?? "")}” is protected (hooks, settings, git config). Confirm it is you to change it.`;
     case "never_synced_path":
-      return `“${String(d.path ?? "")}” is on the never-synced list (secrets stay on their device).`;
+      return `“${String(d.path ?? "")}” never syncs: secrets stay on their machine.`;
     case "locked":
-      return "Another app holds a lock on this file.";
+      return "Another app is using this file.";
     case "queue_full":
-      return `The prompt queue is full (${String(d.limit ?? "")} prompts).`;
+      return `The queue is full (${String(d.limit ?? "")} messages).`;
     case "open_in_terminal":
-      return "This session is open in a terminal on your laptop. Type there, or close the terminal.";
+      return "This session is open in a terminal on your computer. Type there, or close the terminal.";
     case "laptop_not_present":
-      return "Your laptop is not awake and online.";
+      return "Your computer is not awake and online.";
     case "state_unavailable":
-      return "This session's state is only on your laptop, which is offline.";
+      return "The newest part of this session is still on your computer, which is offline.";
     case "machine_busy":
-      return "The cloud machine is running turns.";
+      return "Sessions are working on this server.";
     case "machine_not_configured":
-      return "No cloud machine is set up.";
+      return "No server is set up.";
     case "machine_always_on":
-      return "Your own machine is always on; start and stop do not apply.";
+      return "This server is always on. Lunafold does not start or stop it.";
     case "too_large":
       return `Too large (limit ${String(d.limit ?? "")}).`;
     case "zip_too_large":
       return `This folder is too large to zip (${String(d.limitName ?? "")} ${String(d.limit ?? "")}).`;
     case "upload_budget_exceeded":
-      return "Today's web upload budget is used up.";
+      return "Today's limit for uploads from browsers is used up.";
     case "insufficient_storage":
-      return "Storage budget reached: uploads from the web are paused.";
+      return "Your storage limit is reached, so new files from here are refused.";
     case "rate_limited":
       return "Too many attempts. Wait a moment.";
     case "already_resolved":
@@ -134,16 +137,18 @@ export function describeError(e: unknown): string {
     case "code_invalid":
       return "The code is wrong, used or expired.";
     case "platform_quota_exceeded":
-      return "Today's Cloudflare quota is used up. It resets at midnight UTC.";
+      return "Today's Cloudflare quota is used up. It starts again at midnight UTC.";
     case "invalid_state":
-      return "Not possible in the current state.";
+      return "Not possible right now.";
     case "case_conflict":
       return `A file with the same name in different case exists: ${String(d.existingPath ?? "")}`;
     case "parent_not_dir":
       return `“${String(d.blockingPath ?? "")}” is a file, not a folder.`;
     case "mass_delete_guard":
-      return "Held for confirmation: this would delete or change many files.";
+      return "Held until you decide on Home: this would delete or change many files.";
+    case "internal":
+      return "Something went wrong at your hub. Try again in a moment.";
     default:
-      return e.message || e.code;
+      return e.message || "Something went wrong.";
   }
 }

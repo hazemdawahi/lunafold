@@ -3,9 +3,10 @@ import type { CommitResult, DeletedItem, DeploymentStatus, Entry, RestoreRequest
 import { completeStepUp } from "../src/auth/stepUp.ts";
 import { serverClock } from "../src/lib/clock.ts";
 import { app } from "../src/state/app.ts";
-import { restoreDeleted } from "../src/ui/files/DeletedScreen.tsx";
+import { restoreDeleted, restoreVersion } from "../src/files/versions.ts";
 import { restoredText, stillListedText } from "../src/ui/files/restored.ts";
-import { FakeFilesRouter, json } from "./helpers/fakeRouter.ts";
+import { apiError, FakeFilesRouter, json } from "./helpers/fakeRouter.ts";
+import { flush } from "./helpers/timers.ts";
 
 // Restore says what came back, from the router's answer (files-api.md §8.4, §8.5; state.md §7.3).
 
@@ -59,5 +60,48 @@ describe("restoreDeleted", () => {
     const [first, second] = router.of("POST", "/restore").map((r) => r.body as RestoreRequest);
     expect(first).toMatchObject({ path: "drafts", seq: 39, base: { absent: true }, recursive: true });
     expect(second).toMatchObject({ path: "notes/ideas.md", seq: 11, base: { absent: true }, recursive: false });
+  });
+});
+
+describe("restoreVersion", () => {
+  let router: FakeFilesRouter;
+  beforeEach(() => {
+    router = new FakeFilesRouter().install();
+    app.set({ toasts: [], status: { spaces: [{ spaceId: NS, caseInsensitive: true }] } as unknown as DeploymentStatus });
+  });
+  afterEach(() => app.set({ toasts: [], status: null }));
+  const asked = () => router.of("POST", "/restore").map((r) => r.body as RestoreRequest);
+  const version = { seq: 41, committedAt: Date.now() - 60_000 };
+
+  it("makes a version the current one without a question, and one tap on the toast puts the file back", async () => {
+    // The restore is commit 51: the file as it was before it is the one of commit 50.
+    router.intercept = (r) => (r.path.endsWith("/restore") ? json(200, answer(put("docs/plan.md"))) : null);
+    expect(await restoreVersion(NS, "docs/plan.md", version)).toBe(true);
+    expect(asked()).toEqual([expect.objectContaining({ path: "docs/plan.md", seq: 41 })]);
+    // What stood there stays in the versions: no `base`, and nothing below the path.
+    expect(asked()[0]).not.toHaveProperty("recursive");
+    const toast = app.get().toasts.at(-1)!;
+    expect(toast).toMatchObject({ kind: "success", action: { label: "Undo" } });
+    expect(toast.text).toMatch(/^Restored the version of .+\.$/);
+    toast.action!.run();
+    await flush();
+    expect(asked().at(-1)).toMatchObject({ path: "docs/plan.md", seq: 50 });
+  });
+
+  it("says that there is nothing to do when the file already is that version, with no way back to offer", async () => {
+    router.intercept = (r) => (r.path.endsWith("/restore") ? json(200, answer()) : null);
+    expect(await restoreVersion(NS, "docs/plan.md", version)).toBe(false);
+    expect(app.get().toasts.at(-1)).toMatchObject({ text: "Nothing to restore: the file already is this version." });
+    expect(app.get().toasts.at(-1)?.action).toBeUndefined();
+  });
+
+  it("says why when the way back fails", async () => {
+    router.intercept = (r) => (r.path.endsWith("/restore") ? json(200, answer(put("docs/plan.md"))) : null);
+    await restoreVersion(NS, "docs/plan.md", version);
+    router.intercept = (r) => (r.path.endsWith("/restore") ? apiError(422, "invalid_request") : null);
+    app.get().toasts.at(-1)!.action!.run();
+    await flush();
+    await flush();
+    expect(app.get().toasts.at(-1)?.text).toMatch(/^Not undone\. /);
   });
 });

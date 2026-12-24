@@ -1,5 +1,6 @@
-import { D } from "../contract.ts";
-import { extOf } from "./paths.ts";
+import { D, type Entry } from "../contract.ts";
+import { isMarkdownPath } from "../state/docLinks.ts";
+import { baseName, extOf } from "./paths.ts";
 
 // The extension table of files-api.md §9.1, plus how the page previews each kind.
 
@@ -42,10 +43,42 @@ export function fileKind(name: string): FileKind {
   return { preview: "none", mime: "application/octet-stream", inline: false, openInApp: false };
 }
 
+const CODE = new Set("json yaml yml toml ini xml html htm css js mjs ts tsx jsx py go rs java c h cpp sh rb php sql".split(" "));
+
+/** Whether a file is code: it is read with its line numbers and does not wrap. */
+export function isCode(path: string): boolean {
+  return CODE.has(extOf(baseName(path)));
+}
+
+export type ContentKind = "code" | "text" | "document" | "picture" | "sheet";
+
+/** What stands in for a file's contents while they are on their way, by what its name says they are. */
+export function contentKind(path: string): ContentKind {
+  if (isMarkdownPath(path)) return "document";
+  switch (fileKind(baseName(path)).preview) {
+    case "image":
+    case "svg":
+    case "pdf":
+    case "video":
+      return "picture";
+    case "sheet":
+      return "sheet";
+    default:
+      return isCode(path) ? "code" : "text";
+  }
+}
+
 /** Unknown types small enough for the editor are sniffed as text (valid UTF-8, no NUL). */
 export function maybeText(name: string, size: number): boolean {
   const k = fileKind(name);
   return k.preview === "text" || (k.preview === "none" && k.mime === "application/octet-stream" && size <= D.editorMaxBytes);
+}
+
+/** Whether the editor opens a file: text, and not too much of it (files-api.md §11.2). */
+export function isEditable(e: Pick<Entry, "kind" | "path" | "size"> | null): boolean {
+  if (!e || e.kind !== "file" || e.size > D.editorMaxBytes) return false;
+  const name = baseName(e.path);
+  return fileKind(name).preview === "text" || maybeText(name, e.size);
 }
 
 /** Chunk count of a file under the one chunking profile (state.md §2.3). */

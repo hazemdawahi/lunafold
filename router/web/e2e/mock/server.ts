@@ -3,16 +3,23 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { extname, join, resolve, sep } from "node:path";
 import { OWNER_YES_MODES } from "../../src/contract.ts";
 import { authRoutes, COOKIE, createWebSession, reqSession } from "./auth.ts";
-import { stopTimers } from "./clock.ts";
+import { later, stopTimers } from "./clock.ts";
 import { seedDemo } from "./demo.ts";
 import { filesRoutes, remoteWrite } from "./files.ts";
-import { projectsRoutes } from "./projects.ts";
-import { emitEvent, forgetSession, sessionChanged, sessionsRoutes, setFolderCommands } from "./sessions.ts";
+import { SCENES, secondAgent, setScene, type Scene } from "./home.ts";
+import { longSession, streamReply } from "./long.ts";
+import { delayOf, isOffline, setDelay, setOffline } from "./net.ts";
+import { MOMENTS, setPicture, type Moment } from "./picture.ts";
+import { projectsRoutes, setProjects } from "./projects.ts";
 import { pushRoutes } from "./push.ts";
+import { emitEvent, forgetSession, sessionChanged, sessionsRoutes, setFolderCommands } from "./sessions.ts";
+import { failStarts, holdStarts, offerModels, setLateFirst, setStartsAgain } from "./start.ts";
 import { createState, TEST_CREDENTIAL_ID, type Failure, type State } from "./state.ts";
-import { statusRoutes } from "./status.ts";
+import { currentStatus, statusRoutes } from "./status.ts";
+import { devicesOf } from "./story.ts";
 import { errorBody, HttpError, readBody, send, ulid, type ApiReq, type Out } from "./util.ts";
 import { Viewers } from "./viewer.ts";
+import { warningSamples } from "./warnings.ts";
 
 // The mock router the Playwright tests run against: the built page from dist/ with its _headers, the /v1 API and the
 // viewer WebSocket built from contracts/examples, and /__mock/* control routes for the tests. Listens on 127.0.0.1 only.
@@ -33,6 +40,7 @@ const TYPES: Record<string, string> = {
   ".png": "image/png",
   ".svg": "image/svg+xml",
   ".ico": "image/x-icon",
+  ".webp": "image/webp",
   ".woff2": "font/woff2",
   ".txt": "text/plain; charset=utf-8",
 };
@@ -112,6 +120,8 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     }
     const r: ApiReq = { method, path: url.pathname, query: url.searchParams, headers: req.headers, body, raw, cookie: req.headers.cookie ?? null };
     state.log.push({ method, path: r.path, query: url.search, csrf: (req.headers["lunafold-request"] as string | undefined) ?? null, body: body ?? (raw.length ? { bytes: raw.length } : null) });
+    await slow(method, r.path);
+    if (isOffline(state)) return void req.socket.destroy();
     const injected = takeFailure(method, r.path);
     if (injected) throw new HttpError(injected.status, injected.code, injected.code, injected.details, injected.retryAfterMs);
     if (r.path === "/v1/health") return send(res, { status: 200, body: { ok: true } }, base);
@@ -135,6 +145,21 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     const headers: Record<string, string> = e.retryAfterMs !== undefined ? { "Retry-After": String(Math.ceil(e.retryAfterMs / 1000)) } : {};
     send(res, { status: e.status, body: errorBody(e), headers }, base);
   }
+}
+
+/** Waits as long as a test asked for this answer (net.ts). A reset ends every wait, and its answer never comes. */
+function slow(method: string, path: string): Promise<void> | void {
+  const ms = delayOf(state, method, path);
+  if (ms > 0) return new Promise((resolve) => later(ms, resolve));
+}
+
+/** Tells every open page what is there now, after a control took the place of the sessions `gone`. */
+function tellAll(gone: string[] = []): void {
+  for (const { spaceId } of state.spaces) viewers.projectsChanged(spaceId);
+  if (gone.length > 0) viewers.sessionsRemoved(gone);
+  for (const s of state.sessions.values()) viewers.sessionChanged(s);
+  viewers.requestsChanged();
+  viewers.statusChanged(currentStatus(state));
 }
 
 /** Test controls: reset the state, sign in, inject failures, push events. */
@@ -164,7 +189,7 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
     case "/__mock/owner-yes":
       // The owner's yes, as if he had given it before the test (auth.md §4.5), and a kind of device that refused it since.
       state.status.ownerYes = { at: Date.now(), modes: { claude: [...OWNER_YES_MODES] }, ...(body.refusedBy ? { refusedBy: state.devices.filter((d) => d.kind === body.refusedBy).map((d) => d.deviceId) } : {}) };
-      viewers.statusChanged(state.status);
+      viewers.statusChanged(currentStatus(state));
       return reply(null);
     case "/__mock/older-passkey":
       // A passkey made before the one this browser signs in with: the router asks it for the yes.
@@ -206,8 +231,13 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
       const d = state.devices.find((x) => x.kind === String(body.kind ?? "laptop"));
       if (!d) return send(res, { status: 404, body: { error: "no device" } }, {});
       Object.assign(d, (body.patch ?? {}) as object);
+      viewers.statusChanged(currentStatus(state));
       return reply(d);
     }
+    case "/__mock/machine":
+      Object.assign(state.status.machine, body);
+      viewers.statusChanged(currentStatus(state));
+      return reply(null);
     case "/__mock/push":
       // What the router would know by itself: the last ring, other browsers, how a test push ends (mock/push.ts).
       return reply(Object.assign(state.push, body));
@@ -233,6 +263,83 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
         retryAfterMs: typeof body.retryAfterMs === "number" ? body.retryAfterMs : undefined,
       });
       return reply(null);
+    case "/__mock/home": {
+      const scene = String(body.scene ?? "busy") as Scene;
+      if (!SCENES.includes(scene)) return send(res, { status: 422, body: { error: "unknown scene" } }, {});
+      const before = [...state.sessions.keys()];
+      setScene(state, scene, (ns, path, text) => remoteWrite(state, ns, path, text, viewers));
+      setProjects(state);
+      tellAll(before.filter((id) => !state.sessions.has(id)));
+      return reply(null);
+    }
+    case "/__mock/picture": {
+      // The sample workspace of the public pictures, at one of its moments.
+      const moment = String(body.moment ?? "work") as Moment;
+      if (!MOMENTS.includes(moment)) return send(res, { status: 422, body: { error: "unknown moment" } }, {});
+      const before = [...state.sessions.keys()];
+      setPicture(state, (ns, path, text) => remoteWrite(state, ns, path, text, viewers), moment);
+      setProjects(state);
+      tellAll(before.filter((id) => !state.sessions.has(id)));
+      return reply(null);
+    }
+    case "/__mock/agents":
+      secondAgent(state, body.second !== false);
+      tellAll();
+      return reply(null);
+    case "/__mock/models":
+      offerModels(state, body.on !== false);
+      tellAll();
+      return reply(null);
+    case "/__mock/hold-starts":
+      holdStarts(state, body.on === false ? false : typeof body.reason === "string" ? body.reason : null);
+      return reply(null);
+    case "/__mock/fail-starts":
+      failStarts(state, typeof body.why === "string" && body.why);
+      return reply(null);
+    case "/__mock/late-first":
+      setLateFirst(state, Number(body.ms ?? 0));
+      return reply(null);
+    case "/__mock/starts-again":
+      setStartsAgain(state, Number(body.ms ?? 0));
+      return reply(null);
+    case "/__mock/projects":
+      setProjects(state, Array.isArray(body.projects) ? (body.projects as never) : undefined);
+      tellAll();
+      return reply(state.projects);
+    case "/__mock/warnings": {
+      // One of each code, or of the codes asked for: `[]` takes them all away.
+      const { home, server: own } = devicesOf(state);
+      const all = warningSamples({ spaceId: state.status.spaces[0]!.spaceId, sessionId: [...state.sessions.keys()][0] ?? "", computerId: home.deviceId, serverId: own.deviceId, now: Date.now() });
+      const codes = Array.isArray(body.codes) ? (body.codes as string[]) : Object.keys(all);
+      state.status.warnings = codes.map((c) => all[c as keyof typeof all]).filter(Boolean);
+      viewers.statusChanged(currentStatus(state));
+      return reply(state.status.warnings);
+    }
+    case "/__mock/delay":
+      setDelay(state, { ms: Number(body.ms ?? 0), ...(body.method ? { method: String(body.method) } : {}), ...(body.path ? { path: String(body.path) } : {}) });
+      return reply(null);
+    case "/__mock/offline":
+      setOffline(state, body.on !== false);
+      if (isOffline(state)) viewers.dropAll();
+      return reply(null);
+    case "/__mock/long": {
+      const sessionId = longSession(state, Math.min(20_000, Math.max(40, Number(body.events ?? 5000))));
+      viewers.sessionChanged(state.sessions.get(sessionId)!);
+      return reply({ sessionId });
+    }
+    case "/__mock/stream": {
+      const id = String(body.sessionId);
+      const s = state.sessions.get(id);
+      if (!s) return send(res, { status: 404, body: { error: "no session" } }, {});
+      const on = state;
+      const to = {
+        emit: (type: string, eventKey: string, data: Record<string, unknown>) => void emitEvent(on, viewers, id, type, eventKey, data),
+        live: (events: unknown[]) => viewers.sessionEphemeral(id, on.events.get(id)?.at(-1)?.seq ?? 0, events),
+        change: (patch: Record<string, unknown>) => sessionChanged(on, viewers, s, patch as never),
+      };
+      streamReply(state, id, String(body.text ?? ""), to, Number(body.everyMs ?? 40));
+      return reply(null);
+    }
     default:
       return send(res, { status: 404, body: { error: "unknown control" } }, {});
   }
@@ -251,13 +358,22 @@ const server = createServer((req, res) => {
     res.writeHead(405, SECURITY).end();
     return;
   }
-  serveStatic(req, res, url.pathname);
+  void done(
+    (async () => {
+      await slow("GET", url.pathname);
+      if (isOffline(state)) return void req.socket.destroy();
+      // Something else answers in the hub's place, such as the sign-in page of a hotel's network.
+      const other = takeFailure("GET", url.pathname);
+      if (other) return void res.writeHead(other.status, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><title>${other.code}</title><h1>${other.code}</h1>`);
+      serveStatic(req, res, url.pathname);
+    })(),
+  );
 });
 
 server.on("upgrade", (req, socket, head) => {
   const url = new URL(req.url ?? "/", "http://localhost");
-  if (url.pathname !== "/v1/ws/view") return socket.destroy();
-  viewers.upgrade(req, socket, head);
+  if (url.pathname !== "/v1/ws/view" || isOffline(state)) return socket.destroy();
+  void Promise.resolve(slow("GET", url.pathname)).then(() => (isOffline(state) ? socket.destroy() : viewers.upgrade(req, socket, head)));
 });
 
 server.listen(PORT, "127.0.0.1", () => console.log(`mock router on http://127.0.0.1:${PORT}`));

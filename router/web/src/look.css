@@ -1,0 +1,366 @@
+/* What the evening look adds to the tokens of index.css (contracts/DECISIONS.md D-411): the thin light at the top of the
+   calm ground, the panels on it, the big line with its moon, the bar that says what a session runs with, and gold for the
+   one that is chosen. A part that draws with these imports this file (ui/shared/Ground.tsx, Bar.tsx, Pick.tsx). The
+   pictures of the moon are ours; the serif is Instrument Serif under the SIL Open Font License (public/fonts). */
+
+@reference "./index.css";
+
+@font-face {
+  font-family: "Instrument Serif";
+  src: url("/fonts/InstrumentSerif-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+/* The system's serif at the widths and the heights of ours, measured on the app's own lines: nothing jumps when ours
+   arrives. Its name does not begin with "Serif": a build writes it without quotes, and Chromium takes no family then
+   whose first word is a generic one. */
+@font-face {
+  font-family: "Wait Serif";
+  src: local("Times New Roman"), local("Times");
+  size-adjust: 81.6%;
+  ascent-override: 121.3%;
+  descent-override: 38%;
+  line-gap-override: 0%;
+}
+
+:root {
+  /* For the one big line beside the moon, and nowhere else. */
+  --font-serif: "Instrument Serif", "Wait Serif", "Iowan Old Style", Georgia, serif;
+  --radius-panel: 1.625rem;
+
+  /* Dense enough to read on: nothing behind a panel is blurred. */
+  --panel: rgb(255 255 255 / 0.84);
+  --bar: rgb(255 255 255 / 0.7);
+  /* The one panel that asks something, a line on it, and the box of a command in it. */
+  --ask: #ddd1f7;
+  --ask-line: rgb(72 44 150 / 0.16);
+  --ask-deep: rgb(255 255 255 / 0.6);
+  --bubble: #ddd1f6;
+  /* A stand-in for what is on its way. */
+  --bone: rgb(88 62 140 / 0.13);
+  --edge: inset 0 0 0 1px rgb(120 88 160 / 0.13), inset 0 1px 0 rgb(255 255 255 / 0.9);
+  --lift: 0 14px 40px rgb(84 58 140 / 0.1);
+  --pop: 0 24px 60px rgb(60 36 104 / 0.24);
+
+  /* Gold: this one is on. As a line on white it is deeper, to be seen; its end is lighter. */
+  --gold: #f2c14e;
+  --gold-ink: #17102b;
+  --gold-line: #b57900;
+  --gold-tip: #eeb02c;
+  /* A value that has just changed: in the light theme a marker stands behind the word. */
+  --changed: #1d1533;
+  --changed-behind: #fbdf97;
+
+  /* The moon and the light around it, and the thin light at the top edge of the ground. */
+  --moon: url("./look/moon-light.webp");
+  --halo: rgb(255 250 238 / 0.7);
+  --halo-far: rgb(255 244 232 / 0.4);
+  --light-near: rgb(255 196 160 / 0.5);
+  --light-far: rgb(190 164 246 / 0.26);
+
+  @variant dark {
+    --panel: rgb(24 16 52 / 0.84);
+    --bar: rgb(255 255 255 / 0.075);
+    --ask: #3e2b89;
+    --ask-line: rgb(236 230 255 / 0.16);
+    --ask-deep: rgb(11 8 24 / 0.22);
+    --bubble: #3a2a7c;
+    --bone: rgb(236 230 255 / 0.13);
+    --edge: inset 0 0 0 1px rgb(236 230 255 / 0.11), inset 0 1px 0 rgb(236 230 255 / 0.17);
+    --lift: 0 14px 40px rgb(5 2 14 / 0.28);
+    --pop: 0 24px 60px rgb(4 2 12 / 0.66);
+    --gold-line: #f2c14e;
+    --gold-tip: #ffe2a0;
+    --changed: #f2c14e;
+    --changed-behind: transparent;
+    --moon: url("./look/moon-dark.webp");
+    --halo: rgb(236 160 150 / 0.52);
+    --halo-far: rgb(214 120 160 / 0.2);
+    --light-near: rgb(197 133 123 / 0.6);
+    --light-far: rgb(90 52 140 / 0.42);
+  }
+}
+
+/* The thin light at the top edge of the ground. Beside a sidebar it stands over the middle of the page: `--light-x` says
+   where that is (index.css). */
+.lf-light {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 86px;
+  pointer-events: none;
+  background:
+    radial-gradient(56% 26px at var(--light-x, 50%) 0, var(--light-near), color-mix(in srgb, var(--light-near) 45%, transparent) 38%, color-mix(in srgb, var(--light-near) 12%, transparent) 70%, transparent),
+    radial-gradient(88% 100% at var(--light-x, 50%) 0, var(--light-far), color-mix(in srgb, var(--light-far) 46%, transparent) 36%, color-mix(in srgb, var(--light-far) 13%, transparent) 68%, transparent);
+}
+
+/* The one big line, and the moon at its end, a little behind the panel under them. Both know how much room the moon takes:
+   whatever the line says, it ends before that, on a second line where it has to. */
+.lf-line,
+.lf-moon {
+  --size: 92px;
+  --end: 6px;
+}
+.lf-line {
+  position: relative;
+  z-index: 1;
+  max-width: min(8.6em, 100% - var(--size) - var(--end));
+  padding-left: 4px;
+  font: 400 2.75rem / 1 var(--font-serif);
+  letter-spacing: -0.014em;
+  text-wrap: balance;
+}
+.lf-moon {
+  position: absolute;
+  top: -1px;
+  right: var(--end);
+  width: var(--size);
+  height: var(--size);
+  pointer-events: none;
+}
+.lf-moon::before {
+  position: absolute;
+  inset: -150%;
+  content: "";
+  background: radial-gradient(
+    closest-side,
+    var(--halo) 24%,
+    color-mix(in srgb, var(--halo) 46%, transparent) 31%,
+    var(--halo-far) 41%,
+    color-mix(in srgb, var(--halo-far) 42%, transparent) 58%,
+    color-mix(in srgb, var(--halo-far) 12%, transparent) 78%,
+    transparent
+  );
+}
+.lf-moon::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background: var(--moon) center / 100% 100% no-repeat;
+}
+@media (width >= 48rem) {
+  .lf-line,
+  .lf-moon {
+    --size: 148px;
+    --end: 18px;
+  }
+  .lf-line {
+    padding-left: 0;
+    font-size: 4.5rem;
+  }
+  .lf-moon {
+    top: -2px;
+  }
+}
+@media (width >= 48rem) and (height <= 640px) {
+  .lf-line,
+  .lf-moon {
+    --size: 104px;
+  }
+  .lf-line {
+    font-size: 3.25rem;
+  }
+}
+/* A tablet with its sidebar open leaves the page the width of a large phone. */
+@media (width >= 48rem) {
+  @container page (width < 38rem) {
+    .lf-line,
+    .lf-moon {
+      --size: 104px;
+    }
+    .lf-line {
+      font-size: 3.25rem;
+    }
+  }
+}
+/* Under the width of the smallest iPhone the question of New session would need a third line. */
+@media (width < 375px) {
+  .lf-line,
+  .lf-moon {
+    --size: 60px;
+    --end: 2px;
+  }
+  .lf-line {
+    font-size: 2.5rem;
+  }
+}
+
+/* The bar (ui/shared/Bar.tsx): fields beside each other with a thin line between them. The four of New session are equal
+   parts, two by two where the page is narrow. At the top of a session each field is as wide as its value and a part of the
+   free room: a short name leaves its room to a long one. */
+.lf-bar {
+  position: relative;
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  border-radius: 1rem;
+  background: var(--bar);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.lf-bar > * {
+  position: relative;
+  min-width: 0;
+}
+.lf-bar > * + *::before {
+  position: absolute;
+  top: 11px;
+  bottom: 11px;
+  left: 0;
+  width: 1px;
+  content: "";
+  background: var(--border);
+}
+.lf-bar[data-fit] {
+  grid-auto-columns: auto;
+}
+/* A page as narrow as a phone's: on a phone, and beside the open sidebar of a tablet. */
+@container page (width < 40rem) {
+  .lf-bar[data-square] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-flow: row;
+  }
+  .lf-bar[data-square] > :nth-child(odd)::before {
+    content: none;
+  }
+  /* The line between the two rows, at the top edge of the second one. */
+  .lf-bar[data-square]::after {
+    position: absolute;
+    top: 0;
+    right: 14px;
+    left: 14px;
+    grid-row: 2;
+    height: 1px;
+    content: "";
+    background: var(--border);
+  }
+  /* Three in a row at the top of a project share the room as those of a session do. */
+  .lf-bar[data-slot="choices"] {
+    grid-auto-columns: auto;
+  }
+  .lf-bar[data-slot="choices"] > * {
+    padding-left: 12px;
+  }
+  /* It is narrow for a name: that may go up to the arrow. */
+  .lf-bar:is([data-square], [data-slot="choices"]) > [data-slot="field-button"] {
+    padding-right: 28px;
+  }
+}
+/* The narrowest phones. */
+@container page (width < 22rem) {
+  .lf-bar[data-slot] > * {
+    padding-left: 11px;
+  }
+  .lf-bar[data-slot] > [data-slot="field-button"] {
+    padding-right: 26px;
+  }
+}
+
+/* The value of a field. A name that is longer than its room takes a second line: it always stands whole. One that has just
+   changed moves: the old word goes up, the new one comes from below and is gold for some seconds. */
+.lf-value {
+  display: grid;
+  min-width: 0;
+}
+.lf-value > * {
+  display: -webkit-box;
+  overflow: hidden;
+  grid-area: 1 / 1;
+  min-width: 0;
+  max-width: 100%;
+  justify-self: start;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  transition:
+    color 800ms linear,
+    background-color 800ms linear;
+}
+.lf-value > [data-new] {
+  max-width: calc(100% + 10px);
+  margin: 0 -5px;
+  padding: 0 5px;
+  border-radius: 6px;
+  color: var(--changed);
+  background: var(--changed-behind);
+  animation: lf-value-comes var(--motion-enter) var(--ease-out-soft);
+}
+.lf-value > [data-gone] {
+  animation: lf-value-goes var(--motion-enter) var(--ease-out-soft) forwards;
+}
+@keyframes lf-value-comes {
+  from {
+    opacity: 0;
+    translate: 0 70%;
+  }
+}
+@keyframes lf-value-goes {
+  to {
+    opacity: 0;
+    translate: 0 -70%;
+  }
+}
+
+/* The room of New session (ui/sessions/StartRoom.tsx) and its stand-in, which shows until the room's code is there
+   (NewSessionWaiting.tsx): both come in the same way. The room that takes the stand-in's place says how long ago that
+   one came (--lf-since, a time before now), and its way in goes on from there: nothing comes in twice. Only opacity and
+   a translation move. */
+.lf-room {
+  animation: lf-room-in var(--motion-fast) linear var(--lf-since, 0ms);
+}
+@keyframes lf-room-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* What stands in the room comes up a little once its ground is there: its words and the ones of the page under it are never
+   read in each other. The moon comes with the ground, at the place Home has it: from there it does not move. */
+.lf-rise,
+.lf-room [data-slot="moon-line"] > h1 {
+  animation: lf-rise var(--motion-sheet-in) var(--ease-out-soft) calc(var(--motion-press) + var(--lf-since, 0ms)) backwards;
+}
+@keyframes lf-rise {
+  from {
+    opacity: 0;
+    translate: 0 12px;
+  }
+}
+
+/* A value of the bar that is on its way breathes and shows itself a moment late (index.css `breathe`), and goes on so. */
+.lf-room [aria-busy] [data-slot="skeleton"] {
+  animation:
+    lf-breathe 1.4s ease-in-out var(--lf-since, 0ms) infinite alternate,
+    lf-appear var(--motion-base) var(--ease-out-soft) calc(var(--motion-fast) + var(--lf-since, 0ms)) backwards;
+}
+
+/* The words of a new session: what has gone past an edge of the field fades there. With the keyboard of a phone open the
+   field ends where Start stays in view over the keys, under all that stands over the words. On most phones it is never
+   higher than that, so that the keyboard changes nothing. */
+.lf-words {
+  max-height: 40dvh;
+  mask-image: linear-gradient(transparent, #000 10px, #000 calc(100% - 10px), transparent);
+}
+@media (width < 48rem) {
+  .lf-words {
+    max-height: min(40dvh, 15.5rem);
+  }
+}
+html[data-keyboard="open"] .lf-words {
+  max-height: max(3.5rem, calc(var(--app-height, 100dvh) - 16.25rem - var(--over-words, 0rem)));
+}
+.lf-room form:has(.attached) {
+  --over-words: 5.75rem;
+}
+.lf-room form:has([data-slot="machine-note"]) {
+  --over-words: 6.75rem;
+}
+
+/* With the keyboard of a phone open, or on its side, there is room for the form alone: the big line and the moon go. */
+html[data-keyboard="open"] .lf-room [data-slot="moon-line"] {
+  display: none;
+}
+@media (height <= 480px) {
+  .lf-room [data-slot="moon-line"] {
+    display: none;
+  }
+}

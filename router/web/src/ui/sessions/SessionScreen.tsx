@@ -1,342 +1,382 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Cloud, Ellipsis, Laptop } from "lucide-react";
-import { MODE_NOT_CHANGED_TITLE, type ElicitationRequestedData, type PermissionRequestedData, type SessionDetail, type SessionSummary, type TrustCard } from "../../contract.ts";
-import { sessionsApi } from "../../api/routes.ts";
-import { LinkResolver } from "../../render/Markdown.tsx";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { D, MODE_NOT_CHANGED_TITLE, type AgentKind, type ElicitationRequestedData, type PermissionRequestedData, type SessionDetail, type SessionSummary } from "../../contract.ts";
+import { filesApi } from "../../api/routes.ts";
+import { baseName, extOf } from "../../files/paths.ts";
+import { preloadColours } from "../../render/colours.tsx";
+import { LinkResolver, PictureResolver } from "../../render/Markdown.tsx";
 import { RemoteText } from "../../render/remoteText.tsx";
-import { app } from "../../state/app.ts";
+import { app, hubAway } from "../../state/app.ts";
 import type { ViewBlock } from "../../state/chatView.ts";
 import { docParam, docRefOf } from "../../state/docLinks.ts";
-import { openSession } from "../../state/sessionDeps.ts";
-import { canRetry, errorText, movesAtTurnEnd, newKeyCommand, pausedText, sessionTitle } from "../../state/sessions.ts";
+import { machineOf, useMachines } from "../../state/machines.ts";
+import { startingOn } from "../../state/moves.ts";
+import { asItRuns, nowOf, planOf, sessionNow, type NowWords } from "../../state/openSession.ts";
+import { arrange, boxOf, dropOutgoing, useOutgoing } from "../../state/outbox.ts";
+import { leavingPassage, passagesOf, type Passage as PassageData } from "../../state/passages.ts";
+import { isTurnRunning, useStopping } from "../../state/sessionActions.ts";
+import { closeSession, openSession } from "../../state/sessionDeps.ts";
 import { useStore } from "../../state/store.ts";
-import { trustText, trustTitle } from "../../state/trustCard.ts";
-import { workingNow } from "../../state/working.ts";
-import { useSpaces } from "../hooks.ts";
-import { ActionButton, Spinner } from "../kit.tsx";
+import { usePlacedWarnings } from "../../state/warnings.ts";
+import { beginWords, WAIT } from "../../state/words.ts";
+import { workingNow, type Working } from "../../state/working.ts";
+import { useFocusKept } from "../focus.ts";
+import { useNow, useSlow, useSpaces } from "../hooks.ts";
+import { slideEnd } from "../motion.ts";
 import { href } from "../router.ts";
-import { HEADER_ICON, ScreenHeader } from "../shell/ScreenHeader.tsx";
-import { ChatBlock } from "./ChatBlock.tsx";
-import { Composer, QueueList } from "./Composer.tsx";
-import { ElicitationCard } from "./ElicitationCard.tsx";
-import { ModePicker } from "./ModePicker.tsx";
-import { PermissionCard } from "./PermissionCard.tsx";
-import { cancelTurn, isTurnRunning, retrySession, SessionMenu, switchNow, switchToLaptop } from "./SessionActions.tsx";
-import { SessionChip } from "./SessionChip.tsx";
-import { TrustButton } from "./TrustButton.tsx";
-import { WorkingLine } from "./WorkingLine.tsx";
-import { Button, buttonVariants } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { Button } from "../kit.tsx";
+import { SlowLine } from "../shared/Lines.tsx";
+import { SkeletonChat } from "../shared/Skeletons.tsx";
+import { part } from "../shell/part.tsx";
+import { useDropTarget } from "./Attach.tsx";
+import { BoxBanner } from "./BoxBanner.tsx";
+import { ElicitationCard, PermissionCard, preloadCards, TrustQuestion } from "./cards.tsx";
+import { Passage, speaksIn } from "./ChatBlock.tsx";
+import { ChatScroll, type ChatScrollControl } from "./ChatScroll.tsx";
+import { Composer } from "./Composer.tsx";
+import { Here, type HereValue } from "./context.ts";
+import { QueueRows } from "./Queue.tsx";
+import { SessionHeader } from "./SessionHeader.tsx";
+import { StepDetails } from "./Steps.tsx";
+import { Lasted, WorkingLine } from "./WorkingLine.tsx";
+import "../../look.css";
+import "./session.css";
 
-// One open session: its header with the mode, the messages, the working line and the prompt box.
+// One open session: its head with what it runs with, the conversation, and the prompt box with what goes on and what
+// waits. Nothing here moves by itself: what comes stands under what was there, and the place you read at is kept
+// (ChatScroll.tsx).
 
-const BANNER_TONE = {
-  warn: "border-amber-600/35 bg-amber-500/10 dark:border-brand-gold/35 dark:bg-brand-gold/[0.07]",
-  error: "border-destructive/40 bg-destructive/10",
-  info: "border-brand-violet/30 bg-brand-violet/[0.07] dark:border-brand-lilac/30 dark:bg-brand-violet/[0.12]",
-};
-const BANNER_BUTTON = cn(buttonVariants({ variant: "outline", size: "sm" }), "min-h-9 rounded-full bg-background/60");
+const Gone = part(() => import("./Gone.tsx"), (m) => m.Gone, () => null);
+const Notices = part(() => import("../shared/Notices.tsx"), (m) => m.Notices, () => null);
 
-function Banner({ tone, role, children, actions }: { tone: keyof typeof BANNER_TONE; role?: "status" | "alert"; children: ReactNode; actions?: ReactNode }) {
-  return (
-    <div data-slot="session-banner" role={role} className={cn("flex flex-col gap-2.5 rounded-2xl border px-3.5 py-3 text-sm leading-relaxed sm:flex-row sm:items-center sm:justify-between", BANNER_TONE[tone])}>
-      <div className="min-w-0">{children}</div>
-      {actions ? <div className="flex shrink-0 flex-wrap gap-2">{actions}</div> : null}
-    </div>
-  );
-}
-
-/**
- * D-348: the prompt waits for the owner to trust the folder. It stands at the end of the chat, as a question of the agent
- * does. After the tap, or when another screen was first, the router sends the session again.
- */
-function TrustQuestion({ sessionId, card }: { sessionId: string; card: TrustCard }) {
-  const spaces = useSpaces();
-  return (
-    <Banner
-      tone="warn"
-      role="status"
-      actions={<TrustButton size="sm" className="min-h-9 rounded-full" card={card} trust={(listedAt) => sessionsApi.trustSession(sessionId, listedAt)} reload={() => undefined} />}
-    >
-      <strong className="font-semibold">
-        <RemoteText text={trustTitle(card, spaces)} />
-      </strong>{" "}
-      <RemoteText text={trustText(card)} />
-    </Banner>
-  );
-}
-
-function StateBanner({ s }: { s: SessionSummary }) {
-  const status = useStore(app, (st) => st.status);
-  const machineStopped = status?.machine.state === "stopped";
-  const toLaptop =
-    s.canSwitchToLaptop === true ? (
-      <ActionButton className={BANNER_BUTTON} onClick={() => switchToLaptop(s)}>
-        Switch to laptop
-      </ActionButton>
-    ) : null;
-  if (s.state === "paused") {
-    return (
-      <Banner
-        tone="warn"
-        role="status"
-        actions={
-          canRetry(s) ? (
-            <ActionButton className={BANNER_BUTTON} onClick={() => retrySession(s.sessionId)}>
-              Retry
-            </ActionButton>
-          ) : (
-            toLaptop
-          )
-        }
-      >
-        <strong className="font-semibold">Paused.</strong> {pausedText(s.pausedReason, newKeyCommand(s, status))}
-      </Banner>
-    );
-  }
-  if (s.state === "error") {
-    return (
-      <Banner
-        tone="error"
-        role="alert"
-        actions={
-          <ActionButton className={BANNER_BUTTON} onClick={() => retrySession(s.sessionId)}>
-            Retry
-          </ActionButton>
-        }
-      >
-        <strong className="font-semibold">Stopped by an error.</strong> {errorText(s.errorReason, s.errorMessage)}
-      </Banner>
-    );
-  }
-  // A move waiting for the reply to end (stream.md §7.1): the session reads as handoff while its lease is revoked.
-  if (s.switchAtTurnEnd === true) {
-    return (
-      <Banner
-        tone="info"
-        role="status"
-        actions={
-          <ActionButton className={BANNER_BUTTON} onClick={() => switchNow(s)}>
-            Stop and switch now
-          </ActionButton>
-        }
-      >
-        Moving to your laptop when this reply ends.
-      </Banner>
-    );
-  }
-  if (movesAtTurnEnd(s)) return <Banner tone="info">Moving to the cloud machine when this reply ends.</Banner>;
-  if (s.state === "handoff") {
-    // While the lease is revoked, `where` still names the side the session leaves (handoff.md §2); else it starts there.
-    if (s.lease?.status === "revoking") return <Banner tone="info">Moving the session to {s.where === "cloud" ? "your laptop" : "the cloud machine"}…</Banner>;
-    return <Banner tone="info">Starting on {s.where === "cloud" ? "the cloud machine" : "your laptop"}…</Banner>;
-  }
-  // modes.md §4.1 (D-129): the session stays on the cloud machine until the owner switches it.
-  if (toLaptop && (s.state === "idle" || isTurnRunning(s))) {
-    return (
-      <Banner tone="info" role="status" actions={toLaptop}>
-        <strong className="font-semibold">{isTurnRunning(s) ? "Working on the cloud machine." : "On the cloud machine."}</strong> It stays there until you switch it to your laptop.
-        {machineStopped ? " The cloud machine is stopped; your next prompt starts it." : null}
-      </Banner>
-    );
-  }
-  return null;
-}
+/** The pictures an agent can show from its own files, by their name. */
+const PICTURE = new Set(["avif", "bmp", "gif", "jpeg", "jpg", "png", "svg", "webp"]);
 
 /**
  * Open requests whose `*.requested` event is outside the loaded history still need an answer. A request whose event is
- * loaded is the chat's to show, also while its block waits for the next frame's render: a card shown here meanwhile
- * would be replaced by the chat's own card a frame later.
+ * loaded is the conversation's to show, also while its block waits for the next frame's render: a card shown here
+ * meanwhile would be replaced by the conversation's own card a frame later.
  */
-function PendingInputs({ detail, blocks, loaded, session }: { detail: SessionDetail; blocks: ViewBlock[]; loaded: Set<string>; session: SessionSummary }) {
+function PendingInputs({ detail, blocks, loaded }: { detail: SessionDetail; blocks: readonly ViewBlock[]; loaded: Set<string> }) {
   const shown = new Set<string>(loaded);
   for (const b of blocks) {
     if (b.kind === "permission" || b.kind === "elicitation") shown.add(b.requested.requestId);
   }
   const perms = (detail.permissions ?? []).filter((p) => !shown.has(p.requestId));
   const elics = (detail.elicitations ?? []).filter((p) => !shown.has(p.requestId));
-  if (perms.length === 0 && elics.length === 0) return null;
   return (
     <>
       {perms.map((p) => {
         const requested: PermissionRequestedData = { requestId: p.requestId, toolCall: p.toolCall, options: p.options, source: "acp" };
-        return <PermissionCard key={p.requestId} sessionId={detail.sessionId} session={session} requested={requested} resolved={null} />;
+        return (
+          <div key={p.requestId} className="py-2">
+            <PermissionCard requested={requested} resolved={null} />
+          </div>
+        );
       })}
       {elics.map((e) => {
         const requested: ElicitationRequestedData = { requestId: e.requestId, message: e.message, requestedSchema: e.requestedSchema, toolCallId: e.toolCallId };
-        return <ElicitationCard key={e.requestId} sessionId={detail.sessionId} requested={requested} resolved={null} />;
+        return (
+          <div key={e.requestId} className="py-2">
+            <ElicitationCard requested={requested} resolved={null} />
+          </div>
+        );
       })}
     </>
   );
 }
 
-function Hint({ children }: { children: ReactNode }) {
-  return <div className="px-4 py-12 text-center text-[15px] text-muted-foreground">{children}</div>;
+/** The first line of the box: what the agent does, where a command runs, and for how long. */
+function StateLine({ working, agent, words, now, plan, on }: { working: Working | null; agent?: AgentKind; words: string | null; now: NowWords; plan: string | null; on: string | null }) {
+  const quiet = !working && !words;
+  return (
+    <div className="box-state" data-quiet={quiet || undefined}>
+      <WorkingLine working={words ? null : working} agent={agent} words={words} step={now.step} on={on} />
+      {!words && now.command && on ? (
+        <span className="state-place">
+          <RemoteText text={on} />
+        </span>
+      ) : null}
+      {/* The last one, as it comes later and grows: nothing beside it moves. */}
+      {!words && now.since !== null ? <Lasted since={now.since} /> : null}
+      {!quiet && plan ? (
+        <span className="state-steps" title="Steps of the plan that are done">
+          {plan}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/** What the hub has to say about this session (state/warnings.ts), over the words of the box. Few sessions have any. */
+function SessionNotes({ sessionId }: { sessionId: string }) {
+  const own = usePlacedWarnings(useNow()).filter((w) => w.place.at === "session" && w.place.id === sessionId && w.place.part === "screen");
+  return own.length > 0 ? (
+    <div className="box-note">
+      <Notices warnings={own} />
+    </div>
+  ) : null;
+}
+
+/** The messages did not come: why, and the one tap that asks for them again. */
+function NotLoaded({ why, onAgain }: { why: string | null; onAgain: () => void }) {
+  return (
+    <div data-slot="not-loaded" role="alert" className="flex flex-col items-center px-6 py-16 text-center">
+      <p className="type-title">This session could not be loaded.</p>
+      {why ? <p className="mt-1.5 type-quiet text-pretty text-muted-foreground">{why}</p> : null}
+      <Button variant="outline" className="mt-5" onClick={onAgain}>
+        Try again
+      </Button>
+    </div>
+  );
+}
+
+/** A session that was opened and not used yet, in a terminal for example. */
+function NoMessages() {
+  return (
+    <div data-slot="no-messages" className="flex flex-col items-center px-6 py-16 text-center">
+      <p className="type-title">No messages yet.</p>
+      <p className="mt-1.5 type-quiet text-muted-foreground">Send the first one below.</p>
+    </div>
+  );
+}
+
+/** Which passages are new: the ones that came after the last one of before. A page of older ones is not. */
+function useNew(passages: readonly PassageData[], ready: boolean): ReadonlySet<string> {
+  const { current: s } = useRef<{ last: string | null; ready: boolean; fresh: Set<string> }>({ last: null, ready: false, fresh: new Set() });
+  const end = passages[passages.length - 1]?.key ?? null;
+  if (ready && s.ready && end !== s.last) {
+    const from = passages.findIndex((p) => p.key === s.last);
+    // The first message of an empty session is new too.
+    if (from >= 0 || s.last === null) for (const p of passages.slice(from + 1)) s.fresh.add(p.key);
+  }
+  useLayoutEffect(() => {
+    s.last = end;
+    s.ready = ready;
+  });
+  return s.fresh;
+}
+
+/** What stands over the first message: the way to older ones, or why there are none; and what went wrong. */
+function Older({ older, show, onLoad, problem, onDismiss }: { older: "more" | "loading" | "start" | "purged"; show: boolean; onLoad: () => void; problem: string | null; onDismiss: () => void }) {
+  // The keyboard goes on in the conversation when the button goes with the last page.
+  const part = useFocusKept<HTMLDivElement>((el) => el.closest<HTMLElement>('[data-slot="chat-scroll"]'));
+  const loading = older === "loading";
+  return (
+    <div ref={part}>
+      {show && (older === "more" || loading) ? (
+        <div className="grid h-14 place-items-center">
+          <button type="button" className="more-button" aria-busy={loading || undefined} aria-disabled={loading || undefined} onClick={loading ? undefined : onLoad}>
+            {loading ? "Loading earlier messages…" : "Load earlier messages"}
+          </button>
+        </div>
+      ) : older === "purged" ? (
+        <p className="px-2 pt-2 pb-4 text-center type-label text-muted-foreground">Older messages were removed after the retention period.</p>
+      ) : null}
+      {problem ? (
+        <div role="alert" className="mb-3 flex items-center justify-between gap-3 type-quiet">
+          <p className="min-w-0 [overflow-wrap:anywhere] text-destructive">{problem}</p>
+          <button type="button" className="queue-word -mr-3" onClick={onDismiss}>
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** A conversation of so many parts takes a slow phone longer to draw than the slide to it has time for. */
+const LONG_FROM = 60;
+
+/** What to draw of a session. A long conversation that comes while the screen still slides in waits until it stands. */
+function useDrawn(controller: ReturnType<typeof openSession>) {
+  const now = useStore(controller.store, (s) => s);
+  const [sliding, setSliding] = useState(() => (now.phase === "loading" && slideEnd() ? now : null));
+  useEffect(() => {
+    if (sliding) void (slideEnd() ?? Promise.resolve()).then(() => setSliding(null));
+  }, [sliding]);
+  return sliding && now.blocks.length > LONG_FROM ? sliding : now;
 }
 
 export function SessionScreen({ sessionId }: { sessionId: string }) {
   const controller = useMemo(() => openSession(sessionId), [sessionId]);
-  useEffect(() => () => controller.stop(), [controller]);
-  const view = useStore(controller.store, (s) => s);
+  const view = useDrawn(controller);
+  // A screen that goes because it could not draw the newest state lets go of it: the next one loads the session anew.
+  const drawn = useRef(view);
+  useLayoutEffect(() => void (drawn.current = view));
+  useEffect(() => () => closeSession(controller, drawn.current !== controller.store.get()), [controller]);
   const summary = useStore(app, (s) => s.sessions[sessionId] ?? null);
-  const session: SessionSummary | null = view.detail ?? summary;
-  const trust = view.detail?.trust;
+  const { detail, blocks, phase } = view;
+  const session: SessionSummary | null = useMemo(() => sessionNow(detail, summary), [detail, summary]);
+  const machines = useMachines();
   const spaces = useSpaces();
-  const [menu, setMenu] = useState(false);
-  const working = workingNow(session, view.blocks, view.activity, view.terminalLines);
+  const here = useMemo<HereValue>(() => ({ sessionId, session, machines }), [sessionId, session, machines]);
+  const ready = phase !== "loading";
+  const goes = useMemo(() => asItRuns(session), [session]);
+  const running = goes !== null && isTurnRunning(goes);
+  const working = workingNow(goes, blocks, view.activity, view.terminalLines);
+
+  // Where every prompt stands: in the conversation, or over the box.
+  const out = useOutgoing(sessionId);
+  const { shownAs, attachments } = boxOf(sessionId);
+  const starts = session !== null && startingOn(session, machines) !== null;
+  const placed = arrange(out, blocks, detail, shownAs, starts);
+  useEffect(() => {
+    for (const o of placed.done) dropOutgoing(sessionId, o.key);
+  });
+  // The hub has it, and it is neither in the queue nor in the conversation. One that has just left the queue is there a
+  // moment later: after a longer one another device took it out.
+  const lost = placed.queue.flatMap((r) => (!r.item && r.own?.state === "sent" ? [r.key] : [])).join(" ");
+  useEffect(() => {
+    if (!lost) return;
+    const t = setTimeout(() => {
+      if (!hubAway()) for (const key of lost.split(" ")) dropOutgoing(sessionId, key);
+    }, D.webSentLostAfterMs);
+    return () => clearTimeout(t);
+  }, [lost, sessionId]);
+
+  const last = blocks[blocks.length - 1];
+  // What stopped the session stands over the box, beside the button that helps: the conversation does not say it again.
+  const told = session?.state === "error" && last?.kind === "error" && last.data.error?.message === session.errorMessage;
+  const asking = useMemo(
+    () => new Set([...(detail?.permissions ?? []).map((p) => p.toolCall?.toolCallId ?? ""), ...(detail?.elicitations ?? []).map((q) => q.toolCallId ?? "")]),
+    [detail?.permissions, detail?.elicitations],
+  );
+  const before = useRef<PassageData[]>([]);
+  const said = useMemo(() => {
+    const keys = new Map<string, string>();
+    for (const b of blocks) if (b.kind === "user" && b.promptId && shownAs.has(b.promptId)) keys.set(b.key, shownAs.get(b.promptId)!);
+    return (before.current = passagesOf(told ? blocks.slice(0, -1) : blocks, before.current, { asking, keys }));
+    // `arrange` has noted the names of the prompts that have just got their record.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [blocks, told, asking, shownAs, placed.done.length]);
+  const passages = placed.chat.length > 0 ? [...said, ...placed.chat.map(leavingPassage)] : said;
+  const fresh = useNew(passages, ready);
+
   // The device's word when it refused a mode change (files-api.md §10.9): the picker points to it.
   const refusal = useMemo(() => {
-    for (let i = view.blocks.length - 1; i >= 0; i--) {
-      const b = view.blocks[i]!;
-      if (b.kind === "notice" && b.title === MODE_NOT_CHANGED_TITLE) return { key: b.key, text: b.description };
-    }
-    return null;
-  }, [view.blocks]);
+    const b = blocks.findLast((x) => x.kind === "notice" && x.title === MODE_NOT_CHANGED_TITLE);
+    return b?.kind === "notice" ? { key: b.key, text: b.description } : null;
+  }, [blocks]);
 
-  // A file the agent names opens beside the chat (state/docLinks.ts): relative paths start at the session's folder.
+  // A file the agent names opens beside the conversation (state/docLinks.ts): relative paths start at the session's folder.
   const spaceId = session?.spaceId ?? null;
   const cwd = session?.cwd ?? "";
-  const openFile = useMemo(() => {
+  const [openFile, showPicture] = useMemo(() => {
     const base = spaceId ? { spaceId, dir: cwd } : null;
-    return (target: string) => {
-      const ref = docRefOf(target, base, spaces);
-      return ref ? href(["s", sessionId], { doc: docParam(ref) }) : null;
-    };
+    return [
+      (target: string) => {
+        const ref = docRefOf(target, base, spaces);
+        return ref ? href(["s", sessionId], { doc: docParam(ref) }) : null;
+      },
+      (target: string) => {
+        const ref = docRefOf(target, base, spaces);
+        return ref && PICTURE.has(extOf(baseName(ref.path))) ? filesApi.fileUrl(ref.ns, ref.path, { inline: true }) : null;
+      },
+    ] as const;
   }, [spaceId, cwd, spaces, sessionId]);
 
-  const scroller = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
-  const anchor = useRef<{ height: number; top: number } | null>(null);
-
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (!el) return;
-    if (anchor.current) {
-      el.scrollTop = anchor.current.top + (el.scrollHeight - anchor.current.height);
-      anchor.current = null;
-    } else if (stick.current) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [view.blocks, view.detail?.permissions?.length, view.detail?.elicitations?.length, trust?.listedAt, working?.kind]);
-
-  // The room for the messages changes without a new message too: the keyboard opens, the prompt box grows, a file
-  // opens beside the chat. A chat that showed its newest message keeps showing it.
+  // A session that waits for an answer needs its card with its messages; the rest comes once the screen rests.
+  const asks = session !== null && (session.pendingInputs > 0 || session.pausedReason === "trust_needed");
   useEffect(() => {
-    const el = scroller.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const keep = new ResizeObserver(() => {
-      if (stick.current && !anchor.current) el.scrollTop = el.scrollHeight;
-    });
-    keep.observe(el);
-    if (el.firstElementChild) keep.observe(el.firstElementChild);
-    return () => keep.disconnect();
-  }, []);
+    if (asks) preloadCards();
+  }, [asks]);
+  useEffect(() => {
+    if (!ready) return;
+    const t = setTimeout(() => {
+      preloadColours();
+      preloadCards();
+      StepDetails.preload();
+    }, 300);
+    return () => clearTimeout(t);
+  }, [ready]);
 
-  const loadOlder = async () => {
-    const el = scroller.current;
-    if (el) anchor.current = { height: el.scrollHeight, top: el.scrollTop };
-    await controller.loadOlder();
-  };
+  const control = useRef<ChatScrollControl | null>(null);
+  const screen = useRef<HTMLDivElement>(null);
+  const over = useDropTarget(attachments, screen);
 
-  if (view.phase === "not_found") {
-    return (
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
-        <ScreenHeader backHref="#/" title="Session" />
-        <Hint>This session does not exist anymore.</Hint>
-      </div>
-    );
-  }
+  const on = session ? machineOf(session, machines) : null;
+  // A prompt is out and nothing has begun yet: after a moment the box says what is being waited for.
+  const slow = useSlow(starts || (!running && session?.state === "idle" && placed.chat.some((o) => o.state !== "failed")));
+  const turn = detail?.currentTurn?.turnId ?? null;
+  const stopping = useStopping(sessionId, turn) && running;
+  // The owner has just picked the mode, and the agent starts again in it: said at once (contracts/modes.md §6.1).
+  const elsewhere = stopping ? "Stopping…" : starts && session?.wantedAgentModeId ? WAIT.mode : slow ? beginWords(on) : null;
 
-  const title = session ? sessionTitle(session) : "Session";
-  const Where = session?.where === "cloud" ? Cloud : Laptop;
+  if (phase === "not_found") return <Gone />;
+
+  const trust = detail?.trust;
+  const unloaded = phase === "failed" && blocks.length === 0;
   return (
-    <div data-slot="session-screen" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
-      <ScreenHeader
-        backHref="#/"
-        title={<RemoteText text={title} />}
-        sub={
-          session ? (
-            <>
-              <SessionChip s={session} showIdle />
-              {session.where === "cloud" || session.where === "laptop" ? (
-                <span className="flex min-w-0 items-center gap-1">
-                  <Where aria-hidden="true" className="size-3.5 shrink-0" />
-                  <span className="truncate">{session.where === "cloud" ? "cloud machine" : "your laptop"}</span>
-                </span>
-              ) : null}
-            </>
-          ) : null
-        }
-      >
-        {session ? <ModePicker session={view.detail ?? session} refusal={refusal} /> : null}
-        {session ? (
-          <Button variant="ghost" size="icon-lg" className={cn(HEADER_ICON, "shrink-0")} aria-label="Session actions" onClick={() => setMenu(true)}>
-            <Ellipsis className="size-5" />
-          </Button>
-        ) : null}
-      </ScreenHeader>
-      <div
-        ref={scroller}
-        data-slot="chat-scroll"
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-        }}
-      >
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-3 pt-4 pb-2 pr-[calc(env(safe-area-inset-right)+0.75rem)] pl-[calc(env(safe-area-inset-left)+0.75rem)] md:px-6">
-          {view.older === "more" && view.blocks.length > 0 ? (
-            <div className="text-center">
-              <Button variant="outline" size="sm" className="rounded-full" onClick={() => void loadOlder()}>
-                Load earlier messages
-              </Button>
-            </div>
-          ) : view.older === "loading" ? (
-            <div className="text-center">
-              <Spinner />
-            </div>
-          ) : view.older === "purged" ? (
-            <div className="px-2 text-center text-xs text-muted-foreground">Older messages were removed after the retention period.</div>
-          ) : null}
-          {view.error ? (
-            <div role="alert" className="flex flex-col gap-2.5 rounded-2xl border border-destructive/40 bg-destructive/10 px-3.5 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0">{view.error}</div>
-              <Button variant="outline" size="sm" className="min-h-9 shrink-0 rounded-full bg-background/60" onClick={() => controller.clearError()}>
-                Dismiss
-              </Button>
-            </div>
-          ) : null}
-          {session && !trust ? <StateBanner s={session} /> : null}
-          {view.phase === "loading" ? (
-            <Hint>
-              <Spinner />
-            </Hint>
-          ) : view.blocks.length === 0 && view.phase === "ready" ? (
-            <Hint>No messages yet. Send the first prompt below.</Hint>
-          ) : null}
-          <LinkResolver.Provider value={openFile}>
-            {/* The messages are this element's children in order; in the layout they are rows of the column above. */}
-            <div data-slot="chat" className="contents">
-              {view.blocks.map((b) => (
-                <ChatBlock key={b.key} b={b} sessionId={sessionId} session={session} />
+    <div ref={screen} data-slot="session-screen" data-session={sessionId} className="session">
+      <SessionHeader session={session} detail={detail} machines={machines} />
+      <Here.Provider value={here}>
+        <LinkResolver.Provider value={openFile}>
+          <PictureResolver.Provider value={showPicture}>
+            <ChatScroll
+              ready={ready}
+              live={running || (last?.kind === "assistant" && last.live)}
+              waits={goes?.state === "awaiting_permission"}
+              label="Conversation"
+              control={control}
+              onOlder={view.older === "more" ? () => void controller.loadOlder(control.current?.calm) : null}
+              before={<Older older={view.older} show={blocks.length > 0} onLoad={() => void controller.loadOlder()} problem={ready && !unloaded ? view.error : null} onDismiss={() => controller.clearError()} />}
+              passages={passages.map((p, i) => (
+                <Passage key={p.key} p={p} who={speaksIn(passages, i, session?.agent)} working={running && i === said.length - 1} comes={fresh.has(p.key)} />
               ))}
-              {/* Until the newest page is in, the page cannot tell which open requests it holds. */}
-              {view.detail && session && view.phase !== "loading" ? (
-                <PendingInputs detail={view.detail} blocks={view.blocks} loaded={controller.loadedRequestIds()} session={session} />
+              after={
+                <>
+                  {!ready && blocks.length === 0 ? (
+                    <div className="py-2">
+                      <SkeletonChat />
+                      <SlowLine active className="pt-6" />
+                    </div>
+                  ) : null}
+                  {unloaded ? <NotLoaded why={view.error} onAgain={() => void controller.again()} /> : null}
+                  {ready && !unloaded && blocks.length === 0 && placed.chat.length === 0 && !trust ? <NoMessages /> : null}
+                  {/* Until the newest page is in, the page cannot tell which open requests it holds. */}
+                  {detail && ready ? <PendingInputs detail={detail} blocks={blocks} loaded={controller.loadedRequestIds()} /> : null}
+                  {trust ? (
+                    <div className="py-2">
+                      <TrustQuestion sessionId={sessionId} card={trust} agent={session?.agent} />
+                    </div>
+                  ) : null}
+                </>
+              }
+            />
+          </PictureResolver.Provider>
+        </LinkResolver.Provider>
+      </Here.Provider>
+      {/* What stands in the box, so how high it is, comes with the session: one that is new to this browser shows it then. */}
+      <div className="dock" data-unknown={(!session && !ready) || undefined}>
+        <Composer
+          sessionId={sessionId}
+          session={session}
+          detail={detail}
+          running={running}
+          last={last?.key ?? null}
+          refusal={refusal}
+          onSent={() => requestAnimationFrame(() => control.current?.toEnd())}
+          top={
+            <>
+              <StateLine working={working} agent={session?.agent} words={elsewhere} now={nowOf(working, blocks, detail)} plan={running ? planOf(blocks) : null} on={on?.name ?? null} />
+              {/* At once with the box, from what the list knows. The trust of a folder has a card, which comes with the messages. */}
+              {session && !trust && (ready || session.pausedReason !== "trust_needed") ? <BoxBanner s={session} machines={machines} /> : null}
+              {session?.attached && !session.attached.wrapped && !running ? (
+                <p className="box-note">
+                  Open in a terminal on <RemoteText text={on?.name ?? "your computer"} />. What you send waits until that terminal closes.
+                </p>
               ) : null}
-            </div>
-          </LinkResolver.Provider>
-          {trust ? <TrustQuestion sessionId={sessionId} card={trust} /> : null}
-          <WorkingLine working={working} runner={session?.runnerDeviceId ?? null} />
-        </div>
+              <SessionNotes sessionId={sessionId} />
+              <QueueRows sessionId={sessionId} rows={placed.queue} running={running} turn={turn} />
+            </>
+          }
+        />
       </div>
-      <div className="shrink-0 pt-1 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
-        <div className="mx-auto w-full max-w-3xl px-3 pr-[calc(env(safe-area-inset-right)+0.75rem)] pl-[calc(env(safe-area-inset-left)+0.75rem)] md:px-6">
-          {view.detail ? <QueueList sessionId={sessionId} queue={view.detail.queue ?? []} /> : null}
-          <Composer sessionId={sessionId} detail={view.detail} onStop={session && isTurnRunning(session) ? () => cancelTurn(sessionId) : null} />
+      {over ? (
+        <div className="drop">
+          <span>Drop it to send it along</span>
         </div>
-      </div>
-      {menu && session ? <SessionMenu s={session} onClose={() => setMenu(false)} /> : null}
+      ) : null}
     </div>
   );
 }

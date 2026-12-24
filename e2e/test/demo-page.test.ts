@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { chromium, devices, type Locator, type Page } from "playwright-core";
 import { describe, expect, it } from "vitest";
 import { harnessEnv, REPO_ROOT } from "../src/paths.ts";
-import { continueOnMachine, localTree, step, waitForSameFiles } from "../src/scenario.ts";
+import { localTree, step, waitForSameFiles } from "../src/scenario.ts";
 import { startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { waitFor } from "../src/wait.ts";
@@ -65,6 +65,10 @@ describe.skipIf(!enabled || gate.binaries === null)("demo loop with the phone on
       const ss = await phone.session(id);
       return `${ss.state}@${ss.where}/${ss.lastHolderDeviceId === laptopId ? "laptop" : ss.lastHolderDeviceId === machineId ? "machine" : ss.lastHolderDeviceId}`;
     };
+    // The page calls a machine by its own name.
+    const known = await phone.devices();
+    const [laptopName, machineName] = [laptopId, machineId].map((id) => known.find((d) => d.deviceId === id)?.name ?? "") as [string, string];
+    expect([laptopName, machineName], "both machines have a name").not.toContain("");
 
     mkdirSync(join(REPO_ROOT, "docs", "integration", "demo"), { recursive: true });
     const browser = await chromium.launch({ headless: true, args: [`--ignore-certificate-errors-spki-list=${spkiHash(s.certs.certPath)}`] });
@@ -92,11 +96,11 @@ describe.skipIf(!enabled || gate.binaries === null)("demo loop with the phone on
       });
 
       const sessionId = await step("the phone starts a session on the page; it runs on the laptop", "page New session; router session.create; daemon", async () => {
+        // The list of sessions of an earlier version: it opens Home.
         await page.goto(`${s.router.url}/#/sessions`);
         await page.getByRole("button", { name: "New session" }).click();
-        const sheet = page.getByRole("dialog", { name: "New session" });
-        await sheet.getByPlaceholder("What should the agent do?").fill(PROMPTS.start);
-        await sheet.getByRole("button", { name: "Start session" }).click();
+        await page.getByRole("textbox", { name: "What would you like to build?" }).fill(PROMPTS.start);
+        await page.getByRole("button", { name: "Start", exact: true }).click();
         await page.waitForURL(/#\/s\/[0-9a-f-]{36}$/, { timeout: 60_000 });
         const id = new URL(page.url()).hash.slice("#/s/".length);
         await waitFor("the first turn ran on the laptop", async (seen) => ((seen.value = await where(id)) === "idle@laptop/laptop" ? true : undefined), { timeoutMs: 60_000 });
@@ -115,8 +119,8 @@ describe.skipIf(!enabled || gate.binaries === null)("demo loop with the phone on
       await step("the laptop sleeps mid-task and the page says that the session waits; one Continue moves it to the cloud", "test hooks; modes.md §3.2, §4.1 (D-450, D-452); handoff (handoff.md §2-3)", async () => {
         await laptop.control.power("will_sleep");
         await laptop.control.network(false);
-        await banner("Open it, and this session goes on.").waitFor({ state: "visible", timeout: 30_000 });
-        await continueOnMachine(phone, sessionId, machineId); // the page has no button for it yet
+        const asleep = banner(`${laptopName} is asleep. This session waits.`);
+        await asleep.getByRole("button", { name: `Continue on ${machineName}` }).click({ timeout: 30_000 });
         await waitFor("the session ran its continuation on the machine", async (seen) => ((seen.value = await where(sessionId)) === "idle@cloud/machine" ? true : undefined), { timeoutMs: HANDOFF_MS });
       });
 
@@ -128,18 +132,19 @@ describe.skipIf(!enabled || gate.binaries === null)("demo loop with the phone on
         });
       });
 
-      await step("the laptop wakes; the session stays on the cloud machine; the page's Switch to laptop moves it, then the next prompt runs there", "D-450 (modes.md §1); page Switch to laptop (handoff.md §6)", async () => {
+      await step("the laptop wakes; the session stays on the cloud machine; a tap on the laptop in the page's machine list moves it, then the next prompt runs there", "D-450 (modes.md §1); page machine list (handoff.md §6)", async () => {
         await laptop.control.power("did_wake");
         await laptop.control.network(true);
         await laptop.waitConnected();
         await waitFor("the cloud's file reached the laptop", () => (localTree(laptop.spacePath).has("notes/cloud.md") ? true : undefined), { timeoutMs: 60_000 });
-        const there = banner("On the cloud machine.");
-        await there.waitFor({ state: "visible", timeout: 30_000 });
+        // The bar at the top of the session names the machine it runs on, and opens the list of all of them.
+        const on = (name: string) => page.getByRole("button", { name: `Machine: ${name}`, exact: true });
+        await on(machineName).waitFor({ state: "visible", timeout: 30_000 });
         expect(await where(sessionId), "the session stays on the cloud machine").toBe("idle@cloud/machine");
-        await there.getByRole("button", { name: "Switch to laptop" }).click();
-        const dialog = page.getByRole("alertdialog", { name: "Switch to your laptop?" });
-        await dialog.getByRole("button", { name: "Switch", exact: true }).click();
-        await there.waitFor({ state: "detached", timeout: 30_000 });
+        // The laptop's row is a button once the hub says that it is there again.
+        await on(machineName).click();
+        await page.getByRole("dialog", { name: "Machine" }).getByRole("button", { name: laptopName }).click({ timeout: 30_000 });
+        await on(laptopName).waitFor({ state: "visible", timeout: 30_000 });
         await send(page, PROMPTS.back);
         await waitFor("the session ran on the laptop again", async (seen) => ((seen.value = await where(sessionId)) === "idle@laptop/laptop" ? true : undefined), { timeoutMs: HANDOFF_MS });
         await seeAnswer(page, "hello again from the laptop", 30_000);
@@ -161,21 +166,26 @@ describe.skipIf(!enabled || gate.binaries === null)("demo loop with the phone on
       });
 
       await step("each move reads as one move; Lunafold's continuation prompt is a note", "page chat view (handoff.md §2.1, §11)", async () => {
-        const texts = await page.locator('[data-slot="chat"] > *').allTextContents();
+        const chat = page.locator('[data-slot="chat"]');
+        // Everything between the messages, in its order: the small lines, and the notes with the words inside them.
+        const texts = await chat.locator('[data-slot="chat-note"], [data-slot="chat-notice"], [data-slot="chat-alert"], [data-slot="sys-note"]').allTextContents();
         const once = (t: string) => expect(texts.filter((x) => x === t), t).toHaveLength(1);
+        const [toMachine, toLaptop] = [`Now on ${machineName}`, `Now on ${laptopName}`];
         // The cut turn ends once, after its last record; one marker says where the session went.
         once("Stopped");
-        once("Moved to the cloud machine");
-        once("Moved to your laptop");
-        expect(texts.indexOf("Moved to the cloud machine")).toBe(texts.indexOf("Stopped") + 1);
-        expect(texts.filter((x) => /Request interrupted by user|Moved to another runner/.test(x)), "the cut's interrupt marker or a second marker").toEqual([]);
+        once(toMachine);
+        once(toLaptop);
+        expect(texts.indexOf(toMachine)).toBe(texts.indexOf("Stopped") + 1);
+        // One marker for each move, and nowhere in the conversation the words of the cut itself.
+        expect(texts.filter((x) => /^(Now on|Resumed on) /.test(x)), "a second marker").toEqual([toMachine, toLaptop]);
+        expect((await chat.locator("> *").allTextContents()).filter((x) => x.includes("Request interrupted by user")), "the cut's interrupt marker").toEqual([]);
         // The continuation prompt follows the marker as a closed note holding the full text, not as the owner's message.
         const notes = texts.flatMap((x, i) => (x.startsWith("Lunafold asked the agent to continue") ? [i] : []));
         expect(notes, "one continuation note").toHaveLength(1);
-        expect(notes[0]).toBeGreaterThan(texts.indexOf("Moved to the cloud machine"));
+        expect(notes[0]).toBeGreaterThan(texts.indexOf(toMachine));
         expect(texts[notes[0] as number]).toContain(CONTINUATION);
-        expect(await page.locator('details[data-slot="sys-note"]').evaluateAll((els) => els.map((e) => (e as HTMLDetailsElement).open)), "closed").toEqual([false]);
-        expect(await page.locator('[data-slot="msg-user"]', { hasText: CONTINUATION }).count()).toBe(0);
+        expect(await chat.locator('details[data-slot="sys-note"]').evaluateAll((els) => els.map((e) => (e as HTMLDetailsElement).open)), "closed").toEqual([false]);
+        expect(await chat.locator('[data-slot="msg-user"]', { hasText: CONTINUATION }).count()).toBe(0);
       });
 
       await step("files match on the laptop, the machine and the router", "A1 sync", async () => {

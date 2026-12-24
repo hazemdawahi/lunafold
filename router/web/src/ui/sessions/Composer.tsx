@@ -1,166 +1,173 @@
-import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Square, X } from "lucide-react";
-import { D, type QueuedPrompt, type SessionDetail } from "../../contract.ts";
-import { describeError, isApiError } from "../../api/errors.ts";
-import { sessionsApi } from "../../api/routes.ts";
-import { withStepUp } from "../../auth/stepUp.ts";
-import { idempotencyKey } from "../../lib/ulid.ts";
-import { promptBytes, promptPreview, promptProblem, textPrompt } from "../../state/prompt.ts";
-import { app, toast } from "../../state/app.ts";
-import { Escaped } from "../../render/remoteText.tsx";
-import { ActionButton, reportError, Spinner } from "../kit.tsx";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { ArrowUp, Square } from "lucide-react";
+import type { SessionDetail, SessionSummary } from "../../contract.ts";
+import { modeLabel, shownModeId } from "../../state/agentMode.ts";
+import { agentName, FIRST_AGENT } from "../../state/agents.ts";
+import { boxOf, send, setDraft, useDraft } from "../../state/outbox.ts";
+import { nearLimit } from "../../state/prompt.ts";
+import { cancelTurn } from "../../state/sessionActions.ts";
+import { useStore } from "../../state/store.ts";
+import { hasMouse } from "../device.ts";
+import { useFocusKept } from "../focus.ts";
+import { useSettled } from "../hooks.ts";
+import { ActionButton, reportError } from "../kit.tsx";
+import { lessMotion, motionMs, SOFT } from "../motion.ts";
+import { part } from "../shell/part.tsx";
+import { AttachButton, AttachChips, pasteFiles } from "./Attach.tsx";
+import { ContextRing } from "./ContextRing.tsx";
+import { SizeLine, useWordsHeight } from "./promptField.tsx";
+import { useSuggest } from "./useSuggest.tsx";
 import { cn } from "@/lib/utils";
 
-// Prompt box and queue (files-api.md §10.6, modes.md §7).
+// The prompt box (files-api.md §10.6, modes.md §7): one card at the foot of a session. What goes on and what waits stand
+// in its first lines (`top`), then the photos and files, the words, and under them +, the mode, and Send. Enter sends
+// where there is a keyboard of its own; on a phone it makes a new line, and the button sends.
 
-const SMALL = "px-1 text-[13px] leading-5 text-muted-foreground";
+type ModeProps = Parameters<(typeof import("./ModePicker.tsx"))["ModePicker"]>[0];
+/** The mode's own word in the place of its picker, which is a download of its own. */
+function ModeWaiting({ session }: ModeProps) {
+  const label = modeLabel(shownModeId(session));
+  return label ? <span className="flex h-11 items-center px-10 type-quiet font-medium text-muted-foreground">{label}</span> : null;
+}
+export const ModePicker = part<typeof import("./ModePicker.tsx"), ModeProps>(() => import("./ModePicker.tsx"), (m) => m.ModePicker, ModeWaiting);
 
 /**
- * What is typed and not yet sent, per session, while the page is signed in. The chat screen is built again when the
- * layout changes (a phone turned on its side is wider than a tablet's 768 px) and when a file opens as its own screen
- * on a phone: a half written prompt is still there afterwards.
+ * The ground of the box grows and shrinks from its foot when its height changes: a movement of that one layer. What is
+ * in the box is at its place at once, and the conversation goes along with its edge (ChatScroll.tsx).
  */
-const drafts = new Map<string, string>();
-app.subscribe((s) => {
-  if (s.auth === "signed_out") drafts.clear();
-});
-
-export function QueueList({ sessionId, queue }: { sessionId: string; queue: QueuedPrompt[] }) {
-  if (queue.length === 0) return null;
-  const remove = async (p: QueuedPrompt) => {
-    try {
-      await sessionsApi.deleteQueued(sessionId, p.promptId);
-      toast("Removed from the queue.");
-    } catch (e) {
-      if (isApiError(e, "invalid_state")) toast("That prompt is already being delivered.");
-      else if (isApiError(e, "not_found")) toast("That prompt is no longer queued.");
-      else throw e;
-    }
-  };
-  return (
-    <div data-slot="queue" aria-label="Queued prompts" className="mb-2 rounded-2xl border bg-card/70 px-3 py-2">
-      <div className="text-xs font-semibold tracking-[0.1em] text-muted-foreground uppercase">
-        Queued ({queue.length}/{D.promptQueueMax})
-      </div>
-      {queue.map((p) => (
-        <div data-slot="queue-item" className="flex min-h-9 items-center gap-2 text-sm" key={p.promptId}>
-          <span className="min-w-0 flex-1 truncate">
-            <Escaped text={promptPreview(p.content)} />
-          </span>
-          {p.state === "delivering" ? (
-            <span className="text-[13px] text-muted-foreground">sending…</span>
-          ) : (
-            <ActionButton className={buttonVariants({ variant: "ghost", size: "icon-sm" })} label="Remove from queue" onClick={() => remove(p)}>
-              <X className="size-4" />
-            </ActionButton>
-          )}
-        </div>
-      ))}
-    </div>
-  );
+function useGroundMotion(): { box: React.RefObject<HTMLDivElement | null>; ground: React.RefObject<HTMLDivElement | null> } {
+  const box = useRef<HTMLDivElement>(null);
+  const ground = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let was = 0;
+    const sizes = new ResizeObserver(() => {
+      const now = el.offsetHeight;
+      const g = ground.current;
+      if (g && was > 0 && now > 0 && Math.abs(now - was) >= 8 && !lessMotion()) {
+        // From where the eye sees it: a movement may be on its way still.
+        const seen = (g.getBoundingClientRect().height / now) * was;
+        g.animate?.([{ transform: `scaleY(${seen / now})` }, { transform: "none" }], { duration: motionMs(now > seen ? "--motion-enter" : "--motion-base"), easing: SOFT });
+      }
+      was = now;
+    });
+    sizes.observe(el);
+    return () => sizes.disconnect();
+  }, []);
+  return { box, ground };
 }
 
-export function Composer({ sessionId, detail, onStop }: { sessionId: string; detail: SessionDetail | null; onStop?: (() => Promise<unknown>) | null }) {
-  const [text, setText] = useState(() => drafts.get(sessionId) ?? "");
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  // One key per message: a resend after a network failure is the same prompt (idempotent, files-api.md §4).
-  const keyRef = useRef<{ text: string; key: string } | null>(null);
+/** What to send to before the session itself is there. */
+const unknown = (sessionId: string): Pick<SessionSummary, "sessionId" | "state" | "spaceId" | "cwd" | "lease" | "stateSync"> => ({ sessionId, state: "idle", spaceId: "", cwd: "", lease: null, stateSync: "full" });
+
+export function Composer({
+  sessionId,
+  session = null,
+  detail,
+  running = false,
+  last = null,
+  refusal = null,
+  top,
+  onSent,
+}: {
+  sessionId: string;
+  session?: SessionSummary | null;
+  detail: SessionDetail | null;
+  /** A reply is running: it can be stopped, and what is sent now waits for its end. */
+  running?: boolean;
+  /** The key of the last block of the conversation: a prompt that is sent now comes after it. */
+  last?: string | null;
+  /** The device's word when it refused a mode (ModePicker.tsx). */
+  refusal?: { key: string; text: string } | null;
+  /** What goes on and what waits, over the words. */
+  top?: ReactNode;
+  onSent?: () => void;
+}) {
+  const text = useDraft(sessionId);
+  const { attachments } = boxOf(sessionId);
+  const attached = useStore(attachments.store, (s) => s.list);
   const area = useRef<HTMLTextAreaElement>(null);
-  const bytes = text ? promptBytes(textPrompt(text)) : 0;
-  const attachedUnwrapped = !!detail?.attached && !detail.attached.wrapped;
+  const { box, ground } = useGroundMotion();
+  const suggest = useSuggest({ text, onText: (words) => setDraft(sessionId, words), field: area, place: session, commands: detail?.availableCommands ?? undefined });
+  useWordsHeight(area, text);
 
-  const resize = () => {
-    const el = area.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, window.innerHeight * 0.4)}px`;
+  const lost = attached.some((a) => a.state === "failed");
+  const empty = text.trim() === "" && attached.length === 0;
+  const ready = !empty && !nearLimit(text)?.over && !lost;
+
+  const submit = () => {
+    if (!ready) return;
+    void send(session ?? detail ?? unknown(sessionId), text, { after: last, waits: running }).catch(reportError);
+    onSent?.();
   };
 
-  useEffect(() => {
-    if (text) drafts.set(sessionId, text);
-    else drafts.delete(sessionId);
-  }, [sessionId, text]);
-  // A draft that came back may fill more than the one line the box starts with.
-  useEffect(() => {
-    if (drafts.has(sessionId)) resize();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const sendPrompt = async () => {
-    const p = promptProblem(text);
-    if (p) {
-      setProblem(p);
-      return;
-    }
-    if (!keyRef.current || keyRef.current.text !== text) keyRef.current = { text, key: idempotencyKey() };
-    const { key } = keyRef.current;
-    setBusy(true);
-    setProblem(null);
-    try {
-      // Only a prompt that changes plugins or Claude's settings needs the passkey (files-api.md §10.6).
-      const res = await withStepUp(() => sessionsApi.prompt(sessionId, key, textPrompt(text)), { reason: "Change Claude's plugins or settings", precheck: false });
-      keyRef.current = null;
-      setText("");
-      requestAnimationFrame(resize);
-      if (res.position > 0) toast(`Queued (${res.position + 1} in line).`);
-    } catch (e) {
-      if (isApiError(e, "queue_full", "open_in_terminal", "too_large")) setProblem(describeError(e));
-      else reportError(e);
-    } finally {
-      setBusy(false);
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    // A word that an input method is still making up takes its keys itself.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (suggest.takes(e)) return e.preventDefault();
+    if (e.key !== "Enter" || e.shiftKey || e.altKey) return;
+    if (e.metaKey || e.ctrlKey || hasMouse()) {
+      e.preventDefault();
+      submit();
     }
   };
+
+  // The mode has a place of its own whatever draws it: a session without one leaves it empty.
+  const mode = session ? <ModePicker session={session} refusal={refusal} /> : null;
+  // Stop stands in the place of Send, and beside it once there are words. While it goes from one place to the other it takes
+  // no tap: the second of two quick ones on Send would end the reply.
+  const stop = running ? (empty ? "over" : "aside") : undefined;
+  const settled = useSettled(stop);
+  // Stop goes with the reply, and Send takes no press while there is nothing to send: the next thing to do is the words.
+  const buttons = useFocusKept<HTMLDivElement>(() => (hasMouse() ? area.current : null));
 
   return (
-    <div data-slot="composer" className="flex flex-col gap-1.5">
-      {attachedUnwrapped ? <div className={SMALL}>This session is open in a terminal on your laptop; prompts sent here wait until it closes.</div> : null}
-      {problem ? (
-        <div className={cn(SMALL, "text-destructive")} role="alert">
-          {problem}
-        </div>
-      ) : null}
+    <div ref={box} data-slot="composer" className="box">
+      <div ref={ground} aria-hidden="true" className="box-ground" />
+      {top}
       <form
-        className="flex items-end gap-2 rounded-[1.6rem] border border-input bg-card py-1.5 pr-1.5 pl-4 shadow-sm transition-[box-shadow,border-color] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/40 dark:bg-white/[0.04]"
         onSubmit={(e) => {
           e.preventDefault();
-          void sendPrompt();
+          submit();
         }}
       >
+        {suggest.list}
+        <AttachChips to={attachments} />
         <textarea
           ref={area}
           rows={1}
           value={text}
-          placeholder="Message Claude"
+          placeholder={`Message ${agentName(session?.agent ?? FIRST_AGENT)}`}
           aria-label="Message"
-          className="max-h-[40dvh] min-h-9 flex-1 resize-none self-center bg-transparent py-1.5 text-base leading-6 outline-none placeholder:text-muted-foreground"
+          {...suggest.props}
           onChange={(e) => {
-            setText(e.currentTarget.value);
-            setProblem(null);
-            resize();
+            suggest.onCaret(e.currentTarget.selectionStart);
+            setDraft(sessionId, e.currentTarget.value);
           }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-              e.preventDefault();
-              void sendPrompt();
-            }
-          }}
+          onPaste={(e) => pasteFiles(attachments, e)}
+          onKeyDown={onKeyDown}
         />
-        {onStop ? (
-          <ActionButton className={cn(buttonVariants({ variant: "outline", size: "icon" }), "size-10 shrink-0 rounded-full")} label="Stop the reply" onClick={onStop}>
-            <Square className="size-3.5 fill-current" />
-          </ActionButton>
-        ) : null}
-        <Button type="submit" size="icon" className="size-10 shrink-0 rounded-full" disabled={busy || !text.trim()} aria-label="Send">
-          {busy ? <Spinner label="Sending" /> : <ArrowUp className="size-5" />}
-        </Button>
-      </form>
-      {bytes > D.promptMaxBytes * 0.8 ? (
-        <div className={SMALL}>
-          {Math.ceil(bytes / 1024)} KB of {D.promptMaxBytes / 1024} KB
+        <SizeLine words={text} className="px-[18px] pt-1" />
+        <div className="box-foot">
+          <AttachButton to={attachments} />
+          <div data-slot="mode-place" className="mode-place">
+            {mode}
+          </div>
+          <ContextRing usage={detail?.usage ?? session?.usage} />
+          {/* The text keeps the focus, and a phone its keyboard: the next message can be typed at once. */}
+          <div ref={buttons} tabIndex={-1} className="foot-end" data-stop={stop} onMouseDown={(e) => e.preventDefault()}>
+            {stop ? (
+              <ActionButton className={cn("stop-button", !settled && "pointer-events-none")} label="Stop the reply" onClick={() => cancelTurn(sessionId, detail?.currentTurn?.turnId ?? null)}>
+                <Square aria-hidden="true" className="size-3.5 fill-current" strokeWidth={0} />
+              </ActionButton>
+            ) : null}
+            <button type="submit" className="send-button" aria-label="Send" disabled={!ready}>
+              <ArrowUp aria-hidden="true" className="size-5" strokeWidth={2.2} />
+            </button>
+          </div>
         </div>
-      ) : null}
+      </form>
     </div>
   );
 }

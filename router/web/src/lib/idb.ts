@@ -53,6 +53,9 @@ export const idb = {
   delete(store: StoreName, key: string): Promise<undefined> {
     return withStore(store, "readwrite", (s) => s.delete(key));
   },
+  clear(store: StoreName): Promise<undefined> {
+    return withStore(store, "readwrite", (s) => s.clear());
+  },
   async entries<T>(store: StoreName): Promise<Array<[string, T]>> {
     const db = await openDb();
     const tx = db.transaction(store, "readonly");

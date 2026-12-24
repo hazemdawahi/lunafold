@@ -59,3 +59,12 @@ export function RemoteText({ text, className }: { text: string | null | undefine
     </bdi>
   );
 }
+
+/** Like RemoteText, for a sentence of the page that holds a remote name: it reads left to right whatever the name is. */
+export function RemoteSentence({ text, className }: { text: string; className?: string }) {
+  return (
+    <span dir="ltr" className={className ? `remote ${className}` : "remote"}>
+      <Escaped text={text} />
+    </span>
+  );
+}

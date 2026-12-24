@@ -1,47 +1,48 @@
 import type { Page } from "@playwright/test";
 import { expect, openSignedIn, test } from "./fixtures.ts";
+import { readsOnTheGround } from "./home-cases.ts";
 import { contrast } from "./kit-cases.ts";
 import { DEMO_DOC, NS, S_DEMO, S_LONG } from "./mock/ids.ts";
 import {
   brokenScreen,
   chat,
-  chatContent,
   fileOverThePage,
   LAPTOP,
   messages,
-  modePicker,
   permission,
   PHONE,
   PHONE_TURNED,
   shot,
   SHOTS_DIR,
-  streamedReply,
   TABLET,
   widthKeepsASheet,
   widthKeepsTheChat,
   workingLine,
-  workingStates,
 } from "./shell-cases.ts";
 
-// The app shell and the new chat at laptop size, 1440x900 (docs/LAUNCH.md items 10, 11 and 14): a sidebar with the
-// workspaces and their sessions, the chat in the middle, a panel on the right for a file or a document. The tablet
-// layout (the sidebar collapsed) is at the end. The Playwright project "chromium-laptop" runs this file.
+// The app shell at laptop size, 1440x900: a sidebar with the three places and the workspace as a tree of projects and
+// their sessions, the open session in the middle, a panel on the right for a file or a document. The tablet layout
+// (the sidebar collapsed) is at the end. The Playwright project "chromium-laptop" runs this file.
 
 const sidebar = (page: Page) => page.locator('[data-slot="sidebar"]');
 const sessionLinks = (page: Page) => sidebar(page).locator('[data-slot="sidebar-session"]');
 const panel = (page: Page) => page.locator('[data-slot="doc-panel"]');
 const toggle = (page: Page) => sidebar(page).getByRole("button", { name: "Collapse or expand the sidebar" });
 
-test("laptop: a sidebar with workspaces and sessions, the chat in the middle, the other places in their place", async ({ page, mock }) => {
+test("laptop: a sidebar with the workspace's projects and sessions, the chat in the middle, the places at the top", async ({ page, mock }) => {
   await mock.demo();
   await openSignedIn(page, mock, chat(S_DEMO));
   await expect(sidebar(page)).toHaveAttribute("data-state", "expanded");
   await expect(page.locator('[data-slot="bottom-tabs"]')).toHaveCount(0);
-  // Workspaces, each with its sessions; the open one is marked.
-  await expect(sidebar(page).locator('[data-slot="sidebar-group-label"]')).toHaveText(["Projects", "Notes"]);
-  await expect(sessionLinks(page)).toHaveCount(7);
+  // The workspace: its folders, each with its projects and under them the sessions that go on; the open one is marked. A
+  // project without a session stands after the others.
+  const workspace = sidebar(page).locator('[data-slot="sidebar-workspace"]');
+  await expect(workspace.locator('[data-slot="sidebar-group-label"]')).toHaveText("My workspace");
+  await expect(workspace.locator('[data-slot="sidebar-folder-name"]')).toHaveText(["Projects", "Notes"]);
+  await expect(workspace.locator('[data-slot="sidebar-project"]')).toHaveText([/^shop/, /^lunafold/, /^ideas/, /^lunafold-docs/, /^Website/]);
+  await expect(sessionLinks(page)).toHaveCount(6);
   await expect(sessionLinks(page).filter({ hasText: "Add rate limiting to the API" })).toHaveAttribute("aria-current", "page");
-  await expect(sessionLinks(page).filter({ hasText: "Add rate limiting to the API" })).toContainText("1 waiting");
+  await expect(sessionLinks(page).filter({ hasText: "Add rate limiting to the API" })).toContainText("Needs you");
   // The chat is the main part, right of the sidebar, and its column stays readable.
   const main = page.getByRole("main");
   await expect(main.getByRole("heading", { level: 1 })).toHaveText("Add rate limiting to the API");
@@ -54,16 +55,29 @@ test("laptop: a sidebar with workspaces and sessions, the chat in the middle, th
   expect((await permission(page).boundingBox())!.width).toBeLessThanOrEqual(768);
   // No back arrow: the sidebar moves between sessions.
   await expect(main.getByRole("link", { name: "Back" })).toBeHidden();
-  await sessionLinks(page).filter({ hasText: "Long refactor" }).click();
-  await expect(main.getByRole("heading", { level: 1 })).toHaveText("Long refactor");
-  await expect(sessionLinks(page).filter({ hasText: "Long refactor" })).toHaveAttribute("aria-current", "page");
-  // The other places are at the foot of the sidebar; their screens show in the middle.
+  await sessionLinks(page).filter({ hasText: "Push the release branch" }).click();
+  await expect(main.getByRole("heading", { level: 1 })).toHaveText("Push the release branch");
+  await expect(sessionLinks(page).filter({ hasText: "Push the release branch" })).toHaveAttribute("aria-current", "page");
+  // The three places are the sidebar's first links, with the one count on Home; their screens show in the middle.
   const places = sidebar(page).getByRole("navigation", { name: "Main" });
-  await expect(places.getByRole("link")).toHaveText(["Sessions (4)", "Files", "Status (2)", "More"]);
-  await places.getByRole("link", { name: "Status" }).click();
-  await expect(main.locator('[data-slot="screen-header"]')).toContainText("Status");
-  await expect(places.getByRole("link", { name: "Status" })).toHaveAttribute("aria-current", "page");
+  await expect(places.getByRole("link")).toHaveText(["Home", "Projects", "Machines"]);
+  await expect(places.locator('[data-slot="nav-count"]')).toHaveText(["9"]);
+  await expect(places.getByRole("link").first()).toHaveAccessibleName("Home, 9 need you");
+  await places.getByRole("link", { name: "Machines" }).click();
+  await expect(main.locator('[data-slot="screen-header"]')).toContainText("Machines");
+  await expect(places.getByRole("link", { name: "Machines" })).toHaveAttribute("aria-current", "page");
+  await expect(sessionLinks(page)).toHaveCount(6);
+  // An idle session is not in the way there: Home has it, and while it is open it has its place in the tree.
+  await places.getByRole("link", { name: "Home" }).click();
+  await main.locator('[data-slot="home-recent"]').getByRole("link", { name: "Long refactor" }).click();
+  await expect(main.getByRole("heading", { level: 1 })).toHaveText("Long refactor");
   await expect(sessionLinks(page)).toHaveCount(7);
+  await expect(sessionLinks(page).filter({ hasText: "Long refactor" })).toHaveAttribute("aria-current", "page");
+  // Settings is behind the gear beside the logo.
+  await sidebar(page).getByRole("link", { name: "Settings" }).click();
+  await expect(main.getByRole("heading", { level: 1 })).toHaveText("Settings");
+  await expect(sidebar(page).getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+  await expect(places.locator('[aria-current="page"]')).toHaveCount(0);
   // New session is one click away on every screen.
   await sidebar(page).getByRole("button", { name: "New session" }).click();
   await expect(page.getByRole("dialog", { name: "New session" })).toBeVisible();
@@ -73,47 +87,89 @@ test("laptop: a sidebar with workspaces and sessions, the chat in the middle, th
   await expect(page.getByRole("dialog", { name: "New session" })).toHaveCount(0);
 });
 
-test("laptop: the sidebar's counts and a session's Error chip read at 4.5 to 1, light and dark", async ({ page, mock }) => {
+test("laptop: the sidebar's count and the word of a session that stopped with an error read at 4.5 to 1, light and dark", async ({ page, mock }) => {
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
-    await openSignedIn(page, mock);
-    const counts = sidebar(page).locator('[data-slot="sidebar-menu-badge"]');
-    const error = sessionLinks(page).filter({ hasText: "Upgrade the dependencies" }).locator('[data-slot="badge"][data-tone="red"]');
-    await expect(counts).toHaveCount(2);
-    await expect(error).toHaveText("Error");
+    await openSignedIn(page, mock, "/#/machines");
+    const counts = sidebar(page).locator('[data-slot="nav-count"]');
+    const error = sessionLinks(page).filter({ hasText: "Upgrade the dependencies" }).locator('[data-slot="badge"]');
+    await expect(counts).toHaveCount(1);
+    await expect(counts).toBeVisible();
+    // It waits for the owner, and says it with the word that Home and Projects have for it.
+    await expect(error).toHaveText("Needs you");
+    await expect(error).toBeVisible();
     for (const [what, texts] of [
       ["counts", counts],
-      ["Error chip", error],
+      ["the word", error],
     ] as const) {
       await expect.poll(async () => Math.min(...(await contrast(texts))), { message: `${scheme} ${what}` }).toBeGreaterThanOrEqual(4.5);
     }
   }
 });
 
-test("laptop: a session's title shows whole in the sidebar; its state is a small chip under it, after the time", async ({ page, mock }) => {
-  await mock.demo();
-  await openSignedIn(page, mock, chat(S_DEMO));
+test("laptop: a session in the sidebar is one line: its title, and at the right a word where it is not working or done", async ({ page, mock }) => {
+  await mock.home("busy");
+  await openSignedIn(page, mock, "/#/machines");
   await expect(sessionLinks(page)).toHaveCount(7);
-  const link = sessionLinks(page).filter({ hasText: "Add rate limiting to the API" });
-  const title = link.locator("span.font-medium");
-  await expect(title).toHaveText("Add rate limiting to the API");
-  // Not cut: every title of the sidebar has the room it needs.
-  for (const t of await sessionLinks(page).locator("span.font-medium").all()) expect(await t.evaluate((el) => el.scrollWidth <= el.clientWidth), await t.innerText()).toBe(true);
-  const chip = link.locator('[data-slot="badge"]');
-  await expect(chip).toHaveText("1 waiting");
-  const [t, c, time] = [(await title.boundingBox())!, (await chip.boundingBox())!, (await link.locator("span.text-xs").boundingBox())!];
-  expect(c.y).toBeGreaterThanOrEqual(t.y + t.height - 1);
-  expect(Math.round(c.height)).toBe(18);
-  expect(c.x).toBeGreaterThan(time.x + time.width);
-  expect(Math.abs(c.y + c.height / 2 - (time.y + time.height / 2))).toBeLessThanOrEqual(1);
-  // Every row is as high as the others, with a chip or without one ("Long refactor").
+  const link = sessionLinks(page).filter({ hasText: "Rename a column" });
+  const title = link.locator('[data-slot="sidebar-session-title"]');
+  await expect(title).toHaveText("Rename a column of the orders");
+  // A title that is cut has most of the row, and the pointer shows it whole.
+  for (const l of await sessionLinks(page).all()) {
+    const [name, row] = [l.locator('[data-slot="sidebar-session-title"]'), (await l.boundingBox())!];
+    await expect(name).toHaveAttribute("title", (await name.textContent())!);
+    expect((await name.boundingBox())!.width, await l.innerText()).toBeGreaterThan(row.width * 0.4);
+  }
+  const word = link.locator('[data-slot="badge"]');
+  await expect(word).toHaveText("Needs you");
+  const [t, w, row] = [(await title.boundingBox())!, (await word.boundingBox())!, (await link.boundingBox())!];
+  expect(w.x).toBeGreaterThan(t.x + t.width);
+  expect(row.x + row.width - (w.x + w.width)).toBeLessThanOrEqual(13);
+  expect(Math.abs(w.y + w.height / 2 - (t.y + t.height / 2))).toBeLessThanOrEqual(1);
+  // One that works says so to a screen reader alone.
+  const works = sessionLinks(page).filter({ hasText: "Find the flaky sync test" }).locator('[data-slot="badge"]');
+  await expect(works).toHaveText("Working");
+  expect(await works.evaluate((el) => [getComputedStyle(el).position, getComputedStyle(el).clipPath])).toEqual(["absolute", "inset(50%)"]);
+  // Every row is as high as the others, whatever its word.
   const heights = await sessionLinks(page).evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
   expect(new Set(heights).size, heights.join(" ")).toBe(1);
 });
 
+test("laptop: on Home the workspace is the page: the sidebar has neither its tree nor the count, and stands on the same ground", async ({ page, mock }) => {
+  await mock.home("busy");
+  await openSignedIn(page, mock);
+  const [tree, count] = [sidebar(page).locator('[data-slot="sidebar-workspace"]'), sidebar(page).locator('[data-slot="nav-count"]')];
+  const places = sidebar(page).getByRole("navigation", { name: "Main" });
+  const light = page.locator('[data-slot="app-shell"] > [data-slot="light"]');
+  await expect(places.getByRole("link").first()).toHaveAccessibleName("Home, 8 need you");
+  await expect(count).toHaveText("8");
+  await expect(count).toBeHidden();
+  await expect(tree).toBeHidden();
+  // One light at the top of the whole window, behind the sidebar too, which has no ground of its own.
+  await expect(light).toBeVisible();
+  // It has gone from the middle of the window, where the moon of the opening stood, to its place.
+  await expect.poll(() => light.evaluate((el) => el.getAnimations().length)).toBe(0);
+  const ground = async () => ({
+    light: await light.boundingBox(),
+    look: await light.evaluate((el) => [getComputedStyle(el).backgroundImage, getComputedStyle(el).opacity]),
+    sidebar: await page.locator('[data-slot="sidebar-inner"]').evaluate((el) => getComputedStyle(el).backgroundColor),
+  });
+  const home = await ground();
+  expect([home.light!.x, home.light!.width, home.sidebar]).toEqual([0, page.viewportSize()!.width, "rgba(0, 0, 0, 0)"]);
+  await readsOnTheGround(page, sidebar(page), "the sidebar on the ground");
+  // Another place: both are back in the sidebar, and the ground stays as it is.
+  await places.getByRole("link", { name: "Machines" }).click();
+  await expect(tree).toBeVisible();
+  await expect(count).toBeVisible();
+  expect(await ground()).toEqual(home);
+  await places.getByRole("link", { name: "Home" }).click();
+  await expect(tree).toBeHidden();
+  expect(await ground()).toEqual(home);
+});
+
 test("laptop: a session active since the last tick of the page's clock was active just now, not in a moment", async ({ page, mock }) => {
   await openSignedIn(page, mock);
-  const link = sessionLinks(page).filter({ hasText: "Long refactor" });
+  const link = page.locator('[data-slot="home-recent"] [data-slot="session-row"]').filter({ hasText: "Long refactor" });
   await expect(link).toContainText("ago");
   // Newer than the page's clock, which ticks every 30 s.
   await mock.patchSession(S_LONG, { lastActivityAt: Date.now() + 20_000 });
@@ -126,53 +182,16 @@ test("the sidebar's small text is readable on what is painted behind it, light a
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await openSignedIn(page, mock, chat(S_DEMO));
-    await expect(sessionLinks(page)).toHaveCount(7);
-    // The times under the titles (the open session's row has its own background) and the line of an empty workspace.
-    const small = sidebar(page).locator('[data-slot="sidebar-session"] span.text-xs, [data-slot="sidebar-menu"] > li:not([data-slot])');
-    await expect(small).toHaveCount(8);
-    const ratios = await small.evaluateAll((els) =>
-      els.map((el) => {
-        // The colors are laid over each other on a canvas, as the page paints them: every background from the root
-        // down, then the text color with its own transparency.
-        const ctx = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })!;
-        const paint = (color: string): number[] => {
-          ctx.fillStyle = "#010203";
-          ctx.fillStyle = color;
-          if (ctx.fillStyle === "#010203") throw new Error(`the canvas cannot read ${color}`);
-          ctx.fillRect(0, 0, 1, 1);
-          return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
-        };
-        const layers: string[] = [];
-        for (let n: Element | null = el; n; n = n.parentElement) layers.unshift(getComputedStyle(n).backgroundColor);
-        let behind = paint("#ffffff");
-        for (const color of layers) behind = paint(color);
-        const text = paint(getComputedStyle(el).color);
-        const luminance = (rgb: number[]) => {
-          const [r, g, b] = rgb.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)) as [number, number, number];
-          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        };
-        const [hi, lo] = [luminance(text), luminance(behind)].sort((a, b) => b - a) as [number, number];
-        return (hi + 0.05) / (lo + 0.05);
-      }),
+    await expect(sessionLinks(page)).toHaveCount(6);
+    // The titles (the open session's row has its own background) and the words beside them, the projects, the folders'
+    // names, the line of an empty folder, the heading and the machine that is away.
+    const small = sidebar(page).locator(
+      ["session-title", "project", "folder-name", "none", "group-label", "away"].map((name) => `[data-slot="sidebar-${name}"]`).join(", ") + ', [data-slot="sidebar-session"] [data-slot="badge"]',
     );
-    for (const ratio of ratios) expect(ratio, `${scheme} sidebar text`).toBeGreaterThanOrEqual(4.5);
+    await expect(small).toHaveCount(6 + 5 + 2 + 1 + 1 + 1 + 6);
+    // Asked again while a word still fades over to the other theme's colors.
+    await expect.poll(async () => Math.min(...(await contrast(small))), { message: `${scheme} sidebar text` }).toBeGreaterThanOrEqual(4.5);
   }
-});
-
-test("laptop: the chat shows Markdown messages, tool rows, the permission card and the working line", async ({ page, mock }) => {
-  await chatContent(page, mock);
-});
-
-test("laptop: a reply shows while it is written", async ({ page, mock }) => {
-  await streamedReply(page, mock);
-});
-
-test("laptop: the working line says what Claude is doing now", async ({ page, mock }) => {
-  await workingStates(page, mock);
-});
-
-test("laptop: the mode picker changes the mode of an open session, only where the router offers it", async ({ page, mock }) => {
-  await modePicker(page, mock);
 });
 
 test("laptop: a file the agent names opens in the panel beside the chat", async ({ page, mock }) => {
@@ -184,10 +203,11 @@ test("laptop: a file the agent names opens in the panel beside the chat", async 
   await expect(panel(page).getByRole("heading", { name: "Rate limits" })).toBeVisible();
   await expect(panel(page).locator("table")).toContainText("Team");
   await expect(permission(page)).toBeVisible();
+  // It comes in from the right: measured once it stands still, at the window's right edge.
+  await expect.poll(async () => Math.round(await panel(page).evaluate((el) => el.getBoundingClientRect().right))).toBe(1440);
   const chatBox = (await page.locator('[data-slot="session-screen"]').boundingBox())!;
   const panelBox = (await panel(page).boundingBox())!;
   expect(panelBox.x).toBeGreaterThanOrEqual(chatBox.x + chatBox.width - 1);
-  expect(Math.round(panelBox.x + panelBox.width)).toBe(1440);
   expect(chatBox.width).toBeGreaterThan(420);
   // The open file is part of the address: a reload keeps it, Close takes it out.
   await expect(page).toHaveURL(new RegExp(`#/s/${S_DEMO}\\?doc=${NS}%3A${encodeURIComponent(DEMO_DOC)}$`));
@@ -226,12 +246,12 @@ test("laptop: a file in the files list opens in the panel beside its folder", as
   await expect(main.locator('a[data-slot="file-row"]',{ hasText: "hello.txt" })).toBeVisible();
   await main.locator('a[data-slot="file-row"]',{ hasText: "hello.txt" }).click();
   await expect(panel(page).locator('[data-slot="text-view"]')).toHaveText("hello world\n");
-  // The panel links to the editor and to the whole file screen (history, rename, delete).
+  // The panel links to the editor and to the whole file screen (versions, rename, delete).
   await expect(panel(page).getByRole("link", { name: "Edit" })).toHaveAttribute("href", `#/edit/${NS}?path=docs%2Fhello.txt`);
   await panel(page).getByRole("link", { name: "Open in Files" }).click();
   await expect(panel(page)).toHaveCount(0);
   await expect(main.getByRole("button", { name: "Download" })).toBeVisible();
-  await expect(main.getByRole("link", { name: "History" })).toBeVisible();
+  await expect(main.getByRole("link", { name: "Versions" })).toBeVisible();
 });
 
 test("keyboard focus shows, the landmarks are named, and reduced motion stops the animations", async ({ page, mock }) => {
@@ -245,27 +265,39 @@ test("keyboard focus shows, the landmarks are named, and reduced motion stops th
   // From the prompt box, Shift+Tab walks back through the permission's buttons, each with a visible ring.
   const focused = () => page.evaluate(() => ({ text: document.activeElement?.textContent ?? "", ring: getComputedStyle(document.activeElement!).boxShadow }));
   await page.getByLabel("Message").click();
-  for (const text of ["Reject", "Always allow", "Allow"]) {
+  for (const text of ["Yes, and don't ask again for go test commands", "No", "Yes"]) {
     await page.keyboard.press("Shift+Tab");
     const f = await focused();
     expect(f.text).toBe(text);
     expect(f.ring).not.toBe("none");
   }
   // Enter on a focused session link opens it.
-  await sessionLinks(page).filter({ hasText: "Long refactor" }).focus();
+  await sessionLinks(page).filter({ hasText: "Push the release branch" }).focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toHaveText("Long refactor");
+  await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toHaveText("Push the release branch");
   await page.goBack();
-  // Motion: the working line's dot pulses, and the sidebar slides; with reduced motion neither does.
+  // Motion: the working line's gold runs along it, and when the sidebar folds the page glides to its new place, by a
+  // transform alone. With reduced motion neither does.
   const dot = workingLine(page).locator("span.absolute");
-  const gap = page.locator('[data-slot="sidebar-gap"]');
-  const slide = () => gap.evaluate((el) => parseFloat(getComputedStyle(el).transitionDuration));
+  const screen = page.locator('[data-slot="app-main"] > [data-slot="screen"]');
+  const moves = () => screen.evaluate((el) => el.getAnimations().length);
+  /** Folds or unfolds the sidebar: the ways the page beside it goes then, each from and to. */
+  const fold = () =>
+    screen.evaluate((el) => {
+      document.querySelector<HTMLElement>('[data-slot="sidebar-trigger"]')!.click();
+      return el.getAnimations().map((a) => (a.effect as KeyframeEffect).getKeyframes().map((k) => parseFloat(String(k.translate))));
+    });
+  const side = async () => (await page.locator('[data-slot="sidebar-container"]').boundingBox())!.width;
   await expect(workingLine(page)).toHaveText("Claude is waiting for you");
   expect(await dot.evaluate((el) => getComputedStyle(el).animationName)).not.toBe("none");
-  expect(await slide()).toBeCloseTo(0.2);
+  // The page stands in the middle of its room: it goes half as far as the sidebar.
+  expect(await fold()).toEqual([[112, 0]]);
+  expect(await side()).toBe(64);
+  await expect.poll(moves).toBe(0);
   await page.emulateMedia({ reducedMotion: "reduce" });
   expect(await dot.evaluate((el) => getComputedStyle(el).animationName)).toBe("none");
-  expect(await slide()).toBeLessThan(0.001);
+  expect(await fold()).toEqual([]);
+  await expect.poll(side).toBe(288);
 });
 
 // The one layout: the window is resized through every layout and the screen stays the one it was.
@@ -282,16 +314,17 @@ test("laptop: an error thrown by a screen leaves the sidebar and the other scree
   await brokenScreen(page, mock);
   // No link out is needed where the sidebar shows.
   await expect(page.locator('[data-slot="screen-error"]').getByRole("link")).toHaveCount(0);
-  await expect(sessionLinks(page)).toHaveCount(7);
-  await sessionLinks(page).filter({ hasText: "Long refactor" }).click();
+  await expect(sessionLinks(page)).toHaveCount(6);
+  await sidebar(page).getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Home" }).click();
+  await page.locator('[data-slot="home-recent"]').getByRole("link", { name: "Long refactor" }).click();
   await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toHaveText("Long refactor");
   await expect(page.getByText("Step 450 of the long refactor.")).toBeVisible();
-  await sidebar(page).getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More" }).click();
+  await sidebar(page).getByRole("link", { name: "Settings" }).click();
   await expect(page.getByRole("main").getByRole("button", { name: "Sign out" })).toBeVisible();
   // The failed screen is tried afresh when it is opened again, and fails again while the cause is there.
   await sessionLinks(page).filter({ hasText: "Add rate limiting to the API" }).click();
   await expect(page.locator('[data-slot="screen-error"]')).toBeVisible();
-  await sessionLinks(page).filter({ hasText: "Long refactor" }).click();
+  await sessionLinks(page).filter({ hasText: "Push the release branch" }).click();
   await mock.patchSession(S_DEMO, { queue: [] });
   await sessionLinks(page).filter({ hasText: "Add rate limiting to the API" }).click();
   await expect(permission(page)).toBeVisible();
@@ -305,11 +338,12 @@ test.describe("tablet", () => {
     await openSignedIn(page, mock, chat(S_DEMO));
     await expect(sidebar(page)).toHaveAttribute("data-state", "collapsed");
     await expect(sessionLinks(page).first()).toBeHidden();
-    expect((await sidebar(page).locator('[data-slot="sidebar-container"]').boundingBox())!.width).toBeLessThan(60);
-    // The places stay reachable as icons; the sessions are on the Sessions screen.
+    expect((await sidebar(page).locator('[data-slot="sidebar-container"]').boundingBox())!.width).toBe(64);
+    // The places stay reachable as icons; the sessions are on Home.
     const places = sidebar(page).getByRole("navigation", { name: "Main" });
-    await places.getByRole("link", { name: "Sessions" }).click();
-    await expect(page.getByRole("main").locator('[data-slot="session-row"]')).toHaveCount(7);
+    await places.getByRole("link", { name: "Home" }).click();
+    await expect(page.getByRole("main").locator('[data-slot="home-needs"]')).toContainText("Needs you · 9");
+    await expect(page.getByRole("main").locator('[data-slot="session-row"]')).toHaveCount(1);
     await page.goBack();
     await toggle(page).click();
     await expect(sidebar(page)).toHaveAttribute("data-state", "expanded");
@@ -351,7 +385,7 @@ test.describe("a narrow laptop window", () => {
     await mock.demo();
     await openSignedIn(page, mock, chat(S_DEMO));
     await expect(sidebar(page)).toHaveAttribute("data-state", "expanded");
-    await expect(sessionLinks(page)).toHaveCount(7);
+    await expect(sessionLinks(page)).toHaveCount(6);
     const chatWidth = async () => Math.round((await page.locator('[data-slot="session-screen"]').boundingBox())!.width);
     const before = await chatWidth();
     await messages(page).getByRole("link", { name: "docs/rate-limits.md" }).click();
@@ -393,10 +427,11 @@ test.describe("screenshots for the owner's approval (laptop)", () => {
     await expect(panel(page).locator('[data-slot="sheet-table"]')).toContainText("Machine");
     await shot(page, "extra-laptop-files-with-file");
     for (const [name, route, text] of [
-      ["sessions", "/#/", "Needs your answer"],
-      ["status", "/#/status", "Where new sessions start"],
-      ["more", "/#/more", "Appearance"],
-      ["settings", "/#/more/settings", "Daily cloud budget"],
+      ["home", "/#/", "Needs you"],
+      ["projects", "/#/projects", "All of Projects"],
+      ["machines", "/#/machines", "Your hub"],
+      ["hub", "/#/machines/hub", "Keep file history"],
+      ["settings", "/#/settings", "Sign out"],
       ["editor", `/#/edit/${NS}?path=docs%2Fplan.md`, "Ship the web page"],
     ] as const) {
       await page.goto(route);

@@ -314,8 +314,13 @@ open for it end, and never those of the other kind.
   once per `webSessionTouchIntervalMs`, and the cookie is re-sent with a fresh `Max-Age` when it is.
 - `WebSession` = `{ "webSessionId": "wss_…", "createdAt", "lastUsedAt", "expiresAt", "passkeyId", "userAgent": string
   (≤ 200 chars), "current": bool, "stepUpAt"?: int }`.
-- Logout deletes the record and sends the cookie with `Max-Age=0`. Deleting a passkey revokes the web sessions created
-  with it. Expired or revoked → `401 unauthorized` (WebSocket: close `4401`).
+- Logout deletes the record and sends the cookie with `Max-Age=0`, and with `Clear-Site-Data: "cache"`, as a file that
+  was shown in the page can still be in the browser's cache. Deleting a passkey revokes the web sessions created with
+  it. Expired or revoked → `401 unauthorized` (WebSocket: close `4401`).
+- The page asks before it logs out, and names the files with words that are not saved. Then every tab of that browser
+  shows the sign-in at once, and what the page kept there is deleted: the last look (§9), those drafts, what was shared
+  to the app and the list of files opened in other apps. When the router cannot be reached the page says that, and logs
+  out as soon as it can be, at the latest before the next sign-in.
 - A browser's push address (push.md §6) goes with a logout, a revocation and the deletion of the passkey. It stays when the
   session only expires, else a phone would go silent after `webSessionTtlDays` without a word (D-365). A push gives no
   access: the page it opens asks for the passkey again.
@@ -406,9 +411,16 @@ open for it end, and never those of the other kind.
   controls (U+202A–U+202E, U+2066–U+2069) and zero-width characters are shown escaped.
 - **`Content-Disposition` ASCII fallback** (`filename="…"`): every byte outside 0x20–0x7E and `"`, `\`, `;`, `%`
   become `_` (bidi and zero-width characters included); the real name goes in `filename*=UTF-8''…`.
-- **Permission and elicitation requests** come from the agent: the page shows the tool name and the raw input verbatim,
-  shows URL elicitations as text with the host highlighted and never opens them automatically, and warns when a form
-  asks for a password or token.
+- **Permission and elicitation requests** come from the agent: the page shows the tool name, the command and the files
+  as the agent sent them, a change to a file as every line that goes, comes and stays, and every other field of the
+  raw input by its name, with nothing left out (D-413); it offers no answer that allows while a part of that is folded
+  away. It shows URL elicitations as text with the host highlighted and never opens them automatically, and warns when
+  a form asks for a password or token.
+- **The copy of the last look** (D-412): the page keeps the names, states and times it showed in `localStorage`, to
+  open with them the next time. It never holds the web session's identifier or a token (the cookie is `HttpOnly`,
+  §5), a message, a command, a file or the words of a request. It has at most `webLastLookMaxBytes` and is gone
+  when the web session ends, and after `webLastLookMaxAgeMs` at the latest. Its strings are remote strings, and nothing
+  is allowed because of it.
 - **SheetJS** (SEC-19): B2 pins `https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz` (or a newer CDN release) with its
   integrity in the lockfile; CI fails when `xlsx` resolves from the npm registry (whose `xlsx` 0.18.5 is affected by
   CVE-2023-30533 and CVE-2024-22363). Parsing runs in a dedicated Web Worker with the caps `sheetInputMaxBytes`,

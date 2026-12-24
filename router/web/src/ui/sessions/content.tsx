@@ -1,87 +1,94 @@
-import { useEffect, useState } from "react";
+import { Fragment, useState } from "react";
 import type { AcpContentBlock } from "../../contract.ts";
-import { send } from "../../api/http.ts";
-import { filesApi } from "../../api/routes.ts";
-import { blobUrlFor } from "../../files/blobPolicy.ts";
+import { CopyButton } from "../../render/CodeBlock.tsx";
 import { Markdown } from "../../render/Markdown.tsx";
 import { Escaped, RemoteText } from "../../render/remoteText.tsx";
+import { scrolls } from "../../render/scrolls.ts";
 import { displayTokens } from "../../render/tokens.ts";
+import type { RequestField } from "../../state/requestWords.ts";
 import { useSpaces } from "../hooks.ts";
+import { Picture } from "./Picture.tsx";
+import { useHere } from "./context.ts";
 import { cn } from "@/lib/utils";
 
-// ACP content blocks in chat messages and tool output.
+// What a message or a tool's answer is made of (ACP content blocks).
 
-const BLOB_URI = /^lunafold-blob:([0-9a-f]{64})$/;
-
-/** Verbatim text of the agent (tool input and output, prompts): monospace, wrapped, scrolls when long. */
-export const PRE = "max-h-72 overflow-auto rounded-lg bg-muted/70 px-3 py-2 font-mono text-[12.5px] leading-relaxed break-words whitespace-pre-wrap";
-const NOTE = "text-[13px] text-muted-foreground";
+const NOTE = "text-[13px] leading-5 text-muted-foreground";
 
 export function useDisplay(): (s: string) => string {
   const spaces = useSpaces();
   return (s: string) => displayTokens(s, spaces);
 }
 
-/** Images are offloaded (`lunafold-blob:<sha256>`, stream.md §8.7) and shown through blob URLs of their own type. */
-export function BlobImage({ sessionId, uri, data, mimeType, alt }: { sessionId: string; uri?: string | null; data?: string; mimeType: string; alt: string }) {
-  const [url, setUrl] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let made: string | null = null;
-    let live = true;
-    const load = async (): Promise<BlobPart> => {
-      const m = uri ? BLOB_URI.exec(uri) : null;
-      if (m) {
-        const res = await send("GET", filesApi.blobUrl(m[1]!, sessionId), { retries: 2 });
-        return await res.arrayBuffer();
-      }
-      if (data) return Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
-      throw new Error("no image data");
-    };
-    load().then(
-      (bytes) => {
-        if (!live) return;
-        try {
-          made = blobUrlFor(bytes, mimeType);
-          setUrl(made);
-        } catch {
-          setFailed(true);
-        }
-      },
-      () => live && setFailed(true),
-    );
-    return () => {
-      live = false;
-      if (made) URL.revokeObjectURL(made);
-    };
-  }, [sessionId, uri, data, mimeType]);
-  if (failed) return <span className={NOTE}>[image unavailable]</span>;
-  if (!url) return <span className={NOTE}>[loading image]</span>;
-  return <img className="mx-auto block h-auto max-h-[50dvh] max-w-full rounded-lg" src={url} alt={alt} loading="lazy" />;
+/** A file as the session names it: from its own folder on, and whole where it is outside of that. */
+export function usePathWords(): (path: string) => string {
+  const show = useDisplay();
+  const { session } = useHere();
+  const own = session?.spaceId ? `@@LF_SPACE:${session.spaceId}@@/${session.cwd ? `${session.cwd}/` : ""}` : null;
+  return (path) => show(own && path.startsWith(own) ? path.slice(own.length) : path);
 }
 
-export function ContentView({ block, sessionId, plain }: { block: AcpContentBlock; sessionId: string; plain?: boolean }) {
+/** So many lines of a text show before it is asked for whole. */
+export const LINES = 12;
+
+const textScrolls = scrolls("Text");
+
+/**
+ * Text as it is, in mono: a command's output, the words of a prompt of Lunafold's. A long one shows its beginning and a
+ * button for the rest. `quiet` is for what came back, in the colour of second lines.
+ */
+export function PlainText({ text, quiet = false, lines = LINES, label = "Copy" }: { text: string; quiet?: boolean; lines?: number; label?: string }) {
+  const show = useDisplay();
+  const [open, setOpen] = useState(false);
+  const all = show(text);
+  const list = all.split("\n");
+  // One or two lines more are shown at once: the button would take their place.
+  const folded = !open && list.length > lines + 2;
+  return (
+    <>
+      <div className="step-text" data-quiet={quiet || undefined}>
+        <pre ref={textScrolls}>
+          <Escaped text={folded ? list.slice(0, lines).join("\n") : all} />
+        </pre>
+        <CopyButton text={all} label={label} />
+      </div>
+      {folded ? (
+        <button type="button" data-grows className="more-button" onClick={() => setOpen(true)}>
+          Show all {list.length} lines
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+/** Text whose end the hub left out. */
+export function Shortened({ children = "Long text was shortened." }: { children?: string }) {
+  return <p className={NOTE}>{children}</p>;
+}
+
+export function ContentView({ block, live }: { block: AcpContentBlock; live?: boolean }) {
+  const { sessionId } = useHere();
   const show = useDisplay();
   switch (block.type) {
     case "text":
-      return plain ? <pre className={PRE}>{<Escaped text={show(block.text)} />}</pre> : <Markdown source={show(block.text)} />;
+      return <Markdown source={show(block.text)} live={live} />;
     case "image":
-      return <BlobImage sessionId={sessionId} uri={block.uri ?? null} data={block.data} mimeType={block.mimeType} alt="Image from the session" />;
+      return <Picture source={{ sessionId, uri: block.uri, data: block.data, mimeType: block.mimeType }} alt="Picture from the session" />;
     case "audio":
-      return <span className={NOTE}>[audio]</span>;
+      return <p className={NOTE}>A sound. It cannot be played here.</p>;
     case "resource_link":
       return (
-        <span className={NOTE}>
-          [file <RemoteText text={show(String(block.name ?? ""))} />]
-        </span>
+        <p className={NOTE}>
+          File: <RemoteText text={show(String(block.name ?? ""))} />
+        </p>
       );
     case "resource": {
       const r = block.resource as { text?: unknown; uri?: unknown };
-      if (typeof r.text === "string") return <pre className={PRE}>{<Escaped text={show(r.text)} />}</pre>;
+      if (typeof r.text === "string") return <PlainText text={r.text} />;
       return (
-        <span className={NOTE}>
-          [resource <RemoteText text={show(String(r.uri ?? ""))} />]
-        </span>
+        <p className={NOTE}>
+          File: <RemoteText text={show(String(r.uri ?? ""))} />
+        </p>
       );
     }
     default:
@@ -89,9 +96,42 @@ export function ContentView({ block, sessionId, plain }: { block: AcpContentBloc
   }
 }
 
-/** Pretty JSON of agent data, shown verbatim (escaped hidden characters, tokens as names). `className` adds to its box. */
-export function RawJson({ value, className }: { value: unknown; className?: string }) {
+/** A value of an input. A path, which is one long word, breaks after a folder and not inside a name. */
+function Value({ text }: { text: string }) {
+  if (/\s/.test(text) || !text.includes("/")) return <RemoteText text={text} />;
+  return (
+    <bdi className="remote">
+      {text.split(/(?<=\/)/).map((piece, i) => (
+        <Fragment key={i}>
+          {i > 0 ? <wbr /> : null}
+          <Escaped text={piece} />
+        </Fragment>
+      ))}
+    </bdi>
+  );
+}
+
+/** What is left of an input: each field by its name, with its value. */
+export function Fields({ list, slot }: { list: readonly RequestField[]; slot?: string }) {
   const show = useDisplay();
+  return list.length === 0 ? null : (
+    <dl data-slot={slot} className="step-fields">
+      {list.map((f) => (
+        <div key={f.name} className="contents">
+          <dt>
+            <RemoteText text={f.name} />
+          </dt>
+          <dd>
+            <Value text={show(f.value)} />
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** Data of the agent as JSON, exactly as it sent it. */
+export function RawJson({ value, className }: { value: unknown; className?: string }) {
   let text: string;
   if (typeof value === "string") text = value;
   else {
@@ -102,8 +142,8 @@ export function RawJson({ value, className }: { value: unknown; className?: stri
     }
   }
   return (
-    <pre className={cn(PRE, className)}>
-      <Escaped text={show(text)} />
-    </pre>
+    <div className={cn("contents", className)}>
+      <PlainText text={text} />
+    </div>
   );
 }

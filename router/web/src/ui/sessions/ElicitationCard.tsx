@@ -1,80 +1,30 @@
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { Check, MessageCircleQuestion } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { MessageCircleQuestion } from "lucide-react";
 import type { ElicitationAnswer, ElicitationRequestedData, ElicitationResolvedData } from "../../contract.ts";
 import { isApiError } from "../../api/errors.ts";
-import { sessionsApi } from "../../api/routes.ts";
-import { URL_IN_TEXT, urlParts } from "../../render/links.ts";
-import { escapeRemote, Escaped, RemoteText } from "../../render/remoteText.tsx";
-import { buildContent, initialValues, parseSchema, type FieldValue, type FormField, type FormValues } from "../../state/elicitation.ts";
-import { toast } from "../../state/app.ts";
-import { ActionButton, Field, Input, Notice, Select } from "../kit.tsx";
+import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
+import { agentName } from "../../state/agents.ts";
+import { answerHere, answerQuestion, useGiven } from "../../state/answers.ts";
+import { questionWords } from "../../state/chatWords.ts";
+import { buildContent, initialValues, parseSchema, type FieldValue, type FormField, type FormValues, type ParsedForm } from "../../state/elicitation.ts";
+import { questionsOf, type AskedQuestion } from "../../state/questions.ts";
+import { nextAsk, useFocusKept } from "../focus.ts";
+import { quickQuestion } from "../home/quick.ts";
+import { useSettled } from "../hooks.ts";
+import { Checkbox, Field, Input, Notice, Select } from "../kit.tsx";
+import { AnswerButton, Answers, ASK, AskWords } from "../shared/Ask.tsx";
 import { useDisplay } from "./content.tsx";
-import { Card } from "@/components/ui/card";
+import { useHere } from "./context.ts";
+import { ON_ASK, Questions } from "./Questions.tsx";
+import { MessageWithUrls } from "./Urls.tsx";
 import { cn } from "@/lib/utils";
 
+export { MessageWithUrls } from "./Urls.tsx";
+
 // Form elicitation (stream.md §10): a question of the agent's with a form made from its schema. It is the permission
-// card's sibling in the chat: the same frame, the same place for its buttons. URLs in the message are text with the
-// host highlighted, never links (auth.md §9).
-
-export function MessageWithUrls({ text }: { text: string }) {
-  const parts: Array<string | { url: string }> = [];
-  let last = 0;
-  for (const m of text.matchAll(URL_IN_TEXT)) {
-    if (m.index > last) parts.push(text.slice(last, m.index));
-    parts.push({ url: m[0] });
-    last = m.index + m[0].length;
-  }
-  if (last < text.length) parts.push(text.slice(last));
-  return (
-    <bdi className="remote" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-      {parts.map((p, i) => {
-        if (typeof p === "string") return <Escaped key={i} text={p} />;
-        const u = urlParts(p.url);
-        if (!u) return <Escaped key={i} text={p.url} />;
-        return (
-          <span key={i} className="mono">
-            <Escaped text={u.before} />
-            <span className="host">
-              <Escaped text={u.host} />
-            </span>
-            <BreaksAfterSlashes text={u.after} />
-          </span>
-        );
-      })}
-    </bdi>
-  );
-}
-
-/** A URL's path, with a place to break the line after each "/": a narrow card breaks it there, not inside a word. */
-function BreaksAfterSlashes({ text }: { text: string }) {
-  return text.split(/(?<=\/)/).map((part, i) => (
-    <Fragment key={i}>
-      {i > 0 ? <wbr /> : null}
-      <Escaped text={part} />
-    </Fragment>
-  ));
-}
-
-/**
- * The kit's checkbox row (kit.tsx `Checkbox`) with a box the page draws: Safari draws no focus ring around a native
- * checkbox, and every control of the card shows where the focus is.
- */
-function Tick({ checked, onChange, children }: { checked: boolean; onChange(checked: boolean): void; children: ReactNode }) {
-  return (
-    <label data-slot="checkbox-field" className="flex min-h-11 items-center gap-3 text-[15px] leading-5 sm:min-h-10 sm:text-sm">
-      <span className="relative grid size-5 shrink-0 place-items-center">
-        <input
-          type="checkbox"
-          checked={checked}
-          onChange={(e) => onChange(e.currentTarget.checked)}
-          className="peer size-5 appearance-none rounded-[5px] border-[1.5px] border-muted-foreground/70 bg-background transition-[background-color,border-color,box-shadow] outline-none checked:border-primary checked:bg-primary focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30 dark:checked:bg-primary"
-        />
-        <Check aria-hidden="true" strokeWidth={3} className="pointer-events-none absolute size-3.5 text-primary-foreground opacity-0 peer-checked:opacity-100" />
-      </span>
-      <span className="min-w-0">{children}</span>
-    </label>
-  );
-}
+// card's sibling in the conversation: the same panel, the same place for its answers. Claude's own questions have their
+// choices with what each one means (Questions.tsx), and another question that a few buttons answer whole has them as
+// buttons, as on Home. URLs in the message are text with the host highlighted, never links (auth.md §9).
 
 /** What a field is called: the agent's title, and the word "required" where an answer is needed. */
 function FieldName({ f }: { f: FormField }) {
@@ -97,18 +47,18 @@ function OptionGroup({ f, list, error, onChange }: { f: FormField; list: string[
   const note = error ? <Problem>{error}</Problem> : f.description ? <RemoteText text={f.description} /> : null;
   return (
     <fieldset data-slot="field" aria-describedby={note ? noteId : undefined} className="min-w-0">
-      <legend className="text-sm leading-5 font-medium">
+      <legend className="type-quiet font-medium">
         <FieldName f={f} />
       </legend>
       <div className="mt-0.5 flex flex-col">
         {f.options.map((o) => (
-          <Tick key={o.value} checked={list.includes(o.value)} onChange={(on) => onChange(on ? [...list, o.value] : list.filter((x) => x !== o.value))}>
+          <Checkbox key={o.value} checked={list.includes(o.value)} onChange={(e) => onChange(e.currentTarget.checked ? [...list, o.value] : list.filter((x) => x !== o.value))}>
             <RemoteText text={o.label} />
-          </Tick>
+          </Checkbox>
         ))}
       </div>
       {note ? (
-        <p id={noteId} data-slot={error ? "field-error" : "field-hint"} className={cn("mt-1 text-[13px] leading-5", error ? "text-destructive" : "text-muted-foreground")}>
+        <p id={noteId} data-slot={error ? "field-error" : "field-hint"} className={cn("mt-1 type-quiet", error ? "text-destructive" : "text-muted-foreground")}>
           {note}
         </p>
       ) : null}
@@ -123,19 +73,19 @@ function FormRow({ f, value, error, onChange }: { f: FormField; value: FieldValu
   switch (f.kind) {
     case "boolean":
       return (
-        <Tick checked={value === true} onChange={onChange}>
+        <Checkbox checked={value === true} onChange={(e) => onChange(e.currentTarget.checked)}>
           <RemoteText text={f.title} />
           {f.description ? (
-            <span className="block text-[13px] leading-5 text-muted-foreground">
+            <span className="block type-quiet text-muted-foreground">
               <RemoteText text={f.description} />
             </span>
           ) : null}
-        </Tick>
+        </Checkbox>
       );
     case "select":
       return (
         <Field label={<FieldName f={f} />} hint={hint} error={problem}>
-          <Select value={typeof value === "string" ? value : ""} aria-required={required} onChange={(e) => onChange(e.currentTarget.value)}>
+          <Select className={ON_ASK} value={typeof value === "string" ? value : ""} aria-required={required} onChange={(e) => onChange(e.currentTarget.value)}>
             <option value="">Choose…</option>
             {f.options.map((o) => (
               <option key={o.value} value={o.value}>
@@ -154,6 +104,7 @@ function FormRow({ f, value, error, onChange }: { f: FormField; value: FieldValu
         <Field label={<FieldName f={f} />} hint={hint} error={problem}>
           <Input
             type={type}
+            className={ON_ASK}
             inputMode={numeric ? (f.kind === "integer" ? "numeric" : "decimal") : undefined}
             value={typeof value === "string" ? value : ""}
             aria-required={required}
@@ -167,14 +118,116 @@ function FormRow({ f, value, error, onChange }: { f: FormField; value: FieldValu
   }
 }
 
-function resolvedText(r: ElicitationResolvedData): string {
-  const who = r.by === "viewer" ? "" : r.by === "terminal" ? " in the terminal" : r.by === "router" ? " by Lunafold" : " by the runner";
-  return r.response.action === "accept" ? `Answered${who}` : r.response.action === "decline" ? `Declined${who}` : `Cancelled${who}`;
+/** What was answered, by the labels of the form. Nothing of a form that asked for something secret. */
+function answered(form: ParsedForm, resolved: ElicitationResolvedData): string[] {
+  const content = resolved.response.action === "accept" ? (resolved.response.content ?? {}) : {};
+  if (form.asksForSecret) return [];
+  return form.fields.flatMap((f) => {
+    const v = content[f.name];
+    const label = (x: unknown) => f.options.find((o) => o.value === x)?.label ?? String(x);
+    if (typeof v === "boolean") return v ? [f.title] : [];
+    if (Array.isArray(v)) return v.map(label);
+    return typeof v === "string" || typeof v === "number" ? [label(v)] : [];
+  });
 }
 
-export function ElicitationCard({ sessionId, requested, resolved }: { sessionId: string; requested: ElicitationRequestedData; resolved: ElicitationResolvedData | null }) {
+function Values({ list }: { list: readonly string[] }) {
+  return list.length === 0 ? null : (
+    <>
+      {": "}
+      <b>
+        <RemoteText text={list.join(", ")} />
+      </b>
+    </>
+  );
+}
+
+/** Several questions of Claude's, each with its answer. */
+function AnsweredEach({ questions, resolved }: { questions: readonly AskedQuestion[]; resolved: ElicitationResolvedData }) {
   const show = useDisplay();
+  const content = resolved.response.action === "accept" ? (resolved.response.content ?? {}) : {};
+  return questions.map((q) => {
+    const picked = [content[q.field]].flat().filter((v): v is string => typeof v === "string");
+    const own = content[q.own];
+    const list = [...picked.map((v) => q.choices.find((c) => c.value === v)?.label ?? v), ...(typeof own === "string" ? [own] : [])];
+    return (
+      <p key={q.field}>
+        <RemoteText text={show(q.header ?? q.text ?? "")} />
+        {list.length > 0 ? <Values list={list} /> : ": no answer"}
+      </p>
+    );
+  });
+}
+
+function History({ requested, resolved }: { requested: ElicitationRequestedData; resolved: ElicitationResolvedData }) {
+  const show = useDisplay();
+  const { session } = useHere();
   const form = useMemo(() => parseSchema(requested.requestedSchema), [requested.requestedSchema]);
+  const questions = useMemo(() => questionsOf(requested), [requested]);
+  const { action } = resolved.response;
+  const each = questions !== null && questions.length > 1 && action === "accept";
+  return (
+    <div className="line">
+      <MessageCircleQuestion aria-hidden="true" strokeWidth={1.8} />
+      <div className="min-w-0">
+        <p data-slot="question-text">
+          {agentName(session?.agent)} asked{each ? ` ${questions.length} questions` : ": "}
+          {each ? null : <MessageWithUrls text={show(requested.message ?? "")} />}
+        </p>
+        {each ? (
+          <AnsweredEach questions={questions} resolved={resolved} />
+        ) : (
+          <p>
+            {questionWords(resolved, questions !== null)}
+            <Values list={answered(form, resolved)} />
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Who asks and what, on the panel that asks. */
+function Panel({ requested, notes = [], children }: { requested: ElicitationRequestedData; notes?: readonly string[]; children: ReactNode }) {
+  const { session } = useHere();
+  const show = useDisplay();
+  const settled = useSettled();
+  return (
+    <div data-slot="card" data-asks="" className={cn(ASK, "rounded-(--radius-panel) p-5")}>
+      <AskWords
+        quiet={`${agentName(session?.agent)} asks`}
+        title={
+          <span data-slot="question-text">
+            <MessageWithUrls text={show(requested.message ?? "")} />
+          </span>
+        }
+      >
+        {notes.map((text) => (
+          <RemoteText key={text} className="mt-1 block type-quiet" text={text} />
+        ))}
+      </AskWords>
+      <div className={cn("mt-4 flex flex-col gap-4", !settled && "pointer-events-none")}>{children}</div>
+    </div>
+  );
+}
+
+function Asked({ requested, questions }: { requested: ElicitationRequestedData; questions: readonly AskedQuestion[] }) {
+  const { sessionId, session } = useHere();
+  return (
+    <Panel requested={requested}>
+      <Questions
+        questions={questions}
+        agent={agentName(session?.agent)}
+        onAnswer={(response) => answerHere(sessionId, { requestId: requested.requestId, response }, () => answerQuestion(sessionId, requested.requestId, response))}
+      />
+    </Panel>
+  );
+}
+
+function Form({ requested }: { requested: ElicitationRequestedData }) {
+  const { sessionId } = useHere();
+  const form = useMemo(() => parseSchema(requested.requestedSchema), [requested.requestedSchema]);
+  const quick = useMemo(() => quickQuestion(requested), [requested]);
   const [values, setValues] = useState<FormValues>(() => initialValues(form));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const formEl = useRef<HTMLFormElement>(null);
@@ -187,18 +240,19 @@ export function ElicitationCard({ sessionId, requested, resolved }: { sessionId:
     formEl.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
   }, [errors]);
 
-  const answer = async (response: ElicitationAnswer) => {
-    try {
-      await sessionsApi.answerElicitation(sessionId, requested.requestId, response);
-    } catch (e) {
-      if (isApiError(e, "already_resolved")) return toast("This question was already answered.");
-      if (isApiError(e, "invalid_request")) {
-        const field = (e.details as { field?: unknown }).field;
-        if (typeof field === "string") setErrors({ [field]: "The agent did not accept this value" });
+  const { requestId } = requested;
+  const answer = (response: ElicitationAnswer) =>
+    answerHere(sessionId, { requestId, response }, async () => {
+      try {
+        await answerQuestion(sessionId, requestId, response);
+      } catch (e) {
+        if (isApiError(e, "invalid_request")) {
+          const { field } = e.details as { field?: unknown };
+          if (typeof field === "string") setErrors({ [field]: "The agent did not accept this value" });
+        }
+        throw e;
       }
-      throw e;
-    }
-  };
+    });
 
   const submit = async () => {
     const built = buildContent(form, values);
@@ -212,60 +266,60 @@ export function ElicitationCard({ sessionId, requested, resolved }: { sessionId:
   };
 
   return (
-    <section data-slot="question-card" aria-label="Question from the agent" className="min-w-0">
-      <Card
-        className={cn(
-          "min-w-0 gap-2.5 rounded-2xl p-3.5 sm:p-4",
-          resolved ? "bg-card/60 shadow-none" : "border-brand-violet/45 bg-brand-violet/[0.07] shadow-[0_18px_50px_-24px_rgb(107_75_216/0.55)] dark:border-brand-lilac/40 dark:bg-brand-violet/[0.14]",
-        )}
-      >
-        {/* On the violet wash of an open card the gold of the light theme needs the darker amber to read. */}
-        <div className={cn("flex items-center gap-1.5 text-xs font-semibold tracking-[0.1em] uppercase", resolved ? "text-muted-foreground" : "text-amber-800 dark:text-brand-gold")}>
-          <MessageCircleQuestion aria-hidden="true" className="size-4" />
-          {resolved ? "Question" : "Claude asks"}
+    <Panel requested={requested} notes={quick?.notes}>
+      <form ref={formEl} noValidate className="flex flex-col gap-4" onSubmit={(e) => e.preventDefault()}>
+        {form.asksForSecret ? (
+          <Notice tone="warn" role="alert">
+            This form asks for a password, token or key. The agent will see what you type. Answer only if you expected this.
+          </Notice>
+        ) : null}
+        {!quick && form.fields.length > 0 ? (
+          <div data-slot="question-fields" className="flex flex-col gap-3.5 @[40rem]/session:max-w-md">
+            {form.fields.map((f) => (
+              <FormRow key={f.name} f={f} value={values[f.name] ?? ""} error={errors[f.name]} onChange={(v) => setValues((s) => ({ ...s, [f.name]: v }))} />
+            ))}
+          </div>
+        ) : null}
+        {form.unsupported.length ? <p className="type-quiet text-muted-foreground">Some fields cannot be shown here; you can decline.</p> : null}
+        <Answers>
+          {quick ? (
+            quick.choices.map((c) => (
+              <AnswerButton key={String(c.value)} onClick={() => answer({ action: "accept", content: { [quick.field]: c.value } })}>
+                <RemoteText text={c.label} />
+              </AnswerButton>
+            ))
+          ) : (
+            <AnswerButton look="main" onClick={submit} disabled={form.unsupported.length > 0}>
+              Submit
+            </AnswerButton>
+          )}
+          <AnswerButton onClick={() => answer({ action: "decline" })}>Decline</AnswerButton>
+          <AnswerButton onClick={() => answer({ action: "cancel" })}>Cancel</AnswerButton>
+        </Answers>
+        <p className="type-label text-muted-foreground">Decline says no to the request. Cancel closes it without an answer.</p>
+      </form>
+    </Panel>
+  );
+}
+
+function Open({ requested }: { requested: ElicitationRequestedData }) {
+  const questions = useMemo(() => questionsOf(requested), [requested]);
+  return questions ? <Asked requested={requested} questions={questions} /> : <Form requested={requested} />;
+}
+
+export function ElicitationCard({ requested, resolved }: { requested: ElicitationRequestedData; resolved: ElicitationResolvedData | null }) {
+  const given = useGiven<ElicitationResolvedData>(requested.requestId);
+  const card = useFocusKept<HTMLElement>(nextAsk);
+  const said = resolved ?? given;
+  return (
+    <section ref={card} tabIndex={-1} data-slot="question-card" aria-label="Question from the agent" className="min-w-0 outline-hidden">
+      {said ? <History requested={requested} resolved={said} /> : null}
+      {/* It opens again with what you chose and wrote when the hub does not take the answer. */}
+      {resolved ? null : (
+        <div hidden={given !== null}>
+          <Open requested={requested} />
         </div>
-        <div data-slot="question-text" className="text-[15px] leading-relaxed">
-          <MessageWithUrls text={show(requested.message ?? "")} />
-        </div>
-        {resolved ? (
-          <div className="text-[13px] text-muted-foreground">{resolvedText(resolved)}</div>
-        ) : (
-          <form
-            ref={formEl}
-            noValidate
-            className="mt-1 flex flex-col gap-3.5"
-            onSubmit={(e) => {
-              e.preventDefault();
-            }}
-          >
-            {form.asksForSecret ? (
-              <Notice tone="warn" role="alert">
-                This form asks for a password, token or key. The agent will see what you type. Answer only if you expected this.
-              </Notice>
-            ) : null}
-            {form.fields.length ? (
-              <div data-slot="question-fields" className="flex flex-col gap-3.5 sm:max-w-md">
-                {form.fields.map((f) => (
-                  <FormRow key={f.name} f={f} value={values[f.name] ?? ""} error={errors[f.name]} onChange={(v) => setValues((s) => ({ ...s, [f.name]: v }))} />
-                ))}
-              </div>
-            ) : null}
-            {form.unsupported.length ? <p className="text-[13px] leading-5 text-muted-foreground">Some fields cannot be shown here; you can decline.</p> : null}
-            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-              <ActionButton variant="default" className="shadow-[0_8px_24px_-8px_rgb(107_75_216/0.7)] sm:min-w-28" onClick={submit} disabled={form.unsupported.length > 0}>
-                Submit
-              </ActionButton>
-              <ActionButton variant="outline" onClick={() => answer({ action: "decline" })}>
-                Decline
-              </ActionButton>
-              <ActionButton variant="outline" onClick={() => answer({ action: "cancel" })}>
-                Cancel
-              </ActionButton>
-            </div>
-            <p className="text-[13px] leading-5 text-muted-foreground">Decline says no to the request. Cancel closes it without an answer.</p>
-          </form>
-        )}
-      </Card>
+      )}
     </section>
   );
 }

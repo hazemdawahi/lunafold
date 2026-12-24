@@ -1,0 +1,899 @@
+import { join } from "node:path";
+import type { Locator, Page } from "@playwright/test";
+import { expect, leaveApp, openSignedIn, unlock, type MockClient } from "./fixtures.ts";
+import { settled, tabKey } from "./kit-cases.ts";
+import { css, keyboardReachesAll, named, newLook, noSidewaysScroll, readable, sheetFromTheKeyboard, SHOTS_DIR, type Size } from "./look.ts";
+import { SECOND_COMPUTER } from "./mock/home.ts";
+
+// Machines (src/ui/machines): the list of computers and servers, a machine's page, the hub with its numbers and the
+// daily limits, in cases that hold at phone size and at laptop size: machines.spec.ts runs them at 390x844 in both phone
+// browsers, machines.laptop.spec.ts at 1440x900 and on a tablet, 820x1180.
+
+export const HUB = "/#/machines/hub";
+/** The two machines of the seed: "Studio MacBook" and "cloud". */
+export const COMPUTER = "dev_01m2h6rpe8nq3q1hhw4qwhkr9d";
+export const SERVER = "dev_01m3f0e8y8fyaaajtar921sh8d";
+
+const list = (page: Page) => page.locator('[data-slot="machines-screen"]');
+/** A row of the list by its name: a region of the page under it. The hub has one too. */
+export const machineRow = (page: Page, name: string) => list(page).getByRole("region", { name, exact: true });
+/** The row of the seed's server. */
+export const serverRow = (page: Page) => machineRow(page, "cloud");
+/**
+ * What that row says while the server is on: "Fix the sync debounce" asks there, "Upgrade the dependencies" stopped there,
+ * and "Add the WebDAV lock tests" waits there for what the computer still has of it.
+ */
+export const SERVER_SAYS = "3 sessions, 3 need you";
+export const limitsRow = (page: Page) => page.locator('[data-slot="limits-row"]');
+/** What the row says of the limits: the whole of it. */
+const limitsLine = (page: Page) => limitsRow(page).locator('[data-slot="row-line"]');
+/** What is changed on the hub's page or in a sheet is saved with this button. */
+export const save = (page: Page) => page.getByRole("button", { name: "Save", exact: true });
+
+const settingsPatches = async (mock: MockClient) => (await mock.log()).filter((r) => r.method === "PATCH" && r.path === "/v1/settings").map((r) => [r.query, r.body]);
+
+type Status = Record<string, unknown> & { machine: Record<string, unknown>; warnings: unknown[] };
+
+export interface StatusOverlay {
+  /** Fields laid over the router's machine; null lets the router's own through again. */
+  machine(fields: Record<string, unknown> | null): void;
+  /** The warnings shown instead of the router's, or made from them; null shows the router's again. */
+  warnings(list: unknown[] | ((router: unknown[]) => unknown[]) | null): void;
+  /** What a newer hub says of itself, laid over the status: `connects`, `storage`, one more device. */
+  hub(fields: ((router: Status) => Record<string, unknown>) | null): void;
+}
+
+/**
+ * Machine states, warnings and fields the mock router has no route to: what the page reads and what it is pushed is
+ * changed on the way, `GET /v1/status` and the `status.changed` frames alike. Call it before the page opens.
+ */
+export async function statusOverlay(page: Page): Promise<StatusOverlay> {
+  let machine: Record<string, unknown> | null = null;
+  let warnings: unknown[] | ((router: unknown[]) => unknown[]) | null = null;
+  let hub: ((router: Status) => Record<string, unknown>) | null = null;
+  const patch = (status: Status): Status => ({
+    ...status,
+    machine: machine ? { ...status.machine, ...machine } : status.machine,
+    warnings: typeof warnings === "function" ? warnings(status.warnings) : (warnings ?? status.warnings),
+    ...hub?.(status),
+  });
+  await page.route("**/v1/status", async (route) => {
+    try {
+      const res = await route.fetch();
+      await route.fulfill({ response: res, json: patch((await res.json()) as Status) });
+    } catch {
+      // The page was left while the answer was on its way (a picture of a hub that does not answer).
+    }
+  });
+  await page.routeWebSocket(/\/v1\/ws\/view/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => server.send(m));
+    server.onMessage((m) => {
+      if (typeof m !== "string") return ws.send(m);
+      const msg = JSON.parse(m) as { type?: string; status?: Status };
+      ws.send(msg.type === "status.changed" && msg.status ? JSON.stringify({ ...msg, status: patch(msg.status) }) : m);
+    });
+  });
+  return { machine: (m) => void (machine = m), warnings: (w) => void (warnings = w), hub: (h) => void (hub = h) };
+}
+
+const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Mobile/15E148 Safari/604.1";
+const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15";
+
+/**
+ * For a picture: signed in on an iPhone at a phone's width and on a Mac at any other, so that the unlock has its name there
+ * and the hub knows this browser. Chromium only.
+ */
+export async function signInOn(page: Page, size: Size): Promise<void> {
+  const userAgent = size.width < 768 ? IPHONE : MAC;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setUserAgentOverride", { userAgent });
+  const { name, value } = (await (await page.request.post("/__mock/login", { data: { stepUp: true }, headers: { "User-Agent": userAgent } })).json()) as { name: string; value: string };
+  await page.context().addCookies([{ name, value, url: new URL(page.url()).origin, httpOnly: true, sameSite: "Strict" }]);
+}
+
+/** A picture with what goes on in it: the gold line stands still in the others. */
+export async function liveShot(page: Page, name: string): Promise<void> {
+  await page.mouse.move(1, 1);
+  await page.waitForTimeout(1100);
+  await page.screenshot({ path: join(SHOTS_DIR, `${name}.png`) });
+}
+
+/** The warning `cleanup_failing` as the router raises it (router/src/control/maintenance.ts, D-336). */
+export function cleanupFailing(now: number): Record<string, unknown> {
+  const error = "R2 list objects: 503 Service Unavailable";
+  return {
+    code: "cleanup_failing",
+    message: `The router's cleanup keeps failing while removing unused data: ${error}`,
+    details: { part: "gc", failures: 4, since: now - 7_200_000, retryAt: now + 480_000, error },
+    deviceId: null,
+  };
+}
+
+/**
+ * Machines at the window's width: one list, the computers first, each with what it does now, then the hub and the daily
+ * limits, all under each other in one column in the middle of the screen. No machine has a word for its normal state. The
+ * controls are named, the text is readable, and the keyboard reaches all of it.
+ */
+export async function machinesScreen(page: Page, mock: MockClient, browserName: string): Promise<void> {
+  await openSignedIn(page, mock, "/#/machines");
+  const screen = list(page);
+  await expect(serverRow(page).locator('[data-slot="row-line"]')).toHaveText(SERVER_SAYS);
+  await newLook(page, screen, "Machines");
+  await expect(screen.getByRole("heading", { level: 2 })).toHaveText(["Studio MacBook", "cloud", "Your hub", "Daily limits"]);
+  await expect(screen.locator('[data-slot="machine-row"]')).toHaveCount(2);
+  await expect(machineRow(page, "Your hub")).toContainText("MB of 100 GB");
+  await expect(limitsLine(page)).toHaveText("$25 of API spend");
+  // Whole, at a phone's width too: a limit is not cut.
+  expect(await limitsLine(page).evaluate((el) => (el.firstElementChild ?? el).scrollWidth - (el.firstElementChild ?? el).clientWidth)).toBeLessThanOrEqual(0);
+  await expect(screen.getByText("Online")).toHaveCount(0);
+  await expect(screen.locator('[data-slot="badge"]')).toHaveCount(0);
+  // Today's hub takes on no machine after it was set up: the page offers nothing that it could not do.
+  await expect(screen.getByText("Connect a machine")).toHaveCount(0);
+
+  const rows = await screen.locator('[data-slot="machine-row"], [data-slot="hub-row"], [data-slot="limits-row"]').all();
+  const boxes = await Promise.all(rows.map(async (r) => (await r.boundingBox())!));
+  const room = (await screen.boundingBox())!;
+  for (const [i, b] of boxes.entries()) {
+    expect(Math.round(b.width)).toBe(Math.round(boxes[0]!.width));
+    expect(Math.abs(b.x + b.width / 2 - (room.x + room.width / 2))).toBeLessThanOrEqual(1);
+    if (i > 0) expect(b.y).toBeGreaterThanOrEqual(boxes[i - 1]!.y + boxes[i - 1]!.height - 1);
+  }
+  // All of a phone; at most 760 px of a wider screen, a width one reads at a glance.
+  expect(boxes[0]!.width).toBeGreaterThan(Math.min(room.width, 760) - 70);
+  expect(boxes[0]!.width).toBeLessThanOrEqual(760);
+  if (page.viewportSize()!.width < 768) {
+    const stop = (await serverRow(page).getByRole("button", { name: "Stop cloud" }).boundingBox())!;
+    expect(Math.round(stop.height)).toBeGreaterThanOrEqual(44);
+  }
+  await named(screen);
+  await readable(page, screen, "machines");
+  await keyboardReachesAll(page, screen, browserName);
+  await noSidewaysScroll(page);
+}
+
+/** The pages of the place: the hub with its numbers, a computer and the server. */
+export const MACHINE_PAGES: ReadonlyArray<{ name: string; route: string; slot: string; title: string; ready: (screen: Locator) => Locator }> = [
+  { name: "The hub's page", route: HUB, slot: "hub-page", title: "Your hub", ready: (s) => s.getByLabel("Keep file history") },
+  { name: "A computer's page", route: `/#/machines/${COMPUTER}`, slot: "machine-page", title: "Studio MacBook", ready: (s) => s.getByRole("button", { name: "Remove this computer" }) },
+  { name: "A server's page", route: `/#/machines/${SERVER}`, slot: "machine-page", title: "cloud", ready: (s) => s.getByRole("button", { name: "Remove this server" }) },
+];
+
+/**
+ * A screen that is on its way: what it waits for, and how many marks and boxes of its skeleton are sure to come, from the
+ * top. A list can be shorter than its skeleton, and nobody knows that before it is there.
+ */
+export interface OnItsWay {
+  at: string;
+  waitsFor: "the hub" | "its code";
+  sure: number;
+}
+
+/** Four machines of the busy day; a computer's mark and what it is; the hub's mark, what it is, its folder, its two numbers. */
+export const MACHINES_ON_THEIR_WAY: readonly OnItsWay[] = (["the hub", "its code"] as const).flatMap((waitsFor) => [
+  { at: "/#/machines", waitsFor, sure: 4 },
+  { at: `/#/machines/${SECOND_COMPUTER}`, waitsFor, sure: 2 },
+  { at: HUB, waitsFor, sure: 5 },
+]);
+
+/** The round marks and the boxes of a screen under its title, real ones and a skeleton's alike, from the top. */
+export const shapesOf = (page: Page) =>
+  page.getByRole("main").evaluate((main) =>
+    [...main.querySelectorAll<HTMLElement>("*")].flatMap((el) => {
+      if (el.closest('[data-slot="screen-header"]')) return [];
+      const { x, y, width, height } = el.getBoundingClientRect();
+      const s = getComputedStyle(el);
+      const corner = parseFloat(s.borderTopLeftRadius);
+      const drawn = s.borderTopWidth !== "0px" || s.backgroundColor !== "rgba(0, 0, 0, 0)";
+      const round = Math.abs(width - height) < 1 && width >= 40 && corner >= width / 2 - 1;
+      const box = height >= 40 && width > 100 && corner >= 12;
+      return drawn && (round || box) ? [{ x, y, width, height }] : [];
+    }),
+  );
+
+/**
+ * What stands in for a screen has its shape: each mark and each box of the skeleton is where a real one comes, of the
+ * same size, so nothing jumps when it arrives. What takes the place of a skeleton that was seen fades in. Safari keeps the
+ * code of a screen in its memory, where no test can hold it back: there it waits for the hub only.
+ */
+export async function waitsInItsShape(page: Page, mock: MockClient, screens: readonly OnItsWay[], browserName: string): Promise<void> {
+  await mock.home("busy");
+  await openSignedIn(page, mock);
+  const jumped: string[] = [];
+  for (const { at, waitsFor, sure } of screens.filter((s) => s.waitsFor === "the hub" || browserName === "chromium")) {
+    await leaveApp(page);
+    // Nothing is known from last time.
+    await page.evaluate(() => localStorage.clear());
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const held = waitsFor === "the hub" ? /\/v1\/(?!auth\/me)/ : /\/assets\/(machines|more)-/;
+    await page.route(held, async (route) => {
+      await gate;
+      await route.continue().catch(() => undefined);
+    });
+    await page.routeWebSocket(/\/v1\/ws\/view/, async (ws) => {
+      if (waitsFor === "the hub") await gate;
+      ws.connectToServer();
+    });
+    await page.goto(at);
+    const skeleton = page.locator('main [data-slot="skeleton-region"] > [aria-hidden]').first();
+    // It shows itself a moment after it took its room.
+    await expect(skeleton).toHaveCSS("opacity", "1");
+    const waiting = await shapesOf(page);
+    expect(waiting.length, `${at}, waiting for ${waitsFor}`).toBeGreaterThanOrEqual(sure);
+    release();
+    await expect(page.locator('main [aria-busy="true"]')).toHaveCount(0);
+    if (waitsFor === "the hub") await expect(page.locator('main [data-slot="loaded"]').first()).toHaveCSS("animation-name", "lf-appear");
+    const there = await shapesOf(page);
+    for (const w of waiting.slice(0, sure)) {
+      const near = there.some((t) => Math.abs(t.x - w.x) <= 1 && Math.abs(t.y - w.y) <= 1 && Math.abs(t.width - w.width) <= 6 && Math.abs(t.height - w.height) <= 1);
+      if (!near) jumped.push(`${at}, waiting for ${waitsFor}: ${JSON.stringify(w)}`);
+    }
+    await page.unroute(held);
+  }
+  expect(jumped).toEqual([]);
+}
+
+/** Holds the answers of the hub to `path` back until the function that it gives is called. */
+export async function holdBack(page: Page, path: RegExp): Promise<() => Promise<void>> {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.route(path, async (route) => {
+    await gate;
+    await route.continue().catch(() => undefined);
+  });
+  return async () => {
+    release();
+    await page.unroute(path);
+  };
+}
+
+/**
+ * A sheet whose content comes later is as high from the start as it is in the end, also when it says after 2 seconds that
+ * the hub is slow: nothing in it moves under a finger.
+ */
+export async function sheetsKeepTheirHeight(page: Page, mock: MockClient): Promise<void> {
+  const SLOW = "Your hub is slow to answer.";
+  const sizeOf = async (sheet: Locator) => {
+    const { width, height } = (await sheet.boundingBox())!;
+    return [Math.round(width), Math.round(height)];
+  };
+  await openSignedIn(page, mock, "/#/machines");
+  await expect(limitsLine(page)).toHaveText("$25 of API spend");
+
+  // The daily limits by their address, over the copy of last time, which has no numbers in it.
+  await leaveApp(page);
+  const release = await holdBack(page, /\/v1\/(?!auth\/me)/);
+  await mock.delay(4000, { path: "/v1/ws/view" });
+  await page.goto("/#/machines?limits=1");
+  const limits = page.getByRole("dialog", { name: "Daily limits" });
+  await settled(limits);
+  await expect(limits.locator('[aria-busy="true"]')).toBeAttached();
+  await expect(save(page)).toBeDisabled();
+  const first = await sizeOf(limits);
+  await expect(limits.locator("span", { hasText: SLOW }).filter({ visible: true }).last()).toBeVisible();
+  expect(await sizeOf(limits)).toEqual(first);
+  await release();
+  await expect(limits.getByLabel("API spend")).toHaveValue("25");
+  expect(Math.abs((await sizeOf(limits))[1]! - first[1]!), "the limits").toBeLessThanOrEqual(1);
+  await mock.delay(0);
+}
+
+const advanced = (page: Page) => page.getByRole("button", { name: /^Advanced/ });
+
+/** Opens what works by itself on the hub's page. */
+export async function openAdvanced(page: Page): Promise<void> {
+  await advanced(page).click();
+  await expect(page.getByLabel("Paths on a server")).toBeVisible();
+  // It opens with a motion: what is measured is measured after it.
+  await expect.poll(() => page.locator('[data-slot="collapsible-content"]').evaluate((el) => el.getAnimations().length)).toBe(0);
+}
+
+/** A page of a machine at the window's width, with the way back to the list at every width; its sheet too. */
+export async function machinePage(page: Page, mock: MockClient, which: (typeof MACHINE_PAGES)[number], browserName: string): Promise<void> {
+  await openSignedIn(page, mock, which.route);
+  const screen = page.locator(`[data-slot="${which.slot}"]`);
+  await expect(which.ready(screen)).toBeVisible();
+  await newLook(page, screen, which.title);
+  const back = screen.locator('[data-slot="screen-header"]').getByRole("link", { name: "Back" });
+  await expect(back).toBeVisible();
+  await expect(back).toHaveAttribute("href", "#/machines");
+  if (which.route === HUB) await openAdvanced(page);
+  await named(screen);
+  await readable(page, screen, which.name);
+  await keyboardReachesAll(page, screen, browserName);
+  if (which.title === "Studio MacBook") await sheetFromTheKeyboard(page, screen.getByRole("button", { name: "Rename" }), "Rename this computer", browserName);
+  if (which.title === "cloud") await sheetFromTheKeyboard(page, screen.getByRole("button", { name: "Rename" }), "Rename this server", browserName);
+}
+
+/**
+ * A machine is started, stopped, renamed and removed here, and nothing else (contracts/DECISIONS.md D-410). A hub that
+ * still says what it rents (a size, a place, the hours of today and their limit) is not repeated anywhere.
+ */
+export async function nothingRented(page: Page, mock: MockClient): Promise<void> {
+  const overlay = await statusOverlay(page);
+  overlay.machine({
+    provider: "fly",
+    region: "iad",
+    size: { id: "small", cpuKind: "shared", cpus: 2, memoryMb: 4096, usdPerMonth: 25.39 },
+    usageToday: { day: "2026-12-21", runS: 5040, apiCostUsd: 0 },
+  });
+  await openSignedIn(page, mock, "/#/machines");
+  const rented = /fly|iad|shared|4 GB|25\.39|\bh of\b|server time|\bsize\b/i;
+  await expect(serverRow(page)).toContainText(SERVER_SAYS);
+  expect(await list(page).innerText()).not.toMatch(rented);
+  await expect(limitsLine(page)).toHaveText("$25 of API spend");
+  await limitsRow(page).getByRole("button", { name: "Daily limits" }).click();
+  const limits = page.getByRole("dialog", { name: "Daily limits" });
+  await settled(limits);
+  await expect(limits.getByRole("textbox")).toHaveCount(1);
+  expect(await limits.innerText()).not.toMatch(rented);
+  await page.keyboard.press("Escape");
+  await expect(limits).toHaveCount(0);
+
+  await serverRow(page).getByRole("link", { name: "cloud" }).click();
+  const screen = page.locator('[data-slot="machine-page"]');
+  await expect(screen.getByRole("button", { name: "Remove this server" })).toBeVisible();
+  expect(await screen.innerText()).not.toMatch(rented);
+  // Beside the top bar's own buttons, the page has these for a server that is on.
+  await expect(screen.locator('[data-slot="page-column"]').getByRole("button", { name: /^(Start|Stop|Rename|Remove|Change|Resize)/ })).toHaveText(["Stop", "Rename", "Remove this server"]);
+}
+
+/**
+ * The whole row is the way to a machine's page. There the title has the focus, and on the way back the row has it again:
+ * the keyboard goes on where it was.
+ */
+export async function backToTheRow(page: Page, mock: MockClient): Promise<void> {
+  await openSignedIn(page, mock, "/#/machines");
+  const row = machineRow(page, "Studio MacBook");
+  // On its mark, on its words and on nothing at all.
+  for (const at of [row.locator('[data-slot="disc"]'), row.locator('[data-slot="row-line"]'), row]) {
+    const [box, all] = [(await at.boundingBox())!, (await row.boundingBox())!];
+    await row.click({ position: { x: box.x - all.x + box.width / 2, y: box.y - all.y + box.height / 2 } });
+    await expect(page.locator('[data-slot="machine-page"] h1')).toHaveText("Studio MacBook");
+    await page.goBack();
+    await expect(row).toBeVisible();
+  }
+  const link = row.getByRole("link", { name: "Studio MacBook" });
+  await link.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator('[data-slot="machine-page"] h1')).toBeFocused();
+  await page.locator('[data-slot="machine-page"]').getByRole("link", { name: "Back" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(link).toBeFocused();
+}
+
+/**
+ * A cleanup that keeps failing shows on the hub's row in one quiet line, and one tap further on its page in full: how
+ * often, since when and when it tries again, then the reason.
+ */
+export async function cleanupWarning(page: Page, mock: MockClient): Promise<void> {
+  const overlay = await statusOverlay(page);
+  overlay.warnings([cleanupFailing(Date.now())]);
+  await openSignedIn(page, mock, "/#/machines");
+  const row = machineRow(page, "Your hub");
+  await expect(row.locator('[data-slot="warning"]')).toHaveText("Your hub's cleanup keeps failing.");
+  await readable(page, row, "warning on the row");
+  // The code itself is nowhere, and the owner has nothing to do: the count on Home does not grow.
+  const noCode = async () => {
+    await expect(page.getByText("cleanup_failing")).toHaveCount(0);
+    await noSidewaysScroll(page);
+  };
+  await noCode();
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Home, 7 need you" })).toBeVisible();
+
+  await row.getByRole("link", { name: "Your hub" }).click();
+  const item = page.locator('[data-slot="hub-page"] [data-slot="warning"]');
+  await expect(item).toHaveCount(1);
+  await expect(item).toContainText("Your hub's cleanup keeps failing. 4 failures in a row, the first 2 h ago · next try in 8 min");
+  await expect(item).toContainText("R2 list objects: 503 Service Unavailable");
+  await noCode();
+  await readable(page, item, "warning");
+}
+
+/**
+ * What the hub warns of and what does not need the owner now stands in full at its one place (contracts/DECISIONS.md
+ * D-414): the lines of the machine it is about, its agents and tools, a page of Settings. The list has the first one of a
+ * machine and how many more there are. A code is nowhere.
+ */
+export async function noticesAtTheirPlace(page: Page, mock: MockClient): Promise<void> {
+  await mock.warnings();
+  await openSignedIn(page, mock, "/#/machines");
+  await expect(serverRow(page).locator('[data-slot="warning"]')).toHaveCount(1);
+  await expect(serverRow(page)).toContainText("The name shop/a:b.txt cannot sync. And 7 more.");
+  await expect(machineRow(page, "Studio MacBook")).toContainText("Lunafold runs twice on Studio MacBook.");
+  // Two of them, a script and a tool that failed, bring the reason in the hub's own words: in the mock these name the code.
+  const noCode = async () => expect((await page.getByRole("main").innerText()).replace(/The hub's words for it \((machine_setup_failed|tool_install_failed)\)\./g, "")).not.toMatch(/\b[a-z]+_[a-z_]+\b/);
+  await noCode();
+  await noSidewaysScroll(page);
+
+  await page.goto(`/#/machines/${SERVER}`);
+  const machine = page.locator('[data-slot="machine-page"]');
+  const tools = machine.locator('[data-slot="machine-agents"] [data-slot="warning"]');
+  await expect(tools).toHaveCount(7);
+  await expect(machine.locator('[data-slot="warning"]')).toHaveCount(8 + 7);
+  await noCode();
+  await noSidewaysScroll(page);
+  await readable(page, machine, "a machine's notices");
+
+  await page.goto("/#/settings/file-apps");
+  await expect(page.locator('[data-slot="app-passwords-screen"] [data-slot="warning"]')).toHaveCount(1);
+  await noCode();
+  await page.goto("/#/settings/browsers");
+  await expect(page.locator('[data-slot="recent-changes"] li')).toHaveText(["A passkey was added: iPhone"]);
+  await noCode();
+}
+
+/**
+ * A field the keyboard reaches at the foot of a phone's screen scrolls fully into view, clear of the window's edge and of
+ * the bar that saves, which stands there once something is changed.
+ */
+export async function fieldsClearOfTheEdge(page: Page, mock: MockClient, browserName: string): Promise<void> {
+  await openSignedIn(page, mock, HUB);
+  await openAdvanced(page);
+  // The hub's page is a full screen: no tabs lie over its foot.
+  await expect(page.locator('[data-slot="bottom-tabs"]')).toHaveCount(0);
+  await page.getByLabel("Keep file history").fill("31");
+  const bar = page.locator('[data-slot="settings-actions"]');
+  await expect(bar).toBeVisible();
+  for (const label of ["Storage limit", "Advanced", "Sessions that sync", "Wait for an answer", "Longest reply on a server", "Big deletes: files", "Big deletes: share", "File app lock", "Paths on a server"]) {
+    await page.keyboard.press(tabKey(browserName));
+    if (label === "Advanced") continue;
+    const field = page.getByLabel(label, { exact: true });
+    await expect(field, label).toBeFocused();
+    // Safari scrolls to a field with an animation: asked until it stands.
+    await expect
+      .poll(async () => {
+        const [f, b] = [(await field.boundingBox())!, (await bar.boundingBox())!];
+        return f.y >= 0 && f.y + f.height <= Math.min(b.y, page.viewportSize()!.height) + 0.5;
+      }, { message: label })
+      .toBe(true);
+  }
+}
+
+/** The history question keeps the keys that move the focus inside it, Option+Tab in Safari too, round both buttons. */
+export async function historyQuestionKeys(page: Page, mock: MockClient, browserName: string): Promise<void> {
+  await openSignedIn(page, mock, HUB, { stepUp: true });
+  const history = page.getByLabel("Keep file history");
+  await history.fill("1");
+  await save(page).click();
+  const dialog = page.getByRole("alertdialog", { name: "Keep file history for 1 day instead of 30?" });
+  await settled(dialog);
+  const keep = dialog.getByRole("button", { name: "Keep 30 days" });
+  const remove = dialog.getByRole("button", { name: "Delete older history" });
+  await expect(keep).toBeFocused();
+  await page.keyboard.press(tabKey(browserName));
+  await expect(remove).toBeFocused();
+  await page.keyboard.press(tabKey(browserName));
+  await expect(keep).toBeFocused();
+  await page.keyboard.press(`Shift+${tabKey(browserName)}`);
+  await expect(remove).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(history).toBeFocused();
+}
+
+/**
+ * A lower "Keep file history" (config.md §6, D-334). The router refuses it with what would go; the question names the
+ * two values, the numbers and the day, starts on the answer that keeps, and Escape keeps. Only "Delete older history"
+ * sends the same request again, with the confirmation.
+ */
+export async function historyQuestion(page: Page, mock: MockClient, browserName: string): Promise<void> {
+  await openSignedIn(page, mock, HUB);
+  const history = page.getByLabel("Keep file history");
+  await expect(history).toHaveValue("30");
+
+  await history.fill("1");
+  const refused = page.waitForResponse((r) => r.url().includes("/v1/settings") && r.request().method() === "PATCH");
+  await unlock(page, () => save(page).click());
+  const details = ((await (await refused).json()) as { error: { details: { cutoffAt: number; versions: number; deletedPaths: number } } }).error.details;
+  expect(details.versions).toBeGreaterThan(0);
+  const day = await page.evaluate((at) => new Date(at).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }), details.cutoffAt);
+  const dialog = page.getByRole("alertdialog", { name: "Keep file history for 1 day instead of 30?" });
+  // It opens with the motion of the app's other questions.
+  expect(parseFloat(await dialog.evaluate((el) => getComputedStyle(el).animationDuration))).toBeGreaterThan(0.1);
+  await settled(dialog);
+  const plural = (n: number, one: string, many: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+  const deleted = details.deletedPaths > 0 ? ` and ${plural(details.deletedPaths, "deleted file", "deleted files")}` : "";
+  const said = `History from before ${day} is deleted for good within the hour: ${plural(details.versions, "earlier version", "earlier versions")}${deleted}.`;
+  // A number and its noun are joined by a no-break space.
+  const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s");
+  await expect(dialog).toHaveAccessibleDescription(new RegExp(`^${escaped(said)}\\s*${escaped("This cannot be undone: raising the value later brings nothing back.")}$`));
+  await expect(dialog.getByRole("button")).toHaveText(["Delete older history", "Keep 30 days"]);
+  await expect(dialog.getByRole("button", { name: "Keep 30 days" })).toBeFocused();
+  await named(dialog);
+  await readable(page, dialog, "history question");
+  await keyboardReachesAll(page, dialog, browserName);
+  await noSidewaysScroll(page);
+  // A click beside it is no answer; Escape keeps: the field shows the stored value again and has the focus.
+  await page.mouse.click(4, 4);
+  await page.waitForTimeout(300);
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(history).toHaveValue("30");
+  await expect(history).toBeFocused();
+  await expect(page.getByText("Your hub did not accept this value.")).toHaveCount(0);
+  expect(await settingsPatches(mock)).toEqual([["", { historyRetentionDays: 1 }]]);
+
+  // Asked again, the owner deletes: the same request once more, confirmed. This time the system asks for less motion,
+  // and the question opens at once.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await history.fill("1");
+  await save(page).click();
+  await expect(dialog).toBeVisible();
+  expect(parseFloat(await dialog.evaluate((el) => getComputedStyle(el).animationDuration))).toBeLessThan(0.001);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await dialog.getByRole("button", { name: "Delete older history" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Settings saved." })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  expect(await settingsPatches(mock)).toEqual([
+    ["", { historyRetentionDays: 1 }],
+    ["", { historyRetentionDays: 1 }],
+    ["?confirmHistoryRetentionDays=1", { historyRetentionDays: 1 }],
+  ]);
+  await page.reload();
+  await expect(page.getByLabel("Keep file history")).toHaveValue("1");
+}
+
+/**
+ * Each number of the hub's page shows its unit inside its box, at the right, clear of the number. A box stands beside its
+ * name at every width and is as wide as a number needs. The units read at 4.5 to 1 on the box, light and dark.
+ */
+export async function settingsUnits(page: Page, mock: MockClient): Promise<void> {
+  await openSignedIn(page, mock, HUB);
+  await openAdvanced(page);
+  const history = page.getByLabel("Keep file history");
+  await expect(history).toHaveValue("30");
+  const units = page.locator('[data-slot="hub-page"] [data-slot="field-unit"]');
+  await expect(units).toHaveText(["days", "GB", "days", "minutes", "minutes", "files", "%", "seconds"]);
+  // For the eye only: a screen reader hears the unit with the hint.
+  await expect(units.first()).toHaveAttribute("aria-hidden", "true");
+  await expect(history).toHaveAccessibleDescription(/ In days\.$/);
+  await expect(page.getByLabel("Big deletes: share")).toHaveAccessibleDescription(/ In percent\.$/);
+  const box = (await history.boundingBox())!;
+  const unit = (await units.first().boundingBox())!;
+  expect(unit.x).toBeGreaterThan(box.x + box.width / 2);
+  expect(unit.x + unit.width).toBeLessThanOrEqual(box.x + box.width);
+  expect(unit.y).toBeGreaterThanOrEqual(box.y);
+  expect(unit.y + unit.height).toBeLessThanOrEqual(box.y + box.height);
+  // The number is clear of the unit: the box keeps room for it at its right.
+  expect(parseFloat(await css(history, "padding-right"))).toBeGreaterThan(unit.width);
+  expect(box.width).toBeLessThanOrEqual(193);
+  // They are as large as each other.
+  expect(await css(history, "font-size")).toBe(await css(units.first(), "font-size"));
+  // The name is on the box's line, at the left, and a finger hits the box.
+  const name = (await page.locator("label", { hasText: "Keep file history" }).boundingBox())!;
+  expect(name.x + name.width).toBeLessThanOrEqual(box.x);
+  expect(Math.abs(name.y + name.height / 2 - (box.y + box.height / 2))).toBeLessThanOrEqual(2);
+  if (page.viewportSize()!.width < 640) expect(Math.round(box.height)).toBeGreaterThanOrEqual(44);
+  // Each unit on its box's own fill, over what is behind the box.
+  const ratios = () =>
+    units.evaluateAll((els) =>
+      els.map((el) => {
+        const ctx = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })!;
+        const paint = (color: string): number[] => {
+          ctx.fillStyle = color;
+          ctx.fillRect(0, 0, 1, 1);
+          return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
+        };
+        const input = el.parentElement!.querySelector("input")!;
+        const layers: string[] = [];
+        for (let n: Element | null = input; n; n = n.parentElement) layers.unshift(getComputedStyle(n).backgroundColor);
+        let behind = paint("#ffffff");
+        for (const color of layers) behind = paint(color);
+        const text = paint(getComputedStyle(el).color);
+        const luminance = (rgb: number[]) => {
+          const [r, g, b] = rgb.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)) as [number, number, number];
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const [hi, lo] = [luminance(text), luminance(behind)].sort((a, b) => b - a) as [number, number];
+        return (hi + 0.05) / (lo + 0.05);
+      }),
+    );
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await expect.poll(async () => Math.min(...(await ratios())), { message: `units, ${scheme}` }).toBeGreaterThanOrEqual(4.5);
+  }
+  // A number and its unit stand on one line, wherever on the page their box is. Last: it changes what stands in them.
+  for (const field of await page.locator('[data-slot="hub-page"] [data-slot="number-field"]').all()) expect(await numberUnderUnit(field)).toBe(0);
+}
+
+/**
+ * How many pixels the number in a box stands under its unit: both are given the same letters, and the lowest dark pixel of
+ * each half of the box counts.
+ */
+async function numberUnderUnit(field: Locator): Promise<number> {
+  await field.evaluate((el) => {
+    const [input, unit] = [el.querySelector("input")!, el.querySelector<HTMLElement>('[data-slot="field-unit"]')!];
+    for (const x of [input, unit]) x.style.color = "#000";
+    Object.assign(input.style, { background: "#fff", borderColor: "#fff", transition: "none" });
+    input.value = unit.textContent = "HH";
+  });
+  const png = (await field.screenshot()).toString("base64");
+  return field.evaluate(async (_, data) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${data}`;
+    await img.decode();
+    const g = Object.assign(document.createElement("canvas"), { width: img.width, height: img.height }).getContext("2d")!;
+    g.drawImage(img, 0, 0);
+    const half = Math.floor(img.width / 2);
+    const lowest = (x: number) => {
+      const pixels = g.getImageData(x, 0, half, img.height).data;
+      for (let i = pixels.length - 4; i >= 0; i -= 4) if (pixels[i]! < 110) return Math.floor(i / 4 / half);
+      return -1;
+    };
+    return lowest(0) - lowest(half);
+  }, png);
+}
+
+/**
+ * A computer that sleeps and a server that is not there are no trouble: they say so in the quiet colour of every second
+ * line, and their names step back. One that is there says what it works on. A machine never seen is not "since never".
+ */
+export async function awayMachines(page: Page, mock: MockClient): Promise<void> {
+  await mock.home("busy");
+  await openSignedIn(page, mock, "/#/machines");
+  const row = (name: string) => machineRow(page, name);
+  const line = (name: string) => row(name).locator('[data-slot="row-line"]');
+  const color = (l: Locator) => css(l, "color");
+  await expect(line("Studio MacBook")).toHaveText("Rename a column of the orders needs you");
+  await expect(line("build-box")).toHaveText("5 sessions, 4 need you");
+  await expect(line("MacBook Air")).toHaveText(/^Asleep since \d/);
+  await expect(line("render-box")).toHaveText(/^Offline since \w/);
+  const quiet = await color(line("Studio MacBook"));
+  for (const name of ["MacBook Air", "render-box"]) {
+    expect(await color(line(name)), name).toBe(quiet);
+    expect(await color(row(name).getByRole("heading")), name).toBe(quiet);
+    await expect(row(name).locator('[data-slot="disc"]')).not.toHaveAttribute("data-on");
+  }
+  expect(await color(row("Studio MacBook").getByRole("heading"))).not.toBe(quiet);
+  // Gold is only where something is being made right now.
+  await expect(row("build-box").locator('[data-slot="disc"]')).toHaveAttribute("data-on", "true");
+  await expect(list(page).locator('[data-slot="making"]')).toHaveCount(1);
+  // A machine that has never been there: the page hears of it at once.
+  await mock.patchDevice("laptop", { presence: "offline", lastSeenAt: null });
+  await expect(line("Studio MacBook")).toHaveText("Not seen yet");
+  // The name steps back with a short fade.
+  await expect.poll(() => color(row("Studio MacBook").getByRole("heading"))).toBe(quiet);
+  await expect(page.getByText("since never")).toHaveCount(0);
+  await readable(page, list(page), "machines that are away");
+}
+
+/**
+ * A machine's line counts what its page lists: the sessions that work there, and the ones that stopped there and wait for
+ * the owner. "4 need you" are four rows that say "Needs you", and a stop asks only about the three that work.
+ */
+export async function lineAndListAgree(page: Page, mock: MockClient): Promise<void> {
+  await mock.home("busy");
+  await openSignedIn(page, mock, "/#/machines");
+  const row = machineRow(page, "build-box");
+  await expect(row.locator('[data-slot="row-line"]')).toHaveText("5 sessions, 4 need you");
+  await row.getByRole("link", { name: "build-box" }).click();
+  const there = page.locator('[data-slot="machine-page"]');
+  await expect(there.locator('[data-slot="machine-now"]')).toHaveText("5 sessions, 4 need you");
+  const rows = there.locator('[data-slot="machine-sessions"] [data-slot="session-row"]');
+  await expect(rows.filter({ hasText: "Needs you" })).toHaveCount(4);
+  await expect(rows.filter({ hasText: "Working" })).toHaveCount(1);
+  // A session that failed and one that the daily limit stopped are among them: no reply of theirs would be cut.
+  await there.getByRole("button", { name: "Stop", exact: true }).click();
+  const question = page.getByRole("alertdialog", { name: "Stop build-box?" });
+  await expect(question).toContainText("3 sessions still work there.");
+  await question.getByRole("button", { name: "Cancel" }).click();
+  await expect(question).toHaveCount(0);
+  await expect(there.locator('[data-slot="machine-now"]')).toHaveText("5 sessions, 4 need you");
+
+  // A machine's own page has the room for a long title: its head says all of it, on two lines where one is too short.
+  await page.goBack();
+  await machineRow(page, "Studio MacBook").getByRole("link", { name: "Studio MacBook" }).click();
+  const head = there.locator('[data-slot="machine-now"]');
+  await expect(head).toHaveText("Rename a column of the orders needs you");
+  expect(await head.evaluate((el) => [...el.querySelectorAll("*")].filter((x) => x.scrollWidth > x.clientWidth && getComputedStyle(x).overflowX !== "visible").length)).toBe(0);
+  await noSidewaysScroll(page);
+}
+
+/**
+ * The pages open with last time's copy while the hub is on its way, and have the places of all that it will say: when its
+ * answer comes, no title, no fact, no row and no box that was there has moved.
+ */
+export async function theCopyKeepsItsPlaces(page: Page, mock: MockClient): Promise<void> {
+  await mock.home("busy");
+  await openSignedIn(page, mock, "/#/machines");
+  const main = page.getByRole("main");
+  /** Each part by its own words, or by its session, and where it stands. */
+  const places = () =>
+    main.evaluate((root) =>
+      Object.fromEntries(
+        [...root.querySelectorAll<HTMLElement>('h2, dt, [data-slot="session-row"], [data-slot="row-name"], [data-slot="number-field"]')].map((el, i) => [
+          el.dataset.session ?? (el.textContent || `box ${i}`),
+          Math.round(el.getBoundingClientRect().top),
+        ]),
+      ),
+    );
+  for (const [route, atLeast] of [
+    ["/#/machines", 6],
+    [`/#/machines/${SERVER}`, 12],
+    [`/#/machines/${COMPUTER}`, 6],
+    [HUB, 6],
+  ] as const) {
+    await page.goto(route);
+    await expect(main.locator("h2").first()).toBeVisible();
+    await expect(main.locator('[data-slot="skeleton"]')).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("lunafold.last"))).not.toBeNull();
+    await leaveApp(page);
+    await mock.delay(60_000, { path: "/v1/ws/view" });
+    const release = await holdBack(page, /\/v1\/(status|sessions)(\?.*)?$/);
+    await page.goto(route);
+    await expect(main.locator("h2").first()).toBeVisible();
+    await expect(main.locator('[data-slot="skeleton"]').first()).toBeAttached();
+    const before = await places();
+    expect(Object.keys(before).length, route).toBeGreaterThanOrEqual(atLeast);
+    // Of the hub's numbers all is known but the numbers: their names, their units and what they mean stand there.
+    if (route === HUB) {
+      await expect(main).toContainText("Keep file history");
+      await expect(main).toContainText("When it is full, only your computers can add files.");
+      await expect(main.locator('[data-slot="number-field"]')).toHaveText(["days", "GB"]);
+    }
+    await release();
+    await expect(main.locator('[data-slot="skeleton"]')).toHaveCount(0);
+    expect(await places(), route).toMatchObject(before);
+    await mock.delay(0);
+  }
+}
+
+/**
+ * What is seen to go to a new place from the page's start on: a row by its name in its list (`data-part`), and what stands
+ * under a list by its slot. Call it before the page opens; what it gives reads all of them.
+ */
+export async function watchMoves(page: Page): Promise<() => Promise<string[]>> {
+  await page.addInitScript(() => {
+    const moved: string[] = [];
+    Object.defineProperty(window, "__moved", { value: moved });
+    const { animate } = Element.prototype;
+    Element.prototype.animate = function (this: Element, ...how) {
+      if (this instanceof HTMLElement) moved.push(this.dataset.part ?? this.dataset.slot ?? this.tagName);
+      return animate.apply(this, how);
+    };
+  });
+  return () => page.evaluate(() => [...(window as unknown as { __moved: string[] }).__moved]);
+}
+
+/**
+ * The sessions on a machine's page stand still while it is looked at: two that work take turns in being the newest, and
+ * each keeps its place. One that asks the owner goes to the top; it and the rows that make room are seen to go there, and
+ * when one goes, what stands under the list comes up with the rows.
+ */
+export async function sessionsKeepTheirPlaces(page: Page, mock: MockClient): Promise<void> {
+  const moved = await watchMoves(page);
+  await mock.home("busy");
+  await openSignedIn(page, mock, `/#/machines/${SERVER}`);
+  const rows = page.locator('[data-slot="machine-sessions"] [data-slot="session-row"]');
+  await expect(rows).toHaveCount(6);
+  // What needs the owner stands first, then what works, then what was done last: as on a project's page.
+  await expect(rows).toContainText(["Needs you", "Needs you", "Needs you", "Needs you", "Working", "Done"]);
+  const ids = () => rows.evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.session!));
+  const before = await ids();
+  const [, second, , fourth, , done] = before as [string, string, string, string, string, string];
+  await mock.patchSession(fourth, { title: "Sort the photos", lastActivityAt: Date.now() + 1000 });
+  await expect(rows.filter({ hasText: "Sort the photos" })).toBeVisible();
+  expect(await ids()).toEqual(before);
+  expect(await moved()).toEqual([]);
+
+  await mock.patchSession(done, { state: "awaiting_permission", pendingInputs: 1, lastActivityAt: Date.now() + 2000 });
+  await expect.poll(ids).toEqual([done, ...before.slice(0, 5)]);
+  const turned = await moved();
+  expect([...new Set(turned)].sort()).toEqual([...before].sort());
+
+  await mock.patchSession(second, { archived: true });
+  await expect(rows).toHaveCount(5);
+  await expect.poll(async () => [...new Set((await moved()).slice(turned.length))].sort()).toEqual([...before.slice(2, 5), "under-rows"].sort());
+  // With less motion each is at its place at once.
+  const all = await moved();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await mock.patchSession(fourth, { archived: true });
+  await expect(rows).toHaveCount(4);
+  expect(await moved()).toEqual(all);
+}
+
+/** What a machine reports of its hardware stands beside its name in short, and whole on its page. */
+export async function hardware(page: Page, mock: MockClient): Promise<void> {
+  const GIB = 1024 ** 3;
+  await mock.patchDevice("machine", { hardware: { cpus: 32, memoryBytes: 125.6 * GIB, diskBytes: 1800 * GIB, gpus: [{ model: "NVIDIA GeForce RTX 4090", vramBytes: 24 * GIB }] }, diskFreeBytes: 900 * GIB, sync: { state: "syncing", namespaces: [{ pendingUploads: 30, pendingDownloads: 7 }], guards: [] } });
+  await openSignedIn(page, mock, "/#/machines");
+  await expect(serverRow(page)).toContainText("RTX 4090");
+  await serverRow(page).getByRole("link", { name: "cloud" }).click();
+  const facts = page.locator('[data-slot="machine-page"] [data-slot="facts"]');
+  for (const [name, value] of [["Processor", "32 CPUs"], ["Memory", "128 GB"], ["Graphics", "RTX 4090, 24 GB"], ["Free disk", "900 GB of 1.8 TB"]] as const) {
+    await expect(facts.locator("div", { has: page.locator("dt", { hasText: name }) }).locator("dd")).toHaveText(value);
+  }
+  await expect(page.locator('[data-slot="machine-card"]')).toContainText("37 changes on the way.");
+  await noSidewaysScroll(page);
+}
+
+/** The daily limits: a row that says them, and a sheet that changes them, by its row and by its address. */
+export async function limitsSheet(page: Page, mock: MockClient, browserName: string): Promise<void> {
+  await openSignedIn(page, mock, "/#/machines");
+  await sheetFromTheKeyboard(page, limitsRow(page).getByRole("button", { name: "Daily limits" }), "Daily limits", browserName);
+
+  // Another place can open it: what a session says when the limits stopped it links here. Closed, its address goes too.
+  await page.goto("/#/machines?limits=1");
+  const sheet = page.getByRole("dialog", { name: "Daily limits" });
+  await settled(sheet);
+  await expect(sheet.locator('[data-slot="field-unit"]')).toHaveText(["USD"]);
+  const spend = sheet.getByLabel("API spend");
+  await expect(spend).toHaveValue("25");
+  await expect(save(page)).toBeDisabled();
+  await spend.fill("10001");
+  await expect(sheet.getByText("Allowed: 0 (no limit) or 1–10000 USD.")).toBeVisible();
+  await expect(spend).toHaveAttribute("aria-invalid", "true");
+  await expect(save(page)).toBeDisabled();
+  await spend.fill("1200");
+  await unlock(page, () => save(page).click());
+  await expect(sheet).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/machines$/);
+  await expect(limitsLine(page)).toHaveText("$1,200 of API spend");
+  // 0 is no limit.
+  await limitsRow(page).getByRole("button", { name: "Daily limits" }).click();
+  await sheet.getByLabel("API spend").fill("0");
+  await save(page).click();
+  await expect(limitsLine(page)).toHaveText("None");
+  expect(await settingsPatches(mock)).toEqual([
+    ["", { apiSpendDailyMaxUsd: 1200 }],
+    ["", { apiSpendDailyMaxUsd: 0 }],
+  ]);
+}
+
+/**
+ * What a tap on a Copy button puts on the clipboard, in every browser alike. The button says that it did, in its own place.
+ * It goes by its slot: "Copy" is not its name for that moment.
+ */
+export async function copied(page: Page, box: Locator): Promise<string | undefined> {
+  await page.evaluate(() => {
+    const writeText = async (text: string) => void Object.assign(window, { copiedText: text });
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  });
+  const button = box.locator('[data-slot="copy-button"]');
+  const width = (await button.boundingBox())!.width;
+  await button.click();
+  await expect(button.getByRole("status")).toHaveText("Copied");
+  // As wide with either word: nothing beside it moves.
+  expect((await button.boundingBox())!.width).toBeCloseTo(width, 0);
+  return page.evaluate(() => (window as unknown as { copiedText?: string }).copiedText);
+}
+
+/** A hub that says it can take on a machine has a last row for it: the line to type over there, until the machine is there. */
+export async function connectSheet(page: Page, mock: MockClient, browserName: string): Promise<void> {
+  const overlay = await statusOverlay(page);
+  overlay.hub(() => ({ connects: ["computer", "server"] }));
+  await openSignedIn(page, mock, "/#/machines");
+  const row = page.locator('[data-slot="connect-row"]');
+  await expect(row.getByRole("link", { name: "Connect a machine" })).toBeVisible();
+  // The last one of the machines, before the hub.
+  expect((await row.boundingBox())!.y).toBeGreaterThan((await serverRow(page).boundingBox())!.y);
+  expect((await row.boundingBox())!.y).toBeLessThan((await machineRow(page, "Your hub").boundingBox())!.y);
+  await row.getByRole("link").click();
+  const sheet = page.getByRole("dialog", { name: "Connect a machine" });
+  await settled(sheet);
+  const host = new URL(page.url()).host;
+  const commands = { "Add a computer": `npx lunafold join ${host}`, "Add a server": "npx lunafold add user@server" };
+  for (const [title, command] of Object.entries(commands)) {
+    const line = sheet.getByRole("group", { name: `${title}: command` });
+    await expect(line).toHaveText(command);
+    // It is read here and typed there: it breaks between two words, and an address is never in two pieces.
+    expect(await line.locator("bdi").evaluateAll((words) => words.map((w) => [w.textContent, w.getClientRects().length]))).toEqual(command.split(" ").map((word) => [word, 1]));
+    expect(await copied(page, sheet.getByRole("region", { name: title }))).toBe(command);
+  }
+  await expect(sheet.locator('[data-slot="connect-state"]')).toContainText("It shows up here as soon as it is connected.");
+  await named(sheet);
+  await readable(page, sheet, "connect a machine");
+  await keyboardReachesAll(page, sheet, browserName);
+  await noSidewaysScroll(page);
+
+  // It connects while the sheet is open.
+  overlay.hub((router) => ({ connects: ["computer", "server"], devices: [...(router.devices as Array<Record<string, unknown>>), { ...(router.devices as Array<Record<string, unknown>>)[0], deviceId: "dev_new", name: "Mac mini", primary: false, presence: "online" }] }));
+  await mock.patchDevice("laptop", { lastSeenAt: Date.now() });
+  await expect(sheet.locator('[data-slot="connect-state"]')).toContainText("Mac mini is connected.");
+  await sheet.getByRole("link", { name: "Open" }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(page.locator('[data-slot="machine-page"] h1')).toHaveText("Mac mini");
+}

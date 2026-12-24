@@ -75,7 +75,7 @@ describe("NotificationSettings", () => {
     await settings();
     expect(buttons()).toEqual(["Turn on notifications", "Remove", "Remove"]);
     const [phone, old] = [...root.querySelectorAll("li")].map((r) => r.textContent);
-    expect(phone).toMatch(/^Safari on iPhoneopened .+Remove$/);
+    expect(phone).toMatch(/^Safari on iPhoneOpened .+Remove$/);
     expect(old).toBe("Unknown browserIts last notification was refused. Open Lunafold there once.Remove");
     await press("Remove");
     expect([router.listed(), buttons()]).toEqual([["psh_old"], ["Turn on notifications", "Remove"]]);
@@ -103,7 +103,7 @@ describe("NotificationSettings", () => {
     for (const box of root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) box.click();
     await settle();
     expect([chip(), switches(), router.status.waits, router.status.finished]).toEqual(["Notifications", [false, false], false, false]);
-    expect(text()).toContain("Nothing rings while both switches are off.");
+    expect(text()).toContain("Nothing rings while both boxes below are empty.");
     expect(text()).not.toContain("gets notifications");
     // The switches stay, to turn one on again.
     root.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
@@ -250,12 +250,10 @@ describe("the chat's line for a question in the terminal", () => {
   it("names the computer, also when its name comes later", async () => {
     const status = statusExample as unknown as DeploymentStatus;
     const laptop = status.devices.find((d) => d.kind === "laptop")!;
-    app.set({ status: null });
-    render(<WorkingLine working={{ kind: "waiting_in_terminal" }} runner={laptop.deviceId} />, root);
+    const line = (on: string | null) => render(<WorkingLine working={{ kind: "waiting_in_terminal" }} agent="claude" on={on} />, root);
+    line(null);
     expect(text()).toBe("Claude is waiting for you. Answer in the terminal on your computer.");
-    app.set({ status });
-    await settle();
+    line(laptop.name);
     expect(text()).toBe(`Claude is waiting for you. Answer in the terminal on ${laptop.name}.`);
-    app.set({ status: null });
   });
 });

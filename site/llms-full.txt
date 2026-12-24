@@ -277,8 +277,8 @@ Five ways to use more than one machine, each in a few steps.
 Address: https://lunafold-snowy.vercel.app/docs/early-version.md
 
 Run Lunafold today from source, on one Mac and, if you want, one server. The other pages describe it as it launches. Not
-here yet: Linux and Windows computers, projects in the web app, more machines, other agents, and jobs that outlast
-Claude. Also ports, Stop and Start, own copies for parallel sessions, and projects that get ready by themselves.
+here yet: Linux and Windows computers, more machines, other agents, and jobs that outlast Claude. Also ports, Stop and
+Start, own copies for parallel sessions, and projects that get ready by themselves.
 
 - **Your Mac:** macOS 13 or later, Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later, signed in.
 - **Cloudflare:** an account with R2 turned on, which can need a card. R2 bills past 10 GB. You also need your phone.
@@ -312,9 +312,9 @@ node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app --machine none
 ## How it works today
 
 - Start Claude with `lunafold claude` in your folder, so it can move. On a server, its Auto mode becomes Accept edits.
-- Your Mac's sessions wait while it sleeps, and go on when it wakes. The web app can't move one to your server yet.
-- `lunafold mode cloud` makes the web app start new sessions on your server, `lunafold mode laptop` on your Mac.
-- To bring a session to your Mac, tap **Switch to laptop** in the web app, or run `lunafold bring-back <sessionId>`.
+- Your Mac's sessions wait while it sleeps, and go on when it wakes. Or tap **Continue on** your server in the web app.
+- To move a session, tap its machine in the web app. For your Mac, `lunafold bring-back <sessionId>` works too.
+- A new session starts where the project's last one ran. For a new project, the web app's settings name the machine.
 - Your phone can't send prompts to a session that's open in a terminal. A question waits 1 hour for your answer.
 - What Claude runs in the background ends soon after its reply. A command with a log file and `&` at its end goes on.
 - On your server, ask Claude to install what the project needs, such as `node_modules/`. It can't install system packages.
@@ -384,7 +384,7 @@ Tap the agent at the top of the session, and pick another one. It gets the conve
 - In Auto mode a second model checks each action. In Bypass permissions nothing asks. The first time you pick one of
   the two, confirm with your face, fingerprint or screen lock. After that they're one tap on every machine.
 - In the web app's settings, pick the mode new sessions start in, or turn those two off again.
-- A folder can hold commands of its own, such as hooks. The first session there lists them: tap **Trust with passkey**.
+- A folder can hold commands of its own, such as hooks. The first session there lists them: trust them with one tap.
 - When a tool wants a password or a token, your phone shows a field for it. Never type one into the conversation.
 
 ## Several sessions at once
@@ -865,8 +865,8 @@ We checked these prices in December 2026. The one for R2 starts in January 2027.
 An agent uses your own plan, or an API key that its maker bills by use, on a server too. Lunafold adds nothing to that.
 
 On a server with an API key, sessions pause after $25 of use in a day by default, as Claude Code reports it. A running
-reply ends first. The sessions continue at midnight UTC, or when you raise the limit. It's called **API spend** in the
-web app's settings, and 0 means no limit.
+reply ends first. The sessions continue at midnight UTC, or when you raise the limit. It's called **API spend**, on
+**Machines** under **Daily limits**, and 0 means no limit.
 
 ## Your servers
 
@@ -930,8 +930,8 @@ one of them on a branch of its own.
 ## A file is deleted or wrong
 
 Open it in the web app and restore an older version. Lunafold keeps 30 days of them, up to the newest 500 of a file.
-Deleted files wait there too. Erase one there, and it's gone for good, with its history. When many files vanish at once,
-your phone tells you.
+Deleted files wait there too, at the end of their folder. Erase one there, and it's gone for good, with its history.
+When many files vanish at once, your phone tells you.
 
 ## The disk is full
 
@@ -958,17 +958,17 @@ lunafold doctor
 
 ## A session is paused
 
-The web app says why. Fix the cause. If you see **Retry**, tap it.
+The web app says why, with the names of your machine and your folder. Fix the cause. If you see **Retry**, tap it.
 
 | The web app says | Do this |
 | --- | --- |
-| "Your laptop is asleep or offline." | Open it: the session goes on by itself |
-| "The cloud machine is off or not connected." | Check your server, as below |
-| "Claude is not signed in" or "Claude could not sign in" on this session's machine | For a server, run `lunafold agent login claude --on user@host` on your computer. On a computer, run `claude` there |
-| "Anthropic refused the API key on this session's machine." | Run `lunafold agent auth set --ssh user@host --now` on your computer, and paste a new key |
-| "Today's cloud budget is used up" | Wait until midnight UTC, or raise **API spend** in the web app's settings |
-| "The folder is too large for the cloud machine's disk." | Free up disk space on the server: your folder may use at most 40% of what's free |
-| "Trust what is new in my-app?", with your folder's name | Read what it lists, then tap **Trust with passkey** |
+| "MacBook Air is asleep. This session waits." | Wake it: the session goes on by itself. Or tap **Continue on** your server |
+| "gpu-box is offline." | Check your server, as below |
+| "Claude is not signed in on gpu-box." or "Claude's sign-in on gpu-box was refused." | For a server, run `lunafold agent login claude --on user@host` on your computer. On a computer, run `claude` there |
+| "Anthropic refused the API key on gpu-box." | Run `lunafold agent auth set --ssh user@host --now` on your computer, and paste a new key |
+| "Today's limit on servers is used up." | Wait until midnight UTC, or raise **API spend** on **Machines**, under **Daily limits** |
+| "The folder is too big for gpu-box's disk." | Free up disk space on the server: your folder may use at most 40% of what's free |
+| "Trust what is new in my-app?", with your folder's name | Read what it lists, then trust it with your face, fingerprint or screen lock |
 
 No SSH to your server? Sign Claude in on the server itself: `docker exec -it lunafold-machine lunafold agent login claude`.
 

@@ -23,7 +23,10 @@ export function createStore<T extends object>(initial: T): Store<T> {
   };
 }
 
-/** Re-renders when the selected value changes (Object.is). */
+/**
+ * Re-renders when the selected value changes (Object.is). The selector is asked when the store changes and not when a
+ * prop does: what belongs to an id is read from the selected map while rendering, `useStore(s, (x) => x.byId)[id]`.
+ */
 export function useStore<T, S>(store: Store<T>, selector: (s: T) => S): S {
   const [value, setValue] = useState(() => selector(store.get()));
   const selectorRef = useRef(selector);

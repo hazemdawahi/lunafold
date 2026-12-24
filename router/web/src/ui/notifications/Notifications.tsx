@@ -4,17 +4,24 @@ import { D, type PushTestResult } from "../../contract.ts";
 import { relativeTime } from "../../lib/format.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { toast } from "../../state/app.ts";
-import { closeCard, handheld, installed, look, push, remove, sendTest, setSwitch, turnOff, turnOn, type Here } from "../../state/push.ts";
+import { closeCard, handheld, installed, look, offersToRing, push, remove, sendTest, setSwitch, turnOff, turnOn, type Here } from "../../state/push.ts";
 import { useStore } from "../../state/store.ts";
-import { ActionButton, Button, Checkbox, reportError, Spinner } from "../kit.tsx";
-import { Failed, Panel, SMALL } from "../more/page.tsx";
+import { ActionButton, Button, Checkbox, reportError } from "../kit.tsx";
+import { browserIcon } from "../more/browserIcon.ts";
 import { browserLabel } from "../more/userAgent.ts";
-import { Chip } from "../sessions/SessionChip.tsx";
+import { Chip } from "../shared/Chip.tsx";
+import { Failed } from "../shared/Page.tsx";
+import { QUIET_TEXT, Rack, RackRow, WordButton } from "../shared/Rack.tsx";
+import { Section } from "../shared/Section.tsx";
+import { Waiting } from "../shared/Skeletons.tsx";
+import { PANEL } from "../shared/Ground.tsx";
+import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
 
-// Notifications (push.md §8), in two parts that any screen can take: NotificationSettings, a card for Settings, and
-// PhoneCard, one card for the first screen. What they do is in state/push.ts.
+// Notifications (push.md §8), in two parts: NotificationSettings, a group of Settings, and PhoneCard, a card on Home,
+// which loads it only where it has something to say. What they do is in state/push.ts.
 
-const NOTE = "text-[13px] leading-5 text-muted-foreground";
+const NOTE = QUIET_TEXT;
 const ICON = "inline size-4 align-[-3px]";
 
 /** "iPhone", or "browser" on a computer. */
@@ -74,7 +81,7 @@ function ThisBrowser({ silent }: { silent: boolean }) {
   const [test, setTest] = useState<PushTestResult | null>(null);
   return (
     <>
-      <p>{silent ? "Nothing rings while both switches are off." : `This ${thisDevice()} gets notifications.`}</p>
+      <p>{silent ? "Nothing rings while both boxes below are empty." : `This ${thisDevice()} gets notifications.`}</p>
       <div className="flex flex-wrap gap-2">
         <ActionButton variant="outline" onClick={async () => setTest(await sendTest())}>
           Send a test
@@ -87,6 +94,16 @@ function ThisBrowser({ silent }: { silent: boolean }) {
         {test ? TEST_SAYS[test]() : null}
       </p>
     </>
+  );
+}
+
+/** Until this browser has looked: the line and the button that most of them will have. */
+export function NotificationsWaiting() {
+  return (
+    <Waiting className="flex flex-col gap-3">
+      <Skeleton className="my-1 h-3 w-4/5 rounded-full bg-(--bone)" />
+      <Skeleton className="h-12 w-full rounded-full bg-(--bone) md:h-10 md:w-56" />
+    </Waiting>
   );
 }
 
@@ -107,10 +124,10 @@ export function NotificationSettings() {
   // Both switches off: nothing rings, whatever this browser allows.
   const silent = status !== null && !status.waits && !status.finished;
   return (
-    <Panel title="Notifications" data-slot="notifications" aside={here === "on" && !silent ? <Chip tone="green">On</Chip> : null} className="gap-3 text-[15px] leading-6 sm:text-sm">
-      {here === "on" ? <ThisBrowser silent={silent} /> : here ? <NextStep here={here} /> : error ? null : <Spinner />}
+    <Section title="Notifications" slot="notifications" aside={here === "on" && !silent ? <Chip tone="green">On</Chip> : null} className="gap-3 type-read">
+      {here === "on" ? <ThisBrowser silent={silent} /> : here ? <NextStep here={here} /> : error ? null : <NotificationsWaiting />}
       {status && status.addresses.length > 0 ? (
-        <div role="group" aria-labelledby="push-switches" className="flex flex-col gap-2 border-t pt-3">
+        <div role="group" aria-labelledby="push-switches" className="mt-1 flex flex-col gap-2">
           <h3 id="push-switches" className={NOTE}>
             On every device
           </h3>
@@ -119,42 +136,39 @@ export function NotificationSettings() {
         </div>
       ) : null}
       {others.length > 0 ? (
-        <div className="flex flex-col gap-2.5 border-t pt-3">
+        <div className="mt-1 flex flex-col">
           <h3 className={NOTE}>Other browsers that ring</h3>
-          <ul role="list" className="flex flex-col gap-2.5">
+          <Rack>
             {others.map((a) => (
-              <li key={a.pushId} className="flex items-center gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="truncate font-medium">{browserLabel(a.userAgent) ?? <RemoteText text={a.userAgent || "Unknown browser"} />}</div>
-                  <div className={NOTE}>{a.refused ? "Its last notification was refused. Open Lunafold there once." : `opened ${relativeTime(a.seenAt)}`}</div>
-                </div>
-                <ActionButton variant="danger" size="sm" className={SMALL} onClick={() => remove(a.pushId, true)}>
-                  Remove
-                </ActionButton>
-              </li>
+              <RackRow
+                key={a.pushId}
+                slot="push-browser"
+                part={a.pushId}
+                icon={browserIcon(a.userAgent)}
+                name={browserLabel(a.userAgent) ?? <RemoteText text={a.userAgent || "Unknown browser"} />}
+                line={a.refused ? "Its last notification was refused. Open Lunafold there once." : `Opened ${relativeTime(a.seenAt)}`}
+                action={<WordButton onClick={() => remove(a.pushId, true)}>Remove</WordButton>}
+              />
             ))}
-          </ul>
+          </Rack>
         </div>
       ) : null}
       <Failed error={error} onRetry={() => void look()} />
-    </Panel>
+    </Section>
   );
 }
 
 /** For the first screen: a phone that does not ring says so once, when something rang (push.md §8). */
 export function PhoneCard() {
-  const { here, status, cardClosed } = useStore(push, (s) => s);
+  const state = useStore(push, (s) => s);
+  const { here } = state;
   const device = handheld();
-  if (!device || !status?.last || cardClosed || !here || here === "on" || here === "unsupported") return null;
-  // The owner turned both switches off: nothing rings anywhere, and that is what he asked for.
-  if (!status.waits && !status.finished) return null;
-  // A tab beside the app on the Home Screen, which rings.
-  if (here === "home_screen" && status.addresses.some((a) => a.userAgent.includes(device))) return null;
+  if (!offersToRing(state) || !here || here === "on") return null;
   return (
-    <section aria-labelledby="phone-card" data-slot="phone-card" className="flex flex-col gap-2 rounded-2xl border border-brand-violet/30 bg-brand-violet/[0.07] p-3.5 text-[15px] leading-6 sm:text-sm dark:border-brand-lilac/30 dark:bg-brand-violet/[0.14]">
+    <section aria-labelledby="phone-card" data-slot="phone-card" className={cn(PANEL, "flex flex-col gap-2 px-5 pt-4 pb-5 type-read @2xl/page:px-7")}>
       <div className="flex items-center gap-2.5">
-        <BellRing aria-hidden="true" className="size-5 shrink-0 text-brand-violet-deep dark:text-[#c3b4ff]" />
-        <h2 id="phone-card" className="min-w-0 flex-1 font-semibold">
+        <BellRing aria-hidden="true" className="size-5 shrink-0 text-brand-text" />
+        <h2 id="phone-card" className="min-w-0 flex-1 type-title">
           This {device} does not ring yet
         </h2>
         <Button variant="ghost" size="icon-lg" aria-label="Close" className="-my-2 -mr-2 max-md:size-11" onClick={closeCard}>

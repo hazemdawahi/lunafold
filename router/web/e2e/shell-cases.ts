@@ -1,15 +1,22 @@
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, openSignedIn, type MockClient } from "./fixtures.ts";
-import { S_DEMO, S_LONG, S_MAIN } from "./mock/ids.ts";
+import { readsOnTheGround } from "./home-cases.ts";
+import { drawnAt, noSidewaysScroll } from "./look.ts";
+import { NS, S_DEMO } from "./mock/ids.ts";
 
-// The chat cases that hold at phone size and at laptop size (docs/LAUNCH.md items 10, 11 and 14): shell.spec.ts runs
-// them at 390x844, shell.laptop.spec.ts at 1440x900.
+// The app shell around a session, in cases that hold at phone size and at laptop size: shell.layout.spec.ts runs them
+// from 390x844, shell.laptop.spec.ts from 1440x900.
 
 export const chat = (id: string) => `/#/s/${id}`;
 export const messages = (page: Page) => page.locator('[data-slot="chat"]');
 export const permission = (page: Page) => page.getByRole("region", { name: "Permission request" });
 export const workingLine = (page: Page) => page.locator('[data-slot="working-line"]');
+/** The reply has ended: a screen reader hears that, and the line has nothing for the eye. */
+export async function replyHasEnded(page: Page): Promise<void> {
+  await expect(workingLine(page)).toHaveText("The reply has ended.");
+  await expect(workingLine(page).locator(":scope > :not(.sr-only)")).toHaveCount(0);
+}
 
 /**
  * Where the screenshots for the owner's approval go; unset, their tests are skipped. They are not part of the repo:
@@ -21,136 +28,6 @@ export async function shot(page: Page, name: string): Promise<void> {
   // Let transitions and fonts settle.
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(SHOTS_DIR, `${name}.png`), animations: "disabled" });
-}
-
-/** The demo session's chat: Markdown messages, tool rows, the permission card, the working line and the composer. */
-export async function chatContent(page: Page, mock: MockClient): Promise<void> {
-  await mock.demo();
-  await openSignedIn(page, mock, chat(S_DEMO));
-  await expect(messages(page).locator('[data-slot="msg-user"]')).toHaveText([/^Add rate limiting to the public API/, "Run them, and commit if they pass."]);
-  // The chat opens at its newest message and keeps showing it when the prompt box grows and takes room.
-  const toBottom = () => page.locator('[data-slot="chat-scroll"]').evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
-  await expect(permission(page)).toBeVisible();
-  await expect.poll(toBottom).toBe(0);
-  const before = (await page.getByLabel("Message").boundingBox())!.height;
-  await page.getByLabel("Message").fill("one\ntwo\nthree\nfour\nfive\nsix");
-  expect((await page.getByLabel("Message").boundingBox())!.height).toBeGreaterThan(before + 80);
-  await expect.poll(toBottom).toBe(0);
-  await page.getByLabel("Message").fill("");
-  // Markdown: a numbered list, a code block and a table.
-  const replies = messages(page).locator('[data-slot="msg-assistant"]');
-  await expect(replies).toHaveCount(3);
-  await expect(replies.nth(0).locator("ol > li")).toHaveCount(4);
-  await expect(replies.nth(1).locator("pre.md-code")).toContainText("func (b *bucket) take");
-  await expect(replies.nth(1).locator("table")).toContainText("Retry-After: 1");
-  // Tool calls are rows that open to their input and output.
-  const tools = messages(page).locator('[data-slot="tool-row"]');
-  await expect(tools).toHaveCount(3);
-  await expect(tools.nth(0)).toContainText("Read gateway/middleware/auth.go");
-  await expect(tools.nth(0).getByText("func keyOf")).toBeHidden();
-  await tools.nth(0).locator("summary").click();
-  await expect(tools.nth(0).getByText("func keyOf")).toBeVisible();
-  // The open permission, and under the last message what the agent is doing now.
-  await expect(permission(page)).toContainText("go test ./gateway/...");
-  await expect(permission(page).getByRole("button")).toHaveText(["Allow", "Always allow", "Reject"]);
-  await expect(workingLine(page)).toHaveText("Claude is waiting for you");
-  await expect(page.getByLabel("Message")).toBeVisible();
-  // An answer goes through the existing flow; the turn ends and the line goes away.
-  await permission(page).getByRole("button", { name: "Allow", exact: true }).click();
-  await expect(permission(page)).toContainText("Answer: Allow");
-  const answers = (await mock.log()).filter((r) => r.method === "POST" && r.path.startsWith(`/v1/sessions/${S_DEMO}/permissions/`));
-  expect(answers.map((r) => r.body)).toEqual([{ outcome: { outcome: "selected", optionId: "allow_once" } }]);
-  await expect(workingLine(page)).toHaveText("");
-}
-
-/** A reply shows while it is written (stream.md §8.6), then the canonical message takes its place. */
-export async function streamedReply(page: Page, mock: MockClient): Promise<void> {
-  await openSignedIn(page, mock, chat(S_LONG));
-  await expect(page.getByText("Step 450 of the long refactor.")).toBeVisible();
-  // Every text the live message and the working line show, in order.
-  await page.evaluate(() => {
-    const seen = { live: [] as string[], working: [] as string[] };
-    (window as unknown as { __seen: typeof seen }).__seen = seen;
-    const note = (list: string[], text: string) => {
-      if (text && list[list.length - 1] !== text) list.push(text);
-    };
-    new MutationObserver(() => {
-      note(seen.live, document.querySelector('[data-live="true"]')?.textContent ?? "");
-      note(seen.working, document.querySelector('[data-slot="working-line"]')?.textContent ?? "");
-    }).observe(document.body, { childList: true, subtree: true, characterData: true });
-  });
-  await page.getByLabel("Message").fill("Add a burst test");
-  await page.getByRole("button", { name: "Send" }).click();
-  const final = "Done: Add a burst test. I updated one file and ran the tests.";
-  await expect(messages(page).locator('[data-slot="msg-assistant"]:not([data-live])').last()).toHaveText(final);
-  await expect(page.locator('[data-live="true"]')).toHaveCount(0);
-  await expect(workingLine(page)).toHaveText("");
-  await expect(page.getByRole("button", { name: "Stop the reply" })).toBeHidden();
-  const seen = await page.evaluate(() => (window as unknown as { __seen: { live: string[]; working: string[] } }).__seen);
-  // The text grew piece by piece: several states, each the start of the reply and longer than the one before.
-  expect(seen.live.length).toBeGreaterThanOrEqual(3);
-  for (const [i, text] of seen.live.entries()) {
-    expect(final.startsWith(text), `live text ${JSON.stringify(text)}`).toBe(true);
-    if (i > 0) expect(text.length).toBeGreaterThan(seen.live[i - 1]!.length);
-  }
-  // Meanwhile the line under the messages said so.
-  expect(seen.working).toContain("Claude is writing");
-}
-
-/** The working line says what the agent does: thinking, a tool with its title, writing, waiting for the owner. */
-export async function workingStates(page: Page, mock: MockClient): Promise<void> {
-  await openSignedIn(page, mock, chat(S_LONG));
-  await expect(page.getByText("Step 450 of the long refactor.")).toBeVisible();
-  await expect(workingLine(page)).toHaveText("");
-  await mock.patchSession(S_LONG, { state: "running", currentTurn: { turnId: "trn_working", startedAt: Date.now(), promptId: null } });
-  await expect(workingLine(page)).toHaveText("Claude is thinking");
-  await mock.ephemeral(S_LONG, [{ n: 1, ts: Date.now(), update: { sessionUpdate: "tool_call", toolCallId: "toolu_working", title: "Run go vet ./...", kind: "execute", status: "in_progress" } }]);
-  await expect(workingLine(page)).toHaveText("Claude is running a tool: Run go vet ./...");
-  await mock.ephemeral(S_LONG, [{ n: 2, ts: Date.now(), update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "All clean." }, messageId: "msg_working" } }]);
-  await expect(workingLine(page)).toHaveText("Claude is writing");
-  await mock.patchSession(S_LONG, { state: "awaiting_permission" });
-  await expect(workingLine(page)).toHaveText("Claude is waiting for you");
-  // A turn in a terminal has no live updates: the line says why nothing streams.
-  await mock.patchSession(S_LONG, { state: "running", kind: "tui", where: "laptop" });
-  await mock.emit(S_LONG, "acp.update", "msg:msg_working:0", {
-    update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "All clean." }, messageId: "msg_working" },
-    source: "transcript",
-    promptId: null,
-    recordUuid: null,
-    truncated: null,
-  });
-  await mock.emit(S_LONG, "acp.update", "tool:toolu_working:result", { update: { sessionUpdate: "tool_call_update", toolCallId: "toolu_working", status: "completed" }, source: "transcript", promptId: null, recordUuid: null, truncated: null });
-  await expect(workingLine(page)).toHaveText("Claude is working in your terminal. Each message shows when it is complete.");
-  await mock.patchSession(S_LONG, { state: "idle", currentTurn: null });
-  await expect(workingLine(page)).toHaveText("");
-}
-
-/** The mode picker in the chat header (item 11): shown only when the router offers the change. */
-export async function modePicker(page: Page, mock: MockClient): Promise<void> {
-  const picker = page.locator('[data-slot="mode-picker"]');
-  // Today's router offers no route: the header names the mode and changes nothing.
-  await openSignedIn(page, mock, chat(S_MAIN));
-  await expect(permission(page)).toBeVisible();
-  await expect(picker).toHaveCount(0);
-  await expect(page.locator('[data-slot="mode-label"]')).toContainText("Ask me");
-  // A router that offers it marks the session.
-  await mock.patchSession(S_MAIN, { canSetAgentMode: true });
-  await expect(picker).toHaveAccessibleName("Mode: Ask me. Change mode");
-  await picker.click();
-  const menu = page.getByRole("menu");
-  await expect(menu.getByRole("menuitemradio")).toHaveText([/^Ask me/, /^Accept edits/, /^Plan/, /^Auto mode/, /^Bypass permissions/]);
-  await expect(menu.getByRole("menuitemradio", { name: /Ask me/ })).toHaveAttribute("aria-checked", "true");
-  // The wording promises no silence: other commands still ask.
-  await expect(menu.getByRole("menuitemradio", { name: /Accept edits/ })).toContainText("Approves edits and simple file commands. Other commands still ask you.");
-  await expect(menu).toContainText("Claude can still ask you a question of its own.");
-  await expect(menu).not.toContainText(/never|will not|won't/i);
-  await menu.getByRole("menuitemradio", { name: /Accept edits/ }).click();
-  await expect(picker).toHaveAccessibleName("Mode: Accept edits. Change mode");
-  const sent = (await mock.log()).filter((r) => r.method === "POST" && r.path === `/v1/sessions/${S_MAIN}/agent-mode`);
-  expect(sent.map((r) => r.body)).toEqual([{ agentModeId: "acceptEdits" }]);
-  expect(sent[0]!.csrf).toBe("1");
-  // The runner's report of the new mode is part of the history.
-  await expect(messages(page)).toContainText("Mode: Accept edits");
 }
 
 // The one layout (src/ui/shell/AppShell.tsx): the screen is the same element at every width, with the sidebar, the
@@ -170,6 +47,123 @@ const layoutOf = (width: number) => (width < 768 ? "phone" : width < 1024 ? "tab
 export const shell = (page: Page) => page.locator('[data-slot="app-shell"]');
 export const scroller = (page: Page) => page.locator('[data-slot="chat-scroll"]');
 export const toNewest = (page: Page) => scroller(page).evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
+
+/** From a small phone to a wide window. */
+const WIDTHS: Size[] = [
+  { width: 360, height: 780 },
+  { width: 390, height: 844 },
+  { width: 768, height: 1024 },
+  { width: 1024, height: 768 },
+  { width: 1440, height: 900 },
+  { width: 1920, height: 1080 },
+];
+
+/**
+ * The frame at every width, around each place and Settings: the parts of it that show and how wide they are, and one
+ * column in the middle of what they leave, with its margins and the title over it. Nothing is wider than the window, what
+ * is pressed on a phone is as large as a thumb, and every word reads against what is painted behind it, in both themes.
+ */
+export async function theFrameAtEveryWidth(page: Page, mock: MockClient): Promise<void> {
+  await mock.home("busy");
+  await openSignedIn(page, mock, "/#/machines");
+  const box = async (selector: string) => (await page.locator(selector).first().boundingBox())!;
+  /** What a column holds, without its margins. */
+  const column = (selector: string) =>
+    page.locator(selector).first().evaluate((el) => {
+      const [r, s] = [el.getBoundingClientRect(), getComputedStyle(el)];
+      const left = r.left + parseFloat(s.paddingLeft);
+      return { left, width: r.right - parseFloat(s.paddingRight) - left };
+    });
+  for (const [hash, slot, title] of [
+    ["#/", "home-screen", "My workspace"],
+    ["#/projects", "projects-screen", "Projects"],
+    ["#/machines", "machines-screen", "Machines"],
+    ["#/settings", "settings-screen", "Settings"],
+  ] as const) {
+    await page.evaluate((to) => (location.hash = to), hash);
+    const screen = page.locator(`[data-slot="${slot}"]`);
+    await expect(screen).toBeVisible();
+    await expect(page.locator('[data-slot="skeleton-region"]')).toHaveCount(0);
+    for (const size of WIDTHS) {
+      const at = `${title} at ${size.width} px`;
+      await page.setViewportSize(size);
+      const layout = layoutOf(size.width);
+      await expect(shell(page), at).toHaveAttribute("data-layout", layout);
+      // The sidebar, the strip of icons, or the tabs under a place.
+      const side = { phone: 0, tablet: 64, laptop: 288 }[layout];
+      await expect(page.locator('[data-slot="sidebar"]'), at).toHaveCount(side > 0 ? 1 : 0);
+      if (side > 0) await expect.poll(async () => (await box('[data-slot="sidebar-container"]')).width, { message: at }).toBe(side);
+      await expect(page.locator('[data-slot="bottom-tabs"]'), at).toHaveCount(layout === "phone" && slot !== "settings-screen" ? 1 : 0);
+      // The column: 760 px at most, the margins of its width, in the middle of the page.
+      const room = size.width - side;
+      const margin = { phone: 16, tablet: 24, laptop: 32 }[layout];
+      const width = Math.min(760, room - 2 * margin);
+      const inside = await column(slot === "home-screen" ? '[data-slot="home-screen"] [data-slot="page-scroll"] > div > div' : `[data-slot="${slot}"] [data-slot="page-column"]`);
+      expect(Math.abs(inside.width - width), `${at}: a column of ${inside.width}`).toBeLessThanOrEqual(1);
+      expect(Math.abs(inside.left - side - (room - width) / 2), `${at}: the column begins at ${inside.left}`).toBeLessThanOrEqual(1);
+      // The title is in the middle of a phone, else over the start of the column; the serif line always is.
+      const head = screen.locator("h1");
+      await expect(head).toHaveText(title);
+      const h = (await head.boundingBox())!;
+      if (layout === "phone" && slot !== "home-screen") expect(Math.abs(h.x + h.width / 2 - size.width / 2), at).toBeLessThanOrEqual(1);
+      else expect(h.x - inside.left, at).toBeLessThanOrEqual(slot === "settings-screen" ? 32 : 1);
+      await noSidewaysScroll(page);
+      if (layout !== "phone") continue;
+      const small = await page
+        .locator('[data-slot="bottom-tabs"] a, [data-slot="gear"], [data-slot="new-session"], [data-slot="back-link"]')
+        .evaluateAll((els) => els.map((el) => [el.getAttribute("aria-label") ?? el.textContent!, el.getBoundingClientRect()] as const).flatMap(([name, r]) => (r.width < 44 || r.height < 44 ? [`${name}: ${r.width}x${r.height}`] : [])));
+      expect(small, at).toEqual([]);
+    }
+  }
+  // Every word of the frame, beside the moon and without one: the tabs, the strip has none, the sidebar.
+  for (const size of [WIDTHS[0]!, WIDTHS[4]!]) {
+    await page.setViewportSize(size);
+    for (const [hash, slot] of [["#/", "home-screen"], ["#/machines", "machines-screen"]] as const) {
+      await page.evaluate((to) => (location.hash = to), hash);
+      await expect(page.locator(`[data-slot="${slot}"]`)).toBeVisible();
+      await readsOnTheGround(page, page.locator(size.width < 768 ? '[data-slot="bottom-tabs"]' : '[data-slot="sidebar"]'), `the frame of ${slot} at ${size.width} px`);
+    }
+  }
+}
+
+/**
+ * The one big line of a screen ends before the moon beside it, whatever it says and however narrow the window is; on the
+ * narrowest phone it has no more than two lines.
+ */
+export async function theLineEndsBeforeTheMoon(page: Page, mock: MockClient): Promise<void> {
+  const gone = (at: string, line: string) => ({ scene: "busy", at, line }) as const;
+  const screens = [
+    { scene: "first", at: "#/", line: "No sessions yet." },
+    { scene: "first", at: "#/projects", line: "No projects yet." },
+    { scene: "quiet", at: "#/", line: "My workspace" },
+    { scene: "quiet", at: "#/needs", line: "Nothing needs you now." },
+    gone("#/machines/dev_gone", "This machine is gone."),
+    gone(`#/p/${NS}?root=no-such-project`, "This project is gone."),
+    gone("#/s/a1c0f3d2-1b7e-4c55-9a10-6f2b8d4e0cff", "This session is gone."),
+    { scene: "quiet", at: "#/", line: "What would you like to build?", open: "New session" },
+  ] as const;
+  for (const { scene, at, line, ...more } of screens) {
+    await mock.reset();
+    await mock.home(scene);
+    await openSignedIn(page, mock, `/${at}`);
+    if ("open" in more) await page.getByRole("button", { name: more.open }).first().click();
+    const words = page.locator(".lf-line", { hasText: line }).last();
+    await expect(words).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    for (const size of [{ width: 320, height: 640 }, { width: 375, height: 667 }, { width: 430, height: 932 }, PHONE_TURNED, TABLET, ...WIDTHS]) {
+      await drawnAt(page, size);
+      const [right, lines, moon] = await words.evaluate((el) => {
+        const text = document.createRange();
+        text.selectNodeContents(el);
+        const rows = [...text.getClientRects()].filter((r) => r.width > 0);
+        return [Math.max(...rows.map((r) => r.right)), new Set(rows.map((r) => Math.round(r.top))).size, el.parentElement!.querySelector(".lf-moon")!.getBoundingClientRect().left];
+      });
+      expect(right!, `"${line}" at ${size.width} px`).toBeLessThanOrEqual(moon!);
+      expect(lines!, `"${line}" at ${size.width} px`).toBeLessThanOrEqual(2);
+    }
+    await page.setViewportSize(PHONE);
+  }
+}
 
 type Marked = Element & { __kept?: boolean };
 /** Marks an element; `kept` says later whether the page still shows that very element: it was not built again. */
@@ -263,6 +257,21 @@ export async function widthKeepsASheet(page: Page, mock: MockClient, sizes: Size
   await expect(menu).toHaveCount(0);
 }
 
+/** What a layer leaves of the light of the page behind it: 1 is all of it. */
+function light(layer: Locator): Promise<number> {
+  return layer.evaluate((el) => {
+    const ctx = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })!;
+    const paint = (color: string): number => {
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b] = [...ctx.getImageData(0, 0, 1, 1).data].map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)) as [number, number, number];
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const page = paint(getComputedStyle(document.querySelector('[data-slot="app-shell"]')!).backgroundColor);
+    return paint(getComputedStyle(el).backgroundColor) / page;
+  });
+}
+
 /** A file opens over the dimmed page: nothing behind it can be used, and Escape or a tap outside closes it. */
 export async function fileOverThePage(page: Page, mock: MockClient): Promise<void> {
   const panel = page.locator('[data-slot="doc-panel"]');
@@ -275,7 +284,7 @@ export async function fileOverThePage(page: Page, mock: MockClient): Promise<voi
   // Opened with the keyboard, as someone who cannot tap does.
   await link.focus();
   await page.keyboard.press("Enter");
-  const layer = page.getByRole("dialog", { name: "Open file" });
+  const layer = page.getByRole("dialog", { name: "rate-limits.md" });
   await expect(layer.getByRole("heading", { name: "Rate limits" })).toBeVisible();
   await expect(layer).toHaveAttribute("aria-modal", "true");
   // The page behind is dimmed, from edge to edge, and cannot be used: the chat's header and Send are under the dim.
@@ -283,8 +292,8 @@ export async function fileOverThePage(page: Page, mock: MockClient): Promise<voi
   const dim = (await backdrop.boundingBox())!;
   const view = page.viewportSize()!;
   expect([dim.x, dim.y, dim.width, dim.height]).toEqual([0, 0, view.width, view.height]);
-  // Black at half strength or more, however the browser writes it.
-  expect(await backdrop.evaluate((el) => getComputedStyle(el).backgroundColor)).toMatch(/^(rgba\(0, 0, 0, |oklab\(0 0 0 \/ )0\.[5-9]/);
+  // The page gives at least a third of its light, in both themes (index.css --scrim).
+  expect(await light(backdrop)).toBeLessThanOrEqual(0.67);
   await expect(main).toHaveAttribute("inert", "");
   await expect(page.locator('[data-slot="sidebar-wrapper"]')).toHaveAttribute("inert", "");
   // The layer slides in from the right: measured once it stands still, at the window's right edge.
@@ -302,18 +311,27 @@ export async function fileOverThePage(page: Page, mock: MockClient): Promise<voi
   for (let i = 0; i < 12; i++) {
     await page.keyboard.press("Tab");
     expect(await inLayer(), `after ${i + 1} Tab`).toBe(true);
-    names.push(await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent ?? ""));
+    names.push((await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent ?? "")).replace(/^Versions: Changed .+/, "Versions"));
   }
   // Every control is a stop, links too (Safari's own Tab passes links by), and after the last comes the first.
-  expect(names.slice(0, 8)).toEqual(["Edit", "Open in Files", "Close", "ratelimit.go", "Edit", "Open in Files", "Close", "ratelimit.go"]);
+  const controls = ["Edit", "Open in Files", "Close", "Versions", "Copy the code", "ratelimit.go"];
+  expect(names).toEqual([...controls, ...controls]);
   await page.keyboard.press("Shift+Tab");
-  expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe("Close");
+  expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe("Copy the code");
   // Escape closes it, and the focus is back on the link that opened it.
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
   await expect(backdrop).toHaveCount(0);
   await expect(main).not.toHaveAttribute("inert", "");
   await expect(link).toBeFocused();
+  // With reduced motion the layer goes in one step, and the focus is on the link all the same.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.keyboard.press("Enter");
+  await expect(layer.getByRole("heading", { name: "Rate limits" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(link).toBeFocused();
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   // A tap outside closes it too.
   await page.keyboard.press("Enter");
   await expect(layer.getByRole("heading", { name: "Rate limits" })).toBeVisible();

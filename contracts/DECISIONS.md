@@ -2787,6 +2787,96 @@ agent did before a move is not lost. Merging two branches is not part of this.
   docs/research/claude-state.md §3.3; state.md §15.4; app/internal/agentstate/transcript.go `updateMirror`, api.go
   `flushMirror`, `prepare`, materialize.go `materializeSession`, `localAhead`.
 
+## 45. The web app's layout (2026-12-21)
+
+Inputs: the owner's request for a web app that is simple and quick on a phone: few places, every list there at once, and
+shadcn/ui's own parts.
+
+- **D-410 Three places, and a gear for what is set once.** Home has what needs the owner and what goes on, Projects the
+  sessions and the files by folder, Machines the computers, the servers and the hub. Settings, behind the gear, has the
+  rest. One count in the whole app, on Home: the number of things that wait for the owner, where a session counts once
+  however much it asks, all sessions that only a sleeping computer can go on with count as one, and a new session that
+  did not start, or waits for its machine, counts too: no other place shows it. Every earlier address opens its new
+  place, from one table (`router/web/src/ui/addresses.ts`), before anything is drawn and without an entry of its own in
+  the history. The page has no control for the deployment's mode any more; the command line keeps it. A person adds a
+  machine with a command, and starts, stops, renames and removes it on the page, nothing else: a server's size, its
+  price and its hours a day are not shown and cannot be changed there, whatever a router says of them. What a machine is
+  good at comes from its own report. The browser's tab is named after the heading of the screen it shows, so two tabs
+  and the entries of the history tell each other apart. Why: the places before were the router's parts, what waits was
+  counted in two of them, where a session runs is picked on the session itself (D-450), and a machine is the owner's
+  own. Cost: where a session starts that names no machine is changed on a computer (D-451); the limit on the hours of a
+  server that a router rents stays as it is, as nothing but `PATCH /v1/settings` changes it; the browser's history keeps
+  the titles of the sessions that were open, also after sign-out; the table stays for as long as somebody has such a
+  link. Source: files-api.md §13, §14; modes.md §9; https://www.w3.org/WAI/WCAG22/Understanding/page-titled.
+- **D-411 shadcn/ui's own parts, motion in CSS, and a transition only under a finger.** No drawer package, no
+  highlighter package and no motion library: a sheet is one dialog at every width, so a phone that is turned keeps
+  what was typed in it, and the colour of code comes from the parsers that CodeMirror brings already. A menu or a list
+  of choices, where nothing is typed, is a popover at its button from 768 px and a sheet under that. Between two
+  screens the page uses a view transition of the screen alone, on a touch screen; the first touch ends it, because a
+  browser gives no taps to what it moves. With a mouse the new screen fades in, and a file that opens beside a screen
+  comes in from the right while the screen's column makes room for it. Neither after the system's own swipe back, nor
+  with reduced motion. The phone's keyboard shrinks only the visual viewport: the page and its sheets end
+  where that ends (`router/web/src/ui/keyboard.ts`). The look is the website's evening: its colours under shadcn/ui's
+  names, one calm ground with a thin light at its top edge behind every screen, a moon beside the big line of Home, New
+  session, signing in and an empty screen, and three fonts of our own origin, for which the device's own stand in at the
+  same width and height until they come. The first picture, that ground with its light and its moon, stands in
+  `index.html` and is there before any script runs; the theme that was chosen in Settings is set before it by a file of
+  a few lines (`router/web/public/theme.js`), as the page's CSP allows no script in the page. A model has the name its
+  agent gives it, with the version, and in the bar of a session, on New session and in a list of choices no name is
+  cut: a long one takes a second line. Cost: some lines of our own for the sheet's handle and the transition, no slide
+  between screens on a laptop, a bar that can be two lines high, and 92 KB of fonts, fetched once. Source:
+  https://drafts.csswg.org/css-view-transitions-1/ (what takes part does "not respond to
+  hit-testing"); https://developer.mozilla.org/en-US/docs/Web/API/PopStateEvent/hasUAVisualTransition;
+  https://developer.mozilla.org/en-US/docs/Web/API/VisualViewport; https://web.dev/articles/css-size-adjust;
+  https://github.com/emilkowalski/vaul ("This repo is unmaintained").
+- **D-412 The page opens with a small copy of its last look, and nothing jumps.** The browser keeps, in
+  `localStorage`, names, states and times: the newest sessions (`webLastLookSessionsMax`) with title, folder, project,
+  agent, model, machine and how full the context is, the machines with the processors, memory, graphics cards and disk
+  they report, the linked folders with their sizes, the projects, the deployment's mode, and how many things needed the
+  owner. Never a message, a prompt, a draft, the words of a request or a question, a command, a file's name or content,
+  a path of a held delete, a warning, an error message, a passkey, a browser, an app password or a token: what is copied
+  is named field by field (`router/web/src/state/remember.ts`), so anything new stays out. At most
+  `webLastLookMaxBytes`; it ends with the web session, after `webLastLookMaxAgeMs` at the latest, and is gone at
+  sign-out, in every tab of that browser at once, at a `401` and with another deployment. It is read back as text from
+  outside, checked field by field, and gives no right to anything: the hub is asked at the same moment, and its answer
+  takes the copy's place. The page itself comes from the service worker when the network has not answered after
+  `webShellFallbackMs`, and only together with the script, the styles and the fonts it was built with, which the worker
+  keeps from the first visit on. What is not known yet has a stand-in of its own shape: in a test with slow answers no
+  screen's layout shift reaches 0.02. A wait of more than `webSlowAfterMs` says what the page waits for. A connection
+  that is cut says nothing at first, as a phone loses it for a moment on any day: "Offline" is one quiet line, after
+  `webSlowAfterMs` when a request has failed too, and after `webOfflineAfterMs` in any case. Nor does anything change
+  places while it is looked at: two sessions that work take turns in being the newest, and on Home each project and row
+  stays where it stands until the next look, which has the newest on top. Why: a phone shows its list at once instead of
+  an empty page. Cost: the order of Home can be one look old; titles and machine names can be read on an unlocked device
+  until the hub answers, and offline for up to 7 days after that browser was signed out from another device. Source:
+  auth.md §5, §9;
+  https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html (no identifier of the web session in
+  it, no trust in what is read back); https://web.dev/articles/cls (0.1 or less is good).
+- **D-413 A request in words, and nothing of it hidden.** The page shows the command, the files or the address of a
+  request in a box, as the agent sent them. A change to a file (`old_string` and `new_string`, or a whole new
+  `content`) is every line that goes, comes and stays, under the whole path; a plan is its own text, with its headings
+  and lists drawn and no address in it a link. Every other field of the input stands under it by its name, and an
+  input of another shape is names and values; only `replace_all` and `run_in_background` say nothing when they are
+  off, as a tool does the same without them. Nothing is shortened: a long one is folded, and then the button beside it
+  opens it, so no Allow stands beside text that is cut. The options keep the agent's names. The one that allows once
+  is the one to press, a no stands beside it, and what allows more than that comes after the two; where the agent puts
+  its no first, its order stays. A question of one choice has its choices on the card, each with what it means, and a
+  way to the session for an answer in one's own words. **Deviation:** auth.md §9 said the raw input as it is, and says
+  this now. Why: a block of JSON, or one text over another, is approved on a phone without being read. Cost: a new
+  kind of tool shows as names and values until someone gives it words; what a file said before it is written anew
+  comes from the agent's own `diff`, so it only marks lines and takes none away. Source: auth.md §9; stream.md §10;
+  https://agentclientprotocol.com/protocol/v1/tool-calls (`rawInput`: any JSON value; `diff`);
+  https://github.com/agentclientprotocol/claude-agent-acp at v0.118.1 (the names of the options, the fields of a
+  question, the inputs of `Edit`, `Write` and `ExitPlanMode`).
+- **D-414 Every warning code has one place and its own words.** Two tables by code: where it shows
+  (`router/web/src/state/warnings.ts`) and what it says (`warningWords.ts`). What the owner has to act on is a card on
+  Home and in the count; the rest is one line where it belongs: on a machine, on the hub's card, in a folder, in a
+  project (on Projects where no project holds the path), over the prompt box of a session, or in Settings. What names a
+  session or a folder that is gone stands on its machine, and what names no machine on the hub's card, so none is lost.
+  The page shows no code. Why: one list of raw codes said nothing about what to do, and what waits was easy to miss
+  among what does not. Cost: a new code does not compile before it has a place and words; one from a newer hub shows on
+  its machine with the hub's own message. Source: files-api.md §3.2, §14.1.
+
 ## 49. You pick the machine (2026-12-21)
 
 Inputs: a reading of every place where the router, the daemon, the runner, the terminal wrapper or the menu bar moved,

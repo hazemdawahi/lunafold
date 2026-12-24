@@ -361,9 +361,9 @@ string|null, "ok": bool, "cliVersion": string|null, "adapterVersion": string|nul
   machine secret `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`, machine.md §1.4, and counts only next to a credential),
   `agent_login_expiring` (on a machine: `loginExpiresAt` is at most `agentLoginWarnBeforeDays` away, or past),
   `multiple_credentials`, `claude_version_skew`.
-- Sent in `hello.agents` and `device.status`. The web page says at the device when `ok` is false, but shows none of
-  these codes. So a machine puts `agent_login_expiring` among its own warnings too (`device.status.warnings`, which the
-  web page lists), with details `{agent, loginExpiresAt}` and a message that names the date and the command of §3.10.
+- Sent in `hello.agents` and `device.status`. The page says each of these codes in words at its machine (D-414). A
+  machine puts `agent_login_expiring` among its own warnings too (`device.status.warnings`), with details `{agent,
+  loginExpiresAt}` and a message that names the date and the command of §3.10: the page shows the two as one.
 - A machine with `kind: none` makes sessions `paused(agent_auth_missing)`.
 - **Failures inside a turn** (CR-18): `auth status` shows that a credential exists, not that the API accepts it. An
   authentication failure inside a turn (an API 401 or 403 in the turn's error, or the ACP authentication error) sets

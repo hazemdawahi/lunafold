@@ -2,10 +2,10 @@ import type { Page } from "@playwright/test";
 import example from "../../../contracts/examples/push/AddPushAddressRequest.google.json" with { type: "json" };
 import approval from "../../../contracts/examples/push/PushMessage.device.json" with { type: "json" };
 import permission from "../../../contracts/examples/push/PushMessage.permission.json" with { type: "json" };
-import { expect, openSignedIn, test, type MockClient } from "./fixtures.ts";
+import { expect, openSignedIn, signInButton, signOut, test, type MockClient } from "./fixtures.ts";
 import { S_LAPTOP, S_LONG, S_MAIN } from "./mock/ids.ts";
 import { chat, workingLine } from "./shell-cases.ts";
-import { keyboardReachesAll, LAPTOP, noSidewaysScroll, PHONE, readable, shot, SHOTS_DIR, type Size } from "./status-cases.ts";
+import { keyboardReachesAll, LAPTOP, noSidewaysScroll, PHONE, readable, shot, SHOTS_DIR, type Size } from "./look.ts";
 
 // Notifications (push.md §4, §8) in the two phone browsers. Chromium has the Push API: the tests give the permission and
 // stand in for its push service, and hand a push to the service worker as that service would. WebKit here is a tab on an
@@ -226,7 +226,7 @@ test.describe("a browser with the Push API", () => {
     const on = card(page).getByText("On", { exact: true });
     await expect(on).toBeVisible();
     for (const name of [/When a session needs me/, /When a long job ends/]) await card(page).getByRole("checkbox", { name }).uncheck();
-    await expect(card(page)).toContainText("Nothing rings while both switches are off.");
+    await expect(card(page)).toContainText("Nothing rings while both boxes below are empty.");
     await expect(on).toHaveCount(0);
     await card(page).getByRole("checkbox", { name: /When a session needs me/ }).check();
     await expect(on).toBeVisible();
@@ -249,9 +249,8 @@ test.describe("a browser with the Push API", () => {
     const subscribed = () => page.evaluate(async () => (await (await navigator.serviceWorker.ready).pushManager.getSubscription()) !== null);
     expect(await subscribed()).toBe(true);
     await mock.fail({ method: "POST", path: "/v1/auth/logout", status: 503, code: "unavailable", times: 5 });
-    await page.goto("/#/more");
-    await page.getByRole("button", { name: "Sign out" }).click();
-    await expect(page.getByRole("button", { name: "Sign in with passkey" })).toBeVisible();
+    await signOut(page);
+    await expect(signInButton(page)).toBeVisible();
     expect(await subscribed()).toBe(false);
     expect(await page.evaluate(() => localStorage.getItem("lunafold.push"))).toBeNull();
   });
@@ -365,10 +364,10 @@ test("the page tells the router what it shows, when it is touched and when it go
 
 test("a question that only the terminal takes says where to answer it, and counts as waiting", async ({ page, mock }) => {
   await openSignedIn(page, mock);
-  const count = page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /Sessions/ }).locator('[data-slot="nav-count"]');
-  await expect(count).toHaveText("3");
+  const count = page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Home/ }).locator('[data-slot="nav-count"]');
+  await expect(count).toHaveText("8");
   await mock.patchSession(S_LONG, { state: "awaiting_permission", terminalAsk: "question", kind: "tui", where: "laptop", runnerDeviceId: "dev_01m2h6rpe8nq3q1hhw4qwhkr9d" });
-  await expect(count).toHaveText("4");
+  await expect(count).toHaveText("9");
   await page.goto(chat(S_LONG));
   await expect(workingLine(page)).toHaveText("Claude is waiting for you. Answer in the terminal on Studio MacBook.");
   await mock.patchSession(S_LONG, { state: "running", terminalAsk: undefined });

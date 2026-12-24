@@ -45,6 +45,7 @@ interface Harness {
 function harness(opts: {
   pages?: Array<EventsPage | ApiError>;
   detail?: SessionDetail | ApiError | (() => Promise<SessionDetail>);
+  schedule?: SessionDeps["schedule"];
 }): Harness {
   const timers = new FakeTimers();
   const pages = [...(opts.pages ?? [page([], false)])];
@@ -87,7 +88,7 @@ function harness(opts: {
     },
     setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout,
-    schedule: (fn) => fn(),
+    schedule: opts.schedule ?? ((fn) => fn()),
   };
   const ctrl = new SessionController(SID, deps);
   return Object.assign(h, {
@@ -121,6 +122,19 @@ describe("SessionController", () => {
     expect(h.ctrl.store.get().subscribed).toBe(true);
   });
 
+  it("is loaded in the very step that shows the messages, never a frame before them", async () => {
+    const frames: Array<() => void> = [];
+    const h = harness({ pages: [page(chunks(1, 2), false)], schedule: (fn) => void frames.push(fn) });
+    const steps: Array<[string, number]> = [];
+    h.ctrl.store.subscribe((v) => steps.push([v.phase, v.blocks.length]));
+    await h.ctrl.start();
+    // The wait goes on until the next frame draws them.
+    expect(h.ctrl.store.get()).toMatchObject({ phase: "loading", blocks: [] });
+    frames.shift()!();
+    expect(steps.filter(([phase, blocks]) => phase === "ready" && blocks === 0)).toEqual([]);
+    expect(steps.at(-1)).toEqual(["ready", 2]);
+  });
+
   it("shows not found and does not subscribe for an unknown session", async () => {
     const h = harness({ detail: new ApiError(404, { code: "session_not_found" }), pages: [new ApiError(404, { code: "session_not_found" })] });
     await h.ctrl.start();
@@ -133,6 +147,41 @@ describe("SessionController", () => {
     await h.ctrl.start();
     expect(h.ctrl.store.get().phase).toBe("failed");
     expect(h.subscribes).toEqual([0]);
+  });
+
+  it("shows what the socket brings after a first page that failed, and the failure is no news any more", async () => {
+    const h = harness({ pages: [new ApiError(500, { code: "internal" })] });
+    await h.ctrl.start();
+    h.ack({ lastSeq: 2 });
+    expect(h.ctrl.store.get()).toMatchObject({ phase: "failed", blocks: [] });
+    expect(h.ctrl.store.get().error).not.toBeNull();
+    h.send(eventsMsg(chunks(1, 2), { done: true }));
+    expect(texts(h)).toEqual(["text 1", "text 2"]);
+    // From its first message on: there is nothing older to ask for.
+    expect(h.ctrl.store.get()).toMatchObject({ phase: "ready", error: null, older: "start" });
+  });
+
+  it("reads the session itself again once the socket is there, when the first read failed", async () => {
+    let asked = 0;
+    const h = harness({ detail: async () => (asked++ === 0 ? Promise.reject(new ApiError(500, { code: "internal" })) : detail), pages: [page(chunks(1, 2), false)] });
+    await h.ctrl.start();
+    expect(h.ctrl.store.get()).toMatchObject({ phase: "ready", detail: null });
+    expect(h.ctrl.store.get().error).not.toBeNull();
+    h.ack({ lastSeq: 2 });
+    await flush();
+    expect(h.ctrl.store.get()).toMatchObject({ detail: { sessionId: SID }, error: null });
+  });
+
+  it("loads everything anew when it is asked to try again", async () => {
+    const h = harness({ pages: [new ApiError(500, { code: "internal" }), page(chunks(1, 2), false)] });
+    await h.ctrl.start();
+    const again = h.ctrl.again();
+    expect(h.ctrl.store.get()).toMatchObject({ phase: "loading", error: null });
+    await again;
+    expect(h.ctrl.store.get()).toMatchObject({ phase: "ready", error: null, older: "start" });
+    expect(texts(h)).toEqual(["text 1", "text 2"]);
+    expect(h.eventCalls).toEqual([{ limit: 200 }, { limit: 200 }]);
+    expect(h.subscribes).toEqual([0, 2]);
   });
 
   it("marks history purged when the newest page is gone (events_purged)", async () => {

@@ -1,8 +1,8 @@
 import type { Space } from "../contract.ts";
 import { baseName, extOf, pathProblem } from "../files/paths.ts";
 
-// A file the agent names in a message or a tool call, opened beside the chat (docs/LAUNCH.md item 14). The open file
-// is part of the route (`?doc=<space>:<path>`), so the back button closes it and a reload keeps it.
+// A file the agent names in a message or a tool call, opened beside the chat. The open file is part of the route
+// (`?doc=<space>:<path>`), so the back button closes it and a reload keeps it.
 
 export interface DocRef {
   /** Space namespace (`spc_…`). */

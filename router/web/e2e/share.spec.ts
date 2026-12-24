@@ -36,13 +36,52 @@ test("a shared file is held until the owner saves it", async ({ page, mock }) =>
   await share(page, [{ name: "shared note.txt", text: "from the share sheet\n" }]);
   await expect(page).toHaveURL(/#\/share\?/);
   await expect(page.getByText("Nothing is saved until you tap Save.")).toBeVisible();
-  expect((await mock.log()).filter((r) => r.method !== "GET")).toEqual([]);
-  await page.getByLabel("Folder").fill("docs");
-  await expect(page.getByText("Target:")).toContainText("docs/shared note.txt");
+  // The page may make itself ready for the unlock; nothing else has been sent.
+  expect((await mock.log()).filter((r) => r.method !== "GET" && !r.path.startsWith("/v1/auth/"))).toEqual([]);
+  await page.getByRole("textbox", { name: "Folder" }).fill("docs");
+  await expect(page.getByText("Goes to")).toHaveText("Goes to docs/shared note.txt (new file)");
   await page.getByRole("button", { name: "Save file" }).click();
-  await expect(page).toHaveURL(/#\/files/);
+  // The folder it went to, with the file in it.
+  await expect(page).toHaveURL(new RegExp(`#/files/${NS}\\?path=docs$`));
+  await expect(page.locator('a[data-slot="file-row"]', { hasText: "shared note.txt" })).toBeVisible();
   const commit = (await mock.log()).find((r) => r.path === `/v1/ns/${NS}/commit`);
   expect(commit?.body).toMatchObject({ changes: [{ op: "put", path: "docs/shared note.txt", base: { absent: true } }] });
+});
+
+test("a file that comes back from another app is offered as the new version of the one that was opened", async ({ page, mock }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "share", { value: undefined, configurable: true }));
+  await openSignedIn(page, mock, `/#/file/${NS}?path=docs%2Fhello.txt`);
+  await page.getByRole("button", { name: "File actions" }).click();
+  await page.getByRole("button", { name: "Open in another app" }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download it" }).click();
+  await download;
+  await share(page, [
+    { name: "hello.txt", text: "edited elsewhere\n" },
+    { name: "extra.txt", text: "extra\n" },
+  ]);
+  const [back, extra] = [page.getByRole("region", { name: "hello.txt" }), page.getByRole("region", { name: "extra.txt" })];
+  await expect(back.getByRole("radio", { name: /^Replace hello\.txt/ })).toBeChecked();
+  await expect(back.getByText("Goes to")).toHaveText("Goes to docs/hello.txt (its new version)");
+  await expect(extra.getByRole("radio", { name: "Save as a new file" })).toBeChecked();
+  await extra.getByRole("button", { name: "archive" }).click();
+  await expect(extra.getByText("Goes to")).toHaveText("Goes to archive/extra.txt (new file)");
+  await page.getByRole("button", { name: "Save 2 files" }).click();
+  await expect(page).toHaveURL(new RegExp(`#/files/${NS}\\?path=docs$`));
+  const changes = (await mock.log()).filter((r) => r.path === `/v1/ns/${NS}/commit`).map((r) => (r.body as { changes: Array<Record<string, unknown>> }).changes[0]);
+  expect(changes).toEqual([expect.objectContaining({ op: "put", path: "docs/hello.txt", base: { version: 43 } }), expect.objectContaining({ op: "put", path: "archive/extra.txt", base: { absent: true } })]);
+});
+
+test("a share whose file is refused stays, with why, and is saved with the next tap", async ({ page, mock }) => {
+  await openSignedIn(page, mock);
+  await share(page, [{ name: "a.txt", text: "a\n" }]);
+  await mock.fail({ method: "POST", path: `/v1/ns/${NS}/commit`, status: 507, code: "storage_full", times: 1 });
+  await page.getByRole("button", { name: "Save file" }).click();
+  await expect(page.locator('[data-slot="upload-failed"]')).toContainText("a.txt");
+  await expect(page.getByRole("heading", { name: "Save shared files" })).toBeVisible();
+  await page.getByRole("button", { name: "Save file" }).click();
+  await expect(page).toHaveURL(new RegExp(`#/files/${NS}$`));
+  await expect(page.locator('a[data-slot="file-row"]', { hasText: "a.txt" })).toBeVisible();
 });
 
 test("a discarded share is gone", async ({ page, mock }) => {

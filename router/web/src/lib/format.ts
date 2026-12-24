@@ -48,12 +48,6 @@ export function formatDateTime(ts: number | null | undefined, locale?: string): 
   return text.replace(/^([A-Za-z]{3,}\.?) (\d)/, "$1 $2").replace(/(\d)[  ]([AaPp]\.?[Mm]\.?)/g, "$1 $2");
 }
 
-export function formatDuration(s: number): string {
-  if (s < 60) return `${s}s`;
-  if (s < 3600) return `${Math.round(s / 60)} min`;
-  return `${(s / 3600).toFixed(1)} h`;
-}
-
 export function toHex(buf: ArrayBuffer): string {
   return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
 }

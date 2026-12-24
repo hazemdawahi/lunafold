@@ -9,7 +9,7 @@ import { EditingLock, saveDoc, saveDocAsCopy, type OpenDoc } from "../src/files/
 import { commitOne, deleteChange, moveChange } from "../src/files/fileOps.ts";
 import { commit, prepareFile, putChange } from "../src/files/upload.ts";
 import { uploadAll, uploadProblem, type ConflictChoice, type ItemState, type UploadFlowDeps, type UploadItem } from "../src/files/uploadFlow.ts";
-import { restoreDeleted } from "../src/ui/files/DeletedScreen.tsx";
+import { restoreDeleted } from "../src/files/versions.ts";
 import { apiError, FakeFilesRouter, json } from "./helpers/fakeRouter.ts";
 import { flush } from "./helpers/timers.ts";
 
@@ -74,10 +74,16 @@ describe("uploadAll", () => {
     const summary = await uploadAll(NS, [file("x", "a//b"), file("SECRET=1", "app/.env"), { blob: big, path: "huge.iso" }], d);
     expect(summary).toEqual({ done: 0, copied: 0, skipped: 0, failed: 3 });
     expect(router.requests).toHaveLength(0);
-    expect([...states.values()].map((s) => s.detail)).toEqual(["invalid name (empty_segment)", "on the never-synced list", "larger than 5 GiB"]);
+    expect([...states.values()].map((s) => s.detail)).toEqual([
+      "Not a valid path: it has two / in a row.",
+      "It never syncs: secrets stay on their own machine.",
+      "It is larger than 5 GB, the most a browser can send.",
+    ]);
+    // Each fails for what it is: nothing is gained by sending it again.
+    expect([...states.values()].map((s) => s.never)).toEqual([true, true, true]);
     expect(uploadProblem(".env.example", 1, true)).toBeNull();
     // A case-insensitive space folds the never-synced list (state.md §10.3): `.ENV` is `.env` there.
-    expect(uploadProblem("app/.ENV", 1, true)).toBe("on the never-synced list");
+    expect(uploadProblem("app/.ENV", 1, true)).toBe("It never syncs: secrets stay on their own machine.");
     expect(uploadProblem("app/.ENV", 1, false)).toBeNull();
   });
 
@@ -178,6 +184,29 @@ describe("uploadAll", () => {
     expect(router.commits()[0]!.options).toEqual({ autoParents: true, allowProtected: true });
   });
 
+  it("says of a file that it waits for the owner's answer, as long as it does", async () => {
+    router.seed("docs/a.txt", 41);
+    const seen: Array<[string, boolean, boolean]> = [];
+    const look = (question: string) => void seen.push([question, states.get(0)?.asks === true, states.get(1)?.asks === true]);
+    const { d, states } = deps({
+      allowProtected: async () => {
+        look("protected");
+        return true;
+      },
+      resolveConflict: async () => {
+        look("there already");
+        return "overwrite";
+      },
+    });
+    const summary = await uploadAll(NS, [file("new a", "docs/a.txt"), file("{}", ".claude/settings.json")], d);
+    expect(seen).toEqual([
+      ["protected", false, true],
+      ["there already", true, false],
+    ]);
+    expect(summary.done).toBe(2);
+    expect([...states.values()].map((s) => s.asks)).toEqual([false, false]);
+  });
+
   it("skips protected paths when the owner says no", async () => {
     const { d, states } = deps({ allowProtected: async () => false });
     const summary = await uploadAll(NS, [file("{}", ".claude/settings.json"), file("y", "notes.md")], d);
@@ -216,12 +245,12 @@ describe("uploadAll", () => {
     expect(router.commits()).toHaveLength(0);
   });
 
-  it("reports a mass-delete guard as held for confirmation", async () => {
+  it("says that a change the mass-delete guard holds waits on Home", async () => {
     router.intercept = (r) => (r.path.endsWith("/commit") ? apiError(409, "mass_delete_guard", { details: { guardId: "grd_1" } }) : null);
     const { d, states } = deps();
     const summary = await uploadAll(NS, [file("a", "a.txt")], d);
     expect(summary.failed).toBe(1);
-    expect(states.get(0)!.detail).toBe("held for confirmation (see Status)");
+    expect(states.get(0)!.detail).toBe("Held until you decide on Home: this would delete or change many files.");
   });
 
   it("gives up after a few rounds when the file keeps changing", async () => {
@@ -230,7 +259,7 @@ describe("uploadAll", () => {
     const { d, states } = deps({ resolveConflict: async () => "overwrite" });
     const summary = await uploadAll(NS, [file("a", "a.txt")], d);
     expect(summary.failed).toBe(1);
-    expect(states.get(0)!.detail).toBe("the file kept changing; try again");
+    expect(states.get(0)!.detail).toBe("It kept changing on another machine. Try again.");
     expect(router.commits()).toHaveLength(4);
   });
 });
@@ -464,6 +493,24 @@ describe("editor saves (files-api.md §11.2)", () => {
     await lock.acquire();
     expect(router.of("POST", "/locks")[0]!.body).toEqual({ path: "docs/plan.md", reason: "editing", informational: true, timeoutS: D.editingLockTtlS });
     lock.release(true);
+    await flush();
+    expect(router.of("DELETE", "/locks/")).toHaveLength(1);
+    expect(lock.current).toBeNull();
+  });
+
+  it("gives back a lock that the hub grants after the editor has closed", async () => {
+    let grant = () => undefined as void;
+    const asked = new Promise<void>((resolve) => (grant = resolve));
+    router.intercept = async (r) => {
+      if (r.method === "POST" && r.path.endsWith("/locks")) await asked;
+      return null;
+    };
+    const lock = new EditingLock(NS, "docs/plan.md");
+    const taken = lock.acquire();
+    lock.release(true);
+    expect(router.of("DELETE", "/locks/")).toHaveLength(0);
+    grant();
+    await taken;
     await flush();
     expect(router.of("DELETE", "/locks/")).toHaveLength(1);
     expect(lock.current).toBeNull();

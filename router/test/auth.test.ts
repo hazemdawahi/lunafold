@@ -91,7 +91,9 @@ describe("web sessions and passkeys", () => {
     await ok(res);
     expect(cookie).not.toBeNull();
     await ok(call("GET", "/v1/auth/me", { cookie: cookie! }));
-    await ok(call("POST", "/v1/auth/logout", { cookie: cookie! }, {}), 204);
+    const out = await call("POST", "/v1/auth/logout", { cookie: cookie! }, {});
+    // A file that was shown in the page does not stay in the browser's cache.
+    expect([out.status, out.headers.get("Clear-Site-Data")]).toEqual([204, '"cache"']);
     await fails(call("GET", "/v1/auth/me", { cookie: cookie! }), 401, "unauthorized");
     // A replayed assertion (same ceremony) fails.
     await fails(call("POST", "/v1/auth/login/verify", {}, { ceremonyId: o.ceremonyId, response }), 401, "unauthorized");

@@ -1,84 +1,115 @@
-import { Globe } from "lucide-react";
+import { useState } from "react";
 import type { WebSession } from "../../contract.ts";
 import { authApi } from "../../api/routes.ts";
-import { withStepUp } from "../../auth/stepUp.ts";
-import { DOT, formatDateTime, oneLine, relativeTime } from "../../lib/format.ts";
-import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
-import { signedOut, toast } from "../../state/app.ts";
-import { signOutPush } from "../../state/push.ts";
-import { confirm } from "../dialogs.tsx";
-import { ActionButton, useAsync } from "../kit.tsx";
-import { Chip } from "../sessions/SessionChip.tsx";
-import { MoreFrame } from "./MoreFrame.tsx";
-import { Failed, Hint, List, ListRow, Loading, SMALL } from "./page.tsx";
+import { formatDateTime } from "../../lib/format.ts";
+import { RemoteText } from "../../render/remoteText.tsx";
+import { toast } from "../../state/app.ts";
+import { useKept } from "../../state/kept.ts";
+import { usePlacedWarnings } from "../../state/warnings.ts";
+import { warningWords } from "../../state/warningWords.ts";
+import { useNow } from "../hooks.ts";
+import { UnlockQuestion, useQuestions } from "../machines/questions.ts";
+import { PARTS, SLOW } from "../machines/waiting.tsx";
+import { Sentence, SlowLine } from "../shared/Lines.tsx";
+import { Loaded } from "../shared/Loaded.tsx";
+import { Failed, Page } from "../shared/Page.tsx";
+import { QUIET_TEXT, Rack, RackRow, SkeletonRack, UnderRows, useRowPage, WordButton } from "../shared/Rack.tsx";
+import { Section } from "../shared/Section.tsx";
+import { browserIcon } from "./browserIcon.ts";
+import { RowWords } from "./RowWords.tsx";
+import { signOut } from "./signOut.tsx";
 import { browserLabel } from "./userAgent.ts";
+import { dayWords, lately, ownFirst } from "./words.ts";
 
 // Signed-in browsers (auth.md §5, §11): revoking another session needs a step-up; this one signs out.
 
-export async function signOut(): Promise<void> {
-  await signOutPush();
-  await authApi.logout().catch(() => undefined);
-  signedOut();
-}
-
-export async function revokeWebSession(s: WebSession): Promise<boolean> {
-  if (s.current) {
-    if (!(await confirm("Sign out?", "This browser is signed out. Sign in again with your passkey.", "Sign out"))) return false;
-    await signOut();
-    return true;
-  }
-  if (!(await confirm("Sign out that browser?", "It must sign in with a passkey again.", "Sign out", true))) return false;
-  await withStepUp(() => authApi.deleteWebSession(s.webSessionId), { reason: "Sign out another browser" });
-  toast("Signed out.", "success");
-  return true;
-}
-
-function BrowserRow({ s, onGone }: { s: WebSession; onGone(): void }) {
-  // The router keeps the browser's own description of itself; a short name for it is the title where one is known.
-  const label = browserLabel(s.userAgent);
+/** The browser's own description of itself is long and tells little: it stands in the question, and in the list only when no short name is known. */
+function BrowserRow({ s, now, onSignOut }: { s: WebSession; now: number; onSignOut(): void }) {
+  const name = browserLabel(s.userAgent);
   return (
-    <ListRow
-      icon={Globe}
-      title={label ?? <RemoteText text={s.userAgent || "Unknown browser"} />}
-      meta={
-        <>
-          signed in {formatDateTime(s.createdAt)}
-          {DOT}
-          {oneLine(`active ${relativeTime(s.lastUsedAt)}`)}
-          {DOT}expires {formatDateTime(s.expiresAt)}
-          {label ? (
-            <span data-slot="user-agent" title={escapeRemote(s.userAgent)} className="mt-0.5 line-clamp-2 text-xs leading-4">
-              <RemoteText text={s.userAgent} />
-            </span>
-          ) : null}
-        </>
+    <RackRow
+      slot="list-row"
+      part={s.webSessionId}
+      icon={browserIcon(s.userAgent)}
+      name={name ?? <RemoteText text={s.userAgent || "Unknown browser"} />}
+      line={<RowWords more={`signed in ${dayWords(s.createdAt, now)}`}>{s.current ? "This browser" : `Active ${lately(s.lastUsedAt, now)}`}</RowWords>}
+      action={
+        <WordButton label={`Sign out ${name ?? "this browser"}`} onClick={onSignOut}>
+          Sign out
+        </WordButton>
       }
-      chips={s.current ? <Chip tone="violet">this browser</Chip> : null}
-    >
-      <ActionButton variant="danger" size="sm" className={SMALL} onClick={() => revokeWebSession(s).then((ok) => ok && !s.current && onGone())}>
-        Sign out
-      </ActionButton>
-    </ListRow>
+    />
   );
 }
 
 export function WebSessionsScreen() {
-  const res = useAsync(() => authApi.webSessions(), []);
-  const list = [...(res.data?.webSessions ?? [])].sort((a, b) => Number(b.current) - Number(a.current) || b.lastUsedAt - a.lastUsedAt);
+  const res = useKept("web-sessions", () => authApi.webSessions());
+  const now = useNow();
+  const [leaving, setLeaving] = useState<WebSession | null>(null);
+  useRowPage("#/settings/browsers");
+  useQuestions();
+  // What changed on the account of late: a passkey, an app password, a machine (the hub's `security_event`).
+  const changes = usePlacedWarnings(now).filter((w) => w.place.at === "settings" && w.place.page === "browsers");
+  const list = res.data
+    ? ownFirst(
+        [...res.data.webSessions].sort((a, b) => b.lastUsedAt - a.lastUsedAt),
+        (s) => s.current,
+      )
+    : null;
+  const settled = list !== null || !!res.error;
   return (
-    <MoreFrame slot="web-sessions-screen" title="Signed-in browsers" active="web-sessions">
-      <Failed error={res.error} onRetry={res.reload} />
-      {res.loading && !res.data ? (
-        <Loading />
-      ) : list.length === 0 ? (
-        <Hint>No sessions.</Hint>
-      ) : (
-        <List aria-label="Signed-in browsers">
-          {list.map((s) => (
-            <BrowserRow key={s.webSessionId} s={s} onGone={res.reload} />
-          ))}
-        </List>
-      )}
-    </MoreFrame>
+    <Page slot="web-sessions-screen" title="Signed-in browsers" backHref="#/settings">
+      {/* What stands under the list comes with it: nobody knows its length before it is there, so nothing ever moves. */}
+      <Loaded loading={!settled} skeleton={<SkeletonRack rows={2} dated />} className={PARTS}>
+        <div className="flex flex-col gap-4">
+          <Failed error={res.error} onRetry={res.reload} />
+          {list ? (
+            <Rack label="Signed-in browsers">
+              {list.map((s) => (
+                <BrowserRow key={s.webSessionId} s={s} now={now} onSignOut={() => (s.current ? void signOut() : setLeaving(s))} />
+              ))}
+            </Rack>
+          ) : null}
+        </div>
+        {changes.length > 0 ? (
+          <UnderRows>
+            <Section title="Recent changes" slot="recent-changes">
+              <ul role="list" className="flex flex-col gap-2 type-row">
+                {changes.map((w) => (
+                  <li key={w.key} className="[overflow-wrap:anywhere]">
+                    <Sentence text={warningWords(w).title} />
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          </UnderRows>
+        ) : null}
+      </Loaded>
+      <SlowLine active={!settled} className={SLOW} />
+      {leaving ? (
+        <UnlockQuestion
+          title={`Sign out ${browserLabel(leaving.userAgent) ?? "that browser"}?`}
+          verb="Sign it out"
+          reason="Sign out another browser"
+          onClose={() => setLeaving(null)}
+          run={async () => {
+            await authApi.deleteWebSession(leaving.webSessionId);
+            toast("Signed out.", "success");
+            setLeaving(null);
+            // Its row goes with the word that says so, not with the hub's next list.
+            if (list) res.setData({ webSessions: list.filter((s) => s.webSessionId !== leaving.webSessionId) });
+            res.reload();
+          }}
+        >
+          <p>It gets back in only with a passkey.</p>
+          <p className={QUIET_TEXT}>
+            Signed in {formatDateTime(leaving.createdAt)}. Otherwise it stays signed in until {formatDateTime(leaving.expiresAt)}.
+          </p>
+          <p data-slot="user-agent" className={QUIET_TEXT}>
+            <RemoteText text={leaving.userAgent} />
+          </p>
+        </UnlockQuestion>
+      ) : null}
+    </Page>
   );
 }

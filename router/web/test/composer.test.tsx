@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { setFetch } from "../src/api/http.ts";
-import { app } from "../src/state/app.ts";
+import { app, signedOut } from "../src/state/app.ts";
 import { Composer } from "../src/ui/sessions/Composer.tsx";
 import { json } from "./helpers/fakeRouter.ts";
 import { render } from "./helpers/render.ts";
@@ -16,7 +16,7 @@ afterEach(() => {
   root?.remove();
   root = null;
   // Empties the drafts for the next test.
-  app.set({ auth: "signed_out" });
+  signedOut();
   app.set({ auth: "unknown" });
 });
 
@@ -42,6 +42,55 @@ function type(el: HTMLTextAreaElement, value: string): void {
 async function settle(): Promise<void> {
   for (let i = 0; i < 10; i++) await flush();
 }
+
+describe("Send", () => {
+  const send = () => root!.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!;
+  const size = () => root!.querySelector('[data-slot="prompt-size"]');
+
+  it("is off while there is nothing to send, and for a text past the hub's limit, which a line under it says", async () => {
+    const asked: string[] = [];
+    setFetch(async (url) => {
+      asked.push(url);
+      return json(202, { prompt: { promptId: "prm_1" }, position: 0 });
+    });
+    const box = mount("ses_a");
+    const typed = async (words: string) => {
+      type(box, words);
+      await settle();
+      return [send().disabled, size()?.textContent ?? null, size()?.getAttribute("role") ?? null];
+    };
+    expect(await typed("")).toEqual([true, null, null]);
+    expect(await typed("   \n")).toEqual([true, null, null]);
+    expect(await typed("run the tests")).toEqual([false, null, null]);
+    expect(await typed("a".repeat(60_000))).toEqual([false, "59 KB of 64 KB", null]);
+    expect(await typed("a".repeat(70_000))).toEqual([true, "This is too long to send: 69 KB of 64 KB", "alert"]);
+    box.form!.requestSubmit();
+    await settle();
+    expect([asked, box.value.length]).toEqual([[], 70_000]);
+  });
+});
+
+describe("Stop", () => {
+  it("takes no tap in the moment it comes over Send or goes aside for it: the second of two quick ones on Send ends no reply", async () => {
+    setFetch(async () => json(202, { prompt: { promptId: "prm_1" }, position: 0 }));
+    const box = mount("ses_a");
+    const stop = () => root!.querySelector<HTMLButtonElement>('button[aria-label="Stop the reply"]');
+    const at = () => [stop()!.parentElement!.dataset.stop, stop()!.className.includes("pointer-events-none")];
+    const settled = () => vi.waitFor(() => expect(at()[1]).toBe(false));
+    expect(stop()).toBeNull();
+    render(<Composer sessionId="ses_a" detail={null} running />, root!);
+    expect(at()).toEqual(["over", true]);
+    await settled();
+    type(box, "run the tests");
+    await settle();
+    expect(at()).toEqual(["aside", true]);
+    await settled();
+    root!.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click();
+    await settle();
+    expect([box.value, ...at()]).toEqual(["", "over", true]);
+    await settled();
+  });
+});
 
 describe("Composer draft", () => {
   it("is still there when the chat screen is built again, for its own session only", async () => {
@@ -74,7 +123,7 @@ describe("Composer draft", () => {
     type(mount("ses_a"), "private words");
     await settle();
     unmount();
-    app.set({ auth: "signed_out" });
+    signedOut();
     expect(mount("ses_a").value).toBe("");
   });
 });

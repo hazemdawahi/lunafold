@@ -65,11 +65,11 @@ const screens: Screens = {
   screenFor(r: Route) {
     const [a, b] = r.parts;
     asked.push([a ?? "", b ?? "", r.query.get("path") ?? ""].join(" ").trim());
-    if (a === "broken") return { tab: "status", node: <Broken /> };
+    if (a === "broken") return { tab: "machines", node: <Broken /> };
     if (a === "s") return { tab: null, node: <Field key={b} name={`chat ${b}`} /> };
     if (a === "file") return { tab: null, node: <Field key={r.query.get("path")} name={`file ${r.query.get("path")}`} /> };
-    if (a === "files") return { tab: "files", node: <Field key={r.query.get("path")} name={`folder ${r.query.get("path")}`} /> };
-    return { tab: "sessions", node: <Field name="list" /> };
+    if (a === "files") return { tab: "projects", node: <Field key={r.query.get("path")} name={`folder ${r.query.get("path")}`} /> };
+    return { tab: "home", node: <Field name="list" /> };
   },
   warm: () => undefined,
 };
@@ -154,7 +154,7 @@ describe("AppShell", () => {
       await width(px);
       expect(shellLayout()).toBe(layout);
       expect(one('[data-slot="sidebar"]')!.dataset.state).toBe(state);
-      expect(one('[data-slot="sidebar"]')!.dataset.tab).toBe("sessions");
+      expect(one('[data-slot="sidebar"]')!.dataset.tab).toBe("home");
       expect(one('[data-slot="bottom-tabs"]')).toBeNull();
       expect(field(), `${px} px`).toBe(first);
       expect(field().value).toBe("typed on a phone");
@@ -242,7 +242,7 @@ describe("AppShell", () => {
     await mount(`#/file/${NS}?path=docs%2Fplan.md`, 1440);
     expect(one("h1")!.textContent).toBe("folder docs");
     expect(one('[data-slot="doc-view"]')!.textContent).toContain(`${NS}:docs/plan.md`);
-    expect(one('[data-slot="sidebar"]')!.dataset.tab).toBe("files");
+    expect(one('[data-slot="sidebar"]')!.dataset.tab).toBe("projects");
     const folder = field();
     await width(390);
     expect(field()).toBe(folder);
@@ -270,10 +270,10 @@ describe("AppShell", () => {
     expect(one('[data-slot="screen-error"]')!.textContent).toContain("This screen failed to show.");
     // A screen with tabs under it needs no link out; the tabs are there.
     expect(one('[data-slot="screen-error"] a')).toBeNull();
-    expect([...one('[data-slot="bottom-tabs"]')!.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["#/", "#/files", "#/status", "#/more"]);
+    expect([...one('[data-slot="bottom-tabs"]')!.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["#/", "#/projects", "#/machines"]);
     await width(1024);
     expect(one('[data-slot="screen-error"]')).not.toBeNull();
-    expect(one('[data-slot="sidebar"]')!.dataset.tab).toBe("status");
+    expect(one('[data-slot="sidebar"]')!.dataset.tab).toBe("machines");
     await go("#/");
     expect(one('[data-slot="screen-error"]')).toBeNull();
     expect(one("h1")!.textContent).toBe("list");
@@ -281,7 +281,7 @@ describe("AppShell", () => {
 
   it("puts plain links in the place of tabs or a sidebar that cannot render, and leaves the screen alone", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    // A status without its list of guards: the count on the Status tab cannot be worked out, so the tabs throw.
+    // A status without its machines: the count on the Home tab cannot be worked out, so the tabs throw.
     app.set({ status: { warnings: [] } as unknown as DeploymentStatus });
     await mount("#/", 390);
     const first = field();
@@ -290,10 +290,9 @@ describe("AppShell", () => {
     expect(one('[data-slot="bottom-tabs"]')).toBeNull();
     const links = () => [...one('[data-slot="plain-nav"]')!.querySelectorAll("a")].map((a) => [a.getAttribute("aria-label"), a.getAttribute("href"), a.getAttribute("aria-current")]);
     expect(links()).toEqual([
-      ["Sessions", "#/", "page"],
-      ["Files", "#/files", null],
-      ["Status", "#/status", null],
-      ["More", "#/more", null],
+      ["Home", "#/", "page"],
+      ["Projects", "#/projects", null],
+      ["Machines", "#/machines", null],
     ]);
     expect(field()).toBe(first);
     expect(field().value).toBe("still here");
@@ -301,7 +300,7 @@ describe("AppShell", () => {
     sidebarFails = true;
     await width(1440);
     expect(one('[data-slot="sidebar"]')).toBeNull();
-    expect(links().map((l) => l[0])).toEqual(["Sessions", "Files", "Status", "More"]);
+    expect(links().map((l) => l[0])).toEqual(["Home", "Projects", "Machines"]);
     expect(field()).toBe(first);
     expect(mounts).toEqual(["list"]);
   });

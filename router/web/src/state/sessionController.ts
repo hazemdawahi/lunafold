@@ -55,12 +55,19 @@ export class SessionController {
   private offMessages: (() => void) | null = null;
   private turnTimer: unknown = null;
   private renderQueued = false;
+  /** Loaded, and the messages wait for the next frame: the phase changes with them, so nothing shows in between. */
+  private readyAtRender = false;
   /** A `session.subscribe` is out (gap or recovery): further gaps wait for its ack. */
   private resubscribing = false;
   private recovering = false;
-  private stopped = false;
+  private stopped = true;
+  /** Counts the starts: an answer that a start before this one asked for is dropped. */
+  private run = 0;
+  private starting: Promise<void> | null = null;
   /** Counts `session.changed` messages, so an HTTP read never overwrites a newer pushed detail. */
   private detailChanges = 0;
+  /** Why the first messages, or the session itself, did not come. Neither is news any more once it is there after all. */
+  private readonly failed: { messages: string | null; detail: string | null } = { messages: null, detail: null };
 
   constructor(
     readonly sessionId: string,
@@ -69,40 +76,73 @@ export class SessionController {
     this.store = createStore<SessionView>({ detail: null, blocks: [], activity: null, terminalLines: false, phase: "loading", error: null, older: "more", subscribed: false });
   }
 
-  async start(): Promise<void> {
+  get running(): boolean {
+    return !this.stopped;
+  }
+
+  /**
+   * Opens the session. One that was open before shows at once what it held, asks for its detail again and lets the
+   * socket send what came meanwhile. The promise ends when its messages are in and the socket has been asked for the rest.
+   */
+  start(): Promise<void> {
+    if (this.stopped) this.starting = this.open();
+    return this.starting ?? Promise.resolve();
+  }
+
+  private async open(): Promise<void> {
+    this.stopped = false;
+    const run = ++this.run;
+    const over = () => this.stopped || run !== this.run;
+    this.resubscribing = this.recovering = false;
     this.offMessages = this.deps.onMessage((m) => this.onMessage(m));
+    const seen = this.detailChanges;
+    const held = this.timeline.size > 0;
     const detail = this.deps.getDetail(this.sessionId).then(
       (d) => {
-        if (!this.stopped) this.store.set({ detail: d });
+        if (!over() && seen === this.detailChanges) this.store.set({ detail: d });
         return true;
       },
       (e: unknown) => {
+        if (over()) return false;
         if (isApiError(e, "session_not_found", "not_found")) {
           this.store.set({ phase: "not_found" });
           return false;
         }
-        this.store.set({ error: describeError(e) });
+        this.failed.detail = describeError(e);
+        this.store.set({ error: this.failed.detail });
         return true;
       },
     );
     try {
-      await this.loadNewest();
+      if (!held) await this.loadNewest(over);
     } catch (e) {
+      if (over()) return;
       if (isApiError(e, "session_not_found", "not_found")) {
         this.store.set({ phase: "not_found" });
         return;
       }
-      this.store.set({ phase: "failed", error: describeError(e) });
+      this.failed.messages = describeError(e);
+      this.store.set({ phase: "failed", error: this.failed.messages });
       // Still subscribe: the socket replays what HTTP could not give.
     }
     const exists = await detail;
-    if (this.stopped || !exists) return;
-    if (this.store.get().phase === "loading") this.store.set({ phase: "ready" });
+    if (over() || !exists) return;
+    if (this.renderQueued) this.readyAtRender = true;
+    else if (this.store.get().phase === "loading") this.store.set({ phase: "ready" });
     this.unsubscribe = this.deps.subscribe(this.subscription());
+  }
+
+  /** Asks for everything again, after a load that failed. */
+  again(): Promise<void> {
+    this.stop();
+    this.store.set({ phase: "loading" });
+    return this.start();
   }
 
   stop(): void {
     this.stopped = true;
+    // Live text belongs to the connection: the router sends it again after the next subscribe.
+    this.store.set({ subscribed: false, error: null });
     this.unsubscribe?.();
     this.offMessages?.();
     this.unsubscribe = this.offMessages = null;
@@ -110,8 +150,8 @@ export class SessionController {
     this.turnTimer = null;
   }
 
-  /** Loads the page before the oldest event shown. */
-  async loadOlder(): Promise<void> {
+  /** Loads the page before the oldest event shown. `calm` ends when the page may put it above what is read right now. */
+  async loadOlder(calm?: () => Promise<void>): Promise<void> {
     if (this.store.get().older !== "more") return;
     const before = this.timeline.oldestSeq;
     if (before <= 1) {
@@ -123,6 +163,7 @@ export class SessionController {
     try {
       const page = await this.deps.getEvents(this.sessionId, { beforeSeq: before, limit: D.eventsPageMax });
       const events = Array.isArray(page.events) ? page.events.filter(isCanonicalEvent) : [];
+      await calm?.();
       this.timeline.add(events);
       const done = !page.hasMoreBefore || events.length === 0;
       this.timeline.reachedStart = done;
@@ -152,11 +193,13 @@ export class SessionController {
   }
 
   /** Newest page over HTTP; replaces the local copy (start, `replay_too_large`). */
-  private async loadNewest(): Promise<void> {
+  private async loadNewest(over: () => boolean = () => this.stopped): Promise<void> {
     let page: EventsPage;
     try {
       page = await this.deps.getEvents(this.sessionId, { limit: D.eventsPageMax });
+      if (over()) return;
     } catch (e) {
+      if (over()) return;
       if (!isApiError(e, "events_purged")) throw e;
       this.timeline.reset();
       this.timeline.reachedStart = true;
@@ -187,8 +230,8 @@ export class SessionController {
         // still on its way stood alone and the replayed frames before it were added behind it.
         this.timeline.clearLive();
         // Subscribed before (a reconnect or a gap): registry changes made meanwhile sent no `session.changed` to this
-        // page, so the queue, pending inputs and state are read again.
-        if (this.store.get().subscribed) void this.refreshDetail();
+        // page, so the queue, pending inputs and state are read again. The same where the first read failed.
+        if (this.store.get().subscribed || !this.store.get().detail) void this.refreshDetail();
         if (r.reset) {
           // The router replays from its oldest retained event (stream.md §6, CR-27).
           this.timeline.reset();
@@ -210,8 +253,10 @@ export class SessionController {
     const seen = this.detailChanges;
     try {
       const d = await this.deps.getDetail(this.sessionId);
+      if (this.stopped) return;
       // A `session.changed` that arrived meanwhile is newer than this read.
-      if (!this.stopped && seen === this.detailChanges) this.store.set({ detail: d });
+      if (seen === this.detailChanges) this.store.set({ detail: d });
+      if (this.failed.detail !== null && this.store.get().error === this.failed.detail) this.store.set({ error: null });
     } catch {
       // The next `session.changed` brings the detail.
     }
@@ -293,7 +338,19 @@ export class SessionController {
       this.renderQueued = false;
       if (this.stopped) return;
       const live = this.timeline.getLive();
-      this.store.set({ blocks: buildChat(this.timeline.items(), live), activity: live.last, terminalLines: live.terminalLines });
+      const { phase, error, older } = this.store.get();
+      const blocks = buildChat(this.timeline.items(), live, this.store.get().blocks);
+      const came = phase === "failed" && this.timeline.size > 0;
+      const ready = came || (this.readyAtRender && phase === "loading");
+      this.readyAtRender = false;
+      this.store.set({
+        blocks,
+        activity: live.last,
+        terminalLines: live.terminalLines,
+        phase: ready ? "ready" : phase,
+        // The socket has brought what the first request did not: from the first message on, or as far back as the hub has it.
+        ...(came ? { error: error === this.failed.messages ? null : error, older: this.timeline.oldestSeq <= 1 ? ("start" as const) : older } : {}),
+      });
     });
   }
 }

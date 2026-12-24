@@ -54,6 +54,8 @@ export async function saveDocAsCopy(doc: OpenDoc, text: string, deviceName: stri
 export class EditingLock {
   private lock: Lock | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** The editor closed, perhaps before the hub had answered. */
+  private over = false;
 
   constructor(
     private readonly ns: string,
@@ -68,6 +70,7 @@ export class EditingLock {
       if (!isApiError(e)) throw e;
       return;
     }
+    if (this.over) return this.release();
     this.timer = setInterval(() => void this.refresh(), D.editingLockRefreshS * 1000);
   }
 
@@ -89,6 +92,7 @@ export class EditingLock {
 
   /** Deletes the lock; `keepalive` lets it finish while the page unloads. */
   release(keepalive = false): void {
+    this.over = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     const l = this.lock;

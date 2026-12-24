@@ -1,7 +1,10 @@
 import { ADMIN_REQUEST_ID, ADMIN_USER_CODE, SETUP_CODE } from "./mock/ids.ts";
-import { confirmStepUp, expect, openSignedIn, test } from "./fixtures.ts";
+import { approveAndStepUp, setup, signIn } from "./auth-cases.ts";
+import { confirmStepUp, expect, openSignedIn, signInButton, signOut, test, unlockOf } from "./fixtures.ts";
+import { PHONE } from "./look.ts";
 
 // Passkey registration from the setup link, sign-in, sign-out, step-up and admin-token approval (auth.md §2–§5, §8).
+// auth.laptop.spec.ts has the look of these screens on a laptop and a tablet.
 
 test.describe("setup link", () => {
   test.use({ withCredential: false });
@@ -34,27 +37,30 @@ test.describe("setup link", () => {
     await page.getByRole("button", { name: "Create passkey" }).click();
     await expect(page.getByRole("status")).toContainText("expired or was already used");
     // The command that mints a first setup code (setup's USAGE), and the page's own route for further devices.
-    await expect(page.getByRole("status")).toContainText("run `npx lunafold init` on your laptop, or use Get a setup link under Passkeys");
+    await expect(page.getByRole("status")).toContainText("run npx lunafold init on your computer, or use Get a setup link under Passkeys");
+    await expect(page.getByRole("status").locator("code")).toHaveText("npx lunafold init");
     expect((await mock.state()).passkeys).toBe(0);
   });
 
   test("a damaged setup link is refused before any request", async ({ page, mock }) => {
     await page.goto("/setup#code=not-a-code");
     await expect(page.getByRole("alert")).toContainText("This setup link is damaged.");
-    await expect(page.getByRole("alert")).toContainText("Run npx lunafold init on your laptop");
+    await expect(page.getByRole("alert")).toContainText("Run npx lunafold init on your computer");
     expect((await mock.log()).filter((r) => r.path.startsWith("/v1/auth/register"))).toEqual([]);
   });
 });
 
 test("signs in with the passkey and signs out", async ({ page, mock, authenticator }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Sign in with passkey" }).click();
+  await expect(signInButton(page)).toHaveText(`Sign in with ${await unlockOf(page)}`);
+  await signInButton(page).click();
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
   expect((await authenticator.calls()).get).toBe(1);
   await expect.poll(async () => (await mock.state()).viewers).toBe(1);
-  await page.getByRole("link", { name: "More" }).click();
-  await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("button", { name: "Sign in with passkey" })).toBeVisible();
+  await page.getByRole("link", { name: "Settings" }).click();
+  await signOut(page);
+  await expect(signInButton(page)).toBeVisible();
+  await expect.poll(async () => (await mock.log()).some((r) => r.path === "/v1/auth/logout")).toBe(true);
   const log = await mock.log();
   expect(log.map((r) => `${r.method} ${r.path}`)).toEqual(expect.arrayContaining(["POST /v1/auth/login/options", "POST /v1/auth/login/verify", "POST /v1/auth/logout"]));
   // auth.md §8: every non-GET carries the CSRF header.
@@ -66,9 +72,29 @@ test("an expired web session returns to the sign-in screen", async ({ page, mock
   await openSignedIn(page, mock);
   await mock.reset();
   // The reset also closed the viewer socket. Its reconnect, after up to reconnectBaseMs of jitter, finds no web session
-  // and may bring the sign-in screen first, taking the tab bar away: Files opens by its address, not by the tab.
-  await page.goto("/#/files");
-  await expect(page.getByRole("button", { name: "Sign in with passkey" })).toBeVisible();
+  // and may bring the sign-in screen first, taking the tab bar away: a folder opens by its address, not by the tab.
+  await page.goto("/#/files/spc_01m4ct3ve8hmpcbsmmqz5y9jyz");
+  await expect(signInButton(page)).toBeVisible();
+});
+
+test.describe(() => {
+  test.use({ viewport: PHONE });
+
+  test.describe("before sign-in", () => {
+    test.use({ withCredential: false });
+
+    test("phone: the sign-in screen is one column in the new look, in both themes", async ({ page }) => {
+      await signIn(page, "phone");
+    });
+
+    test("phone: the setup screen has a labelled field and the main button", async ({ page }) => {
+      await setup(page, "phone");
+    });
+  });
+
+  test("phone: the approve screen; its passkey sheet comes from the bottom, keeps the focus and gives it back", async ({ page, mock, browserName }) => {
+    await approveAndStepUp(page, mock, "phone", browserName);
+  });
 });
 
 test.describe("admin-token approval", () => {

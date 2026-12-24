@@ -495,7 +495,8 @@ function logout(req: Req) {
   req.app.notify.sender.drop((a) => a.wssId === s.session.webSessionId);
   req.app.hub.closeViewer(s.session.webSessionId, 4401, "unauthorized");
   req.cookies.push(clearSessionCookieHeader());
-  return reply(204);
+  // files-api.md §15: a file that was shown in the page can still be in the browser's own cache.
+  return reply(204, undefined, { headers: [["Clear-Site-Data", '"cache"']] });
 }
 
 function me(req: Req) {

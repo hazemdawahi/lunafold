@@ -12,9 +12,11 @@ import type {
   TurnStartedData,
 } from "../contract.ts";
 import { modeLabel } from "./agentMode.ts";
+import { TaskList } from "./tasks.ts";
 import type { LiveState, RenderItem } from "./timeline.ts";
 
-// Groups the render map into chat blocks (pure; stream.md §8.3–§8.6, agents.md §3.3).
+// Groups the render map into chat blocks (pure; stream.md §8.3–§8.6, agents.md §3.3). A block whose events are the same
+// is the same object as before, so that a page draws only what changed.
 
 export interface Part {
   n: number;
@@ -25,7 +27,7 @@ export interface Part {
 export type ToolState = Record<string, unknown>;
 
 export type ViewBlock =
-  | { kind: "user"; key: string; ts: number; blocks: AcpContentBlock[]; source: "viewer" | "terminal" | "continuation" | "transcript"; truncated: boolean }
+  | { kind: "user"; key: string; ts: number; blocks: AcpContentBlock[]; source: "viewer" | "terminal" | "continuation" | "transcript"; truncated: boolean; promptId?: string | null }
   | { kind: "assistant"; key: string; ts: number; messageId: string; parts: Part[]; live: boolean; truncated: boolean }
   /** `stopped`: the reply was cut during the call, so it neither failed nor goes on. */
   | { kind: "tool"; key: string; ts: number; toolCallId: string; call: ToolState | null; result: ToolState | null; live: ToolState | null; truncated: boolean; stopped?: boolean }
@@ -39,6 +41,8 @@ export type ViewBlock =
   | { kind: "notice"; key: string; ts: number; severity: string; title: string; description: string }
   | { kind: "compaction"; key: string; ts: number; summary: string | null }
   | { kind: "info"; key: string; ts: number; text: string };
+
+export type BlockOf<K extends ViewBlock["kind"]> = Extract<ViewBlock, { kind: K }>;
 
 export interface PlanEntry {
   content: string;
@@ -69,7 +73,7 @@ function isTruncated(t: Truncation | null | undefined): boolean {
   return !!t && typeof t === "object";
 }
 
-type TurnEndBlock = Extract<ViewBlock, { kind: "turn_end" }>;
+type TurnEndBlock = BlockOf<"turn_end">;
 
 /** The notice the tailer makes of the agent's interrupt marker record (agents.md §3.3). */
 function isInterruptNotice(e: CanonicalEvent): boolean {
@@ -84,11 +88,11 @@ function isInterruptNotice(e: CanonicalEvent): boolean {
  * router's `handoff` event follows at the next grant, after the release (R6). The cut turn's end shows once, after its
  * last record (before the next `handoff` or `turn.started`), and the interrupt marker of the cut is not shown: the
  * `handoff` event is the move's one marker. A cut reply that goes on on the same device did not move, as when the owner
- * picked a mode (modes.md §6.1) or its laptop slept (handoff.md §3): neither its end nor that `handoff` is shown. Returns
- * the turn ends to show before each item index (`items.length`: at the end), the event keys not shown in place, and the
- * tool calls that were cut.
+ * picked a mode (modes.md §6.1) or its computer slept (handoff.md §3): neither its end nor that `handoff` is shown.
+ * Returns the turn ends to show before each item index (`items.length`: at the end), the event keys not shown in place,
+ * and the tool calls that were cut.
  */
-function moveCuts(items: RenderItem[]): { endsBefore: Map<number, TurnEndBlock[]>; hidden: Set<string>; stopped: Set<string> } {
+function moveCuts(items: readonly RenderItem[]): { endsBefore: Map<number, TurnEndBlock[]>; hidden: Set<string>; stopped: Set<string> } {
   const endsBefore = new Map<number, TurnEndBlock[]>();
   const hidden = new Set<string>();
   const stopped = new Set<string>();
@@ -130,12 +134,19 @@ function updateOf(e: CanonicalEvent): Record<string, unknown> | null {
   return e.type === "acp.update" ? (e.data.update as Record<string, unknown>) : null;
 }
 
-export function buildChat(items: RenderItem[], live: LiveState | null): ViewBlock[] {
+/** A message has one key from its first live piece to its record, also when a terminal first knew it by another id. */
+const messageKey = (messageId: string, names: ReadonlyMap<string, string> | undefined): string => `msg:${names?.get(messageId) ?? messageId}`;
+
+/** The blocks of the records alone. */
+function fromRecords(items: readonly RenderItem[], names: ReadonlyMap<string, string> | undefined): ViewBlock[] {
   const out: ViewBlock[] = [];
-  const tools = new Map<string, Extract<ViewBlock, { kind: "tool" }>>();
-  const perms = new Map<string, Extract<ViewBlock, { kind: "permission" }>>();
-  const elics = new Map<string, Extract<ViewBlock, { kind: "elicitation" }>>();
-  const compactions = new Map<string, Extract<ViewBlock, { kind: "compaction" }>>();
+  const tools = new Map<string, BlockOf<"tool">>();
+  const perms = new Map<string, BlockOf<"permission">>();
+  const elics = new Map<string, BlockOf<"elicitation">>();
+  const compactions = new Map<string, BlockOf<"compaction">>();
+  /** How many blocks a message has: a tool call in its middle splits it. */
+  const pieces = new Map<string, number>();
+  const tasks = new TaskList();
   const { endsBefore, hidden, stopped } = moveCuts(items);
 
   // Prompts shown from `turn.started` hide the tailer's copy of the same prompt: matched by promptId, or, for a
@@ -150,10 +161,10 @@ export function buildChat(items: RenderItem[], live: LiveState | null): ViewBloc
     }
   }
 
-  const toolBlock = (id: string, ts: number, key: string) => {
+  const toolBlock = (id: string, ts: number) => {
     let b = tools.get(id);
     if (!b) {
-      b = { kind: "tool", key, ts, toolCallId: id, call: null, result: null, live: null, truncated: false, ...(stopped.has(id) ? { stopped: true } : {}) };
+      b = { kind: "tool", key: `tool:${id}`, ts, toolCallId: id, call: null, result: null, live: null, truncated: false, ...(stopped.has(id) ? { stopped: true } : {}) };
       tools.set(id, b);
       out.push(b);
     }
@@ -194,27 +205,29 @@ export function buildChat(items: RenderItem[], live: LiveState | null): ViewBloc
             const messageId = typeof u.messageId === "string" ? u.messageId : e.eventKey;
             const part: Part = { n: ordinal(e.eventKey), thought: u.sessionUpdate === "agent_thought_chunk", block };
             const prev = out[out.length - 1];
-            if (prev && prev.kind === "assistant" && prev.messageId === messageId && !prev.live) {
+            if (prev && prev.kind === "assistant" && prev.messageId === messageId) {
               prev.parts.push(part);
               prev.parts.sort((a, b) => a.n - b.n);
               prev.truncated ||= truncated;
             } else {
-              out.push({ kind: "assistant", key: e.eventKey, ts: e.ts, messageId, parts: [part], live: false, truncated });
+              const nth = (pieces.get(messageId) ?? 0) + 1;
+              pieces.set(messageId, nth);
+              const key = `${messageKey(messageId, names)}:0${nth > 1 ? `#${nth}` : ""}`;
+              out.push({ kind: "assistant", key, ts: e.ts, messageId, parts: [part], live: false, truncated });
             }
             break;
           }
           case "tool_call": {
-            const id = String(u.toolCallId ?? e.eventKey);
-            const b = toolBlock(id, e.ts, e.eventKey);
+            const b = toolBlock(String(u.toolCallId ?? e.eventKey), e.ts);
             b.call = u;
             b.truncated ||= truncated;
             break;
           }
           case "tool_call_update": {
-            const id = String(u.toolCallId ?? e.eventKey);
-            const b = toolBlock(id, e.ts, e.eventKey);
+            const b = toolBlock(String(u.toolCallId ?? e.eventKey), e.ts);
             b.result = u;
             b.truncated ||= truncated;
+            if (tasks.take(b.call, u)) out.push({ kind: "plan", key: `plan:${b.key}`, ts: e.ts, entries: tasks.entries, live: false });
             break;
           }
           case "plan":
@@ -232,7 +245,7 @@ export function buildChat(items: RenderItem[], live: LiveState | null): ViewBloc
             break;
           case "compaction_update": {
             const id = String(u.compactionId ?? e.eventKey);
-            const b: Extract<ViewBlock, { kind: "compaction" }> = compactions.get(id) ?? { kind: "compaction", key: e.eventKey, ts: e.ts, summary: null };
+            const b: BlockOf<"compaction"> = compactions.get(id) ?? { kind: "compaction", key: e.eventKey, ts: e.ts, summary: null };
             if (!compactions.has(id)) {
               compactions.set(id, b);
               out.push(b);
@@ -245,7 +258,7 @@ export function buildChat(items: RenderItem[], live: LiveState | null): ViewBloc
             const b = compactions.get(id);
             if (b) b.summary = (b.summary ?? "") + text;
             else {
-              const nb: Extract<ViewBlock, { kind: "compaction" }> = { kind: "compaction", key: e.eventKey, ts: e.ts, summary: text };
+              const nb: BlockOf<"compaction"> = { kind: "compaction", key: e.eventKey, ts: e.ts, summary: text };
               compactions.set(id, nb);
               out.push(nb);
             }
@@ -254,11 +267,8 @@ export function buildChat(items: RenderItem[], live: LiveState | null): ViewBloc
           case "current_mode_update":
             out.push({ kind: "info", key: e.eventKey, ts: e.ts, text: `Mode: ${modeLabel(String(u.currentModeId ?? "")) ?? ""}` });
             break;
-          case "session_info_update":
-            if (typeof u.title === "string") out.push({ kind: "info", key: e.eventKey, ts: e.ts, text: `Title: ${u.title}` });
-            break;
           default:
-            break; // usage_update and unknown variants render as nothing
+            break; // the title is in the top bar; usage_update and unknown variants render as nothing
         }
         break;
       }
@@ -271,6 +281,7 @@ export function buildChat(items: RenderItem[], live: LiveState | null): ViewBloc
             blocks: e.data.prompt as AcpContentBlock[],
             source: e.data.source,
             truncated: isTruncated(e.data.truncated),
+            promptId: e.data.promptId ?? null,
           });
         } else if (e.data.source === "continuation") {
           out.push({ kind: "turn_start", key: e.eventKey, ts: e.ts, data: e.data });
@@ -280,7 +291,7 @@ export function buildChat(items: RenderItem[], live: LiveState | null): ViewBloc
         out.push({ kind: "turn_end", key: e.eventKey, ts: e.ts, data: e.data });
         break;
       case "permission.requested": {
-        const b: Extract<ViewBlock, { kind: "permission" }> = { kind: "permission", key: e.eventKey, ts: e.ts, requested: e.data, resolved: null };
+        const b: BlockOf<"permission"> = { kind: "permission", key: e.eventKey, ts: e.ts, requested: e.data, resolved: null };
         perms.set(e.data.requestId, b);
         out.push(b);
         break;
@@ -291,7 +302,7 @@ export function buildChat(items: RenderItem[], live: LiveState | null): ViewBloc
         break;
       }
       case "elicitation.requested": {
-        const b: Extract<ViewBlock, { kind: "elicitation" }> = { kind: "elicitation", key: e.eventKey, ts: e.ts, requested: e.data, resolved: null };
+        const b: BlockOf<"elicitation"> = { kind: "elicitation", key: e.eventKey, ts: e.ts, requested: e.data, resolved: null };
         elics.set(e.data.requestId, b);
         out.push(b);
         break;
@@ -312,25 +323,97 @@ export function buildChat(items: RenderItem[], live: LiveState | null): ViewBloc
     }
   }
   out.push(...(endsBefore.get(items.length) ?? []));
-
-  if (live) {
-    for (const [id, state] of live.tools) {
-      const existing = tools.get(id);
-      if (existing) existing.live = state;
-      else out.push({ kind: "tool", key: `live-tool:${id}`, ts: Date.now(), toolCallId: id, call: null, result: null, live: state, truncated: false });
-    }
-    if (live.plan) out.push({ kind: "plan", key: "live-plan", ts: Date.now(), entries: planEntries(live.plan), live: true });
-    for (const t of live.texts) {
-      out.push({
-        kind: "assistant",
-        key: `live:${t.variant}:${t.messageId}`,
-        ts: Date.now(),
-        messageId: t.messageId,
-        parts: [{ n: 0, thought: t.variant === "agent_thought_chunk", block: { type: "text", text: t.text } }],
-        live: true,
-        truncated: false,
-      });
-    }
-  }
   return out;
+}
+
+function lastIndex(blocks: readonly ViewBlock[], is: (b: ViewBlock) => boolean): number {
+  for (let i = blocks.length - 1; i >= 0; i--) if (is(blocks[i]!)) return i;
+  return -1;
+}
+
+const textOf = (b: BlockOf<"assistant">): string => b.parts.map((p) => (!p.thought && p.block.type === "text" ? p.block.text : "")).join("");
+
+/**
+ * The live state over the records: a live text joins the block of its message, a live tool call the row of its call.
+ * What no record holds yet stands after them, in the order in which it was first seen.
+ */
+function withLive(records: readonly ViewBlock[], live: LiveState): ViewBlock[] {
+  const out = [...records];
+  const added = new Map<string, ViewBlock>();
+  const since = (key: string) => live.since.get(key) ?? 0;
+  for (const [id, state] of live.tools) {
+    const i = lastIndex(out, (b) => b.kind === "tool" && b.toolCallId === id);
+    if (i >= 0) out[i] = { ...(out[i] as BlockOf<"tool">), live: state };
+    else added.set(`tool:${id}`, { kind: "tool", key: `tool:${id}`, ts: since(`tool:${id}`), toolCallId: id, call: null, result: null, live: state, truncated: false });
+  }
+  if (live.plan) added.set("plan", { kind: "plan", key: "live-plan", ts: since("plan"), entries: planEntries(live.plan), live: true });
+  for (const t of live.texts) {
+    const key = messageKey(t.messageId, live.names);
+    const part: Part = { n: Number.MAX_SAFE_INTEGER, thought: t.variant === "agent_thought_chunk", block: { type: "text", text: t.text } };
+    const mine = added.get(key) as BlockOf<"assistant"> | undefined;
+    if (mine) {
+      added.set(key, { ...mine, parts: part.thought ? [part, ...mine.parts] : [...mine.parts, part] });
+      continue;
+    }
+    // The record of a terminal's message can be here before the terminal says which one it is: it is not shown twice.
+    if (t.terminal) {
+      const i = lastIndex(out, (b) => b.kind === "assistant");
+      if (i >= 0 && t.text.trim() !== "" && textOf(out[i] as BlockOf<"assistant">).trim() === t.text.trim()) continue;
+    }
+    const i = t.messageId ? lastIndex(out, (b) => b.kind === "assistant" && b.messageId === t.messageId) : -1;
+    if (i >= 0) {
+      const b = out[i] as BlockOf<"assistant">;
+      out[i] = { ...b, parts: [...b.parts, part], live: true };
+    } else added.set(key, { kind: "assistant", key: `${key}:0`, ts: since(key), messageId: t.messageId, parts: [part], live: true, truncated: false });
+  }
+  for (const key of live.since.keys()) {
+    const b = added.get(key);
+    if (b) out.push(b);
+    added.delete(key);
+  }
+  out.push(...added.values());
+  return out;
+}
+
+function equal(a: unknown, b: unknown, depth: number): boolean {
+  if (Object.is(a, b)) return true;
+  if (depth === 0 || typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const [x, y] = [a as Record<string, unknown>, b as Record<string, unknown>];
+  const keys = Object.keys(x);
+  return keys.length === Object.keys(y).length && keys.every((k) => equal(x[k], y[k], depth - 1));
+}
+
+/** Two blocks that show the same: a block, its parts, a part, its text. */
+export const sameBlock = (a: ViewBlock, b: ViewBlock): boolean => a.kind === b.kind && equal(a, b, 4);
+
+/** `next`, with every block that shows the same as in `before` replaced by that very object. */
+function keepSame(next: ViewBlock[], before: readonly ViewBlock[]): ViewBlock[] {
+  if (before.length === 0) return next;
+  let old: Map<string, ViewBlock> | null = null;
+  let changed = next.length !== before.length;
+  const out = next.map((b, i) => {
+    if (b === before[i]) return b;
+    old ??= new Map(before.map((x) => [x.key, x]));
+    const was = old.get(b.key);
+    const kept = was && sameBlock(was, b) ? was : b;
+    if (kept !== before[i]) changed = true;
+    return kept;
+  });
+  return changed ? out : (before as ViewBlock[]);
+}
+
+/** The blocks of records that have not changed: a live piece only adds to them. */
+const built = new WeakMap<readonly RenderItem[], { blocks: ViewBlock[]; names: number }>();
+
+/** `before` is what the page shows now: blocks that did not change are taken from it. */
+export function buildChat(items: RenderItem[], live: LiveState | null, before: readonly ViewBlock[] = []): ViewBlock[] {
+  const names = live?.names.size ?? 0;
+  let chat = built.get(items);
+  if (!chat || chat.names !== names) {
+    chat = { blocks: keepSame(fromRecords(items, live?.names), before), names };
+    built.set(items, chat);
+  }
+  const quiet = !live || (live.texts.length === 0 && live.tools.size === 0 && !live.plan);
+  return quiet && (before.length === 0 || before === chat.blocks) ? chat.blocks : keepSame(quiet ? chat.blocks : withLive(chat.blocks, live), before);
 }

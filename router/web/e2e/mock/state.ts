@@ -9,7 +9,6 @@ import errorSummary from "../../../../contracts/examples/stream/SessionSummary.e
 import pausedSummary from "../../../../contracts/examples/stream/SessionSummary.paused.json" with { type: "json" };
 import statusExample from "../../../../contracts/examples/files-api/DeploymentStatus.json" with { type: "json" };
 import devicesExample from "../../../../contracts/examples/files-api/DevicesResponse.json" with { type: "json" };
-import sizesExample from "../../../../contracts/examples/files-api/MachineSizesResponse.json" with { type: "json" };
 import machineExample from "../../../../contracts/examples/files-api/MachineStatus.json" with { type: "json" };
 import projectsExample from "../../../../contracts/examples/files-api/ProjectsResponse.json" with { type: "json" };
 import guardExample from "../../../../contracts/examples/state/GuardConfirmation.json" with { type: "json" };
@@ -26,7 +25,6 @@ import type {
   Entry,
   GuardConfirmation,
   Lock,
-  MachineSizesResponse,
   Project,
   SessionDetail,
   SessionRequest,
@@ -104,7 +102,6 @@ export interface State {
   ceremonies: Map<string, Ceremony>;
   status: DeploymentStatus;
   modeChangedAt: number;
-  sizes: MachineSizesResponse;
   devices: Device[];
   guards: GuardConfirmation[];
   spaces: Space[];
@@ -260,7 +257,7 @@ function sessions(): Map<string, SessionDetail> {
   const paused = { ...clone(pausedSummary), queue: [], permissions: [], elicitations: [], currentTurn: null, agentModes: null, availableCommands: null, configOptions: null } as unknown as SessionDetail;
   const errored = { ...base, sessionId: S_ERROR, title: "Upgrade the dependencies", lastSeq: 1, lastActivityAt: T0 - 600_000, queue: [], permissions: [], elicitations: [], currentTurn: null, agentModes: null, availableCommands: null, configOptions: null } as unknown as SessionDetail;
   const long = { ...base, sessionId: S_LONG, title: "Long refactor", state: "idle", errorReason: null, errorMessage: undefined, where: "cloud", lastSeq: 450, lastActivityAt: T0 - 900_000, queue: [], permissions: [], elicitations: [], currentTurn: null, agentModes: null, availableCommands: null, configOptions: null } as unknown as SessionDetail;
-  // modes.md §4.1: the owner put the main session on the cloud machine and the laptop is awake; its page offers the switch.
+  // modes.md §4.1: the main session stays on the cloud machine while the laptop is awake; its page offers the switch.
   main.canSwitchToLaptop = true;
   return new Map([main, elicit, laptop, paused, errored, long].map((s) => [s.sessionId, s]));
 }
@@ -307,7 +304,8 @@ function projects(): Namespace {
     file("README.md", t("# Projects\n\nShared files for Lunafold.\n"), 2),
     dir("docs", 3),
     file("docs/hello.txt", t("hello world\n"), 43, "Studio MacBook"),
-    file("docs/plan.md", t("# Plan\n\n- Fix the sync debounce\n- Ship the web page\n- Write the report\n"), 41),
+    // The server wrote it while the computer did: its copy stands beside it.
+    file("docs/plan.md", t("# Plan\n\n- Fix the sync debounce\n- Ship the web page\n- Write the report\n"), 41, "cloud"),
     file("docs/plan (conflict from Studio MacBook 2026-12-16 143005).md", t("# Plan\n\n- Fix the sync debounce (laptop copy)\n"), 44, "Studio MacBook", {
       conflictOf: { path: "docs/plan.md", deviceName: "Studio MacBook", at: 1_797_431_405_000 },
     } as Partial<Entry>),
@@ -340,11 +338,14 @@ function notes(): Namespace {
 
 export function createState(opts: { fresh?: boolean } = {}): State {
   const status = clone(statusExample) as unknown as DeploymentStatus;
-  // The machine runs (the cloud session is waiting on it); the guard is still open whatever today's date is.
-  status.machine = clone(machineExample) as unknown as DeploymentStatus["machine"];
+  // The machine runs (the cloud session is waiting on it), and is a server of the owner's own that the hub can start and
+  // stop; the guard is still open whatever today's date is.
+  status.machine = { ...(clone(machineExample) as unknown as DeploymentStatus["machine"]), provider: "own", size: null, region: null, image: null };
   status.guards = [{ ...(clone(guardExample) as unknown as GuardConfirmation), expiresAt: Date.now() + 7 * 86_400_000 }];
   status.spaces = clone(spacesExample.spaces) as unknown as Space[];
-  const ns = new Map([projects(), notes()].map((n) => [n.id, n]));
+  // The socket's first status has the same machines as GET /v1/status.
+  status.devices = clone(devicesExample.devices) as unknown as Device[];
+  const ns =new Map([projects(), notes()].map((n) => [n.id, n]));
   const blobs = new Map<string, Buffer>();
   for (const n of ns.values()) {
     for (const versions of n.history.values()) {
@@ -385,8 +386,7 @@ export function createState(opts: { fresh?: boolean } = {}): State {
     ceremonies: new Map(),
     status,
     modeChangedAt: 1_797_431_405_000,
-    sizes: clone(sizesExample) as unknown as MachineSizesResponse,
-    devices: clone(devicesExample.devices) as unknown as Device[],
+    devices: status.devices,
     guards: status.guards,
     spaces: status.spaces,
     projects: clone(projectsExample.projects) as unknown as Project[],

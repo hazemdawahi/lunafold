@@ -33,6 +33,15 @@ export class StepUpCancelled extends Error {
   }
 }
 
+/**
+ * The owner's own "no" to the unlock, in the sheet or in the device's prompt: nothing failed, so nothing is reported. By
+ * name, because the prompt's own error comes from code that loads later (auth/passkeys.ts).
+ */
+export function isCancelled(e: unknown): boolean {
+  const name = (e as { name?: unknown } | null)?.name;
+  return name === "StepUpCancelled" || name === "PasskeyCancelled";
+}
+
 /** True when the last step-up is recent enough for `maxAgeMs` (router time). */
 export function stepUpFresh(maxAgeMs: number = D.stepUpMaxAgeMs, now: number = serverClock.now()): boolean {
   const at = app.get().stepUpAt;
@@ -84,12 +93,12 @@ export async function withStepUp<T>(action: () => Promise<T>, opts: StepUpOption
 /**
  * Runs `action` for a mode the owner picked. The first time ever that it is Auto mode or Bypass permissions, the card asks
  * for his yes before it (auth.md §4.5, D-370); from then on nothing asks, on any machine. The router has the last word: its
- * refusal brings the card too, for a page that has no status yet or whose yes was just taken back elsewhere.
+ * refusal brings the card too, for a page that has no status of the hub's own yet or whose yes was just taken back elsewhere.
  */
 export async function withOwnerYes<T>(mode: string, action: () => Promise<T>, newSessions = true): Promise<T> {
   const ask = () => requestStepUp(`Use ${modeLabel(mode)}`, { mode, newSessions });
-  const { status } = app.get();
-  if (needsYes(mode) && status && !yesStands(status)) await ask();
+  const { status, stale } = app.get();
+  if (needsYes(mode) && status && !stale && !yesStands(status)) await ask();
   try {
     return await action();
   } catch (e) {

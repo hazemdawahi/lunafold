@@ -213,6 +213,20 @@ const (
 	SheetParseTimeoutMs       = 20000
 	SheetRowsMax              = 2000
 	SheetColumnsMax           = 200
+	WebLastLookMaxBytes       = 204800
+	WebLastLookMaxAgeMs       = 604800000
+	WebLastLookSessionsMax    = 60
+	WebLastLookWriteAfterMs   = 2000
+	WebShellFallbackMs        = 300
+	WebSlowAfterMs            = 2000
+	WebOfflineAfterMs         = 8000
+	WebUndoMs                 = 10000
+	WebSentLostAfterMs        = 6000
+	WebStartReadFirstMs       = 700
+	WebStartReadEveryMs       = 1500
+	WebStartReadLongAfter     = 30
+	WebStartReadLongMs        = 5000
+	WebPhotoMaxEdgePx         = 2576
 	WebdavXmlDepthMax         = 64
 	WebdavIfConditionsMax     = 64
 	ControlBodyMaxBytes       = 16777216
@@ -644,6 +658,20 @@ var Defaults = map[string]any{
 	"sheetParseTimeoutMs":       int64(SheetParseTimeoutMs),
 	"sheetRowsMax":              int64(SheetRowsMax),
 	"sheetColumnsMax":           int64(SheetColumnsMax),
+	"webLastLookMaxBytes":       int64(WebLastLookMaxBytes),
+	"webLastLookMaxAgeMs":       int64(WebLastLookMaxAgeMs),
+	"webLastLookSessionsMax":    int64(WebLastLookSessionsMax),
+	"webLastLookWriteAfterMs":   int64(WebLastLookWriteAfterMs),
+	"webShellFallbackMs":        int64(WebShellFallbackMs),
+	"webSlowAfterMs":            int64(WebSlowAfterMs),
+	"webOfflineAfterMs":         int64(WebOfflineAfterMs),
+	"webUndoMs":                 int64(WebUndoMs),
+	"webSentLostAfterMs":        int64(WebSentLostAfterMs),
+	"webStartReadFirstMs":       int64(WebStartReadFirstMs),
+	"webStartReadEveryMs":       int64(WebStartReadEveryMs),
+	"webStartReadLongAfter":     int64(WebStartReadLongAfter),
+	"webStartReadLongMs":        int64(WebStartReadLongMs),
+	"webPhotoMaxEdgePx":         int64(WebPhotoMaxEdgePx),
 	"webdavXmlDepthMax":         int64(WebdavXmlDepthMax),
 	"webdavIfConditionsMax":     int64(WebdavIfConditionsMax),
 	"controlBodyMaxBytes":       int64(ControlBodyMaxBytes),

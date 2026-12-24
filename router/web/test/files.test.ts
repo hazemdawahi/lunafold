@@ -11,9 +11,9 @@ import { BlobPolicyError, blobUrlFor, canNavigateTo, openBlobUrl } from "../src/
 import { chunkRanges, contentIdOf, etagOf, hashBlob, hashBytes, symlinkContentId } from "../src/files/chunker.ts";
 import { cleanDeviceName, conflictCopyName, conflictCopyPath } from "../src/files/conflictName.ts";
 import { downloadFile, downloadRefusal } from "../src/files/download.ts";
-import { decodeText, editability, encodeText } from "../src/files/editorDoc.ts";
+import { decodeText, difference, editability, encodeText } from "../src/files/editorDoc.ts";
 import { deleteChange, moveChange, resolveWithCopy, touchesProtected } from "../src/files/fileOps.ts";
-import { chunkCount, fileKind, maybeText } from "../src/files/fileTypes.ts";
+import { chunkCount, fileKind, isEditable, maybeText } from "../src/files/fileTypes.ts";
 import { baseName, crumbs, cutUtf8, extOf, isHiddenLitter, joinPath, nameProblem, parentOf, pathProblem, splitExt } from "../src/files/paths.ts";
 import { ApiError } from "../src/api/errors.ts";
 
@@ -268,5 +268,23 @@ describe("editor text (files-api.md §11.2)", () => {
     expect(editability(10, null)).toEqual({ editable: false, reason: "not_utf8" });
     expect(editability(D.editorMaxBytes + 1, decodeText(enc("x")))).toEqual({ editable: false, reason: "too_large" });
     expect(editability(1, decodeText(enc("x")))).toEqual({ editable: true });
+  });
+
+  it("offers the editor for text that is not too much of it, by the file's name and size", () => {
+    const file = (path: string, size = 10, kind = "file") => ({ path, size, kind }) as Entry;
+    expect([file("a.md"), file("src/a.ts"), file("Makefile")].map(isEditable)).toEqual([true, true, true]);
+    expect([file("a.png"), file("a.pdf"), file("a.md", D.editorMaxBytes + 1), file("docs", 0, "dir"), file("a.md", 0, "symlink"), null].map(isEditable)).toEqual([false, false, false, false, false, false]);
+  });
+
+  it("finds the one stretch that differs, so that what is around it stays where it is", () => {
+    const apply = (from: string, to: string) => {
+      const d = difference(from, to);
+      return from.slice(0, d.from) + d.insert + from.slice(d.to);
+    };
+    expect(difference("one\ntwo\nthree\n", "one\nTWO\nthree\n")).toEqual({ from: 4, to: 7, insert: "TWO" });
+    expect(difference("same", "same")).toEqual({ from: 4, to: 4, insert: "" });
+    // What is the same at both ends is counted once.
+    expect(difference("aa", "aaa")).toEqual({ from: 2, to: 2, insert: "a" });
+    for (const [from, to] of [["", "x"], ["x", ""], ["aaa", "aa"], ["abcabc", "abc"], ["a\nb\n", "a\nx\nb\n"], ["🙂", "🙃"]] as const) expect(apply(from, to)).toBe(to);
   });
 });

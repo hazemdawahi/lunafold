@@ -16,12 +16,12 @@ export default function SonnerToasts() {
   useEffect(() => {
     const now = new Set(toasts.map((t) => t.id));
     for (const t of toasts) {
-      if (!shown.current.has(t.id)) sonner.custom(() => <ToastLine kind={t.kind}>{t.text}</ToastLine>, { id: t.id, duration: Infinity });
+      if (!shown.current.has(t.id)) sonner.custom(() => <ToastLine toast={t} />, { id: t.id, duration: Infinity });
     }
     for (const id of shown.current) if (!now.has(id)) sonner.dismiss(id);
     shown.current = now;
   }, [toasts]);
-  // The toasts take no taps (pointer-events), as before: a toast over a button must not swallow the tap.
+  // The toasts take no taps (pointer-events): a toast over a button must not swallow the tap. Only "Undo" does.
   return createPortal(
     <Toaster
       containerAriaLabel="Alerts"

@@ -20,26 +20,66 @@
   }
 }
 
-/* The brand's colors (docs/brand), under the landing page's names: bg-brand-gold, text-brand-lilac. */
+/* Three fonts of our own origin (public/fonts, each with its open license beside it); index.html asks for the first two
+   before the page is drawn. The big serif line is look.css's. */
+@font-face {
+  font-family: "Instrument Sans";
+  src: url("/fonts/InstrumentSans-Variable.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/JetBrainsMono-Variable.woff2") format("woff2");
+  font-weight: 100 800;
+  font-display: swap;
+}
+/* The system's faces at the widths and the heights of ours, measured on the app's own words: nothing jumps when ours
+   arrive. Their light and their bold differ from ours by different shares. */
+@font-face {
+  font-family: "Sans Wait";
+  src: local("Arial"), local("ArialMT"), local("Liberation Sans"), local("Arimo"), local("Roboto"), local("Helvetica");
+  font-weight: 400 500;
+  size-adjust: 102.5%;
+  ascent-override: 94.6%;
+  descent-override: 24.4%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Sans Wait";
+  src: local("Arial Bold"), local("Arial-BoldMT"), local("Liberation Sans Bold"), local("Arimo Bold"), local("Roboto Bold"), local("Helvetica Bold");
+  font-weight: 600 700;
+  size-adjust: 97.5%;
+  ascent-override: 99.5%;
+  descent-override: 25.6%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Mono Wait";
+  src: local("Menlo"), local("Menlo-Regular"), local("DejaVu Sans Mono"), local("Liberation Mono");
+  size-adjust: 99.7%;
+  ascent-override: 102.3%;
+  descent-override: 30.1%;
+  line-gap-override: 0%;
+}
+
+/* The brand's colors (docs/brand), under the website's names: bg-brand-gold, text-brand-lilac. */
 @theme {
   --color-brand-violet-deep: #6b4bd8;
   --color-brand-violet: #7e60ee;
   --color-brand-lilac: #9d84ff;
   --color-brand-gold: #f2c14e;
   --color-brand-cream: #fff4cf;
-  --color-brand-night: #0c0919;
+  --color-brand-night: #0b0818;
 
-  /* System fonts only; Inter shows where it is installed, as on the landing page. */
-  --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
-}
+  --font-sans: "Instrument Sans", "Sans Wait", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", "Mono Wait", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  /* A command shows the characters it has: `!=` and `->` stay two. */
+  --font-mono--font-feature-settings: "calt" 0;
 
-/* One font stack everywhere. styles.css names --font and --mono, also for html and body, which every screen inherits
-   from: they take the theme's fonts here. html:root is more specific than the :root that styles.css sets them on, so
-   this holds whichever file is loaded last. */
-html:root {
-  --font: var(--font-sans);
-  --mono: var(--font-mono);
+  /* What comes in slows down as it arrives; what goes away speeds up. */
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-soft: cubic-bezier(0.4, 0, 1, 1);
 }
 
 @theme inline {
@@ -61,93 +101,382 @@ html:root {
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --color-chart-1: var(--chart-1);
-  --color-chart-2: var(--chart-2);
-  --color-chart-3: var(--chart-3);
-  --color-chart-4: var(--chart-4);
-  --color-chart-5: var(--chart-5);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
   --color-sidebar-accent: var(--sidebar-accent);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  /* The count on a place, and the brand's violet as text and icon on the page. */
+  --color-count: var(--count);
+  --color-brand-text: var(--brand-text);
+  /* `rounded-2xl` is --radius: rows, the bar, code. What lies inside one is less round, step by step. */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-2xl: var(--radius);
 }
 
-/* shadcn/ui's tokens. Light: the page's light colors with the brand's violet as primary. Dark: the landing page's
-   night (its panels are white at 3.5% and 6% over the night; its lines white at 9% and 16%). */
+/* shadcn/ui's tokens in the colours of the evening: a violet night, and in the light theme the same dusk, paler. They are
+   the website's. What the app needs beside them is in look.css: the light on the ground, panels, the moon, the bar, gold. */
 :root {
-  --radius: 0.75rem;
-  --background: #f6f5fa;
-  --foreground: #1c1a24;
+  /* Rows, the bar, code; panels and sheets have --radius-panel (look.css), and buttons are pills. */
+  --radius: 1rem;
+
+  /* The ground of every screen. index.html and the manifest have it too, for the bar over the page. */
+  --background: #fbf9fd;
+  --foreground: #1d1533;
   --card: #ffffff;
-  --card-foreground: #1c1a24;
+  --card-foreground: var(--foreground);
   --popover: #ffffff;
-  --popover-foreground: #1c1a24;
+  --popover-foreground: var(--foreground);
+  /* Violet is what to press. */
   --primary: #6b4bd8;
+  --primary-hover: #5d3ecb;
   --primary-foreground: #ffffff;
-  --secondary: #efedf6;
-  --secondary-foreground: #1c1a24;
-  --muted: #efedf6;
-  --muted-foreground: #6b6778;
-  --accent: #ebe5ff;
-  --accent-foreground: #1c1a24;
-  --destructive: #c4314b;
-  --border: #dcd8e6;
-  --input: #dcd8e6;
+  /* A quiet button on a panel. */
+  --secondary: #ffffff;
+  --secondary-foreground: var(--foreground);
+  --muted: #f1ecfa;
+  /* Second lines, labels, icons. */
+  --muted-foreground: #574e72;
+  /* The row under the finger, and the open one. */
+  --accent: rgb(107 75 216 / 0.09);
+  --accent-foreground: var(--foreground);
+  --destructive: #b3263f;
+  --border: rgb(58 38 110 / 0.13);
+  --input: rgb(58 38 110 / 0.24);
   --ring: #7e60ee;
-  --chart-1: #6b4bd8;
-  --chart-2: #9d84ff;
-  --chart-3: #f2c14e;
-  --chart-4: #1f7a4d;
-  --chart-5: #c4314b;
-  --sidebar: #fbfaff;
-  --sidebar-foreground: #1c1a24;
-  --sidebar-primary: #6b4bd8;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #ebe5ff;
-  --sidebar-accent-foreground: #1c1a24;
-  --sidebar-border: #dcd8e6;
-  --sidebar-ring: #7e60ee;
+  /* The side stands on the same ground, and the light goes over both. */
+  --sidebar: transparent;
+  --sidebar-foreground: var(--foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+
+  /* The words "Needs you", a link; and the one count of the app. */
+  --brand-text: #5b3cc4;
+  --count: var(--primary);
+  /* Behind a sheet or a dialog, and the pill of the tabs: no letter of the list shines through that. */
+  --scrim: rgb(52 34 88 / 0.32);
+  --tabs: #ffffff;
+
+  /* Code in a message or a file, and what a change added and removed. */
+  --code-bg: #f6f2fb;
+  --code-keyword: #6a37cf;
+  --code-string: #0c6b46;
+  --code-number: #9b2f63;
+  --code-name: #2450b8;
+  --code-tag: #9b2f63;
+  --code-comment: #6a6284;
+  --added: #0c6b46;
+  --added-bg: rgb(31 158 107 / 0.11);
+  --removed: #a8253d;
+  --removed-bg: rgb(214 64 92 / 0.09);
+  --removed-mark: rgb(214 64 92 / 0.2);
+
+  /* The seven sizes beside the serif line, each with its line. In a class: `type-row` (below). A line of 1.4 times its
+     size stays a fraction of a pixel where a whole one would set the words a pixel lower: 26.6 px, and 19.6 px from 768 px. */
+  --type-big: 1.1875rem;
+  --type-big-line: 1.6625rem;
+  --type-read: 1.0625rem;
+  --type-read-line: 1.6875rem;
+  --type-row: 1rem;
+  --type-row-line: 1.375rem;
+  --type-quiet: 0.90625rem;
+  --type-quiet-line: 1.25rem;
+
+  /* How long things move. In a class: `duration-(--motion-base) ease-out-soft`. No other duration stands in a class. */
+  --motion-press: 80ms;
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
+  --motion-enter: 240ms;
+  --motion-back: 200ms;
+  --motion-doc: 200ms;
+  --motion-sheet-in: 320ms;
+  --motion-sheet-out: 220ms;
+  /* The moon goes from the middle of the opening to its place. */
+  --motion-moon: 700ms;
+
+  @media (width >= 48rem) {
+    --type-big: 1.25rem;
+    --type-big-line: 1.75rem;
+    --type-read: 1rem;
+    --type-read-line: 1.625rem;
+    --type-row: 0.9375rem;
+    --type-row-line: 1.3125rem;
+    --type-quiet: 0.875rem;
+    --type-quiet-line: 1.225rem;
+  }
 
   @variant dark {
-    --background: #0c0919;
-    --foreground: #ece9f5;
-    --card: #141221;
-    --card-foreground: #ece9f5;
-    --popover: #1d1a29;
-    --popover-foreground: #ece9f5;
-    --primary: #6b4bd8;
-    --primary-foreground: #ffffff;
-    --secondary: #1b1827;
-    --secondary-foreground: #ece9f5;
-    --muted: #1b1827;
-    --muted-foreground: #aaa4c4;
-    --accent: #21193f;
-    --accent-foreground: #ece9f5;
-    --destructive: #ff7088;
-    --border: rgb(255 255 255 / 9%);
-    --input: rgb(255 255 255 / 16%);
-    --ring: #9d84ff;
-    --chart-1: #9d84ff;
-    --chart-2: #7e60ee;
-    --chart-3: #f2c14e;
-    --chart-4: #5fd39a;
-    --chart-5: #ff7088;
-    --sidebar: #110e1e;
-    --sidebar-foreground: #ece9f5;
-    --sidebar-primary: #6b4bd8;
-    --sidebar-primary-foreground: #ffffff;
-    --sidebar-accent: #21193f;
-    --sidebar-accent-foreground: #ece9f5;
-    --sidebar-border: rgb(255 255 255 / 9%);
-    --sidebar-ring: #9d84ff;
+    --background: #0b0818;
+    --foreground: #f4efe4;
+    --card: #171130;
+    --popover: #1c143c;
+    --primary-hover: #7b5ce6;
+    --secondary: rgb(244 239 228 / 0.12);
+    --muted: #1d1735;
+    --muted-foreground: #bdb4d4;
+    --accent: rgb(236 230 255 / 0.085);
+    --destructive: #ff8ea0;
+    --border: rgb(236 230 255 / 0.13);
+    --input: rgb(236 230 255 / 0.24);
+    --ring: #a08bff;
+
+    --brand-text: #c3b3ff;
+    --scrim: rgb(6 3 16 / 0.6);
+    --tabs: #171131;
+
+    --code-bg: #120e23;
+    --code-keyword: #c4b5fd;
+    --code-string: #9be8bd;
+    --code-number: #f0b3a4;
+    --code-name: #a9c8ff;
+    --code-tag: #f0b3a4;
+    --code-comment: #a79fc2;
+    --added: #7fe0b0;
+    --added-bg: rgb(95 211 154 / 0.12);
+    --removed: #ff9aab;
+    --removed-bg: rgb(255 112 136 / 0.12);
+    --removed-mark: rgb(255 112 136 / 0.3);
+  }
+}
+
+/* The sizes as classes: what asks, what is written on New session, a page's title (big); a project, a machine, a session
+   (title); what is read (read); a row, a button, a value (row); a second line (quiet); the small word over a value
+   (label); code (code). Not `text-row`: cn() takes a name it does not know after `text-` for a colour and drops it. */
+@utility type-big {
+  font-size: var(--type-big);
+  line-height: var(--type-big-line);
+}
+@utility type-title {
+  font-size: 1.0625rem;
+  line-height: 1.4875rem;
+  font-weight: 600;
+}
+@utility type-read {
+  font-size: var(--type-read);
+  line-height: var(--type-read-line);
+}
+@utility type-row {
+  font-size: var(--type-row);
+  line-height: var(--type-row-line);
+}
+@utility type-quiet {
+  font-size: var(--type-quiet);
+  line-height: var(--type-quiet-line);
+}
+@utility type-label {
+  font-size: 0.8125rem;
+  line-height: 1rem;
+}
+@utility type-code {
+  font-family: var(--font-mono);
+  font-feature-settings: var(--font-mono--font-feature-settings);
+  font-size: 0.8125rem;
+  line-height: 1.375rem;
+}
+
+/* One column for every screen, with its margins at the window's edges, and what a phone on its side takes of those (its
+   camera, its corners). Beside the sidebar a screen is not at the left edge. */
+:root {
+  --column: 760px;
+  --gutter: 16px;
+  --edge-left: env(safe-area-inset-left, 0px);
+  --edge-right: env(safe-area-inset-right, 0px);
+
+  @media (width >= 48rem) {
+    --gutter: 24px;
+  }
+  @media (width >= 64rem) {
+    --gutter: 32px;
+  }
+}
+
+:is([data-slot="sidebar-wrapper"], [data-slot="sidebar-loading"], [data-slot="plain-nav"]) ~ [data-slot="app-column"],
+[data-slot="doc-panel"]:not([data-mode="cover"]) {
+  --edge-left: 0px;
+}
+
+/* The ground of the page: one calm colour on every screen, and a thin light at its top edge, over the middle of the page.
+   The shell draws the light once for the whole window, behind the sidebar and the screen (ui/shell/AppShell.tsx). Before
+   the app the light is over the moon in the middle of the window (index.html, ui/auth/), and it goes to its place as the
+   moon does. */
+@property --light-x {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 50%;
+}
+:root {
+  @media (width >= 48rem) {
+    --light-x: 54%;
+  }
+  @media (width >= 64rem) {
+    --light-x: 58%;
+  }
+}
+.lf-opening,
+[data-slot="auth-screen"] {
+  --light-x: 50%;
+}
+@media (width >= 48rem) {
+  [data-slot="app-shell"] > [data-slot="light"] {
+    animation: lf-light-goes var(--motion-moon) cubic-bezier(0.32, 0, 0.16, 1);
+  }
+}
+@keyframes lf-light-goes {
+  from {
+    --light-x: 50%;
+  }
+}
+
+/* What scrolls fades out under the head over it, once there is something under it (ui/hooks.ts watchEdges). A page that
+   begins with the moon goes on behind its head, or the light around the moon would be cut off there: what is under the
+   head (`--head` high) goes in a moment, and is back when the page is at its top. */
+:is([data-slot="page-scroll"], [data-slot="doc-scroll"])[data-under] {
+  mask-image: linear-gradient(transparent, #000 14px);
+}
+@property --under {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+:is([data-slot="screen-header"], [data-slot="moon-head"]) ~ [data-slot="page-scroll"]:has([data-slot="moon"]) {
+  mask-image: linear-gradient(rgb(0 0 0 / calc(1 - var(--under))) var(--head), #000 calc(var(--head) + 14px));
+  transition: --under var(--motion-base) linear;
+
+  &[data-under] {
+    --under: 1;
+  }
+}
+[data-slot="screen-header"] ~ [data-slot="page-scroll"]:has([data-slot="moon"]) {
+  --head: calc(env(safe-area-inset-top, 0px) + 58px);
+  margin-top: calc(-1 * var(--head));
+  padding-top: var(--head);
+
+  @media (width >= 48rem) {
+    --head: 69px;
+  }
+}
+
+/* The tabs of a phone are a pill over the page (ui/shell/BottomTabs.tsx). `--tabs-room` is what they take at the end of
+   what scrolls; the page fades out behind them only while there is more of it below. */
+[data-slot="app-shell"]:has([data-slot="bottom-tabs"]) {
+  --tabs-room: calc(max(12px, env(safe-area-inset-bottom, 0px)) + 64px);
+}
+html[data-keyboard="open"] [data-slot="app-shell"] {
+  --tabs-room: 0px;
+}
+[data-slot="bottom-tabs"]::before {
+  position: absolute;
+  inset: -52px 0 0;
+  content: "";
+  background: linear-gradient(transparent, var(--background) 66%);
+  transition: opacity var(--motion-base) linear;
+}
+/* A page that has just opened has not said yet how long it is: until then no word of it shows under the pill. */
+[data-slot="app-shell"]:has([data-slot="page-scroll"][data-end]) [data-slot="bottom-tabs"]::before {
+  opacity: 0;
+}
+
+/* A card, a row or a button answers under the finger: it gives way a little, at once, and comes back. */
+@utility press {
+  transition-property: scale, color, background-color, border-color, box-shadow, opacity;
+  transition-duration: var(--motion-fast);
+  transition-timing-function: var(--ease-out-soft);
+
+  &:active:not([aria-disabled="true"], :disabled) {
+    scale: 0.97;
+    transition-duration: var(--motion-press);
+  }
+}
+
+/* The same for a row whose title is its link (ui/shared/Page.tsx GroupRow): the row answers to its link alone, not to a
+   button in it. */
+@utility press-row {
+  transition-property: scale, background-color;
+  transition-duration: var(--motion-fast);
+  transition-timing-function: var(--ease-out-soft);
+
+  &:has([data-row-link]:active) {
+    scale: 0.985;
+    background-color: var(--accent);
+    transition-duration: var(--motion-press);
+  }
+}
+
+/* What takes the place of something (a list that has loaded, a new screen under a mouse) fades in. */
+@utility appear {
+  animation: lf-appear var(--motion-fast) var(--ease-out-soft);
+}
+
+/* A skeleton takes its room at once and shows itself a moment later, so that a fast answer never flashes one. One that takes
+   the place of another says how long that one had been there (--lf-since, a time before now; ui/waited.ts), and goes on
+   from where it was: nothing goes away and comes in twice. */
+@utility appear-late {
+  animation: lf-appear var(--motion-base) var(--ease-out-soft) calc(var(--motion-fast) + var(--lf-since, 0ms)) backwards;
+}
+
+@keyframes lf-appear {
+  from {
+    opacity: 0;
+  }
+}
+
+/* A bar in the place of a word that is on its way (components/ui/skeleton.tsx): it shows itself a moment later too. */
+@utility breathe {
+  animation:
+    lf-breathe 1.4s ease-in-out var(--lf-since, 0ms) infinite alternate,
+    lf-appear var(--motion-base) var(--ease-out-soft) calc(var(--motion-fast) + var(--lf-since, 0ms)) backwards;
+}
+
+@keyframes lf-breathe {
+  from {
+    opacity: 0.55;
+  }
+}
+
+/* A sheet from the bottom of a phone, a dialog in the middle of a wider window (ui/kit.tsx): the same element, so the
+   same class. `data-leaving` plays its way out; a sheet that a finger has pulled leaves from where the finger let go. */
+@utility sheet-motion {
+  animation: lf-sheet-in var(--motion-sheet-in) var(--ease-out-soft);
+
+  &[data-leaving] {
+    animation: lf-sheet-out var(--motion-sheet-out) var(--ease-in-soft) forwards;
+  }
+
+  @media (width >= 48rem) {
+    animation: lf-dialog-in var(--motion-base) var(--ease-out-soft);
+
+    &[data-leaving] {
+      animation: lf-dialog-out var(--motion-fast) var(--ease-in-soft) forwards;
+    }
+  }
+}
+
+@keyframes lf-sheet-in {
+  from {
+    translate: 0 100%;
+  }
+}
+@keyframes lf-sheet-out {
+  to {
+    translate: 0 100%;
+  }
+}
+@keyframes lf-dialog-in {
+  from {
+    opacity: 0;
+    scale: 0.98;
+  }
+}
+@keyframes lf-dialog-out {
+  to {
+    opacity: 0;
+    scale: 0.98;
   }
 }
 
@@ -155,11 +484,40 @@ html:root {
   /* scroll-padding: a control the keyboard reaches scrolls fully into view, a little off the edge of its scroll area.
      Safari leaves one that is half under the edge where it is (a field at the foot of a phone's screen, over the tabs). */
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
     scroll-padding-block: 1rem;
   }
   body {
     @apply bg-background text-foreground;
+  }
+}
+/* On a page the head stands over what scrolls, and on a phone the tabs do: the control with the focus is never under them. */
+[data-slot="page-scroll"] {
+  scroll-padding-block: calc(var(--head, 0px) + 1rem) calc(var(--tabs-room, 0px) + 1rem);
+}
+
+/* The ring of the control that has the keyboard is always the full colour, whatever a class says: half of it does not
+   stand out from the ground (3 to 1 is the least). A row gives its ring to the field in it, and a small button to the
+   larger place around it. A field for words says it with its edge, which has that colour, and glows as before. */
+:focus-visible:not(input:read-write, textarea, select),
+:focus-visible::after,
+label:has(:focus-visible) {
+  --tw-ring-color: var(--ring);
+}
+/* With forced colours a browser draws no ground and no shadow, so no ring, no edge of a button and no sign of what is
+   chosen: here they are lines. */
+@media (forced-colors: active) {
+  :is(button, [role="button"], [role="radio"], [role="tab"], [data-slot="card"]) {
+    outline: 1px solid ButtonBorder;
+    outline-offset: -1px;
+  }
+  :is([aria-current]:not([aria-current="false"]), [aria-checked="true"], [aria-pressed="true"], [aria-selected="true"], [data-state="checked"]) {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+  :focus-visible {
+    outline: 3px solid CanvasText !important;
+    outline-offset: 2px;
   }
 }
 
@@ -175,8 +533,8 @@ html:root {
 }
 
 .lf-prose {
-  font-size: 0.9375rem;
-  line-height: 1.65;
+  font-size: var(--type-read);
+  line-height: var(--type-read-line);
   overflow-wrap: anywhere;
 }
 .lf-prose .md > :first-child {
@@ -262,8 +620,8 @@ html:root {
   padding: 12px 14px;
   overflow-x: auto;
   border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--muted);
+  border-radius: var(--radius);
+  background: var(--code-bg);
   font-family: var(--font-mono);
   font-size: 0.8125rem;
   line-height: 1.55;
@@ -294,7 +652,11 @@ html:root {
   margin: 0 0 0.9em;
   overflow-x: auto;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius);
+}
+.lf-prose .table-wrap:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
 }
 .lf-prose .table-wrap table {
   width: 100%;
@@ -344,12 +706,138 @@ html:root {
   font-size: 1.1em;
 }
 
+/* Between two screens with a mouse: the new one fades in. A browser gives no clicks to what a view transition moves, and
+   a mouse is quick. From one session to another only the words do: the bar in the head and the prompt box are where they
+   were (`data-kin`, ui/shell/AppShell.tsx). */
+@media (pointer: fine) {
+  [data-slot="screen"]:not([data-kin]),
+  [data-slot="screen"][data-kin] :is([data-slot="screen-header"] h1, [data-slot="chat-scroll"]) {
+    animation: lf-appear var(--motion-fast) var(--ease-out-soft);
+  }
+}
+
+/* The first screen comes in around the moon, which goes from the middle of the opening to its place in it (ui/opening.ts). */
+html[data-landing] {
+  & [data-slot="sidebar-wrapper"],
+  & [data-slot="bottom-tabs"],
+  & [data-slot="moon-head"],
+  & [data-slot="app-main"] [data-slot="screen-header"]:not(:has([data-slot="moon"])),
+  & [data-slot="page-scroll"] [data-slot="screen-header"] ~ *,
+  & [data-slot="auth-card"] > :not([data-slot="auth-header"]),
+  & [data-slot="auth-header"] > :not([data-slot="moon"]),
+  & .lf-line:not(.lf-room *) {
+    animation: lf-appear var(--motion-enter) linear;
+  }
+  /* A phone's tabs too: until they are there the list ends over them, and does not shine through. */
+  & [data-slot="app-shell"]:has([data-slot="bottom-tabs"]) [data-slot="page-scroll"] {
+    mask-image: linear-gradient(#000 calc(100% - var(--tabs-room)), transparent 0);
+  }
+}
+
+/* Between two screens on a touch screen (ui/motion.ts): only the screen itself is a picture that moves, and the tab bar
+   one that fades. The page around them (the sidebar, an open sheet) is no picture, so it goes on taking taps. */
+:root {
+  view-transition-name: none;
+}
+html[data-motion] [data-slot="app-main"] {
+  view-transition-name: screen;
+}
+html[data-motion] [data-slot="bottom-tabs"] {
+  view-transition-name: tabs;
+}
+::view-transition {
+  pointer-events: none;
+}
+/* The new screen has its own size at once: the old one is not stretched into it. */
+::view-transition-group(screen),
+::view-transition-group(tabs) {
+  animation: none;
+}
+::view-transition-old(screen),
+::view-transition-new(screen),
+::view-transition-old(tabs),
+::view-transition-new(tabs) {
+  mix-blend-mode: normal;
+}
+::view-transition-old(tabs):only-child,
+::view-transition-old(screen) {
+  animation: lf-leave var(--motion-fast) var(--ease-out-soft) both;
+}
+::view-transition-new(tabs):only-child,
+::view-transition-new(screen) {
+  animation: lf-appear var(--motion-fast) var(--ease-out-soft) both;
+}
+/* From one place to another the tabs stay: two halves of a pill would let the list shine through that goes on behind it. */
+::view-transition-old(tabs):not(:only-child) {
+  display: none;
+}
+::view-transition-new(tabs):not(:only-child) {
+  animation: none;
+}
+/* What is the same on both stays as it is while the rest changes: the two pictures add up to one. */
+html[data-motion="fade"]::view-transition-old(screen),
+html[data-motion="fade"]::view-transition-new(screen) {
+  mix-blend-mode: plus-lighter;
+  animation-timing-function: linear;
+}
+html[data-motion="forward"]::view-transition-old(screen) {
+  animation: lf-leave-left var(--motion-enter) var(--ease-out-soft) both;
+}
+html[data-motion="forward"]::view-transition-new(screen) {
+  animation: lf-come-from-right var(--motion-enter) var(--ease-out-soft) both;
+}
+html[data-motion="back"]::view-transition-old(screen) {
+  animation: lf-leave-right var(--motion-back) var(--ease-out-soft) both;
+}
+html[data-motion="back"]::view-transition-new(screen) {
+  animation: lf-come-from-left var(--motion-back) var(--ease-out-soft) both;
+}
+@keyframes lf-leave {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes lf-come-from-right {
+  from {
+    opacity: 0;
+    translate: 24px 0;
+  }
+}
+@keyframes lf-leave-left {
+  to {
+    opacity: 0;
+    translate: -24px 0;
+  }
+}
+@keyframes lf-come-from-left {
+  from {
+    opacity: 0;
+    translate: -24px 0;
+  }
+}
+@keyframes lf-leave-right {
+  to {
+    opacity: 0;
+    translate: 24px 0;
+  }
+}
+
 /* Less motion when the system asks for it: the shell's transitions and the components' open and close animations end
-   at once, and a spinner stands still (styles.css); a busy button says so by its dimmed look and aria-busy. */
+   at once, and a spinner stands still (styles.css); a busy button says so by its dimmed look and aria-busy. The page
+   starts no view transition then (ui/motion.ts); one that began before the setting changed ends at once too.
+   An animation keeps a moment, as a part waits for its end before it goes. A transition has none: every property of
+   every element would take part in it, and a page that is uncovered would still be hidden when the focus comes back. */
 @media (prefers-reduced-motion: reduce) {
   :where([data-slot], [data-slot] *) {
     animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+  }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
   }
 }

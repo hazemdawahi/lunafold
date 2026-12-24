@@ -1,8 +1,8 @@
 import { D, isNeverSyncedIn, isProtectedIn, type Base, type Entry } from "../contract.ts";
-import { describeError, isApiError } from "../api/errors.ts";
+import { describeError } from "../api/errors.ts";
 import { withStepUp } from "../auth/stepUp.ts";
 import { caseInsensitiveOf } from "./pathRules.ts";
-import { pathProblem } from "./paths.ts";
+import { pathProblem, ruleText } from "./paths.ts";
 import {
   commit,
   conflictsOf,
@@ -11,6 +11,7 @@ import {
   prepareFile,
   putChange,
   recheckIfStale,
+  runPool,
   saveAsConflictCopy,
   splitCommits,
   TooLargeError,
@@ -39,6 +40,10 @@ export interface ItemState {
   totalBytes: number;
   /** Failure reason, or the conflict-copy path. */
   detail?: string;
+  /** It failed for what it is (its name, its size): sent again it fails the same way. */
+  never?: boolean;
+  /** The owner is asked about it, and it waits for the answer. */
+  asks?: boolean;
 }
 
 export interface UploadFlowDeps {
@@ -58,12 +63,14 @@ export interface UploadSummary {
   failed: number;
 }
 
+const TOO_LARGE = "It is larger than 5 GB, the most a browser can send.";
+
 /** Why a path cannot be uploaded from the page, or null; `caseInsensitive` is the space's flag. */
 export function uploadProblem(path: string, size: number, caseInsensitive: boolean): string | null {
   const rule = pathProblem(path);
-  if (rule) return `invalid name (${rule})`;
-  if (isNeverSyncedIn(path, caseInsensitive)) return "on the never-synced list";
-  if (size > D.maxFileBytes) return "larger than 5 GiB";
+  if (rule) return ruleText(rule, "path");
+  if (isNeverSyncedIn(path, caseInsensitive)) return "It never syncs: secrets stay on their own machine.";
+  if (size > D.maxFileBytes) return TOO_LARGE;
   return null;
 }
 
@@ -82,25 +89,32 @@ export async function uploadAll(ns: string, items: UploadItem[], deps: UploadFlo
 
   const caseInsensitive = await caseInsensitiveOf(ns);
   const ready: Pending[] = [];
-  for (let i = 0; i < items.length; i++) {
+  const sending = new Map<string, Promise<unknown>>();
+  const send = async (i: number) => {
     const it = items[i]!;
     const problem = uploadProblem(it.path, it.blob.size, caseInsensitive);
-    if (problem) {
-      set(i, { status: "failed", detail: problem });
-      continue;
-    }
+    if (problem) return set(i, { status: "failed", detail: problem, never: true });
     try {
       const prepared = await prepareFile(it.blob, it.path, {
         signal: deps.signal,
         missingQueryMax: deps.missingQueryMax,
+        sending,
         onProgress: (p) => set(i, { status: p.phase === "hashing" ? "hashing" : "uploading", doneBytes: p.doneBytes, totalBytes: p.totalBytes }),
       });
       ready.push({ index: i, prepared, base: it.base ?? { absent: true } });
     } catch (e) {
       if ((e as { name?: string }).name === "AbortError") throw e;
-      set(i, { status: "failed", detail: e instanceof TooLargeError ? "larger than 5 GiB" : describeError(e) });
+      set(i, e instanceof TooLargeError ? { status: "failed", detail: TOO_LARGE, never: true } : { status: "failed", detail: describeError(e) });
     }
-  }
+  };
+  // Files of one chunk go side by side, as many as the chunks of a large file do; the large ones follow one by one.
+  const all = items.map((_, i) => i);
+  const oneChunk = (i: number) => items[i]!.blob.size <= D.singleChunkMaxBytes;
+  await runPool(all.filter(oneChunk), D.uploadConcurrency, send);
+  for (const i of all.filter((n) => !oneChunk(n))) await send(i);
+  ready.sort((a, b) => a.index - b.index);
+  // Stopped while the last of them arrived: nothing is saved.
+  if (deps.signal?.aborted) throw new DOMException("Aborted", "AbortError");
 
   let protectedOk: boolean | null = null;
   const askProtected = async (paths: string[]) => {
@@ -131,14 +145,24 @@ async function commitBatch(
   askProtected: (paths: string[]) => Promise<boolean>,
   isProtected: (path: string) => boolean,
 ): Promise<void> {
+  /** What the owner says about these files, which wait for it. */
+  const asked = async <T>(files: readonly Pending[], question: () => Promise<T>): Promise<T> => {
+    for (const p of files) set(p.index, { asks: true });
+    try {
+      return await question();
+    } finally {
+      for (const p of files) set(p.index, { asks: false });
+    }
+  };
   let pending = batch;
-  const protectedPaths = pending.map((p) => p.prepared.path).filter((p) => isProtected(p));
+  const guarded = pending.filter((p) => isProtected(p.prepared.path));
   let allowProtected = false;
-  if (protectedPaths.length) {
-    if (!(await askProtected(protectedPaths))) {
-      for (const p of pending.filter((x) => isProtected(x.prepared.path))) set(p.index, { status: "skipped", detail: "protected path" });
-      pending = pending.filter((x) => !isProtected(x.prepared.path));
-    } else allowProtected = true;
+  if (guarded.length) {
+    allowProtected = await asked(guarded, () => askProtected(guarded.map((p) => p.prepared.path)));
+    if (!allowProtected) {
+      for (const p of guarded) set(p.index, { status: "skipped", detail: "protected path" });
+      pending = pending.filter((p) => !guarded.includes(p));
+    }
   }
   const opts = { message: "web upload", autoParents: true, allowProtected };
   const run = <T>(fn: () => Promise<T>) => (allowProtected ? withStepUp(fn, { reason: "Write to a protected path" }) : fn());
@@ -157,8 +181,7 @@ async function commitBatch(
     } catch (e) {
       const conflicts = conflictsOf(e);
       if (conflicts.length === 0) {
-        const detail = isApiError(e, "mass_delete_guard") ? "held for confirmation (see Status)" : describeError(e);
-        for (const p of pending) set(p.index, { status: "failed", detail });
+        for (const p of pending) set(p.index, { status: "failed", detail: describeError(e) });
         return;
       }
       const next: Pending[] = [];
@@ -173,7 +196,7 @@ async function commitBatch(
           set(p.index, { status: "done", detail: "already up to date" });
           continue;
         }
-        const choice = await deps.resolveConflict(p.prepared.path, c.current ?? null);
+        const choice = await asked([p], () => deps.resolveConflict(p.prepared.path, c.current ?? null));
         if (choice === "overwrite") next.push({ ...p, base: overwriteBase(c.current ?? null) });
         else if (choice === "skip") set(p.index, { status: "skipped", detail: "kept the existing file" });
         else {
@@ -188,5 +211,5 @@ async function commitBatch(
       pending = next;
     }
   }
-  for (const p of pending) set(p.index, { status: "failed", detail: "the file kept changing; try again" });
+  for (const p of pending) set(p.index, { status: "failed", detail: "It kept changing on another machine. Try again." });
 }

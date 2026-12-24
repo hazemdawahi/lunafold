@@ -13,8 +13,11 @@ import { completeStepUp, requestStepUp, StepUpCancelled, stepUpFresh, stepUpStat
 import { serverClock } from "../src/lib/clock.ts";
 import { app, leaveRequest, onViewerMessage, onViewerState } from "../src/state/app.ts";
 import { buildContent, initialValues, parseSchema } from "../src/state/elicitation.ts";
-import { promptBytes, promptPreview, promptProblem, textPrompt } from "../src/state/prompt.ts";
-import { applySessionsChanged, canRetry, errorText, mergeSessionsPage, needsOwner, PAUSED_TEXT, pausedText, sessionTitle, sortedSessions } from "../src/state/sessions.ts";
+import { forgetFirstWords, noteFirstWords } from "../src/state/firstWords.ts";
+import { nearLimit, promptBytes, promptPreview, textPrompt } from "../src/state/prompt.ts";
+import { applySessionsChanged, canRetry, mergeSessionsPage, needsOwner, sessionTitle, sortedSessions } from "../src/state/sessions.ts";
+import { sessionWords } from "../src/state/sessionWords.ts";
+import { errorWords, PAUSED_REASONS, pausedWords } from "../src/state/words.ts";
 import { answerPermission, needsApproveStepUp } from "../src/ui/sessions/PermissionCard.tsx";
 import { href, parseHash } from "../src/ui/router.ts";
 import { setFetch } from "../src/api/http.ts";
@@ -112,7 +115,7 @@ describe("step-up (auth.md §4.4)", () => {
     const p = answerPermission("s1", "per_01", allow, { where: "cloud" });
     await flush();
     expect(posted).toHaveLength(1);
-    expect(stepUpState.get().request?.reason).toBe("Allow this action on your laptop");
+    expect(stepUpState.get().request?.reason).toBe("Allow this action on your computer");
     completeStepUp(true);
     await p;
     expect(posted).toEqual([
@@ -257,7 +260,10 @@ describe("passkey errors", () => {
   it("maps WebAuthn failures to owner-facing outcomes", () => {
     expect(passkeyError(Object.assign(new Error("x"), { name: "NotAllowedError" }))).toBeInstanceOf(PasskeyCancelled);
     expect(passkeyError({ name: "InvalidStateError" }).message).toMatch(/already has a Lunafold passkey/);
-    expect(passkeyError({ name: "SecurityError" }).message).toMatch(/not allowed on this address/);
+    expect(passkeyError({ name: "SecurityError" }).message).toMatch(/do not work at this address\. Open your hub/);
+    // What else a browser says is for whoever wrote the page: the owner reads one sentence of ours.
+    const theirs = Object.assign(new Error("Resident credentials or empty 'allowCredentials' lists are not supported at this time."), { name: "NotSupportedError" });
+    expect(passkeyError(theirs)).toMatchObject({ message: "This browser could not use a passkey. Try again, or use another browser or device.", cause: theirs });
     expect(guessPasskeyName("Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X)")).toBe("iPhone");
     expect(guessPasskeyName("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)")).toBe("Mac");
     expect(guessPasskeyName("curl/8")).toBe("Passkey");
@@ -336,13 +342,16 @@ describe("elicitation forms (stream.md §10, files-api.md §10.8)", () => {
 });
 
 describe("prompts (files-api.md §10.6)", () => {
-  it("refuses empty prompts and prompts above promptMaxBytes of serialized content", () => {
-    expect(promptProblem("   \n")).toBe("Type a message first.");
-    expect(promptProblem("hello")).toBeNull();
+  // Send is off for an empty one, and for one past the limit: composer.test.tsx and newSession.test.tsx.
+  it("counts a prompt near promptMaxBytes of serialized content, and knows when it is over", () => {
+    expect(nearLimit("hello")).toBeNull();
     const overhead = promptBytes(textPrompt(""));
-    expect(promptProblem("a".repeat(D.promptMaxBytes - overhead))).toBeNull();
-    expect(promptProblem("a".repeat(D.promptMaxBytes - overhead + 1))).toMatch(/too long/);
+    expect(nearLimit("a".repeat(D.promptMaxBytes * 0.8 - overhead))).toBeNull();
+    expect(nearLimit("a".repeat(D.promptMaxBytes - overhead))).toEqual({ bytes: D.promptMaxBytes, over: false });
+    expect(nearLimit("a".repeat(D.promptMaxBytes - overhead + 1))).toEqual({ bytes: D.promptMaxBytes + 1, over: true });
     expect(promptBytes(textPrompt('"'))).toBe(overhead + 2); // JSON escaping counts
+    // So do the colours of a terminal's log: each of these letters is written as six.
+    expect(nearLimit("\u001b".repeat(Math.ceil(D.promptMaxBytes / 6)))?.over).toBe(true);
   });
 
   it("previews the first line of queued prompts", () => {
@@ -353,6 +362,8 @@ describe("prompts (files-api.md §10.6)", () => {
 
 describe("sessions list (stream.md §6)", () => {
   const running = runningSummary as unknown as SessionSummary;
+  /** Why a session waits and what helps, in one line. */
+  const why = (reason: string | null) => Object.values(pausedWords(reason)).join(" ");
 
   it("applies sessions.changed with removals", () => {
     const map = applySessionsChanged({ "7e1d2c3b-4a5f-4e6d-9c8b-7a6f5e4d3c2b": running }, sessionsChanged.sessions as unknown as SessionSummary[], sessionsChanged.removed);
@@ -386,29 +397,40 @@ describe("sessions list (stream.md §6)", () => {
   it("explains paused and error reasons and offers retry where it applies", () => {
     const paused = pausedSummary as unknown as SessionSummary;
     const errored = errorSummary as unknown as SessionSummary;
-    expect(pausedText(paused.pausedReason)).not.toMatch(/^Paused \(/);
-    expect(pausedText("brand_new_reason")).toBe("Paused (brand_new_reason)");
-    expect(errorText("resume_failed", "after 3 attempts")).toBe("Claude could not resume the session. after 3 attempts");
+    expect(why(paused.pausedReason)).not.toBe(why("brand_new_reason"));
+    // A reason of a newer hub gets a plain sentence, and its code is never on the screen.
+    expect(why("brand_new_reason")).toBe("This session waits.");
+    expect(errorWords("brand_new_reason")).toBe("This session stopped with an error.");
+    // The agent's or the hub's own words stand after it (sessionWords.ts `detail`).
+    const failed = sessionWords({ ...errored, errorReason: "resume_failed", errorMessage: "after 3 attempts" }, []);
+    expect([failed.line, failed.detail]).toEqual(["Claude could not resume the session.", "after 3 attempts"]);
     expect(canRetry(errored)).toBe(true);
     expect(canRetry(running)).toBe(false);
     expect(sessionTitle({ title: "  ", cwd: "app", sessionId: "x" })).toBe("Session in app");
     expect(sessionTitle({ title: null, cwd: "", sessionId: "0123456789" })).toBe("Session 01234567");
+    // One that this page has started has the first line of its message for a title, until the agent gives it its own.
+    noteFirstWords("x", "Fix the checkout test\nIt fails with a discount.");
+    expect(sessionTitle({ title: null, cwd: "app", sessionId: "x" })).toBe("Fix the checkout test");
+    expect(sessionTitle({ title: "The checkout test", cwd: "app", sessionId: "x" })).toBe("The checkout test");
+    forgetFirstWords();
+    expect(sessionTitle({ title: null, cwd: "app", sessionId: "x" })).toBe("Session in app");
   });
 
   it("install_failed names what the machine installs from npm and that a retry can help (machine.md §1.7)", () => {
     // The image holds no Claude Code: the machine installs it and the ACP adapter from npm, which can be down.
-    const text = errorText("install_failed", "neither Claude Code 2.1.400 nor the image's pinned 2.1.347 could be installed from npm");
-    expect(text).toMatch(/^The cloud machine could not install Claude Code or its ACP adapter from npm\. Retry/);
+    expect(errorWords("install_failed")).toMatch(/^The server could not install Claude Code or its ACP adapter from npm\. Retry/);
+    expect(errorWords("install_failed", "build-box")).toMatch(/^build-box could not install Claude Code/);
     expect(canRetry({ state: "error", pausedReason: null })).toBe(true);
   });
 
   it("offers Retry only for the paused reasons an owner retry clears (modes.md §3.3), and the text says so", () => {
     const retryable = ["machine_start_failed", "input_timeout", "agent_auth_failed", "space_too_large", "state_unavailable"];
-    for (const reason of Object.keys(PAUSED_TEXT)) {
-      const offered = canRetry({ state: "paused", pausedReason: reason as SessionSummary["pausedReason"] });
+    expect(PAUSED_REASONS).toHaveLength(12);
+    for (const reason of PAUSED_REASONS) {
+      const offered = canRetry({ state: "paused", pausedReason: reason });
       expect([reason, offered]).toEqual([reason, retryable.includes(reason)]);
       // The banner never tells the owner to retry where no Retry button is shown.
-      expect([reason, /retry/i.test(pausedText(reason))]).toEqual([reason, offered]);
+      expect([reason, /retry/i.test(why(reason))]).toEqual([reason, offered]);
     }
     expect(canRetry({ state: "paused", pausedReason: "open_in_stale_terminal" })).toBe(false);
     expect(canRetry({ state: "paused", pausedReason: "laptop_away" })).toBe(false);
@@ -446,7 +468,7 @@ describe("sessions snapshot marker (stream.md §6)", () => {
 });
 
 describe("requests that wait (stream.md §6, D-344)", () => {
-  const r = (requestId: string, pausedReason = "trust_needed") => ({ requestId, pausedReason }) as unknown as SessionRequest;
+  const r = (requestId: string) => ({ requestId, state: "pending", pausedReason: "trust_needed" }) as unknown as SessionRequest;
   const push = (requests?: SessionRequest[]) => onViewerMessage({ v: 1, type: "sessions.changed", ts: 1, sessions: [], removed: [], ...(requests ? { requests } : {}) });
   const state = () => [app.get().requests.map((x) => x.requestId), app.get().openRequest?.requestId ?? null];
   afterEach(() => app.set({ requests: [], openRequest: null }));
@@ -473,37 +495,36 @@ describe("requests that wait (stream.md §6, D-344)", () => {
     expect(state()).toEqual([["req_1"], "req_1"]);
   });
 
-  it("leaves one in the list whose reason the sheet had shown, and opens it for one that it had not", () => {
-    push([r("req_1", "agent_auth_missing")]);
-    leaveRequest("req_1", "agent_auth_missing");
-    expect(state()).toEqual([["req_1"], null]);
-    leaveRequest("req_1", "machine_offline");
-    expect(state()).toEqual([["req_1"], "req_1"]);
+  it("opens no sheet for one that failed, or waits for a sign-in: it is in the list, and its card on Home says why", () => {
+    for (const patch of [{ state: "failed", pausedReason: null }, { pausedReason: "agent_auth_missing" }] as const) {
+      const listed = { ...r("req_1"), ...patch } as SessionRequest;
+      leaveRequest("req_1");
+      push([listed]);
+      expect(state()).toEqual([["req_1"], null]);
+      leaveRequest("req_1");
+      expect(state()).toEqual([["req_1"], null]);
+      // Nor later: it was not kept for the next time.
+      push([r("req_1")]);
+      expect(state()).toEqual([["req_1"], null]);
+      push([]);
+    }
   });
 
-  it("leaves a request in the list once its sheet said for what it waits, and opens it for a reason not read yet", () => {
-    push([r("req_1", "laptop_away")]);
-    leaveRequest("req_1", "laptop_away");
-    expect(state()).toEqual([["req_1"], null]);
-    push([r("req_1")]);
-    leaveRequest("req_1", "laptop_away");
-    expect(state()).toEqual([["req_1"], "req_1"]);
-  });
-
-  it("brings back one left waiting for its device once it needs the owner, not before", () => {
-    push([r("req_1", "machine_offline")]);
-    leaveRequest("req_1", "machine_offline");
-    leaveRequest("req_2", "laptop_away"); // the sheet's own poll was faster than the list
-    push([r("req_1", "machine_offline"), r("req_2", "laptop_away")]);
+  it("brings back one left waiting for its machine once its folder asks, once and not before", () => {
+    const waits = (requestId: string, pausedReason: string) => ({ ...r(requestId), pausedReason }) as SessionRequest;
+    push([waits("req_1", "machine_offline")]);
+    leaveRequest("req_1");
+    leaveRequest("req_2"); // the sheet's own poll was faster than the list
+    push([waits("req_1", "machine_offline"), waits("req_2", "laptop_away")]);
     expect(state()).toEqual([["req_1", "req_2"], null]);
-    push([r("req_1", "agent_auth_missing"), r("req_2", "laptop_away")]);
+    push([r("req_1"), waits("req_2", "laptop_away")]);
     expect(state()).toEqual([["req_1", "req_2"], "req_1"]);
     app.set({ openRequest: null });
-    push([r("req_1", "agent_auth_missing"), { ...r("req_2"), state: "failed", pausedReason: null }]);
-    expect(state()).toEqual([["req_1", "req_2"], "req_2"]);
-    app.set({ openRequest: null });
-    push([r("req_1", "agent_auth_missing")]);
-    expect(state()).toEqual([["req_1"], null]);
+    // The other one failed: its card on Home says why, and nothing opens, then or later.
+    push([r("req_1"), { ...r("req_2"), state: "failed", pausedReason: null }]);
+    expect(state()).toEqual([["req_1", "req_2"], null]);
+    push([r("req_1"), r("req_2")]);
+    expect(state()).toEqual([["req_1", "req_2"], null]);
   });
 });
 

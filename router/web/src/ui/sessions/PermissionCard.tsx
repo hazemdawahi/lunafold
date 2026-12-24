@@ -1,117 +1,150 @@
-import { ShieldQuestion } from "lucide-react";
-import { D, type AcpPermissionOption, type PermissionRequestedData, type PermissionResolvedData, type SessionSummary } from "../../contract.ts";
-import { isApiError } from "../../api/errors.ts";
-import { sessionsApi } from "../../api/routes.ts";
-import { unlockName } from "../../auth/passkeys.ts";
-import { withStepUp } from "../../auth/stepUp.ts";
+import { useMemo } from "react";
+import { ShieldCheck, ShieldX } from "lucide-react";
+import { D, type AcpPermissionOption, type PermissionRequestedData, type PermissionResolvedData } from "../../contract.ts";
+import { stepUpFresh } from "../../auth/stepUp.ts";
+import { unlockName } from "../../auth/unlock.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
-import { yesStands } from "../../state/agentMode.ts";
-import { app, toast } from "../../state/app.ts";
-import { useStore } from "../../state/store.ts";
-import { ActionButton } from "../kit.tsx";
-import { RawJson, useDisplay } from "./content.tsx";
-import { buttonVariants } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { agentName } from "../../state/agents.ts";
+import { answerHere, answerPermission, noteGiven, useApproveStepUp, useGiven } from "../../state/answers.ts";
+import { askedOf, type AskedChange } from "../../state/asked.ts";
+import { answerWords } from "../../state/chatWords.ts";
+import { machineOf } from "../../state/machines.ts";
+import type { DiffPiece } from "../../state/steps.ts";
+import { answersOf, mainAnswer, ownTitle } from "../home/quick.ts";
+import { asksWords, mayWords } from "../home/words.ts";
+import { nextAsk, useFocusKept } from "../focus.ts";
+import { useSettled } from "../hooks.ts";
+import { AnswerButton, answerLook, Answers, ASK, AskWords } from "../shared/Ask.tsx";
+import { PlanText } from "../shared/PlanText.tsx";
+import { RequestWords, useRequest } from "../shared/RequestWords.tsx";
+import { UnlockButton } from "../shared/UnlockButton.tsx";
+import { Fields, useDisplay, usePathWords } from "./content.tsx";
+import { useHere } from "./context.ts";
+import { DiffView } from "./Diff.tsx";
 import { cn } from "@/lib/utils";
 
-// Permission requests come from the agent: tool name and raw input shown verbatim, options unchanged (auth.md §9,
-// stream.md §10). Allowing an action of a session on a laptop needs a recent step-up (auth.md §4.4), or the owner's yes to
-// the modes in which nothing asks: who allowed that has allowed this (D-378).
+// A request for a permission, in the conversation: the same panel as on Home, with the agent's request in words, nothing
+// of it left out, and the agent's own answers (auth.md §9, stream.md §10). A change to a file stands in it as the steps
+// show theirs, and a plan with its headings and lists, but without a link beside the answers. Allowing an action of a
+// session on a computer asks for the owner's unlock (auth.md §4.4). Once it is answered it is one quiet line, at once
+// under the finger. The answers themselves are in state/answers.ts.
 
-export function needsApproveStepUp(option: AcpPermissionOption, session: Pick<SessionSummary, "where"> | null): boolean {
-  return option.kind.startsWith("allow") && session?.where === "laptop" && !yesStands(app.get().status);
+export { answerPermission, needsApproveStepUp } from "../../state/answers.ts";
+
+/** So many lines of a long request show; it is opened first, and only then it can be allowed. */
+const LINES = 12;
+/** One or two lines more are shown at once: the button for them would take their place. */
+const MOST = LINES + 2;
+
+/** The two texts of a change, from its lines: the colours are found in them. */
+function pieceOf({ path, rows }: AskedChange): DiffPiece {
+  const side = (gone: "added" | "removed") => rows.flatMap((r) => (r.kind === gone ? [] : [r.text])).join("\n");
+  return { path, oldText: side("added"), newText: side("removed"), line: null };
 }
 
-export async function answerPermission(sessionId: string, requestId: string, option: AcpPermissionOption, session: Pick<SessionSummary, "where"> | null): Promise<void> {
-  const answer = () => sessionsApi.answerPermission(sessionId, requestId, option.optionId);
-  try {
-    // A laptop allow asks for the passkey first. Any other answer asks only when the router says so: the session may
-    // have moved to the laptop since this page last heard of it.
-    await withStepUp(answer, {
-      reason: "Allow this action on your laptop",
-      maxAgeMs: D.stepUpApproveMaxAgeMs,
-      precheck: needsApproveStepUp(option, session),
-    });
-  } catch (e) {
-    if (isApiError(e, "already_resolved")) {
-      toast("This request was already answered.");
-      return;
-    }
-    throw e;
-  }
-}
-
-function outcomeText(resolved: PermissionResolvedData, options: AcpPermissionOption[]): string {
-  const by = resolved.by === "terminal" ? " in the terminal" : resolved.by === "router" ? " (cancelled by Lunafold)" : "";
-  if (resolved.outcome.outcome === "cancelled") return `Cancelled${by}`;
-  const id = resolved.outcome.optionId;
-  const opt = options.find((o) => o.optionId === id);
-  return `${opt ? opt.name : id}${by}`;
-}
-
-/** The first allow is the main button; a reject never is. */
-function optionClass(o: AcpPermissionOption, firstAllow: AcpPermissionOption | undefined): string {
-  const size = "min-h-11 flex-1 rounded-xl px-4 text-[15px] font-semibold sm:min-h-10 sm:flex-none sm:text-sm";
-  if (o === firstAllow) return cn(buttonVariants({ variant: "default" }), size, "shadow-[0_8px_24px_-8px_rgb(107_75_216/0.7)]");
-  if (o.kind.startsWith("allow")) return cn(buttonVariants({ variant: "outline" }), size);
-  return cn(buttonVariants({ variant: "outline" }), size, "border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive dark:border-destructive/50");
-}
-
-export function PermissionCard({
-  sessionId,
-  session,
-  requested,
-  resolved,
-}: {
-  sessionId: string;
-  session: SessionSummary | null;
-  requested: PermissionRequestedData;
-  resolved: PermissionResolvedData | null;
-}) {
-  const show = useDisplay();
-  const yes = useStore(app, (s) => yesStands(s.status));
-  const tc = requested.toolCall ?? { toolCallId: "" };
-  const title = typeof tc.title === "string" && tc.title ? tc.title : "Tool";
-  const options = Array.isArray(requested.options) ? requested.options : [];
-  const firstAllow = options.find((o) => o.kind.startsWith("allow"));
+function AskedDiff({ change, max }: { change: AskedChange; max: number }) {
+  const words = usePathWords();
+  const piece = useMemo(() => pieceOf(change), [change]);
+  const asked = useMemo(() => ({ rows: change.rows, max }), [change, max]);
   return (
-    <section data-slot="permission-card" aria-label="Permission request" className="min-w-0">
-      <Card
-        className={cn(
-          "min-w-0 gap-2.5 rounded-2xl p-3.5 sm:p-4",
-          resolved ? "bg-card/60 shadow-none" : "border-brand-violet/45 bg-brand-violet/[0.07] shadow-[0_18px_50px_-24px_rgb(107_75_216/0.55)] dark:border-brand-lilac/40 dark:bg-brand-violet/[0.14]",
-        )}
-      >
-        {/* On the violet wash of an open card the gold of the light theme needs the darker amber to read. */}
-        <div className={cn("flex items-center gap-1.5 text-xs font-semibold tracking-[0.1em] uppercase", resolved ? "text-muted-foreground" : "text-amber-800 dark:text-brand-gold")}>
-          <ShieldQuestion aria-hidden="true" className="size-4" />
-          {resolved ? "Permission" : "Permission needed"}
-        </div>
-        <div className="text-[15px] leading-snug font-semibold">
-          <RemoteText text={show(title)} />
-          {tc.kind ? <span className="text-[13px] font-normal text-muted-foreground"> · {String(tc.kind)}</span> : null}
-        </div>
-        {/* A box of its own on the card's violet wash, so that the input reads as the command it is. */}
-        {tc.rawInput !== undefined ? <RawJson value={tc.rawInput} className="border bg-card dark:border-input" /> : null}
-        {resolved ? (
-          <div className="text-[13px] text-muted-foreground">
-            Answer: <RemoteText text={outcomeText(resolved, options)} />
+    <div data-slot="request-change" className="mt-3">
+      <DiffView piece={piece} words={words(change.path)} asked={asked} />
+    </div>
+  );
+}
+
+function Open({ requested }: { requested: PermissionRequestedData }) {
+  const { sessionId, session, machines } = useHere();
+  const show = useDisplay();
+  const call = useMemo(() => requested.toolCall ?? { toolCallId: "" }, [requested.toolCall]);
+  const shown = useRequest(call, MOST);
+  const { asked, folded } = shown;
+  const settled = useSettled();
+  const own = ownTitle(call);
+  const options = Array.isArray(requested.options) ? requested.options : [];
+  const main = mainAnswer(options);
+  const needsUnlock = useApproveStepUp(session);
+  const asksUnlock = options.some(needsUnlock) && !stepUpFresh(D.stepUpApproveMaxAgeMs);
+  const { requestId } = requested;
+  const answerOf = (o: AcpPermissionOption) => ({ requestId, outcome: { outcome: "selected" as const, optionId: o.optionId } });
+  const send = (o: AcpPermissionOption) => answerPermission(sessionId, requestId, o, session);
+  const drawn = asked.change !== null || asked.plan !== null;
+  return (
+    <div data-slot="card" data-asks="" className={cn(ASK, "rounded-(--radius-panel) p-5")}>
+      <AskWords quiet={asksWords(agentName(session?.agent), asked.kind)} title={<RemoteText text={mayWords(asked.kind, session ? (machineOf(session, machines)?.name ?? null) : null)} />}>
+        {own ? <RemoteText className="mt-1.5 block type-quiet [overflow-wrap:anywhere]" text={show(own)} /> : null}
+        {asked.change ? <AskedDiff change={asked.change} max={folded ? LINES : Infinity} /> : null}
+        {asked.plan !== null ? (
+          <div data-folded={folded || undefined} className="asked-plan">
+            <PlanText text={show(asked.plan)} className="type-row" />
           </div>
-        ) : (
-          <>
-            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-              {options.map((o) => (
-                <ActionButton key={o.optionId} className={optionClass(o, firstAllow)} onClick={() => answerPermission(sessionId, requested.requestId, o, session)}>
+        ) : null}
+        {drawn ? null : <RequestWords request={shown} className="mt-3" />}
+        {drawn && !folded && asked.rest.length > 0 ? (
+          <div className="mt-3">
+            <Fields list={asked.rest} slot="request-rest" />
+          </div>
+        ) : null}
+        {asksUnlock && !folded ? <p className="mt-2.5 type-label text-muted-foreground">Allowing asks for {unlockName()}.</p> : null}
+      </AskWords>
+      <Answers className={cn("mt-4", !settled && "pointer-events-none")}>
+        {/* No answer that allows stands beside words that are folded away (auth.md §9). */}
+        {folded ? (
+          <AnswerButton look="main" onClick={shown.showAll}>
+            {shown.showWords}
+          </AnswerButton>
+        ) : null}
+        {answersOf(options)
+          .filter((o) => !folded || !o.kind.startsWith("allow"))
+          .map((o) => {
+            const look = o === main ? "main" : "soft";
+            if (!needsUnlock(o)) {
+              return (
+                <AnswerButton key={o.optionId} look={look} onClick={() => answerHere(sessionId, answerOf(o), () => send(o))}>
                   <RemoteText text={o.name} />
-                </ActionButton>
-              ))}
-            </div>
-            {session?.where === "laptop" && options.some((o) => o.kind.startsWith("allow")) ? (
-              <div className="text-[13px] text-muted-foreground">Allowing runs it on your laptop{yes ? "" : ` and asks for ${unlockName()}`}.</div>
-            ) : null}
-          </>
-        )}
-      </Card>
+                </AnswerButton>
+              );
+            }
+            const { className, ...rest } = answerLook(look);
+            // The line over the answers names the unlock: the button needs no key of its own.
+            return (
+              <UnlockButton key={o.optionId} {...rest} className={cn(className, "[&>svg]:hidden")} reason="Allow this action on your computer" maxAgeMs={D.stepUpApproveMaxAgeMs} run={() => send(o).then(() => noteGiven(sessionId, answerOf(o)))}>
+                <RemoteText text={o.name} />
+              </UnlockButton>
+            );
+          })}
+      </Answers>
+    </div>
+  );
+}
+
+export function PermissionCard({ requested, resolved }: { requested: PermissionRequestedData; resolved: PermissionResolvedData | null }) {
+  const { session } = useHere();
+  const given = useGiven<PermissionResolvedData>(requested.requestId);
+  const card = useFocusKept<HTMLElement>(nextAsk);
+  const said = resolved ?? given;
+  const options = Array.isArray(requested.options) ? requested.options : [];
+  const chosen = said?.outcome.outcome === "selected" ? options.find((o) => said.outcome.outcome === "selected" && o.optionId === said.outcome.optionId) : undefined;
+  const Icon = chosen?.kind.startsWith("allow") ? ShieldCheck : ShieldX;
+  return (
+    <section ref={card} tabIndex={-1} data-slot="permission-card" aria-label="Permission request" className="min-w-0 outline-hidden">
+      {said ? (
+        <div className="line">
+          <Icon aria-hidden="true" strokeWidth={1.8} />
+          <p className="min-w-0 [overflow-wrap:anywhere]">
+            {asksWords(agentName(session?.agent), askedOf(requested.toolCall).kind)}. Answer:{" "}
+            <b>
+              <RemoteText text={answerWords(said, options)} />
+            </b>
+          </p>
+        </div>
+      ) : null}
+      {/* It opens again as it was when the hub does not take the answer. */}
+      {resolved ? null : (
+        <div hidden={given !== null}>
+          <Open requested={requested} />
+        </div>
+      )}
     </section>
   );
 }

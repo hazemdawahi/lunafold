@@ -1,0 +1,1279 @@
+/* A session (SessionScreen.tsx): its head, the conversation, and the dock with the prompt box. One column of 760 px. It
+   lays itself out by its own width, beside the sidebar and an open file. Only transform and opacity move. */
+
+@reference "../../index.css";
+
+.session {
+  --side: 20px;
+  --dock-side: 16px;
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  /* "page" is the name the shared parts know a screen by. */
+  container: session page / inline-size;
+  color: var(--foreground);
+}
+
+/* ------------------------------------------------------------------------------------------------------- the head */
+
+/* Narrow: back, the title, the menu, and the bar under them. Wide: the title at the left edge of the column. The arrow and
+   the dots stand where every other page has them (shell/ScreenHeader.tsx). */
+.session-head {
+  position: relative;
+  z-index: 3;
+  display: grid;
+  flex: none;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  padding: calc(env(safe-area-inset-top) + 8px) calc(var(--edge-right) + 10px) 0 calc(var(--edge-left) + 10px);
+}
+.session-head > [data-slot="back-link"] {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border-radius: 50%;
+}
+.session-menu {
+  grid-column: 3;
+  justify-self: center;
+}
+.session-name {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  min-height: 42px;
+  align-content: center;
+  text-align: center;
+}
+.session-name h1 {
+  overflow: hidden;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.5rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  outline: none;
+}
+.session-name p {
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+}
+.session-name a {
+  position: relative;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+  border-radius: 4px;
+  outline: none;
+}
+/* A small word, and 44 px for a thumb: over the title, which takes no tap, and down to the bar. */
+.session-name a::after {
+  position: absolute;
+  inset: -17px -14px -9px;
+  content: "";
+}
+.session-name a > .remote {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-name a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.session-name a:focus-visible {
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.session-bar-place {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin: 8px 6px 0;
+}
+
+@container session (width < 40rem) {
+  /* What an agent and its model take, until they are known. */
+  .session-bar-place [aria-busy]:first-child [data-slot="skeleton"] {
+    width: 7.5rem;
+  }
+  /* While the keyboard of a phone is up the room is for the words: the bar comes back when it goes. */
+  html[data-keyboard="open"] .session-bar-place {
+    display: none;
+  }
+}
+
+/* -------------------------------------------------------------------------------------------- the conversation */
+
+.chat-room {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+/* What scrolls fades out under the head and over the dock. */
+.chat-scroll {
+  position: absolute;
+  inset: 0;
+  overflow: hidden auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  outline: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+  -webkit-mask-image: linear-gradient(transparent, #000 22px, #000 calc(100% - 22px), transparent);
+  mask-image: linear-gradient(transparent, #000 22px, #000 calc(100% - 22px), transparent);
+}
+@media (pointer: coarse) {
+  .chat-scroll {
+    scrollbar-width: none;
+  }
+}
+/* The keyboard is in the conversation: the ring is the room's, as the words fade out at the edges of their own. */
+.chat-room:has(> .chat-scroll:focus-visible)::after {
+  position: absolute;
+  z-index: 1;
+  inset: 4px;
+  border-radius: 1rem;
+  box-shadow: inset 0 0 0 3px var(--ring);
+  content: "";
+  pointer-events: none;
+}
+.chat-column {
+  width: min(760px, 100% - 2 * var(--side) - var(--edge-left) - var(--edge-right));
+  margin-inline: auto;
+  padding: 18px 0 14px;
+}
+/* A passage is a message with what was done for it. 12 px to its sides keep a focus ring whole: what is out of sight is
+   not drawn, and that cuts at the passage's edge. */
+.passage {
+  margin-inline: -12px;
+  padding: 8px 12px;
+}
+.passage[data-calm] {
+  content-visibility: auto;
+}
+.item + .item {
+  margin-top: 16px;
+}
+/* A quiet line has the air of a line already: it is as high as a finger. */
+.item + .item:has(> .steps:first-child) {
+  margin-top: 6px;
+}
+.item:has(> .steps:last-child) + .item:has(> .steps:first-child) {
+  margin-top: 0;
+}
+.passage:has(> .item:last-child > .steps:last-child) {
+  padding-bottom: 0;
+}
+.item > .picture + .picture,
+.item > .steps + .picture {
+  margin-top: 10px;
+}
+/* What a reply, a card or a line does as it comes. */
+.comes {
+  animation: session-comes var(--motion-enter) var(--ease-out-soft) backwards;
+}
+@keyframes session-comes {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* The words of the agent. */
+.said {
+  min-width: 0;
+  font-size: var(--type-read, 1.0625rem);
+  line-height: var(--type-read-line, 1.6875rem);
+}
+.said .md > p,
+.said .md > ul,
+.said .md > ol {
+  max-width: 43em;
+}
+/* No line ends in a lone word. One that was written under your eyes stays as it was written: no word of it moves once
+   more because the reply has ended. */
+.said .md p {
+  text-wrap: pretty;
+}
+.said[data-written] .md p {
+  text-wrap: wrap;
+}
+.said > * + * {
+  margin-top: 0.75em;
+}
+.md-picture {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  border-radius: 1rem;
+}
+
+/* Your own words. */
+.you {
+  display: flex;
+  width: fit-content;
+  max-width: 86%;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  margin-left: auto;
+  font-size: var(--type-read, 1.0625rem);
+  line-height: var(--type-read-line, 1.6875rem);
+}
+.you-words {
+  max-width: 100%;
+  padding: 10px 16px 11px;
+  overflow-wrap: anywhere;
+  border-radius: 20px 20px 6px 20px;
+  background: var(--bubble);
+  white-space: pre-wrap;
+}
+.you-files {
+  display: flex;
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+/* A picture of yours ends where your words end, and a file or your words come right after it: the room that a wide one
+   leaves in its frame is over it. */
+.you > .picture {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+}
+/* The photos and files of a prompt go to the hub: a gold line under it, which takes no room. */
+.you {
+  position: relative;
+}
+.you > .you-going {
+  position: absolute;
+  right: 6px;
+  bottom: -7px;
+  width: min(9rem, 60%);
+}
+.you-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  margin-top: 6px;
+  color: var(--muted-foreground);
+  font-size: var(--type-quiet, 0.90625rem);
+  line-height: 1.25rem;
+  text-align: right;
+}
+.you-state > p {
+  flex: 1 0 100%;
+}
+.you-state > .queue-word:last-child {
+  margin-right: -12px;
+}
+
+/* A quiet line between the messages: a move, a stopped reply, what was answered. */
+.line {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--muted-foreground);
+  font-size: var(--type-quiet, 0.90625rem);
+  line-height: 1.25rem;
+}
+.line > svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  margin-top: 1px;
+}
+.line b {
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+/* -------------------------------------------------------------------------------------------------- what it did */
+
+.steps > summary {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 44px;
+  align-items: center;
+  gap: 10px;
+  padding-right: 6px;
+  border-radius: 12px;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  font-size: var(--type-quiet, 0.90625rem);
+  font-weight: 500;
+  line-height: 1.25rem;
+  list-style: none;
+  outline: none;
+  transition: color var(--motion-fast) linear;
+}
+.steps > summary::-webkit-details-marker {
+  display: none;
+}
+.steps > summary:hover {
+  color: var(--foreground);
+}
+.steps > summary:focus-visible {
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.steps > summary > svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.steps > summary > .chevron {
+  width: 16px;
+  height: 16px;
+  margin-left: -5px;
+  transition: transform var(--motion-base) var(--ease-out-soft);
+}
+.steps[open] > summary > .chevron {
+  transform: rotate(90deg);
+}
+.step-words {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.step-words code {
+  margin-left: 0.2em;
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+/* An address in a question: read as an address, and its host stands out, whatever else it says (contracts/auth.md §9). */
+.session [data-slot="question-text"] .mono {
+  font-size: 0.8em;
+  font-weight: 400;
+}
+.session [data-slot="question-text"] .host {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0 4px;
+  background: var(--ask-deep, var(--muted));
+  font-weight: 700;
+}
+.step-more {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.step-more ins {
+  color: var(--added);
+  text-decoration: none;
+}
+.step-more del {
+  color: var(--removed);
+  text-decoration: none;
+}
+.steps [data-running] {
+  animation: session-breathes 1.8s ease-in-out infinite;
+}
+@keyframes session-breathes {
+  50% {
+    opacity: 0.45;
+  }
+}
+/* The opened part begins under the words, beside a thin line that goes down from the sign. */
+.steps-body {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 12px;
+  padding: 2px 0 14px;
+}
+.steps-body.several {
+  gap: 0;
+  margin-left: 8px;
+  padding: 0 0 8px 18px;
+  border-left: 1px solid var(--border);
+}
+.steps-body.several .steps-body {
+  padding-bottom: 12px;
+}
+/* What the agent says of its own command, over it. */
+.step-about {
+  color: var(--muted-foreground);
+  font-size: var(--type-quiet, 0.90625rem);
+  line-height: 1.25rem;
+  overflow-wrap: anywhere;
+}
+.step-files {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.375rem;
+}
+/* A long path gives up its folders and keeps the file's own name. */
+:is(.step-files, .diff-name) > [data-path] {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+}
+.file-folder {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-own {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--foreground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.step-files a,
+.diff-name a {
+  border-radius: 4px;
+  outline: none;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 3px;
+}
+.step-files a:hover,
+.diff-name a:hover {
+  text-decoration-color: currentColor;
+}
+.step-files a:focus-visible,
+.diff-name a:focus-visible {
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.step-text {
+  position: relative;
+  min-width: 0;
+  border-radius: 1rem;
+  background: var(--code-bg);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.step-text pre {
+  max-height: 26rem;
+  padding: 11px 52px 12px 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: inherit;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.375rem;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  white-space: pre-wrap;
+  outline: none;
+}
+.step-text pre:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ring);
+}
+.step-text[data-quiet] pre {
+  color: var(--muted-foreground);
+}
+.step-text .copy-button {
+  position: absolute;
+  top: 6px;
+  right: 7px;
+}
+/* A command and its answer share the frame; a thin line sets them apart. */
+.command-line,
+.command-output {
+  position: relative;
+  min-width: 0;
+}
+.command-line pre {
+  max-height: 18rem;
+  padding-left: calc(16px + 2ch);
+  text-indent: -2ch;
+}
+.command-line pre::before {
+  color: var(--muted-foreground);
+  content: "$ ";
+}
+.command-output {
+  border-top: 1px solid var(--border);
+  color: var(--muted-foreground);
+}
+.command-output .more-button {
+  margin: 7px 0 0 4px;
+}
+.command-exit {
+  padding: 0 16px 11px;
+  color: var(--destructive);
+  font-size: 0.8125rem;
+  line-height: 1.375rem;
+}
+.command-line + .command-exit {
+  margin-top: -4px;
+}
+.command-output .more-button + pre {
+  padding-top: 3px;
+}
+.step-fields {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 14px;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+.step-fields dt {
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+}
+.step-fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.more-button {
+  position: relative;
+  align-self: flex-start;
+  min-height: 32px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  outline: none;
+  transition: background-color var(--motion-fast) linear;
+}
+.more-button::after {
+  position: absolute;
+  inset: -6px 0;
+  content: "";
+}
+.more-button:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.more-button:focus-visible {
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.step-text + .more-button {
+  margin-top: -6px;
+}
+
+/* A change to a file: as wide as the column, lines that wrap, and the words that went are marked. */
+.diff {
+  overflow: hidden;
+  border-radius: 1rem;
+  background: var(--code-bg);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.diff-name {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px 7px 14px;
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.375rem;
+}
+.diff-name > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.diff-name > .copy-button {
+  margin: -5px -9px -5px 0;
+}
+/* All of a file that is long scrolls in its frame: the conversation goes on under it. */
+.diff-rows[data-all] {
+  max-height: 30rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  outline: none;
+}
+.diff-rows[data-all]:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ring);
+}
+.diff-sums {
+  display: flex;
+  flex: none;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.diff ins {
+  color: var(--added);
+  text-decoration: none;
+}
+.diff del {
+  color: var(--removed);
+  text-decoration: none;
+}
+.diff-rows {
+  padding-bottom: 11px;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-variant-ligatures: none;
+  line-height: 1.375rem;
+  tab-size: 4;
+}
+.diff-row {
+  display: grid;
+  grid-template-columns: var(--numbers, 24px) minmax(0, 1fr);
+  gap: 12px;
+  padding: 0 12px 0 8px;
+}
+/* A number, a sign and the line; a change whose lines have no number has the sign alone. */
+.diff-rows[data-numbered] > .diff-row {
+  grid-template-columns: var(--numbers) 1ch minmax(0, 1fr);
+  gap: 8px;
+}
+.diff-row > :is(i, b) {
+  color: var(--muted-foreground);
+  font-style: normal;
+  font-weight: inherit;
+  text-align: right;
+  user-select: none;
+}
+.diff-row :is(ins, del) {
+  color: inherit;
+}
+.diff-row > code {
+  font: inherit;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.diff-row[data-kind="added"] {
+  background: var(--added-bg);
+}
+.diff-row[data-kind="added"] > :is(i, b) {
+  color: var(--added);
+}
+.diff-row[data-kind="removed"] {
+  background: var(--removed-bg);
+}
+.diff-row[data-kind="removed"] > :is(i, b) {
+  color: var(--removed);
+}
+.diff-row mark {
+  border-radius: 4px;
+  background: var(--removed-mark);
+  color: inherit;
+}
+.diff-gap {
+  padding: 3px 12px 3px 44px;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  user-select: none;
+}
+/* The plan that ends Plan mode, on the panel that asks. */
+.asked-plan {
+  margin-top: 12px;
+  padding: 14px 16px;
+  border-radius: 1rem;
+  background: var(--ask-deep);
+}
+.asked-plan[data-folded] {
+  max-height: 19rem;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 56px), transparent);
+  mask-image: linear-gradient(#000 calc(100% - 56px), transparent);
+}
+
+/* In a request it stands on the panel that asks, and its path is never cut. */
+.diff[data-asked] {
+  background: var(--ask-deep);
+  box-shadow: none;
+}
+.diff[data-asked] [data-path] {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.diff[data-asked] :is(.diff-name > :first-child, .file-folder, .file-own) {
+  overflow: visible;
+  white-space: normal;
+}
+
+/* ------------------------------------------------------------------------------------------------------ pictures */
+
+.picture {
+  /* As high as one picture stands, however tall it is: the picture in it is held to the same height. */
+  --picture: 230px;
+  position: relative;
+  display: block;
+  width: 100%;
+  height: var(--picture);
+  text-align: left;
+}
+.picture-button {
+  display: block;
+  max-width: 100%;
+  border-radius: 1rem;
+  outline: none;
+  transition: scale var(--motion-fast) var(--ease-out-soft);
+}
+.picture-button:active {
+  scale: 0.985;
+}
+.picture-button:focus-visible {
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.picture-button img {
+  display: block;
+  max-width: 100%;
+  border-radius: 1rem;
+  background: var(--code-bg);
+  object-fit: cover;
+  object-position: top;
+}
+.picture-tile {
+  position: relative;
+  display: block;
+  width: 116px;
+  height: 116px;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--bone);
+}
+.picture-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* -------------------------------------------------------------------------------------------------------- the dock */
+
+.dock {
+  position: relative;
+  z-index: 2;
+  width: min(760px, 100% - 2 * var(--dock-side) - var(--edge-left) - var(--edge-right));
+  flex: none;
+  margin-inline: auto;
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+  transition: opacity var(--motion-fast) linear;
+}
+.dock[data-unknown] {
+  opacity: 0;
+  pointer-events: none;
+}
+/* The box: a dense card with a thin edge, one object. What goes on is its first line, what waits comes under that, and
+   then your words. Its ground is a layer of its own: when a line comes or goes, that alone grows or shrinks, from its
+   foot, and nothing in the box is laid out anew for it (Composer.tsx). */
+.box {
+  position: relative;
+  z-index: 0;
+}
+.box-ground {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: var(--radius-panel);
+  background: var(--card);
+  box-shadow: var(--edge), var(--lift);
+  transform-origin: 50% 100%;
+}
+.box-ground::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1.5px var(--ring);
+  content: "";
+  opacity: 0;
+  transition: opacity var(--motion-fast) linear;
+}
+.box:has(textarea:focus) > .box-ground::after {
+  opacity: 1;
+}
+
+/* What the agent does now, and the gold line that divides it from your words. */
+.box-state {
+  position: relative;
+  display: flex;
+  height: 50px;
+  align-items: baseline;
+  gap: 10px;
+  padding: 14px 18px 0;
+  color: var(--muted-foreground);
+  font-size: var(--type-quiet, 0.90625rem);
+  line-height: 1.25rem;
+  animation: session-fades var(--motion-enter) 60ms linear backwards;
+}
+.box-state[data-quiet] {
+  height: 0;
+  padding: 0;
+  overflow: hidden;
+  /* The next line of it fades in anew, once the words over the box have made room. */
+  animation: none;
+}
+/* The answer waits in a terminal: which one is what there is to read, so the sentence stands whole, on two lines on a phone. */
+.box-state:has([data-kind="waiting_in_terminal"]) {
+  height: auto;
+  min-height: 50px;
+  padding-bottom: 14px;
+}
+.state-line {
+  display: flex;
+  min-width: 0;
+}
+.state-words {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--foreground);
+  font-size: var(--type-row, 1rem);
+  font-weight: 600;
+  line-height: 1.375rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Violet is what waits for you. */
+:is([data-kind="waiting"], [data-kind="waiting_in_terminal"]) .state-words {
+  color: var(--brand-text);
+}
+[data-kind="waiting_in_terminal"] .state-words {
+  white-space: normal;
+}
+.state-time,
+.state-place,
+.state-steps {
+  flex: none;
+  max-width: 11rem;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.state-place {
+  flex: 0 1 auto;
+  min-width: 3rem;
+}
+.state-steps {
+  margin-left: auto;
+}
+.state-gold {
+  right: 18px;
+  bottom: 0;
+  left: 18px;
+  animation: session-fades var(--motion-enter) linear;
+}
+.box textarea {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  max-height: min(40dvh, calc(var(--app-height, 100dvh) * 0.42));
+  padding: 16px 18px 4px;
+  overflow-y: auto;
+  background: none;
+  caret-color: var(--ring);
+  font-size: var(--type-read, 1.0625rem);
+  line-height: 1.75rem;
+  outline: none;
+  resize: none;
+  scrollbar-width: none;
+}
+.box textarea::placeholder {
+  color: var(--muted-foreground);
+  opacity: 1;
+}
+.box-foot {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px 6px 4px;
+}
+.foot-end {
+  display: grid;
+  flex: none;
+  grid-template-columns: 44px;
+  margin-left: auto;
+}
+.foot-end > * {
+  grid-area: 1 / 1;
+}
+.send-button,
+.stop-button {
+  position: relative;
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  margin: 2px;
+  border-radius: 50%;
+  outline: none;
+  transition:
+    opacity var(--motion-base) linear,
+    translate var(--motion-base) var(--ease-out-soft),
+    scale var(--motion-fast) var(--ease-out-soft),
+    background-color var(--motion-fast) linear;
+}
+.send-button::after,
+.stop-button::after {
+  position: absolute;
+  inset: -2px;
+  content: "";
+}
+.send-button {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.send-button:hover {
+  background: var(--primary-hover);
+}
+/* A tap on it is one on its place (Composer.tsx): the words keep the focus. */
+.send-button:disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+.stop-button {
+  z-index: 1;
+  background: color-mix(in srgb, var(--foreground) 13%, var(--card));
+  color: var(--foreground);
+}
+.stop-button:hover {
+  background: color-mix(in srgb, var(--foreground) 19%, var(--card));
+}
+:is(.send-button, .stop-button):active:not(:disabled) {
+  scale: 0.92;
+}
+:is(.send-button, .stop-button):focus-visible {
+  box-shadow: 0 0 0 3px var(--ring);
+}
+/* While a reply runs and nothing is typed, Stop stands over Send; with words in the box it goes aside for it, and what
+   is beside it makes room on a narrow phone. */
+.foot-end[data-stop="aside"] {
+  padding-left: 46px;
+}
+.foot-end[data-stop="over"] > .send-button {
+  opacity: 0;
+}
+.foot-end[data-stop="aside"] > .stop-button {
+  translate: -46px 0;
+}
+/* The mode is a word with its mark, without a frame, whatever file draws it (ModePicker.tsx, StartingView.tsx). */
+.mode-place {
+  display: flex;
+  min-width: 0;
+  color: var(--muted-foreground);
+}
+.mode-place > :is([data-slot="mode-picker"], [data-slot="mode-label"]) {
+  height: 44px;
+  padding: 0 10px;
+  font-size: var(--type-quiet, 0.90625rem);
+}
+.mode-place > [data-slot="mode-label"] {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  border-radius: 999px;
+  font-weight: 500;
+}
+/* The mark and the word are one line, and the word is what gives way. */
+.mode-words {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+}
+.mode-words > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.mode-words > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Gold where nothing asks (D-374): Bypass permissions, and no other mode. */
+.mode-place > [data-tone="gold"] {
+  background: color-mix(in srgb, var(--gold) 26%, transparent);
+  color: var(--changed);
+  font-weight: 600;
+}
+.mode-place > button[data-tone="gold"]:is(:hover, [aria-expanded="true"]) {
+  background: color-mix(in srgb, var(--gold) 38%, transparent);
+}
+
+/* How full the agent's mind is: the ring, and its number where there is room. */
+.foot-button.context-button {
+  display: flex;
+  width: auto;
+  min-width: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: 999px;
+  color: var(--muted-foreground);
+  font-size: var(--type-quiet, 0.90625rem);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+/* Why it does not go on, and the one button that helps. */
+.box-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin: 0 18px;
+  padding: 15px 0 14px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: var(--type-quiet, 0.90625rem);
+  line-height: 1.3125rem;
+}
+.box-note {
+  margin: 0 18px;
+  padding: 13px 0 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: var(--type-quiet, 0.90625rem);
+  line-height: 1.3125rem;
+  text-wrap: pretty;
+}
+
+/* What waits over your words: prompts for later, photos and files. */
+.queue-rows {
+  margin: 0 18px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--border);
+}
+.queue-rows .foot-button {
+  color: var(--muted-foreground);
+}
+.queue-rows .foot-button:hover {
+  color: var(--foreground);
+}
+.queue-rows .foot-button:last-child {
+  margin-right: -12px;
+}
+.queue-row {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 2px;
+  font-size: var(--type-row, 1rem);
+  line-height: 1.375rem;
+}
+.queue-row + .queue-row {
+  border-top: 1px solid var(--border);
+}
+.queue-row > span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.queue-state {
+  flex: none;
+  padding-right: 10px;
+  color: var(--muted-foreground);
+  font-size: var(--type-quiet, 0.90625rem);
+}
+.queue-word {
+  position: relative;
+  min-height: 34px;
+  flex: none;
+  padding: 0 12px;
+  border-radius: 999px;
+  color: var(--brand-text);
+  font-size: var(--type-quiet, 0.90625rem);
+  font-weight: 600;
+  outline: none;
+}
+.queue-word::after {
+  position: absolute;
+  inset: -5px 0;
+  content: "";
+}
+.queue-word:hover {
+  background: var(--accent);
+}
+.queue-word:focus-visible {
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+/* The list of "/" and "@" stands over the box, as wide as it. It lies behind it, so that its shadow falls on the
+   conversation and not on what goes on. */
+.suggest {
+  position: absolute;
+  z-index: -2;
+  right: 0;
+  bottom: calc(100% + 8px);
+  left: 0;
+  max-height: min(340px, calc(var(--app-height, 100dvh) * 0.42));
+  padding: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-panel);
+  background: var(--popover);
+  box-shadow: var(--edge), var(--pop);
+  animation: session-comes var(--motion-base) var(--ease-out-soft);
+}
+.suggest [role="option"] {
+  display: flex;
+  min-height: 46px;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  border-radius: 14px;
+  cursor: pointer;
+  font-size: var(--type-row, 1rem);
+  line-height: 1.375rem;
+}
+.suggest [role="option"][aria-selected="true"] {
+  background: var(--accent);
+}
+.suggest [role="option"] > svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  color: var(--muted-foreground);
+}
+.suggest [role="option"] > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.suggest [role="option"] > .suggest-note {
+  flex: 1;
+  color: var(--muted-foreground);
+  font-size: var(--type-quiet, 0.90625rem);
+}
+.suggest-line {
+  padding: 8px 12px;
+  color: var(--muted-foreground);
+  font-size: var(--type-quiet, 0.90625rem);
+  line-height: 1.25rem;
+}
+
+/* A photo or a file over the page shows where it will go. */
+.drop {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--background) 72%, transparent);
+  pointer-events: none;
+  animation: session-fades var(--motion-fast) linear;
+}
+.drop > span {
+  padding: 18px 26px;
+  border-radius: var(--radius-panel);
+  background: var(--card);
+  box-shadow: inset 0 0 0 1.5px var(--ring), var(--pop);
+  font-size: var(--type-row, 1rem);
+  font-weight: 600;
+}
+@keyframes session-fades {
+  from {
+    opacity: 0;
+  }
+}
+
+/* To the newest message, over the middle of the dock. */
+.to-newest {
+  position: absolute;
+  z-index: 2;
+  bottom: 14px;
+  left: 50%;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  margin-left: -22px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--popover);
+  box-shadow: var(--edge), var(--pop);
+  outline: none;
+  animation: session-comes var(--motion-enter) var(--ease-out-soft);
+  transition: scale var(--motion-fast) var(--ease-out-soft);
+}
+.to-newest:active {
+  scale: 0.94;
+}
+.to-newest:focus-visible {
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.to-newest[data-fresh]::after {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--popover);
+  border-radius: 50%;
+  background: var(--gold);
+  content: "";
+}
+
+/* ----------------------------------------------------------------------------------------------------- where it is wide */
+
+@container session (width >= 40rem) {
+  .chat-column {
+    --side: var(--gutter);
+  }
+  .dock {
+    --dock-side: var(--gutter);
+    padding-bottom: max(20px, env(safe-area-inset-bottom));
+  }
+  .session-head {
+    width: min(760px, 100% - 2 * var(--gutter) - var(--edge-left) - var(--edge-right));
+    /* The bar is as wide as its names need, and the title keeps its room. */
+    grid-template-columns: minmax(11rem, 1fr) minmax(0, auto) 44px;
+    margin-inline: auto;
+    padding: calc(env(safe-area-inset-top) + 16px) 0 12px;
+  }
+  .session-name {
+    grid-column: 1;
+    padding-right: 20px;
+    text-align: left;
+  }
+  .session-name a {
+    margin-inline: 0;
+  }
+  .session-bar-place {
+    grid-column: 2;
+    grid-row: 1;
+    margin: 0 4px 0 0;
+  }
+  /* Three fields that wait are about as wide as three short names. */
+  .session-bar-place [aria-busy] [data-slot="skeleton"] {
+    width: 3.25rem;
+  }
+  .session-head > [data-slot="back-link"] {
+    display: none;
+  }
+  .session-menu {
+    justify-self: end;
+  }
+  .you {
+    max-width: 74%;
+  }
+  .picture {
+    --picture: 300px;
+  }
+}
+/* The arrow back is a phone's: from 768 px the sidebar goes from place to place. */
+@media (width >= 48rem) {
+  .session-head > [data-slot="back-link"] {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .state-gold,
+  .steps [data-running] {
+    animation: none;
+  }
+}

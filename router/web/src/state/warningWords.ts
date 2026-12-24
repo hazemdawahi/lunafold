@@ -1,0 +1,221 @@
+import { D, type JsonObject, type Warning, type WarningCode } from "../contract.ts";
+import { formatDateTime, relativeTime } from "../lib/format.ts";
+import { href } from "../ui/addresses.ts";
+import { agentName, FIRST_AGENT } from "./agents.ts";
+import { diskFull, gitFolder, imageMismatch, spaceOf, str, type PlacedWarning, type SeenWarning } from "./warnings.ts";
+import { plural, refusedWords, signInWords } from "./words.ts";
+
+// What each warning of the hub says, in the words of the app, from its details (contracts/files-api.md §3.2); where it
+// says it is in warnings.ts. A code is never on the screen: a code of a newer hub shows the hub's own message.
+
+export interface WarningWords {
+  /** What happened, without a full stop. Remote text in part. */
+  title: string;
+  /** What it means, or what to do. */
+  text?: string;
+  /** The reason as the hub or the machine gave it: remote text. */
+  detail?: string;
+  links?: Array<{ label: string; href: string }>;
+}
+
+type Say = (s: SeenWarning) => WarningWords;
+
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+const percent = (d: JsonObject) => num(d.percent);
+/** The agent that a warning is about: one that names none is about the first agent there was. */
+const agentIn = (d: JsonObject) => str(d.agent) ?? FIRST_AGENT;
+/** The first of many paths. */
+const some = (v: unknown) => list(v).slice(0, 3).join(", ") || undefined;
+
+/** The files of a project hold what must not be there: open the file, and erase what its versions still have. */
+function secretLinks(s: SeenWarning, open: boolean): WarningWords["links"] {
+  const ns = spaceOf(s) ?? s.ctx.spaces[0]?.spaceId;
+  const path = str(s.d.path);
+  if (!ns) return [];
+  return [...(open && path ? [{ label: "Open the file", href: href(["file", ns], { path }) }] : []), { label: "Erase old versions", href: href(["deleted", ns]) }];
+}
+
+const NOT_WRITTEN: Record<string, string> = {
+  name_collision: "another file there has the same name",
+  kept_local: "that machine has its own version of it",
+  disk_refused: "the disk refused it",
+  no_permission: "Lunafold may not write there",
+  blob_missing: "its contents have not arrived",
+  write_failed: "the disk refused it",
+};
+
+const KEPT: Record<string, string> = {
+  newer: "Another machine had added or changed files in it.",
+  not_synced: "Some files in it do not sync, so they were kept.",
+  changed: "It was changed on another machine at the same time.",
+};
+
+/** What changed on the account; "Recent changes" under Signed-in browsers lists them. */
+const EVENTS: Record<string, string> = {
+  guard_confirmed: "A large delete was confirmed",
+  purge: "Files were erased with their versions",
+  session_purged: "A session was deleted for good",
+  bootstrap: "Lunafold was set up",
+  recovery: "Lunafold was set up again",
+  setup_code_created: "A setup link was made",
+  admin_token_rotated: "A computer renewed its setup key",
+  passkey_registered: "A passkey was added",
+  passkey_deleted: "A passkey was deleted",
+  web_session_revoked: "A browser was signed out",
+  app_password_created: "An app password was made",
+  app_password_exposed: "An app password was signed out",
+  admin_token_issued: "The command line got the access you allowed",
+  admin_token_approved: "You allowed a request from the command line",
+  device_created: "A machine was added",
+  device_revoked: "A machine was removed",
+  device_token_rotated: "A machine renewed its key",
+  enrollment_code_created: "A code for a new server was made",
+  machine_enrolled: "A server connected for the first time",
+  settings_changed: "Settings were changed",
+  push_address_added: "A browser gets notifications now",
+  start_key_added: "A key that starts a server was added",
+  start_key_removed: "A key that starts a server was removed",
+  seal_key_changed: "A server has a new key for your .env files",
+};
+
+export const WARNING_WORDS: Record<WarningCode, Say> = {
+  // What needs the owner.
+  settings_contains_secret: (s) => ({
+    title: `A password is in ${str(s.d.path) ?? "a Claude Code settings file"}`,
+    text: `The file does not sync while it is there. Take it out of the file on ${s.on}.`,
+    links: secretLinks(s, false),
+  }),
+  project_file_contains_secret: (s) => ({
+    title: `A password is in ${str(s.d.path) ?? "a project file"}`,
+    text: "It syncs with the file to your hub and every machine, and it stays in the file's versions.",
+    links: secretLinks(s, true),
+  }),
+  free_plan_quota: ({ d }) => ({
+    title: percent(d) === null ? "Today's free Cloudflare quota is almost used" : `${percent(d)}% of today's free Cloudflare quota is used`,
+    text: "It starts again at midnight UTC. When it is used up before that, your hub stops until then.",
+  }),
+  multiple_credentials: ({ on, d }) => ({ title: `${agentName(agentIn(d))} has two sign-ins on ${on}`, text: "A subscription and an API key are both set. Lunafold uses the subscription. Take one of them away." }),
+  lease_lost_edits: (s) => {
+    const n = list(s.d.paths).length;
+    const ns = spaceOf(s);
+    return {
+      title: n > 0 ? `${plural(n, "file")} changed on ${s.on} after the session had moved` : `Files changed on ${s.on} after the session had moved`,
+      text: "Nothing is lost: each is kept as a copy beside the original.",
+      links: ns ? [{ label: "Show the folder", href: href(["files", ns], { path: str(s.d.cwd) }) }] : [],
+    };
+  },
+  agent_auth_failed: ({ on, at, d }) => ({ title: refusedWords(at, agentIn(d), on), text: `${signInWords(at, agentIn(d))}.` }),
+  protected_change_pending: (s) => {
+    const n = list(s.d.paths).length;
+    return { title: `${n > 0 ? plural(n, "protected file") : "Protected files"} ${n === 1 ? "waits" : "wait"} for your OK on ${s.on}`, text: `On ${s.on}, run \`lunafold review\`.`, detail: some(s.d.paths) };
+  },
+  auth_failures_high: ({ d }) => ({
+    title: "Many sign-ins at your hub failed",
+    text: `${num(d.failures) === null ? "" : `${num(d.failures)} tries failed in ${Math.round((num(d.windowMs) ?? 900_000) / 60_000)} minutes. `}If it was not you, look at who is signed in.`,
+    links: [{ label: "Signed-in browsers", href: href(["settings", "browsers"]) }],
+  }),
+  app_password_exposed: ({ d }) => ({
+    title: `The app password ${str(d.name) ?? "of a file app"} was sent without encryption`,
+    text: "It is signed out. Make a new one, and use an address that starts with https.",
+    links: [{ label: "File apps", href: href(["settings", "file-apps"]) }],
+  }),
+  storage_over_budget: ({ d }) => ({
+    title: d.limitName === "doStorage" ? "Your hub's database is filling up" : percent(d) === null ? "Your storage limit is almost used" : `${percent(d)}% of your storage limit is used`,
+    text: d.limitName === "doStorage" ? (percent(d) === null ? undefined : `${percent(d)}% of what Cloudflare allows is used.`) : "When it is full, only your computers can add files.",
+    links: [{ label: "Storage and history", href: href(["machines", "hub"]) }],
+  }),
+  unsafe_path: (s) => {
+    const path = str(s.d.path);
+    if (diskFull(s)) {
+      const n = num(s.d.count);
+      return { title: `The disk of ${s.on} is full`, text: n === null ? "Files wait for room there." : `${plural(n, "file")} ${n === 1 ? "waits" : "wait"} for room there.`, detail: path ?? undefined };
+    }
+    const why = NOT_WRITTEN[str(s.d.rule) ?? ""] ?? "its name or a link above it cannot be used there";
+    return { title: `${path ?? "A file"} is not on ${s.on}: ${why}` };
+  },
+  security_event: (s) => {
+    if (imageMismatch(s)) return { title: "Your server runs other software than setup put there", text: "If you did not change it yourself, set the server up again." };
+    const name = str(s.d.name) ?? s.at?.name;
+    const what = EVENTS[str(s.d.event) ?? ""] ?? "Something on your account changed";
+    return { title: name ? `${what}: ${name}` : what };
+  },
+
+  // A line on the machine.
+  git_locked: ({ d }) => ({ title: `Git is busy in ${gitFolder(str(d.path)) ?? "a project"}, so its changes wait` }),
+  duplicate_instance: ({ on }) => ({ title: `Lunafold runs twice on ${on}`, text: "Stop one of the two." }),
+  hooks_disabled: () => ({ title: "Claude Code's hooks are off here", text: "Sessions in its terminal do not show in Lunafold until they are on again." }),
+  machine_setup_failed: ({ w }) => ({ title: "Your setup script failed here", detail: w.message }),
+  machine_setup_slow: () => ({ title: "The server is still setting up", text: "Sessions start on it all the same." }),
+  // Two of its rules are not about the name, and another one would not help.
+  invalid_name: ({ d, on }) => {
+    const path = str(d.path);
+    if (d.rule === "maxFileBytes") return { title: `${path ?? "A file"} is too big to sync`, text: `A file can have up to ${D.maxFileBytes / 1024 ** 3} GB.` };
+    if (d.rule === "invalid_json") return { title: `${path ?? "A Claude Code settings file"} is not valid JSON`, text: `The file does not sync until you repair it on ${on}.` };
+    return { title: path ? `The name ${path} cannot sync` : "A file has a name that cannot sync", text: "Give it another name, and it syncs." };
+  },
+  trees_not_persistent: () => ({ title: "The server could not keep its files on its own disk", text: "Its next start copies them again." }),
+  start_key_failed: ({ on }) => ({ title: `Your phone cannot start ${on} by itself any more`, text: "The key for that does not work. It still starts while one of your computers is on." }),
+
+  // The machine's page, "Agents and tools".
+  config_files_skipped: ({ d }) => ({
+    title: `${num(d.count) === null ? "Some files" : plural(num(d.count)!, "file")} of your Claude Code setup ${num(d.count) === 1 ? "does" : "do"} not sync`,
+    text: "Caches, git folders, Mac programs and very large files stay where they are.",
+    detail: some(d.paths),
+  }),
+  claude_version_skew: () => ({ title: "Claude Code has another version here than on your other machines" }),
+  agent_token_expiring: ({ at, d }) => ({ title: `${agentName(agentIn(d))}'s sign-in here ends soon`, text: `${signInWords(at, agentIn(d))}.` }),
+  agent_login_expiring: ({ at, d, ctx }) => {
+    const ends = num(d.loginExpiresAt);
+    const when = ends === null ? "ends soon" : ends <= ctx.now ? "has ended" : `ends ${relativeTime(ends, ctx.now)}`;
+    return { title: `${agentName(agentIn(d))}'s sign-in here ${when}`, text: `${signInWords(at, agentIn(d))}.` };
+  },
+  api_key_billing: ({ d }) => ({ title: `${agentName(agentIn(d))} uses an API key here`, text: "Its sessions are billed to that key, not to a subscription." }),
+  mirror_unavailable: ({ d }) => ({ title: str(d.path) ? `${str(d.path)} cannot have the same path here` : "One of your paths cannot be the same here", text: "Its files are in another folder on this machine." }),
+  tool_install_failed: ({ d, w }) => ({ title: `${str(d.name) ?? "A tool"} could not be installed here`, detail: w.message }),
+
+  // The hub's card.
+  cleanup_failing: ({ w, d, ctx }) => ({ title: "Your hub's cleanup keeps failing", text: cleanupFacts(w, ctx.now)?.when ?? undefined, detail: str(d.error)?.trim() || w.message }),
+
+  // Where it belongs: a folder, a project, a session, Settings.
+  delete_kept: ({ d, w }) => ({ title: `${str(d.path) ?? "A deleted folder"} is back`, text: KEPT[str(d.reason) ?? ""], detail: d.reason ? undefined : w.message }),
+  conflict_branch: ({ d, on }) =>
+    str(d.sessionId)
+      ? { title: "This session went on in two places at once", text: `What ${on} wrote is kept beside it.` }
+      : { title: "Two machines moved a git branch at once", text: "Both are kept.", detail: str(d.conflictRef) ?? undefined },
+  projects_too_many: () => ({ title: "Lunafold cannot list more projects", text: "New ones work all the same: their sessions are in the project around them." }),
+  gitdir_outside_space: ({ d }) => ({ title: `Git does not work in ${gitFolder(str(d.path)) ?? "a project"} on your other machines`, text: "Its repository is outside your linked folder." }),
+  session_large: () => ({ title: "A large session: this move takes longer" }),
+  bic_blocked: () => ({ title: "Cloudflare blocks file apps", text: "Turn Browser Integrity Check off for your hub's address in the Cloudflare dashboard." }),
+};
+
+/**
+ * What the details of `cleanup_failing` add to its message (files-api.md §3.2, D-336): the hub's reason, where the
+ * message does not hold it already, and how long the cleanup has failed and when it tries again.
+ */
+export function cleanupFacts(w: Warning, now: number): { reason: string | null; when: string | null } | null {
+  if (w.code !== "cleanup_failing" || !w.details) return null;
+  const d = w.details;
+  const [failures, since, retryAt] = [num(d.failures), num(d.since), num(d.retryAt)];
+  const error = typeof d.error === "string" ? d.error.trim() : "";
+  const parts: string[] = [];
+  const first = since !== null ? relativeTime(since, now) : null;
+  if (failures === 1) parts.push(first ? `1 failure ${first}` : "1 failure");
+  else if (failures !== null) parts.push(first ? `${failures} failures in a row, the first ${first}` : `${failures} failures in a row`);
+  else if (since !== null) parts.push(`failing since ${formatDateTime(since)}`);
+  if (retryAt !== null) parts.push(retryAt > now ? `next try ${relativeTime(retryAt, now)}` : "next try now");
+  // "2 h ago" with the number and its unit on one line: a no-break space between them.
+  const unbroken = (text: string) => text.replace(/(\d) /g, `$1${String.fromCharCode(160)}`);
+  return { reason: error && !w.message.includes(error) ? error : null, when: parts.length ? unbroken(parts.join(" · ")) : null };
+}
+
+/** The words of a placed warning. */
+export function warningWords(p: Pick<PlacedWarning, "warning" | "seen">): WarningWords {
+  const say = (WARNING_WORDS as Record<string, Say | undefined>)[p.warning.code];
+  return say ? say(p.seen) : { title: p.warning.message.replace(/\.$/, "") || "Your hub has something to say that this page does not know yet" };
+}
+
+/** A warning in one line: "Git is busy in shop, so its changes wait." */
+export function warningLine(words: WarningWords): string {
+  return `${words.title}.${words.text ? ` ${words.text}` : ""}`;
+}

@@ -1,20 +1,20 @@
 import { describe, expect, it } from "vitest";
 import example from "../../../contracts/examples/config/Settings.json";
 import type { Settings } from "../src/contract.ts";
-import { allowedText, draftFrom, NUMBER_FIELDS, parseValue, patchFrom, type NumberField } from "../src/state/settings.ts";
+import { allowedText, draftFrom, NUMBER_FIELDS, parseValue, patchFrom, rebased, type NumberField } from "../src/state/settings.ts";
 
 const settings = example as unknown as Settings;
 const field = (key: string) => NUMBER_FIELDS.find((f) => f.key === key) as NumberField;
 
 describe("settings form (config.md §6, files-api.md §14)", () => {
-  it("edits every patchable number and nothing that is not patchable", () => {
+  it("edits every number that is the owner's to set, and nothing that has its own route or that only a rented server had", () => {
     const keys = NUMBER_FIELDS.map((f) => f.key).sort();
     expect(keys).toEqual(
-      ["apiSpendDailyMaxUsd", "awaitingInputMaxS", "historyRetentionDays", "machineDailyRunMaxS", "massDeleteMinFiles", "massDeletePercent", "sessionRecentDays", "storageBudgetBytes", "turnMaxDurationS", "webdavLockTimeoutDefaultS"].sort(),
+      ["apiSpendDailyMaxUsd", "awaitingInputMaxS", "historyRetentionDays", "massDeleteMinFiles", "massDeletePercent", "sessionRecentDays", "storageBudgetBytes", "turnMaxDurationS", "webdavLockTimeoutDefaultS"].sort(),
     );
     const d = draftFrom(settings);
-    expect(Object.keys(d)).not.toContain("mode");
-    expect(Object.keys(d)).not.toContain("machineSize");
+    // The hub still says all of these (D-410).
+    for (const gone of ["mode", "machineSize", "machineRegion", "machineDailyRunMaxS"]) expect(Object.keys(d)).not.toContain(gone);
   });
 
   it("an untouched form sends nothing", () => {
@@ -35,10 +35,9 @@ describe("settings form (config.md §6, files-api.md §14)", () => {
     }
   });
 
-  it("0 means no limit only for the daily budgets; below the minimum is refused", () => {
-    expect(parseValue(field("machineDailyRunMaxS"), "0")).toEqual({ value: 0 });
+  it("0 means no limit only for the daily budget; below the minimum is refused", () => {
     expect(parseValue(field("apiSpendDailyMaxUsd"), "0")).toEqual({ value: 0 });
-    expect(parseValue(field("machineDailyRunMaxS"), "9")).toEqual({ error: "Allowed: 0 (no limit) or 10–1440 minutes." });
+    expect(parseValue(field("apiSpendDailyMaxUsd"), "10001")).toEqual({ error: "Allowed: 0 (no limit) or 1–10000 USD." });
     expect(parseValue(field("sessionRecentDays"), "0")).toEqual({ error: "Allowed: 1–365 days." });
     expect(parseValue(field("massDeletePercent"), "101")).toEqual({ error: "Allowed: 1–100%." });
     expect(allowedText(field("webdavLockTimeoutDefaultS"))).toBe("1–3600 seconds");
@@ -51,6 +50,15 @@ describe("settings form (config.md §6, files-api.md §14)", () => {
     const r = patchFrom(settings, d);
     expect(r.patch).toEqual({});
     expect(r.errors.turnMaxDurationS).toMatch(/whole number/);
+  });
+
+  it("what the hub has now takes the place of the old values, but never of what the owner is typing", () => {
+    const typed = { ...draftFrom(settings), historyRetentionDays: "7" };
+    const elsewhere = { ...settings, historyRetentionDays: 90, sessionRecentDays: 20, pathMode: "rewrite" as const };
+    const draft = rebased(typed, settings, elsewhere);
+    expect([draft.historyRetentionDays, draft.sessionRecentDays, draft.pathMode]).toEqual(["7", "20", "rewrite"]);
+    // Only the owner's own change is sent.
+    expect(patchFrom(elsewhere, draft)).toEqual({ patch: { historyRetentionDays: 7 }, errors: {} });
   });
 
   it("a value that is not a whole number of shown units is shown rounded and never written back", () => {

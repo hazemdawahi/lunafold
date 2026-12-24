@@ -697,6 +697,20 @@ the value is the same on both plans.
 | web | `sheetColumnsMax` | 200 | | L | B2 | columns rendered per sheet |
 | web | `modeChangeWaitMs` | 15000 | | L | B2 | the mode picker says "Changing…" at most this long, then that the session's machine has not changed the mode yet (D-143) |
 | web | `modeKeptWaitMs` | 3000 | | L | B2 | the same for a pick of `OWNER_YES_MODES`: a machine that neither went to the mode nor refused it by then keeps it for its next agent (modes.md §6.1), and the picker says when it applies |
+| web | `webLastLookMaxBytes` | 204800 | | L | B2 | the page's copy of its last look in the browser (auth.md §9, D-412); older sessions are left out until it fits |
+| web | `webLastLookMaxAgeMs` | 604800000 | | L | B2 | the copy is gone after this, or when the web session ends if that is sooner |
+| web | `webLastLookSessionsMax` | 60 | | L | B2 | the newest sessions that the copy holds |
+| web | `webLastLookWriteAfterMs` | 2000 | | L | B2 | the copy is written this long after a change, and at once when the page is hidden |
+| web | `webShellFallbackMs` | 300 | | L | B2 | the service worker shows the page it has when the network has not answered after this |
+| web | `webSlowAfterMs` | 2000 | | L | B2 | a wait longer than this says what the page waits for |
+| web | `webOfflineAfterMs` | 8000 | | L | B2 | without the live connection the page says "Offline" after this, or after `webSlowAfterMs` when a request has failed too |
+| web | `webUndoMs` | 10000 | | L | B2 | "Undo" stays this long after an action that can be taken back |
+| web | `webSentLostAfterMs` | 6000 | | L | B2 | a sent message that is in neither the queue nor the conversation for this long was taken out elsewhere |
+| web | `webStartReadFirstMs` | 700 | | L | B2 | a session that starts is first read this long after the hub took the request |
+| web | `webStartReadEveryMs` | 1500 | | L | B2 | and then every so often |
+| web | `webStartReadLongAfter` | 30 | | L | B2 | after so many reads it is a long wait |
+| web | `webStartReadLongMs` | 5000 | | L | B2 | how often a long wait is read |
+| web | `webPhotoMaxEdgePx` | 2576 | | L | B2 | a photo for a message is made smaller until its long side is at most this |
 | webdav | `webdavPutMaxBytes` | 100000000 | 8388608 | L | B3 | DESIGN §16.1; Paid value = zone body limit (workers.dev/Free/Pro: 100 MB) |
 | webdav | `webdavXmlBodyMaxBytes` | 65536 | | L | B3 | |
 | webdav | `webdavXmlDepthMax` | 64 | | L | B3 | element nesting of an XML request body; deeper → `400` |

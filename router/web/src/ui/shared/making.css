@@ -1,0 +1,73 @@
+/* The gold line (Making.tsx). Only a transform moves: as far as the work has come, or a short piece that goes along. In
+   a layer, so that a class of its place (its width, its margin) wins over these. */
+
+@layer components {
+  .making {
+    position: relative;
+    display: block;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--border);
+    pointer-events: none;
+    container-type: inline-size;
+  }
+
+  .making > i,
+  .making > u {
+    position: absolute;
+    transition: transform 900ms linear;
+  }
+  .making > i {
+    inset: 0;
+    border-radius: inherit;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--gold-line) 46%, transparent), var(--gold-line));
+    transform: scaleX(var(--done));
+    transform-origin: 0 50%;
+  }
+  /* Its end glows a little. It goes along by the line's own width (cqw), so nothing is laid out anew. */
+  .making > u {
+    top: 1px;
+    left: 0;
+    transform: translateX(calc(var(--done) * 100cqw));
+  }
+  .making > u::before {
+    content: "";
+    position: absolute;
+    top: -8px;
+    left: -11px;
+    width: 18px;
+    height: 16px;
+    background: radial-gradient(closest-side at 60% 50%, var(--gold-tip), color-mix(in srgb, var(--gold-tip) 42%, transparent) 36%, transparent);
+  }
+
+  /* Nobody says how far it is. */
+  .making[data-open] {
+    overflow: hidden;
+  }
+  .making[data-open] > i {
+    width: 26%;
+    background: var(--gold-line);
+    transform: translateX(-100%);
+    transition: none;
+    animation: lf-along 2.8s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
+  /* The page shows how it was, and nobody knows whether it still goes on: the shell says so (ui/shell/AppShell.tsx). */
+  [data-still] .making[data-open] > i {
+    display: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .making[data-open] > i {
+      width: 100%;
+      opacity: 0.5;
+      transform: none;
+      animation: none;
+    }
+  }
+}
+
+@keyframes lf-along {
+  to {
+    transform: translateX(385%);
+  }
+}

@@ -21,6 +21,7 @@ export interface RequestOptions {
 type FetchFn = (input: string, init: RequestInit) => Promise<Response>;
 let fetchFn: FetchFn = (input, init) => fetch(input, init);
 let unauthorizedHandler: (() => void) | null = null;
+let reachedHandler: ((there: boolean) => void) | null = null;
 let sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** Test seams. */
@@ -33,6 +34,10 @@ export function setSleep(fn: (ms: number) => Promise<void>): void {
 /** Called on every 401 so the app can show sign-in (auth.md §2: the page always offers it on 401). */
 export function onUnauthorized(fn: (() => void) | null): void {
   unauthorizedHandler = fn;
+}
+/** Called after every request: whether the hub answered it, whatever it said, or it never got through. */
+export function onReached(fn: ((there: boolean) => void) | null): void {
+  reachedHandler = fn;
 }
 
 /** Query strings: percent-encoded UTF-8 (files-api.md §1), booleans as 0/1. */
@@ -76,9 +81,11 @@ export async function send(method: string, path: string, opts: RequestOptions = 
       res = await fetchFn(url(path, opts.query), init);
     } catch (e) {
       if (opts.signal?.aborted) throw e;
+      reachedHandler?.(false);
       lastError = networkError(e);
       continue;
     }
+    reachedHandler?.(true);
     if (res.ok || res.status === 304) return res;
     const err = await errorFromResponse(res);
     // Only a missing or expired session signs out; `401 code_invalid` is a wrong setup or user code.

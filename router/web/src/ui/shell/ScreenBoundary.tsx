@@ -46,14 +46,14 @@ export class ScreenBoundary extends Component<Props, State> {
     const { fallback, homeHref } = this.props;
     if (fallback !== undefined) return typeof fallback === "function" ? fallback(this.retry) : fallback;
     return (
-      <div data-slot="screen-error" role="alert" className="m-auto flex max-w-sm flex-col items-center gap-3 p-6 text-center text-sm text-foreground">
-        <p className="text-base font-semibold">This screen failed to show.</p>
+      <div data-slot="screen-error" role="alert" className="m-auto flex max-w-sm flex-col items-center gap-3 p-6 text-center type-row text-pretty text-foreground">
+        <p className="type-title">This screen failed to show.</p>
         <p className="text-muted-foreground">The rest of the app still works. A reload usually brings the screen back.</p>
         <div className="flex flex-wrap justify-center gap-2">
           <Button onClick={() => location.reload()}>Reload</Button>
           {homeHref ? (
             <a href={homeHref} className={buttonVariants({ variant: "outline" })}>
-              All sessions
+              Home
             </a>
           ) : null}
         </div>

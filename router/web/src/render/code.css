@@ -1,0 +1,118 @@
+/* Code in a message, a step, a diff or a document (CodeBlock.tsx, colours.tsx): one ground, one thin line round it, the
+   same colours everywhere. The colours are the theme's (index.css). */
+
+.hl-k {
+  color: var(--code-keyword);
+}
+.hl-s {
+  color: var(--code-string);
+}
+.hl-m {
+  color: var(--code-number);
+}
+.hl-n {
+  color: var(--code-name);
+}
+.hl-t {
+  color: var(--code-tag);
+}
+.hl-c {
+  color: var(--code-comment);
+}
+.hl-gone {
+  color: var(--removed);
+}
+
+.code-block {
+  position: relative;
+  margin: 0 0 1rem;
+  border-radius: 1rem;
+  background: var(--code-bg);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.code-word {
+  display: block;
+  padding: 11px 56px 0 16px;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: none;
+}
+.code-block .md-code,
+.lf-prose .code-block .md-code {
+  margin: 0;
+  padding: 9px 16px 13px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border: 0;
+  border-radius: 0 0 1rem 1rem;
+  background: none;
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  font-variant-ligatures: none;
+  tab-size: 4;
+  white-space: pre;
+  outline: none;
+}
+/* Nothing over it: the button stands beside the first line. */
+.code-block[data-bare] .md-code,
+.lf-prose .code-block[data-bare] .md-code {
+  padding: 13px 56px 13px 16px;
+  border-radius: 1rem;
+}
+.code-block .md-code:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ring);
+}
+.lf-prose .md > .code-block:last-child {
+  margin-bottom: 0;
+}
+
+/* 32 px to the eye, 44 to a finger. */
+.copy-button {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  color: var(--muted-foreground);
+  outline: none;
+  transition:
+    color var(--motion-fast) linear,
+    background-color var(--motion-fast) linear,
+    scale var(--motion-fast) var(--ease-out-soft);
+}
+.copy-button::after {
+  position: absolute;
+  inset: -6px;
+  content: "";
+}
+.copy-button:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.copy-button:active {
+  scale: 0.94;
+}
+.copy-button:focus-visible {
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.copy-button[data-state="done"] {
+  color: var(--added);
+}
+.copy-button[data-state="failed"] {
+  color: var(--destructive);
+}
+.code-copy {
+  position: absolute;
+  z-index: 1;
+  top: 6px;
+  right: 7px;
+}

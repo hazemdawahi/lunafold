@@ -1,14 +1,14 @@
 {
   "name": "Lunafold",
   "short_name": "Lunafold",
-  "description": "Your Claude Code sessions and files, from your laptop and the cloud.",
+  "description": "Your Claude Code sessions and files, on every computer and server you use.",
   "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#f6f5fa",
-  "theme_color": "#6b4bd8",
+  "background_color": "#0b0818",
+  "theme_color": "#0b0818",
   "icons": [
     { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

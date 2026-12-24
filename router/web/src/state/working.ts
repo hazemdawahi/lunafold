@@ -1,9 +1,9 @@
-import type { SessionSummary } from "../contract.ts";
+import type { AgentKind, SessionSummary } from "../contract.ts";
+import { agentName } from "./agents.ts";
 import type { ViewBlock } from "./chatView.ts";
-import { movesAtTurnEnd } from "./sessions.ts";
 import type { LiveActivity } from "./timeline.ts";
 
-// The working line under the last message (docs/LAUNCH.md item 10): what the agent is doing now. It reads only what the
+// The working line, the first line of the prompt box: what the agent is doing now. It reads only what the
 // stream already carries: the session's state (stream.md §7.1), the newest live update (§8.6) and the chat's blocks.
 
 export type Working =
@@ -35,14 +35,11 @@ function toolTitle(b: ToolBlock): string {
   return typeof title === "string" && title ? title : "Tool";
 }
 
-type Now = Pick<SessionSummary, "state" | "kind" | "terminalAsk"> & Partial<Pick<SessionSummary, "pendingInputs" | "moveAtTurnEnd" | "switchAtTurnEnd">>;
-
-export function workingNow(session: Now | null, blocks: ViewBlock[], activity: LiveActivity | null, terminalLines = false): Working | null {
+export function workingNow(session: Pick<SessionSummary, "state" | "kind" | "terminalAsk"> | null, blocks: ViewBlock[], activity: LiveActivity | null, terminalLines = false): Working | null {
   if (!session) return null;
-  const leaves = movesAtTurnEnd(session);
-  if (session.state === "awaiting_permission" || (leaves && (session.pendingInputs || session.terminalAsk))) return { kind: session.terminalAsk ? "waiting_in_terminal" : "waiting" };
-  // Idle, paused, error and a move have their own banners. A reply that a move waits for still runs.
-  if (session.state !== "running" && !leaves) return null;
+  if (session.state === "awaiting_permission") return { kind: session.terminalAsk ? "waiting_in_terminal" : "waiting" };
+  // Idle, paused, error and a move have their own banners.
+  if (session.state !== "running") return null;
   if (activity?.kind === "message") return { kind: "writing" };
   if (activity?.kind === "thought") return { kind: "thinking" };
   if (activity?.kind === "tool") {
@@ -63,13 +60,15 @@ export function workingNow(session: Now | null, blocks: ViewBlock[], activity: L
   return { kind: "thinking" };
 }
 
-/** The line's words; a tool's title, or the terminal's computer, is shown after them. */
-export const WORKING_TEXT: Record<Working["kind"], string> = {
-  waiting: "Claude is waiting for you",
-  waiting_in_terminal: "Claude is waiting for you. Answer in the terminal on",
-  tool: "Claude is running a tool",
-  writing: "Claude is writing",
-  thinking: "Claude is thinking",
-  terminal: "Claude is working in your terminal. Each message shows when it is complete.",
-  terminal_live: "Claude is working in your terminal",
+const DOES: Record<Working["kind"], string> = {
+  waiting: "is waiting for you",
+  waiting_in_terminal: "is waiting for you. Answer in the terminal on",
+  tool: "is running a tool",
+  writing: "is writing",
+  thinking: "is thinking",
+  terminal: "is working in your terminal. Each message shows when it is complete.",
+  terminal_live: "is working in your terminal",
 };
+
+/** The line's words, with the agent's name in front ("Codex is writing"); a tool's title is shown after them. */
+export const workingText = (kind: Working["kind"], agent: AgentKind | null | undefined): string => `${agentName(agent)} ${DOES[kind]}`;

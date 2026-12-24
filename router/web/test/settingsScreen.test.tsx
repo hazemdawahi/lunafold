@@ -2,18 +2,19 @@
 import { afterEach, describe, expect, it } from "vitest";
 import refusal from "../../../contracts/examples/common/ErrorResponse.history-confirmation.json";
 import example from "../../../contracts/examples/config/Settings.json";
-import type { Settings } from "../src/contract.ts";
+import statusExample from "../../../contracts/examples/files-api/DeploymentStatus.json";
+import type { DeploymentStatus, Settings } from "../src/contract.ts";
 import { setFetch } from "../src/api/http.ts";
 import { serverClock } from "../src/lib/clock.ts";
 import { app } from "../src/state/app.ts";
-import { cutoffDate } from "../src/ui/more/historyLoss.tsx";
-import { SettingsScreen } from "../src/ui/more/SettingsScreen.tsx";
-import { apiError, json } from "./helpers/fakeRouter.ts";
+import { cutoffDate } from "../src/ui/machines/historyLoss.tsx";
+import { HubPage } from "../src/ui/machines/HubPage.tsx";
+import { json } from "./helpers/fakeRouter.ts";
 import { render, typeInto } from "./helpers/render.ts";
 import { flush } from "./helpers/timers.ts";
 
-// A lower "Keep file history" (config.md §6, D-334): the router refuses it with what would go, the screen asks the
-// owner, and only "Delete older history" sends the same request again with `?confirmHistoryRetentionDays=<to>`.
+// A lower "Keep file history" (config.md §6, D-334) on the hub's page: the hub refuses it with what would go, the page
+// asks the owner, and only "Delete older history" sends the same request again with `?confirmHistoryRetentionDays=<to>`.
 
 const settings = example as unknown as Settings;
 const details = refusal.error.details;
@@ -25,7 +26,7 @@ afterEach(async () => {
   if (root) render(null, root);
   root?.remove();
   root = null;
-  app.set({ stepUpAt: null, toasts: [] });
+  app.set({ status: null, stepUpAt: null, toasts: [] });
   // A closed dialog gives the focus back a moment later; let that pass before the next test.
   await new Promise((resolve) => setTimeout(resolve, 20));
 });
@@ -36,11 +37,9 @@ async function settle(): Promise<void> {
 
 const patches: Array<{ query: string; body: unknown }> = [];
 
-/** Every other request: the settings, and nothing about notifications (push.test.ts and notifications.test.tsx have those). */
-const others = (input: string) => (input === "/v1/settings" ? json(200, settings) : apiError(404, "not_found"));
-
 function open(): HTMLElement {
   patches.length = 0;
+  const status = { ...(statusExample as unknown as DeploymentStatus), settings, warnings: [] };
   setFetch(async (input, init) => {
     const url = new URL(input, "https://router.test");
     if (url.pathname === "/v1/settings" && init.method === "PATCH") {
@@ -50,13 +49,13 @@ function open(): HTMLElement {
       if (url.searchParams.get("confirmHistoryRetentionDays") === String(details.to)) return json(200, { ...settings, ...body });
       return json(422, refusal);
     }
-    return others(input);
+    return json(200, url.pathname === "/v1/status" ? status : settings);
   });
-  // A step-up made just now: saving asks for no passkey.
-  app.set({ stepUpAt: serverClock.now() });
+  // The page has the settings with the hub's status. A step-up made just now: saving asks for no passkey.
+  app.set({ status, stale: false, stepUpAt: serverClock.now() });
   root = document.createElement("div");
   document.body.appendChild(root);
-  render(<SettingsScreen />, root);
+  render(<HubPage />, root);
   return root;
 }
 
@@ -67,7 +66,7 @@ const field = (el: Element, label: string) => {
 const button = (el: Element | null, text: string) => [...(el?.querySelectorAll("button") ?? [])].find((b) => b.textContent?.trim() === text);
 const question = () => document.querySelector<HTMLElement>('[role="alertdialog"]');
 
-describe("settings screen: a lower Keep file history", () => {
+describe("the hub's page: a lower Keep file history", () => {
   it("asks first, names the two values, what goes and from which day; keeping sends nothing more and puts the stored value back", async () => {
     const el = open();
     await settle();
@@ -82,7 +81,7 @@ describe("settings screen: a lower Keep file history", () => {
     expect(dialog?.getAttribute("aria-label")).toBe("Keep file history for 7 days instead of 30?");
     const said = dialog!.querySelector('[data-slot="alert-dialog-description"]')!.textContent;
     expect(said).toBe(
-      `History from before ${cutoffDate(details.cutoffAt)} is deleted for good within the hour: 1,234${nbsp}earlier versions and 56${nbsp}items in Recently deleted.` +
+      `History from before ${cutoffDate(details.cutoffAt)} is deleted for good within the hour: 1,234${nbsp}earlier versions and 56${nbsp}deleted files.` +
         "This cannot be undone: raising the value later brings nothing back.",
     );
     expect([...dialog!.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Delete older history", "Keep 30 days"]);
@@ -101,7 +100,10 @@ describe("settings screen: a lower Keep file history", () => {
     const el = open();
     await settle();
     typeInto(field(el, "Keep file history"), "7");
-    typeInto(field(el, "Recent sessions"), "20");
+    // What works by itself is behind one tap.
+    [...el.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Advanced"))!.click();
+    await settle();
+    typeInto(field(el, "Sessions that sync"), "20");
     await settle();
     button(el, "Save")!.click();
     await settle();
@@ -118,9 +120,9 @@ describe("settings screen: a lower Keep file history", () => {
 
   it("a refusal of another kind still marks the field and asks nothing", async () => {
     const el = open();
-    setFetch(async (input, init) => {
+    setFetch(async (_input, init) => {
       if (init.method === "PATCH") return json(422, { error: { code: "invalid_request", message: "no", retryable: false, details: { field: "historyRetentionDays" } } });
-      return others(input);
+      return json(200, settings);
     });
     await settle();
     typeInto(field(el, "Keep file history"), "7");
@@ -128,6 +130,6 @@ describe("settings screen: a lower Keep file history", () => {
     button(el, "Save")!.click();
     await settle();
     expect(question()).toBeNull();
-    expect(el.querySelector('[data-slot="field-error"]')?.textContent).toBe("Your router did not accept this value.");
+    expect(el.querySelector('[data-slot="field-error"]')?.textContent).toBe("Your hub did not accept this value.");
   });
 });

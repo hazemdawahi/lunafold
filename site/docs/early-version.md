@@ -1,8 +1,8 @@
 # Try the early version
 
 Run Lunafold today from source, on one Mac and, if you want, one server. The other pages describe it as it launches. Not
-here yet: Linux and Windows computers, projects in the web app, more machines, other agents, and jobs that outlast
-Claude. Also ports, Stop and Start, own copies for parallel sessions, and projects that get ready by themselves.
+here yet: Linux and Windows computers, more machines, other agents, and jobs that outlast Claude. Also ports, Stop and
+Start, own copies for parallel sessions, and projects that get ready by themselves.
 
 - **Your Mac:** macOS 13 or later, Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later, signed in.
 - **Cloudflare:** an account with R2 turned on, which can need a card. R2 bills past 10 GB. You also need your phone.
@@ -36,9 +36,9 @@ node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app --machine none
 ## How it works today
 
 - Start Claude with `lunafold claude` in your folder, so it can move. On a server, its Auto mode becomes Accept edits.
-- Your Mac's sessions wait while it sleeps, and go on when it wakes. The web app can't move one to your server yet.
-- `lunafold mode cloud` makes the web app start new sessions on your server, `lunafold mode laptop` on your Mac.
-- To bring a session to your Mac, tap **Switch to laptop** in the web app, or run `lunafold bring-back <sessionId>`.
+- Your Mac's sessions wait while it sleeps, and go on when it wakes. Or tap **Continue on** your server in the web app.
+- To move a session, tap its machine in the web app. For your Mac, `lunafold bring-back <sessionId>` works too.
+- A new session starts where the project's last one ran. For a new project, the web app's settings name the machine.
 - Your phone can't send prompts to a session that's open in a terminal. A question waits 1 hour for your answer.
 - What Claude runs in the background ends soon after its reply. A command with a log file and `&` at its end goes on.
 - On your server, ask Claude to install what the project needs, such as `node_modules/`. It can't install system packages.

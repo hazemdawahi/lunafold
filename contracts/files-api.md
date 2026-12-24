@@ -495,7 +495,7 @@ laptop's guards.
 | `DELETE /v1/sessions/{id}?purge=1` | — | `204`: removes the session row, its events, queue and the agent-namespace paths of the session (state.md §13.2), with the same history purge. Owner with step-up. Without `purge=1` → `405`; a session whose lease is held →
 `409 invalid_state` (bring it back or let it end first). |
 
-Purge is the only way to remove leaked secrets from history; the status screen links it from
+Purge is the only way to remove leaked secrets from history; the page links it from the cards of the
 `project_file_contains_secret` and `settings_contains_secret` warnings. The blobs leave the storage with the next GC
 run. On the router's own storage (state.md §2.4) Cloudflare can still bring an object back as it was at any time of the
 last 30 days, for whoever may deploy to the account, as it always could for the index in `Control` (D-507). A leaked key
@@ -750,7 +750,8 @@ picks the agent's permission mode (ACP `session/set_mode`), not the deployment m
    `base: {etag: <ETag of the opened content>}`, `exec` and other fields unchanged, `mtimeMs = now`, `message: "web edit"`.
 4. `409 conflict`: fetch the current text and show `@codemirror/merge` with **overwrite** (`base {etag: current}`),
    **merge then save** (same), or **save as conflict copy**. A `409` with `current: null` (the file was deleted or
-   moved) offers **save as a new file** (base `{absent: true}`). Drafts persist in IndexedDB until saved.
+   moved) offers **save as a new file** (base `{absent: true}`). Drafts persist in IndexedDB until saved, or until the
+   owner signs this browser out: the page names those files in its question first (auth.md §5).
 
 ### 11.3 Open in app (DESIGN §16.5)
 
@@ -848,7 +849,7 @@ setting up (modes.md §8, D-133). `SizeOption`: machine.md §2.
 | `POST /v1/machine/stop` | `{ "force"?: bool }` | `202 MachineStatus` (drains first; its sessions wait there until a person starts it or moves them, modes.md §8); `409 machine_busy` when turns run and not `force`; `409 machine_always_on` (own machine) |
 | `POST /v1/machine/resize` | `{ "size": string, "force"?: bool }` | `202 MachineStatus`; `409 machine_busy`; `422 invalid_request` (unknown or unavailable size); `501 not_supported` (own machine) |
 
-The laptop CLI has the status screen's machine card (A3). `lunafold machine [status] [--json]` and
+The laptop CLI has what the page's server card shows (A3). `lunafold machine [status] [--json]` and
 `lunafold machine size [--json]` (every size with CPUs, memory, the router's prices, which include the region factor,
 and why a size is unavailable) read with the laptop's device token. `lunafold machine start`, `stop [--yes]` and
 `size small|medium|large [--yes]` are owner actions: each gets an admin token through the device-authorization flow
@@ -930,7 +931,7 @@ a valid device, admin or web credential; `503` with the error body when the DO i
 | `POST /v1/auth/login/options` | `LoginOptionsRequest { "stepUp"?: true, "ownerYes"?: true }` | `200 { "ceremonyId", "optionsJSON": PublicKeyCredentialRequestOptionsJSON, "statement"?: string }`; with `stepUp` the caller must already have a web session and verification sets its `stepUpAt` (auth.md §4.4) instead of creating a new session; with `ownerYes`, only beside `stepUp` (else `422 {field: "ownerYes"}`), `statement` is what the passkey signs and verification records the owner's yes too (auth.md §4.5) |
 | `POST /v1/auth/login/verify` | `{ "ceremonyId", "response": AuthenticationResponseJSON }` | `200 { "webSession": WebSession }` + `Set-Cookie` |
 | `DELETE /v1/owner-yes` | no body (web or admin; no step-up, since it grants nothing) | `204`, also when none stands; the owner's yes ends on every device (auth.md §4.5) |
-| `POST /v1/auth/logout` | `{}` | `204` + cookie cleared |
+| `POST /v1/auth/logout` | `{}` | `204` + cookie cleared, with `Clear-Site-Data: "cache"` (auth.md §5) |
 | `GET /v1/auth/me` | — | `200 { "webSession": WebSession, "passkeyId" }` |
 | `GET /v1/passkeys` | — | `{ "passkeys": [Passkey] }` |
 | `PATCH /v1/passkeys/{id}` | `{ "name" }` | `200 Passkey` |

@@ -339,6 +339,13 @@ export function filesRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, view
     st.blobs.set(m[1]!, r.raw);
     return ok({ sha256: m[1], size: r.raw.length, existed });
   }
+  if (m && r.method === "GET") {
+    // A browser gets a blob only as a part of a session that names it: a picture (files-api.md §8.1, stream.md §8.7).
+    const [bytes, id] = [st.blobs.get(m[1]!), r.query.get("sessionId") ?? ""];
+    const named = `lunafold-blob:${m[1]}`;
+    if (!bytes || ![st.events.get(id), st.sessions.get(id)?.queue].some((part) => part && JSON.stringify(part).includes(named))) return fail(404, "not_found");
+    return { status: 200, headers: { "Content-Type": "application/octet-stream", ETag: `"${m[1]}"`, "Cache-Control": "private, max-age=31536000, immutable", "Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff" }, bytes };
+  }
   m = /^\/v1\/ns\/([^/]+)\/([a-z]+)$/.exec(r.path);
   if (!m) {
     m = /^\/v1\/ns\/([^/]+)\/locks\/([^/]+)(\/refresh)?$/.exec(r.path);

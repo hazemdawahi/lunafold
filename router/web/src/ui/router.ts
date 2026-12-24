@@ -1,65 +1,69 @@
-import { useEffect, useMemo, useState } from "react";
+import { useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
+import { newAddress, parseHash, type Route } from "./addresses.ts";
+import { motionBetween, noteOwnMove, tookBySystem, withMotion } from "./motion.ts";
 
-// Hash routes (`#/files/<ns>?path=…`): the SPA fallback serves index.html for every path, and hash routing keeps
-// `/setup` and `/approve` (real paths) apart from in-app screens.
+export { href, hrefWith, parseHash, screenKey, type Route } from "./addresses.ts";
 
-export interface Route {
-  parts: string[];
-  query: URLSearchParams;
-}
+// The address the page is at: one store with one listener. An address changes only through `location.hash` (navigate, or
+// a link) and never through pushState, so `hashchange` tells every part of the page about it.
 
-export function parseHash(hash: string): Route {
-  const h = hash.startsWith("#") ? hash.slice(1) : hash;
-  const q = h.indexOf("?");
-  const path = q >= 0 ? h.slice(0, q) : h;
-  const query = new URLSearchParams(q >= 0 ? h.slice(q + 1) : "");
-  const parts: string[] = [];
-  for (const p of path.split("/")) {
-    if (!p) continue;
-    try {
-      parts.push(decodeURIComponent(p));
-    } catch {
-      parts.push(p);
-    }
+let current: Route = { parts: [], query: new URLSearchParams() };
+/** The hash `current` was read from; null before the first read. */
+let readFrom: string | null = null;
+const watchers = new Set<() => void>();
+
+/** The route of the address bar. An address of an earlier version is replaced by its new one before anything renders. */
+function read(): Route {
+  let route = parseHash(location.hash);
+  const moved = newAddress(route);
+  if (moved !== null) {
+    history.replaceState(history.state, "", moved);
+    route = parseHash(moved);
   }
-  return { parts, query };
+  readFrom = location.hash;
+  return route;
 }
 
-export function href(parts: string[], query?: Record<string, string | number | undefined | null>): string {
-  let s = `#/${parts.map((p) => encodeURIComponent(p)).join("/")}`;
-  if (query) {
-    const q = new URLSearchParams();
-    for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null) q.set(k, String(v));
-    const qs = q.toString();
-    if (qs) s += `?${qs}`;
+function publish(next: Route): void {
+  current = next;
+  for (const fn of [...watchers]) fn();
+}
+
+function onHashChange(): void {
+  if (location.hash === readFrom) return;
+  const from = current;
+  const next = read();
+  const motion = tookBySystem() ? "none" : motionBetween(from, next);
+  // Drawn inside the call: a view transition takes the picture of the new screen when its update returns.
+  withMotion(motion, () => flushSync(() => publish(next)));
+}
+
+function subscribe(onChange: () => void): () => void {
+  if (watchers.size === 0) {
+    window.addEventListener("hashchange", onHashChange);
+    // The address changed between the first render and now, before anyone listened (a deep link opened while booting).
+    if (location.hash !== readFrom) current = read();
   }
-  return s;
+  watchers.add(onChange);
+  return () => {
+    watchers.delete(onChange);
+    if (watchers.size === 0) window.removeEventListener("hashchange", onHashChange);
+  };
 }
 
-/** The same route with query parameters changed; null takes one out. */
-export function hrefWith(r: Route, patch: Record<string, string | null>): string {
-  const query: Record<string, string> = {};
-  for (const [k, v] of r.query) query[k] = v;
-  for (const [k, v] of Object.entries(patch)) {
-    if (v === null) delete query[k];
-    else query[k] = v;
-  }
-  return href(r.parts, query);
-}
-
-export function navigate(to: string, replace = false): void {
-  if (replace) location.replace(to);
-  else location.hash = to.startsWith("#") ? to.slice(1) : to;
+/** The route the page shows. While nothing listens yet (before the first screen) it is read from the address bar. */
+export function currentRoute(): Route {
+  if (watchers.size === 0 && location.hash !== readFrom) current = read();
+  return current;
 }
 
 export function useRoute(): Route {
-  const [hash, setHash] = useState(() => location.hash);
-  useEffect(() => {
-    const on = () => setHash(location.hash);
-    window.addEventListener("hashchange", on);
-    // A hash change between the first render and this effect fired no listener (a deep link opened while booting).
-    on();
-    return () => window.removeEventListener("hashchange", on);
-  }, []);
-  return useMemo(() => parseHash(hash), [hash]);
+  return useSyncExternalStore(subscribe, currentRoute);
+}
+
+export function navigate(to: string, replace = false): void {
+  noteOwnMove();
+  if (replace) location.replace(to);
+  else location.hash = to.startsWith("#") ? to.slice(1) : to;
 }

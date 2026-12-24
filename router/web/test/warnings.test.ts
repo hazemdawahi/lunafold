@@ -1,0 +1,125 @@
+import { describe, expect, it } from "vitest";
+import statusExample from "../../../contracts/examples/files-api/DeploymentStatus.json";
+import { warningSamples } from "../e2e/mock/warnings.ts";
+import { WARNING_CODES, type DeploymentStatus, type Warning, type WarningCode } from "../src/contract.ts";
+import { machinesOf } from "../src/state/machines.ts";
+import { placeWarnings, WARNING_PLACES } from "../src/state/warnings.ts";
+import { WARNING_WORDS, warningLine, warningWords } from "../src/state/warningWords.ts";
+import { byId, device, LAPTOP, NS, SERVER, serverDevice, session, status } from "./helpers/hub.ts";
+
+// Every warning of the hub has one place and words of its own (contracts/DECISIONS.md D-414, files-api.md §3.2).
+
+const NOW = 1_797_431_405_000;
+const sessions = byId(session({ sessionId: "s1" }));
+
+/** One of each code, as the mock hub sends them to the browser tests (e2e/mock/warnings.ts). */
+const SAMPLES = warningSamples({ spaceId: NS, sessionId: "s1", computerId: LAPTOP, serverId: SERVER, now: NOW });
+/** A code of a newer hub has no sample: it comes without details, from the server. */
+const warning = (code: WarningCode, patch: Partial<Warning> = {}): Warning => ({ code, message: `The hub's words for it (${code}).`, details: null, deviceId: SERVER, ...(SAMPLES[code] as Warning | undefined), ...patch });
+
+function place(list: Warning[], patch: Partial<DeploymentStatus> = {}, known = sessions) {
+  const s = status({ warnings: list, spaces: [{ ...status().spaces[0]!, spaceId: NS }], ...patch });
+  return placeWarnings(s, { machines: machinesOf(s, known), sessions: known, now: NOW });
+}
+
+describe("the place of a warning", () => {
+  it("is one for each code: Home, a machine, the hub, a folder, a project, a session or Settings", () => {
+    expect(Object.keys(WARNING_PLACES).sort()).toEqual([...WARNING_CODES].sort());
+    expect(Object.keys(WARNING_WORDS).sort()).toEqual([...WARNING_CODES].sort());
+    const placed = place(WARNING_CODES.map((c) => warning(c)));
+    expect(placed).toHaveLength(WARNING_CODES.length);
+    const at = (kind: string, group?: string) => placed.filter((p) => p.place.at === kind && (!group || (p.place as { group?: string }).group === group)).map((p) => p.warning.code).sort();
+    expect(at("needs")).toEqual(["agent_auth_failed", "app_password_exposed", "auth_failures_high", "free_plan_quota", "lease_lost_edits", "multiple_credentials", "project_file_contains_secret", "protected_change_pending", "settings_contains_secret", "storage_over_budget"]);
+    expect(at("machine", "line")).toEqual(["duplicate_instance", "git_locked", "hooks_disabled", "invalid_name", "machine_setup_failed", "machine_setup_slow", "start_key_failed", "trees_not_persistent", "unsafe_path"]);
+    expect(at("machine", "tools")).toEqual(["agent_login_expiring", "agent_token_expiring", "api_key_billing", "claude_version_skew", "config_files_skipped", "mirror_unavailable", "tool_install_failed"]);
+    expect([at("hub"), at("folder"), at("project"), at("session"), at("settings")]).toEqual([["cleanup_failing"], ["delete_kept"], ["conflict_branch", "gitdir_outside_space", "projects_too_many"], ["session_large"], ["bic_blocked", "security_event"]]);
+    expect(new Set(placed.map((p) => p.key)).size).toBe(placed.length);
+  });
+
+  it("moves with what the details say: a full disk and another image need the owner, and a session's own branch is the session's", () => {
+    const of = (w: Warning) => place([w])[0]!.place;
+    expect(of(warning("unsafe_path", { details: { path: "a", rule: "disk_full", count: 3 } }))).toEqual({ at: "needs" });
+    expect(of(warning("security_event", { details: { event: "machine_image_mismatch" } }))).toEqual({ at: "needs" });
+    expect(of(warning("conflict_branch", { details: { sessionId: "s1", path: "x" } }))).toEqual({ at: "session", id: "s1", part: "screen" });
+    // The hub names the device in the details: it is that machine's line.
+    expect(of(warning("duplicate_instance"))).toEqual({ at: "machine", id: LAPTOP, group: "line" });
+  });
+
+  it("falls back to the machine, then to the hub, when its own place is gone: none is lost", () => {
+    const gone = [warning("session_large", { details: { sessionId: "old" } }), warning("delete_kept", { details: { spaceId: "spc_gone", path: "x" } }), warning("gitdir_outside_space", { details: { spaceId: "spc_gone", path: "x/.git" } })];
+    expect(place(gone).map((p) => p.place)).toEqual(gone.map(() => ({ at: "machine", id: SERVER, group: "line" })));
+    expect(place(gone, { devices: [device()] }).map((p) => p.place.at)).toEqual(["hub", "hub", "hub"]);
+    // A code of a newer hub, too.
+    expect(place([warning("brand_new" as never, { details: null })])[0]!.place).toEqual({ at: "machine", id: SERVER, group: "line" });
+  });
+
+  it("covers what an agent on a machine reports about itself, once", () => {
+    const own = serverDevice({ agents: [{ agent: "claude", warnings: ["agent_auth_failed", "api_key_billing"] }] as never });
+    const placed = place([warning("agent_auth_failed")], { devices: [device(), own] });
+    expect(placed.map((p) => [p.warning.code, p.place.at])).toEqual([
+      ["agent_auth_failed", "needs"],
+      ["api_key_billing", "machine"],
+    ]);
+  });
+});
+
+describe("the words of a warning", () => {
+  it("name no code and no machine by its kind, and say something for every code", () => {
+    for (const p of place(WARNING_CODES.map((c) => warning(c)))) {
+      const words = warningWords(p);
+      const text = `${warningLine(words)} ${(words.links ?? []).map((l) => l.label).join(" ")}`;
+      expect([p.warning.code, text]).not.toEqual([p.warning.code, expect.stringMatching(/[a-z]_[a-z]|laptop|cloud machine|router|\bspace\b|undefined|null|NaN/i)]);
+      expect(words.title.length, p.warning.code).toBeGreaterThan(10);
+      expect(words.title, p.warning.code).not.toMatch(/\.$/);
+    }
+  });
+
+  it("say which machine, which file and how much", () => {
+    const say = (w: Warning) => warningLine(warningWords(place([w])[0]!));
+    expect(say(warning("agent_auth_failed"))).toBe("Claude's sign-in on build-box was refused. On your computer, run `lunafold agent login claude --on user@server`.");
+    // A computer asks for it itself.
+    expect(say(warning("agent_auth_failed", { deviceId: LAPTOP }))).toBe("Claude's sign-in on Studio MacBook was refused. Run `claude` there and sign in.");
+    expect(say(warning("free_plan_quota"))).toBe("80% of today's free Cloudflare quota is used. It starts again at midnight UTC. When it is used up before that, your hub stops until then.");
+    expect(say(warning("git_locked"))).toBe("Git is busy in shop, so its changes wait.");
+    expect(say(warning("unsafe_path", { details: { path: "a", rule: "disk_full", count: 1 } }))).toBe("The disk of build-box is full. 1 file waits for room there.");
+    // One code, three reasons: only for a name does another name help.
+    const unsent = (path: string, rule: string) => say(warning("invalid_name", { details: { path, rule } }));
+    expect(unsent("shop/a:b.txt", "segment")).toBe("The name shop/a:b.txt cannot sync. Give it another name, and it syncs.");
+    expect(unsent("data/all.tar", "maxFileBytes")).toBe("data/all.tar is too big to sync. A file can have up to 5 GB.");
+    expect(unsent(".claude/settings.json", "invalid_json")).toBe(".claude/settings.json is not valid JSON. The file does not sync until you repair it on build-box.");
+    expect(say(warning("security_event"))).toBe("A passkey was added: iPhone.");
+    // One about a machine has only its id: the machine's name stands there.
+    expect(say(warning("security_event", { deviceId: null, details: { event: "seal_key_changed", deviceId: SERVER } }))).toBe("A server has a new key for your .env files: build-box.");
+    expect(warningWords(place([warning("project_file_contains_secret")])[0]!)).toMatchObject({
+      title: "A password is in shop/.mcp.json",
+      links: [
+        { label: "Open the file", href: `#/file/${NS}?path=shop%2F.mcp.json` },
+        { label: "Erase old versions", href: `#/deleted/${NS}` },
+      ],
+    });
+  });
+
+  it("show a code of a newer hub by the hub's own message", () => {
+    const [p] = place([warning("brand_new" as never, { message: "Something new happened." })]);
+    expect(warningLine(warningWords(p!))).toBe("Something new happened.");
+    expect(warningWords(place([warning("brand_new" as never, { message: "" })])[0]!).title).not.toContain("brand_new");
+  });
+
+  const nbsp = String.fromCharCode(160);
+  it("show a failing cleanup with its reason, its count, its first failure and the next try", () => {
+    const words = warningWords(place([warning("cleanup_failing")])[0]!);
+    // A number and its unit are joined by a no-break space.
+    expect(words).toEqual({ title: "Your hub's cleanup keeps failing", text: `4${nbsp}failures in a row, the first 2${nbsp}h ago · next try in 8${nbsp}min`, detail: "R2 list: 500" });
+  });
+
+  it("give the reason of a failing cleanup from the message where the details have none", () => {
+    const [p] = place([warning("cleanup_failing", { message: "The cleanup keeps failing while removing unused data: R2 list: 500", details: { part: "gc", failures: 3 } })]);
+    expect(warningWords(p!).detail).toBe("The cleanup keeps failing while removing unused data: R2 list: 500");
+  });
+
+  it("show the example of the contract in the app's words", () => {
+    const [p] = place((statusExample as unknown as DeploymentStatus).warnings);
+    expect(p!.place).toEqual({ at: "needs" });
+    expect(warningWords(p!).title).toBe("Today's free Cloudflare quota is almost used");
+  });
+});

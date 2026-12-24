@@ -1,0 +1,125 @@
+/* Photos and files for a prompt (Attach.tsx): the round button in the foot of a box, and what was chosen over its words.
+   New session draws them too, so nothing here knows a session. */
+
+/* A sign without a frame in the foot of a prompt box: 44 px, for a thumb. */
+.foot-button {
+  position: relative;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--foreground);
+  outline: none;
+  transition:
+    background-color var(--motion-fast) linear,
+    scale var(--motion-fast) var(--ease-out-soft);
+}
+.foot-button:hover {
+  background: var(--accent);
+}
+.foot-button:active {
+  scale: 0.94;
+}
+.foot-button:focus-visible {
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+.attached {
+  display: flex;
+  gap: 12px;
+  padding: 16px 18px 2px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.attached > li {
+  position: relative;
+  flex: none;
+  animation: attach-comes var(--motion-enter) var(--ease-out-soft) backwards;
+}
+@keyframes attach-comes {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+.attached-photo {
+  position: relative;
+  display: grid;
+  width: 72px;
+  height: 72px;
+  overflow: hidden;
+  place-items: center;
+  border-radius: 14px;
+  background: var(--accent);
+  color: var(--muted-foreground);
+}
+.attached-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: opacity var(--motion-base) linear;
+}
+.attached [data-state="working"] img {
+  opacity: 0.55;
+}
+.attached-file {
+  display: grid;
+  width: 208px;
+  height: 72px;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: center;
+  align-items: center;
+  gap: 2px 12px;
+  padding: 0 30px 0 16px;
+  border-radius: 14px;
+  background: var(--accent);
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+}
+.attached-file > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attached-file b {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.attached-away {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border: 2px solid var(--card);
+  border-radius: 50%;
+  background: var(--foreground);
+  color: var(--card);
+  outline: none;
+  transition: scale var(--motion-fast) var(--ease-out-soft);
+}
+.attached-away:active {
+  scale: 0.9;
+}
+.attached-away::after {
+  position: absolute;
+  inset: -9px;
+  content: "";
+}
+.attached-away:focus-visible {
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.attached .making {
+  position: absolute;
+  right: 11px;
+  bottom: 8px;
+  left: 11px;
+}
+.attached-photo ~ .making {
+  background: rgb(0 0 0 / 0.4);
+}

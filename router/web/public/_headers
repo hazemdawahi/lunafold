@@ -13,6 +13,14 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
+# The fonts and the first script keep their names: another version gets another name.
+/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
+/theme.js
+  Cache-Control: public, max-age=604800
+/icons/*
+  Cache-Control: public, max-age=604800
+
 # The service worker and the shell must be revalidated so updates reach installed apps.
 /sw.js
   Cache-Control: no-cache

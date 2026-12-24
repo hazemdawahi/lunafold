@@ -6,6 +6,9 @@ import {
 } from "@simplewebauthn/browser";
 import { D, type AuthenticationResponseJSON, type LoginOptionsResponse, type MeResponse, type OwnerYesStatement, type RegisterOptionsResponse, type RegisterVerifyResponse, type RegistrationResponseJSON } from "../contract.ts";
 import { authApi } from "../api/routes.ts";
+import { oldSignInEnded } from "../state/signOut.ts";
+
+export { unlockName } from "./unlock.ts";
 
 // Passkey ceremonies (auth.md §2, §3, §4.4). Options are fetched before the tap when possible, because Safari
 // only lets WebAuthn run close to a user gesture.
@@ -13,11 +16,16 @@ import { authApi } from "../api/routes.ts";
 const FRESH_MS = D.webauthnChallengeTtlMs - 30_000;
 
 export class PasskeyCancelled extends Error {
+  /** The browser refused to show the prompt at all: nobody cancelled anything, and a tap of its own may do it. */
+  refused = false;
   constructor(message = "Passkey prompt was cancelled") {
     super(message);
     this.name = "PasskeyCancelled";
   }
 }
+
+/** Nobody reads a prompt and cancels it this fast: the browser ended it without showing it (Safari, long after a tap). */
+const REFUSED_WITHIN_MS = 200;
 
 /** Maps WebAuthn DOM errors to owner-facing outcomes. */
 export function passkeyError(e: unknown): Error {
@@ -27,8 +35,9 @@ export function passkeyError(e: unknown): Error {
   if (name === "InvalidStateError" || code === "ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED") {
     return new Error("This device already has a Lunafold passkey. Sign in with it instead.");
   }
-  if (name === "SecurityError") return new Error("Passkeys are not allowed on this address. Open the router's own URL.");
-  return e instanceof Error ? e : new Error(String(e));
+  if (name === "SecurityError") return new Error("Passkeys do not work at this address. Open your hub at its own address.");
+  // The browser's own words are for whoever wrote the page. They stay with the error, for the console.
+  return new Error("This browser could not use a passkey. Try again, or use another browser or device.", { cause: e });
 }
 
 interface Prepared<T> {
@@ -72,27 +81,18 @@ export function guessPasskeyName(ua: string = navigator.userAgent): string {
   return "Passkey";
 }
 
-/**
- * What this device calls its own unlock: the screens name that, never the passkey behind it. Safari on an iPad says it
- * is a Mac; no Mac has a touch screen.
- */
-export function unlockName(ua: string = navigator.userAgent, touch: boolean = navigator.maxTouchPoints > 1): string {
-  if (/iPhone/.test(ua)) return "Face ID";
-  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && touch)) return "Face ID or Touch ID";
-  if (/Macintosh/.test(ua)) return "Touch ID";
-  if (/Windows/.test(ua)) return "Windows Hello";
-  if (/Android/.test(ua)) return "your fingerprint or face";
-  return "your face, fingerprint or screen lock";
-}
-
 /** Runs the assertion and has the router check it; returns when the web session last stepped up. */
 async function assertion(opts: LoginOptionsResponse): Promise<number | null> {
   let response: AuthenticationResponseJSON;
+  const asked = performance.now();
   try {
     response = (await startAuthentication({ optionsJSON: opts.optionsJSON as unknown as SwaRequest })) as unknown as AuthenticationResponseJSON;
   } catch (e) {
-    throw passkeyError(e);
+    const error = passkeyError(e);
+    if (error instanceof PasskeyCancelled) error.refused = performance.now() - asked < REFUSED_WITHIN_MS;
+    throw error;
   }
+  await oldSignInEnded();
   const res = await authApi.loginVerify(opts.ceremonyId, response);
   return res.webSession.stepUpAt ?? null;
 }
@@ -137,6 +137,7 @@ export function createRegistration(setupCode: string | null) {
       } catch (e) {
         throw passkeyError(e);
       }
+      await oldSignInEnded();
       return authApi.registerVerify({ ceremonyId: opts.ceremonyId, response, name: name.slice(0, 64) || undefined });
     },
   };

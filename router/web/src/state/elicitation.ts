@@ -39,7 +39,10 @@ export interface ParsedForm {
 export type FieldValue = string | boolean | string[];
 export type FormValues = Record<string, FieldValue>;
 
-const SECRET_WORDS = /(pass(word|wd|phrase|code)?|secret|token|api[\s_-]?key|credential|private[\s_-]?key|\bpin\b|\botp\b|2fa|mfa)/i;
+/** Where Claude puts a drawing or a piece of code that goes with a choice of its own questions: in the `_meta` of the choice. */
+export const PREVIEW = "_claude/askUserQuestionOption";
+
+const SECRET_WORDS =/(pass(word|wd|phrase|code)?|secret|token|api[\s_-]?key|credential|private[\s_-]?key|\bpin\b|\botp\b|2fa|mfa)/i;
 
 function num(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) ? v : null;

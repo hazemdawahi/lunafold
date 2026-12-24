@@ -23,7 +23,16 @@ const SYSTEMS: Array<[RegExp, string]> = [
   [/\bLinux\b/, "Linux"],
 ];
 
-const first = (ua: string, list: Array<[RegExp, string]>): string | null => list.find(([re]) => re.test(ua))?.[1] ?? null;
+/** What the browser runs on, for the mark of its row; null when the string does not say. An Android phone says "Mobile". */
+const DEVICES: Array<[RegExp, "phone" | "tablet" | "computer"]> = [
+  [/\biPhone\b|\bAndroid\b.*\bMobile\b/, "phone"],
+  [/\biPad\b|\bAndroid\b/, "tablet"],
+  [/\bMacintosh\b|\bWindows\b|\bCrOS\b|\bLinux\b/, "computer"],
+];
+
+const first = <T extends string>(ua: string, list: Array<[RegExp, T]>): T | null => list.find(([re]) => re.test(ua))?.[1] ?? null;
+
+export const deviceKind = (userAgent: string | null | undefined) => first(userAgent ?? "", DEVICES);
 
 /** "Chrome on Android", or only the browser or only the system when the other is unknown; null when both are. */
 export function browserLabel(userAgent: string | null | undefined): string | null {

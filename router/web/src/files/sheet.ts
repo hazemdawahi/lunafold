@@ -6,6 +6,18 @@ import { checkSheetInput, SheetRefused } from "./zipGuard.ts";
 
 export type { SheetData };
 
+/** A spreadsheet's name for its column `i`, counted from 0: A to Z, then AA, AB and so on. */
+export function columnName(i: number): string {
+  let name = "";
+  for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) name = String.fromCharCode(65 + ((n - 1) % 26)) + name;
+  return name;
+}
+
+/** A number as a spreadsheet writes one: "1,200.50", "-3 %", "$12", "(40)". A date, a version or a phone number is none. */
+export function isNumber(cell: string): boolean {
+  return /^[-+(]?\s?[$€£¥]?\s?(?:\d{1,3}(?:[.,'\s]\d{3})+|\d+)(?:[.,]\d+)?\s?[%$€£¥]?\)?$/.test(cell);
+}
+
 export interface WorkerLike {
   postMessage(msg: unknown, transfer: Transferable[]): void;
   terminate(): void;

@@ -1,4 +1,3 @@
-import { bufferToBase64URLString } from "@simplewebauthn/browser";
 import type { PushAddress, PushStatus, PushTestResult } from "../contract.ts";
 import { isApiError } from "../api/errors.ts";
 import { pushApi } from "../api/routes.ts";
@@ -85,6 +84,13 @@ function able(): Here {
   return Notification.permission === "denied" ? "blocked" : "off";
 }
 
+/** A key as the hub writes it, base64url. The passkey library has the same, but the whole of it would come with the start-up. */
+const keyText = (key: ArrayBuffer): string =>
+  btoa(String.fromCharCode(...new Uint8Array(key)))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=/g, "");
+
 const subscribe = (publicKey: string) => worker!.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: publicKey });
 
 /** Gives the router this browser's address, in place of the one it had: from then on it rings. */
@@ -106,7 +112,7 @@ async function sendAgain({ publicKey, addresses }: PushStatus): Promise<boolean>
   const known = addresses.find((a) => a.pushId === id);
   const key = sub?.options.applicationServerKey;
   // Made with another key, refused by the push service, or gone from the router's list.
-  if (sub && ((key && bufferToBase64URLString(key) !== publicKey) || (id && (!known || known.refused)))) {
+  if (sub && ((key && keyText(key) !== publicKey) || (id && (!known || known.refused)))) {
     await sub.unsubscribe();
     sub = null;
   }
@@ -235,6 +241,16 @@ export async function sendTest(): Promise<PushTestResult> {
   // None when another browser turned this one off meanwhile.
   const { pushId } = push.get();
   return pushId ? testNow(pushId) : result;
+}
+
+/** Whether the first screen says that this phone does not ring yet (push.md §8): from the first ring on, until it rings or its card was closed. */
+export function offersToRing({ here, status, cardClosed }: PushState): boolean {
+  const device = handheld();
+  if (!device || !status?.last || cardClosed || !here || here === "on" || here === "unsupported") return false;
+  // The owner turned both switches off: nothing rings anywhere, and that is what he asked for.
+  if (!status.waits && !status.finished) return false;
+  // A tab beside the app on the Home Screen, which rings.
+  return !(here === "home_screen" && status.addresses.some((a) => a.userAgent.includes(device)));
 }
 
 export function closeCard(): void {

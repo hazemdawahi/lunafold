@@ -12,7 +12,7 @@ import { ScreenBoundary } from "../src/ui/shell/ScreenBoundary.tsx";
 import { render } from "./helpers/render.ts";
 import { flush } from "./helpers/timers.ts";
 
-// Parts of the app shell (docs/LAUNCH.md item 14) that hold without a browser's layout.
+// Parts of the app shell that hold without a browser's layout.
 
 let root: HTMLElement | null = null;
 afterEach(() => {
@@ -108,7 +108,7 @@ describe("ScreenBoundary for a part of the page", () => {
       el,
     );
     expect(el.querySelectorAll('[role="alert"]')).toHaveLength(1);
-    expect([...el.querySelectorAll('[role="alert"] a')].map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["All sessions", "#/"]]);
+    expect([...el.querySelectorAll('[role="alert"] a')].map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["Home", "#/"]]);
   });
 });
 
@@ -186,6 +186,43 @@ describe("part", () => {
     expect(el.querySelector("b")!.textContent).toBe("there");
     expect(attempts).toBe(2);
   });
+
+  it("keeps the stand-in of a download that failed while the hub is away, and goes on by itself when it is back", async () => {
+    vi.useFakeTimers();
+    try {
+      const el = mount();
+      let attempts = 0;
+      let away = true;
+      const Late = part(
+        async () => {
+          attempts++;
+          if (away) throw new TypeError("Failed to fetch dynamically imported module");
+          return { There: () => <b>there</b> };
+        },
+        (m) => m.There,
+        Waiting,
+      );
+      app.set({ auth: "offline" });
+      render(
+        <ScreenBoundary resetKey="">
+          <Late />
+        </ScreenBoundary>,
+        el,
+      );
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(el.querySelector('[role="alert"]')).toBeNull();
+      expect(el.querySelector("i")!.textContent).toBe("waiting");
+      expect(attempts).toBe(3);
+      away = false;
+      app.set({ auth: "signed_in" });
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(el.querySelector("b")!.textContent).toBe("there");
+      expect(attempts).toBe(4);
+    } finally {
+      vi.useRealTimers();
+      app.set({ auth: "unknown" });
+    }
+  });
 });
 
 describe("AppSidebar", () => {
@@ -193,7 +230,7 @@ describe("AppSidebar", () => {
   const base = detailExample as unknown as SessionSummary;
   const session = (sessionId: string, patch: Partial<SessionSummary>): SessionSummary => ({ ...base, sessionId, pendingInputs: 0, state: "idle", ...patch });
 
-  it("lists the sessions under their workspace, newest first, and marks the open one and what waits", async () => {
+  it("lists what goes on under its project in its linked folder, with the open session, and marks that one and what waits", async () => {
     const [first, second] = spaces;
     app.set({
       status: { ...statusExample, spaces } as unknown as DeploymentStatus,
@@ -201,33 +238,42 @@ describe("AppSidebar", () => {
       sessions: {
         a: session("a", { title: "Older", spaceId: first!.spaceId, lastActivityAt: 100 }),
         b: session("b", { title: "Newer", spaceId: first!.spaceId, lastActivityAt: 200, pendingInputs: 2, state: "awaiting_permission" }),
-        c: session("c", { title: "Hidden", spaceId: first!.spaceId, lastActivityAt: 300, archived: true }),
+        c: session("c", { title: "Hidden", spaceId: first!.spaceId, lastActivityAt: 300, archived: true, state: "running" }),
+        // Done, and not the open one: Home and its project's page have it.
+        e: session("e", { title: "Done long ago", spaceId: first!.spaceId, lastActivityAt: 90 }),
+        f: session("f", { title: "In another project", spaceId: first!.spaceId, cwd: "shop", lastActivityAt: 80, state: "paused", pausedReason: "laptop_away" }),
         d: session("d", { title: "Elsewhere", spaceId: "spc_00000000000000000000000000", lastActivityAt: 50, state: "running" }),
       },
     });
     const el = mount();
-    render(<AppSidebar tab="sessions" sessionId="a" collapsed={false} onNewSession={() => undefined} />, el);
+    render(<AppSidebar tab="home" sessionId="a" collapsed={false} onNewSession={() => undefined} onSearch={() => undefined} />, el);
     await settle();
-    const groups = [...el.querySelectorAll('[data-slot="sidebar-group"]')].map((g) => ({
-      name: g.querySelector('[data-slot="sidebar-group-label"]')!.textContent,
-      sessions: [...g.querySelectorAll('[data-slot="sidebar-session"]')].map((a) => a.querySelector("bdi")!.textContent),
+    const workspace = el.querySelector('[data-slot="sidebar-workspace"]')!;
+    expect(workspace.querySelector('[data-slot="sidebar-group-label"]')!.textContent).toBe("My workspace");
+    const groups = [...workspace.querySelectorAll('[data-slot="sidebar-folder"]')].map((g) => ({
+      name: g.querySelector('[data-slot="sidebar-folder-name"]')!.textContent,
+      rows: [...g.querySelectorAll('[data-slot="sidebar-session"], [data-slot="sidebar-project"]')].map((a) => `${a.getAttribute("data-slot") === "sidebar-project" ? "" : "- "}${a.querySelector("bdi")!.textContent}`),
     }));
+    // Each project with its sessions under it, the newest first.
     expect(groups).toEqual([
-      { name: first!.name, sessions: ["Newer", "Older"] },
-      { name: second!.name, sessions: [] },
-      // A session of a workspace the status does not list still shows.
-      { name: "Sessions", sessions: ["Elsewhere"] },
+      { name: first!.name, rows: ["lunafold", "- Newer", "- Older", "shop", "- In another project"] },
+      { name: second!.name, rows: [] },
+      // A session of a folder the status does not list still shows.
+      { name: "Other projects", rows: ["lunafold", "- Elsewhere"] },
     ]);
     const link = (title: string) => [...el.querySelectorAll('[data-slot="sidebar-session"]')].find((a) => a.textContent!.includes(title))!;
     expect(link("Older").getAttribute("aria-current")).toBe("page");
     expect(link("Older").getAttribute("href")).toBe("#/s/a");
     expect(link("Newer").getAttribute("aria-current")).toBeNull();
-    expect(link("Newer").textContent).toContain("2 waiting");
-    expect(link("Elsewhere").textContent).toContain("Running");
+    expect(link("Newer").textContent).toContain("Needs you");
+    expect(link("Older").textContent).toContain("Done");
+    expect(link("In another").textContent).toContain("Waiting");
+    expect(link("Elsewhere").textContent).toContain("Working");
     // The app's places, with what waits counted for a screen reader too.
-    const places = [...el.querySelectorAll('nav[aria-label="Main"] a')].map((a) => [a.textContent, a.getAttribute("href"), a.getAttribute("aria-current")]);
-    expect(places.map((p) => p[1])).toEqual(["#/", "#/files", "#/status", "#/more"]);
-    expect(places[0]).toEqual(["Sessions (1)", "#/", "page"]);
-    expect(places[1]).toEqual(["Files", "#/files", null]);
+    const places = [...el.querySelectorAll('nav[aria-label="Main"] a')].map((a) => [a.getAttribute("aria-label") ?? a.textContent, a.getAttribute("href"), a.getAttribute("aria-current")]);
+    expect(places.map((p) => p[1])).toEqual(["#/", "#/projects", "#/machines"]);
+    // The one session, and the hub's one warning.
+    expect(places[0]).toEqual(["Home, 2 need you", "#/", "page"]);
+    expect(places[1]).toEqual(["Projects", "#/projects", null]);
   });
 });

@@ -1,25 +1,26 @@
-import { useRef } from "react";
-import { ChevronLeft, FolderOpen, Pencil, X } from "lucide-react";
-import { D } from "../../contract.ts";
-import { isApiError } from "../../api/errors.ts";
-import { fileKind, maybeText } from "../../files/fileTypes.ts";
-import { baseName, parentOf } from "../../files/paths.ts";
-import { formatBytes, relativeTime } from "../../lib/format.ts";
+import { useEffect, useRef } from "react";
+import { ChevronLeft, FolderOpen, Pencil, X, type LucideIcon } from "lucide-react";
+import { isEditable } from "../../files/fileTypes.ts";
+import { baseName } from "../../files/paths.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
-import { isMarkdownPath, type DocRef } from "../../state/docLinks.ts";
-import { Hint, Problem } from "../files/parts.tsx";
-import { DocPage, Preview } from "../files/previews.tsx";
-import { useLiveEntry } from "../files/useEntry.ts";
-import { useSpaces } from "../hooks.ts";
-import { Spinner } from "../kit.tsx";
-import { href } from "../router.ts";
+import type { DocRef } from "../../state/docLinks.ts";
+import { FileBody } from "../files/FileBody.tsx";
+import { useOpenFile } from "../files/useOpenFile.ts";
+import { onTheWay, warmEditor } from "../files/warm.ts";
+import { FileLine } from "../files/WhereIs.tsx";
+import { watchEdges } from "../hooks.ts";
+import { QUIET } from "../projects/look.ts";
+import { href, navigate } from "../router.ts";
+import { Light } from "../shared/Ground.tsx";
+import { COLUMN } from "../shared/Page.tsx";
+import { SkeletonSub } from "../shared/Skeletons.tsx";
 import { useReadingPlace } from "./readingPlace.ts";
-import { HEADER_ICON } from "./ScreenHeader.tsx";
+import { COLUMN_WIDTH, HEADER_ICON } from "./ScreenHeader.tsx";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-// A file or a Markdown document opened beside the screen, over it or as the whole page (DocLayer.tsx places it and
-// closes it on Escape). Markdown renders as a document; every other type shows the files screen's preview.
+// A file opened beside the screen, over it or as the whole page (DocLayer.tsx places it and closes it on Escape): what
+// is in it, with everything that belongs to it over its contents, as on the file's own page (ui/files/FileBody.tsx).
 //
 // The document follows its file (ui/files/useEntry.ts): when the agent or another device writes the file while it is
 // open, the new version takes the old one's place, with the place in the document kept. A new width keeps the place
@@ -32,82 +33,69 @@ export interface DocViewProps {
   variant: "panel" | "screen";
 }
 
+/** One of the links at the right of the head: an icon, with its name for a screen reader and under the pointer. */
+function HeadLink({ to, label, icon: Icon, ...on }: { to: string; label: string; icon: LucideIcon } & Partial<ReturnType<typeof onTheWay>>) {
+  return (
+    <a href={to} aria-label={label} title={label} className={cn(buttonVariants({ variant: "ghost", size: "icon-lg" }), HEADER_ICON, "shrink-0 text-foreground press")} {...on}>
+      <Icon aria-hidden="true" strokeWidth={1.8} />
+    </a>
+  );
+}
+
 /** One open file. Another file is another one of these: nothing of the file before it shows while the new one loads. */
-function OpenFile({ doc, closeHref, linkTo, variant }: DocViewProps) {
-  const spaces = useSpaces();
-  const res = useLiveEntry(doc.ns, doc.path);
-  const entry = res.data;
-  // The file went away while it was open, or the link named one that is not there.
-  const gone = isApiError(res.error, "not_found");
-  const name = baseName(doc.path);
-  const dir = parentOf(doc.path);
-  const space = spaces.find((s) => s.spaceId === doc.ns)?.name ?? "";
-  const editable = !gone && !!entry && entry.kind === "file" && (fileKind(name).preview === "text" || maybeText(name, entry.size)) && entry.size <= D.editorMaxBytes;
-  const icon = cn(buttonVariants({ variant: "ghost", size: "icon-lg" }), HEADER_ICON);
+function OpenedFile({ doc, closeHref, linkTo, variant }: DocViewProps) {
+  const file = useOpenFile(doc.ns, doc.path);
+  const { path, entry: there } = file;
   const scroller = useRef<HTMLDivElement>(null);
   useReadingPlace(scroller);
+  // What scrolls fades out under the head, as on a page (index.css).
+  useEffect(() => (scroller.current ? watchEdges(scroller.current) : undefined), []);
+  const name = baseName(path);
+  const screen = variant === "screen";
   return (
-    <section data-slot="doc-view" aria-label={`Document ${name}`} className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
-      <header className="flex min-h-14 shrink-0 items-center gap-1 border-b px-2 pt-[env(safe-area-inset-top)] md:pr-2 md:pl-4">
-        {variant === "screen" ? (
-          <a href={closeHref} aria-label="Back" className={cn(icon, "shrink-0")}>
-            <ChevronLeft className="size-5" />
-          </a>
-        ) : null}
-        <div className={cn("min-w-0 flex-1 py-2", variant === "screen" && "pl-1")}>
-          <h2 className="truncate text-[15px] leading-5 font-semibold">
-            <RemoteText text={name} />
-          </h2>
-          <div className="truncate text-xs leading-4 text-muted-foreground">
-            <RemoteText text={dir ? `${space}/${dir}` : space} />
-            {entry && !gone && entry.kind === "file" ? ` · ${formatBytes(entry.size)} · ${relativeTime(entry.mtimeMs)}` : null}
+    // As wide as it is itself, not as the screen beside it: what is in it lays itself out by that (`@2xl/page:`). Its
+    // ground is the layer's (DocLayer.tsx). Beside a screen the light at the top edge of the window goes on over that
+    // ground, and the words stand on both; a document that is the whole page of a phone brings the light itself.
+    <section data-slot="doc-view" aria-label={`Document ${name}`} className="@container/page relative flex min-h-0 min-w-0 flex-1 flex-col text-foreground">
+      {screen ? <Light /> : null}
+      <header className="relative shrink-0 pt-[env(safe-area-inset-top)]">
+        {/* The bar of a page (ScreenHeader.tsx): the name in the middle of a phone, else at the left edge of the column. */}
+        <div className={cn(COLUMN_WIDTH, "items-center gap-x-2 pt-2 pb-1.5", screen ? "grid grid-cols-[minmax(min-content,1fr)_minmax(0,auto)_minmax(min-content,1fr)]" : "flex min-h-[69px] pt-[19px]")}>
+          {screen ? (
+            <div className="-ml-1.5 flex min-h-11 min-w-11 items-center">
+              <a href={closeHref} aria-label="Back" className={cn(buttonVariants({ variant: "ghost", size: "icon-lg" }), HEADER_ICON, "shrink-0 text-foreground")}>
+                <ChevronLeft className="size-5" strokeWidth={1.8} />
+              </a>
+            </div>
+          ) : null}
+          <div className={cn("min-w-0", screen ? "text-center" : "flex-1")}>
+            <h2 className={cn("truncate tracking-[-0.008em]", screen ? "type-title" : "type-big font-semibold")}>
+              <RemoteText text={name} />
+            </h2>
+            <div className={cn("flex min-w-0 items-center text-muted-foreground", screen ? "min-h-4 justify-center type-label" : "min-h-5 type-quiet")}>
+              {file.waiting ? <SkeletonSub /> : <FileLine ns={doc.ns} path={path} entry={there} />}
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center justify-end">
+            {isEditable(there) ? <HeadLink to={href(["edit", doc.ns], { path })} label="Edit" icon={Pencil} {...onTheWay(warmEditor)} /> : null}
+            <HeadLink to={href(["file", doc.ns], { path, full: 1 })} label="Open in Files" icon={FolderOpen} />
+            {screen ? null : <HeadLink to={closeHref} label="Close" icon={X} />}
           </div>
         </div>
-        {editable ? (
-          <a href={href(["edit", doc.ns], { path: doc.path })} aria-label="Edit" title="Edit" className={cn(icon, "shrink-0")}>
-            <Pencil className="size-[18px]" />
-          </a>
-        ) : null}
-        <a href={href(["file", doc.ns], { path: doc.path, full: 1 })} aria-label="Open in Files" title="Open in Files" className={cn(icon, "shrink-0")}>
-          <FolderOpen className="size-[18px]" />
-        </a>
-        {variant === "panel" ? (
-          <a href={closeHref} aria-label="Close" title="Close" className={cn(icon, "shrink-0")}>
-            <X className="size-5" />
-          </a>
-        ) : null}
       </header>
-      <div ref={scroller} data-slot="doc-scroll" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        {gone ? (
-          <Hint>This file is not here anymore. It was deleted or moved.</Hint>
-        ) : !entry ? (
-          res.error ? (
-            <Problem className="m-4" error={res.error} onRetry={res.reload} />
+      <div ref={scroller} data-slot="doc-scroll" className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className={COLUMN}>
+          {there?.kind === "dir" ? (
+            <p className={cn(QUIET, "py-6")}>This is a folder. Open it in Files.</p>
           ) : (
-            <div className="p-8 text-center">
-              <Spinner />
-            </div>
-          )
-        ) : (
-          <>
-            {/* The last read failed: what was read before stays, with the way to ask again over it. */}
-            <Problem className="m-4 mb-0" error={res.error} onRetry={res.reload} />
-            {entry.kind === "dir" ? (
-              <p className="p-6 text-sm text-muted-foreground">This is a folder. Open it in Files.</p>
-            ) : isMarkdownPath(doc.path) ? (
-              <DocPage ns={doc.ns} entry={entry} linkTo={linkTo} className="px-5 py-6 md:px-8" />
-            ) : (
-              <div className="p-4">
-                <Preview ns={doc.ns} entry={entry} linkTo={linkTo} />
-              </div>
-            )}
-          </>
-        )}
+            <FileBody ns={doc.ns} file={file} linkTo={linkTo} onSettled={() => path !== doc.path && navigate(linkTo({ ns: doc.ns, path }), true)} />
+          )}
+        </div>
       </div>
     </section>
   );
 }
 
 export function DocView(props: DocViewProps) {
-  return <OpenFile key={`${props.doc.ns}:${props.doc.path}`} {...props} />;
+  return <OpenedFile key={`${props.doc.ns}:${props.doc.path}`} {...props} />;
 }

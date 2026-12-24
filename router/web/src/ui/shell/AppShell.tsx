@@ -1,70 +1,76 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { D } from "../../contract.ts";
 import { parentOf } from "../../files/paths.ts";
-import { app, getViewer } from "../../state/app.ts";
+import { app, closeNewSession, openNewSession } from "../../state/app.ts";
+import { useWordsComing } from "../../state/details.ts";
 import { docParam, parseDocParam, type DocRef } from "../../state/docLinks.ts";
+import { watchTwoVersions } from "../../state/needs.ts";
 import { useStore } from "../../state/store.ts";
-import { href, hrefWith, useRoute } from "../router.ts";
-import { NewSessionSheet } from "../sessions/NewSessionSheet.tsx";
+import { focusIsLost } from "../focus.ts";
+import { useOffline } from "../hooks.ts";
+import { href, hrefWith, screenKey, useRoute } from "../router.ts";
+import { Light } from "../shared/Ground.tsx";
 import { BottomTabs } from "./BottomTabs.tsx";
 import { DocLayer, type OpenDoc } from "./DocLayer.tsx";
 import { useDocMode, useLayout, type Layout } from "./layout.ts";
 import { TABS } from "./nav.ts";
 import { ScreenBoundary } from "./ScreenBoundary.tsx";
-import { AppSidebar, appScreens, placeOf, type Screens } from "./screens.tsx";
+import { AppSidebar, appScreens, NewSessionSheet, placeOf, SearchDialog, type Screens } from "./screens.tsx";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-// The app shell (docs/LAUNCH.md item 14): one layout for every width.
+// The app shell: one layout for every width.
 //
 //   <div app-shell>
-//     sidebar      from 768 px (collapsed to icons under 1024 px); its code is downloaded when it first shows
+//     light        at the top edge of the ground, behind everything (index.css "The ground of the page")
+//     sidebar      from 768 px (a strip of icons under 1024 px); its code is downloaded when it first shows
 //     <div column>
 //       <main>     always, and always here: the screen for the route
-//       tabs       under 768 px, under a screen that belongs to a place
+//       tabs       under 768 px, a pill over a screen that belongs to a place
 //     </div>
 //     document     while a file is open (DocLayer.tsx): beside the screen, over it, or as the whole page
+//     sheets       New session and search: they belong to no screen, so any screen can ask for them
 //   </div>
 //
 // The screen is the same element at the same place whatever the width and whether or not a file is open. The sidebar,
 // the tabs and the document are its siblings and come and go around it, so a window that is resized, a phone that is
 // turned (844 px wide on its side) and a file that opens over the chat all leave the screen as it was: what is typed,
 // an open sheet, the place in a list, and nothing is fetched again.
+//
+// The shell is as high as what is in view: where a phone's keyboard opens, keyboard.ts says how much is left, and the
+// prompt box or the field in use ends at the keyboard.
 
+/**
+ * What stops live updates for good, until the owner does something. A connection that is only gone for now is the quiet
+ * line under the screen's top bar (shared/Lines.tsx OfflineLine).
+ */
 function ConnBanner() {
   const conn = useStore(app, (s) => s.conn);
   let text: string;
-  let action: { label: string; run: () => void } | null = null;
-  let alert = true;
-  if (conn.kind === "waiting" && conn.attempt >= 1) {
-    text = "Reconnecting…";
-    action = { label: "Retry now", run: () => getViewer()?.checkHealth() };
-    alert = false;
-  } else if (conn.kind === "upgrade_required") {
-    text = "A newer version is available.";
-    action = { label: "Reload", run: () => location.reload() };
-  } else if (conn.kind === "replaced") {
-    text = "Live updates stopped (this page connected too often).";
-    action = { label: "Reload", run: () => location.reload() };
-  } else if (conn.kind === "forbidden") {
+  let reload = true;
+  if (conn.kind === "upgrade_required") text = "A newer version is available.";
+  else if (conn.kind === "replaced") text = "Live updates stopped (this page connected too often).";
+  else if (conn.kind === "forbidden") {
     text = "Live updates were refused. Reload the page.";
+    reload = false;
   } else return null;
   return (
-    <div data-slot="conn-banner" role={alert ? "alert" : "status"} className="flex shrink-0 items-center justify-center gap-3 border-b border-amber-600/30 bg-amber-500/15 px-3 py-1.5 text-center text-[13px] dark:border-brand-gold/30 dark:bg-brand-gold/10">
+    <div data-slot="conn-banner" role="alert" className="relative z-20 flex shrink-0 items-center justify-center gap-3 bg-(--ask) px-4 pt-[calc(env(safe-area-inset-top)+0.375rem)] pb-1.5 text-center type-quiet">
       {text}
-      {action ? (
-        <Button variant="outline" size="xs" className="rounded-full bg-background/60" onClick={action.run}>
-          {action.label}
+      {reload ? (
+        <Button variant="outline" size="sm" className="border-(--ask-line) bg-transparent" onClick={() => location.reload()}>
+          Reload
         </Button>
       ) : null}
     </div>
   );
 }
 
-/** The four places as plain links: what stands in for the sidebar or the tabs if they fail, so the app can be left. */
+/** The three places as plain links: what stands in for the sidebar or the tabs if they fail, so the app can be left. */
 function PlainNav({ layout, active }: { layout: Layout; active: string | null }) {
   const wide = layout !== "phone";
   return (
-    <nav aria-label="Main" data-slot="plain-nav" className={cn("flex shrink-0 bg-sidebar", wide ? "h-dvh w-12 flex-col items-center gap-1 border-r border-sidebar-border py-3" : "border-t pb-[env(safe-area-inset-bottom)]")}>
+    <nav aria-label="Main" data-slot="plain-nav" className={cn("relative z-10 flex shrink-0 bg-background", wide ? "h-dvh w-16 flex-col items-center gap-0.5 border-r py-4" : "border-t pb-[env(safe-area-inset-bottom)]")}>
       {TABS.map((t) => (
         <a
           key={t.id}
@@ -73,8 +79,8 @@ function PlainNav({ layout, active }: { layout: Layout; active: string | null })
           title={t.label}
           aria-current={active === t.id ? "page" : undefined}
           className={cn(
-            "grid place-items-center rounded-lg text-muted-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-[current=page]:text-brand-violet-deep dark:aria-[current=page]:text-brand-lilac",
-            wide ? "size-9" : "min-h-[58px] flex-1",
+            "grid place-items-center rounded-xl text-muted-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-[current=page]:bg-accent aria-[current=page]:text-foreground",
+            wide ? "size-11" : "min-h-[58px] flex-1",
           )}
         >
           <t.icon aria-hidden="true" className="size-5" />
@@ -85,6 +91,36 @@ function PlainNav({ layout, active }: { layout: Layout; active: string | null })
 }
 
 const closeAsked = () => app.set({ openRequest: null });
+
+/**
+ * When a screen goes and takes the focus with it (a row that was opened, a button in its top bar), the title of the new
+ * screen gets the focus: the keyboard and a screen reader go on there and not at the top of the page. A focus that is
+ * somewhere of its own stays there (a link of the sidebar), and so does the page's first screen.
+ */
+function useTitleFocus(room: string): void {
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) return void (first.current = false);
+    if (!focusIsLost()) return;
+    document.querySelector<HTMLElement>('[data-slot="app-main"] h1[tabindex="-1"]')?.focus({ preventScroll: true });
+  }, [room]);
+}
+
+/**
+ * Whether the hub has said what the first screen asked it for: the lists, and on Home the words of the first question.
+ * The page's own downloads for later wait so long, as the two share one line. They do not wait for a slow hub.
+ */
+function useAnswered(home: boolean): boolean {
+  const lists = useStore(app, (s) => s.status !== null && s.sessionsLoaded && !s.stale);
+  const asks = useStore(app, (s) => Object.values(s.sessions).find((x) => !x.archived && x.pendingInputs > 0)?.sessionId ?? null);
+  const coming = useWordsComing(home ? asks : null);
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setLate(true), D.webSlowAfterMs);
+    return () => window.clearTimeout(t);
+  }, []);
+  return late || (lists && !coming);
+}
 
 /** Runs once the browser has nothing to do, or soon after where it cannot say (Safari). */
 function whenIdle(run: () => void): () => void {
@@ -126,44 +162,90 @@ export function AppShell({ screens = appScreens }: { screens?: Screens }) {
   }
 
   const screen = screens.screenFor(shown);
-  const screenKey = hrefWith(shown, { doc: null });
+  const shownKey = hrefWith(shown, { doc: null });
+  const roomKey = screenKey(shown);
+  // From one session to another: a room of its own, in which only the words fade in (index.css).
+  const room = useRef({ key: roomKey, kind: shown.parts[0], kin: false });
+  if (room.current.key !== roomKey) room.current = { key: roomKey, kind: shown.parts[0], kin: shown.parts[0] === "s" && room.current.kind === "s" };
   const place = placeOf(route, screen);
   // A document over the page: nothing behind it can be used. As the whole page (a phone) it hides the screen too.
   const modal = !!open && docMode !== "beside";
   const covered = !!open && docMode === "cover";
 
-  // The sidebar's New session sheet belongs to no screen and not to the sidebar either: it stays open, with what is
-  // typed in it, when the sidebar goes because the window got narrow. It closes when the page goes elsewhere (Back).
-  const [creating, setCreating] = useState(false);
-  const newSession = useCallback(() => setCreating(true), []);
-  const closeNewSession = useCallback(() => setCreating(false), []);
+  // New session belongs to no screen (any of them asks for it with openNewSession, state/app.ts) and not to the sidebar
+  // either: it stays, with what is typed in it, when the sidebar goes because the window got narrow. It closes when the
+  // page goes elsewhere (Back).
+  const creating = useStore(app, (s) => s.newSession);
   // The question of a request that waits for its folder's trust (state/app.ts), from the list or by itself, does too.
   const asked = useStore(app, (s) => s.openRequest);
+  const [searching, setSearching] = useState(false);
+  const search = useCallback(() => setSearching(true), []);
+  const closeSearch = useCallback(() => setSearching(false), []);
   useEffect(() => {
     const close = () => {
       closeNewSession();
       closeAsked();
+      closeSearch();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      // A browser that fills in a field by itself sends a key without a name.
+      if (e.key?.toLowerCase() !== "k" || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      e.preventDefault();
+      setSearching((open) => !open);
     };
     window.addEventListener("hashchange", close);
-    return () => window.removeEventListener("hashchange", close);
-  }, [closeNewSession]);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("hashchange", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [closeSearch]);
+
+  // The page only shows how it was: a line that says that something goes on stands still (shared/making.css).
+  const still = useStore(app, (s) => s.stale);
+  const away = useOffline();
 
   const { warm } = screens;
-  useEffect(() => whenIdle(warm), [warm]);
+  const answered = useAnswered(screen.tab === "home");
+  useEffect(() => (answered ? whenIdle(warm) : undefined), [answered, warm]);
+  // Files that two machines changed count on Home: asked for once the first screen shows (state/needs.ts).
+  useEffect(() => {
+    let stop: (() => void) | null = null;
+    const cancel = whenIdle(() => (stop = watchTwoVersions()));
+    return () => {
+      cancel();
+      stop?.();
+    };
+  }, []);
+  useTitleFocus(roomKey);
 
   return (
-    <div data-slot="app-shell" data-layout={layout} className="flex h-dvh w-full overflow-hidden bg-background text-foreground">
+    <div data-slot="app-shell" data-layout={layout} data-still={still || away || undefined} className="fixed inset-x-0 top-(--app-top,0px) flex h-(--app-height,100dvh) overflow-hidden bg-background text-foreground">
+      <Light key="light" />
       {wide ? (
         <ScreenBoundary key="sidebar" resetKey={layout} fallback={<PlainNav layout={layout} active={place} />}>
-          <AppSidebar tab={place} sessionId={kind === "s" ? (id ?? null) : null} collapsed={layout === "tablet"} inert={modal} onNewSession={newSession} />
+          <AppSidebar
+            tab={creating ? null : place}
+            sessionId={kind === "s" ? (id ?? null) : null}
+            collapsed={layout === "tablet"}
+            inert={modal}
+            home={screen.tab === "home" && !creating}
+            starting={!!creating}
+            onNewSession={openNewSession}
+            onSearch={search}
+          />
         </ScreenBoundary>
       ) : null}
-      <div key="column" data-slot="app-column" className="flex h-dvh min-w-0 flex-1 flex-col">
-        <main key="main" data-slot="app-main" inert={modal} className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background", covered && "invisible")}>
+      <div key="column" data-slot="app-column" className="relative flex h-full min-w-0 flex-1 flex-col">
+        <main key="main" data-slot="app-main" inert={modal} className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden", covered && "invisible")}>
           <ConnBanner />
-          <ScreenBoundary resetKey={screenKey} homeHref={wide || screen.tab ? undefined : "#/"}>
-            {screen.node}
-          </ScreenBoundary>
+          {/* Another screen is another room, which fades in with a mouse (index.css); the same screen with another
+              query (an open file, a list shown open) keeps its room. */}
+          <div key={roomKey} data-slot="screen" data-kin={room.current.kin || undefined} className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <ScreenBoundary resetKey={shownKey} homeHref={wide || screen.tab ? undefined : "#/"}>
+              {screen.node}
+            </ScreenBoundary>
+          </div>
         </main>
         {!wide && screen.tab && !open ? (
           <ScreenBoundary key="tabs" resetKey={screen.tab} fallback={<PlainNav layout={layout} active={screen.tab} />}>
@@ -172,8 +254,9 @@ export function AppShell({ screens = appScreens }: { screens?: Screens }) {
         ) : null}
       </div>
       {open ? <DocLayer key="doc" open={open} mode={docMode} banner={<ConnBanner />} /> : null}
-      {creating ? <NewSessionSheet key="new-session" onClose={closeNewSession} /> : null}
+      {creating ? <NewSessionSheet key="new-session" at={creating} onClose={closeNewSession} /> : null}
       {asked ? <NewSessionSheet key={asked.requestId} asked={asked} onClose={closeAsked} /> : null}
+      {searching ? <SearchDialog key="search" onClose={closeSearch} /> : null}
     </div>
   );
 }

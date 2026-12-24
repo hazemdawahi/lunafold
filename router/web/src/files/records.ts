@@ -29,6 +29,10 @@ export const drafts = {
   get: (ns: string, path: string) => idb.get<Draft>("drafts", key(ns, path)),
   put: (d: Draft) => idb.put("drafts", key(d.ns, d.path), d),
   remove: (ns: string, path: string) => idb.delete("drafts", key(ns, path)),
+  /** Every file with changes that were never saved, the newest first. */
+  async list(): Promise<Draft[]> {
+    return (await idb.entries<Draft>("drafts")).map(([, d]) => d).sort((a, b) => b.savedAt - a.savedAt);
+  },
 };
 
 export const openInApp = {
@@ -39,6 +43,11 @@ export const openInApp = {
     return (await idb.entries<OpenInAppRecord>("openInApp")).map(([, v]) => v).sort((a, b) => b.openedAt - a.openedAt);
   },
 };
+
+/** Empties all of it: the owner signs this browser out (ui/more/signOut.tsx), and who opens it next finds nothing of his. */
+export async function forgetRecords(): Promise<void> {
+  await Promise.all((["drafts", "openInApp", "shares"] as const).map((store) => idb.clear(store)));
+}
 
 /**
  * Matches a received file to recorded open-in-app items by name (files-api.md §11.4): exactly one match is

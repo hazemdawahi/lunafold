@@ -1,9 +1,9 @@
 import { List, Pencil, Shield, ShieldCheck, Zap, type LucideIcon } from "lucide-react";
-import { BYPASS } from "../../state/agentMode.ts";
-import { TONES } from "./SessionChip.tsx";
-import { cn } from "@/lib/utils";
+import { AGENT_MODES, BYPASS, modeLabel, type AgentMode } from "../../state/agentMode.ts";
+import { PickRow } from "../shared/Pick.tsx";
 
-// How the permission modes look: a mark for each, and gold for Bypass permissions, in which nothing asks.
+// How the permission modes look, wherever one is shown or picked: a mark for each, and gold for Bypass permissions, in
+// which nothing asks. The prompt box, New session and Settings have them from here.
 
 const MARKS = new Map<string | null, LucideIcon>([
   ["acceptEdits", Pencil],
@@ -15,14 +15,32 @@ const MARKS = new Map<string | null, LucideIcon>([
 /** The mode's mark; a mode this page does not know has the shield of the mode that asks. */
 export function ModeMark({ mode, className }: { mode: string | null; className?: string }) {
   const Mark = MARKS.get(mode) ?? Shield;
-  return <Mark aria-hidden="true" className={className} />;
+  return <Mark aria-hidden="true" strokeWidth={1.8} className={className} />;
 }
 
-/** The mark in a square of its own, in a list of modes and on the card of one. */
-export function ModeTile({ mode, className }: { mode: string; className?: string }) {
+/** The mark and the name in the prompt box. `said` is for a screen reader, where the place does not say it. */
+export function ModeWords({ mode, said, children = modeLabel(mode) }: { mode: string | null; said?: string; children?: string | null }) {
   return (
-    <span aria-hidden="true" data-slot="mode-tile" className={cn("grid size-8 shrink-0 place-items-center rounded-lg border [&>svg]:size-4", mode === BYPASS ? TONES.gold : TONES.violet, className)}>
+    <span className="mode-words">
       <ModeMark mode={mode} />
+      {said ? <span className="sr-only">{said}</span> : null}
+      <span>{children}</span>
     </span>
   );
+}
+
+/** The rows of a list of modes: what each one does, and the one that new sessions start in. */
+export function ModeRows({ modes = AGENT_MODES, current, startsIn, onPick }: { modes?: readonly AgentMode[]; current: string | null; startsIn?: string; onPick: (mode: string) => void }) {
+  return modes.map((m) => (
+    <PickRow
+      key={m.id}
+      slot="mode-option"
+      mark={<ModeMark mode={m.id} className={m.id === BYPASS ? "size-[22px] shrink-0 text-(--gold-line)" : "size-[22px] shrink-0 opacity-75"} />}
+      title={m.label}
+      note={m.id === startsIn ? "Default" : undefined}
+      line={m.hint}
+      current={m.id === current}
+      onPick={() => onPick(m.id)}
+    />
+  ));
 }

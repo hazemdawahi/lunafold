@@ -54,6 +54,16 @@ export function encodeText(text: string, meta: TextMeta): Uint8Array {
   return out;
 }
 
+/** The one stretch in which `to` differs from `from`: what comes before and after it is the same in both. */
+export function difference(from: string, to: string): { from: number; to: number; insert: string } {
+  const most = Math.min(from.length, to.length);
+  let before = 0;
+  while (before < most && from.charCodeAt(before) === to.charCodeAt(before)) before++;
+  let after = 0;
+  while (after < most - before && from.charCodeAt(from.length - 1 - after) === to.charCodeAt(to.length - 1 - after)) after++;
+  return { from: before, to: from.length - after, insert: to.slice(before, to.length - after) };
+}
+
 export type Editability = { editable: true } | { editable: false; reason: "too_large" | "not_utf8" };
 
 export function editability(size: number, decoded: DecodedText | null): Editability {

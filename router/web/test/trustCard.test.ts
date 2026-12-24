@@ -53,4 +53,15 @@ describe("trust question", () => {
     const groups = (["helpers", "env", "plugins"] as const).map((group) => ({ group, count: 2, names: ["a", "b"] }));
     expect(trustText(card({ groups }))).toBe("It can run commands: 2 helper commands (a, b), 2 environment variables (a, b), 2 plugins (a, b).");
   });
+
+  it("counts a group that only a newer hub knows, and still asks", () => {
+    const groups = [{ group: "hooks", count: 1, names: ["PreToolUse"] }, { group: "a_new_one", count: 3, names: ["x"] }] as unknown as TrustCard["groups"];
+    expect(trustText(card({ groups }))).toBe("It can run commands: 1 hook (PreToolUse), 3 more.");
+    expect(trustText(card({ changes: [{ group: "a_new_one", name: "x", change: "added" }] as unknown as TrustCard["changes"] }))).toBe("New: 1 more.");
+  });
+
+  it("names the agent that would run them", () => {
+    expect(trustTitle(card(), spaces, "codex")).toBe("Trust projects/app for Codex?");
+    expect(trustText(card({ groups: [{ group: "skills", count: 1, names: ["deploy"] }] }), "codex")).toBe("It lets Codex act without asking you: 1 skill (deploy).");
+  });
 });

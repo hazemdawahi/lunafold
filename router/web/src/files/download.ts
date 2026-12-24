@@ -9,7 +9,7 @@ import { chunkCount } from "./fileTypes.ts";
 /** The router refuses files above `downloadMaxChunkReads` chunks before sending a byte (§9.1); say so up front. */
 export function downloadRefusal(size: number, caps: Pick<Caps, "downloadMaxChunkReads"> | null): string | null {
   const max = caps?.downloadMaxChunkReads ?? D.downloadMaxChunkReads;
-  return chunkCount(size) > max ? "This file is too large to download from the web page on this plan. Use WebDAV or your laptop." : null;
+  return chunkCount(size) > max ? "This file is too large to download here. Open it on your computer or in a file app." : null;
 }
 
 export function triggerDownload(href: string, name: string): void {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { utils, write } from "xlsx";
 import { DEFAULTS } from "../../../contracts/ts/src/index.ts";
-import { parseSheet, type WorkerLike } from "../src/files/sheet.ts";
+import { columnName, isNumber, parseSheet, type WorkerLike } from "../src/files/sheet.ts";
 import type { SheetRequest, SheetResult } from "../src/files/sheetTypes.ts";
 import { checkSheetInput, SheetRefused, summarizeZip } from "../src/files/zipGuard.ts";
 
@@ -109,6 +109,19 @@ class FakeWorker implements WorkerLike {
     this.onmessage?.({ data: r } as MessageEvent<SheetResult>);
   }
 }
+
+describe("what a cell and a column are called", () => {
+  it("names the columns as a spreadsheet does", () => {
+    expect([0, 25, 26, 51, 52, 701, 702].map(columnName)).toEqual(["A", "Z", "AA", "AZ", "BA", "ZZ", "AAA"]);
+  });
+
+  it("tells a number, which stands at the right of its cell, from text with digits in it", () => {
+    const numbers = ["0", "25.39", "-3 %", "+7", "1,200.50", "1.200,50", "1 200 000", "1'200", "$12", "12 €", "(40)", "0041791234567"];
+    expect(numbers.filter((n) => !isNumber(n))).toEqual([]);
+    const text = ["", " ", "Q1", "12 B", "2026-01-05", "10:30", "1.2.3", "+41 79 123 45 67", "1,2,3", "-", "%", "<b>1</b>", "1\u202e2"];
+    expect(text.filter(isNumber)).toEqual([]);
+  });
+});
 
 describe("parseSheet", () => {
   const bytes = makeZip([{ name: "a", size: 1 }]);

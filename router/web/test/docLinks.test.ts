@@ -3,8 +3,8 @@ import { docParam, docRefOf, isMarkdownPath, parseDocParam } from "../src/state/
 import { layoutFor } from "../src/ui/shell/layout.ts";
 import { hrefWith, parseHash } from "../src/ui/router.ts";
 
-// A file the agent names opens beside the chat (docs/LAUNCH.md item 14): which link targets name a file of a space,
-// and how the open file is kept in the route.
+// A file the agent names opens beside the chat: which link targets name a file of a space, and how the open file is
+// kept in the route.
 
 const NS = "spc_01m4ct3ve8hmpcbsmmqz5y9jyz";
 const NOTES = "spc_01m5aksdy83s8z8vrksxg7ecky";

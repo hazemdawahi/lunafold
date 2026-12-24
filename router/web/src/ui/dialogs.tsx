@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { whenSignedOut } from "../state/app.ts";
 import { createStore, useStore } from "../state/store.ts";
 import { ChoiceDialog } from "./kit.tsx";
 
@@ -36,6 +37,8 @@ function settle(id: string | null): void {
   dialogs.set({ current: null });
   cur?.resolve(id);
 }
+// A question names a session, a file, a machine: none of that stands over the sign-in.
+whenSignedOut(() => settle(null));
 
 export function DialogHost() {
   const cur = useStore(dialogs, (s) => s.current);

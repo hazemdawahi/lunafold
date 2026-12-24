@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { app, toast } from "../src/state/app.ts";
 import { choose, confirm, DialogHost } from "../src/ui/dialogs.tsx";
-import { ActionButton, Button, buttonClass, Checkbox, Field, Input, Modal, Select, Textarea, Toasts } from "../src/ui/kit.tsx";
+import { ActionButton, Button, buttonClass, Checkbox, Field, Input, Modal, Select, Textarea, Toasts, useModalClose } from "../src/ui/kit.tsx";
 import { render } from "./helpers/render.ts";
 
 // The shared parts (src/ui/kit.tsx): sheets and dialogs on shadcn/ui's Dialog and AlertDialog, toasts, buttons, fields.
@@ -56,6 +56,46 @@ describe("Modal, as a screen's sheet", () => {
     expect(document.activeElement).toBe(field);
     escape();
     expect(closed).toEqual(["second"]);
+  });
+
+  it("stays while it is busy, whatever asks it to close, and closes again when it is done", async () => {
+    const el = mount();
+    let closed = 0;
+    const sheet = (busy: boolean) => (
+      <Modal title="Server size" busy={busy} onClose={() => closed++}>
+        <input aria-label="Size" />
+      </Modal>
+    );
+    render(sheet(true), el);
+    await afterEffects();
+    const close = buttons(dialog()).find((b) => b.getAttribute("aria-label") === "Close")!;
+    expect([dialog()!.getAttribute("aria-busy"), close.getAttribute("aria-disabled"), close.disabled]).toEqual(["true", "true", false]);
+    escape();
+    close.click();
+    expect(closed).toBe(0);
+    expect(dialog()).not.toBeNull();
+    render(sheet(false), el);
+    expect(dialog()!.getAttribute("aria-busy")).toBeNull();
+    escape();
+    expect(closed).toBe(1);
+  });
+
+  it("closes from the inside with useModalClose, also while it is busy: its action is done", async () => {
+    const el = mount();
+    let closed = 0;
+    function Done() {
+      const close = useModalClose();
+      return <button onClick={close}>Done</button>;
+    }
+    render(
+      <Modal title="Model" busy onClose={() => closed++}>
+        <Done />
+      </Modal>,
+      el,
+    );
+    await afterEffects();
+    buttons(dialog()).find((b) => b.textContent === "Done")!.click();
+    expect(closed).toBe(1);
   });
 
   it("is a dialog named by its title, outside the screen that asked for it", () => {
@@ -231,13 +271,13 @@ describe("buttons and fields", () => {
       el,
     );
     const [save, del, retry, start, refresh] = buttons(el).map((b) => b.className.split(" "));
-    expect(save).toEqual(expect.arrayContaining(["bg-primary", "text-primary-foreground", "min-h-11", "sm:min-h-10", "rounded-xl"]));
+    expect(save).toEqual(expect.arrayContaining(["bg-primary", "text-primary-foreground", "min-h-12", "md:min-h-11", "rounded-full"]));
     expect(del).toEqual(expect.arrayContaining(["border", "text-destructive", "h-8"]));
-    expect(del).not.toContain("min-h-11");
-    expect(retry).toEqual(expect.arrayContaining(["border", "min-h-11", "w-full"]));
+    expect(del).not.toContain("min-h-12");
+    expect(retry).toEqual(expect.arrayContaining(["border", "min-h-12", "w-full"]));
     expect(start).toEqual(["btn", "primary", "block"]);
     // With neither a look nor class names it is the app's main button (the old look's "btn" went with styles.css).
-    expect(refresh).toEqual(expect.arrayContaining(["bg-primary", "text-primary-foreground", "min-h-11", "sm:min-h-10", "rounded-xl"]));
+    expect(refresh).toEqual(expect.arrayContaining(["bg-primary", "text-primary-foreground", "min-h-12", "md:min-h-11", "rounded-full"]));
     expect(buttonClass({ variant: "outline", size: "sm" }).split(" ")).toEqual(expect.arrayContaining(["border", "h-8"]));
   });
 

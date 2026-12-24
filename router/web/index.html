@@ -4,7 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="referrer" content="no-referrer" />
-    <meta name="theme-color" content="#f6f5fa" />
+    <meta name="theme-color" content="#fbf9fd" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0b0818" media="(prefers-color-scheme: dark)" />
     <meta name="color-scheme" content="light dark" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -12,14 +13,26 @@
     <meta name="apple-mobile-web-app-title" content="Lunafold" />
     <meta name="format-detection" content="telephone=no" />
     <title>Lunafold</title>
+    <!-- The theme that was chosen in Settings, before anything is drawn. -->
+    <script src="/theme.js"></script>
+    <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/InstrumentSerif-Regular.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
     <link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
   </head>
   <body>
+    <!-- The app opens: the ground with its light at once, and after a moment the moon, whose light grows while the hub is
+         asked (styles.css). It stands here so that it is there before any script runs. src/ui/opening.ts takes it away when
+         a screen shows: the moon goes to its place in it. -->
+    <div id="opening" class="lf-opening" data-slot="opening">
+      <div class="lf-light" aria-hidden="true"></div>
+      <div class="lf-moon" aria-hidden="true"><i class="lf-shade"></i></div>
+      <p role="status">Reaching your hub…</p>
+    </div>
     <div id="app"></div>
-    <noscript>Lunafold needs JavaScript.</noscript>
+    <noscript><p class="lf-noscript">Lunafold needs JavaScript.</p></noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

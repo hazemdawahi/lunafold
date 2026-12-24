@@ -31,9 +31,7 @@ it("a toast shows in the plain list, as an alert in a live region, when sonner c
   expect(document.querySelector("[data-sonner-toaster]")).toBeNull();
   // The list goes on working: the next toast shows too, and one that left the list goes.
   toast("Saved.", "success", 60_000);
-  await new Promise<void>((resolve) => setTimeout(resolve, 20));
-  expect(document.querySelector('[data-slot="toasts"] [role="status"]')?.textContent).toBe("Saved.");
+  await vi.waitFor(() => expect(document.querySelector('[data-slot="toasts"] [role="status"]')?.textContent).toBe("Saved."));
   app.set({ toasts: [] });
-  await new Promise<void>((resolve) => setTimeout(resolve, 20));
-  expect(document.querySelector('[data-slot="toast"]')).toBeNull();
+  await vi.waitFor(() => expect(document.querySelector('[data-slot="toast"]')).toBeNull());
 });

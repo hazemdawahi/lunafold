@@ -9,7 +9,7 @@ import type { Viewers } from "./viewer.ts";
 // Status, mode, settings, machine, devices, guards and spaces of the mock router (files-api.md §6, §8.8, §12–§14).
 
 const MODES = ["auto", "laptop", "cloud"];
-/** config.md §6 ranges as [min, max, 0 allowed as "no limit"]; `mode` and `machineSize` have their own routes. */
+/** config.md §6 ranges as [min, max, 0 allowed as "no limit"]; `mode` has a route of its own. */
 const SETTING_RANGES: Record<string, [number, number, boolean]> = {
   sessionRecentDays: [1, 365, false],
   massDeleteMinFiles: [1, 100000, false],
@@ -139,11 +139,9 @@ export function statusRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, vie
       return noContent();
     case "GET /v1/machine":
       return ok(m);
-    case "GET /v1/machine/sizes":
-      return ok(st.sizes);
     case "POST /v1/machine/start": {
       if (m.provider === "none" || m.state === "not_configured") fail(409, "machine_not_configured");
-      if (m.provider === "own") fail(409, "machine_always_on");
+      if (m.alwaysOn) fail(409, "machine_always_on");
       if (m.state === "stopped" || m.state === "failed") {
         Object.assign(m, { state: "starting", lastError: null, retry: null });
         push(st, viewers);
@@ -152,7 +150,7 @@ export function statusRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, vie
       return ok(structuredClone(m), 202);
     }
     case "POST /v1/machine/stop": {
-      if (m.provider === "own") fail(409, "machine_always_on");
+      if (m.alwaysOn) fail(409, "machine_always_on");
       refuseIfBusy(st, body.force);
       if (m.state === "ready" || m.state === "starting") {
         Object.assign(m, { state: "draining" });
@@ -161,26 +159,6 @@ export function statusRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, vie
           [600, { state: "stopping" }],
           [600, { state: "stopped", startedAt: null }],
         ]);
-      }
-      return ok(structuredClone(m), 202);
-    }
-    case "POST /v1/machine/resize": {
-      const size = st.sizes.sizes.find((z) => z.id === body.size);
-      if (!size || !size.available) fail(422, "invalid_request", { field: "size" });
-      refuseIfBusy(st, body.force);
-      st.sizes.current = size!.id;
-      st.status.settings.machineSize = size!.id;
-      if (m.state === "ready") {
-        Object.assign(m, { state: "draining", size });
-        push(st, viewers);
-        walk(st, viewers, [
-          [500, { state: "stopping" }],
-          [500, { state: "starting" }],
-          [900, { state: "ready", startedAt: Date.now() + 1900 }],
-        ]);
-      } else {
-        Object.assign(m, { size });
-        push(st, viewers);
       }
       return ok(structuredClone(m), 202);
     }

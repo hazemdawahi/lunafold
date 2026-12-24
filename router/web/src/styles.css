@@ -4,32 +4,17 @@
 
 :root {
   color-scheme: light dark;
-  --bg: #f6f5fa;
-  --fg: #1c1a24;
-  --danger: #c4314b;
-  --danger-soft: #fde8ec;
-  --warn-soft: #fff3d6;
-  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --font: var(--font-sans);
+  --mono: var(--font-mono);
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0c0919;
-  --fg: #ece9f5;
-  --danger: #ff7088;
-  --danger-soft: #3a1c24;
-  --warn-soft: #362a10;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #0c0919;
-    --fg: #ece9f5;
-    --danger: #ff7088;
-    --danger-soft: #3a1c24;
-    --warn-soft: #362a10;
   }
 }
 
@@ -45,18 +30,124 @@ html,
 body {
   margin: 0;
   height: 100%;
-  background: var(--bg);
-  color: var(--fg);
+  background: var(--background);
+  color: var(--foreground);
   font-family: var(--font);
   font-size: 16px;
   line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior-y: none;
 }
 
+/* Marked text is gold: this is on. */
+::selection {
+  background: rgb(242 193 78 / 0.34);
+}
+
 #app {
   height: 100%;
+}
+
+/* The app opens (index.html): the ground with the light of look.css at once, then the moon in the middle, whose light grows
+   and wanes while the hub is asked, and after 2 seconds what it waits for. All of it is there before any script runs. A
+   fast start never shows the moon. ui/opening.ts ends it: the moon goes to its place in the first screen (data-landing on
+   <html>), or the opening fades over one that has none (data-leaving). */
+.lf-opening {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  overflow: hidden;
+  background: var(--background);
+  pointer-events: none;
+}
+.lf-opening .lf-moon {
+  top: calc(41dvh - var(--size) / 2);
+  right: auto;
+  left: calc(50% - var(--size) / 2);
+  transform: scale(1.55);
+  animation: lf-appear var(--motion-sheet-in) linear 300ms backwards;
+}
+.lf-opening p {
+  position: absolute;
+  inset: calc(41dvh + 111px) 0 auto;
+  margin: 0;
+  font-size: var(--type-quiet);
+  line-height: 1.25rem;
+  text-align: center;
+  animation: lf-reach var(--motion-base) linear 2s backwards;
+}
+@media (width >= 48rem) {
+  .lf-opening p {
+    top: calc(41dvh + 158px);
+  }
+}
+.lf-opening[data-leaving] {
+  opacity: 0;
+  transition: opacity var(--motion-enter) linear;
+}
+
+/* The dark side of the moon, which goes over it and back. */
+.lf-shade {
+  --moon-shade: #cec7ec;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  border-radius: 50%;
+}
+.lf-shade::before {
+  position: absolute;
+  inset: -4%;
+  border-radius: 50%;
+  content: "";
+  background: radial-gradient(closest-side, var(--moon-shade) 88%, transparent);
+  transform: translateX(-108%);
+}
+:root[data-theme="dark"] .lf-shade {
+  --moon-shade: #1c1243;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .lf-shade {
+    --moon-shade: #1c1243;
+  }
+}
+.lf-opening .lf-shade::before {
+  animation: lf-moonlight 2.6s cubic-bezier(0.45, 0, 0.3, 1) infinite alternate;
+}
+
+@keyframes lf-moonlight {
+  from {
+    transform: translateX(0);
+  }
+}
+/* Not there until then, for a screen reader too. */
+@keyframes lf-reach {
+  from {
+    visibility: hidden;
+    opacity: 0;
+  }
+}
+
+.lf-noscript {
+  position: fixed;
+  inset: auto 0 12vh;
+  z-index: 91;
+  margin: 0;
+  text-align: center;
+}
+
+/* One still picture: the moon as it is at the end, and the line at its time all the same. */
+@media (prefers-reduced-motion: reduce) {
+  .lf-opening .lf-moon,
+  .lf-opening .lf-shade::before {
+    animation: none !important;
+  }
+  .lf-opening p {
+    animation: lf-reach 0.01ms linear 2s backwards !important;
+  }
 }
 
 /* Remote strings: own bidi context; hidden characters shown escaped (auth.md §9). */
@@ -70,8 +161,8 @@ body {
   padding: 0 3px;
   margin: 0 1px;
   border-radius: 4px;
-  background: var(--danger-soft);
-  color: var(--danger);
+  background: color-mix(in srgb, var(--destructive) 14%, transparent);
+  color: var(--destructive);
   unicode-bidi: isolate;
 }
 
@@ -83,7 +174,7 @@ body {
 
 .host {
   font-weight: 700;
-  background: var(--warn-soft);
+  background: var(--ask);
   border-radius: 4px;
   padding: 0 2px;
 }
@@ -104,6 +195,25 @@ body {
   to {
     transform: rotate(360deg);
   }
+}
+
+/* A button whose action runs (ui/kit.tsx ActionButton): the ring stands where its words were, and the button keeps its
+   width, so nothing beside it moves. */
+@layer base {
+  [data-ring] {
+    position: relative;
+  }
+}
+[data-ring] > .spinner {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+}
+[data-ring] {
+  -webkit-text-fill-color: transparent;
+}
+[data-ring] > svg {
+  visibility: hidden;
 }
 
 /* Less motion: the ring stands still (the busy button around it is dimmed and aria-busy). */

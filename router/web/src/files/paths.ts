@@ -58,7 +58,7 @@ export function ruleText(rule: PathRule, what: "name" | "path"): string {
     backslash: name ? "it cannot contain a backslash (\\)" : "folders are separated with /, not with a backslash (\\)",
     segment_too_long: name ? `it is longer than ${D.segmentMaxBytes} bytes` : `a folder name in it is longer than ${D.segmentMaxBytes} bytes`,
     path_too_long: `it is longer than ${D.pathMaxBytes} bytes`,
-    not_nfc: "it has letters in a form the router does not take",
+    not_nfc: "it has letters in a form your hub does not take",
   };
   return `Not a valid ${what}: ${why[rule]}.`;
 }

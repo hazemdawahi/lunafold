@@ -1,0 +1,160 @@
+import { describe, expect, it } from "vitest";
+import type { AgentAuthStatus, DeploymentStatus } from "../src/contract.ts";
+import { machinesOf, type Machine } from "../src/state/machines.ts";
+import { agentWords } from "../src/ui/machines/agentWords.ts";
+import { connectsOf, joinCommand } from "../src/ui/machines/connects.ts";
+import { barOf, hubFacts, storedOf, storedWords } from "../src/ui/machines/hub.ts";
+import { limitsWords, todayFacts } from "../src/ui/machines/limits.ts";
+import { countedByMachine, nowOf, workByMachine } from "../src/ui/machines/now.ts";
+import { device, LAPTOP, power, SERVER, serverDevice, session, status } from "./helpers/hub.ts";
+
+// The words of Machines (src/ui/machines): what a machine does now, what its agents say, what a day may cost, what the
+// hub holds. A state is said only when it is not the normal one.
+
+const NOW = new Date(2026, 11, 21, 19, 0).getTime();
+const HOUR = 3_600_000;
+const at1820 = new Date(2026, 11, 21, 18, 20).getTime();
+
+const server = (m: Parameters<typeof power>[0], patch: Parameters<typeof serverDevice>[0] = {}): Machine => machinesOf(status({ machine: power(m), devices: [device(), serverDevice(patch)] })).find((x) => x.kind === "server")!;
+const computer = (patch: Parameters<typeof device>[0]): Machine => machinesOf(status({ devices: [device(patch), serverDevice()] })).find((m) => m.kind === "computer")!;
+const says = (m: Machine, work: Parameters<typeof nowOf>[1] = []) => nowOf(m, work, NOW, "en-GB");
+
+describe("what a machine does now", () => {
+  it("is ready, or not there since a time", () => {
+    expect(says(computer({ presence: "online" }))).toMatchObject({ text: "Ready", away: false, making: false });
+    expect(says(computer({ presence: "sleeping", lastSeenAt: at1820 }))).toMatchObject({ text: "Asleep since 18:20", away: true, asleep: true });
+    expect(says(computer({ presence: "offline", lastSeenAt: NOW - 48 * HOUR }))).toMatchObject({ text: "Offline since 19 Dec", away: true, asleep: false });
+    // Never "since never".
+    expect(says(computer({ presence: "offline", lastSeenAt: null })).text).toBe("Not seen yet");
+  });
+
+  it("has a word for each state of a server that is not the normal one", () => {
+    expect(says(server({ state: "stopped" }))).toMatchObject({ text: "Off", away: true });
+    expect(says(server({ state: "starting" }))).toMatchObject({ text: "Starting", making: true });
+    expect(says(server({ state: "stopping" })).text).toBe("Stopping");
+    // The hub tries a start that failed again by itself, and calls the server "starting" for as long as it does.
+    expect(says(server({ state: "starting", retry: { attempt: 2, nextAt: NOW + HOUR } }))).toMatchObject({ text: "Did not start. Tries again in 1 h", failed: true, making: false });
+    expect(says(server({ state: "failed", retry: null }))).toMatchObject({ text: "Did not start", failed: true });
+    // Why it is not, and what to do about it, is on its page.
+    for (const provider of ["own", "fly"] as const) expect(says(server({ state: "not_configured", provider }))).toMatchObject({ text: "Not set up", away: true });
+  });
+
+  it("names the one session that works there, counts several, and says how many need the owner", () => {
+    const m = server({ state: "ready" });
+    const running = session({ sessionId: "a", title: "Fix the checkout", state: "running" });
+    const asks = session({ sessionId: "b", title: "Speed up the search", state: "awaiting_permission", pendingInputs: 1 });
+    expect(says(m, [running])).toMatchObject({ text: "Fix the checkout", needs: null, making: true });
+    expect(says(m, [asks])).toMatchObject({ text: "Speed up the search", needs: "needs you", making: false });
+    expect(says(m, [running, asks])).toMatchObject({ text: "2 sessions,", needs: "1 needs you", making: true });
+    expect(says(m, [running, asks, { ...asks, sessionId: "c" }])).toMatchObject({ text: "3 sessions,", needs: "2 need you" });
+    expect(says(m, [running, { ...running, sessionId: "d" }])).toMatchObject({ text: "2 sessions", needs: null });
+    // One that stopped there waits for the owner as well, as its row says on the machine's page: nothing is made for it.
+    const failed = session({ sessionId: "e", title: "Upgrade the dependencies", state: "error", errorReason: "agent_crashed" });
+    const limited = session({ sessionId: "f", state: "paused", pausedReason: "budget_exceeded" });
+    expect(says(m, [failed])).toMatchObject({ text: "Upgrade the dependencies", needs: "needs you", making: false });
+    expect(says(m, [running, asks, failed, limited])).toMatchObject({ text: "4 sessions,", needs: "3 need you", making: true });
+  });
+
+  it("knows what works where, and leaves out what is done or archived", () => {
+    const list = [
+      session({ sessionId: "a", state: "running" }),
+      session({ sessionId: "b", state: "awaiting_permission", where: "laptop", runnerDeviceId: LAPTOP }),
+      session({ sessionId: "c", state: "idle" }),
+      session({ sessionId: "d", state: "running", archived: true }),
+      session({ sessionId: "e", state: "error", errorReason: "agent_crashed" }),
+      session({ sessionId: "f", state: "paused", pausedReason: "budget_exceeded" }),
+      session({ sessionId: "g", state: "paused", pausedReason: "laptop_away", where: "laptop", runnerDeviceId: LAPTOP }),
+      session({ sessionId: "h", state: "error", errorReason: "internal", archived: true }),
+    ];
+    const ids = (by: ReturnType<typeof workByMachine>) => [...by].map(([id, s]) => [id, s.map((x) => x.sessionId)]);
+    // What a stop would cut: only what works.
+    expect(ids(workByMachine(list, machinesOf(status())))).toEqual([
+      [SERVER, ["a"]],
+      [LAPTOP, ["b"]],
+    ]);
+    // What the line counts: that, and what stopped there and waits for the owner. One that waits for its machine does not.
+    expect(ids(countedByMachine(list, machinesOf(status())))).toEqual([
+      [SERVER, ["a", "e", "f"]],
+      [LAPTOP, ["b"]],
+    ]);
+  });
+});
+
+describe("the agents of a machine", () => {
+  const agent = (patch: Partial<AgentAuthStatus>): AgentAuthStatus => ({ agent: "claude", kind: "subscription", method: null, ok: true, cliVersion: null, adapterVersion: null, credentialSetAt: null, loginExpiresAt: null, warnings: [], checkedAt: NOW, ...patch });
+
+  it("says how each is signed in, and which cannot work there", () => {
+    expect(agentWords(agent({}), NOW)).toEqual({ name: "Claude", line: "Signed in with your Claude plan", out: false });
+    expect(agentWords(agent({ kind: "api_key" }), NOW).line).toBe("Uses an API key");
+    expect(agentWords(agent({ kind: "none", ok: false }), NOW)).toMatchObject({ line: "Not signed in", out: true });
+    expect(agentWords(agent({ ok: false, warnings: ["agent_auth_failed"] }), NOW)).toMatchObject({ line: "Its sign-in was refused", out: true });
+  });
+
+  it("says when a sign-in ends in the last month before it", () => {
+    const ends = new Date(2027, 0, 5, 12).getTime();
+    expect(agentWords(agent({ loginExpiresAt: ends }), NOW, "en-GB").line).toBe("Signed in with your Claude plan. Sign in again before 5 Jan");
+    expect(agentWords(agent({ loginExpiresAt: NOW + 90 * 24 * HOUR }), NOW).line).toBe("Signed in with your Claude plan");
+  });
+});
+
+describe("the daily limit", () => {
+  const limits = { apiSpendDailyMaxUsd: 25 };
+
+  it("in one line: what an API key may cost, and None without a limit", () => {
+    expect(limitsWords(limits)).toBe("$25 of API spend");
+    expect(limitsWords({ apiSpendDailyMaxUsd: 1000 })).toBe("$1,000 of API spend");
+    expect(limitsWords({ apiSpendDailyMaxUsd: 0 })).toBe("None");
+  });
+
+  it("what a server has spent of it today is among its facts, and nothing of its hours, whoever runs it", () => {
+    const today = (apiCostUsd: number, provider: "fly" | "own" = "own") => todayFacts(power({ provider, usageToday: { day: "2026-12-21", runS: 5040, apiCostUsd } }), limits);
+    expect(today(1.25)).toEqual([{ label: "Today", value: "$1.25 of $25 API" }]);
+    expect(today(1.25, "fly")).toEqual([{ label: "Today", value: "$1.25 of $25 API" }]);
+    expect([today(0), today(0, "fly")]).toEqual([[], []]);
+    expect(todayFacts(power({ usageToday: { day: "2026-12-21", runS: 5040, apiCostUsd: 3 } }), { apiSpendDailyMaxUsd: 0 })).toEqual([{ label: "Today", value: "$3.00 API" }]);
+    // The copy of last time says nothing of it.
+    expect(todayFacts(power({ usageToday: undefined }), limits)).toEqual([]);
+  });
+});
+
+describe("the hub", () => {
+  it("holds what its folders hold, or what it says itself, of the owner's limit", () => {
+    const hub = status();
+    expect(storedWords(hub)).toBe("700 MB of 100 GB");
+    expect(storedOf({ ...hub, storage: { usedBytes: 50 * 1024 ** 3 } })).toEqual({ used: 50 * 1024 ** 3, limit: 100 * 1024 ** 3, share: 50 });
+    // Over the limit the bar is full, and not longer than that.
+    expect(storedOf({ ...hub, storage: { usedBytes: 300 * 1024 ** 3 } }).share).toBe(100);
+    expect(storedWords({ ...hub, storage: { usedBytes: "a lot" } })).toBe("700 MB of 100 GB");
+  });
+
+  it("shows a bit of its bar as soon as anything is stored, and none before", () => {
+    const bar = (usedBytes: number) => barOf(storedOf({ ...status(), storage: { usedBytes } }));
+    expect([0, 1, 1024 ** 3, 3 * 1024 ** 3, 50 * 1024 ** 3, 300 * 1024 ** 3].map(bar)).toEqual([0, 2, 2, 3, 50, 100]);
+    expect(barOf({ used: 5, limit: 0, share: 0 })).toBe(0);
+  });
+
+  it("says its address, which is long, and where it runs, once the hub has said its plan", () => {
+    expect(hubFacts(status(), false, "hub.example")).toEqual([
+      { label: "Address", value: "hub.example", wide: true },
+      { label: "Runs at", value: "Cloudflare, free plan" },
+      { label: "Version", value: "0.1.0" },
+    ]);
+    expect(hubFacts(status(), true, "hub.example")[1]).toEqual({ label: "Runs at", value: null });
+  });
+});
+
+describe("connecting a machine", () => {
+  const hub = (connects: unknown) => ({ ...status(), connects }) as unknown as DeploymentStatus;
+
+  it("is offered only by a hub that says it can: today's does not", () => {
+    expect(connectsOf(null)).toEqual([]);
+    expect(connectsOf(status())).toEqual([]);
+    expect(connectsOf(hub(true))).toEqual([]);
+    expect(connectsOf(hub(["server", "toaster", "computer"]))).toEqual(["computer", "server"]);
+    expect(connectsOf(hub(["computer"]))).toEqual(["computer"]);
+  });
+
+  it("the line for a new computer names this hub", () => {
+    expect(joinCommand("lunafold-k3x9a2.you.workers.dev")).toBe("npx lunafold join lunafold-k3x9a2.you.workers.dev");
+  });
+});

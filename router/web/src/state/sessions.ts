@@ -1,4 +1,8 @@
-import type { DeploymentStatus, PausedReason, ErrorReason, SessionRequest, SessionState, SessionSummary } from "../contract.ts";
+import type { PausedReason, SessionRequest, SessionSummary } from "../contract.ts";
+import { firstWordsOf } from "./firstWords.ts";
+
+// The sessions the page holds. Their words are in words.ts, and what a row or a header says about one session, with the
+// names of its machines, is in sessionWords.ts.
 
 export type SessionMap = Readonly<Record<string, SessionSummary>>;
 
@@ -51,95 +55,46 @@ export function sortedSessions(map: SessionMap, opts: { archived?: boolean; spac
     .sort((a, b) => b.lastActivityAt - a.lastActivityAt || a.sessionId.localeCompare(b.sessionId));
 }
 
-export const STATE_LABEL: Record<SessionState, string> = {
-  idle: "Idle",
-  running: "Running",
-  awaiting_permission: "Needs you",
-  handoff: "Moving",
-  paused: "Paused",
-  error: "Error",
-};
-
-/** How Claude signs in on the machine that runs a session (agents.md §3.10). */
-const SIGN_IN = "For a server, run `lunafold agent login claude --on user@server` on your computer. On a computer, run `claude` there.";
-
-/**
- * `handoff` is a move only while the old holder still has the session; else it starts where it is (modes.md §3.1), also
- * when it gets an agent for the mode the owner picked (§6.1).
- */
-export function stateLabel(s: Pick<SessionSummary, "state"> & Partial<Pick<SessionSummary, "lease" | "wantedAgentModeId">>): string {
-  if (s.state !== "handoff" || s.lease?.status === "revoking") return STATE_LABEL[s.state] ?? s.state;
-  return s.wantedAgentModeId ? "Changing mode" : "Starting";
-}
-
-/** A move waits for the running reply to end (stream.md §7.1): the session reads `handoff`, and the reply goes on. */
-export function movesAtTurnEnd(s: Partial<Pick<SessionSummary, "moveAtTurnEnd" | "switchAtTurnEnd">>): boolean {
-  return s.switchAtTurnEnd === true || s.moveAtTurnEnd !== undefined;
-}
-
-/** Owner-facing text for modes.md §3.2 reasons; unknown values fall back to the raw code. */
-export const PAUSED_TEXT: Record<PausedReason, string> = {
-  laptop_away: "Your laptop is asleep or offline. Open it, and this session goes on.",
-  machine_not_configured: "No cloud machine is set up.",
-  machine_start_failed: "The cloud machine failed to start. Retry when ready.",
-  machine_offline: "The cloud machine is off or not connected. This session waits for it.",
-  agent_auth_missing: `Claude is not signed in on this session's machine. ${SIGN_IN}`,
-  state_unavailable: "This session's state is only on your laptop, which is offline or could not send it. Retry once it is online.",
-  open_in_stale_terminal: "Open in a terminal on your laptop that Lunafold cannot drive. Close that terminal to continue.",
-  space_too_large: "The folder is too large for the cloud machine's disk. Resize the machine, then retry.",
-  agent_auth_failed: `Claude could not sign in on this session's machine. ${SIGN_IN} Then retry.`,
-  input_timeout: "A question went unanswered for too long. Send a prompt or retry to continue.",
-  budget_exceeded: "Today's cloud budget is used up (machine time or API spend).",
-  trust_needed: "Waiting for you to trust this folder's commands.",
-};
-
-export const ERROR_TEXT: Record<ErrorReason, string> = {
-  resume_failed: "Claude could not resume the session.",
-  session_not_found: "Claude does not know this session any more.",
-  sync_timeout: "The files did not arrive in time.",
-  agent_start_failed: "Claude failed to start.",
-  agent_crashed: "Claude crashed and could not restart.",
-  install_failed: "The cloud machine could not install Claude Code or its ACP adapter from npm. Retry in a few minutes.",
-  create_failed: "The new session could not be created.",
-  internal: "Something went wrong.",
-};
-
-/** The command that gives the machine that ran the session a new API key (machine.md §3.1); null when it uses none. */
-export function newKeyCommand(s: Pick<SessionSummary, "agent" | "lastHolderDeviceId">, status: Pick<DeploymentStatus, "devices" | "machine"> | null): string | null {
-  const machine = status?.devices.find((d) => d.deviceId === s.lastHolderDeviceId && d.kind === "machine");
-  if (machine?.agents.find((a) => a.agent === s.agent)?.kind !== "api_key") return null;
-  return status?.machine.provider === "own" ? "lunafold agent auth set --ssh user@server --now" : "lunafold agent auth set";
-}
-
-/** `keyCommand` (newKeyCommand): with a refused API key the owner needs a new key, not the sign-in with a plan. */
-export function pausedText(reason: string | null, keyCommand: string | null = null): string {
-  if (reason === "agent_auth_failed" && keyCommand !== null) {
-    return `Anthropic refused the API key on this session's machine. On your computer, run \`${keyCommand}\`, then retry.`;
-  }
-  return (reason && (PAUSED_TEXT as Record<string, string>)[reason]) || (reason ? `Paused (${reason})` : "Paused");
-}
-
-export function errorText(reason: string | null, message?: string | null): string {
-  const base = (reason && (ERROR_TEXT as Record<string, string>)[reason]) || (reason ? `Error (${reason})` : "Error");
-  return message ? `${base} ${message}` : base;
-}
-
+/** The title its agent gave a session; until then the first words of the message this page has started it with. */
 export function sessionTitle(s: Pick<SessionSummary, "title" | "cwd" | "sessionId">): string {
   if (s.title && s.title.trim()) return s.title;
-  return s.cwd ? `Session in ${s.cwd}` : `Session ${s.sessionId.slice(0, 8)}`;
+  return firstWordsOf(s.sessionId) ?? (s.cwd ? `Session in ${s.cwd}` : `Session ${s.sessionId.slice(0, 8)}`);
 }
 
-/** A session that waits for the owner: a question of its agent, here or in its terminal, or its folder's trust (D-348). */
+/** A session that waits for the owner: a question of its agent, here or in its terminal, or its folder's trust (D-348). The one rule for it. */
 export function needsOwner(s: Pick<SessionSummary, "pendingInputs" | "pausedReason" | "terminalAsk">): boolean {
   return s.pendingInputs > 0 || s.terminalAsk !== undefined || s.pausedReason === "trust_needed";
 }
 
-/** The pauses that only the owner ends, as they ring (push.md §1); any other ends once the session's device is there. */
-const OWNER_PAUSES: readonly PausedReason[] = ["trust_needed", "agent_auth_missing", "machine_start_failed", "space_too_large", "budget_exceeded"];
+/** A move waits for the running reply to end (modes.md §4.1): until then the reply goes on where it is. */
+export function movesAtTurnEnd(s: Partial<Pick<SessionSummary, "moveAtTurnEnd" | "switchAtTurnEnd">>): boolean {
+  return s.moveAtTurnEnd !== undefined || s.switchAtTurnEnd === true;
+}
 
-/** A new session that waits for the owner, or that failed and that he has not closed yet; else it waits for its device. */
+/** Who can end a pause: a machine that comes back, or the owner. A reason the contract gets is one of the two here. */
+const ENDS_PAUSE: Record<PausedReason, "machine" | "owner"> = {
+  laptop_away: "machine",
+  machine_offline: "machine",
+  open_in_stale_terminal: "machine",
+  trust_needed: "owner",
+  machine_not_configured: "owner",
+  machine_start_failed: "owner",
+  agent_auth_missing: "owner",
+  agent_auth_failed: "owner",
+  state_unavailable: "owner",
+  space_too_large: "owner",
+  input_timeout: "owner",
+  budget_exceeded: "owner",
+};
+
+/** Whether a paused session calls for the owner. One with a reason this page does not know (a newer hub) only waits. */
+export function pauseNeedsOwner(reason: string | null): boolean {
+  return (ENDS_PAUSE as Record<string, string | undefined>)[reason ?? ""] === "owner";
+}
+
+/** A new session that only the owner can help on, or that failed and that he has not closed yet; any other waits for its machine. */
 export function requestNeedsOwner(r: Pick<SessionRequest, "state" | "pausedReason">): boolean {
-  return r.state === "failed" || (OWNER_PAUSES as readonly (string | null)[]).includes(r.pausedReason);
+  return r.state === "failed" || pauseNeedsOwner(r.pausedReason);
 }
 
 /** The paused reasons an owner retry clears (modes.md §3.3); the router answers any other `409 invalid_state`. */

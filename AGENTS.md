@@ -144,10 +144,20 @@ script copies a command and closes the menu of a phone: without it the page is c
 They stand on the website's page, in `README.md` (`docs/brand/readme/`), in the guide, and in `site/og.png`, which a
 messenger shows beside a link to the site.
 
-- **A picture of the app is a real screen** of the built web app, with the sample projects. Never draw one, and never
-  change one by hand. Only the terminal of `lunafold add` is typed, in `site/index.html` (class `term`): it says what the
-  command prints.
-- **When the app's look changes, take them again,** and look at each one. `make docs` then copies the guide's.
+- **A picture of the app is a real screen** with the sample projects. The app's own script takes all of them, from the
+  built web app and the scene in `router/web/e2e/mock/picture.ts`. Never draw one, and never change one by hand. Only the
+  terminal of `lunafold add` is typed, in `site/index.html` (class `term`): it says what the command prints.
+- **When the app's look changes, take them again,** and look at each one. `make docs` then copies the guide's:
+
+  ```sh
+  make web-build
+  cd router/web
+  # all of them, in about two minutes
+  node e2e/public-pictures.mjs
+  # only those with this word in their name
+  node e2e/public-pictures.mjs machines
+  ```
+
 - **One story everywhere:** MacBook Air, My PC with an RTX 4090 and gpu-box with an H100, with the projects demo and
   search-model. Claude builds the page, OpenCode prepares the data and Codex trains the model. Never show Claude at
   training work.

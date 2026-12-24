@@ -1,6 +1,8 @@
 import { generateKeyPairSync } from "node:crypto";
-import { test as base, expect, type APIRequestContext, type BrowserContext, type Page } from "@playwright/test";
+import { test as base, expect, type APIRequestContext, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import type { Scene } from "./mock/home.ts";
 import { TEST_CREDENTIAL_ID, TEST_USER_HANDLE } from "./mock/ids.ts";
+import type { Moment } from "./mock/picture.ts";
 import type { PushState } from "./mock/push.ts";
 
 // Shared fixtures: a mock-router client, a signed-in page and a WebAuthn authenticator.
@@ -21,8 +23,10 @@ export interface MockClient {
   emit(sessionId: string, type: string, eventKey: string, data: Record<string, unknown>): Promise<void>;
   ephemeral(sessionId: string, events: unknown[]): Promise<void>;
   patchSession(sessionId: string, patch: Record<string, unknown>): Promise<void>;
-  /** Changes the first device of a kind ("laptop", "machine"), as its own reports would: `{ presence: "online" }`. */
+  /** Changes the first device of a kind ("laptop", "machine"), as its own reports would, and tells the open pages. */
   patchDevice(kind: string, patch: Record<string, unknown>): Promise<void>;
+  /** Changes what the hub says of its server's power, and tells the open pages: `{state: "failed"}` is one that did not start. */
+  patchMachine(patch: Record<string, unknown>): Promise<void>;
   /** Changes what the router knows about notifications (mock/push.ts), and says what it knows now. */
   push(patch?: Partial<PushState>): Promise<PushState>;
   /** Adds the demo session and its document (mock/demo.ts, ids `S_DEMO` and `DEMO_DOC`). */
@@ -36,6 +40,37 @@ export interface MockClient {
   olderPasskey(name: string): Promise<void>;
   /** D-344: a folder of the first space whose own files can run commands: a new session there waits for trust. */
   folderCommands(cwd: string, card: { groups: unknown[]; changes: unknown[] } | null): Promise<void>;
+  /**
+   * A whole workspace in place of the seed (mock/home.ts, ids `SCENE`): "busy" has something of every kind that needs
+   * the owner, three projects, two computers and two servers; in "quiet" nothing needs him; "first" has no session.
+   */
+  home(scene?: Scene): Promise<void>;
+  /** The sample workspace of the public pictures (mock/picture.ts, ids `PICTURE`): three machines, each at work with an agent of its own. */
+  picture(moment?: Moment): Promise<void>;
+  /** A second agent is signed in on the machines that are there, and can start sessions; `false` takes it away. */
+  agents(second?: boolean): Promise<void>;
+  /** A newer hub, whose agents say which models they have: a new session names the one the owner picks (mock/start.ts). */
+  models(on?: boolean): Promise<void>;
+  /** No machine takes a new session from now on, for this reason of the hub's, or for none; `false` ends that. */
+  holdStarts(reason?: string | null | false): Promise<void>;
+  /** A machine takes a new session from now on and cannot make it: it says why, and the hub keeps that until the owner has closed it. */
+  failStarts(why?: string | false): Promise<void>;
+  /** The machine of a new session begins with its first prompt this late: until then the hub has it in the queue. */
+  lateFirst(ms: number): Promise<void>;
+  /** As after a pause: the machine of a session at rest starts its agent for the next prompt, and that takes this long. The hub calls it a move. */
+  startsAgain(ms: number): Promise<void>;
+  /** The hub has these projects from now on, or one for each top folder in which a session ran (mock/projects.ts). */
+  projects(projects?: Array<Record<string, unknown> & { root: string }>): Promise<void>;
+  /** One warning of each code, or of these codes (mock/warnings.ts); `[]` takes them all away. */
+  warnings(codes?: string[]): Promise<void>;
+  /** Every answer comes `ms` later, or only those of a method and a path; 0 makes the hub fast again. */
+  delay(ms: number, only?: { method?: string; path?: string }): Promise<void>;
+  /** Nothing reaches the hub, and its socket is gone, until it is turned off again. */
+  offline(on: boolean): Promise<void>;
+  /** Adds a session of so many records, in turns with steps, diffs, code and pictures, and gives its id. */
+  long(events: number): Promise<string>;
+  /** A reply in live pieces, then its record, then the end of the turn. */
+  stream(sessionId: string, text: string, everyMs?: number): Promise<void>;
 }
 
 function mockClient(request: APIRequestContext, baseURL: string): MockClient {
@@ -62,6 +97,7 @@ function mockClient(request: APIRequestContext, baseURL: string): MockClient {
     ephemeral: async (sessionId, events) => void (await post("ephemeral", { sessionId, events })),
     patchSession: async (sessionId, patch) => void (await post("session", { sessionId, patch })),
     patchDevice: async (kind, patch) => void (await post("device", { kind, patch })),
+    patchMachine: async (patch) => void (await post("machine", patch)),
     push: (patch = {}) => post("push", patch) as Promise<PushState>,
     demo: async () => void (await post("demo")),
     forgetSession: async (sessionId) => void (await post("forget-session", { sessionId })),
@@ -69,6 +105,20 @@ function mockClient(request: APIRequestContext, baseURL: string): MockClient {
     ownerYes: async (refusedBy) => void (await post("owner-yes", { refusedBy })),
     olderPasskey: async (name) => void (await post("older-passkey", { name })),
     folderCommands: async (cwd, card) => void (await post("folder-commands", { cwd, card })),
+    home: async (scene = "busy") => void (await post("home", { scene })),
+    picture: async (moment = "work") => void (await post("picture", { moment })),
+    agents: async (second = true) => void (await post("agents", { second })),
+    models: async (on = true) => void (await post("models", { on })),
+    holdStarts: async (reason = null) => void (await post("hold-starts", reason === false ? { on: false } : { reason })),
+    failStarts: async (why = "npm is missing") => void (await post("fail-starts", { why })),
+    lateFirst: async (ms) => void (await post("late-first", { ms })),
+    startsAgain: async (ms) => void (await post("starts-again", { ms })),
+    projects: async (projects) => void (await post("projects", projects ? { projects } : {})),
+    warnings: async (codes) => void (await post("warnings", codes ? { codes } : {})),
+    delay: async (ms, only = {}) => void (await post("delay", { ms, ...only })),
+    offline: async (on) => void (await post("offline", { on })),
+    long: async (events) => ((await post("long", { events })) as { sessionId: string }).sessionId,
+    stream: async (sessionId, text, everyMs) => void (await post("stream", { sessionId, text, ...(everyMs ? { everyMs } : {}) })),
   };
 }
 
@@ -193,14 +243,28 @@ export const test = base.extend<{ mock: MockClient; withCredential: boolean; aut
 
 export { expect };
 
+/** The hub's own name for a machine. */
+export async function idOf(page: Page, name: string): Promise<string> {
+  const { devices } = (await (await page.request.get("/v1/status")).json()) as { devices: Array<{ deviceId: string; name: string }> };
+  return devices.find((d) => d.name === name)!.deviceId;
+}
+
 /** Opens the page signed in (a web session without a recent step-up unless asked). */
 export async function openSignedIn(page: Page, mock: MockClient, path = "/", opts: { stepUp?: boolean } = {}): Promise<void> {
   await mock.signIn(page.context(), opts);
   await page.goto(path);
-  // Full-screen routes (chat, editor) have a top bar and no tab bar; the sign-in screen has neither. The top bar is
-  // inside the page's main landmark at every width, so it is no banner: a new screen's has a hook, an old one's a class.
-  await expect(page.getByRole("navigation", { name: "Main" }).or(page.locator('[data-slot="screen-header"], .topbar')).first()).toBeVisible();
-  await expect(page.getByRole("button", { name: "Sign in with passkey" })).toHaveCount(0);
+  // Full-screen routes (a session, the editor) have a top bar and no tab bar; the sign-in screen has neither.
+  await expect(page.getByRole("navigation", { name: "Main" }).or(page.locator('[data-slot="screen-header"]')).first()).toBeVisible();
+  await expect(signInButton(page)).toHaveCount(0);
+}
+
+/** The one button of the sign-in screen, which names the unlock of the device: "Sign in with Face ID". */
+export const signInButton = (page: Page): Locator => page.getByRole("button", { name: /^Sign in with ./ });
+
+/** Signs this browser out on Settings: one question, and it holds at once. */
+export async function signOut(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("alertdialog", { name: "Sign out?" }).getByRole("button", { name: "Sign out" }).click();
 }
 
 /**
@@ -220,10 +284,66 @@ export const UNLOCK = /(Face ID|your fingerprint or face|Touch ID|Windows Hello|
 /** The button of the step-up sheet. */
 export const CONFIRM = new RegExp(`^Confirm with ${UNLOCK.source}$`);
 
-/** Confirms the step-up sheet with the passkey. */
+/** What the page calls the unlock of the device it runs on: Face ID on the iPhone, Windows Hello on the laptop. */
+export async function unlockOf(page: Page): Promise<string> {
+  const ua = await page.evaluate(() => navigator.userAgent);
+  return /iPhone/.test(ua) ? "Face ID" : /Android/.test(ua) ? "your fingerprint or face" : /Macintosh/.test(ua) ? "Touch ID" : "Windows Hello";
+}
+
+/** Confirms the sheet that asks for the device's unlock, by the name the device has for it. */
 export async function confirmStepUp(page: Page): Promise<void> {
   const sheet = page.getByRole("dialog", { name: "Confirm it is you" });
   await expect(sheet).toBeVisible();
-  await sheet.getByRole("button", { name: CONFIRM }).click();
+  await sheet.getByRole("button", { name: `Confirm with ${await unlockOf(page)}`, exact: true }).click();
   await expect(sheet).toBeHidden();
+}
+
+/**
+ * Lets the owner unlock whichever way the page asks: a button that runs the device's prompt by itself needs nothing
+ * more (the test's authenticator says yes at once); a browser that wants a tap of its own shows the sheet.
+ */
+export async function unlock(page: Page, tap: () => Promise<void>): Promise<void> {
+  const verified = page.waitForResponse((r) => new URL(r.url()).pathname === "/v1/auth/login/verify" && r.ok());
+  await tap();
+  const sheet = page.getByRole("dialog", { name: "Confirm it is you" });
+  await Promise.race([verified, sheet.waitFor({ state: "visible" }).then(() => confirmStepUp(page))]);
+  await verified;
+}
+
+const watchesShifts = new WeakSet<Page>();
+
+/**
+ * How far what the page shows has jumped while `run` went on, as Chromium measures it (the sum of its `layout-shift`
+ * entries, without those of a tap): 0 when everything stood where it was. Null where the browser cannot say. `run`
+ * loads the page anew: the sum is the one of its last load.
+ */
+export async function shiftOf(page: Page, run: () => Promise<void>): Promise<{ sum: number; what: string[] } | null> {
+  if (!watchesShifts.has(page)) await watchShifts(page);
+  watchesShifts.add(page);
+  await run();
+  const shifts = await page.evaluate(() => (window as unknown as { __shifts?: Array<{ value: number; what: string[] }> }).__shifts ?? null);
+  return shifts && { sum: shifts.reduce((n, s) => n + s.value, 0), what: shifts.flatMap((s) => s.what.map((w) => `${s.value.toFixed(3)} ${w}`)) };
+}
+
+async function watchShifts(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    if (!PerformanceObserver.supportedEntryTypes.includes("layout-shift")) return;
+    const shifts: Array<{ value: number; what: string[] }> = [];
+    Object.defineProperty(window, "__shifts", { value: shifts });
+    interface Shift extends PerformanceEntry {
+      value: number;
+      hadRecentInput: boolean;
+      sources: Array<{ node: Node | null; previousRect: DOMRectReadOnly; currentRect: DOMRectReadOnly }>;
+    }
+    const nameOf = (n: Node | null) => {
+      const el = n instanceof Element ? n : (n?.parentElement ?? null);
+      return el ? `${el.closest("[data-slot]")?.getAttribute("data-slot") ?? el.tagName.toLowerCase()} "${(el.textContent ?? "").trim().slice(0, 30)}"` : "gone";
+    };
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries() as Shift[]) {
+        if (e.hadRecentInput) continue;
+        shifts.push({ value: e.value, what: e.sources.map((s) => `${nameOf(s.node)} ${Math.round(s.previousRect.y)} to ${Math.round(s.currentRect.y)}`) });
+      }
+    }).observe({ type: "layout-shift", buffered: true });
+  });
 }

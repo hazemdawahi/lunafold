@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { expect, openSignedIn, test, type MockClient } from "./fixtures.ts";
 import { tabKey } from "./kit-cases.ts";
 import { DEMO_DOC, NS, S_DEMO } from "./mock/ids.ts";
-import { brokenScreen, chat, expectLayout, fileOverThePage, kept, LAPTOP, mark, messages, permission, PHONE, PHONE_TURNED, scroller, sessionRequests, shell, TABLET, toNewest, widthKeepsASheet, widthKeepsTheChat } from "./shell-cases.ts";
+import { brokenScreen, chat, expectLayout, fileOverThePage, kept, LAPTOP, mark, messages, permission, PHONE, PHONE_TURNED, scroller, sessionRequests, shell, TABLET, theFrameAtEveryWidth, theLineEndsBeforeTheMoon, toNewest, widthKeepsASheet, widthKeepsTheChat } from "./shell-cases.ts";
 
 // The one layout (src/ui/shell/AppShell.tsx) at 390, 844 (the phone on its side), 820 and 1440 px, in Chromium and
 // WebKit: nothing is lost when the width changes or a document opens. shell.laptop.spec.ts runs the same cases in a
@@ -18,6 +18,16 @@ async function docRequests(mock: MockClient): Promise<number> {
   return (await mock.log()).filter((r) => r.method === "GET" && r.path.startsWith(`/v1/ns/${NS}/`) && decodeURIComponent(r.query).includes(DEMO_DOC)).length;
 }
 
+test("the frame at every width from 360 to 1920 px: its parts, one column with its margins, nothing wider than the window, every word readable", async ({ page, mock }) => {
+  test.setTimeout(60_000);
+  await theFrameAtEveryWidth(page, mock);
+});
+
+test("the big line of a screen ends before its moon at every width, whatever it says", async ({ page, mock }) => {
+  test.setTimeout(90_000);
+  await theLineEndsBeforeTheMoon(page, mock);
+});
+
 test("crossing the width keeps the chat: its place, a half written prompt, and one request for the session", async ({ page, mock }) => {
   await widthKeepsTheChat(page, mock, [PHONE, PHONE_TURNED, PHONE, TABLET, LAPTOP, TABLET, PHONE]);
 });
@@ -26,42 +36,24 @@ test("crossing the width keeps an open sheet with what is typed in it", async ({
   await widthKeepsASheet(page, mock, [PHONE, PHONE_TURNED, TABLET, LAPTOP, PHONE]);
 });
 
-test("the New session sheet opened from the sidebar stays, with its fields, when the sidebar goes", async ({ page, mock }) => {
-  await mock.demo();
-  await page.setViewportSize(PHONE_TURNED);
-  await openSignedIn(page, mock, chat(S_DEMO));
-  await expect(permission(page)).toBeVisible();
-  await page.locator('[data-slot="sidebar"]').getByRole("button", { name: "New session" }).click();
-  const sheet = page.getByRole("dialog", { name: "New session" });
-  await sheet.getByLabel("Folder").fill("projects/app");
-  await sheet.getByLabel("First prompt").fill("Start with the tests");
-  for (const size of [PHONE, LAPTOP, PHONE_TURNED]) {
-    await page.setViewportSize(size);
-    await expectLayout(page, size);
-    await expect(sheet.getByLabel("Folder"), `${size.width} wide`).toHaveValue("projects/app");
-    await expect(sheet.getByLabel("First prompt"), `${size.width} wide`).toHaveValue("Start with the tests");
-  }
-  expect((await mock.log()).filter((r) => r.method === "POST" && r.path === "/v1/sessions")).toEqual([]);
-});
-
 test("turning the phone keeps settings that are not saved yet", async ({ page, mock }) => {
-  await openSignedIn(page, mock, "/#/more/settings");
-  const recent = page.getByLabel("Recent sessions");
-  await expect(recent).toHaveValue("14");
-  await recent.fill("30");
-  await page.getByLabel("Machine run time").fill("0");
+  await openSignedIn(page, mock, "/#/machines/hub");
+  const [history, storage] = [page.getByLabel("Keep file history"), page.getByLabel("Storage limit")];
+  await expect(history).toHaveValue("30");
+  await history.fill("14");
+  await storage.fill("50");
   for (const size of [PHONE_TURNED, PHONE, LAPTOP]) {
     await page.setViewportSize(size);
     await expect(shell(page)).toHaveAttribute("data-layout", size.width < 768 ? "phone" : size.width < 1024 ? "tablet" : "laptop");
-    await expect(recent, `${size.width} wide`).toHaveValue("30");
-    await expect(page.getByLabel("Machine run time"), `${size.width} wide`).toHaveValue("0");
+    await expect(history, `${size.width} wide`).toHaveValue("14");
+    await expect(storage, `${size.width} wide`).toHaveValue("50");
     await expect(page.getByRole("button", { name: "Save" })).toBeEnabled();
   }
   expect((await mock.log()).filter((r) => r.path === "/v1/settings" && r.method === "PATCH")).toEqual([]);
 });
 
 test("turning the phone keeps the app password that is shown once", async ({ page, mock }) => {
-  await openSignedIn(page, mock, "/#/more/app-passwords", { stepUp: true });
+  await openSignedIn(page, mock, "/#/settings/file-apps", { stepUp: true });
   await page.getByRole("button", { name: "Create app password" }).click();
   const sheet = page.getByRole("dialog", { name: "New app password" });
   await sheet.getByPlaceholder("iPhone Owlfiles").fill("Test Owlfiles");
@@ -157,19 +149,20 @@ test("an open document stays the same one when the width changes: over the page,
 test("an error thrown by a screen leaves the rest of the page working", async ({ page, mock }) => {
   await brokenScreen(page, mock);
   // A full screen on a phone has no tabs around it: the notice itself leads out.
-  await page.locator('[data-slot="screen-error"]').getByRole("link", { name: "All sessions" }).click();
+  await page.locator('[data-slot="screen-error"]').getByRole("link", { name: "Home" }).click();
   await expect(page.locator('[data-slot="session-row"]').first()).toBeVisible();
   await expect(page.locator('[data-slot="screen-error"]')).toHaveCount(0);
-  await tabs(page).getByRole("link", { name: "More" }).click();
+  await page.getByRole("main").getByRole("link", { name: "Settings" }).click();
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
-  await tabs(page).getByRole("link", { name: "Sessions" }).click();
+  await page.getByRole("link", { name: "Back" }).click();
   await page.locator('[data-slot="session-row"]').filter({ hasText: "Long refactor" }).click();
   await expect(page.getByText("Step 450 of the long refactor.")).toBeVisible();
   // The failed screen is tried afresh when it is opened again.
-  await page.goBack();
-  await mock.patchSession(S_DEMO, { queue: [] });
-  await page.locator('[data-slot="session-row"]').filter({ hasText: "Add rate limiting to the API" }).click();
+  await page.getByRole("link", { name: "Back" }).click();
+  await mock.patchSession(S_DEMO, { queue: [], title: "Limit the API again" });
+  await page.locator('[data-slot="home-recent"]').getByRole("link", { name: "Limit the API again" }).click();
   await expect(permission(page)).toBeVisible();
+  await expect(tabs(page)).toHaveCount(0);
 });
 
 test("an open document keeps the reader's place when the width changes: the paragraph at the top stays at the top", async ({ page, mock }) => {
@@ -232,4 +225,21 @@ test("over the page at 820 px, the keys that move the focus stay in the open doc
   await page.keyboard.press("Escape");
   await expect(panel(page)).toHaveCount(0);
   await expect(link).toBeFocused();
+});
+
+test("on a phone a file covers the chat, and closing it gives the focus back to its link, with movement and without", async ({ page, mock }) => {
+  await mock.demo();
+  await page.setViewportSize(PHONE);
+  await openSignedIn(page, mock, chat(S_DEMO));
+  const link = messages(page).getByRole("link", { name: "docs/rate-limits.md" });
+  for (const motion of ["no-preference", "reduce"] as const) {
+    await page.emulateMedia({ reducedMotion: motion });
+    await link.focus();
+    await page.keyboard.press("Enter");
+    await expect(panel(page)).toHaveAttribute("data-mode", "cover");
+    await expect(doc(page).getByRole("heading", { name: "Rate limits" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(panel(page), motion).toHaveCount(0);
+    await expect(link, motion).toBeFocused();
+  }
 });

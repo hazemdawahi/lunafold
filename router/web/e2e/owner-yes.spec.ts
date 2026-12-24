@@ -8,7 +8,6 @@ import {
   appliesWhenItCan,
   card,
   cardByKeyboard,
-  chat,
   deletingTheOldestPasskey,
   fiveModes,
   namesTheOtherDevice,
@@ -16,12 +15,13 @@ import {
   newSessionOnTheLaptop,
   olderHub,
   oneYesThenOneTap,
-  pick,
   refusedBringsTheCard,
   settingsRow,
   silentWhileTheNextAgentStarts,
   yesCoversTheLaptop,
 } from "./owner-yes-cases.ts";
+import { modeList, picker, pickMode } from "./session-cases.ts";
+import { chat } from "./shell-cases.ts";
 
 // The five permission modes and the owner's yes at phone size, 390x844, in both phone browsers. owner-yes.laptop.spec.ts
 // has the laptop.
@@ -94,7 +94,7 @@ test("before the yes, deleting the oldest passkey warns that some machines may k
 
 // `LF_SHOTS_DIR=<dir> npx playwright test e2e/owner-yes.spec.ts -g pictures` writes them, next to the ones of
 // owner-yes.laptop.spec.ts.
-test("pictures in Safari's engine: the mode menu and the card", async ({ page, mock, browserName }) => {
+test("pictures in Safari's engine: the list of the modes and the card", async ({ page, mock, browserName }) => {
   test.skip(SHOTS_DIR === "" || browserName !== "webkit", "LF_SHOTS_DIR=<dir> writes them, in the iPhone (WebKit) project");
   for (const scheme of ["dark", "light"] as const) {
     await mock.reset();
@@ -102,11 +102,11 @@ test("pictures in Safari's engine: the mode menu and the card", async ({ page, m
     await page.emulateMedia({ colorScheme: scheme });
     await mock.demo();
     await openSignedIn(page, mock, chat(S_DEMO));
-    await page.locator('[data-slot="mode-picker"]').click();
-    await settled(page.getByRole("menu"));
+    await picker(page).click();
+    await settled(modeList(page));
     await shot(page, `webkit-mode-menu-390-${scheme}`);
     await page.keyboard.press("Escape");
-    await pick(page, "Bypass permissions");
+    await pickMode(page, "Bypass permissions");
     await settled(card(page));
     await shot(page, `webkit-card-bypass-390-${scheme}`);
     await page.keyboard.press("Escape");

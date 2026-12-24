@@ -1,0 +1,52 @@
+/* Markdown beside the rules that every text has (index.css .lf-prose): task lists and tables. */
+
+/* A task has its box in the place of the bullet. */
+.lf-prose .md li[data-task] {
+  position: relative;
+  list-style: none;
+}
+.lf-prose .md-tick {
+  position: absolute;
+  top: calc((1lh - 17px) / 2);
+  left: -1.42em;
+  display: grid;
+  width: 17px;
+  height: 17px;
+  place-items: center;
+  border: 1.5px solid color-mix(in srgb, var(--foreground) 45%, transparent);
+  border-radius: 5px;
+}
+.lf-prose [data-task="done"] > .md-tick {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--foreground) 17%, transparent);
+}
+.lf-prose .md-tick > svg {
+  width: 11px;
+  height: 11px;
+}
+
+/* A table is as wide as its words want to be. Where the screen is narrower it scrolls in its frame: a short value stays
+   on one line, longer words wrap in a column one can read, and no word is cut. */
+.lf-prose .md .table-wrap {
+  overscroll-behavior-x: contain;
+}
+.lf-prose .md .table-wrap table {
+  line-height: 1.5;
+}
+.lf-prose .md .table-wrap :is(th, td) {
+  padding-block: 9px;
+}
+.lf-prose .md .table-wrap :is(th, td)[data-size="short"] {
+  white-space: nowrap;
+}
+.lf-prose .md .table-wrap [data-size="short"] code {
+  max-width: none;
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+.lf-prose .md .table-wrap [data-size="words"] {
+  min-width: 10rem;
+}
+.lf-prose .md .table-wrap [data-size="long"] {
+  min-width: 14rem;
+}

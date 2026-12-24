@@ -1,5 +1,6 @@
 import { ASK_FIRST_AGENT_MODES, DEFAULT_SESSION_MODE, OWNER_YES_MODES, SESSION_MODE_NAMES, type AgentKind, type DeploymentStatus, type SessionDetail, type SessionSummary, type Settings } from "../contract.ts";
 import { isApiError } from "../api/errors.ts";
+import { FIRST_AGENT } from "./agents.ts";
 
 // The agent's permission mode of an open session (files-api.md §10.9, D-143). The mode is the agent's (ACP
 // `currentModeId`, stream.md §7.1), not the deployment mode. The page offers the five of modes.md §6.1 (D-370). Two of
@@ -34,7 +35,7 @@ export function needsYes(modeId: string): boolean {
 }
 
 /** True while the owner's yes covers both of these modes for the agent; every device checks it itself (auth.md §4.5). */
-export function yesStands(status: Pick<DeploymentStatus, "ownerYes"> | null, agent: AgentKind = "claude"): boolean {
+export function yesStands(status: Pick<DeploymentStatus, "ownerYes"> | null, agent: AgentKind = FIRST_AGENT): boolean {
   const modes = status?.ownerYes?.modes[agent] ?? [];
   return OWNER_YES_MODES.every((m) => modes.includes(m));
 }
@@ -79,8 +80,8 @@ export function offeredModes(s: Partial<Pick<SessionDetail, "agentModes">> | nul
 /**
  * A mode in which the agent does not ask before every change approves by itself. On the laptop that is a standing
  * allow, so the page asks for the passkey first, as for an allow answer there (auth.md §4.4), unless the owner's yes
- * stands (`yes`, D-378). The router decides by the device that would run the session, which can differ from `where`: a
- * `403 step_up_required` is handled as well.
+ * stands (`yes`, D-378). `where` is the place of the session when nothing holds it (stream.md §7.1); one that never ran under
+ * Lunafold says "none", and there the router's `403 step_up_required` asks.
  */
 export function modeNeedsStepUp(modeId: string, s: Pick<SessionSummary, "where"> | null, yes = false): boolean {
   return !yes && !(ASK_FIRST_AGENT_MODES as readonly string[]).includes(modeId) && s?.where === "laptop";
@@ -91,7 +92,7 @@ export function modeChangeProblem(e: unknown): string | null {
   if (isApiError(e, "invalid_request") && e.details.field === "agentModeId") {
     switch (e.details.reason) {
       case "not_offered":
-        return "Claude does not offer this mode in this session.";
+        return "This session does not have this mode.";
       case "device_outdated":
         return "The machine that would run this session is too old for this mode. Update Lunafold there, then try again.";
       default:

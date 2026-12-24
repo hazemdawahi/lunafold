@@ -1,4 +1,5 @@
 /// <reference lib="webworker" />
+import { D } from "../contract.ts";
 import { handleShareRequest } from "../files/share.ts";
 import { HOME, OPEN_PATH, shownFor } from "./notification.ts";
 
@@ -10,11 +11,12 @@ declare const self: ServiceWorkerGlobalScope;
 const CACHE = "lunafold-shell-v1";
 const SHELL_KEY = "/";
 
+// With the page all that it starts with: this worker was not in charge yet when the first visit loaded it.
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE)
-      .then((c) => c.addAll([SHELL_KEY, "/manifest.webmanifest"]))
+      .then(async (c) => Promise.all([c.add("/manifest.webmanifest"), keep(c, await fetch(SHELL_KEY))]))
       .catch(() => undefined)
       .then(() => self.skipWaiting()),
   );
@@ -33,15 +35,51 @@ function bypass(path: string): boolean {
   return path.startsWith("/v1/") || path === "/dav" || path.startsWith("/dav/") || path === "/sw.js" || path === "/share-target";
 }
 
-async function networkFirstShell(request: Request): Promise<Response> {
+/** What a page starts with: its scripts, its styles, its fonts. */
+const startFiles = (html: string): string[] => [...new Set([...html.matchAll(/(?:src|href)="(\/(?:assets|fonts)\/[^"]+|\/theme\.js)"/g)].map((m) => m[1]!))];
+const isAsset = (file: string): boolean => file.startsWith("/assets/");
+
+/**
+ * Keeps a page for the next time, once all it starts with is kept beside it. One that names no script of ours is another
+ * page, of whatever stands in front of the hub: the last one stays.
+ */
+async function keep(cache: Cache, page: Response): Promise<void> {
+  if (!page.ok || page.redirected || !(page.headers.get("Content-Type") ?? "").includes("text/html")) return;
+  const files = startFiles(await page.clone().text());
+  if (!files.some(isAsset)) return;
+  const have = await Promise.all(files.map((file) => cache.match(file)));
+  await cache.addAll(files.filter((_, i) => !have[i]));
+  await cache.put(SHELL_KEY, page);
+}
+
+/**
+ * The kept shell, or null: one whose script or stylesheet is not kept beside it, or that names none, would show nothing
+ * at all.
+ */
+async function keptShell(cache: Cache): Promise<Response | null> {
+  const shell = await cache.match(SHELL_KEY);
+  if (!shell) return null;
+  const files = startFiles(await shell.clone().text()).filter(isAsset);
+  const have = await Promise.all(files.map((file) => cache.match(file)));
+  return files.length > 0 && have.every(Boolean) ? shell : null;
+}
+
+/**
+ * The page from the network, kept for the next time. When the network has not answered after a moment, or not at all,
+ * the kept page shows at once: it opens with what it knew last time and asks the hub itself.
+ */
+async function networkFirstShell(event: FetchEvent): Promise<Response> {
   const cache = await caches.open(CACHE);
-  try {
-    const res = await fetch(request);
-    if (res.ok && (res.headers.get("Content-Type") ?? "").includes("text/html")) await cache.put(SHELL_KEY, res.clone());
-    return res;
-  } catch {
-    return (await cache.match(SHELL_KEY)) ?? Response.error();
-  }
+  const network = fetch(event.request);
+  // The answer that comes after the kept page was shown is still kept, with its files, for the next time.
+  event.waitUntil(network.then((res) => keep(cache, res.clone())).catch(() => undefined));
+  const late = new Promise<"late">((resolve) => setTimeout(() => resolve("late"), D.webShellFallbackMs));
+  const first = await Promise.race([network.catch(() => null), late]);
+  if (first instanceof Response) return first;
+  const kept = await keptShell(cache);
+  if (kept) return kept;
+  if (first === null) return (await cache.match(SHELL_KEY)) ?? Response.error();
+  return network.catch(() => Response.error());
 }
 
 async function cacheFirst(request: Request): Promise<Response> {
@@ -63,10 +101,11 @@ self.addEventListener("fetch", (event) => {
   }
   if (req.method !== "GET" || bypass(url.pathname)) return;
   if (req.mode === "navigate") {
-    event.respondWith(networkFirstShell(req));
+    event.respondWith(networkFirstShell(event));
     return;
   }
-  if (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/icons/")) event.respondWith(cacheFirst(req));
+  // All of these keep their names for good: a file that changes gets another one.
+  if (/^\/(assets|fonts|icons)\//.test(url.pathname) || url.pathname === "/theme.js") event.respondWith(cacheFirst(req));
 });
 
 self.addEventListener("push", (event) => {

@@ -1,6 +1,9 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { baseName } from "../../files/paths.ts";
+import { escapeRemote } from "../../render/remoteText.tsx";
 import type { DocRef } from "../../state/docLinks.ts";
-import { isTab, nextStop, tabStops } from "../focus.ts";
+import { atHand, focusIsLost, isTab, nextStop, tabStops } from "../focus.ts";
+import { slideFrom } from "../motion.ts";
 import { navigate } from "../router.ts";
 import type { DocMode } from "./layout.ts";
 import { ScreenBoundary } from "./ScreenBoundary.tsx";
@@ -22,9 +25,20 @@ export interface OpenDoc {
   linkTo: (ref: DocRef) => string;
 }
 
+/** The columns of the screen that a file opens beside: each stands in the middle of its room, which the file makes narrower. */
+const COLUMNS = '[data-slot="app-main"] :is([data-slot="screen-header"] > *, [data-slot="page-column"], .session-head, .chat-column, .dock)';
+
+/** Sees where they are now. The answer, called once their room has its new width, shows them on the way from there. */
+function columnsNow(): () => void {
+  const were = [...document.querySelectorAll(COLUMNS)].map((el) => [el, el.getBoundingClientRect().left] as const);
+  return () => {
+    for (const [el, left] of were) if (el.isConnected) slideFrom(el, 0, left - el.getBoundingClientRect().left);
+  };
+}
+
 const PLACE: Record<DocMode, string> = {
-  beside: "h-dvh w-[42%] max-w-[46rem] shrink-0 border-l",
-  over: "fixed inset-y-0 right-0 z-40 w-[min(36rem,92vw)] border-l shadow-2xl animate-in duration-200 slide-in-from-right",
+  beside: "h-dvh w-[42%] max-w-[46rem] shrink-0 border-l animate-in ease-out-soft duration-(--motion-doc) slide-in-from-right",
+  over: "fixed inset-y-0 right-0 z-40 w-[min(38rem,92vw)] overflow-hidden rounded-l-(--radius-panel) shadow-[var(--edge),var(--pop)] animate-in ease-out-soft duration-(--motion-doc) slide-in-from-right",
   cover: "fixed inset-0 z-40",
 };
 
@@ -32,9 +46,21 @@ export function DocLayer({ open, mode, banner }: { open: OpenDoc; mode: DocMode;
   const layer = useRef<HTMLDivElement>(null);
   const modal = mode !== "beside";
   const { closeHref } = open;
-  // What had the focus when the file opened (the link to it). Read while rendering: once the layer is in the page
+  // What the owner was at when the file opened (the link to it). Read while rendering: once the layer is in the page
   // the screen behind may be inert, and the browser has taken the focus off it.
-  const opener = useRef<Element | null>(document.activeElement);
+  const opener = useRef<Element | null>(atHand());
+
+  // Beside the screen: its columns go to their new places while the file comes in, and back when it has gone.
+  const place = useRef(mode);
+  place.current = mode;
+  const [cameBeside] = useState(() => (mode === "beside" ? columnsNow() : null));
+  useLayoutEffect(() => {
+    cameBeside?.();
+    return () => {
+      // The file still stands there now; the browser draws the page after this turn, without it.
+      if (place.current === "beside") queueMicrotask(columnsNow());
+    };
+  }, [cameBeside]);
 
   // Over the page: the focus comes into the layer, so the keyboard and a screen reader go on inside it.
   useEffect(() => {
@@ -46,8 +72,7 @@ export function DocLayer({ open, mode, banner }: { open: OpenDoc; mode: DocMode;
   useEffect(
     () => () => {
       const el = opener.current;
-      const lost = document.activeElement === null || document.activeElement === document.body;
-      if (lost && el instanceof HTMLElement && el !== document.body && el.isConnected) el.focus({ preventScroll: true });
+      if (focusIsLost() && el instanceof HTMLElement && el !== document.body && el.isConnected) el.focus({ preventScroll: true });
     },
     [],
   );
@@ -80,14 +105,14 @@ export function DocLayer({ open, mode, banner }: { open: OpenDoc; mode: DocMode;
 
   return (
     <>
-      {mode === "over" ? <div data-slot="doc-backdrop" aria-hidden="true" className="fixed inset-0 z-30 bg-black/50 animate-in duration-200 fade-in-0 dark:bg-black/60" onClick={() => navigate(closeHref)} /> : null}
+      {mode === "over" ? <div data-slot="doc-backdrop" aria-hidden="true" className="fixed inset-0 z-30 bg-(--scrim) animate-in duration-(--motion-doc) fade-in-0" onClick={() => navigate(closeHref)} /> : null}
       <div
         ref={layer}
         data-slot="doc-panel"
         data-mode={mode}
         role={modal ? "dialog" : "complementary"}
         aria-modal={modal ? "true" : undefined}
-        aria-label="Open file"
+        aria-label={escapeRemote(baseName(open.doc.path))}
         tabIndex={-1}
         className={cn("flex min-w-0 flex-col bg-background text-foreground outline-none", PLACE[mode])}
       >
@@ -95,8 +120,8 @@ export function DocLayer({ open, mode, banner }: { open: OpenDoc; mode: DocMode;
         <ScreenBoundary
           resetKey={`${open.doc.ns}:${open.doc.path}`}
           fallback={
-            <div data-slot="screen-error" role="alert" className="m-auto flex max-w-sm flex-col items-center gap-3 p-6 text-center text-sm">
-              <p className="text-base font-semibold">This file failed to show.</p>
+            <div data-slot="screen-error" role="alert" className="m-auto flex max-w-sm flex-col items-center gap-3 p-6 text-center type-row text-pretty">
+              <p className="type-title">This file failed to show.</p>
               <p className="text-muted-foreground">The rest of the app still works. A reload usually brings the file back.</p>
               <div className="flex flex-wrap justify-center gap-2">
                 <a href={closeHref} className={buttonVariants()}>

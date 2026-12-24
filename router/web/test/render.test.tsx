@@ -150,6 +150,27 @@ describe("Markdown", () => {
     expect(el.querySelector("pre code")!.textContent).toBe("let x = '<b>';");
   });
 
+  it("puts the box of a task in the place of its bullet, once, whether the list is tight or loose", () => {
+    for (const source of ["- [x] Read both\n- [ ] Fix `it`\n- a note", "- [x] Read both\n\n- [ ] Fix `it`\n\n- a note"]) {
+      const el = mount(<Markdown source={source} />);
+      const items = [...el.querySelectorAll("li")].map((li) => [li.getAttribute("data-task"), li.querySelector('[role="img"]')?.getAttribute("aria-label") ?? null, li.textContent]);
+      expect(items).toEqual([
+        ["done", "Done:", "Read both"],
+        ["open", "To do:", "Fix it"],
+        [null, null, "a note"],
+      ]);
+      expect(el.querySelectorAll(".md-tick")).toHaveLength(2);
+      render(null, root);
+      root.remove();
+    }
+  });
+
+  it("gives each column of a table the room its longest value needs, without the address of a link", () => {
+    const el = mount(<Markdown source={"| File | What it does | Why |\n|---|---|---|\n| [cart.ts](https://example.com/a/very/long/address/of/a/file) | Adds the lines | The sum is made twice, and the two places do not agree about it |\n| b | Takes it off once more | x |"} />);
+    expect([...el.querySelectorAll("th")].map((c) => c.getAttribute("data-size"))).toEqual(["short", "words", "long"]);
+    expect([...el.querySelectorAll("tr:last-child td")].map((c) => c.getAttribute("data-size"))).toEqual(["short", "words", "long"]);
+  });
+
   it("decodes entities to text only", () => {
     expect(decodeEntities("&lt;b&gt; &amp; &#x1F600; &#0; &bogus;")).toBe("<b> & 😀 &#0; &bogus;");
     const el = mount(<Markdown source={"&lt;img src=x onerror=alert(1)&gt;"} />);

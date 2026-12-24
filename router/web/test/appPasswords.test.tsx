@@ -57,7 +57,7 @@ describe("app passwords screen", () => {
     const boxes = () => [...sheet.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
     boxes()[0]!.click();
     await settle();
-    // All spaces, Projects, Notes, Read only.
+    // All folders, Projects, Notes, Read only.
     expect(boxes().map((b) => b.checked)).toEqual([false, false, false, false]);
     boxes()[2]!.click();
     boxes()[1]!.click();

@@ -1,428 +1,271 @@
-import { useEffect, useRef, useState } from "react";
-import { ChevronRight, Copy, Download, Ellipsis, Eye, EyeOff, Folder, FolderPlus, FolderUp, Lock as LockIcon, Trash2, Upload } from "lucide-react";
-import { isProtectedIn, type EntriesPage, type Entry, type Lock } from "../../contract.ts";
-import { filesApi } from "../../api/routes.ts";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Download, Eye, EyeOff, FolderPlus, FolderUp, Lock as LockIcon, Upload } from "lucide-react";
 import { downloadZip } from "../../files/download.ts";
-import { caseInsensitiveIn } from "../../files/pathRules.ts";
-import { baseName, crumbs, isHiddenLitter, joinPath, nameProblem, ruleText } from "../../files/paths.ts";
 import { commitOne } from "../../files/fileOps.ts";
-import { formatBytes, relativeTime } from "../../lib/format.ts";
-import { RemoteText } from "../../render/remoteText.tsx";
-import { filesChanged, retainTopic, toast } from "../../state/app.ts";
+import { folderRows, holds } from "../../files/folder.ts";
+import { caseInsensitiveIn } from "../../files/pathRules.ts";
+import { baseName, crumbs, joinPath, nameProblem, parentOf, ruleText } from "../../files/paths.ts";
+import { projectAt, projectName, useProjects } from "../../state/projects.ts";
 import { parseDocParam } from "../../state/docLinks.ts";
-import { ActionButton, Button, Field, Input, Modal, ModalActions, reportError, Spinner } from "../kit.tsx";
+import { usePlacedWarnings } from "../../state/warnings.ts";
+import { EMPTY } from "../../state/words.ts";
+import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
+import { useSlide } from "../home/motion.tsx";
 import { useNow, useSpaces } from "../hooks.ts";
-import { href, navigate, useRoute } from "../router.ts";
-import { Chip } from "../sessions/SessionChip.tsx";
-import { HEADER_ICON, HeaderAction, ScreenHeader } from "../shell/ScreenHeader.tsx";
-import { Body, Cell, Crumbs, entryIcon, HeadCell, Hint, ListHead, LOCK_REASON, MENU_ROW, Problem, ROW_LINK, ROW_META, ROW_TITLE, Rows, Screen, TABLE, TABLE_ROW, Tile } from "./parts.tsx";
-import { itemsFromFiles, useUploader } from "./UploadSheet.tsx";
+import { ActionButton, Button, buttonClass, Field, Input, Modal, ModalActions, reportError, useModalClose } from "../kit.tsx";
+import { QUIET, ROWS } from "../projects/look.ts";
+import { ProjectTabs } from "../projects/ProjectTabs.tsx";
+import { Arriving, SkeletonFiles } from "../projects/skeletons.tsx";
+import { href, useRoute } from "../router.ts";
+import { moveWithArrows } from "../shared/arrows.ts";
+import { EmptyState } from "../shared/EmptyState.tsx";
+import { Menu, MenuRow, MenuRule } from "../shared/Menu.tsx";
+import { Notices } from "../shared/Notices.tsx";
+import { Failed, Page } from "../shared/Page.tsx";
+import { SkeletonSub } from "../shared/Skeletons.tsx";
+import { useLayout } from "../shell/layout.ts";
+import { HEADER_ICON } from "../shell/ScreenHeader.tsx";
+import { DeletedHere } from "./DeletedHere.tsx";
+import { FolderRows } from "./FolderRows.tsx";
+import { InUse, LockLine, useMe } from "./InUse.tsx";
+import { Crumbs, FolderName } from "./parts.tsx";
+import { itemsFromFiles, upload } from "./UploadSheet.tsx";
+import { Uploads } from "./Uploads.tsx";
+import { useFileDrop } from "./useFileDrop.ts";
+import { useFolder } from "./useFolder.ts";
 import { cn } from "@/lib/utils";
 
-// Browse a space (files-api.md §7): listing with locks, conflict copies, symlinks and protected paths.
-//
-// The list is a column of rows. In a narrow screen (a phone, or the folder beside an open file) a row says a file's
-// size, age and device on its second line; with 768 px of room or more these are columns, as in a file manager.
+// The files of a project, folder by folder (files-api.md §7): the other side of the project's page. What belongs to a
+// folder is in it and not on a screen of its own: what is on its way into it, what an app has in use, what was deleted
+// here. A file that two machines changed at once is one row with a word that says so.
 
-export function locksFor(path: string, locks: Lock[]): Lock[] {
-  return locks.filter((l) => l.path === path || (l.depth === "infinity" && (l.path === "" || path.startsWith(`${l.path}/`))));
-}
-
-// The columns of the wide list: the same widths in the head and in every row.
-const COL_SIZE = "w-20 text-right tabular-nums";
-const COL_CHANGED = "w-24";
-const COL_BY = "w-44";
-
-function EntryRow({ ns, e, locks, now, caseInsensitive, open }: { ns: string; e: Entry; locks: Lock[]; now: number; caseInsensitive: boolean; open: boolean }) {
-  const name = baseName(e.path);
-  const isDir = e.kind === "dir";
-  const target = isDir ? href(["files", ns], { path: e.path }) : href(["file", ns], { path: e.path });
-  const lock = locks[0];
-  const Kind = entryIcon(e);
-  const changed = relativeTime(e.mtimeMs, now);
-  return (
-    <a
-      data-slot="file-row"
-      data-kind={e.kind}
-      href={target}
-      aria-current={open ? "true" : undefined}
-      className={cn(
-        ROW_LINK,
-        TABLE_ROW,
-        "aria-[current=true]:border-brand-violet/45 aria-[current=true]:bg-accent dark:aria-[current=true]:border-brand-lilac/40 @3xl/body:min-h-14 @3xl/body:py-2",
-        // The marked row lies on the accent: in the light theme its quiet text and its violet chip take a darker shade
-        // there, to stay at 4.5 to 1 (the theme's own read 4.48 and 4.25 on it).
-        "aria-[current=true]:[--color-brand-violet-deep:#5b3dc6] aria-[current=true]:[--muted-foreground:#5f5b6b] dark:aria-[current=true]:[--muted-foreground:#aaa4c4]",
-      )}
-    >
-      <Tile tone={isDir ? "violet" : "plain"}>
-        <Kind />
-      </Tile>
-      <span className="min-w-0 flex-1">
-        {/* A chip stands right after the name it is about, not out in the row among the columns. */}
-        <span className="flex min-w-0 items-center gap-2">
-          <span data-slot="file-name" className={cn(ROW_TITLE, "min-w-0")}>
-            <RemoteText text={name} />
-          </span>
-          {e.conflictOf ? (
-            <Chip tone="gold" className="shrink-0">
-              conflict
-            </Chip>
-          ) : null}
-          {isProtectedIn(e.path, caseInsensitive) ? (
-            <Chip tone="violet" className="shrink-0">
-              protected
-            </Chip>
-          ) : null}
-        </span>
-        <span className={cn(ROW_META, e.kind !== "symlink" && "@3xl/body:hidden")}>
-          {e.kind === "symlink" ? (
-            <>
-              link to <RemoteText text={e.target ?? ""} />
-            </>
-          ) : isDir ? (
-            "folder"
-          ) : (
-            `${formatBytes(e.size)} · ${changed}`
-          )}
-          {!isDir ? (
-            <span className={cn(e.kind === "symlink" && "@3xl/body:hidden")}>
-              {" · "}
-              <RemoteText text={e.deviceName} />
-            </span>
-          ) : null}
-        </span>
-        {lock ? (
-          <span className="mt-0.5 flex items-center gap-1 text-[13px] leading-5 text-muted-foreground">
-            <LockIcon aria-hidden="true" className="size-3.5 shrink-0" />
-            <span className="truncate">
-              {LOCK_REASON[lock.reason] ?? lock.reason} by <RemoteText text={lock.holder.name} />
-            </span>
-          </span>
-        ) : null}
-      </span>
-      <Cell className={COL_SIZE}>{isDir ? "" : e.kind === "symlink" ? "link" : formatBytes(e.size)}</Cell>
-      <Cell className={COL_CHANGED}>{isDir ? "" : changed}</Cell>
-      <Cell late className={COL_BY}>
-        {isDir ? null : <RemoteText text={e.deviceName} />}
-      </Cell>
-    </a>
-  );
-}
-
-function NewFolderSheet({ ns, dir, onClose }: { ns: string; dir: string; onClose(): void }) {
+function NewFolderForm({ ns, dir, onDone }: { ns: string; dir: string; onDone: () => void }) {
+  const close = useModalClose();
   const [name, setName] = useState("");
   const problem = name ? nameProblem(name.normalize("NFC")) : null;
   const create = async () => {
     const path = joinPath(dir, name.trim().normalize("NFC"));
-    // Through commitOne: a folder in a protected place (`.claude/hooks`) needs the passkey and `allowProtected`.
+    // Through commitOne: a folder in a protected place (`.claude/hooks`) needs the unlock and `allowProtected`.
     await commitOne(ns, { op: "mkdir", path, base: { absent: true }, mtimeMs: Date.now() }, "web new folder");
-    toast("Folder created.", "success");
-    onClose();
+    onDone();
+    close();
   };
   return (
-    <Modal title="New folder" onClose={onClose}>
-      <form className="flex flex-col gap-4" onSubmit={(e) => e.preventDefault()}>
-        <Field label="Name" error={problem ? ruleText(problem, "name") : null}>
-          <Input value={name} onChange={(e) => setName(e.currentTarget.value)} autoCapitalize="off" autoCorrect="off" spellCheck={false} />
-        </Field>
-        <ModalActions className="mt-1">
-          <ActionButton type="submit" variant="default" onClick={create} disabled={!name.trim() || !!problem}>
-            Create
-          </ActionButton>
-        </ModalActions>
-      </form>
-    </Modal>
-  );
-}
-
-/** What can be done with the folder, and the ways to its conflict copies, deleted files and locks. */
-function FolderMenu({
-  ns,
-  dir,
-  zipName,
-  showHidden,
-  onUploadFiles,
-  onUploadFolder,
-  onNewFolder,
-  onToggleHidden,
-  onClose,
-}: {
-  ns: string;
-  dir: string;
-  zipName: string;
-  showHidden: boolean;
-  onUploadFiles(): void;
-  onUploadFolder(): void;
-  onNewFolder(): void;
-  onToggleHidden(): void;
-  onClose(): void;
-}) {
-  const rule = <div role="separator" className="mx-3 my-1.5 h-px bg-border" />;
-  const more = <ChevronRight aria-hidden="true" />;
-  return (
-    <Modal title="Folder" onClose={onClose} className="md:max-w-sm">
-      <div data-slot="menu" className="-mx-3 flex flex-col">
-        <button type="button" className={MENU_ROW} onClick={onUploadFiles}>
-          <Upload aria-hidden="true" />
-          Upload files
-        </button>
-        <button type="button" className={MENU_ROW} onClick={onUploadFolder}>
-          <FolderUp aria-hidden="true" />
-          Upload a folder
-        </button>
-        <button type="button" className={MENU_ROW} onClick={onNewFolder}>
-          <FolderPlus aria-hidden="true" />
-          New folder
-        </button>
-        <ActionButton
-          className={MENU_ROW}
-          onClick={async () => {
-            await downloadZip(ns, dir, zipName);
-            onClose();
-          }}
-        >
-          <Download aria-hidden="true" />
-          Download as zip
+    <form className="flex flex-col gap-4" onSubmit={(e) => e.preventDefault()}>
+      <Field label="Name" error={problem ? ruleText(problem, "name") : null}>
+        <Input autoFocus value={name} onChange={(e) => setName(e.currentTarget.value)} autoCapitalize="off" autoCorrect="off" spellCheck={false} />
+      </Field>
+      <ModalActions className="mt-1">
+        <ActionButton type="submit" variant="default" onClick={create} disabled={!name.trim() || !!problem}>
+          Create
         </ActionButton>
-        {rule}
-        <a className={MENU_ROW} href={href(["conflicts", ns])}>
-          <Copy aria-hidden="true" />
-          <span className="flex-1">Conflict copies</span>
-          {more}
-        </a>
-        <a className={MENU_ROW} href={href(["deleted", ns], { prefix: dir })}>
-          <Trash2 aria-hidden="true" />
-          <span className="flex-1">Recently deleted</span>
-          {more}
-        </a>
-        <a className={MENU_ROW} href={href(["locks", ns], { prefix: dir })}>
-          <LockIcon aria-hidden="true" />
-          <span className="flex-1">Locks</span>
-          {more}
-        </a>
-        {rule}
-        <button type="button" className={MENU_ROW} onClick={onToggleHidden}>
-          {showHidden ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
-          {showHidden ? "Hide system files" : "Show system files"}
-        </button>
-      </div>
-    </Modal>
+      </ModalActions>
+    </form>
   );
 }
 
-export function SpacePicker() {
-  const spaces = useSpaces();
-  useEffect(() => {
-    if (spaces.length === 1) navigate(href(["files", spaces[0]!.spaceId]), true);
-  }, [spaces]);
+/** Held over the page: where it goes when one lets go. */
+function DropHere({ name }: { name: ReactNode }) {
   return (
-    <Screen slot="spaces-screen">
-      <ScreenHeader title="Files" />
-      <Body>
-        {spaces.length === 0 ? (
-          <Hint>
-            <Spinner />
-          </Hint>
-        ) : (
-          <div data-slot="space-list" className="grid grid-cols-1 gap-2 @2xl/body:grid-cols-2 @5xl/body:grid-cols-3">
-            {spaces.map((s) => (
-              <a key={s.spaceId} data-slot="space-row" className={ROW_LINK} href={href(["files", s.spaceId])}>
-                <Tile tone="violet">
-                  <Folder />
-                </Tile>
-                <span className="min-w-0 flex-1">
-                  <span className={ROW_TITLE}>
-                    <RemoteText text={s.name} />
-                  </span>
-                  <span className={ROW_META}>
-                    {s.trackedFiles} files · {formatBytes(s.totalBytes)}
-                  </span>
-                </span>
-                <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-              </a>
-            ))}
-          </div>
-        )}
-      </Body>
-    </Screen>
+    <div data-slot="drop-here" aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 grid place-items-center bg-background/85 p-4 appear">
+      <div className="grid size-full place-items-center rounded-[26px] border-2 border-dashed border-ring/60">
+        <p className="flex items-center gap-3 type-title">
+          <Upload className="size-5" strokeWidth={1.8} />
+          <span>Drop to add to {name}</span>
+        </p>
+      </div>
+    </div>
   );
 }
 
-export function FilesScreen({ ns, dir }: { ns: string; dir: string }) {
+/** `show` is a list of the folder that opens with it, by its address: the files in use, or what was deleted here. */
+export function FilesScreen({ ns, dir, show = null }: { ns: string; dir: string; show?: "locks" | "deleted" | null }) {
   const spaces = useSpaces();
   const space = spaces.find((s) => s.spaceId === ns);
+  const projects = useProjects();
+  const phone = useLayout() === "phone";
   const now = useNow();
   const route = useRoute();
-  const [page, setPage] = useState<EntriesPage | null>(null);
-  const [more, setMore] = useState<Entry[]>([]);
-  const [error, setError] = useState<unknown>(null);
-  const [loading, setLoading] = useState(true);
-  const [showHidden, setShowHidden] = useState(false);
-  const [menu, setMenu] = useState(false);
+  const me = useMe();
+  const folder = useFolder(ns, dir);
+  const [all, setAll] = useState(false);
   const [newFolder, setNewFolder] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
-  const menuButton = useRef<HTMLButtonElement>(null);
-  const gen = useRef(0);
-  /**
-   * A sheet the menu opened gives the focus back to the menu's button: the menu item that opened it is gone. Run
-   * after the sheet's own attempt (kit.tsx Modal), and only where that found nothing to go back to.
-   */
-  const focusMenuButton = () =>
-    window.setTimeout(() => {
-      const at = document.activeElement;
-      if (!at || at === document.body) menuButton.current?.focus({ preventScroll: true });
-    }, 0);
 
-  const load = async () => {
-    const my = ++gen.current;
-    setLoading(true);
-    try {
-      const p = await filesApi.entries(ns, dir);
-      if (my !== gen.current) return;
-      setPage(p);
-      setMore([]);
-      setError(null);
-    } catch (e) {
-      if (my === gen.current) setError(e);
-    } finally {
-      if (my === gen.current) setLoading(false);
-    }
-  };
+  // The two lists open in their place, with one tap; an address of an earlier version, or a card on Home, has one open.
+  const [inUse, setInUse] = useState(show === "locks");
+  const [deleted, setDeleted] = useState(show === "deleted");
 
-  const loadMore = async () => {
-    if (!page?.nextCursor) return;
-    const next = await filesApi.entries(ns, dir, page.nextCursor);
-    setMore((m) => [...m, ...next.entries]);
-    setPage({ ...page, nextCursor: next.nextCursor, locks: [...page.locks, ...next.locks] });
-  };
+  const project = projectAt(ns, dir, projects);
+  // Until the hub has said which folders are projects, one right in the linked folder is taken for one: most are.
+  const atTop = project ? project.root === dir : !dir.includes("/");
+  const outer = atTop && dir !== "" ? projectAt(ns, parentOf(dir), projects) : null;
+  const up = dir === "" || (atTop && (outer === null || outer.root === "")) ? "#/projects" : href(["files", ns], { path: parentOf(dir) || undefined });
+  const own = atTop && project ? <RemoteText text={projectName(project)} /> : dir ? <RemoteText text={baseName(dir)} /> : <FolderName space={space} />;
+  /** What the folder around this one is called: a project goes by its name. */
+  const around = project && project.root !== "" && project.root === parentOf(dir) ? projectName(project) : baseName(parentOf(dir)) || (space?.name ?? "the folder around it");
 
+  const { page, gone } = folder;
+  const locks = (page?.locks ?? []).filter((l) => holds(l, now, me));
+  const rows = page ? folderRows(page.entries, locks.filter((l) => l.path !== dir), all) : null;
+  const onFolder = locks.find((l) => l.path === dir) ?? null;
+  const warnings = usePlacedWarnings(now).filter((w) => w.place.at === "folder" && w.place.ns === ns && (w.place.path === dir || parentOf(w.place.path) === dir));
+
+  // Something went from the folder while it shows: the list of what was deleted here has one more.
+  const [went, setWent] = useState(0);
+  const had = useRef<ReadonlySet<string> | null>(null);
   useEffect(() => {
-    setPage(null);
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ns, dir]);
+    if (!page) return;
+    const paths = new Set(page.entries.map((e) => e.path));
+    if (had.current && [...had.current].some((p) => !paths.has(p))) setWent((n) => n + 1);
+    had.current = paths;
+  }, [page]);
 
-  // Live refresh while the folder is shown (topic files:<ns>, stream.md §6).
-  useEffect(() => {
-    const release = retainTopic(`files:${ns}`);
-    let timer: number | undefined;
-    const off = filesChanged.on((e) => {
-      if (e.namespace !== ns) return;
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => void load(), 400);
-    });
-    return () => {
-      release();
-      off();
-      window.clearTimeout(timer);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ns, dir]);
-
-  const uploader = useUploader(ns, () => void load());
-  const entries = [...(page?.entries ?? []), ...more].filter((e) => showHidden || !isHiddenLitter(baseName(e.path)));
-  const dirs = entries.filter((e) => e.kind === "dir");
-  const files = entries.filter((e) => e.kind !== "dir");
-  const title = dir ? baseName(dir) : (space?.name ?? "Files");
   // The file open beside or over this folder (the shell shows a file's own route that way from 768 px): its row is
   // marked, so the list and the open file read as one.
   const doc = parseDocParam(route.query.get("doc"));
   const openPath = route.parts[0] === "file" && route.parts[1] === ns ? route.query.get("path") : doc?.ns === ns ? doc.path : null;
-  const pickFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
+
+  const slide = useSlide<HTMLDivElement>();
+  const over = useFileDrop(dir, (items) => void items.then((list) => upload(ns, dir, list)).catch(reportError));
+  const pick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const list = e.currentTarget.files;
-    if (list) void uploader.start(itemsFromFiles(dir, list));
+    if (list) void upload(ns, dir, itemsFromFiles(dir, list)).catch(reportError);
     e.currentTarget.value = "";
   };
 
+  const menu = (
+    <Menu label="Folder actions" title={escapeRemote((atTop && project ? projectName(project) : baseName(dir)) || (space?.name ?? "Folder"))} disabled={gone}>
+      <MenuRow icon={Upload} onClick={() => fileInput.current?.click()}>
+        Upload files
+      </MenuRow>
+      <MenuRow icon={FolderUp} onClick={() => folderInput.current?.click()}>
+        Upload a folder
+      </MenuRow>
+      <MenuRow icon={FolderPlus} opens onClick={() => setNewFolder(true)}>
+        New folder
+      </MenuRow>
+      <MenuRow icon={Download} waits onClick={() => downloadZip(ns, dir, dir ? baseName(dir) : (space?.davName ?? "files"))}>
+        Download as zip
+      </MenuRow>
+      <MenuRule />
+      <MenuRow icon={LockIcon} onClick={() => setInUse(true)}>
+        Files in use
+      </MenuRow>
+      <MenuRow icon={all ? EyeOff : Eye} onClick={() => setAll((v) => !v)}>
+        {all ? "Hide system files" : "Show system files"}
+      </MenuRow>
+    </Menu>
+  );
+  const uploadButton = phone ? (
+    <Button variant="ghost" size="icon-lg" aria-label="Upload files" disabled={gone} className={cn(HEADER_ICON, "shrink-0")} onClick={() => fileInput.current?.click()}>
+      <Upload aria-hidden="true" strokeWidth={1.8} />
+    </Button>
+  ) : (
+    <Button variant="outline" aria-label="Upload files" disabled={gone} onClick={() => fileInput.current?.click()}>
+      <Upload aria-hidden="true" className="size-[18px]" />
+      Upload
+    </Button>
+  );
+  // The path starts at the project: its own top is where its files begin, and the title says that already.
+  const below = project ? crumbs(dir).filter((c) => c.path.length > project.root.length) : crumbs(dir);
+  const path = (
+    <Crumbs
+      label="Folder path"
+      items={[
+        { name: project && project.root !== "" ? <RemoteText text={projectName(project)} /> : <FolderName space={space} />, href: href(["files", ns], { path: project?.root || undefined }) },
+        ...below.map((c) => ({ name: <RemoteText text={c.name} />, href: href(["files", ns], { path: c.path }) })),
+      ]}
+    />
+  );
+  const n = rows?.length ?? 0;
   return (
-    <Screen slot="files-screen">
-      <ScreenHeader
-        title={<RemoteText text={title} />}
-        sub={page && entries.length > 0 ? `${entries.length}${page.nextCursor ? "+" : ""} ${entries.length === 1 && !page.nextCursor ? "item" : "items"}` : null}
-        backHref={dir ? href(["files", ns], { path: dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : "" }) : spaces.length > 1 ? "#/files" : undefined}
-      >
-        <Button ref={menuButton} variant="ghost" size="icon-lg" className={cn(HEADER_ICON, "shrink-0")} aria-label="More file actions" onClick={() => setMenu(true)}>
-          <Ellipsis className="size-5" />
-        </Button>
-        <HeaderAction primary icon={Upload} label="Upload files" word="Upload" onClick={() => fileInput.current?.click()} />
-      </ScreenHeader>
-      <input ref={fileInput} type="file" multiple hidden onChange={pickFiles} />
-      <input ref={folderInput} type="file" hidden {...{ webkitdirectory: "" }} onChange={pickFiles} />
-      <Body>
-        <Crumbs
-          label="Folder path"
-          items={[
-            { name: <RemoteText text={space?.name ?? "Space"} />, href: href(["files", ns]) },
-            ...crumbs(dir).map((c) => ({ name: <RemoteText text={c.name} />, href: href(["files", ns], { path: c.path }) })),
-          ]}
-        />
-        <Problem error={error} onRetry={() => void load()} />
-        {loading && !page ? (
-          <Hint>
-            <Spinner />
-          </Hint>
-        ) : entries.length === 0 && !error ? (
-          <Hint>This folder is empty.</Hint>
-        ) : entries.length > 0 ? (
-          <Rows data-slot="file-list" className="@3xl/body:gap-1.5">
-            <ListHead>
-              <span className="w-10 shrink-0" />
-              <span className="min-w-0 flex-1">Name</span>
-              <HeadCell className={COL_SIZE}>Size</HeadCell>
-              <HeadCell className={COL_CHANGED}>Changed</HeadCell>
-              <HeadCell late className={COL_BY}>
-                Changed by
-              </HeadCell>
-            </ListHead>
-            <Rows data-slot="file-rows" className={TABLE}>
-              {[...dirs, ...files].map((e) => (
-                <EntryRow key={e.path} ns={ns} e={e} locks={locksFor(e.path, page?.locks ?? [])} now={now} caseInsensitive={caseInsensitiveIn(spaces, ns)} open={e.path === openPath} />
-              ))}
-            </Rows>
-          </Rows>
+    <Page
+      slot="files-screen"
+      title={own}
+      // Nothing stands in for a number that is not on its way: a folder that is gone or could not be read has none.
+      sub={rows ? `${n.toLocaleString()}${page?.nextCursor ? "+" : ""} ${n === 1 && !page?.nextCursor ? "item" : "items"}` : gone || folder.error ? null : <SkeletonSub />}
+      backHref={up}
+      actions={
+        <>
+          {uploadButton}
+          {menu}
+        </>
+      }
+    >
+      <input ref={fileInput} type="file" multiple hidden onChange={pick} />
+      <input ref={folderInput} type="file" hidden {...{ webkitdirectory: "" }} onChange={pick} />
+      {over ? <DropHere name={own} /> : null}
+      {/* A phone has the tabs at the top of a project and its path below that, as high; a wider window has both in one row.
+          So the rows under them start at the same place in every folder. */}
+      <div data-slot="folder-nav" className="flex min-w-0 items-center gap-4">
+        {phone && !atTop ? null : <ProjectTabs p={project} active="files" className="max-md:flex-1" />}
+        {atTop ? null : (
+          <div data-slot="folder-path" className="flex min-h-13 min-w-0 flex-1 md:min-h-0">
+            {path}
+          </div>
+        )}
+      </div>
+      <Notices warnings={warnings} />
+      {onFolder ? <LockLine ns={ns} lock={onFolder} now={now} whole={onFolder.depth === "infinity"} onReleased={folder.reload} /> : null}
+      {inUse ? <InUse ns={ns} dir={dir} now={now} onClose={() => setInUse(false)} onReleased={folder.reload} /> : null}
+      <Uploads ns={ns} dir={dir} />
+      {/* A line over the rows comes or goes (an upload, a lock): they are seen to make room for it, and to close up. */}
+      <div ref={slide} className="flex min-w-0 flex-col gap-4 md:gap-5">
+        {gone ? (
+          <EmptyState
+            title="This folder is gone."
+            action={
+              <a href={up} className={buttonClass({ variant: "outline", className: "max-w-full" })}>
+                {up === "#/projects" ? (
+                  "All projects"
+                ) : (
+                  <span className="truncate">
+                    Back to <RemoteText text={around} />
+                  </span>
+                )}
+              </a>
+            }
+          />
+        ) : (
+          <Arriving waiting={!rows && !folder.error} shape={<SkeletonFiles />} onAgain={folder.reload} className="gap-4 md:gap-5">
+            {folder.error ? <Failed error={folder.error} onRetry={folder.reload} /> : null}
+            {!rows ? null : n === 0 ? (
+              <EmptyState
+                title={EMPTY.folder}
+                action={
+                  <Button variant="outline" onClick={() => fileInput.current?.click()}>
+                    <Upload aria-hidden="true" className="size-[18px]" />
+                    Add files
+                  </Button>
+                }
+              />
+            ) : (
+              <div onKeyDown={moveWithArrows}>
+                <FolderRows ns={ns} rows={rows} now={now} caseInsensitive={caseInsensitiveIn(spaces, ns)} openPath={openPath} />
+              </div>
+            )}
+            {page?.nextCursor ? (
+              <ActionButton variant="outline" block onClick={folder.more}>
+                Show more
+              </ActionButton>
+            ) : null}
+          </Arriving>
+        )}
+        {/* A folder that is gone too: what was in it can still be had back. */}
+        {rows || gone ? (
+          <div className={ROWS}>
+            <DeletedHere ns={ns} dir={dir} now={now} gone={went} open={deleted} onOpen={setDeleted} />
+          </div>
         ) : null}
-        {page?.nextCursor ? (
-          <ActionButton variant="outline" block onClick={loadMore}>
-            Show more
-          </ActionButton>
-        ) : null}
-      </Body>
-      {menu ? (
-        <FolderMenu
-          ns={ns}
-          dir={dir}
-          zipName={dir ? baseName(dir) : (space?.davName ?? "space")}
-          showHidden={showHidden}
-          onUploadFiles={() => {
-            setMenu(false);
-            fileInput.current?.click();
-          }}
-          onUploadFolder={() => {
-            setMenu(false);
-            folderInput.current?.click();
-          }}
-          onNewFolder={() => {
-            setMenu(false);
-            setNewFolder(true);
-          }}
-          onToggleHidden={() => setShowHidden((v) => !v)}
-          onClose={() => setMenu(false)}
-        />
-      ) : null}
+      </div>
+      {over ? <p role="status" className={cn(QUIET, "sr-only")}>Drop the files to add them here</p> : null}
       {newFolder ? (
-        <NewFolderSheet
-          ns={ns}
-          dir={dir}
-          onClose={() => {
-            setNewFolder(false);
-            focusMenuButton();
-            void load().catch(reportError);
-          }}
-        />
+        <Modal title="New folder" onClose={() => setNewFolder(false)}>
+          <NewFolderForm ns={ns} dir={dir} onDone={folder.reload} />
+        </Modal>
       ) : null}
-      {uploader.sheet}
-    </Screen>
+    </Page>
   );
 }

@@ -1,65 +1,86 @@
-import type { ReactNode } from "react";
-import { ChevronLeft, type LucideIcon } from "lucide-react";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { useRef, type ReactNode } from "react";
+import { ChevronLeft } from "lucide-react";
+import { BackLink } from "../shared/BackLink.tsx";
+import { OfflineLine } from "../shared/Lines.tsx";
+import { usePageName } from "./pageName.ts";
+import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 /**
  * The size of an icon button of the top bar: 44 px on a phone, for a thumb, as every other control there; 40 px from
  * 768 px. Give it to a button of size "icon-lg" in a ScreenHeader.
  */
-export const HEADER_ICON = "max-md:size-11";
+export const HEADER_ICON = "max-md:size-11 rounded-full [&_svg:not([class*='size-'])]:size-5";
 
-/**
- * The top bar of a new screen: title, a line under it and actions on the right. `backHref` shows a back arrow on a
- * phone only; wider layouts move between screens with the sidebar. From 768 px the actions end where the page's
- * cards do, 24 px from the edge.
- */
-export function ScreenHeader({ title, sub, backHref, children, className }: { title: ReactNode; sub?: ReactNode; backHref?: string; children?: ReactNode; className?: string }) {
+/** The column of a page and the margins at its sides, for its top bar and for what scrolls under it. */
+export const COLUMN_WIDTH = "mx-auto w-full max-w-[calc(var(--column)+2*var(--gutter))] pr-[calc(var(--edge-right)+var(--gutter))] pl-[calc(var(--edge-left)+var(--gutter))]";
+
+/** The arrow back at the start of a top bar: on a phone at one place, whatever the screen. */
+export function Back({ href, className }: { href: string; className?: string }) {
   return (
-    <header
-      data-slot="screen-header"
-      className={cn(
-        "flex min-h-14 shrink-0 items-center gap-1.5 border-b bg-background px-2 pt-[env(safe-area-inset-top)] pr-[calc(env(safe-area-inset-right)+0.5rem)] pl-[calc(env(safe-area-inset-left)+0.5rem)] md:gap-2 md:px-4 md:pr-6",
-        className,
-      )}
-    >
-      {backHref ? (
-        <a href={backHref} aria-label="Back" className={cn(buttonVariants({ variant: "ghost", size: "icon-lg" }), HEADER_ICON, "shrink-0 md:hidden")}>
-          <ChevronLeft className="size-5" />
-        </a>
-      ) : null}
-      <div className={cn("min-w-0 flex-1 py-2", backHref ? "md:pl-1" : "pl-2 md:pl-1")}>
-        <h1 className="truncate text-[17px] leading-6 font-semibold tracking-tight">{title}</h1>
-        {sub ? <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs leading-4 text-muted-foreground">{sub}</div> : null}
-      </div>
-      {children}
-    </header>
+    <BackLink href={href} className={cn(buttonVariants({ variant: "ghost", size: "icon-lg" }), HEADER_ICON, "-ml-1.5 shrink-0 text-foreground", className)}>
+      <ChevronLeft className="size-5" strokeWidth={1.8} />
+    </BackLink>
   );
 }
 
 /**
- * An action of the top bar that says what it does where there is room: its icon alone on a phone (`label` is its
- * name), the icon and `word` from 768 px. `primary` is the screen's main action, in violet; another has an outline
- * there, as the app's other plain buttons. With no `word` it is the icon alone at every width, in a circle from
- * 768 px: for an action a button of the page already names in words.
+ * The top bar of a screen: title, a line under it and actions on the right. It has no ground and no line: it stands in the
+ * thin light at the top edge, and what scrolls fades out under it. On a phone the title is in the middle, between the back
+ * arrow (`backHref`) or the gear of a place (`lead`) and the actions; from 768 px it stands at the left edge of the
+ * screen's column, and the arrow goes, unless the page has no other way up in view (`up`). `width` is the column's, where
+ * it is not the usual one.
+ *
+ * A `sub` that comes with the screen's data waits as a SkeletonSub, so that the title does not move. Under the bar is the
+ * one line that says when the hub cannot be reached. The title takes the focus when the screen before it went with the
+ * focus in it (AppShell.tsx).
  */
-export function HeaderAction({ icon: Icon, label, word, primary = false, onClick }: { icon: LucideIcon; label: string; word?: string; primary?: boolean; onClick: () => void }) {
+export function ScreenHeader({
+  title,
+  sub,
+  backHref,
+  up = false,
+  lead,
+  width,
+  children,
+  className,
+}: {
+  title: ReactNode;
+  sub?: ReactNode;
+  backHref?: string;
+  up?: boolean;
+  lead?: ReactNode;
+  width?: string;
+  children?: ReactNode;
+  className?: string;
+}) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  usePageName(heading);
   return (
-    <Button
-      data-slot="header-action"
-      variant={primary ? "default" : "ghost"}
-      size="icon-lg"
-      aria-label={label}
-      onClick={onClick}
-      className={cn(
-        HEADER_ICON,
-        "shrink-0 md:rounded-full",
-        word && "md:w-auto md:gap-2 md:px-4 md:font-semibold",
-        primary ? "rounded-full" : "md:border md:bg-background md:shadow-xs dark:md:border-input dark:md:bg-input/30 dark:md:hover:bg-input/50",
-      )}
-    >
-      <Icon className="size-5 md:size-[18px]" />
-      {word ? <span className="max-md:hidden">{word}</span> : null}
-    </Button>
+    <>
+      <header data-slot="screen-header" className={cn("relative z-[2] shrink-0 pt-[env(safe-area-inset-top)]", className)}>
+        <div
+          className={cn(
+            COLUMN_WIDTH,
+            // Both sides are as wide as the wider one while there is room for it, so that the title is in the middle.
+            "grid grid-cols-[minmax(min-content,1fr)_minmax(0,auto)_minmax(min-content,1fr)] items-center gap-x-2 pt-2 pb-1.5",
+            "md:flex md:min-h-[69px] md:gap-x-3 md:pt-[19px]",
+            width,
+          )}
+        >
+          <div className={cn("flex min-h-11 min-w-11 items-center md:min-w-0", !(backHref && up) && "md:hidden")}>
+            {backHref ? <Back href={backHref} className="md:-ml-3" /> : lead}
+          </div>
+          <div className={cn("min-w-0 max-md:text-center md:flex-1", backHref && up && "md:-ml-3")}>
+            <h1 ref={heading} tabIndex={-1} className="truncate type-title tracking-[-0.008em] outline-none md:type-big">
+              {title}
+            </h1>
+            {sub ? <div className="flex min-h-4 min-w-0 items-center gap-1.5 type-label text-muted-foreground max-md:justify-center md:min-h-5 md:type-quiet">{sub}</div> : null}
+          </div>
+          <div className="flex min-w-0 shrink-0 items-center justify-end gap-1 md:gap-2">{children}</div>
+        </div>
+      </header>
+      <OfflineLine />
+    </>
   );
 }

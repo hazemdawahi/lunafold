@@ -3,6 +3,7 @@ import { remoteWrite } from "./files.ts";
 import { DEMO_DOC, NS, S_DEMO, S_MAIN } from "./ids.ts";
 import { projectIdOf } from "./projects.ts";
 import type { State } from "./state.ts";
+import { commandOptions, COMMANDS, configOptions, devicesOf } from "./story.ts";
 import { clone } from "./util.ts";
 import type { Viewers } from "./viewer.ts";
 
@@ -10,8 +11,7 @@ import type { Viewers } from "./viewer.ts";
 // calls, a document the agent wrote and an open permission. The shell tests and the screenshots for the owner's
 // approval (e2e/shell.spec.ts) add it with POST /__mock/demo; no other test has it.
 
-const DEVICE = "dev_01m3f0e8y8fyaaajtar921sh8d";
-const SPACE = `@@LF_SPACE:${NS}@@`;
+const SPACE =`@@LF_SPACE:${NS}@@`;
 const FIRST_TURN = "trn_01mdem00000000000000000019";
 const TURN = "trn_01mdem0000000000000000001a";
 const PROMPT = "prm_01mdem0000000000000000001a";
@@ -98,18 +98,13 @@ func (b *bucket) take(now time.Time) bool {
 
 The tests for both cases are written. I have not run them yet.`;
 
-const OPTIONS = [
-  { optionId: "allow_once", name: "Allow", kind: "allow_once" },
-  { optionId: "allow_always", name: "Always allow", kind: "allow_always" },
-  { optionId: "reject_once", name: "Reject", kind: "reject_once" },
-];
-
 export function seedDemo(st: State, viewers: Viewers): SessionDetail {
   const now = Date.now();
+  const { deviceId } = devicesOf(st).server;
   const list: CanonicalEvent[] = [];
   const ev = (eventKey: string, type: string, data: Record<string, unknown>) => {
     const seq = list.length + 1;
-    list.push({ seq, eventKey, type, ts: now - (60 - seq * 4) * 1000, contentHash: `demo-${seq}`, data, deviceId: DEVICE, epoch: 2 } as unknown as CanonicalEvent);
+    list.push({ seq, eventKey, type, ts: now - (60 - seq * 4) * 1000, contentHash: `demo-${seq}`, data, deviceId, epoch: 2 } as unknown as CanonicalEvent);
   };
   const update = (eventKey: string, u: Record<string, unknown>) => ev(eventKey, "acp.update", { update: u, source: "transcript", promptId: null, recordUuid: null, truncated: null });
   const text = (id: string, t: string) => update(`msg:${id}:0`, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: t }, messageId: id });
@@ -128,7 +123,8 @@ export function seedDemo(st: State, viewers: Viewers): SessionDetail {
   ev(`turn:${TURN}:start`, "turn.started", { turnId: TURN, promptId: PROMPT, source: "viewer", prompt: [{ type: "text", text: "Run them, and commit if they pass." }] });
   text("msg_demo3", "Running the gateway tests first.");
   update("tool:toolu_demo3", { sessionUpdate: "tool_call", ...test });
-  ev(`perm:${PERMISSION}`, "permission.requested", { requestId: PERMISSION, toolCall: test, options: OPTIONS, source: "acp" });
+  const options = commandOptions("go test");
+  ev(`perm:${PERMISSION}`, "permission.requested", { requestId: PERMISSION, toolCall: test, options, source: "acp" });
 
   const base = clone(st.sessions.get(S_MAIN)!) as unknown as Record<string, unknown>;
   const s = {
@@ -143,7 +139,7 @@ export function seedDemo(st: State, viewers: Viewers): SessionDetail {
     queue: [],
     queueLength: 0,
     pendingInputs: 1,
-    permissions: [{ requestId: PERMISSION, toolCall: test, options: OPTIONS, requestedAt: now - 20_000, seq: list.length }],
+    permissions: [{ requestId: PERMISSION, toolCall: test, options, requestedAt: now - 20_000, seq: list.length }],
     elicitations: [],
     currentTurn: { turnId: TURN, startedAt: now - 60_000, promptId: PROMPT },
     lastSeq: list.length,
@@ -152,7 +148,10 @@ export function seedDemo(st: State, viewers: Viewers): SessionDetail {
     lastActivityAt: now - 20_000,
     agentModeId: "acceptEdits",
     agentModes: { ...(base.agentModes as Record<string, unknown>), currentModeId: "acceptEdits" },
-    // The proposed field of docs/LAUNCH.md item 11: this router offers the mode change for the session.
+    usage: { used: 96_400, size: 200_000, costUsd: null },
+    availableCommands: COMMANDS,
+    configOptions: configOptions(),
+    // This router offers the mode change for the session.
     canSetAgentMode: true,
     canSwitchToLaptop: true,
   } as unknown as SessionDetail;

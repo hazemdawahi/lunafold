@@ -1,0 +1,103 @@
+/* New session (StartRoom.tsx, NewSession.tsx): how the room goes, and how what is typed becomes the first message of a
+   session. How it comes is in look.css, for its stand-in too (NewSessionWaiting.tsx). Only opacity and a translation
+   move. */
+
+.lf-room {
+  /* While the session's page comes in under it, a transition of that page must not be drawn over the room. */
+  view-transition-name: lf-room;
+}
+.lf-room[data-leaving] {
+  pointer-events: none;
+  animation: lf-room-out var(--motion-base) linear forwards;
+}
+@keyframes lf-room-out {
+  to {
+    opacity: 0;
+  }
+}
+/* Closed with its form, it goes as it came: the words first, then the ground, so that no line is read through another. */
+.lf-room[data-step="form"][data-leaving] {
+  animation-delay: var(--motion-press);
+}
+.lf-room[data-leaving] :is(.lf-rise, [data-slot="moon-line"] > h1) {
+  animation: lf-sinks var(--motion-fast) var(--ease-out-soft) forwards;
+}
+@keyframes lf-sinks {
+  to {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+/* Its session is there: what the start waited for goes before the rest, as the page under it says something else there. */
+.lf-room[data-leaving] [data-slot="start-wait"] {
+  animation: lf-room-out var(--motion-press) linear forwards;
+}
+/* A form that is there again comes as the first one did, once the start has faded; the next one, over a start that goes on
+   without it, comes at once. The moon fades in where it stands. */
+.lf-room [data-back] {
+  --lf-since: 0ms;
+}
+.lf-room [data-back="next"] {
+  --lf-since: calc(-1 * var(--motion-press));
+}
+.lf-room [data-back] [data-slot="moon"] {
+  animation: lf-room-in var(--motion-enter) linear;
+}
+::view-transition-group(lf-room),
+::view-transition-old(lf-room),
+::view-transition-new(lf-room) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+/* The list of a word with "@" or "/" (Suggest.tsx) hangs at the line of that word here, over the rest of the panel
+   (useSuggest.tsx says where, and how much room it has): a session has it over its box. */
+.lf-words-place {
+  position: relative;
+}
+.lf-suggest-place {
+  position: absolute;
+  z-index: 4;
+  left: 0;
+  /* Start stays in sight beside it. */
+  width: min(100% - 6rem, 27rem);
+}
+.lf-suggest-place > .suggest {
+  position: static;
+  max-height: var(--room);
+}
+
+/* The form goes as the session begins: it is there for a moment more, and cannot be used. */
+.lf-goes {
+  pointer-events: none;
+  animation: lf-goes var(--motion-base) var(--ease-out-soft) forwards;
+}
+@keyframes lf-goes {
+  to {
+    opacity: 0;
+    translate: 0 -12px;
+  }
+}
+
+/* The same for the start when the form is there again. */
+.lf-start-goes {
+  pointer-events: none;
+  animation: lf-room-out var(--motion-press) linear forwards;
+}
+
+/* The head of the session comes when the big line, which stood at its place, has gone. */
+[data-slot="starting"] .session-head {
+  animation: lf-head-comes var(--motion-base) linear var(--motion-fast) backwards;
+}
+@keyframes lf-head-comes {
+  from {
+    opacity: 0;
+  }
+}
+
+/* On a phone on its side the question of a folder needs the room of the box, which is not in use yet. */
+@media (height <= 560px) {
+  .lf-room[data-step="trust"] .dock {
+    display: none;
+  }
+}

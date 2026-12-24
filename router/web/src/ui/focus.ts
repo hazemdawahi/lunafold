@@ -1,7 +1,78 @@
-import type { KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, type KeyboardEvent, type RefObject } from "react";
 
-// Where Tab goes inside what keeps the focus: the dialogs of kit.tsx (Modal, ChoiceDialog), the history question
-// (more/historyLoss.tsx) and the document over the page (shell/DocLayer.tsx).
+// Where Tab goes inside what keeps the focus: the dialogs of kit.tsx (Modal, ChoiceDialog), a question with a button of
+// its own (machines/QuestionDialog.tsx) and the document over the page (shell/DocLayer.tsx).
+
+/** Nothing has the focus: what had it is gone. Whoever gives it back asks this first, as something new may have it. */
+export const focusIsLost = (): boolean => document.activeElement === null || document.activeElement === document.body;
+
+/** It has the focus, and is out of sight or takes none any more: the browser lets go of it a moment later. */
+const letsGo = (el: Element | null): boolean => el instanceof HTMLElement && (el.getClientRects().length === 0 || el.matches(":disabled"));
+
+/**
+ * Gives the focus to a part of the page. One that takes none by itself (a list, a form, a whole screen) has it until it
+ * moves on: the keyboard goes on from there, and nothing is drawn around what nobody can press. A part that is no box of
+ * its own (`contents`) can have none: the one around it has it then.
+ */
+export function focusPart(part: HTMLElement): void {
+  let el = part;
+  while (el.parentElement && getComputedStyle(el).display === "contents") el = el.parentElement;
+  if (el.tabIndex < 0 && !el.hasAttribute("tabindex")) {
+    el.tabIndex = -1;
+    el.style.outline = "none";
+    const over = () => {
+      el.removeAttribute("tabindex");
+      el.style.outline = "";
+    };
+    el.addEventListener("blur", over, { once: true });
+  }
+  el.focus({ preventScroll: true });
+}
+
+/**
+ * For a part of the page whose own buttons go when one is pressed: a question that is answered, a row that is removed, a
+ * form that is saved. The focus would fall to the start of the page with them. It goes to what `next` finds instead, or to
+ * the part itself, so that a keyboard goes on from there and a screen reader says what stands there now: give the part a
+ * name. Whoever pressed with a finger or a mouse keeps the page as it is: it only takes the focus from a button of its
+ * own. The component that calls it is the one that draws the part anew. `given`: the ref that the part has already.
+ */
+export function useFocusKept<T extends HTMLElement>(next?: (part: T) => HTMLElement | null | undefined, given?: RefObject<T | null>): RefObject<T | null> {
+  const own = useRef<T>(null);
+  const part = given ?? own;
+  const find = useRef(next);
+  find.current = next;
+  // While React draws anew, what goes is still there and has the focus.
+  const had = part.current?.contains(document.activeElement) === true;
+  useLayoutEffect(() => {
+    const el = part.current;
+    if (!had || !el || !(focusIsLost() || letsGo(document.activeElement))) return;
+    focusPart(find.current?.(el) ?? el);
+  });
+  return part;
+}
+
+const CONTROL = 'a[href], button, input, select, textarea, summary, [role="button"], [tabindex]:not([tabindex="-1"])';
+/**
+ * The control that was pressed last, until a key is pressed. Safari gives a pressed button no focus: the page has it, or
+ * a part around the button, and nothing else says what opened a dialog.
+ */
+let pressed: HTMLElement | null = null;
+if (typeof document !== "undefined") {
+  document.addEventListener("click", (e) => void (pressed = e.target instanceof Element ? e.target.closest<HTMLElement>(CONTROL) : null), true);
+  document.addEventListener("keydown", () => void (pressed = null), true);
+}
+
+/** What the owner is at: what has the focus, or what he has just pressed where that got none. */
+export function atHand(): Element | null {
+  const at = document.activeElement;
+  return pressed && (focusIsLost() || at?.contains(pressed)) ? pressed : at;
+}
+
+/** The question that waits next in a session: for whoever has just answered the one before it with the keyboard. */
+export function nextAsk(answered: HTMLElement): HTMLElement | undefined {
+  const all = answered.closest(".session")?.querySelectorAll<HTMLElement>('[data-slot="card"][data-asks] h3') ?? [];
+  return [...all].find((title) => !title.closest("[hidden]"));
+}
 
 const TAB_STOPS = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
 

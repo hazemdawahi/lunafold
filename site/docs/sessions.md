@@ -43,7 +43,7 @@ Tap the agent at the top of the session, and pick another one. It gets the conve
 - In Auto mode a second model checks each action. In Bypass permissions nothing asks. The first time you pick one of
   the two, confirm with your face, fingerprint or screen lock. After that they're one tap on every machine.
 - In the web app's settings, pick the mode new sessions start in, or turn those two off again.
-- A folder can hold commands of its own, such as hooks. The first session there lists them: tap **Trust with passkey**.
+- A folder can hold commands of its own, such as hooks. The first session there lists them: trust them with one tap.
 - When a tool wants a password or a token, your phone shows a field for it. Never type one into the conversation.
 
 ## Several sessions at once

@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { Fingerprint, ScanFace } from "lucide-react";
 import { authApi } from "../../api/routes.ts";
-import { createOwnerYes, unlockName } from "../../auth/passkeys.ts";
+import { createOwnerYes } from "../../auth/passkeys.ts";
 import { completeStepUp, type OwnerYesAsk } from "../../auth/stepUp.ts";
+import { unlockName } from "../../auth/unlock.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { BYPASS, modeLabel } from "../../state/agentMode.ts";
 import { app, noteOwnerYes, noteStepUp, saveStartMode } from "../../state/app.ts";
-import { ActionButton, Button, Modal, ModalActions, reportError } from "../kit.tsx";
-import { ModeTile } from "./modeLook.tsx";
-import { Switch } from "@/components/ui/switch";
-import { cn } from "@/lib/utils";
+import { ActionButton, Button, Checkbox, Modal, ModalActions, reportError } from "../kit.tsx";
+import { QUIET_TEXT } from "../shared/Rack.tsx";
+import { ModeMark } from "./modeLook.tsx";
 
 /**
  * The one card before Auto mode and Bypass permissions (auth.md §4.5, D-370): what the mode does, and the owner's yes to
@@ -47,63 +46,51 @@ export function OwnerYesCard({ mode, newSessions }: OwnerYesAsk) {
 
   const name = modeLabel(mode);
   const bypass = mode === BYPASS;
-  const unlock = unlockName();
-  const UnlockMark = unlock.startsWith("Face ID") ? ScanFace : Fingerprint;
   return (
     <Modal
       label={`Use ${name}?`}
       title={
-        <>
-          <ModeTile mode={mode} className="mx-auto mt-2 mb-4 size-14 rounded-2xl [&>svg]:size-6" />
+        <span className="flex items-center gap-2.5">
+          <ModeMark mode={mode} className={bypass ? "size-6 shrink-0 text-(--gold-line)" : "size-6 shrink-0 text-brand-text"} />
           Use {name}?
-        </>
+        </span>
       }
       description={
-        <span className="text-[15px] leading-6 text-foreground">
+        <span className="block pt-1 type-read text-pretty text-foreground">
           {bypass ? "Claude can run any command your account can run, without asking you, on every machine you use." : "A second model checks each action before it runs, and Claude can still ask you."}
         </span>
       }
       onClose={() => completeStepUp(false)}
-      className="md:max-w-md [&>[data-slot=modal-header]]:px-10 [&>[data-slot=modal-header]]:text-center [&>[data-slot=modal-header]]:text-balance"
+      className="md:max-w-[448px]"
     >
-      <div
-        data-slot="owner-yes-note"
-        className={cn(
-          "flex items-start gap-3 rounded-2xl border px-3.5 py-3 text-sm leading-relaxed",
-          bypass ? "border-amber-600/30 bg-amber-500/10 dark:border-brand-gold/30 dark:bg-brand-gold/10" : "border-brand-violet/30 bg-brand-violet/[0.07] dark:border-brand-lilac/30 dark:bg-brand-violet/[0.14]",
-        )}
-      >
-        <UnlockMark aria-hidden="true" className={cn("mt-0.5 size-[18px] shrink-0", bypass ? "text-amber-700 dark:text-brand-gold" : "text-brand-violet-deep dark:text-brand-lilac")} />
+      <div data-slot="owner-yes-note" className="type-read text-pretty">
         <p>
           {other === null ? (
-            `Confirm once with ${unlock}.`
+            `Confirm once with ${unlockName()}.`
           ) : (
             <>
               Confirm once with “<RemoteText text={other} />”, which you signed in with first. Do it there, or scan the code that shows here.
             </>
           )}{" "}
           After that, Auto mode and Bypass permissions are one tap on every machine.
-          {other === null ? null : (
-            <span className="mt-2 block text-[13px] leading-5 text-muted-foreground">
-              No longer have it? Run <code>npx lunafold init --recover</code> on your computer. It signs out every machine and browser.
-            </span>
-          )}
         </p>
+        {other === null ? null : (
+          <p className={`mt-2 ${QUIET_TEXT}`}>
+            No longer have it? Run <code>npx lunafold init --recover</code> on your computer. It signs out every machine and browser.
+          </p>
+        )}
       </div>
       {newSessions ? (
-        <label className="mt-4 flex cursor-pointer items-center gap-4 px-0.5">
-          <span className="min-w-0 flex-1">
-            <span className="block leading-5 font-medium">Also for new sessions</span>
-            <span className="mt-0.5 block text-[13px] leading-5 text-pretty text-muted-foreground">New sessions start in {name}, on every machine.</span>
-          </span>
-          <Switch checked={also} onCheckedChange={setAlso} aria-label="Also for new sessions" />
-        </label>
+        <Checkbox className="mt-4" checked={also} onChange={(e) => setAlso(e.currentTarget.checked)}>
+          <span className="block font-medium">Also for new sessions</span>
+          <span className={QUIET_TEXT}>New sessions start in {name}, on every machine.</span>
+        </Checkbox>
       ) : null}
-      <ModalActions className="mt-5 md:flex-col md:*:flex-none">
+      <ModalActions>
         <ActionButton variant="default" onClick={giveYes}>
           Use {name}
         </ActionButton>
-        <Button variant="ghost" onClick={() => completeStepUp(false)}>
+        <Button variant="ghost" className="text-muted-foreground" onClick={() => completeStepUp(false)}>
           Not now
         </Button>
       </ModalActions>

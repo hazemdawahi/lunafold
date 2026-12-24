@@ -13,7 +13,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
 )
 
-// machineStates is the status screen's wording of a MachineState (router/web MachineCard.tsx).
+// machineStates words a MachineState for a terminal.
 var machineStates = map[contract.MachineState]string{
 	contract.MachineNotConfigured: "not set up",
 	contract.MachineStopped:       "stopped",
@@ -27,8 +27,8 @@ var machineStates = map[contract.MachineState]string{
 
 const alwaysOnText = "this machine is always on; start and stop do not apply"
 
-// runMachine is `lunafold machine [status|start|stop|size [<size>]]`, the cloud machine card of the web
-// page's status screen (files-api.md §13, modes.md §8). It reads with the laptop's device token; start,
+// runMachine is `lunafold machine [status|start|stop|size [<size>]]`, the cloud machine as the web app's
+// Machines has it (files-api.md §13, modes.md §8). It reads with the laptop's device token; start,
 // stop and resize are owner actions (auth.md §4.2) and use an admin token from the device-authorization
 // flow, kept in memory for this one command (auth.md §4.1). Like the page, it asks before a stop or a
 // resize stops running turns (409 machine_busy); --yes answers yes for scripts.
@@ -96,7 +96,7 @@ func machineConfigured(m contract.MachineStatus) bool {
 // recoverCost is what `lunafold setup --recover` costs (setup.md "Recover or uninstall").
 const recoverCost = ", and every earlier device token, web session and app password stops working"
 
-// notSetUp is the status screen's hint for a deployment without a working machine (MachineCard.tsx). Setup
+// notSetUp is the hint for a deployment without a working machine. Setup
 // cannot add a machine to a deployment set up without one, and a plain re-run leaves a machine it set up
 // alone: only recovery mints a machine device or an enrollment code (setup bootstrap.ts).
 func notSetUp(m contract.MachineStatus) string {
@@ -366,7 +366,7 @@ func (e *Env) withForce(what string, yes bool, action func(force bool) (contract
 	return m, err == nil, err
 }
 
-// busyText is the page's machine_busy question (router/web MachineCard.tsx withForce).
+// busyText is the question at a machine_busy answer; the page asks its own (router/web ui/machines/power.ts).
 func busyText(what string, n int) string {
 	who, them := strconv.Itoa(n)+" sessions are", "them"
 	switch n {

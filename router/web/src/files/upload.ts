@@ -28,6 +28,8 @@ export interface UploadOptions {
   signal?: AbortSignal;
   /** `caps.blobMissingQueryMax` from status (config.md §8). */
   missingQueryMax?: number;
+  /** The chunks on their way in one upload of several files, by hash: files with the same contents send them once. */
+  sending?: Map<string, Promise<unknown>>;
 }
 
 export class TooLargeError extends Error {
@@ -64,7 +66,9 @@ export async function uploadChunks(blob: Blob, hashed: HashedFile, opts: UploadO
   opts.onProgress?.({ phase: "uploading", doneBytes: 0, totalBytes: total });
   await runPool(todo, D.uploadConcurrency, async ({ c, range }) => {
     if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
-    await filesApi.putBlob(c.sha256, blob.slice(range[0], range[1]), opts.signal);
+    const put = opts.sending?.get(c.sha256) ?? filesApi.putBlob(c.sha256, blob.slice(range[0], range[1]), opts.signal);
+    opts.sending?.set(c.sha256, put);
+    await put;
     done += c.size;
     opts.onProgress?.({ phase: "uploading", doneBytes: done, totalBytes: total });
   });
