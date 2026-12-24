@@ -125,7 +125,8 @@ lf_new_key() {
   problem=$(lf_key_problem "$1")
   [ -z "$problem" ] || lf_die "$problem"
   api_key=$1
-  [ -n "$credential_set_at" ] || credential_set_at=$(($(date +%s) * 1000))
+  # date knows whole seconds, and a sign-in the milliseconds: the end of this second, or the key would count as older than a sign-in in it.
+  [ -n "$credential_set_at" ] || credential_set_at=$(($(date +%s) * 1000 + 999))
 }
 
 # (No `local` in POSIX sh: helper variables carry an img_ prefix so they cannot clobber the settings.)
