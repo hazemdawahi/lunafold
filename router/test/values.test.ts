@@ -100,6 +100,8 @@ async function giveYes(project: Json, deviceId: string | null, who = web): Promi
   return ok(answer(o.ceremonyId, await who.auth.assert(o.optionsJSON), { cookie: who.cookie }), 201);
 }
 const takeBack = (yes: Json, who: Json = { cookie: web.cookie }) => call("DELETE", `/v1/values/yes/${yes.yesId}`, who);
+/** The order in which the hub lists yeses: two that were given in one millisecond have theirs by chance. */
+const listedYeses = (yeses: Json[]) => [...yeses].sort((a, b) => (a.yesId < b.yesId ? -1 : 1));
 const yesIds = async (): Promise<string[]> => (await view()).yeses.map((y: Json) => y.yesId);
 
 /** One more passkey, on another authenticator, with a web session of its own. */
@@ -473,7 +475,7 @@ describe("giving it (§5.1, §5.2)", () => {
     const response = await web.auth.assert(once.optionsJSON);
     const yes = await ok(answer(once.ceremonyId, response), 201);
     await fails(answer(once.ceremonyId, response), 401, "unauthorized");
-    expect((await view()).yeses).toEqual([...before.yeses, yes]);
+    expect((await view()).yeses).toEqual(listedYeses([...before.yeses, yes]));
     await ok(takeBack(yes), 204);
   });
 
@@ -517,7 +519,7 @@ describe("taking it back (§5.4)", () => {
     const wide = await giveYes(null, null);
     clock.t += 1;
     const narrow = await giveYes(projectOf(given), m.id);
-    expect(await mine(m)).toEqual({ files: [{ ...given, version: 2 }, { ...never, version: 1 }], ended: [], yeses: [wide, narrow] });
+    expect(await mine(m)).toEqual({ files: [{ ...given, version: 2 }, { ...never, version: 1 }], ended: [], yeses: listedYeses([wide, narrow]) });
     await ok(takeBack(wide, { token: dep.admin.token }), 204);
     expect(await mine(m), "one of two is enough").toMatchObject({ ended: [], yeses: [narrow] });
     await ok(takeBack(narrow), 204);
@@ -573,7 +575,7 @@ describe("a project that moves (§5.4, state.md §17.2)", () => {
     const own = await giveYes(projectOf(shop), m.id);
     expect((await mine(m)).ended, "a yes brings nothing back").toEqual([shop, api]);
     for (const to of [m, other]) await store(shop, to, 2);
-    expect(await mine(m)).toEqual({ files: [{ ...shop, version: 2 }, { ...shopping, version: 1 }], ended: [api], yeses: [stays, own] });
+    expect(await mine(m)).toEqual({ files: [{ ...shop, version: 2 }, { ...shopping, version: 1 }], ended: [api], yeses: listedYeses([stays, own]) });
     expect(await mine(other)).toEqual({ files: [{ ...shop, version: 2 }, { ...shopping, version: 1 }], ended: [api], yeses: [every] });
     for (const yes of [stays, own, every]) await ok(takeBack(yes), 204);
   });
@@ -642,7 +644,7 @@ describe("a project that moves (§5.4, state.md §17.2)", () => {
     const move = await renamed(space, "Work", "old");
     await commit(space, [folder("Work/theirs"), folder("old/theirs")], { cookie: web.cookie });
     await commit(space, [move, gone("Work/shop")]);
-    expect(await mine(m)).toEqual({ files: [theirs, there].map((f) => ({ ...f, version: 1 })), ended: [shop], yeses: yeses.slice(1) });
+    expect(await mine(m)).toEqual({ files: [theirs, there].map((f) => ({ ...f, version: 1 })), ended: [shop], yeses: listedYeses(yeses.slice(1)) });
     await commit(space, [{ op: "move", from: "Work", to: "home/Work" }], { cookie: web.cookie });
     expect(await mine(m)).toEqual({ files: [{ ...there, version: 1 }], ended: [theirs, shop], yeses: yeses.slice(2) });
     await ok(takeBack(yeses[2]!), 204);

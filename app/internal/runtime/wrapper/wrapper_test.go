@@ -31,11 +31,11 @@ func TestFakeClaude(t *testing.T) {
 		t.Skip("helper process for the wrapper tests")
 	}
 	fmt.Printf("ARGS:%s\r\n", strings.Join(flag.Args(), " "))
+	sigs := make(chan os.Signal, 4)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM) // before READY, after which the tests send one
 	if _, err := term.MakeRaw(0); err == nil {
 		fmt.Print("READY\r\n")
 	}
-	sigs := make(chan os.Signal, 4)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
 	in := make(chan byte)
 	go func() {
 		b := make([]byte, 1)

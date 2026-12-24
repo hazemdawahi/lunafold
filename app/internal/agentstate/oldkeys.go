@@ -586,7 +586,8 @@ func (c *keyCutter) awsKey(i, end int) {
 func isHex(v string) bool { return strings.Trim(v, "0123456789abcdefABCDEF") == "" }
 
 const (
-	keyBlockEnd = `-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----`
+	keyBlockLineMax = 1000
+	keyBlockEnd     = `-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----`
 	// between two lines of a block: a line break (also a written-out one), a line number, the file and the number that
 	// grep prints, signs of code, of a comment and of a diff
 	keyBlockGap = `(?:\s|\\+[nrt]|["'+,>|│#*\\-]|//[ \t]|\d+(?:[\t:|]|→)|[\w./-]{1,100}[:-]\d+[:-])*`
@@ -633,13 +634,16 @@ func (c *keyCutter) keyBlock(i, _ int) {
 // keyBlockTail takes the lines before an end line when the first line of the block is missing, as at the end of a patch.
 func (c *keyCutter) keyBlockTail(i, _ int) {
 	end := keyBlockEndRe.FindStringIndex(c.s[i:min(len(c.s), i+100)])
-	next := c.last + strings.LastIndexByte(c.s[c.last:i], '\n') + 1
-	if end == nil || !keyBlockGapRe.MatchString(c.s[next:i]) {
+	next := c.lineStart(i)
+	if end == nil || next < 0 || !keyBlockGapRe.MatchString(c.s[next:i]) {
 		return
 	}
 	from, long := i, false
 	for next > c.last {
-		row := c.last + strings.LastIndexByte(c.s[c.last:next-1], '\n') + 1
+		row := c.lineStart(next - 1)
+		if row < 0 {
+			break
+		}
 		m := keyBlockRowRe.FindStringSubmatchIndex(c.s[row:next])
 		if m == nil || from < i && m[3]-m[2] < 16 || isWords(c.s[row+m[2]:row+m[3]]) { // only the last one can be short
 			break
@@ -649,6 +653,19 @@ func (c *keyCutter) keyBlockTail(i, _ int) {
 	if long {
 		c.cut(from, i+end[1])
 	}
+}
+
+// lineStart is where the line that ends at end begins; -1 when no line of a block is that long, with all that can stand before it.
+// Without this limit each look goes back to the start of the text, and twice the text takes four times the time.
+func (c *keyCutter) lineStart(end int) int {
+	from := max(c.last, end-keyBlockLineMax)
+	if k := strings.LastIndexByte(c.s[from:end], '\n'); k >= 0 {
+		return from + k + 1
+	}
+	if from > c.last {
+		return -1
+	}
+	return from
 }
 
 // keyBlockInBase64 takes one that was put into base64 once more, as in a kubeconfig. A certificate is none.

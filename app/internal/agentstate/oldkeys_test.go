@@ -614,7 +614,7 @@ func TestReplaceKeysTakesTimeInAStraightLine(t *testing.T) {
 		"eyJ", "ghp_", "rdme_", "sk-ant-", "AKIA", "LS0tLS1CRUdJTi", "-----BEGIN PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----\na: b\n", "://", "://a:b/",
 		"cookie: ", "cookie: a=1; ", "secret=\"", "secret=`", "secret: '", `tokens=["a",`, "password is ", "password=", "token ", "/api/webhooks/", " -u", "bearer ",
 		"echo \"", "echo a1b2c3d4 | token ", "<<<", "password: send \"", "zip -P ",
-		strings.Repeat("k3y", 20) + "\n", makeKey(r, "token:{b16}"), makeKey(r, "mnemonic:{b16}"), "-----END PRIVATE KEY-----", makeKey(r, "{B64}\n-----END PRIVATE KEY-----\n"),
+		strings.Repeat("k3y", 20) + "\n", makeKey(r, "token:{b16}"), makeKey(r, "mnemonic:{b16}"), "-----END ", "-----END PRIVATE KEY-----", makeKey(r, "{B64}\n-----END PRIVATE KEY-----\n"),
 	} {
 		check(piece, strings.Repeat(piece, 8<<10/len(piece)), strings.Repeat(piece, 64<<10/len(piece)))
 	}
