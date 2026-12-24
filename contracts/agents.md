@@ -130,7 +130,10 @@ passes `SpawnOptions.LogName`: `agent-<requestId>.log` for a `session.create` be
 
 One adapter process per running session. Start → `initialize` → `session/new` or `session/resume` → prompts. Stop:
 `session/cancel` if a turn runs, answer open requests `cancelled`, close stdin, wait `agentExitWaitMs`, then SIGTERM and
-SIGKILL the process group (orphaned `claude` children, adapter issue #1011). The runner reads stdout continuously even
+SIGKILL the process group (orphaned `claude` children, adapter issue #1011). The agent has ended only once its whole
+process group has: the adapter ends at once when its stdin does, and its `claude` can work on (D-402). An adapter that
+ended in order has told its `claude` to end, which gets 2 s for it. After that, or at once when the adapter crashed, the
+group gets SIGTERM, then SIGKILL after 2 s. The runner reads stdout continuously even
 with no viewer (adapter issue #1269) and keeps no line-length limit (transcript-sized lines exist). Writes to the
 adapter's stdin (requests, `session/cancel`, answers) go out one frame at a time, each in pieces of at most 64 KiB,
 and each piece must go through within `agentExitWaitMs`: when one does not (the adapter stopped reading and the pipe
@@ -642,7 +645,8 @@ D-131).
   its `stop` restarts nothing and sends `stop {reason: stale}`. A daemon restart between that `stop` and the `restart`
   leaves the terminal to the new daemon: the wrapper registers again with `stopped: "return"` (config.md §3, D-122), and a
   `tui` grant that brings the session here restarts it, else the daemon sends `stop {reason: stale}`.
-- `lease.lost` for a wrapped TUI → wrapper `lease_lost` event (banner, interrupt). Unwrapped: the guards above.
+- `lease.lost`, a self-fence or a device stopped for good (modes.md §5.5) for a wrapped TUI → wrapper `lease_lost` event
+  (banner, interrupt). Unwrapped: the guards above.
 - **One local writer** (CR-5): before a handoff step A3 (handoff.md) adopts or materializes a session, a wrapped TUI that
   has it open gets WrapperEvent `stop {sessionId, reason}` (end the child, keep the terminal; reasons `kind_switch`,
   `lease_lost`, `stale`, and `return` when A5 restarts it) and is waited for up to `agentExitWaitMs`; A5 later sends

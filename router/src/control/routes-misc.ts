@@ -75,16 +75,29 @@ async function rotateToken(req: Req) {
   return reply(200, { token });
 }
 
-async function enrollmentCode(req: Req) {
+function enrollmentCode(req: Req) {
   const b = bodyOf(req);
   if (b["kind"] !== "machine") throw invalid("kind", "enum");
   const name = str(b, "name", DEVICE_NAME);
-  const out = await mintEnrollmentCode(req.app, name, req.at);
+  const out = mintEnrollmentCode(req.app, name, req.at);
   req.app.warnings.security("enrollment_code_created", {}, req.at);
   return reply(201, { code: out.enrollmentCode, expiresAt: out.expiresAt });
 }
 
-/** `POST /v1/enroll` (code): the machine gets its device token; an existing machine device is re-used. */
+/** `<name> 2`, or the next number that no device has yet. */
+function nextName(req: Req, name: string): string {
+  const taken = new Set(req.app.devices.active().map((d) => d.name));
+  for (let n = 2; ; n++) {
+    const end = ` ${n}`;
+    const next = name.slice(0, DEFAULTS.deviceNameMaxChars - end.length).trimEnd() + end;
+    if (!taken.has(next)) return next;
+  }
+}
+
+/**
+ * `POST /v1/enroll` (code): the machine gets its device token; an existing machine device is re-used. The code of a
+ * copied server (D-403) makes a machine device of its own and leaves the first one as it is.
+ */
 async function enroll(req: Req) {
   const { app, at } = req;
   const b = bodyOf(req);
@@ -95,20 +108,27 @@ async function enroll(req: Req) {
   if (dep === null) throw new FilesError("invalid_state", "the deployment is not set up", { state: "not_bootstrapped" });
   const taken = await takeCode(req, code, "enroll");
   const name = typeof taken.data["name"] === "string" ? taken.data["name"] : "machine";
-  let device = app.devices.machine();
-  // The machine may be another server now: its old start key would start and stop the old one.
+  const copyOf = typeof taken.data["copyOf"] === "string" ? taken.data["copyOf"] : null;
+  let device = copyOf === null ? app.devices.machine() : null;
+  // The machine may be another server now: its old start key would start and stop the old one. A copy that joins as a
+  // server of its own (D-403) changes nothing for the first one.
   if (device !== null) app.startKeys.remove(device.deviceId, at);
   app.db.tx(() => {
     app.db.run("DELETE FROM code WHERE hash = ?", taken.hash);
-    if (device === null) device = app.devices.create("machine", name, at, info);
+    if (device === null) device = app.devices.create("machine", copyOf === null ? name : nextName(req, name), at, info);
     else {
-      Object.assign(device, info);
+      // The computer that had it may still run a reply: a `bootId` that is no one's makes its sessions wait for that,
+      // also when it never named its system (as in a recovery, modes.md §2).
+      Object.assign(device, info, { bootId: device.bootId ?? "" });
       app.devices.save(device);
     }
   });
   app.auth.revokeDeviceCredentials(device!.deviceId);
+  // The device moved to the computer that enrolls: the one that had it loses its connection with its token, or its
+  // sign of life would make this one a copy (modes.md §2).
+  app.hub.closeDevice(device!.deviceId, 4401, "unauthorized");
   const token = await app.auth.issueDeviceToken(device!.deviceId, at);
-  app.warnings.security("machine_enrolled", { deviceId: device!.deviceId }, at);
+  app.warnings.security("machine_enrolled", { deviceId: device!.deviceId, ...(copyOf === null ? {} : { copyOf }) }, at);
   app.statusChanged();
   return reply(201, { deploymentId: dep.deploymentId, device: app.deviceView(device!), token });
 }

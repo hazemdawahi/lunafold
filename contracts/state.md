@@ -171,8 +171,8 @@ Change (discriminated by `op`):
 
 `Base` (exactly one key): `{ "version": int }` (entry version must equal) \| `{ "etag": string }` (entry etag must
 equal) \| `{ "absent": true }` (path must not exist) \| `{ "any": true }` (no precondition). Devices use `version` or
-`absent`; `any` only for restores, the `.git` authority overwrite (§12) and the config-class writes of a laptop from
-before D-390 (§13.7); every use is recorded.
+`absent`; `any` only for restores, the config-class writes of a laptop from before D-390 (§13.7) and, with a router
+from before D-400, the `.git` authority overwrite (§12); every use is recorded.
 
 **Folder deletes: a delete removes what its writer saw** (D-327, D-328). The `base` of a delete covers the deleted
 path only, and a directory's `version` does not change when its children change (§3). A writer that deletes a
@@ -258,7 +258,8 @@ there as the device knew it, and `seenSeq` the device's feed position, as in a f
   does not look again for folders that lie in a repository, before and after, and hold no `.git`: no project moves with
   those, and a build or git itself makes and removes them all day. Nor does it for the same moves after a round that
   failed. It stores the records it dropped or replaced until the second full scan after that has gone through, since it
-  can find the old place empty, or taken, before it finds the new one.
+  can find the old place empty, or taken, before it finds the new one. While it leaves a folder alone after a lost
+  lease (§8.2) it drops none of them: the folder can have moved in there.
 - **Cut off.** The device stores that a commit with a `movedFrom` went through before it sends the next one. When the
   answer to one is lost, it reads the feed before it names a move again. A commit of its own in there that it does not
   know, with the paths and contents it sent last, is that one.
@@ -292,8 +293,10 @@ or not at all. Order of checks and their errors:
    entry fails too) → `409 stale_epoch`.
 5. Locks (§11.3) → `423 locked`.
 6. Base preconditions: every failing change is collected → `409 conflict` with `details.conflicts: [{path, expected:
-   Base, current: Entry|null}]` (all of them, not only the first). A `.git/**` change with `base: {any: true}` from a
-   device that is not the git authority → `409 not_git_authority` (§12).
+   Base, current: Entry|null}]` (all of them, not only the first). For a device's change inside `.git`, objects apart, an
+   item also has `authorityDeviceId`, the repository's git authority (§12), or the device that asks when the repository
+   has none. A `.git/**` change with `base: {any: true}` from a device that is not the git authority → `409
+   not_git_authority` (§12).
 7. Structure, with the changes applied in request order: parent missing without `autoParents` → `409 parent_missing`;
    an ancestor that is a file or symlink → `409 parent_not_dir` (§5.4); delete of a non-empty dir without `recursive`
    → `409 dir_not_empty` (a dir whose entries earlier changes of the same commit deleted is empty; a recursive delete
@@ -594,8 +597,9 @@ A remote change whose write fails never makes a device ask the router for the sa
 - **Any other failure** (a chunk the router does not have: `404` on the blob, or a hash left out of a batch read, also
   for a `.git` ref, `packed-refs`, index or `.git` file whose content is read before it is written; a local read or
   write error) is tried again after `gitLockRetryMs`, doubled with every failure. After the fifth
-  failure in a row it is handled like a refused name: rule `blob_missing` for an absent chunk, `write_failed`
-  otherwise. A path that is already reported gets one try per full rescan.
+  failure in a row it is handled like a refused name: rule `blob_missing` for an absent chunk, `git_locked` when git has
+  a lock on the file (also for a delete, §12.2), `write_failed` otherwise. A path that is already reported gets one try
+  per full rescan.
 - **A full disk** (ENOSPC, EDQUOT). The version waits. While it waits, AppliedSeq stays below it when the feed brought
   it, also when a fetch from the index met the full disk first and the feed brings the same version later (the pull is
   then done, not failed), `Apply` and `WaitApplied` fail at once with `insufficient_storage`, the space's status carries that error, and
@@ -609,21 +613,59 @@ A remote change whose write fails never makes a device ask the router for the sa
 - **A remote file delete** the device may not carry out (no permission) waits and is tried again every
   `gitLockRetryMs`. It asks the router nothing, and while it waits it holds AppliedSeq and counts as a pending download.
 - **Kept across a restart.** The changes reported under `unsafe_path` are kept with the device's sync state. A
-  restarted device still reports them, and its first full scan tries them again.
+  restarted device still reports them, and its first full scan tries them again. The paths whose remote version the
+  device still has to put in place (after a conflict copy, a delete the router did not take, a lost lease) are kept
+  too.
 - **Nothing forgotten.** A retry of waiting changes that ends early (the router away, a caller that gave up) keeps
   every change it did not get to; AppliedSeq never passes one of them.
 
-### 8.2 Edits after an involuntary lease loss (CR-7)
+### 8.2 Edits after an involuntary lease loss (CR-7, D-407)
 
-Space files are not epoch-fenced. When a device loses a session lease involuntarily (expiry, self-fence, superseded),
-`Syncer.OnLeaseLost(spaceId, cwd, lastAck)` makes every local change under the session cwd's subtree with an mtime after
-the last acknowledged renew (`lastAck`) a conflict copy instead of a normal commit, and reports warning
-`lease_lost_edits {spaceId, cwd, paths}` (the seam carries no session id); the new holder's versions stay current.
-Inside `.git` the §12 rules apply instead (no conflict copies there). Voluntary releases (§2.1 of handoff.md)
-commit normally before the release. A loss reported more than once (a self-fence, then `lease.lost` or a welcome
-without the lease) makes one conflict copy per edit: conflict copies not committed yet are not copied again. A device
-fences every overdue lease before it commits space changes, and commits no path under the cwd of a lost lease until
-`Syncer.OnLeaseLost` has made its conflict copies (modes.md §5.5).
+Space files are not epoch-fenced. When a device loses a session lease involuntarily (expiry, self-fence, superseded)
+while a turn runs, what the agent writes after the last acknowledged renew (`lastAck`) belongs to a run that no longer
+has the session: it becomes conflict copies, and the next holder's versions stay current. What a person changes is an
+ordinary edit, in the same folder and offline too. Time tells the two apart: the lost run is over once its agent is
+gone. `Syncer.OnLeaseLost(spaceId, cwd, lastAck, until)` reports the loss (modes.md §5.5 says when):
+
+1. **`until` is zero: the agent may still write.** Until step 3 is done the device commits nothing below the session's
+   cwd, nor for the cwd itself (a delete of a folder above it waits too). It renames, restores and deletes nothing there
+   either, so the folder stays as it is, also while the router is away. Remote changes there wait as well, and hold the
+   applied position. A folder that moved (§4.1) from or to a place in or above the cwd is not named yet.
+2. **`until` is set: the agent was gone then.** The device scans the folder at once, which ends a background round that
+   runs, and notes which files that it knows are missing: those deletes are the lost run's, unless the file watcher
+   reported them by `lastAck` already. It also notes the known folders in whose place another one is since `lastAck`:
+   the lost run put it there. A loss that comes with `until` right away starts here.
+3. **Once the router answers, after the pull:** each change below the cwd that was made after `lastAck` and up to
+   `until` becomes a conflict copy, each delete noted in step 2 is undone, and warning `lease_lost_edits {spaceId, cwd,
+   paths}` names them. The mtime tells when a file was written. A file that is older but new at its path was moved
+   there: the change time of the file, or of a new folder above it, tells when. The device puts the router's versions
+   in place at once. Everything else is ordinary and goes up: an edit or a new file after `until`, a delete after
+   step 2.
+
+A loss is kept with the device's sync state, so a restarted device goes on with it. One without `until` ends at the
+start of the new process, since the agent ended with the old one. Voluntary releases (handoff.md §2.1) commit normally
+before the release. A device fences every overdue lease before it commits space changes (modes.md §5.5).
+
+**Folders that moved** (§4.1). What the lost run did to folders is undone like its deletes, since the next holder works
+at the old place. A folder that it renamed or moved is back there and keeps its project. What lies at the new place is
+the run's copy: its files below the cwd are conflict copies, and a repository in it is a project of its own. Another
+folder that the run put in the place of a known one counts as that one: what was in it comes back, and the run's files
+are conflict copies. Two moves are ordinary, and the project goes along: one that a person made after `until`, and one
+into the cwd from outside of it, of whose files only those that the run wrote are conflict copies. Where a person moved
+a folder to a place that the run had emptied or replaced, nothing of the one before it comes back in between its files.
+
+**A repository is judged as one.** Inside `.git` the §12 rules apply instead of conflict copies. When git wrote `HEAD`,
+the index or the checked out branch after `until`, the person went on with git, and his commits build on what the lost
+run committed. Then nothing of that `.git` is taken back, and no file whose content the index names, nor the old name of
+one that it has under another: put back, they would be changes that undo the run's commits. The same holds for the files
+of a repository whose `.git` is above the session's cwd, since nothing there is taken back. A repository that the run
+moved is judged where it is now; its old place comes back all the same.
+
+Four limits. A file that the lost run changed before `until` and a person after it goes up as the person's edit; one that
+he only moved is still the run's, a conflict copy at its new path. A program that the agent left running writes ordinary
+edits after `until`. The seam carries no session id, so what a second session in the same folder writes up to `until`
+counts as the lost run's. A delete by the lost run is undone also where it was committed, so the file is there again,
+untracked.
 
 ## 9. Mass-delete guard
 
@@ -788,9 +830,11 @@ reject deletes the change, then restores). A held change older than a version ap
 stepped-up web edit or delete) is dropped from the queue (D-125). Accept is refused (`409 conflict`, rule
 `name_collision`) when the disk holds the path under another name of the space, which the write would overwrite. Changes
 from laptops, and stepped-up web sessions' changes to paths the router protects (owner actions), apply normally on every
-device. The git-authority rule (§12.3) applies to the non-protected `.git` files only. Residual risk, documented in
-architecture.md §2: `CLAUDE.md`, `CLAUDE.local.md`, `.claude/agent-memory/**` and the shared `memory/**` class are not
-protected, so content a remote writer or a prompt-injected agent puts there can steer later agent turns.
+device. The router takes `base: {any: true}` for a protected `.git` file from every device; a conflict on one names the
+git authority like any other (§12.3), and a laptop that loses there still holds a machine's version for review. Residual
+risk, documented in architecture.md §2: `CLAUDE.md`, `CLAUDE.local.md`, `.claude/agent-memory/**` and the shared
+`memory/**` class are not protected, so content a remote writer or a prompt-injected agent puts there can steer later
+agent turns.
 
 ## 11. Locks
 
@@ -848,18 +892,93 @@ them.
    report `git_locked` after `gitLockMaxWaitMs`; during a handoff flush A2 waits at most `handoffSyncStallMs`, then
    releases without the git state and reports `git_locked`), in this order: `objects/**`, then `packed-refs`, `refs/**`,
    `HEAD` and other top-level files, then `index` last. Writers commit in the same order across commits (objects
-   commits before ref commits); receivers defer a ref or `index` change until the objects it names exist locally
-   (CR-13).
-3. **Conflicts inside `.git` make no conflict copies.** The router names one **git authority** per repository (CR-13,
-   replacing IM-3's device-side rule): the device whose lease of a session with a cwd inside that worktree was granted
-   last; with no such lease ever granted, the primary laptop. On `409 conflict` for a `.git/**` path the authority
-   re-commits its version with `base: {any: true}`; the same base-any write from any other device →
-   `409 not_git_authority {path, authorityDeviceId}`. A non-authority device takes the remote version; for a ref it
-   first commits its own ref value to `refs/lunafold/conflicts/<deviceName>/<UTC YYYYMMDDTHHMMSSZ>/<refname>` (full
-   refname, e.g. `refs/heads/main`) as a put
-   with `conflictOf` (synced, so its commits stay reachable and the router sends `files.conflict`) and reports warning
-   `conflict_branch`; other losing files go to `.git/lunafold-conflicts/<UTC>/<path inside .git>` (never synced, pruned
-   after `historyRetentionDays`). Objects are content-addressed and never conflict: loose objects and
+   commits before ref commits), and what git deleted below `objects/` in a commit after all of that: `git gc` puts the
+   objects into a pack, which must be on every device before they go (D-400). Receivers defer a ref or `index` change
+   until the objects it names exist locally (CR-13). A device replaces or removes a ref, `HEAD` or `packed-refs` only
+   while it holds git's own lock on that file (`<file>.lock`, taken for the instant of the check and the write), so that
+   no commit of git's lands between the two (D-400). When git has the lock, the change waits like one whose write failed
+   (§8.1). After the fifth try it is reported with rule `git_locked`, whose text names the lock file, and AppliedSeq
+   moves past it: a git that was killed leaves its lock behind.
+   Objects travel before the branch that names them, and git deletes an object that nothing names (`git gc
+   --prune=now`, or an old one). So an object gets the time of its arrival on a device. A loose one that git deletes
+   there, while another device wrote it and no pack there has it, is no delete: the device fetches it again.
+3. **Conflicts inside `.git` make no conflict copies: one side wins as a whole, and no branch is lost** (D-400). The
+   router names one **git authority** per repository (CR-13, replacing IM-3's device-side rule): the device whose
+   lease of a session with a cwd inside that worktree was granted last; with no such lease ever granted, the primary
+   laptop. A `409 conflict` names the authority for a device's change of a `.git/**` path, objects apart
+   (`conflicts[].authorityDeviceId`):
+   - **The authority** keeps the stored value (below) and sends its own version again with the stored `version` as
+     `base`, both in one commit. A commit that came in between conflicts again and is kept too. When there is no
+     authority, the router names the device that asks.
+   - **Any other device** keeps its own value, commits it, takes the stored version and puts it in place of its own. A
+     value that changed once more before that (git's lock can make it wait) is kept as well, right before it is
+     replaced.
+   - **A stored version that the device wrote itself**, a commit whose answer it never got, is no conflict: any device
+     sends its newer version with that `version` as `base` and keeps nothing. When another device has built on it
+     since, the device finds its own version in the feed and takes the newer one. git's log of the branch
+     (`logs/refs/heads/<branch>`) can say that the branch never had that commit here. Then a computer with the same
+     device id wrote it, a copy of this one or this one before it was put back from a backup, and the device keeps it
+     before it replaces it, as the authority does.
+   - **An index goes with what is checked out.** When a device moved `HEAD`, or the branch that `HEAD` names, after the
+     index that both sides had, its index wins, whoever the authority is (when both did, the index of the one whose
+     move won): beside the other index, the next commit would take out again what that device committed. When both had
+     no index in common, as after the same rename or the same clone on both, the index of the one whose `HEAD` or branch
+     stays wins. The authority decides when neither was moved. What the other side had only staged is not staged any
+     more; the files are there.
+
+   **Every ref travels as its own file**, so that the base check sees each move:
+   - A ref whose file git only moved into `packed-refs` (`git gc`, `git pack-refs`) is not deleted. A device infers no
+     delete for it, nor for the folders git removed with the file: the entry stays on the router and on the other
+     devices.
+   - A ref whose new commit stands in `packed-refs` alone, because git packed it before a scan saw it, gets its file
+     back before the device commits, and before another device's version of that ref or of `packed-refs` is written.
+     `refs/remotes/**` does not. From the first `packed-refs` of a repository that the router already has, only
+     branches and refs that had a file get one: the tags of a clone travel in `packed-refs`.
+   - So two versions of `packed-refs` hold no commit that has no file. The stored one stays, whoever the authority is.
+     Before it takes the place of the device's own, each ref gets its file back that git here would then show at
+     another commit, or not at all.
+
+   **Settled without the authority:**
+   - A ref that one side deleted and the other moved stays, with that commit. git has no branch `fix` beside
+     `fix/login`: when two devices make them at once, the folder stays and the single branch is kept beside it.
+   - git never moves a branch that a rebase holds (`rebase-merge/head-name`, `rebase-apply/head-name`), and `git rebase
+     --abort` sets it back. So while a rebase that a device started holds a branch, the device does not take another
+     device's move of it. The rebase may have ended elsewhere: its files are gone with that device's next commit, so
+     the move waits like a change whose write failed (§8.1). At the fifth try the other device's commit is kept beside
+     the branch, and the value here goes up.
+
+   **Kept** is the commit that the losing side's branch names. It becomes a branch beside the first,
+   `refs/heads/<branch>-from-<deviceName>-<commit>`. The commit of a detached `HEAD`, a linked worktree's too, becomes
+   `refs/heads/detached-from-<deviceName>-<commit>`, unless a ref of the repository names it already. `deviceName` is
+   the device that wrote the value, reduced as in §8 with `-` for a space. `<commit>` is the first 8 hex digits of the
+   id, or all of them when that name holds another commit. So both sides, and a repeat, write the same file. Nothing
+   is kept when both sides have the same commit, nor for the commit that the branch had when this device last synced
+   it, nor for a stored commit from which the authority's branch went on here, as the log of the branch says without a
+   gap and without a step that may drop commits (an amend of that commit, a reset, a rebase): `git pull` brought it
+   from another repository before the sync did. A kept branch is committed as a new file with `conflictOf`, reaches
+   every device (the router sends `files.conflict`), and raises warning `conflict_branch`, whose text names both
+   branches and which goes with the branch. The owner merges and deletes it like any branch.
+
+   **Other refs and files.** Tags, `refs/stash` and other refs are kept on either side too, but under
+   `refs/lunafold/conflicts/<deviceName>/<UTC YYYYMMDDTHHMMSSZ>/<refname>` (full refname, e.g. `refs/tags/v1`; the time
+   is when that device moved the ref), which `git branch` does not list. `refs/stash` names only the newest entry, so
+   the older ones of the losing log (`logs/refs/stash`) that the other log lacks are kept beside it, as `refs/stash-<n>`
+   with the number git counts them by. `refs/remotes/**` is not kept: it copies another repository's branches, and the
+   next fetch writes it again. Other files of a device that is not the authority go to
+   `.git/lunafold-conflicts/<UTC>/<path inside .git>` (never synced, pruned after `historyRetentionDays`).
+
+   **A merge goes with its index.** In `MERGE_HEAD`, `MERGE_MSG`, `MERGE_MODE`, `MERGE_RR`, `AUTO_MERGE`, `SQUASH_MSG`,
+   `CHERRY_PICK_HEAD`, `REVERT_HEAD` and `sequencer/` git notes a merge, a cherry-pick or a revert that waits for its
+   commit. Beside another index the next commit would count the merge as done and have none of its files. So those that
+   came after the index both sides had lose with the index: the device whose index loses puts its own aside and deletes
+   them, and the device whose index wins deletes the other one's in the commit that replaces the index. The branch that
+   was being merged is still there.
+
+   **A router from before D-400** names no authority. The device then commits its version again with `base: {any:
+   true}`, which the router takes from the authority only: any other device gets `409 not_git_authority {path,
+   authorityDeviceId}` and goes on as above. What an authority replaces that way is not kept.
+
+   Objects are content-addressed and never conflict: loose objects and
    `objects/pack/pack-<hash>.*` (their bytes may differ by zlib level, the object is the same); other `objects/**`
    files (`info/`, `commit-graph`, `multi-pack-index`) follow the authority rule. CR-16 does not apply inside `.git`: a
    put blocked by another principal's lock stays pending, is listed by `Syncer.PendingPaths`, and is committed after
@@ -1252,6 +1371,17 @@ detector matches it or it is at least 16 bytes.
 - **Materialize** (download): detokenize; if the local file equals the previously materialized content (size + tail
   hash), append only the new lines in place (opened as §5.4 allows); otherwise write a temp file and rename. Never while a local process has the session
   open (§13.3).
+- **Open compaction** (CR-8, D-409): Claude Code writes a compaction in several records, a `compact_boundary` first and
+  its summary (`isCompactSummary`) later. From the last boundary on, a transcript is open while neither the summary nor
+  an `assistant` record follows it (an `assistant` record means that the agent went on, whatever the summary looks
+  like). An agent that starts from an open one can lose its whole context. So a device takes a transcript only up to an
+  open compaction, whatever asks for it: the background pass, an upload request, a grant, a release or a conflict branch
+  (§13.4). It neither stores the rest nor sends its events, and the pass after the summary takes all of it. A
+  release's flush waits up to 5 s for that (handoff.md §2.1 R4). No agent starts from an open one either. Before an
+  agent starts from this device's own copy, because the device takes the session back or because the last agent ended
+  under the same lease, the device cuts the copy at an open compaction, never while a process has the session open
+  (§13.3). A stored transcript that a device from before D-409 left open is put in place only up to it, and the holder's
+  next upload replaces it.
 - Runners never set `CLAUDE_CODE_TRANSCRIPT_LOCAL_GC`.
 
 ## 16. Project-directory name encoding (`enc`)

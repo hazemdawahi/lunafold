@@ -223,16 +223,18 @@ func (s *Syncer) Apply(_ context.Context, ns string) (int64, error) {
 }
 
 // OnLeaseLost records the call.
-func (s *Syncer) OnLeaseLost(spaceID, cwd string, lastAck time.Time) {
+func (s *Syncer) OnLeaseLost(spaceID, cwd string, lastAck, until time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.LeaseLost = append(s.LeaseLost, LeaseLostCall{SpaceID: spaceID, Cwd: cwd, LastAck: lastAck})
+	s.LeaseLost = append(s.LeaseLost, LeaseLostCall{SpaceID: spaceID, Cwd: cwd, LastAck: lastAck, Until: until})
 }
 
 // LeaseLostCall is one recorded Syncer.OnLeaseLost call.
 type LeaseLostCall struct {
 	SpaceID, Cwd string
 	LastAck      time.Time
+	// Until is zero while the agent may still write.
+	Until time.Time
 }
 
 // Heads returns the highest hinted seq per namespace.

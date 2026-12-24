@@ -170,7 +170,50 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	defer r.installAtStart(ctx)()
-	return r.serve(ctx)
+	for {
+		err := r.serve(ctx)
+		var c copiedError
+		if !errors.As(err, &c) {
+			return err
+		}
+		if err := r.enrollAsNew(ctx, c); err != nil {
+			return fmt.Errorf("%w: %v", ErrStopped, err)
+		}
+	}
+}
+
+// copiedError ends serve on a server that runs on a copy of another one's data folder while that one is
+// connected; code enrolls it as a server of its own (D-403).
+type copiedError struct{ of, code string }
+
+func (c copiedError) Error() string { return "this server runs on a copy of " + c.of }
+
+// stoppedBy is the error of a node that the router stopped for good (*wsclient.StopError).
+func (r *runner) stoppedBy(err error) error {
+	r.health.set(StateError)
+	var st *wsclient.StopError
+	if errors.As(err, &st) && st.Copied != nil && st.Copied.EnrollmentCode != nil {
+		return copiedError{of: st.Copied.DeviceName, code: *st.Copied.EnrollmentCode}
+	}
+	return fmt.Errorf("%w: %v", ErrStopped, err)
+}
+
+// enrollAsNew makes this server a device of its own (machine.md §1.4): it forgets the leases, which are the
+// first server's, exchanges the code for a token, keeps that in the state directory and builds the runtime
+// again. Its files are checked against the index as at any start.
+func (r *runner) enrollAsNew(ctx context.Context, c copiedError) error {
+	r.log.Warn("this server runs on a copy of another one, which is connected; it joins as a server of its own", "copyOf", c.of)
+	if err := os.Remove(filepath.Join(r.stateDir(), "leases.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := r.tok.enrollAs(ctx, c.code); err != nil {
+		return err
+	}
+	r.setupDone.Store(false)
+	r.mu.Lock()
+	r.syncedUp, r.changed = false, false
+	r.mu.Unlock()
+	return r.build(r.tok)
 }
 
 // installAtStart installs the agent software in the background from the start on (machine.md §1.5), never with the
@@ -561,6 +604,7 @@ func (r *runner) acceptWelcome(n *node.Node, w contract.DeviceWelcomeMsg) bool {
 	r.mu.Unlock()
 	if rebuild {
 		r.log.Info("agent paths changed; rebuilding the runtime", "pathMode", string(mode), "spaces", len(next.Spaces))
+		n.WS.SetOnline(false) // n is given up: until serve stops it, it says no other hello with the old paths
 		select {
 		case r.rebuild <- struct{}{}:
 		default:

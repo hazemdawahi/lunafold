@@ -153,11 +153,14 @@ type Syncer interface {
 	// until resumeFrom is reached and reports sync_timeout when the applied seq and the download
 	// byte count make no progress for HandoffSyncStallMs (handoff.md §2.2 A2).
 	Apply(ctx context.Context, ns string) (appliedSeq int64, err error)
-	// OnLeaseLost is called when a session lease is lost involuntarily (expiry, self-fence,
-	// superseded): local edits under cwd (space-relative) made after lastAck are committed as
-	// conflict copies with warning lease_lost_edits {spaceId, cwd, paths} (state.md §8.2; inside
-	// .git the §12.3 rules apply instead).
-	OnLeaseLost(spaceID, cwd string, lastAck time.Time)
+	// OnLeaseLost reports a session lease lost involuntarily (expiry, self-fence, superseded) while a
+	// turn ran in cwd (space-relative), at most twice per loss (modes.md §5.5). With a zero until the
+	// turn's agent may still write: nothing under cwd is committed, renamed or restored. With until
+	// the agent was gone then: once the router answers, what changed under cwd after lastAck and up
+	// to until becomes conflict copies and the deletes seen by then are undone, with warning
+	// lease_lost_edits {spaceId, cwd, paths}; everything later is ordinary (state.md §8.2; inside
+	// .git the §12.3 rules apply instead). It never blocks.
+	OnLeaseLost(spaceID, cwd string, lastAck, until time.Time)
 }
 
 // ---------------------------------------------------------------------------------------------

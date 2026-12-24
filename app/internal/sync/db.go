@@ -35,6 +35,9 @@ type record struct {
 	// this start. sought: the folder is gone from its path, and a scan looked for it everywhere (findMoved).
 	since  int
 	sought bool
+	// Refs are the refs this version of a packed-refs file names, remote-tracking branches left out
+	// (gitkeep.go). nil: a record from before it, or not known.
+	Refs map[string]string `json:"r,omitzero"`
 }
 
 // folderMark is one file of a folder: its name, and what was seen there.
@@ -107,6 +110,11 @@ type spaceMeta struct {
 	Retry        map[string]int64               `json:"retry,omitempty"`
 	// Skipped are the remote changes not written here that full rescans try again (skippedChange).
 	Skipped map[string]skippedChange `json:"skipped,omitempty"`
+	// Losses are the session folders that stay as they are after a lost lease (loss).
+	Losses []loss `json:"losses,omitempty"`
+	// Refetch are the paths of engine.refetch and those of them that wait (deferred): a restart in
+	// between would leave them without a file here.
+	Refetch map[string]bool `json:"refetch,omitempty"`
 }
 
 // store is the local sync database: one bbolt file in the state directory (config.md §1

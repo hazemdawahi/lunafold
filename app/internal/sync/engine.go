@@ -6,6 +6,8 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	gosync "sync"
@@ -105,9 +107,14 @@ type engine struct {
 	keptRefresh []string
 	// noSpace are the waiting remote versions whose last write failed on a full disk.
 	noSpace map[string]bool
-	// lostPending counts, per session folder, the lease losses OnLeaseLost queued whose conflict
-	// copies are not made yet (guarded by mu).
-	lostPending map[string]int
+	// packed are the packed-refs files as last read, by their .git directory (packedRefs).
+	packed map[string]packedFile
+	// lostReports are the lease losses OnLeaseLost reported that are not in meta.Losses yet, lossCut
+	// ends the running round for one (lossRound), and wentAt is when the watcher found a local path
+	// gone that no round has gone through since (all three guarded by mu).
+	lostReports []loss
+	lossCut     context.CancelCauseFunc
+	wentAt      map[string]time.Time
 	// nestedFold, nestedWide: a volume mounted below the root folds names (nestedWide: one that is
 	// not APFS), so the path rules fold like it (checkVolumes). volumes lists them; tests replace it.
 	nestedFold bool
@@ -143,9 +150,9 @@ func newEngine(s *Syncer, ns, root string) *engine {
 		recs: map[string]*record{}, dirtyRecs: map[string]bool{}, blocked: map[string]blockedLock{},
 		owners: map[string]*ownerLock{}, refused: map[string]refusal{}, deferred: map[string]applyItem{},
 		gitWait: map[string]time.Time{}, refetch: map[string]bool{}, urgent: map[string]bool{}, urgentLater: map[string]bool{},
-		noSpace: map[string]bool{}, former: map[string]formerRecord{}, dirtyFormer: map[string]bool{},
-		wakeCh: make(chan struct{}, 1), done: make(chan struct{}), dirty: map[string]bool{},
-		appliedCh: make(chan struct{}), lostPending: map[string]int{}, volumes: mountsBelow}
+		noSpace: map[string]bool{}, former: map[string]formerRecord{}, dirtyFormer: map[string]bool{}, packed: map[string]packedFile{},
+		wakeCh: make(chan struct{}, 1), done: make(chan struct{}), dirty: map[string]bool{}, wentAt: map[string]time.Time{},
+		appliedCh: make(chan struct{}), volumes: mountsBelow}
 	e.st.warnings = map[string]contract.Warning{}
 	e.upRules = &ruleView{e: e, own: true}
 	e.downRules = &ruleView{e: e}
@@ -274,6 +281,7 @@ func (e *engine) init() {
 	for p, r := range former {
 		e.former[p] = formerRecord{record: r}
 	}
+	maps.Copy(e.refetch, meta.Refetch)
 	e.restoreSkipped()
 	e.feedPos = meta.Applied
 	head := max(meta.Head, meta.Applied)
@@ -288,13 +296,18 @@ func (e *engine) init() {
 	e.fullDue = true
 	e.rescanAt = e.clock().Now().Add(e.s.opts.FullRescanInterval)
 	e.refreshRules()
+	e.endLosses()
 	if err := e.ensureRoot(); err != nil && !errors.Is(err, errRootMissing) {
 		e.log.Warn("space root", "err", err)
+	}
+	if e.fs != nil {
+		e.noteGone()
 	}
 	e.publish()
 }
 
 func (e *engine) shutdown() {
+	e.takeLosses() // one reported right before the stop
 	e.releaseOwnerLocks()
 	if e.watch != nil {
 		e.watch.Close()
@@ -316,14 +329,36 @@ func (e *engine) work(ctx context.Context) {
 	case e.pausedReason() != "":
 	case e.clock().Now().Before(e.retryTime()):
 		if e.pullsOn && e.pullDue() {
-			if err := e.step(ctx, stepPull); err != nil {
-				e.noteResult(err)
-			}
+			e.lossRound(ctx, stepPull)
 		}
 	case e.backoff > 0:
 		e.retryRound(ctx)
 	default:
-		e.noteResult(e.step(ctx, stepBackground))
+		e.lossRound(ctx, stepBackground)
+	}
+}
+
+// lossRound is a background round that a lost lease ends (OnLeaseLost), as it ends a retry round: what
+// is missing in the session's folder is looked at right away then (noteGone), not once a request on a
+// dead connection gave up. The round runs again right after.
+func (e *engine) lossRound(ctx context.Context, kind stepKind) {
+	rctx, cut := context.WithCancelCause(ctx)
+	defer cut(nil)
+	e.mu.Lock()
+	if len(e.lostReports) > 0 {
+		e.mu.Unlock()
+		return // reported after the loop took its tasks
+	}
+	e.lossCut = cut
+	e.mu.Unlock()
+	err := e.step(rctx, kind)
+	e.mu.Lock()
+	e.lossCut = nil
+	e.mu.Unlock()
+	switch {
+	case err != nil && ctx.Err() == nil && errors.Is(context.Cause(rctx), errGiveWay):
+	case err != nil || kind == stepBackground:
+		e.noteResult(err)
 	}
 }
 
@@ -423,6 +458,7 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 	if err := e.ensureRoot(); err != nil {
 		return err
 	}
+	e.noteGone() // the root was missing when the loss came
 	if kind == stepRescan {
 		e.tryWaitingNow() // the owner's rescan tries what waits after a failed write at once (D-320)
 	}
@@ -445,6 +481,11 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 		}
 	}
 	e.pastPull()
+	if e.lossDue() {
+		if err := e.handleLosses(ctx); err != nil {
+			return err
+		}
+	}
 	if kind == stepPull {
 		return nil
 	}
@@ -487,7 +528,13 @@ func (e *engine) scanRound(ctx context.Context, full bool, dirty []string, kind 
 			urgent = append(urgent, p)
 		}
 	}
+	start := e.clock().Now()
 	err := e.scanAndUpload(ctx, full, dirty, kind)
+	if err == nil {
+		e.mu.Lock()
+		maps.DeleteFunc(e.wentAt, func(p string, at time.Time) bool { return at.Before(start) && !e.dirty[p] })
+		e.mu.Unlock()
+	}
 	if err == nil || !e.retryable(err) {
 		return err
 	}
@@ -541,8 +588,20 @@ func (e *engine) takeDirty(all bool) []string {
 // notify is the watcher callback (watcher goroutine): remember the paths and push the debounce.
 func (e *engine) notify(rel []string, all bool) {
 	now := e.clock().Now()
+	gone := make([]bool, len(rel))
+	for i, p := range rel {
+		_, err := os.Lstat(filepath.Join(e.root, filepath.FromSlash(p)))
+		gone[i] = errors.Is(err, os.ErrNotExist)
+	}
 	e.mu.Lock()
 	e.noteDirty(rel, all, now)
+	for i, p := range rel {
+		if _, known := e.wentAt[p]; !gone[i] {
+			delete(e.wentAt, p)
+		} else if !known {
+			e.wentAt[p] = now
+		}
+	}
 	e.mu.Unlock()
 	e.signal()
 }
@@ -647,7 +706,7 @@ func (e *engine) noteResult(err error) {
 		e.retryAt = e.clock().Now().Add(rootPollInterval)
 		e.pullsOn = false
 	case errors.Is(err, context.Canceled) && !e.retryable(err), errors.Is(err, errLeaseLostPending):
-		// Stop; a lease loss being handled wakes the loop once its conflict copies are made.
+		// Stop; a lease loss that was just reported wakes the loop, which records it first.
 	default:
 		if e.backoff == 0 {
 			e.backoff = contract.ReconnectBaseMs * time.Millisecond
@@ -685,6 +744,9 @@ func (e *engine) setRec(p string, r *record) {
 		e.seen++
 		r.since, r.sought = e.seen, false
 	}
+	if r.Refs == nil && r.observed() && isPackedRefs(p) {
+		r.Refs = e.syncedRefs(p, r.ContentID)
+	}
 	e.recs[p] = r
 	e.dirtyRecs[p] = true
 }
@@ -694,7 +756,16 @@ func (e *engine) delRec(p string) {
 		e.keepFormer(p, r)
 		delete(e.recs, p)
 		e.dirtyRecs[p] = true
+		e.clearWarn(contract.WarnConflictBranch, p) // a kept git branch that is gone (warnBranch)
 	}
+}
+
+// fetchAgain has the router's version of p put in place again, as if this disk had none.
+func (e *engine) fetchAgain(p string) {
+	r := *e.recs[p]
+	r.Local, r.LocalName = localStat{}, ""
+	e.setRec(p, &r)
+	e.refetch[p] = false
 }
 
 // delTree drops the records of p and everything below it.
@@ -717,6 +788,15 @@ func (e *engine) persist() {
 	}
 	if skipped := e.skippedChanges(); !maps.Equal(skipped, e.meta.Skipped) {
 		e.meta.Skipped, e.metaDirty = skipped, true
+	}
+	refetch := maps.Clone(e.refetch)
+	for p, it := range e.deferred {
+		if it.refetch {
+			refetch[p] = it.force
+		}
+	}
+	if !maps.Equal(refetch, e.meta.Refetch) {
+		e.meta.Refetch, e.metaDirty = refetch, true
 	}
 	if len(e.dirtyRecs) == 0 && len(e.dirtyFormer) == 0 && !e.metaDirty {
 		return

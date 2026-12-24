@@ -256,8 +256,8 @@ func TestSyncGitAuthority(t *testing.T) {
 	c.gitAuth = "dev_alpha"
 	c.mu.Unlock()
 
-	// Both move main; Alpha (the authority) commits first, Beta loses: its value is kept as a
-	// conflict branch and the remote ref is applied, without conflict copies (state.md §12.3).
+	// Both move main; Alpha (the authority) commits first, Beta loses: its commit is kept on a branch
+	// beside main and the remote ref is applied, without conflict copies (state.md §12.3).
 	y, w := objectID("alpha work"), objectID("beta work")
 	a.writeObject(y)
 	a.write(".git/refs/heads/main", y+"\n")
@@ -270,19 +270,15 @@ func TestSyncGitAuthority(t *testing.T) {
 		t.Fatalf("remote main %q", got)
 	}
 	b.mustRead(".git/refs/heads/main", y+"\n")
-	var branch string
-	for _, p := range c.remotePaths(".git/refs/lunafold/conflicts/Beta/") {
-		if strings.HasSuffix(p, "/refs/heads/main") {
-			branch = p
-		}
+	branch := ".git/refs/heads/main-from-Beta-" + w[:8]
+	if got := c.remoteContent(branch); got != w+"\n" {
+		t.Fatalf("%s holds %q; refs %v", branch, got, c.remotePaths(".git/refs/"))
 	}
-	if branch == "" || c.remoteContent(branch) != w+"\n" {
-		t.Fatalf("conflict branch missing: %v", c.remotePaths(".git/refs/"))
-	}
-	if co := c.mustEntry(branch).ConflictOf; co == nil || co.Path != ".git/refs/heads/main" {
+	if co := c.mustEntry(branch).ConflictOf; co == nil || co.Path != ".git/refs/heads/main" || co.DeviceName != "Beta" {
 		t.Fatalf("conflictOf %+v", co)
 	}
-	if w := b.warnings(contract.WarnConflictBranch); len(w) != 1 {
+	if ws := b.warnings(contract.WarnConflictBranch); len(ws) != 1 || ws[0].Details["conflictRef"] != "refs/heads/main-from-Beta-"+w[:8] ||
+		!strings.Contains(ws[0].Message, "main-from-Beta-"+w[:8]) {
 		t.Fatalf("warnings %+v", b.report().Warnings)
 	}
 	for _, p := range c.remotePaths(".git/refs/heads/") {
@@ -292,8 +288,10 @@ func TestSyncGitAuthority(t *testing.T) {
 	}
 	c.mustEntry(objectPath(w)) // its commits stay reachable
 
-	// The authority wins the same race the other way round.
-	b.write(".git/refs/heads/main", w+"\n")
+	// The authority wins the same race the other way round, and keeps the commit it replaces.
+	u := objectID("beta again")
+	b.writeObject(u)
+	b.write(".git/refs/heads/main", u+"\n")
 	b.flush()
 	v := objectID("alpha again")
 	a.writeObject(v)
@@ -302,8 +300,16 @@ func TestSyncGitAuthority(t *testing.T) {
 	if got := c.remoteContent(".git/refs/heads/main"); got != v+"\n" {
 		t.Fatalf("authority lost: remote main %q", got)
 	}
+	branch = ".git/refs/heads/main-from-Beta-" + u[:8]
+	if co := c.mustEntry(branch).ConflictOf; c.remoteContent(branch) != u+"\n" || co == nil || co.DeviceName != "Beta" {
+		t.Fatalf("%s holds %q, conflictOf %+v", branch, c.remoteContent(branch), co)
+	}
+	if ws := a.warnings(contract.WarnConflictBranch); len(ws) != 1 {
+		t.Fatalf("Alpha's warnings %+v", a.report().Warnings)
+	}
 	b.apply()
 	b.mustRead(".git/refs/heads/main", v+"\n")
+	b.mustRead(branch, u+"\n")
 }
 
 func TestSyncGitFilePointers(t *testing.T) {

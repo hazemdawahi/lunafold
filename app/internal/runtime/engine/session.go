@@ -43,6 +43,7 @@ type session struct {
 	phase      phase
 	agent      *agentProc
 	turn       *turn
+	turnEnd    time.Time // when the last turn of this lease ended (zero: none did)
 	inputs     map[string]*input
 	revokeEnd  *contract.ContinuationReason
 	idleStop   chan struct{}
@@ -83,8 +84,9 @@ type session struct {
 	unprompted bool
 	// startMu lets one caller at a time start the agent: a turn, a restart and a mode change can
 	// each find none running (ensureAgent).
-	startMu sync.Mutex
-	relOnce sync.Once
+	startMu  sync.Mutex
+	relOnce  sync.Once
+	doneOnce sync.Once // closes done
 	// sendMu orders session.state sends: each one reads the state current when its turn comes,
 	// so a send that waited (suspended lease, reconnect) never lands after a newer state.
 	sendMu sync.Mutex
@@ -105,6 +107,13 @@ type agentProc struct {
 	stopping atomic.Bool
 	started  time.Time // before its credential was read
 	opened   string    // the pick it was opened for (D-375); "": closed to every mode of OwnerYesModes, or to be replaced (pick)
+	// cancelling is held from a cut until its session/cancel was written: whoever stops the agent meanwhile
+	// closes its input only then.
+	cancelling sync.Mutex
+	// id is the session (or session.create request) it serves, s that session under the lease it was started
+	// for (nil: a create's, until its session is there); both guarded by Engine.mu.
+	id string
+	s  *session
 }
 
 // serves reports whether the agent can go to mode: to one of OwnerYesModes only when it was opened for it, or for one
@@ -163,11 +172,7 @@ func (s *session) finish() {
 	s.mu.Unlock()
 	s.takesWork()
 	s.cancel()
-	select {
-	case <-s.done:
-	default:
-		close(s.done)
-	}
+	s.doneOnce.Do(func() { close(s.done) }) // a loss can end a session whose fenced lease is being released
 	s.e.d.Events.SetTurnPrompt(s.id, "", "")
 	s.e.d.Events.DropEphemeral(s.id)
 	s.e.dropSession(s)
@@ -192,11 +197,12 @@ func (e *Engine) spawnOptions(logID, cwd string) (contract.SpawnOptions, error) 
 	return opts, nil
 }
 
-// spawnAgent starts the adapter in cwd, opened for the owner's pick, and sends initialize (agents.md §2.3, §2.4). h
-// receives the agent's updates and requests; onExit runs when the process ends.
-func (e *Engine) spawnAgent(ctx context.Context, logID, cwd, picked string, h *acpHandler, onExit func(*agentProc)) (*agentProc, error) {
+// spawnAgent starts the adapter in cwd for the session (or session.create request) id, opened for the owner's pick, and
+// sends initialize (agents.md §2.3, §2.4). h receives the agent's updates and requests, for h's session; onExit runs when
+// the process ends.
+func (e *Engine) spawnAgent(ctx context.Context, id, cwd, picked string, h *acpHandler, onExit func(*agentProc)) (*agentProc, error) {
 	started := e.now()
-	opts, err := e.spawnOptions(logID, cwd)
+	opts, err := e.spawnOptions(id, cwd)
 	if err != nil {
 		return nil, contract.Errorf(contract.CodeAgentStartFailed, "agent environment: %v", err)
 	}
@@ -204,14 +210,26 @@ func (e *Engine) spawnAgent(ctx context.Context, logID, cwd, picked string, h *a
 	if err != nil {
 		return nil, contract.Errorf(contract.CodeAgentStartFailed, "spawn: %v", err)
 	}
-	ap := &agentProc{proc: proc, exited: make(chan struct{}), started: started, opened: picked}
+	ap := &agentProc{proc: proc, exited: make(chan struct{}), started: started, opened: picked, id: id, s: h.s.Load()}
 	ap.acp = acp.New(proc.Stdin(), proc.Stdout(), h, e.log, acp.WithWriteTimeout(e.d.Timing.AgentExitWait), acp.WithSessionMeta(e.d.Adapter.SessionMeta(picked)))
+	e.mu.Lock()
+	e.agents[ap] = struct{}{}
+	stopped := e.stopped
+	e.mu.Unlock()
 	go func() {
 		_ = proc.Wait()
+		e.mu.Lock()
+		delete(e.agents, ap)
+		e.mu.Unlock()
 		close(ap.exited)
 		onExit(ap)
 	}()
-	go e.endStuck(logID, ap)
+	if stopped {
+		ap.stopping.Store(true)
+		_ = proc.Kill()
+		return nil, contract.NewError(contract.CodeNotLeaseHolder, "the router stopped this device")
+	}
+	go e.endStuck(id, ap)
 	ictx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	if _, err := ap.acp.Initialize(ictx, contract.NewAcpInitializeParams(e.d.Version)); err != nil {
@@ -241,15 +259,34 @@ func (s *session) startAgent(ctx context.Context) (*agentProc, error) {
 	}
 	s.mu.Unlock()
 	if gone {
-		go s.stopAgent(ap)
+		go s.e.stopAgent(ap)
 		return nil, contract.NewError(contract.CodeNotLeaseHolder, "the session ended while its agent started")
 	}
 	return ap, nil
 }
 
-// resumeAgent starts the agent and resumes the session, retrying -32002 (handoff.md A5), then puts
-// the agent into the session's mode (ensureMode).
+// confirmed waits until the router has confirmed the lease of sid at epoch (modes.md §5.2 item 10, D-404) and
+// asks again until it answered. False when the lease was lost, fenced, released or replaced, or ctx ended:
+// then nothing starts, and what ended the lease ends the session.
+func (e *Engine) confirmed(ctx context.Context, sid string, epoch int64) bool {
+	for !e.d.Leases.Confirm(ctx, sid, epoch) {
+		if l, ok := e.d.Leases.Lease(sid); !ok || l.Epoch != epoch || e.d.Leases.Fenced(sid) || e.sleep(ctx, e.d.Timing.ReleaseRetry) != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// resumeAgent starts the agent, once the router has confirmed the lease, and resumes the session, retrying
+// -32002 (handoff.md A5), then puts the agent into the session's mode (ensureMode). not_lease_holder: the
+// session is not this device's any more, and no agent runs for it.
 func (s *session) resumeAgent(ctx context.Context) (*agentProc, error) {
+	if !s.e.confirmed(ctx, s.id, s.currentEpoch()) {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, contract.NewError(contract.CodeNotLeaseHolder, "the router did not confirm the lease")
+	}
 	ap, err := s.startAgent(ctx)
 	if err != nil {
 		return nil, err
@@ -258,7 +295,7 @@ func (s *session) resumeAgent(ctx context.Context) (*agentProc, error) {
 	pick := s.modeWanted // before the resume: the agent's own updates during it are no pick
 	s.mu.Unlock()
 	drop := func() {
-		go s.stopAgent(ap)
+		go s.e.stopAgent(ap)
 		s.mu.Lock()
 		if s.agent == ap {
 			s.agent = nil
@@ -310,17 +347,27 @@ func (s *session) ensureAgent(ctx context.Context) (*agentProc, error) {
 	if ap != nil {
 		return ap, nil
 	}
+	s.e.stopAgents(s.e.agentsOf(s.id, nil)) // one that a failed start left stopping (D-402)
+	if s.e.d.Agent != nil {
+		// The last agent can have ended in the middle of a compaction: this one would find an empty
+		// conversation (state.md §15.4, D-409).
+		if err := s.e.d.Agent.PrepareSession(ctx, s.id, s.currentEpoch(), contract.ResumeFrom{}, true); err != nil {
+			s.e.log.Info("transcript not prepared for the next agent", "sessionId", s.id, "code", string(contract.CodeOf(err)))
+		}
+	}
 	return s.resumeAgent(ctx)
 }
 
 // stopAgent is R3: close stdin, wait agentExitWaitMs, SIGTERM, SIGKILL after 2 s.
-func (s *session) stopAgent(ap *agentProc) {
+func (e *Engine) stopAgent(ap *agentProc) {
 	ap.stopping.Store(true)
+	ap.cancelling.Lock() // waits for a cancel on its way
+	ap.cancelling.Unlock()
 	_ = ap.acp.Close()
-	if s.e.waitExit(ap, s.e.d.Timing.AgentExitWait) {
+	if e.waitExit(ap, e.d.Timing.AgentExitWait) {
 		return
 	}
-	s.e.killAgent(ap)
+	e.killAgent(ap)
 }
 
 // killAgent sends SIGTERM to the agent's process group, SIGKILL after the kill grace.

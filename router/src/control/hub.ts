@@ -18,8 +18,6 @@ export interface SocketInfo {
   rateStart: number;
   rateCount: number;
   rateStrikes: number;
-  /** Instance of the live connection this one replaced (close 4409), for `duplicate_instance` (modes.md §2). */
-  replaced: string | null;
   /** Last accepted `device.status` (deviceStatusMinIntervalMs). */
   statusAt: number;
   /** Viewers: the web session's expiry as last read (it slides with HTTP use); unset = read it before the next push. */

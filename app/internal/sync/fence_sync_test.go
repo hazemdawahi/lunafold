@@ -36,7 +36,7 @@ func TestCommitWaitsForAnOverdueFence(t *testing.T) {
 	o := &overdueLease{}
 	d := c.device("laptop", contract.DeviceLaptop, withLeases(o))
 	lastAck := time.Now().Add(-time.Minute)
-	o.fence = func() { d.s.OnLeaseLost(testNS, "proj", lastAck) }
+	o.fence = func() { d.s.OnLeaseLost(testNS, "proj", lastAck, time.Now()) }
 	d.write("proj/late.txt", "written after the lease was lost")
 	d.write("other.txt", "outside the session folder")
 	o.due.Store(true)

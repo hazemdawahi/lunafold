@@ -241,7 +241,7 @@ func New(cfg Config) (*Node, error) {
 		caps: contract.CapsFor(contract.PlanFree), owner: owner.Open(cfg.StateDir, cfg.RouterURL, cfg.OwnerCredential, cfg.Logger.With("component", "owner"))}
 	ua := contract.UserAgent(cfg.Version, hostOS(), hostArch(), cfg.Role)
 
-	wsCfg := wsclient.Config{URL: cfg.RouterURL, Token: cfg.Token, UserAgent: ua, Hello: n.hello, OnWelcome: n.onWelcome,
+	wsCfg := wsclient.Config{URL: cfg.RouterURL, Token: cfg.Token, UserAgent: ua, Hello: n.hello, OnHello: func() { n.Leases.HelloSent() }, OnWelcome: n.onWelcome,
 		OnUnauthorized: cfg.OnUnauthorized, OnConnError: n.onConnError, OnReplaced: n.onReplaced, Clock: cfg.Clock, HTTPClient: cfg.HTTPClient,
 		Logger: cfg.Logger.With("component", "router")}
 	if cfg.TuneWS != nil {
@@ -294,7 +294,9 @@ func New(cfg Config) (*Node, error) {
 		Sessions: n.API.ListSessions, OwnerIdle: cfg.OwnerIdle, Warnings: cfg.Warnings, AgentWarnings: cfg.AgentWarnings, Timing: cfg.Timing})
 	n.WS.Handle(contract.TypeSettingsChanged, n.onSettingsChanged)
 	n.WS.OnState(func(s contract.ConnState) {
-		if s != contract.ConnReady {
+		if s == contract.ConnReady {
+			n.Leases.RenewNow() // the welcome gave the leases only what they had left
+		} else {
 			n.Engine.OnDisconnect()
 		}
 	})

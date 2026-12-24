@@ -202,7 +202,7 @@ func TestSyncLeaseLostEdits(t *testing.T) {
 	a.write("proj/a.txt", "edited after the loss")
 	a.write("proj/new.txt", "created after the loss")
 	a.write("other/c.txt", "outside the session folder")
-	a.s.OnLeaseLost(testNS, "proj", lastAck)
+	a.s.OnLeaseLost(testNS, "proj", lastAck, time.Now())
 	a.flush()
 
 	if got := c.remoteContent("proj/a.txt"); got != "new holder" {

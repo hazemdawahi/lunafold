@@ -3,6 +3,7 @@ package agentstate
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,6 +70,14 @@ func (s *Sync) materializeSession(ctx context.Context, sid string) error {
 	logical, err := s.downloadReusing(ctx, te, s.mirrorPath(sid), s.session(sid).Transcript.Chunks)
 	if err != nil {
 		return err
+	}
+	if lines, open := takeable(logical); open {
+		// A device from before D-409 stored half a compaction. The holder's agent starts from the
+		// conversation before it, and the holder's next upload replaces what is stored. Any other device
+		// takes what is stored as it is: with less, its copy would count as changed here.
+		if _, held := s.leases.Held(sid); held {
+			logical = lines
+		}
 	}
 	device, err := s.tok.DetokenizeFile(lp, logical)
 	if err != nil {
@@ -290,14 +299,15 @@ func (s *Sync) materializeRecent(ctx context.Context, locals []contract.LocalSes
 	return nil
 }
 
-// localAhead: the local transcript has lines this device has not mirrored yet.
+// localAhead: the local transcript has lines this device would take and has not mirrored yet. An open
+// compaction does not count (takeable): cut off by a move, it never ends.
 func (s *Sync) localAhead(sid string) bool {
 	t := s.session(sid).Transcript
 	info, err := s.devLstat(t.LocalPath)
 	if err != nil {
 		return false
 	}
-	if info.Size() != t.LocalSize {
+	if info.Size() < t.LocalSize {
 		return true
 	}
 	f, err := s.devOpen(t.LocalPath)
@@ -305,8 +315,12 @@ func (s *Sync) localAhead(sid string) bool {
 		return false
 	}
 	defer f.Close()
-	h, err := tailHash(f, t.LocalSize)
-	return err == nil && h != t.LocalTailHash
+	if h, err := tailHash(f, t.LocalSize); err != nil || h != t.LocalTailHash {
+		return err == nil
+	}
+	rest, err := io.ReadAll(io.NewSectionReader(f, t.LocalSize, info.Size()-t.LocalSize))
+	lines, _ := takeable(rest)
+	return err != nil || len(lines) > 0
 }
 
 // placeShared places a shared- or config-class path ("" when it has no device path here).

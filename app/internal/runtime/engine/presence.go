@@ -161,15 +161,10 @@ func (e *Engine) OnWelcome(_ context.Context, w contract.DeviceWelcomeMsg) {
 	for _, l := range w.Leases {
 		e.d.Leases.SeenEpoch(l.SessionID, l.Epoch)
 	}
+	for _, l := range res.FencedListed {
+		go e.releaseSelfFenced(l) // each waits for its own agent (D-402)
+	}
 	go func() {
-		for _, l := range res.FencedListed {
-			if s := e.session(l.SessionID); s != nil {
-				s.releaseFenced()
-				continue
-			}
-			me := e.deviceID()
-			e.releaseBare(l, contract.Continuation{Needed: false, Reason: contract.ContinuationSelfFence, TurnState: contract.TurnIdle, FromDeviceID: &me}, "", 0)
-		}
 		for _, l := range res.Unknown {
 			// Listed but unknown here (process restart): give it back; the next holder decides from
 			// the transcript tail (handoff.md §11 rule 1, turnState unknown).
@@ -184,6 +179,27 @@ func (e *Engine) OnWelcome(_ context.Context, w contract.DeviceWelcomeMsg) {
 	e.ownerForgotten()
 	e.LookForOwner()
 	e.offerSwitchesLater()
+}
+
+// releaseSelfFenced gives back a lease that this device fenced itself and the welcome still lists (IM-10),
+// once what the fence stops is over: the session's agent, or the interrupted reply of its terminal.
+func (e *Engine) releaseSelfFenced(l contract.Lease) {
+	if s := e.session(l.SessionID); s != nil {
+		s.releaseFenced()
+		return
+	}
+	me := e.deviceID()
+	cont := contract.Continuation{Needed: false, Reason: contract.ContinuationSelfFence, TurnState: contract.TurnIdle, FromDeviceID: &me}
+	e.mu.Lock()
+	if t := e.terminals[l.SessionID]; t != nil && t.cut != nil {
+		cont = *t.cut
+	}
+	e.mu.Unlock()
+	if cont.Needed {
+		e.replyEnds(l.SessionID)
+	}
+	e.releaseBare(l, cont, "", 0)
+	e.forgetTUI(l.SessionID)
 }
 
 // ---- registrations ----
@@ -207,7 +223,7 @@ func (e *Engine) syncRegistrations(ctx context.Context) {
 	if e.d.Agent == nil || e.d.Router.State() != contract.ConnReady {
 		return
 	}
-	regs, err := e.d.Agent.Registrations(ctx)
+	regs, err := e.registrations(ctx)
 	if err != nil {
 		e.log.Info("registrations unavailable", "code", string(contract.CodeOf(err)))
 		return
@@ -229,7 +245,7 @@ func (e *Engine) registerSession(ctx context.Context, sid string) {
 	if e.d.Agent == nil {
 		return
 	}
-	regs, err := e.d.Agent.Registrations(ctx)
+	regs, err := e.registrations(ctx)
 	if err != nil {
 		e.log.Info("registrations unavailable", "sessionId", sid, "code", string(contract.CodeOf(err)))
 		return

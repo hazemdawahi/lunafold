@@ -642,6 +642,10 @@ func (e *engine) committed(batch []change, res contract.CommitResult) {
 	counted := e.guardDeletes(batch, e.movePuts)
 	self := e.deviceID()
 	for i, c := range batch {
+		if c.keeps != "" {
+			e.warnBranch(c.path, c.conflictOf.Path, c.conflictOf.DeviceName)
+			continue // the pull brings it, once its objects are here
+		}
 		var en *contract.Entry
 		if i < len(res.Results) {
 			en = res.Results[i].Entry
@@ -734,6 +738,28 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
 				continue
 			}
 			handled[ci.Path] = true
+			if c := batch[i]; c.keeps != "" || gitMeta(c.path) && ci.Current != nil && ci.Current.ContentID != c.contentID() {
+				again, err := e.gitConflict(ctx, c, ci)
+				if err != nil {
+					return batch, err
+				}
+				if c.op == contract.OpMkdir && len(again) > 0 {
+					// A folder of branches takes the place of a branch: it goes up once that one is gone.
+					for _, o := range batch {
+						if isUnder(o.path, c.path) {
+							handled[o.path] = true
+							e.markDirty(o.path)
+						}
+					}
+				}
+				for _, a := range again {
+					// Two HEADs can lose the same commit: one branch keeps it.
+					if a.keeps == "" || idx(a.path) < 0 && !slices.ContainsFunc(retry, func(o change) bool { return o.path == a.path }) {
+						retry = append(retry, a)
+					}
+				}
+				continue
+			}
 			if c, ok := e.resolveConflict(ctx, batch[i], ci.Current); ok {
 				retry = append(retry, c)
 			} else if batch[i].op == contract.OpDelete && ci.Current != nil && !inGit(ci.Path) {
@@ -864,10 +890,10 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
 }
 
 // resolveConflict handles one failed base (state.md §4.2, §8): an intended result that is already
-// current is done (CR-39); a path deleted remotely is put again with base absent; .git files try
-// the authority overwrite (objects are the same object either way) and lose like a non-authority
-// when that fails too; otherwise the local version becomes a conflict copy and the remote one is
-// materialized.
+// current is done (CR-39); a path deleted remotely is put again with base absent; git's own objects
+// are the same object either way, and what git derives from them overwrites (two versions of any
+// other .git file: gitConflict); otherwise the local version becomes a conflict copy and the remote
+// one is materialized.
 func (e *engine) resolveConflict(ctx context.Context, c change, current *contract.Entry) (change, bool) {
 	switch c.op {
 	case contract.OpPut:
@@ -900,10 +926,6 @@ func (e *engine) resolveConflict(ctx context.Context, c change, current *contrac
 		if current == nil {
 			e.delTree(c.path)
 			return change{}, false
-		}
-		if gitMeta(c.path) && !c.base.Any {
-			c.base = contract.BaseAny()
-			return c, true
 		}
 		// Outside .git the owner is told (commitFailed, warnChanged).
 		e.restoreTree(c.path, nil)

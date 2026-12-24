@@ -323,7 +323,7 @@ jobs:
           retention-days: 7
 
   # The chaos suite (e2e/chaos, docs/chaos/REPORT.md): the e2e harness's stacks under injected faults. Its waits are
-  # the contracts' own timers (leaseTtlMs, revokeDeadlineMs, machineStartRetryDelaysMs), about 26 minutes.
+  # the contracts' own timers (leaseTtlMs, revokeDeadlineMs, machineStartRetryDelaysMs), about 33 minutes.
   chaos:
     name: chaos (${{ matrix.part }})
     runs-on: ubuntu-24.04

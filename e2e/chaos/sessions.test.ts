@@ -679,7 +679,7 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
       expect(rendered.some((e) => e.eventKey === `compact:${boundary}`), "the phone still shows the abandoned compaction").toBe(false);
     });
 
-    await step("S2b: the laptop wakes and Switch to laptop takes it back; its divergent tail is a conflict branch, the context matches", "modes.md §4.1 (D-129); handoff.md §2.2 A3, §6; state.md §13.4", async () => {
+    await step("S2b: the laptop wakes and Switch to laptop takes it back; the cut compaction is gone without a word, the context matches", "modes.md §4.1 (D-129); handoff.md §2.2 A3, §6; state.md §15.4 (D-409)", async () => {
       const onMachine = expectedContext(mt2());
       await wakeLaptop();
       await switchToLaptop(x, sid2);
@@ -687,10 +687,26 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
       expectContext(lastContext(lt2()), onMachine, "the laptop after the cut compaction");
       await viewerHasAll(x, sid2);
       await expectOneCopyOfEachRecord(x, sid2, lt2());
+      // Nothing of the conversation is in an abandoned compaction, so it is no divergent copy either.
       const branches = await branchTranscripts(s.phone, laptop.deviceToken(), sid2);
-      console.info(`[chaos] S2b: conflict branches ${branches.map((b) => b.path).join(", ")}`);
-      expect(branches.some((b) => b.text.includes(boundary)), "the laptop's abandoned compaction is kept in a conflict branch").toBe(true);
+      expect(branches.map((b) => b.path), "an abandoned compaction leaves no conflict branch").toEqual([]);
+      expect((await warningCodes(x)).filter((wa) => wa.code === "conflict_branch" && wa.details?.sessionId === sid2), "and no warning").toEqual([]);
     });
+  });
+
+  it("S2c: the agent dies in the middle of a compaction and the same computer starts the next one", async () => {
+    const x = await W();
+    const laptop = laptopOf(x);
+    const id = await createOnLaptop(x, "fake:echo s2c start");
+    await runPrompt(x, id, "fake:echo s2c an hour of work", x.laptopId, "turn 2");
+    const file = () => findTranscript(laptop.claudeConfigDir, id) as string;
+    await x.s.phone.prompt(id, "fake:echo s2c compacting\nfake:compact 60000\nfake:echo s2c never");
+    await waitFor("an open compaction", async () => (openCompaction(file()) ? true : undefined), { timeoutMs: 30_000 });
+    for (const p of agentsOf(laptop.daemon)) process.kill(p.pid, "SIGKILL");
+    await idleOn(x, id, x.laptopId, "the laptop goes on after the crash");
+    await runPrompt(x, id, "fake:context", x.laptopId, "the laptop ran fake:context", 120_000);
+    const labels = contextLabels(lastContext(file()) ?? []);
+    expect(labels, "the whole conversation").toContain("assistant:s2c an hour of work");
   });
 
   it("S1b: the machine frozen mid-turn; Switch to laptop now; the machine thawed after the laptop took the session", async () => {

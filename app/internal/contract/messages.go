@@ -13,6 +13,7 @@ const (
 	TypeError                      = "error"
 	TypeHello                      = "hello"
 	TypeWelcome                    = "welcome"
+	TypeDeviceCopied               = "device.copied"
 	TypePresenceSleeping           = "presence.sleeping"
 	TypePresenceAwake              = "presence.awake"
 	TypePresenceOwner              = "presence.owner"
@@ -116,6 +117,7 @@ var channelMessages = map[Channel]map[string]func() Message{
 	DeviceChannel: {
 		TypeHello:                      func() Message { return new(DeviceHelloMsg) },
 		TypeWelcome:                    func() Message { return new(DeviceWelcomeMsg) },
+		TypeDeviceCopied:               func() Message { return new(DeviceCopiedMsg) },
 		TypePresenceSleeping:           func() Message { return new(PresenceSleepingMsg) },
 		TypePresenceAwake:              func() Message { return new(PresenceAwakeMsg) },
 		TypePresenceOwner:              func() Message { return new(PresenceOwnerMsg) },
@@ -243,7 +245,10 @@ func (m *ErrorMsg) Err() *Error {
 type DeviceHelloMsg struct {
 	Envelope
 	// InstanceID is a new ULID per daemon/runner process start (stream.md §5.1).
-	InstanceID   string            `json:"instanceId"`
+	InstanceID string `json:"instanceId"`
+	// BootID is the same for every process of one running system; empty when the device cannot
+	// tell (stream.md §4.1, D-403).
+	BootID       string            `json:"bootId,omitempty"`
 	Role         DeviceKind        `json:"role"`
 	AppVersion   string            `json:"appVersion"`
 	OS           OS                `json:"os"`
@@ -252,8 +257,9 @@ type DeviceHelloMsg struct {
 	Paths        PathProfile       `json:"paths"`
 	PathMode     *PathMode         `json:"pathMode"`
 	Capabilities []Capability      `json:"capabilities"`
-	Held         []HeldLease       `json:"held"`
-	Heads        SeqMap            `json:"heads"`
+	// Held lists the leases this process holds; a grant named here counts as acked (modes.md §5.4).
+	Held  []HeldLease `json:"held"`
+	Heads SeqMap      `json:"heads"`
 	// Setup is sent by machines only (laptops leave it empty).
 	Setup SetupState `json:"setup,omitempty"`
 }
@@ -277,6 +283,18 @@ type DeviceWelcomeMsg struct {
 	LaptopPaths   *PathProfile `json:"laptopPaths"`
 	// Owner is nil from an older router: the device keeps what it holds (auth.md §4.5).
 	Owner *OwnerProof `json:"owner,omitempty"`
+}
+
+// DeviceCopiedMsg answers DeviceHelloMsg in place of a welcome, before close 4403: another computer
+// is connected with this identity and keeps it (stream.md §5, modes.md §2, D-403). A machine
+// exchanges EnrollmentCode for an identity of its own; a laptop gets none (nil) and stops.
+type DeviceCopiedMsg struct {
+	Header
+	ReplyTo string `json:"replyTo"`
+	// DeviceName is the name of the device whose identity this is.
+	DeviceName     string  `json:"deviceName"`
+	EnrollmentCode *string `json:"enrollmentCode"`
+	ExpiresAt      *int64  `json:"expiresAt"`
 }
 
 // PresenceSleepingMsg announces sleep, shutdown or a user pause.
@@ -663,6 +681,7 @@ func (*AckMsg) MsgType() string                        { return TypeAck }
 func (*ErrorMsg) MsgType() string                      { return TypeError }
 func (*DeviceHelloMsg) MsgType() string                { return TypeHello }
 func (*DeviceWelcomeMsg) MsgType() string              { return TypeWelcome }
+func (*DeviceCopiedMsg) MsgType() string               { return TypeDeviceCopied }
 func (*PresenceSleepingMsg) MsgType() string           { return TypePresenceSleeping }
 func (*PresenceAwakeMsg) MsgType() string              { return TypePresenceAwake }
 func (*PresenceOwnerMsg) MsgType() string              { return TypePresenceOwner }

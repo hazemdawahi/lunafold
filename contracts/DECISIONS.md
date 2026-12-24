@@ -2630,6 +2630,142 @@ deleted the setup in storage and on every machine.
   refuses the commit (`blob_missing`, D-352); the same pass then uploads it again. **Deviation:** D-352 (a check before
   each commit of a pass). Source: state.md §2.2, §7.4, §13.6; app/internal/agentstate/upload.go `commitStored`.
 
+## 44. One machine at a time, and git on two machines (2026-12-21)
+
+Inputs: tests that showed each fault on the code before this section (two devices with a real repository and git 2.54,
+the hub under a test clock, the device with the stand-in agent), git's pages (git-pack-refs, git-check-ref-format,
+gitrepository-layout on git-scm.com), random(4) on man7.org, and docs/research/claude-state.md §3.3. Three promises:
+two machines that commit on one branch both keep their commits; a session never runs on two machines at once; what an
+agent did before a move is not lost. Merging two branches is not part of this.
+
+- **D-400 A branch that loses a conflict is kept as a branch.** The git authority (D-77) still wins as a whole, since
+  one side's branch beside the other side's index would show the other's commit as changes to undo. But no branch is
+  replaced before its commit is on `<branch>-from-<device>-<first 8 digits of the commit>`, a detached `HEAD` on
+  `detached-from-...` (state.md §12.3). Both sides do it: the authority for the stored value it replaces, another device
+  for its own. Every ref travels as its own file: one that git only packed away is no delete, and a new commit that
+  stands in `packed-refs` alone gets its file back first. So the base check sees every move of a branch, and
+  `packed-refs` needs no authority. A commit made while the forced replacement waits for git's lock is kept too, and the
+  replacement itself holds git's lock on the ref. The commit in the name makes a repeat, and both sides, write the same
+  file. The router names the authority in the conflict (`authorityDeviceId`), so the authority replaces exactly the
+  version it kept (`base: {version}` instead of `any`). Four more rules keep the whole of a side together. An index goes
+  with what is checked out: when only one device moved `HEAD` or its branch, that device's index wins, whoever the
+  authority is; when both had no index in common, that of the one whose `HEAD` or branch stays. A merge, cherry-pick or
+  revert that waits for its commit goes with its index. A branch that a rebase here holds does not move here, since git
+  never moves such a branch and an abort sets it back: the other commit goes beside it. Every entry of a losing stash is
+  kept, not only the newest. And no device deletes an object that another one needs: what git deleted goes up last,
+  after the pack that replaces it, and an object of another device that git here pruned is fetched again. Why: the
+  authority's `any` replaced a branch that another machine had committed, and the commit was on no ref anywhere, with no
+  warning; a loser's commit went to `refs/lunafold/conflicts/`, which `git branch` never lists, and its second one to no
+  ref at all; after a commit on one machine, the next commit of another one that had staged something took it out again,
+  and after a merge that one machine had begun, the other's next commit counted the branch as merged without its files;
+  after the same rename on both, one's branch stood beside the other's index; and a `git gc` that the lid cut off left
+  the other machine without its history. Cost: a branch that the owner did not make, also when its commit is an ancestor
+  of the winning one, since nothing here reads a commit's parents; he deletes it by hand. A merge that loses has to be
+  started again, and what was only staged there staged again. The router keeps the entry of a branch that git packed, 41
+  bytes each. An object that git prunes on one machine stays there until the machine that wrote it prunes it too. A
+  stored commit with the device's own id counts as its own only when git's log of the branch does not say otherwise,
+  since a copied computer, or one put back from a backup, has that id too. The same log says when the authority's branch
+  already went on from the stored commit (both sides use one remote): then nothing is kept. An authority or a router
+  from before this rule replaces as before. **Deviation:** D-77, for branches. Tags and the stash stay where D-77 puts
+  them, on both sides now; `refs/remotes/**` is no longer kept, because the next fetch writes it again. **Rejected:**
+  reading both `packed-refs` files line by line at a conflict, since one side's branch can hide behind the other's file
+  with no conflict at all; keeping an object that another device deleted, since a deleted repository would come back in
+  part. Source: git-pack-refs ("when a ref is missing" from `refs`, "it is looked up in this file");
+  git-check-ref-format; git-update-ref ("Logging updates": each line has the old and the new value of the ref);
+  git-prune ("prunes all unreachable objects"); git-rebase (`--abort`); state.md §4.2, §12;
+  app/internal/sync/gitkeep.go, git.go, diff.go, upload.go, apply.go, localfs.go; router/src/control/files/commit.ts.
+- **D-401 The next machine waits until the old one stopped, or its time ran out.** A lease that the router ends before
+  its `expiresAt` without its holder's release leaves `mayStillRun`: no other process is granted the session before that
+  time (modes.md §5.6). It holds for a revoke or drain deadline, a removed device and a `hello` from another system. The
+  old holder's late release ends the wait. Why: the router gave a session on 30 s after "now", and at once after a
+  removal, while a holder that heard nothing stops by its own clock, 45 s after its last renew and up to 12 s more for
+  its agent: two agents worked for almost half a minute, or as long as the removed one's reply took. Cost: a move away
+  from a machine that does not answer takes up to 60 s from its last renew; so does the next grant after a removal, a
+  power cut or a recovery. A machine that answers hands over as fast as before. Source: modes.md §5.5, §5.6; config.md
+  §9; router/src/control/sessions/sessions.ts `expire`, `evaluate`, `returnToTerminal`, device.ts `onLeaseRequest`.
+- **D-402 A release says that the agent is gone.** Every `lease.release` waits for the end of the session's agent, as
+  D-185 asked for a sleep: a move, a drain, a stop of the server or the daemon, and a lease the device fenced itself
+  (handoff.md §2.1 R6). On one device a new grant waits for the agent of the old one, and a terminal's prompt for the
+  daemon's. The agent is gone once its whole process group is: the adapter ends first, and the `claude` it started
+  works on. A grant that arrives while the computer already announced its sleep starts none and goes back with the
+  continuation it was granted. At the self-fence a wrapped terminal's reply is interrupted, as at a loss. Why: those
+  releases went out while the agent was still stopping, up to 12 s, and the next holder, or a second agent on the same
+  machine, started beside it. Cost: such a release comes up to 12 s later when an agent does not stop by itself, and
+  none comes when the budget ends first: then the lease runs out. Source: handoff.md §2.1, §2.2 A1, A3; agents.md
+  §2.3; config.md §3 `lease_lost`; app/internal/runtime/engine/handoff.go `doRelease`, `doReleaseFenced`, handlers.go
+  `onGranted`, loss.go `stopAgents`, `terminalLoss`; app/internal/agents/claude/spawn.go `Wait`.
+- **D-403 Two computers never share one identity.** `hello.bootId` names the running system. The same one means that
+  the earlier process is gone. Another one, while the first computer is connected and gives a sign of life within
+  `duplicateCheckMs`, means that two computers use one device token, such as a server made from another one's disk.
+  The first keeps everything. A server gets an enrollment code in `device.copied` and enrolls as a new device by
+  itself; a laptop stops and says so. An ordinary enrollment code moves the machine device to the computer that uses
+  it, so its exchange closes the older connection: that one's sign of life would make the new server a copy. Without a
+  sign of life the newcomer is served, and the old leases wait as in D-401. Why: each `hello` closed the other's
+  connection and took its running reply, so two copies ran one task in turns for ever. Cost: a computer that starts
+  again within 15 s of its last sign of life waits those seconds; the first server's name can stay with the copy when
+  the first was offline; whoever holds a server's token can get one more identity from it, seen as `security_event`
+  and in the list of devices; the new server runs no session until the router places sessions on several servers. A
+  device without `bootId` is handled as before. **Rejected:** the machine id, since a copied disk keeps it; the
+  hardware's serial number and the cloud's instance id, since they tell a copy from a moved disk no better: only the
+  sign of life does. Source: random(4) (`boot_id` "was generated once"); modes.md §2; auth.md §3; machine.md §1.4;
+  router/src/control/ws.ts `deviceHello`, routes-misc.ts `enroll`; app/internal/runtime/runner/tokens.go.
+- **D-404 No agent starts on a lease the router has not confirmed.** A device starts an agent only after an `ok` renew
+  of that epoch, at most `leaseRenewIntervalMs` old (modes.md §5.2 item 10). A grant that `hello.held` names counts as
+  acked, and a device answers a grant it does not take with an error (§5.4). Why: an ack that was lost with the
+  connection made the router give the session on after 10 s while the first device ran it; and with one second without
+  a network the device dropped the grant, confirmed it when it came again, and nobody held the lease for a minute.
+  What the router says a lease has left counts from when the device asked, since a late answer moved the fence past
+  the lease's end. Cost: one renew before the start, which the device sends anyway, and one after each reconnect.
+  **Rejected:** a wait in the router for every grant without an ack: it would delay each move to a machine that has
+  just gone by up to a minute. Source: modes.md §5.2, §5.4; app/internal/runtime/leases/manager.go `Confirm`,
+  engine/handlers.go `onGranted`; router/src/control/sessions/device.ts `onHello`, `onRefused`.
+- **D-405 A new session runs under its newest lease, or not at all.** A `session.create` that comes again carries a newer
+  epoch: the device takes it for the attempt that still runs, or for the session it already made. Before the agent and
+  before the prompt it looks at that lease (D-404), and with none it starts nothing. When the lease goes back while the
+  agent starts, its end is no failure of the request, which goes on to the next machine. Why: an install can take
+  minutes, and the first message's epoch was used at its end: the router refused every state of that session, or the
+  prompt ran on two machines after the owner had picked another one. Cost: none. Source: stream.md §5 `session.create`;
+  handoff.md §12; app/internal/runtime/engine/create.go.
+- **D-406 A device that is stopped for good stops its sessions first.** A refused token, a removed device, the third
+  `4409` or `device.copied` loses every lease at once; the lease clock and the file sync end only after the last agent
+  (modes.md §5.5). Why: the connection's end stopped the lease clock and left the agent process running, and a reply that
+  the agent had gone on with by itself after a move was not even cancelled: a removed computer worked on without a limit.
+  Cost: up to 12 s more until the program ends. Source: stream.md §4.3; app/internal/runtime/node/run.go `Run`,
+  engine/loss.go `StopForGood`.
+- **D-407 After a lost lease the agent's late files are told from a person's by time.** `Syncer.OnLeaseLost` gets
+  `until`, the time the agent was gone (state.md §8.2). What changed after the last acknowledged renew and up to then
+  becomes conflict copies, once the router answers; until then the folder stays as it is. Later edits go up and later
+  deletes stay. A file that was moved is told by its change time, since a move keeps the time it was written. A
+  repository is judged as one: when the person's git wrote in it afterwards, his commits stand on the run's, so none of
+  that is taken back. A lease that ran no turn since that renew reports nothing. Folders are judged the same way: one
+  that the run moved is back at its old place, one that it put in the place of a known one counts as that one, and what
+  a person moved afterwards is an ordinary move (D-382). No move there is named while the loss waits. Why: a computer
+  that was offline for hours turned every hand edit of that time into a conflict copy and brought deleted files back;
+  and the agent's last files vanished from the folder at the cut. The next holder works at the old place of a folder, so
+  the project has to be there: named as moved, it would go with the run's copy, and the folder with the next holder's
+  work would be a new project. Cost: a file that both changed goes up as the person's; what a left-over program writes
+  is ordinary; nothing below the session's folder goes up while the agent stops, up to 12 s; a folder that the lost run
+  renamed is there twice until the owner deletes the copy, and a repository in it is a second project. **Deviation:**
+  D-102 "A loss reported twice copies each edit once": the second report now ends the first. **Rejected:** bounding only
+  the second report: with one report the hand edits after the cut were still taken for the agent's when they touched its
+  files. Source: state.md §8.2; app/internal/sync/leaselost.go, moved.go `dropFormer`, scan.go `leftAlone`;
+  app/internal/runtime/engine/loss.go `tellLoss`.
+- **D-408 A lost lease of a terminal session reaches the file sync.** The space and the folder come from the session's
+  registration, the end from its turn (modes.md §5.5). Why: only sessions that the daemon runs were reported, so what a
+  terminal's Claude wrote after its lease was lost went up over the next holder's files as ordinary edits. Cost: a turn
+  that goes on in an unwrapped terminal is cut off at `acpCancelWaitMs`; what it writes later is ordinary. Source: modes.md
+  §5.5; app/internal/runtime/engine/loss.go `terminalLoss`, hooks.go.
+- **D-409 Half a compaction is never stored.** A transcript is stored, branched and sent as events only up to a
+  compaction that has its boundary and not yet its summary, whoever uploads it (state.md §15.4). A later `assistant`
+  record ends it too. Why: only a release's flush stopped there; the background pass a second later stored the rest, and
+  the next agent started with an empty context and no error. An upload request and the same computer's next start did the
+  same. Cost: the records after an open boundary reach the router one pass later; a compaction that never ends is dropped
+  without a conflict branch or a warning, since nothing of the conversation is in it. The `assistant` rule is there because
+  187 of 208 boundaries seen were followed by another record than the summary: a form that Lunafold does not know must
+  delay an upload, never stop it. **Rejected:** checking in each caller, since the next one would forget it. Source:
+  docs/research/claude-state.md §3.3; state.md §15.4; app/internal/agentstate/transcript.go `updateMirror`, api.go
+  `flushMirror`, `prepare`, materialize.go `materializeSession`, `localAhead`.
+
 ## 50. Agent profiles: every agent the same way (2026-12-21)
 
 Inputs: the pages named in `contracts/agent-profiles/*.json`, read on 2026-12-21; the published packages of the four

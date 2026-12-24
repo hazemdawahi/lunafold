@@ -157,12 +157,12 @@ COULD = only if time remains. Every item names the section that defines it; test
 - MUST commits with bases, conflict handling and conflict copies (state.md §4, §8); change feed and `feed_expired`
   recovery (state.md §6); atomic local writes (temp file + rename).
 - MUST mass-delete guard handling, local restore unless `confirmed` (state.md §9); lock checks (state.md §11).
-- MUST `.git` rules: objects before refs, refs deferred until their objects arrive, `not_git_authority`, conflict refs
-  under `refs/lunafold/conflicts/` (state.md §12, D-77); `Syncer` seam (architecture.md §5.3) incl. `Flush`,
+- MUST `.git` rules: objects before refs, refs deferred until their objects arrive, the git authority, a losing branch
+  kept as a branch beside it (state.md §12, D-77, D-400); `Syncer` seam (architecture.md §5.3) incl. `Flush`,
   `WaitApplied`, `Pause`/`Resume`, `Rescan`, `Apply`, `OnLeaseLost`, built by `contract.NewSyncer(SyncDeps)`.
 - MUST safe local writes: no follow of symlinked parents (`openat2`/`O_NOFOLLOW`), temp file + rename, `unsafe_path`
   (state.md §5.4); re-check size, mtime and inode before replacing a file, re-commit deleted-but-changed files (state.md
-  §8.1); edits after an involuntary lease loss become conflict copies (state.md §8.2).
+  §8.1); what a lost run wrote after its lease becomes conflict copies, what a person changed does not (state.md §8.2).
 - MUST tree identity: infer deletes only for paths seen under the current identity and never before the initial
   materialization (state.md §9); the windowed guard client side (state.md §9, D-85).
 - MUST `movedFrom` for the folders that were renamed or moved on the disk, all in one commit (state.md §4.1, D-382).

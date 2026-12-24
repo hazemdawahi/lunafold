@@ -62,6 +62,12 @@ export interface SessionRec {
   holderReported: boolean;
   holderState: "idle" | "running" | "awaiting_permission" | null;
   holderInstanceId: string | null;
+  /**
+   * modes.md §5.6 (D-401): the holder of a lease that ended without its word may still run the session until then, so it
+   * is granted to no other process before `until`. `bootId` is the system it ran on (`hello.bootId`). Absent in records
+   * written before it existed (none).
+   */
+  mayStillRun?: { deviceId: string; instanceId: string | null; bootId: string | null; epoch: number; until: number } | null;
   pendingContinuation: Continuation | null;
   resumeFrom: ResumeFrom | null;
   registeredByDeviceId: string | null;

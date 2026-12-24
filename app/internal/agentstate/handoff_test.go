@@ -211,3 +211,62 @@ func TestFlushNeverSplitsACompaction(t *testing.T) {
 		t.Fatalf("events = %v", keys)
 	}
 }
+
+// lostAnswer is a storage whose next commit is applied and whose answer is lost.
+type lostAnswer struct {
+	contract.Storage
+	lose bool
+}
+
+func (l *lostAnswer) Commit(ctx context.Context, ns string, req contract.CommitRequest) (contract.CommitResult, error) {
+	res, err := l.Storage.Commit(ctx, ns, req)
+	if l.lose && err == nil {
+		l.lose = false
+		return contract.CommitResult{}, contract.NewError(contract.CodeUnavailable, "the answer was lost")
+	}
+	return res, err
+}
+
+// The router took this device's upload and the device does not know it: the power went before the pass saved
+// that, or the answer never came. The next agent goes on from the device's own copy, which has more than what
+// is stored, and nothing of it lands in a conflict branch (handoff.md §2.2 A3).
+func TestGoesOnFromItsOwnCopyWhenTheAnswerWasLost(t *testing.T) {
+	for _, how := range []string{"the power went", "the agent died"} {
+		t.Run(how, func(t *testing.T) {
+			ctx := context.Background()
+			w := newWorld()
+			st := &lostAnswer{Storage: w.storage.As(laptopID, "MacBook")}
+			lap := w.device(t, contract.DeviceLaptop, laptopID, "MacBook", "dev/app", func(d *contract.AgentDeps) { d.Storage = st })
+			w.storage.SetSessionLease(sid, 1, laptopID, "", "")
+			lap.leases.Grant(sid, 1)
+			first := prompt(t, "u1", lap.space, 1, "long task") + reply(t, "a1", "msg_1", lap.space, 2, text("an hour of work"))
+			lap.writeTranscript(t, first)
+			lap.run(t)
+			second := reply(t, "a2", "msg_2", lap.space, 3, text("step two"))
+			lap.appendTranscript(t, second)
+			st.lose = true
+			if err := lap.s.RunOnce(ctx); err == nil {
+				t.Fatal("the answer was not lost")
+			}
+			third := reply(t, "a3", "msg_3", lap.space, 4, text("step three"))
+			lap.appendTranscript(t, third)
+
+			epoch := int64(1)
+			if how == "the power went" {
+				lap.restart(t)
+				epoch = 2
+				w.storage.SetSessionLease(sid, epoch, laptopID, laptopID, "")
+				lap.leases.Grant(sid, epoch)
+				lap.s.OnHead(ns, w.storage.Head(ns))
+			}
+			if err := lap.s.PrepareSession(ctx, sid, epoch, contract.ResumeFrom{}, true); err != nil {
+				t.Fatal(err)
+			}
+			if got := lap.readTranscript(t); got != first+second+third {
+				t.Errorf("the next agent starts from %d of %d bytes", len(got), len(first+second+third))
+			}
+			lap.wantNoBranch(t)
+			lap.wantStored(t, "prepared", first+second+third)
+		})
+	}
+}

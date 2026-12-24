@@ -338,11 +338,14 @@ func (h *harness) grant(sid string, epoch int64, opts ...func(*contract.LeaseGra
 	return m
 }
 
-// ready grants sid and waits until the session reported idle.
+// ready grants sid and waits until the session reported idle under that epoch.
 func (h *harness) ready(sid string, epoch int64, opts ...func(*contract.LeaseGrantedMsg)) {
 	h.t.Helper()
 	h.grant(sid, epoch, opts...)
-	h.waitState(sid, contract.HolderIdle)
+	h.waitFor("session.state idle under the new epoch", func([]contract.Message) bool {
+		s := h.states(sid)
+		return len(s) > 0 && s[len(s)-1].State == contract.HolderIdle && s[len(s)-1].Epoch == epoch
+	})
 }
 
 func (h *harness) prompt(sid string, epoch int64, promptID, text string) (*wsclient.Deferred, error) {

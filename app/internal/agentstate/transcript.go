@@ -44,73 +44,80 @@ func completePrefix(b []byte) []byte {
 	return b[:i+1]
 }
 
-// updateMirror brings the mirror of sessionID up to the local transcript at localPath (only its
-// first limit bytes when limit > 0). It reports whether the mirror changed and whether it was
-// rewritten (not a pure append).
-func (s *Sync) updateMirror(sessionID, localPath string, limit int64) (changed, rewritten bool, err error) {
+// takeable is what a device takes of b, the next bytes of a transcript: its complete lines, up to an
+// open compaction (state.md §15.4). open reports one.
+func takeable(b []byte) (lines []byte, open bool) {
+	lines = completePrefix(b)
+	if off := openCompaction(lines); off >= 0 {
+		return lines[:off], true
+	}
+	return lines, false
+}
+
+// updateMirror brings the mirror of sessionID up to the local transcript at localPath, without an
+// open compaction at its end: open reports one. Everything that is stored, branched or sent as
+// events comes from the mirror, so none of them holds half a compaction (D-409).
+func (s *Sync) updateMirror(sessionID, localPath string) (open bool, err error) {
 	r := s.session(sessionID)
 	t := &r.Transcript
 	f, err := s.devOpen(localPath)
 	if err != nil {
-		return false, false, err
+		return false, err
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return false, false, err
+		return false, err
 	}
 	size := st.Size()
-	if limit > 0 && limit < size {
-		size = limit
-	}
 	mirror := s.mirrorPath(sessionID)
 	if ms, err := os.Stat(mirror); t.LocalPath == localPath && err == nil && ms.Size() == t.LogicalSize && size >= t.LocalSize {
 		if h, err := tailHash(f, t.LocalSize); err == nil && h == t.LocalTailHash {
 			if size == t.LocalSize {
-				return false, false, nil
+				return false, nil
 			}
 			buf := make([]byte, size-t.LocalSize)
 			if _, err := f.ReadAt(buf, t.LocalSize); err != nil && !errors.Is(err, io.EOF) {
-				return false, false, err
+				return false, err
 			}
-			fresh := completePrefix(buf)
+			fresh, open := takeable(buf)
 			if len(fresh) == 0 {
-				return false, false, nil
+				return open, nil
 			}
 			logical, err := s.tok.TokenizeFile(transcriptLP(sessionID), fresh)
 			if err != nil {
-				return false, false, err
+				return false, err
 			}
 			if err := s.appendMirror(sessionID, logical); err != nil {
-				return false, false, err
+				return false, err
 			}
 			t.LocalSize += int64(len(fresh))
 			if t.LocalTailHash, err = tailHash(f, t.LocalSize); err != nil {
-				return false, false, err
+				return false, err
 			}
-			return true, false, nil
+			return open, nil
 		}
 	}
 	data := make([]byte, size)
 	if _, err := io.ReadFull(io.NewSectionReader(f, 0, size), data); err != nil {
-		return false, false, err
+		return false, err
 	}
-	data = completePrefix(data)
+	data, open = takeable(data)
 	logical, err := s.tok.TokenizeFile(transcriptLP(sessionID), data)
 	if err != nil {
-		return false, false, err
+		return false, err
 	}
 	if t.LocalPath == localPath && t.LogicalSize == int64(len(logical)) && t.LocalSize == int64(len(data)) {
 		if old, err := os.ReadFile(mirror); err == nil && bytes.Equal(old, logical) {
 			t.LocalTailHash = bytesTailHash(data)
-			return false, false, nil
+			return open, nil
 		}
 	}
 	if err := s.setMirror(sessionID, logical); err != nil {
-		return false, false, err
+		return false, err
 	}
 	t.LocalPath, t.LocalSize, t.LocalTailHash = localPath, int64(len(data)), bytesTailHash(data)
-	return true, true, nil
+	return open, nil
 }
 
 func transcriptLP(sessionID string) string { return "sessions/" + sessionID + "/transcript.jsonl" }
@@ -172,30 +179,33 @@ func (s *Sync) mirrorContent(sessionID string) *content {
 	return c
 }
 
-// openCompaction returns the offset of a compact_boundary record among the last lines of a
-// logical transcript that has no isCompactSummary record after it (-1 when none, CR-8).
-func openCompaction(logical []byte) int64 {
-	end := len(logical)
-	for lines := 0; end > 0 && lines < 256; lines++ {
-		start := bytes.LastIndexByte(logical[:end-1], '\n') + 1
-		line := logical[start:end]
+// openCompaction is where an open compaction begins in complete lines of a transcript, or -1
+// (state.md §15.4): a compact_boundary with neither a summary nor an assistant record after it. The
+// lines before it do not end in one either: of two open ones in a row, it is the first.
+func openCompaction(lines []byte) int {
+	open := -1
+	if !bytes.Contains(lines, []byte(`"compact_boundary"`)) {
+		return open // as nearly always: no line is parsed
+	}
+	for end := len(lines); end > 0; {
+		start := bytes.LastIndexByte(lines[:end-1], '\n') + 1
+		var rec struct {
+			Type    string `json:"type"`
+			Subtype string `json:"subtype"`
+			Summary bool   `json:"isCompactSummary"`
+		}
+		_ = json.Unmarshal(lines[start:end], &rec) // a line that is no record ends nothing
 		switch {
-		case bytes.Contains(line, []byte(`"isCompactSummary":true`)):
-			return -1
-		case bytes.Contains(line, []byte(`"compact_boundary"`)):
-			var rec struct {
-				Type    string `json:"type"`
-				Subtype string `json:"subtype"`
-			}
-			if json.Unmarshal(line, &rec) == nil && rec.Type == "system" && rec.Subtype == "compact_boundary" {
-				return int64(start)
-			}
+		case rec.Summary, rec.Type == "assistant":
+			return open
+		case rec.Type == "system" && rec.Subtype == "compact_boundary":
+			open = start
 		}
 		end = start
 	}
-	return -1
+	return open
 }
 
-// compactionWait is how long a flush waits for the summary after an open compaction (handoff.md
-// §2.1 R4: "waits up to 5 s").
+// compactionWait is how long a flush waits for the end of an open compaction (handoff.md §2.1 R4:
+// "waits up to 5 s").
 const compactionWait = 5 * time.Second

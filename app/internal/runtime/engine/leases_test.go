@@ -18,9 +18,9 @@ type lostSyncer struct {
 	lost []fakes.LeaseLostCall
 }
 
-func (s *lostSyncer) OnLeaseLost(spaceID, cwd string, lastAck time.Time) {
+func (s *lostSyncer) OnLeaseLost(spaceID, cwd string, lastAck, until time.Time) {
 	s.mu.Lock()
-	s.lost = append(s.lost, fakes.LeaseLostCall{SpaceID: spaceID, Cwd: cwd, LastAck: lastAck})
+	s.lost = append(s.lost, fakes.LeaseLostCall{SpaceID: spaceID, Cwd: cwd, LastAck: lastAck, Until: until})
 	s.mu.Unlock()
 }
 
@@ -28,6 +28,25 @@ func (s *lostSyncer) calls() []fakes.LeaseLostCall {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]fakes.LeaseLostCall(nil), s.lost...)
+}
+
+// expect waits for n calls and fails when there are more, or when one names another folder or no last ack.
+func (s *lostSyncer) expect(t *testing.T, n int) []fakes.LeaseLostCall {
+	t.Helper()
+	for deadline := time.Now().Add(waitMax); len(s.calls()) < n && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	settle()
+	calls := s.calls()
+	if len(calls) != n {
+		t.Fatalf("OnLeaseLost calls %+v, want %d", calls, n)
+	}
+	for _, c := range calls {
+		if c.SpaceID != spaceID || c.Cwd != "proj" || c.LastAck.IsZero() {
+			t.Fatalf("OnLeaseLost calls %+v, want space %s, cwd proj and a last ack", calls, spaceID)
+		}
+	}
+	return calls
 }
 
 func withLostSyncer(ls **lostSyncer) func(*Deps) {
@@ -53,10 +72,9 @@ func TestLeaseLostStopsSession(t *testing.T) {
 	if h.received(0, "session/cancel") != 1 {
 		t.Fatal("turn not cancelled")
 	}
-	if calls := ls.calls(); len(calls) != 1 || calls[0].SpaceID != spaceID || calls[0].Cwd != "proj" || calls[0].LastAck.IsZero() {
-		t.Fatalf("OnLeaseLost calls %+v", calls)
+	if calls := ls.expect(t, 2); !calls[0].Until.IsZero() || !calls[1].Until.Equal(h.clk.Now()) {
+		t.Fatalf("OnLeaseLost calls %+v, want one while the agent may write and one with its end", calls)
 	}
-	settle()
 	if len(h.releases(sidA)) != 0 {
 		t.Fatal("released a lost lease")
 	}
@@ -80,6 +98,10 @@ func TestReplacedLosesEveryLeaseAtOnce(t *testing.T) {
 	h.ready(sidA, 2)
 	h.mustPrompt(sidA, 2, "prm_1", "fake:sleep 600000")
 	h.ready(sidB, 7)
+	h.waitFor("sidB's lease confirmed", func([]contract.Message) bool { return h.leases.Confirm(context.Background(), sidB, 7) })
+	h.clk.Advance(time.Second)
+	h.mustPrompt(sidB, 7, "prm_2", "fake:echo done")
+	h.waitEvent(sidB, contract.EventTurnEnded, nil)
 	h.e.OnDisconnect()
 	h.e.OnReplaced()
 	h.waitGone(sidA)
@@ -92,10 +114,8 @@ func TestReplacedLosesEveryLeaseAtOnce(t *testing.T) {
 	if h.received(0, "session/cancel") != 1 {
 		t.Fatal("turn not cancelled")
 	}
-	if calls := ls.calls(); len(calls) != 2 || calls[0].SpaceID != spaceID || calls[1].SpaceID != spaceID {
-		t.Fatalf("OnLeaseLost calls %+v", calls)
-	}
-	settle()
+	// sidA's running reply twice, sidB's last reply, over since the last acknowledged renew, once.
+	ls.expect(t, 3)
 	if len(h.releases(sidA))+len(h.releases(sidB)) != 0 {
 		t.Fatal("released a lease another instance ended")
 	}
@@ -129,6 +149,7 @@ func TestALossReachesTheSyncerBeforeSlowWatchers(t *testing.T) {
 			}
 			h := newHarness(t, withLostSyncer(&ls), slow)
 			h.ready(sidA, 2)
+			h.mustPrompt(sidA, 2, "prm_1", "fake:sleep 600000")
 			wantEntered := func(kind contract.LeaseChangeKind) {
 				t.Helper()
 				select {

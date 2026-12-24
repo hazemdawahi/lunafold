@@ -633,6 +633,44 @@ func TestRateLimitedWaitsRetryAfter(t *testing.T) {
 	}
 }
 
+// Two computers with one identity (modes.md §2, D-403): the router first lets the newer one wait, then tells it that
+// it is a copy. The client keeps the wait, then stops with the code a server enrolls with; a laptop gets none.
+func TestACopyWaitsThenStops(t *testing.T) {
+	code, exp := "lfe_FAKE-copy", int64(1_800_000_000_000)
+	for _, c := range []contract.DeviceCopiedMsg{{DeviceName: "build-box", EnrollmentCode: &code, ExpiresAt: &exp}, {DeviceName: "MacBook"}} {
+		fr := newFakeRouter(t)
+		fr.welcome = func(contract.DeviceHelloMsg) *contract.DeviceWelcomeMsg { return nil }
+		cl := New(testConfig(fr))
+		_, done := start(t, cl)
+		rc := fr.accept(t)
+		wait := int64(400)
+		rc.send(t, &contract.ErrorMsg{ReplyTo: rc.hello.ID, Code: contract.CodeUnavailable, Message: "another computer uses this identity", Retryable: true, RetryAfterMs: &wait}, "")
+		closedAt := time.Now()
+		_ = rc.ws.Close(contract.CloseRateLimited, "unavailable")
+		rc = fr.accept(t)
+		if d := time.Since(closedAt); d < 350*time.Millisecond {
+			t.Fatalf("said hello again after %v, want >= retryAfterMs", d)
+		}
+		c.ReplyTo = rc.hello.ID
+		rc.send(t, &c, "")
+		_ = rc.ws.Close(contract.CloseForbidden, "copied")
+		select {
+		case err := <-done:
+			var se *StopError
+			if !errors.As(err, &se) || se.Reason != StopDuplicateInstance || se.Copied == nil || se.Copied.DeviceName != c.DeviceName ||
+				(se.Copied.EnrollmentCode == nil) != (c.EnrollmentCode == nil) || c.EnrollmentCode != nil && *se.Copied.EnrollmentCode != code {
+				t.Fatalf("stopped with %v", err)
+			}
+			if st := cl.Status(); st.Stopped != StopDuplicateInstance || st.LastError == nil || st.LastError.Code != "duplicate_instance" {
+				t.Fatalf("status %+v", st)
+			}
+			done <- nil
+		case <-time.After(5 * time.Second):
+			t.Fatal("a copy did not stop")
+		}
+	}
+}
+
 func TestUpgradeFailures(t *testing.T) {
 	for status, want := range map[int32]StopReason{401: StopUnauthorized, 403: StopForbidden, 400: StopUnsupportedVersion, 426: StopUnsupportedVersion} {
 		fr := newFakeRouter(t)

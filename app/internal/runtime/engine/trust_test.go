@@ -229,6 +229,29 @@ func TestAFileThatComesWhileAnIdleSessionResumes(t *testing.T) {
 	h.ready(sidA, 8, func(m *contract.LeaseGrantedMsg) { m.Trust = grantOf(hookPre, serverGit) })
 }
 
+// The agent that loaded such a file may not end by itself: it is killed, and a session goes back only when it is gone (D-402).
+func TestAnAgentWithAnUntrustedFileThatDoesNotStop(t *testing.T) {
+	t.Run("a new session", func(t *testing.T) {
+		h := newHarness(t, onMachine)
+		slowStopper(h, -1, false)
+		comesLater(h, hookPre, serverGit)
+		h.mustAck(h.createWith("req_l2", grantOf(hookPre)))
+		h.waitFor("the refusal", func([]contract.Message) bool { return len(h.createFailures()) == 1 })
+		h.advanceUntil("SIGKILL", time.Second, time.Minute, func() bool { return killed(h.proc(0)) })
+	})
+	t.Run("an idle session", func(t *testing.T) {
+		h := newHarness(t, onMachine)
+		slowStopper(h, -1, false)
+		early := h.earlyReleases()
+		comesLater(h, hookPre, serverGit)
+		h.grant(sidA, 7, func(m *contract.LeaseGrantedMsg) { m.Trust = grantOf(hookPre) })
+		h.advanceUntil("the release", time.Second, time.Minute, func() bool { return len(testrouter.OfType[*contract.LeaseReleaseMsg](h.r)) == 1 })
+		if early.Load() != 0 || h.spawns() != 1 {
+			t.Fatalf("%d releases while the agent ran, %d agents", early.Load(), h.spawns())
+		}
+	})
+}
+
 // A router older than session.trust_needed acks it unread and would grant a merely released session again at once: the
 // holder stops the session there with an error.
 func TestTrustNeededWithAnOlderRouterStopsTheSession(t *testing.T) {

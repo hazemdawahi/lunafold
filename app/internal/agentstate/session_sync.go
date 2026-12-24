@@ -88,8 +88,8 @@ func (s *Sync) awaitsPreparation(sid string, epoch int64) bool {
 
 // uploadSession commits the session's changed files under epoch: the transcript always, the rest
 // of the resume set when scope is set, the lazy set with scopeFull (at most lazyBudget bytes when
-// lazyBudget > 0). flush mirrors the transcript without splitting a compaction (handoff.md R4).
-// A stale_epoch refusal sends the files to a conflict branch and re-materializes.
+// lazyBudget > 0). flush waits for the end of an open compaction (handoff.md R4). A stale_epoch
+// refusal sends the files to a conflict branch and re-materializes.
 func (s *Sync) uploadSession(ctx context.Context, sid string, epoch int64, scope string, lazyBudget int64,
 	flush bool) error {
 	files, err := s.adapter.StateMap(ctx, sid)
@@ -109,7 +109,7 @@ func (s *Sync) uploadSession(ctx context.Context, sid string, epoch int64, scope
 			if flush {
 				err = s.flushMirror(ctx, sid, f.DevicePath)
 			} else {
-				_, _, err = s.updateMirror(sid, f.DevicePath, 0)
+				_, err = s.updateMirror(sid, f.DevicePath)
 			}
 			if err != nil {
 				return err
@@ -311,7 +311,7 @@ func (s *Sync) branchLocalChanges(ctx context.Context, sid, transcript string) e
 		return nil
 	}
 	r := s.session(sid)
-	if _, _, err := s.updateMirror(sid, transcript, 0); err != nil {
+	if _, err := s.updateMirror(sid, transcript); err != nil {
 		return err
 	}
 	cid := contract.ContentID(r.Transcript.Chunks)

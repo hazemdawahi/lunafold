@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=29de516794" defer></script>
+  <script src="/docs/docs.js?v=708e14a97a" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -121,7 +121,8 @@ run anything.</li>
 <li>On a server: <code class="docs-wrap">docker exec lunafold-machine lunafold runner health</code>.</li>
 </ul>
 <p>Tell the person each failed check and its <code>fix</code>. <code>idle</code> doesn&#39;t prove that everything synced: ask them to check the
-file in the web app. On the early version, pass on its rules, such as committing on one machine at a time.</p>
+file in the web app. On the early version, pass on its rules, such as deleting a folder only while no other machine
+changes files in it.</p>
 <h2 id="ask-first">Ask first <a class="docs-anchor" href="#ask-first" aria-label="Link to this heading">#</a></h2>
 <p>Every other command changes something. <a href="/docs/cli">Commands</a> lists them, and <a href="/docs/early-version">Try the early version</a> has
 the ones that work only today. Explain it, and run it once the person agrees. Leave these to the person:

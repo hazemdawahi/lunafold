@@ -110,6 +110,7 @@ var registry = map[string]func() any{
 	"stream/AckMsg":                        ctor[AckMsg](),
 	"stream/ErrorMsg":                      ctor[ErrorMsg](),
 	"stream/DeviceHelloMsg":                ctor[DeviceHelloMsg](),
+	"stream/DeviceCopiedMsg":               ctor[DeviceCopiedMsg](),
 	"stream/DeviceWelcomeMsg":              ctor[DeviceWelcomeMsg](),
 	"stream/PresenceSleepingMsg":           ctor[PresenceSleepingMsg](),
 	"stream/PresenceAwakeMsg":              ctor[PresenceAwakeMsg](),

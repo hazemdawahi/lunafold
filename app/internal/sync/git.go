@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -63,28 +65,30 @@ func (e *engine) gitUnlocked(g string) {
 	}
 }
 
-// gitLoser is the non-authority side of a .git conflict (state.md §12.3): a ref's own value is
-// committed under refs/lunafold/conflicts/<deviceName>/<UTC>/<refname> with conflictOf (warning
-// conflict_branch); other files are kept in .git/lunafold-conflicts/<UTC>/ (never synced). Then the
-// remote version replaces the local one.
+// gitLoser has the stored version of a path inside .git take the place of this device's (state.md
+// §12.3). The commit of a ref or a detached HEAD is kept on a ref of its own (keepOwn; again right
+// before the replacement, since it may move once more until then: beforeGit), and so are the older
+// entries of the stash. Any other file is put aside in .git/lunafold-conflicts/<UTC>/ (never synced),
+// with an index also what git was in the middle of.
 func (e *engine) gitLoser(ctx context.Context, c change) {
-	g, inner, _ := gitDirOf(c.path)
-	at := e.s.id.now().UTC()
-	ts := at.Format("20060102T150405Z")
-	if c.op == contract.OpPut && c.kind == contract.EntryFile {
+	_, inner, _ := gitDirOf(c.path)
+	if c.op == contract.OpPut && c.kind == contract.EntryFile && inner != "packed-refs" {
 		data, err := e.fs.readFile(c.name, 64<<20)
 		switch {
 		case err != nil:
-			e.log.Warn("reading a losing .git file", "path", c.path, "err", err)
-		case strings.HasPrefix(inner, "refs/"):
-			e.conflictRef(g, inner, ts, c.path, data, at)
-		case inner == "packed-refs":
-			e.conflictPackedRefs(ctx, g, ts, c.path, data, at)
+		case strings.HasPrefix(inner, "refs/"), isHead(inner) && isObjectID(strings.TrimSpace(string(data))):
+			err = e.keepOwn(c.path)
 		default:
-			keep := joinPath(g, "lunafold-conflicts/"+ts+"/"+inner)
-			if _, err := e.fs.writeFile(e.localPath(keep), false, 0, func(w ioWriter) error { _, err := w.Write(data); return err }, nil); err != nil {
-				e.log.Warn("keeping a losing .git file", "path", keep, "err", err)
+			_, err = e.fs.writeFile(e.localPath(e.aside(c.path)), false, 0, func(w ioWriter) error { _, err := w.Write(data); return err }, nil)
+			if isIndex(inner) {
+				_, more := e.endOperation(ctx, c, nil)
+				err = errors.Join(err, more)
+			} else if inner == stashLog {
+				err = errors.Join(err, e.keepStashes(ctx, c.path, true))
 			}
+		}
+		if err != nil {
+			e.log.Warn("keeping a losing .git file", "path", c.path, "err", err)
 		}
 	}
 	if r := e.recs[c.path]; r != nil {
@@ -93,46 +97,6 @@ func (e *engine) gitLoser(ctx context.Context, c change) {
 		e.setRec(c.path, &cp)
 	}
 	e.refetch[c.path] = true
-}
-
-// conflictRef writes the losing ref value under refs/lunafold/conflicts/…; the scan commits it with
-// conflictOf.
-func (e *engine) conflictRef(g, refname, ts, orig string, value []byte, at time.Time) {
-	p := joinPath(g, "refs/lunafold/conflicts/"+refComponent(e.deviceName())+"/"+ts+"/"+refname)
-	if _, err := e.fs.writeFile(e.localPath(p), false, 0, func(w ioWriter) error { _, err := w.Write(value); return err }, nil); err != nil {
-		e.log.Warn("writing a conflict ref", "path", p, "err", err)
-		return
-	}
-	if e.meta.ConflictOf == nil {
-		e.meta.ConflictOf = map[string]contract.ConflictOf{}
-	}
-	e.meta.ConflictOf[p] = contract.ConflictOf{Path: orig, DeviceName: e.deviceName(), At: at.UnixMilli()}
-	e.metaDirty = true
-	e.markDirty(p)
-	e.warn(contract.WarnConflictBranch, p, "a diverged git ref was kept as a conflict branch",
-		map[string]any{"path": orig, "conflictRef": strings.TrimPrefix(p, g+"/")})
-}
-
-// conflictPackedRefs keeps each packed ref whose value differs from the remote packed-refs.
-func (e *engine) conflictPackedRefs(ctx context.Context, g, ts, orig string, local []byte, at time.Time) {
-	remote := map[string]string{}
-	if en, err := e.indexEntry(ctx, orig); err == nil && en != nil && en.Kind == contract.EntryFile {
-		var buf bytes.Buffer
-		if err := e.writeChunks(ctx, &buf, en.Chunks); err == nil {
-			remote = parsePackedRefs(buf.Bytes())
-		}
-	}
-	mine := parsePackedRefs(local)
-	names := make([]string, 0, len(mine))
-	for n := range mine {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	for _, n := range names {
-		if remote[n] != mine[n] {
-			e.conflictRef(g, n, ts, orig, []byte(mine[n]+"\n"), at)
-		}
-	}
 }
 
 // parsePackedRefs maps ref names to object ids (peeled lines skipped).
@@ -263,20 +227,57 @@ func (e *engine) gitHasObjects(g string, ids []string) bool {
 	return true
 }
 
+// pruned are the loose objects a scan misses although another device wrote them and no pack here has
+// them, with the folders above them. git deleted them here because nothing here names them: the
+// branch that does may still be on its way, since objects travel first (state.md §12.2). They are
+// fetched again; deleted everywhere, they would leave that branch broken on every device.
+func (e *engine) pruned(out *scanOut) map[string]bool {
+	kept := map[string]bool{}
+	if !e.s.id.known() {
+		return kept // nothing is sent yet, and who this device is not known
+	}
+	packs := map[string][][]byte{}
+	for p, r := range e.recs {
+		if !r.observed() || out.items[p] != nil || r.Writer == e.deviceID() || !gitObject(p) || !out.covers(p) {
+			continue
+		}
+		g, inner, _ := gitDirOf(p)
+		id, err := hex.DecodeString(strings.ReplaceAll(strings.TrimPrefix(inner, "objects/"), "/", ""))
+		if err != nil {
+			continue // a pack
+		}
+		if _, ok := packs[g]; !ok {
+			packs[g] = e.packIndexes(g)
+		}
+		if slices.ContainsFunc(packs[g], func(idx []byte) bool { return packHas(idx, id) }) {
+			continue
+		}
+		if st, err := e.lstatPath(joinPath(g, "HEAD")); err != nil || st.Kind != kindFile {
+			continue // the whole repository is gone
+		}
+		for a := p; a != g && !kept[a]; a = parentOf(a) {
+			kept[a] = true
+		}
+	}
+	return kept
+}
+
+// dirNames are the names in folder p of this disk; none when it cannot be read.
+func (e *engine) dirNames(p string) []string {
+	fd, err := e.fs.openDir(e.localPath(p), false)
+	if err != nil {
+		return nil
+	}
+	defer unix.Close(fd)
+	names, _ := readDirNames(fd)
+	return names
+}
+
 // packIndexes reads g's pack .idx files.
 func (e *engine) packIndexes(g string) [][]byte {
 	dir := joinPath(g, "objects/pack")
-	fd, err := e.fs.openDir(e.localPath(dir), false)
-	if err != nil {
-		return nil
-	}
-	names, err := readDirNames(fd)
-	unix.Close(fd)
-	if err != nil {
-		return nil
-	}
 	var out [][]byte
-	for _, n := range names {
+	for _, n := range e.dirNames(dir) {
 		if strings.HasSuffix(n, ".idx") {
 			if b, err := e.fs.readFile(e.localPath(joinPath(dir, n)), 1<<30); err == nil {
 				out = append(out, b)

@@ -253,7 +253,8 @@ func TestVerifyGitObjectRacesMakeNoConflictCopies(t *testing.T) {
 }
 
 // Edits inside .git after an involuntary lease loss follow the .git rules (state.md §8.2, §12.3):
-// a ref's value becomes a conflict branch, not a conflict copy; new objects commit normally.
+// a branch's commit is kept on a branch beside it, not as a conflict copy; new objects commit
+// normally.
 func TestVerifyLeaseLostGitEditsUseConflictBranches(t *testing.T) {
 	c := newCluster(t)
 	a := c.device("Alpha", contract.DeviceLaptop)
@@ -271,7 +272,7 @@ func TestVerifyLeaseLostGitEditsUseConflictBranches(t *testing.T) {
 	w := objectID("stale alpha work")
 	a.writeObject(w)
 	a.write(".git/refs/heads/main", w+"\n")
-	a.s.OnLeaseLost(testNS, "", lastAck)
+	a.s.OnLeaseLost(testNS, "", lastAck, time.Now())
 	a.flush()
 	a.flush()
 	noConflictNamesInGit(t, c, a)
@@ -279,14 +280,8 @@ func TestVerifyLeaseLostGitEditsUseConflictBranches(t *testing.T) {
 		t.Fatalf("remote main %q, want the new holder's", got)
 	}
 	a.mustRead(".git/refs/heads/main", y+"\n")
-	var branch string
-	for _, p := range c.remotePaths(".git/refs/lunafold/conflicts/Alpha/") {
-		if strings.HasSuffix(p, "/refs/heads/main") {
-			branch = p
-		}
-	}
-	if branch == "" || c.remoteContent(branch) != w+"\n" {
-		t.Fatalf("no conflict branch for the stale ref: %v", c.remotePaths(".git/refs/"))
+	if branch := ".git/refs/heads/main-from-Alpha-" + w[:8]; c.remoteContent(branch) != w+"\n" {
+		t.Fatalf("no branch for the stale commit: %v", c.remotePaths(".git/refs/"))
 	}
 	c.mustEntry(objectPath(w)) // the stale commits stay reachable
 	if ws := a.warnings(contract.WarnLeaseLostEdits); len(ws) != 1 {

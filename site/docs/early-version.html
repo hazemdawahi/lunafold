@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=29de516794" defer></script>
+  <script src="/docs/docs.js?v=708e14a97a" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -138,10 +138,10 @@ Drive. For a server, replace <code>--machine none</code> with <code class="docs-
 <li>What Claude runs in the background ends soon after its reply. A command with a log file and <code>&amp;</code> at its end goes on.</li>
 <li>On your server, ask Claude to install what the project needs, such as <code>node_modules/</code>. It can&#39;t install system packages.</li>
 <li>Did an older build set up your server? Its next update loses files that aren&#39;t in the web app yet: look there first.</li>
-<li>Commit on one machine at a time. Delete a folder only while no other machine changes files in it.</li>
+<li>Two machines committed on one branch? Both stay. Commit your files, then merge a branch like <code>main-from-MacBook-1a2b3c4d</code>.</li>
+<li>Delete a folder only while no other machine changes files in it.</li>
 <li>Check a file in the web app before you rely on it: <code>lunafold status</code> can say <code>idle</code> while files still move.</li>
 <li>If Lunafold can&#39;t read a subfolder, its scans fail while status still says <code>idle</code>. Move that subfolder out.</li>
-<li>After a network cut of over 45 seconds in a session, hand edits become conflict copies and deleted files come back.</li>
 </ul>
 <h2 id="repair-or-remove">Repair or remove <a class="docs-anchor" href="#repair-or-remove" aria-label="Link to this heading">#</a></h2>
 <ul>

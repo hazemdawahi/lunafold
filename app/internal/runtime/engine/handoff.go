@@ -36,7 +36,7 @@ func (s *session) acquire(from contract.ResumeFrom, cont *contract.Continuation)
 		s.mu.Lock()
 		epoch, acquiring := s.epoch, s.phase == phaseAcquiring
 		s.mu.Unlock()
-		if ctx.Err() != nil || !acquiring {
+		if ctx.Err() != nil || !acquiring || contract.IsCode(err, contract.CodeNotLeaseHolder) {
 			return // released, lost or fenced meanwhile
 		}
 		e.log.Warn("acquire failed", "sessionId", s.id, "code", string(contract.CodeOf(err)))
@@ -62,8 +62,13 @@ func (s *session) acquire(from contract.ResumeFrom, cont *contract.Continuation)
 		fail(err)
 		return
 	}
-	// One local writer (CR-5): a wrapped terminal with the session open ends its child first.
+	// One local writer (CR-5): a wrapped terminal with the session open ends its child first, and an agent
+	// that an earlier epoch left stopping here is gone before the session's files are touched (D-402).
 	e.wrappers.stopChildren(s.id, "kind_switch", nil)
+	if e.session(s.id) != s {
+		return // a newer grant took over
+	}
+	e.stopAgents(e.agentsOf(s.id, nil))
 	s.mu.Lock()
 	epoch, last := s.epoch, s.lastHolder
 	s.mu.Unlock()
@@ -296,14 +301,12 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 			if ap != nil {
 				_ = ap.acp.Cancel(s.id)
 			}
-			s.waitTurn(t, inputs, e.d.Timing.AcpCancelWait)
+			s.waitTurn(t, inputs, ap, e.d.Timing.AcpCancelWait)
 			ctx, cancel := withDeadline(flushDeadline)
 			_ = e.emit(ctx, s.id, epoch, e.event(contract.TurnEndEventKey(t.id), &contract.TurnEndedData{TurnID: t.id, StopReason: contract.TurnEndHandoff}))
 			cancel()
 		}
-		if ap != nil {
-			s.stopAgent(ap)
-		}
+		e.stopAgents(e.agentsOf(s.id, s)) // also one that is just being started, or stopped
 		s.mu.Lock()
 		if s.agent == ap {
 			s.agent = nil
@@ -408,23 +411,21 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 		}
 		cont.PendingPaths = pendingPathsOf(pending)
 	}
-	// R6: send until acked or the budget ends. In a release for sleep only once R2 and R3 ended: a
-	// release sent while the agent still runs lets the next holder start beside it. A budget shorter
-	// than the agent's whole stop (logind's 4.5 s) ends that stop at the flush deadline with SIGKILL:
-	// the computer sleeps when the budget ends, and a sleep would freeze the agent mid-stop, to run
-	// on after the wake beside the next holder. When the budget still ends first, nothing is sent and
-	// the router's sleep deadline ends the lease (handoff.md §2.1, D-185).
-	if budget > 0 && base.Reason == contract.ContinuationSleep {
-		if ap != nil && budget < e.agentStopMax() && !e.waitUntil(stopDone, flushDeadline) {
-			e.log.Warn("the computer sleeps before the agent's stop can end; killing it now", "sessionId", s.id)
+	// R6: send until acked or the budget ends, whatever the release is for only once R2 and R3 ended: a
+	// release sent while the agent still runs lets the next holder start beside it (D-185, D-402). A budget
+	// shorter than the agent's whole stop (logind's 4.5 s) ends that stop at the flush deadline with
+	// SIGKILL: a computer that sleeps when the budget ends would freeze the agent mid-stop, to run on after
+	// the wake beside the next holder. When the budget still ends first, nothing is sent and the lease runs
+	// out at the router (handoff.md §2.1).
+	if budget > 0 && budget < e.agentStopMax() && !e.waitUntil(stopDone, flushDeadline) {
+		e.log.Warn("the release budget ends before the agent's stop can; killing it now", "sessionId", s.id)
+		for _, ap := range e.agentsOf(s.id, s) {
 			ap.stopping.Store(true)
 			_ = ap.proc.Kill()
 		}
-		if !e.waitUntil(stopDone, start.Add(budget)) {
-			e.log.Warn("the agent was still stopping when the release budget ended; no lease.release sent", "sessionId", s.id)
-		} else {
-			e.sendRelease(s.id, epoch, cont, rf, start, budget)
-		}
+	}
+	if budget > 0 && !e.waitUntil(stopDone, start.Add(budget)) {
+		e.log.Warn("the agent was still stopping when the release budget ended; no lease.release sent", "sessionId", s.id)
 	} else {
 		e.sendRelease(s.id, epoch, cont, rf, start, budget)
 	}
@@ -490,12 +491,17 @@ func (e *Engine) agentApplied() int64 {
 
 // sendRelease is R6: lease.release, resent until acked; with a budget it gives up at its end
 // (the lease then expires and the next holder starts from what was committed). It returns nil
-// once the router acked the release.
+// once the router acked the release. A release says that no agent of the session runs here any more
+// (D-402): none goes out while one does, and the lease expires.
 func (e *Engine) sendRelease(sid string, epoch int64, cont contract.Continuation, rf contract.ResumeFrom, start time.Time, budget time.Duration) error {
 	ctx := context.WithoutCancel(e.runCtx())
 	var end time.Time
 	if budget > 0 {
 		end = start.Add(budget)
+	}
+	if !e.agentsGone(sid, nil, end) {
+		e.log.Warn("the session's agent still runs; no lease.release sent", "sessionId", sid)
+		return contract.NewError(contract.CodeInvalidState, "the agent still runs")
 	}
 	for {
 		cctx, cancel := e.withDeadline(ctx, end)
@@ -507,7 +513,7 @@ func (e *Engine) sendRelease(sid string, epoch int64, cont contract.Continuation
 			}
 			return nil
 		}
-		if !contract.IsCode(err, contract.CodeUnavailable) && !contract.IsCode(err, contract.CodeInternal) && !asContractError(err).Retryable {
+		if !sendAgain(err) {
 			e.log.Warn("release refused", "sessionId", sid, "code", string(contract.CodeOf(err)))
 			return err
 		}
@@ -519,6 +525,11 @@ func (e *Engine) sendRelease(sid string, epoch int64, cont contract.Continuation
 			return err
 		}
 	}
+}
+
+// sendAgain reports whether the router may take a message that failed with err when it comes again.
+func sendAgain(err error) bool {
+	return contract.IsCode(err, contract.CodeUnavailable) || contract.IsCode(err, contract.CodeInternal) || asContractError(err).Retryable
 }
 
 // callRelease sends lease.release; an ack whose result is missing, null or {} is a normal
@@ -538,12 +549,18 @@ func (e *Engine) callRelease(ctx context.Context, m *contract.LeaseReleaseMsg) (
 // ---- loss, fencing ----
 
 // stopDriving reacts to a lost or self-fenced lease (modes.md §5.5): cancel the turn, answer open
-// inputs cancelled, stop the agent. A fenced session stays known until welcome decides.
+// inputs cancelled, stop the agent; it waits for none of it. A fenced session stays known until the
+// welcome decides: its lease is released, or lost, which ends the session.
 func (s *session) stopDriving(fenced bool) {
 	s.mu.Lock()
-	if s.phase == phaseDone || s.phase == phaseFenced || s.phase == phaseReleasing {
+	switch {
+	case s.phase == phaseDone, s.phase == phaseReleasing, s.phase == phaseFenced && fenced:
 		// A running release ends by itself: its lease.release is refused and it finishes.
 		s.mu.Unlock()
+		return
+	case s.phase == phaseFenced:
+		s.mu.Unlock()
+		s.finish()
 		return
 	}
 	t, ap := s.turn, s.agent
@@ -569,15 +586,22 @@ func (s *session) stopDriving(fenced bool) {
 	s.mu.Unlock()
 	s.takesWork()
 	if ap != nil {
-		_ = ap.acp.Cancel(s.id)
-		go s.stopAgent(ap)
+		ap.cancelling.Lock()
 	}
-	if !fenced {
-		s.finish()
-	}
+	go func() {
+		if ap != nil {
+			_ = ap.acp.Cancel(s.id) // before finish ends the turn's context, which would cancel it once more
+			ap.cancelling.Unlock()
+		}
+		if !fenced {
+			s.finish()
+		}
+		s.e.stopAgents(s.e.agentsOf(s.id, s))
+	}()
 }
 
-// releaseFenced releases a self-fenced lease still listed in welcome (IM-10).
+// releaseFenced releases a self-fenced lease still listed in welcome (IM-10), once the agent that the
+// fence stops is gone (D-402).
 func (s *session) releaseFenced() {
 	s.relOnce.Do(s.doReleaseFenced)
 	<-s.done
@@ -593,7 +617,18 @@ func (s *session) doReleaseFenced() {
 	if c != nil {
 		cont = *c
 	}
-	s.e.sendRelease(s.id, epoch, cont, s.e.appliedFrom(s.spaceID), s.e.now(), 0)
+	rf := s.e.appliedFrom(s.spaceID)
+	if s.e.agentsGone(s.id, nil, time.Time{}) && s.e.d.Agent != nil {
+		// What the agent said since the last answer of the router goes up first: the next holder gets the
+		// session the moment the release is there, and refuses it from this device then.
+		flush, err := s.e.d.Agent.FlushSession(context.WithoutCancel(s.e.runCtx()), s.id, epoch)
+		if err != nil {
+			s.e.log.Warn("session flush failed", "sessionId", s.id, "code", string(contract.CodeOf(err)))
+		} else if flush.AgentSeq > 0 {
+			rf.AgentSeq, rf.Transcript = flush.AgentSeq, flush.Transcript
+		}
+	}
+	s.e.sendRelease(s.id, epoch, cont, rf, s.e.now(), 0)
 	s.e.d.Leases.Released(s.id, epoch)
 	s.finish()
 }
@@ -608,9 +643,11 @@ func (e *Engine) appliedFrom(spaceID string) contract.ResumeFrom {
 }
 
 // releaseBare releases a lease this device holds without a running session (unknown after a
-// restart, TUI leases).
+// restart, TUI leases, a session.create whose agent is not there yet or just starts).
 func (e *Engine) releaseBare(l contract.Lease, cont contract.Continuation, spaceID string, budget time.Duration) {
 	start := e.now()
+	e.d.Leases.MarkRevoking(l.SessionID, l.Epoch) // the end of a new session's agent is no failure (createFailed)
+	e.stopAgents(e.agentsOf(l.SessionID, nil))
 	if e.d.Agent != nil {
 		var flushEnd time.Time
 		if budget > 0 {
@@ -694,12 +731,15 @@ func (e *Engine) ReleaseSpaces(spaceIDs []string, reason contract.ContinuationRe
 
 // releaseAll releases every held lease in parallel (sleep, shutdown, drain).
 func (e *Engine) releaseAll(reason contract.ContinuationReason, budget time.Duration) {
+	e.createMu.Lock() // a create that finds its session now moves the lease to it: it is listed once, with its agent
 	e.mu.Lock()
 	sessions := make([]*session, 0, len(e.sessions))
 	for _, s := range e.sessions {
 		sessions = append(sessions, s)
 	}
 	e.mu.Unlock()
+	leases := e.d.Leases.Status()
+	e.createMu.Unlock()
 	var wg sync.WaitGroup
 	held := map[string]bool{}
 	for _, s := range sessions {
@@ -711,7 +751,7 @@ func (e *Engine) releaseAll(reason contract.ContinuationReason, budget time.Dura
 		}(s)
 	}
 	me := e.deviceID()
-	for _, h := range e.d.Leases.HeldForHello() {
+	for _, h := range leases {
 		if held[h.SessionID] {
 			continue
 		}

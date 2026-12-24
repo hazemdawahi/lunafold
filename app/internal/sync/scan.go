@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 	gosync "sync"
@@ -40,6 +41,8 @@ type scanOut struct {
 	left     map[string]bool   // places that another folder has now, which the router has to hear of (replaced)
 	unclear  map[string]bool   // places where one end of a move may be missing
 	torn     []string          // those of them that wait for the next scan (scan)
+	alone    []string          // folders the scan leaves alone (lostRoots)
+	peek     bool              // of a scan after which nothing is sent: no record goes to what is there (diff)
 	rootSeen bool
 	rootLen  int
 }
@@ -53,8 +56,12 @@ func newScanOut(full bool) *scanOut {
 // covers reports whether the scan saw p's state: it looked at p's parent directory, walked a tree
 // above p, or found a directory above p missing from its listed parent, which takes its whole
 // recorded subtree with it, as a full scan sees it (dir_not_empty and a restore otherwise). An empty
-// root listing is left to the full scan, which pauses a suddenly empty root (state.md §9).
+// root listing is left to the full scan, which pauses a suddenly empty root (state.md §9). A folder
+// left alone, and one above it, is covered by no scan.
 func (o *scanOut) covers(p string) bool {
+	if o.leftAlone(p) {
+		return false
+	}
 	if o.full || o.dirs[parentOf(p)] {
 		return true
 	}
@@ -71,6 +78,11 @@ func (o *scanOut) covers(p string) bool {
 	}
 }
 
+// leftAlone reports whether p is in, or above, a folder that the scan leaves alone.
+func (o *scanOut) leftAlone(p string) bool {
+	return underAny(p, o.alone) || slices.ContainsFunc(o.alone, func(l string) bool { return isUnder(l, p) })
+}
+
 // excludedAt reports whether p or one of its ancestors was excluded by the rules in this scan.
 func (o *scanOut) excludedAt(p string) bool {
 	for q := p; q != ""; q = parentOf(q) {
@@ -84,7 +96,8 @@ func (o *scanOut) excludedAt(p string) bool {
 // scan looks at the whole tree (full) or at the directories of the given local paths. When a folder that moved may hold
 // a project, or one end of a move may be missing, it looks at the whole tree until two looks agree and every file read
 // is the one seen: folders that moved together are named together (state.md §4.1), and they can move on at any moment.
-// Moves that two looks agreed on before, in a round that failed, are not looked for again.
+// Moves that two looks agreed on before, in a round that failed, are not looked for again. One from or to a place in, or
+// above, a folder that is left alone waits: whether a lost run made it, and it is undone, shows later (handleLosses).
 func (e *engine) scan(ctx context.Context, full bool, dirty []string) (*scanOut, error) {
 	var dirs []string
 	if !full {
@@ -120,12 +133,18 @@ func (e *engine) scan(ctx context.Context, full bool, dirty []string) (*scanOut,
 			e.notify([]string{e.localPath(p)}, false)
 		}
 	}
+	for p, from := range out.moved {
+		if e.lossAt(p) || e.lossAt(from.path) {
+			out.torn = append(out.torn, p, from.path)
+		}
+	}
 	return out, nil
 }
 
 // look walks the whole tree (full) or lists dirs, without reading files.
 func (e *engine) look(full bool, dirs []string) (*scanOut, error) {
 	out := newScanOut(full)
+	out.alone = e.lostRoots()
 	if full {
 		e.refreshRules()
 		e.clearWarn(contract.WarnInvalidName, "")
@@ -200,6 +219,9 @@ type dirEntry struct {
 // descend everywhere; others descend only into directories the records do not know yet, or know as
 // another one.
 func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *scanOut) error {
+	if underAny(dir, out.alone) {
+		return nil
+	}
 	fd, err := e.fs.openDir(dirName, false)
 	if err != nil {
 		var up *unsafePathError

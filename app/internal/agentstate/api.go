@@ -14,11 +14,8 @@ import (
 
 // The handoff entry points (handoff.md §2.1 R4–R5, §2.2 A2–A3) and the on-demand calls.
 
-// compactionPoll is how often a flush re-reads the transcript while it waits for a compaction summary.
+// compactionPoll is how often a flush re-reads the transcript while it waits for the end of a compaction.
 const compactionPoll = 250 * time.Millisecond
-
-// compactionWindow is how much of the transcript tail a flush searches for an open compaction.
-const compactionWindow = 16 << 20
 
 // readyFiles is ready for the calls that need no leases or events (config and shared classes).
 func (s *Sync) readyFiles() error {
@@ -175,21 +172,13 @@ func (s *Sync) FlushSession(ctx context.Context, sessionID string, epoch int64) 
 	return res, nil
 }
 
-// flushMirror brings the mirror to the transcript's last complete line without splitting a
-// compaction: after a compact_boundary without its summary it waits up to compactionWait, then
-// mirrors only the prefix before the boundary (CR-8).
+// flushMirror is updateMirror for a flush: it waits up to compactionWait for the end of an open
+// compaction, so that the next holder can go on from the shortened conversation (CR-8).
 func (s *Sync) flushMirror(ctx context.Context, sid, localPath string) error {
 	deadline := s.clock.Now().Add(compactionWait)
 	for {
-		if _, _, err := s.updateMirror(sid, localPath, 0); err != nil {
-			return err
-		}
-		off, err := s.openCompactionAt(localPath, s.session(sid).Transcript.LocalSize)
-		if err != nil || off < 0 {
-			return err
-		}
-		if !s.clock.Now().Before(deadline) {
-			_, _, err := s.updateMirror(sid, localPath, off)
+		open, err := s.updateMirror(sid, localPath)
+		if err != nil || !open || !s.clock.Now().Before(deadline) {
 			return err
 		}
 		t := s.clock.NewTimer(compactionPoll)
@@ -200,25 +189,6 @@ func (s *Sync) flushMirror(ctx context.Context, sid, localPath string) error {
 		case <-t.C():
 		}
 	}
-}
-
-// openCompactionAt is the device offset of an open compaction in the first size bytes of path, or -1.
-func (s *Sync) openCompactionAt(path string, size int64) (int64, error) {
-	f, err := s.devOpen(path)
-	if err != nil {
-		return -1, contract.Errorf(contract.CodeInternal, "transcript: %v", err)
-	}
-	defer f.Close()
-	start := max(size-compactionWindow, 0)
-	buf := make([]byte, size-start)
-	if _, err := f.ReadAt(buf, start); err != nil && !errors.Is(err, io.EOF) {
-		return -1, contract.Errorf(contract.CodeInternal, "transcript: %v", err)
-	}
-	off := openCompaction(buf)
-	if off < 0 {
-		return -1, nil
-	}
-	return start + off, nil
 }
 
 // PrepareSession is A2–A3 of handoff.md §2.2 for the agent namespace.
@@ -261,7 +231,7 @@ func (s *Sync) prepare(ctx context.Context, sid string, epoch int64, lastHolder 
 	r.Fenced = false
 	e, stored := s.remote[transcriptLP(sid)]
 	if local := s.localTranscript(ctx, sid); local != "" && (!stored || s.placedHere(local)) {
-		if _, _, err := s.updateMirror(sid, local, 0); err != nil {
+		if _, err := s.updateMirror(sid, local); err != nil {
 			return err
 		}
 		extends, err := s.extendsStored(sid, e, stored, lastHolder)
@@ -269,6 +239,9 @@ func (s *Sync) prepare(ctx context.Context, sid string, epoch int64, lastHolder 
 			return err
 		}
 		if extends {
+			if err := s.dropOpenCompaction(sid, local); err != nil {
+				return err
+			}
 			if err := s.uploadSession(ctx, sid, epoch, scopeResume, 0, false); err != nil {
 				return err
 			}
@@ -291,14 +264,37 @@ func (s *Sync) prepare(ctx context.Context, sid string, epoch int64, lastHolder 
 	return s.emitEvents(ctx, sid, epoch)
 }
 
-// extendsStored: nothing is stored, or this device was the last holder, the stored transcript is
-// the version it last uploaded and the mirror is that content plus more complete lines (A3).
+// dropOpenCompaction cuts an open compaction off this device's own copy: the agent that starts from
+// it next would find an empty conversation (state.md §15.4).
+func (s *Sync) dropOpenCompaction(sid, local string) error {
+	data, err := s.devReadFile(local)
+	if err != nil {
+		return contract.Errorf(contract.CodeInternal, "transcript: %v", err)
+	}
+	lines, open := takeable(data)
+	if !open {
+		return nil
+	}
+	if open, pids := s.openLocally(sid); open {
+		return openErr(sid, pids)
+	}
+	if err := s.devWrite(local, lines, false); err != nil {
+		return contract.Errorf(contract.CodeInternal, "transcript: %v", err)
+	}
+	return nil
+}
+
+// extendsStored: nothing is stored, or this device was the last holder, the stored transcript is one
+// it uploaded and the mirror is that content plus more complete lines (A3). It may not know the
+// version of its last upload: the power went, or the answer was lost, before that was saved.
 func (s *Sync) extendsStored(sid string, e contract.Entry, stored, lastHolder bool) (bool, error) {
 	if !stored {
 		return true, nil
 	}
 	t := s.session(sid).Transcript
-	if !lastHolder || t.RemoteVersion != e.Version || t.LogicalSize < e.Size {
+	w, ok := s.deps.Router.Welcome()
+	own := t.RemoteVersion == e.Version || ok && e.DeviceID == w.DeviceID
+	if !lastHolder || !own || t.LogicalSize < e.Size {
 		return false, nil
 	}
 	f, err := os.Open(s.mirrorPath(sid))

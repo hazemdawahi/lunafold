@@ -1186,10 +1186,13 @@ func TestLeasesHeldAtACrashMakeTheNextProcessTheLastHolder(t *testing.T) {
 }
 
 // A process that stalled through its renews confirms its lease before it commits as the holder
-// (modes.md §5.6): a recent ok renew is enough, an old one is renewed now, ok:false loses it.
+// (modes.md §5.6): a recent answer of the router is enough, here the reply to lease.request, an old one
+// is renewed now, ok:false loses it.
 func TestConfirmRenewsWhenTheLastAckIsOld(t *testing.T) {
 	r := newRig(t, "")
-	r.m.Grant(lease("s1", 1))
+	reply := lease("s1", 1)
+	reply.Status = contract.LeaseActive
+	r.m.Grant(reply)
 	var gone sync.Mutex
 	routerHasIt := true
 	r.router.SetRespond(func(msg contract.Message) (any, error) {

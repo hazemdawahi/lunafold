@@ -48,14 +48,22 @@ func (t *tokens) resolve(ctx context.Context) error {
 		return nil
 	}
 	if t.env.EnrollCode != "" {
-		return t.enrollLocked(ctx)
+		return t.enrollLocked(ctx, t.env.EnrollCode)
 	}
 	return fmt.Errorf("runner: no device token: set %s or %s", EnvMachineToken, EnvEnrollCode)
 }
 
-func (t *tokens) enrollLocked(ctx context.Context) error {
+// enrollAs exchanges the code of device.copied for the token of a new device, which replaces the kept one,
+// another server's (D-403).
+func (t *tokens) enrollAs(ctx context.Context, code string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.enrollLocked(ctx, code)
+}
+
+func (t *tokens) enrollLocked(ctx context.Context, code string) error {
 	t.enrolled = true
-	tok, err := t.enroll(ctx, t.env.EnrollCode)
+	tok, err := t.enroll(ctx, code)
 	if err != nil {
 		return fmt.Errorf("runner: enrollment failed: %w", err)
 	}
@@ -92,7 +100,7 @@ func (t *tokens) onUnauthorized(ctx context.Context) bool {
 	}
 	if t.env.EnrollCode != "" && !t.enrolled {
 		t.log.Warn("device token rejected; trying the enrollment code")
-		return t.enrollLocked(ctx) == nil
+		return t.enrollLocked(ctx, t.env.EnrollCode) == nil
 	}
 	return false
 }

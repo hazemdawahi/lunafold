@@ -121,9 +121,24 @@ type Engine struct {
 	d   Deps
 	log *slog.Logger
 
-	mu        sync.Mutex
-	sessions  map[string]*session
-	creating  map[string]bool // session.create request ids being created
+	// createMu orders the lease a repeated session.create brings with what the attempt that still runs
+	// does to it (create.go), and what a create or a grant (onGranted) records with the list of what a
+	// release of everything releases (releaseAll).
+	createMu sync.Mutex
+
+	mu       sync.Mutex
+	sessions map[string]*session
+	creating map[string]bool // session.create request ids being created
+	// agents are the agent processes that run: one counts until it has ended, also while it is being
+	// stopped (D-402).
+	agents map[*agentProc]struct{}
+	// stopped: the router will not serve this device again (StopForGood); no agent starts any more.
+	stopped bool
+	// terminals are the sessions whose lease a terminal has here; lossTold is the epoch of each session's
+	// last lost lease, which the file sync hears of once; reports are the ends of losses still to be told.
+	terminals map[string]*terminal
+	lossTold  map[string]int64
+	reports   sync.WaitGroup
 	ctx       context.Context
 	awake     bool
 	draining  bool
@@ -140,7 +155,6 @@ type Engine struct {
 	lastStat  time.Time
 	sentWarn  string // warningsKey of the last device.status sent
 	regSent   map[string]string
-	tuiTurns  map[string]bool
 	tuiClosed map[string]int64      // the epoch whose terminal lease terminalClosed gave back last, by session
 	hookIns   map[string]*hookInput // terminal permission prompts relayed to viewers
 
@@ -167,24 +181,14 @@ func New(d Deps) *Engine {
 		d.Settings = func() contract.Settings { return contract.Settings{} }
 	}
 	e := &Engine{d: d, log: d.Logger, sessions: map[string]*session{}, creating: map[string]bool{}, ctx: context.Background(), awake: true,
+		agents: map[*agentProc]struct{}{}, terminals: map[string]*terminal{}, lossTold: map[string]int64{},
 		answered: map[string]bool{}, startedAt: d.Clock.Now(), kickReg: make(chan struct{}, 1), kickStat: make(chan struct{}, 1),
-		kickOwn: make(chan struct{}, 1), regSent: map[string]string{}, tuiTurns: map[string]bool{}, tuiClosed: map[string]int64{}, hookIns: map[string]*hookInput{}}
+		kickOwn: make(chan struct{}, 1), regSent: map[string]string{}, tuiClosed: map[string]int64{}, hookIns: map[string]*hookInput{}}
 	e.wrappers = newWrappers(e)
 	e.register()
 	d.Leases.Watch(e.onLeaseChange)
 	d.Leases.OnLoss(e.onLeaseLoss)
 	return e
-}
-
-// onLeaseLoss queues the conflict copies of a self-fence or an involuntary loss (state.md §8.2)
-// before the lease manager's watchers hear of it: CheckDeadlines, which A1 calls before a space
-// commit, waits for this hook but not for onLeaseChange, which stops the session and can wait on
-// the agent. The lease may be gone already (a lease.lost that raced the fence): the session of
-// that epoch is what counts.
-func (e *Engine) onLeaseLoss(l leases.Loss) {
-	if s := e.session(l.SessionID); s != nil && s.currentEpoch() == l.Epoch && e.d.Syncer != nil && s.spaceID != "" {
-		e.d.Syncer.OnLeaseLost(s.spaceID, s.cwdRel, l.LastAck)
-	}
 }
 
 func (e *Engine) deviceID() string {

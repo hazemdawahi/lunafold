@@ -98,6 +98,7 @@ paths (`401`, close `4401`) by revocation and rotation; expiry by time is not ru
 | C3 | Rename (WebDAV MOVE) against edit, both ways | the moved bytes and the edit both survive |
 | C4 | Case-only renames on the case-insensitive laptop while the phone edits the old spelling (macOS only) | at most one entry per fold, nothing lost |
 | C5 | A folder against a file at one path, both ways | the later writer's side becomes a conflict copy; every file kept |
+| C6 | Two machines commit on one branch while cut off, with real git (`e2e/chaos/git.test.ts`) | both commits stay on a branch that `git branch` lists on both, and a warning names it; ordinary work leaves none (D-400) |
 | D0 | The laptop renames a folder of 51 files and back | moves are not deletes (CR-35): no guard, and the moves leave nothing in the delete window (bug 3) |
 | D1 | The agent on the laptop deletes 51 files | client guard: held for confirmation, the turn ends normally, reject restores all 51 |
 | D2 | The laptop deletes 50 (at the threshold) | applied without a guard; history restores them |
@@ -121,8 +122,15 @@ paths (`401`, close `4401`) by revocation and rotation; expiry by time is not ru
 | S1a | Auto: the laptop frozen mid-turn past its lease while the machine continues and edits a shared file; thawed agents first, then the daemon | the woken laptop stops; its late new file and its late edit of the shared file are each one conflict copy, the machine's version stays current, `lease_lost_edits` lists them; one device per epoch; after Switch to laptop the next laptop turn reads the machine's version |
 | S1b | The machine frozen mid-turn while the session stays on it after the wake; owner "Switch to laptop" now; thawed after the laptop took over | the revoke deadline ends the lease, the laptop continues; the thawed runner's late writes land only as conflict copies |
 | S1c | A second runner process with the same machine identity while the first runs a turn | the newest connection wins (`4409`, `duplicate_instance`); the new runner continues; the old process stops at once, waits `reconnectMaxMs`, never gets a write accepted, and later serves the next turn |
+| S1d | The machine cut off from the router while its agent works on; owner "Switch to laptop" now (`e2e/chaos/one-machine.test.ts`) | the laptop is granted the session only after the machine's last write (D-401) |
+| S1e | A copy of the machine's data starts while the first one runs a reply (same file) | the first keeps the reply and its lease; the copy joins as `<name> 2` and starts no agent (D-403) |
+| S1f | The laptop removed from the deployment while it is cut off and its agent works on (same file) | the machine is granted the session only after the laptop's last write (D-401) |
+| S4 | A new session whose laptop closes while its agent starts (same file) | the request goes on to the machine, not to `failed` (D-405) |
+| S5 | A running session moves to the machine and back; each time the network of the one that gets it fails for a second right after the grant (same file) | the grant that its next `hello` names counts as acked, so the reply goes on there at once, not when the lease has run out (D-404) |
+| T2 | The laptop offline past its leases in a terminal's reply and one from the phone, a person's edits after both (`e2e/chaos/terminal.test.ts`) | each late file is one conflict copy that `lease_lost_edits` names; the person's edits, new files and deletes are ordinary (D-407, D-408) |
 | S2a | Compact on the laptop, sleep with a prompt queued, resume on the machine; compact there, Switch to laptop | the resumed agent's context (`fake:context`) equals the other side's: boundary, summary, every record after it, nothing before, same text |
-| S2b | A compaction cut by sleep (boundary without summary) | the release commits only the prefix before the boundary (CR-8); the machine continues from it; the laptop's abandoned compaction becomes a conflict branch |
+| S2b | A compaction cut by sleep (boundary without summary) | the release commits only the prefix before the boundary (CR-8); the machine continues from it; the laptop's abandoned compaction is gone, with no conflict branch and no warning (D-409) |
+| S2c | The agent killed in the middle of a compaction; the same computer starts the next one | the next agent has the whole conversation from before it (D-409) |
 | S3a | The agent writes `doc.md` on the laptop while its upload is held; the phone PUTs over WebDAV | the phone's PUT commits; the agent's version becomes a conflict copy; the agent's next turn reads the phone's text |
 | S3b | The phone PUTs with a stale implied base just after the agent's write committed | `201` with the phone's conflict copy; the agent's version stays |
 | S3c | The phone LOCKs `doc.md`, the agent writes it, the phone saves with the lock and UNLOCKs | the laptop's commit waits (`423`), then loses the CAS: conflict copy |

@@ -314,7 +314,7 @@ backoff), the same `idempotencyKey` on every retry.
 | `Pause(ns, reason string)`, `Resume(ns string)` | stop and restart uploads and applies of `ns` (e.g. `protected_review`); never block | state.md §10.4 |
 | `Rescan(ctx, ns string) error` | full scan now (after a wake, `lunafold sync rescan`) | state.md §9 |
 | `Apply(ctx, ns string) (appliedSeq int64, err error)` | pull to the router head now; the new holder loops on it and reports `sync_timeout` after `handoffSyncStallMs` without progress | handoff.md §2.2 A2 |
-| `OnLeaseLost(spaceID, cwd string, lastAck time.Time)` | edits under `cwd` after `lastAck` become conflict copies (`lease_lost_edits`) | state.md §8.2 |
+| `OnLeaseLost(spaceID, cwd string, lastAck, until time.Time)` | a lease was lost while a turn ran. Zero `until`: its agent may still write, so nothing below `cwd` is committed. Called again with `until` once the agent is gone: what changed after `lastAck` and up to `until` becomes conflict copies (`lease_lost_edits`), later edits and deletes are ordinary. Never blocks | state.md §8.2, modes.md §5.5 |
 
 A3 builds it with `contract.NewSyncer(SyncDeps{Storage, Router, Clock, Leases, Role, StateDir, Settings, Spaces,
 Overrides, Owner, Logger})` (`deps.go`). `Owner` (`FileOwner{UID, GID}`) is set by a root machine runner to the agent user:

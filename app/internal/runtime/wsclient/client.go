@@ -25,6 +25,8 @@ type Config struct {
 	UserAgent string
 	// Hello builds the hello of each connection (held leases, heads, agents).
 	Hello func(ctx context.Context) (*contract.DeviceHelloMsg, error)
+	// OnHello runs right before the hello of each connection is sent.
+	OnHello func()
 	// OnWelcome runs after welcome and before any pushed message is dispatched and before the
 	// state becomes ready. It must not wait for replies of Call.
 	OnWelcome func(ctx context.Context, w contract.DeviceWelcomeMsg)
@@ -300,6 +302,9 @@ func (c *Client) Send(msg contract.Message) error {
 type StopError struct {
 	Reason StopReason
 	Err    *contract.Error
+	// Copied is the router's answer to a computer that runs on a copy of another one, which is connected
+	// (reason duplicate_instance): a machine enrolls with its code as a new device (machine.md §1.4).
+	Copied *contract.DeviceCopiedMsg
 }
 
 func (e *StopError) Error() string {
@@ -358,11 +363,14 @@ func (c *Client) Run(ctx context.Context) error {
 			c.mu.Lock()
 			c.status.Stopped = d.stop
 			c.mu.Unlock()
-			if d.stop == StopDuplicateInstance {
+			switch {
+			case res.copied != nil:
+				c.setLastError(res.err)
+			case d.stop == StopDuplicateInstance:
 				c.setLastError(contract.NewError(contract.ErrorCode(contract.WarnDuplicateInstance), "another lunafold process uses this device"))
 			}
 			c.cfg.Logger.Warn("router connection stopped", "reason", string(d.stop))
-			return &StopError{Reason: d.stop, Err: res.err}
+			return &StopError{Reason: d.stop, Err: res.err, Copied: res.copied}
 		}
 		if d.countAttempt {
 			attempt++

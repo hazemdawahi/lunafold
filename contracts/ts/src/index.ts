@@ -103,6 +103,8 @@ export const DEFAULTS = {
   deviceHeartbeatIntervalMs: 10000,
   viewerHeartbeatIntervalMs: 25000,
   offlineAfterMs: 30000,
+  duplicateCheckMs: 15000,
+  newcomersMax: 8,
   wsCloseGraceMs: 20000,
   presenceCheckIntervalMs: 10000,
   deviceStatusMinIntervalMs: 5000,
@@ -2088,6 +2090,8 @@ export type ErrorMsg = Unacked<"error"> & {
 export type DeviceHelloMsg = Acked<"hello"> & {
   /** New ULID per daemon/runner process start (stream.md §5.1). */
   instanceId: Ulid;
+  /** The same for every process of one running system; absent when the device cannot tell (stream.md §4.1, D-403). */
+  bootId?: string;
   role: DeviceKind;
   appVersion: Semver;
   os: Os;
@@ -2097,10 +2101,23 @@ export type DeviceHelloMsg = Acked<"hello"> & {
   /** Null from laptops; the machine's effective path mode otherwise. */
   pathMode: PathMode | null;
   capabilities: Capability[];
+  /** The leases this process holds; a grant named here counts as acked (modes.md §5.4, D-404). */
   held: HeldLease[];
   heads: SeqMap;
   /** From machines; absent means `done`. */
   setup?: SetupState;
+};
+/**
+ * In place of `welcome`, then close 4403: another computer is connected with this identity and keeps it (D-403). A
+ * machine exchanges the code with `POST /v1/enroll` for its own identity; a laptop gets none and stops.
+ */
+export type DeviceCopiedMsg = Unacked<"device.copied"> & {
+  replyTo: MsgId;
+  /** The name of the device whose identity this is. */
+  deviceName: DeviceName;
+  enrollmentCode: EnrollmentCode | null;
+  /** Null when `enrollmentCode` is. */
+  expiresAt: TimestampMs | null;
 };
 export type DeviceWelcomeMsg = Unacked<"welcome"> & {
   replyTo: MsgId;
@@ -2337,6 +2354,7 @@ export const MESSAGE_TYPES = {
   AckMsg: "ack",
   ErrorMsg: "error",
   DeviceHelloMsg: "hello",
+  DeviceCopiedMsg: "device.copied",
   DeviceWelcomeMsg: "welcome",
   PresenceSleepingMsg: "presence.sleeping",
   PresenceAwakeMsg: "presence.awake",
@@ -2410,6 +2428,7 @@ export type RouterToDeviceMsg =
   | PongMsg
   | AckMsg
   | ErrorMsg
+  | DeviceCopiedMsg
   | DeviceWelcomeMsg
   | SettingsChangedMsg
   | SyncHeadMsg

@@ -117,6 +117,15 @@ func TestDrainFinishesTurnsThenReleases(t *testing.T) {
 	if !h.e.Busy() {
 		t.Fatal("not busy while draining")
 	}
+	// The releases wait for the agents (D-402), which end in real time: the clock stands still meanwhile.
+	h.advanceUntil("the cut", 500*time.Millisecond, 10*time.Second, func() bool { return h.received(0, "session/cancel") == 1 })
+	for i := range 2 {
+		select {
+		case <-waitDone(h.proc(i)):
+		case <-time.After(waitMax):
+			t.Fatal("an agent runs on after the turn deadline")
+		}
+	}
 	h.advanceUntil("releases", 500*time.Millisecond, 30*time.Second, func() bool {
 		return len(h.releases(sidA)) == 1 && len(h.releases(sidB)) == 1
 	})

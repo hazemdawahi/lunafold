@@ -38,7 +38,8 @@ These only read. Their output says `router` for the hub, `space` for a workspace
 - On a server: `docker exec lunafold-machine lunafold runner health`.
 
 Tell the person each failed check and its `fix`. `idle` doesn't prove that everything synced: ask them to check the
-file in the web app. On the early version, pass on its rules, such as committing on one machine at a time.
+file in the web app. On the early version, pass on its rules, such as deleting a folder only while no other machine
+changes files in it.
 
 ## Ask first
 
@@ -317,10 +318,10 @@ node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app --machine none
 - What Claude runs in the background ends soon after its reply. A command with a log file and `&` at its end goes on.
 - On your server, ask Claude to install what the project needs, such as `node_modules/`. It can't install system packages.
 - Did an older build set up your server? Its next update loses files that aren't in the web app yet: look there first.
-- Commit on one machine at a time. Delete a folder only while no other machine changes files in it.
+- Two machines committed on one branch? Both stay. Commit your files, then merge a branch like `main-from-MacBook-1a2b3c4d`.
+- Delete a folder only while no other machine changes files in it.
 - Check a file in the web app before you rely on it: `lunafold status` can say `idle` while files still move.
 - If Lunafold can't read a subfolder, its scans fail while status still says `idle`. Move that subfolder out.
-- After a network cut of over 45 seconds in a session, hand edits become conflict copies and deleted files come back.
 
 ## Repair or remove
 

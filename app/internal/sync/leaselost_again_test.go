@@ -17,8 +17,8 @@ func TestSyncLeaseLostTwiceCopiesOnce(t *testing.T) {
 	b.flush()
 	a.write("proj/a.txt", "edited after the loss")
 	a.write("proj/new.txt", "created after the loss")
-	a.s.OnLeaseLost(testNS, "proj", lastAck)
-	a.s.OnLeaseLost(testNS, "proj", lastAck)
+	a.s.OnLeaseLost(testNS, "proj", lastAck, time.Time{})
+	a.s.OnLeaseLost(testNS, "proj", lastAck, time.Now())
 	a.flush()
 
 	for _, p := range c.remotePaths("proj/") {

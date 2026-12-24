@@ -255,6 +255,56 @@ func asError(err error, target **contract.Error) bool {
 	return ok
 }
 
+// The agent has ended only once all of its process group has (agents.md §2.3): the adapter's claude can work on
+// after it. Here the adapter is a shell and its claude a loop that writes a line every 20 ms.
+func TestTheAgentEndsWithItsClaude(t *testing.T) {
+	const worker = `while :; do echo x >>"$B"; sleep 0.02; done`
+	for name, c := range map[string]struct {
+		script string
+		kill   bool
+		max    time.Duration
+	}{
+		"it ends its work first":         {`sh -c 'trap "sleep 0.5; exit 0" TERM; ` + worker + `' & c=$!; sleep 0.3; kill -TERM $c; exit 0`, false, 2 * time.Second},
+		"it does not hear that it ended": {`sh -c 'trap "" HUP; ` + worker + `' & sleep 0.3; exit 0`, false, 3500 * time.Millisecond},
+		"it ignores everything":          {`sh -c 'trap "" HUP TERM; ` + worker + `' & sleep 0.3; exit 0`, false, 6 * time.Second},
+		"the adapter is killed":          {`sh -c 'trap "" HUP; ` + worker + `' & wait`, true, 1500 * time.Millisecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			argv, _ := json.Marshal([]string{"/bin/sh", "-c", c.script})
+			e := newEnv(t, contract.DeviceLaptop, []string{"PATH=/usr/bin:/bin", "B=" + filepath.Join(t.TempDir(), "beacon"), TestCommandEnv + "=" + string(argv)})
+			beacon := lookupEnv(e.a.opts.Environ(), "B")
+			p, err := e.a.Spawn(context.Background(), contract.SpawnOptions{Cwd: e.space, LogDir: filepath.Join(e.home, "logs")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = p.Kill() })
+			for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+				if st, err := os.Stat(beacon); err == nil && st.Size() > 0 {
+					break
+				}
+				if time.Now().After(end) {
+					t.Fatal("the claude does not work")
+				}
+			}
+			start := time.Now()
+			if c.kill {
+				_ = syscall.Kill(p.Pid(), syscall.SIGKILL)
+			}
+			_ = p.Wait()
+			took := time.Since(start)
+			last, _ := os.Stat(beacon)
+			time.Sleep(200 * time.Millisecond)
+			if now, _ := os.Stat(beacon); now.Size() != last.Size() {
+				t.Fatal("the agent counts as ended and its claude works on")
+			}
+			if took > c.max+3*time.Second { // three seconds for a busy computer
+				t.Fatalf("the end took %v, want at most about %v", took, c.max)
+			}
+		})
+	}
+}
+
 func TestCompareVersions(t *testing.T) {
 	for _, c := range []struct {
 		a, b string

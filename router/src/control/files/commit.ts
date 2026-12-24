@@ -329,10 +329,22 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
   let changes: Change[] = req.changes;
   let conflictCopy: CommitResult["conflictCopy"] = null;
   const conflicts: JsonObject[] = [];
+  const authorities = new Map<string, string | null>();
+  const authorityOf = (root: string) => {
+    if (!authorities.has(root)) authorities.set(root, env.gitAuthority(ns, root));
+    return authorities.get(root)!;
+  };
+  // state.md §12.3 (D-400): a device's conflict inside `.git`, objects apart, names the git authority. When there is
+  // none, any device may replace what is stored: it is then the authority itself, and keeps what it replaces.
+  const conflict = (path: string, base: Base | undefined, current: Entry | null): JsonObject => {
+    const item: JsonObject = { path, expected: base as JsonObject, current: current === null ? null : (withoutChunks(current) as unknown as JsonObject) };
+    if (isSpace && p.kind === "device" && /(^|\/)\.git\/(?!objects(\/|$))/.test(path)) item["authorityDeviceId"] = authorityOf(repoRootOf(path)!) ?? p.id;
+    return item;
+  };
   const check = (path: string, base: Base | undefined) => {
     if (base === undefined) return;
     const current = w.get(path);
-    if (!baseHolds(base, current)) conflicts.push({ path, expected: base as JsonObject, current: current === null ? null : (withoutChunks(current) as unknown as JsonObject) });
+    if (!baseHolds(base, current)) conflicts.push(conflict(path, base, current));
   };
   for (const c of changes) {
     if (c.op === "move") {
@@ -352,7 +364,7 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
       if (base === undefined || !("any" in base) || !gitPath(path) || /(^|\/)\.git\/objects\//.test(path) || isProtectedIn(path, ci)) continue;
       const root = repoRootOf(path);
       if (root === null) continue;
-      const authority = env.gitAuthority(ns, root);
+      const authority = authorityOf(root);
       if (authority !== null && authority !== p.id) {
         throw new FilesError("not_git_authority", "another device is this repository's git authority", { path, authorityDeviceId: authority });
       }
@@ -371,7 +383,7 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
 
   // Step 7: structure, staged on the working copy.
   const seq = n.head_seq + 1;
-  const plan = stage(w, changes, { seq, at, p, autoParents: options.autoParents, historyOp: call.historyOp, caseInsensitive: n.case_insensitive === 1 });
+  const plan = stage(w, changes, { seq, at, p, autoParents: options.autoParents, historyOp: call.historyOp, caseInsensitive: n.case_insensitive === 1, conflict });
   // A copy and a move name what the index names already, and GC leaves that.
   for (const c of changes) {
     const gone = c.op === "put" ? c.chunks?.find((x) => env.blobGone(x.sha256)) : undefined;
@@ -468,7 +480,15 @@ interface Plan {
 function stage(
   w: Working,
   changes: readonly Change[],
-  ctx: { seq: number; at: number; p: FilesPrincipal; autoParents: boolean; historyOp: HistoryOp | undefined; caseInsensitive: boolean },
+  ctx: {
+    seq: number;
+    at: number;
+    p: FilesPrincipal;
+    autoParents: boolean;
+    historyOp: HistoryOp | undefined;
+    caseInsensitive: boolean;
+    conflict(path: string, base: Base | undefined, current: Entry): JsonObject;
+  },
 ): Plan {
   const plan: Plan = {
     items: [],
@@ -541,14 +561,10 @@ function stage(
     if (c.op === "put" || c.op === "mkdir") {
       const previous = w.get(c.path);
       if (c.op === "put" && previous?.kind === "dir") {
-        throw new FilesError("conflict", "a directory cannot be replaced by a file", {
-          conflicts: [{ path: c.path, expected: c.base as JsonObject, current: withoutChunks(previous) as unknown as JsonObject }],
-        });
+        throw new FilesError("conflict", "a directory cannot be replaced by a file", { conflicts: [ctx.conflict(c.path, c.base, previous)] });
       }
       if (c.op === "mkdir" && previous !== null && previous.kind !== "dir") {
-        throw new FilesError("conflict", "a file cannot be replaced by a directory", {
-          conflicts: [{ path: c.path, expected: c.base as JsonObject, current: withoutChunks(previous) as unknown as JsonObject }],
-        });
+        throw new FilesError("conflict", "a file cannot be replaced by a directory", { conflicts: [ctx.conflict(c.path, c.base, previous)] });
       }
       ensureParent(c.path);
       caseCheck(c.path);

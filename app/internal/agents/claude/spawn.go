@@ -320,8 +320,15 @@ func (p *process) Stdin() io.WriteCloser { return p.stdin }
 func (p *process) Stdout() io.ReadCloser { return p.stdout }
 func (p *process) Pid() int              { return p.cmd.Process.Pid }
 
+// Wait returns once the whole process group is gone, since the adapter's claude can outlive it
+// (agents.md §2.3): it would work on beside the session's next agent. An adapter that ended in order
+// has told its claude to end; one that crashed has not.
 func (p *process) Wait() error {
 	err := p.cmd.Wait()
+	if pid := p.Pid(); err != nil || !groupEnds(pid, machineSetupKillGrace) {
+		_ = p.Signal(syscall.SIGTERM)
+		killGroup(pid, machineSetupKillGrace)
+	}
 	p.log.Close()
 	return err
 }

@@ -379,7 +379,8 @@ func TestCancelledInputResolvedBeforeRelease(t *testing.T) {
 // (modes.md §5.6): the release commits none of the space's edits as the holder; they go through
 // Syncer.OnLeaseLost (state.md §8.2) so the new holder's versions stay current.
 func TestRevokeReadAfterTheDeadlineCommitsNoSpaceEdits(t *testing.T) {
-	h := newHarness(t)
+	var ls *lostSyncer
+	h := newHarness(t, withLostSyncer(&ls))
 	h.ready(sidA, 6)
 	h.mustPrompt(sidA, 6, "prm_1", "fake:write a.txt hi\nfake:sleep 600000")
 	h.waitFor("tool call", func([]contract.Message) bool { return len(h.touched(sidA)) == 1 })
@@ -405,7 +406,12 @@ func TestRevokeReadAfterTheDeadlineCommitsNoSpaceEdits(t *testing.T) {
 	if flushed, _, _ := h.syncer.Recorded(); slices.Contains(flushed, spaceID) {
 		t.Fatal("the space was flushed as the holder's commits after the router ended the lease")
 	}
-	if lost := h.syncer.LeaseLost; len(lost) != 1 || lost[0].SpaceID != spaceID {
-		t.Fatalf("OnLeaseLost calls %+v", lost)
+	// The release cuts the turn while the renew asks: the loss finds it running (then its end follows) or
+	// just over.
+	settle()
+	calls := ls.calls()
+	if len(calls) != 1 && (len(calls) != 2 || !calls[0].Until.IsZero()) || calls[len(calls)-1].Until.IsZero() {
+		t.Fatalf("OnLeaseLost calls %+v", calls)
 	}
+	ls.expect(t, len(calls))
 }

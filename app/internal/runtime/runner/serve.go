@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"fmt"
 	"runtime"
 	"sync"
 	"time"
@@ -59,8 +58,7 @@ func (r *runner) serve(ctx context.Context) error {
 		case <-ctx.Done():
 			return r.stop(stopNode, nodeDone, "shutdown")
 		case err := <-nodeDone:
-			r.health.set(StateError)
-			return fmt.Errorf("%w: %v", ErrStopped, err)
+			return r.stoppedBy(err)
 		}
 	}
 	r.setUp(runCtx, ctx)
@@ -102,8 +100,7 @@ func (r *runner) serve(ctx context.Context) error {
 		r.health.set(StateError)
 		return err
 	case err := <-nodeDone:
-		r.health.set(StateError)
-		return fmt.Errorf("%w: %v", ErrStopped, err)
+		return r.stoppedBy(err)
 	}
 }
 

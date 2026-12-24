@@ -71,6 +71,11 @@ NIST SP 800-63B look-up secret rule: ≥ 112 bits may use a plain approved hash)
 - **Enrollment code** (own machine, the copy-paste one-liner): minted by `POST /v1/enrollment-codes` (admin); valid
   `enrollmentCodeTtlMs`, single use; the runner exchanges it once with `POST /v1/enroll` for its device token and stores
   the token in `LUNAFOLD_DATA` (mode 0600). The one-liner therefore contains no long-lived secret.
+- **Code for a copied server** (D-403): a machine that says `hello` with the identity of another one, while that one is
+  connected from another system, gets an enrollment code of the same kind in `device.copied` (modes.md §2, stream.md §5).
+  Only the holder of a valid device token can cause one. Enrolling with it makes a new machine device with its own
+  token, named `<name> 2` (the first free number, the name cut to `deviceNameMaxChars`); the first device keeps its
+  token. Both the code and the enrollment raise `security_event`. Removing one of the two devices leaves the other.
 - **Runner credential order**: the stored token in `LUNAFOLD_DATA`, then `LUNAFOLD_MACHINE_TOKEN`, then
   `LUNAFOLD_ENROLL_CODE`; a `401` moves on to the next. After a recovery (§6) revoked the stored token, the new
   env token or code therefore wins without clearing the volume.

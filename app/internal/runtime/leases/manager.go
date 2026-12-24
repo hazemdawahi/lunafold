@@ -56,6 +56,13 @@ type entry struct {
 	// answers for a time before the disconnect or the sleep, so its ok does not confirm the lease.
 	suspendedAt uint64
 	fenced      bool
+	// confirmed: the router has answered for this epoch (an ok renew, the reply to lease.request, a
+	// welcome). A pushed grant alone says nothing: the router may have withdrawn it since (modes.md
+	// §5.2 item 10, D-404).
+	confirmed bool
+	// request is the session.create request this lease was granted for, until the router knows the
+	// session it made (Registered). Until then the router may name the lease by either id (Rekey).
+	request string
 }
 
 // Manager tracks leases held by this device.
@@ -75,7 +82,18 @@ type Manager struct {
 	// losing holds the self-fences and losses whose loss hooks have not all returned yet, whether
 	// their lease is still here or not (CheckDeadlines waits for them).
 	losing map[*loss]struct{}
+	hello  Sent // when the last hello was sent (HelloSent)
 }
+
+// Sent is when a message went to the router, by the wall and the monotonic clock. The time a lease has
+// left counts from there: the answer can take ackTimeoutMs, as long as the fence margin.
+type Sent struct {
+	wall time.Time
+	mono time.Duration
+}
+
+// Now is the time of a message that is about to be sent.
+func (m *Manager) Now() Sent { return Sent{m.cfg.Clock.Now(), m.cfg.Mono()} }
 
 var _ contract.LeaseOracle = (*Manager)(nil)
 
@@ -203,6 +221,8 @@ type Loss struct {
 	SessionID string
 	Epoch     int64
 	Kind      contract.LeaseChangeKind // LeaseChangeFenced or LeaseChangeLost
+	// Runner is what the lease was for: this device's agent or a terminal.
+	Runner contract.RunnerKind
 	// LastAck is the wall time of the lease's last ok renew or grant ack (Syncer.OnLeaseLost).
 	LastAck time.Time
 }
@@ -233,8 +253,8 @@ type loss struct {
 }
 
 // lossLocked records a self-fence or loss whose hooks are about to run; m.mu is held.
-func (m *Manager) lossLocked(sid string, epoch int64, kind contract.LeaseChangeKind) *loss {
-	l := &loss{Loss: Loss{SessionID: sid, Epoch: epoch, Kind: kind, LastAck: m.lastAck[sid]}, done: make(chan struct{})}
+func (m *Manager) lossLocked(sid string, e *entry, kind contract.LeaseChangeKind) *loss {
+	l := &loss{Loss: Loss{SessionID: sid, Epoch: e.lease.Epoch, Kind: kind, Runner: e.lease.Kind, LastAck: m.lastAck[sid]}, done: make(chan struct{})}
 	m.losing[l] = struct{}{}
 	return l
 }
@@ -323,15 +343,38 @@ func (m *Manager) Held(sid string) (int64, bool) {
 	return e.lease.Epoch, true
 }
 
-// Lease returns the local record (including fenced and suspended ones).
+// Lease returns the local record (including fenced and suspended ones); sid may be the request of a
+// session the router does not know yet (Rekey), whose lease then has the session's id.
 func (m *Manager) Lease(sid string) (contract.Lease, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	e, ok := m.leases[sid]
+	e, ok := m.findLocked(sid)
 	if !ok {
 		return contract.Lease{}, false
 	}
 	return e.lease, true
+}
+
+// findLocked is the lease of session id, or of the session.create request id; m.mu is held.
+func (m *Manager) findLocked(id string) (*entry, bool) {
+	if e, ok := m.leases[id]; ok {
+		return e, true
+	}
+	for _, e := range m.leases {
+		if e.request != "" && e.request == id {
+			return e, true
+		}
+	}
+	return nil, false
+}
+
+// namesLocked are the ids under which the router may know e's lease; m.mu is held.
+func (e *entry) namesLocked() []contract.HeldLease {
+	names := []contract.HeldLease{{SessionID: e.lease.SessionID, Epoch: e.lease.Epoch}}
+	if e.request != "" {
+		names = append(names, contract.HeldLease{SessionID: e.request, Epoch: e.lease.Epoch})
+	}
+	return names
 }
 
 // LastHolder implements contract.LeaseOracle.
@@ -397,10 +440,13 @@ func (m *Manager) setFenceLocked(e *entry, sentWall time.Time, sentMono time.Dur
 	m.lastAck[e.lease.SessionID] = sentWall
 }
 
-// Grant records a grant this device is about to ack (or a lease.request reply); the ack time is
-// the fencing sentAt (modes.md §5.5). A grant older than the held epoch is refused.
-func (m *Manager) Grant(l contract.Lease) bool {
-	now, mono := m.cfg.Clock.Now(), m.cfg.Mono()
+// Grant records a grant this device is about to ack; the ack time is the fencing sentAt (modes.md
+// §5.5). A grant older than the held epoch, or of an epoch this device ended, is refused.
+func (m *Manager) Grant(l contract.Lease) bool { return m.GrantSince(l, m.Now()) }
+
+// GrantSince is Grant for the reply to a lease.request sent at at: its lease is active already, which
+// confirms it, and its time runs since the router answered.
+func (m *Manager) GrantSince(l contract.Lease, at Sent) bool {
 	m.mu.Lock()
 	if cur, ok := m.leases[l.SessionID]; ok && cur.lease.Epoch > l.Epoch {
 		m.mu.Unlock()
@@ -410,11 +456,11 @@ func (m *Manager) Grant(l contract.Lease) bool {
 		m.mu.Unlock()
 		return false
 	}
-	e := &entry{lease: l}
-	if e.lease.Status == contract.LeaseGranted || e.lease.Status == "" {
+	e := &entry{lease: l, confirmed: l.Status == contract.LeaseActive || l.Status == contract.LeaseRevoking}
+	if !e.confirmed {
 		e.lease.Status = contract.LeaseActive
 	}
-	m.setFenceLocked(e, now, mono)
+	m.setFenceLocked(e, at.wall, at.mono)
 	m.leases[l.SessionID] = e
 	delete(m.registrar, l.SessionID)
 	delete(m.last, l.SessionID)
@@ -425,19 +471,35 @@ func (m *Manager) Grant(l contract.Lease) bool {
 	return true
 }
 
-// Rekey moves a lease granted under a session.create requestId to the agent's session id.
-func (m *Manager) Rekey(from, to string) {
+// Rekey moves a lease granted under a session.create requestId to the agent's session id and returns
+// it; false when the lease is gone or fenced. The router moves it only once session.register reached
+// it, which a dropped connection can delay: until Registered, renews and hello.held name both ids,
+// and an answer to either counts.
+func (m *Manager) Rekey(from, to string) (contract.Lease, bool) {
 	m.mu.Lock()
 	e, ok := m.leases[from]
-	if ok {
-		delete(m.leases, from)
-		e.lease.SessionID = to
-		m.leases[to] = e
-		m.saveLocked()
+	if !ok || e.fenced {
+		m.mu.Unlock()
+		return contract.Lease{}, false
 	}
+	delete(m.leases, from)
+	e.lease.SessionID, e.request = to, from
+	m.leases[to] = e
+	m.lastAck[to] = m.lastAck[from]
+	delete(m.lastAck, from)
+	m.saveLocked()
+	l := e.lease
 	m.mu.Unlock()
-	if ok {
-		m.emit([]contract.LeaseChange{m.change(to, e.lease.Epoch, contract.LeaseChangeGranted)})
+	m.emit([]contract.LeaseChange{m.change(to, l.Epoch, contract.LeaseChangeGranted)})
+	return l, true
+}
+
+// Registered: the router knows the session of a session.create now, so it names the lease by sid.
+func (m *Manager) Registered(sid string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e, ok := m.leases[sid]; ok {
+		e.request = ""
 	}
 }
 
@@ -462,11 +524,12 @@ func (m *Manager) ClearRevoking(sid string, epoch int64) {
 // end removes a lease after release or loss and records the last-holder epoch.
 func (m *Manager) end(sid string, epoch int64, kind contract.LeaseChangeKind) bool {
 	m.mu.Lock()
-	e, ok := m.leases[sid]
+	e, ok := m.findLocked(sid)
 	if !ok || (epoch != 0 && e.lease.Epoch != epoch) {
 		m.mu.Unlock()
 		return false
 	}
+	sid = e.lease.SessionID
 	l := m.endLocked(sid, e, kind)
 	m.saveLocked()
 	m.mu.Unlock()
@@ -486,10 +549,10 @@ func (m *Manager) endLocked(sid string, e *entry, kind contract.LeaseChangeKind)
 	if kind != contract.LeaseChangeLost {
 		return nil
 	}
-	return m.lossLocked(sid, e.lease.Epoch, kind)
+	return m.lossLocked(sid, e, kind)
 }
 
-// Released records an acked lease.release.
+// Released records an acked lease.release; epoch 0 is any.
 func (m *Manager) Released(sid string, epoch int64) bool {
 	return m.end(sid, epoch, contract.LeaseChangeReleased)
 }
@@ -531,7 +594,7 @@ func (m *Manager) Fence(sid string) bool {
 // markFencedLocked marks e fenced; m.mu is held. tell runs the loss hooks and tells the watchers.
 func (m *Manager) markFencedLocked(sid string, e *entry) *loss {
 	e.fenced = true
-	return m.lossLocked(sid, e.lease.Epoch, contract.LeaseChangeFenced)
+	return m.lossLocked(sid, e, contract.LeaseChangeFenced)
 }
 
 // bySession sorts losses into the order they are told in.
@@ -576,13 +639,21 @@ func (m *Manager) SuspendAll() {
 	m.emit(changes)
 }
 
+// HelloSent notes that a hello goes out now: what its welcome says of the leases counts from here.
+func (m *Manager) HelloSent() {
+	at := m.Now()
+	m.mu.Lock()
+	m.hello = at
+	m.mu.Unlock()
+}
+
 // HeldForHello lists every lease the device believes it holds, fenced ones included (IM-10).
 func (m *Manager) HeldForHello() []contract.HeldLease {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make([]contract.HeldLease, 0, len(m.leases))
-	for sid, e := range m.leases {
-		out = append(out, contract.HeldLease{SessionID: sid, Epoch: e.lease.Epoch})
+	for _, e := range m.leases {
+		out = append(out, e.namesLocked()...)
 	}
 	slices.SortFunc(out, func(a, b contract.HeldLease) int {
 		if a.SessionID < b.SessionID {
@@ -612,7 +683,8 @@ type Reconciled struct {
 // Reconcile applies welcome.leases (authoritative, handoff.md §9). serverTime maps the router's
 // expiresAt to the local clock for fencing.
 func (m *Manager) Reconcile(listed []contract.Lease, serverTime int64) Reconciled {
-	now, mono := m.cfg.Clock.Now(), m.cfg.Mono()
+	now := m.Now()
+	at := now
 	byID := map[string]contract.Lease{}
 	for _, l := range listed {
 		byID[l.SessionID] = l
@@ -621,14 +693,21 @@ func (m *Manager) Reconcile(listed []contract.Lease, serverTime int64) Reconcile
 	var changes []contract.LeaseChange
 	var fenced, lost []*loss
 	m.mu.Lock()
+	if !m.hello.wall.IsZero() {
+		at, m.hello = m.hello, Sent{}
+	}
 	for sid, e := range m.leases {
 		l, ok := byID[sid]
+		if !ok && e.request != "" {
+			l, ok = byID[e.request] // the session's registration did not reach the router yet
+		}
 		if !ok || l.Epoch != e.lease.Epoch {
 			out.Lost = append(out.Lost, e.lease)
 			lost = append(lost, m.endLocked(sid, e, contract.LeaseChangeLost))
 			continue
 		}
-		delete(byID, sid)
+		delete(byID, l.SessionID)
+		e.confirmed = true
 		if e.fenced {
 			out.FencedListed = append(out.FencedListed, e.lease)
 			continue
@@ -636,15 +715,15 @@ func (m *Manager) Reconcile(listed []contract.Lease, serverTime int64) Reconcile
 		if l.ExpiresAt > 0 && serverTime > 0 {
 			left := time.Duration(l.ExpiresAt-serverTime)*time.Millisecond - m.cfg.Margin
 			e.routerExp = l.ExpiresAt
-			if left <= 0 {
+			e.fenceWall = at.wall.Round(0).Add(left)
+			e.fenceMono = at.mono + left
+			if now.mono >= e.fenceMono || !now.wall.Before(e.fenceWall) {
 				// Its fenceAt has passed: the welcome confirms nothing, the lease self-fences now
 				// instead of driving until the next check (modes.md §5.5).
 				fenced = append(fenced, m.markFencedLocked(sid, e))
 				out.FencedListed = append(out.FencedListed, e.lease)
 				continue
 			}
-			e.fenceWall = now.Round(0).Add(left)
-			e.fenceMono = mono + left
 		}
 		if l.Status == contract.LeaseRevoking {
 			e.lease.Status = contract.LeaseRevoking
@@ -676,14 +755,15 @@ func (m *Manager) poke() {
 	}
 }
 
-// RenewNow asks the loop for an immediate renew (after a welcome or wake).
+// RenewNow asks the loop for an immediate renew (after a wake or a reconnect).
 func (m *Manager) RenewNow() { m.poke() }
 
-// Confirm reports whether this device may still commit work as the holder of sid's lease at epoch
-// (a release's space flush, handoff.md §2.1 R4). The router ends a lease that is not released
-// within revokeDeadlineMs of a revoke (modes.md §5.6), so a process that stalled (stopped, a paused
-// VM) can read that revoke after the deadline while its own fence (§5.5) is still ahead. When the
-// latest ok renew was sent more than RenewEvery ago by either clock, or the lease is suspended,
+// Confirm reports whether this device may still commit work as the holder of sid's lease at epoch (a
+// release's space flush, handoff.md §2.1 R4) or start an agent under it (modes.md §5.2 item 10,
+// D-404). The router ends a lease that is not released within revokeDeadlineMs of a revoke (§5.6)
+// and withdraws a grant whose ack it did not get (§5.4), so a process that stalled (stopped, a
+// paused VM), or a grant, can count on nothing but an answer. When there was none yet, when the
+// latest ok renew was sent more than RenewEvery ago by either clock, or when the lease is suspended,
 // Confirm renews now and waits for the answer: ok confirms the lease, ok:false loses it (state.md
 // §8.2 then turns the edits into conflict copies). Fenced, lost, offline or no answer: false.
 func (m *Manager) Confirm(ctx context.Context, sid string, epoch int64) bool {
@@ -695,7 +775,7 @@ func (m *Manager) Confirm(ctx context.Context, sid string, epoch int64) bool {
 		return false
 	}
 	ackMono := e.fenceMono - (m.cfg.TTL - m.cfg.Margin)
-	fresh := !e.suspended && now.Sub(m.lastAck[sid]) <= m.cfg.RenewEvery && mono-ackMono <= m.cfg.RenewEvery
+	fresh := e.confirmed && !e.suspended && now.Sub(m.lastAck[sid]) <= m.cfg.RenewEvery && mono-ackMono <= m.cfg.RenewEvery
 	m.mu.Unlock()
 	if fresh {
 		return true
@@ -706,7 +786,7 @@ func (m *Manager) Confirm(ctx context.Context, sid string, epoch int64) bool {
 	e, ok = m.leases[sid]
 	// By the monotonic clock: a wall clock set back since Confirm began (timed after a wake) would
 	// put the wall reading of the ok renew Confirm sent before Confirm.
-	return ok && e.lease.Epoch == epoch && !e.fenced && !e.suspended && e.sentMono >= mono
+	return ok && e.lease.Epoch == epoch && e.confirmed && !e.fenced && !e.suspended && e.sentMono >= mono
 }
 
 // checkPanic is a panic of Run's deadline goroutine, raised again on Run's; its text keeps the
@@ -837,11 +917,11 @@ func (m *Manager) renewOnce(ctx context.Context) {
 	}
 	m.mu.Lock()
 	var held []contract.HeldLease
-	for sid, e := range m.leases {
+	for _, e := range m.leases {
 		if e.fenced {
 			continue
 		}
-		held = append(held, contract.HeldLease{SessionID: sid, Epoch: e.lease.Epoch})
+		held = append(held, e.namesLocked()...)
 	}
 	sentAfter := m.suspends
 	m.mu.Unlock()
@@ -857,15 +937,24 @@ func (m *Manager) renewOnce(ctx context.Context) {
 	var changes []contract.LeaseChange
 	var lost []*loss
 	m.mu.Lock()
+	okd := map[*entry]bool{}
 	for _, r := range res.Leases {
-		e, ok := m.leases[r.SessionID]
+		if e, ok := m.findLocked(r.SessionID); ok && r.OK && e.lease.Epoch == r.Epoch {
+			okd[e] = true
+		}
+	}
+	for _, r := range res.Leases {
+		e, ok := m.findLocked(r.SessionID)
 		if !ok || e.lease.Epoch != r.Epoch || e.fenced {
 			continue
 		}
 		if !r.OK {
-			lost = append(lost, m.endLocked(r.SessionID, e, contract.LeaseChangeLost))
+			if !okd[e] { // else the router knows it by the lease's other name
+				lost = append(lost, m.endLocked(e.lease.SessionID, e, contract.LeaseChangeLost))
+			}
 			continue
 		}
+		e.confirmed = true
 		m.setFenceLocked(e, sentWall, sentMono)
 		if r.ExpiresAt != nil {
 			e.routerExp = *r.ExpiresAt
@@ -874,7 +963,7 @@ func (m *Manager) renewOnce(ctx context.Context) {
 		// socket dropped or the Mac slept answers for a time before that (modes.md §5.5).
 		if e.suspended && e.suspendedAt <= sentAfter {
 			e.suspended = false
-			changes = append(changes, m.change(r.SessionID, r.Epoch, contract.LeaseChangeResumed))
+			changes = append(changes, m.change(e.lease.SessionID, r.Epoch, contract.LeaseChangeResumed))
 		}
 	}
 	if len(lost) > 0 {

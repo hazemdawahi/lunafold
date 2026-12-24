@@ -22,7 +22,8 @@ const (
 	moveFlushTimeout  = time.Duration(contract.HandoffSyncStallMs) * time.Millisecond
 )
 
-// Run serves until ctx ends (nil) or the router stops this device for good (*wsclient.StopError).
+// Run serves until ctx ends (nil) or the router stops this device for good (*wsclient.StopError): then
+// every session here ends first, while the lease clock and the file sync still run (D-406).
 func (n *Node) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -35,6 +36,9 @@ func (n *Node) Run(ctx context.Context) error {
 		}()
 	}
 	err := n.WS.Run(ctx)
+	if err != nil {
+		n.Engine.StopForGood()
+	}
 	cancel()
 	wg.Wait()
 	n.stopSync()
@@ -129,7 +133,7 @@ func (n *Node) hello(ctx context.Context) (*contract.DeviceHelloMsg, error) {
 	agents := n.Engine.AgentAuth(actx)
 	cancel()
 	caps := append([]contract.Capability{}, n.cfg.Capabilities...)
-	h := &contract.DeviceHelloMsg{InstanceID: n.instance, Role: n.cfg.Role, AppVersion: n.cfg.Version, OS: hostOS(), Arch: hostArch(),
+	h := &contract.DeviceHelloMsg{InstanceID: n.instance, BootID: BootID(n.cfg.Role), Role: n.cfg.Role, AppVersion: n.cfg.Version, OS: hostOS(), Arch: hostArch(),
 		Agents: agents, Paths: n.Profile(), PathMode: n.PathMode(), Capabilities: caps, Held: n.Leases.HeldForHello(), Heads: n.heads()}
 	if n.cfg.Setup != nil {
 		h.Setup = n.cfg.Setup()

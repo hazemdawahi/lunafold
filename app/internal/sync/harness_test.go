@@ -26,6 +26,7 @@ type cluster struct {
 	mu      gosync.Mutex
 	kinds   map[string]contract.DeviceKind
 	gitAuth string // device id of the git authority ("" = none checked)
+	oldHub  bool   // a router from before D-400: a conflict does not name the git authority
 	// hostile maps stored paths to the spelling every device reads in index pages and change
 	// records: a broken or hostile router sending paths the fake refuses to store.
 	hostile map[string]string
@@ -220,7 +221,7 @@ func (s *testStorage) Commit(ctx context.Context, ns string, req contract.Commit
 		}
 	}
 	s.c.mu.Lock()
-	auth := s.c.gitAuth
+	auth, oldHub := s.c.gitAuth, s.c.oldHub
 	s.c.mu.Unlock()
 	if auth != "" && auth != s.id {
 		for _, ch := range req.Changes {
@@ -233,6 +234,21 @@ func (s *testStorage) Commit(ctx context.Context, ns string, req contract.Commit
 	res, err := s.Storage.Commit(ctx, ns, req)
 	if err == nil && taken != nil {
 		taken(req, res)
+	}
+	if contract.IsCode(err, contract.CodeConflict) {
+		// The router's own answer: entries without chunks, and inside .git, objects apart, the authority.
+		items, _ := errDetails(err)["conflicts"].([]any)
+		for _, it := range items {
+			m := it.(map[string]any)
+			if en, _ := m["current"].(*contract.Entry); en != nil {
+				cp := *en
+				cp.Chunks = nil
+				m["current"] = &cp
+			}
+			if p := m["path"].(string); auth != "" && !oldHub && gitMeta(p) {
+				m["authorityDeviceId"] = auth
+			}
+		}
 	}
 	return res, err
 }

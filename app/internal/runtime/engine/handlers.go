@@ -63,14 +63,26 @@ func (e *Engine) onHead(ns string, seq int64) {
 	}
 }
 
-// onGranted is A1: ack at once (before syncing), then acquire in the background.
+// onGranted is A1: ack at once (before syncing), then acquire in the background. The ack says that this
+// device has the lease, so a grant of an epoch it has ended or passed is answered with an error (modes.md
+// §5.4, D-404): the router withdraws it, where an ack would leave the session to nobody until it ran out.
 func (e *Engine) onGranted(_ context.Context, m *contract.LeaseGrantedMsg) (any, error) {
 	l := m.Lease
-	if s := e.session(l.SessionID); s != nil && s.currentEpoch() >= l.Epoch {
-		return nil, nil // re-sent grant or an older one
+	e.createMu.Lock() // so releaseAll lists nothing of this grant, or its session, which knows what it was granted
+	defer e.createMu.Unlock()
+	cur, held := e.d.Leases.Lease(l.SessionID)
+	if held && cur.Epoch == l.Epoch {
+		return nil, nil // sent again
 	}
 	lastEpoch, wasLast := e.d.Leases.LastHolder(l.SessionID)
 	if !e.d.Leases.Grant(l) {
+		return nil, e.endedLease(l.SessionID)
+	}
+	if !e.Awake() {
+		// It was on its way while the lid closed: the computer would sleep with the agent at work, which
+		// goes on at the wake beside the next holder's (D-185).
+		e.d.Leases.Released(l.SessionID, l.Epoch)
+		go e.refuseGrant(l, m, nil)
 		return nil, nil
 	}
 	if l.Kind == contract.RunnerTUI {
@@ -115,10 +127,20 @@ func (e *Engine) onGranted(_ context.Context, m *contract.LeaseGrantedMsg) (any,
 	return nil, nil
 }
 
-// refuseGrant reports a grant this device cannot run and releases it with what it was granted.
+// endedLease is the answer to a lease of an epoch this device has ended or passed (modes.md §5.4).
+func (e *Engine) endedLease(sid string) error {
+	cur, _ := e.d.Leases.Lease(sid)
+	last, _ := e.d.Leases.LastHolder(sid)
+	return contract.NewError(contract.CodeStaleEpoch, "this device has ended that lease").
+		WithDetails(map[string]any{"sessionId": sid, "currentEpoch": max(cur.Epoch, last), "holderDeviceId": nil})
+}
+
+// refuseGrant releases a grant that this device does not run with what it was granted, and reports err,
+// if there is one.
 func (e *Engine) refuseGrant(l contract.Lease, m *contract.LeaseGrantedMsg, err error) {
-	ctx := context.WithoutCancel(e.runCtx())
-	e.sessionError(ctx, l.SessionID, l.Epoch, err)
+	if err != nil {
+		e.sessionError(context.WithoutCancel(e.runCtx()), l.SessionID, l.Epoch, err)
+	}
 	me := e.deviceID()
 	cont := contract.Continuation{Needed: false, Reason: contract.ContinuationNone, TurnState: contract.TurnIdle, FromDeviceID: &me}
 	if m.Continuation != nil {
@@ -154,9 +176,9 @@ func (e *Engine) onRevoke(_ context.Context, m *contract.LeaseRevokeMsg) (any, e
 	if !held || l.Epoch != m.Epoch {
 		return nil, nil // CR-29: another epoch, no effect
 	}
-	e.d.Leases.MarkRevoking(m.SessionID, m.Epoch)
+	e.d.Leases.MarkRevoking(l.SessionID, m.Epoch)
 	reason := revokeContinuation(m.Reason)
-	s := e.session(m.SessionID)
+	s := e.session(l.SessionID)
 	if s == nil {
 		go e.revokeBare(l, m, reason)
 		return nil, nil
@@ -248,25 +270,16 @@ func (e *Engine) OnConnError(err *contract.Error) {
 	e.d.Leases.Lost(sid, l.Epoch)
 }
 
-// onLeaseChange reacts to lease transitions: loss and self-fence stop the session (onLeaseLoss
-// queued their conflict copies before).
+// onLeaseChange reacts to lease transitions; onLeaseLoss stopped the session of a loss or a self-fence
+// before, so only the terminal's banner, which can wait on the router, is left for them.
 func (e *Engine) onLeaseChange(c contract.LeaseChange) {
 	switch c.Kind {
 	case contract.LeaseChangeLost:
-		if s := e.session(c.SessionID); s != nil && s.currentEpoch() == c.Epoch {
-			s.stopDriving(false)
-		}
-		if e.wrappers.attached(c.SessionID) && e.tuiBusy(c.SessionID) {
-			e.wrappers.interrupt(c.SessionID) // config.md §3 lease_lost: interrupt a running turn
-		}
 		e.forgetTUI(c.SessionID)
 		e.wrappers.onLeaseLost(c.SessionID, "lease_lost")
 		e.kickStatus()
 	case contract.LeaseChangeFenced:
 		if e.d.Leases.Fenced(c.SessionID) {
-			if s := e.session(c.SessionID); s != nil && s.currentEpoch() == c.Epoch {
-				s.stopDriving(true)
-			}
 			e.wrappers.onLeaseLost(c.SessionID, "self_fence")
 		}
 		e.kickStatus()

@@ -7,6 +7,8 @@ const (
 	DeviceHeartbeatIntervalMs    = 10000
 	ViewerHeartbeatIntervalMs    = 25000
 	OfflineAfterMs               = 30000
+	DuplicateCheckMs             = 15000
+	NewcomersMax                 = 8
 	WsCloseGraceMs               = 20000
 	PresenceCheckIntervalMs      = 10000
 	DeviceStatusMinIntervalMs    = 5000
@@ -350,6 +352,8 @@ var Defaults = map[string]any{
 	"deviceHeartbeatIntervalMs":    int64(DeviceHeartbeatIntervalMs),
 	"viewerHeartbeatIntervalMs":    int64(ViewerHeartbeatIntervalMs),
 	"offlineAfterMs":               int64(OfflineAfterMs),
+	"duplicateCheckMs":             int64(DuplicateCheckMs),
+	"newcomersMax":                 int64(NewcomersMax),
 	"wsCloseGraceMs":               int64(WsCloseGraceMs),
 	"presenceCheckIntervalMs":      int64(PresenceCheckIntervalMs),
 	"deviceStatusMinIntervalMs":    int64(DeviceStatusMinIntervalMs),

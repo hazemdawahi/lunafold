@@ -1,0 +1,31 @@
+{
+  "error": {
+    "code": "conflict",
+    "message": "base preconditions failed",
+    "retryable": false,
+    "details": {
+      "conflicts": [
+        {
+          "path": "app/.git/refs/heads/main",
+          "expected": { "version": 41 },
+          "current": {
+            "path": "app/.git/refs/heads/main",
+            "kind": "file",
+            "version": 44,
+            "size": 41,
+            "mtimeMs": 1797431400000,
+            "exec": false,
+            "crc32": "e95ac29c",
+            "contentId": "8c52d1fdd3ce9086ebf4f9729b1e2eece586123d156f3f9da716465cbf8da188",
+            "etag": "\"8c52d1fdd3ce9086ebf4f9729b1e2eece586123d156f3f9da716465cbf8da188\"",
+            "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+            "deviceName": "MacBook",
+            "committedAt": 1797431401000,
+            "conflictOf": null
+          },
+          "authorityDeviceId": "dev_01m3f0e8y8fyaaajtar921sh8d"
+        }
+      ]
+    }
+  }
+}

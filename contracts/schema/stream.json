@@ -4,7 +4,7 @@
   "title": "Lunafold stream protocol: WebSocket messages, shared session shapes, session events (stream.md)",
   "anyOf": [
     { "$ref": "#/$defs/PingMsg" }, { "$ref": "#/$defs/PongMsg" }, { "$ref": "#/$defs/AckMsg" }, { "$ref": "#/$defs/ErrorMsg" },
-    { "$ref": "#/$defs/DeviceHelloMsg" }, { "$ref": "#/$defs/DeviceWelcomeMsg" }, { "$ref": "#/$defs/PresenceSleepingMsg" },
+    { "$ref": "#/$defs/DeviceHelloMsg" }, { "$ref": "#/$defs/DeviceCopiedMsg" }, { "$ref": "#/$defs/DeviceWelcomeMsg" }, { "$ref": "#/$defs/PresenceSleepingMsg" },
     { "$ref": "#/$defs/PresenceAwakeMsg" }, { "$ref": "#/$defs/PresenceOwnerMsg" }, { "$ref": "#/$defs/DeviceStatusMsg" }, { "$ref": "#/$defs/SettingsChangedMsg" },
     { "$ref": "#/$defs/SyncHeadMsg" }, { "$ref": "#/$defs/LeaseRequestMsg" }, { "$ref": "#/$defs/LeaseGrantedMsg" },
     { "$ref": "#/$defs/LeaseRenewMsg" }, { "$ref": "#/$defs/LeaseRevokeMsg" }, { "$ref": "#/$defs/LeaseReleaseMsg" },
@@ -435,6 +435,7 @@
       "properties": {
         "type": { "const": "hello" },
         "instanceId": { "$ref": "common.json#/$defs/Ulid", "description": "new ULID per daemon/runner process start (stream.md §5.1)" },
+        "bootId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{16,64}$", "description": "the same for every process of one running system; absent when the device cannot tell (stream.md §4.1)" },
         "role": { "$ref": "common.json#/$defs/DeviceKind" },
         "appVersion": { "$ref": "common.json#/$defs/Semver" },
         "os": { "$ref": "common.json#/$defs/Os" },
@@ -452,6 +453,26 @@
           "if": { "properties": { "role": { "const": "laptop" } }, "required": ["role"] },
           "then": { "properties": { "pathMode": { "type": "null" } } },
           "else": { "properties": { "pathMode": { "$ref": "config.json#/$defs/PathMode" } } }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "DeviceCopiedMsg": {
+      "description": "R→D, in place of welcome, then close 4403: another computer is connected with this identity and keeps it (stream.md §5, modes.md §2)",
+      "$ref": "#/$defs/Envelope",
+      "required": ["replyTo", "deviceName", "enrollmentCode", "expiresAt"],
+      "properties": {
+        "type": { "const": "device.copied" }, "id": false,
+        "replyTo": { "$ref": "#/$defs/MsgId" },
+        "deviceName": { "$ref": "common.json#/$defs/DeviceName" },
+        "enrollmentCode": { "anyOf": [ { "$ref": "auth.json#/$defs/EnrollmentCode" }, { "type": "null" } ], "description": "for a machine; null for a laptop" },
+        "expiresAt": { "anyOf": [ { "$ref": "common.json#/$defs/TimestampMs" }, { "type": "null" } ] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "enrollmentCode": { "type": "null" } }, "required": ["enrollmentCode"] },
+          "then": { "properties": { "expiresAt": { "type": "null" } } },
+          "else": { "properties": { "expiresAt": { "$ref": "common.json#/$defs/TimestampMs" } } }
         }
       ],
       "unevaluatedProperties": false

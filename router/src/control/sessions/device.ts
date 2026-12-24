@@ -100,6 +100,7 @@ function activate(ss: Sessions, s: SessionRec, c: Conn, at: number): void {
   l.grantMsgId = null;
   s.lastHolderDeviceId = c.device.deviceId;
   s.holderInstanceId = c.instanceId;
+  s.mayStillRun = null;
   ss.touch(s, at);
 }
 
@@ -358,9 +359,9 @@ export function onLeaseRequest(ss: Sessions, c: Conn, m: Record<string, unknown>
     throw new FilesError("mode_forbids", "the deployment mode does not allow this device to run the session", { mode });
   }
   const l = s.lease;
-  if (l !== null && l.holderDeviceId !== d.deviceId) {
-    throw new FilesError("lease_held", "another device holds the session", { holderDeviceId: l.holderDeviceId, holderKind: holderKind(l.holderDeviceId) });
-  }
+  // Its holder, or the device whose process may still run it (modes.md §5.6).
+  const holder = l !== null && l.holderDeviceId !== d.deviceId ? l.holderDeviceId : ss.waitsFor(s, d.deviceId, c.instanceId, at);
+  if (holder !== null) throw new FilesError("lease_held", "another device holds the session", { holderDeviceId: holder, holderKind: holderKind(holder) });
   // modes.md §4.1: a session that stays on the machine is held there even while no device holds its lease; the
   // owner's "Switch to laptop" (bring-back) moves it.
   const stay = l === null && d.kind === "laptop" ? ss.stayHolder(s, at) : null;
@@ -430,6 +431,12 @@ export function onRelease(ss: Sessions, c: Conn, m: Record<string, unknown>, at:
   const s = ss.get(id);
   const l = s?.lease ?? null;
   if (s === null || l === null || l.holderDeviceId !== c.device.deviceId || l.epoch !== epoch || (s.holderInstanceId !== null && s.holderInstanceId !== c.instanceId)) {
+    // The old holder's word that its agent is gone: nobody waits for it any more (modes.md §5.6, D-401).
+    if (s?.mayStillRun?.epoch === epoch && ss.waitsFor(s, c.device.deviceId, c.instanceId, at) === null) {
+      s.mayStillRun = null;
+      ss.touch(s, at);
+      ss.evaluate(s, at);
+    }
     return { stale: true };
   }
   if (s.holderReported) {
@@ -533,11 +540,18 @@ export function onAck(ss: Sessions, c: Conn, sent: OutMsg, at: number): FilesErr
 }
 
 /** The device answered an outbox message with an error. */
-export function onRefused(ss: Sessions, c: Conn, sent: OutMsg, error: { code?: unknown; message?: unknown }, at: number): void {
-  if (sent.type === "lease.granted") {
+export function onRefused(ss: Sessions, c: Conn, sent: OutMsg, error: { code?: unknown; message?: unknown; details?: unknown }, at: number): void {
+  if (sent.type === "lease.granted" || (sent.type === "session.create" && error.code === "stale_epoch")) {
     const lease = sent["lease"] as Lease;
     const s = ss.get(lease.sessionId);
-    if (s?.lease?.epoch === lease.epoch && s.lease.status === "granted") ss.withdrawGrant(s, at, false);
+    if (s?.lease?.epoch !== lease.epoch || s.lease.status !== "granted") return;
+    ss.withdrawGrant(s, at, false);
+    // modes.md §5.4 (D-404): the device ended that epoch already. The next one is above all it knows, and goes out now.
+    if (error.code !== "stale_epoch") return;
+    const current = isRecord(error.details) ? error.details["currentEpoch"] : undefined;
+    if (typeof current === "number" && Number.isSafeInteger(current)) s.epoch = Math.max(s.epoch, current);
+    ss.touch(s, at);
+    ss.evaluate(s, at);
   } else if (sent.type === "session.create") {
     const s = ss.get(String(sent["requestId"]));
     if (s?.request == null || s.lease?.holderDeviceId !== c.device.deviceId) return;
@@ -570,12 +584,31 @@ export function onRefused(ss: Sessions, c: Conn, sent: OutMsg, error: { code?: u
 
 // -- connection lifecycle -----------------------------------------------------------------------
 
-/** `hello`: leases of other instances end (CR-4); returns welcome.leases. */
-export function onHello(ss: Sessions, d: StoredDevice, instanceId: string, at: number): Lease[] {
+/** modes.md §2 (D-403): two processes ran on one system, as far as the devices say; the earlier one is gone then. */
+export const sameSystem = (a: string | null | undefined, b: string | null): boolean => a == null || b === null || a === b;
+
+/**
+ * `hello` from `bootId`, before the device's own record of it changes: leases of other instances end (CR-4), and nobody
+ * waits for a process of the same system. A grant that `held` names counts as acked (D-404). Returns welcome.leases.
+ */
+export function onHello(ss: Sessions, c: Conn, bootId: string | null, held: unknown, at: number): Lease[] {
+  const d = c.device;
+  const names = new Set((Array.isArray(held) ? held : []).filter(isRecord).map((h) => `${h["sessionId"]} ${h["epoch"]}`));
   for (const s of ss.store.list()) {
+    const w = s.mayStillRun ?? null;
+    if (w !== null && w.deviceId === d.deviceId && w.instanceId !== c.instanceId && sameSystem(w.bootId, bootId)) {
+      s.mayStillRun = null;
+      ss.store.save(s);
+    }
     const l = s.lease;
-    if (l !== null && l.holderDeviceId === d.deviceId && l.status !== "granted" && s.holderInstanceId !== null && s.holderInstanceId !== instanceId) {
-      ss.expire(s, at, "superseded", "lease_expired");
+    if (l === null || l.holderDeviceId !== d.deviceId) continue;
+    if (l.status === "granted") {
+      if (names.has(`${s.sessionId} ${l.epoch}`)) {
+        if (l.grantMsgId !== null) ss.dropOutbox(d.deviceId, l.grantMsgId);
+        activate(ss, s, c, at);
+      } else if (ss.waitsFor(s, d.deviceId, c.instanceId, at) !== null) ss.withdrawGrant(s, at, false); // sent to the other process
+    } else if (s.holderInstanceId !== null && s.holderInstanceId !== c.instanceId) {
+      ss.expire(s, at, "superseded", "lease_expired", sameSystem(d.bootId, bootId));
     }
   }
   return ss.store

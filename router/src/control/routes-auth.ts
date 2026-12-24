@@ -12,6 +12,7 @@ import { base64url, fromBase64url, newAppPassword, newSecret, newUserCode, norma
 import { newId } from "../lib/ids.ts";
 import { clearSessionCookieHeader } from "../lib/http.ts";
 import { isRecord } from "../lib/json.ts";
+import { sha256HexSync } from "../lib/sha256.ts";
 import type { App } from "./app.ts";
 import { webSessionView } from "./auth.ts";
 import {
@@ -187,7 +188,7 @@ async function bootstrap(req: Req) {
     const md: ReturnType<App["devices"]["create"]> = machineDevice;
     machineOut = { device: app.deviceView(md), token: await app.auth.issueDeviceToken(md.deviceId, at) };
   } else if (provider === "own") {
-    machineOut = await mintEnrollmentCode(app, machineName, at);
+    machineOut = mintEnrollmentCode(app, machineName, at);
   }
   app.warnings.security("bootstrap", { deviceId: created.deviceId }, at);
   app.statusChanged();
@@ -217,7 +218,9 @@ async function recoverDeployment(req: Req, hash: string, used: string[], laptopI
     app.db.run("DELETE FROM ceremony");
     app.notify.wipe();
     if (laptop === null) laptop = app.devices.create("laptop", laptopInfo.name, at, { ...laptopInfo, primary: true });
-    else app.devices.save({ ...laptop, ...laptopInfo, primary: true });
+    // The new computer gets the old one's identity, whose process may still run a reply: a `bootId` that is no one's
+    // makes its sessions wait for that, also when the old one never named its system (modes.md §2).
+    else app.devices.save({ ...laptop, ...laptopInfo, primary: true, bootId: laptop.bootId ?? "" });
     endYes(app, at);
   });
   app.startKeys.removeAll(at);
@@ -236,10 +239,12 @@ async function recoverDeployment(req: Req, hash: string, used: string[], laptopI
   });
 }
 
-async function mintEnrollmentCode(app: App, name: string, at: number) {
+/** `copy` (D-403): the code of a server that runs as `instanceId` on a copy of the machine `copyOf`; one code at a time. */
+function mintEnrollmentCode(app: App, name: string, at: number, copy: { copyOf?: string; instanceId?: string } = {}) {
   const code = newSecret("lfe_");
   const expiresAt = at + DEFAULTS.enrollmentCodeTtlMs;
-  app.db.run("INSERT INTO code (hash, kind, expires_at, data) VALUES (?, 'enroll', ?, ?)", await sha256Hex(code), expiresAt, JSON.stringify({ name }));
+  if (copy.instanceId !== undefined) app.db.run("DELETE FROM code WHERE kind = 'enroll' AND json_extract(data, '$.instanceId') = ?", copy.instanceId);
+  app.db.run("INSERT INTO code (hash, kind, expires_at, data) VALUES (?, 'enroll', ?, ?)", sha256HexSync(code), expiresAt, JSON.stringify({ name, ...copy }));
   return { enrollmentCode: code, expiresAt };
 }
 

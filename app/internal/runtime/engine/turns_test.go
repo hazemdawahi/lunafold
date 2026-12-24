@@ -674,6 +674,11 @@ func TestCrashRestartsAndContinues(t *testing.T) {
 		t.Fatalf("turn.ended %+v", te)
 	}
 	h.waitFor("restart", func([]contract.Message) bool { return h.spawns() == 2 && h.received(1, "session/resume") == 1 })
+	// The transcript is prepared for the next agent too: the last one can have died in a compaction (D-409).
+	prepared := slices.DeleteFunc(h.agent.Calls(), func(c fakes.AgentCall) bool { return c.Method != "PrepareSession" })
+	if len(prepared) != 2 || prepared[1].SessionID != sidA || prepared[1].Epoch != 2 || !prepared[1].LastHolder {
+		t.Fatalf("PrepareSession calls %+v, want one per agent", prepared)
+	}
 	h.advanceUntil("continuation", 500*time.Millisecond, 10*time.Second, func() bool {
 		return len(h.eventsOf(sidA, contract.EventTurnStarted)) == 2
 	})

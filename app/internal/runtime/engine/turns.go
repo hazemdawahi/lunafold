@@ -149,14 +149,14 @@ func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, writte
 		if s.turn == t {
 			s.turn = nil
 		}
-		epoch := s.epoch
+		epoch, ready := s.epoch, s.phase == phaseReady
 		s.mu.Unlock()
 		close(t.done)
-		if ctx.Err() == nil {
+		if ctx.Err() == nil && ready && !contract.IsCode(err, contract.CodeNotLeaseHolder) {
 			s.e.sessionError(ctx, s.id, epoch, err)
 			go s.release(contract.ContinuationNone, 0, false)
 		}
-		return
+		return // else what ended the lease ends the session
 	}
 	s.mu.Lock()
 	epoch := s.epoch
@@ -177,6 +177,12 @@ func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, writte
 		// The prompt was taken (turn.started is out); the turn fails with the reason.
 		written(nil)
 		s.endTurn(t, "", err)
+		return
+	}
+	if t.cut.Load() {
+		// turn.started waited for the connection, and the lease went meanwhile: the prompt is another holder's.
+		written(contract.NewError(contract.CodeInvalidState, "the session is leaving this device"))
+		s.endTurn(t, "", nil)
 		return
 	}
 	stopTimer := s.turnLimit(t, ap)
@@ -224,7 +230,7 @@ func (s *session) endTurn(t *turn, stop string, err error) {
 	crashed := err != nil && contract.IsCode(err, contract.CodeAgentCrashed) && !isAuthFailure(err)
 	s.mu.Lock()
 	if s.turn == t {
-		s.turn = nil
+		s.turn, s.turnEnd = nil, s.e.now()
 	}
 	leaves := s.leavesLocked()
 	epoch := s.epoch
@@ -362,8 +368,8 @@ func (s *session) restartAgent(epoch int64, cont contract.Continuation) bool {
 	if err == nil {
 		return true
 	}
-	if s.ctx.Err() != nil {
-		return false // the engine stopped during the restart
+	if s.ctx.Err() != nil || contract.IsCode(err, contract.CodeNotLeaseHolder) {
+		return false // the engine stopped during the restart, or the lease is gone: that ends the session
 	}
 	s.mu.Lock()
 	ready := s.phase == phaseReady
@@ -383,7 +389,7 @@ func (s *session) dropAgent() {
 	if dead == nil {
 		return
 	}
-	s.stopAgent(dead)
+	s.e.stopAgent(dead)
 	s.mu.Lock()
 	if s.agent == dead {
 		s.agent = nil
@@ -765,10 +771,10 @@ func (s *session) inputTimeout() {
 	}
 	t.cut.Store(true)
 	_ = ap.acp.Cancel(s.id)
-	s.waitTurn(t, inputs, s.e.d.Timing.AcpCancelWait)
+	s.waitTurn(t, inputs, ap, s.e.d.Timing.AcpCancelWait)
 	s.mu.Lock()
 	epoch := s.epoch
-	s.turn = nil
+	s.turn, s.turnEnd = nil, s.e.now()
 	s.mu.Unlock()
 	_ = s.e.emit(s.ctx, s.id, epoch, s.e.event(contract.TurnEndEventKey(t.id), &contract.TurnEndedData{TurnID: t.id, StopReason: contract.TurnEndCancelled}))
 	me := s.e.deviceID()
@@ -778,10 +784,15 @@ func (s *session) inputTimeout() {
 }
 
 // waitTurn waits at most d for a cancelled turn to end and for the inputs it had open to send
-// their *.resolved (CR-30), so those go out before turn.ended and lease.release.
-func (s *session) waitTurn(t *turn, inputs []*input, d time.Duration) bool {
+// their *.resolved (CR-30), so those go out before turn.ended and lease.release. A turn whose agent ap
+// is gone is over.
+func (s *session) waitTurn(t *turn, inputs []*input, ap *agentProc, d time.Duration) bool {
 	timer := s.e.d.Clock.NewTimer(d)
 	defer timer.Stop()
+	var gone <-chan struct{}
+	if ap != nil {
+		gone = ap.exited
+	}
 	for _, in := range inputs {
 		select {
 		case <-in.done:
@@ -791,6 +802,8 @@ func (s *session) waitTurn(t *turn, inputs []*input, d time.Duration) bool {
 	}
 	select {
 	case <-t.done:
+		return true
+	case <-gone:
 		return true
 	case <-timer.C():
 		return false

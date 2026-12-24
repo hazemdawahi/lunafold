@@ -8,6 +8,7 @@ import { sessionExpiresAt } from "./auth.ts";
 import type { StoredDevice } from "./devices.ts";
 import type { OutMsg, Screen, SocketInfo } from "./hub.ts";
 import { ownerProof } from "./owner-yes.ts";
+import { mintEnrollmentCode } from "./routes-auth.ts";
 import {
   badMessage,
   onAck,
@@ -25,6 +26,7 @@ import {
   onSocketClosed,
   onState,
   onTrustNeeded,
+  sameSystem,
   type Conn,
 } from "./sessions/device.ts";
 import type { AuthInput } from "./types.ts";
@@ -32,6 +34,7 @@ import type { AuthInput } from "./types.ts";
 const TYPE = /^[a-z][a-z_]*(\.[a-z][a-z_]*)*$/;
 const MSG_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const INSTANCE = /^[0-9A-Za-z]{26}$/;
+const BOOT_ID = /^[A-Za-z0-9_-]{16,64}$/;
 const RATE_WINDOW_MS = 10_000;
 const RATE_MAX = 50 * 10;
 
@@ -68,7 +71,7 @@ export async function upgrade(app: App, request: Request, at: number): Promise<R
     if (viewer && input.origin !== app.origin) throw new FilesError("origin_mismatch", "the Origin header must be the deployment origin");
     const { principal } = await app.auth.resolve(input, at, true);
     let info: SocketInfo;
-    const base = { instanceId: null, welcomed: false, openedAt: at, lastMsgAt: at, invalid: 0, topics: [], sessions: [], rateStart: at, rateCount: 0, rateStrikes: 0, replaced: null, statusAt: 0 };
+    const base = { instanceId: null, welcomed: false, openedAt: at, lastMsgAt: at, invalid: 0, topics: [], sessions: [], rateStart: at, rateCount: 0, rateStrikes: 0, statusAt: 0 };
     // auth.md §12: /v1/ws/device is for device tokens, /v1/ws/view for web sessions; other valid credentials → 403.
     if (principal === null) throw new FilesError("unauthorized", "credentials are required", { reason: "missing" });
     if (viewer) {
@@ -78,13 +81,7 @@ export async function upgrade(app: App, request: Request, at: number): Promise<R
       info = { ...base, kind: "view", deviceId: null, wssId: principal.id };
     } else {
       if (principal.kind !== "device") throw new FilesError("forbidden", "a device token is required", { required: ["laptop", "machine"] });
-      let replaced: string | null = null;
-      for (const old of app.hub.sockets(`device:${principal.id}`)) {
-        const oi = app.hub.info(old);
-        if (oi?.welcomed === true && at - app.hub.lastSeen(old) <= DEFAULTS.offlineAfterMs) replaced = oi.instanceId;
-        app.hub.close(old, 4409, "replaced");
-      }
-      info = { ...base, kind: principal.deviceKind, deviceId: principal.id, wssId: null, replaced };
+      info = { ...base, kind: principal.deviceKind, deviceId: principal.id, wssId: null }; // its hello replaces an older connection
     }
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
@@ -205,7 +202,7 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
       if (reason !== "system_sleep" && reason !== "shutdown" && reason !== "user") throw badMessage("reason");
       app.run(() => {
         if (d.kind === "machine") {
-          if (reason === "shutdown") {
+          if (reason === "shutdown" && isTheMachine(app, d)) {
             // modes.md §4.1, §8 (D-129): only the idle exit, sent while the machine is ready, is the machine stopping
             // by itself. The runner sends the same message at every SIGTERM: during a drain or stop the router started
             // (the owner's stop or resize) and at an own machine's restart; those end no stay.
@@ -247,6 +244,7 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
           // modes.md §8 (D-133): the runner's start-up set-up has ended, so the machine is ready and gets its sessions.
           d.settingUpSince = null;
           app.devices.save(d);
+          if (!isTheMachine(app, d)) return;
           app.warnings.clear("machine_setup_slow", "machine_setup_slow");
           app.machine.onRunnerReady(at);
           ss.evaluateAll(at);
@@ -308,6 +306,18 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
   }
   const instanceId = m["instanceId"];
   if (typeof instanceId !== "string" || !INSTANCE.test(instanceId)) throw badMessage("instanceId");
+  const bootId = typeof m["bootId"] === "string" && BOOT_ID.test(m["bootId"]) ? m["bootId"] : null;
+  // The device's connections until now. At most one is welcomed; `other` is that one when another process has it. One
+  // from a time still to come is older too: the router's clock went back since, and must not keep the device out.
+  const before = (openedAt: number) => openedAt <= info.openedAt || openedAt > at;
+  const older = app.hub.deviceSockets(d.deviceId).filter((o) => o !== ws && before(app.hub.info(o)!.openedAt));
+  const welcomed = app.hub.deviceSockets(d.deviceId).find((o) => app.hub.info(o)!.welcomed);
+  // The newest connection wins, so a hello that arrives after the one of a newer connection counts for nothing.
+  if (welcomed !== undefined && !older.includes(welcomed)) return app.hub.close(ws, 4409, "replaced");
+  const other = welcomed !== undefined && app.hub.info(welcomed)!.instanceId !== instanceId ? welcomed : null;
+  const seenAt = other === null ? 0 : app.hub.lastSeen(other);
+  if (at - seenAt < DEFAULTS.duplicateCheckMs && !sameSystem(d.bootId, bootId)) return secondSystem(app, ws, d, instanceId, seenAt, id, at);
+  for (const o of older) app.hub.close(o, 4409, "replaced");
   const agents = Array.isArray(m["agents"]) ? m["agents"].filter(isRecord).slice(0, 16) : [];
   const welcome = app.run(() => {
     d.appVersion = typeof m["appVersion"] === "string" ? m["appVersion"].slice(0, 64) : d.appVersion;
@@ -322,7 +332,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
       const running = m["setup"] === "running";
       if (!(running && d.instanceId === instanceId && d.settingUpSince != null)) {
         d.settingUpSince = running ? at : null;
-        app.warnings.clear("machine_setup_slow", "machine_setup_slow");
+        if (isTheMachine(app, d)) app.warnings.clear("machine_setup_slow", "machine_setup_slow");
       }
     }
     d.instanceId = instanceId;
@@ -331,14 +341,13 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
     d.sleepDeadline = null;
     d.closedAt = null;
     d.lastSeenAt = at;
+    if (at - seenAt <= DEFAULTS.offlineAfterMs) duplicateWarning(app, d, `two ${d.kind} processes use the token of ${d.name}`, at);
+    const leases = onHello(app.sessions, { device: d, instanceId }, bootId, m["held"], at);
+    d.bootId = bootId;
     app.devices.save(d);
     app.notify.close(`asleep:${d.deviceId}`);
-    if (info.replaced !== null && info.replaced !== instanceId) {
-      app.warnings.raise("duplicate_instance", `two ${d.kind} processes use the token of ${d.name}`, { deviceId: d.deviceId }, at, { key: `duplicate_instance:${d.deviceId}` });
-    }
-    const leases = onHello(app.sessions, d, instanceId, at);
     app.notify.back(d.deviceId, at);
-    if (d.kind === "machine") app.machine.onRunnerHello(at);
+    if (isTheMachine(app, d)) app.machine.onRunnerHello(at);
     info.welcomed = true;
     info.instanceId = instanceId;
     app.hub.setInfo(ws, info);
@@ -370,6 +379,38 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
     app.sessions.evaluateAll(at);
     app.statusChanged();
   });
+}
+
+/** modes.md §8: the oldest server is the machine of the lifecycle; a copied one that enrolled (D-403) is not. */
+const isTheMachine = (app: App, d: StoredDevice): boolean => app.devices.machine()?.deviceId === d.deviceId;
+
+function duplicateWarning(app: App, d: StoredDevice, message: string, at: number): void {
+  app.warnings.raise("duplicate_instance", message, { deviceId: d.deviceId }, at, { key: `duplicate_instance:${d.deviceId}` });
+}
+
+/**
+ * modes.md §2 (D-403): a hello from another system less than `duplicateCheckMs` after a sign of life of the device's
+ * connection. It has to wait. Once that connection was seen again since this process first came, two computers share one
+ * identity: the first keeps it, and this one hears that it is a copy, a server with a code for an identity of its own.
+ */
+function secondSystem(app: App, ws: WebSocket, d: StoredDevice, instanceId: string, seenAt: number, id: string, at: number): void {
+  const newcomers = d.newcomers ?? [];
+  const first = newcomers.find((n) => n.instanceId === instanceId);
+  if (first === undefined || seenAt <= first.at) {
+    if (first === undefined) app.run(() => app.devices.save(Object.assign(d, { newcomers: [...newcomers, { instanceId, at }].slice(-DEFAULTS.newcomersMax) })));
+    sendError(app, ws, id, new FilesError("unavailable", "another computer is connected with this identity", { retryAfterMs: DEFAULTS.duplicateCheckMs }));
+    return app.hub.close(ws, 4429, "unavailable");
+  }
+  const code = app.run(() => {
+    if (d.kind === "laptop") {
+      duplicateWarning(app, d, `two computers use the identity of ${d.name}; the second one stopped`, at);
+      return { enrollmentCode: null, expiresAt: null };
+    }
+    app.warnings.raise("security_event", `A copy of ${d.name} got a code to join as a server of its own`, { event: "enrollment_code_created", copyOf: d.deviceId }, at, { key: `copied:${d.deviceId}` });
+    return mintEnrollmentCode(app, d.name, at, { copyOf: d.deviceId, instanceId });
+  });
+  app.hub.send(ws, { type: "device.copied", replyTo: id, deviceName: d.name, ...code });
+  app.hub.close(ws, 4403, "forbidden");
 }
 
 /**
@@ -540,7 +581,7 @@ export function onClose(app: App, ws: WebSocket, at: number): void {
     d.lastSeenAt = at;
     app.devices.save(d);
     onSocketClosed(app.sessions, d, at);
-    if (d.kind === "machine") app.machine.onRunnerClosed(at);
+    if (isTheMachine(app, d)) app.machine.onRunnerClosed(at);
     app.statusChanged();
   });
 }

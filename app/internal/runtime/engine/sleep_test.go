@@ -64,14 +64,7 @@ func slowStopper(h *harness, cancelAfter time.Duration, exitOnClose bool) {
 }
 
 // agentExited tells whether the first agent has exited; the fake clock does not move meanwhile.
-func (h *harness) agentExited() bool {
-	select {
-	case <-waitDone(h.proc(0)):
-		return true
-	case <-time.After(20 * time.Millisecond):
-		return false
-	}
-}
+func (h *harness) agentExited() bool { return h.proc(0).Exited() }
 
 // A sleep with logind's budget of 4.5 s and an agent that answers the cancel after 2.4 s, which the
 // contract allows (R1 of the review): presence.sleeping goes out first, through Announce, and

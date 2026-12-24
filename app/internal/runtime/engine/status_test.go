@@ -30,7 +30,7 @@ func withLateWarnSyncer(ls **lateWarnSyncer) func(*Deps) {
 	}
 }
 
-func (s *lateWarnSyncer) OnLeaseLost(string, string, time.Time) {
+func (s *lateWarnSyncer) OnLeaseLost(string, string, time.Time, time.Time) {
 	select {
 	case s.lost <- struct{}{}:
 	default:
@@ -154,6 +154,7 @@ func TestDeviceStatusSendsAWarningRaisedAfterTheLeaseLoss(t *testing.T) {
 	var ls *lateWarnSyncer
 	h := newHarness(t, withLateWarnSyncer(&ls))
 	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", "fake:sleep 600000")
 	statusQuiet(h)
 	h.mustAck(&contract.LeaseLostMsg{SessionID: sidA, Epoch: 2, Reason: "superseded"})
 	h.waitGone(sidA)
@@ -170,6 +171,7 @@ func TestDeviceStatusSendsAWarningWhoseKicksFoundNoSocket(t *testing.T) {
 	var ls *lateWarnSyncer
 	h := newHarness(t, withLateWarnSyncer(&ls))
 	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", "fake:sleep 600000")
 	statusQuiet(h)
 	h.r.SetState(contract.ConnDisconnected)
 	h.e.OnDisconnect()

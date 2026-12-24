@@ -31,14 +31,20 @@ func (e *engine) keepFormer(p string, r *record) {
 	}
 }
 
-// dropFormer forgets what was kept before the full scan ahead of the last one began: a folder that moved was found by now.
+// dropFormer forgets what was kept before the full scan ahead of the last one began: a folder that moved was found by
+// now, unless it is in a folder that no scan looks into (lostRoots).
 func (e *engine) dropFormer() {
 	for p, f := range e.former {
-		if f.scan < e.scans-1 {
-			delete(e.former, p)
-			e.dirtyFormer[p] = true
+		if f.scan < e.scans-1 && len(e.meta.Losses) == 0 {
+			e.forgetFormer(p)
 		}
 	}
+}
+
+// forgetFormer forgets what was kept for p.
+func (e *engine) forgetFormer(p string) {
+	delete(e.former, p)
+	e.dirtyFormer[p] = true
 }
 
 // later orders two records by when their folder was seen at its path.

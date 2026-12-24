@@ -313,6 +313,9 @@ func decodeDetail(v any, out any) bool {
 type conflictItem struct {
 	Path    string          `json:"path"`
 	Current *contract.Entry `json:"current"`
+	// Authority is the git authority of the repository, for a path inside .git (state.md §12.3); a
+	// router from before D-400 names none.
+	Authority string `json:"authorityDeviceId"`
 }
 
 func conflictItems(err error) []conflictItem {

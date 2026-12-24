@@ -237,6 +237,40 @@ func TestWelcomeAndSettingsChanged(t *testing.T) {
 	}
 }
 
+// A welcome can take a while to come. What it says that a lease has left counts from the hello, and the device
+// renews its leases as soon as the connection is ready (modes.md §5.5).
+func TestTheLeasesOfANewConnection(t *testing.T) {
+	n, p := newNode(t, nil)
+	var listed []contract.Lease
+	for _, sid := range []string{"ses_late", "ses_ok"} {
+		l := contract.Lease{SessionID: sid, HolderDeviceID: "dev_01test", Epoch: 3, Kind: contract.RunnerACP, Status: contract.LeaseActive}
+		n.Leases.Grant(l)
+		listed = append(listed, l)
+	}
+	p.router.SetWelcome(func(w *contract.DeviceWelcomeMsg) {
+		listed[0].ExpiresAt = w.ServerTime + contract.SelfFenceMarginMs + 200
+		listed[1].ExpiresAt = w.ServerTime + contract.LeaseTtlMs
+		w.Leases = listed
+		time.Sleep(400 * time.Millisecond)
+	})
+	run(t, n)
+	waitWelcomed(t, n)
+	if _, held := n.Leases.Held("ses_late"); held {
+		t.Error("a lease whose fence passed while the welcome was on its way is held")
+	}
+	if _, held := n.Leases.Held("ses_ok"); !held {
+		t.Error("the other lease is not held")
+	}
+	if !p.router.WaitFor(5*time.Second, func(ms []contract.Message) bool {
+		return slices.ContainsFunc(ms, func(m contract.Message) bool {
+			r, ok := m.(*contract.LeaseRenewMsg)
+			return ok && slices.ContainsFunc(r.Leases, func(l contract.HeldLease) bool { return l.SessionID == "ses_ok" })
+		})
+	}) {
+		t.Error("no renew on the new connection")
+	}
+}
+
 func TestRejectedWelcomeReconnectsWithNewProfile(t *testing.T) {
 	var calls atomic.Int32
 	var n *Node

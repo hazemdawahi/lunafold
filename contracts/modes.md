@@ -30,15 +30,32 @@ in handoff.md. Timers and limits are config.md §9 names (§10 lists the ones us
   such a pause, suspends its leases and reconnects at once. It cannot see a pause after which none of the three clocks
   moved, which WSL 2 can do: the dead socket ends the stale leases then (§5.5), and until it does the agent on the woken
   computer can go on for seconds beside the server, its edits committed as ordinary edits.
-- **Instances** (CR-4): every daemon/runner process start sends a new `hello.instanceId`. The router records the
-  instance of the connection that acked each grant. A `hello` from a new instance of a device ends that device's leases
-  held by any other instance with the expiry actions of §5.5 (the old process is gone or a duplicate). The newest
-  connection wins: the router closes the device's older connection with `4409` and raises warning `duplicate_instance`
-  when that connection was welcomed, seen within `offlineAfterMs` and belonged to another instance. A process closed
-  with `4409` treats every lease it holds as lost at once, without waiting for a welcome (the lost-lease actions of
-  §5.5: the turn is cancelled, the agent stopped, space edits after the last acknowledged renew go through
-  `Syncer.OnLeaseLost`); it waits `reconnectMaxMs` before it reconnects (no wake or reconnect request shortens the
-  wait) and stops after 3 consecutive `4409` closes (stream.md §4.3).
+- **Instances** (CR-4, D-403): every daemon/runner process start sends a new `hello.instanceId`, and a `hello.bootId` that
+  all processes of one running system share. The router records the instance of the connection that acked each grant,
+  and per device the `bootId` of its last welcomed `hello`. A device has one welcomed connection, the one whose
+  upgrade began last: a `hello` that arrives after the one of a newer connection is closed with `4409`. What a `hello`
+  from another instance does:
+  - **Same `bootId`, or one of the two has none:** the earlier process has ended (one process runs on a state folder).
+    The newest connection wins: the router closes the older one with `4409`, raises warning `duplicate_instance` when
+    that one was welcomed and seen within `offlineAfterMs`, and ends the other instance's leases with the expiry actions
+    of §5.5. Nobody waits for them.
+  - **Another `bootId`, and no older connection or one that was silent for `duplicateCheckMs`:** the system started
+    again, or another computer has this identity while the first cannot reach the router. The newest wins as above, but
+    the old leases may still run somewhere, so their sessions go to nobody, this process included, before their time ran
+    out (§5.6). A computer that takes over the identity of another one, after a recovery (auth.md §6) or with an
+    ordinary enrollment code (files-api.md §12), counts as another system also when the old one never sent a `bootId`.
+  - **Another `bootId`, and the older connection was seen within `duplicateCheckMs`:** the router answers `error
+    unavailable {retryAfterMs: duplicateCheckMs}` and closes the new connection with `4429`; the older one goes on. When
+    the same process says `hello` again and the older connection was seen since its first `hello`, two computers share
+    one identity, such as a server made from another one's disk. The first keeps it, with everything it runs. The second
+    gets `device.copied` and `4403` (stream.md §5): a server enrolls as a new device (auth.md §3, machine.md §1.4), a
+    laptop stops and reports `duplicate_instance`. A server that enrolled for this device with an ordinary code is no
+    copy: the exchange has closed the older connection (files-api.md §12).
+
+  A process closed with `4409` treats every lease it holds as lost at once, without waiting for a welcome (the
+  lost-lease actions of §5.5: the turn is cancelled, the agent stopped, space edits after the last acknowledged renew
+  go through `Syncer.OnLeaseLost`); it waits `reconnectMaxMs` before it reconnects (no wake or reconnect request shortens
+  the wait) and stops after 3 consecutive `4409` closes (stream.md §4.3).
 - **Clocks** (CR-31): every deadline the router stores is in router time; devices compute their own deadlines with a
   monotonic clock plus the wall clock (§5.5) and use the router's `serverTime` (welcome, pong) for anything they send as
   a timestamp the router compares (ULID times, `lastActivityAt` is always router time). Entry `mtimeMs` more than 24 h in
@@ -241,7 +258,8 @@ Per session: `lease` = {`holderDeviceId`, `epoch`, `kind`, `status`, `grantedAt`
 (the last device whose grant became `active`); `pendingContinuation` (Continuation|null); `resumeFrom` (ResumeFrom|null);
 `holderReported` (the holder sent `session.state` in this epoch); `holderInstanceId` (the `hello.instanceId` of the
 connection that acked the grant, CR-4); `registeredByDeviceId` (§5.3 rule c); `staysInCloud` (§4.1; absent in
-records older than D-129 means false). Every deadline (`expiresAt`,
+records older than D-129 means false); `mayStillRun` ({`deviceId`, `instanceId`, `bootId`, `epoch`, `until`}|null, §5.6: the
+holder of a lease that ended without its word; absent means null). Every deadline (`expiresAt`, `mayStillRun.until`,
 revoke deadline, grant-ack deadline, machine start deadline, guard expiry, step-up and request expiries) is a stored
 column; the DO alarm is set to the earliest of them, never later than `presenceCheckIntervalMs` while any lease exists
 or a session needs a runner, and alarms closer than that spacing are merged (CR-27, IM-27).
@@ -277,6 +295,12 @@ or a session needs a runner, and alarms closer than that spacing are merged (CR-
    that never got to `session.state` releases with the continuation and `resumeFrom` it was granted.
 9. **Revoking a `granted` lease** (CR-20) withdraws it as in §5.4 (no wait for a release) and sends `lease.lost
    {reason: superseded}` to the target if connected. Bring-back treats a machine lease in `granted` as held.
+10. **No agent on a lease the router has not confirmed** (D-404). A device starts an agent for a grant or a
+    `session.create`, a terminal's `restart` included, only once the router has answered a renew of that epoch with
+    `ok`, sent at most `leaseRenewIntervalMs` before the start. The reply to a `lease.request` and a `welcome` that lists
+    the lease count as such an answer. A device renews as soon as it takes a grant, so the answer is there long before
+    the session is. `ok: false` is a lost lease: nothing starts. With no answer the device asks again until it gets one
+    or fences itself (§5.5). So a grant that the router withdrew (§5.4) never runs anywhere.
 
 ### 5.3 Fencing
 
@@ -295,7 +319,7 @@ Otherwise:
 | `session.events`, `session.state` | WS `error stale_epoch` |
 | `session.ephemeral` | dropped silently |
 | `lease.renew` entry | `ok: false` |
-| `lease.release` | ack with `result: {stale: true}`; no effect (idempotent) |
+| `lease.release` | ack with `result: {stale: true}`; its only effect is the end of a wait for that epoch (§5.6) |
 
 Router-generated events skip the check. Devices never write session state without a lease they believe valid (§5.5).
 
@@ -306,6 +330,13 @@ If a grant is not acked within `leaseGrantAckTimeoutMs`: the lease is cleared (`
 `error stale_epoch` (a connection-level error without `replyTo`, details `{sessionId, currentEpoch, holderDeviceId}`,
 stream.md §2), and the device drops that grant. If the same device is still the desired runner and online, the
 router grants it again at once (new epoch).
+
+An ack means that the device has the lease (D-404). A device that does not take a grant, because it ended that epoch
+already, answers `error stale_epoch` with the highest epoch it knows of the session as `details.currentEpoch`. The
+router withdraws the grant and evaluates §4 at once; the next grant is above that epoch. The same answer to a
+`session.create` keeps the request pending. A device that took a grant just before its connection dropped names it in
+`hello.held` (a new process holds nothing). The router takes that as the ack: the lease is `active`, `welcome.leases`
+lists it, and the grant is not sent again.
 
 ### 5.5 Renewal, expiry, self-fencing
 
@@ -326,11 +357,22 @@ router grants it again at once (new epoch).
 - **Self-fence** (device): `fenceAt = sentAt + leaseTtlMs − selfFenceMarginMs`, where `sentAt` is when the device sent the
   latest renew (or grant ack) that the router answered `ok`. Deadlines use a clock that keeps running during system sleep
   (wall clock, with the monotonic clock as a sanity check: fence if either says the deadline passed). At `fenceAt` the
-  device stops driving the session at once: cancel the ACP turn and answer open requests `cancelled`; TUI: banner and the
-  hook guard blocks; no more session-state commits or events under that epoch; mark the lease lost locally. Before it
-  commits space changes, a device fences every lease whose `fenceAt` passed, and a commit never carries a path under
-  the cwd of a lease whose loss `Syncer.OnLeaseLost` has not handled yet: a process stopped past `fenceAt` (SIGSTOP, a
-  paused VM) wakes with its uploads long due, and its late edits must become conflict copies (state.md §8.2).
+  device stops driving the session at once: cancel the ACP turn, answer open requests `cancelled` and end the agent;
+  wrapped TUI: interrupt a running reply (D-402), banner, and the hook guard blocks; unwrapped TUI: the guard; no more
+  session-state commits or events under that epoch, unless the router lists the lease again (below); mark the lease lost
+  locally. The time that a `welcome` or the reply to a `lease.request` leaves a lease counts from when the device sent
+  the `hello` or the request: the answer can take `ackTimeoutMs`. A device renews as soon as a new connection is
+  ready. `selfFenceMarginMs` holds an agent's longest stop (`acpCancelWaitMs` + `agentExitWaitMs` + 2 s), so the agent
+  is gone before the router ends the lease at `expiresAt`. Before it commits space changes, a device fences every
+  lease whose `fenceAt` passed, and a commit never carries a path under the cwd of a lease whose loss
+  `Syncer.OnLeaseLost` has not handled yet: a process stopped past `fenceAt` (SIGSTOP, a paused VM) wakes with its
+  uploads long due, and its late edits must become conflict copies (state.md §8.2).
+- **What the file sync hears of a loss** (D-407, D-408): a self-fence, an involuntary loss, or a fence and the loss that
+  follows it are one loss. When a turn runs, the device calls `Syncer.OnLeaseLost` with a zero `until` at once, before
+  any space commit, and again with the time once the turn's agent is gone. When the last turn ended before the loss but
+  after the last acknowledged renew, it calls once, with that end as `until`. When no turn ran since that renew, it
+  does not call: every change is a person's. A terminal session counts like any other. Its space and folder are those of
+  its registration, and `until` is the end of its turn, or `acpCancelWaitMs` after the loss when the turn goes on.
 - After `did-wake`, a wake found afterwards (§2) or any reconnect, a device treats all its leases as suspended until `welcome.leases` (or an `ok` renew
   sent after the wake or reconnect; one sent before answers for a time before it) confirms them; leases missing from
   `welcome.leases` are lost (handoff.md §9). A listed lease whose `expiresAt` is at most `selfFenceMarginMs` after
@@ -344,9 +386,17 @@ router grants it again at once (new epoch).
   `Syncer.OnLeaseLost` (state.md §8.2). A confirmed `tui` lease whose terminal closed while it was suspended (no
   wrapper has the session open, no known terminal turn) is given back then as at a close while held (§5.7, D-120): once the
   socket is ready, the session is registered without the terminal, then released (`continuation {needed: false}`).
-- A lease listed in `hello.held` that the device has already self-fenced is released at once with `continuation
-  {needed: true, reason: self_fence}` when a turn was cut (IM-10).
+- A lease listed in `hello.held` that the device has already self-fenced is released at once, but not before the agent
+  that the fence stops is gone (D-402), with `continuation {needed: true, reason: self_fence}` when a turn was cut
+  (IM-10). Since the router still has the lease, the device first sends what it did not get since the last answer: the
+  session's conversation and its events (handoff.md §2.1 R4 (2) and (3)), not the space. One that the welcome does not
+  list is lost, and its session ends on the device like any lost one.
 - **Device deletion** (CR-24): `DELETE /v1/devices/{id}` applies the expiry actions above to every lease of the device.
+  Its sessions go to another device once the leases' time ran out (§5.6).
+- **Stopped for good** (D-406): a device that the router will not serve again (stream.md §4.3: close `4001`, `4401` or
+  `4403`, the third `4409` in a row, `device.copied`, or the same refusals of the upgrade) loses every lease at once. It
+  cancels every turn, also one that an agent began by itself after a resume, interrupts wrapped terminals and ends its
+  agents. Only then do its lease clock and its file sync stop.
 - The holder restarting the agent process mid-turn (crash recovery) keeps the lease and continues with a continuation
   of reason `agent_restarted` (CR-24). A machine whose space folder moves releases the sessions it holds there with
   the same reason, cutting a running turn (stream.md §4.1, D-337).
@@ -363,11 +413,20 @@ router grants it again at once (new epoch).
 - `lease.revoke {when: now}`: holder acks, cancels the turn (ACP `session/cancel`; wrapped TUI: interrupt; unwrapped TUI:
   the guard denies further tool calls), answers open inputs `cancelled`, emits `turn.ended {stopReason: handoff}`, runs the
   final flush (handoff.md §2), then sends `lease.release` with `continuation.needed = true` if a turn was cut. Router:
-  if no release within `revokeDeadlineMs`, it treats the lease as expired (§5.5) and the old holder is fenced by the next
-  grant's epoch.
+  if no release within `revokeDeadlineMs`, it treats the lease as expired (§5.5), the old holder is fenced by the next
+  grant's epoch, and that grant waits as the next bullet says.
+- **The next machine waits for the old one** (D-401). A lease that the router ends before its `expiresAt` and without its
+  holder's release (a revoke or drain deadline, device deletion, a `hello` from another system, §2) may still be driven
+  by a holder that heard nothing of it. The router keeps `mayStillRun` with that `expiresAt` as `until`, and before
+  `until` it grants the session to no process but that holder's own. All else goes on as §4 says: the state is `handoff`
+  and the machine is started meanwhile. `lease.request` answers `lease_held` with the old holder. The wait ends early
+  when the old holder's `lease.release` for that epoch arrives (still answered `{stale: true}`), or when a new process
+  with its `bootId` says `hello`, since the old one is gone then (§2). A lease that runs out by itself leaves nothing to
+  wait for: its holder has fenced itself and ended its agent by then (§5.5).
 - `lease.revoke {when: turn_end}`: holder acks and lets the turn finish; at turn end it does not start queued work, runs
   the final flush and releases with `continuation.needed = false`. No deadline while the holder keeps renewing.
-- `lease.release {epoch, continuation, resumeFrom}` (holder-initiated or answering a revoke): router validates the epoch
+- `lease.release {epoch, continuation, resumeFrom}` (holder-initiated or answering a revoke) says that the session's
+  agent is gone (handoff.md §2.1 R6, D-402): router validates the epoch
   (§5.3), stores `pendingContinuation` (if `needed`) and `resumeFrom`, sets `lease = null`, keeps
   `lastHolderDeviceId`, and evaluates §4.
 - `lease.lost {reason: superseded}` is sent when the router clears a lease while the holder is connected (revoke deadline
@@ -391,10 +450,10 @@ and after an unwrapped `claude`'s `SessionEnd` once its process is gone and no o
 
 | `reason` | Sent by | Router decision (first match) |
 |---|---|---|
-| `tui_prompt` | laptop daemon, from the `UserPromptSubmit` hook | mode `cloud` → `mode_forbids`; lease held by another device, or the session stays on the cloud machine with no lease held (§4.1, details name the machine) → `lease_held`; else grant (`kind: tui`) |
+| `tui_prompt` | laptop daemon, from the `UserPromptSubmit` hook | mode `cloud` → `mode_forbids`; lease held by another device, a wait for another process (§5.6 `mayStillRun`), or the session stays on the cloud machine with no lease held (§4.1, details name the machine) → `lease_held`; else grant (`kind: tui`) |
 | `tui_started` | laptop daemon, from `SessionStart` (source `startup`/`resume`) | as `tui_prompt`, but a refusal only produces a warning (the session start cannot be blocked) |
 | `local_new` | daemon or runner starting a new ACP session itself (CLI) | mode check (laptop in `cloud` mode, machine in `laptop` mode → `mode_forbids`); then grant |
-| `local_resume` | `lunafold claude --resume`, CLI resume | as `local_new`; held by another, or (laptops) staying on the cloud machine (§4.1) → `lease_held` |
+| `local_resume` | `lunafold claude --resume`, CLI resume | as `local_new`; held by another, a wait for another process (§5.6), or (laptops) staying on the cloud machine (§4.1) → `lease_held` |
 
 Unregistered sessions must be registered first (`session.register`); unknown → `session_not_found`. A grant through a
 request is `active` at once (the ack is the reply) and emits the `handoff` event (reason `prompt`, the GrantReason of every
@@ -562,6 +621,10 @@ router contact needed, CR-22). A lost runner socket waits `wsCloseGraceMs` befor
 transition (CR-22). `machine_insufficient_capacity` after the last retry shows the fix "re-run `lunafold setup` to
 recreate the machine in another region" in status (CR-38; automatic recreation is not done, DECISIONS.md).
 
+The machine of this section is the oldest `machine` device that is not revoked and has said `hello`, or the oldest of
+all when none has. Another one, a copied server that enrolled (§2, D-403), syncs the spaces and is in the list of
+devices. It gets no session, and its `hello`, `presence.*` and closes change nothing here.
+
 ## 9. Mode changes
 
 On `PUT /v1/mode` the router stores the mode, sends `settings.changed`, then for every session:
@@ -581,7 +644,7 @@ change to `auto` moves no session the machine has run, so it stops no running re
 
 ## 10. Timers and limits used here (values in config.md §9)
 
-`deviceHeartbeatIntervalMs`, `offlineAfterMs`, `wsCloseGraceMs`, `presenceCheckIntervalMs`, `leaseTtlMs`,
+`deviceHeartbeatIntervalMs`, `offlineAfterMs`, `duplicateCheckMs`, `newcomersMax`, `wsCloseGraceMs`, `presenceCheckIntervalMs`, `leaseTtlMs`,
 `leaseRenewIntervalMs`, `selfFenceMarginMs`, `leaseGrantAckTimeoutMs`, `leaseIdleReleaseMs`, `revokeDeadlineMs`,
 `sleepFlushBudgetMs`, `sleepReleaseGraceMs`, `freezeDetectMs`, `handoffSyncStallMs`, `resumeRetryCount`, `resumeRetryDelayMs`, `machineStartTimeoutMs`,
 `machineStartRetryDelaysMs`, `machineSetupTimeoutMs`, `idleExitS`, `promptQueueMax`, `promptMaxBytes`,

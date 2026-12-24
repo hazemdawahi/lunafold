@@ -669,7 +669,10 @@ export class Sessions {
     s.holderReported = false;
     s.holderState = null;
     s.holderInstanceId = active ? (opts.activeInstance ?? null) : null;
-    if (active) s.lastHolderDeviceId = device.deviceId;
+    if (active) {
+      s.lastHolderDeviceId = device.deviceId;
+      s.mayStillRun = null;
+    }
     if (s.attached !== null && s.attached.deviceId !== device.deviceId) {
       // The terminal is stale now (CR-6); a wrapper there can still take the session back (grantKind).
       if (s.attached.wrapped) {
@@ -811,11 +814,26 @@ export class Sessions {
     if (back.length > 0) s.queue = [...rest.filter((q) => q.state === "delivering"), ...back, ...rest.filter((q) => q.state !== "delivering")];
   }
 
-  /** Lease expiry (modes.md §5.5), also used for revoke deadlines, drains and device deletion. */
-  expire(s: SessionRec, at: number, lost: "expired" | "superseded" | "device_revoked", reason: ContinuationReason): void {
+  /**
+   * modes.md §5.6 (D-401): the device whose process may still run s, so that this one must wait; null when it need not.
+   * The old holder's own process waits for nothing: it never runs two agents of one session (handoff.md §2.2 A3).
+   */
+  waitsFor(s: SessionRec, deviceId: string, instanceId: string | null, at: number): string | null {
+    const w = s.mayStillRun ?? null;
+    if (w === null || at >= w.until || (w.deviceId === deviceId && (w.instanceId === null || w.instanceId === instanceId))) return null;
+    return w.deviceId;
+  }
+
+  /**
+   * Lease expiry (modes.md §5.5), also used for revoke deadlines, drains and device deletion. A lease that ends before
+   * its time leaves `mayStillRun`, unless the holder's process is `gone`.
+   */
+  expire(s: SessionRec, at: number, lost: "expired" | "superseded" | "device_revoked", reason: ContinuationReason, gone = false): void {
     const l = s.lease;
     if (l === null) return;
     const holder = l.holderDeviceId;
+    const bootId = this.host.devices.get(holder)?.bootId ?? null;
+    s.mayStillRun = gone || at >= l.expiresAt ? null : { deviceId: holder, instanceId: s.holderInstanceId, bootId, epoch: l.epoch, until: l.expiresAt };
     if (this.busy(s)) {
       const turnId = s.currentTurn?.turnId ?? null;
       if (turnId !== null) this.emit(s, "turn.ended", `turn:${turnId}:end`, { turnId, stopReason: "lease_lost", error: null }, at);
@@ -989,7 +1007,7 @@ export class Sessions {
       this.host.machine.ensureStarted(at);
       return;
     }
-    if (!this.host.hub.connected(device.deviceId)) return;
+    if (!this.host.hub.connected(device.deviceId) || this.waitsFor(s, device.deviceId, device.instanceId, at) !== null) return;
     // A move to the laptop that ends up on the machine (the laptop left) is not labeled as one (D-129).
     const pending = device.kind === "machine" && toLaptop(s.nextGrantReason) ? null : s.nextGrantReason;
     const reason: GrantReason =
@@ -1033,6 +1051,7 @@ export class Sessions {
     if (this.host.devices.get(s.lastHolderDeviceId ?? "")?.kind !== "machine") return;
     const d = this.desired(s, at);
     if (d.kind !== "device" || d.device.kind !== "laptop" || !this.wrapperOn(s, d.device) || !this.host.hub.connected(d.device.deviceId)) return;
+    if (this.waitsFor(s, d.device.deviceId, d.device.instanceId, at) !== null) return;
     this.grant(s, d.device, "return_to_laptop", at, { kind: "tui" });
   }
 
@@ -1066,6 +1085,10 @@ export class Sessions {
         else if (l.status !== "granted" && at >= l.expiresAt) this.expire(s, at, "expired", "lease_expired");
         else if (l.revoke?.when === "now" && at >= l.revoke.sentAt + DEFAULTS.revokeDeadlineMs) this.expire(s, at, "superseded", CONTINUATION_OF[l.revoke.reason]);
       }
+      if (s.mayStillRun != null && at >= s.mayStillRun.until) {
+        s.mayStillRun = null;
+        this.store.save(s);
+      }
       const stale = s.queue.some((q) => q.state === "delivering" && q.deliveredAt === undefined && q.sentAt !== undefined && at >= q.sentAt + DEFAULTS.promptDeliveryAckTimeoutMs);
       if (stale) {
         this.requeueDelivering(s, s.lease?.holderDeviceId ?? null, true);
@@ -1086,6 +1109,7 @@ export class Sessions {
         next = Math.min(next, l.expiresAt);
         if (l.revoke?.when === "now") next = Math.min(next, l.revoke.sentAt + DEFAULTS.revokeDeadlineMs);
       }
+      if (s.mayStillRun != null) next = Math.min(next, s.mayStillRun.until);
       for (const q of s.queue) if (q.state === "delivering" && q.deliveredAt === undefined && q.sentAt !== undefined) next = Math.min(next, q.sentAt + DEFAULTS.promptDeliveryAckTimeoutMs);
       if (this.needsRunner(s)) needsPolling = true;
     }

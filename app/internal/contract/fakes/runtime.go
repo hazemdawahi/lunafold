@@ -668,6 +668,13 @@ func (p *Process) Wait() error {
 	return p.exitErr
 }
 
+// Exited reports whether the process has ended.
+func (p *Process) Exited() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.exited
+}
+
 // Signal records sig; os.Kill ends the process.
 func (p *Process) Signal(sig os.Signal) error {
 	p.mu.Lock()

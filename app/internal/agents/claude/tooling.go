@@ -233,7 +233,8 @@ func installedVersion(prefix, name string) string {
 // replacing the one before, when the script next starts.
 var machineSetupLogMax int64 = contract.LogMaxBytes
 
-// machineSetupKillGrace is how long the script's process group has between SIGTERM and SIGKILL.
+// machineSetupKillGrace is how long the script's process group, and an agent's (agents.md §2.3),
+// has between SIGTERM and SIGKILL.
 var machineSetupKillGrace = 2 * time.Second
 
 // runMachineSetup runs <LunafoldDir>/machine-setup.sh as the agent user in the data dir, in a
@@ -294,12 +295,25 @@ func (a *Adapter) runMachineSetup(ctx context.Context) *contract.Warning {
 // killGroup waits up to grace for the process group pgid, sent SIGTERM, to end, then SIGKILLs what
 // is left. Its ID cannot be reused while the group has a member.
 func killGroup(pgid int, grace time.Duration) {
-	for deadline := time.Now().Add(grace); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	if !groupEnds(pgid, grace) {
+		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		groupEnds(pgid, grace)
+	}
+}
+
+// groupEnds waits up to max for the process group pgid, whose first process has been waited for, to
+// end. In a server's container this process is the first one of the system, so what a group leaves
+// behind is its child and counts until it is waited for.
+func groupEnds(pgid int, max time.Duration) bool {
+	for deadline := time.Now().Add(max); ; time.Sleep(20 * time.Millisecond) {
+		_, _ = syscall.Wait4(-pgid, nil, syscall.WNOHANG, nil)
 		if syscall.Kill(-pgid, 0) != nil {
-			return
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
 		}
 	}
-	_ = syscall.Kill(-pgid, syscall.SIGKILL)
 }
 
 // endsMidLine reports whether f is not empty and does not end with a newline.

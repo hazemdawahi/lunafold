@@ -150,6 +150,10 @@ func TestStorage(t *testing.T) {
 	if err := s.PutBlobs(ctx, []contract.BlobSource{{SHA256: sha, Size: 12, Open: open([]byte("tampered!!!\n"))}}); !contract.IsCode(err, contract.CodeDigestMismatch) {
 		t.Errorf("digest: %v", err)
 	}
+	gone := func() (io.ReadCloser, error) { return nil, io.ErrUnexpectedEOF }
+	if err := s.PutBlobs(ctx, []contract.BlobSource{{SHA256: sha, Size: 12, Open: gone}}); !contract.IsCode(err, contract.CodeDigestMismatch) {
+		t.Errorf("a file that is gone: %v", err)
+	}
 	if err := s.PutBlobs(ctx, []contract.BlobSource{{SHA256: sha, Size: 12, Open: open(data)}}); err != nil {
 		t.Fatal(err)
 	}

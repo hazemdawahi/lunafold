@@ -256,8 +256,8 @@ func (s *Storage) PutBlobs(ctx context.Context, blobs []contract.BlobSource) err
 			return err
 		}
 		r, err := b.Open()
-		if err != nil {
-			return contract.NewError(contract.CodeInternal, err.Error())
+		if err != nil { // the file is gone since it was hashed, as when git packs an object
+			return contract.NewError(contract.CodeDigestMismatch, err.Error()).WithDetails(map[string]any{"sha256": b.SHA256})
 		}
 		data, err := io.ReadAll(r)
 		r.Close()

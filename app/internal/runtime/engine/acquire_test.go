@@ -536,12 +536,16 @@ func TestResumeWhoseModeCannotBeSetFailsBeforeThePrompt(t *testing.T) {
 	}
 }
 
-// Repeated and older grants are acked without effect (stream.md §8.5).
+// A repeated grant is acked without effect; an older one has none either, and is answered with an error,
+// since this device does not have that lease (modes.md §5.4, D-404).
 func TestDuplicateGrantIgnored(t *testing.T) {
 	h := newHarness(t)
 	h.ready(sidA, 5)
 	h.grant(sidA, 5)
-	h.grant(sidA, 4)
+	_, err := h.deliver(h.grantMsg(sidA, 4))
+	if cur, ok := currentEpoch(err); !contract.IsCode(err, contract.CodeStaleEpoch) || !ok || cur != 5 {
+		t.Fatalf("a grant of epoch 4 while 5 runs here was answered %v (epoch %d)", err, cur)
+	}
 	settle()
 	if h.spawns() != 1 {
 		t.Fatalf("spawned %d agents", h.spawns())

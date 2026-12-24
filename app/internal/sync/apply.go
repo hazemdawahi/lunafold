@@ -54,7 +54,7 @@ type applyItem struct {
 
 func (it applyItem) isDir() bool { return it.entry != nil && it.entry.Kind == contract.EntryDir }
 
-func (e *engine) pullDue() bool { return e.pullForced || e.headSeq() > e.feedPos }
+func (e *engine) pullDue() bool { return e.pullForced || e.headSeq() > e.feedPos || e.lossDue() }
 
 // pull reads the change feed from the last position and applies it page by page; feed_expired
 // re-lists the index (state.md §6). A forced pull that fails stays forced for the next round.
@@ -281,7 +281,12 @@ func (e *engine) fetchPaths(ctx context.Context) error {
 	for _, p := range paths {
 		en := entries[p]
 		if en == nil {
-			if r := e.recs[p]; r != nil && !r.observed() {
+			r := e.recs[p]
+			if r.observed() { // git's lock was in the way of the delete
+				items = append(items, applyItem{seq: r.Version, path: p, op: contract.OpDelete, refetch: true})
+				continue
+			}
+			if r != nil {
 				e.delRec(p)
 			}
 			e.clearWarn(contract.WarnUnsafePath, p)
@@ -466,6 +471,7 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) error {
 	phases := make([][]applyItem, applyPhases)
 	for i, it := range items {
 		if last[it.path] != i || it.path == "" {
+			e.landed(it)
 			continue
 		}
 		if rule := pathRule(it.path); rule != "" {
@@ -498,8 +504,8 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) error {
 				it.tries, it.next, it.need = old.tries, old.next, old.need
 				it.block = it.block || old.block // the feed's copy of this version still holds the position
 			}
-			// A newer remote version still replaces the losing .git file gitLoser kept, unless
-			// it is a change that waits for review itself.
+			// A newer remote version still replaces the losing .git file (gitLoser), unless it is a
+			// change that waits for review itself.
 			it.force = it.force || (old.force && inGit(it.path) && !e.reviewable(ctx, it.path, it.writer))
 		}
 		ph := gitApplyPhase(it.path)
@@ -516,6 +522,23 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) error {
 	return nil
 }
 
+// landed takes a version of this device that another one has built on since, both read in one page.
+// When the answer to that commit was lost (the lid closed), the file here still counts as changed,
+// and the newer version would meet it as a conflict.
+func (e *engine) landed(it applyItem) {
+	if r := e.recs[it.path]; it.writer != e.deviceID() || it.entry == nil || it.isDir() || r != nil && r.Version >= it.seq {
+		return
+	}
+	name := e.localPath(it.path)
+	cur, err := e.lstatPath(it.path)
+	if err != nil {
+		return
+	}
+	if same, _ := e.localMatches(name, cur, it.entry); same {
+		e.recordEntry(it.path, it.entry, cur, name)
+	}
+}
+
 // applyPhase applies one phase: deletes deepest first, directories shallow first, then files and
 // symlinks downloaded uploadConcurrency at a time; .git object deletes last. A .git with an
 // index.lock waits (state.md §12.2).
@@ -523,6 +546,10 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
 	locked := map[string]bool{}
 	var deletes, gitDeletes, dirs, files []applyItem
 	for _, it := range list {
+		if e.lossAt(it.path) {
+			e.deferItem(it) // until the loss is handled (loss)
+			continue
+		}
 		if g, inner, ok := gitDirOf(it.path); ok && inner != "" {
 			l, seen := locked[g]
 			if !seen {
@@ -774,6 +801,15 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
 	if e.laptop() && !it.force && isRuleFile(it.path) && it.writer != e.deviceID() {
 		e.keepOwnRule(it.path)
 	}
+	if e.rebasing(it.path) { // as in preload
+		if it = e.tryLater(it); it.tries < applyTriesMax {
+			e.deferItem(it)
+		} else {
+			e.delRec(it.path)
+			e.markDirty(it.path)
+		}
+		return nil
+	}
 	name := e.localPath(it.path)
 	if r.Kind == contract.EntryDir {
 		if err := e.removeDir(name); err != nil {
@@ -783,8 +819,8 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
 			e.markDirty(it.path)
 			return nil
 		}
-	} else if err := e.fs.remove(name, false); err != nil {
-		e.deferItem(it)
+	} else if err := e.fs.removeSame(name, cur); err != nil {
+		e.notRemoved(it, err)
 		return nil
 	}
 	e.delRec(it.path)
@@ -802,6 +838,16 @@ func (e *engine) otherRepository(p string) bool {
 	r := cmp.Or(e.recs[g], e.former[g].record)
 	st, err := e.lstatPath(g)
 	return r.observed() && err == nil && st.Kind == kindDir && st.Ino != r.Local.Ino
+}
+
+// notRemoved has it wait after removeSame failed at its path. git's lock there counts as a failed
+// try: a git that was killed leaves it behind for good.
+func (e *engine) notRemoved(it applyItem, err error) {
+	if lockHeld(err) == "" {
+		e.deferItem(it)
+		return
+	}
+	e.tryAgain(it, err)
 }
 
 // disposable names are system junk a remote directory delete may remove with the directory.
@@ -872,16 +918,21 @@ func (e *engine) applyDir(ctx context.Context, it applyItem) error {
 		if cur.Kind != kindNone {
 			switch {
 			case r != nil && r.observed() && unchanged(cur, r.Local):
-				if err := e.fs.remove(name, false); err != nil {
-					e.deferItem(it)
+				if err := e.fs.removeSame(name, cur); err != nil {
+					e.notRemoved(it, err)
 					return nil
 				}
 			case inGit(it.path) && !it.force:
 				return nil
 			case inGit(it.path):
-				// gitLoser kept the losing version; no conflict copies inside .git (state.md §12.3).
-				if err := e.fs.remove(name, false); err != nil {
-					e.deferItem(it)
+				// No conflict copies inside .git (state.md §12.3): a branch where the other side has a
+				// folder of branches is kept beside it.
+				err := e.keepOwn(it.path)
+				if err == nil {
+					err = e.fs.removeSame(name, cur)
+				}
+				if err != nil {
+					e.notRemoved(it, err)
 					return nil
 				}
 			default:
@@ -1011,8 +1062,9 @@ func (e *engine) localMatches(name string, cur localStat, en *contract.Entry) (b
 
 // preload reads ahead the content of .git refs, packed-refs and index (deferred until the objects
 // they name exist locally, state.md §12.2) and of .git files (materialized only when their gitdir
-// is inside a synced space, §12.1). A job whose content could not be read comes back in unread with
-// its error, for finishJobs to sort like a failed download (D-320).
+// is inside a synced space, §12.1), and keeps what the jobs would replace inside .git (beforeGit).
+// A job for which one of them failed comes back in unread with its error, for finishJobs to sort
+// like a failed download (D-320).
 func (e *engine) preload(ctx context.Context, phase int, jobs []*dlJob) (out, unread []*dlJob, err error) {
 	out = jobs[:0]
 	for _, j := range jobs {
@@ -1053,6 +1105,23 @@ func (e *engine) preload(ctx context.Context, phase int, jobs []*dlJob) (out, un
 				}
 			}
 			delete(e.gitWait, "objects\x00"+j.it.path)
+		}
+		out = append(out, j)
+	}
+	jobs, out = out, nil
+	for _, j := range jobs {
+		if e.rebasing(j.it.path) {
+			// A rebase that ended on another device ends here with that device's next commit.
+			if it := e.tryLater(j.it); it.tries < applyTriesMax {
+				e.deferItem(it)
+			} else if j.err = e.standFast(j); j.err != nil {
+				unread = append(unread, j)
+			}
+			continue
+		}
+		if j.err = e.beforeGit(j); j.err != nil {
+			unread = append(unread, j)
+			continue
 		}
 		out = append(out, j)
 	}
@@ -1202,7 +1271,11 @@ func (e *engine) download(ctx context.Context, j *dlJob) (localStat, error) {
 	if en.Kind == contract.EntrySymlink {
 		return e.fs.writeSymlink(j.name, en.Target, check)
 	}
-	return e.fs.writeFile(j.name, en.Exec, en.MtimeMs, func(w io.Writer) error {
+	mtime := en.MtimeMs
+	if gitObject(j.it.path) {
+		mtime = 0 // the present time: git deletes an old object that no branch here names yet (pruned)
+	}
+	return e.fs.writeFile(j.name, en.Exec, mtime, func(w io.Writer) error {
 		w = downloadWriter(w)
 		if j.data != nil {
 			_, err := w.Write(j.data)
@@ -1246,6 +1319,7 @@ var skipMessages = map[string]string{
 	"blob_missing":  "a piece of this file is missing on the router; the file was not materialized",
 	"write_failed":  "writing the remote change failed again and again; it was not materialized",
 	"disk_full":     "the disk is full; remote changes wait until there is room",
+	"git_locked":    "git has a lock on this file, so the remote change waits. When no git command runs here, one that was killed left the lock behind: delete ",
 }
 
 // diskRefused reports a write the local disk refuses: for good (EILSEQ: APFS does not assign a code
@@ -1333,7 +1407,9 @@ func (e *engine) finishJobs(ctx context.Context, jobs []*dlJob) error {
 				continue
 			}
 			j2.data = j.data
-			j2.st, j2.err = e.download(ctx, j2)
+			if j2.err = e.beforeGit(j2); j2.err == nil {
+				j2.st, j2.err = e.download(ctx, j2)
+			}
 			j = j2
 		}
 		if j.err == nil || !noSpace(j.err) {
@@ -1363,17 +1439,7 @@ func (e *engine) finishJobs(ctx context.Context, jobs []*dlJob) error {
 			e.deferItem(e.spaceHold(j.it))
 			full = full || !j.it.block
 		default:
-			e.log.Warn("applying a remote change", "path", p, "err", j.err)
-			it := e.tryLater(j.it)
-			if it.tries < applyTriesMax && !e.warned(contract.WarnUnsafePath, p) {
-				e.deferItem(it)
-				break
-			}
-			rule := "write_failed"
-			if contract.IsCode(j.err, contract.CodeNotFound) {
-				rule = "blob_missing" // the router has no such chunk (404), also in a batch read
-			}
-			e.warn(contract.WarnUnsafePath, p, skipMessages[rule], map[string]any{"path": p, "rule": rule})
+			e.tryAgain(j.it, j.err)
 		}
 	}
 	switch {
@@ -1383,6 +1449,26 @@ func (e *engine) finishJobs(ctx context.Context, jobs []*dlJob) error {
 		return e.noSpaceError()
 	}
 	return nil
+}
+
+// tryAgain has a change whose write failed with err wait for its next try, or after applyTriesMax of
+// them reports it and leaves it to the full rescans.
+func (e *engine) tryAgain(it applyItem, err error) {
+	p := it.path
+	e.log.Warn("applying a remote change", "path", p, "err", err)
+	it = e.tryLater(it)
+	if it.tries < applyTriesMax && !e.warned(contract.WarnUnsafePath, p) {
+		e.deferItem(it)
+		return
+	}
+	rule, lock := "write_failed", lockHeld(err)
+	switch {
+	case contract.IsCode(err, contract.CodeNotFound):
+		rule = "blob_missing" // the router has no such chunk (404), also in a batch read
+	case lock != "":
+		rule = "git_locked"
+	}
+	e.warn(contract.WarnUnsafePath, p, skipMessages[rule]+lock, map[string]any{"path": p, "rule": rule})
 }
 
 // keepOwnRule saves a laptop's own copy of a rule file before another principal's version

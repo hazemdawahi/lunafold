@@ -27,6 +27,7 @@ type Router struct {
 	mu      sync.Mutex
 	mux     *http.ServeMux
 	welcome func(*contract.DeviceWelcomeMsg)
+	refuse  func(*contract.DeviceHelloMsg) (contract.Message, websocket.StatusCode)
 	respond map[string]func(contract.Message) (any, error)
 	got     []contract.Message
 	hellos  []*contract.DeviceHelloMsg
@@ -54,6 +55,14 @@ func (r *Router) Handle(pattern string, h http.HandlerFunc) { r.mux.HandleFunc(p
 func (r *Router) SetWelcome(fn func(*contract.DeviceWelcomeMsg)) {
 	r.mu.Lock()
 	r.welcome = fn
+	r.mu.Unlock()
+}
+
+// Refuse answers a hello for which fn returns a message with that in place of a welcome, and closes the socket
+// with code.
+func (r *Router) Refuse(fn func(*contract.DeviceHelloMsg) (m contract.Message, code websocket.StatusCode)) {
+	r.mu.Lock()
+	r.refuse = fn
 	r.mu.Unlock()
 }
 
@@ -213,6 +222,16 @@ func (r *Router) serveWS(w http.ResponseWriter, req *http.Request) {
 			continue
 		case *contract.DeviceHelloMsg:
 			r.record(m)
+			r.mu.Lock()
+			refuse := r.refuse
+			r.mu.Unlock()
+			if refuse != nil {
+				if no, code := refuse(msg); no != nil {
+					_ = r.write(c, no, "")
+					_ = c.Close(code, "test")
+					return
+				}
+			}
 			wel := &contract.DeviceWelcomeMsg{ReplyTo: msg.ID, DeviceID: "dev_01test", DeviceName: "test device", Kind: msg.Role,
 				DeploymentID: "dep_01test", ServerTime: time.Now().UnixMilli(), Protocol: contract.ProtocolVersion, RouterVersion: "0.0.0-test",
 				Settings: contract.Settings{Mode: contract.ModeAuto, PathMode: contract.PathModeRewrite}, Spaces: []contract.Space{}, Leases: []contract.Lease{}, Heads: contract.SeqMap{}}

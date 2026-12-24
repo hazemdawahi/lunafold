@@ -200,6 +200,10 @@ integration: docs/integration/decisions-machine.md.
   as soon as the old token is revoked (recovery revokes every device token, auth.md §6).
 - The runner rotates a token that came from the environment or an enrollment once after it connects and keeps the new
   one only in `/data/state/device-token` (auth.md §11).
+- **A copied server** (D-403): a runner that gets `device.copied` runs on a copy of another server's `/data`, while that
+  server is connected. It ends all it runs (modes.md §5.5), exchanges the code it got with `POST /v1/enroll`, keeps the
+  new token in `/data/state/device-token`, deletes `/data/state/leases.json` (the leases of the first server) and starts
+  again as the new device. Its files are checked against the index as at any start.
 - `owner.json` holds the SHA-256 of `<LUNAFOLD_MACHINE_TOKEN>\n<LUNAFOLD_ENROLL_CODE>` (an unset one empty) of the start
   that made it. A start with other values deletes the file, so the machine trusts the owner's passkeys afresh (auth.md
   §4.5, D-372); one with neither value set changes nothing. The router can refuse a token, but it cannot change an own

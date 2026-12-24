@@ -140,9 +140,9 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 | `not_found` | 404 | no | unknown namespace, path, id, route | `{path?}` |
 | `session_not_found` | 404 | no | unknown session (also agent `-32002` after retries) | `{sessionId}` |
 | `method_not_allowed` | 405 | no | | `{allow: [string]}` |
-| `conflict` | 409 | no | CAS base mismatch, or a file/dir kind clash | `{conflicts: [{path, expected: Base, current: Entry\|null}]}` |
+| `conflict` | 409 | no | CAS base mismatch, or a file/dir kind clash | `{conflicts: [{path, expected: Base, current: Entry\|null, authorityDeviceId?}]}`; `authorityDeviceId` for a device's change inside `.git`, objects apart: the repository's git authority (state.md §12), or the device that asks when the repository has none |
 | `stale_epoch` | 409 | no | fencing (modes.md §5.3) | `{sessionId, currentEpoch, holderDeviceId}` |
-| `lease_held` | 409 | yes | another device holds the lease | `{holderDeviceId, holderKind}` |
+| `lease_held` | 409 | yes | another device holds the lease, or may still run the session (modes.md §5.6) | `{holderDeviceId, holderKind}` |
 | `mode_forbids` | 409 | no | the mode does not allow it | `{mode}` |
 | `mass_delete_guard` | 409 | no | commit stored for confirmation (state.md §9) | GuardConfirmation |
 | `case_conflict` | 409 | no | case-insensitive name collision (state.md §5.3) | `{path, existingPath}` |
@@ -216,7 +216,7 @@ sync, state.md §13.5; details `{count, bytes, reasons, paths}`), `duplicate_ins
 `mirror_unavailable`, `tool_install_failed`, `machine_setup_failed`, `trees_not_persistent` (a Fly machine could not
 mount its trees from the volume, so its next start copies them again, machine.md §1.3; details `{reason}`),
 `machine_setup_slow` (router: a runner's set-up took longer than `machineSetupTimeoutMs`, so the machine was called
-ready before it ended, modes.md §8), `lease_lost_edits` (edits made after an
+ready before it ended, modes.md §8), `lease_lost_edits` (what a reply still wrote after an
 involuntary lease loss became conflict copies, state.md §8.2; details `{spaceId, cwd, paths}`), `delete_kept` (a
 delete made on a device did not remove everything: entries that another writer added or changed, or that the device
 does not sync, were kept and the folder is back, state.md §4.1; the message names the path, up to five kept entries
@@ -224,8 +224,10 @@ and why; details `{spaceId, path, kept, count, reason}` with `kept` at most 20 o
 knows and `reason` `newer` (another device wrote them after the device last received changes), `not_synced` (some
 are not on the device's disk: ignored or never synced there, waiting for review, or refused by its disk) or
 `changed` (the deleted entry itself changed on another device and is back; one warning per entry, at most 20 for one
-answer of the router, the 20th naming the rest of that answer with their `count`)), `conflict_branch` (a git ref conflict was kept under
-`refs/lunafold/conflicts/`, state.md §12; or a session transcript diverged into a conflict branch, handoff.md §11),
+answer of the router, the 20th naming the rest of that answer with their `count`)), `conflict_branch` (two devices moved
+one git branch, and the losing commits are on a branch beside it, or another ref was kept under
+`refs/lunafold/conflicts/`, state.md §12; the message names both, details `{path, conflictRef}` with the full name of
+the kept ref; or a session transcript diverged into a conflict branch, handoff.md §11),
 `agent_auth_failed`, `protected_change_pending` (a protected-path change
 waits for review on a laptop, state.md §10.4), `project_file_contains_secret` (`.mcp.json`, `.git/config` or a
 similar project file holds a credential, state.md §10.3; names only, the file still syncs), `security_event` (router: a passkey, app password, admin
@@ -234,7 +236,7 @@ push address, details `{event: "push_address_added", pushId}`, push.md §6; or d
 expected, actual}`: a runner `hello` reported a `ProviderStatus.image` other than `LUNAFOLD_MACHINE_IMAGE`, config.md
 §4), `unsafe_path` (materialization refused a path,
 state.md §5.4, or a remote change was not written on the device, state.md §8.1; details `{path, rule}`: `rule` says
-why, such as `name_collision`, `kept_local`, `disk_refused`, `no_permission`, `blob_missing`, `write_failed` or the path
+why, such as `name_collision`, `kept_local`, `disk_refused`, `no_permission`, `blob_missing`, `git_locked`, `write_failed` or the path
 rule an invalid remote path breaks, and is absent for a path under a symlink; one warning per space has rule
 `disk_full`, the first path that waits for room and `count`, the number of versions that wait, D-320), `gitdir_outside_space` (a `.git` file points outside the space, state.md §12), `auth_failures_high`
 (router: failed authentications above `authFailuresWarnPerWindow`), `app_password_exposed` (an app password was sent
@@ -737,10 +739,10 @@ Worker answers `303` to `/#/share?error=no_service_worker` without reading the b
 | `GET /v1/devices` | — | `{ "devices": [Device] }`, revoked devices included (`revokedAt` set) |
 | `POST /v1/devices` | `{ "kind", "name" }` | `201 { "device": Device, "token": "lfd_…" }` (token shown once); `409 already_exists` for `kind: "machine"` while an unrevoked machine device exists (re-token it with `rotate-token` instead) |
 | `PATCH /v1/devices/{id}` | `{ "name"? }` | `200 Device` |
-| `DELETE /v1/devices/{id}` | — | `204`; tokens revoked, socket closed `4401`, its leases cleared (`lease.lost {device_revoked}` is not deliverable; the next grant fences it), its start key forgotten (power.md §8.2) |
+| `DELETE /v1/devices/{id}` | — | `204`; tokens revoked, socket closed `4401`, its leases cleared (`lease.lost {device_revoked}` is not deliverable; the next grant fences it, and waits until the lease's time ran out, modes.md §5.6), its start key forgotten (power.md §8.2) |
 | `POST /v1/devices/{id}/rotate-token` | — | `200 { "token" }`: a pending new token. The old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; a second rotation before that replaces the pending token. Callers: the device itself (the runner rotates its own token, auth.md §11), or an admin token for a machine device (setup's recovery, which then writes the Fly secret `LUNAFOLD_MACHINE_TOKEN`, auth.md §6); never a web session (SEC-3). Router adds status warning `security_event`. |
 | `POST /v1/enrollment-codes` | `{ "kind": "machine", "name" }` | `201 { "code": "lfe_…", "expiresAt" }` |
-| `POST /v1/enroll` | `{ "code", "appVersion" (≤ 64 chars), "os": "darwin"\|"linux", "arch": "arm64"\|"amd64" }` | `201 { "deploymentId", "device": Device, "token" }`; a string that is not a valid code → `401 code_invalid`; a `code` that is not a string or another invalid field → `422 invalid_request`. A machine code while an unrevoked machine device exists re-tokens that device, revokes its other tokens and forgets its start key (power.md §8.2; one machine device per deployment) |
+| `POST /v1/enroll` | `{ "code", "appVersion" (≤ 64 chars), "os": "darwin"\|"linux", "arch": "arm64"\|"amd64" }` | `201 { "deploymentId", "device": Device, "token" }`; a string that is not a valid code → `401 code_invalid`; a `code` that is not a string or another invalid field → `422 invalid_request`. A machine code while an unrevoked machine device exists re-tokens that device, revokes its other tokens, forgets its start key (power.md §8.2) and closes its open connection with `4401` (one machine device per deployment): the computer that enrolls takes its place, and the one that had it stops for good (modes.md §5.5). Only a code of `device.copied` (auth.md §3, D-403) makes another machine device and leaves the first one as it is |
 
 ## 13. Machine
 

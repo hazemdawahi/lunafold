@@ -28,7 +28,8 @@ type result struct {
 	stop       StopReason
 	retryAfter time.Duration
 	err        *contract.Error
-	manual     bool // closed by SetOnline(false) or Reconnect: no backoff
+	manual     bool                      // closed by SetOnline(false) or Reconnect: no backoff
+	copied     *contract.DeviceCopiedMsg // the router's answer to a copy of another computer
 }
 
 type reply struct {
@@ -156,6 +157,9 @@ func (cn *conn) serve(hello *contract.DeviceHelloMsg) result {
 	data, err := contract.EncodeMessage(hello, helloID, cn.now().UnixMilli())
 	var res result
 	if err == nil {
+		if cfg.OnHello != nil {
+			cfg.OnHello()
+		}
 		err = cn.write(data)
 	}
 	if err != nil {
@@ -185,7 +189,13 @@ func (cn *conn) serve(hello *contract.DeviceHelloMsg) result {
 			continue
 		}
 		if !res.welcomed {
-			w, herr := cn.helloPhase(frame, helloID)
+			w, copied, herr := cn.helloPhase(frame, helloID)
+			if copied != nil {
+				// Another computer is connected with this identity and keeps it (stream.md §5, D-403).
+				res.copied, res.stop = copied, StopDuplicateInstance
+				res.err = contract.NewError(contract.ErrorCode(contract.WarnDuplicateInstance), "another computer uses the identity of "+copied.DeviceName)
+				break
+			}
 			if herr != nil {
 				res.err = herr
 				c.setLastError(herr)
@@ -211,27 +221,32 @@ func (cn *conn) serve(hello *contract.DeviceHelloMsg) result {
 	return res
 }
 
-// helloPhase handles frames before welcome; it returns the welcome when it arrives.
-func (cn *conn) helloPhase(frame []byte, helloID string) (*contract.DeviceWelcomeMsg, *contract.Error) {
+// helloPhase handles frames before welcome; it returns the welcome, or the device.copied sent in its
+// place, when it arrives.
+func (cn *conn) helloPhase(frame []byte, helloID string) (*contract.DeviceWelcomeMsg, *contract.DeviceCopiedMsg, *contract.Error) {
 	if string(frame) == pingFrame {
 		_ = cn.writeString(pongFrame)
-		return nil, nil
+		return nil, nil, nil
 	}
 	msg, err := contract.DecodeMessage(contract.DeviceChannel, frame)
 	if err != nil {
-		return nil, asError(err)
+		return nil, nil, asError(err)
 	}
 	switch m := msg.(type) {
 	case *contract.DeviceWelcomeMsg:
 		if m.ReplyTo == helloID {
-			return m, nil
+			return m, nil, nil
+		}
+	case *contract.DeviceCopiedMsg:
+		if m.ReplyTo == helloID {
+			return nil, m, nil
 		}
 	case *contract.ErrorMsg:
 		e := m.Err()
 		cn.noteRetryAfter(e)
-		return nil, e
+		return nil, nil, e
 	}
-	return nil, nil
+	return nil, nil, nil
 }
 
 func (cn *conn) onWelcome(w *contract.DeviceWelcomeMsg) {

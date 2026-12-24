@@ -481,7 +481,7 @@ func TestSyncRetryWaitsForTheWatchersDebounce(t *testing.T) {
 			r.edit("proj/late.md", "written by the agent after the wake")
 			r.advance(1500*time.Millisecond, 100*time.Millisecond) // the backoff (1 s) passed
 			r.c.noEntry("proj/late.md")
-			r.d.s.OnLeaseLost(testNS, "proj", lastAck)
+			r.d.s.OnLeaseLost(testNS, "proj", lastAck, time.Now())
 			r.until("other/before.md committed", 250*time.Millisecond, time.Minute,
 				func() bool { return r.committed("other/before.md") })
 			r.c.noEntry("proj/late.md")
@@ -780,7 +780,7 @@ func TestSyncRetryRoundGivesWay(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 		r.edit("proj/late.md", "written after the last acknowledged renew, in the batch that keeps failing")
 		r.retryRunning(inRetry)
-		r.d.s.OnLeaseLost(testNS, "proj", lastAck)
+		r.d.s.OnLeaseLost(testNS, "proj", lastAck, time.Now())
 		eventually(t, 5*time.Second, "the lease_lost_edits warning", func() bool {
 			return len(r.d.warnings(contract.WarnLeaseLostEdits)) == 1
 		})
@@ -1003,7 +1003,7 @@ func TestSyncRetryOfALateEditWaitsForTheDebounce(t *testing.T) {
 			tc.fail(r)
 			r.advance(1500*time.Millisecond, 100*time.Millisecond) // the backoff (1 s) passed
 			r.c.noEntry("proj/late.md")
-			r.d.s.OnLeaseLost(testNS, "proj", lastAck)
+			r.d.s.OnLeaseLost(testNS, "proj", lastAck, time.Now())
 			r.advance(10*time.Second, 250*time.Millisecond)
 			r.c.noEntry("proj/late.md")
 			var copies []string

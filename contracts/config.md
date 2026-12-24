@@ -499,6 +499,8 @@ the same on both plans.
 | presence | `deviceHeartbeatIntervalMs` | 10000 | | L | A3 | DESIGN §15 |
 | presence | `viewerHeartbeatIntervalMs` | 25000 | | L | B2 | auto-response, costs nothing |
 | presence | `offlineAfterMs` | 30000 | | L | B1 | DESIGN §15 |
+| presence | `duplicateCheckMs` | 15000 | | L | B1 | a `hello` from another system than the device's connected one waits this long for a sign of life of the older connection: a heartbeat and a half (modes.md §2, D-403) |
+| presence | `newcomersMax` | 8 | | L | B1 | how many processes of other systems the router remembers per device while two computers may share its identity: the servers made from one disk at a time (modes.md §2, D-403) |
 | presence | `wsCloseGraceMs` | 20000 | | L | B1 | DESIGN §15 |
 | presence | `presenceCheckIntervalMs` | 10000 | | L | B1 | minimum spacing of DO alarms; the alarm is set to the earliest stored deadline (stream.md §2.6), never later than this while any lease exists or any session needs a runner |
 | presence | `deviceStatusMinIntervalMs` | 5000 | | L | A3 | min gap between `device.status` messages |
@@ -515,10 +517,10 @@ the same on both plans.
 | websocket | `closeReasonMaxBytes` | 123 | | P | B1 | Cloudflare WebSockets |
 | lease | `leaseTtlMs` | 60000 | | L | B1, A3 | DESIGN §15 |
 | lease | `leaseRenewIntervalMs` | 20000 | | L | A3 | explicit `lease.renew` (D-11) |
-| lease | `selfFenceMarginMs` | 15000 | | L | A3 | self-fence at `leaseTtlMs − selfFenceMarginMs` = 45000 after the last acknowledged renew was sent |
+| lease | `selfFenceMarginMs` | 15000 | | L | A3 | self-fence at `leaseTtlMs − selfFenceMarginMs` = 45000 after the last acknowledged renew was sent; more than an agent's longest stop, `acpCancelWaitMs` + `agentExitWaitMs` + 2 s, so that the agent is gone when the lease ends (modes.md §5.5) |
 | lease | `leaseGrantAckTimeoutMs` | 10000 | | L | B1 | grant not acked → re-evaluate |
 | lease | `leaseIdleReleaseMs` | 30000 | | L | A3 | holder releases an idle session with an empty queue |
-| lease | `revokeDeadlineMs` | 30000 | | L | B1 | after `lease.revoke`, the DO waits this long, then treats the lease as expired (modes.md §5.6) |
+| lease | `revokeDeadlineMs` | 30000 | | L | B1 | after `lease.revoke`, the DO waits this long, then treats the lease as expired; the next device still waits until that lease's `expiresAt` (modes.md §5.6, D-401) |
 | handoff | `sleepFlushBudgetMs` | 20000 | | L | A3 | DESIGN §15; the most a sleep may be held, less where the system allows less (`sleepBudgetMarginMs`), and the whole budget of a stop (D-184) |
 | handoff | `sleepBudgetMarginMs` | 500 | | L | A3 | Linux: the sleep budget is `min(sleepFlushBudgetMs, InhibitDelayMaxUSec − sleepBudgetMarginMs)`, at least 1 s: 4500 with logind's default of 5 s (D-184) |
 | handoff | `sleepReleaseGraceMs` | 3000 | | L | B1 | a laptop's leases end at `presence.sleeping` + `max(min(flushBudgetMs, sleepFlushBudgetMs), acpCancelWaitMs + agentExitWaitMs + 2000)` + this, unless `presence.awake` or a `hello` comes first (modes.md §5.5, D-185) |

@@ -358,20 +358,16 @@ func (s *Syncer) Apply(ctx context.Context, ns string) (int64, error) {
 	return received(seq), err
 }
 
-// OnLeaseLost turns local edits under cwd made after lastAck into conflict copies (state.md §8.2).
-func (s *Syncer) OnLeaseLost(spaceID, cwd string, lastAck time.Time) {
+// OnLeaseLost keeps what a lost run changed under cwd after lastAck and up to until out of the
+// ordinary commits (state.md §8.2, loss); a zero until says that its agent may still write.
+func (s *Syncer) OnLeaseLost(spaceID, cwd string, lastAck, until time.Time) {
 	if e := s.engine(spaceID); e != nil {
-		root := lostRoot(cwd)
 		e.mu.Lock()
-		e.lostPending[root]++
+		e.lostReports = append(e.lostReports, loss{Root: lostRoot(cwd), LastAck: lastAck.UnixNano(), at: e.clock().Now(), until: until})
+		if e.lossCut != nil {
+			e.lossCut(errGiveWay)
+		}
 		e.mu.Unlock()
-		e.postFirst(func(ctx context.Context) {
-			e.leaseLost(ctx, cwd, lastAck)
-			e.mu.Lock()
-			if e.lostPending[root]--; e.lostPending[root] <= 0 {
-				delete(e.lostPending, root)
-			}
-			e.mu.Unlock()
-		})
+		e.postFirst(func(context.Context) { e.takeLosses() })
 	}
 }

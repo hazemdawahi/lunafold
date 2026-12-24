@@ -39,6 +39,7 @@ func toolCallIDOf(tc contract.AcpToolCallUpdate) string {
 // holds comes back with the requested kind; the device then stops its ACP agent for the session
 // (handoff.md §10).
 func (e *Engine) RequestLease(ctx context.Context, sid string, kind contract.RunnerKind, reason string) (contract.Lease, error) {
+	at := e.d.Leases.Now()
 	res, err := contract.CallResult[contract.LeaseRequestResult](ctx, e.d.Router, &contract.LeaseRequestMsg{SessionID: sid, Kind: kind, Reason: reason})
 	if err != nil {
 		return contract.Lease{}, err
@@ -50,17 +51,20 @@ func (e *Engine) RequestLease(ctx context.Context, sid string, kind contract.Run
 		}
 	}
 	if cur, ok := e.d.Leases.Lease(sid); !ok || cur.Epoch != l.Epoch {
-		e.d.Leases.Grant(l)
+		e.d.Leases.GrantSince(l, at)
 	}
 	if kind == contract.RunnerTUI {
-		e.mu.Lock()
-		if reason == "tui_prompt" {
-			e.tuiTurns[sid] = true
-		} else if _, ok := e.tuiTurns[sid]; !ok {
-			e.tuiTurns[sid] = false
+		if known := e.setTerminal(sid, place{}, reason == "tui_prompt"); !known {
+			e.kickRegistrations() // they name the session's folder, which a lost lease needs (terminalLoss)
 		}
-		e.mu.Unlock()
 		e.LookForOwner()
+		// The terminal goes on once this returns: the daemon's agent is gone first, as long as the
+		// caller can wait for it.
+		var end time.Time
+		if at, ok := ctx.Deadline(); ok {
+			end = e.now().Add(time.Until(at) * 3 / 4)
+		}
+		e.agentsGone(sid, nil, end)
 	}
 	e.kickStatus()
 	return l, nil
@@ -161,7 +165,7 @@ func (e *Engine) waitWrapper(ctx context.Context, sid string) bool {
 
 func (e *Engine) forgetTUI(sid string) {
 	e.mu.Lock()
-	delete(e.tuiTurns, sid)
+	delete(e.terminals, sid)
 	e.mu.Unlock()
 }
 
@@ -169,22 +173,18 @@ func (e *Engine) forgetTUI(sid string) {
 // the transcript shows the turn ended (agents.md §3.4).
 func (e *Engine) tuiBusy(sid string) bool {
 	e.mu.Lock()
-	busy := e.tuiTurns[sid]
+	t := e.terminals[sid]
+	busy := t != nil && t.busy
 	e.mu.Unlock()
-	if !busy || e.d.Adapter == nil {
+	if !busy || e.turnState(sid) != contract.TurnIdle {
 		return busy
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(e.runCtx()), 5*time.Second)
-	defer cancel()
-	if ts, err := e.d.Adapter.TurnState(ctx, sid); err == nil && ts == contract.TurnIdle {
-		e.mu.Lock()
-		if _, ok := e.tuiTurns[sid]; ok {
-			e.tuiTurns[sid] = false
-		}
-		e.mu.Unlock()
-		return false
+	e.mu.Lock()
+	if t := e.terminals[sid]; t != nil {
+		t.busy = false
 	}
-	return true
+	e.mu.Unlock()
+	return false
 }
 
 // tuiContinuation cuts a terminal turn for a release (handoff.md §10, §11 rule 10): a wrapped
@@ -383,9 +383,8 @@ func (e *Engine) onTUIGrant(m *contract.LeaseGrantedMsg, lastHolder bool) {
 	if m.ResumeFrom != nil {
 		from = *m.ResumeFrom
 	}
-	e.mu.Lock()
-	e.tuiTurns[l.SessionID] = false
-	e.mu.Unlock()
+	e.forgetTUI(l.SessionID)
+	e.setTerminal(l.SessionID, place{m.Session.SpaceID, m.Session.Cwd}, false)
 	e.wrappers.setReturning(l.SessionID, l.Epoch, true)
 	go func() {
 		defer func() {
@@ -434,6 +433,7 @@ func (e *Engine) onTUIGrant(m *contract.LeaseGrantedMsg, lastHolder bool) {
 		// A restart follows, so the terminal says the session continues there (agents.md §4.4).
 		holder := heldMeanwhile(m, me)
 		e.wrappers.stopChildren(l.SessionID, "return", holder)
+		e.stopAgents(e.agentsOf(l.SessionID, nil)) // one that an earlier epoch left stopping (D-402)
 		if e.d.Agent != nil {
 			if err := e.d.Agent.PrepareSession(ctx, l.SessionID, l.Epoch, from, lastHolder); err != nil {
 				e.wrappers.stale(l.SessionID, holder) // no restart follows after all
@@ -449,6 +449,10 @@ func (e *Engine) onTUIGrant(m *contract.LeaseGrantedMsg, lastHolder bool) {
 		if granted.Needed {
 			p := e.d.Adapter.ContinuationPrompt(ctx, l.SessionID, granted)
 			prompt = &p
+		}
+		if !e.confirmed(ctx, l.SessionID, l.Epoch) {
+			e.wrappers.stale(l.SessionID, holder) // the lease is gone: no restart follows (D-404)
+			return
 		}
 		e.wrappers.restart(l.SessionID, prompt)
 		// The first session.state of the epoch consumes the continuation (handoff.md §11 rule 5).

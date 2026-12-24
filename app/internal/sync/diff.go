@@ -9,13 +9,15 @@ import (
 
 // Commit phases: a path changing kind is deleted in a commit of its own first (a path appears once
 // per commit); .git files go objects (with everything else), then refs, then other top-level
-// files, then the index (state.md §12, CR-13).
+// files, then the index, and last the objects that git deleted: gc replaces them by a pack, which
+// must be on the other devices before they go (state.md §12, CR-13).
 const (
 	phasePre = iota
 	phaseMain
 	phaseRefs
 	phaseGitTop
 	phaseIndex
+	phaseGone
 	phaseCount
 )
 
@@ -47,6 +49,17 @@ type change struct {
 	turn int
 	// mark goes into the record of a folder (markFolders).
 	mark *folderMark
+	// keeps is the commit a kept git branch holds that this device commits for another one
+	// (keepStored): its file is not on this disk yet, and its content is on the router.
+	keeps string
+}
+
+// since is the version of the path that the change was made on, 0 when there was none.
+func (c change) since() int64 {
+	if c.base == nil || c.base.Version == nil {
+		return 0
+	}
+	return *c.base.Version
 }
 
 const (
@@ -127,8 +140,14 @@ func deleteChange(p string, r *record, phase int) change {
 func inGit(p string) bool { _, inner, ok := gitDirOf(p); return ok && inner != "" }
 
 // diff compares a scan with the records and returns the changes to commit. Deletes are inferred
-// only for paths observed on disk under the current tree identity (record.observed, state.md §9).
+// only for paths observed on disk under the current tree identity (record.observed, state.md §9),
+// and not for git refs that are in packed-refs now (packedAway).
 func (e *engine) diff(out *scanOut) []change {
+	adopt := e.adopt
+	if out.peek {
+		adopt = func(string, *localItem) {}
+	}
+	e.unpackScanned(out)
 	var changes, deletes []change
 	var conflicts, swapped []string
 	paths := make([]string, 0, len(out.items))
@@ -138,7 +157,7 @@ func (e *engine) diff(out *scanOut) []change {
 	sort.Strings(paths)
 	for _, p := range paths {
 		it := out.items[p]
-		if it.unstable || e.reviewHeld(p) || underAny(p, out.torn) {
+		if it.unstable || e.reviewHeld(p) || underAny(p, out.torn) || out.leftAlone(p) {
 			continue
 		}
 		rec := e.recs[p]
@@ -157,7 +176,7 @@ func (e *engine) diff(out *scanOut) []change {
 		case !rec.observed():
 			// A remote entry not materialized here (excluded before, restored, or a copy pending).
 			if sameContent(it, rec) || (gitObject(p) && rec.Kind == kind) {
-				e.adopt(p, it)
+				adopt(p, it)
 				continue
 			}
 			if inGit(p) {
@@ -191,14 +210,14 @@ func (e *engine) diff(out *scanOut) []change {
 						changes = append(changes, c)
 					}
 				} else if rec.Local.Ino != it.st.Ino || rec.LocalName != localNameFor(it) {
-					e.adopt(p, it)
+					adopt(p, it)
 				}
 			case contract.EntrySymlink:
 				if unchanged(it.st, rec.Local) {
 					continue
 				}
 				if it.target == rec.Target {
-					e.adopt(p, it)
+					adopt(p, it)
 					continue
 				}
 				if c, ok := e.createChange(it, contract.BaseVersion(rec.Version)); ok {
@@ -209,7 +228,7 @@ func (e *engine) diff(out *scanOut) []change {
 					continue
 				}
 				if it.digest.ContentID == rec.ContentID && it.st.exec() == rec.Exec {
-					e.adopt(p, it)
+					adopt(p, it)
 					continue
 				}
 				if c, ok := e.createChange(it, contract.BaseVersion(rec.Version)); ok {
@@ -224,9 +243,10 @@ func (e *engine) diff(out *scanOut) []change {
 		}
 		e.refetch[p] = false
 	}
+	pruned := e.pruned(out)
 	for p, rec := range e.recs {
 		inSwapped := underAny(p, swapped)
-		if !rec.observed() || out.items[p] != nil || !(out.covers(p) || inSwapped) || e.reviewHeld(p) || underAny(p, out.torn) {
+		if !rec.observed() || out.items[p] != nil || !(out.covers(p) || inSwapped) || e.reviewHeld(p) || underAny(p, out.torn) || e.packedAway(p) {
 			continue
 		}
 		if rec.left() {
@@ -239,9 +259,16 @@ func (e *engine) diff(out *scanOut) []change {
 			e.setRec(p, &r)
 			continue
 		}
+		if pruned[p] {
+			e.fetchAgain(p)
+			continue
+		}
 		phase := phaseMain
-		if inSwapped {
+		switch {
+		case inSwapped:
 			phase = phasePre
+		case inGit(p) && !gitMeta(p):
+			phase = phaseGone
 		}
 		deletes = append(deletes, deleteChange(p, rec, phase))
 	}
@@ -362,6 +389,18 @@ func (e *engine) shapeDeletes(deletes []change) []change {
 			kept = append(kept, c)
 		}
 		deletes = kept
+	}
+	// A folder goes with the last of what is in it.
+	last := map[string]bool{}
+	for _, c := range deletes {
+		for a := parentOf(c.path); c.phase == phaseGone && a != "" && !last[a]; a = parentOf(a) {
+			last[a] = true
+		}
+	}
+	for i, c := range deletes {
+		if c.phase == phaseMain && last[c.path] {
+			deletes[i].phase = phaseGone
+		}
 	}
 	sort.SliceStable(deletes, func(i, j int) bool {
 		di, dj := strings.Count(deletes[i].path, "/"), strings.Count(deletes[j].path, "/")

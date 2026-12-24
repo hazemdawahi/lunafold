@@ -340,6 +340,20 @@ func (l *localFS) lstat(rel string) (localStat, error) {
 	return statAt(pfd, baseOf(rel))
 }
 
+// changeTime is when the entry rel itself last changed, also by a move (Unix ns); 0 when it is not there.
+func (l *localFS) changeTime(rel string) int64 {
+	pfd, err := l.openDir(parentOf(rel), false)
+	if err != nil {
+		return 0
+	}
+	defer unix.Close(pfd)
+	var st unix.Stat_t
+	if unix.Fstatat(pfd, baseOf(rel), &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
+		return 0
+	}
+	return st.Ctim.Nano()
+}
+
 func statAt(dirfd int, name string) (localStat, error) {
 	var st unix.Stat_t
 	if err := unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
@@ -521,6 +535,14 @@ func (l *localFS) writeSymlink(rel, target string, check func(cur localStat) err
 
 func (l *localFS) replace(pfd int, tmp, rel string, check func(localStat) error, cleanup func()) (localStat, error) {
 	name := baseOf(rel)
+	if check != nil {
+		unlock, err := gitLock(pfd, rel)
+		if err != nil {
+			cleanup()
+			return localStat{}, err
+		}
+		defer unlock()
+	}
 	cur, err := statAt(pfd, name)
 	if err == nil && check != nil {
 		err = check(cur)
@@ -621,6 +643,48 @@ func (l *localFS) remove(rel string, dir bool) error {
 	}
 	l.changed("remove", rel)
 	return nil
+}
+
+// gitLock takes git's own lock on rel, a file in pfd, when that is a file git changes only under
+// <file>.lock (gitLocked): no commit of git's then lands between a check here and the write after it.
+func gitLock(pfd int, rel string) (unlock func(), err error) {
+	if !gitLocked(rel) {
+		return func() {}, nil
+	}
+	lock := baseOf(rel) + ".lock"
+	fd, err := unix.Openat(pfd, lock, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return nil, &os.PathError{Op: "lock", Path: rel, Err: err}
+	}
+	unix.Close(fd)
+	return func() { _ = unix.Unlinkat(pfd, lock, 0) }, nil
+}
+
+// lockHeld names the lock file when err says that git had it (gitLock), else "".
+func lockHeld(err error) string {
+	var pe *os.PathError
+	if errors.As(err, &pe) && pe.Op == "lock" && errors.Is(pe.Err, unix.EEXIST) {
+		return pe.Path + ".lock"
+	}
+	return ""
+}
+
+// removeSame removes the file or symlink rel unless it changed since it was old (errLocalChanged).
+func (l *localFS) removeSame(rel string, old localStat) error {
+	pfd, err := l.openDir(parentOf(rel), false)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(pfd)
+	unlock, err := gitLock(pfd, rel)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if cur, err := statAt(pfd, baseOf(rel)); err != nil || !unchanged(cur, old) {
+		return errLocalChanged
+	}
+	return l.remove(rel, false)
 }
 
 // rename moves from to to without replacing an existing target.

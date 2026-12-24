@@ -28,6 +28,13 @@ export interface StoredDevice {
   runtime: DeviceRuntimeStatus | null;
   paths: PathProfile | null;
   instanceId: string | null;
+  /** The system its last welcomed `hello` came from (`hello.bootId`, modes.md §2); null or absent when it did not say. */
+  bootId?: string | null;
+  /**
+   * D-403: processes on another system that said `hello` while this device was connected, and when each first did. One
+   * that comes back after the device was seen again runs on a second computer with the same identity.
+   */
+  newcomers?: { instanceId: string; at: number }[];
   capabilities: string[];
   /**
    * Machine: when the runner process `instanceId` first said `hello {setup: "running"}`; null or absent once it sent
@@ -117,8 +124,10 @@ export class Devices {
     return this.active().find((d) => d.kind === "laptop" && d.primary) ?? this.active().find((d) => d.kind === "laptop") ?? null;
   }
 
+  /** The oldest server that ever connected (modes.md §8): a copy whose enrollment answer was lost leaves one that never does. */
   machine(): StoredDevice | null {
-    return this.active().find((d) => d.kind === "machine") ?? null;
+    const servers = this.active().filter((d) => d.kind === "machine");
+    return servers.find((d) => d.lastSeenAt !== null) ?? servers[0] ?? null;
   }
 
   view(d: StoredDevice, presence: Presence): Device {
