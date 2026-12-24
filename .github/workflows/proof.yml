@@ -235,7 +235,8 @@ jobs:
         run: |
           make fake-acp-agent
           tar -xzf "release/lunafold-$VERSION-${{ matrix.archive }}.tar.gz" -C bin
-      - run: make router/node_modules/.package-lock.json e2e/node_modules/.package-lock.json web-build
+      # Setup's packages too: a computer that joins runs setup's own code.
+      - run: make router/node_modules/.package-lock.json e2e/node_modules/.package-lock.json setup/node_modules/.package-lock.json web-build
       # Add here each new end to end test that moves work between machines: the second server, git, big files.
       - name: Two computers, a move there and back, a terminal that gets its session back
         run: cd e2e && npm test -- test/join.test.ts test/two-computers.test.ts test/demo-loop.test.ts test/tui-return.test.ts test/router.test.ts
