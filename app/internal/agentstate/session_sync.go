@@ -1,14 +1,12 @@
 package agentstate
 
 import (
-	"bytes"
 	"context"
-	"io"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
 const (
@@ -49,9 +47,15 @@ func (s *Sync) syncLocalSession(ctx context.Context, ls contract.LocalSession, s
 			scope = scopeFull
 		}
 	}
-	err := s.uploadSession(ctx, sid, epoch, scope, 0, false)
+	aside, err := s.uploadSession(ctx, sid, epoch, scope, 0, false)
 	if err != nil && !(contract.IsNoRoom(err) && (epoch == 1 || s.goesOn(sid, epoch))) {
 		return err
+	}
+	if aside {
+		if err != nil {
+			return err // the copy's own lines are stored nowhere yet
+		}
+		return s.takeStored(ctx, sid)
 	}
 	// Without room the session still goes on here, and its events reach the other devices.
 	if e, held := s.leases.Held(sid); held {
@@ -95,38 +99,58 @@ func (s *Sync) goesOn(sid string, epoch int64) bool {
 // of the resume set when scope is set, the lazy set with scopeFull (at most lazyBudget bytes when
 // lazyBudget > 0). flush waits for the end of an open compaction (handoff.md R4). A stale_epoch
 // refusal sends the files to a conflict branch and re-materializes, unless this device has the
-// session again (state.md §13.4).
+// session again (state.md §13.4). aside: this device's copy may not go up (mayGoUp), so nothing was sent.
 func (s *Sync) uploadSession(ctx context.Context, sid string, epoch int64, scope string, lazyBudget int64,
-	flush bool) error {
+	flush bool) (aside bool, err error) {
+	for try := 1; ; try++ {
+		aside, err = s.sendSession(ctx, sid, epoch, scope, lazyBudget, flush)
+		if try == commitTries || !contract.IsCode(err, contract.CodeConflict) {
+			return aside, err
+		}
+		// Another version came between the look and the commit: look again, never send without it.
+		if perr := s.pull(ctx, true); perr != nil {
+			return false, perr
+		}
+	}
+}
+
+// sendSession is one try of uploadSession.
+func (s *Sync) sendSession(ctx context.Context, sid string, epoch int64, scope string, lazyBudget int64,
+	flush bool) (aside bool, err error) {
 	files, err := s.adapter.StateMap(ctx, sid)
 	if err != nil {
-		return err
+		return false, err
 	}
 	r := s.session(sid)
 	var puts []put
 	branchable := map[string]*content{}
+	for _, f := range files {
+		if f.LogicalPath != transcriptLP(sid) {
+			continue
+		}
+		if flush {
+			err = s.flushMirror(ctx, sid, f.DevicePath)
+		} else {
+			_, err = s.updateMirror(sid, f.DevicePath)
+		}
+		if err != nil {
+			return false, err
+		}
+		g, err := s.mayGoUp(ctx, sid, true)
+		if err != nil {
+			return false, err
+		}
+		if !g.ok {
+			return true, s.putAside(ctx, sid, g)
+		}
+		if p := s.transcriptPut(sid, g, flush); p != nil {
+			puts = append(puts, *p) // in the first commit: refused, it takes the others with it
+			branchable[f.LogicalPath] = p.content
+		}
+	}
 	var lazyBytes, lazyTotal int64
 	for _, f := range files {
-		if f.Class != contract.ClassSession {
-			continue
-		}
-		rest := strings.TrimPrefix(f.LogicalPath, "sessions/"+sid+"/")
-		if rest == "transcript.jsonl" {
-			if flush {
-				err = s.flushMirror(ctx, sid, f.DevicePath)
-			} else {
-				_, err = s.updateMirror(sid, f.DevicePath)
-			}
-			if err != nil {
-				return err
-			}
-			if p := s.transcriptPut(sid, flush); p != nil {
-				puts = append(puts, *p)
-				branchable[f.LogicalPath] = p.content
-			}
-			continue
-		}
-		if scope == "" {
+		if f.Class != contract.ClassSession || f.LogicalPath == transcriptLP(sid) || scope == "" {
 			continue
 		}
 		if f.Set == contract.StateSetLazy {
@@ -161,38 +185,34 @@ func (s *Sync) uploadSession(ctx context.Context, sid string, epoch int64, scope
 	s.setPending(int64(len(puts)), s.pendingDn)
 	auto := true
 	err = s.commit(ctx, puts, map[string]int64{sid: epoch}, &contract.CommitOptions{AutoParents: &auto}, "")
-	if contract.IsCode(err, contract.CodeConflict) {
-		// our view of the transcript entry was old: refresh and retry once
-		if perr := s.pull(ctx, true); perr == nil {
-			if p := s.transcriptPut(sid, flush); p != nil {
-				for i := range puts {
-					if puts[i].change.Path == p.change.Path {
-						puts[i] = *p
-					}
-				}
-			}
-			err = s.commit(ctx, puts, map[string]int64{sid: epoch}, &contract.CommitOptions{AutoParents: &auto}, "")
-		}
-	}
 	if isStale(err) && s.hasAgain(sid, epoch, err) {
-		return err // the files go up under the new lease (PrepareSession or the next pass)
+		return false, err // the files go up under the new lease (PrepareSession or the next pass)
 	}
 	if isStale(err) {
 		r.Fenced, r.FencedEpoch = true, epoch
+		if perr := s.pull(ctx, true); perr != nil {
+			return false, perr // the next pass puts the copy aside (branchLocalChanges)
+		}
+		if e, stored := s.remote[transcriptLP(sid)]; stored && branchable[transcriptLP(sid)] != nil {
+			l, cerr := s.compare(ctx, sid, e)
+			if cerr != nil {
+				return false, cerr
+			}
+			if !l.spoken {
+				delete(branchable, transcriptLP(sid))
+			}
+		}
 		if berr := s.branch(ctx, sid, branchable); berr != nil {
-			return berr
+			return false, berr
 		}
 		r.Branched = contract.ContentID(r.Transcript.Chunks)
-		if perr := s.pull(ctx, true); perr != nil {
-			return perr
+		if merr := s.placeStored(ctx, sid); merr != nil {
+			return false, merr
 		}
-		if merr := s.materializeSession(ctx, sid); merr != nil && !contract.IsCode(merr, contract.CodeOpenInTerminal) {
-			return merr
-		}
-		return err
+		return false, err
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	s.setPending(0, s.pendingDn)
 	if epoch == 0 {
@@ -205,46 +225,35 @@ func (s *Sync) uploadSession(ctx context.Context, sid string, epoch int64, scope
 	} else if scope != "" && r.StateSync != contract.StateSyncFull {
 		r.StateSync = contract.StateSyncPartial
 	}
-	return nil
+	return false, nil
 }
 
-// transcriptPut is the put of the mirror when it differs from the stored entry (nil when equal). The router is asked
+// transcriptPut is the put of the mirror over the version that g looked at (nil when both are equal). The router is asked
 // for the chunks that the stored version does not name, with all for every one.
-func (s *Sync) transcriptPut(sid string, all bool) *put {
+func (s *Sync) transcriptPut(sid string, g gate, all bool) *put {
 	lp := transcriptLP(sid)
-	t := &s.session(sid).Transcript
+	r := s.session(sid)
+	t := &r.Transcript
 	if t.LogicalSize == 0 && len(t.Chunks) == 0 {
 		if _, err := os.Stat(s.mirrorPath(sid)); err != nil {
 			return nil
 		}
 	}
-	cid := contract.ContentID(t.Chunks)
-	e, has := s.remote[lp]
-	if has && e.ContentID == cid {
-		t.RemoteVersion, t.RemoteCID = e.Version, cid
+	if g.stored != nil && g.stored.ContentID == contract.ContentID(t.Chunks) {
 		return nil
-	}
-	if has && cid == t.RemoteCID && e.Version != t.RemoteVersion {
-		// The mirror is what this device last synced and another device moved the stored transcript on:
-		// nothing local to upload (materializing the newer one is materializeRecent's job).
-		return nil
-	}
-	base := contract.BaseAbsent()
-	if has {
-		base = contract.BaseVersion(e.Version)
 	}
 	var based []contract.Chunk
-	if has && !all {
-		based = e.Chunks
+	if g.stored != nil && !all {
+		based = s.remote[lp].Chunks
 	}
 	mtime := s.clock.Now().UnixMilli()
 	if info, err := s.devLstat(t.LocalPath); err == nil {
 		mtime = info.ModTime().UnixMilli()
 	}
-	return &put{change: contract.PutFile(lp, base, t.Chunks, contract.CRC32Hex(t.CRC), mtime, false),
+	return &put{change: contract.PutFile(lp, &g.base, t.Chunks, contract.CRC32Hex(t.CRC), mtime, false),
 		content: s.mirrorContent(sid), based: based, done: func(e *contract.Entry) {
 			if e != nil {
-				t.RemoteVersion, t.RemoteCID = e.Version, e.ContentID
+				t.RemoteVersion, t.RemoteCID, r.whole = e.Version, e.ContentID, e.ContentID
 			}
 		}}
 }
@@ -266,7 +275,7 @@ func (s *Sync) filePut(f contract.StateFile, base *contract.Base) (*put, int64, 
 	}
 	record := func(cid string) func(e *contract.Entry) {
 		return func(e *contract.Entry) {
-			nr := &fileRec{DevicePath: f.DevicePath, ContentID: cid, LocalSize: info.Size(), LocalMtime: mt}
+			nr := &fileRec{DevicePath: f.DevicePath, ContentID: cid, LocalSize: info.Size(), LocalMtime: mt, LocalCtime: lfsync.Ctime(info)}
 			if e != nil {
 				nr.Version = e.Version
 			}
@@ -317,8 +326,7 @@ func (s *Sync) filePut(f contract.StateFile, base *contract.Base) (*put, int64, 
 }
 
 // branchLocalChanges handles local writes to a session this device may not write (a stale
-// terminal): a transcript that is not a prefix of the stored one goes to a conflict branch, once
-// per content.
+// terminal): what somebody said only in this copy goes to a conflict branch, once per content.
 func (s *Sync) branchLocalChanges(ctx context.Context, sid, transcript string) error {
 	if transcript == "" {
 		return nil
@@ -327,71 +335,13 @@ func (s *Sync) branchLocalChanges(ctx context.Context, sid, transcript string) e
 	if _, err := s.updateMirror(sid, transcript); err != nil {
 		return err
 	}
-	cid := contract.ContentID(r.Transcript.Chunks)
-	if r.Branched == cid {
-		return nil
-	}
-	if _, stored := s.remote[transcriptLP(sid)]; !stored {
+	e, stored := s.remote[transcriptLP(sid)]
+	if !stored || r.Branched == contract.ContentID(r.Transcript.Chunks) {
 		return nil // nothing stored yet: a new local session waits for its registration or lease
 	}
-	if r.diverges != cid {
-		diverged, err := s.mirrorDiverges(ctx, sid)
-		if err != nil {
-			return err
-		}
-		if diverged {
-			r.diverges = cid
-		}
-	}
-	if r.diverges == cid {
-		if err := s.branch(ctx, sid, map[string]*content{transcriptLP(sid): s.mirrorContent(sid)}); err != nil {
-			return err
-		}
-	}
-	r.Branched = cid
-	return nil
-}
-
-// mirrorDiverges reports whether the mirror holds lines the stored transcript lacks (it is not a
-// prefix of it). With nothing stored, any local content diverges.
-func (s *Sync) mirrorDiverges(ctx context.Context, sid string) (bool, error) {
-	t := s.session(sid).Transcript
-	e, ok := s.remote[transcriptLP(sid)]
-	if !ok {
-		return t.LogicalSize > 0, nil
-	}
-	if e.ContentID == contract.ContentID(t.Chunks) {
-		return false, nil
-	}
-	if t.LogicalSize > e.Size {
-		return true, nil
-	}
-	// equal leading chunks are equal bytes: only the rest of the mirror is compared
-	n, off := 0, int64(0)
-	for n < len(t.Chunks) && n < len(e.Chunks) && t.Chunks[n] == e.Chunks[n] {
-		off += t.Chunks[n].Size
-		n++
-	}
-	if off >= t.LogicalSize {
-		return false, nil
-	}
-	k, size := n, int64(0)
-	for k < len(e.Chunks) && size < t.LogicalSize-off {
-		size += e.Chunks[k].Size
-		k++
-	}
-	stored, err := s.download(ctx, contract.Entry{Path: e.Path, Kind: contract.EntryFile, Chunks: e.Chunks[n:k], Size: size})
+	l, err := s.compare(ctx, sid, e)
 	if err != nil {
-		return false, err
+		return err
 	}
-	f, err := os.Open(s.mirrorPath(sid))
-	if err != nil {
-		return false, contract.Errorf(contract.CodeInternal, "transcript mirror: %v", err)
-	}
-	defer f.Close()
-	rest := make([]byte, t.LogicalSize-off)
-	if _, err := io.ReadFull(io.NewSectionReader(f, off, int64(len(rest))), rest); err != nil {
-		return false, contract.Errorf(contract.CodeInternal, "transcript mirror: %v", err)
-	}
-	return !bytes.HasPrefix(stored, rest), nil
+	return s.putAside(ctx, sid, gate{spoken: l.spoken})
 }

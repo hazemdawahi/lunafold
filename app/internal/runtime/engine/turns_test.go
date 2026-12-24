@@ -905,6 +905,35 @@ func TestPromptWhileATurnEnds(t *testing.T) {
 	}
 }
 
+// The router hears of a reply's state only after its start: a state that is asked for meanwhile waits for that one, or the
+// router would take it for the word on a reply that it doesn't know.
+func TestNoStateBeforeAReplysStart(t *testing.T) {
+	h := newHarness(t)
+	h.ready(sidA, 2)
+	starting, acked := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	h.on(contract.TypeSessionEvents, func(m contract.Message) (any, error) {
+		for _, ev := range m.(*contract.SessionEventsMsg).Events {
+			if ev.Type == contract.EventTurnStarted {
+				once.Do(func() { close(starting); <-acked })
+			}
+		}
+		return nil, nil
+	})
+	before := len(h.states(sidA))
+	if _, err := h.prompt(sidA, 2, "prm_1", "fake:sleep 600000"); err != nil {
+		t.Fatal(err)
+	}
+	<-starting
+	go h.e.session(sidA).sendState()
+	settle()
+	if st := h.states(sidA); len(st) != before {
+		t.Errorf("the router heard %+v before turn.started", st[len(st)-1])
+	}
+	close(acked)
+	h.waitState(sidA, contract.HolderRunning)
+}
+
 // CR-3: a prompt delivered in an earlier epoch that already reached the transcript is announced
 // and continued instead of being sent again.
 func TestRequeuedPromptAlreadyRan(t *testing.T) {
@@ -954,8 +983,8 @@ func userEvent(t *testing.T, uuid, text string) contract.CanonicalEventInput {
 
 // CR-3 (handoff.md §11 rule 7) on an ended turn: a user record with the prompt's text after the
 // router's last turn.started means it ran: turn.started {promptId} and turn.ended, nothing sent.
-// The same text known to the router before its last turn.started does not count; without the
-// router's keys the prompt runs.
+// The same text known to the router before its last turn.started does not count. While the router's keys cannot be
+// read nothing is guessed: the device asks again (D-604).
 func TestRequeuedPromptTranscriptCheck(t *testing.T) {
 	prev := int64(2)
 	requeued := func(id string) *contract.SessionPromptMsg {
@@ -972,7 +1001,8 @@ func TestRequeuedPromptTranscriptCheck(t *testing.T) {
 		{"after the last turn.started", map[string]contract.EventKeyInfo{"msg:u0:0": {Seq: 3}, "turn:trn_x:start": start(5)}, nil, true},
 		{"uploaded after the last turn.started", map[string]contract.EventKeyInfo{"msg:u0:0": {Seq: 3}, "turn:trn_x:start": start(5), "msg:u1:0": {Seq: 6}}, nil, true},
 		{"only before the last turn.started", map[string]contract.EventKeyInfo{"msg:u0:0": {Seq: 3}, "msg:u1:0": {Seq: 4}, "turn:trn_x:start": start(5)}, nil, false},
-		{"router keys unavailable", nil, contract.NewError(contract.CodeUnavailable, "offline"), false},
+		{"router keys unavailable at first", map[string]contract.EventKeyInfo{"msg:u0:0": {Seq: 3}, "turn:trn_x:start": start(5)}, contract.NewError(contract.CodeUnavailable, "offline"), true},
+		{"router refuses its keys", nil, contract.NewError(contract.CodeForbidden, "no"), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			keys := &fakeKeys{keys: tc.keys, err: tc.err}
@@ -984,6 +1014,16 @@ func TestRequeuedPromptTranscriptCheck(t *testing.T) {
 			h.ready(sidA, 3)
 			if res, err := h.deliver(requeued("prm_1")); err != nil || res == nil {
 				t.Fatalf("prompt: %v %v", res, err)
+			}
+			if contract.IsCode(tc.err, contract.CodeUnavailable) {
+				h.advance(20*time.Second, 250*time.Millisecond)
+				if n := len(h.eventsOf(sidA, contract.EventTurnStarted)); n != 0 || h.received(0, "session/prompt") != 0 {
+					t.Fatalf("%d replies began on a guess", n)
+				}
+				keys.mu.Lock()
+				keys.err = nil
+				keys.mu.Unlock()
+				h.advanceUntil("the next look", 250*time.Millisecond, 31*time.Second, func() bool { return len(h.eventsOf(sidA, contract.EventTurnEnded)) > 0 })
 			}
 			h.waitEvent(sidA, contract.EventTurnEnded, nil)
 			ts := lastOf[*contract.TurnStartedData](t, h, sidA, contract.EventTurnStarted)

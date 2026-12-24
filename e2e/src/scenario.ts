@@ -175,20 +175,28 @@ export function renderMap(events: CanonicalEvent[]): CanonicalEvent[] {
 }
 
 /**
+ * The copies of a viewer's message in the conversation, by record: how often an agent was given it. A reply that goes on with a
+ * message names it too (handoff.md §11 rule 2, D-604), and so does the copy of Lunafold's own prompt for that reply, which
+ * is not the message.
+ */
+export function messageCopies(rendered: CanonicalEvent[], promptId: string): string[] {
+  const text = (blocks: unknown) => (Array.isArray(blocks) ? blocks : [blocks]).map((b) => (b as { text?: string } | null)?.text ?? "").join("");
+  const lunafolds = rendered.filter((e) => e.type === "turn.started" && e.data.promptId === promptId && e.data.source === "continuation" && e.data.prompt !== null).map((e) => text(e.data.prompt));
+  const copies = rendered.filter((e) => {
+    const u = (e.data.update ?? {}) as { sessionUpdate?: string; content?: unknown };
+    return e.type === "acp.update" && u.sessionUpdate === "user_message_chunk" && e.data.promptId === promptId && !lunafolds.includes(text(u.content));
+  });
+  return [...new Set(copies.map((e) => String(e.data.recordUuid)))]; // a message of two blocks is one record with two events
+}
+
+/**
  * Viewer prompts the page would show twice: a `turn.started {source: viewer}` shows the prompt, and its transcript copy
  * is hidden only when it carries the same promptId (router/web chatView). Returns the prompt texts not matched once.
  */
 export function unmatchedViewerPrompts(rendered: CanonicalEvent[]): string[] {
-  const copies = new Map<string, number>();
-  for (const e of rendered) {
-    const u = (e.data.update ?? {}) as { sessionUpdate?: string };
-    if (e.type === "acp.update" && u.sessionUpdate === "user_message_chunk" && typeof e.data.promptId === "string") {
-      copies.set(e.data.promptId, (copies.get(e.data.promptId) ?? 0) + 1);
-    }
-  }
   return rendered.flatMap((e) => {
     if (e.type !== "turn.started" || e.data.source !== "viewer" || typeof e.data.promptId !== "string") return [];
-    return copies.get(e.data.promptId) === 1 ? [] : [`${e.data.promptId}: ${JSON.stringify(e.data.prompt)}`];
+    return messageCopies(rendered, e.data.promptId).length === 1 ? [] : [`${e.data.promptId}: ${JSON.stringify(e.data.prompt)}`];
   });
 }
 

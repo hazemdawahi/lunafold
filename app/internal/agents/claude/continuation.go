@@ -32,9 +32,7 @@ func (a *Adapter) continuationPrompt(c contract.Continuation, subagents []string
 	if c.TurnState == contract.TurnAwaitingPermission {
 		b.WriteString(" A permission request you made was cancelled; ask again if you still need it.")
 	}
-	if c.SpaceComplete != nil && !*c.SpaceComplete && len(c.PendingPaths) > 0 {
-		b.WriteString(" These files may not have their latest changes: " + strings.Join(c.PendingPaths, ", ") + ".")
-	}
+	b.WriteString(contract.OldFilesText(c.PendingPaths))
 	if len(subagents) > 0 {
 		b.WriteString(" Subagents that were stopped: " + strings.Join(subagents, ", ") + ".")
 	}

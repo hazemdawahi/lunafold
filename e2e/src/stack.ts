@@ -35,6 +35,8 @@ export interface StackOptions {
   idleExitS?: number;
   /** The machine's agent credential (Runner's `credential`): a fake API key by default, `{}` for none. */
   machineCredential?: Record<string, string>;
+  /** The machine takes this long to get an agent's software ready (Runner's `slowInstallMs`). */
+  slowInstallMs?: number;
   /** Provider stop wait (machineStopTimeoutS by default). */
   providerStopTimeoutMs?: number;
   /**
@@ -236,6 +238,7 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
         machineToken: s.machine.token,
         ...(o.idleExitS === undefined ? {} : { idleExitS: o.idleExitS }),
         ...(o.machineCredential === undefined ? {} : { credential: o.machineCredential }),
+        ...(o.slowInstallMs === undefined ? {} : { slowInstallMs: o.slowInstallMs }),
       });
       s.laptop = new Laptop({
         dir: join(s.runDir, "l"),

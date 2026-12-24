@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "type": "session.state",
+  "id": "m-000035",
+  "ts": 1797431405000,
+  "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73",
+  "epoch": 4,
+  "state": "running",
+  "turnId": "trn_01m9zm4e40jfg3debmm1py2yrx",
+  "snapshot": null,
+  "cutReply": "done"
+}

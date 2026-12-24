@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"maps"
 	"slices"
 	"sort"
@@ -26,6 +27,9 @@ type localItem struct {
 	unstable bool  // changed while it was hashed: looked at again after the debounce
 	unread   error // why it could not be hashed
 }
+
+// denied: this user may not read it, so only a change of that makes it worth another look.
+func (it *localItem) denied() bool { return errors.Is(it.unread, fs.ErrPermission) }
 
 // scanOut is what one scan saw. Partial scans cover the direct children of dirs and everything
 // below trees; records outside are left alone.
@@ -487,7 +491,7 @@ func (e *engine) hashItems(ctx context.Context, out *scanOut) (same bool, err er
 	}
 	wg.Wait()
 	for _, it := range todo {
-		if it.unstable {
+		if it.unstable && !it.denied() {
 			e.notify([]string{it.name}, false)
 		}
 	}

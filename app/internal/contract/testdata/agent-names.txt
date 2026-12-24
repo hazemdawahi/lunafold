@@ -41,7 +41,6 @@
 1 app/internal/sync/conflict.go
 4 app/internal/sync/ignore.go
 2 app/internal/sync/secrets.go
-1 app/internal/sync/upload.go
 5 contracts/ts/src/agent-profiles.ts
 19 contracts/ts/src/index.ts
 16 deploy/install.sh

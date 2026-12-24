@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/agents/claude"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -83,6 +83,7 @@ func (a *agent) call(m rpcMessage) (any, *rpcError) {
 		a.sessions[id] = &session{id: id, cwd: *p.Cwd, mode: "default", modes: p.offered(), live: true,
 			tr: openTranscript(a.transcriptPath(id, *p.Cwd), id, *p.Cwd)}
 		a.mu.Unlock()
+		a.afterReply = func() { a.sendCommands(id) }
 		return map[string]any{"sessionId": id, "modes": modes("default", p.offered())}, nil
 	case "session/resume", "session/load":
 		return a.resume(m.Method, p)
@@ -120,6 +121,23 @@ func (a *agent) call(m rpcMessage) (any, *rpcError) {
 	return nil, errorf(codeMethodNotFound, "Method not found: %s", m.Method)
 }
 
+// sendCommands sends the slash commands of a session a moment after the answer that opened it, as claude-agent-acp 0.118.1
+// does after every session/new, resume and load (dist/v1/acp-agent.js, afterSetupResponse). There is no switch for it: an
+// agent speaks before its first reply, and whoever takes that for "nothing to do" loses a cut reply (handoff.md §11).
+func (a *agent) sendCommands(sid string) {
+	time.AfterFunc(30*time.Millisecond, func() {
+		a.mu.Lock()
+		s := a.sessions[sid]
+		live := s != nil && s.live
+		a.mu.Unlock()
+		if !live {
+			return
+		}
+		a.notify(sid, map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": []map[string]any{
+			{"name": "compact", "description": "Free up context by summarizing the conversation so far", "input": nil}}})
+	})
+}
+
 // resume opens an existing transcript; session/load replays it first. With
 // CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1 an interrupted last turn continues without a prompt.
 func (a *agent) resume(method string, p sessionParams) (any, *rpcError) {
@@ -154,10 +172,14 @@ func (a *agent) resume(method string, p sessionParams) (any, *rpcError) {
 			return nil, errorf(codeInternalError, "replay: %v", err)
 		}
 	}
+	a.afterReply = func() { a.sendCommands(s.id) }
 	if method == "session/resume" && a.getenv("CLAUDE_CODE_RESUME_INTERRUPTED_TURN") == "1" &&
 		a.getenv("FAKE_ACP_NO_AUTO_CONTINUE") != "1" {
 		if ended, err := turnEnded(path); err == nil && !ended {
-			a.afterReply = func() { a.startContinuation(s) }
+			a.afterReply = func() {
+				a.startContinuation(s)
+				a.sendCommands(s.id)
+			}
 		}
 	}
 	return map[string]any{"modes": modes(s.mode, p.offered())}, nil
@@ -230,7 +252,7 @@ func (a *agent) prompt(m rpcMessage) *rpcError {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	a.turns.Add(1)
-	go a.turn(ctx, cancel, m.ID, s, strings.Join(texts, "\n"), true)
+	go a.turn(ctx, cancel, m.ID, s, texts, true)
 	return nil
 }
 
@@ -241,5 +263,5 @@ func (a *agent) startContinuation(s *session) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	a.turns.Add(1)
-	go a.turn(ctx, cancel, nil, s, "", false)
+	go a.turn(ctx, cancel, nil, s, nil, false)
 }

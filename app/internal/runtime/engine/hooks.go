@@ -84,9 +84,10 @@ func (e *Engine) ReleaseLease(ctx context.Context, sid string, epoch int64) erro
 			s.release(contract.ContinuationNone, 0, false)
 			return
 		}
+		at := e.placeOf(sid) // the terminal is forgotten before the release
+		cont := e.terminalRests(sid, contract.ContinuationNone)
 		e.forgetTUI(sid)
-		me := e.deviceID()
-		e.releaseBare(l, contract.Continuation{Needed: false, Reason: contract.ContinuationNone, TurnState: contract.TurnIdle, FromDeviceID: &me}, "", 0)
+		e.releaseBare(l, cont, at.spaceID, 0)
 	}()
 	select {
 	case <-done:
@@ -120,7 +121,11 @@ func (e *Engine) terminalClosed(sid string) {
 		return
 	}
 	e.registerSession(context.WithoutCancel(e.runCtx()), sid)
-	e.releaseTUI(l, contract.ContinuationNone, 0)
+	if !e.releaseTUI(l, contract.ContinuationNone, 0) {
+		e.mu.Lock()
+		delete(e.tuiClosed, sid) // it was opened again, and closes again
+		e.mu.Unlock()
+	}
 }
 
 // TerminalExited gives back the terminal lease of sid at epoch after an unwrapped claude that had the
@@ -188,36 +193,61 @@ func (e *Engine) tuiBusy(sid string) bool {
 	return false
 }
 
-// tuiContinuation cuts a terminal turn for a release (handoff.md §10, §11 rule 10): a wrapped
-// TUI is interrupted and given acpCancelWaitMs to end the turn; an unwrapped one cannot be
-// interrupted and reports turnState unknown.
-func (e *Engine) tuiContinuation(sid string, reason contract.ContinuationReason) contract.Continuation {
-	me := e.deviceID()
-	c := contract.Continuation{Needed: false, Reason: reason, TurnState: contract.TurnIdle, FromDeviceID: &me}
-	if !e.tuiBusy(sid) {
-		return c
+// terminalRests is the continuation of a terminal's session in which no turn runs: the cut reply that its terminal was
+// started with and has not begun yet, as it was granted, or none.
+func (e *Engine) terminalRests(sid string, reason contract.ContinuationReason) contract.Continuation {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if t := e.terminals[sid]; t != nil && t.granted != nil {
+		return *t.granted
 	}
+	me := e.deviceID()
+	return contract.Continuation{Needed: false, Reason: reason, TurnState: contract.TurnIdle, FromDeviceID: &me}
+}
+
+// tuiContinuation cuts a terminal turn for a release (handoff.md §10, §11 rule 10): a wrapped
+// TUI is interrupted and given acpCancelWaitMs to end the turn, at most half of a budget; an unwrapped one cannot be
+// interrupted and reports turnState unknown.
+func (e *Engine) tuiContinuation(sid string, reason contract.ContinuationReason, budget time.Duration) contract.Continuation {
+	if !e.tuiBusy(sid) {
+		return e.terminalRests(sid, reason)
+	}
+	me := e.deviceID()
+	c := contract.Continuation{Needed: true, Reason: reason, FromDeviceID: &me}
 	cutAt := e.now().UnixMilli()
 	if e.wrappers.interrupt(sid) == 0 {
-		c.Needed, c.TurnState, c.CutAt = true, contract.TurnUnknown, &cutAt
+		c.TurnState, c.CutAt = contract.TurnUnknown, &cutAt
 		return c
 	}
-	end := e.now().Add(e.d.Timing.AcpCancelWait)
+	wait := e.d.Timing.AcpCancelWait
+	if budget > 0 {
+		wait = min(wait, budget/2)
+	}
+	end := e.now().Add(wait)
 	for e.now().Before(end) && e.tuiBusy(sid) {
 		if e.sleep(context.WithoutCancel(e.runCtx()), 250*time.Millisecond) != nil {
 			break
 		}
 	}
-	c.Needed, c.TurnState, c.CutAt = true, contract.TurnMidTurn, &cutAt
+	c.TurnState, c.CutAt = contract.TurnMidTurn, &cutAt
 	return c
 }
 
-// releaseTUI releases a terminal lease and tells attached wrappers when the session left or its reply was cut.
-func (e *Engine) releaseTUI(l contract.Lease, reason contract.ContinuationReason, budget time.Duration) {
-	cont := e.tuiContinuation(l.SessionID, reason)
-	e.releaseBare(l, cont, "", budget)
+// releaseTUI releases a terminal lease and tells attached wrappers when the session left or its reply was cut. False: the
+// terminal keeps the lease (releaseBare).
+func (e *Engine) releaseTUI(l contract.Lease, reason contract.ContinuationReason, budget time.Duration) bool {
+	start := e.now()
+	cont := e.tuiContinuation(l.SessionID, reason, budget)
+	at := e.placeOf(l.SessionID)
+	if budget > 0 {
+		budget = max(budget-e.now().Sub(start), time.Millisecond) // what the end of the reply took is gone
+	}
+	if !e.releaseBare(l, cont, at.spaceID, budget) {
+		return false
+	}
 	e.forgetTUI(l.SessionID)
 	e.wrappers.onLeaseLost(l.SessionID, string(reason), cont.Needed)
+	return true
 }
 
 // waitTUITurn waits until the terminal turn ended; false when the revoke was cancelled or the
@@ -386,6 +416,16 @@ func (e *Engine) onTUIGrant(m *contract.LeaseGrantedMsg, lastHolder bool) {
 	}
 	e.forgetTUI(l.SessionID)
 	e.setTerminal(l.SessionID, place{m.Session.SpaceID, m.Session.Cwd}, false)
+	me := e.deviceID()
+	granted := contract.Continuation{Needed: false, Reason: contract.ContinuationNone, TurnState: contract.TurnIdle, FromDeviceID: &me}
+	if m.Continuation != nil {
+		granted = *m.Continuation
+	}
+	if granted.Needed {
+		e.mu.Lock()
+		e.terminals[l.SessionID].granted = &granted
+		e.mu.Unlock()
+	}
 	e.wrappers.setReturning(l.SessionID, l.Epoch, true)
 	go func() {
 		defer func() {
@@ -393,11 +433,6 @@ func (e *Engine) onTUIGrant(m *contract.LeaseGrantedMsg, lastHolder bool) {
 			e.terminalClosed(l.SessionID) // the terminal closed just before its restart
 		}()
 		ctx := context.WithoutCancel(e.runCtx())
-		me := e.deviceID()
-		granted := contract.Continuation{Needed: false, Reason: contract.ContinuationNone, TurnState: contract.TurnIdle, FromDeviceID: &me}
-		if m.Continuation != nil {
-			granted = *m.Continuation
-		}
 		release := func() {
 			e.sendRelease(l.SessionID, l.Epoch, granted, from, e.now(), 0)
 			e.d.Leases.Released(l.SessionID, l.Epoch)
@@ -446,19 +481,73 @@ func (e *Engine) onTUIGrant(m *contract.LeaseGrantedMsg, lastHolder bool) {
 			noTerminal() // the terminal closed meanwhile
 			return
 		}
-		var prompt *string
-		if granted.Needed {
-			p := e.d.Adapter.ContinuationPrompt(ctx, l.SessionID, granted)
-			prompt = &p
+		prompt, err := e.terminalPrompt(ctx, l, granted)
+		if err != nil && !e.wrappers.attached(l.SessionID) {
+			noTerminal()
+			return
+		}
+		if err != nil {
+			e.wrappers.stale(l.SessionID, holder) // what ended the lease meanwhile handed the cut reply on
+			return
 		}
 		if !e.confirmed(ctx, l.SessionID, l.Epoch) {
 			e.wrappers.stale(l.SessionID, holder) // the lease is gone: no restart follows (D-404)
 			return
 		}
 		e.wrappers.restart(l.SessionID, prompt)
-		// The first session.state of the epoch consumes the continuation (handoff.md §11 rule 5).
-		if err := e.d.Events.State(ctx, contract.SessionStateMsg{SessionID: l.SessionID, Epoch: l.Epoch, State: contract.HolderIdle}); err != nil {
+		// A cut reply waits on for the running that the terminal's hook says; only the word done ends it here (handoff.md
+		// §11 rule 5).
+		state := contract.SessionStateMsg{SessionID: l.SessionID, Epoch: l.Epoch, State: contract.HolderIdle}
+		if granted.Needed && prompt == nil {
+			state.CutReply = contract.CutReplyDone
+		}
+		if err := e.d.Events.State(ctx, state); err != nil {
 			e.log.Info("session.state not sent", "sessionId", l.SessionID, "code", string(contract.CodeOf(err)))
+			return
+		}
+		if state.CutReply != "" {
+			e.mu.Lock()
+			if t := e.terminals[l.SessionID]; t != nil && t.granted == &granted {
+				t.granted = nil
+			}
+			e.mu.Unlock()
 		}
 	}()
+}
+
+// terminalPrompt is what the terminal's claude is started with to go on with the cut reply c: nothing when there is none
+// or it ended here, its message when the conversation does not have it (handoff.md §11 rule 3), else the Lunafold prompt.
+// An error: the lease or the terminal went while the conversation was searched.
+func (e *Engine) terminalPrompt(ctx context.Context, l contract.Lease, c contract.Continuation) (*string, error) {
+	if !c.Needed {
+		return nil, nil
+	}
+	missing := false
+	if c.Prompt != nil {
+		from := ""
+		if c.TurnID != nil {
+			from = *c.TurnID
+		}
+		found, cut, err := e.findMessage(ctx, l.SessionID, *c.Prompt, from, nil, func() bool {
+			cur, ok := e.d.Leases.Lease(l.SessionID)
+			return ok && cur.Epoch == l.Epoch && cur.Status != contract.LeaseRevoking && !e.d.Leases.Fenced(l.SessionID) && e.wrappers.attached(l.SessionID)
+		})
+		if err != nil {
+			return nil, err
+		}
+		if found && !cut {
+			return nil, nil
+		}
+		missing = !found
+	}
+	text := ""
+	if missing {
+		text = terminalText(c.Prompt.Content, c.PendingPaths)
+	} else {
+		text = e.d.Adapter.ContinuationPrompt(ctx, l.SessionID, c)
+	}
+	if c.Prompt != nil {
+		e.d.Events.SetTurnPrompt(l.SessionID, c.Prompt.PromptID, text)
+	}
+	return &text, nil
 }

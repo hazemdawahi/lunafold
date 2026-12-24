@@ -72,3 +72,34 @@ func TestACopyThatWasNotSentKeepsItsPromptID(t *testing.T) {
 		t.Fatalf("prompt %s still waits for its copy", id)
 	}
 }
+
+// A message of two texts, as one that is sent again is (handoff.md §11 rule 7), keeps its id on both copies.
+func TestBothTextsOfAMessageGetItsPromptID(t *testing.T) {
+	r := testrouter.New()
+	r.SetRespond(seqResponder())
+	s := New(Config{Router: r})
+	s.SetTurnPrompt("s", "prm_1", "go on")
+	s.SetTurnPrompt("s", "prm_1", contract.SentAgainText)
+	s.SetTurnPrompt("s", "prm_2", "go on")
+	var evs []contract.CanonicalEventInput
+	for i, text := range []string{"go on", contract.SentAgainText, "go on"} {
+		u, _ := json.Marshal(map[string]any{"sessionUpdate": "user_message_chunk", "content": map[string]any{"type": "text", "text": text}})
+		ev, _ := contract.NewEvent("msg:u:"+string(rune('0'+i)), 1, &contract.AcpUpdateData{Update: u, Source: "transcript"})
+		evs = append(evs, ev)
+	}
+	if _, err := s.Canonical(context.Background(), "s", 1, evs); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, ev := range testrouter.OfType[*contract.SessionEventsMsg](r)[0].Events {
+		var d contract.AcpUpdateData
+		_ = json.Unmarshal(ev.Data, &d)
+		if d.PromptID == nil {
+			d.PromptID = new(string)
+		}
+		got = append(got, *d.PromptID)
+	}
+	if want := []string{"prm_1", "prm_1", "prm_2"}; !slices.Equal(got, want) {
+		t.Fatalf("prompt ids %q, want %q", got, want)
+	}
+}

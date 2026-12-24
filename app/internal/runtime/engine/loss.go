@@ -90,6 +90,8 @@ type terminal struct {
 	// told: the terminal heard that the reply stopped (replyCut).
 	cut  *contract.Continuation
 	told bool
+	// granted is the cut reply that the terminal was started with, until a turn runs in it (tuiContinuation).
+	granted *contract.Continuation
 }
 
 // onLeaseLoss stops a session whose lease was self-fenced or lost, before the lease manager's watchers
@@ -272,6 +274,9 @@ func (e *Engine) terminalLoss(l leases.Loss) {
 	if t := e.terminals[sid]; t != nil {
 		t.busy = false
 		t.cut = &contract.Continuation{Needed: true, Reason: contract.ContinuationSelfFence, TurnState: contract.TurnMidTurn, CutAt: &cutAt, FromDeviceID: &me}
+		if t.granted != nil {
+			t.cut = t.granted // the terminal had not begun to go on with it
+		}
 	}
 }
 
@@ -349,7 +354,29 @@ func (e *Engine) setTerminal(sid string, at place, busy bool) (known bool) {
 		t.at = at
 	}
 	t.busy, t.ran, t.cut, t.told = t.busy || busy, t.ran || busy, nil, false
+	if busy {
+		t.granted = nil // the reply goes on: the hook says running (handoff.md §11 rule 5)
+	}
 	return t.at.spaceID != ""
+}
+
+// placeOf is the folder of the session sid that this device has no agent for, "" when it is not known: the one that its
+// terminal has open, else the one that the registrations name.
+func (e *Engine) placeOf(sid string) place {
+	e.mu.Lock()
+	t := e.terminals[sid]
+	if t != nil && t.at.spaceID != "" {
+		defer e.mu.Unlock()
+		return t.at
+	}
+	e.mu.Unlock()
+	regs, _ := e.registrations(context.WithoutCancel(e.runCtx()))
+	for _, r := range regs {
+		if r.SessionID == sid {
+			return place{r.SpaceID, r.Cwd}
+		}
+	}
+	return place{}
 }
 
 // registrations are A2's registrations of this device's sessions; they name the folders of the terminals'.

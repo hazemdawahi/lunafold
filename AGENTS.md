@@ -20,7 +20,7 @@ nothing. This file is for an agent that changes the repository. To help a person
 | `machine/`, `deploy/` | The server image, `compose.yaml` and the installer `install.sh` |
 | `setup/` | The npm package `lunafold`: `init` and `uninstall` |
 | `contracts/` | The specification: one Markdown file per topic, `schema/`, `examples/`, `ts/` and `DECISIONS.md` |
-| `e2e/` | The end to end harness (`src/`, `test/`), the chaos suite (`chaos/`), and `codex/`: the published Codex with a scripted model, every night at GitHub (`.github/workflows/codex.yml`) |
+| `e2e/` | The end to end harness (`src/`, `test/`), the chaos suite (`chaos/`, and the storm in `stress/`), and `codex/`: the published Codex with a scripted model, every night at GitHub (`.github/workflows/codex.yml`) |
 | `docs/` | `guide/` (the user docs), `DESIGN.md`, and reports in `build/`, `integration/`, `chaos/` |
 | `site/` | The website: plain static files, deployed as they are. `index.html` and `page.css` are its page, and `site/docs/` is generated |
 | `tools/docs/` | The script that builds the website's docs from `docs/guide/` |
@@ -37,7 +37,7 @@ Playwright's Chromium and WebKit. A target runs `npm ci` itself when `node_modul
 ```sh
 make test       # everything: contracts app router web providers machine setup e2e
 make app        # one part; each name in the line above is a target
-make chaos      # the end to end stack with faults injected: about 33 minutes, not part of make test
+make chaos      # the end to end stack with faults injected: about 43 minutes, not part of make test
 make binaries   # lunafold for Linux, for macOS on a Mac, and bin/fake-acp-agent
 make demo       # site/demo/: the app to try in a browser, with the tests' hub inside the page
 make demo-check # the same in a folder of its own, tried in Chromium and WebKit

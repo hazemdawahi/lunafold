@@ -118,7 +118,7 @@ Each is also cleared by a pick of another device (§4.1).
 | `machine_start_failed` | start retries exhausted (§8) | owner retry (`POST /v1/machine/start` or `POST /v1/sessions/{id}/retry`) |
 | `machine_offline` | own machine (always on) not connected, or a machine the owner stopped and nobody started since (§8) | the runner connects; for a stopped one, the owner starts it, or sends a prompt to a session there |
 | `agent_auth_missing` | the target device reports no usable credential for the session's agent (`AgentAuthStatus.kind = none`, agents.md §3.6) | the device reports a credential or a login (agents.md §3.10) |
-| `state_unavailable` | `stateSync = metadata` and the laptop that has the state is offline, or answered `session.upload_request` with an error (§4) | the laptop uploads (`session.upload_request`); an owner retry sends the request again |
+| `state_unavailable` | the conversation is not stored, and the device that has it is offline, or answered `session.upload_request` with an error (§4) | the laptop uploads (`session.upload_request`); an owner retry sends the request again |
 | `open_in_stale_terminal` | derived at each §4 evaluation: the desired runner is the home laptop, which reports the session open in an unwrapped terminal (`attached {kind: tui, wrapped: false}`) and holds no `tui` lease for it (CR-5, §6) | the attachment clears (the terminal exits), the terminal takes a `tui` lease, or the laptop stops being the desired runner; an owner retry does not clear it |
 | `space_too_large` | the machine holder reported that the session's space exceeds `machineSpaceMaxPercent` of its volume (CR-15): `session.error {code: insufficient_storage, details: {limitName: machineSpaceMaxPercent, spaceId}}`, then a release with the granted continuation | owner retry (after resizing the volume) |
 | `agent_auth_failed` | the agent rejected its credential during a turn (CR-18) | that device, or the one that is to run the session now, reports `AgentAuthStatus.ok: true` (on a machine after `lunafold agent login claude`, agents.md §3.10, or a new key with `lunafold agent auth set`). Another device's report changes nothing. In a session that is open in a terminal, a reply that starts there |
@@ -183,26 +183,43 @@ L = homeLaptop(s)
 if not present(L): return paused(laptop_away)
 if s.attached on L, not wrapped, and L holds no tui lease of s: return paused(open_in_stale_terminal)   # CR-5
 if L reported agent auth none for s.agent: return paused(agent_auth_missing)
+if W = waitsForConversation(L): return W
 return L
 
 machineTarget():                                  # M = the machine (or null)
   if M is null: return paused(machine_not_configured)
   if M.state == failed: return paused(machine_start_failed)
   if M is own and M.state == offline, or the owner stopped M (§8): return paused(machine_offline)
-  if s.stateSync == metadata:                     # the state is only on the laptop that registered the session
-    if not online(that laptop): return paused(state_unavailable)
-    send session.upload_request {scope: resume} to it (once per need)
-    return wait  (start M if not ready, §8)       # an error answer to the request → paused(state_unavailable)
+  if W = waitsForConversation(M): return W
   if today's limit is reached (§11): return paused(budget_exceeded)
   if M reported agent auth none for s.agent: return paused(agent_auth_missing)
   return M  (start it if not ready, §8)
+
+waitsForConversation(D):                          # nothing when D can have the conversation (D-605)
+  if D is the last holder of s, or the device that registered s: return nothing
+  O = the device that registered s, else the home laptop
+  if s.stateSync == metadata and online(O):       # its copy may be newer than what is stored
+    send session.upload_request {scope: resume} to O (once per need)
+    return wait  (start D if not ready, §8)       # an error answer, or none that helps → paused(state_unavailable)
+  if the index has sessions/<sid>/transcript.jsonl: return nothing
+  if online(O): the same request, return wait
+  return paused(state_unavailable)
 ```
 
-`wait` grants nobody and keeps the session in `handoff`: the router grants the machine only after that laptop has
-registered the session again with `stateSync` other than `metadata` (its upload is done), so the laptop's upload is never
-fenced by a machine lease (§5.3 (c)). A registration never lowers the session's `stateSync` (`metadata` < `partial` <
-`full`): the machine registers its materialized copy as `metadata`, which must not undo the laptop's `full`; a
-registration that raises it ends the upload request.
+**The index says whether a conversation is there** (D-605). `stateSync` is what a device reported, and says neither yes
+nor no by itself: a new session registers as `full` before anything is up. `continueOn` and the refusal of a pick (§4.1)
+follow the same rule. A session in `paused(state_unavailable)` goes on by itself as soon as the entry arrives, or when a
+device that may always have it is back. When that device has no conversation either, its agent finds none to resume:
+`session.error {session_not_found}`, and the messages that wait stay where they are.
+
+`wait` grants nobody and keeps the session in `handoff`: the router grants the machine only after the device that was
+asked has registered the session again with `stateSync` other than `metadata` (its upload is done), so that upload is
+never fenced by a machine lease (§5.3 (c)). It does not last for ever: a device without the conversation answers `error
+session_not_found`, and when nothing is stored `handoffSyncStallMs` after the request the session is
+`paused(state_unavailable)` too. An upload that ends later still lets it go on by itself. When the device that
+registered the session was removed, the next one that registers it takes its place. A registration never lowers the
+session's `stateSync` (`metadata` < `partial` < `full`): the machine registers its materialized copy as `metadata`,
+which must not undo the laptop's `full`; a registration that raises it ends the upload request.
 
 **When a holder gives a session up:**
 
@@ -221,12 +238,13 @@ What else ends a lease (a crash, an expiry, an unacked grant, §5.4, §5.5) is f
 session's place. "Switch to laptop" (`bring-back`, handoff.md §6) is the same pick of the home laptop, for older pages
 and the laptop's own commands.
 
-- **Refused before anything changes** when the device cannot take the session now: a laptop that is not present
-  (`409 laptop_not_present`), a laptop when only another one has the conversation (`stateSync: metadata`, `409
-  state_unavailable`: a resume, files-api.md §10.5, uploads it first), a machine for which `machineTarget()` pauses (`409
-  machine_unavailable`, its `reason` the PausedReason). A machine that is stopped, by the owner too, takes it: the router
-  starts it. Only the machine of §8 and the laptops can be picked: a copied server (§2) is `422 invalid_request`. A
-  session whose folder moved goes to no other device (`409 folder_moved`, state.md §17.4).
+- **Refused before anything changes** when the device cannot take the session now: a laptop that is not present (`409
+  laptop_not_present`), a laptop when only another laptop has the conversation, also while that one is there (§4, D-605:
+  `409 state_unavailable`; a resume, files-api.md §10.5, uploads it first; a machine that has it is asked, and the
+  session waits), a machine for which `machineTarget()` pauses (`409 machine_unavailable`, its `reason` the
+  PausedReason). A machine that is stopped, by the owner too, takes it: the router starts it. Only the machine of §8 and
+  the laptops can be picked: a copied server (§2) is `422 invalid_request`. A session whose folder moved goes to no
+  other device (`409 folder_moved`, state.md §17.4).
 - **What a pick does**: the place changes at once. An error or a pause of the session ends, as after an owner retry:
   what stopped it elsewhere need not hold here. A lease another device holds is revoked: `now`, or with `turn_end` once
   the running reply has ended there. A reply counts from the prompt's delivery and from its `turn.started`, before its
@@ -234,7 +252,7 @@ and the laptop's own commands.
 - **To a laptop**: the next grant carries reason `bring_back` and is made even when nothing waits (§4, handoff.md §5). One
   that the laptop does not ack (§5.4) is made again.
 - **To the machine**: nothing is granted or started until the session needs a runner. Its next prompt runs there. A
-  conversation that is only on a laptop (`stateSync: metadata`) is asked for at the pick, while that laptop is there.
+  conversation that is only on a laptop (§4) is asked for at the pick, while that laptop is there.
 - **A pick stands.** When the picked laptop sleeps before the session has come to it, the session waits for it like any
   other. Picking the device that still holds the lease takes a pending `turn_end` back (`lease.revoke_cancel`).
 - **What a page may offer**: `canSwitchToLaptop` (stream.md §7.1) is true while the session's place is the machine and
@@ -284,12 +302,16 @@ plain `claude` (`open_in_stale_terminal`).
 2. Send `lease.granted {lease, reason, resumeFrom, continuation: pendingContinuation, session}` (or `session.create`).
 3. Emit the canonical `handoff` event (key `handoff:<epoch>`) when the holder's device differs from
    `lastHolderDeviceId` (a first grant, `lastHolderDeviceId = null`, included: `from: null`) or a continuation is pending.
+   A device that gets a session again which it just gave back (item 8, the brake) makes no second one for the same cut
+   reply.
 4. On the device's ack: `status = active`, `expiresAt = ackReceivedAt + leaseTtlMs`, `lastHolderDeviceId = holder`.
-5. The holder syncs to `resumeFrom`, materializes, resumes, then sends `session.state`. Its first `session.state` in the
-   new epoch consumes the continuation: by then the holder has either started the continuation turn (`turn.started
-   {source: continuation}`, state `running`) or decided none was needed (`idle`); the router clears
-   `pendingContinuation`. A continuation turn that ends before the first `session.state` goes out makes that first
-   state `idle`; it still consumes the continuation.
+5. The holder syncs to `resumeFrom`, materializes, resumes, deals with the continuation and then sends `session.state`
+   (handoff.md §2.2 A6). **When a cut reply is dealt with** (D-603): the router clears `pendingContinuation` at
+   `running`, at `awaiting_permission`, or at `idle` with `cutReply: done`. `idle` alone does not clear it: until then the
+   session is `handoff`, no message of the queue is delivered, and an expiry or a release keeps the cut reply. A
+   continuation turn that ends before the first `session.state` goes out makes that first state `idle` with `cutReply:
+   done`. A device from before D-603 says `idle` without the word right after its resume. Its cut reply waits for its
+   `running`, or for its idle release (item 8), which comes after `leaseIdleReleaseMs` at the latest.
 6. A grant to a device other than the one in `session.attached` clears `attached` (that terminal is now stale, CR-6).
 7. **Kind switch** (CR-5): a request or grant that would change the lease `kind` (`tui` ↔ `acp`) for the current holder
    device is refused with `lease_held` while the session is busy; when idle the router ends the old lease and grants a
@@ -297,7 +319,19 @@ plain `claude` (`open_in_stale_terminal`).
 8. **Release handling** (CR-2): `continuation` and `resumeFrom` of a `lease.release` are ignored when the releasing
    holder never sent `session.state` in that epoch (`holderReported = false`); the router keeps the previous
    `pendingContinuation` and uses the componentwise maximum of the stored `resumeFrom` and the current heads. A holder
-   that never got to `session.state` releases with the continuation and `resumeFrom` it was granted.
+   that never got to `session.state` releases with the continuation and `resumeFrom` it was granted. So does one that
+   sent a state but did not deal with the cut reply (item 5): the router keeps its own `pendingContinuation` whenever it
+   still has one. Only a release with `needed: false` and the reason `none`, in so many words, from a holder that sent a
+   state and was granted that cut reply ends it: a device from before D-603 gives an idle session back that way, while its
+   release for a sleep or a move says `needed: false` about a cut reply that it had not started yet. A `reason` or a
+   `turnState` that the router does not know counts as `none` or `unknown` for whoever reads it (D-607).
+   When the release names files that did not go up (`spaceComplete: false`), they join those that the waiting cut reply
+   already names, up to `pendingPathsMax`: the files of two machines can be missing.
+   **The brake** (D-606): a device that gives a session back without any `session.state` gets it again only after
+   `giveBackDelaysMs`, by how often it did so in a row; a release after a revoke does not count. A `session.register` of
+   the session while its sender does not hold it, a `hello` from that device, a `session.state`, a pick, a new message, a
+   retry or the owner's answer about a folder's trust sets the count back to nothing. The router sets an alarm for the
+   wait only while a message or a cut reply waits.
 9. **Revoking a `granted` lease** (CR-20) withdraws it as in §5.4 (no wait for a release) and sends `lease.lost
    {reason: superseded}` to the target if connected. A pick treats a lease in `granted` as held.
 10. **No agent on a lease the router has not confirmed** (D-404). A device starts an agent for a grant or a
@@ -352,8 +386,13 @@ lists it, and the grant is not sent again.
 - **Expiry** (router, DO alarm): `expiresAt < now` → `lease = null`; if `holderReported` state was `running` or
   `awaiting_permission`, or an `acp` holder sent a `turn.started` and no end of it: emit `turn.ended {turnId,
   stopReason: lease_lost}`, resolve open permissions/elicitations as cancelled (`by: router`), set `pendingContinuation =
-  {needed: true, reason: lease_expired, turnState: mid_turn | awaiting_permission, turnId, cutAt: now, fromDeviceId}`;
+  {needed: true, reason: lease_expired, turnState: mid_turn | awaiting_permission, turnId, cutAt: now, fromDeviceId}`,
+  with the reply's message (§7); a cut reply that nobody dealt with (§5.2 item 5) stays as it is instead, and a reply
+  that the holder had only announced still gets its end;
   `resumeFrom` = current heads; send `lease.lost {reason: expired}` if the device is connected; evaluate §4.
+- **A reply that the owner stopped is no cut one.** When the holder never reports the end of a reply after the owner's
+  `cancel`, because it went away, the expiry or the release ends it: `turn.ended {stopReason: cancelled}`, no
+  continuation, no notification, and nobody goes on with it.
 - **Announced sleep** (D-185): `presence.sleeping` from a laptop lowers `expiresAt` of each of its leases to
   `receivedAt + max(min(flushBudgetMs, sleepFlushBudgetMs), acpCancelWaitMs + agentExitWaitMs + 2000) +
   sleepReleaseGraceMs`, the laptop's sleep deadline. Until `presence.awake` or a `hello` from it, a renew is answered
@@ -421,13 +460,15 @@ lists it, and the grant is not sent again.
 - The holder restarting the agent process mid-turn (crash recovery) keeps the lease and continues with a continuation
   of reason `agent_restarted` (CR-24). A machine whose space folder moves releases the sessions it holds there with
   the same reason, cutting a running turn (stream.md §4.1, D-337).
-- **Inputs on lease changes** (CR-30): on revoke `now`, `presence.sleeping`, release or expiry the router closes every
-  open permission and elicitation of the session: answers arriving afterwards get `409 input_closed`; the holder emits
-  `permission.resolved`/`elicitation.resolved {by: runner, outcome: cancelled}` for the ones it cancels itself (the
-  router emits `by: router` only for expiry). The laptop daemon denies a waiting `PermissionRequest` hook (`Denied in
-  Lunafold`) when the lease is lost, suspended or released, or its epoch changed before the answer came. Under a
-  suspended lease the router still has the request and would go on asking: once the lease is confirmed, the daemon
-  sends `permission.resolved {by: runner, outcome: cancelled}` and the state `running`.
+- **Inputs on lease changes** (CR-30, D-607): on revoke `now`, `presence.sleeping`, release, expiry or the removal of
+  the device the router closes every open permission and elicitation of the session, and answers arriving afterwards get
+  `409 input_closed`. Every question gets its end, once: the holder emits `permission.resolved`/`elicitation.resolved
+  {by: runner, outcome: cancelled}` for the ones it cancels itself, and the router emits the end `by: router` for each
+  that has none when it closes them. An end that comes for a question that has one is a duplicate (stream.md §8.5). The
+  laptop daemon denies a waiting `PermissionRequest` hook (`Denied in Lunafold`) when the lease is lost, suspended or
+  released, or its epoch changed before the answer came. Under a suspended lease the router still has the request and
+  would go on asking: once the lease is confirmed, the daemon sends `permission.resolved {by: runner, outcome:
+  cancelled}` and the state `running`.
 
 ### 5.6 Revocation and release
 
@@ -597,12 +638,38 @@ mode never carries over from one agent to another.
   holder reported `idle` in the current epoch, there is no pending revoke, no `session.set_mode` of the epoch waits
   for its answer (files-api.md §10.9: the prompt runs in the picked mode), and the holder is the desired runner. The
   entry becomes `delivering`; the holder's ack sets `deliveredEpoch` and `deliveredAt`. The entry leaves the queue
-  only when the router accepts a canonical `turn.started` carrying its `promptId` (CR-3). No ack within
+  only when the router accepts a canonical `turn.started` carrying its `promptId` (CR-3); the router then keeps it with
+  that reply (next bullet). While a cut reply waits (§5.2 item 5) nothing is delivered. No ack within
   `promptDeliveryAckTimeoutMs` (or the socket closes) → back to `queued`, delivered again (at-least-once; holders dedupe
   by `promptId` against the `turn.started` events of the session). When the epoch ends (release, expiry, revoke)
   every `delivering` entry returns to the head of the queue in its original order; if the lease expired after a
   delivery without a `turn.ended`, the pending continuation is `needed: true` so the next holder checks the transcript
-  for that prompt before re-running it (handoff.md §11 A6).
+  for that prompt before re-running it (handoff.md §11 rule 7).
+- **A message stays with the router until its reply has ended and the conversation that has it is stored** (D-604). It is in
+  one place at a time: the queue, a reply, or a cut reply.
+  - A reply ends by itself with every `turn.ended` but `handoff` and `lease_lost`. When a person stopped it, or it ended in
+    an error, its message is done: it is not sent again.
+  - After any other end the message stays with its reply until one of these comes: its copy, an `acp.update` with its
+    `promptId`, which a device sends only of a conversation that it stored (state.md §13.4); a newer
+    `sessions/<sid>/transcript.jsonl` than at the reply's end; or a release whose `resumeFrom.transcript` names one. The
+    start of the next reply keeps only the last of these messages, so there are at most two.
+  - A lease that ends before that, by an expiry or a release without a flush, makes it the message of a cut reply with
+    `turnState: unknown`: the next holder looks for it, and nothing happens when it is there (handoff.md §11 rule 2). Its
+    reply was not cut, so no notification goes out. A reply that was cut after it has the second message, which goes to
+    the head of the queue as one that was delivered before (handoff.md §11 rule 7).
+  - When the reply is cut, by a release or an expiry, the message goes into `pendingContinuation.prompt`, and `turnId`
+    there is the reply that first began with it. The router takes no `prompt` from a release.
+  - When the next holder says `running` or `awaiting_permission`, the message belongs to the reply that runs now, also
+    when that one's `turn.started` does not name it (a terminal, a device from before D-604). So machines can die one
+    after the other, and it is still there.
+  - When a reply of the source `continuation` that does not name the message ends by itself, the message may still have
+    to be sent (handoff.md §11 rule 2). The router keeps it until the holder says `idle`, which is the end of its reply
+    too, or starts another reply; it stays with that one when its `turn.started` names it, and goes otherwise.
+  - Where a release ends the cut reply (§5.2 item 8), its message goes too: the holder says that nothing is left.
+  - `agent_auth_failed` puts it back into the queue (below), and the whole cut reply that it belonged to ends with that.
+  - `agent_crashed` is no end for the message: the holder starts its agent again and looks for it, or gives it back.
+  - A `delivering` message without a `turn.started` stays in the queue, not in the cut reply. The first message of a new
+    session comes with `session.create` and is held the same way from its register on.
 - **Agent auth failure** (CR-18): when a turn fails because the agent rejected its credential, the holder emits
   `turn.ended {stopReason: error, error: {code: agent_auth_failed}}` (no `session.error`), reports `AgentAuthStatus.ok:
   false` with warning `agent_auth_failed`, and releases with its continuation (the one it was granted until a turn of
@@ -616,6 +683,8 @@ mode never carries over from one agent to another.
   waits and offers `continueOn`. It runs once the laptop is back, or on the device the owner picks (D-453). A plain
   `claude` that has the session open on that laptop keeps it waiting until it closes (`open_in_stale_terminal`, §3.2).
 - Prompts are never delivered while a turn runs; the next one goes out after `turn.ended`.
+- A session whose cut reply has a message with anything but text is granted as `acp`, also where a wrapped terminal has it
+  open: as for a queued message that a terminal cannot take (handoff.md §10).
 - The owner can delete a `queued` (not `delivering`) entry: `DELETE /v1/sessions/{id}/queue/{promptId}`.
 - The continuation prompt is not part of the queue (handoff.md §11).
 
@@ -668,7 +737,7 @@ revoke (§5.6).
 ## 10. Timers and limits used here (values in config.md §9)
 
 `deviceHeartbeatIntervalMs`, `offlineAfterMs`, `duplicateCheckMs`, `newcomersMax`, `wsCloseGraceMs`, `presenceCheckIntervalMs`, `leaseTtlMs`,
-`leaseRenewIntervalMs`, `selfFenceMarginMs`, `leaseGrantAckTimeoutMs`, `leaseIdleReleaseMs`, `revokeDeadlineMs`,
+`leaseRenewIntervalMs`, `selfFenceMarginMs`, `leaseGrantAckTimeoutMs`, `leaseIdleReleaseMs`, `giveBackDelaysMs`, `revokeDeadlineMs`,
 `sleepFlushBudgetMs`, `sleepReleaseGraceMs`, `freezeDetectMs`, `handoffSyncStallMs`, `resumeRetryCount`, `resumeRetryDelayMs`, `machineStartTimeoutMs`,
 `machineStartRetryDelaysMs`, `machineSetupTimeoutMs`, `idleExitS`, `promptQueueMax`, `promptMaxBytes`,
 `promptDeliveryAckTimeoutMs`,

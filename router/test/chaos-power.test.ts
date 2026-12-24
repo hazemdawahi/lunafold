@@ -8,7 +8,7 @@ import type { App } from "../src/control/app.ts";
 import type { Control } from "../src/control/control.ts";
 import { setProviderFactory } from "../src/control/provider.ts";
 import { setClock } from "../src/lib/clock.ts";
-import { bootstrap, call, device, ok, runOn, sleep, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
+import { bootstrap, call, device, ok, registers, runOn, sleep, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
 
 const clock = { t: Date.now() + 3_600_000 };
 const fake = new FakeMachineProvider("fly", "paid");
@@ -26,7 +26,7 @@ const revokeOf = (p: Peer, id: string) => p.wait((m) => m.type === "lease.revoke
 
 async function register(p: Peer, id: string): Promise<void> {
   const session = { sessionId: id, agent: "claude", spaceId: dep.space.spaceId, cwd: "", title: null, kind: "acp", stateSync: "full", stateBytes: null, updatedAt: clock.t, createdAt: clock.t, attached: null };
-  expect((await p.request({ type: "session.register", session })).type).toBe("ack");
+  expect((await registers(p, session)).type).toBe("ack");
 }
 
 async function connected(token: string, role: "laptop" | "machine"): Promise<Peer> {

@@ -166,6 +166,32 @@ func TestAMovedReplyWithoutValuesMakesTheNextMessageAsk(t *testing.T) {
 	}
 }
 
+// The message of a cut reply is no next message: it runs here without the values too, also when the look for it needs a second
+// try and an older reply goes on before it. Then the session goes back.
+func TestTheMessageOfAMovedReplyRunsBeforeTheNextOneAsks(t *testing.T) {
+	w := newCutWorld()
+	w.know("msg:u0:0", "turn:"+firstTurn+":start")
+	w.say("u0", "build it")
+	w.turnIs(contract.TurnMidTurn)
+	w.failKeys(contract.NewError(contract.CodeUnavailable, "away for a moment"))
+	m := w.machine(t, onMachine)
+	trusting(m.harness, listing(twoValues))
+	m.grant(sidA, 3, withContinuation(cutText("deploy to staging")))
+	m.resumed()
+	m.waitFor("the news", func([]contract.Message) bool { return len(valuesNotices(m.harness, sidA)) == 1 })
+	w.failKeys(nil)
+	m.speaks()
+	m.advanceUntil("the older reply", 250*time.Millisecond, 20*time.Second, func() bool { return len(m.states(sidA)) > 0 })
+	m.adapter.setTurn(sidA, contract.TurnIdle)
+	m.advanceUntil("the release", 250*time.Millisecond, 30*time.Second, func() bool { return len(m.releases(sidA)) > 0 })
+	if got := m.texts(); !slices.Equal(got, []string{"deploy to staging + " + contract.SentAgainText}) {
+		t.Fatalf("the agent got %q", got)
+	}
+	if c := m.releases(sidA)[0].Continuation; c.Needed || c.Reason != contract.ContinuationNone {
+		t.Fatalf("the session went back with %+v", c)
+	}
+}
+
 // Values that the owner decided on, either way, are no news.
 func TestAMovedReplyWithDecidedValuesStays(t *testing.T) {
 	h := newHarness(t, onMachine)

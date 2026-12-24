@@ -4,6 +4,7 @@ import {
   DEFAULTS,
   type CanonicalEvent,
   type CanonicalEventInput,
+  type Continuation,
   type ContinuationReason,
   type ErrorBody,
   type GrantReason,
@@ -23,6 +24,7 @@ import {
 import { FilesError } from "../../../../contracts/ts/src/files-service.ts";
 import { isRecord } from "../../lib/json.ts";
 import { sha256HexSync } from "../../lib/sha256.ts";
+import { newId } from "../../lib/ids.ts";
 import type { Db } from "../db.ts";
 import type { Devices, StoredDevice } from "../devices.ts";
 import { AGENT_NS, type FilesEngine } from "../files/engine.ts";
@@ -36,7 +38,7 @@ import { FolderTrustRecords } from "../trust.ts";
 import { sealsNow, type Values } from "../values.ts";
 import type { Warnings } from "../warnings.ts";
 import { Events } from "./events.ts";
-import { detailOf, leaseView, reportMode, SessionStore, stripQueue, summaryOf, type SessionRec } from "./model.ts";
+import { detailOf, leaseView, messageOf, reportMode, SessionStore, stripQueue, summaryOf, type HeldPrompt, type SessionRec } from "./model.ts";
 
 export interface SessionsHost {
   readonly db: Db;
@@ -53,8 +55,8 @@ export interface SessionsHost {
 }
 
 /**
- * `wait` (modes.md §4): the machine is the runner, but the laptop holding a `metadata` session's state uploads it first.
- * `paused` has the device that would run it and cannot, where that is the reason.
+ * `wait` (modes.md §4): `device` is the runner, but the device that has the conversation uploads it first. `paused` has the
+ * device that would run it and cannot, where that is the reason.
  */
 export type Desired =
   | { kind: "device"; device: StoredDevice }
@@ -65,7 +67,6 @@ type Derived = NonNullable<SessionRec["derived"]>;
 const BUSY = new Set(["running", "awaiting_permission"]);
 const ERROR_REASONS = new Set(["resume_failed", "session_not_found", "sync_timeout", "agent_start_failed", "agent_crashed", "install_failed", "create_failed", "internal"]);
 const CLOSED_INPUTS_MAX = 500;
-const TURN_PROMPTS_MAX = 8;
 
 const paused = (reason: PausedReason, device?: StoredDevice): Desired => ({ kind: "paused", reason, ...(device === undefined ? {} : { device }) });
 const target = (device: StoredDevice): Desired => ({ kind: "device", device });
@@ -86,6 +87,14 @@ const CONTINUATION_OF: Record<RevokeReason, ContinuationReason> = {
  */
 const revokeEnds = ({ revoke: r }: NonNullable<SessionRec["lease"]>): number =>
   r?.when === "now" && r.heardAt !== undefined ? r.heardAt + DEFAULTS.revokeDeadlineMs : Infinity;
+
+/** The session as push knows it: a question that opened again rings no second time (stream.md §10). */
+function asNews(s: SessionRec): SessionRec {
+  const again = s.reopened ?? [];
+  if (again.length === 0) return s;
+  const news = <T extends { requestId: string }>(list: T[]) => list.filter((p) => !again.includes(p.requestId));
+  return { ...s, permissions: news(s.permissions), elicitations: news(s.elicitations) };
+}
 
 export class Sessions {
   readonly store: SessionStore;
@@ -155,10 +164,6 @@ export class Sessions {
     this.host.hub.drop(deviceId, msgId);
   }
 
-  dropOutboxWhere(deviceId: string, pred: (m: OutMsg) => boolean): void {
-    this.host.hub.dropWhere(deviceId, pred);
-  }
-
   connected(deviceId: string): boolean {
     return this.host.hub.connected(deviceId);
   }
@@ -170,7 +175,7 @@ export class Sessions {
   referencesBlob(sid: string, sha256: string): boolean {
     const s = this.store.get(sid);
     if (s === null) return false;
-    if (s.queue.some((q) => JSON.stringify(q.content).includes(sha256))) return true;
+    if (JSON.stringify([s.queue, s.pendingContinuation?.prompt]).includes(sha256)) return true;
     return this.events.referencesBlob(sid, sha256);
   }
 
@@ -188,6 +193,11 @@ export class Sessions {
     const h = s.homeLaptopId === null ? null : this.host.devices.get(s.homeLaptopId);
     if (h !== null && h.revokedAt === null && h.kind === "laptop") return h;
     return this.host.devices.primaryLaptop();
+  }
+
+  /** The owner removed this device, or it was never known. */
+  removedDevice(id: string): boolean {
+    return this.host.devices.get(id)?.revokedAt !== null;
   }
 
   private deviceWhere(id: string | null): Where {
@@ -211,7 +221,12 @@ export class Sessions {
 
   /** A pending request, a queued prompt or a cut reply waits for a runner. */
   private waiting(s: SessionRec): boolean {
-    return s.request !== null ? s.request.state === "pending" : s.queue.length > 0 || s.pendingContinuation?.needed === true;
+    return s.request !== null ? s.request.state === "pending" : s.queue.length > 0 || this.cutReplyWaits(s);
+  }
+
+  /** A reply was cut, and no holder dealt with it yet (modes.md §5.2 item 5, D-603). */
+  private cutReplyWaits(s: SessionRec): boolean {
+    return s.pendingContinuation?.needed === true;
   }
 
   /** The device of the session's place (modes.md §1): the machine, or its home laptop. Null when there is none. */
@@ -219,7 +234,7 @@ export class Sessions {
     return s.staysInCloud === true ? this.host.devices.machine() : this.homeLaptop(s);
   }
 
-  /** The device that has the conversation of a `metadata` session on its disk (state.md §13.3). */
+  /** The device that has the conversation on its disk when it is not stored (state.md §13.3). */
   private stateOwner(s: SessionRec): StoredDevice | null {
     return this.host.devices.get(s.registeredByDeviceId ?? s.homeLaptopId ?? "");
   }
@@ -237,16 +252,32 @@ export class Sessions {
     if (home === null || !this.present(home, at)) return paused("laptop_away");
     const tui = s.lease?.kind === "tui" && s.lease.holderDeviceId === home.deviceId;
     if (s.attached?.deviceId === home.deviceId && !s.attached.wrapped && !tui) return paused("open_in_stale_terminal");
-    return authMissing(home, s.agent) ? paused("agent_auth_missing", home) : target(home);
+    if (authMissing(home, s.agent)) return paused("agent_auth_missing", home);
+    return this.waitsForConversation(s, home, at) ?? target(home);
+  }
+
+  /**
+   * modes.md §4 (D-605): why `d` cannot have the session's conversation yet; null when it can. The index says whether it is
+   * stored, not `stateSync`. Its last holder and the device that registered it may always have it.
+   */
+  waitsForConversation(s: SessionRec, d: StoredDevice, at: number): Desired | null {
+    if (s.request !== null || d.deviceId === s.lastHolderDeviceId || d.deviceId === s.registeredByDeviceId) return null;
+    const gaveUp = s.uploadRequested === true && at >= (s.uploadAskedAt ?? at) + DEFAULTS.handoffSyncStallMs;
+    const asks = !gaveUp && this.online(this.stateOwner(s), at);
+    if (asks && s.stateSync === "metadata") return { kind: "wait", device: d }; // its copy may be newer than the stored one
+    if (this.transcript(s) !== null) return null;
+    return asks ? { kind: "wait", device: d } : paused("state_unavailable");
   }
 
   /** Why `d` cannot take the session if the owner picks it now (modes.md §4.1); null when it can. */
   refuses(s: SessionRec, d: StoredDevice, at: number): PausedReason | null {
     if (d.kind === "laptop") {
       if (!this.present(d, at)) return "laptop_away";
-      // Only another laptop has the conversation; a removed one may be this laptop before its recovery.
-      const has = s.request === null && s.lease === null && s.stateSync === "metadata" ? this.stateOwner(s) : null;
-      return has?.kind === "laptop" && has.revokedAt === null && has.deviceId !== d.deviceId ? "state_unavailable" : null;
+      const w = this.waitsForConversation(s, d, at);
+      if (w === null) return null;
+      // Another laptop has it: a resume uploads it first (files-api.md §10.5). A server is asked, and a holder brings it along.
+      const comes = w.kind === "wait" && (s.lease !== null || this.stateOwner(s)?.kind === "machine");
+      return comes ? null : "state_unavailable";
     }
     const t = this.machineTarget(s, at, true);
     return t.kind === "paused" ? t.reason : null;
@@ -278,13 +309,14 @@ export class Sessions {
     const keeps = held && s.lease?.revoke === null;
     s.nextGrantReason = d.kind === "laptop" && !keeps ? "bring_back" : null;
     this.asked(s, at);
-    // The laptop that has the conversation may sleep by the time a prompt needs it.
-    if (d.kind === "machine" && s.request === null && s.stateSync === "metadata") this.requestUpload(s, at);
+    // The device that has the conversation may sleep by the time a prompt needs it.
+    if (this.waitsForConversation(s, d, at)?.kind === "wait") this.requestUpload(s, at);
     return true;
   }
 
   /** A person asked for the session to run (a start, a prompt, a pick, a retry): a machine the owner stopped starts for it. */
   asked(s: SessionRec, at: number): void {
+    s.giveBacks = null;
     if (s.staysInCloud === true) this.host.machine.askedFor(at);
     this.touch(s, at);
     this.evaluate(s, at);
@@ -298,10 +330,8 @@ export class Sessions {
     const state = m.state(at);
     if (state === "failed") return paused("machine_start_failed", device);
     if (state === "offline" || (!picked && m.stoppedByOwner(at))) return paused("machine_offline");
-    if (s.request === null && s.stateSync === "metadata") {
-      if (!this.online(this.stateOwner(s), at)) return paused("state_unavailable");
-      return { kind: "wait", device };
-    }
+    const waits = this.waitsForConversation(s, device, at);
+    if (waits !== null) return waits;
     if (m.budgetExceeded(at)) return paused("budget_exceeded", device);
     if (authMissing(device, s.agent)) return paused("agent_auth_missing", device);
     return target(device);
@@ -336,7 +366,7 @@ export class Sessions {
       if (s.stickyPause !== null) return out("paused", s.stickyPause);
       const d = this.desired(s, at);
       if (d.kind === "paused") return out("paused", d.reason);
-      if (l === null || l.status !== "active" || !s.holderReported) return out("handoff");
+      if (l === null || l.status !== "active" || !s.holderReported || this.cutReplyWaits(s)) return out("handoff");
     }
     if (l !== null && s.holderReported && s.holderState === "awaiting_permission") return out("awaiting_permission");
     if (l !== null && s.holderReported && s.holderState === "running") return out("running");
@@ -356,6 +386,7 @@ export class Sessions {
   endTrustWait(s: SessionRec, at: number): void {
     if (!s.trustWait) return;
     s.trustWait = null;
+    s.giveBacks = null;
     if (s.request !== null) this.waitsChanged = true;
     this.touch(s, at);
   }
@@ -485,16 +516,20 @@ export class Sessions {
     if (typeof mode === "string" && needsYes(mode)) noteYesAnswer(this.host, deviceId, refused);
   }
 
+  /** The stored conversation as the index has it. */
+  transcript(s: SessionRec): ResumeFrom["transcript"] {
+    const t = this.host.files.tree.get(AGENT_NS, `sessions/${s.sessionId}/transcript.jsonl`);
+    return t !== null && t.kind === "file" ? { version: t.version, size: t.size, contentId: t.contentId ?? "" } : null;
+  }
+
   /** Current heads as a ResumeFrom (modes.md §5.2 step 1). */
   heads(s: SessionRec): ResumeFrom {
     const files = this.host.files;
-    const agent = files.nsRow(AGENT_NS);
     const space = files.nsRow(s.spaceId);
-    const t = agent === null ? null : files.tree.get(AGENT_NS, `sessions/${s.sessionId}/transcript.jsonl`);
     return {
-      agentSeq: agent?.head_seq ?? 0,
+      agentSeq: files.nsRow(AGENT_NS)?.head_seq ?? 0,
       spaceSeqs: space === null ? {} : { [space.id]: space.head_seq },
-      transcript: t !== null && t.kind === "file" ? { version: t.version, size: t.size, contentId: t.contentId ?? "" } : null,
+      transcript: this.transcript(s),
     };
   }
 
@@ -551,35 +586,26 @@ export class Sessions {
       case "turn.started": {
         const turnId = String(d["turnId"] ?? "");
         const promptId = typeof d["promptId"] === "string" ? d["promptId"] : null;
-        s.currentTurn = { turnId, startedAt: e.ts, promptId };
+        const goesOn = d["source"] === "continuation";
+        s.turnPrompts = this.messageOfStart(s, turnId, promptId, goesOn);
+        s.currentTurn = { turnId, startedAt: e.ts, promptId, ...(goesOn ? { goesOn } : {}) };
         // The owner goes on in his terminal after a sign-in that failed there: this reply shows whether it works now.
         if (s.stickyPause === "agent_auth_failed") s.stickyPause = null;
         // D-143: a reply started in the picked mode, so the transcript carries it from here on.
         if (s.agentModeWish?.state === "applied" && s.agentModeWish.epoch === e.epoch) s.agentModeWish = null;
-        if (promptId !== null) {
-          const i = s.queue.findIndex((q) => q.promptId === promptId);
-          if (i >= 0) {
-            s.turnPrompts[turnId] = stripQueue(s.queue[i]!);
-            s.queue.splice(i, 1);
-            const keys = Object.keys(s.turnPrompts);
-            for (const k of keys.slice(0, Math.max(0, keys.length - TURN_PROMPTS_MAX))) delete s.turnPrompts[k];
-          }
-        }
         this.host.notify.replyStarted(s, e);
         break;
       }
       case "turn.ended": {
         this.host.notify.replyEnded(s, e, at);
         const turnId = String(d["turnId"] ?? "");
-        if (s.currentTurn?.turnId === turnId) s.currentTurn = null;
+        const turn = s.currentTurn?.turnId === turnId ? s.currentTurn : null;
+        if (turn !== null) s.currentTurn = null;
         const err = d["error"] as { code?: unknown } | null | undefined;
         if (err?.code === "agent_auth_failed") {
-          // CR-18: the turn's prompt goes back to the head of the queue; the session pauses until the credential works.
-          const prompt = s.turnPrompts[turnId];
-          if (prompt !== undefined && !s.queue.some((q) => q.promptId === prompt.promptId)) s.queue.unshift({ ...prompt, state: "queued" });
+          this.putBack(s, turnId, turn, e.epoch, at);
           s.stickyPause = "agent_auth_failed";
-        }
-        delete s.turnPrompts[turnId];
+        } else this.messageOfEnd(s, turnId, turn, String(d["stopReason"]), typeof err?.code === "string" ? err.code : null);
         this.ring.delete(s.sessionId);
         break;
       }
@@ -598,6 +624,7 @@ export class Sessions {
       }
       case "acp.update": {
         const u = d["update"] as Record<string, unknown>;
+        if (typeof d["promptId"] === "string") this.messageSaved(s, d["promptId"]);
         const own = u["sessionUpdate"] === "current_mode_update" && typeof u["currentModeId"] === "string" && d["source"] === "runner";
         // While an agent runs the session for the web, its mode is only what its runner saw live: the agent can append a
         // line to its own session file, and a mode read from there would show a session in Bypass as one that asks.
@@ -615,6 +642,146 @@ export class Sessions {
       default:
         break;
     }
+  }
+
+  // -- a message and its reply (modes.md §7, D-604): it is in the queue, in the cut reply, or with the reply that runs -----
+
+  /** What the reply `turnId` that starts holds: a message of the queue, or the one that waited for this start. */
+  private messageOfStart(s: SessionRec, turnId: string, promptId: string | null, goesOn: boolean): SessionRec["turnPrompts"] {
+    // The message before this one stays beside it, and no other: a computer that stores nothing for an hour is no moment.
+    const before = Object.fromEntries(this.unsaved(s).slice(-1));
+    // Without a lease nobody would end or cut this reply here: the message stays in the queue for the next holder's look.
+    const i = s.lease === null ? -1 : s.queue.findIndex((q) => q.promptId === promptId);
+    if (i >= 0) return { ...before, [turnId]: { ...stripQueue(s.queue.splice(i, 1)[0]!), first: turnId } };
+    const open = this.openMessages(s);
+    const waits = open[turnId] ?? open[""];
+    const held = waits ?? Object.values(open).find((p) => p.ended !== undefined || p.promptId === promptId);
+    if (held === undefined || (promptId === null ? waits === undefined && !goesOn : held.promptId !== promptId)) return before;
+    const { ended: _e, ...message } = held;
+    return { ...before, [turnId]: message };
+  }
+
+  /** The reply `turnId` ended. Its message is done with that, unless the reply was cut or was not the message's own. */
+  private messageOfEnd(s: SessionRec, turnId: string, turn: SessionRec["currentTurn"], stopReason: string, error: string | null): void {
+    const cut = stopReason === "handoff" || stopReason === "lease_lost";
+    const crashed = error === "agent_crashed";
+    const stopped = stopReason === "cancelled" || stopReason === "interrupted"; // a person stopped it
+    const older = turn?.goesOn === true && turn.promptId === null; // the message may still have to be sent (handoff.md §11 rule 2)
+    const c = s.pendingContinuation;
+    if (!cut && !crashed && c?.prompt !== undefined && c.prompt.promptId === turn?.promptId) {
+      // Its own reply ended before the holder's first state: nothing is left to send, so it is this reply's from here on.
+      s.turnPrompts[turnId] = { ...c.prompt, first: c.turnId ?? turnId };
+      delete c.prompt;
+    }
+    const held = s.turnPrompts[turnId];
+    if (held === undefined) return;
+    if (cut || crashed || (older && !stopped)) held.ended = cut ? "cut" : "other";
+    else if (stopped || error !== null) delete s.turnPrompts[turnId]; // he saw that it did not get there
+    else this.messageDone(s, turnId);
+  }
+
+  /** The agent is done with the message. It stays until the conversation is stored: this machine can be gone before that. */
+  messageDone(s: SessionRec, turnId: string): void {
+    const held = s.turnPrompts[turnId]!;
+    if (held.saved === true) delete s.turnPrompts[turnId];
+    else Object.assign(held, { ended: "done", version: this.transcript(s)?.version ?? 0 });
+  }
+
+  /** The message's copy came. A device sends one only of a conversation that it stored. */
+  private messageSaved(s: SessionRec, promptId: string): void {
+    for (const [turnId, p] of Object.entries(s.turnPrompts)) {
+      if (p.promptId !== promptId) continue;
+      if (p.ended === "done") delete s.turnPrompts[turnId];
+      else p.saved = true;
+    }
+  }
+
+  /** The messages that are done, while the stored conversation is still the one from before that, the first one first. */
+  unsaved(s: SessionRec): [turnId: string, message: HeldPrompt][] {
+    const done = Object.entries(s.turnPrompts).filter(([, p]) => p.ended === "done");
+    const version = done.length === 0 ? 0 : (this.transcript(s)?.version ?? 0);
+    return done.filter(([, p]) => p.version === version);
+  }
+
+  /** The messages that are not done. */
+  openMessages(s: SessionRec): SessionRec["turnPrompts"] {
+    return Object.fromEntries(Object.entries(s.turnPrompts).filter(([, p]) => p.ended !== "done"));
+  }
+
+  /**
+   * CR-18: the message of a reply that could not sign in goes back to the head of the queue. The cut reply that it belonged
+   * to is over with that, or the next holder would go on with it and then run the message too.
+   */
+  private putBack(s: SessionRec, turnId: string, turn: SessionRec["currentTurn"], epoch: number, at: number): void {
+    const held = this.held(s, turnId);
+    const cut = s.pendingContinuation;
+    const message = held ?? cut?.prompt;
+    s.turnPrompts = {};
+    if (message === undefined) return;
+    const first = held === undefined ? cut?.turnId : held.first;
+    if (held === undefined) s.pendingContinuation = null;
+    if (s.queue.some((q) => q.promptId === message.promptId)) return;
+    // It ran before this reply: the next holder looks for it before it runs again (handoff.md §11 rule 7).
+    const ran = first != null && first !== turnId && turn?.promptId === message.promptId;
+    s.queue.unshift({ ...messageOf(message), first: first ?? turnId, ...(ran ? { deliveredEpoch: epoch, deliveredAt: at } : {}) });
+  }
+
+  /** The message of the reply that runs, or that was cut under this lease. `turnId`: the reply, when it is known. */
+  private held(s: SessionRec, turnId: string | null): HeldPrompt | undefined {
+    const h = this.openMessages(s);
+    return h[turnId ?? ""] ?? h[s.currentTurn?.turnId ?? ""] ?? h[""] ?? Object.values(h).find((p) => p.ended !== undefined);
+  }
+
+  /** Whether a reply with a message runs, or ended without being done with it. */
+  holdsMessage(s: SessionRec): boolean {
+    return this.held(s, null) !== undefined;
+  }
+
+  /**
+   * The one place that builds a cut reply (modes.md §5.2, §7): the message goes from the reply `turnId` into it, and `turnId`
+   * is then the reply that first began with that message. One that no holder dealt with stays as it is. A message that is
+   * done, but not stored, comes before it, for the next holder's look; what has no place in the cut reply goes first in the
+   * queue.
+   */
+  cutReply(s: SessionRec, turnId: string | null, how: Omit<Continuation, "needed" | "turnId" | "prompt">, at: number): void {
+    const held = this.held(s, turnId);
+    const messages = [...this.unsaved(s).map(([, p]) => p), ...(held === undefined ? [] : [held])];
+    s.turnPrompts = {};
+    const cut: Continuation = this.cutReplyWaits(s) ? s.pendingContinuation! : { ...how, needed: true, turnId };
+    s.pendingContinuation = cut;
+    if (cut.prompt === undefined && messages.length > 0) {
+      const message = messages.shift()!;
+      // Its reply ended: whether anything is left to do, the conversation of the next holder says.
+      Object.assign(cut, { turnId: message.first ?? turnId, prompt: messageOf(message), ...(message.ended === "done" ? { turnState: "unknown" } : {}) });
+    }
+    s.queue.unshift(...messages.map((p) => ({ ...messageOf(p), deliveredEpoch: s.epoch, deliveredAt: at })));
+  }
+
+  /** Files that this holder could not send are missing for whoever goes on with the cut reply, whoever's it is. */
+  missingFiles(s: SessionRec, how: Pick<Continuation, "spaceComplete" | "pendingPaths">): void {
+    const cut = s.pendingContinuation;
+    if (cut === null || how.spaceComplete !== false) return;
+    const paths = new Set([...(cut.pendingPaths ?? []), ...(how.pendingPaths ?? [])]);
+    cut.spaceComplete = false;
+    if (paths.size > 0) cut.pendingPaths = [...paths].slice(0, DEFAULTS.pendingPathsMax);
+  }
+
+  /** The owner stopped the reply that runs, and its end never came: it ends as stopped, and nobody goes on with it. */
+  endStopped(s: SessionRec, at: number): boolean {
+    const t = s.currentTurn;
+    if (t?.stopped !== true) return false;
+    this.emit(s, "turn.ended", `turn:${t.turnId}:end`, { turnId: t.turnId, stopReason: "cancelled", error: null }, at);
+    s.currentTurn = null;
+    return true;
+  }
+
+  /** The holder dealt with the cut reply (D-603): its message belongs to the reply that `runs` now, or nothing is left of it. */
+  cutReplyDone(s: SessionRec, runs: boolean): void {
+    const c = s.pendingContinuation;
+    s.pendingContinuation = null;
+    if (!runs || c?.prompt === undefined) return;
+    const turnId = s.currentTurn?.turnId ?? "";
+    s.turnPrompts = { [turnId]: { ...c.prompt, first: c.turnId ?? turnId } };
   }
 
   private applyUpdate(s: SessionRec, u: Record<string, unknown>, deviceId: string, at: number): void {
@@ -708,6 +875,7 @@ export class Sessions {
       expiresAt: at + (active ? DEFAULTS.leaseTtlMs : DEFAULTS.leaseGrantAckTimeoutMs),
       revoke: null,
       grantMsgId: null,
+      ...(active ? { asked: true } : {}),
     };
     s.kind = kind;
     // modes.md §6.1: a terminal keeps its own mode, so one that takes the session ends the owner's pick.
@@ -765,7 +933,8 @@ export class Sessions {
       }
       s.lease.grantMsgId = this.host.hub.push(device.deviceId, msg);
     }
-    if (s.request === null && (prev !== device.deviceId || continued)) {
+    // A device that gives it back again and again goes on with nothing: one mark for the first time is enough (D-606).
+    if (s.request === null && (prev !== device.deviceId || (continued && s.giveBacks?.deviceId !== device.deviceId))) {
       this.emit(
         s,
         "handoff",
@@ -816,7 +985,7 @@ export class Sessions {
       when,
       deadlineMs: when === "now" ? DEFAULTS.revokeDeadlineMs : null,
     });
-    if (when === "now") this.closeInputs(s);
+    if (when === "now") this.endInputs(s, at);
     this.touch(s, at);
   }
 
@@ -831,12 +1000,52 @@ export class Sessions {
     this.touch(s, at);
   }
 
-  closeInputs(s: SessionRec): void {
-    const ids = [...s.permissions.map((p) => p.requestId), ...s.elicitations.map((p) => p.requestId)];
-    if (ids.length === 0) return;
-    s.closedInputs = [...s.closedInputs, ...ids].slice(-CLOSED_INPUTS_MAX);
+  /** Every open question of the session closes and gets its end, once (modes.md §5.5, D-607). */
+  endInputs(s: SessionRec, at: number): void {
+    const { permissions, elicitations } = s;
+    s.closedInputs = [...s.closedInputs, ...permissions.map((p) => p.requestId), ...elicitations.map((p) => p.requestId)].slice(-CLOSED_INPUTS_MAX);
+    for (const p of permissions) this.endInput(s, "perm", p.requestId, at);
+    for (const p of elicitations) this.endInput(s, "elic", p.requestId, at);
     s.permissions = [];
     s.elicitations = [];
+    s.reopened = [];
+  }
+
+  private endInput(s: SessionRec, kind: "perm" | "elic", requestId: string, at: number): void {
+    const key = `${kind}:${requestId}:resolved`;
+    if (kind === "perm") this.emit(s, "permission.resolved", key, { requestId, outcome: { outcome: "cancelled" }, by: "router", principal: null }, at);
+    else this.emit(s, "elicitation.resolved", key, { requestId, response: { action: "cancel" }, by: "router", principal: null }, at);
+  }
+
+  /**
+   * stream.md §10 item 6 (D-607): the holder did not take the answer `sent`, so no viewer goes on showing it. The question
+   * ends as cancelled or, when it is still `open` at the holder, waits again on every phone. No other message is touched.
+   */
+  takeBackAnswer(s: SessionRec, sent: OutMsg, open: boolean, at: number): void {
+    const kind = sent.type === "session.permission_response" ? "perm" : sent.type === "session.elicitation_response" ? "elic" : null;
+    if (kind === null) return;
+    const id = String(sent["requestId"]);
+    const asked = open ? this.events.latest(s.sessionId, `${kind}:${id}`) : null;
+    if (asked === null) return this.endInput(s, kind, id, at);
+    const waited = this.events.cameAt(s.sessionId, `${kind}:${id}:resolved`) - this.events.cameAt(s.sessionId, `${kind}:${id}`);
+    this.emit(s, "retract", newId("retract:", at), { eventKeys: [`${kind}:${id}:resolved`], reason: "superseded" }, at);
+    // One that he answered before it could ring (push.md §1) still rings when he does not answer again.
+    if (waited >= DEFAULTS.notifyDelayMs) s.reopened = [...(s.reopened ?? []), id];
+    this.applyEvent(s, asked, at);
+  }
+
+  /**
+   * Drops what is on its way to a holder whose lease of `epoch` ended. One that `released` it took no answer among it. One
+   * that only went silent may have taken those that went out: they stay as they are.
+   */
+  dropMessages(s: SessionRec, holder: string, epoch: number, at: number, released: boolean): void {
+    const { hub, devices } = this.host;
+    for (const m of hub.pending(holder)) {
+      if (m["sessionId"] !== s.sessionId || m["epoch"] !== epoch) continue;
+      const id = m["id"] as string;
+      if (released || !hub.wentOut(holder, id, devices.get(holder)?.closedAt ?? null)) this.takeBackAnswer(s, m, false, at);
+      hub.drop(holder, id);
+    }
   }
 
   /** modes.md §7: delivering entries go back to the head of the queue in their original order. */
@@ -874,33 +1083,24 @@ export class Sessions {
     const bootId = this.host.devices.get(holder)?.bootId ?? null;
     s.mayStillRun = gone || at >= l.expiresAt ? null : { deviceId: holder, instanceId: s.holderInstanceId, bootId, epoch: l.epoch, until: l.expiresAt };
     // An ACP reply counts from its `turn.started`: its prompt left the queue there, before the holder reports `running`.
-    if (this.busy(s) || (l.kind === "acp" && s.currentTurn !== null)) {
+    // One that the holder cut itself counts until its release, for the message that it still has.
+    const stopped = this.endStopped(s, at);
+    const how = { reason, cutAt: at, fromDeviceId: holder };
+    if (!stopped && (this.busy(s) || (l.kind === "acp" && s.currentTurn !== null) || this.holdsMessage(s))) {
       const turnId = s.currentTurn?.turnId ?? null;
       if (turnId !== null) this.emit(s, "turn.ended", `turn:${turnId}:end`, { turnId, stopReason: "lease_lost", error: null }, at);
-      for (const p of s.permissions) {
-        this.emit(s, "permission.resolved", `perm:${p.requestId}:resolved`, { requestId: p.requestId, outcome: { outcome: "cancelled" }, by: "router", principal: null }, at);
-      }
-      for (const p of s.elicitations) {
-        this.emit(s, "elicitation.resolved", `elic:${p.requestId}:resolved`, { requestId: p.requestId, response: { action: "cancel" }, by: "router", principal: null }, at);
-      }
-      s.pendingContinuation = {
-        needed: true,
-        reason,
-        turnState: s.holderState === "awaiting_permission" ? "awaiting_permission" : "mid_turn",
-        turnId,
-        cutAt: at,
-        fromDeviceId: holder,
-      };
+      this.cutReply(s, turnId, { ...how, turnState: s.holderState === "awaiting_permission" ? "awaiting_permission" : "mid_turn" }, at);
       s.lostEpochs = [...s.lostEpochs, l.epoch].slice(-20);
       s.currentTurn = null;
       if (lost === "expired") this.host.notify.cut(holder, at + DEFAULTS.notifyDelayMs, at);
     } else if (s.queue.some((q) => q.state === "delivering" && q.deliveredEpoch === l.epoch)) {
-      s.pendingContinuation = { needed: true, reason, turnState: "unknown", turnId: null, cutAt: at, fromDeviceId: holder };
+      this.cutReply(s, null, { ...how, turnState: "unknown" }, at);
       if (lost === "expired") this.host.notify.cut(holder, at + DEFAULTS.notifyDelayMs, at);
-    }
-    this.closeInputs(s);
+    } else if (this.unsaved(s).length > 0) this.cutReply(s, null, { ...how, turnState: "unknown" }, at); // its reply ended: no alarm
+    s.turnPrompts = {};
+    this.endInputs(s, at);
     this.requeueDelivering(s, holder);
-    this.host.hub.dropWhere(holder, (m) => m["sessionId"] === s.sessionId && (m["epoch"] === l.epoch || (m["lease"] as { epoch?: number } | undefined)?.epoch === l.epoch));
+    this.dropMessages(s, holder, l.epoch, at, false);
     s.resumeFrom = null;
     s.lease = null;
     s.holderReported = false;
@@ -916,6 +1116,7 @@ export class Sessions {
   private deliver(s: SessionRec, at: number): void {
     const l = s.lease;
     if (l === null || l.status !== "active" || l.revoke !== null || !s.holderReported || s.holderState !== "idle") return;
+    if (this.cutReplyWaits(s)) return; // it goes on before the queue (D-603)
     if (l.kind === "tui" && !this.injects(s, l.holderDeviceId)) return;
     if (this.agentModeInFlight(s)) return;
     if (s.queue.some((q) => q.state === "delivering")) return;
@@ -934,14 +1135,39 @@ export class Sessions {
     return this.host.devices.get(holderId)?.capabilities.includes("prompt_injection") === true;
   }
 
-  /** modes.md §4: `session.upload_request {scope: resume}` to the laptop holding the state, once per need. */
+  /** modes.md §4: `session.upload_request {scope: resume}` to the device that has the conversation, once per need. */
   private requestUpload(s: SessionRec, at: number): void {
     if (s.uploadRequested === true) return;
     const owner = s.registeredByDeviceId ?? s.homeLaptopId;
     if (owner === null || !this.host.hub.connected(owner)) return;
     this.host.hub.push(owner, { type: "session.upload_request", sessionId: s.sessionId, scope: "resume" });
     s.uploadRequested = true;
+    s.uploadAskedAt = at;
     this.touch(s, at);
+  }
+
+  /** The device that was asked is there again: what it still has to hear counts from now, else it is asked again. */
+  uploadAgain(s: SessionRec, d: StoredDevice, at: number): void {
+    if (s.uploadRequested !== true || (s.registeredByDeviceId ?? s.homeLaptopId) !== d.deviceId) return;
+    if (this.host.hub.pending(d.deviceId).some((m) => m.type === "session.upload_request" && m["sessionId"] === s.sessionId)) s.uploadAskedAt = at;
+    else s.uploadRequested = false;
+    this.store.save(s);
+  }
+
+  // -- the brake (modes.md §5.2 item 8, D-606) ------------------------------------------------------
+
+  /** `d` gave the session back without any `session.state`. */
+  gaveBack(s: SessionRec, d: StoredDevice, at: number): void {
+    const g = s.giveBacks ?? null;
+    s.giveBacks = { deviceId: d.deviceId, count: g?.deviceId === d.deviceId ? g.count + 1 : 1, at };
+  }
+
+  /** When a device that keeps giving the session back gets it again; 0 for any other. */
+  private brakedUntil(s: SessionRec, deviceId: string | undefined): number {
+    const g = s.giveBacks ?? null;
+    if (g === null || g.deviceId !== deviceId) return 0;
+    const delays = DEFAULTS.giveBackDelaysMs;
+    return g.at + delays[Math.min(g.count, delays.length) - 1]!;
   }
 
   // -- evaluation (modes.md §4) -------------------------------------------------------------------
@@ -972,18 +1198,19 @@ export class Sessions {
     }
     if (d.kind === "wait") {
       this.requestUpload(s, at);
-      if (this.host.machine.state(at) !== "ready") this.host.machine.ensureStarted(at);
+      if (d.device.kind === "machine" && this.host.machine.state(at) !== "ready") this.host.machine.ensureStarted(at);
       return;
     }
     if (d.kind !== "device") return;
     const device = d.device;
+    if (at < this.brakedUntil(s, device.deviceId)) return;
     if (device.kind === "machine" && this.host.machine.state(at) !== "ready") {
       this.host.machine.ensureStarted(at);
       return;
     }
     if (!this.host.hub.connected(device.deviceId) || this.waitsFor(s, device.deviceId, device.instanceId, at) !== null) return;
     const reason: GrantReason =
-      s.nextGrantReason ?? (s.request !== null ? "new_session" : s.pendingContinuation?.needed === true ? "handoff" : s.queue.length > 0 ? "prompt" : "handoff");
+      s.nextGrantReason ?? (s.request !== null ? "new_session" : this.cutReplyWaits(s) ? "handoff" : s.queue.length > 0 ? "prompt" : "handoff");
     this.grant(s, device, reason, at, { kind: this.grantKind(s, device) });
   }
 
@@ -993,10 +1220,11 @@ export class Sessions {
    * when a grant to another device cleared the attachment, the remembered `staleWrapper`: the laptop does not register
    * an unchanged session again, so the grant must not depend on a registration racing the previous holder's release.
    * Queued prompts reach a `tui` holder only through a wrapper with `prompt_injection` (modes.md §7), so without one a
-   * session with prompts waiting gets `acp`.
+   * session with prompts waiting gets `acp`. So does one whose cut reply has a message with anything but text.
    */
   private grantKind(s: SessionRec, device: StoredDevice): RunnerKind {
     if (s.request !== null || device.kind !== "laptop" || !this.wrapperOn(s, device)) return "acp";
+    if (s.pendingContinuation?.prompt?.content.some((b) => b.type !== "text") === true) return "acp";
     return s.queue.length === 0 || device.capabilities.includes("prompt_injection") ? "tui" : "acp";
   }
 
@@ -1021,7 +1249,7 @@ export class Sessions {
     for (const s of this.store.list()) {
       if (!this.needsRunner(s) || s.errorReason !== null || s.stickyPause !== null) continue;
       const d = this.desired(s, at);
-      if (d.kind === "wait" || (d.kind === "device" && d.device.kind === "machine")) return true;
+      if (d.kind !== "paused" && d.device.kind === "machine") return true;
     }
     return false;
   }
@@ -1066,6 +1294,7 @@ export class Sessions {
     if (d.kind !== "paused" || d.reason === "budget_exceeded") return false;
     if (d.reason === "open_in_stale_terminal" || d.reason === "agent_auth_missing") return true;
     const p = d.reason === "state_unavailable" ? this.stateOwner(s) : this.place(s);
+    if (d.reason === "state_unavailable" && this.online(p, at)) return true; // it was asked: its registration says more
     return p === null || !p.awake || !this.host.hub.connected(p.deviceId);
   }
 
@@ -1080,7 +1309,10 @@ export class Sessions {
       }
       if (s.mayStillRun != null) next = Math.min(next, s.mayStillRun.until);
       for (const q of s.queue) if (q.state === "delivering" && q.deliveredAt === undefined && q.sentAt !== undefined) next = Math.min(next, q.sentAt + DEFAULTS.promptDeliveryAckTimeoutMs);
-      if (l === null && this.needsRunner(s) && !this.waitsQuietly(s, at)) needsPolling = true;
+      if (l !== null || !this.needsRunner(s) || this.waitsQuietly(s, at)) continue;
+      const braked = this.brakedUntil(s, this.place(s)?.deviceId);
+      if (at >= braked) needsPolling = true;
+      else if (this.waiting(s)) next = Math.min(next, braked);
     }
     for (const d of this.host.devices.active()) if (d.closedAt !== null && at - d.closedAt < DEFAULTS.wsCloseGraceMs) next = Math.min(next, d.closedAt + DEFAULTS.wsCloseGraceMs);
     if (needsPolling) next = Math.min(next, at + DEFAULTS.presenceCheckIntervalMs);
@@ -1114,7 +1346,7 @@ export class Sessions {
         changedAny = true;
       }
       if (!changed && !this.dirty.has(id)) continue;
-      this.host.notify.session(s, d, at);
+      this.host.notify.session(asNews(s), d, at);
       if (s.request !== null) {
         if (changed) this.waitsChanged = true;
         continue;

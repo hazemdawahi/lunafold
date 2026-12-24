@@ -13,7 +13,7 @@ import type { App } from "../src/control/app.ts";
 import type { Control } from "../src/control/control.ts";
 import { setProviderFactory } from "../src/control/provider.ts";
 import { valuesDigest } from "../src/control/trust.ts";
-import { bootstrap, call, device, fails, key, ok, runOn, sleep, stepUp, viewer, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
+import { bootstrap, call, device, fails, key, ok, registers, runOn, sleep, stepUp, viewer, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
 
 let dep: Deployment;
 let web: Web;
@@ -90,7 +90,7 @@ async function needTrust(grant: Json, items: Json[], peer = laptop): Promise<voi
 async function register(sessionId: string, cwd: string, extra: Json = {}, peer = laptop): Promise<Json> {
   const at = Date.now();
   const s = { sessionId, agent: "claude", spaceId, cwd, title: null, createdAt: at, updatedAt: at, kind: "acp", attached: null, stateSync: "full", stateBytes: null, ...extra };
-  return peer.request({ type: "session.register", session: s });
+  return registers(peer, s);
 }
 
 const digests = (...items: Json[]) => items.map((i) => i.digest).sort();

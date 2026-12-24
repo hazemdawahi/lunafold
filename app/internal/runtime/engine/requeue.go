@@ -3,47 +3,131 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
-// alreadyRan is the CR-3 check (handoff.md §11 rule 7) for a prompt delivered in an earlier
-// epoch: it ran when a user record with its text follows the last turn.started the router knows.
-// cut reports whether that turn did not end in the transcript (a continuation is needed).
-func (s *session) alreadyRan(p contract.QueuedPrompt) (ran, cut bool) {
-	ts, tsErr := s.e.d.Adapter.TurnState(s.ctx, s.id)
-	if tsErr == nil && (ts == contract.TurnMidTurn || ts == contract.TurnAwaitingPermission) {
-		// Prompts are delivered only between turns: a cut turn in the transcript is this prompt's.
-		return true, true
+// alreadyRan is the CR-3 check (handoff.md §11 rule 7) for a prompt of the queue that was delivered in an earlier
+// epoch: it ran when the conversation has it after the last reply that began before this lease. cut reports whether its
+// reply did not end there (a continuation is needed). An error: the session leaves, and nothing is known.
+func (s *session) alreadyRan(p contract.QueuedPrompt) (ran, cut bool, err error) {
+	ts, err := s.e.d.Adapter.TurnState(s.ctx, s.id)
+	if err == nil && (ts == contract.TurnMidTurn || ts == contract.TurnAwaitingPermission) {
+		// The queue waits for a cut reply, and its prompts are delivered only between turns: a cut turn in the
+		// transcript is this prompt's.
+		return true, true, nil
 	}
-	users, err := s.transcriptUsers(s.ctx)
-	if err != nil || len(users) == 0 {
-		return false, false
-	}
-	known, err := s.e.d.Events.KnownKeys(s.ctx, s.id)
-	if err != nil {
-		s.e.log.Info("event keys unavailable; the re-queued prompt runs", "sessionId", s.id, "code", string(contract.CodeOf(err)))
-		return false, false
-	}
-	lastStart := int64(-1)
-	for k, info := range known {
-		if strings.HasPrefix(k, "turn:") && strings.HasSuffix(k, ":start") && !info.Retracted && info.Seq > lastStart {
-			lastStart = info.Seq
-		}
-	}
-	text := promptText(p.Content)
-	for i := len(users) - 1; i >= 0; i-- {
-		if !users[i].follows(known, lastStart) {
-			break // this record and the earlier ones precede the router's last turn.started
-		}
-		if users[i].text == text {
-			return true, tsErr != nil || ts != contract.TurnIdle
-		}
-	}
-	return false, false
+	return s.findMessage(p, "")
 }
+
+// findMessage looks for the message p in the conversation that is here, after the start of the reply from, the one that
+// first began with it ("": after the last start before this lease). cut: its reply did not end there. It never guesses
+// (D-604): while it cannot know, it asks again for as long as the session stays here; the error says that it left.
+func (s *session) findMessage(p contract.QueuedPrompt, from string) (found, cut bool, err error) {
+	s.mu.Lock()
+	own := slices.Clone(s.began)
+	s.mu.Unlock()
+	return s.e.findMessage(s.ctx, s.id, p, from, own, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.phase == phaseReady && s.leavesLocked() == nil && (s.turn == nil || !s.turn.cut.Load())
+	})
+}
+
+// findMessage is session.findMessage for the session sid; own are the replies that began under this lease, and stays
+// reports whether the session is still here.
+func (e *Engine) findMessage(ctx context.Context, sid string, p contract.QueuedPrompt, from string, own []string, stays func() bool) (found, cut bool, err error) {
+	err = e.askAgain(ctx, sid, stays, func(error) bool { return true }, func() error {
+		found, cut, err = e.lookFor(ctx, sid, p, from, own)
+		return err
+	})
+	return found, cut, err
+}
+
+// askAgain asks until an answer comes, or an error that no later try changes (again), with the reconnect* backoff and for
+// as long as the session sid stays here; its error is then the last one.
+func (e *Engine) askAgain(ctx context.Context, sid string, stays func() bool, again func(error) bool, ask func() error) error {
+	wait := contract.ReconnectBaseMs * time.Millisecond
+	for {
+		err := ask()
+		if err == nil || ctx.Err() != nil || !again(err) || !stays() {
+			return err
+		}
+		e.log.Info("what a message needs could not be read; asking again", "sessionId", sid, "code", string(contract.CodeOf(err)))
+		if e.sleep(ctx, wait) != nil || !stays() {
+			return err
+		}
+		wait = min(wait*contract.ReconnectFactor, contract.ReconnectMaxMs*time.Millisecond)
+	}
+}
+
+// lookFor is one search of findMessage; an error says that this one could not tell.
+func (e *Engine) lookFor(ctx context.Context, sid string, p contract.QueuedPrompt, from string, own []string) (found, cut bool, err error) {
+	users, interrupted, err := e.transcriptUsers(ctx, sid)
+	if errors.Is(err, fs.ErrNotExist) || contract.IsCode(err, contract.CodeNotFound) || contract.IsCode(err, contract.CodeSessionNotFound) {
+		return false, false, nil // no conversation here
+	}
+	if err != nil || len(users) == 0 {
+		return false, false, err
+	}
+	known, err := e.d.Events.KnownKeys(ctx, sid)
+	if refused := new(contract.Error); errors.As(err, &refused) && !sendAgain(err) {
+		return false, false, nil // the router says no, and would again: the message goes, with a look first
+	}
+	if err != nil {
+		return false, false, err
+	}
+	start := int64(-1)
+	if first, ok := known[contract.TurnStartEventKey(from)]; ok && from != "" && !first.Retracted {
+		start = first.Seq
+	} else {
+		for k, info := range known {
+			id, isStart := strings.CutSuffix(k, ":start")
+			id, isTurn := strings.CutPrefix(id, "turn:")
+			if isStart && isTurn && !info.Retracted && info.Seq > start && !slices.Contains(own, id) {
+				start = info.Seq
+			}
+		}
+	}
+	for _, u := range slices.Backward(users) {
+		if !u.follows(known, start) {
+			break // this record and the earlier ones were there before that start
+		}
+		if u.holds(p.Content) {
+			ts, err := e.d.Adapter.TurnState(ctx, sid)
+			return true, err != nil || ts != contract.TurnIdle || interrupted, nil
+		}
+	}
+	return false, false, nil
+}
+
+// sentAgain is the message content as an agent gets it a second time: with the sentence that asks for a look first, which
+// names the paths that may be old, in a block of its own. Behind a command it is part of the command's text: agents run
+// one only from a message that begins and ends with it (handoff.md §11 rule 7).
+func sentAgain(content []contract.PromptContentBlock, old []string) []contract.PromptContentBlock {
+	if n := len(content); n > 0 && isCommand(promptText(content[n-1:])) {
+		return append(slices.Clone(content[:n-1]), contract.TextBlock(terminalText(content[n-1:], old)))
+	}
+	return append(slices.Clone(content), contract.TextBlock(contract.SentAgainText+contract.OldFilesText(old)))
+}
+
+// terminalText is sentAgain for a terminal, whose claude takes one text.
+func terminalText(content []contract.PromptContentBlock, old []string) string {
+	text, gap := promptText(content), "\n\n"
+	if isCommand(text) {
+		gap = " " // its name ends at the first space
+	}
+	return text + gap + contract.SentAgainText + contract.OldFilesText(old)
+}
+
+// isCommand reports whether an agent takes text for a command, such as "/review 12".
+func isCommand(text string) bool { return strings.HasPrefix(text, "/") }
 
 // userRecord is one user prompt record of the transcript (agents.md §3.3: one
 // user_message_chunk per text or image block, keys msg:<uuid>:<n>).
@@ -53,39 +137,51 @@ type userRecord struct {
 	text  string
 }
 
-// follows reports whether the record comes after the router's last turn.started: the router does
+// holds reports whether the record is the message content: as the owner sent it, with the sentence of a message that is
+// sent again, whatever files that one named, or as an agent notes a command ("/review ..."), in a form of its own that
+// names it.
+func (u userRecord) holds(content []contract.PromptContentBlock) bool {
+	text, got := strings.TrimSpace(promptText(content)), strings.TrimSpace(u.text)
+	if got == text || strings.HasPrefix(got, strings.TrimSpace(promptText(sentAgain(content, nil)))) ||
+		strings.HasPrefix(got, strings.TrimSpace(terminalText(content, nil))) {
+		return true
+	}
+	return isCommand(text) && strings.Contains(got, strings.Fields(text)[0])
+}
+
+// follows reports whether the record comes after the start of a reply, whose seq is start: the router does
 // not have it yet, or has it with a higher seq.
-func (u userRecord) follows(known map[string]contract.EventKeyInfo, lastStart int64) bool {
+func (u userRecord) follows(known map[string]contract.EventKeyInfo, start int64) bool {
 	for _, k := range u.keys {
 		info, ok := known[k]
-		if !ok || info.Retracted || info.Seq > lastStart {
+		if !ok || info.Retracted || info.Seq > start {
 			return true
 		}
 	}
 	return false
 }
 
-// transcriptUsers maps the session's local transcript through the adapter and returns its user
-// prompt records in file order.
-func (s *session) transcriptUsers(ctx context.Context) ([]userRecord, error) {
-	files, err := s.e.d.Adapter.Locate(ctx, s.id)
+// transcriptUsers maps the local transcript of sid through the adapter and returns its user prompt records in file
+// order. interrupted: its last words are the agent's note that its reply was stopped, which the turn state counts as an
+// end, and which is there after every cut (agents.md §3.3).
+func (e *Engine) transcriptUsers(ctx context.Context, sid string) (out []userRecord, interrupted bool, err error) {
+	files, err := e.d.Adapter.Locate(ctx, sid)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	f, err := os.Open(files.Transcript)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	res, err := s.e.d.Adapter.Tail(f, st.Size(), contract.TailCheckpoint{})
+	res, err := e.d.Adapter.Tail(f, st.Size(), contract.TailCheckpoint{})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	var out []userRecord
 	at := map[string]int{}
 	for _, ev := range res.Events {
 		if ev.Type != contract.EventACPUpdate {
@@ -94,6 +190,7 @@ func (s *session) transcriptUsers(ctx context.Context) ([]userRecord, error) {
 		var d struct {
 			Update struct {
 				SessionUpdate string `json:"sessionUpdate"`
+				Title         string `json:"title"`
 				MessageID     string `json:"messageId"`
 				Content       struct {
 					Type string `json:"type"`
@@ -101,7 +198,21 @@ func (s *session) transcriptUsers(ctx context.Context) ([]userRecord, error) {
 				} `json:"content"`
 			} `json:"update"`
 		}
-		if json.Unmarshal(ev.Data, &d) != nil || d.Update.SessionUpdate != "user_message_chunk" {
+		if json.Unmarshal(ev.Data, &d) != nil {
+			// A tool's content is a list, not one block: it is an update of the agent all the same.
+			interrupted = false
+			continue
+		}
+		switch d.Update.SessionUpdate {
+		case "notice":
+			interrupted = interrupted || d.Update.Title == interruptedTitle
+			continue
+		case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update":
+			interrupted = false
+			continue
+		case "user_message_chunk":
+			interrupted = false
+		default:
 			continue
 		}
 		i, ok := at[d.Update.MessageID]
@@ -116,5 +227,9 @@ func (s *session) transcriptUsers(ctx context.Context) ([]userRecord, error) {
 			out[i].text = strings.Join(out[i].texts, "\n")
 		}
 	}
-	return out, nil
+	return out, interrupted, nil
 }
+
+// interruptedTitle is the title of the notice that an interrupt record becomes, by which viewers know it too
+// (agents.md §3.3).
+const interruptedTitle = "Interrupted"

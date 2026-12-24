@@ -2,6 +2,7 @@
 // flows, and WebSocket peers speaking stream.md. No auth bypass exists anywhere.
 import { env, exports } from "cloudflare:workers";
 import { expect } from "vitest";
+import { contentIdOf, crc32, crc32Hex, sha256Hex } from "../../../contracts/ts/src/files-service.ts";
 import { SoftAuthenticator } from "./authenticator.ts";
 
 export const ORIGIN = env.LUNAFOLD_ORIGIN;
@@ -143,7 +144,10 @@ export class Peer {
   readonly messages: Json[] = [];
   closed: { code: number; reason: string } | null = null;
 
-  constructor(readonly ws: WebSocket) {
+  constructor(
+    readonly ws: WebSocket,
+    readonly who: Who = {},
+  ) {
     ws.addEventListener("message", (e) => {
       this.messages.push(typeof e.data === "string" ? JSON.parse(e.data) : e.data);
     });
@@ -214,7 +218,7 @@ export async function connect(path: "/v1/ws/device" | "/v1/ws/view", who: Who): 
   const res = await upgrade(path, who);
   if (res.status !== 101 || res.webSocket === null) throw new Error(`upgrade failed: ${res.status} ${await res.text()}`);
   res.webSocket.accept();
-  return new Peer(res.webSocket);
+  return new Peer(res.webSocket, who);
 }
 
 /** A device socket after hello/welcome. */
@@ -224,6 +228,37 @@ export async function device(token: string, role: "laptop" | "machine", extra: R
   const welcome = await peer.request({ type: "hello", role, instanceId: id, appVersion: "0.1.0", os: "darwin", arch: "arm64", agents: [{ agent: "claude", auth: "subscription", version: "2.1.0" }], ...extra });
   expect(welcome.type).toBe("welcome");
   return { peer, welcome, instanceId: id };
+}
+
+/** A device stores the conversation of a session, as its sync does (state.md §13.3): a first one, or over `version`. */
+export async function storeConversation(p: Peer, sessionId: string, text = "{}\n", version?: number): Promise<void> {
+  const bytes = new TextEncoder().encode(text);
+  const sha256 = await sha256Hex(bytes);
+  await (await call("PUT", `/v1/blobs/${sha256}`, p.who, bytes, { "Content-Type": "application/octet-stream" })).text();
+  const chunks = [{ sha256, size: bytes.byteLength }];
+  const path = `sessions/${sessionId}/transcript.jsonl`;
+  const change = { op: "put", path, base: version === undefined ? { absent: true } : { version }, kind: "file", mtimeMs: 1, size: bytes.byteLength, chunks, crc32: crc32Hex(crc32(bytes)), exec: false, contentId: await contentIdOf(chunks) };
+  const epoch = Number(((await (await call("GET", `/v1/sessions/${sessionId}`, p.who)).json()) as Json).epoch ?? 0);
+  conversations += 1;
+  const res = await call("POST", "/v1/ns/agt_claude/commit", p.who, { idempotencyKey: `conversation${String(conversations).padStart(12, "0")}`, changes: [change], epochs: { [sessionId]: epoch }, options: { autoParents: true } });
+  if (res.status !== 200 && res.status !== 409) throw new Error(`the conversation was not stored: ${res.status} ${await res.text()}`);
+  await res.text(); // 409: it is stored already, or another device has the session
+}
+let conversations = 0;
+
+/** The data of the owner's message in the conversation, which a device sends once it stored that (stream.md §8.5). */
+export const copyOf = (promptId: string): Json => ({
+  update: { sessionUpdate: "user_message_chunk", messageId: promptId, content: { type: "text", text: "x" } },
+  source: "transcript",
+  promptId,
+  recordUuid: null,
+  parentToolUseId: null,
+});
+
+/** `session.register` as a device sends it: one that says it uploaded the conversation did (modes.md §4, D-605). */
+export async function registers<T = Json>(p: Peer, session: Json): Promise<T> {
+  if (session.stateSync !== "metadata") await storeConversation(p, session.sessionId);
+  return p.request<T>({ type: "session.register", session });
 }
 
 /** A viewer socket after hello/welcome. */

@@ -280,10 +280,15 @@ func (e *engine) fileNames(p string) []string {
 	return ruleNames(joinPath(filepath.Base(e.fs.root), p), e.ruleFold())
 }
 
+// agentSettings reports whether p, or the file that p is a copy of, is an agent's settings file (state.md §10.3).
+func (e *engine) agentSettings(p string) bool {
+	return slices.ContainsFunc(e.fileNames(p), isClaudeSettings)
+}
+
 // settingsSecret reports a Claude settings file that secretsOK keeps local: it holds a secret, or nobody
 // can tell (state.md §10.3).
 func (e *engine) settingsSecret(p, local string) bool {
-	if !slices.ContainsFunc(e.fileNames(p), isClaudeSettings) {
+	if !e.agentSettings(p) {
 		return false
 	}
 	data, _ := e.fs.readFile(local, 4*maxRuleBytes)

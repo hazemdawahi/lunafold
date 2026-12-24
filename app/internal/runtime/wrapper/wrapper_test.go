@@ -297,6 +297,22 @@ func TestStopKeepsTheTerminalAndRestartResumes(t *testing.T) {
 	}
 }
 
+// A message that is sent again (handoff.md §11 rule 7) can begin with a dash, as a list does: claude would read it as an
+// option and refuse to start.
+func TestRestartWithAMessageThatBeginsWithADash(t *testing.T) {
+	g := newRig(t, "--resume", "ses_1")
+	done := g.run(context.Background())
+	waitText(t, g.out, "READY", 1)
+	g.d.send(contract.WrapperEventStop, contract.WrapperStopEvent{SessionID: "ses_1", Reason: "return"})
+	waitText(t, g.out, "SIG:terminated", 1)
+	prompt := "- fix the bug"
+	g.d.send(contract.WrapperEventRestart, contract.WrapperRestartEvent{SessionID: "ses_1", Args: []string{"-r", "ses_1"}, Prompt: &prompt})
+	waitText(t, g.out, "ARGS:-r ses_1 -- - fix the bug", 1)
+	waitText(t, g.out, "READY", 2)
+	g.type_(t, "q")
+	exitOf(t, done)
+}
+
 func TestStopKillsAfterExitWaitAndCancelEnds(t *testing.T) {
 	g := newRig(t, "--resume", "ses_2")
 	g.o.Env = append(g.o.Env, "LUNAFOLD_FAKE_IGNORE_TERM=1")

@@ -408,12 +408,18 @@ func (e *Engine) onElicitationResponse(_ context.Context, m *contract.SessionEli
 	return e.answer(m.SessionID, m.Epoch, m.RequestID, m.Response)
 }
 
-func (e *Engine) onUploadRequest(_ context.Context, m *contract.SessionUploadRequestMsg) (any, error) {
+func (e *Engine) onUploadRequest(ctx context.Context, m *contract.SessionUploadRequestMsg) (any, error) {
 	if e.d.Agent == nil {
 		return nil, contract.NewError(contract.CodeNotSupported, "no agent state sync")
 	}
 	if m.Scope != "resume" && m.Scope != "full" {
 		return nil, contract.NewError(contract.CodeInvalidMessage, "scope must be resume or full")
+	}
+	if e.d.Adapter != nil {
+		// An ack would let the router wait for a conversation that this device does not have (modes.md §4, D-605).
+		if _, err := e.d.Adapter.Locate(ctx, m.SessionID); contract.IsCode(err, contract.CodeNotFound) {
+			return nil, contract.NewError(contract.CodeSessionNotFound, "this device has no conversation of the session")
+		}
 	}
 	go func() {
 		ctx := context.WithoutCancel(e.runCtx())

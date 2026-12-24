@@ -26,7 +26,6 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { OWNER_YES_MODES } from "../../contracts/ts/src/index.ts";
 import { harnessEnv } from "../src/paths.ts";
-import { ManagedProcess } from "../src/proc.ts";
 import { continueOnMachine, eventsOf, findTranscript, step } from "../src/scenario.ts";
 import { startStack, type Stack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
@@ -62,18 +61,6 @@ interface Session {
 }
 
 const asksIn = (mode: string) => !(OWNER_YES_MODES as readonly string[]).includes(mode);
-
-/** The hub dies (SIGKILL to all of it) and starts again on what it stored. */
-async function restartHub(s: Stack): Promise<void> {
-  const dead = s.router.process;
-  dead.killGroup("SIGKILL");
-  await dead.wait();
-  await dead.closeLog();
-  const next = new ManagedProcess("router", dead.spec);
-  s.router = { ...s.router, process: next, stop: async () => void (await next.stop({ graceMs: 10_000, group: true })) };
-  const health = () => fetch(`${s.router.url}/v1/health`, { signal: AbortSignal.timeout(5_000) }).then((r) => r.ok || undefined, () => undefined);
-  await waitFor("the hub to answer again", health, { timeoutMs: 90_000 });
-}
 
 describe.skipIf(gate.binaries === null)("the permission modes after every kill and move", () => {
   const stack = useStack(() => startStack({ env, binaries: gate.binaries }));
@@ -228,7 +215,8 @@ describe.skipIf(gate.binaries === null)("the permission modes after every kill a
     await step("the hub dies in the middle of a reply and starts again", "pickedModeId and the wish are stored with the session (D-374)", async () => {
       await w.busy(all, "laptop", "fake:elicit");
       const cut = Date.now();
-      await restartHub(w.s);
+      await w.s.router.kill();
+      await w.s.router.start();
       await w.online("laptop");
       await w.answer(all);
       await w.goesOn(all, "laptop", cut);

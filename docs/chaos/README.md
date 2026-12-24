@@ -29,5 +29,5 @@ Cloudflare's servers and a laptop lid that really closes are not part of them.
 make chaos
 ```
 
-It takes about 33 minutes. [REPORT.md](REPORT.md) and the four reports beside it say how each fault is made, and which
+It takes about 43 minutes. [REPORT.md](REPORT.md) and the four reports beside it say how each fault is made, and which
 bugs these tests found.

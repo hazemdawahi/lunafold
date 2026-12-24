@@ -182,12 +182,17 @@ func withRetryWaits(ctx, waits context.Context) context.Context {
 	return context.WithValue(ctx, retryWaitsKey{}, waits)
 }
 
-// retryLimitKey: in the context of a blob upload (engine.putMissing), how long a request that keeps
+// retryLimitKey: in the context of a blob upload (engine.uploadBlobs), how long a request that keeps
 // failing is sent again, counted from its first failed attempt. An upload has no deadline for all
 // its pieces (D-99, D-322), so without this limit a router that is away would hold the round, and
 // with it every pull and every call of the runtime, for as long as it is away. An attempt that
 // makes progress is never cut by it.
 type retryLimitKey struct{}
+
+// WithRetryLimit is withRetryLimit for the sync of the agents' state (state.md §13.6).
+func WithRetryLimit(ctx context.Context, d time.Duration) context.Context {
+	return withRetryLimit(ctx, d)
+}
 
 func withRetryLimit(ctx context.Context, d time.Duration) context.Context {
 	return context.WithValue(ctx, retryLimitKey{}, d)

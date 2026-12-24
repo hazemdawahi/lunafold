@@ -257,17 +257,27 @@ func (s *Syncer) OnHead(ns string, seq int64) {
 // seq, or the applied seq when it never committed (handoff.md §2.1 R4–R5). Changes at or under
 // the first paths (namespace-relative, the cut turn's paths) go out in the first commits (CR-7).
 func (s *Syncer) Flush(ctx context.Context, ns string, first ...string) (int64, error) {
+	return s.flushWith(ctx, ns, func(e *engine, ctx context.Context) (int64, error) { return e.flush(ctx, first) })
+}
+
+func (s *Syncer) flushWith(ctx context.Context, ns string, flush func(e *engine, ctx context.Context) (int64, error)) (int64, error) {
 	e := s.engine(ns)
 	if e == nil {
 		return 0, unknownNamespace(ns)
 	}
 	seq := make(chan int64, 1)
 	err := e.callFirst(ctx, func(ctx context.Context) error {
-		n, err := e.flush(ctx, first)
+		n, err := flush(e, ctx)
 		seq <- n
 		return err
 	})
 	return received(seq), err
+}
+
+// FlushRest commits what changed since the last Flush, with a look at the paths that the watcher named and not
+// at the whole folder (contract.Syncer, handoff.md §2.1 R4). The conflict copies of that Flush stay named.
+func (s *Syncer) FlushRest(ctx context.Context, ns string) (int64, error) {
+	return s.flushWith(ctx, ns, (*engine).flushRest)
 }
 
 // received is the value a call's function sent, or 0 when the call returned before it: the

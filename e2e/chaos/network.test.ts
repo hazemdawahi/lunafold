@@ -873,7 +873,10 @@ describe.skipIf(gate.binaries === null)("chaos network: machine start failures a
       expect(started.deviceId).toBe(machineId);
       await waitTurnEnded(s.phone, sessionId, String(started.data.turnId));
       await waitFor("n8-b.md on the machine", () => (localTree(machineRoot).has("notes/n8-b.md") ? true : undefined), { timeoutMs: 30_000 });
-      const all = await s.phone.allEvents(sessionId);
+      const all = await waitFor("the conversation of every reply is there", async () => {
+        const evs = await s.phone.allEvents(sessionId);
+        return unmatchedViewerPrompts(renderMap(evs)).length === 0 ? evs : undefined;
+      }, { timeoutMs: 45_000, intervalMs: 500 });
       expectPromptsRanOnce(all, prompts);
       expectContiguousSeqs(all);
       expectNoDuplicateInserts(all);

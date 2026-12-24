@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
 // The remote view: the namespace index read once, then kept current from the change feed.
@@ -25,6 +26,7 @@ func (s *Sync) readIndex(ctx context.Context, id string) error {
 	var asOf int64 = -1
 	for {
 		page, err := s.deps.Storage.Index(ctx, s.ns, contract.IndexOptions{Cursor: cursor, Limit: contract.PageMax})
+		s.answered(err)
 		if err != nil {
 			return err
 		}
@@ -45,7 +47,7 @@ func (s *Sync) readIndex(ctx context.Context, id string) error {
 		s.st = newPersisted()
 	}
 	s.remote, s.indexed, s.asOf = remote, true, max(asOf, 0)
-	if s.st.Applied == 0 && len(s.st.Files) == 0 {
+	if s.st.Applied == 0 && s.st.LastSeq == 0 && len(s.st.Files) == 0 {
 		s.st.Since = s.asOf
 	}
 	// a laptop reads the feed from where it stopped: only that says how what is gone was deleted (state.md §13.7)
@@ -94,6 +96,7 @@ func (s *Sync) appliedSeq() int64 {
 // pull applies the change feed; with toHead it reads until the router reports no more pages,
 // else only while the known head is ahead.
 func (s *Sync) pull(ctx context.Context, toHead bool) error {
+	s.noteID()
 	id := s.lastWelcome().DeviceID
 	if !s.indexed || s.anothers(id, s.remote) { // the welcome can come after the index
 		if err := s.readIndex(ctx, id); err != nil {
@@ -122,6 +125,7 @@ func (s *Sync) pull(ctx context.Context, toHead bool) error {
 func (s *Sync) pullPage(ctx context.Context) (bool, error) {
 	since := s.appliedSeq()
 	page, err := s.deps.Storage.Changes(ctx, s.ns, since, contract.ChangesOptions{Limit: contract.PageMax})
+	s.answered(err)
 	if contract.IsCode(err, contract.CodeFeedExpired) {
 		s.indexed = false
 		if err := s.readIndex(ctx, s.st.Device); err != nil {
@@ -177,10 +181,12 @@ func (s *Sync) pullPage(ctx context.Context) (bool, error) {
 func (s *Sync) waitFor(ctx context.Context, cond func() bool) error {
 	last, lastSeq := s.clock.Now(), s.appliedSeq()
 	for {
-		if err := s.pull(ctx, true); err != nil && !contract.IsCode(err, contract.CodeUnavailable) {
+		// Every try is one of its own: the lock is free between two of them.
+		err := s.pull(lfsync.WithRetryLimit(ctx, 0), true)
+		if err != nil && !tryAgain(err) {
 			return err
 		}
-		if cond() {
+		if err == nil && cond() {
 			return nil
 		}
 		if seq := s.appliedSeq(); seq != lastSeq {
@@ -191,13 +197,18 @@ func (s *Sync) waitFor(ctx context.Context, cond func() bool) error {
 				contract.HandoffSyncStallMs)
 		}
 		t := s.clock.NewTimer(s.debounce)
-		select {
-		case <-ctx.Done():
-			t.Stop()
-			return ctxError(ctx)
-		case <-t.C():
-		case <-s.wake:
-			t.Stop()
+		err = nil
+		s.unlocked(func() {
+			select {
+			case <-ctx.Done():
+				err = ctxError(ctx)
+			case <-t.C():
+			case <-s.wake:
+			}
+		})
+		t.Stop()
+		if err != nil {
+			return err
 		}
 	}
 }
@@ -247,6 +258,7 @@ func (s *Sync) download(ctx context.Context, e contract.Entry) ([]byte, error) {
 	}
 	for _, c := range e.Chunks {
 		if err := s.preErr[c.SHA256]; err != nil {
+			s.answered(err)
 			return nil, err
 		}
 	}
@@ -264,6 +276,7 @@ func (s *Sync) download(ctx context.Context, e contract.Entry) ([]byte, error) {
 		})
 	}
 	if err := g.Wait(); err != nil {
+		s.answered(err)
 		return nil, err
 	}
 	var buf bytes.Buffer

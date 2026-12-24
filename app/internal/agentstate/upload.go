@@ -88,7 +88,7 @@ func (s *Sync) commitStored(ctx context.Context, puts []put, epochs map[string]i
 			if err := s.held(); contract.IsCode(err, contract.CodePlatformQuotaExceeded) {
 				return err // a day that is used up takes no commit either; a full storage takes one that deletes
 			}
-			req := contract.CommitRequest{IdempotencyKey: contract.NewULID(s.clock.Now()), Epochs: epochs, Options: opts}
+			req := contract.CommitRequest{IdempotencyKey: contract.NewULID(s.routerNow()), Epochs: epochs, Options: opts}
 			if message != "" {
 				m := message
 				req.Message = &m
@@ -167,6 +167,7 @@ func (s *Sync) uploadBlobs(ctx context.Context, puts []put, trust bool) error {
 // long as after the one before: a pass runs every second, and each try takes requests of the router's day. The wait
 // ends with that day at the latest, by the wall clock, and a commit that worked ends the doubling.
 func (s *Sync) noteRoom(err error) {
+	s.answered(err)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err == nil {

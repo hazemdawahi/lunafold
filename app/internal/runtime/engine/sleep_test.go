@@ -176,6 +176,7 @@ func TestSleepKillsAnAgentThatWouldOutlastTheBudget(t *testing.T) {
 	if !slices.Contains(h.proc(0).Signals(), os.Signal(os.Kill)) {
 		t.Fatalf("the agent ended without SIGKILL: %v", h.proc(0).Signals())
 	}
+	h.waitRelease(sidA) // once the agent is gone, however busy this computer is
 	h.advance(linuxBudget, 100*time.Millisecond)
 	select {
 	case <-slept:

@@ -68,9 +68,10 @@ func (s *session) noteValues(ctx context.Context, why string) {
 func (s *session) asksNext() {
 	s.mu.Lock()
 	s.asks = true
-	ended := (s.grantCont == nil || !s.grantCont.Needed) && s.restsLocked() // else its end does it
+	ended := (s.grantCont == nil || !s.grantCont.Needed || s.cutDone) && s.restsLocked() // else its end does it (rests)
 	s.mu.Unlock()
 	if ended {
+		s.sendState() // the word that nothing is left of the cut reply can still be on its way
 		s.release(contract.ContinuationNone, 0, false)
 	}
 }

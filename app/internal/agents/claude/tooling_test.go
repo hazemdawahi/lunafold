@@ -333,3 +333,64 @@ func TestMachineSetupStopEndsItsProcessGroup(t *testing.T) {
 		t.Fatalf("processes %v the script started still ran 5s after the stop", alive)
 	}
 }
+
+// An npm that never answers, and leaves a program behind that keeps its output open, is stopped after
+// toolListTimeoutMs. The last list stays, and the next try comes after fullRescanIntervalS (agents.md §5, D-602).
+func TestAnNpmThatNeverAnswersIsStopped(t *testing.T) {
+	old := toolListTimeout
+	toolListTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { toolListTimeout = old })
+	for _, known := range []bool{false, true} {
+		binDir, _ := fakeTools(t, t.TempDir())
+		e := newEnv(t, contract.DeviceLaptop, []string{"PATH=" + binDir + ":/usr/bin:/bin"})
+		e.a.opts.Executable = filepath.Join(binDir, "claude")
+		e.a.opts.GenerateManifest = true
+		ctx := context.Background()
+		var list []byte
+		if known {
+			toolListTimeout = 20 * time.Second // this npm answers
+			var ok bool
+			var err error
+			if list, ok, err = e.a.Generate(ctx, ManifestPath); err != nil || !ok {
+				t.Fatalf("Generate = %v, %v", ok, err)
+			}
+			toolListTimeout = 300 * time.Millisecond
+			e.clock.Advance(contract.FullRescanIntervalS * time.Second)
+		}
+		calls := filepath.Join(binDir, "calls.log")
+		writeFile(t, filepath.Join(binDir, "npm"), "#!/bin/sh\necho call >> '"+calls+"'\nsleep 600 &\necho $! >> '"+calls+"'\nwait\n")
+		if err := os.Chmod(filepath.Join(binDir, "npm"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		if _, ok, err := e.a.Generate(ctx, ManifestPath); ok || !contract.IsCode(err, contract.CodeUnavailable) || !strings.Contains(err.Error(), "no answer") {
+			t.Errorf("known %v: Generate beside an npm that hangs = %v, %v", known, ok, err)
+		}
+		if took := time.Since(start); took > 10*time.Second {
+			t.Errorf("it took %v", took)
+		}
+		got, _ := os.ReadFile(calls)
+		words := strings.Fields(string(got))
+		if len(words) != 2 {
+			t.Fatalf("npm calls %q, want one", got)
+		}
+		pid, _ := strconv.Atoi(words[1])
+		for end := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatal("what npm started still runs")
+			}
+		}
+		again, ok, err := e.a.Generate(ctx, ManifestPath) // soon: npm is not asked
+		if ok != known || (err == nil) != known || string(again) != string(list) {
+			t.Errorf("known %v: the next answer is %q, %v, %v", known, again, ok, err)
+		}
+		if now, _ := os.ReadFile(calls); string(now) != string(got) {
+			t.Error("npm was asked again at once")
+		}
+		e.clock.Advance(contract.FullRescanIntervalS * time.Second)
+		_, _, _ = e.a.Generate(ctx, ManifestPath)
+		if now, _ := os.ReadFile(calls); string(now) == string(got) {
+			t.Error("npm is never asked again")
+		}
+	}
+}

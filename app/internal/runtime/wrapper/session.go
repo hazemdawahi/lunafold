@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -414,6 +415,9 @@ func (s *session) restart(ev contract.WrapperRestartEvent) {
 		args = []string{"--resume", ev.SessionID}
 	}
 	if ev.Prompt != nil {
+		if strings.HasPrefix(*ev.Prompt, "-") {
+			args = append(args, "--") // else claude reads the message as an option
+		}
 		args = append(args, *ev.Prompt)
 	}
 	s.mu.Lock()

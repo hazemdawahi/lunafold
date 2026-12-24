@@ -671,7 +671,8 @@ describe("the folder of a session (state.md §17.4)", () => {
     await withApp((app) => {
       for (const id of [here, there]) {
         const s = app.sessions.get(id)!;
-        s.stateSync = "full"; // each can go on on both
+        s.stateSync = "full";
+        s.lastHolderDeviceId = other!; // it ran there, and the first one registered it: each can go on on both (D-605)
         app.sessions.put(s, app.devices.get(id === there ? other! : first)!);
         app.sessions.touch(s, clock.t);
       }

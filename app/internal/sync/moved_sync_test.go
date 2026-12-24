@@ -1071,7 +1071,8 @@ func TestMovedDuringItsFirstUpload(t *testing.T) {
 }
 
 // A repository is renamed during the first upload of many, before the first of its own files went out: the folders of all
-// repositories go ahead of all files. While this computer syncs, the commit with its files fails, since they are gone.
+// repositories go ahead of all files. While this computer syncs, its files leave the round, since they are gone, and the
+// next one finds them at their new place.
 func TestMovedDuringTheUploadOfOthers(t *testing.T) {
 	for _, stopped := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stopped %v", stopped), func(t *testing.T) {
@@ -1095,8 +1096,8 @@ func TestMovedDuringTheUploadOfOthers(t *testing.T) {
 				}
 				return nil
 			}
-			if _, err := d.s.Flush(testCtx(t), testNS); err == nil {
-				t.Fatal("the flush went through")
+			if _, err := d.s.Flush(testCtx(t), testNS); (err != nil) != stopped {
+				t.Fatalf("the flush: %v", err)
 			}
 			if stopped {
 				d.stop()

@@ -173,16 +173,33 @@ func TestNeverLeasedSessionsUploadWithEpochZero(t *testing.T) {
 	}
 }
 
+// epochFirst looks at the epoch of a commit before the versions in it, as the router does (router/src/control/files/commit.ts):
+// the fake storage looks at the versions first.
+type epochFirst struct {
+	contract.Storage
+	epoch int64
+}
+
+func (e *epochFirst) Commit(ctx context.Context, ns string, req contract.CommitRequest) (contract.CommitResult, error) {
+	if at, ok := req.Epochs[sid]; ok && at != e.epoch {
+		return contract.CommitResult{}, contract.NewError(contract.CodeStaleEpoch, "the session lease moved on")
+	}
+	return e.Storage.Commit(ctx, ns, req)
+}
+
 func TestStaleEpochGoesToConflictBranchAndRematerializes(t *testing.T) {
 	w := newWorld()
-	lap := w.device(t, contract.DeviceLaptop, laptopID, "MacBook", "dev/app")
+	hub := &epochFirst{Storage: w.storage.As(laptopID, "MacBook"), epoch: 1}
+	lap := w.device(t, contract.DeviceLaptop, laptopID, "MacBook", "dev/app", func(d *contract.AgentDeps) { d.Storage = hub })
 	shared := prompt(t, "u1", lap.space, 1, "start")
 	lap.writeTranscript(t, shared)
 	w.storage.SetSessionLease(sid, 1, laptopID, "", "")
 	lap.leases.Grant(sid, 1)
 	lap.run(t)
+	lap.run(t) // it has read its own commit in the feed, so the next pass does not see the machine's before it sends
 
 	// the machine took over at epoch 2 and wrote more; the laptop still believes it holds epoch 1
+	hub.epoch = 2
 	machineLine := reply(t, "a9", "msg_9", lap.space, 5, text("machine work"))
 	w.storage.SetSessionLease(sid, 2, machineID, "", "")
 	w.commitAs(t, machineID, "cloud", 2, lap.logical(t, shared+machineLine))

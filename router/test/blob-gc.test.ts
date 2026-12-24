@@ -299,6 +299,11 @@ describe("what GC takes", () => {
     await withApp((app) => app.sessions.store.save(newSessionRec(sid, clock.t, { turnPrompts: { t1: prompt } })));
     await gc();
     expect(await stored(image)).toBe(true);
+    // The turn was cut, and its prompt waits for the next device (modes.md §7).
+    const cut = { needed: true, reason: "sleep", turnState: "mid_turn", turnId: "t1", cutAt: 1, fromDeviceId: null, prompt } as never;
+    await withApp((app) => app.sessions.store.save(newSessionRec(sid, clock.t, { pendingContinuation: cut })));
+    await gc();
+    expect(await stored(image)).toBe(true);
     await withApp((app) => app.sessions.store.delete(sid));
     await gc();
     expect(await stored(image)).toBe(false);

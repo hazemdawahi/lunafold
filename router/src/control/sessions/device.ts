@@ -31,7 +31,7 @@ const SID = /^[A-Za-z0-9._:-]{1,128}$/;
 const REQ = /^req_[0-7][0-9a-hjkmnp-tv-z]{25}$/;
 /** ACP updates relayed live, and Lunafold's own kinds for a terminal's live text (stream.md §8.6, D-145). */
 const EPHEMERAL = new Set<string>([...EPHEMERAL_SESSION_UPDATES, ...TERMINAL_LIVE_UPDATES]);
-const CONTINUATION_REASONS = new Set([
+const CONTINUATION_REASONS = new Set<unknown>([
   "sleep",
   "lease_expired",
   "mode_change",
@@ -45,7 +45,7 @@ const CONTINUATION_REASONS = new Set([
   "input_timeout",
   "none",
 ]);
-const TURN_STATES = new Set(["idle", "mid_turn", "awaiting_permission", "unknown"]);
+const TURN_STATES = new Set<unknown>(["idle", "mid_turn", "awaiting_permission", "unknown"]);
 const STATE_SYNC_RANK: Record<SessionRec["stateSync"], number> = { metadata: 0, partial: 1, full: 2 };
 
 export const badMessage = (field: string, reason = "format") => new FilesError("invalid_message", `invalid ${field}`, { field, reason });
@@ -162,7 +162,7 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
     // lease: a request must not hand its mode, or its holder, to a session of another device (D-374).
     if (s !== null && (s.epoch > 0 || s.registeredByDeviceId !== d.deviceId)) throw badMessage("session.sessionId", "not_new");
     // session.create answered: the lease moves from the request id to the agent's session id (stream.md §5).
-    s ??= newSessionRec(sessionId, at, { agent, spaceId, cwd, createdFrom: req.sessionId, createdAt: createdAt ?? at });
+    s ??= newSessionRec(sessionId, at, { agent, spaceId, cwd, createdFrom: req.sessionId, createdAt: createdAt ?? at, registeredByDeviceId: d.deviceId });
     const lease = req.lease;
     if (lease.grantMsgId !== null) ss.dropOutbox(d.deviceId, lease.grantMsgId);
     s.lease = { ...lease, status: lease.status === "granted" ? "active" : lease.status, expiresAt: lease.status === "granted" ? at + DEFAULTS.leaseTtlMs : lease.expiresAt, grantMsgId: null };
@@ -193,6 +193,8 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
     throw badMessage("session.sessionId");
   }
   s ??= newSessionRec(sessionId, at, { registeredByDeviceId: d.deviceId, createdAt: createdAt ?? null });
+  // The device that registered it is gone. This one has the session, as a computer that was set up again (D-605).
+  if (s.registeredByDeviceId !== null && ss.removedDevice(s.registeredByDeviceId)) s.registeredByDeviceId = d.deviceId;
   if (created) ss.put(s, d); // it runs where it started (modes.md §1)
   const newFolder = ss.projects.rehome(s, created, spaceId, cwd, startCwd, at);
   s.agent = agent;
@@ -206,10 +208,13 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
   if (STATE_SYNC_RANK[stateSync] > STATE_SYNC_RANK[s.stateSync]) s.stateSync = stateSync;
   s.stateBytes = stateBytes as number | null;
   if (stateSync !== "metadata") {
-    // The laptop uploaded the state (modes.md §3.2: clears state_unavailable); the machine may now be granted.
-    s.uploadRequested = false;
+    // The device uploaded the state (modes.md §3.2: clears state_unavailable). One that says so with nothing stored is not
+    // asked again and again: the question it has stays open until its time is over (modes.md §4).
+    if (ss.transcript(s) !== null) s.uploadRequested = false;
     if (s.stickyPause === "state_unavailable") s.stickyPause = null;
   }
+  // D-606: a report of the session ends the brake, but not the one that a holder sends just before it gives it back.
+  if (s.lease?.holderDeviceId !== d.deviceId) s.giveBacks = null;
   s.lastActivityAt = Math.max(s.lastActivityAt, Math.min(updatedAt, at));
   if (attached !== null) {
     const a = attached as { wrapped: boolean; pid?: unknown };
@@ -238,11 +243,14 @@ export function onState(ss: Sessions, c: Conn, m: Record<string, unknown>, at: n
   const s = known(ss, id);
   if (!fenced(s, c, epoch, "state")) throw staleEpoch(s, id);
   if (!s.holderReported) {
-    // The first state of an epoch consumes the continuation and clears a sticky error (modes.md §3.1, §5.2 step 5).
-    s.pendingContinuation = null;
+    // The first state of an epoch clears a sticky error (modes.md §3.1).
     s.errorReason = null;
     s.errorMessage = null;
   }
+  // `idle` alone does not end a cut reply: agents say something right after every resume (modes.md §5.2 item 5, D-603).
+  if (state !== "idle" || m["cutReply"] === "done") ss.cutReplyDone(s, state !== "idle");
+  if (state === "idle") for (const [turnId, p] of Object.entries(s.turnPrompts)) if (p.ended === "other") ss.messageDone(s, turnId);
+  s.giveBacks = null;
   s.holderReported = true;
   s.holderState = state;
   // push.md §4: only with awaiting_permission, and a value this router does not know counts as a permission.
@@ -402,11 +410,13 @@ export function onRenew(ss: Sessions, c: Conn, m: Record<string, unknown>, at: n
   return { leases: out };
 }
 
+/** A word of a later version is no reason to refuse a release (D-607). The router alone fills in the message (D-604). */
 function parseContinuation(v: unknown): Continuation {
-  if (!isRecord(v) || typeof v["needed"] !== "boolean" || !CONTINUATION_REASONS.has(String(v["reason"])) || !TURN_STATES.has(String(v["turnState"]))) {
-    throw badMessage("continuation");
-  }
-  return v as unknown as Continuation;
+  if (!isRecord(v) || typeof v["needed"] !== "boolean" || typeof v["reason"] !== "string" || typeof v["turnState"] !== "string") throw badMessage("continuation");
+  const { prompt: _p, ...rest } = v;
+  const reason = CONTINUATION_REASONS.has(v["reason"]) ? v["reason"] : "none";
+  const turnState = TURN_STATES.has(v["turnState"]) ? v["turnState"] : "unknown";
+  return { ...rest, reason, turnState } as unknown as Continuation;
 }
 
 function parseResumeFrom(v: unknown): ResumeFrom {
@@ -439,21 +449,38 @@ export function onRelease(ss: Sessions, c: Conn, m: Record<string, unknown>, at:
     }
     return { stale: true };
   }
+  // modes.md §5.2 item 8: only `none` in so many words, after a state, says that nothing is left. A device from before D-603
+  // says `needed: false` for a sleep or a move also about a cut reply that it did not start yet.
+  const nothingLeft = s.holderReported && !continuation.needed && (m["continuation"] as Record<string, unknown>)["reason"] === "none";
+  const { needed, turnId: _t, prompt: _p, ...how } = continuation;
+  const turnId = continuation.turnId ?? null;
+  // A failed sign-in put the message of that reply back into the queue: it goes from there (CR-18).
+  const putBack = turnId !== null && s.queue.some((q) => q.first === turnId);
+  const stopped = ss.endStopped(s, at);
+  // One that names the stored conversation comes after its flush, so what is done is stored.
+  if (s.holderReported && resumeFrom.transcript != null) s.turnPrompts = ss.openMessages(s);
+  // A terminal that asked for the session, and closed again, was never told of the cut reply that still waits.
+  if (nothingLeft && l.asked !== true) s.pendingContinuation = null;
+  if (!nothingLeft && !stopped && ((s.holderReported && needed && !putBack) || ss.holdsMessage(s))) {
+    ss.cutReply(s, turnId, needed ? how : { reason: how.reason, turnState: "mid_turn", cutAt: at, fromDeviceId: c.device.deviceId }, at);
+  } else if (ss.unsaved(s).length > 0) ss.cutReply(s, null, { reason: how.reason, turnState: "unknown", cutAt: at, fromDeviceId: c.device.deviceId }, at);
+  if (s.holderReported) ss.missingFiles(s, how);
+  s.turnPrompts = {};
   if (s.holderReported) {
-    s.pendingContinuation = continuation.needed ? continuation : null;
     s.resumeFrom = resumeFrom;
     if (continuation.reason === "input_timeout") s.stickyPause = "input_timeout";
   } else {
     s.resumeFrom = maxResume(s.resumeFrom ?? ss.heads(s), ss.heads(s));
+    if (l.revoke === null) ss.gaveBack(s, c.device, at);
   }
   if (l.kind === "acp" && s.currentTurn !== null) {
     // The holder cut this reply and could not say so (handoff.md §2.1 R2).
     const { turnId } = s.currentTurn;
     ss.emit(s, "turn.ended", `turn:${turnId}:end`, { turnId, stopReason: "handoff", error: null }, at);
   }
-  ss.closeInputs(s);
+  ss.endInputs(s, at);
   ss.requeueDelivering(s, c.device.deviceId);
-  ss.dropOutboxWhere(c.device.deviceId, (o) => o["sessionId"] === id && o["epoch"] === epoch);
+  ss.dropMessages(s, c.device.deviceId, epoch, at, true);
   if (l.status === "granted") s.nextGrantReason = null; // an answer to the grant, like its ack
   s.lease = null;
   s.holderReported = false;
@@ -593,9 +620,19 @@ export function onRefused(ss: Sessions, c: Conn, sent: OutMsg, error: { code?: u
     ss.touch(s, at);
     ss.evaluate(s, at);
   } else if (sent.type === "session.upload_request") {
+    // It has no conversation of the session, or could not send it. What is stored decides now (modes.md §4, D-605).
     const s = ss.get(String(sent["sessionId"]));
-    if (s === null || s.stateSync !== "metadata") return;
-    s.stickyPause = "state_unavailable";
+    if (s === null) return;
+    s.uploadRequested = true;
+    s.uploadAskedAt = 0;
+    ss.touch(s, at);
+    ss.evaluate(s, at);
+  } else if (sent.type === "session.permission_response" || sent.type === "session.elicitation_response") {
+    const s = ss.get(String(sent["sessionId"]));
+    if (s === null) return;
+    // Still open only where the holder left out the option that was picked, and the session stays there.
+    const open = error.code === "mode_not_allowed" && s.lease?.epoch === sent["epoch"] && s.lease?.revoke?.when !== "now";
+    ss.takeBackAnswer(s, sent, open, at);
     ss.touch(s, at);
   }
 }
@@ -616,6 +653,11 @@ export function onHello(ss: Sessions, c: Conn, bootId: string | null, held: unkn
     const w = s.mayStillRun ?? null;
     if (w !== null && w.deviceId === d.deviceId && w.instanceId !== c.instanceId && sameSystem(w.bootId, bootId)) {
       s.mayStillRun = null;
+      ss.store.save(s);
+    }
+    ss.uploadAgain(s, d, at);
+    if (s.giveBacks?.deviceId === d.deviceId) {
+      s.giveBacks = null; // D-606
       ss.store.save(s);
     }
     const l = s.lease;
@@ -660,7 +702,7 @@ export function sleepDeadline(at: number, flushBudgetMs: unknown): number {
 }
 
 /**
- * `presence.sleeping` (CR-30): open inputs of the device's sessions close. A laptop's leases end at its
+ * `presence.sleeping` (CR-30): open inputs of the device's sessions end. A laptop's leases end at its
  * `sleepDeadline` at the latest (D-185, modes.md §5.5).
  */
 export function onSleeping(ss: Sessions, d: StoredDevice, at: number): boolean {
@@ -673,7 +715,7 @@ export function onSleeping(ss: Sessions, d: StoredDevice, at: number): boolean {
     }
     if (ss.busy(s)) busy = true;
     if (s.permissions.length + s.elicitations.length > 0) {
-      ss.closeInputs(s);
+      ss.endInputs(s, at);
       ss.touch(s, at);
     }
   }

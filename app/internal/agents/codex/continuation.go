@@ -2,7 +2,6 @@ package codex
 
 import (
 	"context"
-	"strings"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -20,10 +19,7 @@ func (a *Adapter) ContinuationPrompt(_ context.Context, _ string, c contract.Con
 	if c.TurnState == contract.TurnAwaitingPermission {
 		text += " A permission request you made was cancelled; ask again if you still need it."
 	}
-	if c.SpaceComplete != nil && !*c.SpaceComplete && len(c.PendingPaths) > 0 {
-		text += " These files may not have their latest changes: " + strings.Join(c.PendingPaths, ", ") + "."
-	}
-	text += " " + contract.CutReplyNote(c.CutText) + "Check the current state of the files, then continue the task from where you left off."
+	text += contract.OldFilesText(c.PendingPaths) + " " + contract.CutReplyNote(c.CutText) + "Check the current state of the files, then continue the task from where you left off."
 	if c.CutText != "" {
 		text += " Do not repeat what you had already written."
 	}

@@ -415,8 +415,8 @@ Not driven, with the reason:
   `webdavPutMaxBytes` (100 MB): B3 tests one byte over with a sparse file, B2 the Free cap set through the documented
   router var.
 - **Residual windows, analysed but not provoked**: a freeze between bug 10's fence check and the commit it guards; an
-  agent write after `Syncer.OnLeaseLost`'s scan and before the agent exits (committed as an ordinary commit; no fake
-  agent command writes after a cancel); a `sync.head` that arrives between the first welcome and the runner's
+  agent write after `Syncer.OnLeaseLost`'s scan and before the agent exits (committed as an ordinary commit; the storm's
+  agent writes after a cancel, and only a storm meets that moment); a `sync.head` that arrives between the first welcome and the runner's
   `Syncer.Start` (dropped until the next commit); a half-open runner socket when a provider stop resolves (bug 2's
   rule keeps the machine `ready` until `offlineAfterMs` passes); a `device.status` the router reads more than 1 s
   late, so that the next one comes less than `deviceStatusMinIntervalMs` after it (bug 23's margin; `device.status`
@@ -431,8 +431,8 @@ Not driven, with the reason:
   fix), B1, B2 and B8 (their assertions are direct: contentIds, `413`s, the final tree), B5 (no break found that loses
   the upload), S3b and S3d (router-side `conflict_copy` and `If-Match`, not broken), and D0 on its own (its mechanism,
   moves kept out of the delete window, made D2 fail).
-- **Elsewhere**: terminal (TUI) sessions, the page's editor UI (S3e makes the same API calls), more than one laptop,
-  real sleep and IOKit, the real Claude Code.
+- **Elsewhere**: the page's editor UI (S3e makes the same API calls), real sleep and IOKit, the real Claude Code. A
+  terminal is played by its hooks and its conversation file (`e2e/chaos/lib/terminal.ts`).
 - **Linux**: CI's `chaos` job ran twice on ubuntu-24.04 ("First CI run", "Second CI run"); power passed both times.
   After the second run's fixes, `sessions.test.ts` (5 times in a row), `files.test.ts` and `network.test.ts` passed
   in an Ubuntu 24.04 copy of the runner (linux/arm64, 2 CPUs). C4 needs a case-insensitive laptop filesystem and is
@@ -476,6 +476,55 @@ it is still on its way to the router starts at once. The older reply's `idle` th
 the phone showed the session at rest until that prompt had ended. `running` now stays
 (`app/internal/runtime/engine/session.go`, `TestPromptAtTheEndOfATurnStaysRunning`).
 
+## A cut reply, an old terminal, the last flush, and the storm (D-600 to D-609)
+
+The stand-in agent now speaks after every opening, as the real one does: its list of commands comes about 30 ms after a
+session is opened or resumed. Until then it stayed silent, and a check that took "the agent spoke" for "the agent goes
+on" passed every test. New are also two programs of an agent that end late (`fake:append`, `fake:work`,
+contracts/agents.md §6).
+
+Each case was seen failing on the code from before these repairs:
+
+| File | Cases |
+|---|---|
+| `cut-reply.test.ts` | R1: the lid cuts a reply while a message waits, and the reply goes on before that message. R2: the same, and the machine dies before it goes on. R3: the laptop dies right after a message, before its conversation was sent: the message is sent again, once |
+| `old-terminal.test.ts` | Nine sessions that went on elsewhere while an old terminal of the laptop still knows them. The terminal types, or closes, or its note comes late; a second computer does the same; nobody picks anything. No conversation gets shorter, none goes back and forth, and an untouched terminal changes nothing |
+| `last-flush.test.ts` | F1: a program rewrites four files all the time, and the other files still go up. F2: what a program writes while its reply is cut is on the machine, or the next agent is told that it is not. F3: a terminal's session goes to the machine with the last text of its folder |
+| `early-session.test.ts` | Y1: a session whose conversation was never stored stays with its laptop instead of starting empty on the machine |
+
+`checkSession` counts what the agent did: a message stands once in the conversation, and its reply starts a second time
+only as a `continuation` after a cut (`expectPromptsRanOnce`).
+
+**The storm** (`e2e/stress/storm.test.ts`) lets a seed choose. Four sessions work in one project and move by picks, now
+and at the end of the reply, in both directions. A person and a phone write files, some of them the same ones, and a
+program rewrites four files all the time. Meanwhile the hub, the laptop and the machine are killed, the two sides freeze
+or sleep, and their networks are cut, slow, stalled, half open or reset. Then everything is well again, and this must
+hold:
+
+- every byte that anybody wrote is at its path, in a copy or in the file's history;
+- the laptop, the machine and the hub have the same files;
+- every message ran once, or once more for each time it was sent again (`turn.started` with the source `continuation`);
+- never two agents on one session. The agents' work notes every step with its time, outside the workspace;
+- every cut reply went on, before the next message;
+- no session bounced (at most 8 grants in 20 s), and every session is at rest;
+- no agent ran in a mode that allows more than the picked one, also after a kill.
+
+A round that had too little in it proves nothing, so it fails too: 12 messages that ran, 120 steps of the agents,
+3 moves and 1 cut reply in a minute are the least.
+
+The checker itself was seen failing: a made-up second run of a message at the same time, in a looser mode, a step that
+was never saved and twelve grants in twelve seconds each gave their own line. On the code from before these repairs the
+seeds 1, 2, 4 and 5 failed (messages gone, cut replies forgotten); after them all four pass. A machine that wakes from a
+freeze without its lease may take one more step before it stops its agent, so under a second together is only a note.
+What a frozen side had not sent yet becomes conflict copies; the storm counts them and does not fail on them.
+
+The storm found a fault that no fixed case had: an agent went on with its cut reply right after the resume, before the
+engine watched for that, and the reply had no beginning at the hub (`TestTheAgentGoesOnBeforeAnybodyLooks`).
+
+It prints its list of faults first, and a failure prints the seed and the command that runs it again. The seed fixes the
+faults and the work, not what meets what: a seed that failed once may need a few tries. A fault that a storm finds gets
+a fixed case of its own.
+
 ## How to run
 
 ```sh
@@ -483,6 +532,7 @@ make chaos                       # npm ci when needed, the web page build, then 
 cd e2e && npm run test:chaos     # the same without the Makefile
 cd e2e && npx vitest run --config vitest.chaos.config.ts chaos/power.test.ts    # one file
 cd e2e && npx vitest run --config vitest.chaos.config.ts chaos/network.test.ts -t "setup: the phone|N3:"  # one scenario
+cd e2e && LUNAFOLD_STORM_SEED=7 npm run test:chaos -- stress/storm.test.ts      # the storm with another seed
 ```
 
 - Files run one after another (`fileParallelism: false`); each starts its own stacks.
@@ -492,6 +542,9 @@ cd e2e && npx vitest run --config vitest.chaos.config.ts chaos/network.test.ts -
 - `LUNAFOLD_E2E_STATE_DIR` (default `e2e/.state`): run directories (failed runs are kept for their logs, the newest
   five in all), and binaries built from the current source. Keep it short: the daemon's socket path must fit 103 bytes
   on macOS.
+- The storm: `LUNAFOLD_STORM_SEED` (default: the fixed seed of `make chaos`), `LUNAFOLD_STORM_ROUNDS` (default 1) and
+  `LUNAFOLD_STORM_ROUND_S`, the seconds of work and faults in a round (default 60; a round takes two to three minutes
+  with its rest and its checks).
 - `LUNAFOLD_E2E_REQUIRE_SCENARIOS=1` (CI sets it): fail instead of skip when the binaries miss a test hook;
   `LUNAFOLD_E2E_KEEP=1` keeps passing runs; `LUNAFOLD_E2E_BIN_DIR` runs prebuilt binaries and `LUNAFOLD_E2E_ROUTER_SRC`
   a copy of the router (both for can-it-fail checks).

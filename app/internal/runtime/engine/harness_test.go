@@ -67,6 +67,13 @@ func (a *tAdapter) setTranscript(t *testing.T, sid string, evs ...contract.Canon
 	a.mu.Unlock()
 }
 
+// midReply gives sid a conversation that has the message text, whose reply did not end there.
+func (a *tAdapter) midReply(t *testing.T, sid, text string) {
+	t.Helper()
+	a.setTranscript(t, sid, userEvent(t, "u1", text))
+	a.setTurn(sid, contract.TurnMidTurn)
+}
+
 func (a *tAdapter) Locate(ctx context.Context, sid string) (contract.SessionFiles, error) {
 	a.mu.Lock()
 	p, ok := a.files[sid]
@@ -144,7 +151,7 @@ func newHarness(t *testing.T, mod ...func(*Deps)) *harness {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(leasesDir) })
 	h.leases = leases.New(leases.Config{Router: h.r, Clock: h.clk, Mono: func() time.Duration { return h.clk.Now().Sub(t0) }, StateDir: leasesDir})
-	h.sink = events.New(events.Config{Router: h.r, Leases: h.leases, Clock: h.clk})
+	h.sink = events.New(events.Config{Router: h.r, Leases: h.leases, Clock: h.clk, Keys: &fakeKeys{}})
 	h.adapter.SpawnFunc = h.spawn
 	d := Deps{Role: contract.DeviceLaptop, Version: "0.1.0", DeviceID: func() string { return devID }, Router: h.r, Leases: h.leases,
 		Events: h.sink, Syncer: h.syncer, Agent: h.agent, Adapter: h.adapter, Clock: h.clk, StateDir: h.state,
@@ -234,14 +241,98 @@ func (h *harness) spawn(_ context.Context, opts contract.SpawnOptions) (contract
 	h.procs = append(h.procs, p)
 	if h.script != nil {
 		h.script(p)
-		return p, nil
+		return &talkative{Process: p}, nil
 	}
 	a := fakes.NewACPAgent(p)
 	for sid := range h.resumable {
 		a.AddSession(sid, opts.Cwd)
 	}
 	h.agents = append(h.agents, a)
-	return p, nil
+	return &talkative{Process: p}, nil
+}
+
+// talkative is an agent that sends its commands a moment after every session/resume that worked, as
+// claude-agent-acp 0.118.1 does (agents.md §2.4): nobody asked for them, and no reply goes on yet.
+type talkative struct {
+	*fakes.Process
+	mu      sync.Mutex
+	resumes map[string]string // the open session/resume requests: id to session
+	out     sync.Once
+	stdout  io.ReadCloser
+}
+
+func (p *talkative) Stdin() io.WriteCloser { return talkativeIn{p.Process.Stdin(), p} }
+
+type talkativeIn struct {
+	io.WriteCloser
+	p *talkative
+}
+
+func (w talkativeIn) Write(b []byte) (int, error) {
+	var m struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+		Params struct {
+			SessionID string `json:"sessionId"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(b, &m) == nil && m.Method == "session/resume" {
+		w.p.mu.Lock()
+		if w.p.resumes == nil {
+			w.p.resumes = map[string]string{}
+		}
+		w.p.resumes[string(m.ID)] = m.Params.SessionID
+		w.p.mu.Unlock()
+	}
+	return w.WriteCloser.Write(b)
+}
+
+func (p *talkative) Stdout() io.ReadCloser {
+	p.out.Do(func() {
+		r, w := io.Pipe()
+		p.stdout = r
+		go func() {
+			in := bufio.NewReader(p.Process.Stdout())
+			for {
+				line, err := in.ReadBytes('\n')
+				if len(line) > 0 {
+					if _, werr := w.Write(line); werr != nil {
+						return
+					}
+					p.answered(line)
+				}
+				if err != nil {
+					_ = w.CloseWithError(err)
+					return
+				}
+			}
+		}()
+	})
+	return p.stdout
+}
+
+// answered sends the commands when line answers a session/resume.
+func (p *talkative) answered(line []byte) {
+	var m struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+		Result json.RawMessage `json:"result"`
+	}
+	if json.Unmarshal(line, &m) != nil || m.Method != "" || m.Result == nil {
+		return
+	}
+	p.mu.Lock()
+	sid, ok := p.resumes[string(m.ID)]
+	delete(p.resumes, string(m.ID))
+	p.mu.Unlock()
+	if !ok {
+		return
+	}
+	go func() {
+		time.Sleep(5 * time.Millisecond) // the adapter reads its commands first
+		(&scripted{p: p.Process}).update(sid, map[string]any{"sessionUpdate": "available_commands_update",
+			"availableCommands": []map[string]any{{"name": "compact", "description": "Compact the conversation"}}})
+	}()
 }
 
 func (h *harness) proc(i int) *fakes.Process {

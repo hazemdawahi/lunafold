@@ -9,16 +9,11 @@
 // D-408): once the owner continued a session on the machine, the file sync takes its late files for conflict copies and
 // what a person does then for his own. Of the session that waited for the laptop, nothing becomes a copy (D-450).
 //
-// Both tests play the terminal themselves, as the real Claude Code does it (claude-state.md §3, §4; agents.md §4.1): it
-// writes the live-session registry file with its own pid, calls `lunafold hook <Event>` as its child (the hook's
-// parent is the terminal's claude) and appends the transcript records. The stand-in `claude` of the harness is never
-// started, and the real Claude Code never runs.
-import { spawn } from "node:child_process";
+// The terminal is played (lib/terminal.ts): neither the harness's stand-in `claude` nor the real Claude Code runs.
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { Laptop } from "../src/instances.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { agentText, CONFLICT_COPY, continueOnMachine, findTranscript, sha256, step } from "../src/scenario.ts";
 import { startStack } from "../src/stack.ts";
@@ -27,85 +22,13 @@ import { sleep, waitFor } from "../src/wait.ts";
 import { killLaptop } from "./lib/power-faults.ts";
 import { EXPIRY_MS, HANDOFF_MS, laptopPresent, machineUp, makeWorld, sameUnder, settled, summary, SYNC_MS, warnings } from "./lib/power-world.ts";
 import { agentsOf } from "./lib/sessions-faults.ts";
+import { Terminal } from "./lib/terminal.ts";
 
 const env = harnessEnv();
 const gate = await scenarioGate(env);
 
 if (gate.binaries === null) {
   it.skip(`chaos terminal waits for: ${gate.missing.join("; ")}`, () => {});
-}
-
-/** A plain `claude` in a terminal of the laptop, in a folder of the space: one session, played by this process. */
-class Terminal {
-  readonly sid = randomUUID();
-  readonly cwd: string;
-  readonly transcript: string;
-  private readonly registry: string;
-  private parent: string | null = null;
-
-  constructor(
-    private readonly laptop: Laptop,
-    private readonly lunafold: string,
-    folder = "",
-  ) {
-    this.cwd = realpathSync(join(laptop.spacePath, folder));
-    // state.md §16: every UTF-16 code unit of the folder outside [A-Za-z0-9] becomes "-".
-    this.transcript = join(laptop.claudeConfigDir, "projects", this.cwd.normalize("NFC").replace(/[^A-Za-z0-9]/g, "-"), `${this.sid}.jsonl`);
-    this.registry = join(laptop.claudeConfigDir, "sessions", `${process.pid}.json`);
-  }
-
-  /** `lunafold hook <event>` with the hook input on stdin, as a child of this process. */
-  hook(event: string, extra: Record<string, unknown> = {}): Promise<{ code: number | null; stdout: string; stderr: string }> {
-    const input = JSON.stringify({ session_id: this.sid, transcript_path: this.transcript, cwd: this.cwd, hook_event_name: event, ...extra });
-    return new Promise((resolve, reject) => {
-      const child = spawn(this.lunafold, ["hook", event], { env: this.laptop.env(), cwd: this.cwd, stdio: ["pipe", "pipe", "pipe"] });
-      let stdout = "";
-      let stderr = "";
-      const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
-      child.stdout.on("data", (c: Buffer) => (stdout += c.toString("utf8")));
-      child.stderr.on("data", (c: Buffer) => (stderr += c.toString("utf8")));
-      child.on("error", reject);
-      child.on("close", (code) => {
-        clearTimeout(timer);
-        resolve({ code, stdout, stderr });
-      });
-      child.stdin.end(`${input}\n`);
-    });
-  }
-
-  /** claude starts: the registry file that names this process, then the SessionStart hook. */
-  async start(): Promise<void> {
-    mkdirSync(dirname(this.registry), { recursive: true, mode: 0o700 });
-    writeFileSync(this.registry, `${JSON.stringify({ pid: process.pid, sessionId: this.sid, cwd: this.cwd, entrypoint: "cli" })}\n`, { mode: 0o600 });
-    const r = await this.hook("SessionStart", { source: "startup" });
-    expect(r.code, `SessionStart hook: ${r.stderr}`).toBe(0);
-  }
-
-  private record(type: "user" | "assistant", message: Record<string, unknown>): void {
-    const uuid = randomUUID();
-    const rec = { parentUuid: this.parent, isSidechain: false, userType: "external", cwd: this.cwd, sessionId: this.sid, version: "2.1.347", type, uuid, timestamp: new Date().toISOString(), message };
-    mkdirSync(dirname(this.transcript), { recursive: true, mode: 0o700 });
-    appendFileSync(this.transcript, `${JSON.stringify(rec)}\n`, { mode: 0o600 });
-    this.parent = uuid;
-  }
-
-  /**
-   * One prompt typed in the terminal: the UserPromptSubmit hook, then the prompt and the reply in the transcript.
-   * `ends` calls the Stop hook; without it the reply is still running.
-   */
-  async turn(prompt: string, reply: string, ends: boolean): Promise<void> {
-    const r = await this.hook("UserPromptSubmit", { prompt });
-    expect(r.code, `the prompt was blocked: ${r.stdout} ${r.stderr}`).toBe(0);
-    expect(r.stdout, "the hook let the prompt through").not.toContain('"block"');
-    this.record("user", { role: "user", content: prompt });
-    this.record("assistant", { id: `msg_${randomUUID().replaceAll("-", "")}`, type: "message", role: "assistant", model: "fake", content: [{ type: "text", text: reply }], stop_reason: ends ? "end_turn" : null });
-    if (ends) expect((await this.hook("Stop")).code, "Stop hook").toBe(0);
-  }
-
-  /** The terminal is gone with the laptop. */
-  close(): void {
-    rmSync(this.registry, { force: true });
-  }
 }
 
 describe.skipIf(gate.binaries === null)("chaos terminal: a plain claude in a terminal of the laptop", () => {

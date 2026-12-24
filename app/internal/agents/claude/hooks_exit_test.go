@@ -38,6 +38,20 @@ func (c *liveClaude) hook(t *testing.T, r *hookRig, event string, extra map[stri
 	r.callFrom(t, WithHookCaller(context.Background(), HookCaller{PID: c.pid()}), event, extra)
 }
 
+// A terminal whose claude was killed ran no SessionEnd hook: it has the session open no more, and nobody reports it.
+func TestAKilledTerminalIsNotAttached(t *testing.T) {
+	r := newHookRig(t)
+	c := startClaude(t, r)
+	c.hook(t, r, "SessionStart", map[string]any{"source": "startup"})
+	if a := r.e.a.Attachment(testSID); a == nil || a.PID == nil || *a.PID != c.pid() {
+		t.Fatalf("attached while it runs: %+v", a)
+	}
+	c.exit()
+	if a := r.e.a.Attachment(testSID); a != nil {
+		t.Fatalf("attached after it was killed: %+v", a)
+	}
+}
+
 // An unwrapped claude that exits while online gives its terminal lease back (D-128): after its
 // SessionEnd registration without the terminal, once its process is gone and no other process has
 // the session open, A3 gives back the lease of that epoch (Closed) as at a wrapped terminal's close.

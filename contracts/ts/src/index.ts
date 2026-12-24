@@ -143,6 +143,7 @@ export const DEFAULTS = {
   selfFenceMarginMs: 15000,
   leaseGrantAckTimeoutMs: 10000,
   leaseIdleReleaseMs: 30000,
+  giveBackDelaysMs: [0, 0, 5000, 15000, 60000],
   revokeDeadlineMs: 30000,
   sleepFlushBudgetMs: 20000,
   sleepBudgetMarginMs: 500,
@@ -154,6 +155,7 @@ export const DEFAULTS = {
   cutTextMaxBytes: 32768,
   resumeRetryCount: 3,
   resumeRetryDelayMs: 2000,
+  pendingPathsMax: 100,
   handoffSyncStallMs: 60000,
   machineStartTimeoutMs: 90000,
   machineStartRetryDelaysMs: [5000, 15000, 45000],
@@ -181,6 +183,12 @@ export const DEFAULTS = {
   massChangeWindowMs: 600000,
   guardConfirmationTtlDays: 7,
   uploadConcurrency: 4,
+  busyFileSyncMs: 60000,
+  syncCallGiveUpMs: 120000,
+  toolListTimeoutMs: 20000,
+  blobSendTries: 3,
+  watcherCatchUpMs: 1000,
+  unsentNamesWaitMs: 300,
   gitLockRetryMs: 2000,
   gitLockMaxWaitMs: 600000,
   movedLooksMax: 5,
@@ -1983,6 +1991,8 @@ export type SessionState = "idle" | "running" | "awaiting_permission" | "handoff
 export type HolderState = "idle" | "running" | "awaiting_permission";
 /** What waits in a terminal and can be answered only there (push.md §4); read an unknown value as `permission`. */
 export type TerminalAsk = "permission" | "question" | "plan";
+/** What the holder did with the cut reply it was granted: there is nothing (more) to go on with (handoff.md §11 rule 5). */
+export type CutReply = "done";
 export type PausedReason =
   | "laptop_away"
   | "machine_not_configured"
@@ -2087,10 +2097,12 @@ export interface Continuation {
   fromDeviceId: DeviceId | null;
   /** False: the releasing holder ran out of budget before its space changes were committed (handoff.md §2.1 R4). */
   spaceComplete?: boolean;
-  /** First 100 of: the cut turn's touched space paths when the release flush did not finish, plus the flush's conflict-copy and lock-blocked paths (handoff.md §2.1 R4). */
+  /** First 100 of: the cut turn's touched space paths when the release flush did not finish, plus the flush's conflict-copy, lock-blocked and never sent paths (handoff.md §2.1 R4). */
   pendingPaths?: RelPath[];
   /** Only with `needed: true`: the message the agent was writing when its reply was cut and keeps in no file (handoff.md §11 rule 12). */
   cutText?: string;
+  /** The message whose reply was cut (D-604): the router fills it in, and `turnId` is then the reply that first began with it (handoff.md §11 rule 2). */
+  prompt?: QueuedPrompt;
 }
 export interface PromptSource {
   kind: "web_session" | "device" | "admin";
@@ -2457,6 +2469,8 @@ export type SessionStateMsg = Acked<"session.state"> & {
   snapshot: SessionSnapshot | null;
   /** Only with `awaiting_permission`, and only when the router has no request for it (push.md §4). */
   terminalAsk?: TerminalAsk;
+  /** Only with `idle` (handoff.md §2.2 A6). */
+  cutReply?: CutReply;
 };
 export type SessionEventsMsg = Acked<"session.events"> & {
   sessionId: SessionId;
@@ -2796,7 +2810,7 @@ export interface TurnStartedData {
   turnId: TurnId;
   promptId: PromptId | null;
   source: "viewer" | "terminal" | "continuation";
-  /** Null for `terminal` turns. */
+  /** Null for `terminal` turns, and for a message that is sent again: `promptId` names it (stream.md §8.3). */
   prompt: PromptContentBlock[] | null;
   /** A schedule or a loop of the agent started the reply, not the owner (push.md §1). */
   scheduled?: true;

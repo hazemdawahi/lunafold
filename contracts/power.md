@@ -881,10 +881,11 @@ A stop tries these in their order, each once, and only the ones there are:
 
 **A server never goes off before it said that everything is with the router.** It ends its sessions first, so nothing of
 an agent writes any more. Then it takes rounds: every synced folder, and the agents' conversations and settings, are
-read and uploaded, and a round that finds new changes is followed by another one. So is a round that was cut short
-because files changed while they went up. While something writes all the time (a log, a database), the last round is one
-that began `powerSaveStallMs` or more after the first one ended: what came during a long upload still gets its look.
-Then the last whole version of a file that this stop sent counts as saved, and a file of which none got through is left.
+read and uploaded, and a round that finds new changes is followed by another one. So is a round that a large file left
+since it changed while it went up (state.md §4.1). While something writes all the time (a log, a database), the last
+round is one that began `powerSaveStallMs` or more after the first one ended: what came during a long upload still gets
+its look. Then the last whole version of a file that this stop sent counts as saved, and a file of which none got
+through is left.
 
 Files are left, too, when an upload was refused twice in a row, or when no byte got through for `powerSaveStallMs`.
 While the router does not answer at all, the server goes on trying for `powerOffWaitMs`. A file that goes up only after

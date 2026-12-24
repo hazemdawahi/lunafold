@@ -1,0 +1,15 @@
+{
+  "seq": 211,
+  "eventKey": "turn:trn_01m9zm4e40jfg3debmm1py2yrx:start",
+  "type": "turn.started",
+  "ts": 1797431345000,
+  "contentHash": "73e1f2aeeb78ba67edfe205fad4aa0cf1194945b0b1d891dc056298c32ddb797",
+  "data": {
+    "turnId": "trn_01m9zm4e40jfg3debmm1py2yrx",
+    "promptId": "prm_01m9zm4px8tmqbts1j6mqrm9tf",
+    "source": "continuation",
+    "prompt": null
+  },
+  "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+  "epoch": 4
+}

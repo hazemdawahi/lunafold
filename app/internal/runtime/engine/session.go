@@ -25,7 +25,7 @@ const (
 )
 
 // maxPendingPaths bounds continuation.pendingPaths (handoff.md §2.1).
-const maxPendingPaths = 100
+const maxPendingPaths = contract.PendingPathsMax
 
 // session is one ACP session held by this device under one epoch.
 type session struct {
@@ -51,7 +51,7 @@ type session struct {
 	snapshot   contract.SessionSnapshot
 	state      contract.HolderState
 	grantCont  *contract.Continuation
-	crashCont  *contract.Continuation // a reply whose agent crashed, until it goes on here or a prompt runs
+	crashCont  *contract.Continuation // a reply whose agent crashed, until it goes on here or a prompt runs (announce)
 	grantTrust *contract.TrustGrant   // lease.granted's trust: the router's records of the folder (nil: none)
 	fenceCut   *contract.Continuation
 	touched    []string
@@ -59,11 +59,21 @@ type session struct {
 	restarts   int
 	detect     chan struct{}
 	replacing  bool // a new agent takes the place of one that crashed, and the reply may go on (endTurn)
-	lastUpdate time.Time
-	resumeFrom contract.ResumeFrom
-	lastHolder bool
-	stateSent  bool // a session.state of this epoch was acked (the continuation is consumed)
-	asks       bool // the next prompt asks about the project's values (asksNext)
+	// ended: the last reply in the conversation had its end when the agent started, which goes on with nothing by itself
+	// then. wentOn: it did, before anybody watched for that (watchForBuiltIn).
+	ended, wentOn bool
+	lastUpdate    time.Time
+	resumeFrom    contract.ResumeFrom
+	lastHolder    bool
+	// stateSent: the cut reply that this lease came with is dealt with (handoff.md §11 rule 5): a running, an
+	// awaiting_permission or an idle with cutReply done was acked; with none granted, any state was. Until then doRelease
+	// hands grantCont on. cutDone: the holder looked, and nothing is left to go on with, which its next idle says.
+	stateSent, cutDone bool
+	// owed is the cut reply whose message still has to go to the agent (sendAgain); began are the replies that began under
+	// this lease.
+	owed  *contract.Continuation
+	began []string
+	asks  bool // the next prompt asks about the project's values (asksNext)
 	// taking is closed once the session takes work or ends: a question its agent asks before waits for it.
 	taking     chan struct{}
 	takingOnce sync.Once
@@ -125,18 +135,34 @@ func (ap *agentProc) serves(mode string) bool {
 }
 
 type turn struct {
-	id       string
-	began    time.Time // when its prompt went to the agent, which has to sign in for it (AuthWorked); zero: none did
-	promptID *string
-	source   string
-	done     chan struct{}
-	cut      atomic.Bool
-	// begun: the router took its turn.started, or it goes on with a reply that was cut. A prompt that was cut before is still
-	// in the router's queue: nothing is there to go on with (handoff.md §11 rule 1). Guarded by session.mu.
+	id    string
+	began time.Time // when its prompt went to the agent, which has to sign in for it (AuthWorked); zero: none did
+	// message is the message of a viewer that it answers (nil: none), and first the reply that first began with that one,
+	// "" for one before this lease.
+	message *contract.QueuedPrompt
+	first   string
+	source  string
+	again   bool // the cut reply's message, sent again: its turn.started names it and shows no text
+	done    chan struct{}
+	cut     atomic.Bool
+	// begun: the router took its turn.started, or it runs here (announce). One that was cut before is none to go on with: its
+	// message is still in the router's queue, or the reply that was cut earlier still waits (handoff.md §11 rule 1). Guarded
+	// by session.mu.
 	begun    bool
 	timedOut atomic.Bool
 	// cancelled: session/cancel went to the agent for this turn (session.cancel or the turn limit).
 	cancelled atomic.Bool
+}
+
+// stopped reports whether the owner stopped t: nobody goes on with it.
+func (t *turn) stopped() bool { return t.cancelled.Load() && !t.timedOut.Load() }
+
+// promptID is the id of the message that t answers, nil for none.
+func (t *turn) promptID() *string {
+	if t.message == nil {
+		return nil
+	}
+	return &t.message.PromptID
 }
 
 type input struct {
@@ -169,11 +195,40 @@ func (s *session) restsLocked() bool {
 	return s.phase == phaseReady && s.turn == nil && s.detect == nil && !s.replacing
 }
 
-// goesOnLocked reports whether the session came with a cut reply that did not go on yet. No session.state goes out until then:
-// the first one ends that wait at the router (modes.md §5.2 item 5), which would send the next prompt in the reply's place.
-// s.mu is held.
-func (s *session) goesOnLocked() bool {
-	return !s.stateSent && s.grantCont != nil && s.grantCont.Needed
+// cutReplyWaits reports whether the cut reply that this lease came with is not dealt with yet: from the grant until a
+// state that deals with it was acked (stateSent).
+func (s *session) cutReplyWaits() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cutReplyWaitsLocked()
+}
+
+func (s *session) cutReplyWaitsLocked() bool {
+	return s.grantCont != nil && s.grantCont.Needed && !s.stateSent
+}
+
+// settleCutLocked notes that nothing is left to go on with, of the granted cut reply or of one whose agent crashed; s.mu
+// is held.
+func (s *session) settleCutLocked() {
+	s.crashCont = nil
+	if s.cutReplyWaitsLocked() {
+		s.cutDone = true
+		return
+	}
+	s.grantCont = nil
+}
+
+// agentGoesOnLocked tells the look for a reply that the agent goes on with by itself that there is one, or the look that comes
+// next; s.mu is held.
+func (s *session) agentGoesOnLocked() {
+	if s.detect == nil {
+		s.wentOn = s.wentOn || s.turn == nil
+		return
+	}
+	select {
+	case s.detect <- struct{}{}:
+	default:
+	}
 }
 
 // finish ends the session locally (after release or loss). A delivered prompt whose transcript copy is not at the router
@@ -276,6 +331,8 @@ func (s *session) startAgent(ctx context.Context) (*agentProc, error) {
 	s.mu.Lock()
 	picked := s.picked
 	s.mu.Unlock()
+	ts, err := s.e.d.Adapter.TurnState(ctx, s.id)
+	ended := err == nil && ts == contract.TurnIdle
 	ap, err := s.e.spawnAgent(ctx, s.id, s.cwdAbs, picked, h, s.onAgentExit)
 	if err != nil {
 		return nil, err
@@ -283,7 +340,7 @@ func (s *session) startAgent(ctx context.Context) (*agentProc, error) {
 	s.mu.Lock()
 	gone := s.phase == phaseDone || s.phase == phaseFenced || s.phase == phaseReleasing
 	if !gone {
-		s.agent = ap
+		s.agent, s.ended, s.wentOn = ap, ended, false
 	}
 	s.mu.Unlock()
 	if gone {
@@ -575,12 +632,7 @@ func (s *session) update(u contract.AcpSessionUpdate, modeKey string) {
 			snapChanged = true
 		}
 	case "agent_message_chunk", "agent_thought_chunk", "tool_call":
-		if s.detect != nil {
-			select {
-			case s.detect <- struct{}{}:
-			default:
-			}
-		}
+		s.agentGoesOnLocked()
 	}
 	if (h.SessionUpdate == "tool_call" || h.SessionUpdate == "tool_call_update") && s.turn != nil {
 		for _, l := range h.Locations {
@@ -589,7 +641,7 @@ func (s *session) update(u contract.AcpSessionUpdate, modeKey string) {
 			}
 		}
 	}
-	idle := s.turn == nil && s.phase == phaseReady && !s.goesOnLocked()
+	idle := s.turn == nil && s.phase == phaseReady // while a cut reply waits, sendState keeps it back
 	s.mu.Unlock()
 	s.e.d.Events.Ephemeral(s.id, epoch, []contract.EphemeralEvent{{TS: now.UnixMilli(), Update: u}})
 	if h.SessionUpdate == "current_mode_update" {
@@ -678,7 +730,9 @@ func (e *Engine) spaces() []contract.LocalSpace {
 
 // sendState sends session.state with the snapshot (last value wins), and once more when the agent's mode changed while it
 // was on its way: the router takes the mode from the record of a change (update) and from this message, whichever comes
-// last, so one that the record overtook would show the mode before until the reply ends.
+// last, so one that the record overtook would show the mode before until the reply ends. While a cut reply waits, nothing
+// goes out that does not deal with it (D-603): the agent says something after every resume, long before the reply goes on,
+// and what it said goes with the first state that does.
 func (s *session) sendState() {
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
@@ -689,6 +743,17 @@ func (s *session) sendState() {
 			return
 		}
 		msg := contract.SessionStateMsg{SessionID: s.id, Epoch: s.epoch, State: s.state}
+		if s.cutReplyWaitsLocked() {
+			switch {
+			case s.state != contract.HolderIdle && s.turn != nil && s.turn.begun:
+			case s.state == contract.HolderIdle && s.cutDone:
+				msg.CutReply = contract.CutReplyDone
+			default:
+				s.mu.Unlock()
+				return
+			}
+		}
+		dealt := s.owed == nil // else an older reply goes on, and the message comes after it
 		if s.turn != nil {
 			id := s.turn.id
 			msg.TurnID = &id
@@ -705,18 +770,39 @@ func (s *session) sendState() {
 			return
 		}
 		s.mu.Lock()
-		s.stateSent = true
+		if dealt {
+			s.stateSent = true
+		}
+		if s.cutDone {
+			s.grantCont = nil
+		}
 		again = s.modes.updates != changes
 		s.mu.Unlock()
 	}
 }
 
-// setState sets what sendState reports next. The idle of a turn that ended does not replace the state of a prompt that came
-// meanwhile and runs, nor the start of a reply that of a question which its agent asked already.
-func (s *session) setState(st contract.HolderState) {
+// rests ends a reply, or the look for one: the message that is still owed goes to the agent, else the session is idle and
+// goes back when it has a reason to (leavesLocked). The idle does not replace the state of a prompt that came meanwhile.
+func (s *session) rests() {
 	s.mu.Lock()
-	if st == contract.HolderIdle && s.turn == nil || st == contract.HolderRunning && len(s.inputs) == 0 {
-		s.state = st
+	s.detect, s.replacing = nil, false
+	owes := s.owed != nil
+	if !owes {
+		s.settleCutLocked()
+		if s.turn == nil {
+			s.state = contract.HolderIdle
+		}
 	}
+	leaves := s.leavesLocked()
 	s.mu.Unlock()
+	if owes && leaves == nil {
+		go s.sendAgain()
+		return
+	}
+	s.sendState()
+	if leaves != nil {
+		go s.release(*leaves, 0, false)
+		return
+	}
+	s.armIdle()
 }

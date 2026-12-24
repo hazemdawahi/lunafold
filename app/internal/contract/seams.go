@@ -144,11 +144,20 @@ type Syncer interface {
 	// first commits, the rest after them in the usual phase order (CR-7). A put blocked by another
 	// principal's lock becomes a conflict copy (outside .git) and is listed by PendingPaths.
 	Flush(ctx context.Context, ns string, first ...string) (seq int64, err error)
+	// FlushRest is the short second flush of a release, once the agent is gone (D-608): it commits what
+	// changed since the last Flush. Where a watcher runs it looks only at the paths that the watcher named,
+	// never at the whole folder. The seq is as Flush's.
+	FlushRest(ctx context.Context, ns string) (seq int64, err error)
 	// PendingPaths are the namespace-relative paths whose latest local change is not committed at
-	// that path: still pending (a lock-blocked .git put, a refused path) or committed as a conflict
-	// copy by the latest Flush. Sorted; a path leaves the list once it is committed at its path.
+	// that path: still pending (a lock-blocked .git put, a refused path), committed as a conflict
+	// copy by the latest Flush, or never sent (UnsentPaths). Sorted; a path leaves the list once it is
+	// committed at its path. No ignored, never-synced or temporary names.
 	// Feeds continuation.pendingPaths (handoff.md §2.1, §11 rule 8).
 	PendingPaths(ns string) []string
+	// UnsentPaths are those of PendingPaths whose latest bytes are nowhere but here: a file that changed
+	// while it was read, one that left its round, one that the watcher named since. Any of them makes a
+	// release's spaceComplete false (handoff.md §2.1 R4). Sorted.
+	UnsentPaths(ns string) []string
 	// Unsent are the files of ns on this disk that the router does not have, or not in this version, as of the last look
 	// and less what was committed since: what is lost when the disk goes away now (power.md §11.3). What the owner left
 	// out of the sync is not on the list. whole is false when the last Flush did not get as far as to look at everything.

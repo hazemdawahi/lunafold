@@ -20,7 +20,7 @@ type fileRec struct {
 	ContentID  string `json:"cid"` // logical content id of that version
 	LocalSize  int64  `json:"ls"`  // below 0: config_joined.go
 	LocalMtime int64  `json:"lm"`  // ns
-	// LocalCtime is set for a laptop's config file: when the disk last changed it (configDeletes).
+	// LocalCtime is when the disk last changed the file, where that is known (lost).
 	LocalCtime int64 `json:"lc,omitempty"` // ns
 	// Checked: on the laptop, the config filters (state.md §13.5) passed for LocalSize and LocalMtime,
 	// so an unchanged file is not read again for them.
@@ -63,9 +63,11 @@ type sessRec struct {
 	// Branched is the mirror content id last sent to a conflict branch or materialized from the
 	// store: that content is not checked or branched again.
 	Branched string `json:"br,omitempty"`
-	// diverges is the mirror content id found to hold lines that the store lacks: until those are in a conflict
-	// branch, a try reads no stored lines again.
-	diverges string
+	// compared names the mirror content and the stored one that likeness is about (compare).
+	compared string
+	likeness likeness
+	// whole is the stored content that this process saw here to its last line (mayGoUp).
+	whole string
 	// Fenced marks a stale_epoch refusal at FencedEpoch: no uploads under that epoch again.
 	Fenced      bool  `json:"f,omitempty"`
 	FencedEpoch int64 `json:"fe,omitempty"`
@@ -103,6 +105,8 @@ type persisted struct {
 	ConfigDir    string `json:"configDir,omitempty"`
 	ConfigVolume string `json:"configVolume,omitempty"`
 	Since        int64  `json:"since,omitempty"`
+	// Homes are the folders that the records of the shared files were made in, by path, with their identities (forgetReplaced).
+	Homes map[string]string `json:"homes,omitempty"`
 	// LostTo is the laptop from before D-390 that last deleted a setup file this one has, NextResend when
 	// such files are sent again (ms).
 	LostTo     string `json:"lostTo,omitempty"`
@@ -166,6 +170,7 @@ func trace(op, path string) {
 }
 
 func (s *Sync) save() error {
+	s.noteSyncs()
 	data, err := json.Marshal(s.st)
 	if err != nil {
 		return contract.Errorf(contract.CodeInternal, "agent state: %v", err)

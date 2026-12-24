@@ -775,6 +775,7 @@ func TestACrashKeepsThePick(t *testing.T) {
 	h, _, p = newPickHarness(t, contract.OwnerYesModes)
 	h.ready(sidA, 2)
 	h.mustPrompt(sidA, 2, "prm_1", "wait")
+	h.adapter.midReply(t, sidA, "wait")
 	h.pickLater(sidA, 2, autoMode)
 	h.proc(0).Exit(contract.NewError(contract.CodeAgentCrashed, "exit status 1"))
 	h.wantCalls(p, "0:resume ", "0:prompt wait", "1:resume "+autoMode, "1:mode "+autoMode)
@@ -789,6 +790,7 @@ func TestWhatComesDuringACrashRestartKeepsTheReply(t *testing.T) {
 		h, _, p := newPickHarness(t, contract.OwnerYesModes)
 		h.ready(sidA, 2)
 		h.mustPrompt(sidA, 2, "prm_1", "wait")
+		h.adapter.midReply(t, sidA, "wait")
 		hold := p.holdBack("session/resume")
 		h.proc(0).Exit(contract.NewError(contract.CodeAgentCrashed, "exit status 1"))
 		h.waitHeld(p, "session/resume") // of the new agent, which was opened for no pick

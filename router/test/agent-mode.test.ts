@@ -8,7 +8,7 @@ import { FakeMachineProvider } from "../../contracts/ts/src/machine-provider.ts"
 import { sha256Hex } from "../src/lib/crypto.ts";
 import { setProviderFactory } from "../src/control/provider.ts";
 import { droppedEphemeral } from "../src/control/sessions/device.ts";
-import { bootstrap, call, device, fails, key, ok, sleep, stepUp, viewer, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
+import { bootstrap, call, copyOf, device, fails, key, ok, registers, sleep, stepUp, viewer, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
 
 let dep: Deployment;
 let web: Web;
@@ -43,7 +43,7 @@ const prompt = (sid: string, text: string): Promise<Json> => ok(call("POST", `/v
 
 /** A laptop that holds `sid` over ACP and reported idle; returns the lease epoch. */
 async function hold(peer: Peer, sid: string, kind: "acp" | "tui" = "acp"): Promise<number> {
-  expect((await peer.request({ type: "session.register", session: registration(sid, kind) })).type).toBe("ack");
+  expect((await registers(peer, registration(sid, kind))).type).toBe("ack");
   const granted = await peer.request({ type: "lease.request", sessionId: sid, kind, reason: kind === "acp" ? "local_new" : "tui_started" });
   expect(granted.type).toBe("ack");
   const epoch = granted.result.lease.epoch as number;
@@ -271,7 +271,7 @@ describe("changing the agent mode of a running session (files-api.md §10.9)", (
     expect(two.epoch).toBeGreaterThan(one.epoch);
     peer.send({ type: "ack", replyTo: two.delivery.id });
     const started = await event("turn:t-mode", "turn.started", { turnId: "t-mode", promptId: two.delivery.prompt.promptId, source: "viewer", prompt: [{ type: "text", text: "the prompt that runs in plan mode" }] });
-    await peer.request({ type: "session.events", sessionId: sid, epoch: two.epoch, events: [started] });
+    await peer.request({ type: "session.events", sessionId: sid, epoch: two.epoch, events: [started, await event("msg:t-mode:0", "acp.update", copyOf(two.delivery.prompt.promptId))] });
     const ended = await event("turn:t-mode:end", "turn.ended", { turnId: "t-mode", stopReason: "end_turn", error: null });
     await peer.request({ type: "session.events", sessionId: sid, epoch: two.epoch, events: [ended] });
 
@@ -315,7 +315,7 @@ describe("a wish the agent's own mode change overtakes (files-api.md §10.9)", (
     const delivery = await peer.next("session.prompt");
     peer.send({ type: "ack", replyTo: delivery.id });
     const started = await event("turn:t-own", "turn.started", { turnId: "t-own", promptId: delivery.prompt.promptId, source: "viewer", prompt: delivery.prompt.content });
-    await peer.request({ type: "session.events", sessionId: sid, epoch, events: [started] });
+    await peer.request({ type: "session.events", sessionId: sid, epoch, events: [started, await event("msg:t-own:0", "acp.update", copyOf(delivery.prompt.promptId))] });
     await peer.request({ type: "session.state", sessionId: sid, epoch, state: "running" });
     await pick("plan");
     const picked = await session(sid);

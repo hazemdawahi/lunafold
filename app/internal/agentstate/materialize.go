@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
 // Materialization (state.md §13.3, §15.4): stored session state is written to this device with a
@@ -53,6 +54,9 @@ func openErr(sid string, pids []int) error {
 		map[string]any{"sessionId": sid, "pids": pids, "pausedReason": string(contract.PausedOpenInStaleTerminal)})
 }
 
+// errAhead refuses to replace a transcript that has lines nobody looked at yet: the next look takes them.
+var errAhead = contract.NewError(contract.CodeInvalidState, "agent state: the transcript here has new lines")
+
 // materializeSession writes the stored state of sid here.
 func (s *Sync) materializeSession(ctx context.Context, sid string) error {
 	if open, pids := s.openLocally(sid); open {
@@ -91,10 +95,24 @@ func (s *Sync) materializeSession(ctx context.Context, sid string) error {
 	if !ok {
 		return contract.Errorf(contract.CodeInvalidState, "session %s: no transcript path for cwd %q", sid, cwd)
 	}
+	// The download took its time: a terminal can have the session open again, or have written its last lines and closed.
+	if open, pids := s.openLocally(sid); open {
+		return openErr(sid, pids)
+	}
+	if s.localAhead(sid) {
+		return errAhead
+	}
+	r := s.session(sid)
+	if r.Transcript.LocalPath != "" {
+		if data, err := s.devReadFile(r.Transcript.LocalPath); err == nil {
+			if err := s.keepCut(ctx, sid, data); err != nil {
+				return err
+			}
+		}
+	}
 	if err := s.displaceCopies(sid, target); err != nil {
 		return err
 	}
-	r := s.session(sid)
 	if err := s.writeTranscript(sid, target, device); err != nil {
 		return materializeErr(target, err)
 	}
@@ -103,7 +121,7 @@ func (s *Sync) materializeSession(ctx context.Context, sid string) error {
 	}
 	t := &r.Transcript
 	t.LocalPath, t.LocalSize, t.LocalTailHash = target, int64(len(device)), bytesTailHash(device)
-	t.RemoteVersion, t.RemoteCID = te.Version, te.ContentID
+	t.RemoteVersion, t.RemoteCID, r.whole = te.Version, te.ContentID, te.ContentID
 	r.Branched = contract.ContentID(t.Chunks)
 	r.Cwd = cwd
 	prefix := "sessions/" + sid + "/"
@@ -229,7 +247,7 @@ func (s *Sync) materializeFile(ctx context.Context, e contract.Entry, dp string)
 		return materializeErr(dp, err)
 	}
 	s.st.Files[e.Path] = &fileRec{DevicePath: dp, Version: e.Version, ContentID: e.ContentID, LocalSize: info.Size(),
-		LocalMtime: info.ModTime().UnixNano()}
+		LocalMtime: info.ModTime().UnixNano(), LocalCtime: lfsync.Ctime(info)}
 	return nil
 }
 
@@ -280,10 +298,8 @@ func (s *Sync) materializeRecent(ctx context.Context, unsaved map[string]bool) e
 		if _, held := s.leases.Held(sid); held || unsaved[sid] || !s.sessionNeedsMaterialize(sid) {
 			continue
 		}
-		if r := s.st.Sessions[sid]; r != nil && r.Transcript.LocalPath != "" && !r.Fenced {
-			if _, writer := s.writerEpoch(sid); writer && s.localAhead(sid) {
-				continue // this device's local lines are uploaded first
-			}
+		if s.localAhead(sid) {
+			continue // the next pass takes these lines first
 		}
 		if open, _ := s.openLocally(sid); open {
 			pending++
@@ -303,7 +319,11 @@ func (s *Sync) materializeRecent(ctx context.Context, unsaved map[string]bool) e
 // localAhead: the local transcript has lines this device would take and has not mirrored yet. An open
 // compaction does not count (takeable): cut off by a move, it never ends.
 func (s *Sync) localAhead(sid string) bool {
-	t := s.session(sid).Transcript
+	r := s.st.Sessions[sid]
+	if r == nil || r.Transcript.LocalPath == "" {
+		return false
+	}
+	t := r.Transcript
 	info, err := s.devLstat(t.LocalPath)
 	if err != nil {
 		return false

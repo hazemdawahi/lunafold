@@ -243,7 +243,7 @@ points of the object for 30 days. Deleting the Worker deletes this storage with 
 
 | Field | Type | Req | Notes |
 |---|---|---|---|
-| `idempotencyKey` | string | yes | 16–128 chars `[A-Za-z0-9_-]`; a ULID per logical commit; reused verbatim on retries |
+| `idempotencyKey` | string | yes | 16–128 chars `[A-Za-z0-9_-]`; a ULID per logical commit, its time by the router's clock (the offset of the latest `welcome`), in the space and the agent namespaces alike (D-602); reused verbatim on retries |
 | `changes` | [Change] | yes | 1..`commitMaxChanges`; each path appears in at most one change (as `path`, `from` or `to`), and recursive subtrees do not overlap other changes → `422 invalid_request`. A recursive subtree is that of a `delete` with `recursive: true`, of a `move`'s `from` and `to` and of a `copy`'s `to`; a `delete` without `recursive` covers only its own path (D-328) |
 | `epochs` | {sessionId: integer} | conditional | required when any change touches `sessions/<sid>/…` in an agent namespace (§13.4) |
 | `options` | CommitOptions | no | |
@@ -368,6 +368,32 @@ there as the device knew it, and `seenSeq` the device's feed position, as in a f
 A WebDAV `MOVE` in parts (webdav.md §7.2) has `movedFrom` on the `mkdir` of the new folder. The router uses it for the
 ids of projects and for nothing else (§17.2). It is no part of the entry, the log or the feed, whose `movedFrom` (§6) is
 that of a `move`. A router from before this rule ignores it.
+
+**Files that change while they are sent** (devices, D-608). A round never fails because of them, and they hold back no
+other file.
+
+- A file of up to `blobBatchItemMaxBytes` whose bytes are no longer the ones that were hashed is read once more, whole,
+  right before its request. That reading goes up: its hash, size and time are those of the commit and of the device's
+  record, so the next scan sees every later change. The bytes that go up are the bytes that were looked at for secrets
+  (§10.3).
+- A larger file that changed and one that is gone leave the round. So do a file of git other than an object, a change
+  that is committed alone, and a file that a save has just emptied: half of any of these can do harm elsewhere. The rest
+  goes up now, and what left comes in a later round. Bytes that broke on the way (the router's `digest_mismatch`, for a
+  file that did not change) are sent again, `blobSendTries` times in a round.
+- Files that never stand still for `fileSyncDebounceMs` start a round after ten times that. In such a round a file that
+  went up less than `busyFileSyncMs` ago waits for a later one. Not in a flush, never a file that changed for the first
+  time in that time, never a file of git or one that says what may sync or what an agent may do (§10.1, §10.4), and no
+  longer once the writing stops for `fileSyncDebounceMs`.
+- A round that looks at a few paths only keeps what waits elsewhere.
+- While a file waits, the space's status is not `idle`, and a release names it (`Syncer.UnsentPaths`, handoff.md §2.1).
+  So it does with a file that grew over `maxFileBytes`, and with the files of a folder whose lease is lost (§8.2). A
+  file that this user may not read waits for nothing and has no name.
+- **The second flush of a release** (`Syncer.FlushRest`) looks only at what the watcher named, at what waits, and at what
+  went up since the folder opened, or in the last `busyFileSyncMs` when that was more than `commitMaxChanges` files:
+  macOS names a file that a program holds open only when it closes it. It looks at the whole folder when the watcher
+  lost events, or when it does not tell of a file made at that moment within `watcherCatchUpMs`.
+- A downloaded file counts as applied only when the device has seen it at its place after the rename. When its folder
+  went away in between, the download is tried again.
 
 ### 4.2 Evaluation (router)
 
@@ -1264,7 +1290,19 @@ them.
 
 Claude Code's retention sweep (`cleanupPeriodDays`) and `claude purge` deletions are **local evictions**: never committed,
 never counted by the mass-delete guard. A machine that lost its trees infers neither a delete nor an eviction from
-the files it misses (§13.6).
+the files it misses (§13.6). Nor does a laptop whose config dir was wiped, replaced or cannot be read, for the shared
+class as for the config class (§13.7).
+
+**Memory goes with its folder** (laptops, D-601). A memory file belongs to the project's folder in `<cfg>/projects/`, one
+of `agent-memory/**` to that folder. The device records the folder's identity (§9) beside the file.
+
+- The owner deleted a file when it has been gone for `configDeleteWaitMs` from the folder of its record, and that folder
+  can be read.
+- While the config dir is away, nothing happens. While a folder cannot be read, nothing in it is gone.
+- When the folder itself went, the stored files come back after `configDeleteWaitMs`.
+- When another folder stands in its place, the records of the old one count no more: what is stored comes back there, and
+  a file that differs from its stored one stays beside it as a conflict copy (§8).
+- A file that only the disk lost (§9, D-712) comes back.
 
 ### 13.2 Logical layout (Claude; `<cfg>` = Claude config dir, `<tmp>` = Claude temp root, `<enc>` = §15)
 
@@ -1333,13 +1371,16 @@ without files beside its transcript:
   in this order: transcript, `tool-results/`, `file-history/`, `mcp-tasks/`. **lazy set** (`full`): the rest of the
   session rows above, uploaded after the resume set when idle, with a size warning (`device.status` warning
   `session_large`, details `{sessionId, bytes}`) when above `sessionLazyWarnBytes`.
+- `stateSync` is the device's word. Whether a conversation can go to another device is what the router's index says
+  (modes.md §4, D-605).
 - Older sessions are registered as `metadata`; their state is uploaded on demand (`session.upload_request`, only while the
   laptop is online; files-api.md §10.5). For a session that needs the machine the router sends the request before any
   machine grant and grants only after the laptop re-registers it (modes.md §4), so the upload is never fenced.
 - Materializing on a device: sessions with activity within `sessionRecentDays` (or pinned) are materialized when no
   other device holds their lease and before this device takes a lease (up to `resumeFrom`). Files are written via a temp
   file + rename, mode 0600 (dirs 0700), only while no local Claude process has the session open (`<cfg>/sessions/*.json`
-  lists it with a live pid; on a machine only a registry file written after the runner's adapter was built counts,
+  lists it with a live pid (an old terminal's copy is replaced once that terminal has closed); on a machine only a
+  registry file written after the runner's adapter was built counts,
   D-141: one modified more than 2 s before that time is ignored, the 2 s allowing for file systems that round
   modification times down); exactly one `<sid>.jsonl` may exist under `<cfg>/projects/` (another copy is moved to
   `~/.lunafold/state/displaced/<sid>-<UTC YYYYMMDDTHHMMSSZ>-<project dir>.jsonl`). Lazy files of a session this device
@@ -1362,6 +1403,34 @@ yet. The device then:
    reduced as in §8), and
 2. re-materializes the canonical session state from storage once no local process has the session open, and not before
    the commit of step 1: while the router has no room (files-api.md §3.3), the local copy stays as it is.
+
+**One rule for every write of a conversation** (D-600). The lease says who may write, not whose copy is the newer one: a
+terminal that stayed open while another machine went on has an old copy, and its device can be the last holder. So
+before a device sends anything of a session, as holder, as last holder, in a release's flush, for an upload request, at
+its first upload or while it prepares a lease, it compares its transcript with the stored one. Its copy may be sent when
+
+1. nothing is stored;
+2. the stored text is the beginning of the copy, or all of it, with the tokens as this version writes them (§15.2); or
+3. the agent here rewrote the conversation (§15.4) and nobody else wrote since: the stored version is the one that this
+   device last synced, or a commit of its own since the index that its state was built on. While a device prepares a
+   lease this counts only when the lease follows one of its own.
+
+In case 3 the copy also needs lines of its own, unless this run of the program had the stored text whole on its disk. A
+copy that is only the beginning of the stored text is one whose end the disk lost, in a power cut or with an older copy
+of the disk. An empty file never replaces a conversation. When the stored text has words that a rewritten copy lacks and
+this run never saw them here, they go to a conflict branch before the copy goes up.
+
+The commit's `base` is the version that was compared, `{absent: true}` in case 1, never "what is stored now". After a
+`409 conflict` the device pulls and compares again.
+
+In every other case the copy is **put aside**: nothing of the session goes up, no `tool-results/`, `file-history/` or lazy
+file either, and no event of it is sent or retracted. The lines that only this copy has go to a conflict branch (step 1
+above), once for the same content, and the stored conversation takes the copy's place once no process has the session
+open and no lease is held here, or while the device prepares one. Right before it replaces the file the device looks
+once more: while the session is open again, or the file has lines that nobody looked at yet, a later pass does it. A
+release's flush answers with the stored entry then, so that the next holder waits for the right version. Lines
+that nobody said make no branch and no warning: only lines in which the adapter's tailer finds a prompt, text or a
+thought of the agent, or a tool call count (agents.md §3.3). An agent writes others by itself when it opens or closes.
 
 A device commits a session file only when its local copy differs from the copy it last synced. A local copy equal to
 that copy while the stored version has moved on (another holder continued the session) has nothing to upload: the
@@ -1452,7 +1521,15 @@ The single files (`config/CLAUDE.md`, `config/settings.json`, `config/claude.jso
      running: it returns, and a pass that still needs the lock stops and saves its records as soon as it has it. It
      also saves its records at least every 5 s while it runs, so a killed runner loses at most that much, and
      adoption repairs the rest.
-  6. The shared class and a session's files keep the lock (their conflict rules need a stable view); they fetch in
+  6. Nothing waits for a program or for a router that fails while it holds the lock (D-602). The calls that list the
+     owner's npm tools (agents.md §5) run without it, `toolListTimeoutMs` each at most; when one fails, the last list
+     stays and the next try comes after `fullRescanIntervalS`. A call that fails with an error that may pass is tried
+     again for `syncCallGiveUpMs` at most, never when the router asks for a longer wait. Then the whole pass ends, since
+     its next call would only wait again; an `internal` ends it only when the pass is that old already. The status names
+     the error (`lastError`). `Apply`, a release's flush and the others that need the lock wait for it no longer than
+     their caller does, and a flush that waits ends the running pass at its next step. `Registrations` takes no lock: the
+     router hears of the sessions while a pass is stuck.
+  7. The shared class and a session's files keep the lock (their conflict rules need a stable view); they fetch in
      groups, so they are short.
 - **The laptop's upload.** The laptop uploads the blobs of its config class without the lock, then commits under it;
   the same one-at-a-time rule keeps a second pass from uploading the same set. A release flush
@@ -1493,12 +1570,12 @@ receives the class: what another laptop stored is not written to this one's disk
   was on this disk, and the file has been gone for `configDeleteWaitMs` from a config dir that can be read. A new
   laptop, a reinstalled one, one that joined again and one that lost its state have no record, so they delete nothing. A
   file or folder that cannot be looked at is not gone.
-  - **A wiped config dir deletes nothing.** `<cfg>` was wiped when it is missing, when it is another folder than the
-    one the records were made in (its identity, §9; a state that names none counts as another folder), or when no file
-    in it has the size and modification time of its record (`claude.json` does not count: it can outlive a removal of
-    `<cfg>/*`). What is gone with it counts as evicted: it is not deleted from storage, also not after Claude has
-    filled the folder again. The wait is there because removing a big folder takes a while, and a pass can see the
-    middle of it. A single file that is gone counts as evicted too when the disk lost it (§9, D-712).
+  - **A wiped config dir deletes nothing,** and no memory either (§13.1). `<cfg>` was wiped when it is missing, when it
+    is another folder than the one the records were made in (its identity, §9; a state that names none counts as another
+    folder), or when no file in it has the size and modification time of its record (`claude.json` does not count: it
+    can outlive a removal of `<cfg>/*`). What is gone with it counts as evicted: it is not deleted from storage, also
+    not after Claude has filled the folder again. The wait is there because removing a big folder takes a while, and a
+    pass can see the middle of it. A single file that is gone counts as evicted too when the disk lost it (§9, D-712).
   - **Files that Claude makes again** by itself, `config/settings.json`, `config/claude.json` and the two plugin lists,
     are never deleted: a machine would lose with them what Claude keeps in its own copy. A `settings.json` or
     `claude.json` without any value in it (only empty objects and lists) counts as missing, unless the file is as its
@@ -1824,9 +1901,11 @@ detector matches it or it is at least 16 bytes.
 - Per tracked JSONL file the device keeps a checkpoint `{localSize, tailHash (SHA-256 of the last min(65536, localSize)
   bytes before localSize), logicalSize, remoteVersion}`.
 - **Append** (size grew and the tail hash still matches): transform only the new complete lines, append them to the
-  logical file, re-chunk from the last chunk boundary, commit with `base: {version: remoteVersion}`.
+  logical file, re-chunk from the last chunk boundary, commit with `base: {version: remoteVersion}`: the version that this
+  copy grew out of, never the one that is stored at that moment (§13.4, D-600).
 - **Rewrite** (size shrank, or the tail hash differs: tail truncation after a streaming error, set-aside replacement,
-  local GC): re-transform the whole file and commit it as a new version (unchanged chunks dedupe). The tailer then
+  local GC): re-transform the whole file and commit it as a new version (unchanged chunks dedupe), where §13.4 lets it go
+  up. The tailer then
   recomputes the file's event keys, compares them with the keys it emitted (`GET /v1/sessions/{id}/event-keys`,
   files-api.md §10.4) and emits one `retract` event for keys that disappeared (stream.md §8.5).
 - **Materialize** (download): detokenize; if the local file equals the previously materialized content (size + tail
@@ -1837,12 +1916,12 @@ detector matches it or it is at least 16 bytes.
   an `assistant` record follows it (an `assistant` record means that the agent went on, whatever the summary looks
   like). An agent that starts from an open one can lose its whole context. So a device takes a transcript only up to an
   open compaction, whatever asks for it: the background pass, an upload request, a grant, a release or a conflict branch
-  (§13.4). It neither stores the rest nor sends its events, and the pass after the summary takes all of it. A
-  release's flush waits up to 5 s for that (handoff.md §2.1 R4). No agent starts from an open one either. Before an
-  agent starts from this device's own copy, because the device takes the session back or because the last agent ended
-  under the same lease, the device cuts the copy at an open compaction, never while a process has the session open
-  (§13.3). A stored transcript that a device from before D-409 left open is put in place only up to it, and the holder's
-  next upload replaces it.
+  (§13.4). It neither stores the rest nor sends its events, and the pass after the summary takes all of it. A release's
+  flush waits up to 5 s for that (handoff.md §2.1 R4). No agent starts from an open one either. Before an agent starts
+  from this device's own copy, because the device takes the session back or because the last agent ended under the same
+  lease, the device cuts the copy at an open compaction, never while a process has the session open (§13.3). When
+  somebody said something behind that compaction, the copy goes to a conflict branch first (D-600). A stored transcript
+  that a device from before D-409 left open is put in place only up to it, and the holder's next upload replaces it.
 - Runners never set `CLAUDE_CODE_TRANSCRIPT_LOCAL_GC`.
 
 ## 16. Project-directory name encoding (`enc`)

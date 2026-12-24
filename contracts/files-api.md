@@ -172,7 +172,7 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 | `start_key_unavailable` | 409 | no | the router cannot seal a start key: `LUNAFOLD_START_KEY_SECRET` is not set (power.md §8.2) | none |
 | `laptop_not_present` | 409 | yes | a pick of a laptop (`bring-back`, `run-on`, a new session's `deviceId`) needs it present | — |
 | `machine_unavailable` | 409 | yes | a pick of the machine (`run-on`, a new session's `deviceId`) that it cannot take now; nothing changed | `{deviceId, reason: PausedReason}` |
-| `state_unavailable` | 409 | yes | session state only on an offline laptop, or on another laptop than the picked one (modes.md §4.1) | `{deviceId}` (that laptop) |
+| `state_unavailable` | 409 | yes | the conversation is not stored: it is only on an offline device, or on another one than the picked one (modes.md §4) | `{deviceId}` (that laptop) |
 | `machine_not_configured` | 409 | no | no provider set up | — |
 | `machine_always_on` | 409 | no | own machine: start/stop not applicable | — |
 | `machine_busy` | 409 | yes | resize/stop without `force` while turns run; idle-exit refused | `{sessions: [sessionId]}` |

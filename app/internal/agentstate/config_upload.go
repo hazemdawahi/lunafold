@@ -27,12 +27,10 @@ const setupMessage = "setup"
 var pluginLists = map[string]string{"cache": "config/plugins/installed_plugins.json",
 	"marketplaces": "config/plugins/known_marketplaces.json"}
 
-// noteID keeps this device's id of the current welcome.
+// noteID keeps this device's id of the last welcome.
 func (s *Sync) noteID() {
-	if s.deps.Router != nil {
-		if w, ok := s.deps.Router.Welcome(); ok {
-			s.id = w.DeviceID
-		}
+	if id := s.lastWelcome().DeviceID; id != "" {
+		s.id = id
 	}
 }
 
@@ -217,7 +215,7 @@ func (s *Sync) configDeletes(listed, skipped map[string]bool) []put {
 	if err == nil {
 		s.st.ConfigDir, s.st.ConfigVolume, _ = strings.Cut(dir, " ")
 	}
-	del, gone, now := map[string]bool{}, map[string]time.Time{}, s.clock.Now()
+	del := map[string]bool{}
 	var folded map[string]bool // the listed paths in lower case
 	for lp, rec := range s.st.Files {
 		if !configPath(lp) || rec.DevicePath == "" || s.joins(lp) {
@@ -230,6 +228,7 @@ func (s *Sync) configDeletes(listed, skipped map[string]bool) []put {
 			continue
 		}
 		if listed[lp] || tokenizedPath(lp) {
+			delete(s.cfgGone, lp)
 			continue // there, or a file that Claude makes again by itself
 		}
 		if folded == nil {
@@ -240,17 +239,14 @@ func (s *Sync) configDeletes(listed, skipped map[string]bool) []put {
 		}
 		// a disk that folds names finds a file whose name only changed case under the old name too
 		if !folded[strings.ToLower(lp)] && !s.gone(lp) {
+			delete(s.cfgGone, lp)
 			continue
 		}
-		since, known := s.cfgGone[lp]
-		if !known {
-			since = now
-		}
-		if gone[lp] = since; now.Sub(since) < s.deleteWait {
-			continue // a config dir that is being removed is gone by then
-		}
-		if s.lost(lp, rec) {
+		deleted, lost := s.deletedHere(lp, rec)
+		if lost {
 			rec.DevicePath = ""
+		}
+		if !deleted {
 			continue
 		}
 		if e, stored := s.remote[lp]; stored && s.ownConfig(e) && s.whole(lp, listed) {
@@ -259,7 +255,6 @@ func (s *Sync) configDeletes(listed, skipped map[string]bool) []put {
 			delete(s.st.Files, lp) // deleted by another laptop, or its version is stored now
 		}
 	}
-	s.cfgGone = gone
 	for lp, e := range s.remote {
 		if listed[lp] || !configPath(lp) || !isContent(e) || e.DeviceID != s.id && !s.ownConfig(e) {
 			continue
@@ -274,6 +269,23 @@ func (s *Sync) configDeletes(listed, skipped map[string]bool) []put {
 			done: func(*contract.Entry) { delete(s.st.Files, lp); delete(s.st.Redact, lp); delete(s.remote, lp) }})
 	}
 	return out
+}
+
+// deletedHere says of a file that is gone from this disk, in the folder that its record rec is about, whether the owner
+// deleted it: it has been gone for deleteWait (a config dir that is being removed is gone by then), and it is not one
+// that the disk forgot (lost). The memory and the setup have this one rule.
+func (s *Sync) deletedHere(lp string, rec *fileRec) (deleted, lost bool) {
+	now := s.clock.Now()
+	since, known := s.cfgGone[lp]
+	if !known {
+		since = now
+		s.cfgGone[lp] = now
+	}
+	if now.Sub(since) < s.deleteWait {
+		return false, false
+	}
+	lost = s.lost(lp, rec)
+	return !lost, lost
 }
 
 // whole reports whether the stored file lp may go without breaking what is left: every stored file of its skill is this
@@ -296,9 +308,13 @@ func (s *Sync) whole(lp string, listed map[string]bool) bool {
 	return true
 }
 
-// configDir is the identity of the config dir; one that is missing is fs.ErrNotExist, and is not made.
+// configDir is the identity of the config dir.
 func (s *Sync) configDir() (string, error) {
-	dir := filepath.Dir(s.placeShared("config/CLAUDE.md"))
+	return s.identity(filepath.Dir(s.placeShared("config/CLAUDE.md")))
+}
+
+// identity names the folder dir itself (state.md §9); one that is missing is fs.ErrNotExist, and is not made.
+func (s *Sync) identity(dir string) (string, error) {
 	if _, err := os.Stat(dir); err != nil {
 		return "", err
 	}
@@ -315,7 +331,7 @@ func (s *Sync) sameConfigDir(dir string) bool {
 	return lfsync.SameTree(s.st.ConfigDir+" "+s.st.ConfigVolume, dir, s.statePath())
 }
 
-// gone reports whether the file of the config path lp is not on this disk: nothing is there, or a folder. A path that
+// gone reports whether the file of the config or memory path lp is not on this disk: nothing is there, or a folder. A path that
 // cannot be looked at is not gone, and one behind a link raises no warning: nothing is skipped here.
 func (s *Sync) gone(lp string) bool {
 	var info fs.FileInfo
@@ -326,7 +342,7 @@ func (s *Sync) gone(lp string) bool {
 	return errors.Is(err, fs.ErrNotExist) || err == nil && info.IsDir()
 }
 
-// lost reports whether the disk forgot the file of the config path lp, recorded as rec, and nobody deleted it: the power was cut
+// lost reports whether the disk forgot the file of the config or memory path lp, recorded as rec, and nobody deleted it: the power was cut
 // right after it was made, or an older copy of the disk is there (state.md §9, D-712).
 func (s *Sync) lost(lp string, rec *fileRec) (lost bool) {
 	_ = s.inRoots(s.devRoots(), s.placeShared(lp), func(d *lfsync.ConfinedDir, rel string) error {

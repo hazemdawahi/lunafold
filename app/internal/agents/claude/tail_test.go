@@ -200,6 +200,41 @@ func TestTailShowsWhatTheTerminalAsks(t *testing.T) {
 	}
 }
 
+// What the agent notes by itself says nothing, so an older copy that has nothing else is no news. What somebody typed,
+// what the agent answered and a message that still waits do, and so does a command whose output isn't there.
+func TestWhatLinesSay(t *testing.T) {
+	queue := func(operation, content string) string {
+		return line(t, map[string]any{"type": "queue-operation", "operation": operation, "sessionId": testSID, "timestamp": ts(1), "content": content})
+	}
+	user := func(text string) string { return userPrompt(t, "u1", "/w", text, 1) }
+	for name, c := range map[string]struct {
+		lines string
+		said  bool
+	}{
+		"nothing":                           {"", false},
+		"a title and a snapshot of files":   {line(t, map[string]any{"type": "ai-title", "aiTitle": "x"}) + line(t, map[string]any{"type": "file-history-snapshot"}), false},
+		"a prompt":                          {user("go on"), true},
+		"an answer":                         {assistant(t, "a1", "msg_1", 1, "end_turn", textBlk("ok")), true},
+		"a tool call":                       {assistant(t, "a1", "msg_1", 1, "tool_use", toolUse("t1", "Bash", map[string]any{"command": "ls"})), true},
+		"a tool's result":                   {toolResult(t, "u2", "t1", "ok", 1), true},
+		"the notice of a stop":              {user("[Request interrupted by user]"), false},
+		"a note of the agent":               {line(t, map[string]any{"type": "user", "uuid": "m", "isMeta": true, "timestamp": ts(0), "message": map[string]any{"role": "user", "content": "note"}}), false},
+		"a summary":                         {line(t, map[string]any{"type": "user", "uuid": "m", "isCompactSummary": true, "timestamp": ts(0), "message": map[string]any{"role": "user", "content": "so far"}}), false},
+		"a side agent's words":              {line(t, map[string]any{"type": "user", "uuid": "m", "isSidechain": true, "timestamp": ts(0), "message": map[string]any{"role": "user", "content": "look"}}), false},
+		"/exit and its output":              {user("<command-name>/exit</command-name>") + user("<local-command-stdout>Bye</local-command-stdout>"), false},
+		"a command that the agent runs":     {user("<command-name>/review</command-name>"), true},
+		"a message that waits":              {queue("enqueue", "and test it"), true},
+		"a message that was taken":          {queue("enqueue", "and test it") + queue("dequeue", ""), false},
+		"one was taken, the next one waits": {queue("enqueue", "one") + queue("enqueue", "two") + queue("dequeue", ""), true},
+		"a notice that the agent put there": {queue("enqueue", "<task-notification>done</task-notification>"), false},
+		"a line that is cut in the middle":  {`{"type":"user","message":{"role":"us`, false},
+	} {
+		if got := new(Adapter).Said([]byte(c.lines)); got != c.said {
+			t.Errorf("%s: said %v", name, got)
+		}
+	}
+}
+
 func TestTailHashShortRead(t *testing.T) {
 	if _, err := TailHash(bytes.NewReader([]byte("abc")), 10); err == nil {
 		t.Fatal("short read accepted")

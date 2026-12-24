@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
 // Sync is the AgentStateSync of state.md §13 for one agent namespace (agt_<kind>).
@@ -54,9 +56,9 @@ type Sync struct {
 	// skippedRefused: the router refused config/skipped.json (one from before D-139); the laptop
 	// does not send it again in this process.
 	skippedRefused bool
-	// The laptop's config class (state.md §13.7): id is this device's id in the last welcome, cfgStays
-	// how many files this pass found to stay here, cfgHeld whether it found one as its record has it,
-	// cfgGone since when each missing file is gone (it is deleted after deleteWait), noRules since when each
+	// id is this device's id in the last welcome, also one before a restart. The laptop's config class (state.md §13.7): cfgStays
+	// says how many files this pass found to stay here, cfgHeld whether it found one as its record has it,
+	// cfgGone since when each missing file is gone, one of the memory too (it is deleted after deleteWait), noRules since when each
 	// joined file says that it has no rules (joinedPut). The class is held back after a failed commit
 	// (cfgHold, joinHold for the joined files) and until cfgDue by the commits an hour.
 	id         string
@@ -91,8 +93,18 @@ type Sync struct {
 	wake     chan struct{}
 	stopped  chan struct{} // closed when the loop of Start has ended
 
+	// syncs are the sessions' stateSync as of the last save, for Registrations.
+	syncs map[string]contract.StateSync
+	// inUse are the sessions that PrepareSession refused last, since a program has them open: Registrations name it, also
+	// one that no terminal runs, or the router would give the session to this device again and again.
+	inUse map[string]bool
+	// passEnd ends the running background pass (RunOnce) at its next step; flushes counts the flushes that wait for work.
+	passEnd context.CancelCauseFunc
+	passAt  time.Time
+	flushes atomic.Int32
+
 	// welcome is the last welcome: this device's name and id, still used while the socket is down.
-	welcome atomic.Pointer[contract.DeviceWelcomeMsg]
+	welcome atomic.Pointer[welcomed]
 
 	// changedDirs are the device folders whose entries were changed since the last save, by the
 	// directory they live under (noteChanged, flushChanged).
@@ -139,7 +151,7 @@ func NewSync(deps contract.AgentDeps) (*Sync, error) {
 	}
 	s := &Sync{deps: deps, ns: contract.AgentNamespace(kind), dir: filepath.Join(deps.StateDir, "agentstate"), log: deps.Logger,
 		clock: deps.Clock, adapter: deps.Adapter, tok: deps.Tokenizer, leases: deps.Leases, events: deps.Events,
-		remote: map[string]contract.Entry{}, seen: map[string]bool{}, rewritten: map[string]bool{},
+		remote: map[string]contract.Entry{}, seen: map[string]bool{}, cfgGone: map[string]time.Time{}, rewritten: map[string]bool{}, inUse: map[string]bool{},
 		noRules: map[string]time.Time{}, wake: make(chan struct{}, 1),
 		debounce: contract.TranscriptSyncDebounceMs * time.Millisecond, conc: contract.UploadConcurrency,
 		deleteWait: contract.ConfigDeleteWaitMs * time.Millisecond}
@@ -155,7 +167,8 @@ func NewSync(deps contract.AgentDeps) (*Sync, error) {
 	if err := s.load(); err != nil {
 		return nil, err
 	}
-	s.applied = s.st.Applied
+	s.applied, s.id = s.st.Applied, s.st.Device
+	s.noteSyncs()
 	return s, nil
 }
 
@@ -168,6 +181,7 @@ func (s *Sync) Start(ctx context.Context, adapter contract.AgentAdapter, tok con
 	if s.started {
 		return contract.NewError(contract.CodeInvalidState, "agent state: already started")
 	}
+	s.mu.Lock() // Registrations reads them without work
 	if adapter != nil {
 		s.adapter = adapter
 	}
@@ -180,7 +194,9 @@ func (s *Sync) Start(ctx context.Context, adapter contract.AgentAdapter, tok con
 	if events != nil {
 		s.events = events
 	}
-	if err := s.ready(); err != nil {
+	err := s.ready()
+	s.mu.Unlock()
+	if err != nil {
 		return err
 	}
 	if s.ns != contract.AgentNamespace(s.adapter.Kind()) {
@@ -231,13 +247,24 @@ func (s *Sync) loop(ctx context.Context, done chan struct{}) {
 // RunOnce is one pass of the background loop: pull the namespace, upload changed session state
 // of sessions this device may write, emit their events, materialize recent sessions held
 // elsewhere and sync the shared and config classes.
+//
+// Its calls to the router end syncCallGiveUpMs after the first of them that failed, and the pass with them; so does a pass
+// that a flush waits for (state.md §13.6). It saves what it has, and the next one goes on.
 func (s *Sync) RunOnce(ctx context.Context) error {
-	s.work.Lock()
+	if err := s.lockCtx(ctx); err != nil {
+		return err
+	}
 	defer s.work.Unlock()
+	if s.flushes.Load() > 0 {
+		return nil // it goes first
+	}
 	if err := s.ready(); err != nil {
 		return err
 	}
-	s.lastWelcome()
+	ctx, cancel := context.WithCancelCause(lfsync.WithRetryLimit(ctx, contract.SyncCallGiveUpMs*time.Millisecond))
+	defer cancel(nil)
+	s.setPassEnd(cancel)
+	defer s.setPassEnd(nil)
 	var errs []error
 	now := s.clock.Now()
 	// sync.head hints drive pulls; a full pull every FullRescanIntervalS covers lost hints
@@ -246,7 +273,7 @@ func (s *Sync) RunOnce(ctx context.Context) error {
 		errs = append(errs, err)
 		if ctx.Err() == nil {
 			// In the log and the status now, not when the pass ends: a laptop's pass still runs the owner's npm
-			// (Generator), which takes seconds on a busy computer and may never answer.
+			// (Generator), which takes seconds on a busy computer.
 			_ = s.fail(err)
 		}
 	} else {
@@ -262,8 +289,9 @@ func (s *Sync) RunOnce(ctx context.Context) error {
 	scanFiles := now.Sub(s.lastScan) >= contract.FileSyncDebounceMs*time.Millisecond
 	unsaved := map[string]bool{} // what this device wrote there may be stored nowhere yet
 	for _, ls := range locals {
-		if err := ctx.Err(); err != nil {
-			return s.fail(ctxError(ctx))
+		if ctx.Err() != nil {
+			errs = append(errs, ctxError(ctx))
+			break
 		}
 		if _, _, ok := SpaceOf(s.tok.Profile().Spaces, ls.CwdAbs); !ok {
 			continue
@@ -273,10 +301,12 @@ func (s *Sync) RunOnce(ctx context.Context) error {
 			unsaved[ls.SessionID] = true
 		}
 	}
-	if err := s.materializeRecent(ctx, unsaved); err != nil {
-		errs = append(errs, err)
+	if ctx.Err() == nil {
+		if err := s.materializeRecent(ctx, unsaved); err != nil {
+			errs = append(errs, err)
+		}
 	}
-	if scanFiles {
+	if scanFiles && ctx.Err() == nil {
 		s.lastScan = now
 		if err := s.syncSharedAndConfig(ctx, false); err != nil {
 			errs = append(errs, err)
@@ -285,7 +315,49 @@ func (s *Sync) RunOnce(ctx context.Context) error {
 	if err := s.save(); err != nil {
 		errs = append(errs, err)
 	}
+	if errors.Is(context.Cause(ctx), errFlush) {
+		return nil // no failure: the next pass does the rest
+	}
 	return s.fail(errors.Join(errs...))
+}
+
+// errFlush ends a pass because a flush waits for the lock.
+var errFlush = errors.New("a flush waits")
+
+func (s *Sync) setPassEnd(end context.CancelCauseFunc) {
+	s.mu.Lock()
+	s.passEnd, s.passAt = end, s.clock.Now()
+	s.mu.Unlock()
+}
+
+// endPass ends the background pass that runs, if one does.
+func (s *Sync) endPass(why error) {
+	s.mu.Lock()
+	end := s.passEnd
+	s.mu.Unlock()
+	if end != nil {
+		end(why)
+	}
+}
+
+// answered takes the answer of a call to the router. The storage client sends a request again while that helps; what it
+// gave up on, the next call of the same pass would only wait for again. An "internal" that comes sooner is of this device.
+func (s *Sync) answered(err error) {
+	if !tryAgain(err) {
+		return
+	}
+	s.mu.Lock()
+	long := s.clock.Now().Sub(s.passAt) >= contract.SyncCallGiveUpMs*time.Millisecond
+	s.mu.Unlock()
+	if long || !contract.IsCode(err, contract.CodeInternal) {
+		s.endPass(err)
+	}
+}
+
+// tryAgain reports whether the router may take the same request later. A lack of room has its own wait (noteRoom).
+func tryAgain(err error) bool {
+	var e *contract.Error
+	return errors.As(err, &e) && e.Retryable && !contract.IsNoRoom(e) && e.Code != contract.CodeLocked
 }
 
 // logf is the logger; a Sync built without NewSync (tests of single steps) has none and discards.
@@ -399,27 +471,29 @@ func (s *Sync) warn(w contract.Warning) {
 	s.warnings = append(s.warnings, w)
 }
 
-// Registrations are this device's sessions inside a space (stream.md §7.5).
+// Registrations are this device's sessions inside a space (stream.md §7.5). It never waits for the lock: the router
+// hears of the sessions while a pass is stuck with it.
 func (s *Sync) Registrations(ctx context.Context) ([]contract.SessionRegistration, error) {
-	s.work.Lock()
-	defer s.work.Unlock()
-	if err := s.ready(); err != nil {
+	s.mu.Lock()
+	err, adapter, tok, syncs, inUse := s.ready(), s.adapter, s.tok, s.syncs, maps.Clone(s.inUse)
+	s.mu.Unlock()
+	if err != nil {
 		return nil, err
 	}
-	locals, err := s.adapter.ListLocal(ctx)
+	locals, err := adapter.ListLocal(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var out []contract.SessionRegistration
 	for _, ls := range locals {
-		spaceID, rel, ok := SpaceOf(s.tok.Profile().Spaces, ls.CwdAbs)
+		spaceID, rel, ok := SpaceOf(tok.Profile().Spaces, ls.CwdAbs)
 		if !ok {
 			continue
 		}
-		reg := contract.SessionRegistration{SessionID: ls.SessionID, Agent: s.adapter.Kind(), SpaceID: spaceID, Cwd: rel,
+		reg := contract.SessionRegistration{SessionID: ls.SessionID, Agent: adapter.Kind(), SpaceID: spaceID, Cwd: rel,
 			UpdatedAt: ls.UpdatedAt, Kind: contract.RunnerACP, StateSync: contract.StateSyncMetadata}
 		// Only the folder around cwd: the router uses no other one, and that one may be a folder that does not sync.
-		if id, start, ok := SpaceOf(s.tok.Profile().Spaces, ls.StartAbs); ok && id == spaceID && start != rel && (start == "" || strings.HasPrefix(rel, start+"/")) {
+		if id, start, ok := SpaceOf(tok.Profile().Spaces, ls.StartAbs); ok && id == spaceID && start != rel && (start == "" || strings.HasPrefix(rel, start+"/")) {
 			reg.StartCwd = &start
 		}
 		if ls.Title != "" {
@@ -432,14 +506,20 @@ func (s *Sync) Registrations(ctx context.Context) ([]contract.SessionRegistratio
 		}
 		b := ls.StateBytes
 		reg.StateBytes = &b
-		if k, ok := s.adapter.(KindReporter); ok {
+		if k, ok := adapter.(KindReporter); ok {
 			reg.Kind = k.SessionKind(ctx, ls.SessionID)
 		}
-		if a, ok := s.adapter.(Attacher); ok {
+		if a, ok := adapter.(Attacher); ok {
 			reg.Attached = a.Attachment(ls.SessionID)
 		}
-		if r := s.st.Sessions[ls.SessionID]; r != nil && r.StateSync != "" {
-			reg.StateSync = r.StateSync
+		if a, ok := adapter.(OpenChecker); ok && reg.Attached == nil && inUse[ls.SessionID] {
+			if _, pids := a.SessionOpen(ls.SessionID); len(pids) > 0 {
+				pid := int64(pids[0])
+				reg.Attached = &contract.RegistrationAttached{Kind: "tui", PID: &pid}
+			}
+		}
+		if st := syncs[ls.SessionID]; st != "" {
+			reg.StateSync = st
 		}
 		out = append(out, reg)
 	}
@@ -454,6 +534,17 @@ func (s *Sync) Registrations(ctx context.Context) ([]contract.SessionRegistratio
 		return cmp.Or(cmp.Compare(len(started(a)), len(started(b))), cmp.Compare(a.SessionID, b.SessionID))
 	})
 	return out, nil
+}
+
+// noteSyncs notes the sessions' stateSync for Registrations.
+func (s *Sync) noteSyncs() {
+	syncs := make(map[string]contract.StateSync, len(s.st.Sessions))
+	for sid, r := range s.st.Sessions {
+		syncs[sid] = r.StateSync
+	}
+	s.mu.Lock()
+	s.syncs = syncs
+	s.mu.Unlock()
 }
 
 // spaces are the local spaces of the path profile.

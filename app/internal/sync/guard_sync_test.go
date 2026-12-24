@@ -64,6 +64,7 @@ func TestSyncMassDeleteGuardConfirmed(t *testing.T) {
 	if err := a.s.WaitApplied(testCtx(t), testNS, *conf.ResolvedSeq); err != nil {
 		t.Fatal(err)
 	}
+	eventually(t, 10*time.Second, "nothing waits any more", func() bool { return a.report().PendingUploads == 0 })
 	a.flush()
 	if rep := a.report(); rep.State != contract.SyncIdle || len(rep.Guards) != 0 {
 		t.Fatalf("after confirmation: %+v", rep)

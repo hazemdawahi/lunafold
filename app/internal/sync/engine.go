@@ -10,9 +10,12 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	gosync "sync"
 	"sync/atomic"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -20,7 +23,7 @@ import (
 // opTimeout bounds one background router operation; the Storage client retries inside it. A round
 // that failed with a retryable error, ran out of time or lost its caller scans again what it took
 // after the backoff (scanRound); a commit it sends again unchanged keeps its idempotency key, and
-// CR-39 covers one that changed. The puts of an upload are not one operation: see putMissing.
+// CR-39 covers one that changed. The puts of an upload are not one operation: see uploadBlobs.
 // (A variable so tests can shorten it.)
 var opTimeout = 2 * time.Minute
 
@@ -94,6 +97,12 @@ type engine struct {
 	// pullsOn: the failed round got past its pull, so its backoff holds its retry, not the pulls.
 	pullsOn bool
 	pending []change
+	// left are the files that changed while a round read or sent them, busy those that never stand still and went up
+	// lately (tooBusy): both wait for a later round, busyAt at the earliest without a new event. wentUp is when a file
+	// went up last, of those of the last busyFileSyncMs or of all while they are no more than a commit takes.
+	left, busy map[string]bool
+	busyAt     time.Time
+	wentUp     map[string]time.Time
 	// movePuts are the content ids the upload round being committed puts: its deletes of the same
 	// content are moves and stay out of the guard window (CR-35); nil outside upload.
 	movePuts map[string]bool
@@ -130,6 +139,9 @@ type engine struct {
 	volumes    func(root string) []volume
 	mounts     []string // their space paths, as this step found them (away)
 
+	putOffAt time.Time // when putOff looked last, and what it found
+	putOffN  int64
+
 	downloaded atomic.Int64
 
 	mu         gosync.Mutex
@@ -137,9 +149,13 @@ type engine struct {
 	wakeCh     chan struct{}
 	done       chan struct{}
 	dirty      map[string]bool // local relative paths from the watcher
+	taken      []string        // those that the running round took out of dirty, and busy
 	dirtyAll   bool
 	debounceAt time.Time
 	dirtySince time.Time
+	notedAt    time.Time     // when the watcher named a path last
+	marker     string        // the file whose event caughtUp waits for
+	marked     chan struct{} // closed when it came
 	applied    int64
 	head       int64
 	paused     string
@@ -169,6 +185,7 @@ func newEngine(s *Syncer, ns, root string) *engine {
 	e.st.warnings = map[string]contract.Warning{}
 	e.upRules = &ruleView{e: e, own: true}
 	e.downRules = &ruleView{e: e}
+	e.left, e.busy, e.wentUp = map[string]bool{}, map[string]bool{}, map[string]time.Time{}
 	e.ruleLooks, e.onWay = map[string]ruleLook{}, map[origin]map[string]ruleLook{}
 	return e
 }
@@ -513,12 +530,15 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 	now := e.clock().Now()
 	full := explicit || e.fullDue || !now.Before(e.rescanAt)
 	if full {
-		e.takeDirty(true)
+		_, _ = e.takeDirty(true)
 		e.fullDue = false
 		e.rescanAt = now.Add(e.s.opts.FullRescanInterval)
 		return e.scanRound(ctx, true, nil, kind)
 	}
-	if dirty := e.takeDirty(false); len(dirty) > 0 || len(e.urgent) > 0 {
+	if dirty, _ := e.takeDirty(false); len(dirty) > 0 || len(e.urgent) > 0 || len(e.busy) > 0 && !now.Before(e.busyDue()) {
+		for p := range e.busy {
+			dirty = append(dirty, e.localPath(p))
+		}
 		if err := e.scanRound(ctx, false, dirty, kind); err != nil {
 			return err
 		}
@@ -537,6 +557,11 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 // lease loss notice has the same time to come first (state.md §8.2). A retry round that gave way
 // gets them back as they were and runs again at once.
 func (e *engine) scanRound(ctx context.Context, full bool, dirty []string, kind stepKind) error {
+	defer func() {
+		e.mu.Lock()
+		e.taken = nil
+		e.mu.Unlock()
+	}()
 	var urgent []string
 	if !full {
 		for p := range e.urgent {
@@ -578,30 +603,47 @@ func (e *engine) scanRound(ctx context.Context, full bool, dirty []string, kind 
 	return err
 }
 
-// takeDirty returns the watcher's paths once the debounce passed (all: regardless). A lost-events
-// notice turns the next round into a full scan.
-func (e *engine) takeDirty(all bool) []string {
+// takeDirty returns the watcher's paths once the debounce passed (all: regardless), and whether it lost events: that turns
+// the next round into a full scan.
+func (e *engine) takeDirty(all bool) (out []string, lost bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if !all && (len(e.dirty) == 0 && !e.dirtyAll || e.clock().Now().Before(e.debounceAt)) {
-		return nil
+		return nil, false
 	}
-	if e.dirtyAll && !all {
+	if lost = e.dirtyAll; lost && !all {
 		e.fullDue = true
 	}
-	out := make([]string, 0, len(e.dirty))
+	out = make([]string, 0, len(e.dirty))
 	for p := range e.dirty {
 		out = append(out, p)
+	}
+	e.taken = slices.Clone(out)
+	for p := range e.busy {
+		e.taken = append(e.taken, e.localPath(p))
 	}
 	clear(e.dirty)
 	e.dirtyAll = false
 	e.debounceAt, e.dirtySince = time.Time{}, time.Time{}
 	sort.Strings(out)
-	return out
+	return out, lost
+}
+
+// busyDue is when the files that never stand still are looked at again, for lack of a round before: they do now.
+func (e *engine) busyDue() time.Time {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if at := e.notedAt.Add(e.s.opts.FileSyncDebounce); at.After(e.busyAt) {
+		return at
+	}
+	return e.busyAt
 }
 
 // notify is the watcher callback (watcher goroutine): remember the paths and push the debounce.
 func (e *engine) notify(rel []string, all bool) {
+	if rel = e.withoutMarker(rel); len(rel) == 0 && !all {
+		return
+	}
 	now := e.clock().Now()
 	gone := make([]bool, len(rel))
 	for i, p := range rel {
@@ -609,6 +651,7 @@ func (e *engine) notify(rel []string, all bool) {
 		gone[i] = errors.Is(err, os.ErrNotExist)
 	}
 	e.mu.Lock()
+	e.notedAt = now
 	e.noteDirty(rel, all, now)
 	for i, p := range rel {
 		if _, known := e.wentAt[p]; !gone[i] {
@@ -672,6 +715,9 @@ func (e *engine) nextWake() time.Time {
 		consider(e.debounceAt)
 	}
 	e.mu.Unlock()
+	if len(e.busy) > 0 {
+		consider(e.busyDue())
+	}
 	if len(e.deferred) > 0 || len(e.urgentLater) > 0 {
 		consider(e.deferAt)
 	}
@@ -951,7 +997,11 @@ func (e *engine) flush(ctx context.Context, first []string) (int64, error) {
 	e.mu.Unlock()
 	e.first = cleanFirstPaths(first)
 	defer func() { e.first = nil }()
-	err := e.step(ctx, stepFlush)
+	return e.flushed(ctx, e.step(ctx, stepFlush))
+}
+
+// flushed ends a flush whose first round returned err: with what that round made to be sent, and its seq.
+func (e *engine) flushed(ctx context.Context, err error) (int64, error) {
 	for i := 0; err == nil && i < 3 && (len(e.urgent) > 0 || len(e.refetch) > 0); i++ {
 		err = e.followUp(ctx, stepFlush)
 	}
@@ -963,6 +1013,99 @@ func (e *engine) flush(ctx context.Context, first []string) (int64, error) {
 		return e.meta.LastCommit, nil
 	}
 	return e.appliedSeq(), nil
+}
+
+// flushRest commits what changed since the last flush, without a look at the whole folder: the paths that the watcher
+// named, those that wait, and the files that went up lately, since macOS names a file that a program holds open only
+// when it closes it. It looks at the whole folder when no watcher can tell, or a full scan is due.
+func (e *engine) flushRest(ctx context.Context) (int64, error) {
+	if err := e.checkActive(); err != nil {
+		return 0, err
+	}
+	if err := e.ensureRoot(); err != nil {
+		return 0, err
+	}
+	told := e.caughtUp(ctx)
+	names, lost := e.takeDirty(true)
+	if !told || lost || e.fullDue || !e.meta.Materialized {
+		return e.flushed(ctx, e.step(ctx, stepFlush))
+	}
+	names = append(names, e.wrote()...)
+	for _, c := range e.pending {
+		names = append(names, c.name) // looked at again, or upload would forget that they wait
+	}
+	for _, waits := range []map[string]bool{e.left, e.busy} {
+		for p := range waits {
+			names = append(names, e.localPath(p))
+		}
+	}
+	var err error
+	if len(names) > 0 || len(e.urgent) > 0 {
+		err = e.scanRound(ctx, false, names, stepFlush)
+	}
+	return e.flushed(ctx, err)
+}
+
+// wrote are the files that went up (wentUp) and are other ones on the disk by now.
+func (e *engine) wrote() []string {
+	var names []string
+	for p := range e.wentUp {
+		if r := e.recs[p]; r != nil { // one that grew over maxFileBytes is not observed any more
+			if st, err := e.lstatPath(p); err == nil && !unchanged(st, r.Local) {
+				names = append(names, e.localPath(p))
+			}
+		}
+	}
+	return names
+}
+
+// markerPrefix begins the name of the file that caughtUp makes.
+const markerPrefix = tmpPrefix + "watch-"
+
+// markerWait is watcherCatchUpMs, the time the watcher has to tell of it (a variable so tests can shorten it).
+var markerWait = contract.WatcherCatchUpMs * time.Millisecond
+
+// caughtUp waits until the watcher has told of all that was written before: it tells in order, so a file made now comes
+// last. false: there is no watcher, or it does not tell.
+func (e *engine) caughtUp(ctx context.Context) bool {
+	if e.watch == nil {
+		return false
+	}
+	name, marked := markerPrefix+strings.TrimPrefix(tempName(), tmpPrefix), make(chan struct{})
+	e.mu.Lock()
+	e.marker, e.marked = name, marked
+	e.mu.Unlock()
+	fd, err := unix.Openat(e.fs.fd, name, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return false
+	}
+	unix.Close(fd)
+	defer unix.Unlinkat(e.fs.fd, name, 0)
+	wait := time.NewTimer(markerWait)
+	defer wait.Stop()
+	select {
+	case <-marked:
+		return true
+	case <-ctx.Done():
+	case <-wait.C:
+	}
+	return false
+}
+
+// withoutMarker takes caughtUp's files out of the watcher's paths, and tells it that its own came.
+func (e *engine) withoutMarker(rel []string) []string {
+	return slices.DeleteFunc(rel, func(p string) bool {
+		if !strings.HasPrefix(p, markerPrefix) {
+			return false
+		}
+		e.mu.Lock()
+		if p == e.marker {
+			close(e.marked)
+			e.marker = ""
+		}
+		e.mu.Unlock()
+		return true
+	})
 }
 
 // applyNow pulls to the router head now.

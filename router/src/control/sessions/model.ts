@@ -24,7 +24,17 @@ export interface LeaseRec extends Omit<Lease, "sessionId"> {
   revoke: { reason: RevokeReason; when: "now" | "turn_end"; sentAt: number; heardAt?: number; to?: string } | null;
   /** Outbox message id of the grant (acked → active). */
   grantMsgId: string | null;
+  /** The device asked for it (`lease.request`), so nobody told it of a cut reply that waits; absent for a grant. */
+  asked?: true;
 }
+
+/**
+ * The message of a reply (modes.md §7, D-604), until the stored conversation has it. `first`: the reply that first began with
+ * it (absent in records written before it existed: the reply it is held under). `ended`: its reply was `cut`; or it was an
+ * `other` one, an older reply that went on or one whose agent crashed, and the holder did not say `idle` since; or the
+ * message is `done`, and what is stored is still the conversation of `version`. `saved`: its copy came from what is stored.
+ */
+export type HeldPrompt = QueuedPrompt & { first?: string; ended?: "cut" | "other" | "done"; version?: number; saved?: true };
 
 export interface SessionRec {
   sessionId: string;
@@ -69,7 +79,13 @@ export interface SessionRec {
    * written before it existed (none).
    */
   mayStillRun?: { deviceId: string; instanceId: string | null; bootId: string | null; epoch: number; until: number } | null;
+  /** The cut reply, with its message, until a holder dealt with it (modes.md §5.2, D-603). */
   pendingContinuation: Continuation | null;
+  /**
+   * modes.md §5.2 (D-606): how often in a row `deviceId` gave the session back without any `session.state`, and when it did
+   * last. Absent in records written before it existed (none).
+   */
+  giveBacks?: { deviceId: string; count: number; at: number } | null;
   resumeFrom: ResumeFrom | null;
   registeredByDeviceId: string | null;
   homeLaptopId: string | null;
@@ -81,14 +97,21 @@ export interface SessionRec {
    * wrappers register with the new process, or are gone); absent in records written before it existed.
    */
   staleWrapper?: { deviceId: string; pid: number | null; instanceId?: string | null } | null;
-  queue: (QueuedPrompt & { sentAt?: number; msgId?: string })[];
+  /** `first`: a message that a failed sign-in put back, with the reply that first began with it (D-604). */
+  queue: (QueuedPrompt & { sentAt?: number; msgId?: string; first?: string })[];
   permissions: PendingPermission[];
   elicitations: PendingElicitation[];
   /** Inputs closed by a lease change: later answers get `409 input_closed` (CR-30). */
   closedInputs: string[];
-  currentTurn: { turnId: string; startedAt: number; promptId: string | null } | null;
-  /** Prompt content of turns, for putting an auth-failed prompt back (CR-18). */
-  turnPrompts: Record<string, QueuedPrompt>;
+  /** Questions that opened again since the holder refused the answer (D-607): they rang once. Absent: none. */
+  reopened?: string[];
+  /** `goesOn`: the reply has the source `continuation`. `stopped`: the owner stopped it. Absent for any other. */
+  currentTurn: { turnId: string; startedAt: number; promptId: string | null; goesOn?: true; stopped?: true } | null;
+  /**
+   * The message of the reply that runs, by its turn; `""` when the holder said `running` before the reply's start came. And
+   * that of the reply before it, while what is stored may lack it.
+   */
+  turnPrompts: Record<string, HeldPrompt>;
   lastSeq: number;
   oldestSeq: number;
   eventBytes: number;
@@ -97,6 +120,8 @@ export interface SessionRec {
   stateBytes: number | null;
   /** `session.upload_request` went out for the current need (modes.md §4); absent in records written before it existed. */
   uploadRequested: boolean;
+  /** When it went out; 0 once the device answered with an error. Absent in records written before it existed. */
+  uploadAskedAt?: number;
   pinned: boolean;
   archived: boolean;
   createdAt: number | null;
@@ -332,17 +357,21 @@ export function reportMode(s: SessionRec, mode: unknown): void {
 }
 
 const stripQueue = (q: SessionRec["queue"][number]): QueuedPrompt => {
-  const { sentAt: _s, msgId: _m, ...rest } = q;
+  const { sentAt: _s, msgId: _m, first: _f, ...rest } = q;
   return rest;
 };
 
+/** A message without what the router notes about its reply, as it goes into the queue or a cut reply. */
+export const messageOf = ({ first: _f, ended: _e, version: _v, saved: _s, ...prompt }: HeldPrompt): QueuedPrompt => ({ ...prompt, state: "queued" });
+
 export function detailOf(s: SessionRec): SessionDetail {
+  const t = s.currentTurn;
   return {
     ...summaryOf(s),
     queue: s.queue.map(stripQueue),
     permissions: s.permissions,
     elicitations: s.elicitations,
-    currentTurn: s.currentTurn,
+    currentTurn: t === null ? null : { turnId: t.turnId, startedAt: t.startedAt, promptId: t.promptId },
     agentModes: s.agentModes as SessionDetail["agentModes"],
     availableCommands: s.availableCommands as SessionDetail["availableCommands"],
     configOptions: s.configOptions as SessionDetail["configOptions"],

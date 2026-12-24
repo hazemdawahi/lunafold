@@ -29,6 +29,7 @@ The harness builds `lunafold` (`go build -tags lunafold_wire ./cmd/lunafold`; no
 | `LUNAFOLD_E2E_GO_TAGS` | `lunafold_wire` | Build tags for `lunafold` |
 | `LUNAFOLD_E2E_KEEP=1` | off | Keep run directories after a passing run. Failed runs are always kept; only the newest 5 run directories stay (none is pruned under `CI=true`: the CI job uploads every failed run's logs at its end) |
 | `LUNAFOLD_E2E_REQUIRE_SCENARIOS=1` | off | The scenarios fail instead of skipping when the binaries miss a need. CI sets it |
+| `LUNAFOLD_STORM_SEED`, `LUNAFOLD_STORM_ROUNDS`, `LUNAFOLD_STORM_ROUND_S` | the fixed seed, 1, 60 | The storm of the chaos suite: its seed, its rounds, and the seconds of faults in a round (docs/chaos/REPORT.md) |
 | `LUNAFOLD_E2E_PAGE=1` | off | Run `test/demo-page.test.ts`: the demo loop with the phone on the real page (needs `router/web/dist` and Playwright's Chromium); writes `docs/integration/demo/demo-loop-phone.webm` (phase 3, e2e.md) |
 
 Each run gets a fresh directory `e2e/.state/<runId>/` with these files:
@@ -50,7 +51,7 @@ The package is Node and TypeScript in strict mode, tested with vitest 5.1.2. Dep
 |---|---|
 | `src/proc.ts` | Child processes. Each is detached in its own process group, with its log appended to a file. `stop()` sends SIGTERM, waits, then SIGKILLs the group. A process-exit hook SIGKILLs anything still alive |
 | `src/tls.ts` | Per-run CA and a `localhost` server certificate (openssl). `trustCa` adds the CA to Node's default CA list (`tls.setDefaultCACertificates`) |
-| `src/router.ts` | The router under `wrangler dev` in local mode (see below) |
+| `src/router.ts` | The router under `wrangler dev` in local mode (see below). `restart()` stops it in order; `kill()` is SIGKILL, and `start()` brings it back on the same storage |
 | `src/provider-server.ts` | The local machine provider of machine.md §5 |
 | `src/webauthn.ts`, `src/cbor.ts` | Software WebAuthn authenticator: ES256, "none" attestation, UP and UV, discoverable credentials. Checked against @simplewebauthn/server 14.2.1 |
 | `src/phone.ts` | The owner's phone: bootstrap, setup code, passkey registration and sign-in, step-up, the owner's yes to Auto mode and Bypass permissions, app passwords, enrollment codes, and every HTTP route the web page uses (status, devices, mode, machine, sessions, prompts, events, file tree and download) |
@@ -126,6 +127,9 @@ Setup writes the hub's address without a port into `config.json`; the harness ad
 - `LUNAFOLD_ACP_AGENT_COMMAND`;
 - one fake agent credential (`ANTHROPIC_API_KEY=lunafold-e2e-fake-api-key`), or another or none (`machineCredential` of `startStack`), as where a test signs Claude in;
 - `PATH`.
+
+With `slowInstallMs` (`startStack`), the runner waits that long where a real server installs Claude Code
+(`LUNAFOLD_TEST_SLOW_INSTALL_MS`, read only with `LUNAFOLD_TEST_HOOKS=1`).
 
 The harness adds `TMPDIR`, `CLAUDE_CODE_TMPDIR`, `LUNAFOLD_LOG_LEVEL=debug`, `LUNAFOLD_TEST_HOOKS=1`, `LUNAFOLD_TEST_CA_FILE` and `LUNAFOLD_TEST_IDLE_PULL_MS=1000`. The space root on the machine is `<run>/m/d/work/Demo`.
 

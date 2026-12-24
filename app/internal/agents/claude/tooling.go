@@ -58,9 +58,11 @@ type NpmGlobal struct {
 // symlink under `npm root -g`) are left out and returned by name for `lunafold doctor`.
 func (a *Adapter) BuildManifest(ctx context.Context) (ToolManifest, []string, error) {
 	m := ToolManifest{GeneratedAt: a.now(), NpmGlobals: []NpmGlobal{}}
-	if v, err := a.CLIVersion(ctx, ""); err == nil {
+	vctx, cancel := context.WithTimeout(ctx, toolListTimeout)
+	if v, err := a.CLIVersion(vctx, ""); err == nil {
 		m.ClaudeCodeVersion = v
 	}
+	cancel()
 	if out, err := a.toolOutput(ctx, "node", "--version"); err == nil {
 		m.Node.Version = strings.TrimPrefix(strings.TrimSpace(out), "v")
 	}
@@ -96,7 +98,7 @@ func (a *Adapter) BuildManifest(ctx context.Context) (ToolManifest, []string, er
 
 // Generate is the content of a generated config-class file (agentstate.Generator): the laptop's
 // tool manifest, rebuilt at most every FullRescanIntervalS and kept byte-identical while only
-// generatedAt would change.
+// generatedAt would change. After a try that failed the last list stays, and the next try comes after that time too.
 func (a *Adapter) Generate(ctx context.Context, logicalPath string) ([]byte, bool, error) {
 	if logicalPath != ManifestPath || !a.opts.GenerateManifest || a.opts.Role != contract.DeviceLaptop {
 		return nil, false, nil
@@ -104,19 +106,25 @@ func (a *Adapter) Generate(ctx context.Context, logicalPath string) ([]byte, boo
 	a.mu.Lock()
 	cached, at := a.manifest, a.manifestAt
 	a.mu.Unlock()
-	if cached != nil && a.opts.Clock.Now().Sub(at) < contract.FullRescanIntervalS*time.Second {
+	if !at.IsZero() && a.opts.Clock.Now().Sub(at) < contract.FullRescanIntervalS*time.Second {
+		if cached == nil {
+			return nil, false, contract.NewError(contract.CodeUnavailable, "npm gave no list of its global packages")
+		}
 		return cached, true, nil
 	}
 	m, _, err := a.BuildManifest(ctx)
+	if cerr := ctxErr(ctx); err != nil && cerr != nil {
+		return nil, false, cerr // the caller stopped it
+	}
+	a.mu.Lock()
+	a.manifestAt = a.opts.Clock.Now()
+	a.mu.Unlock()
 	if err != nil {
 		return nil, false, err
 	}
 	var old ToolManifest
 	if cached != nil && json.Unmarshal(cached, &old) == nil {
 		if old.GeneratedAt = m.GeneratedAt; sameManifest(old, m) {
-			a.mu.Lock()
-			a.manifestAt = a.opts.Clock.Now()
-			a.mu.Unlock()
 			return cached, true, nil
 		}
 	}
@@ -125,7 +133,7 @@ func (a *Adapter) Generate(ctx context.Context, logicalPath string) ([]byte, boo
 		return nil, false, contract.Errorf(contract.CodeInternal, "manifest: %v", err)
 	}
 	a.mu.Lock()
-	a.manifest, a.manifestAt = data, a.opts.Clock.Now()
+	a.manifest = data
 	a.mu.Unlock()
 	return data, true, nil
 }
@@ -136,13 +144,25 @@ func sameManifest(a, b ToolManifest) bool {
 	return bytes.Equal(x, y)
 }
 
-// toolOutput runs a tool with the adapter's environment and returns its stdout.
+// toolListTimeout is toolListTimeoutMs (a test shortens it).
+var toolListTimeout = contract.ToolListTimeoutMs * time.Millisecond
+
+// toolOutput runs a tool with the adapter's environment and returns its stdout. One that takes longer than
+// toolListTimeoutMs is stopped with all that it started: a program that keeps its output open is not waited for.
 func (a *Adapter) toolOutput(ctx context.Context, name string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
+	tctx, cancel := context.WithTimeout(ctx, toolListTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(tctx, name, args...)
 	cmd.Env = a.opts.Environ()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = machineSetupKillGrace
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	err := cmd.Run()
+	if tctx.Err() != nil && ctx.Err() == nil {
+		err = fmt.Errorf("no answer within %v", toolListTimeout)
+	}
 	return out.String(), err
 }
 

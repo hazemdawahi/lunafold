@@ -26,6 +26,11 @@ type OpenChecker interface {
 	SessionOpen(sessionID string) (bool, []int)
 }
 
+// SaidChecker knows lines of its agent's transcripts that Tail makes no message of, or that are none (gate.go, spoken).
+type SaidChecker interface {
+	Said(lines []byte) bool
+}
+
 // TranscriptCopier lists every local transcript copy of a session (exactly one may stay).
 type TranscriptCopier interface {
 	TranscriptCopies(sessionID string) ([]string, error)

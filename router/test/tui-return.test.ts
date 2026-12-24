@@ -13,7 +13,7 @@ import { FakeMachineProvider } from "../../contracts/ts/src/machine-provider.ts"
 import { setProviderFactory } from "../src/control/provider.ts";
 import { setClock } from "../src/lib/clock.ts";
 import { sha256Hex } from "../src/lib/crypto.ts";
-import { bootstrap, call, device, fails, key, ok, runOn, sleep, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
+import { bootstrap, call, copyOf, device, fails, key, ok, registers, runOn, sleep, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
 
 const clock = { t: Date.now() + 3_600_000 };
 const fake = new FakeMachineProvider("fly", "paid");
@@ -57,7 +57,7 @@ async function register(p: Peer, id: string, attached: Json): Promise<void> {
     createdAt: clock.t,
     attached,
   };
-  expect((await p.request({ type: "session.register", session })).type).toBe("ack");
+  expect((await registers(p, session)).type).toBe("ack");
 }
 
 async function event(eventKey: string, type: string, data: Json): Promise<Json> {
@@ -76,7 +76,10 @@ async function startTurn(p: Peer, id: string, epoch: number, turnId: string): Pr
   const started = await event(`turn:${turnId}`, "turn.started", { turnId, promptId: delivery.prompt.promptId, source: "viewer", prompt: delivery.prompt.content });
   expect((await p.request({ type: "session.events", sessionId: id, epoch, events: [started] })).type).toBe("ack");
   expect((await p.request({ type: "session.state", sessionId: id, epoch, state: "running" })).type).toBe("ack");
-  return delivery.prompt.promptId as string;
+  const promptId = delivery.prompt.promptId as string;
+  const copy = await event(`msg:${promptId}:0`, "acp.update", copyOf(promptId)); // the conversation is stored as it grows
+  expect((await p.request({ type: "session.events", sessionId: id, epoch, events: [copy] })).type).toBe("ack");
+  return promptId;
 }
 
 async function endTurn(p: Peer, id: string, epoch: number, turnId: string): Promise<void> {
@@ -269,6 +272,13 @@ describe("the laptop sleeps, the machine runs a turn, the laptop wakes, the owne
     laptop.send({ type: "ack", replyTo: back.id });
     expect((await laptop.request({ type: "session.state", sessionId: id, epoch: epoch + 1, state: "idle" })).type).toBe("ack");
     await register(laptop, id, RESTARTED); // the prompt goes through the wrapper whose child runs the session
+    // The cut reply goes on first (D-603): the wrapper's child starts with it.
+    await sleep(50);
+    expect(laptop.messages.filter((m) => m.type === "session.prompt" && m.sessionId === id)).toEqual([]);
+    const goesOn = await event(`turn:on${id.slice(-3)}`, "turn.started", { turnId: `on${id.slice(-3)}`, promptId: null, source: "terminal", prompt: null });
+    expect((await laptop.request({ type: "session.events", sessionId: id, epoch: epoch + 1, events: [goesOn] })).type).toBe("ack");
+    expect((await laptop.request({ type: "session.state", sessionId: id, epoch: epoch + 1, state: "running" })).type).toBe("ack");
+    await endTurn(laptop, id, epoch + 1, `on${id.slice(-3)}`);
     expect(await startTurn(laptop, id, epoch + 1, `lap${id.slice(-3)}`)).toBe(waiting);
   });
 });

@@ -21,11 +21,27 @@ desired-runner function are in modes.md; messages in stream.md. "Laptop" = the s
 | Step | Action | Limit |
 |---|---|---|
 | R1 | Stop taking work for S (do not start queued prompts; the router keeps them) | — |
-| R2 | If the release cuts a running turn: ACP → `session/cancel`, answer every open permission/elicitation `cancelled`, wait for the `session/prompt` result (`stopReason: cancelled`); TUI → §10. Record Continuation `{needed: true, reason, turnState: mid_turn \| awaiting_permission, turnId, cutAt: now, fromDeviceId: H}`; emit `turn.ended {stopReason: handoff}`. An ACP turn whose end never reached the router (no network) gets it from the router at R6 | `acpCancelWaitMs` |
+| R2 | If the release cuts a running turn: ACP → `session/cancel`, answer every open permission/elicitation `cancelled`, wait for the `session/prompt` result (`stopReason: cancelled`); TUI → §10. A turn whose `turn.started` the router did not take (its prompt waited, §11 rule 1) counts as no cut: no `turn.ended`, and the router still has its message in the queue. When that `turn.started` is on its way, only the router's answer tells. Record Continuation `{needed: true, reason, turnState: mid_turn \| awaiting_permission, turnId, cutAt: now, fromDeviceId: H}`; emit `turn.ended {stopReason: handoff}`. An ACP turn whose end never reached the router (no network) gets it from the router at R6 | `acpCancelWaitMs` |
 | R3 | ACP: close the adapter's stdin, wait for the adapter and its `claude` child to exit, then kill the process group (SIGTERM, SIGKILL after 2 s) | `agentExitWaitMs` |
-| R4 | Final flush, no debounce, in this order (CR-7). Before (1), a holder whose latest `ok` renew is older than `leaseRenewIntervalMs`, or whose lease is suspended, renews once; unless the router confirms the same epoch it flushes no space change as the holder (it skips (1): `spaceComplete: false`), and a renew answered `ok: false` loses the lease, so the space edits made after the last acknowledged renew go through `Syncer.OnLeaseLost` (state.md §8.2; a device stalled past `revokeDeadlineMs` reads the revoke after the router has ended the lease). (1) the session's space: first the paths the cut turn touched (tool calls of the turn; Go: `Syncer.Flush(ctx, space, touched...)`), then every other pending change of the space; beside it a computer sends its environment files (values.md §4.5), for at most `valuesReadyWaitMs`; (2) S's resume set (state.md §13.3) with `epochs[S] = E`, plus changed lazy files of S up to `sessionLazyWarnBytes` in total (CR-9); (3) tail the transcript to its last complete line and send the remaining canonical events (wait for acks). The transcript cut never splits a compaction: the flush waits up to 5 s for the end of an open one, else it commits only what is before it, as every other upload does (state.md §15.4; CR-8, D-409). A space change blocked by another principal's lock becomes a conflict copy listed in `continuation.pendingPaths` (CR-16); inside `.git` it stays pending instead (state.md §12.3) and is listed the same way (`Syncer.PendingPaths`). (4) When a turn was cut and the agent keeps the text it was writing in no file (`CutReply`, agents.md §1), send that text as the event `cut:<messageId>` (stream.md §8.4) and put it into `continuation.cutText` | rest of the budget |
-| R5 | Build ResumeFrom: `agentSeq` = the `seq` of H's last commit in the agent namespace (else H's applied seq); `spaceSeqs[space]` = same per space; `transcript` = the committed entry of `sessions/S/transcript.jsonl` (`version`, `size`, `contentId`) or null. After a successful resume-set flush H sends `session.register` with the `stateSync` it now has, before R6: a router still holding `metadata` would otherwise wait for an upload request a sleeping laptop may never answer (modes.md §4) | — |
+| R4 | Final flush, no debounce, in this order (CR-7). Before (1), a holder whose latest `ok` renew is older than `leaseRenewIntervalMs`, or whose lease is suspended, renews once; unless the router confirms the same epoch it flushes no space change as the holder (it skips (1): `spaceComplete: false`), and a renew answered `ok: false` loses the lease, so the space edits made after the last acknowledged renew go through `Syncer.OnLeaseLost` (state.md §8.2; a device stalled past `revokeDeadlineMs` reads the revoke after the router has ended the lease). (1) the session's space: first the paths the cut turn touched (tool calls of the turn; Go: `Syncer.Flush(ctx, space, touched...)`), then every other pending change of the space; beside it a computer sends its environment files (values.md §4.5), for at most `valuesReadyWaitMs`; (2) S's resume set (state.md §13.3) with `epochs[S] = E`, plus changed lazy files of S up to `sessionLazyWarnBytes` in total (CR-9); (3) tail the transcript to its last complete line and send the remaining canonical events (wait for acks). The transcript cut never splits a compaction: the flush waits up to 5 s for the end of an open one, else it commits only what is before it, as every other upload does (state.md §15.4; CR-8, D-409). A space change blocked by another principal's lock becomes a conflict copy listed in `continuation.pendingPaths` (CR-16); inside `.git` it stays pending instead (state.md §12.3) and is listed the same way (`Syncer.PendingPaths`). (4) When a turn was cut and the agent keeps the text it was writing in no file (`CutReply`, agents.md §1), send that text as the event `cut:<messageId>` (stream.md §8.4) and put it into `continuation.cutText`. Part (1) runs while the agent stops, so once the agent is gone H flushes the space once more, only what changed since (`Syncer.FlushRest`), inside the same deadline (D-608). A file of up to `blobBatchItemMaxBytes` that changes while it is sent goes up as one whole reading, a larger one leaves the round, and neither fails it (state.md §4.1). What is then still nowhere but on H is named in `pendingPaths` too, with `spaceComplete: false` (`Syncer.UnsentPaths`) | rest of the budget |
+| R5 | Build ResumeFrom: `agentSeq` = the `seq` of H's last commit in the agent namespace (else H's applied seq); `spaceSeqs[space]` = the seq of the last flush of that space that worked; `transcript` = the committed entry of `sessions/S/transcript.jsonl` (`version`, `size`, `contentId`) or null. When H's copy of the conversation was put aside (state.md §13.4), it is the stored entry. After a successful resume-set flush H sends `session.register` with the `stateSync` it now has, before R6: a router still holding `metadata` would otherwise wait for an upload request a sleeping laptop may never answer (modes.md §4). A registration that names an open terminal goes out also when H sent the same one before, and H waits for its answer (D-606) | — |
 | R6 | Send `lease.release {sessionId: S, epoch: E, continuation, resumeFrom}`; resend until acked. Only once R2 and R3 have ended, whatever the release is for: it says that the agent is gone (D-402). Under a budget shorter than R2 and R3 together (`acpCancelWaitMs` + `agentExitWaitMs` + 2 s; logind's 4.5 s), R3 ends at the flush deadline with SIGKILL to the process group (D-185). For a terminal it says that the reply has ended, or that the guard denies every further tool call of an unwrapped one (§10) | — |
+
+**A terminal's release** (§10) flushes the same way: H has the lease confirmed, flushes the folder that the terminal's
+registration names, names that flush's seq and what is missing, and registers the session after the flush and before R6.
+Its wait for the end of the terminal's reply takes at most half of the budget. A closed terminal that works again before
+R6 keeps its lease. A session that never got ready on H (A2 to A3 did not end) goes back without a flush of its
+conversation: the copy on H may be an old one.
+
+**A release that sends no files** (H started again after a crash, or stopped its agent because it lost the router,
+modes.md §5.5) names what is only on H all the same: `pendingPaths`, with `spaceComplete: false`.
+
+**A reply that the owner stopped is not a cut one.** When the release comes while its stop is still under way, its
+`turn.ended` says `cancelled` and the continuation is `{needed: false}`: nobody goes on with it.
+
+**A cut reply that H was granted and nobody dealt with** (§11 rule 5) goes back with R6 as it came, whatever the release
+is for: a pick, a sleep, a stop, a fence, a failed sign-in, an agent that crashed. A reply of H's own whose agent
+crashed goes along too while it has not gone on under a new agent (§11 rule 2), with this release's reason.
 
 No turn cut: Continuation = `{needed: false, reason: <cause>, turnState: idle, turnId: null, cutAt: null, fromDeviceId: H}`.
 Budget: the sleep budget for sleep (`sleepFlushBudgetMs`, less where the system allows less: 4.5 s under logind's
@@ -41,12 +57,15 @@ release, so edits its agent makes until it is gone are committed as ordinary edi
 
 Budget split (CR-40): R2 and R3 run in parallel with the space part of R4; the session part of R4 waits for them at
 most half the budget; H sends R6 no later than 2 s before the budget ends, but not before R2 and R3 ended, with
-`continuation.spaceComplete: false` when the space flush did not finish. `pendingPaths` is the first 100 of: the cut turn's touched paths not yet committed (only when the flush did
-not finish) plus `Syncer.PendingPaths(space)` (the flush's conflict copies and lock-blocked paths), so it can be set while
-`spaceComplete` is absent. The new holder tells the agent
-about those paths in the continuation prompt (§11) and treats them as possibly stale. Fencing covers session state
-only: space files are never epoch-fenced; a holder that lost its lease involuntarily turns later edits into conflict
-copies when another device had the session since (state.md §8.2).
+`continuation.spaceComplete: false` when the space flush did not finish or left a file unsent. `pendingPaths` is the
+first `pendingPathsMax`, sorted, of: the paths that the cut reply came with (when H got it from another holder), the cut
+turn's touched paths not yet committed (only when no flush worked) and `Syncer.PendingPaths(space)` (the flush's
+conflict copies, lock-blocked and unsent paths). With conflict copies and lock-blocked paths alone, `spaceComplete` is
+absent. When the file sync is busy for longer than `unsentNamesWaitMs`, the names that the watcher told stand for the
+unsent paths; one that an ignore file leaves out can be among them. The new holder tells the agent about those paths
+(§11 rule 8) and treats them as possibly stale. Fencing covers session state only: space files are never epoch-fenced; a
+holder that lost its lease involuntarily turns later edits into conflict copies when another device had the session since
+(state.md §8.2).
 
 ### 2.2 Acquire (new holder N, grant with epoch E′, ResumeFrom R, Continuation C)
 
@@ -54,10 +73,10 @@ copies when another device had the session since (state.md §8.2).
 |---|---|---|
 | A1 | Ack `lease.granted` at once; renew at once, then every `leaseRenewIntervalMs`. A grant that N does not take is answered with an error, never with an ack (modes.md §5.4). One that arrives after N announced its sleep or its stop starts no agent: N gives it back with the continuation it was granted (D-402), as it gives back a `session.create`. The grant also says who had S since a loss that N's file sync still holds, which N settles before A2 (modes.md §5.5, D-450) | — |
 | A2 | Pull the change feed until the agent namespace is applied to ≥ `R.agentSeq` and each space to ≥ `R.spaceSeqs[space]`, and the stored transcript entry has `version ≥ R.transcript.version`. Small files come through `POST /v1/blobs/batch-get` (files-api.md §5). A config materialization that is running never delays A2: `Apply` returns once the feed is applied and leaves that copy to the background pass (state.md §13.6). A3–A6 may start once the agent namespace and the session cwd's subtree reached `R` (the rest of the space keeps syncing, CR-15). A space larger than `machineSpaceMaxPercent` of the machine volume is not materialized: the machine sends `session.error {code: insufficient_storage, details: {limitName: machineSpaceMaxPercent, spaceId}}` and releases with the granted continuation; the router pauses the session (`space_too_large`, modes.md §3.2) | no progress (applied seq and downloaded bytes unchanged) for `handoffSyncStallMs` → `session.error {code: sync_timeout}`, release |
-| A3 | First wait until an agent that an earlier epoch of S left running on N is gone (at most the limits of R2 and R3, D-402): one agent at a time uses S's files. If N was the last holder and its local session files strictly extend the stored ones (stored version = one that N uploaded, also when N did not get the answer; local file = stored content + more complete lines), commit them now under E′ (nothing lost), up to an open compaction (state.md §15.4). Otherwise materialize the stored state (state.md §13.3); local divergent files go to a conflict branch (state.md §13.4). A device persists the leases it holds (session, epoch) whenever they change, so a process restarted on the same state directory is the last holder of the leases the earlier process held when it died | — |
+| A3 | First wait until an agent that an earlier epoch of S left running on N is gone (at most the limits of R2 and R3, D-402): one agent at a time uses S's files. If N was the last holder and its local session files strictly extend the stored ones (stored version = one that N uploaded, also when N did not get the answer; local file = stored content + more complete lines), commit them now under E′ (nothing lost), up to an open compaction (state.md §15.4). That is one case of the one rule for every write of a conversation (state.md §13.4, D-600). Otherwise materialize the stored state (state.md §13.3); local divergent files go to a conflict branch (state.md §13.4). A device persists the leases it holds (session, epoch) whenever they change, so a process restarted on the same state directory is the last holder of the leases the earlier process held when it died | — |
 | A4 | Machine: make sure the ACP adapter and the required Claude Code version are installed (machine.md §1.7) and a credential or the agent's own login exists (agents.md §3.6). Then bring the environment files in line, at most `valuesReadyWaitMs` (values.md §6.5): that never fails a start | `session.error {install_failed}` / `paused(agent_auth_missing)` via status |
 | A5 | No agent starts before the router has confirmed the lease (modes.md §5.2 item 10, D-404). ACP: when C is not `needed`, or has the reason `agent_restarted`, first the folder trust gate (agents.md §3.9 items 3 and 4, D-348): in a folder that lists something nobody trusted no agent starts; N sends `session.trust_needed` and releases with C. Then start the adapter (agents.md §2), `initialize`, `session/resume {sessionId: S, cwd: <S's cwd on N>, mcpServers: [], _meta}` (`_meta` opens the agent for the grant's `pickedModeId`, when the owner's yes covers it on N, and for nothing more: modes.md §6.1), and `session/set_mode` when the agent reports another mode than the session's, or none (agents.md §2.4, D-343). `-32002` → pull again, re-materialize, retry after `resumeRetryDelayMs`, at most `resumeRetryCount` times. When C is `needed`, the notice of agents.md §3.9 item 4 goes out beside the resume and never delays it. TUI (wrapper attached on a laptop; one that registers within 5 s, as after a daemon restart, counts): send the wrapper `restart` (§10), after the `stop {reason: return}` that preceded A3 (agents.md §4.4); with no wrapper (its terminal closed during A2–A4, or before the grant, e.g. while N was offline: the router grants at N's `hello`, before the registration that says so) none is sent: N registers the session again and releases with the granted continuation (no error), so its next grant is `acp` and N's daemon runs it | `session.error {session_not_found \| resume_failed \| agent_start_failed}`, release |
-| A6 | Continuation per §11; then send the first `session.state` (`running` if a continuation turn started, else `idle`) | — |
+| A6 | Continuation per §11; then send the first `session.state`: `running` once a continuation turn started, or `idle` with `cutReply: done` when there is nothing to go on with. While a cut reply waits, N sends no `session.state`, whatever the agent sends meanwhile; the first one carries all of it (commands, modes, usage). With no cut reply: `idle`. A terminal's holder may say `idle` without the word: the cut reply then waits for the terminal's `running` (D-603) | — |
 
 Until A2–A3 are done for the granted epoch, the device's background agent-state sync neither commits the session's
 state nor sends its events, unless nothing of the session is stored yet (a session it created): its local copy may
@@ -77,6 +96,7 @@ does not carry.
   `file-history/`, `mcp-tasks/` of S, all changed project files of the space, and every canonical event of the session
   up to the transcript end (acked). Lazy files (subagents, workflows, uploads, scratchpad) follow later under the same
   epoch only while H still is the last holder; otherwise they go to a conflict branch.
+- What a release could not commit is named, never left out in silence: `pendingPaths`.
 - Before A5 the acquiring side has applied R in full. Lazy files that arrive later are materialized when they arrive.
 
 ## 3. The laptop sleeps: graceful
@@ -244,7 +264,8 @@ unacked pushes (stream.md §4.1). A device that was asleep suspends its leases u
 | Cut a turn | `session/cancel` | wrapped: the wrapper sends the TUI an interrupt (ESC) and waits up to `acpCancelWaitMs` for `Interrupt`/`Stop`; unwrapped: cannot be interrupted, the guard denies further tool calls (agents.md §4.4) and the daemon releases with `turnState: mid_turn` |
 | Sleep | process stopped (R3) | the terminal process freezes with the laptop. After the wake an idle one goes on: its next prompt takes the lease. One whose turn was cut comes back as below |
 | After the owner moved the session away | no terminal | wrapped: banner `lease_lost`, which names the device that has the session now; after the laptop's next welcome `stop {reason: in_cloud, busy?}`, and the terminal asks whether to switch it here (agents.md §4.5, config.md §3); unwrapped: hook guard blocks prompts and tools with "exit and run `lunafold claude --resume <id>`" |
-| Terminal closes | no terminal | the lease goes back when no terminal has the session (modes.md §5.7): wrapped at the last wrapper's close; unwrapped after `SessionEnd`, once the `claude` process is gone and no other process has the session open (D-128). Registration without the terminal first, then the final flush (R4, transcript included) and `lease.release {continuation: {needed: false}}`; a terminal turn still running keeps the lease, and the epoch a `tui` grant brings back stays the return's (D-121) |
+| Cut reply at a grant | §2.2 A6 | the wrapper's `restart` carries the prompt of §11, or the missing message (§11 rule 7). The daemon says `idle` without `cutReply`; the terminal's `running` ends the wait. A terminal that closes before, or a laptop that sleeps, hands the cut reply on |
+| Terminal closes | no terminal | the lease goes back when no terminal has the session (modes.md §5.7): wrapped at the last wrapper's close; unwrapped after `SessionEnd`, once the `claude` process is gone and no other process has the session open (D-128). Registration without the terminal first, then the final flush (R4: the session's folder, then the transcript), the registration again, which says that the conversation is stored, and `lease.release {continuation: {needed: false}}`. When another machine had the session since this terminal read it, the terminal's older copy replaces nothing (state.md §13.4); a terminal turn still running keeps the lease, and the epoch a `tui` grant brings back stays the return's (D-121) |
 | Coming back | daemon resumes over ACP | wrapped: wrapper gets `stop {reason: return}` (returning text, agents.md §4.4), then `restart {args: ["--permission-mode", "<mode>", "-r", "<id>"], prompt: <continuation or null>}` and runs `claude --permission-mode <mode> -r <id> ["<prompt>"]` (agents.md §2.4); a terminal stopped with `in_cloud` comes back the same way when the Switch's `tui` grant arrives; unwrapped: user runs `lunafold claude --resume <id>` |
 | Phone prompts | delivered (modes.md §7) | `409 open_in_terminal` (wrapper `prompt_injection` is COULD) |
 | Lease requests | grants from the router | `lease.request` from hooks (`tui_prompt`, `tui_started`) and the wrapper (`local_resume`) |
@@ -255,35 +276,69 @@ switches internally (stops its ACP agent for S before the TUI starts).
 ## 11. Continuation rules
 
 1. A continuation is **needed** when a turn was cut: release with a cut turn, revoke `now` while busy, lease expiry
-   while the last reported state was `running` or `awaiting_permission`. A prompt whose `turn.started` is not out yet,
-   since it waits for a server's setup, the agent, a picture, the connection or the look of rule 7, is no turn to go on
-   with: the router still has it in its queue. A release then says `needed: false` and no `turn.ended` goes out, and the
-   next holder runs the prompt. `turnState: unknown` (no hooks, no report) → the new holder decides from the transcript
-   tail (agents.md §3.4): ended turn → not needed.
+   while the last reported state was `running` or `awaiting_permission`, and the owner had not stopped that turn (§2.1,
+   modes.md §5.5). A prompt whose `turn.started` is not out yet, since it waits for a server's setup, the agent, a
+   picture, the connection or the look of rule 7, is no turn to go on with: the router still has it in its queue. A
+   release then says `needed: false` and no `turn.ended` goes out, and the next holder runs the prompt. `turnState:
+   unknown` (no hooks, no report) → the new holder decides from the transcript tail (agents.md §3.4): ended turn → not
+   needed. A reader takes a `reason` it does not know as `none` and a `turnState` it does not know as `unknown`; the rest
+   of the continuation counts (D-607).
 2. ACP holders start every agent with `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1` (and `CLAUDE_CODE_RESUME_SHOWS_CUT_OFF_CALLS=1`).
    After `session/resume` returns, if the agent starts producing a turn without a prompt within `continuationDetectMs`
    (a `session/update` with `agent_message_chunk`, `agent_thought_chunk` or `tool_call`), that is the continuation: the
    runner emits `turn.started {source: continuation, prompt: null}`. Otherwise it sends the Lunafold continuation prompt
-   with `session/prompt` and emits `turn.started {source: continuation, prompt}`.
+   with `session/prompt` and emits `turn.started {source: continuation, prompt}`. A question that the agent asks while
+   its reply goes on stays open. **The cut reply's message** (D-604): when the grant carries `continuation.prompt`, the
+   holder first looks for it in the conversation it has, after the start of `continuation.turnId`, the reply that first
+   began with that message, however often it was cut since:
+
+   | The message | The holder |
+   |---|---|
+   | is there, and its reply was cut | goes on as above; its `turn.started` names the message's `promptId` |
+   | is there, and its reply ended | starts nothing: `idle` with `cutReply: done` |
+   | is not there | sends it, first and once (rule 7) |
+
+   A reply ended when the turn state of the conversation is `idle` (agents.md §3.4) and its last words are not the
+   agent's own note that somebody stopped it (`Interrupted`, agents.md §3.3): every cut leaves that note. A command, such
+   as `/review 12`, is known by its name, since an agent notes it in a form of its own. The agent can go on by itself, and
+   end, before the holder has looked: a reply that had no end when this agent started and has one now is its continuation
+   too, and gets its `turn.started` and its end. So the holder reads the turn state before it starts the agent, also for
+   rule 1, and counts the agent's words from the answer to `session/resume` on.
+   When the agent goes on by itself with an older reply although the message is not there, that reply ends first; its
+   `turn.started` names no `promptId`. Then the message is sent. When the owner stops that reply, it is not.
+   The holder does the same when its own agent's process ends in a reply (a crash) and it starts the agent again.
 3. TUI wrapper: always the Lunafold continuation prompt as the `claude -r <id> "<prompt>"` argument (the variable is
-   documented for SDK mode only).
+   documented for SDK mode only). A message that is not in the conversation goes there in its place, as plain text with
+   the sentences of rules 7 and 8 after an empty line, or after a space behind a command. One with anything but text is
+   not for a terminal: the grant is `acp` (modes.md §7).
 4. **Lunafold continuation prompt** (exact text; `<here>` = `your laptop` or `the cloud machine`, the device that sends
    it: the one the turn was cut on after a sleep, another one after a pick; the second sentence only when `turnState =
    awaiting_permission`; with the reason `agent_restarted`, as after a pick of a mode (modes.md §6.1), the first
    sentence is `Lunafold restarted this session while you were working, and your last turn was interrupted.`):
    `Lunafold stopped your last turn before it ended, and now continues this session on <here>. A permission request you made was cancelled; ask again if you still need it. Check the current state of the files, then continue the task from where you left off. If it was already finished, say so briefly.`
-5. A continuation is used at most once: the first `session.state` of the new epoch consumes it (modes.md §5.2). If the
-   new holder fails before that, the next grant carries it again.
-6. Prompts queued meanwhile are delivered after the continuation turn ends.
+5. A cut reply is dealt with once the holder says `running`, `awaiting_permission`, or `idle` with `cutReply: done`
+   (modes.md §5.2, D-603). `idle` alone does not count: agents say something right after every resume, long before the
+   reply goes on. Until then every next grant carries it again, with its message.
+6. Prompts queued meanwhile are delivered after the cut reply was dealt with and the continuation turn has ended.
 7. **Re-queued prompts** (CR-3): before running a prompt whose `promptId` was delivered in an earlier epoch
    (`deliveredEpoch` < current), the holder checks the transcript: if a `user` record with the same text follows the
    last `turn.started` known to the router (the highest seq of a non-retracted `turn:*:start` key in `GET
-   /v1/sessions/{id}/event-keys`; when the keys or the transcript cannot be read, the prompt runs), the prompt already ran; the holder emits `turn.started {promptId}` for it
-   (so the router drops it) and treats the rest as a continuation instead of sending the prompt again.
-8. **Partial space** (CR-7, CR-40): when `spaceComplete` is false the Lunafold continuation prompt gets the sentence
-   `These files may not have their latest changes: <pendingPaths, comma-separated>.`; conflict copies and
-   lock-blocked paths of the release flush come in `pendingPaths` too and are listed the same way, also when
-   `spaceComplete` is absent.
+   /v1/sessions/{id}/event-keys`; the starts of the holder's own epoch do not count), the prompt already ran; the holder
+   emits `turn.started {promptId}` for it (so the router drops it) and treats the rest as a continuation instead of
+   sending the prompt again. While the keys cannot be read, the holder asks again, with the `reconnect*` backoff, for as
+   long as the lease holds: it never sends a message on a guess. An answer that refuses (`4xx`) counts as "not there".
+   **A message that is sent again** (rule 2, D-604) goes as `session/prompt` with its own blocks, pictures as from the
+   queue, and one more text block (exact text, Go: `contract.SentAgainText`):
+   `Lunafold sent this message again: the machine it ran on stopped before the conversation was saved. Part of the work may be done already, so look at the files first.`
+   When its last block is a command (it begins with `/`), the sentence stands in that same block, after a space: an agent
+   runs a command only when the message begins and ends with it. A picture that cannot be read at the moment is asked for
+   again, as the keys are, also for a message of the queue. That comes before the `turn.started` (rule 1).
+   Its `turn.started` has the source `continuation`, its `promptId` and `prompt: null`: viewers have the message
+   already. A later look knows the message with that sentence and without it.
+8. **Partial space** (CR-7, CR-40): whenever `pendingPaths` names any, the Lunafold continuation prompt and a message
+   that is sent again get the sentence `These files may not have their latest changes: <pendingPaths,
+   comma-separated>.` (Go: `contract.OldFilesText`), whatever agent runs: files that did not go up, conflict copies and
+   lock-blocked paths alike, also when `spaceComplete` is absent.
 9. **Stopped subagents** (CR-9): the prompt names the subagents (Agent/Task tool calls without a result in the cut turn,
    from the transcript tail) as `Subagents that were stopped: <descriptions>.` (Go: `AgentAdapter.ContinuationPrompt(ctx,
    sessionID, c)` reads them from that session's transcript.)
@@ -337,5 +392,5 @@ switches internally (stops its ACP agent for S before the TUI starts).
 | permission / elicitation answers | router after reconnect | `requestId`; first answer wins |
 | `provider.start()` | router, `machineStartRetryDelaysMs` | starting a started machine is a no-op (machine.md §3) |
 | `session/resume` | holder on `-32002` | at most `resumeRetryCount` |
-| continuation | next holder | consumed once per epoch (§11) |
+| continuation | next holder, with its message | dealt with once (§11 rule 5) |
 | `device.drain` | router after reconnect | device keeps one drain in progress |

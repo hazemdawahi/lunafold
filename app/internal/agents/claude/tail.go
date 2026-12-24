@@ -2,11 +2,13 @@ package claude
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -114,6 +116,35 @@ func TailTranscript(r io.ReaderAt, size int64, cp contract.TailCheckpoint) (cont
 	state, _ := json.Marshal(st)
 	return contract.TailResult{Events: events, Checkpoint: contract.TailCheckpoint{Offset: end, TailHash: h, State: state},
 		Rewritten: rewritten}, nil
+}
+
+// Said reports whether somebody said something in lines of a transcript: a prompt, also one that was typed while the agent
+// worked and still waits, text or a thought of the agent, or a tool call. The agent notes other things by itself, and a
+// command that only the terminal ran, such as /exit, has its output behind it.
+func (a *Adapter) Said(lines []byte) bool {
+	var waits []string
+	command := false
+	for line := range bytes.Lines(lines) {
+		var rec record
+		if json.Unmarshal(line, &rec) != nil || rec.IsSidechain {
+			continue
+		}
+		switch {
+		case rec.Type == "queue-operation" && rec.Operation == "enqueue":
+			waits = append(waits, rawString(rec.Content))
+		case rec.Type == "queue-operation" && len(waits) > 0:
+			waits = waits[1:]
+		case rec.Type == "assistant":
+			return true
+		case rec.Type == "user" && !rec.IsMeta && !rec.IsCompactSummary && !isInterruptRecord(&rec):
+			text := promptText(rec.Message)
+			if command = strings.HasPrefix(text, "<command-"); !command && !strings.HasPrefix(text, "<local-command-") {
+				return true
+			}
+		}
+	}
+	// What begins with a tag is a notice that the agent queued for itself.
+	return command || slices.ContainsFunc(waits, func(s string) bool { return !strings.HasPrefix(s, "<") })
 }
 
 // readLine returns one line including its "\n" (no length limit); a final partial line has none.

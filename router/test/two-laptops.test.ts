@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { setClock } from "../src/lib/clock.ts";
 import { sha256Hex } from "../src/lib/crypto.ts";
-import { bootstrap, call, device, fails, key, ok, runOn, stepUp, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
+import { bootstrap, call, device, fails, key, ok, registers, runOn, stepUp, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
 import { joinComputer } from "./helpers/join.ts";
 
 const clock = { t: 0 };
@@ -53,8 +53,11 @@ const acked = async (p: Peer, msg: Json): Promise<Json> => {
 /** Everything that the hub sent this computer before is here once it answers. */
 const heard = async (p: Peer): Promise<Json[]> => (await acked(p, { type: "lease.renew", leases: [] }), p.messages);
 const about = (messages: Json[], id: string): string[] => messages.filter((m) => JSON.stringify(m).includes(id)).map((m) => m.type);
-const register = (p: Peer, id: string, more: Json = {}) =>
-  acked(p, { type: "session.register", session: { sessionId: id, agent: "claude", spaceId: dep.space.spaceId, cwd: "shop", title: null, kind: "acp", stateSync: "full", stateBytes: null, updatedAt: clock.t, createdAt: clock.t, attached: null, ...more } });
+const register = async (p: Peer, id: string, more: Json = {}): Promise<Json> => {
+  const answer = await registers(p, { sessionId: id, agent: "claude", spaceId: dep.space.spaceId, cwd: "shop", title: null, kind: "acp", stateSync: "full", stateBytes: null, updatedAt: clock.t, createdAt: clock.t, attached: null, ...more });
+  expect(answer).toMatchObject({ type: "ack" });
+  return answer.result;
+};
 /** The computer starts a session in its own terminal; returns the epoch. */
 async function starts(p: Peer, id: string, more: Json = {}): Promise<number> {
   await register(p, id, more);

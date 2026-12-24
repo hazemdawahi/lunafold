@@ -281,6 +281,7 @@ func (s *Sync) runConfig(ctx context.Context, items []*cfgItem, first bool) (fou
 				if ctx.Err() != nil {
 					return found, true, errs
 				}
+				s.answered(it.err)
 				skip, err := s.writeConfigItem(ctx, it)
 				if err != nil {
 					errs = append(errs, err)

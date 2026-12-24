@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -105,8 +106,15 @@ func (s *Sync) syncSharedAndConfig(ctx context.Context, first bool) error {
 }
 
 // syncShared commits local changes (CAS on the last synced version; a lost race becomes a conflict
-// copy) and then applies remote changes, deletes only for memory/** and agent-memory/**.
+// copy) and then applies remote changes, deletes only for memory/** and agent-memory/**. A computer without its
+// config dir has it elsewhere for a while: nothing in it changed, and nothing is made in its place.
 func (s *Sync) syncShared(ctx context.Context, local []contract.StateFile) error {
+	homes := s.homes()
+	if _, err := s.configDir(); err != nil && len(homes) > 0 && s.deps.Role == contract.DeviceLaptop {
+		return nil
+	}
+	s.forgetReplaced(homes)
+	defer s.noteHomes()
 	byLP := map[string]contract.StateFile{}
 	var puts []put
 	for _, f := range local {
@@ -114,6 +122,7 @@ func (s *Sync) syncShared(ctx context.Context, local []contract.StateFile) error
 			continue
 		}
 		byLP[f.LogicalPath] = f
+		delete(s.cfgGone, f.LogicalPath)
 		s.seen[f.LogicalPath] = true
 		rec := s.st.Files[f.LogicalPath]
 		base := contract.BaseAbsent()
@@ -144,9 +153,20 @@ func (s *Sync) syncShared(ctx context.Context, local []contract.StateFile) error
 			// forgotten and the file materialized again below (state.md §13.6).
 			delete(s.st.Files, lp)
 		case sharedDeletes(lp):
-			lp := lp
-			puts = append(puts, put{change: contract.Delete(lp, contract.BaseVersion(e.Version), false),
-				done: func(*contract.Entry) { delete(s.st.Files, lp); delete(s.remote, lp) }})
+			deleted, lost := true, false
+			if s.deps.Role == contract.DeviceLaptop {
+				if !s.gone(lp) {
+					continue // it cannot be looked at
+				}
+				deleted, lost = s.deletedHere(lp, rec)
+			}
+			switch {
+			case lost, deleted && homes[sharedHome(lp, rec.DevicePath)] == "":
+				delete(s.st.Files, lp) // nobody deleted the memory: it is materialized again below
+			case deleted:
+				puts = append(puts, put{change: contract.Delete(lp, contract.BaseVersion(e.Version), false),
+					done: func(*contract.Entry) { delete(s.st.Files, lp); delete(s.remote, lp) }})
+			}
 		default:
 			rec.DevicePath = "" // a local eviction (cleanup sweep): never committed, not re-materialized
 		}
@@ -165,6 +185,64 @@ func (s *Sync) syncShared(ctx context.Context, local []contract.StateFile) error
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+// sharedHome is the folder that the shared file lp at dp goes with: the project's own for its memory, else the one of its kind.
+func sharedHome(lp, dp string) string {
+	n := strings.Count(lp, "/")
+	if strings.HasPrefix(lp, "memory/") {
+		n-- // memory/<space>/<project>/<file> is memory/<file> in the project's folder
+	}
+	for range n {
+		dp = filepath.Dir(dp)
+	}
+	return dp
+}
+
+// homes are the folders of the recorded shared files with their identities, "" for one that is not there or cannot be looked at.
+func (s *Sync) homes() map[string]string {
+	out := map[string]string{}
+	for lp, rec := range s.st.Files {
+		if !sharedPath(lp) || rec.DevicePath == "" {
+			continue
+		}
+		dir := sharedHome(lp, rec.DevicePath)
+		if _, looked := out[dir]; !looked {
+			out[dir], _ = s.identity(dir)
+		}
+	}
+	return out
+}
+
+// forgetReplaced forgets the records of the shared files in a folder that is another one than they were made in: put back,
+// or made again after somebody took it away. What lies there did not grow out of the recorded file, so it never replaces the
+// stored one (its base is absent), and what is stored comes back there (state.md §13.1).
+func (s *Sync) forgetReplaced(homes map[string]string) {
+	for lp, rec := range s.st.Files {
+		if !sharedPath(lp) || rec.DevicePath == "" {
+			continue
+		}
+		dir := sharedHome(lp, rec.DevicePath)
+		if was, now := s.st.Homes[dir], homes[dir]; was != "" && now != "" && !lfsync.SameTree(was, now, s.statePath()) {
+			delete(s.st.Files, lp)
+		}
+	}
+}
+
+// noteHomes records the folders that the records are about now. One that is away stays as it was.
+func (s *Sync) noteHomes() {
+	homes := s.homes()
+	for dir, id := range homes {
+		if id == "" {
+			homes[dir] = s.st.Homes[dir]
+		}
+	}
+	s.st.Homes = homes
+}
+
+// inConfigDir reports whether lp is a file of the config dir: ~/.claude.json is not always in it.
+func inConfigDir(lp string) bool {
+	return strings.HasPrefix(lp, "config/") && lp != "config/claude.json"
 }
 
 // commitShared commits puts in one batch; on a conflict it retries them one by one and turns each
@@ -317,18 +395,36 @@ func (s *Sync) deviceName() string {
 	return "device"
 }
 
+// welcomed is a welcome and how far the router's clock was ahead of this device's when it was first seen.
+type welcomed struct {
+	contract.DeviceWelcomeMsg
+	offset time.Duration
+}
+
 // lastWelcome is the current welcome, else the last one this process saw (noted every pass and every use).
-func (s *Sync) lastWelcome() contract.DeviceWelcomeMsg {
+func (s *Sync) lastWelcome() welcomed {
+	last := s.welcome.Load()
 	if s.deps.Router != nil {
 		if w, ok := s.deps.Router.Welcome(); ok {
-			s.welcome.Store(&w)
+			next := &welcomed{DeviceWelcomeMsg: w}
+			if last != nil && last.ServerTime == w.ServerTime && last.DeviceID == w.DeviceID {
+				next.offset = last.offset
+			} else if w.ServerTime > 0 {
+				next.offset = time.UnixMilli(w.ServerTime).Sub(s.clock.Now())
+			}
+			s.welcome.Store(next)
+			last = next
 		}
 	}
-	if w := s.welcome.Load(); w != nil {
-		return *w
+	if last != nil {
+		return *last
 	}
-	return contract.DeviceWelcomeMsg{}
+	return welcomed{}
 }
+
+// routerNow is the router's clock as far as this device can tell. It refuses a commit whose key is a day old
+// (files-api.md §1), and this device's own clock can be wrong.
+func (s *Sync) routerNow() time.Time { return s.clock.Now().Add(s.lastWelcome().offset) }
 
 // safeDeviceName is the device name reduced to [A-Za-z0-9 _-] (other characters removed) and cut
 // to deviceNameMaxChars, as conflict copies and conflict branches use it (state.md §8, §13.4).
@@ -379,7 +475,6 @@ func (s *Sync) conflictName(p string) string {
 // The files that a machine joins go first (sendJoined), and the blobs of the others are uploaded with
 // the lock released (§13.6).
 func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) error {
-	s.noteID()
 	if s.id == "" && s.deps.Router != nil {
 		return nil // which of the stored files this laptop committed is not known yet
 	}
@@ -388,10 +483,20 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 	if err != nil {
 		return err
 	}
-	if now := s.clock.Now(); now.Before(s.cfgHold.until) {
-		return s.cfgHold.err
-	} else if now.Before(s.cfgDue) {
-		return nil
+	if wait, err := s.configWaits(); wait {
+		return err
+	}
+	lists, held := map[string]generated{}, s.cfgHeld
+	s.beside(ctx, func() { lists = s.generate(ctx, files) })
+	if ctx.Err() != nil {
+		return ctxError(ctx)
+	}
+	if joined, err = s.sendJoined(ctx); err != nil {
+		return err
+	}
+	s.cfgHeld = held // a joined file that was recorded a moment ago is no sign that the folder is the old one
+	if wait, err := s.configWaits(); wait {
+		return err
 	}
 	seq := s.st.LastSeq
 	var puts []put
@@ -408,7 +513,7 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 		if f.DevicePath == "" {
 			listed[f.LogicalPath] = true
 			if f.LogicalPath != redactionsLP && f.LogicalPath != skippedLP {
-				if p, err := s.generatedPut(ctx, f.LogicalPath); err != nil {
+				if p, err := s.generatedPut(f.LogicalPath, lists[f.LogicalPath]); err != nil {
 					errs = append(errs, err)
 				} else if p != nil {
 					puts = append(puts, *p)
@@ -460,28 +565,7 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 	// back; cfgBusy keeps another pass from uploading the same set meanwhile (state.md §13.6). The commit below then
 	// needs no check of its own.
 	if len(puts) > 0 {
-		s.cfgBusy, s.cfgDone = true, make(chan struct{})
-		up := make(chan error, 1)
-		go func() { up <- s.uploadBlobs(ctx, puts, true) }()
-		for busy := true; busy; {
-			t := s.clock.NewTimer(contract.FileSyncDebounceMs * time.Millisecond)
-			s.unlocked(func() {
-				select {
-				case err = <-up:
-					busy = false
-				case <-t.C():
-				}
-			})
-			t.Stop()
-			if !busy {
-				break
-			}
-			if _, jerr := s.sendJoined(ctx); jerr != nil {
-				s.logf().Warn("settings during an upload of the setup", "namespace", s.ns, "err", jerr)
-			}
-		}
-		s.cfgBusy = false
-		close(s.cfgDone)
+		s.beside(ctx, func() { err = s.uploadBlobs(ctx, puts, true) })
 	}
 	if err == nil {
 		err = s.commitConfig(ctx, puts, true)
@@ -491,6 +575,43 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 	}
 	s.endConfig(ctx, len(puts) > 0 || s.st.LastSeq != seq, err)
 	return errors.Join(append(errs, err)...)
+}
+
+// configWaits reports whether the config class is held back now, and why: after a commit that failed, or without a word
+// when the commits of the hour are used up.
+func (s *Sync) configWaits() (bool, error) {
+	now := s.clock.Now()
+	if now.Before(s.cfgHold.until) {
+		return true, s.cfgHold.err
+	}
+	return now.Before(s.cfgDue), nil
+}
+
+// beside runs fn, a slow step of the laptop's config class, with the lock released and no other pass over the class
+// meanwhile (state.md §13.6). A rule that is taken back in the meantime does not wait for it.
+func (s *Sync) beside(ctx context.Context, fn func()) {
+	s.cfgBusy, s.cfgDone = true, make(chan struct{})
+	done := make(chan struct{})
+	go func() { defer close(done); fn() }()
+	t := s.clock.NewTicker(contract.FileSyncDebounceMs * time.Millisecond)
+	defer t.Stop()
+	for busy := true; busy; {
+		s.unlocked(func() {
+			select {
+			case <-done:
+				busy = false
+			case <-t.C():
+			}
+		})
+		if !busy {
+			break
+		}
+		if _, jerr := s.sendJoined(ctx); jerr != nil {
+			s.logf().Warn("settings during a step of the setup", "namespace", s.ns, "err", jerr)
+		}
+	}
+	s.cfgBusy = false
+	close(s.cfgDone)
 }
 
 // commitSkipped commits config/skipped.json when its items changed (state.md §13.5), in a commit of
@@ -584,8 +705,7 @@ func (s *Sync) configPut(f contract.StateFile) (*put, []contract.Redaction, *con
 	e, stored := s.storedAt(lp)
 	same := sameStat(info, rec, f.DevicePath) && (rec.Own == "" || rec.Version == e.Version)
 	if same {
-		// a file as it was shows that the config dir was not wiped (~/.claude.json is not always in it)
-		s.cfgHeld = s.cfgHeld || strings.HasPrefix(lp, "config/") && lp != "config/claude.json"
+		s.cfgHeld = s.cfgHeld || inConfigDir(lp) // a file as it was shows that the config dir was not wiped
 		if !f.Tokenize || s.rewritten[lp] {
 			rec.Checked, rec.LocalCtime = checked, lfsync.Ctime(info)
 			return nil, s.st.Redact[lp], nil, nil
@@ -657,15 +777,32 @@ func (s *Sync) configPut(f contract.StateFile) (*put, []contract.Redaction, *con
 	return &put{change: ch, content: c, done: record}, red, nil, nil
 }
 
-// generatedPut is the put of the tool list the adapter generates (nil when there is none, or it says
-// what this laptop last committed, its generatedAt aside).
-func (s *Sync) generatedPut(ctx context.Context, lp string) (*put, error) {
+// generated is one list that the adapter makes (Generator); ok is false when there is none.
+type generated struct {
+	data []byte
+	ok   bool
+	err  error
+}
+
+// generate makes the lists among files. The adapter asks other programs for them, so it runs without the lock.
+func (s *Sync) generate(ctx context.Context, files []contract.StateFile) map[string]generated {
+	lists := map[string]generated{}
 	g, ok := s.adapter.(Generator)
-	if !ok {
-		return nil, nil
+	for _, f := range files {
+		if lp := f.LogicalPath; ok && f.DevicePath == "" && f.Skip == "" && lp != redactionsLP && lp != skippedLP {
+			var l generated
+			l.data, l.ok, l.err = g.Generate(ctx, lp)
+			lists[lp] = l
+		}
 	}
-	data, ok, err := g.Generate(ctx, lp)
-	if err != nil || !ok {
+	return lists
+}
+
+// generatedPut is the put of a list that the adapter made (nil when there is none, or it says
+// what this laptop last committed, its generatedAt aside).
+func (s *Sync) generatedPut(lp string, l generated) (*put, error) {
+	data, err := l.data, l.err
+	if err != nil || !l.ok {
 		return nil, err
 	}
 	var list map[string]json.RawMessage

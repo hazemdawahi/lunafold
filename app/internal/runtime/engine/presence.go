@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -178,15 +179,13 @@ func (e *Engine) OnWelcome(_ context.Context, w contract.DeviceWelcomeMsg) {
 	}
 	go func() {
 		for _, l := range res.Unknown {
-			// Listed but unknown here (process restart): give it back; the next holder decides from
-			// the transcript tail (handoff.md §11 rule 1, turnState unknown).
 			if e.d.Leases.Grant(l) {
-				me := e.deviceID()
-				e.releaseBare(l, contract.Continuation{Needed: true, Reason: contract.ContinuationAgentRestarted, TurnState: contract.TurnUnknown, FromDeviceID: &me}, "", 0)
+				e.releaseUnknown(l)
 			}
 		}
 	}()
 	go e.settleLosses()
+	e.forgetTerminalReports()
 	e.OnReady()
 	e.ownerForgotten()
 	e.LookForOwner()
@@ -203,6 +202,15 @@ func (e *Engine) OnReady() {
 	e.kickStatus()
 }
 
+// releaseUnknown gives back a lease that an earlier process of this device had: the next holder decides from the
+// transcript tail (handoff.md §11 rule 1, turnState unknown).
+func (e *Engine) releaseUnknown(l contract.Lease) {
+	me := e.deviceID()
+	cont := contract.Continuation{Needed: true, Reason: contract.ContinuationAgentRestarted, TurnState: contract.TurnUnknown, FromDeviceID: &me}
+	e.nameUnsent(&cont, e.placeOf(l.SessionID).spaceID, true)
+	e.releaseBare(l, cont, "", 0)
+}
+
 // releaseSelfFenced gives back a lease that this device fenced itself and the welcome still lists (IM-10),
 // once what the fence stops is over: the session's agent, or the interrupted reply of its terminal.
 func (e *Engine) releaseSelfFenced(l contract.Lease) {
@@ -213,13 +221,19 @@ func (e *Engine) releaseSelfFenced(l contract.Lease) {
 	me := e.deviceID()
 	cont := contract.Continuation{Needed: false, Reason: contract.ContinuationSelfFence, TurnState: contract.TurnIdle, FromDeviceID: &me}
 	e.mu.Lock()
-	if t := e.terminals[l.SessionID]; t != nil && t.cut != nil {
+	t := e.terminals[l.SessionID]
+	interrupted := t != nil && t.cut != nil
+	switch {
+	case interrupted:
 		cont = *t.cut
+	case t != nil && t.granted != nil:
+		cont = *t.granted
 	}
 	e.mu.Unlock()
-	if cont.Needed {
+	if interrupted {
 		e.replyEnds(l.SessionID)
 	}
+	e.nameUnsent(&cont, e.placeOf(l.SessionID).spaceID, true)
 	e.releaseBare(l, cont, "", 0)
 	e.forgetTUI(l.SessionID)
 }
@@ -252,7 +266,7 @@ func (e *Engine) syncRegistrations(ctx context.Context) {
 	}
 	send := func() {
 		for _, r := range e.attachLists(regs) {
-			e.sendRegistration(ctx, r)
+			e.sendRegistration(ctx, r, false)
 		}
 	}
 	send() // before the folders are read, which can take a while
@@ -262,7 +276,9 @@ func (e *Engine) syncRegistrations(ctx context.Context) {
 }
 
 // registerSession sends sid's current registration now, so that the router sees its attachment
-// before whatever this device sends next for it (CR-5: the unwrapped terminal, then the release).
+// before whatever this device sends next for it (CR-5: the unwrapped terminal, then the release). One that names an open
+// terminal goes out again although nothing changed: the router clears the attachment when the session moves, and would
+// send the session straight back here (D-606). It returns after the answer.
 func (e *Engine) registerSession(ctx context.Context, sid string) {
 	if e.d.Agent == nil {
 		return
@@ -274,20 +290,35 @@ func (e *Engine) registerSession(ctx context.Context, sid string) {
 	}
 	for _, r := range e.attachLists(regs) {
 		if r.SessionID == sid {
-			e.sendRegistration(ctx, r)
+			e.sendRegistration(ctx, r, true)
 		}
 	}
 }
 
-// sendRegistration sends one session.register unless the same registration was acked before.
-func (e *Engine) sendRegistration(ctx context.Context, r contract.SessionRegistration) {
+// terminalReport marks in regSent a registration that named an open terminal.
+const terminalReport = "terminal:"
+
+// forgetTerminalReports makes the sessions that a terminal has open here be registered again after a welcome, and only
+// those (D-606): the router may have forgotten the terminals meanwhile, and all sessions would cost it a row each.
+func (e *Engine) forgetTerminalReports() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	maps.DeleteFunc(e.regSent, func(_, key string) bool { return strings.HasPrefix(key, terminalReport) })
+}
+
+// sendRegistration sends one session.register unless the same registration was acked before; with again, one that names
+// an open terminal goes out all the same.
+func (e *Engine) sendRegistration(ctx context.Context, r contract.SessionRegistration, again bool) {
 	r.Attached = e.wrappers.attachment(r.SessionID, r.Attached)
 	raw, _ := json.Marshal(r)
 	key := contract.SHA256Hex(raw)
+	if r.Attached != nil {
+		key = terminalReport + key
+	}
 	e.mu.Lock()
 	same := e.regSent[r.SessionID] == key
 	e.mu.Unlock()
-	if same {
+	if same && !(again && r.Attached != nil) {
 		return
 	}
 	res, err := contract.CallResult[contract.SessionRegisterResult](ctx, e.d.Router, &contract.SessionRegisterMsg{Session: r})

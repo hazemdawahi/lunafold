@@ -121,15 +121,16 @@ Keychain, backups and an unencrypted disk, and in WSL 2 every Windows program of
 | `POST /v1/test/power`, `POST /v1/test/network` | E2E tests only | `{ "event": "will_sleep"\|"will_shutdown"\|"did_wake"\|"dark_wake" }` / `{ "online": bool }` | `204` | Simulated power and network events. Served only when the daemon runs with `LUNAFOLD_TEST_HOOKS=1` (never set by setup); otherwise `404 not_found`. |
 | `POST /v1/shutdown` | CLI `lunafold daemon stop` | — | `202` | Graceful: flush, release leases (`continue` per handoff.md §3), exit 0. |
 
-Test hooks (the E2E harness only; setup never sets them): with `LUNAFOLD_TEST_HOOKS=1` the binary keeps its secrets
-in files under the absolute directory `LUNAFOLD_TEST_SECRETS_DIR` instead of the login Keychain (the runner reads no
-secret store and may run without it; its store then refuses every access), trusts the PEM certificates in
+Test hooks (the E2E harness only; setup never sets them): with `LUNAFOLD_TEST_HOOKS=1` the binary keeps its secrets in
+files under the absolute directory `LUNAFOLD_TEST_SECRETS_DIR` instead of the login Keychain (the runner reads no secret
+store and may run without it; its store then refuses every access), trusts the PEM certificates in
 `LUNAFOLD_TEST_CA_FILE` besides the system roots, serves the test routes above, starts no power source (IOKit, logind,
-the freeze watch) and claims `sleep_events` as a Mac does, and lets
-`POST /v1/test/network {online: false}` fail every router HTTP call; `lunafold version --json` lists `testHooks` only
-then. Without `LUNAFOLD_TEST_HOOKS=1` the other two variables are ignored with a warning. Two more count only with it:
-`LUNAFOLD_TEST_BOOT_ID` (stream.md §4.1) and `LUNAFOLD_TEST_IDLE_PULL_MS`, which replaces both gaps between the pulls of a
-machine without work (stream.md §7.6) by its milliseconds.
+the freeze watch) and claims `sleep_events` as a Mac does, and lets `POST /v1/test/network {online: false}` fail every
+router HTTP call; `lunafold version --json` lists `testHooks` only then. Without `LUNAFOLD_TEST_HOOKS=1` the other two
+variables are ignored with a warning. Three more count only with it: `LUNAFOLD_TEST_BOOT_ID` (stream.md §4.1),
+`LUNAFOLD_TEST_SLOW_INSTALL_MS`, how long a runner's install of agent software takes where it installs none (a slow
+install, machine.md §1.7), and `LUNAFOLD_TEST_IDLE_PULL_MS`, which replaces both gaps between the pulls of a machine
+without work (stream.md §7.6) by its milliseconds.
 
 `DaemonStatus`: `{ "version": string, "deviceId": string, "router": { "connected": bool, "lastConnectedAt": int\|null,
 "lastError": ErrorBody\|null }, "mode": "auto"\|"laptop"\|"cloud"\|null, "awake": bool, "spaces": [ { "spaceId", "path",
@@ -587,6 +588,7 @@ the value is the same on both plans.
 | lease | `selfFenceMarginMs` | 15000 | | L | A3 | self-fence at `leaseTtlMs − selfFenceMarginMs` = 45000 after the last acknowledged renew was sent; more than an agent's longest stop, `acpCancelWaitMs` + `agentExitWaitMs` + 2 s, so that the agent is gone when the lease ends (modes.md §5.5) |
 | lease | `leaseGrantAckTimeoutMs` | 10000 | | L | B1 | grant not acked → re-evaluate |
 | lease | `leaseIdleReleaseMs` | 30000 | | L | A3 | holder releases an idle session with an empty queue |
+| lease | `giveBackDelaysMs` | [0, 0, 5000, 15000, 60000] | | L | B1 | the wait before a device that gave a session back without any `session.state` gets it again, by how often it did so in a row; the last one repeats (modes.md §5.2, D-606) |
 | lease | `revokeDeadlineMs` | 30000 | | L | B1 | after the holder's ack of `lease.revoke {when: now}`, the DO waits this long, then treats the lease as expired; the next device still waits until that lease's `expiresAt` (modes.md §5.6, D-401) |
 | handoff | `sleepFlushBudgetMs` | 20000 | | L | A3 | DESIGN §15; the most a sleep may be held, less where the system allows less (`sleepBudgetMarginMs`), and the whole budget of a stop (D-184) |
 | handoff | `sleepBudgetMarginMs` | 500 | | L | A3 | Linux: the sleep budget is `min(sleepFlushBudgetMs, InhibitDelayMaxUSec − sleepBudgetMarginMs)`, at least 1 s: 4500 with logind's default of 5 s (D-184) |
@@ -598,6 +600,7 @@ the value is the same on both plans.
 | handoff | `cutTextMaxBytes` | 32768 | | L | A2, A3 | the most a continuation carries of a message that was cut and is in no file: its end (stream.md §7.3, handoff.md §11 rule 12) |
 | handoff | `resumeRetryCount` | 3 | | L | A3 | ACP `-32002` → sync, retry |
 | handoff | `resumeRetryDelayMs` | 2000 | | L | A3 | |
+| handoff | `pendingPathsMax` | 100 | | L | A1, A3, B1 | paths that a continuation names (handoff.md §2.1, stream.json) |
 | handoff | `handoffSyncStallMs` | 60000 | | L | A1, A2, A3 | new holder: no download progress towards `resumeFrom` for this long → `sync_timeout` (handoff.md §2.2); also the longest wait for `.git/index.lock` during a handoff flush |
 | machine | `machineStartTimeoutMs` | 90000 | | L | B1 | start → runner `hello` |
 | machine | `machineStartRetryDelaysMs` | [5000, 15000, 45000] | | L | B1 | then `paused(machine_start_failed)` |
@@ -670,6 +673,12 @@ the value is the same on both plans.
 | sync | `massChangeWindowMs` | 600000 | | L | B1 | sliding window of the overwrite guard for web, app-password and machine writers (state.md §9) |
 | sync | `guardConfirmationTtlDays` | 7 | | L | B1 | |
 | sync | `uploadConcurrency` | 4 | | O | A1, B2 | parallel blob PUTs; devices also use it for parallel blob downloads |
+| sync | `busyFileSyncMs` | 60000 | | L | A1 | files that never stand still: one that went up less than this long ago waits for a later round, never in a flush (state.md §4.1, D-608) |
+| sync | `syncCallGiveUpMs` | 120000 | | L | A1, A2 | calls to the router that only fail: a round or a pass ends this long after the first one (state.md §13.6, D-602) |
+| sync | `toolListTimeoutMs` | 20000 | | L | A2 | each call that lists the owner's npm tools (agents.md §5, D-602) |
+| sync | `blobSendTries` | 3 | | L | A1 | in one round: how often bytes that broke on their way (`digest_mismatch`) are sent, and how often a small file that is written while it is read is read (state.md §4.1) |
+| sync | `watcherCatchUpMs` | 1000 | | L | A1 | the second flush of a release waits this long for the watcher, then it looks at the whole folder (state.md §4.1, D-608) |
+| sync | `unsentNamesWaitMs` | 300 | | L | A1 | a release waits this long for the file sync's word on what is not up, then the names that the watcher told stand for it (handoff.md §2.1, D-608) |
 | sync | `gitLockRetryMs` | 2000 | | L | A1 | re-check `index.lock` |
 | sync | `gitLockMaxWaitMs` | 600000 | | L | A1 | then report `git_locked`; also how long the old rules of an empty or missing rule file still count (state.md §10.1) |
 | sync | `movedLooksMax` | 5 | | L | A1 | how often one scan looks at the whole space while folders in it keep moving (state.md §4.1) |

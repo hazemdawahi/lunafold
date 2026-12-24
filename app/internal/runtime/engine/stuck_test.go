@@ -2,12 +2,14 @@ package engine
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -221,9 +223,59 @@ func TestAPickWhileACrashedReplyStartsAgain(t *testing.T) {
 	}
 }
 
+// Until the reply really goes on under the new agent, the release names the one that crashed: the router knows of that one,
+// and has its message. The new agent waits for the server's setup, or none starts any more.
+func TestACrashedReplyGoesAlongUntilItGoesOn(t *testing.T) {
+	handsOn := func(t *testing.T, h *harness, reason contract.ContinuationReason) {
+		t.Helper()
+		c, starts := h.waitRelease(sidA).Continuation, h.eventsOf(sidA, contract.EventTurnStarted)
+		if len(starts) != 1 || len(h.eventsOf(sidA, contract.EventTurnEnded)) != 1 {
+			t.Fatalf("the reply went on, or ended twice: %s", h.summary())
+		}
+		if id := decode[*contract.TurnStartedData](t, starts[0]).TurnID; !c.Needed || c.TurnID == nil || *c.TurnID != id || c.Reason != reason {
+			t.Fatalf("the release says %+v, the reply was %s", c, id)
+		}
+	}
+	t.Run("a pick during the setup", func(t *testing.T) {
+		h, held := heldHarness(t, contract.DeviceMachine)
+		h.ready(sidA, 2)
+		if _, err := h.prompt(sidA, 2, "prm_1", "fake:crash"); err != nil {
+			t.Fatal(err)
+		}
+		held.wait(t)
+		held.gate <- struct{}{}
+		h.advanceUntil("the setup of the new agent", 250*time.Millisecond, 20*time.Second, func() bool { return len(held.began) > 0 })
+		deadline := int64(30000)
+		h.mustAck(&contract.LeaseRevokeMsg{SessionID: sidA, Epoch: 2, Reason: contract.RevokeOwner, When: "now", DeadlineMs: &deadline})
+		h.waitFor("the cut", func([]contract.Message) bool { return h.received(1, "session/cancel") == 1 })
+		close(held.gate)
+		handsOn(t, h, contract.ContinuationOwner)
+	})
+	t.Run("no agent starts any more", func(t *testing.T) {
+		h := newHarness(t)
+		var broken atomic.Bool
+		h.adapter.SpawnFunc = func(ctx context.Context, o contract.SpawnOptions) (contract.AgentProcess, error) {
+			if broken.Load() {
+				return nil, errors.New("no such program")
+			}
+			return h.spawn(ctx, o)
+		}
+		h.ready(sidA, 2)
+		h.mustPrompt(sidA, 2, "prm_1", "fake:crash")
+		h.waitFor("the new agent", func([]contract.Message) bool { return h.spawns() == 2 && h.received(1, "session/resume") == 1 })
+		settle()
+		broken.Store(true)
+		h.proc(1).Exit(nil)
+		h.advanceUntil("the release", 250*time.Millisecond, 20*time.Second, func() bool { return len(h.releases(sidA)) > 0 })
+		h.waitEvent(sidA, contract.EventSessionError, nil)
+		handsOn(t, h, contract.ContinuationAgentRestarted)
+	})
+}
+
 // A crash with no cancel sent still restarts the agent and continues the turn (CR-24).
 func TestCrashWithoutCancelStillContinues(t *testing.T) {
 	h, p := stuckHarness(t, false)
+	h.adapter.midReply(t, sidA, "x")
 	p.Exit(errors.New("crashed"))
 	h.waitEvent(sidA, contract.EventTurnEnded, nil)
 	if te := lastOf[*contract.TurnEndedData](t, h, sidA, contract.EventTurnEnded); te.StopReason != contract.TurnEndError || te.Error == nil || te.Error.Code != contract.CodeAgentCrashed {
@@ -647,7 +699,7 @@ func TestBuiltInContinuationThatEndedBeforeItsAgentExitedIsNotContinued(t *testi
 
 // The continuation a new agent starts by itself after a cancelled turn gets turn.started before
 // its session/cancel goes out: while that write is stuck (the agent stopped reading), a handoff
-// cuts a turn the router knows.
+// cuts a turn the router knows, and hands nothing on: the owner stopped the reply.
 func TestTheNewAgentsContinuationStartsBeforeItsCancel(t *testing.T) {
 	h := newHarness(t, func(d *Deps) { d.Timing.AgentExitWait = 30 * time.Second })
 	var mu sync.Mutex
@@ -722,9 +774,8 @@ func TestTheNewAgentsContinuationStartsBeforeItsCancel(t *testing.T) {
 	ms := int64(30000)
 	h.mustAck(&contract.LeaseRevokeMsg{SessionID: sidA, Epoch: 2, Reason: contract.RevokeModeChange, When: "now", DeadlineMs: &ms})
 	h.advanceUntil("lease.release", 500*time.Millisecond, 60*time.Second, func() bool { return len(h.releases(sidA)) > 0 })
-	ts := lastOf[*contract.TurnStartedData](t, h, sidA, contract.EventTurnStarted)
-	if c := h.releases(sidA)[0].Continuation; !c.Needed || c.TurnID == nil || *c.TurnID != ts.TurnID {
-		t.Fatalf("lease.release continuation %+v, want needed for %s", c, ts.TurnID)
+	if c := h.releases(sidA)[0].Continuation; c.Needed || c.TurnID != nil {
+		t.Fatalf("lease.release continuation %+v: the owner stopped that reply (agents.md §2.3)", c)
 	}
 }
 

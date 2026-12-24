@@ -40,6 +40,10 @@ export interface RouterInstance {
   restart(): Promise<void>;
   /** `wrangler secret put` on the hub that runs: the Worker starts anew with it, on the same storage. */
   putSecret(name: string, value: string): Promise<void>;
+  /** SIGKILL to wrangler and its runtime, in the middle of whatever the hub does. `start` brings it back. */
+  kill(): Promise<void>;
+  /** Starts a hub that was stopped or killed again, on the same storage; resolves when it answers. */
+  start(): Promise<void>;
 }
 
 const ROUTER_DIR = join(REPO_ROOT, "router");
@@ -168,6 +172,16 @@ export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
     },
     async restart() {
       await instance.stop();
+      await instance.start();
+    },
+    async kill() {
+      const p = instance.process;
+      p.note("SIGKILL to the hub");
+      p.killGroup("SIGKILL");
+      await p.wait();
+      await p.closeLog();
+    },
+    async start() {
       instance.process = new ManagedProcess("router", spec);
       await healthy();
     },

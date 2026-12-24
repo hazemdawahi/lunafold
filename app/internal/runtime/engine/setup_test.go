@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"io"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -136,7 +137,7 @@ func TestAPromptThatWaitsForTheSetupIsNoReplyToGoOnWith(t *testing.T) {
 		{name: "a pick", cut: pick, reason: contract.ContinuationOwner},
 		{name: "a lost connection", cut: fence, fenced: true, reason: contract.ContinuationSelfFence},
 		{name: "a lost connection, and the setup came", cut: fence, fenced: true, waits: true, reason: contract.ContinuationSelfFence},
-		{name: "a pick before a cut reply went on", cut: pick, granted: &granted, reason: contract.ContinuationOwner},
+		{name: "a pick before a cut reply went on", cut: pick, granted: &granted, reason: contract.ContinuationSleep}, // as it came (§2.1)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, held := heldHarness(t, contract.DeviceMachine)
@@ -185,10 +186,10 @@ func TestAPromptThatWaitsForTheSetupIsNoReplyToGoOnWith(t *testing.T) {
 				h.e.OnWelcome(context.Background(), contract.DeviceWelcomeMsg{ServerTime: h.clk.Now().UnixMilli(), Leases: []contract.Lease{l}})
 			}
 			c := h.waitRelease(sidA).Continuation
-			if c.Needed != (tc.granted != nil) || c.Reason != tc.reason {
+			if c.Needed != (tc.granted != nil) || c.Reason != tc.reason || c.Needed && !slices.Equal(c.PendingPaths, granted.PendingPaths) {
 				t.Fatalf("the release says %+v", c)
 			}
-			if n := len(h.eventsOf(sidA, contract.EventTurnEnded)); n != 0 && tc.granted == nil {
+			if n := len(h.eventsOf(sidA, contract.EventTurnEnded)); n != 0 {
 				t.Fatalf("%d turn.ended events of a reply that never began", n)
 			}
 		})

@@ -1,8 +1,6 @@
 package sync
 
 import (
-	"errors"
-	"io/fs"
 	"maps"
 	"slices"
 	"strings"
@@ -27,7 +25,7 @@ func (e *engine) noteUnsent(out *scanOut, changes []change) {
 	for p, it := range out.items {
 		switch {
 		case it.st.Kind == kindDir, isNotExist(it.unread): // one that is gone is no loss
-		case errors.Is(it.unread, fs.ErrPermission):
+		case it.denied():
 			e.unsent[p] = contract.UnsentFile{Path: p, Bytes: it.st.Size, Held: true}
 		case it.unstable, underAny(p, out.torn) && !e.recs[p].has(it):
 			e.unsent[p] = contract.UnsentFile{Path: p, Bytes: it.st.Size, Moving: true}

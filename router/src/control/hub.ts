@@ -255,6 +255,13 @@ export class Hub {
     return msgs.map((x) => x.m);
   }
 
+  /** Whether an unacked message went out on a connection, the one of now or the one that closed at `closedAt`. */
+  wentOut(deviceId: string, id: string, closedAt: number | null): boolean {
+    if (this.connected(deviceId)) return true;
+    const row = this.db.one<{ at: number }>("SELECT at FROM outbox WHERE device = ? AND id = ?", deviceId, id);
+    return row !== null && closedAt !== null && row.at < closedAt;
+  }
+
   clearOutbox(deviceId: string): void {
     this.db.run("DELETE FROM outbox WHERE device = ?", deviceId);
   }

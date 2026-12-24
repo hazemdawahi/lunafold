@@ -11,6 +11,7 @@ import { CONFLICT_COPY, CONFLICT_WARNINGS, eventRecords, findTranscript, localTr
 import type { Stack } from "../../src/stack.ts";
 import type { Viewer } from "../../src/viewer.ts";
 import { sleep, waitFor } from "../../src/wait.ts";
+import { expectPromptsRanOnce } from "./network-checks.ts";
 
 export const SYNC_MS = 60_000;
 export const HANDOFF_MS = 90_000;
@@ -77,6 +78,14 @@ export async function makeWorld(s: Stack): Promise<World> {
 
 export async function summary(w: World, sid: string): Promise<Summary> {
   return (await w.phone.session(sid)) as unknown as Summary;
+}
+
+/** The conversation that the hub holds of a session: its size and version, null while it has none. */
+export async function storedConversation(w: World, sid: string): Promise<{ size: number; version: number } | null> {
+  type Stored = { size: number; version: number };
+  const path = encodeURIComponent(`sessions/${sid}/transcript.jsonl`);
+  const r = await w.phone.bearer<Stored & { entry?: Stored }>(w.laptop.deviceToken(), "GET", `/v1/ns/agt_claude/entry?path=${path}`, undefined, [404]);
+  return r.status === 404 ? null : (r.body.entry ?? r.body);
 }
 
 export async function presence(w: World, deviceId: string): Promise<string | undefined> {
@@ -318,7 +327,7 @@ export function agentTexts(events: CanonicalEvent[]): string {
 
 /**
  * The invariants of a session after recovery:
- * - every viewer prompt ran as exactly one turn (no prompt doubled, none lost);
+ * - every viewer prompt ran once (no prompt doubled, none lost);
  * - one runner: within one epoch, every device-sent event comes from one device;
  * - the phone's render map (stream.md §8.5) is the last holder's transcript: each record once, in order; the
  *   machine's transcript, when it has one, is a prefix of the laptop's.
@@ -330,22 +339,6 @@ export async function checkSession(
   lastSide: "laptop" | "cloud" = "laptop",
   opts: { killedMachine?: boolean } = {},
 ): Promise<CanonicalEvent[]> {
-  const events = await w.phone.allEvents(sid);
-  for (const pid of promptIds) {
-    const turns = new Set(events.filter((e) => e.type === "turn.started" && e.data.promptId === pid).map((e) => e.data.turnId));
-    expect(turns.size, `prompt ${pid} ran as one turn`).toBe(1);
-  }
-  const byEpoch = new Map<number, Set<string>>();
-  for (const e of events) {
-    const dev = e.deviceId;
-    const ep = e.epoch;
-    if (typeof dev !== "string" || dev === "router" || typeof ep !== "number") continue;
-    const set = byEpoch.get(ep) ?? new Set<string>();
-    set.add(dev);
-    byEpoch.set(ep, set);
-  }
-  for (const [ep, devs] of byEpoch) expect([...devs], `devices that wrote events of epoch ${ep}`).toHaveLength(1);
-
   const holderConfig = lastSide === "laptop" ? w.laptop.claudeConfigDir : w.runner.claudeConfigDir;
   await waitFor(
     "the phone sees the last holder's transcript, each record once and in order",
@@ -360,6 +353,18 @@ export async function checkSession(
     },
     { timeoutMs: 30_000, intervalMs: 500 },
   );
+  const events = await w.phone.allEvents(sid);
+  expectPromptsRanOnce(events, promptIds);
+  const byEpoch = new Map<number, Set<string>>();
+  for (const e of events) {
+    const dev = e.deviceId;
+    const ep = e.epoch;
+    if (typeof dev !== "string" || dev === "router" || typeof ep !== "number") continue;
+    const set = byEpoch.get(ep) ?? new Set<string>();
+    set.add(dev);
+    byEpoch.set(ep, set);
+  }
+  for (const [ep, devs] of byEpoch) expect([...devs], `devices that wrote events of epoch ${ep}`).toHaveLength(1);
   const lt = findTranscript(w.laptop.claudeConfigDir, sid);
   const mt = findTranscript(w.runner.claudeConfigDir, sid);
   if (lt !== null && mt !== null) {

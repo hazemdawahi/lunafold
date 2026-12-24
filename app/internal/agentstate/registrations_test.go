@@ -104,3 +104,53 @@ func TestRegistrationsReportUnwrappedTerminal(t *testing.T) {
 		t.Fatalf("dead pid registered as a terminal: %+v", att)
 	}
 }
+
+// A program that is no terminal, such as an editor's, and keeps a session from starting here is named as one until it has
+// ended: the router would ask this device for the session again and again (modes.md §5.2 item 8). The agent that runs the
+// session itself is not.
+func TestAProgramThatKeepsASessionAwayIsNamed(t *testing.T) {
+	ctx := context.Background()
+	lap := midCompaction(t)
+	res := lap.flush(t, nil)
+	lap.leases.Release(sid)
+	lap.w.storage.SetSessionLease(sid, 2, laptopID, laptopID, "")
+	lap.leases.Grant(sid, 2)
+	pid := strconv.Itoa(os.Getpid())
+	live := filepath.Join(lap.cfg, "sessions", pid+".json")
+	opens := func() {
+		t.Helper()
+		writeFile(t, live, `{"pid":`+pid+`,"sessionId":"`+sid+`","cwd":"`+lap.space+`","entrypoint":"sdk-ts"}`)
+	}
+	named := func() bool {
+		t.Helper()
+		regs, err := lap.s.Registrations(ctx)
+		if err != nil || len(regs) != 1 {
+			t.Fatalf("registrations = %+v, %v", regs, err)
+		}
+		a := regs[0].Attached
+		return a != nil && !a.Wrapped && a.PID != nil && *a.PID == int64(os.Getpid())
+	}
+	prepare := func() error {
+		return lap.s.PrepareSession(ctx, sid, 2, contract.ResumeFrom{AgentSeq: res.AgentSeq, Transcript: res.Transcript}, true)
+	}
+
+	opens()
+	if named() {
+		t.Fatal("it keeps nothing away yet")
+	}
+	if err := prepare(); !contract.IsCode(err, contract.CodeOpenInTerminal) {
+		t.Fatalf("PrepareSession = %v, want open_in_terminal", err)
+	}
+	if !named() {
+		t.Fatal("the program that keeps the session away is not named")
+	}
+	must(t, os.Remove(live))
+	if named() {
+		t.Fatal("it ended")
+	}
+	must(t, prepare())
+	opens()
+	if named() {
+		t.Fatal("the session's own agent is named")
+	}
+}

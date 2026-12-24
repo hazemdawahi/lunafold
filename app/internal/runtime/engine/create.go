@@ -321,8 +321,7 @@ func (e *Engine) reRegister(m *contract.SessionCreateMsg, rec *createRecord, new
 		<-s.done // it still ends under its earlier lease
 	}
 	if ok {
-		me := e.deviceID()
-		e.releaseBare(l, contract.Continuation{Needed: true, Reason: contract.ContinuationAgentRestarted, TurnState: contract.TurnUnknown, FromDeviceID: &me}, "", 0)
+		e.releaseUnknown(l)
 	}
 }
 

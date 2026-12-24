@@ -1,6 +1,9 @@
 package contract
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // Types of contracts/schema/stream.json (stream.md): shared shapes and WebSocket messages.
 
@@ -89,6 +92,26 @@ const (
 	TerminalAskQuestion   TerminalAsk = "question"
 	TerminalAskPlan       TerminalAsk = "plan"
 )
+
+// CutReply is what the holder did with the cut reply it was granted (handoff.md §11 rule 5).
+type CutReply string
+
+// CutReplyDone: the holder looked, and there is nothing (more) to go on with.
+const CutReplyDone CutReply = "done"
+
+// SentAgainText goes with a message that is sent again, since the conversation does not have it, and OldFilesText after
+// it (handoff.md §11 rule 7).
+const SentAgainText = "Lunafold sent this message again: the machine it ran on stopped before the conversation was saved. " +
+	"Part of the work may be done already, so look at the files first."
+
+// OldFilesText is the sentence, after a space, that names the pendingPaths of a cut reply to the agent that goes on
+// (handoff.md §11 rule 8): "" for none.
+func OldFilesText(paths []string) string {
+	if len(paths) == 0 {
+		return ""
+	}
+	return " These files may not have their latest changes: " + strings.Join(paths, ", ") + "."
+}
 
 // PausedReason (stream.json PausedReason, modes.md §3.2).
 type PausedReason string
@@ -307,11 +330,16 @@ type Continuation struct {
 	// committed (handoff.md §2.1 R4). Absent means complete.
 	SpaceComplete *bool `json:"spaceComplete,omitempty"`
 	// PendingPaths lists the first 100 of: the cut turn's touched space paths when the release
-	// flush did not finish, plus the flush's conflict-copy and lock-blocked paths (Syncer.PendingPaths).
+	// flush did not finish, plus the flush's conflict-copy, lock-blocked and never sent paths
+	// (Syncer.PendingPaths).
 	PendingPaths []string `json:"pendingPaths,omitempty"`
 	// CutText is the message the agent was writing when its reply was cut and keeps in no file, only with Needed:
 	// redacted, in logical form, cut by the function CutText (handoff.md §11 rule 12).
 	CutText string `json:"cutText,omitempty"`
+	// Prompt is the message whose reply was cut, only when Needed (D-604). The router fills it in and
+	// ignores one in a release. TurnID is then the reply that first began with it: the message is looked
+	// for after that reply's start (handoff.md §11 rule 2).
+	Prompt *QueuedPrompt `json:"prompt,omitempty"`
 }
 
 // PromptSource is who queued a prompt.

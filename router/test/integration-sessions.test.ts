@@ -13,7 +13,7 @@ import { setProviderFactory } from "../src/control/provider.ts";
 import { newSessionRec } from "../src/control/sessions/model.ts";
 import { setClock } from "../src/lib/clock.ts";
 import { sha256Hex } from "../src/lib/crypto.ts";
-import { bootstrap, call, device, fails, key, ok, runOn, sleep, viewer, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
+import { bootstrap, call, device, fails, key, ok, registers, runOn, sleep, viewer, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
 
 const clock = { t: Date.now() + 3_600_000 };
 const fake = new FakeMachineProvider("fly", "paid");
@@ -50,7 +50,7 @@ function registration(id: string, extra: Json = {}): Json {
 }
 
 async function register(p: Peer, id: string, extra: Json = {}): Promise<void> {
-  expect((await p.request({ type: "session.register", session: registration(id, extra) })).type).toBe("ack");
+  expect((await registers(p, registration(id, extra))).type).toBe("ack");
 }
 
 async function event(eventKey: string, type: string, data: Json): Promise<Json> {

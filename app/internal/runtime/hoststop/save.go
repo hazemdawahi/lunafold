@@ -95,7 +95,7 @@ func Save(ctx context.Context, f Folders, m *Meter, progress func(contract.Power
 // result is one folder's part of a round.
 type result struct {
 	changed bool  // it sent something new
-	cut     bool  // files changed under it, so it did not get to the end
+	cut     bool  // the bytes of a file broke on their way each time, so it did not get to the end (state.md §4.1)
 	stalled error // nothing gets through any more
 	sent    map[file]bool
 }

@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"slices"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -97,6 +98,11 @@ func (e *engine) guardResolved(ctx context.Context, msg contract.GuardResolvedMs
 		if msg.Seq != nil {
 			e.confirmed = append(e.confirmed, confirmedGuard{seq: *msg.Seq, paths: g.Paths})
 		}
+		held := map[string]bool{}
+		for _, p := range g.Paths {
+			held[p] = true
+		}
+		e.pending = slices.DeleteFunc(e.pending, func(c change) bool { return held[c.path] }) // the router commits them
 		return
 	}
 	for _, p := range g.Paths {

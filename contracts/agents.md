@@ -147,31 +147,30 @@ One adapter process per running session. Start → `initialize` → `session/new
 SIGKILL the process group (orphaned `claude` children, adapter issue #1011). The agent has ended only once its whole
 process group has: the adapter ends at once when its stdin does, and its `claude` can work on (D-402). An adapter that
 ended in order has told its `claude` to end, which gets 2 s for it. After that, or at once when the adapter crashed, the
-group gets SIGTERM, then SIGKILL after 2 s. The runner reads stdout continuously even
-with no viewer (adapter issue #1269) and keeps no line-length limit (transcript-sized lines exist). Writes to the
-adapter's stdin (requests, `session/cancel`, answers) go out one frame at a time, each in pieces of at most 64 KiB,
-and each piece must go through within `agentExitWaitMs`: when one does not (the adapter stopped reading and the pipe
-is full, or it reads less than 64 KiB per `agentExitWaitMs`, about 13 KB/s at the default, although it reads), the
-adapter counts as crashed, so its calls fail with `agent_crashed`, `session/cancel` and the stop wait for it no
-longer, and its process group gets SIGTERM, then SIGKILL after 2 s, as at the end of a stop (DECISIONS.md D-117). A
-write waits without a
-bound of its own for the frame before it while that frame's pieces go through, so a `session/cancel` behind a large
-prompt (an inlined image of up to 32 MiB) waits as long as the adapter keeps reading that prompt. A turn that ends
-`agent_crashed` once the runner began to send `session/cancel` for it (the owner's `session.cancel` or the turn
-limit), whether that write got stuck or the adapter crashed after reading it, or once the owner cancelled it after its
-adapter ended, ends `cancelled` instead, as the cancel asked (the turn limit's notice included, D-124): a new adapter
-replaces the old one, with no continuation prompt. It resumes with `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1` and may
-continue the turn by itself: a turn it starts within `continuationDetectMs` is reported as a continuation
-(`turn.started {source: continuation, prompt: null}`, handoff.md §11 rule 2), gets `session/cancel` right after that
-`turn.started` and ends `cancelled` once the transcript shows its end (§3.4), or at once when its adapter ends first,
-and then another new adapter replaces that one in the same way. Replacements count as crash restarts do: after 3 in a
-row with no turn that ends otherwise, the runner replaces no more, the session goes idle with no adapter (the next
-prompt starts one), and a handoff then hands on `{needed: false}`, as the owner cancelled. Then the session goes idle;
-a `lease.revoke {turn_end}` that comes meanwhile, from the cancelled turn's end on (while its `turn.ended` waits for
-the router's ack too), waits for this. Any other crash during a turn restarts the adapter and continues the turn
-(CR-24), a built-in continuation's too: it ends `agent_crashed` as soon as its adapter ends, unless the transcript
-already shows the turn's end: then it ended by itself (`end_turn`, or `cancelled` when cancelled), and the session
-goes idle with no adapter.
+group gets SIGTERM, then SIGKILL after 2 s. The runner reads stdout continuously even with no viewer (adapter issue
+#1269) and keeps no line-length limit (transcript-sized lines exist). Writes to the adapter's stdin (requests,
+`session/cancel`, answers) go out one frame at a time, each in pieces of at most 64 KiB, and each piece must go through
+within `agentExitWaitMs`: when one does not (the adapter stopped reading and the pipe is full, or it reads less than 64
+KiB per `agentExitWaitMs`, about 13 KB/s at the default, although it reads), the adapter counts as crashed, so its calls
+fail with `agent_crashed`, `session/cancel` and the stop wait for it no longer, and its process group gets SIGTERM, then
+SIGKILL after 2 s, as at the end of a stop (DECISIONS.md D-117). A write waits without a bound of its own for the frame
+before it while that frame's pieces go through, so a `session/cancel` behind a large prompt (an inlined image of up to
+32 MiB) waits as long as the adapter keeps reading that prompt. A turn that ends `agent_crashed` once the runner began
+to send `session/cancel` for it (the owner's `session.cancel` or the turn limit), whether that write got stuck or the
+adapter crashed after reading it, or once the owner cancelled it after its adapter ended, ends `cancelled` instead, as
+the cancel asked (the turn limit's notice included, D-124): a new adapter replaces the old one, with no continuation
+prompt. It resumes with `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1` and may continue the turn by itself: a turn it starts
+within `continuationDetectMs` is reported as a continuation (`turn.started {source: continuation, prompt: null}`,
+handoff.md §11 rule 2), gets `session/cancel` right after that `turn.started` and ends `cancelled` once the transcript
+shows its end (§3.4), or at once when its adapter ends first, and then another new adapter replaces that one in the same
+way. Replacements count as crash restarts do: after 3 in a row with no turn that ends otherwise, the runner replaces no
+more, the session goes idle with no adapter (the next prompt starts one), and a handoff then hands on `{needed: false}`,
+as the owner cancelled. So does a release that comes while such a built-in continuation, or its cancel, still runs. Then
+the session goes idle; a `lease.revoke {turn_end}` that comes meanwhile, from the cancelled turn's end on (while its
+`turn.ended` waits for the router's ack too), waits for this. Any other crash during a turn restarts the adapter and
+continues the turn (CR-24), a built-in continuation's too: it ends `agent_crashed` as soon as its adapter ends, unless
+the transcript already shows the turn's end: then it ended by itself (`end_turn`, or `cancelled` when cancelled), and
+the session goes idle with no adapter.
 
 ### 2.4 ACP client contract (hand-written Go JSON-RPC client, DESIGN §16.11)
 
@@ -188,7 +187,7 @@ goes idle with no adapter.
   transcript tailer.
 - Prompt content: `text` blocks as given; `image` blocks with a `lunafold-blob:` URI are fetched (`GET /v1/blobs`)
   before `turn.started`, so that a session that is moved meanwhile leaves the prompt in the router's queue, and are sent
-  with base64 `data`.
+  with base64 `data`. One that cannot be read at the moment is asked for again (handoff.md §11 rule 7).
 - Updates: every `session/update` goes to (1) the ephemeral relay (allowed variants, stream.md §8.6), (2) the
   SessionSnapshot (`available_commands_update`, `config_option_update`, `current_mode_update`, `usage_update`,
   `session_info_update`), and (3) canonical events only for the turn-end `usage_update` (key `usage:<turnId>`) and
@@ -417,7 +416,9 @@ string|null, "ok": bool, "cliVersion": string|null, "adapterVersion": string|nul
 
 Rules and the exact prompt: handoff.md §11. ACP: `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1` and
 `CLAUDE_CODE_RESUME_SHOWS_CUT_OFF_CALLS=1` on every agent start; detection window `continuationDetectMs`; fallback
-prompt. TUI wrapper: always the Lunafold prompt. Whether the adapter surfaces the built-in continuation as updates
+prompt. When the grant names the cut reply's message, the holder looks for it first (handoff.md §11 rule 2), and nothing
+that the agent sends after a resume counts as the end of the cut reply (D-603): the adapter always sends its commands
+then. TUI wrapper: always the Lunafold prompt. Whether the adapter surfaces the built-in continuation as updates
 without a prompt is unverified: the fallback guarantees progress, and E2E tests must check no turn runs twice.
 `AgentAdapter.ContinuationPrompt(ctx, sessionID, c)` builds the prompt; with the session id it adds the stopped
 subagents sentence (handoff.md §11 rule 9).
@@ -749,14 +750,17 @@ D-131).
   interrupted, and the banner above says which device has the session or that the reply stopped (D-454), once per loss
   (a self-fence and the loss that follows it are one). An idle terminal whose session nobody has is told nothing.
   Unwrapped: the guards above.
-- **One local writer** (CR-5): before a handoff step A3 (handoff.md) adopts or materializes a session, a wrapped TUI that
-  has it open gets WrapperEvent `stop {sessionId, reason}` (end the child, keep the terminal; reasons `kind_switch`,
-  `lease_lost`, `stale`, and `return` when A5 restarts it) and is waited for up to `agentExitWaitMs`; A5 later sends
-  `restart`. A wrapper that asks after `stop {reason: in_cloud}` (§4.5) gets that `stop` too, which ends its question;
-  it has no `claude` to wait for. With an unwrapped TUI open (a live pid in `<cfg>/sessions/*.json`) the device releases with the granted
-  continuation and the session is `paused(open_in_stale_terminal)` until that pid exits. A kind switch on the holding device (`tui_*` while its ACP agent
-  runs the session) is refused with `lease_held {holderKind}` while the session is `running`, `awaiting_permission` or has
-  open inputs; when idle it is granted as a new epoch (modes.md §5.2).
+- **One local writer** (CR-5): before a handoff step A3 (handoff.md) adopts or materializes a session, a wrapped TUI
+  that has it open gets WrapperEvent `stop {sessionId, reason}` (end the child, keep the terminal; reasons
+  `kind_switch`, `lease_lost`, `stale`, and `return` when A5 restarts it) and is waited for up to `agentExitWaitMs`; A5
+  later sends `restart`. A wrapper that asks after `stop {reason: in_cloud}` (§4.5) gets that `stop` too, which ends its
+  question; it has no `claude` to wait for. With an unwrapped TUI open (a live pid in `<cfg>/sessions/*.json`) the
+  device releases with the granted continuation and the session is `paused(open_in_stale_terminal)` until that pid
+  exits. The registration that goes before that release names the process, also one that is no terminal, such as a
+  Claude of another app: the router then waits for it instead of granting the session again and again (D-606). A kind
+  switch on the holding device (`tui_*` while its ACP agent runs the session) is refused with `lease_held {holderKind}`
+  while the session is `running`, `awaiting_permission` or has open inputs; when idle it is granted as a new epoch
+  (modes.md §5.2).
 
 ### 4.5 `lunafold claude [args]` (PTY wrapper, SHOULD)
 
@@ -797,8 +801,9 @@ D-131).
   `<id> is not on the cloud machine` (`changed: false`). It reads the session first (`GET /v1/sessions/{id}`): when it
   shows a reply and neither `canSwitchToLaptop` nor `switchAtTurnEnd` (a router before 0.1.1 ignores `when`), the
   default prints the `now` text, since that router stops the reply.
-- `restart` event → terminate the child, start `claude --permission-mode <mode> -r <id> ["<prompt>"]` (§2.4). Daemon
-  unreachable → run `claude` directly with a warning.
+- `restart` event → terminate the child, start `claude --permission-mode <mode> -r <id> ["<prompt>"]` (§2.4). A prompt
+  that begins with `-` gets `--` before it, so that `claude` takes it for no option. Daemon unreachable → run `claude`
+  directly with a warning.
 
 ### 4.6 `lunafold doctor` checks (agent part)
 
@@ -814,7 +819,7 @@ router called removed and lists again (warning), and each machine that gets valu
 | Level | What | How |
 |---|---|---|
 | MUST | Claude Code version alignment (§3.8) and the synced user config (`config` class) | runner |
-| SHOULD | `tooling/manifest.json` from the laptop: `{generatedAt, claudeCodeVersion, node: {version}, npmGlobals: [{name, version}]}` (`npm ls -g --depth=0 --json --no-update-notifier`, excluding `npm`, `corepack`, `lunafold`, `@anthropic-ai/claude-code`) | the laptop leaves out linked packages (a symlink under `npm root -g`); the origin of other globals cannot be checked (verified: `npm ls -g --json --long` on npm 10.9.4 reports no `resolved` for global packages), so the runner installs missing globals as `luna` with `npm_config_prefix=/data/npm-global npm install -g --ignore-scripts --registry=https://registry.npmjs.org/ --no-update-notifier --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc <name>@<version>` (Go: `contract.MachineNpmConfigArgs()`; npm refuses `/dev/null` for both) into `/data/npm-global` (on the agent's `PATH`, §2.2); the manifest is written through the laptop adapter's optional generator, and with several laptops the list that changed last is stored (state.md §13.7); a package that needs install scripts belongs in the owner's `machine-setup.sh` (SEC-13); failures → warning `tool_install_failed {name}`; `lunafold doctor` lists the left-out names |
+| SHOULD | `tooling/manifest.json` from the laptop: `{generatedAt, claudeCodeVersion, node: {version}, npmGlobals: [{name, version}]}` (`npm ls -g --depth=0 --json --no-update-notifier`, excluding `npm`, `corepack`, `lunafold`, `@anthropic-ai/claude-code`) | each of the laptop's calls ends after `toolListTimeoutMs`, and when one fails the last list stays (state.md §13.6); the laptop leaves out linked packages (a symlink under `npm root -g`); the origin of other globals cannot be checked (verified: `npm ls -g --json --long` on npm 10.9.4 reports no `resolved` for global packages), so the runner installs missing globals as `luna` with `npm_config_prefix=/data/npm-global npm install -g --ignore-scripts --registry=https://registry.npmjs.org/ --no-update-notifier --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc <name>@<version>` (Go: `contract.MachineNpmConfigArgs()`; npm refuses `/dev/null` for both) into `/data/npm-global` (on the agent's `PATH`, §2.2); the manifest is written through the laptop adapter's optional generator, and with several laptops the list that changed last is stored (state.md §13.7); a package that needs install scripts belongs in the owner's `machine-setup.sh` (SEC-13); failures → warning `tool_install_failed {name}`; `lunafold doctor` lists the left-out names |
 | SHOULD | `tooling/machine-setup.sh` (the owner's `~/.lunafold/machine-setup.sh`) | runs once at every runner start (D-118), after the npm globals, as user `luna`, cwd `/data`, in a process group of its own, timeout 15 min (at the timeout or the runner's stop the group gets SIGTERM, then what is left of it SIGKILL after 2 s, or after 4 s when the shell itself ignores SIGTERM; a process that leaves the group, with `setsid` or `set -m`, is not stopped), log `/data/logs/machine-setup.log` (each run starts with a line `=== machine-setup.sh start <UTC time, RFC 3339> sha256:<hex of the script>`; a log over `logMaxBytes` becomes `machine-setup.log.1`, replacing the one before, when the script next starts). What it installs under `/home/luna` stays (the home folder is on a volume, machine.md §1.3); what it installs elsewhere on the root filesystem is gone at every start of a Fly machine and at every image update of an own machine (machine.md §6). So the script must be safe to run again (check before installing), and no marker skips it (older runners' `/data/state/machine-setup.<sha256>.done` files are ignored); failure → warning `machine_setup_failed`, the runner continues |
 | COULD | Python tools (`pipx`/`uv tool` lists) | same pattern |
 
@@ -876,9 +881,9 @@ owner's other laptops have. It asks nothing, removes nothing and changes no tool
 
 A Go binary speaking ACP v1 over stdio that behaves like claude-agent-acp 0.118.1 for tests (no model calls).
 `fakes.ACPAgent` (`app/internal/contract/fakes/acp.go`, IM-9) is the in-process version on a `fakes.Process`: same
-methods and `fake:` commands but `fake:run`, `fake:limit` and `fake:mcp`, no transcripts (`fake:truncate` is a no-op, no
-continuation on resume), `AddSession` stands in for an existing transcript. A3 tests its ACP client against it; A2's
-binary may reuse it and adds the transcripts.
+methods and `fake:` commands but `fake:append`, `fake:work`, `fake:run`, `fake:limit` and `fake:mcp`, no transcripts
+(`fake:truncate` is a no-op, no continuation on resume), `AddSession` stands in for an existing transcript. A3 tests its
+ACP client against it; A2's binary may reuse it and adds the transcripts.
 
 - `initialize` → `{protocolVersion: 1, agentCapabilities: {loadSession: true, sessionCapabilities: {resume: {}, list:
   {}, close: {}}, promptCapabilities: {image: true, embeddedContext: true}}, agentInfo: {name: "fake-acp-agent",
@@ -892,6 +897,9 @@ binary may reuse it and adds the transcripts.
   `user` records (uuid, parentUuid, cwd, timestamp, sessionId, a prompt's `permissionMode`), `assistant` records sharing
   `message.id` across blocks, `tool_use`/`tool_result`, `ai-title`, `last-prompt`, `system compact_boundary` +
   `isCompactSummary`; live updates use the same ids (`messageId` = `message.id`, `toolCallId` = `tool_use.id`).
+- Like the real adapter it sends `available_commands_update` a moment (about 30 ms) after every `session/new`,
+  `session/load` and `session/resume`, always: no switch turns it off (D-609). At a cancel the tool call that runs ends
+  with an error result. It notes a prompt of several text blocks block by block.
 - Scripted by the prompt text: each line of a prompt starting with `fake:` is a command, run in order:
 
 | Command | Behaviour |
@@ -909,6 +917,8 @@ binary may reuse it and adds the transcripts.
 | `fake:elicit <json schema>` | `elicitation/create` (form) and echo the answer |
 | `fake:plan <item>;<item>` | `TodoWrite` tool call + `plan` update |
 | `fake:sleep <ms>` | keep the turn running (cancel and handoff tests) |
+| `fake:append <relpath> <everyMs> <afterCancelMs>` | a `Bash` tool call of a program that adds `row <n>` to the file every `<everyMs>`; after a cancel it needs `<afterCancelMs>` more for its last rows and `END` |
+| `fake:work <file> <label> <n> <ms> <afterCancelMs>` | `n` steps, `<ms>` apart: each writes `work/<label>/t<nnn>.md` under cwd (a `Write` tool call) and one JSON line `{t, run, pid, sid, cwd, label, i, what}` into `<file>`, outside every space; the line has the permission `mode` too. `what` is `start`, `wrote`, `late`, `cut` or `done`; after a cancel it goes on for up to `<afterCancelMs>`: every 100 ms a `late` line and a file `work/<label>/l<nnn>.md` |
 | `fake:compact [<ms>]` | append `compact_boundary` + summary records and `compaction_update`. With `<ms>`, the summary follows the boundary after `<ms>`; a turn cut meanwhile abandons it, leaving a boundary without a summary |
 | `fake:title <text>` | `ai-title` record + `session_info_update` |
 | `fake:truncate <n>` | remove the last n transcript lines (rewrite tests) |

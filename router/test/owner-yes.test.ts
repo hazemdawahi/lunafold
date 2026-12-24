@@ -16,7 +16,7 @@ import type { Env } from "../src/env.ts";
 import { setClock } from "../src/lib/clock.ts";
 import { base64url, fromBase64url, sha256Hex } from "../src/lib/crypto.ts";
 import { SoftAuthenticator, WEBCRYPTO, type Alg } from "./helpers/authenticator.ts";
-import { ORIGIN, bootstrap, call, cookieOf, device, fails, giveYes, key, ok, runOn, stepUp, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
+import { ORIGIN, bootstrap, call, cookieOf, copyOf, device, fails, giveYes, key, ok, runOn, stepUp, storeConversation, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
 
 const BYPASS = "bypassPermissions";
 const OPTIONS = "/v1/auth/login/options";
@@ -136,6 +136,7 @@ async function register(peer: Peer, extra: Json = {}): Promise<string> {
   const at = Date.now();
   const sessionId = `0e7e57a7-0000-4000-8000-${String(++n).padStart(12, "0")}`;
   const reg = { sessionId, agent: "claude", spaceId: dep.space.spaceId, cwd: "", title: null, kind: "acp", stateSync: "full", stateBytes: null, updatedAt: at, createdAt: at, attached: null, ...extra };
+  await storeConversation(peer, sessionId);
   await acked(peer, { type: "session.register", session: reg });
   return sessionId;
 }
@@ -176,6 +177,7 @@ async function reply(sid: string, peer = laptop, during?: (epoch: number) => Pro
   const turnId = `t${++n}`;
   await record(peer, sid, epoch, `turn:${turnId}`, "turn.started", { turnId, promptId: msg.prompt.promptId, source: "viewer", prompt: msg.prompt.content });
   await report(peer, sid, epoch, "running");
+  await record(peer, sid, epoch, `msg:${turnId}:0`, "acp.update", copyOf(msg.prompt.promptId)); // the conversation is stored as it grows
   await during?.(epoch);
   await record(peer, sid, epoch, `turn:${turnId}:end`, "turn.ended", { turnId, stopReason: "end_turn", error: null });
   await report(peer, sid, epoch, "idle");

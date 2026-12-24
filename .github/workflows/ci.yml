@@ -353,7 +353,7 @@ jobs:
           retention-days: 7
 
   # The chaos suite (e2e/chaos, docs/chaos/REPORT.md): the e2e harness's stacks under injected faults. Its waits are
-  # the contracts' own timers (leaseTtlMs, revokeDeadlineMs, machineStartRetryDelaysMs), about 33 minutes.
+  # the contracts' own timers (leaseTtlMs, revokeDeadlineMs, machineStartRetryDelaysMs), about 43 minutes.
   chaos:
     name: chaos (${{ matrix.part }})
     runs-on: ubuntu-24.04
@@ -374,10 +374,16 @@ jobs:
             tests: chaos/sessions.test.ts chaos/sign-in.test.ts
           - part: modes
             tests: chaos/modes.test.ts
+          - part: moves
+            tests: >-
+              chaos/cut-reply.test.ts chaos/old-terminal.test.ts chaos/last-flush.test.ts chaos/early-session.test.ts
+              stress/storm.test.ts
           - part: rest
             tests: >-
               --exclude chaos/network.test.ts --exclude chaos/power.test.ts --exclude chaos/terminal.test.ts
               --exclude chaos/sessions.test.ts --exclude chaos/sign-in.test.ts --exclude chaos/modes.test.ts
+              --exclude chaos/cut-reply.test.ts --exclude chaos/old-terminal.test.ts --exclude chaos/last-flush.test.ts
+              --exclude chaos/early-session.test.ts --exclude stress/storm.test.ts
     env:
       LUNAFOLD_E2E_REQUIRE_SCENARIOS: "1"
     steps:

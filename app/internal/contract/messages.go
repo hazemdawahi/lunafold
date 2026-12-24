@@ -427,6 +427,8 @@ type SessionStateMsg struct {
 	// TerminalAsk goes only with HolderAwaitingPermission, and only when the router has no request for
 	// it (push.md §4); empty: none.
 	TerminalAsk TerminalAsk `json:"terminalAsk,omitempty"`
+	// CutReply goes only with HolderIdle (handoff.md §2.2 A6); empty: the holder says nothing about it.
+	CutReply CutReply `json:"cutReply,omitempty"`
 }
 
 // SessionEventsMsg carries canonical events from the holder (at most EventsPageMax).

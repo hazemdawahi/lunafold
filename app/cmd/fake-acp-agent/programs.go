@@ -300,7 +300,7 @@ func (a *agent) tellEnds(s *session) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
-	news := strings.Join(s.ends, "\n")
+	news := []string{strings.Join(s.ends, "\n")}
 	s.ends = nil
 	a.turns.Add(1)
 	go a.turn(ctx, cancel, nil, s, news, false)

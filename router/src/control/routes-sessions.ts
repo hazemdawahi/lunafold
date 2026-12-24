@@ -376,6 +376,8 @@ function cancel(req: Req) {
   if (l === null || !ss.busy(s)) return reply(202, { sent: false });
   if (l.kind === "tui" && s.attached !== null && !s.attached.wrapped) throw new FilesError("open_in_terminal", "the turn runs in an unwrapped terminal");
   ss.push(l.holderDeviceId, { type: "session.cancel", sessionId: s.sessionId, epoch: l.epoch, reason: "owner" });
+  if (s.currentTurn !== null) s.currentTurn.stopped = true; // also when its holder never hears it (modes.md §5.5)
+  ss.touch(s, req.at);
   return reply(202, { sent: true });
 }
 

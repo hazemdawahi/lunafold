@@ -21,6 +21,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 )
 
 func entryNames(t *testing.T, dir string) []string {
@@ -809,5 +810,25 @@ func TestInstallFailureLogsNoPaths(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), `"reason":"node install.cjs: chdir: no such file or directory"`) {
 		t.Errorf("no step and cause in the warn line: %s", buf.String())
+	}
+}
+
+// The end to end tests' slow install (config.md §3): Prepare waits only under the test hooks, and ends with its caller.
+func TestSlowInstallWaitsOnlyUnderTestHooks(t *testing.T) {
+	c := &claudeVersions{skip: true}
+	t.Setenv(TestSlowInstallEnv, "60000")
+	t.Setenv(control.TestHooksEnv, "")
+	if err := c.Prepare(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(control.TestHooksEnv, "1")
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if err := c.Prepare(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Prepare = %v, want the end of its caller's time", err)
+	}
+	t.Setenv(TestSlowInstallEnv, "1")
+	if err := c.Prepare(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 }

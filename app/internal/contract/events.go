@@ -107,7 +107,8 @@ type AcpUpdateData struct {
 	Truncated  *Truncation      `json:"truncated"`
 }
 
-// TurnStartedData is turn.started data; Prompt is null for terminal prompts.
+// TurnStartedData is turn.started data; Prompt is null for terminal prompts, and for a message that is
+// sent again, which PromptID names (stream.md §8.3).
 type TurnStartedData struct {
 	TurnID    string               `json:"turnId"`
 	PromptID  *string              `json:"promptId"`

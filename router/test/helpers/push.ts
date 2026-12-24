@@ -12,7 +12,7 @@ import { setProviderFactory } from "../../src/control/provider.ts";
 import { setClock } from "../../src/lib/clock.ts";
 import { base64url, fromBase64url, randomBytes, sha256Hex } from "../../src/lib/crypto.ts";
 import { newId } from "../../src/lib/ids.ts";
-import { bootstrap, call, device, ok, viewer, webLogin, type Deployment, type Json, type Peer, type Web } from "./client.ts";
+import { bootstrap, call, device, ok, storeConversation, viewer, webLogin, type Deployment, type Json, type Peer, type Web } from "./client.ts";
 import { expectFits } from "./schema.ts";
 
 export { expectFits };
@@ -212,9 +212,10 @@ export class Held {
     return requestId;
   }
 
-  async release(continuation: Json = {}): Promise<void> {
+  /** `transcript`: the stored conversation, as its flush left it. */
+  async release(continuation: Json = {}, transcript: Json | null = null): Promise<void> {
     const c = { needed: false, reason: "none", turnState: "idle", turnId: null, cutAt: null, fromDeviceId: null, ...continuation };
-    expect((await this.peer.request({ type: "lease.release", sessionId: this.id, epoch: this.epoch, continuation: c, resumeFrom: { agentSeq: 0, spaceSeqs: {}, transcript: null } })).type).toBe("ack");
+    expect((await this.peer.request({ type: "lease.release", sessionId: this.id, epoch: this.epoch, continuation: c, resumeFrom: { agentSeq: 0, spaceSeqs: {}, transcript } })).type).toBe("ack");
   }
 
   view(): Promise<Json> {
@@ -322,6 +323,7 @@ export class PushBed {
     const at = this.clock.t;
     const attached = o.attached ?? null;
     const session = { sessionId: id, agent: o.agent ?? "claude", spaceId: this.dep.space.spaceId, cwd: o.cwd ?? "clients/shop", title: null, kind: attached === null ? "acp" : "tui", stateSync: "full", stateBytes: null, updatedAt: at, createdAt: at, attached, ...(o.requestId === undefined ? {} : { requestId: o.requestId }) };
+    await storeConversation(peer, id);
     expect((await peer.request({ type: "session.register", session })).type).toBe("ack");
   }
 

@@ -282,13 +282,16 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 		t.cut.Store(true)
 	}
 	s.mu.Unlock()
-	// A turn that is cut while its turn.started is on its way says only at its end whether the router knows of it.
+	// A turn that is cut while its turn.started is on its way says only at its end whether the router knows of it. One that
+	// nobody heard of is none to go on with: the router still has its message in the queue. Nor is one that the owner stopped.
 	begun := func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		return cutTurn && t.begun
 	}
-	s.takesWork() // a question waiting for the start ends
+	stopped := cutTurn && t.stopped()
+	neverReady := wasAcquiring && ap == nil && len(e.agentsOf(s.id, s)) == 0 // an agent starts only after PrepareSession
+	s.takesWork()                                                            // a question waiting for the start ends
 	me := e.deviceID()
 	cont := base
 	if !stateSent && granted != nil && granted.Needed {
@@ -296,7 +299,9 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 		cont = *granted
 	} else if crashed != nil {
 		cont = *crashed // the reply was about to go on here, under a new agent
-		cont.Reason = base.Reason
+		if base.Reason != contract.ContinuationNone {
+			cont.Reason = base.Reason
+		}
 	}
 	if wasAcquiring && fixedFrom == nil {
 		fixedFrom = &grantedFrom
@@ -321,8 +326,12 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 			s.waitTurn(t, inputs, ap, e.d.Timing.AcpCancelWait)
 		}
 		if begun() {
+			end := contract.TurnEndHandoff
+			if stopped {
+				end = contract.TurnEndCancelled
+			}
 			ctx, cancel := withDeadline(flushDeadline)
-			_ = e.emit(ctx, s.id, epoch, e.event(contract.TurnEndEventKey(t.id), &contract.TurnEndedData{TurnID: t.id, StopReason: contract.TurnEndHandoff}))
+			_ = e.emit(ctx, s.id, epoch, e.event(contract.TurnEndEventKey(t.id), &contract.TurnEndedData{TurnID: t.id, StopReason: end}))
 			cancel()
 		}
 		e.stopAgents(e.agentsOf(s.id, s)) // also one that is just being started, or stopped
@@ -332,28 +341,7 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 		}
 		s.mu.Unlock()
 	}()
-	type spaceResult struct {
-		seq int64
-		err error
-	}
-	spaceCh := make(chan spaceResult, 1)
-	go func() {
-		if e.d.Syncer == nil || spaceID == "" {
-			spaceCh <- spaceResult{}
-			return
-		}
-		ctx, cancel := withDeadline(flushDeadline)
-		defer cancel()
-		// A device that stalled past the router's revoke deadline reads the revoke late: its edits
-		// are no holder's commits then but Syncer.OnLeaseLost's conflict copies (state.md §8.2).
-		if !e.d.Leases.Confirm(ctx, s.id, epoch) {
-			spaceCh <- spaceResult{err: contract.NewError(contract.CodeNotLeaseHolder, "the lease is not confirmed")}
-			return
-		}
-		// The cut turn's paths go out first (CR-7).
-		seq, err := e.d.Syncer.Flush(ctx, spaceID, touched...)
-		spaceCh <- spaceResult{seq, err}
-	}()
+	flushes := e.flushSpace(bg, flushDeadline, s.id, epoch, spaceID, touched, stopDone)
 	valuesSent := e.sendValues(flushDeadline)
 	if budget > 0 {
 		half := e.d.Clock.NewTimer(budget / 2)
@@ -366,7 +354,7 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 	} else {
 		<-stopDone
 	}
-	if begun() {
+	if begun() && !stopped {
 		ts := contract.TurnMidTurn
 		if len(inputs) > 0 {
 			ts = contract.TurnAwaitingPermission
@@ -374,10 +362,11 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 		tid := t.id
 		cont = contract.Continuation{Needed: true, Reason: base.Reason, TurnState: ts, TurnID: &tid, CutAt: &cutAt, FromDeviceID: &me}
 	}
-	// R4 (2)+(3): resume set, transcript tail and its canonical events.
+	// R4 (2)+(3): resume set, transcript tail and its canonical events. Not of a session that never got ready here: no
+	// agent of this lease ran, so the copy here has nothing new and can be an old one (§2.1 R5).
 	var flush contract.FlushResult
 	var flushErr error
-	if e.d.Agent != nil {
+	if e.d.Agent != nil && !neverReady {
 		ctx, cancel := withDeadline(flushDeadline)
 		flush, flushErr = e.d.Agent.FlushSession(ctx, s.id, epoch)
 		if flushErr == nil {
@@ -392,54 +381,16 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 			e.log.Warn("session flush failed", "sessionId", s.id, "code", string(contract.CodeOf(flushErr)))
 		}
 	}
-	var space spaceResult
-	spaceDone := false
-	if flushDeadline.IsZero() {
-		space, spaceDone = <-spaceCh, true
-	} else {
-		wait := flushDeadline.Sub(e.now())
-		if wait < 0 {
-			wait = 0
-		}
-		timer := e.d.Clock.NewTimer(wait)
-		select {
-		case space = <-spaceCh:
-			spaceDone = true
-		case <-timer.C():
-		}
-		timer.Stop()
-	}
-	spaceOK := spaceDone && space.err == nil
+	space := e.flushedSpace(flushes, flushDeadline)
 	<-valuesSent
 	// R5.
 	rf := contract.ResumeFrom{AgentSeq: flush.AgentSeq, SpaceSeqs: map[string]int64{}, Transcript: flush.Transcript}
 	if flushErr != nil || flush.AgentSeq == 0 {
 		rf.AgentSeq = e.agentApplied()
 	}
-	if spaceID != "" {
-		if spaceOK && space.seq > 0 {
-			rf.SpaceSeqs[spaceID] = space.seq
-		} else if e.d.Syncer != nil {
-			rf.SpaceSeqs[spaceID] = e.d.Syncer.AppliedSeq(spaceID)
-		}
-	}
+	e.nameSpace(&rf, &cont, spaceID, space, touched)
 	if fixedFrom != nil {
 		rf = *fixedFrom
-	}
-	if spaceID != "" {
-		// pendingPaths (handoff.md §2.1 R4): the touched paths only when the flush did not finish,
-		// plus the flush's conflict copies and lock-blocked paths in any case. A continuation
-		// handed on unchanged keeps the paths it came with.
-		pending := append([]string(nil), cont.PendingPaths...)
-		if !spaceOK {
-			f := false
-			cont.SpaceComplete = &f
-			pending = append(pending, touched...)
-		}
-		if e.d.Syncer != nil {
-			pending = append(pending, e.d.Syncer.PendingPaths(spaceID)...)
-		}
-		cont.PendingPaths = pendingPathsOf(pending)
 	}
 	// R6: send until acked or the budget ends, whatever the release is for only once R2 and R3 ended: a
 	// release sent while the agent still runs lets the next holder start beside it (D-185, D-402). A budget
@@ -461,6 +412,130 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 	}
 	e.d.Leases.Released(s.id, epoch)
 	s.finish()
+}
+
+// spaceFlush is what the flushes of a release brought up of its folder.
+type spaceFlush struct {
+	seq      int64 // of the last one that worked, 0 when it named none
+	worked   bool  // one worked
+	complete bool  // the last one did
+}
+
+// flushSpace is R4 (1): a flush of the folder, the paths touched by the cut turn first (CR-7), and once gone is closed a
+// short one of what changed since: what a program wrote while its agent stopped (D-608). A nil gone: the first one is all.
+// The channel gets the result of each and is closed after the last; before that the router confirms the lease, since a
+// device that stalled past its revoke deadline reads the revoke late: its edits are no holder's commits then but
+// Syncer.OnLeaseLost's conflict copies (state.md §8.2).
+func (e *Engine) flushSpace(ctx context.Context, end time.Time, sid string, epoch int64, spaceID string, touched []string, gone <-chan struct{}) <-chan spaceFlush {
+	out := make(chan spaceFlush, 2)
+	if e.d.Syncer == nil || spaceID == "" {
+		out <- spaceFlush{complete: true}
+		close(out)
+		return out
+	}
+	go func() {
+		defer close(out)
+		ctx, cancel := e.withDeadline(ctx, end)
+		defer cancel()
+		flush := func(run func() (int64, error)) bool {
+			var f spaceFlush
+			err := error(contract.NewError(contract.CodeNotLeaseHolder, "the lease is not confirmed"))
+			if e.d.Leases.Confirm(ctx, sid, epoch) {
+				f.seq, err = run()
+			}
+			if f.complete = err == nil; err != nil {
+				f.seq = 0
+				e.log.Warn("space flush failed", "sessionId", sid, "spaceId", spaceID, "code", string(contract.CodeOf(err)))
+			}
+			f.worked = f.complete
+			out <- f
+			return f.worked
+		}
+		whole := func() (int64, error) { return e.d.Syncer.Flush(ctx, spaceID, touched...) }
+		worked := flush(whole)
+		if gone == nil {
+			return
+		}
+		select {
+		case <-gone:
+		case <-ctx.Done():
+			out <- spaceFlush{} // nobody looked at what came after the first one
+			return
+		}
+		if worked {
+			flush(func() (int64, error) { return e.d.Syncer.FlushRest(ctx, spaceID) })
+		} else {
+			flush(whole)
+		}
+	}()
+	return out
+}
+
+// flushedSpace waits for flushes, until end when it is set, and adds them up.
+func (e *Engine) flushedSpace(flushes <-chan spaceFlush, end time.Time) (all spaceFlush) {
+	add := func(f spaceFlush) {
+		all.complete, all.worked = f.complete, all.worked || f.worked
+		if f.seq > 0 {
+			all.seq = f.seq
+		}
+	}
+	var late <-chan time.Time
+	if !end.IsZero() {
+		timer := e.d.Clock.NewTimer(max(end.Sub(e.now()), 0))
+		defer timer.Stop()
+		late = timer.C()
+	}
+	for {
+		select {
+		case f, more := <-flushes:
+			if !more {
+				return all
+			}
+			add(f)
+		case <-late:
+			for { // what is there already
+				select {
+				case f, more := <-flushes:
+					if !more {
+						return all
+					}
+					add(f)
+				default:
+					all.complete = false
+					return all
+				}
+			}
+		}
+	}
+}
+
+// nameSpace says in a release what its flushes brought up of the folder: the seq in rf, and in cont the touched paths when
+// none worked, and what is still only here (nameUnsent).
+func (e *Engine) nameSpace(rf *contract.ResumeFrom, cont *contract.Continuation, spaceID string, space spaceFlush, touched []string) {
+	if spaceID == "" || e.d.Syncer == nil {
+		return
+	}
+	if rf.SpaceSeqs[spaceID] = space.seq; space.seq == 0 {
+		rf.SpaceSeqs[spaceID] = e.d.Syncer.AppliedSeq(spaceID)
+	}
+	if !space.worked {
+		cont.PendingPaths = append(slices.Clone(cont.PendingPaths), touched...)
+	}
+	e.nameUnsent(cont, spaceID, space.complete)
+}
+
+// nameUnsent names in cont what of the folder is nowhere but here (handoff.md §2.1 R4), also in a release that sends no
+// files: conflict copies and paths behind a lock in any case, and what was not sent, which makes the space incomplete, as
+// a flush that did not end does. A continuation that is handed on keeps the paths it came with.
+func (e *Engine) nameUnsent(cont *contract.Continuation, spaceID string, complete bool) {
+	if spaceID == "" || e.d.Syncer == nil {
+		return
+	}
+	if !complete || len(e.d.Syncer.UnsentPaths(spaceID)) > 0 {
+		incomplete := false
+		cont.SpaceComplete = &incomplete
+	}
+	cont.PendingPaths = pendingPathsOf(append(slices.Clone(cont.PendingPaths), e.d.Syncer.PendingPaths(spaceID)...))
 }
 
 // agentStopMax is the longest R2 and R3 take: the cancel, the exit, then SIGKILL after the kill
@@ -594,27 +669,12 @@ func (s *session) stopDriving(fenced bool) {
 		return
 	}
 	t, ap := s.turn, s.agent
-	if fenced && s.crashCont != nil {
-		c := *s.crashCont
-		c.Reason = contract.ContinuationSelfFence
-		s.fenceCut = &c
-	}
 	if t != nil {
 		t.cut.Store(true)
-		if fenced && t.begun {
-			ts := contract.TurnMidTurn
-			if len(s.inputs) > 0 {
-				ts = contract.TurnAwaitingPermission
-			}
-			me := s.e.deviceID()
-			cutAt := s.e.now().UnixMilli()
-			tid := t.id
-			s.fenceCut = &contract.Continuation{Needed: true, Reason: contract.ContinuationSelfFence, TurnState: ts, TurnID: &tid, CutAt: &cutAt, FromDeviceID: &me}
-		}
 	}
 	s.stopIdleLocked()
 	if fenced {
-		s.phase = phaseFenced
+		s.phase, s.fenceCut = phaseFenced, s.fenceCutLocked()
 	} else {
 		s.phase = phaseDone
 	}
@@ -633,6 +693,29 @@ func (s *session) stopDriving(fenced bool) {
 		}
 		s.e.stopAgents(s.e.agentsOf(s.id, s))
 	}()
+}
+
+// fenceCutLocked is what the release after a self-fence hands on: the reply that runs, else the one that was about to go on
+// here, as it was granted or under a new agent. nil: none was cut (handoff.md §2.1). s.mu is held.
+func (s *session) fenceCutLocked() *contract.Continuation {
+	t := s.turn
+	switch {
+	case t != nil && t.begun && t.stopped():
+	case t != nil && t.begun:
+		ts := contract.TurnMidTurn
+		if len(s.inputs) > 0 {
+			ts = contract.TurnAwaitingPermission
+		}
+		me, cutAt, tid := s.e.deviceID(), s.e.now().UnixMilli(), t.id
+		return &contract.Continuation{Needed: true, Reason: contract.ContinuationSelfFence, TurnState: ts, TurnID: &tid, CutAt: &cutAt, FromDeviceID: &me}
+	case s.cutReplyWaitsLocked():
+		return s.grantCont
+	case s.crashCont != nil:
+		c := *s.crashCont
+		c.Reason = contract.ContinuationSelfFence
+		return &c
+	}
+	return nil
 }
 
 // releaseFenced releases a self-fenced lease still listed in welcome (IM-10), once the agent that the
@@ -655,6 +738,7 @@ func (s *session) doReleaseFenced() {
 		cont = *c
 	}
 	rf := s.e.appliedFrom(s.spaceID)
+	s.e.nameUnsent(&cont, s.spaceID, true)
 	if s.e.agentsGone(s.id, nil, time.Time{}) && s.e.d.Agent != nil {
 		// What the agent said since the last answer of the router goes up first: the next holder gets the
 		// session the moment the release is there, and refuses it from this device then.
@@ -683,36 +767,43 @@ func (e *Engine) appliedFrom(spaceID string) contract.ResumeFrom {
 }
 
 // releaseBare releases a lease this device holds without a running session (unknown after a
-// restart, TUI leases, a session.create whose agent is not there yet or just starts).
-func (e *Engine) releaseBare(l contract.Lease, cont contract.Continuation, spaceID string, budget time.Duration) {
+// restart, TUI leases, a session.create whose agent is not there yet or just starts). spaceID is the folder of a
+// terminal's session, which is flushed as doRelease does, "" when there is none to flush. False: an idle terminal gave the
+// lease back, but works again since, and keeps it.
+func (e *Engine) releaseBare(l contract.Lease, cont contract.Continuation, spaceID string, budget time.Duration) bool {
 	start := e.now()
 	e.d.Leases.MarkRevoking(l.SessionID, l.Epoch) // the end of a new session's agent is no failure (createFailed)
 	e.stopAgents(e.agentsOf(l.SessionID, nil))
+	var flushEnd time.Time
+	if budget > 0 {
+		flushEnd = start.Add(budget - e.d.Timing.R6Margin)
+	}
+	bg := context.WithoutCancel(e.runCtx())
+	flushes := e.flushSpace(bg, flushEnd, l.SessionID, l.Epoch, spaceID, nil, nil)
+	valuesSent := e.sendValues(flushEnd)
+	rf := e.appliedFrom("")
 	if e.d.Agent != nil {
-		var flushEnd time.Time
-		if budget > 0 {
-			flushEnd = start.Add(budget - e.d.Timing.R6Margin)
-		}
-		valuesSent := e.sendValues(flushEnd)
-		ctx, cancel := e.withDeadline(context.WithoutCancel(e.runCtx()), flushEnd)
-		if spaceID != "" && e.d.Syncer != nil {
-			_, _ = e.d.Syncer.Flush(ctx, spaceID)
-		}
+		ctx, cancel := e.withDeadline(bg, flushEnd)
 		flush, err := e.d.Agent.FlushSession(ctx, l.SessionID, l.Epoch)
-		if err == nil {
+		if err != nil {
+			e.log.Warn("session flush failed", "sessionId", l.SessionID, "code", string(contract.CodeOf(err)))
+		} else {
 			e.registerSession(ctx, l.SessionID) // the new stateSync, before the release (doRelease)
+			if flush.AgentSeq > 0 {
+				rf.AgentSeq, rf.Transcript = flush.AgentSeq, flush.Transcript
+			}
 		}
 		cancel()
-		<-valuesSent
-		rf := e.appliedFrom(spaceID)
-		if err == nil && flush.AgentSeq > 0 {
-			rf.AgentSeq, rf.Transcript = flush.AgentSeq, flush.Transcript
-		}
-		e.sendRelease(l.SessionID, l.Epoch, cont, rf, start, budget)
-	} else {
-		e.sendRelease(l.SessionID, l.Epoch, cont, e.appliedFrom(spaceID), start, budget)
 	}
+	e.nameSpace(&rf, &cont, spaceID, e.flushedSpace(flushes, flushEnd), nil)
+	<-valuesSent
+	if cont.Reason == contract.ContinuationNone && !cont.Needed && e.tuiBusy(l.SessionID) {
+		e.d.Leases.ClearRevoking(l.SessionID, l.Epoch)
+		return false
+	}
+	e.sendRelease(l.SessionID, l.Epoch, cont, rf, start, budget)
 	e.d.Leases.Released(l.SessionID, l.Epoch)
+	return true
 }
 
 // ReleaseSpaces releases every session this device runs in one of spaceIDs as a handoff does

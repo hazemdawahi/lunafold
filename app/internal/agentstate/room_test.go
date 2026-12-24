@@ -173,15 +173,22 @@ func TestTheNextDayEndsTheWait(t *testing.T) {
 func TestADeleteWithoutRoom(t *testing.T) {
 	w := newWorld()
 	lap, st := w.fullLaptop(t)
-	lap.writeConfig(t, map[string]string{"agent-memory/a.md": "one\n", "agent-memory/b.md": "two\n"})
+	lap.writeConfig(t, map[string]string{"CLAUDE.md": "be brief\n", "agent-memory/a.md": "one\n", "agent-memory/b.md": "two\n"})
 	w.clock.Advance(2 * time.Second)
 	lap.run(t)
+	// A memory file counts as deleted once it has been gone for configDeleteWaitMs (state.md §13.1).
+	forgotten := func(rel string) {
+		lap.remove(t, rel)
+		w.clock.Advance(2 * time.Second)
+		_ = lap.s.RunOnce(context.Background())
+		w.clock.Advance(goneWait)
+	}
 	st.spent, st.commits = func() error {
 		err := contract.NewError(contract.CodePlatformQuotaExceeded, "the Free plan's daily quota is used up")
 		err.RetryAfterMs = (10 * time.Hour).Milliseconds()
 		return err
 	}, 0
-	lap.remove(t, "agent-memory/a.md")
+	forgotten("agent-memory/a.md")
 	for range 120 {
 		w.clock.Advance(30 * time.Second)
 		lap.refused(t, contract.CodePlatformQuotaExceeded)
@@ -196,7 +203,7 @@ func TestADeleteWithoutRoom(t *testing.T) {
 	st.refuse = noRoom
 	lap.appendTranscript(t, reply(t, "a1", "msg_1", lap.space, 2, text("building")))
 	lap.refused(t, contract.CodeInsufficientStorage)
-	lap.remove(t, "agent-memory/b.md")
+	forgotten("agent-memory/b.md")
 	w.clock.Advance(2 * time.Second)
 	lap.refused(t, contract.CodeInsufficientStorage)
 	if left := w.storedUnder(t, "agent-memory/"); len(left) != 0 {

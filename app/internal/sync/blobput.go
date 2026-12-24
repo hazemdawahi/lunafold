@@ -1,14 +1,23 @@
 package sync
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io"
+	"slices"
+	gosync "sync"
 	"time"
+
+	"golang.org/x/sync/errgroup"
+	"golang.org/x/sys/unix"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
-// putMissing stores the chunks of hashes that the router lacks before a commit names them
-// (state.md §2.2): the missing check, then the puts.
+// uploadBlobs stores the chunks of batch that the router lacks before a commit names them (state.md
+// §2.2): the missing check, then the puts (send). It returns the batch as it went up: a file that
+// changed since the scan as it is now, and without those that have to wait (leave).
 //
 // Only the check is bounded by opTimeout. The puts get the round's context: one deadline for all
 // the pieces cut a large file on a slow link again and again, and the router stores nothing of a
@@ -19,22 +28,225 @@ import (
 // When the check and the puts took longer than blobRecheckAfterMs by the wall clock (the device
 // slept in the middle of them), the check runs again before the caller commits, also when it found
 // nothing missing: the router's cleanup may have removed chunks that no entry names yet.
-func (e *engine) putMissing(ctx context.Context, hashes []string, srcs map[string]contract.BlobSource) error {
+func (e *engine) uploadBlobs(ctx context.Context, batch []change) ([]change, error) {
 	for {
+		var hashes []string
+		for _, c := range batch {
+			if c.op == contract.OpPut && c.kind == contract.EntryFile {
+				for _, ch := range c.digest.Chunks {
+					hashes = append(hashes, ch.SHA256)
+				}
+			}
+		}
+		if len(hashes) == 0 {
+			return batch, nil
+		}
 		checked := e.clock().Now().Round(0) // wall time: Round drops the reading that stands still in a suspend
 		cctx, cancel := context.WithTimeout(ctx, opTimeout)
-		missing, err := e.s.deps.Storage.MissingBlobs(cctx, hashes)
+		list, err := e.s.deps.Storage.MissingBlobs(cctx, hashes)
 		cancel()
-		if err == nil && len(missing) > 0 {
-			list := make([]contract.BlobSource, 0, len(missing))
-			for _, h := range missing {
-				list = append(list, srcs[h])
+		if err == nil && len(list) > 0 {
+			missing := make(map[string]bool, len(list))
+			for _, h := range list {
+				missing[h] = true
 			}
-			err = e.s.deps.Storage.PutBlobs(withRetryLimit(ctx, opTimeout), list)
+			batch, err = e.send(withRetryLimit(ctx, opTimeout), batch, missing)
 		}
 		if err != nil || e.clock().Now().Round(0).Sub(checked) < contract.BlobRecheckAfterMs*time.Millisecond {
-			return err
+			return batch, err
 		}
 		e.log.Info("the check is older than blobRecheckAfterMs; checking the chunks again", "chunks", len(hashes))
 	}
+}
+
+// send puts the missing chunks of batch, uploadConcurrency requests at a time: the small files as they
+// are right before their request (reread), many to a request, then the larger ones chunk by chunk. No
+// file that changes meanwhile fails the round (state.md §4.1). Only the requests that run are in memory.
+func (e *engine) send(ctx context.Context, batch []change, missing map[string]bool) ([]change, error) {
+	type piece struct {
+		file int
+		src  contract.BlobSource
+	}
+	out := slices.Clone(batch)
+	var small []int
+	var pieces []piece
+	for i, c := range out {
+		if c.op != contract.OpPut || c.kind != contract.EntryFile {
+			continue
+		}
+		var off int64
+		for _, ch := range c.digest.Chunks {
+			switch {
+			case !missing[ch.SHA256]:
+			case c.digest.Size <= contract.BlobBatchItemMaxBytes: // one chunk
+				small = append(small, i)
+			default:
+				pieces = append(pieces, piece{i, contract.BlobSource{SHA256: ch.SHA256, Size: ch.Size, Open: e.chunkOpener(c.name, off, ch.Size)}})
+			}
+			off += ch.Size
+		}
+	}
+
+	// mu guards the rest, and what reading a file uses of the engine, whose goroutine waits here meanwhile.
+	var mu gosync.Mutex
+	waits, home := map[int]bool{}, map[int]bool{} // the files that leave the batch: for a later round, or for good
+	sent := map[string]bool{}
+	fill := func() (req []contract.BlobSource) {
+		for room := contract.BlobBatchMaxBytes - manifestFrameBytes; len(small) > 0 && len(req) < contract.BlobBatchMaxCount; small = small[1:] {
+			i := small[0]
+			c, data, ok := e.reread(out[i])
+			switch {
+			case !ok:
+				waits[i] = true
+				continue
+			case c.digest.ContentID != out[i].digest.ContentID && !e.mayLeave(c, data):
+				home[i] = true
+				continue
+			}
+			for _, ch := range c.digest.Chunks { // none for an empty file
+				if sent[ch.SHA256] {
+					continue
+				}
+				if room -= ch.Size + manifestItemBytes(ch.Size); room < 0 && len(req) > 0 {
+					return req // read again for the next request
+				}
+				sent[ch.SHA256] = true
+				req = append(req, contract.BlobSource{SHA256: ch.SHA256, Size: ch.Size, Open: func() (io.ReadCloser, error) {
+					return io.NopCloser(bytes.NewReader(data)), nil
+				}})
+			}
+			out[i] = c
+		}
+		return req
+	}
+	next := func() func(context.Context) error { // the next request; nil: there is none left
+		mu.Lock()
+		defer mu.Unlock()
+		if req := fill(); len(req) > 0 {
+			return func(ctx context.Context) error { return e.putSmall(ctx, req) }
+		}
+		for len(pieces) > 0 {
+			p := pieces[0]
+			pieces = pieces[1:]
+			if waits[p.file] || sent[p.src.SHA256] {
+				continue
+			}
+			return func(ctx context.Context) error {
+				ok, err := e.putPiece(ctx, out[p.file], p.src)
+				mu.Lock()
+				defer mu.Unlock()
+				sent[p.src.SHA256] = sent[p.src.SHA256] || ok
+				waits[p.file] = waits[p.file] || !ok && err == nil
+				return err
+			}
+		}
+		return nil
+	}
+	g, gctx := errgroup.WithContext(ctx)
+	for range max(e.s.opts.UploadConcurrency, 1) {
+		g.Go(func() error {
+			for gctx.Err() == nil {
+				put := next()
+				if put == nil {
+					return nil
+				}
+				if err := put(gctx); err != nil {
+					return err
+				}
+			}
+			return gctx.Err()
+		})
+	}
+	err := g.Wait()
+	var rest []change
+	for i, c := range out {
+		switch {
+		case waits[i]:
+			e.leave(c)
+		case home[i]:
+			e.hold(c.path)
+		default:
+			rest = append(rest, c)
+		}
+	}
+	return rest, err
+}
+
+// leave takes a file that changed out of its round: the next one looks at it again.
+func (e *engine) leave(c change) {
+	e.left[c.path] = true
+	e.movedOn(c)
+	e.notify([]string{c.name}, false)
+}
+
+// putSmall sends one request of files that are in memory: a digest_mismatch is no change of a file.
+func (e *engine) putSmall(ctx context.Context, req []contract.BlobSource) error {
+	var err error
+	for range contract.BlobSendTries {
+		if err = e.s.deps.Storage.PutBlobs(ctx, req); !contract.IsCode(err, contract.CodeDigestMismatch) {
+			return err
+		}
+	}
+	broken := contract.NewError(contract.CodeDigestMismatch, "sync: the router got other bytes than were sent, again and again").WithDetails(errDetails(err))
+	broken.Retryable = true // the round after the backoff sends them again
+	return broken
+}
+
+// putPiece sends one chunk of a larger file. ok is false when the file changed since the scan hashed it.
+func (e *engine) putPiece(ctx context.Context, c change, src contract.BlobSource) (ok bool, err error) {
+	for range contract.BlobSendTries {
+		if st, err := e.fs.lstat(c.name); err != nil || !st.sameFile(c.st) {
+			return false, nil
+		}
+		if err := e.s.deps.Storage.PutBlobs(ctx, []contract.BlobSource{src}); !contract.IsCode(err, contract.CodeDigestMismatch) {
+			return err == nil, err
+		}
+	}
+	return false, nil // written without a trace in its time or size (a mapped file)
+}
+
+// reread reads the small file of c once more, whole, and returns c as the file is now. ok is false when it
+// has to wait for a later round: it is gone, too large by now, or being written while it is read. So does
+// one that would be taken with less than it says: a ref or an index names objects that may not be up yet, a
+// change that is committed alone goes as it was decided (commitExact), and a program empties a file first
+// when it saves it.
+func (e *engine) reread(c change) (_ change, data []byte, ok bool) {
+	var st localStat
+	err := errFileChanged
+	for i := 0; i < contract.BlobSendTries && errors.Is(err, errFileChanged); i++ {
+		data, st, err = e.readWhole(c.name)
+	}
+	if err != nil {
+		return c, nil, false
+	}
+	d := digestBytes(data)
+	if d.ContentID != c.digest.ContentID && (gitMeta(c.path) || c.message != "" || d.Size == 0) {
+		return c, nil, false
+	}
+	st.Mounted = c.st.Mounted
+	c.digest, c.st = d, st
+	return c, data, true
+}
+
+// readWhole reads a file of up to blobBatchItemMaxBytes that stands still meanwhile, with the stat it was read at.
+func (e *engine) readWhole(name string) ([]byte, localStat, error) {
+	f, st, err := e.fs.openFile(name)
+	if err != nil {
+		return nil, st, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, contract.BlobBatchItemMaxBytes+1))
+	var after unix.Stat_t
+	if err == nil {
+		err = unix.Fstat(int(f.Fd()), &after)
+	}
+	switch {
+	case err != nil:
+		return nil, st, err
+	case len(data) > contract.BlobBatchItemMaxBytes:
+		return nil, st, unix.EFBIG
+	case int64(len(data)) != st.Size || !toLocalStat(&after).sameFile(st):
+		return nil, st, errFileChanged
+	}
+	return data, st, nil
 }

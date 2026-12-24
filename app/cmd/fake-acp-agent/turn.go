@@ -27,7 +27,7 @@ type turnRun struct {
 	refused *rpcError      // the model refused the request: the turn ends with this error (fake:limit)
 }
 
-func (a *agent) turn(ctx context.Context, cancel context.CancelFunc, id json.RawMessage, s *session, prompt string,
+func (a *agent) turn(ctx context.Context, cancel context.CancelFunc, id json.RawMessage, s *session, texts []string,
 	prompted bool) {
 	defer a.turns.Done()
 	defer cancel()
@@ -35,8 +35,17 @@ func (a *agent) turn(ctx context.Context, cancel context.CancelFunc, id json.Raw
 	t := &turnRun{a: a, ctx: ctx, sid: s.id, cwd: s.cwd, tr: s.tr}
 	mode := s.mode
 	a.mu.Unlock()
+	prompt := strings.Join(texts, "\n")
 	if prompted {
-		t.record("user", map[string]any{"permissionMode": mode, "message": map[string]any{"role": "user", "content": prompt}})
+		var said any = prompt
+		if len(texts) > 1 { // as Claude Code writes them: each block for itself
+			var blocks []map[string]any
+			for _, text := range texts {
+				blocks = append(blocks, map[string]any{"type": "text", "text": text})
+			}
+			said = blocks
+		}
+		t.record("user", map[string]any{"permissionMode": mode, "message": map[string]any{"role": "user", "content": said}})
 		t.check(t.tr.meta("last-prompt", map[string]any{"lastPrompt": prompt}))
 	} else if prompt == "" {
 		t.say("Continuing the interrupted turn.")
@@ -122,6 +131,10 @@ func (t *turnRun) run(cmd string) bool {
 			}
 			return "File created successfully at: " + path, false, nil
 		})
+	case "append":
+		t.append(arg)
+	case "work":
+		t.work(arg)
 	case "rm":
 		// rm <rel>...: removes files or whole folders below the working directory, like `rm -rf`.
 		rels := strings.Fields(arg)
@@ -196,6 +209,100 @@ func (t *turnRun) run(cmd string) bool {
 		t.say("unknown fake command: " + name)
 	}
 	return true
+}
+
+// append is a program that needs a moment to end: `append <rel> <everyMs> <afterCancelMs>` adds a row to the file every
+// everyMs and, once the turn is cut, goes on for afterCancelMs and closes the file with END. Like Claude Code's, a command
+// that was interrupted has an error result, and the turn ends after it.
+func (t *turnRun) append(arg string) {
+	f := strings.Fields(arg)
+	if len(f) != 3 || !filepath.IsLocal(filepath.FromSlash(f[0])) {
+		t.say("append needs a file below the working directory, everyMs and afterCancelMs")
+		return
+	}
+	every, _ := strconv.Atoi(f[1])
+	after, _ := strconv.Atoi(f[2])
+	t.tool("Bash", map[string]any{"command": "./export " + f[0]}, "in_progress", func(string) (string, bool, any) {
+		path := filepath.Join(t.cwd, filepath.FromSlash(f[0]))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err.Error(), true, nil
+		}
+		out, err := os.Create(path)
+		if err != nil {
+			return err.Error(), true, nil
+		}
+		defer out.Close()
+		n := 0
+		row := func() { n++; fmt.Fprintf(out, "row %d\n", n) }
+		for sleep(t.ctx, every) {
+			row()
+		}
+		afterCut(every, after, row)
+		fmt.Fprintln(out, "END")
+		return fmt.Sprintf("exported %d rows", n), true, nil
+	})
+}
+
+// afterCut calls step every everyMs until afterMs are over.
+func afterCut(everyMs, afterMs int, step func()) {
+	for end := time.Now().Add(time.Duration(afterMs) * time.Millisecond); time.Now().Before(end); {
+		time.Sleep(time.Duration(max(everyMs, 1)) * time.Millisecond)
+		step()
+	}
+}
+
+// work is a reply whose work can be counted from outside: `work <beacon> <label> <n> <ms> <afterCancelMs>` writes n files
+// work/<label>/t<nnn>.md, one every ms. A turn that is cut goes on for afterCancelMs, like a program that needs a moment to
+// end, with one work/<label>/l<nnn>.md every 100 ms. Each start, file and end is a line in the beacon, a file outside
+// every workspace: who worked when, in which mode, on what.
+func (t *turnRun) work(arg string) {
+	f := strings.Fields(arg)
+	if len(f) != 5 {
+		t.say("work needs a beacon file, a label, n, ms and afterCancelMs")
+		return
+	}
+	n, _ := strconv.Atoi(f[2])
+	ms, _ := strconv.Atoi(f[3])
+	after, _ := strconv.Atoi(f[4])
+	run := randomID("run_")
+	t.a.mu.Lock()
+	mode := t.a.sessions[t.sid].mode
+	t.a.mu.Unlock()
+	line := func(what string, i int) {
+		b, _ := json.Marshal(map[string]any{"t": time.Now().UnixMilli(), "run": run, "pid": os.Getpid(), "sid": t.sid,
+			"cwd": t.cwd, "mode": mode, "label": f[1], "i": i, "what": what})
+		h, err := os.OpenFile(f[0], os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			t.check(err)
+			return
+		}
+		_, _ = h.Write(append(b, '\n'))
+		_ = h.Close()
+	}
+	write := func(what, name string, i int) (string, bool, any) {
+		path := filepath.Join(t.cwd, "work", f[1], name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err.Error(), true, nil
+		}
+		if err := os.WriteFile(path, []byte(f[1]+" "+name), 0o644); err != nil {
+			return err.Error(), true, nil
+		}
+		line(what, i)
+		return "File created successfully at: " + path, false, nil
+	}
+	line("start", 0)
+	for i := 1; i <= n; i++ {
+		name := fmt.Sprintf("t%03d.md", i)
+		t.tool("Write", map[string]any{"file_path": filepath.Join(t.cwd, "work", f[1], name), "content": f[1] + " " + name},
+			"in_progress", func(string) (string, bool, any) { return write("wrote", name, i) })
+		if !sleep(t.ctx, ms) {
+			late := 0
+			afterCut(100, after, func() { late++; write("late", fmt.Sprintf("l%03d.md", late), late) })
+			line("cut", i)
+			return
+		}
+	}
+	line("done", n)
 }
 
 func (t *turnRun) check(err error) {

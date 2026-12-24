@@ -107,12 +107,6 @@ func (s *Sync) updateMirror(sessionID, localPath string) (open bool, err error) 
 	if err != nil {
 		return false, err
 	}
-	if t.LocalPath == localPath && t.LogicalSize == int64(len(logical)) && t.LocalSize == int64(len(data)) {
-		if old, err := os.ReadFile(mirror); err == nil && bytes.Equal(old, logical) {
-			t.LocalTailHash = bytesTailHash(data)
-			return open, nil
-		}
-	}
 	if err := s.setMirror(sessionID, logical); err != nil {
 		return false, err
 	}

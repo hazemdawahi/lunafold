@@ -402,6 +402,7 @@ type hub struct {
 	perPut time.Duration
 	onPut  func(ctx context.Context) error
 	puts   atomic.Int64
+	line   chan struct{} // there is one: the requests that the sync sends at the same time wait for each other
 }
 
 // The client of a real server can be measured.
@@ -410,6 +411,14 @@ var _ Storage = (*lfsync.HTTPStorage)(nil)
 func (h *hub) Devices(context.Context) ([]contract.Device, error) { return nil, nil }
 
 func (h *hub) PutBlobs(ctx context.Context, blobs []contract.BlobSource) error {
+	if h.line != nil {
+		select {
+		case h.line <- struct{}{}:
+			defer func() { <-h.line }()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	for _, b := range blobs {
 		h.puts.Add(1)
 		pause(ctx, h.perPut)
@@ -444,7 +453,7 @@ func (s *synced) Pending(ns string) ([]File, bool) { return s.Unsent(ns) }
 func newSynced(t *testing.T, h *hub) *synced {
 	t.Helper()
 	s := &synced{dir: t.TempDir(), m: NewMeter(h)}
-	h.BatchStorage = fakes.NewBatchStorage(fakes.NewStorage("dev_box", "box", time.Now))
+	h.BatchStorage, h.line = fakes.NewBatchStorage(fakes.NewStorage("dev_box", "box", time.Now)), make(chan struct{}, 1)
 	router := fakes.NewRouter()
 	router.SetWelcome(contract.DeviceWelcomeMsg{DeviceID: "dev_box", DeviceName: "box", Kind: contract.DeviceMachine, ServerTime: time.Now().UnixMilli()})
 	var err error
@@ -577,8 +586,8 @@ func TestSaveManyFilesToASlowHub(t *testing.T) {
 	})
 }
 
-// Files that change while they are sent end the first round early. The next one takes minutes here, and what is written
-// meanwhile goes up too.
+// Files that change while they are sent go up as they were read, or as they are by then. The round takes minutes here, and
+// what is written meanwhile goes up with the next one.
 func TestSaveWhatCameDuringALongUpload(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := &hub{perPut: 100 * time.Millisecond}
@@ -650,14 +659,20 @@ func TestSaveWhatTheHubRefuses(t *testing.T) {
 	})
 }
 
-// A file that changes each time it is sent: Save waits until it rests, and names it when it does not.
+// A large file that changes each time it is sent: Save waits until it rests, and names it when it does not. A small one goes
+// up as one whole reading each time (state.md §4.1), so its last one counts.
 func TestSaveAFileThatDoesNotRest(t *testing.T) {
-	for name, rests := range map[string]time.Duration{"for a while": 20 * time.Second, "at all": time.Hour} {
+	const small, large = 1000, contract.BlobBatchItemMaxBytes/10 + 1 // lines of 10 bytes
+	for name, c := range map[string]struct {
+		rests time.Duration
+		lines int
+	}{"for a while": {20 * time.Second, large}, "at all": {time.Hour, large}, "at all, a small one": {time.Hour, small}} {
 		bubble(t, name, func(t *testing.T) {
 			h := &hub{perPut: time.Second}
 			s := newSynced(t, h)
+			rests := c.rests
 			end, n := time.Now().Add(rests), 0
-			version := func() string { return strings.Repeat(fmt.Sprintf("%09d\n", n), 1000) }
+			version := func() string { return strings.Repeat(fmt.Sprintf("%09d\n", n), c.lines) }
 			h.onPut = func(context.Context) error {
 				if time.Now().Before(end) {
 					n++
@@ -678,8 +693,15 @@ func TestSaveAFileThatDoesNotRest(t *testing.T) {
 				}
 				return
 			}
+			if c.lines == small {
+				got.want(t, contract.OffSaved, 0, saveStall, saveStall+10*time.Second)
+				if text := h.stored(t, "model.bin"); text != strings.Repeat(text[:10], small) {
+					t.Error("the hub has a mix of two versions")
+				}
+				return
+			}
 			got.want(t, contract.OffStalled, 1, saveStall, saveStall+10*time.Second)
-			if !slices.Equal(got.left.Names, []string{"demo/model.bin"}) || got.left.Bytes != 10000 {
+			if !slices.Equal(got.left.Names, []string{"demo/model.bin"}) || got.left.Bytes != int64(10*large) {
 				t.Errorf("%+v", got.left)
 			}
 		})

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -719,13 +720,107 @@ func TestCrashAndContinuationOnResume(t *testing.T) {
 	c3 := e.start(t, "CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1", "FAKE_ACP_NO_AUTO_CONTINUE=1")
 	c3.mustCall("initialize", map[string]any{"protocolVersion": 1})
 	c3.mustCall("session/resume", map[string]any{"sessionId": sid2, "cwd": e.cwd, "mcpServers": []any{}})
+	c3.waitUpdate(t, kind("available_commands_update"))
 	time.Sleep(200 * time.Millisecond)
-	if len(c3.allUpdates()) != 0 || turnState(t, e.transcript(sid2)) != contract.TurnMidTurn {
+	if len(c3.allUpdates()) != 1 || turnState(t, e.transcript(sid2)) != contract.TurnMidTurn {
 		t.Fatal("continued although FAKE_ACP_NO_AUTO_CONTINUE=1")
 	}
 	// the resumed session takes prompts and ends the interrupted turn with a new one
 	if stop := c3.prompt(sid2, "fake:echo again"); stop != "end_turn" || turnState(t, e.transcript(sid2)) != contract.TurnIdle {
 		t.Fatalf("prompt after resume: %s", stop)
+	}
+}
+
+// The slash commands follow every answer that opens a session, as with claude-agent-acp 0.118.1: also before the reply that
+// was cut goes on, and with nothing that turns it off.
+func TestCommandsFollowEveryOpening(t *testing.T) {
+	e := newEnv(t)
+	c := e.start(t)
+	open := map[string]any{"sessionId": c.newSession(e.cwd), "cwd": e.cwd, "mcpServers": []any{}}
+	c.prompt(open["sessionId"].(string), "fake:echo hello")
+	for i, method := range []string{"session/new", "session/resume", "session/load"} {
+		if i > 0 {
+			c = e.start(t)
+			c.mustCall(method, open)
+		}
+		c.waitUpdate(t, kind("available_commands_update"))
+		c.mu.Lock()
+		first := c.responded[0]
+		if method == "session/load" { // its history comes before the answer
+			first = c.responded[len(c.responded)-2]
+		}
+		c.mu.Unlock()
+		if first != "response" {
+			t.Errorf("%s: the commands came before the answer: %v", method, c.responded)
+		}
+	}
+}
+
+// A message of several blocks stands in the conversation block by block, as Claude Code writes it, and all of it runs.
+func TestAMessageOfTwoBlocks(t *testing.T) {
+	e := newEnv(t)
+	c := e.start(t)
+	sid := c.newSession(e.cwd)
+	blocks := []any{map[string]any{"type": "text", "text": "fake:echo one"}, map[string]any{"type": "text", "text": "fake:echo two"}}
+	c.mustCall("session/prompt", map[string]any{"sessionId": sid, "prompt": blocks})
+	if said := records(t, e.transcript(sid))[0]["message"].(map[string]any)["content"]; !reflect.DeepEqual(said, blocks) {
+		t.Errorf("the message stands there as %v", said)
+	}
+	c.waitUpdate(t, func(u map[string]any) bool { return chunkText(u) == "two" })
+}
+
+// A program that needs a moment to end goes on writing after the cancel, and its turn ends after it.
+func TestProgramsThatEndLate(t *testing.T) {
+	e := newEnv(t)
+	c := e.start(t)
+	sid := c.newSession(e.cwd)
+	beacon := filepath.Join(e.home, "beats.log")
+	cut := func(line, first string) {
+		t.Helper()
+		ch := c.request("session/prompt", map[string]any{"sessionId": sid, "prompt": []map[string]any{{"type": "text", "text": line}}})
+		for i := 0; ; i++ {
+			if b, err := os.ReadFile(filepath.Join(e.cwd, filepath.FromSlash(first))); err == nil && len(b) > 0 {
+				break
+			}
+			if i == 1000 {
+				t.Fatalf("%s: %s was not written", line, first)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		at := time.Now()
+		c.send(rpcOut{JSONRPC: "2.0", Method: "session/cancel", Params: map[string]any{"sessionId": sid}})
+		if m := c.wait(ch); !strings.Contains(string(m.Result), "cancelled") || time.Since(at) < 300*time.Millisecond {
+			t.Errorf("%s: %s after %v", line, m.Result, time.Since(at))
+		}
+	}
+
+	cut("fake:append out/rows.csv 10 300", "out/rows.csv")
+	rows, _ := os.ReadFile(filepath.Join(e.cwd, "out", "rows.csv"))
+	if lines := strings.Split(strings.TrimSpace(string(rows)), "\n"); len(lines) < 5 || lines[len(lines)-1] != "END" {
+		t.Errorf("the export has %d lines, the last %q", len(lines), lines[len(lines)-1])
+	}
+
+	cut("fake:work "+beacon+" one 100 10 300", "work/one/t002.md")
+	c.prompt(sid, "fake:work "+beacon+" two 2 1 0")
+	files := map[string]string{"wrote": "t", "late": "l"}
+	var seen []string
+	for _, b := range records(t, beacon) {
+		if b["sid"] != sid || b["cwd"] != e.cwd || b["mode"] != "default" || b["run"] == "" || b["t"].(float64) == 0 {
+			t.Fatalf("beacon line %v", b)
+		}
+		label, what := b["label"].(string), b["what"].(string)
+		if k := files[what]; k != "" {
+			name := fmt.Sprintf("%s%03.0f.md", k, b["i"].(float64))
+			if text, _ := os.ReadFile(filepath.Join(e.cwd, "work", label, name)); string(text) != label+" "+name {
+				t.Errorf("%s/%s holds %q", label, name, text)
+			}
+		}
+		if s := label + " " + what; len(seen) == 0 || seen[len(seen)-1] != s {
+			seen = append(seen, s)
+		}
+	}
+	if want := []string{"one start", "one wrote", "one late", "one cut", "two start", "two wrote", "two done"}; !slices.Equal(seen, want) {
+		t.Errorf("the beacon tells %v, want %v", seen, want)
 	}
 }
 

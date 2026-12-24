@@ -16,6 +16,7 @@ const KEY = /^[a-z]+:[^\s]{1,250}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const TYPES = new Set<string>(EVENT_TYPES);
 const CANONICAL_UPDATES = new Set<string>(CANONICAL_SESSION_UPDATES);
+const ENDS_INPUT = new Set<string>(["permission.resolved", "elicitation.resolved"]);
 
 /** Validates one CanonicalEventInput; throws `invalid_message`-style FilesErrors (`too_large` over the payload cap). */
 export function parseEventInput(v: unknown): CanonicalEventInput {
@@ -61,6 +62,7 @@ export class Events {
   /**
    * stream.md §8.5: a non-retracted latest event with the same key and hash, or the same content but for a null
    * promptId where the latest has one, is a duplicate (its seq is returned); anything else is appended with the next seq.
+   * So is a device's end of a question that has one: only the router writes an end again (D-607).
    */
   insert(s: SessionRec, input: CanonicalEventInput, deviceId: string, epoch: number, at: number): { seq: number; event: CanonicalEvent | null } {
     const latest = this.db.one<{ seq: number; hash: string; retracted: number; data: string }>(
@@ -68,7 +70,7 @@ export class Events {
       s.sessionId,
       input.eventKey,
     );
-    if (latest !== null && latest.retracted === 0 && (latest.hash === input.contentHash || dropsOnlyPromptId(latest.data, input))) {
+    if (latest !== null && latest.retracted === 0 && (latest.hash === input.contentHash || (deviceId !== "router" && ENDS_INPUT.has(input.type)) || dropsOnlyPromptId(latest.data, input))) {
       return { seq: latest.seq, event: null };
     }
     const seq = s.lastSeq + 1;
@@ -100,6 +102,16 @@ export class Events {
 
   private rows(q: string, ...args: (string | number)[]): CanonicalEvent[] {
     return this.db.all<{ data: string }>(q, ...args).map((r) => JSON.parse(r.data) as CanonicalEvent);
+  }
+
+  /** The newest event under `key` that was not taken back. */
+  latest(sid: string, key: string): CanonicalEvent | null {
+    return this.rows("SELECT data FROM ev INDEXED BY ev_key WHERE sid = ? AND key = ? AND retracted = 0 ORDER BY seq DESC LIMIT 1", sid, key)[0] ?? null;
+  }
+
+  /** When the newest event under `key` that was not taken back came, by this router's clock; 0 without one. */
+  cameAt(sid: string, key: string): number {
+    return this.db.one<{ at: number }>("SELECT at FROM ev INDEXED BY ev_key WHERE sid = ? AND key = ? AND retracted = 0 ORDER BY seq DESC LIMIT 1", sid, key)?.at ?? 0;
   }
 
   /** HTTP history pages (files-api.md §10.4). */

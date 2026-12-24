@@ -1,10 +1,13 @@
 package sync
 
 import (
+	"context"
 	"errors"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -114,11 +117,15 @@ func (e *engine) publish() {
 	} else {
 		e.clearWarn(contract.WarnUnsafePath, diskFullKey)
 	}
+	up := int64(len(e.pending) + len(e.left) + len(e.busy))
+	if up == 0 {
+		up = e.putOff()
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.st.guards, e.st.reviews, e.st.pending = guards, reviews, pending
 	e.st.whole = e.looked && len(e.urgent) == 0
-	e.st.pendingUp, e.st.pendingDown = int64(len(e.pending)), max(pendingDown, e.st.toCome)
+	e.st.pendingUp, e.st.pendingDown = up, max(pendingDown, e.st.toCome)
 	if full := len(e.noSpace) > 0; full != e.st.noSpace {
 		e.st.noSpace = full
 		if full { // wake WaitApplied callers
@@ -165,6 +172,27 @@ func (e *engine) arrived(files int) {
 		e.st.toCome -= int64(files)
 		e.st.pendingDown = e.st.toCome
 	}
+}
+
+// putOff counts the files, up to pendingPathsMax, that wait for a round because the folder has not come to rest for longer
+// than a debounce. It looks once a debounce.
+func (e *engine) putOff() int64 {
+	now, step := e.clock().Now(), e.s.opts.FileSyncDebounce
+	e.mu.Lock()
+	var names []string
+	switch {
+	case e.dirtySince.IsZero() || now.Sub(e.dirtySince) <= step:
+		e.putOffAt, e.putOffN = time.Time{}, 0
+	case now.Sub(e.putOffAt) >= step:
+		names, e.putOffAt, e.putOffN = slices.Collect(maps.Keys(e.dirty)), now, 0
+	}
+	e.mu.Unlock()
+	for _, name := range names {
+		if e.fs != nil && e.putOffN < contract.PendingPathsMax && e.changed(name) {
+			e.putOffN++
+		}
+	}
+	return e.putOffN
 }
 
 func (e *engine) setLastError(err error) {
@@ -305,6 +333,85 @@ func (e *engine) pendingPaths() []string {
 	return out
 }
 
+// unsentPaths asks the engine goroutine, which knows the rules and what went up (unsentNames). When it does not answer within
+// unsentNamesWaitMs (it reads a huge file), the watcher's names stand for it, but for those that no computer ever syncs.
+func (e *engine) unsentPaths() []string {
+	ctx, cancel := context.WithTimeout(context.Background(), contract.UnsentNamesWaitMs*time.Millisecond)
+	defer cancel()
+	res := make(chan []string, 1)
+	if err := e.callFirst(ctx, func(context.Context) error { res <- e.unsentNames(); return nil }); err == nil {
+		return <-res
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var out []string
+	names := slices.Clone(e.taken) // the round that runs has not said yet what became of them
+	for name := range e.dirty {
+		names = append(names, name)
+	}
+	for _, name := range names {
+		if p := nfc(name); p != "" && pathRule(p) == "" && !contract.IsNeverSynced(p) && lastMatch(builtinPatterns, p, false) <= 0 {
+			out = append(out, p)
+		}
+	}
+	return firstPaths(out)
+}
+
+// unsentNames are the files whose latest bytes are nowhere but here: they changed while a round read or sent them, they
+// never stand still, or they changed since (state.md §4.1). No name that stays on this device.
+func (e *engine) unsentNames() []string {
+	if e.fs == nil {
+		return nil
+	}
+	names := e.wrote()
+	for _, waits := range []map[string]bool{e.left, e.busy} {
+		for p := range waits {
+			names = append(names, e.localPath(p))
+		}
+	}
+	e.mu.Lock()
+	for name := range e.dirty {
+		names = append(names, name)
+	}
+	e.mu.Unlock()
+	sort.Strings(names)
+	var out []string
+	for i, name := range names {
+		if len(out) < contract.PendingPathsMax && (i == 0 || name != names[i-1]) && e.changed(name) {
+			out = append(out, nfc(name))
+		}
+	}
+	return firstPaths(out)
+}
+
+func firstPaths(paths []string) []string {
+	sort.Strings(paths)
+	paths = slices.Compact(paths)
+	return paths[:min(len(paths), contract.PendingPathsMax)]
+}
+
+// changed reports whether the local path name has something that would go up and did not: a new or another version, or
+// a delete.
+func (e *engine) changed(name string) bool {
+	p := nfc(name)
+	st, err := e.fs.lstat(name)
+	r := e.recs[p]
+	if err != nil || p == "" || pathRule(p) != "" || st.Kind == kindOther || st.Size > contract.MaxFileBytes && !r.remote() || e.reviewHeld(p) ||
+		e.blockedBy(p, false) != nil || slices.ContainsFunc(e.pending, func(c change) bool { return c.path == p }) {
+		return false // the last ones wait for a lock or a guard (pendingPaths)
+	}
+	if d := e.upRules.decide(p, st.Kind == kindDir); d.excluded && !(r != nil && e.rules.overrideEntry(d, r.NSO)) {
+		return false
+	}
+	if st.Kind == kindNone {
+		return r.observed() && r.remote() && !e.away(p, r.Local)
+	}
+	if rf, ok := e.refused[p]; ok && rf.st == st || st.Kind == kindFile && e.settingsSecret(p, name) {
+		return false
+	}
+	return !r.observed() || !unchanged(st, r.Local) || st.exec() != r.Exec && st.Kind == kindFile
+}
+
 func (s *Syncer) sortedEngines() []*engine {
 	list := s.engineList()
 	sort.Slice(list, func(i, j int) bool { return list[i].ns < list[j].ns })
@@ -348,11 +455,21 @@ func (s *Syncer) Guards() []contract.LocalGuard {
 	return out
 }
 
-// PendingPaths lists the paths of ns not yet committed and the conflict copies the last Flush made
-// for lock-blocked changes (handoff.md §2.1 R4/R6 continuation.pendingPaths, CR-16).
+// PendingPaths lists the paths of ns not yet committed, the conflict copies the last Flush made for
+// lock-blocked changes, and UnsentPaths (handoff.md §2.1 R4/R6 continuation.pendingPaths, CR-16).
 func (s *Syncer) PendingPaths(ns string) []string {
 	if e := s.engine(ns); e != nil {
-		return e.pendingPaths()
+		out := append(e.unsentPaths(), e.pendingPaths()...)
+		sort.Strings(out)
+		return slices.Compact(out)
+	}
+	return nil
+}
+
+// UnsentPaths lists the first paths of ns whose latest bytes are nowhere but here (contract.Syncer, D-608).
+func (s *Syncer) UnsentPaths(ns string) []string {
+	if e := s.engine(ns); e != nil {
+		return e.unsentPaths()
 	}
 	return nil
 }

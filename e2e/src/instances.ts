@@ -208,6 +208,8 @@ export interface RunnerOptions {
   idleExitS?: number;
   /** The agent credential of its environment: a fake API key by default (machine.md §5), `{}` for none. */
   credential?: Record<string, string>;
+  /** Each start of an agent waits this long first, as for an `npm install` (LUNAFOLD_TEST_SLOW_INSTALL_MS). */
+  slowInstallMs?: number;
 }
 
 export class Runner {
@@ -253,6 +255,7 @@ export class Runner {
       LUNAFOLD_TEST_HOOKS: "1",
       LUNAFOLD_TEST_CA_FILE: this.o.caFile,
       LUNAFOLD_TEST_IDLE_PULL_MS: "1000", // not a minute: the scenarios wait for an idle server's files many times
+      ...(this.o.slowInstallMs === undefined ? {} : { LUNAFOLD_TEST_SLOW_INSTALL_MS: String(this.o.slowInstallMs) }),
       LUNAFOLD_E2E_RUNNER_START: String(start),
     };
     return { command: this.o.binaries.lunafold, args: ["runner"], env, cwd: this.home, logFile: this.o.logFile };

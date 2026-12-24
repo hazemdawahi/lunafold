@@ -2782,7 +2782,8 @@ agent did before a move is not lost. Merging two branches is not part of this.
   same. Cost: the records after an open boundary reach the router one pass later; a compaction that never ends is dropped
   without a conflict branch or a warning, since nothing of the conversation is in it. The `assistant` rule is there because
   187 of 208 boundaries seen were followed by another record than the summary: a form that Lunafold does not know must
-  delay an upload, never stop it. **Rejected:** checking in each caller, since the next one would forget it. Source:
+  delay an upload, never stop it. When somebody said something behind such a boundary, the copy goes to a conflict branch
+  before it is cut (D-600). **Rejected:** checking in each caller, since the next one would forget it. Source:
   docs/research/claude-state.md §3.3; state.md §15.4; app/internal/agentstate/transcript.go `updateMirror`, api.go
   `flushMirror`, `prepare`, materialize.go `materializeSession`, `localAhead`.
 
@@ -4164,6 +4165,103 @@ gitrepository-layout(5) and git's `wildmatch.c`; Claude Code's settings page
   machines until the key is out of it. Source: https://code.claude.com/docs/en/settings ("Settings files are strict
   JSON"); infoworld.com, November 11, 2026; state.md §10.3, §14.3.
 
+## 61. What must never get lost when a session moves, part 1 (2026-12-23)
+
+Found by tests that kill, freeze and disconnect each side while an agent works, with the stand-in agent and the real
+hub, daemon and runner. The behaviour of the ACP adapter was read in its public source
+(github.com/agentclientprotocol/claude-agent-acp, 0.118.1), never run.
+
+- **D-600 A copy of a conversation goes up only when it grew out of the stored one.** Before a device sends anything of a
+  session, it compares its transcript with the stored one, and sends it in three cases only: nothing is stored, the
+  stored text is the beginning of its own, or the agent here rewrote the conversation and nobody else wrote since. The
+  commit names the version that was compared. Any other copy is put aside: its own lines go to a conflict branch, once,
+  and the stored conversation takes its place when no process has it open. Why: the lease says who may write, and the last
+  holder may write without one. A `claude` left open in a terminal, while the session went on at a server for an hour,
+  closed later, and its old copy replaced the hour: the commit named whatever version was stored at that moment. A copy
+  that is only the beginning of the stored text is no rewrite: a power cut takes the last lines of a file from the disk,
+  and that copy would have taken them from storage too. When an agent went on after such a loss, what it lacks goes to a
+  conflict branch before its copy goes up. Lines that nobody said make no branch, since an agent writes some by itself
+  when it closes, and a warning for that would come at every plain close. Cost: a pass reads the stored transcript when
+  the versions differ. Source: state.md §13.4, §15.4, which asked for the synced version as the base before.
+- **D-601 A replaced config folder deletes no memory.** The rule for wiped config folders (D-390 to D-397) holds for the
+  shared class too, by the folder that the memory belongs to: a memory file counts as deleted only when it has been gone
+  for `configDeleteWaitMs` from the same folder as in its record. While the config folder is away nothing happens. When
+  another folder stands in its place, or the project's folder went, the stored memory comes back, and what lies there
+  and differs stays beside it as a conflict copy. Why: a `~/.claude` that was moved aside or made anew deleted Claude's
+  memory in storage, and with it on every machine; and an old folder that was put back replaced newer memory. Cost: a
+  memory file that the owner really deletes goes five minutes later, and one that he deletes together with its project's
+  folder comes back. Source: state.md §13.1, §13.7; https://code.claude.com/docs/en/memory.
+- **D-602 The agent's state goes up under the router's clock, and nothing waits while it holds the lock.** Commit keys
+  take their time from the router's clock, as those of the space do. The calls that list npm tools run without the lock
+  and end after `toolListTimeoutMs`; a pass whose calls only fail ends after `syncCallGiveUpMs`; who needs the lock
+  waits no longer than his caller, and the device's list of sessions takes no lock. Why: the router refuses a key older
+  than 24 hours, so a computer whose clock was a day behind saved no conversation. An `npm` that never answered, or a
+  router that answered only `503`, held the lock that a closing lid needs, and the last reply stayed behind. Cost: a
+  list of tools that takes longer than 20 s is not renewed. Source: state.md §4.1, §13.6; files-api.md §1.
+- **D-603 A cut reply is dealt with when the holder says so, and the queue waits for it.** The router forgets a cut reply at
+  `running`, at `awaiting_permission`, or at `idle` with the new `cutReply: done`; a holder sends no state before.
+  Amends handoff.md §11 rule 5, where any first state did it. Why: the adapter sends its commands after every resume,
+  the device answered that with `idle`, and the router dropped the cut reply seconds before it went on. A message from
+  the queue then ran in its place, and a machine that died in those seconds took the reply with it. Cost: one optional
+  field. A device of an earlier release says `idle` without it: its cut reply waits for `running`, or for the idle release
+  after `leaseIdleReleaseMs`. A release for another reason keeps the cut reply. Source: modes.md §5.2; the adapter's
+  source.
+- **D-604 A cut reply carries its message, and a message that is missing is sent again, with a look first.** The router
+  keeps a message with its reply until the conversation that has it is stored, and puts it into `continuation.prompt`
+  when the lease ends before that. The next holder looks for it in the conversation. It sends the message only when it is
+  not there, with one more sentence that asks the agent to look at the files first and names those that may be old. Why:
+  the message left the queue at `turn.started`, long before the conversation was stored. A machine that died in between
+  left it nowhere, and the next agent was told to go on with a task that it had never heard of. A machine that died in
+  the second after a reply took both with it, and the phone showed an answer that no agent knew. The sentence is there
+  since the first agent may have done part of the work. The router knows by the message's own copy that it is stored: a
+  device sends one only of a conversation that it stored, also one of an earlier release. Cost: one optional field; the
+  router keeps up to two messages beside the queue; a device of an earlier release does not send the message again, as
+  before. When two messages with the same words come within two seconds and the machine dies then, the first one can be
+  taken for the second. `turnId` beside a message is the reply that first began with it, so that a reply that is cut
+  twice is not looked for in the wrong place. A reply that the owner stopped is never gone on with, also when the machine
+  went away before it could say so. A picture that cannot be read at the moment is asked for again before its reply
+  begins, so a message that moves meanwhile is still in the queue. Source: modes.md §5.5, §7; handoff.md §11 rules 1, 2,
+  7 and 8.
+- **D-605 The router's index says whether a conversation is there.** A session goes to a device when its transcript is
+  stored, or when that device is the last holder or the one that registered it. Else the device that has it is asked
+  for it, and while that one is away the session is `paused(state_unavailable)`. Why: a new session registers as `full`
+  before anything is up, and the router believed it: a server got a session without a conversation, three times in a
+  row, and ended in an error. The registration stays as it is: a router of an earlier release would refuse sessions that
+  it has. Cost: one read of the index at each look. Source: modes.md §4; stream.md §7.5.
+- **D-606 Open terminals are named again after each welcome, and a session that comes straight back waits a little.** A
+  device registers the sessions that a terminal has open there after every `welcome`, also when nothing changed. The
+  router grants a session that was given back without any state at once twice, then after `giveBackDelaysMs`. A device
+  that refuses a session because a program has it open names that program in its report, whatever program it is, and the
+  conversation gets one mark for a move, not one for each try. Why: a move clears the attachment in the router, and the
+  device never sent the same report twice, so the router did not know the terminal any more. It granted, the device gave
+  back, 62 times in 20 seconds. Cost: one report for each open terminal and connection; a session that keeps coming back
+  waits up to a minute. Source: modes.md §5.2; measured with `wrangler dev`.
+- **D-607 Every question gets its end, and an unknown word is no reason to refuse a release.** The router writes the end
+  of each open question when the lease ends or the laptop sleeps. An answer that the holder refuses is taken back: the
+  question ends as cancelled, or opens again. An answer that went out just before the holder went silent stays as it is,
+  since the agent may have acted on it. A `reason` that the router does not know counts as `none`, and a `turnState` as
+  `unknown`. Why: a question stayed open on the phone after its lid had closed, and one that was answered too late read
+  as allowed though the agent never heard it. A release with a word of a later version was refused, so the session
+  waited until its lease ran out. Cost: one event for each question that was open. Source: stream.md §8.5, §10; modes.md
+  §5.5.
+- **D-608 The last flush looks twice, a busy file is one whole reading, and what is missing has a name.** Once the agent
+  is gone, a release flushes again what changed since. A small file that changes while it is sent goes up as one
+  reading, a big one waits, and neither fails the round. What is still only here is named in `pendingPaths` with
+  `spaceComplete: false`, and the next agent hears those names, whichever machine they are missing from. A terminal's
+  release does the same for its folder, and one that can send no files names them all the same. The second flush looks
+  at what the watcher named and at the files that went up lately, not at the whole folder, so that it fits into a
+  closing lid. Why: three files that kept changing stopped every upload of their space, while the status said `idle`;
+  and what a program wrote while its agent was stopping stayed behind without a word. Cost: rounds that failed before
+  now go through, so a folder that is always busy costs requests that it did not cost. So a file that never stands still
+  goes up once a minute at most (`busyFileSyncMs`), and what somebody watches in it is up to a minute old, not twenty
+  seconds. Source: state.md §4.1; handoff.md §2.1; Cloudflare's limits of Durable Objects on the Free plan (100,000 rows
+  written a day).
+- **D-609 The stand-in agent behaves like the real one, and one round of the storm runs with every push.** It sends its
+  commands after each resume, with no switch to turn that off, and can leave a program behind that writes on after the
+  stop. One round with a fixed seed joins `make chaos`: sides are killed, frozen and disconnected while sessions move, and
+  at the end every message ran, no byte is lost and all sides are equal. Why: a stand-in that was quieter than the real
+  agent hid D-603 from every test. Cost: about three minutes in `make chaos`. Source: agents.md §6; the adapter's source.
+
 ## 62. What a machine says about itself, part 1 (2026-12-23)
 
 Inputs: this repository's code; the public pages named below, read on 2026-12-23. A device or a router of any age ignores
@@ -4778,6 +4876,7 @@ list is data, types and tests. Nothing shows it, installs from it or runs an age
   https://docs.devin.ai/cli/reference/permissions; https://kilo.ai/docs/code-with-ai/agents/using-agents;
   https://geminicli.com/docs/reference/policy-engine/.
 
+<<<<<<< d1085af6
 ## 75. Codex: its sign-in on a server, its setup there, what a key costs (2026-12-24)
 
 Inputs: runs of the published packages `@openai/codex` 0.171.0, 0.178.0, 0.179.0 and 0.180.0 and
@@ -4884,6 +4983,73 @@ and nothing calls them yet.
   Source: modes.md §11; router/src/control/sessions/sessions.ts `applyUpdate`; `codex-rs/protocol/src/protocol.rs`
   `TokenUsageRecord` and `RawResponseCompletedEvent`, `codex-rs/rollout/src/policy.rs`;
   developers.openai.com/api/docs/pricing, read 2026-12-24; run.
+=======
+## 76. The order of a stop and a start (2026-12-23)
+
+The pieces of §53 get their order: who decides, who does it, and what has to be true before a server goes off. Nothing
+is switched on: install.sh, the router's connections and the pages do not use it yet, and an own machine stays always
+on. What each part does is in power.md §10 to §14, §6.4 and §8.6, and machine.md §6.9.
+
+- **D-754 The router keeps one record for each server, and it moves only by events.** A stop is reply, saving, going
+  off, off; a start is starting, on (power.md §11, §12). Each change is stored before the message that follows from it
+  leaves, every message carries an order id that runs once, and an order that nobody answered is `timeout`, after which
+  the router reads before it does anything else. Every wait has an end that the owner sees: `not_stopped` or
+  `not_started`, with the reason. A stop is taken back until the server goes off; after that a Start waits its turn.
+  Every sequence begins with the owner. A server is called off only when its connection is closed and its own helper or
+  a read at the provider says so, not on the word of whoever stopped it. One that may run and cost money has a Stop,
+  also after a start that did not end well. Why: messages get lost, come twice and come late, a router is ended at any
+  moment, and here a mistake costs money or work. One table can be tested whole; flags in several places cannot. Cost: a
+  start whose answer is lost waits for a read before the next way is tried, up to some minutes; a stop through the
+  provider shows as such until the read says `stopped`; and a host that hangs in its shutdown shows as off until the
+  read after `powerOffWaitMs`, with every laptop asleep until one wakes. Extends D-519. Source: power.md §10.2, §11.1,
+  §11.4, §12.2; the durable storage of the router
+  ([alarms and storage](https://developers.cloudflare.com/durable-objects/api/storage-api/)).
+- **D-755 A server never goes off before it said that everything is with the router.** The router waits for the running
+  replies. Then the server does the rest as one step, in this order: it looks for programs that an agent left running,
+  ends its sessions, and saves. It looks first because the end of a session can end such a program. Only the process
+  that said `saved` powers its host off for that order, within `powerSaveStallMs`. What is not with the router is named:
+  also a file that changed faster than it went up, one that waits for the owner, and a folder that nobody could look
+  through. Files wait on a disk that stays. Where a stop erases the disks the stop ends, and goes on only with a yes for
+  exactly these files, given by a digest. Programs need a yes too. Why: the owner agreed to a stop, not to the loss of
+  an hour of work. Cost: a reply that runs all night keeps the server on all night, unless the owner says now; of a log
+  that never rests the last whole version counts; a process that an agent keeps in a process session of its own counts
+  as a program, so a stop can ask once too often; a server without a connection cannot be stopped from Lunafold when it
+  can hold work; and Docker's folder of a server with `comesBack` survives a stop anyway, so the question for exactly
+  these files is a second wall that is rarely needed. Source: power.md §1.5, §10.3, §11.3 to §11.5;
+  [instance store](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instance-store-lifetime.html);
+  [setsid(2)](https://man7.org/linux/man-pages/man2/setsid.2.html).
+- **D-756 A laptop adopts a server by what it knows itself, and one yes makes a start key.** Extends D-512 and corrects
+  power.md §5.1: the address that a server connects to the router from is no proof, because only the router says it. The
+  proofs are the address that this laptop itself used, the tag that another laptop of the owner's wrote, and the owner's
+  answer in the terminal, which no page can give. A server that is made like another one can have its tags too, so at
+  AWS, Google and Azure a second tag says which server the first one is for. A machine that the owner removed is
+  forgotten on every laptop: nothing runs for it any more, and its tags come off. The yes for a start key is one tap
+  with an unlock: it lets one laptop put one key for one server once, within `startKeyTapMs`, with its own token, so no
+  admin's token is needed on it. A key that the router forgot, or that a new one replaced, is deleted at the provider by
+  an awake laptop, and is done only when that laptop said so. Why: the router must be able to do no more than stop and
+  start what the owner added, even in the wrong hands. Cost: a server that was added with the printed line, or that has
+  only a private address, asks once in the terminal; an address that the provider gave to another server of the same
+  owner since would count as a proof for that one; a router in the wrong hands could name once more the server that this
+  laptop added last, also after the owner removed it, since its address is still the proof; a laptop without a proof
+  reads the server once an hour; and a key that was forgotten while no laptop wakes stays at the provider, and can start
+  and stop that one server. Source: power.md §5.1, §8.6, §13; [launch more like
+  this](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/launch-more-like-this.html), which copies the tags.
+- **D-757 What only the host can do is a piece in the image, and the installer has one hook for all.** machine.md §6.9.
+  A piece runs as root before and after the container starts and answers with lines of a few exact forms: a setting, one
+  volume, a graphics card, a capability. install.sh does nothing else for it, and a piece that fails, hangs or talks
+  too much never ends an install. The forms and names that a graphics card and admin rights will need are in the list
+  already. What root does follows from root's own files alone: the options are kept where only root can write, and a
+  container that is made again without install.sh gets its environment and its labels from the one that it replaces. The
+  first piece puts the helper of D-515 there with a new verb, `restart`, which any host with `comesBack` allows, and has
+  Docker start with the server. Why: three features need root on the host, and each change of install.sh is a risk for
+  every install. Cost: an update has to start `docker cp` and a few scripts, some seconds; a user with Docker and
+  without `sudo` gets no helper; after an uninstall Docker still starts with the server, which the piece says; and the
+  list of forms is a promise that later versions keep. Source: machine.md §6.9, power.md §6.4;
+  [docker container cp](https://docs.docker.com/reference/cli/docker/container/cp/),
+  [docker container run](https://docs.docker.com/reference/cli/docker/container/run/) (`--env-file`, `--label-file`),
+  [systemd.link](https://www.freedesktop.org/software/systemd/man/latest/systemd.link.html) (only the first matching
+  file applies).
+>>>>>>> 9f3c4bd1
 
 ## 79. Environment values, switched on (2026-12-23)
 
@@ -5037,72 +5203,6 @@ with npm 6 to 11, pnpm 7 to 12, yarn 1.22 and 3.0 to 4.19, bun 1.5, uv 0.14, poe
   §4; nodejs.org/dist (`index.json`, `SHASUMS256.txt`); go.dev/dl/?mode=json; go.dev/doc/toolchain;
   docs.astral.sh/uv/concepts/python-versions; docs.npmjs.com "semver"; docs.docker.com "Dockerfile reference" (`FROM`);
   devguide.python.org/versions.
-
-## 76. The order of a stop and a start (2026-12-23)
-
-The pieces of §53 get their order: who decides, who does it, and what has to be true before a server goes off. Nothing
-is switched on: install.sh, the router's connections and the pages do not use it yet, and an own machine stays always
-on. What each part does is in power.md §10 to §14, §6.4 and §8.6, and machine.md §6.9.
-
-- **D-754 The router keeps one record for each server, and it moves only by events.** A stop is reply, saving, going
-  off, off; a start is starting, on (power.md §11, §12). Each change is stored before the message that follows from it
-  leaves, every message carries an order id that runs once, and an order that nobody answered is `timeout`, after which
-  the router reads before it does anything else. Every wait has an end that the owner sees: `not_stopped` or
-  `not_started`, with the reason. A stop is taken back until the server goes off; after that a Start waits its turn.
-  Every sequence begins with the owner. A server is called off only when its connection is closed and its own helper or
-  a read at the provider says so, not on the word of whoever stopped it. One that may run and cost money has a Stop,
-  also after a start that did not end well. Why: messages get lost, come twice and come late, a router is ended at any
-  moment, and here a mistake costs money or work. One table can be tested whole; flags in several places cannot. Cost: a
-  start whose answer is lost waits for a read before the next way is tried, up to some minutes; a stop through the
-  provider shows as such until the read says `stopped`; and a host that hangs in its shutdown shows as off until the
-  read after `powerOffWaitMs`, with every laptop asleep until one wakes. Extends D-519. Source: power.md §10.2, §11.1,
-  §11.4, §12.2; the durable storage of the router
-  ([alarms and storage](https://developers.cloudflare.com/durable-objects/api/storage-api/)).
-- **D-755 A server never goes off before it said that everything is with the router.** The router waits for the running
-  replies. Then the server does the rest as one step, in this order: it looks for programs that an agent left running,
-  ends its sessions, and saves. It looks first because the end of a session can end such a program. Only the process
-  that said `saved` powers its host off for that order, within `powerSaveStallMs`. What is not with the router is named:
-  also a file that changed faster than it went up, one that waits for the owner, and a folder that nobody could look
-  through. Files wait on a disk that stays. Where a stop erases the disks the stop ends, and goes on only with a yes for
-  exactly these files, given by a digest. Programs need a yes too. Why: the owner agreed to a stop, not to the loss of
-  an hour of work. Cost: a reply that runs all night keeps the server on all night, unless the owner says now; of a log
-  that never rests the last whole version counts; a process that an agent keeps in a process session of its own counts
-  as a program, so a stop can ask once too often; a server without a connection cannot be stopped from Lunafold when it
-  can hold work; and Docker's folder of a server with `comesBack` survives a stop anyway, so the question for exactly
-  these files is a second wall that is rarely needed. Source: power.md §1.5, §10.3, §11.3 to §11.5;
-  [instance store](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instance-store-lifetime.html);
-  [setsid(2)](https://man7.org/linux/man-pages/man2/setsid.2.html).
-- **D-756 A laptop adopts a server by what it knows itself, and one yes makes a start key.** Extends D-512 and corrects
-  power.md §5.1: the address that a server connects to the router from is no proof, because only the router says it. The
-  proofs are the address that this laptop itself used, the tag that another laptop of the owner's wrote, and the owner's
-  answer in the terminal, which no page can give. A server that is made like another one can have its tags too, so at
-  AWS, Google and Azure a second tag says which server the first one is for. A machine that the owner removed is
-  forgotten on every laptop: nothing runs for it any more, and its tags come off. The yes for a start key is one tap
-  with an unlock: it lets one laptop put one key for one server once, within `startKeyTapMs`, with its own token, so no
-  admin's token is needed on it. A key that the router forgot, or that a new one replaced, is deleted at the provider by
-  an awake laptop, and is done only when that laptop said so. Why: the router must be able to do no more than stop and
-  start what the owner added, even in the wrong hands. Cost: a server that was added with the printed line, or that has
-  only a private address, asks once in the terminal; an address that the provider gave to another server of the same
-  owner since would count as a proof for that one; a router in the wrong hands could name once more the server that this
-  laptop added last, also after the owner removed it, since its address is still the proof; a laptop without a proof
-  reads the server once an hour; and a key that was forgotten while no laptop wakes stays at the provider, and can start
-  and stop that one server. Source: power.md §5.1, §8.6, §13; [launch more like
-  this](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/launch-more-like-this.html), which copies the tags.
-- **D-757 What only the host can do is a piece in the image, and the installer has one hook for all.** machine.md §6.9.
-  A piece runs as root before and after the container starts and answers with lines of a few exact forms: a setting, one
-  volume, a graphics card, a capability. install.sh does nothing else for it, and a piece that fails, hangs or talks
-  too much never ends an install. The forms and names that a graphics card and admin rights will need are in the list
-  already. What root does follows from root's own files alone: the options are kept where only root can write, and a
-  container that is made again without install.sh gets its environment and its labels from the one that it replaces. The
-  first piece puts the helper of D-515 there with a new verb, `restart`, which any host with `comesBack` allows, and has
-  Docker start with the server. Why: three features need root on the host, and each change of install.sh is a risk for
-  every install. Cost: an update has to start `docker cp` and a few scripts, some seconds; a user with Docker and
-  without `sudo` gets no helper; after an uninstall Docker still starts with the server, which the piece says; and the
-  list of forms is a promise that later versions keep. Source: machine.md §6.9, power.md §6.4;
-  [docker container cp](https://docs.docker.com/reference/cli/docker/container/cp/),
-  [docker container run](https://docs.docker.com/reference/cli/docker/container/run/) (`--env-file`, `--label-file`),
-  [systemd.link](https://www.freedesktop.org/software/systemd/man/latest/systemd.link.html) (only the first matching
-  file applies).
 
 ## 81. First copies: what goes up, and without which values (2026-12-23)
 

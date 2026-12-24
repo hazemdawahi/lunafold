@@ -277,7 +277,7 @@ export class Maintenance {
     for (const req of held) addHashes(refs, JSON.stringify(req), CHUNK_SHA);
     app.sessions.events.blobRefs(refs);
     // The prompt of a started turn is in no event until its device sends one.
-    for (const s of app.sessions.store.list()) addHashes(refs, JSON.stringify([s.queue, s.request?.prompt ?? null, s.turnPrompts]), BLOB_URI);
+    for (const s of app.sessions.store.list()) addHashes(refs, JSON.stringify([s.queue, s.request?.prompt ?? null, s.turnPrompts, s.pendingContinuation?.prompt ?? null]), BLOB_URI);
     return refs;
   }
 

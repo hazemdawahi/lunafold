@@ -36,6 +36,7 @@ const (
 	ContinuationDetectMs         = 5000
 	ResumeRetryCount             = 3
 	ResumeRetryDelayMs           = 2000
+	PendingPathsMax              = 100
 	HandoffSyncStallMs           = 60000
 	MachineStartTimeoutMs        = 90000
 	MachineSetupTimeoutMs        = 120000
@@ -58,6 +59,12 @@ const (
 	MassDeletePercent            = 30
 	GuardConfirmationTtlDays     = 7
 	UploadConcurrency            = 4
+	BusyFileSyncMs               = 60000
+	SyncCallGiveUpMs             = 120000
+	ToolListTimeoutMs            = 20000
+	BlobSendTries                = 3
+	WatcherCatchUpMs             = 1000
+	UnsentNamesWaitMs            = 300
 	GitLockRetryMs               = 2000
 	GitLockMaxWaitMs             = 600000
 	SessionRecentDays            = 14
@@ -531,6 +538,10 @@ const (
 // MachineStartRetryDelaysMs are the delays between machine start retries (config.md §9).
 var MachineStartRetryDelaysMs = []int64{5000, 15000, 45000}
 
+// GiveBackDelaysMs are the waits before a device that gave a session back without any session.state gets it
+// again, by how often it did; the last one repeats (config.md §9).
+var GiveBackDelaysMs = []int64{0, 0, 5000, 15000, 60000}
+
 // PushRetryDelaysMs are the delays before the router sends a push again (config.md §9).
 var PushRetryDelaysMs = []int64{10000, 60000, 300000}
 
@@ -578,6 +589,7 @@ var Defaults = map[string]any{
 	"selfFenceMarginMs":            int64(SelfFenceMarginMs),
 	"leaseGrantAckTimeoutMs":       int64(LeaseGrantAckTimeoutMs),
 	"leaseIdleReleaseMs":           int64(LeaseIdleReleaseMs),
+	"giveBackDelaysMs":             GiveBackDelaysMs,
 	"revokeDeadlineMs":             int64(RevokeDeadlineMs),
 	"sleepFlushBudgetMs":           int64(SleepFlushBudgetMs),
 	"sleepBudgetMarginMs":          int64(SleepBudgetMarginMs),
@@ -588,6 +600,7 @@ var Defaults = map[string]any{
 	"continuationDetectMs":         int64(ContinuationDetectMs),
 	"resumeRetryCount":             int64(ResumeRetryCount),
 	"resumeRetryDelayMs":           int64(ResumeRetryDelayMs),
+	"pendingPathsMax":              int64(PendingPathsMax),
 	"handoffSyncStallMs":           int64(HandoffSyncStallMs),
 	"machineStartTimeoutMs":        int64(MachineStartTimeoutMs),
 	"machineStartRetryDelaysMs":    MachineStartRetryDelaysMs,
@@ -611,6 +624,12 @@ var Defaults = map[string]any{
 	"massDeletePercent":            int64(MassDeletePercent),
 	"guardConfirmationTtlDays":     int64(GuardConfirmationTtlDays),
 	"uploadConcurrency":            int64(UploadConcurrency),
+	"busyFileSyncMs":               int64(BusyFileSyncMs),
+	"syncCallGiveUpMs":             int64(SyncCallGiveUpMs),
+	"toolListTimeoutMs":            int64(ToolListTimeoutMs),
+	"blobSendTries":                int64(BlobSendTries),
+	"watcherCatchUpMs":             int64(WatcherCatchUpMs),
+	"unsentNamesWaitMs":            int64(UnsentNamesWaitMs),
 	"gitLockRetryMs":               int64(GitLockRetryMs),
 	"gitLockMaxWaitMs":             int64(GitLockMaxWaitMs),
 	"sessionRecentDays":            int64(SessionRecentDays),

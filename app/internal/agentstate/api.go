@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"os"
 	"regexp"
 	"time"
 
@@ -78,9 +77,9 @@ func (s *Sync) syncConfig(ctx context.Context) error {
 // lockPoll is how often lockCtx tries the lock again.
 const lockPoll = 5 * time.Millisecond
 
-// lockCtx takes work, or gives up when ctx ends. The runner's set-up calls SyncConfig under a
-// context its stop signal ends: it must not wait for the lock behind a long step of the background
-// pass (a session being materialized), or the stop could not begin (state.md §13.6).
+// lockCtx takes work, or gives up when ctx ends: nobody waits for the lock longer than his caller does (state.md §13.6).
+// The runner's set-up calls SyncConfig under a context its stop signal ends, and that stop must not wait behind a long
+// step of the background pass (a session being materialized).
 func (s *Sync) lockCtx(ctx context.Context) error {
 	if s.work.TryLock() {
 		return nil
@@ -97,6 +96,17 @@ func (s *Sync) lockCtx(ctx context.Context) error {
 			}
 		}
 	}
+}
+
+// lockNow is lockCtx for a flush, before which this computer may not sleep: it ends the pass that has the lock.
+func (s *Sync) lockNow(ctx context.Context) error {
+	if s.work.TryLock() {
+		return nil
+	}
+	s.flushes.Add(1)
+	defer s.flushes.Add(-1)
+	s.endPass(errFlush)
+	return s.lockCtx(ctx)
 }
 
 // waitConfig waits, with work released, until no config pass runs.
@@ -123,7 +133,9 @@ func (s *Sync) waitConfig(ctx context.Context) error {
 // runs it skips the config class, and what is beyond the first group is the background pass's
 // (state.md §13.6).
 func (s *Sync) Apply(ctx context.Context) (int64, error) {
-	s.work.Lock()
+	if err := s.lockCtx(ctx); err != nil {
+		return s.appliedSeq(), err
+	}
 	defer s.work.Unlock()
 	if err := s.readyFiles(); err != nil {
 		return 0, err
@@ -140,9 +152,12 @@ func (s *Sync) Apply(ctx context.Context) (int64, error) {
 
 // FlushSession is R4 (2)–(3) and R5 for this namespace: the resume set and changed lazy files up to
 // sessionLazyWarnBytes under epoch, then the transcript events up to its last complete line, and on a
-// laptop the settings that a machine joins with its own (state.md §14.6).
+// laptop the settings that a machine joins with its own (state.md §14.6). A copy that is put aside (mayGoUp)
+// is no error: the result names the stored conversation. It ends a pass that has the lock.
 func (s *Sync) FlushSession(ctx context.Context, sessionID string, epoch int64) (contract.FlushResult, error) {
-	s.work.Lock()
+	if err := s.lockNow(ctx); err != nil {
+		return contract.FlushResult{}, err
+	}
 	defer s.work.Unlock()
 	if err := s.ready(); err != nil {
 		return contract.FlushResult{}, err
@@ -152,15 +167,20 @@ func (s *Sync) FlushSession(ctx context.Context, sessionID string, epoch int64) 
 	}
 	s.tryNow()
 	err := s.pull(ctx, false)
+	aside := false
 	if err == nil {
-		err = s.uploadSession(ctx, sessionID, epoch, scopeFull, contract.SessionLazyWarnBytes, true)
+		aside, err = s.uploadSession(ctx, sessionID, epoch, scopeFull, contract.SessionLazyWarnBytes, true)
 	}
-	if err == nil {
+	switch {
+	case aside && err != nil:
+		// The stored conversation is the newer one and the release names it; the next pass keeps this copy's words.
+		s.logf().Warn("an old copy is not in a conflict branch yet", "sessionId", sessionID, "code", string(contract.CodeOf(err)))
+		err = nil
+	case err == nil && !aside:
 		err = s.emitEvents(ctx, sessionID, epoch)
 	}
 	if err == nil && s.deps.Role == contract.DeviceLaptop {
 		// A rule taken back a moment ago goes along: this computer may sleep from here on. The session does not wait for it.
-		s.noteID()
 		if _, jerr := s.sendJoined(ctx); jerr != nil {
 			s.logf().Warn("settings at a release", "namespace", s.ns, "err", jerr)
 		}
@@ -203,7 +223,9 @@ func (s *Sync) flushMirror(ctx context.Context, sid, localPath string) error {
 // PrepareSession is A2–A3 of handoff.md §2.2 for the agent namespace.
 func (s *Sync) PrepareSession(ctx context.Context, sessionID string, epoch int64, from contract.ResumeFrom,
 	lastHolder bool) error {
-	s.work.Lock()
+	if err := s.lockCtx(ctx); err != nil {
+		return err
+	}
 	defer s.work.Unlock()
 	if err := s.ready(); err != nil {
 		return err
@@ -225,7 +247,17 @@ func (s *Sync) PrepareSession(ctx context.Context, sessionID string, epoch int64
 	if err != nil {
 		return s.fail(err)
 	}
-	err = s.prepare(ctx, sessionID, epoch, lastHolder)
+	for try := 1; ; try++ {
+		err = s.prepare(ctx, sessionID, epoch, lastHolder)
+		if try == commitTries || !errors.Is(err, errAhead) {
+			break // else a terminal that closes wrote its last lines meanwhile: they are looked at too
+		}
+	}
+	s.mu.Lock()
+	if s.inUse[sessionID] = contract.IsCode(err, contract.CodeOpenInTerminal); !s.inUse[sessionID] {
+		delete(s.inUse, sessionID)
+	}
+	s.mu.Unlock()
 	if err == nil {
 		s.session(sessionID).PreparedEpoch = epoch
 	}
@@ -240,33 +272,39 @@ func (s *Sync) prepare(ctx context.Context, sid string, epoch int64, lastHolder 
 	r.Fenced = false
 	s.tryNow()
 	e, stored := s.remote[transcriptLP(sid)]
-	if local := s.localTranscript(ctx, sid); local != "" && (!stored || s.placedHere(local)) {
+	local := s.localTranscript(ctx, sid)
+	if local != "" && (!stored || s.placedHere(local)) {
 		if _, err := s.updateMirror(sid, local); err != nil {
 			return err
 		}
-		extends, err := s.extendsStored(sid, e, stored, lastHolder)
+		// Rewritten since it was stored, the copy is the conversation only under this device's own lease.
+		g, err := s.mayGoUp(ctx, sid, s.goesOn(sid, epoch))
 		if err != nil {
 			return err
 		}
-		if extends {
-			if err := s.dropOpenCompaction(sid, local); err != nil {
+		if stored && e.ContentID == contract.ContentID(r.Transcript.Chunks) {
+			g.ok = lastHolder // else the session's other files come from the last holder
+		}
+		if g.ok {
+			if err := s.dropOpenCompaction(ctx, sid, local); err != nil {
 				return err
 			}
-			if err := s.uploadSession(ctx, sid, epoch, scopeResume, 0, false); err != nil && !contract.IsNoRoom(err) {
+			aside, err := s.uploadSession(ctx, sid, epoch, scopeResume, 0, false)
+			if err != nil && (aside || !contract.IsNoRoom(err)) {
 				return err // without room the session goes on here all the same: this copy has everything
 			}
-			return s.emitEvents(ctx, sid, epoch)
-		}
-		if diverged, err := s.mirrorDiverges(ctx, sid); err != nil {
-			return err
-		} else if diverged && r.Branched != contract.ContentID(r.Transcript.Chunks) {
-			if err := s.branch(ctx, sid, map[string]*content{transcriptLP(sid): s.mirrorContent(sid)}); err != nil {
-				return err
+			if !aside {
+				return s.emitEvents(ctx, sid, epoch)
 			}
-			r.Branched = contract.ContentID(r.Transcript.Chunks)
+			_, stored = s.remote[transcriptLP(sid)] // written a moment ago
+		} else if err := s.putAside(ctx, sid, g); err != nil {
+			return err
 		}
 	}
 	if stored {
+		if local != "" && !s.placedHere(local) {
+			r.Transcript.LocalPath = "" // no copy of this session: it is moved away
+		}
 		if err := s.materializeSession(ctx, sid); err != nil {
 			return err
 		}
@@ -276,7 +314,7 @@ func (s *Sync) prepare(ctx context.Context, sid string, epoch int64, lastHolder 
 
 // dropOpenCompaction cuts an open compaction off this device's own copy: the agent that starts from
 // it next would find an empty conversation (state.md §15.4).
-func (s *Sync) dropOpenCompaction(sid, local string) error {
+func (s *Sync) dropOpenCompaction(ctx context.Context, sid, local string) error {
 	data, err := s.devReadFile(local)
 	if err != nil {
 		return contract.Errorf(contract.CodeInternal, "transcript: %v", err)
@@ -288,35 +326,31 @@ func (s *Sync) dropOpenCompaction(sid, local string) error {
 	if open, pids := s.openLocally(sid); open {
 		return openErr(sid, pids)
 	}
+	if err := s.keepCut(ctx, sid, data); err != nil {
+		return err
+	}
 	if err := s.devWrite(local, lines, false); err != nil {
 		return contract.Errorf(contract.CodeInternal, "transcript: %v", err)
 	}
 	return nil
 }
 
-// extendsStored: nothing is stored, or this device was the last holder, the stored transcript is one
-// it uploaded and the mirror is that content plus more complete lines (A3). It may not know the
-// version of its last upload: the power went, or the answer was lost, before that was saved.
-func (s *Sync) extendsStored(sid string, e contract.Entry, stored, lastHolder bool) (bool, error) {
-	if !stored {
-		return true, nil
+// keepCut sends the transcript data to a conflict branch when somebody said something behind the open compaction that it ends
+// in: that part is in no mirror, and it is about to go.
+func (s *Sync) keepCut(ctx context.Context, sid string, data []byte) error {
+	lines := completePrefix(data)
+	off := openCompaction(lines)
+	if off < 0 {
+		return nil
 	}
-	t := s.session(sid).Transcript
-	w, ok := s.deps.Router.Welcome()
-	own := t.RemoteVersion == e.Version || ok && e.DeviceID == w.DeviceID
-	if !lastHolder || !own || t.LogicalSize < e.Size {
-		return false, nil
+	if spoken, err := s.spoken(lines[off:]); err != nil || !spoken {
+		return err
 	}
-	f, err := os.Open(s.mirrorPath(sid))
+	logical, err := s.tok.TokenizeFile(transcriptLP(sid), lines)
 	if err != nil {
-		return false, contract.Errorf(contract.CodeInternal, "transcript mirror: %v", err)
+		return err
 	}
-	defer f.Close()
-	prefix := make([]byte, e.Size)
-	if _, err := io.ReadFull(f, prefix); err != nil {
-		return false, contract.Errorf(contract.CodeInternal, "transcript mirror: %v", err)
-	}
-	return memContent(prefix).contentID() == e.ContentID, nil
+	return s.branch(ctx, sid, map[string]*content{transcriptLP(sid): memContent(logical)})
 }
 
 // localTranscript is the session's transcript on this device ("" when there is none).
@@ -375,7 +409,9 @@ func (s *Sync) Upload(ctx context.Context, sessionID, scope string) error {
 	if scope != contract.UploadResume && scope != contract.UploadFull {
 		return contract.Errorf(contract.CodeInvalidRequest, "upload scope %q", scope)
 	}
-	s.work.Lock()
+	if err := s.lockCtx(ctx); err != nil {
+		return err
+	}
 	defer s.work.Unlock()
 	if err := s.ready(); err != nil {
 		return err
@@ -390,7 +426,7 @@ func (s *Sync) Upload(ctx context.Context, sessionID, scope string) error {
 	s.tryNow()
 	err := s.pull(ctx, false)
 	if err == nil {
-		err = s.uploadSession(ctx, sessionID, epoch, scope, 0, false)
+		_, err = s.uploadSession(ctx, sessionID, epoch, scope, 0, false)
 	}
 	if serr := s.save(); err == nil {
 		err = serr
@@ -401,7 +437,9 @@ func (s *Sync) Upload(ctx context.Context, sessionID, scope string) error {
 // OnStaleEpoch sends this device's divergent session state to a conflict branch and re-materializes
 // the stored state once no local process has the session open (state.md §13.4).
 func (s *Sync) OnStaleEpoch(ctx context.Context, sessionID string, currentEpoch int64) error {
-	s.work.Lock()
+	if err := s.lockCtx(ctx); err != nil {
+		return err
+	}
 	defer s.work.Unlock()
 	if err := s.ready(); err != nil {
 		return err
@@ -423,9 +461,7 @@ func (s *Sync) OnStaleEpoch(ctx context.Context, sessionID string, currentEpoch 
 	}
 	if err == nil {
 		if _, stored := s.remote[transcriptLP(sessionID)]; stored {
-			if merr := s.materializeSession(ctx, sessionID); merr != nil && !contract.IsCode(merr, contract.CodeOpenInTerminal) {
-				err = merr // an open session is materialized by the loop once it closes
-			}
+			err = s.placeStored(ctx, sessionID)
 		}
 	}
 	if serr := s.save(); err == nil {

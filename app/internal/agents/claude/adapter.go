@@ -93,6 +93,7 @@ var (
 	// the optional capabilities AgentStateSync uses
 	_ agentstate.Placer           = (*Adapter)(nil)
 	_ agentstate.OpenChecker      = (*Adapter)(nil)
+	_ agentstate.SaidChecker      = (*Adapter)(nil)
 	_ agentstate.TranscriptCopier = (*Adapter)(nil)
 	_ agentstate.ConfigMerger     = (*Adapter)(nil)
 	_ agentstate.Attacher         = (*Adapter)(nil)
@@ -347,13 +348,14 @@ func (a *Adapter) DeviceRoots() []string {
 	return []string{a.opts.ConfigDir, a.opts.TmpRoot, a.opts.LunafoldDir, filepath.Dir(a.globalConfig)}
 }
 
-// Attachment returns the terminal attached to a session: the one its hooks recorded, else a live
-// terminal process the registry names (wrapped false; the runtime marks its wrappers), else nil.
+// Attachment returns the terminal attached to a session: the one its hooks recorded, unless it was killed since, which
+// runs no SessionEnd hook, else a live terminal process the registry names (wrapped false; the runtime marks its
+// wrappers), else nil.
 func (a *Adapter) Attachment(sessionID string) *contract.RegistrationAttached {
 	a.mu.Lock()
 	att, ok := a.attachments[sessionID]
 	a.mu.Unlock()
-	if ok {
+	if ok && (att.PID == nil || processAlive(int(*att.PID))) {
 		return &att
 	}
 	if pid, ok := a.terminalPID(sessionID); ok {

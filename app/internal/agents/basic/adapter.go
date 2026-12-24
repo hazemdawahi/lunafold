@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
@@ -210,10 +209,7 @@ func (a *Adapter) ContinuationPrompt(_ context.Context, sessionID string, c cont
 	if c.TurnState == contract.TurnAwaitingPermission {
 		text += " A permission request you made was cancelled; ask again if you still need it."
 	}
-	if c.SpaceComplete != nil && !*c.SpaceComplete && len(c.PendingPaths) > 0 {
-		text += " These files may not have their latest changes: " + strings.Join(c.PendingPaths, ", ") + "."
-	}
-	text += " Check the current state of the files, then continue the task from where you left off. If it was already finished, say so briefly."
+	text += contract.OldFilesText(c.PendingPaths) + " Check the current state of the files, then continue the task from where you left off. If it was already finished, say so briefly."
 	a.mu.Lock()
 	a.continued[sessionID] = text
 	a.mu.Unlock()

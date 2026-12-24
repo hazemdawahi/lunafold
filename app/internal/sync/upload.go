@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"path"
 	"slices"
 	"sort"
@@ -16,6 +17,9 @@ import (
 
 // maxCommitRounds bounds how often one batch is re-sent after its errors were handled.
 const maxCommitRounds = 8
+
+// busyFileSync is busyFileSyncMs (a variable so tests can shorten it).
+var busyFileSync = contract.BusyFileSyncMs * time.Millisecond
 
 // errNoWelcome: commits wait for the router's welcome (device name, clock, space flags).
 var errNoWelcome = contract.NewError(contract.CodeUnavailable, "sync: waiting for the router connection")
@@ -36,6 +40,10 @@ func (e *engine) scanAndUpload(ctx context.Context, full bool, dirty []string, k
 	if out.full && out.rootSeen && out.rootLen == 0 && e.meta.HadFiles && !e.forceGuard {
 		e.rootIssue = "empty"
 		return errRootMissing
+	}
+	e.noteWaiting(out, dirty)
+	if full {
+		e.fetchMissing(out)
 	}
 	changes := e.diff(out)
 	if !out.full {
@@ -68,6 +76,25 @@ func (e *engine) scanAndUpload(ctx context.Context, full bool, dirty []string, k
 		}
 	}
 	return err
+}
+
+// noteWaiting starts what waits (pending, left, busy) anew where out looked: with the files that changed while it read
+// them. What it did not look at waits on, and so does what the watcher named (dirty) in a folder that out leaves alone.
+func (e *engine) noteWaiting(out *scanOut, dirty []string) {
+	e.pending = slices.DeleteFunc(e.pending, func(c change) bool { return out.covers(c.path) })
+	for _, waits := range []map[string]bool{e.left, e.busy} {
+		maps.DeleteFunc(waits, func(p string, _ bool) bool { return out.covers(p) })
+	}
+	for _, name := range dirty {
+		if p := nfc(name); underAny(p, out.alone) {
+			e.left[p] = true
+		}
+	}
+	for p, it := range out.items {
+		if it.unstable && !it.denied() {
+			e.left[p] = true
+		}
+	}
 }
 
 func (c change) contentID() string {
@@ -106,8 +133,11 @@ func (c change) contract() contract.Change {
 // upload commits changes: filters what must wait, applies the client-side guard, then commits
 // phase by phase in batches of at most commitMaxChanges and commitBodyMaxBytes.
 func (e *engine) upload(ctx context.Context, changes []change, kind stepKind) error {
+	if len(e.wentUp) > contract.CommitMaxChanges { // else they stay: a release looks at each of them again (wrote)
+		maps.DeleteFunc(e.wentUp, func(_ string, at time.Time) bool { return e.clock().Now().Sub(at) >= busyFileSync })
+	}
 	ready, waiting := e.filter(changes, kind)
-	e.pending = waiting
+	e.pending = append(e.pending, waiting...)
 	if len(ready) == 0 {
 		return nil
 	}
@@ -160,6 +190,11 @@ func (e *engine) filter(changes []change, kind stepKind) (ready, waiting []chang
 			e.warnRefused(c.path, rf.rule)
 			continue
 		}
+		if kind == stepBackground && e.tooBusy(c) {
+			e.busy[c.path] = true
+			e.busyAt = e.clock().Now().Add(e.s.opts.FileSyncDebounce)
+			continue
+		}
 		if e.blockedBy(c.path, c.recursive) != nil {
 			// .git files wait instead: no conflict copies inside .git (state.md §12.3).
 			if kind == stepFlush && c.op == contract.OpPut && !inGit(c.path) {
@@ -187,7 +222,9 @@ func (e *engine) filter(changes []change, kind stepKind) (ready, waiting []chang
 			}
 		}
 		if c.op == contract.OpPut && c.kind == contract.EntryFile && !e.secretsOK(c) {
-			e.hold(c.path)
+			if !e.left[c.path] { // else it only changed since the scan
+				e.hold(c.path)
+			}
 			continue
 		}
 		ready = append(ready, c)
@@ -200,13 +237,40 @@ func (e *engine) filter(changes []change, kind stepKind) (ready, waiting []chang
 	return ready, waiting
 }
 
-// secretsOK applies state.md §10.3: Claude settings files that hold a secret are not uploaded
-// (settings_contains_secret), nor those that do not parse, nor other bytes than the ones checked
-// here; .mcp.json and git configuration hits are reported and synced.
+// tooBusy reports a file that is still being written and went up less than busyFileSyncMs ago: it waits for a later
+// round (state.md §4.1). Never one of git's, nor one that says what may go up or what an agent may do.
+func (e *engine) tooBusy(c change) bool {
+	if c.op != contract.OpPut || c.kind != contract.EntryFile || c.since() == 0 || inGit(c.path) || isRuleFile(c.path) || e.rulesFile(c.path) {
+		return false
+	}
+	now := e.clock().Now()
+	up, ok := e.wentUp[c.path]
+	return ok && now.Sub(up) < busyFileSync && now.Sub(time.Unix(0, c.st.MtimeNs)) < e.s.opts.FileSyncDebounce
+}
+
+// secretsOK looks at a file that may hold a secret before it goes up (mayLeave). Other bytes than the ones
+// that were looked at do not leave: reread looks at those that changed since.
 func (e *engine) secretsOK(c change) bool {
-	names := e.fileNames(c.path)
-	if slices.ContainsFunc(names, isClaudeSettings) {
-		data, _ := e.fs.readFile(c.name, 4*maxRuleBytes)
+	settings := e.agentSettings(c.path)
+	if !settings && !slices.ContainsFunc(e.fileNames(c.path), func(n string) bool { return projectSecretScanner(n) != nil }) {
+		return true
+	}
+	data, _ := e.fs.readFile(c.name, 4*maxRuleBytes)
+	if !e.mayLeave(c, data) {
+		return false
+	}
+	if settings && digestBytes(data).ContentID != c.digest.ContentID {
+		e.leave(c) // saved since the scan hashed it: looked at again
+		return false
+	}
+	return true
+}
+
+// mayLeave applies state.md §10.3 to the bytes data of c: Claude settings files that hold a secret are not
+// uploaded (settings_contains_secret), nor those that do not parse; .mcp.json and git configuration hits are
+// reported and synced.
+func (e *engine) mayLeave(c change, data []byte) bool {
+	if e.agentSettings(c.path) {
 		keys, whole := settingsSecretKeys(data)
 		e.clearPathWarns(contract.WarnSettingsContainsSecret, c.path)
 		for _, k := range keys {
@@ -220,19 +284,14 @@ func (e *engine) secretsOK(c change) bool {
 		if !whole || len(keys) > 0 {
 			return false
 		}
-		if digestBytes(data).ContentID != c.digest.ContentID {
-			e.notify([]string{c.name}, false) // saved since the scan hashed it: looked at again
-			return false
-		}
 	}
 	var scan func([]byte) []string
-	for _, n := range names {
+	for _, n := range e.fileNames(c.path) {
 		if scan = projectSecretScanner(n); scan != nil {
 			break
 		}
 	}
 	if scan != nil {
-		data, _ := e.fs.readFile(c.name, 4*maxRuleBytes)
 		e.clearPathWarns(contract.WarnProjectFileSecret, c.path)
 		for _, k := range scan(data) {
 			e.warn(contract.WarnProjectFileSecret, c.path+"\x00"+k, "a project file contains a secret-looking value",
@@ -722,6 +781,9 @@ func (e *engine) committed(batch []change, res contract.CommitResult) {
 			}
 			e.setRec(c.path, r)
 			e.sent(c.path)
+			if c.kind == contract.EntryFile {
+				e.wentUp[c.path] = e.clock().Now()
+			}
 		}
 		delete(e.meta.ConflictOf, c.path)
 		delete(e.refused, c.path)
@@ -1243,59 +1305,6 @@ func (e *engine) retryLater(p string) {
 	if e.deferAt.IsZero() || e.deferAt.After(e.clock().Now().Add(contract.GitLockRetryMs*1e6)) {
 		e.deferAt = e.clock().Now().Add(contract.GitLockRetryMs * 1e6)
 	}
-}
-
-// uploadBlobs uploads the chunks the router lacks (putMissing: the puts have no time limit
-// together, D-322). A file that changed since it was hashed (digest_mismatch) leaves the batch and
-// is scanned again.
-func (e *engine) uploadBlobs(ctx context.Context, batch []change) ([]change, error) {
-	for attempt := 0; attempt < 3; attempt++ {
-		var hashes []string
-		srcs := map[string]contract.BlobSource{}
-		owners := map[string][]string{}
-		for _, c := range batch {
-			if c.op != contract.OpPut || c.kind != contract.EntryFile {
-				continue
-			}
-			var off int64
-			for _, ch := range c.digest.Chunks {
-				owners[ch.SHA256] = append(owners[ch.SHA256], c.path)
-				if _, ok := srcs[ch.SHA256]; !ok {
-					srcs[ch.SHA256] = contract.BlobSource{SHA256: ch.SHA256, Size: ch.Size, Open: e.chunkOpener(c.name, off, ch.Size)}
-					hashes = append(hashes, ch.SHA256)
-				}
-				off += ch.Size
-			}
-		}
-		if len(hashes) == 0 {
-			return batch, nil
-		}
-		err := e.putMissing(ctx, hashes, srcs)
-		if err == nil {
-			return batch, nil
-		}
-		if !contract.IsCode(err, contract.CodeDigestMismatch) {
-			return batch, err
-		}
-		bad := map[string]bool{}
-		for _, p := range owners[detailString(errDetails(err), "sha256")] {
-			bad[p] = true
-		}
-		if len(bad) == 0 {
-			return batch, err
-		}
-		var rest []change
-		for _, c := range batch {
-			if bad[c.path] {
-				e.movedOn(c)
-				e.notify([]string{c.name}, false)
-				continue
-			}
-			rest = append(rest, c)
-		}
-		batch = rest
-	}
-	return batch, contract.NewError(contract.CodeDigestMismatch, "sync: files kept changing during upload")
 }
 
 // chunkOpener opens bytes [off, off+size) of a local file without following symlinks.

@@ -35,13 +35,13 @@ func TestAComputerThatJoinsAgainDeletesNoMemory(t *testing.T) {
 
 	pc.remove(t, "agent-memory/scout.md")
 	pc.joinsAgain(t, w, laptop3ID)
-	w.round(t, mac.device, pc.device)
+	w.settle(t, mac.device, pc.device)
 	mac.checkConfig(t, memory)
 	pc.checkConfig(t, memory)
 
-	// From here on it is a computer like any other.
+	// From here on it is a computer like any other: a memory file that is gone for configDeleteWaitMs was deleted (D-601).
 	pc.remove(t, "agent-memory/scout.md")
-	w.round(t, pc.device, mac.device)
+	w.settle(t, pc.device, mac.device)
 	if _, err := os.Stat(filepath.Join(mac.cfg, "agent-memory", "scout.md")); !os.IsNotExist(err) {
 		t.Fatalf("a delete made after the join did not arrive: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestAnUpdateIsNoNewDevice(t *testing.T) {
 	}
 	mac.remove(t, "agent-memory/scout.md")
 	mac.restart(t)
-	w.round(t, mac.device)
+	w.settle(t, mac.device)
 	if _, ok := w.stored(t, "agent-memory/scout.md"); ok {
 		t.Error("the update brought a deleted memory file back")
 	}

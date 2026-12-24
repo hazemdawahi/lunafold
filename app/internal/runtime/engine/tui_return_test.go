@@ -21,32 +21,37 @@ func (h *harness) registrationsOf(sid string) []contract.SessionRegistration {
 	return out
 }
 
-// The router remembers a wrapped terminal across a grant to another device (handoff.md §5), so the
-// laptop registers a session again only when its registration changed: a welcome sends nothing
-// for an unchanged session a wrapper has open (a stale terminal must not take a session over that
-// another laptop holds).
-func TestWelcomeDoesNotRegisterUnchangedSessions(t *testing.T) {
-	reg := contract.SessionRegistration{SessionID: sidA, Agent: "claude", SpaceID: spaceID, Cwd: "proj", UpdatedAt: t0.UnixMilli(),
-		Kind: contract.RunnerTUI, StateSync: contract.StateSyncFull}
+// After a welcome the laptop registers a session again only when its registration changed, or when a terminal has it open
+// here: the router may have forgotten that terminal meanwhile (stream.md §7.5, D-606).
+func TestWelcomeRegistersOnlyOpenTerminalsAgain(t *testing.T) {
+	reg := func(sid string) contract.SessionRegistration {
+		return contract.SessionRegistration{SessionID: sid, Agent: "claude", SpaceID: spaceID, Cwd: "proj", UpdatedAt: t0.UnixMilli(),
+			Kind: contract.RunnerTUI, StateSync: contract.StateSyncFull}
+	}
 	h := newHarness(t, func(d *Deps) {
-		d.Agent.(*fakes.AgentState).Regs = []contract.SessionRegistration{reg}
+		d.Agent.(*fakes.AgentState).Regs = []contract.SessionRegistration{reg(sidA), reg(sidB)}
 	})
 	h.wrapper(300, sidA)
 	h.waitFor("the wrapped registration", func([]contract.Message) bool {
 		regs := h.registrationsOf(sidA)
-		return len(regs) > 0 && regs[len(regs)-1].Attached != nil && regs[len(regs)-1].Attached.Wrapped
+		return len(regs) > 0 && regs[len(regs)-1].Attached != nil && regs[len(regs)-1].Attached.Wrapped && len(h.registrationsOf(sidB)) > 0
 	})
 	settle()
-	sent := len(h.registrationsOf(sidA))
-	passes := len(h.agentCalls("Registrations"))
+	sent, other := len(h.registrationsOf(sidA)), len(h.registrationsOf(sidB))
 	h.r.SetState(contract.ConnConnecting)
 	h.e.OnWelcome(context.Background(), contract.DeviceWelcomeMsg{ServerTime: h.clk.Now().UnixMilli(), Leases: []contract.Lease{}})
 	h.r.SetState(contract.ConnReady)
-	h.e.kickRegistrations()
-	h.waitFor("a registration pass after the welcome", func([]contract.Message) bool { return len(h.agentCalls("Registrations")) > passes })
-	settle()
-	if n := len(h.registrationsOf(sidA)); n != sent {
-		t.Fatalf("the unchanged registration was sent again (%d → %d)", sent, n)
+	for range 3 {
+		passes := len(h.agentCalls("Registrations"))
+		h.e.kickRegistrations()
+		h.waitFor("a registration pass after the welcome", func([]contract.Message) bool { return len(h.agentCalls("Registrations")) > passes })
+		settle()
+	}
+	if n := len(h.registrationsOf(sidA)); n != sent+1 {
+		t.Fatalf("the session of the open terminal was registered %d times after the welcome, want once", n-sent)
+	}
+	if n := len(h.registrationsOf(sidB)); n != other {
+		t.Fatalf("a session without a terminal was registered again (%d → %d)", other, n)
 	}
 }
 

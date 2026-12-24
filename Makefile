@@ -2,7 +2,7 @@
 # reports (docs/build/*.md); docs/integration/ci.md lists what each target runs and its last results.
 #
 #   make test          every test target: contracts app router web providers machine setup e2e
-#   make chaos         the chaos suite (e2e/chaos, docs/chaos/REPORT.md); not part of make test
+#   make chaos         the chaos suite (e2e/chaos, e2e/stress, docs/chaos/REPORT.md); not part of make test
 #   make binaries      lunafold for linux/arm64 and linux/amd64 (machine/dist/linux-<arch>/lunafold, where
 #                      machine/Dockerfile reads them) and, on a macOS host, darwin/arm64 and darwin/amd64
 #                      (dist/darwin-<arch>/lunafold); the fake ACP agent for this host (bin/fake-acp-agent)
@@ -177,9 +177,9 @@ setup: setup/node_modules/.package-lock.json
 e2e: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json setup/node_modules/.package-lock.json web-build
 	cd e2e && $(NPM) test
 
-# Chaos suite (e2e/chaos, docs/chaos/REPORT.md): faults injected into the same harness's stacks (sleep, network loss,
-# frozen and killed processes, a TCP fault proxy, failed machine starts). Its files run one after another for about
-# 33 minutes, so make test leaves it out. Same ports and variables as e2e.
+# Chaos suite (e2e/chaos, e2e/stress, docs/chaos/REPORT.md): faults injected into the same harness's stacks (sleep,
+# network loss, frozen and killed processes, a TCP fault proxy, failed machine starts), and the storm with its fixed
+# seed. Its files run one after another for about 43 minutes, so make test leaves it out. Same ports and variables as e2e.
 chaos: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json web-build
 	cd e2e && $(NPM) run test:chaos
 

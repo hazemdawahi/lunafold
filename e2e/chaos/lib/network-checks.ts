@@ -2,7 +2,7 @@
 // runner), prompts run once, the phone's view equal to the router's log and to the transcript.
 import { expect } from "vitest";
 import type { CanonicalEvent } from "../../src/phone.ts";
-import { eventRecords, renderMap, transcriptRecords, unmatchedViewerPrompts } from "../../src/scenario.ts";
+import { eventRecords, messageCopies, renderMap, transcriptRecords, unmatchedViewerPrompts } from "../../src/scenario.ts";
 import type { Viewer } from "../../src/viewer.ts";
 
 export interface TurnSpan {
@@ -69,11 +69,20 @@ export function turnSpans(events: CanonicalEvent[]): TurnSpan[] {
   return spans;
 }
 
-/** Each viewer prompt started exactly one turn. */
+/**
+ * Each viewer prompt ran once, by what the agent did: its conversation has the message once. A reply to it starts again
+ * only where a move, a sleep or a crash cut the one before, and says so (`source: continuation`, D-604).
+ */
 export function expectPromptsRanOnce(events: CanonicalEvent[], promptIds: string[]): void {
+  const rendered = renderMap(events);
   for (const id of promptIds) {
+    expect(messageCopies(rendered, id).length, `copies of the message ${id} in the conversation`).toBe(1);
     const starts = events.filter((e) => e.type === "turn.started" && e.data.promptId === id);
-    expect(starts.length, `turn.started events for prompt ${id}`).toBe(1);
+    expect(starts[0]?.data.source, `the first reply to ${id}`).toBe("viewer");
+    for (const [i, again] of starts.slice(1).entries()) {
+      const cut = events.find((e) => e.type === "turn.ended" && e.data.turnId === starts[i]?.data.turnId && e.seq < again.seq);
+      expect([again.data.source, String(cut?.data.stopReason)], `reply ${i + 2} to ${id} goes on with one that was cut`).toEqual(["continuation", expect.stringMatching(/^(handoff|lease_lost)$/)]);
+    }
   }
 }
 

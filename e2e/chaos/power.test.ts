@@ -253,7 +253,11 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
     });
     const ev = await w.phone.allEvents(sid);
     const after = ev.filter((e) => e.type === "turn.started" && e.seq > ended.seq);
-    expect(after.map((e) => [e.deviceId, e.data.promptId ?? e.data.source]), "what ran after the cut").toEqual(["continuation", first.prompt.promptId, second.prompt.promptId].map((x) => [w.laptopId, x]));
+    expect(after.map((e) => [e.deviceId, e.data.source, e.data.promptId]), "what ran after the cut").toEqual([
+      [w.laptopId, "continuation", tp.prompt.promptId],
+      [w.laptopId, "viewer", first.prompt.promptId],
+      [w.laptopId, "viewer", second.prompt.promptId],
+    ]);
     expect(ev.filter((e) => e.type === "handoff" && (e.data.to as { deviceId?: string } | undefined)?.deviceId === w.machineId), "no grant to the machine").toEqual([]);
     expect(ev.some((e) => e.deviceId === w.machineId), "the machine never ran the session").toBe(false);
     const files = await sameUnder(w, dir);
@@ -302,7 +306,10 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
       await settled(w, sid, "cloud");
       await staysOnMachine(w, sid);
       const ev = (await w.phone.allEvents(sid)).filter((e) => e.seq > ended.seq);
-      expect(ev.filter((e) => e.type === "turn.started").map((e) => [e.deviceId, e.data.promptId ?? e.data.source])).toEqual([[w.machineId, "continuation"], [w.machineId, waiting.prompt.promptId]]);
+      expect(ev.filter((e) => e.type === "turn.started").map((e) => [e.deviceId, e.data.source, e.data.promptId])).toEqual([
+        [w.machineId, "continuation", tp.prompt.promptId],
+        [w.machineId, "viewer", waiting.prompt.promptId],
+      ]);
       expect(ev.filter((e) => e.type === "handoff").map((e) => (e.data.to as { deviceId?: string }).deviceId), "one move").toEqual([w.machineId]);
       expect(starts() - startsBefore, "the start that crashed and its retry").toBe(2);
     });

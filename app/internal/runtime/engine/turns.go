@@ -101,14 +101,18 @@ func (s *session) deliver(p contract.QueuedPrompt, source string) (*wsclient.Def
 		s.mu.Unlock()
 		return nil, contract.NewError(contract.CodeInvalidState, "a turn is running")
 	}
+	if s.cutReplyWaitsLocked() {
+		s.mu.Unlock()
+		return nil, contract.NewError(contract.CodeInvalidState, "a reply that was cut goes first")
+	}
 	if lv := s.e.d.Leases; lv.Suspended(s.id) || lv.Fenced(s.id) {
 		s.mu.Unlock()
 		return nil, contract.NewError(contract.CodeInvalidState, "lease not confirmed")
 	}
 	s.started[p.PromptID] = true
-	pid := p.PromptID
-	t := &turn{id: contract.NewID(contract.IDPrefixTurn, s.e.now()), promptID: &pid, source: source, done: make(chan struct{})}
-	s.turn, s.crashCont = t, nil
+	id := contract.NewID(contract.IDPrefixTurn, s.e.now())
+	t := &turn{id: id, message: &p, first: id, source: source, done: make(chan struct{})}
+	s.turn = t
 	s.unprompted = false
 	s.touched = nil
 	s.lastUsage = nil
@@ -121,7 +125,18 @@ func (s *session) deliver(p contract.QueuedPrompt, source string) (*wsclient.Def
 		return d, nil
 	}
 	go func() {
-		ran, cut := s.alreadyRan(p)
+		ran, cut, err := s.alreadyRan(p)
+		if err != nil {
+			d.Resolve(nil, err)
+			s.drop(t) // the message stays in the queue
+			s.mu.Lock()
+			leaves := s.leavesLocked()
+			s.mu.Unlock()
+			if leaves != nil {
+				s.release(*leaves, 0, false)
+			}
+			return
+		}
 		if !ran {
 			s.runTurn(t, p.Content, func(err error) { d.Resolve(nil, err) }, nil)
 			return
@@ -129,8 +144,8 @@ func (s *session) deliver(p contract.QueuedPrompt, source string) (*wsclient.Def
 		// CR-3: the prompt reached the transcript in an earlier epoch: announce it so the router
 		// drops it, and treat the rest as a continuation instead of sending it again.
 		if !s.announce(t, p.Content) { // it goes back to the queue, and the next holder looks for it in the transcript again
-			d.Resolve(nil, contract.NewError(contract.CodeInvalidState, "the session is leaving this device"))
-			s.endTurn(t, "", nil)
+			d.Resolve(nil, errLeaving)
+			s.drop(t)
 			return
 		}
 		d.Resolve(nil, nil)
@@ -138,65 +153,69 @@ func (s *session) deliver(p contract.QueuedPrompt, source string) (*wsclient.Def
 			s.endTurn(t, string(contract.TurnEndEndTurn), nil) // its turn ended: nothing to continue (§11 rule 1)
 			return
 		}
+		t.first = ""
 		s.runTurn(t, nil, func(error) {}, &contract.Continuation{Needed: true, Reason: contract.ContinuationAgentRestarted, TurnState: contract.TurnMidTurn})
 	}()
 	return d, nil
 }
 
-// runTurn runs one turn: content nil with cont set continues a cut turn instead of prompting.
+var errLeaving = contract.NewError(contract.CodeInvalidState, "the session is leaving this device")
+
+// drop ends a turn that never got to the agent; it reports whether the session is still ready.
+func (s *session) drop(t *turn) (ready bool) {
+	s.mu.Lock()
+	if s.turn == t {
+		s.turn = nil
+	}
+	ready = s.phase == phaseReady
+	s.mu.Unlock()
+	close(t.done)
+	return ready
+}
+
+// runTurn runs one turn with content, or, with cont, with the Lunafold prompt that goes on with a cut reply. A turn that
+// did not begin yet begins here (mayRun), once the machine's setup, the agent and the pictures are there.
 func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, written func(error), cont *contract.Continuation) {
 	ctx := s.ctx
 	s.e.takeSetup(ctx)
 	ap, err := s.ensureAgent(ctx)
-	announced := cont != nil && content == nil
 	var blocks []contract.PromptContentBlock
 	var noImage error
 	if err == nil {
-		if announced {
+		if cont != nil {
 			content = []contract.PromptContentBlock{contract.TextBlock(s.e.d.Adapter.ContinuationPrompt(ctx, s.id, *cont))}
 		}
-		// Before turn.started, for a picture can take a while to come: a cut until then leaves the prompt in the queue.
-		blocks, noImage = s.e.inlineImages(ctx, content)
-		if t.cut.Load() {
-			// The session leaves, and nothing said that this reply began: the prompt is another holder's.
-			err = contract.NewError(contract.CodeInvalidState, "the session is leaving this device")
+		// Before turn.started, for a picture can take a while to come: a cut until then leaves the message in the queue.
+		blocks, noImage = s.pictures(ctx, t, content)
+		if !s.mayRun(t, content) {
+			err = errLeaving // the message is another holder's
 		}
 	}
 	if err != nil {
 		written(err)
-		s.mu.Lock()
-		if s.turn == t {
-			s.turn = nil
-		}
-		epoch, ready := s.epoch, s.phase == phaseReady
-		s.mu.Unlock()
-		close(t.done)
-		if ctx.Err() == nil && ready && !contract.IsCode(err, contract.CodeNotLeaseHolder) {
-			s.e.sessionError(ctx, s.id, epoch, err)
+		ready := s.drop(t)
+		if ready && !t.cut.Load() && ctx.Err() == nil && !contract.IsCode(err, contract.CodeNotLeaseHolder) {
+			s.e.sessionError(ctx, s.id, s.currentEpoch(), err)
 			go s.release(contract.ContinuationNone, 0, false)
 		}
-		return // else what ended the lease ends the session
+		return // else what cut the turn, or ended the lease, ends the session
 	}
-	s.mu.Lock()
-	s.state = contract.HolderRunning
-	s.mu.Unlock()
-	runs := announced || s.announce(t, content)
 	go s.sendState()
-	if !runs || t.cut.Load() {
-		// turn.started waited for the connection, and the lease went meanwhile: the prompt is another holder's.
-		written(contract.NewError(contract.CodeInvalidState, "the session is leaving this device"))
+	switch {
+	case t.cut.Load():
+		written(errLeaving)
 		s.endTurn(t, "", nil)
 		return
-	}
-	if noImage != nil {
-		// The prompt was taken (turn.started is out); the turn fails with the reason.
+	case t.cancelled.Load(): // the owner stopped it before its agent had it
 		written(nil)
+		s.endTurn(t, string(contract.TurnEndCancelled), nil)
+		return
+	case noImage != nil:
+		written(nil) // the message was taken (turn.started is out): the turn fails with the reason
 		s.endTurn(t, "", noImage)
 		return
 	}
-	if !announced && t.promptID != nil {
-		s.e.d.Events.SetTurnPrompt(s.id, *t.promptID, promptText(content)) // the agent gets it now: a copy comes
-	}
+	s.tellPrompt(t, content) // the agent gets it now: a copy comes
 	stopTimer := s.turnLimit(t, ap)
 	t.began = s.e.now()
 	stop, err := ap.acp.PromptNotify(ctx, s.id, blocks, written)
@@ -204,25 +223,73 @@ func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, writte
 	s.endTurn(t, stop, err)
 }
 
-// announce tells the router that t began, which takes its prompt out of the queue. It is false when the session was on its
-// way off this device by then: the prompt is another holder's. A turn that the router knows of, or that runs here, is one to
-// go on with once it is cut. One whose turn.started waited for the connection until the lease went is not.
-func (s *session) announce(t *turn, prompt []contract.PromptContentBlock) bool {
+// pictures is content as the agent gets it for the turn t, with the bytes of its pictures (inlineImages). One that cannot
+// be read at the moment is asked for again, until the session leaves or the owner stops t.
+func (s *session) pictures(ctx context.Context, t *turn, content []contract.PromptContentBlock) (out []contract.PromptContentBlock, err error) {
+	err = s.e.askAgain(ctx, s.id, func() bool { return !t.cut.Load() && !t.cancelled.Load() }, sendAgain, func() (err error) {
+		out, err = s.e.inlineImages(ctx, content)
+		return err
+	})
+	return out, err
+}
+
+// mayRun begins the turn t unless it began already (deliver); false when the session is leaving.
+func (s *session) mayRun(t *turn, prompt []contract.PromptContentBlock) bool {
 	s.mu.Lock()
-	epoch := s.epoch
+	begun := t.begun
 	s.mu.Unlock()
-	if t.cut.Load() {
+	if begun {
+		return !t.cut.Load()
+	}
+	if t.again {
+		prompt = nil // viewers have the message since it first ran
+	}
+	return s.announce(t, prompt)
+}
+
+// announce tells the router that t began, which takes its message out of the queue. It is false when the session was on its
+// way off this device by then: the message is another holder's. A turn that the router knows of, or that runs here, is one to
+// go on with once it is cut. One whose turn.started waited for the connection until the lease went is not, and nobody hears
+// of it (handoff.md §2.1 R2). sendMu keeps every state back until turn.started is out. A question that is open stays open.
+func (s *session) announce(t *turn, prompt []contract.PromptContentBlock) bool {
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
+	s.mu.Lock()
+	if s.phase != phaseReady || t.cut.Load() {
+		s.mu.Unlock()
 		return false
 	}
-	err := s.e.emit(s.ctx, s.id, epoch, s.e.event(contract.TurnStartEventKey(t.id), &contract.TurnStartedData{TurnID: t.id, PromptID: t.promptID, Source: t.source, Prompt: prompt}))
+	s.began = append(s.began, t.id)
+	s.state = contract.HolderRunning
+	if len(s.inputs) > 0 {
+		s.state = contract.HolderAwaitingPermission
+	}
+	epoch := s.epoch
+	s.mu.Unlock()
+	err := s.e.emit(s.ctx, s.id, epoch, s.e.event(contract.TurnStartEventKey(t.id), &contract.TurnStartedData{TurnID: t.id, PromptID: t.promptID(), Source: t.source, Prompt: prompt}))
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if contract.IsCode(err, contract.CodeNotLeaseHolder) {
 		t.cut.Store(true) // the lease went, and stopDriving may come a moment later
 	}
 	cut := t.cut.Load()
-	t.begun = err == nil || !cut
+	if t.begun = err == nil || !cut; t.begun && s.owed == nil {
+		s.crashCont = nil // it goes on here, or a prompt runs; a message that is still owed goes along with it
+	}
 	return !cut
+}
+
+// tellPrompt tells the event sink what goes to the agent under the message that t names, block by block, as the
+// transcript has it: each copy gets the message's id, and the page shows no second bubble (stream.md §8.5).
+func (s *session) tellPrompt(t *turn, content []contract.PromptContentBlock) {
+	if t.message == nil {
+		return
+	}
+	for _, block := range content {
+		if text := promptText([]contract.PromptContentBlock{block}); text != "" {
+			s.e.d.Events.SetTurnPrompt(s.id, t.message.PromptID, text)
+		}
+	}
 }
 
 // turnLimit cancels cloud turns longer than turnMaxDurationS (modes.md §11).
@@ -265,11 +332,13 @@ func (s *session) endTurn(t *turn, stop string, err error) {
 	if s.turn == t {
 		s.turn, s.turnEnd = nil, s.e.now()
 	}
-	leaves := s.leavesLocked()
 	epoch := s.epoch
 	usage := s.lastUsage
 	ph := s.phase
 	cancelled := t.cancelled.Load()
+	if cancelled && !t.timedOut.Load() {
+		s.owed = nil // the owner stopped the reply before the cut one's message: that one goes no more (handoff.md §11 rule 2)
+	}
 	// The agent crashed or stopped reading once session/cancel was on its way for this turn (its
 	// write got stuck, or the agent crashed after reading it, agents.md §2.3): the turn ends
 	// cancelled, as the cancel asked, and a new agent replaces it without a continuation, at most
@@ -279,7 +348,9 @@ func (s *session) endTurn(t *turn, stop string, err error) {
 	replace := false
 	if cancelCrash {
 		s.restarts++
-		s.grantCont = nil
+		if s.owed == nil {
+			s.settleCutLocked()
+		}
 		replace = s.restarts <= maxCrashRestarts
 	}
 	if crashed {
@@ -318,6 +389,7 @@ func (s *session) endTurn(t *turn, stop string, err error) {
 	}
 	evs = append(evs, s.e.event(contract.TurnEndEventKey(t.id), ended))
 	_ = s.e.emit(ctx, s.id, epoch, evs...)
+	s.e.deliverHead(s.e.stateNS(), 0) // a pass of the agent state now: until the conversation is stored, the message is only here
 	s.e.d.Events.DropEphemeral(s.id)
 	if ended.StopReason == contract.TurnEndEndTurn {
 		s.e.AuthWorked(t.began)
@@ -330,24 +402,11 @@ func (s *session) endTurn(t *turn, stop string, err error) {
 		// maxCrashRestarts replacements in a row: no more; the next prompt starts an agent.
 		s.e.log.Warn("the agent keeps ending once cancelled: not replaced", "sessionId", s.id)
 		s.dropAgent()
-		s.mu.Lock()
-		leaves = s.leavesLocked()
-		s.mu.Unlock()
 	}
-	s.setState(contract.HolderIdle)
 	s.mu.Lock()
 	s.restarts = 0
-	s.grantCont = nil // a turn ran to its end: the granted continuation is done (CR-18 release)
-	if leaves == nil {
-		leaves = s.leavesLocked() // asksNext came meanwhile
-	}
 	s.mu.Unlock()
-	s.sendState()
-	if leaves != nil {
-		go s.release(*leaves, 0, false)
-		return
-	}
-	s.armIdle()
+	s.rests() // a turn ran to its end: the granted continuation is done (CR-18 release)
 }
 
 // replaceAgent ends the agent of a turn that ended cancelled after it crashed or stopped reading
@@ -366,12 +425,10 @@ func (s *session) replaceAgent(epoch int64) {
 		return // the engine stopped
 	}
 	s.mu.Lock()
-	s.detect = nil
-	s.replacing = false
-	leaves := s.leavesLocked()
 	ready := s.phase == phaseReady && s.turn == nil
 	var t *turn
 	if ready && detected {
+		s.detect, s.replacing = nil, false
 		t = s.continuationLocked()
 	}
 	s.mu.Unlock()
@@ -380,16 +437,10 @@ func (s *session) replaceAgent(epoch int64) {
 	}
 	if t != nil {
 		t.cancelled.Store(true) // it ends cancelled even when its agent ends before session/cancel goes out
-		s.runBuiltIn(epoch, t, true)
+		s.runBuiltIn(t, true)
 		return
 	}
-	s.setState(contract.HolderIdle)
-	s.sendState()
-	if leaves != nil {
-		s.release(*leaves, 0, false)
-		return
-	}
-	s.armIdle()
+	s.rests()
 }
 
 // restartAgent replaces a crashed or stuck agent: the old process is gone first, then a new one
@@ -470,7 +521,7 @@ func (s *session) crashed(t *turn) {
 	}
 	go func() {
 		if s.restartAgent(epoch, cont) {
-			s.continueAfter(cont)
+			s.goesOnWith(cont, t.message, t.first) // the agent may have ended before it wrote the message down
 		}
 	}()
 }
@@ -532,6 +583,7 @@ func (s *session) openInput(kind, id string, offered ...string) (*input, int64, 
 		return nil, 0, errOtherAgent
 	}
 	s.inputs[id] = in
+	s.agentGoesOnLocked()
 	s.state = contract.HolderAwaitingPermission
 	return in, s.epoch, nil
 }
@@ -877,58 +929,124 @@ func (s *session) cancelTurn() {
 
 // ---- continuation (handoff.md §11) ----
 
-// continueAfter runs A6: detect the agent's built-in continuation within continuationDetectMs,
-// else send the Lunafold continuation prompt; with no continuation needed it reports idle.
+// continueAfter runs A6 (handoff.md §11 rules 1 and 2) with the cut reply c of a grant, which names the reply that first
+// began with its message.
 func (s *session) continueAfter(c contract.Continuation) {
-	if c.Needed && c.TurnState == contract.TurnUnknown {
-		// §11 rule 1: with turnState unknown the transcript tail decides; an ended turn needs none.
-		if ts, err := s.e.d.Adapter.TurnState(s.ctx, s.id); err == nil && ts == contract.TurnIdle {
-			c.Needed = false
-			s.mu.Lock()
-			s.grantCont = &c
-			s.mu.Unlock()
-		}
+	first := ""
+	if c.TurnID != nil {
+		first = *c.TurnID
 	}
-	if !c.Needed {
-		s.setState(contract.HolderIdle)
-		s.sendState()
-		s.armIdle()
-		s.giveBack() // asksNext came meanwhile
+	s.goesOnWith(c, c.Prompt, first)
+}
+
+// goesOnWith is continueAfter for the reply c to the message p, which first began with the reply first. With no cut reply
+// it reports idle. The agent goes on by itself within continuationDetectMs, or gets the Lunafold prompt. With a message,
+// the conversation says first whether that one is there: a reply that ended there is dealt with, and a message that is not
+// there goes to the agent, once an older reply that the agent goes on with has ended. A reply that ended since this agent
+// started is one that it went on with.
+func (s *session) goesOnWith(c contract.Continuation, p *contract.QueuedPrompt, first string) {
+	c.Prompt = nil // the router has it
+	s.mu.Lock()
+	ended := s.ended
+	s.mu.Unlock()
+	// §11 rule 1: with turnState unknown the transcript tail decides; an ended turn needs none.
+	if !c.Needed || p == nil && c.TurnState == contract.TurnUnknown && ended {
+		s.rests()
 		return
 	}
-	detected, ok := s.awaitBuiltIn()
+	detect, timer := s.watchForBuiltIn()
+	defer timer.Stop()
+	missing, over := false, false
+	if p != nil {
+		found, cut, err := s.findMessage(*p, first)
+		if err != nil {
+			s.releaseWith(c, 0, false)
+			return
+		}
+		if missing, over = !found, found && !cut; over && ended {
+			s.rests()
+			return
+		}
+	}
+	detected, ok := s.awaitDetect(detect, timer)
 	if !ok {
 		return
 	}
 	s.mu.Lock()
-	s.detect = nil
-	s.replacing = false
+	s.detect, s.replacing = nil, false
 	if s.phase != phaseReady || s.turn != nil {
 		s.mu.Unlock()
 		return
 	}
-	t := s.continuationLocked()
-	epoch := s.epoch
-	s.mu.Unlock()
-	if detected {
-		s.runBuiltIn(epoch, t, false)
+	if over && !detected {
+		s.mu.Unlock()
+		s.rests()
 		return
 	}
-	text := s.e.d.Adapter.ContinuationPrompt(s.ctx, s.id, c)
-	content := []contract.PromptContentBlock{contract.TextBlock(text)}
-	s.runTurn(t, content, func(error) {}, nil)
+	if missing {
+		s.owed = &contract.Continuation{Prompt: p, TurnID: &first, PendingPaths: c.PendingPaths}
+	}
+	if missing && !detected {
+		s.mu.Unlock()
+		s.sendAgain()
+		return
+	}
+	t := s.continuationLocked()
+	if !missing {
+		t.message, t.first = p, first
+	}
+	s.mu.Unlock()
+	if detected {
+		s.runBuiltIn(t, false)
+		return
+	}
+	s.runTurn(t, nil, func(error) {}, &c)
+}
+
+// sendAgain sends the cut reply's message, which the conversation here does not have, with its pictures and with the
+// sentence that asks for a look first (handoff.md §11 rule 7, D-604).
+func (s *session) sendAgain() {
+	s.mu.Lock()
+	c := s.owed
+	if c == nil || s.phase != phaseReady || s.turn != nil {
+		s.mu.Unlock()
+		return // a release took over, and hands the cut reply on
+	}
+	s.owed = nil
+	t := s.continuationLocked()
+	t.message, t.first, t.again = c.Prompt, *c.TurnID, true
+	s.started[c.Prompt.PromptID] = true
+	s.mu.Unlock()
+	s.runTurn(t, sentAgain(c.Prompt.Content, c.PendingPaths), func(error) {}, nil)
 }
 
 // awaitBuiltIn waits up to continuationDetectMs after session/resume for the agent to start a turn
 // by itself (handoff.md §11 rule 2); ok is false when the engine stopped. s.detect stays set, so a
 // lease.revoke {turn_end} leaves the release to the caller, which clears it under s.mu.
 func (s *session) awaitBuiltIn() (detected, ok bool) {
+	detect, timer := s.watchForBuiltIn()
+	defer timer.Stop()
+	return s.awaitDetect(detect, timer)
+}
+
+// watchForBuiltIn starts the wait of awaitBuiltIn, and awaitDetect is the rest of it.
+func (s *session) watchForBuiltIn() (<-chan struct{}, contract.Timer) {
 	detect := make(chan struct{}, 1)
 	s.mu.Lock()
 	s.detect = detect
+	if s.wentOn { // right after the resume, before this
+		s.agentGoesOnLocked()
+	}
 	s.mu.Unlock()
-	timer := s.e.d.Clock.NewTimer(s.e.d.Timing.ContinuationDetect)
-	defer timer.Stop()
+	return detect, s.e.d.Clock.NewTimer(s.e.d.Timing.ContinuationDetect)
+}
+
+func (s *session) awaitDetect(detect <-chan struct{}, timer contract.Timer) (detected, ok bool) {
+	select {
+	case <-detect:
+		return true, true
+	default: // the time may be over since the search for the message began
+	}
 	select {
 	case <-detect:
 		return true, true
@@ -941,17 +1059,19 @@ func (s *session) awaitBuiltIn() (detected, ok bool) {
 
 // continuationLocked makes a new continuation turn the session's turn; s.mu is held.
 func (s *session) continuationLocked() *turn {
-	t := &turn{id: contract.NewID(contract.IDPrefixTurn, s.e.now()), source: "continuation", begun: true, done: make(chan struct{})}
-	s.turn, s.crashCont = t, nil
+	t := &turn{id: contract.NewID(contract.IDPrefixTurn, s.e.now()), source: "continuation", done: make(chan struct{})}
+	s.turn = t
 	s.stopIdleLocked()
 	return t
 }
 
 // runBuiltIn reports a continuation the agent started by itself and watches it to its end; with
 // cancel it sends session/cancel once turn.started is out, so a cut names a turn the router knows.
-func (s *session) runBuiltIn(epoch int64, t *turn, cancel bool) {
-	_ = s.e.emit(s.ctx, s.id, epoch, s.e.event(contract.TurnStartEventKey(t.id), &contract.TurnStartedData{TurnID: t.id, Source: "continuation", Prompt: nil}))
-	s.setState(contract.HolderRunning)
+func (s *session) runBuiltIn(t *turn, cancel bool) {
+	if !s.announce(t, nil) {
+		s.drop(t)
+		return
+	}
 	s.sendState()
 	if cancel {
 		s.cancelTurn()

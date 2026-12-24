@@ -1508,6 +1508,27 @@ func (e *engine) finishJobs(ctx context.Context, jobs []*dlJob) error {
 	return nil
 }
 
+// fetchMissing fetches the files that this device recorded as written while nothing was at their place: a build before
+// D-608 did when their folder went away in the middle. A record without a local file is right only for what does not
+// belong on this disk, and git says itself which of its refs is a file (packedAway).
+func (e *engine) fetchMissing(out *scanOut) {
+	for p, r := range e.recs {
+		if r.observed() || !r.remote() || r.Kind == contract.EntryDir || out.items[p] != nil || !out.covers(p) || out.excludedAt(p) || e.reviewHeld(p) ||
+			gitMeta(p) || baseOf(p) == ".git" || e.warned(contract.WarnUnsafePath, p) {
+			continue
+		}
+		if _, waits := e.deferred[p]; waits {
+			continue
+		}
+		if d := e.downRules.decide(p, false); d.excluded && !e.rules.overrideEntry(d, r.NSO) {
+			continue
+		}
+		if _, queued := e.refetch[p]; !queued {
+			e.refetch[p] = false
+		}
+	}
+}
+
 // tryAgain has a change whose write failed with err wait for its next try, or after applyTriesMax of
 // them reports it and leaves it to the full rescans.
 func (e *engine) tryAgain(it applyItem, err error) {

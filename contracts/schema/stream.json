@@ -75,6 +75,7 @@
 
     "SessionState": { "enum": ["idle", "running", "awaiting_permission", "handoff", "paused", "error"] },
     "HolderState": { "enum": ["idle", "running", "awaiting_permission"] },
+    "CutReply": { "enum": ["done"], "description": "what the holder did with the cut reply it was granted (handoff.md §11 rule 5); a router takes a value it does not know as absent" },
     "TerminalAsk": { "enum": ["permission", "question", "plan"], "description": "what waits in a terminal and can be answered only there (push.md §4); a reader takes a value it does not know as permission" },
     "PausedReason": { "enum": ["laptop_away", "machine_not_configured", "machine_start_failed", "machine_offline", "agent_auth_missing", "state_unavailable", "open_in_stale_terminal", "space_too_large", "agent_auth_failed", "input_timeout", "budget_exceeded", "trust_needed"] },
     "ErrorReason": { "enum": ["resume_failed", "session_not_found", "sync_timeout", "agent_start_failed", "agent_crashed", "install_failed", "create_failed", "internal"] },
@@ -157,11 +158,12 @@
         "cutAt": { "type": ["integer", "null"], "minimum": 0 },
         "fromDeviceId": { "anyOf": [ { "$ref": "common.json#/$defs/DeviceId" }, { "type": "null" } ] },
         "spaceComplete": { "type": "boolean", "description": "false: the releasing holder ran out of budget before its space changes were committed (handoff.md §2.1 R4)" },
-        "pendingPaths": { "type": "array", "maxItems": 100, "items": { "$ref": "common.json#/$defs/RelPath" }, "description": "first 100 of: the space paths touched by the cut turn when the release flush did not finish, plus the paths the flush left as conflict copies or lock-blocked (Syncer.PendingPaths); handoff.md §2.1 R4" },
-        "cutText": { "type": "string", "minLength": 1, "description": "only with needed true: the message the agent was writing when its reply was cut and keeps in no file, redacted and with path tokens; at most cutTextMaxBytes, the end of a longer one after [...] (stream.md §7.3, handoff.md §11 rule 12)" }
+        "pendingPaths": { "type": "array", "maxItems": 100, "items": { "$ref": "common.json#/$defs/RelPath" }, "description": "first 100 of: the space paths touched by the cut turn when the release flush did not finish, plus the paths the flush left as conflict copies or lock-blocked, or never sent (Syncer.PendingPaths); handoff.md §2.1 R4" },
+        "cutText": { "type": "string", "minLength": 1, "description": "only with needed true: the message the agent was writing when its reply was cut and keeps in no file, redacted and with path tokens; at most cutTextMaxBytes, the end of a longer one after [...] (stream.md §7.3, handoff.md §11 rule 12)" },
+        "prompt": { "$ref": "#/$defs/QueuedPrompt", "description": "the message whose reply was cut (D-604); the router fills it in and ignores one in a release; turnId is then the reply that first began with it (handoff.md §11 rule 2)" }
       },
       "if": { "properties": { "needed": { "const": false } }, "required": ["needed"] },
-      "then": { "properties": { "turnState": { "const": "idle" }, "turnId": { "type": "null" }, "cutAt": { "type": "null" }, "cutText": false } },
+      "then": { "properties": { "turnState": { "const": "idle" }, "turnId": { "type": "null" }, "cutAt": { "type": "null" }, "cutText": false, "prompt": false } },
       "unevaluatedProperties": false
     },
     "PromptSource": {
@@ -664,10 +666,12 @@
         "state": { "$ref": "#/$defs/HolderState" },
         "turnId": { "anyOf": [ { "$ref": "common.json#/$defs/TurnId" }, { "type": "null" } ] },
         "snapshot": { "anyOf": [ { "$ref": "#/$defs/SessionSnapshot" }, { "type": "null" } ] },
-        "terminalAsk": { "$ref": "#/$defs/TerminalAsk", "description": "only with awaiting_permission, and only when the router has no request for it" }
+        "terminalAsk": { "$ref": "#/$defs/TerminalAsk", "description": "only with awaiting_permission, and only when the router has no request for it" },
+        "cutReply": { "$ref": "#/$defs/CutReply", "description": "only with idle: the holder looked, and there is nothing (more) to go on with (handoff.md §2.2 A6, D-603)" }
       },
       "allOf": [
-        { "if": { "required": ["terminalAsk"] }, "then": { "properties": { "state": { "const": "awaiting_permission" } } } }
+        { "if": { "required": ["terminalAsk"] }, "then": { "properties": { "state": { "const": "awaiting_permission" } } } },
+        { "if": { "required": ["cutReply"] }, "then": { "properties": { "state": { "const": "idle" } } } }
       ],
       "unevaluatedProperties": false
     },

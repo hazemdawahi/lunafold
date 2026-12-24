@@ -10,6 +10,7 @@ import (
 type record struct {
 	Type                string          `json:"type"`
 	Subtype             string          `json:"subtype"`
+	Operation           string          `json:"operation"`
 	UUID                string          `json:"uuid"`
 	SessionID           string          `json:"sessionId"`
 	Timestamp           string          `json:"timestamp"`

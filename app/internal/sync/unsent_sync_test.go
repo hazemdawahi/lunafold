@@ -117,24 +117,25 @@ func TestUnsentNamesWhatNeverGoesUp(t *testing.T) {
 	a.wantUnsent("")
 }
 
-// A file that changes under the upload stays on the list until a whole version of it went up.
+// A file that changes under the upload stays on the list until a whole version of it went up: a small one goes up as it is
+// now, a larger one waits for the next round (state.md §4.1).
 func TestUnsentKeepsAFileThatMoves(t *testing.T) {
 	c := newCluster(t)
-	a := c.device("Box", contract.DeviceMachine)
+	a := c.device("Box", contract.DeviceMachine, onlyFlushes)
+	big := strings.Repeat("x", contract.BlobBatchItemMaxBytes+1)
 	a.write("notes.md", "1")
 	a.write("run.log", "line 0\n")
+	a.write("model.bin", big)
 	n := 0
-	a.st.mu.Lock()
-	a.st.onMissing = func() { // between the scan and the upload
+	a.onMissingCheck(func() {
 		n++
 		a.write("run.log", strings.Repeat("line\n", n))
-	}
-	a.st.mu.Unlock()
-	if _, err := a.s.Flush(testCtx(t), testNS); err != nil && !contract.IsCode(err, contract.CodeDigestMismatch) {
-		t.Fatal(err)
-	}
-	if got := a.unsent(); !strings.HasPrefix(got, "run.log ") || !strings.HasSuffix(got, " moving") {
-		t.Errorf("unsent: %q, want run.log, moving", got)
+		a.write("model.bin", big+strings.Repeat("x", n))
+	})
+	a.flush()
+	a.wantUnsent(fmt.Sprintf("model.bin %d moving", len(big)+n))
+	if got := c.remoteContent("run.log"); got != strings.Repeat("line\n", n) {
+		t.Errorf("run.log went up as %q", got)
 	}
 	a.st.mu.Lock()
 	a.st.onMissing = nil

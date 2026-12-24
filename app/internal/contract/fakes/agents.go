@@ -31,10 +31,13 @@ type Syncer struct {
 	applied       map[string]int64
 	downloaded    map[string]int64
 	pending       map[string][]string
+	unsent        map[string][]string
 	heads         map[string]int64
 	flushed       []string
 	// FlushFirst records the first paths of every Flush call, in call order.
-	FlushFirst  [][]string
+	FlushFirst [][]string
+	// RestFlushed records the namespaces of the FlushRest calls, in call order.
+	RestFlushed []string
 	guards      []contract.GuardResolvedMsg
 	lockChanges []contract.LockChangedMsg
 	paused      map[string]string
@@ -51,7 +54,7 @@ var _ contract.Syncer = (*Syncer)(nil)
 // NewSyncer returns a stopped recorder.
 func NewSyncer() *Syncer {
 	return &Syncer{changed: make(chan struct{}), FlushSeqs: map[string]int64{}, applied: map[string]int64{},
-		downloaded: map[string]int64{}, pending: map[string][]string{}, heads: map[string]int64{}}
+		downloaded: map[string]int64{}, pending: map[string][]string{}, unsent: map[string][]string{}, heads: map[string]int64{}}
 }
 
 // Start records the spaces and profile.
@@ -89,6 +92,30 @@ func (s *Syncer) Flush(_ context.Context, ns string, first ...string) (int64, er
 	return s.FlushSeqs[ns], s.FlushErr
 }
 
+// FlushRest records ns in RestFlushed and returns what Flush would.
+func (s *Syncer) FlushRest(_ context.Context, ns string) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.RestFlushed = append(s.RestFlushed, ns)
+	return s.FlushSeqs[ns], s.FlushErr
+}
+
+// SetUnsent sets UnsentPaths(ns); PendingPaths(ns) names them too.
+func (s *Syncer) SetUnsent(ns string, paths ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unsent[ns] = append([]string{}, paths...)
+}
+
+// UnsentPaths returns the SetUnsent value of ns, sorted.
+func (s *Syncer) UnsentPaths(ns string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := append([]string{}, s.unsent[ns]...)
+	slices.Sort(out)
+	return out
+}
+
 // SetPending sets PendingPaths(ns).
 func (s *Syncer) SetPending(ns string, paths ...string) {
 	s.mu.Lock()
@@ -96,16 +123,16 @@ func (s *Syncer) SetPending(ns string, paths ...string) {
 	s.pending[ns] = append([]string{}, paths...)
 }
 
-// PendingPaths returns the SetPending value of ns, sorted.
+// PendingPaths returns the SetPending and SetUnsent values of ns, sorted.
 func (s *Syncer) PendingPaths(ns string) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := append([]string{}, s.pending[ns]...)
+	out := append(append([]string{}, s.pending[ns]...), s.unsent[ns]...)
 	slices.Sort(out)
-	return out
+	return slices.Compact(out)
 }
 
-// Unsent returns the SetPending value of ns as files.
+// Unsent returns PendingPaths(ns) as files.
 func (s *Syncer) Unsent(ns string) ([]contract.UnsentFile, bool) {
 	var out []contract.UnsentFile
 	for _, p := range s.PendingPaths(ns) {

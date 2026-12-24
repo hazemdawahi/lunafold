@@ -293,6 +293,11 @@ func TestContinuationPrompt(t *testing.T) {
 	if !strings.Contains(got, " These files may not have their latest changes: a.go, b/c.go. Check") {
 		t.Fatalf("pending paths %q", got)
 	}
+	// Conflict copies and files behind a lock come without spaceComplete (handoff.md §11 rule 8).
+	got = seamLaptop.ContinuationPrompt(ctx, noTranscript, contract.Continuation{TurnState: contract.TurnMidTurn, PendingPaths: []string{"app/login.ts"}})
+	if !strings.Contains(got, " These files may not have their latest changes: app/login.ts. Check") {
+		t.Fatalf("a path of a complete flush %q", got)
+	}
 	// stopped subagents from the cut turn
 	laptop.writeTranscript(t, testSID, laptop.space, userPrompt(t, "u0", laptop.space, "old", 0),
 		assistant(t, "a0", "msg_0", 1, "tool_use", toolUse("toolu_old", "Task", map[string]any{"description": "old one"})),

@@ -12,7 +12,7 @@ import type { Control } from "../src/control/control.ts";
 import { setProviderFactory } from "../src/control/provider.ts";
 import { setClock } from "../src/lib/clock.ts";
 import { sha256Hex } from "../src/lib/crypto.ts";
-import { bootstrap, call, device, fails, key, ok, runOn, sleep, viewer, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
+import { bootstrap, call, copyOf, device, fails, key, ok, runOn, sleep, storeConversation, viewer, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
 
 const clock = { t: Date.now() + 3_600_000 };
 const fake = new FakeMachineProvider("fly", "paid");
@@ -47,8 +47,10 @@ async function acked(p: Peer, msg: Json): Promise<Json> {
   return res.result;
 }
 
-const register = (p: Peer, id: string, extra: Json = {}): Promise<Json> =>
-  acked(p, { type: "session.register", session: { sessionId: id, agent: "claude", spaceId: dep.space.spaceId, cwd: "", title: null, kind: "acp", stateSync: "full", stateBytes: null, updatedAt: clock.t, createdAt: clock.t, attached: null, ...extra } });
+async function register(p: Peer, id: string, extra: Json = {}): Promise<Json> {
+  if (extra.stateSync !== "metadata") await storeConversation(p, id);
+  return acked(p, { type: "session.register", session: { sessionId: id, agent: "claude", spaceId: dep.space.spaceId, cwd: "", title: null, kind: "acp", stateSync: "full", stateBytes: null, updatedAt: clock.t, createdAt: clock.t, attached: null, ...extra } });
+}
 const report = (p: Peer, id: string, epoch: number, state: "idle" | "running") => acked(p, { type: "session.state", sessionId: id, epoch, state });
 const release = (p: Peer, id: string, epoch: number, continuation: Json = REST) => acked(p, { type: "lease.release", sessionId: id, epoch, continuation, resumeFrom: RESUME_FROM });
 
@@ -62,11 +64,11 @@ async function hold(p: Peer, id: string, state: "idle" | "running"): Promise<num
   return epoch;
 }
 
-/** `p` takes the grant of `id` and reports idle. */
+/** `p` takes the grant of `id` and reports idle; with a cut reply there is nothing to go on with (modes.md §5.2, D-603). */
 async function take(p: Peer, id: string): Promise<Json> {
   const grant = await grantOf(p, id);
   p.send({ type: "ack", replyTo: grant.id });
-  await report(p, id, grant.lease.epoch, "idle");
+  await acked(p, { type: "session.state", sessionId: id, epoch: grant.lease.epoch, state: "idle", ...(grant.continuation === null ? {} : { cutReply: "done" }) });
   return grant;
 }
 
@@ -476,6 +478,7 @@ describe("two laptops (modes.md §2, §6)", () => {
     const { prompt: queued } = await prompt(id, "on the first one");
     const { lease } = await take(laptop, id);
     await event(laptop, id, lease.epoch, "turn.started", { turnId: "t1", promptId: queued.promptId, source: "viewer", prompt: queued.content });
+    await event(laptop, id, lease.epoch, "acp.update", copyOf(queued.promptId));
     await event(laptop, id, lease.epoch, "turn.ended", { turnId: "t1", stopReason: "end_turn", error: null });
     await release(laptop, id, lease.epoch);
     const taken = await acked(desktop, { type: "lease.request", sessionId: id, kind: "tui", reason: "tui_prompt" });

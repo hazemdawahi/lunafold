@@ -11,7 +11,7 @@ import type { App } from "../src/control/app.ts";
 import type { Control } from "../src/control/control.ts";
 import { setClock } from "../src/lib/clock.ts";
 import { base64url, randomBytes, sha256Hex } from "../src/lib/crypto.ts";
-import { bootstrap, call, device, fails, ok, runOn, stepUp, webLogin, type Deployment, type Json, type Peer, type Web, type Who } from "./helpers/client.ts";
+import { bootstrap, call, device, fails, ok, registers, runOn, stepUp, webLogin, type Deployment, type Json, type Peer, type Web, type Who } from "./helpers/client.ts";
 import { asRelease, HUB, setVars } from "./helpers/release-hub.ts";
 
 const HOUR = DEFAULTS.enrollmentCodeTtlMs;
@@ -194,7 +194,7 @@ describe("a hub made without a server (D-631)", () => {
     await fails(call("POST", "/v1/machine/start", admin), 409, "machine_not_configured");
     const mac = (await device(dep.laptop.token, "laptop")).peer;
     const at = { updatedAt: clock.t, createdAt: clock.t };
-    await mac.request({ type: "session.register", session: { sessionId: session, agent: "claude", spaceId: dep.space.spaceId, cwd: "", title: null, kind: "acp", stateSync: "full", stateBytes: null, ...at, attached: null } });
+    await registers(mac, { sessionId: session, agent: "claude", spaceId: dep.space.spaceId, cwd: "", title: null, kind: "acp", stateSync: "full", stateBytes: null, ...at, attached: null });
 
     /** The owner picks `peer`'s server and writes, and the session goes on there. `picked`: 200 when its place is the server already. */
     const goesTo = async (id: string, peer: Peer, picked: 200 | 202) => {

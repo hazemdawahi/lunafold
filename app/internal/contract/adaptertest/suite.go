@@ -678,9 +678,9 @@ func continuation(t *testing.T, open Open) {
 	if !strings.HasPrefix(again, "Lunafold restarted this session while you were working, and your last turn was interrupted.") || strings.Contains(again, "moved") {
 		t.Errorf("the prompt after a restart of the agent, where nothing moved: %s", again)
 	}
-	no := false
+	// Without spaceComplete, as for a conflict copy or a file behind a lock: all else is there.
 	prompt := d.Adapter.ContinuationPrompt(t.Context(), sid, contract.Continuation{Needed: true, TurnState: contract.TurnAwaitingPermission,
-		SpaceComplete: &no, PendingPaths: []string{"src/cart.ts"}})
+		PendingPaths: []string{"src/cart.ts"}})
 	for _, want := range []string{"Lunafold stopped your last turn before it ended, and now continues this session on your laptop.",
 		"A permission request you made was cancelled", "latest changes: src/cart.ts.", "continue the task from where you left off"} {
 		if !strings.Contains(prompt, want) {

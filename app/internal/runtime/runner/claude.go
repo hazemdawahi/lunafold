@@ -17,7 +17,12 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 )
+
+// TestSlowInstallEnv is how long Prepare takes, in milliseconds, under LUNAFOLD_TEST_HOOKS=1 where it installs nothing:
+// the end to end tests' stand-in for a slow `npm install`.
+const TestSlowInstallEnv = "LUNAFOLD_TEST_SLOW_INSTALL_MS"
 
 // claudePackage is the Claude Code npm package.
 const claudePackage = "@anthropic-ai/claude-code"
@@ -61,7 +66,7 @@ type claudeVersions struct {
 // Claude Code trees, keeping that version and the pinned one.
 func (c *claudeVersions) Prepare(ctx context.Context) error {
 	if c.skip {
-		return nil
+		return slowInstall(ctx)
 	}
 	if err := c.adapter(ctx); err != nil {
 		return err
@@ -102,6 +107,19 @@ func (c *claudeVersions) Prepare(ctx context.Context) error {
 	c.use(claudeExe(prefix), false)
 	c.prune(want, img)
 	return nil
+}
+
+func slowInstall(ctx context.Context) error {
+	ms, err := strconv.Atoi(os.Getenv(TestSlowInstallEnv))
+	if err != nil || os.Getenv(control.TestHooksEnv) != "1" {
+		return nil
+	}
+	select {
+	case <-time.After(time.Duration(ms) * time.Millisecond):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // fallback runs the pinned version with claude_version_skew when it is new enough, else install_failed.

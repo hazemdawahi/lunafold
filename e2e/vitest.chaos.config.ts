@@ -5,7 +5,7 @@ import { defineConfig } from "vitest/config";
 // Stacks share one port range, so files run one after another, as in the main suite.
 export default defineConfig({
   test: {
-    include: ["chaos/**/*.test.ts"],
+    include: ["chaos/**/*.test.ts", "stress/**/*.test.ts"],
     pool: "forks",
     fileParallelism: false,
     testTimeout: 300_000,

@@ -14,7 +14,7 @@ import type { Control } from "../src/control/control.ts";
 import { setProviderFactory } from "../src/control/provider.ts";
 import { setClock } from "../src/lib/clock.ts";
 import { sha256Hex } from "../src/lib/crypto.ts";
-import { bootstrap, call, device, fails, giveYes, key, ok, runOn, sleep, viewer, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
+import { bootstrap, call, copyOf, device, fails, giveYes, key, ok, registers, runOn, sleep, viewer, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
 
 const clock = { t: Date.now() + 3_600_000 };
 const fake = new FakeMachineProvider("fly", "paid");
@@ -65,7 +65,7 @@ async function connected(token: string, role: "laptop" | "machine", extra: Json 
 
 async function register(p: Peer, id: string, attached: Json): Promise<void> {
   const s = { sessionId: id, agent: "claude", spaceId: dep.space.spaceId, cwd: "", title: null, kind: attached === null ? "acp" : "tui", stateSync: "full", stateBytes: null, updatedAt: clock.t, createdAt: clock.t, attached };
-  expect((await p.request({ type: "session.register", session: s })).type).toBe("ack");
+  expect((await registers(p, s)).type).toBe("ack");
 }
 
 async function event(eventKey: string, type: string, data: Json): Promise<Json> {
@@ -83,7 +83,10 @@ async function startTurn(p: Peer, id: string, epoch: number, turnId: string): Pr
   const started = await event(`turn:${turnId}`, "turn.started", { turnId, promptId: delivery.prompt.promptId, source: "viewer", prompt: delivery.prompt.content });
   expect((await p.request({ type: "session.events", sessionId: id, epoch, events: [started] })).type).toBe("ack");
   expect((await p.request({ type: "session.state", sessionId: id, epoch, state: "running" })).type).toBe("ack");
-  return delivery.prompt.promptId as string;
+  const promptId = delivery.prompt.promptId as string;
+  const copy = await event(`msg:${promptId}:0`, "acp.update", copyOf(promptId)); // the conversation is stored as it grows
+  expect((await p.request({ type: "session.events", sessionId: id, epoch, events: [copy] })).type).toBe("ack");
+  return promptId;
 }
 
 async function endTurn(p: Peer, id: string, epoch: number, turnId: string): Promise<void> {
@@ -172,15 +175,16 @@ async function switchWhileTheReplyStarts(machine: Peer, laptop: Peer, id: string
   const delivery = await machine.wait((m) => m.type === "session.prompt" && m.sessionId === id, `session.prompt for ${id}`);
   machine.send({ type: "ack", replyTo: delivery.id });
   const turnId = `start${id.slice(-3)}`;
-  const begin = await event(`turn:${turnId}`, "turn.started", { turnId, promptId: delivery.prompt.promptId, source: "viewer", prompt: delivery.prompt.content });
-  if (started) expect((await machine.request({ type: "session.events", sessionId: id, epoch, events: [begin] })).type).toBe("ack");
+  const { promptId } = delivery.prompt;
+  const begin = [await event(`turn:${turnId}`, "turn.started", { turnId, promptId, source: "viewer", prompt: delivery.prompt.content }), await event(`msg:${promptId}:0`, "acp.update", copyOf(promptId))];
+  if (started) expect((await machine.request({ type: "session.events", sessionId: id, epoch, events: begin })).type).toBe("ack");
   const switched = await ok(switchTo(id, { when: "turn_end" }), 202);
   expect(switched.session.switchAtTurnEnd).toBe(true);
   const revoke = await revokeOf(machine, id, "turn_end");
   expect(revoke).toMatchObject({ epoch, reason: "bring_back", deadlineMs: null });
   machine.send({ type: "ack", replyTo: revoke.id });
   // The reply runs and ends on the machine; then the session moves with no continuation.
-  if (!started) expect((await machine.request({ type: "session.events", sessionId: id, epoch, events: [begin] })).type).toBe("ack");
+  if (!started) expect((await machine.request({ type: "session.events", sessionId: id, epoch, events: begin })).type).toBe("ack");
   expect((await machine.request({ type: "session.state", sessionId: id, epoch, state: "running" })).type).toBe("ack");
   await endTurn(machine, id, epoch, turnId);
   expect((await machine.request({ type: "lease.release", sessionId: id, epoch, continuation: idle("bring_back"), resumeFrom: RESUME_FROM })).type).toBe("ack");
@@ -763,7 +767,7 @@ describe("an own machine goes away in the middle of a reply", () => {
       const { requestId } = await ok(call("POST", "/v1/sessions", { cookie: web.cookie }, body), 202);
       const { lease, prompt: first } = await machine.wait((m) => m.type === "session.create" && m.requestId === requestId, "session.create");
       const reg = { sessionId: id, agent: "claude", spaceId: dep.space.spaceId, cwd: "", title: null, kind: "acp", stateSync: "full", stateBytes: null, updatedAt: clock.t, createdAt: clock.t, attached: null, requestId };
-      expect((await machine.request({ type: "session.register", session: reg })).type).toBe("ack");
+      expect((await registers(machine, reg)).type).toBe("ack");
       expect((await machine.request({ type: "session.state", sessionId: id, epoch: lease.epoch, state: "running" })).type).toBe("ack");
       const started = await event("turn:cut", "turn.started", { turnId: "cut", promptId: first.promptId, source: "viewer", prompt: first.content });
       expect((await machine.request({ type: "session.events", sessionId: id, epoch: lease.epoch, events: [started] })).type).toBe("ack");

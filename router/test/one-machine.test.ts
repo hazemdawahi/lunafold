@@ -11,7 +11,7 @@ import type { Control } from "../src/control/control.ts";
 import { setProviderFactory } from "../src/control/provider.ts";
 import { setClock } from "../src/lib/clock.ts";
 import { sha256Hex } from "../src/lib/crypto.ts";
-import { bootstrap, call, connect, fails, instanceId, key, ok, runOn, sleep, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
+import { bootstrap, call, connect, fails, instanceId, key, ok, registers, runOn, sleep, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
 
 const TTL = DEFAULTS.leaseTtlMs;
 /** Three running systems (`hello.bootId`). */
@@ -82,7 +82,7 @@ const registration = (sid: string): Json => ({
 
 /** `p` runs a reply in a new session and has just renewed its lease; returns the epoch. */
 async function runReply(p: Peer, sid: string): Promise<number> {
-  await p.request({ type: "session.register", session: registration(sid) });
+  await registers(p, registration(sid));
   const lease = (await p.request({ type: "lease.request", sessionId: sid, kind: "acp", reason: "local_new" })).result.lease;
   await tells(p, sid, lease.epoch, `turn:${sid}`, "turn.started", { turnId: sid, promptId: null, source: "terminal", prompt: null });
   await p.request({ type: "session.state", sessionId: sid, epoch: lease.epoch, state: "running" });
@@ -213,7 +213,7 @@ describe("the next machine waits for the old one (D-401)", () => {
     const epoch = await runReply(old, sid);
     await tells(old, sid, epoch, `turn:${sid}:end`, "turn.ended", { turnId: sid, stopReason: "end_turn", error: null });
     await old.request({ type: "session.state", sessionId: sid, epoch, state: "idle" });
-    await next.request({ type: "session.register", session: { ...registration(sid), kind: "tui", attached: { kind: "tui", wrapped: true } } });
+    await registers(next, { ...registration(sid), kind: "tui", attached: { kind: "tui", wrapped: true } });
     const from = clock.t;
     await pick(sid, "laptop");
     await hangs(old);
@@ -453,7 +453,7 @@ describe("two computers never share one identity (D-403)", () => {
 
     const sid = nextSid();
     const { peer: again } = await hello(second.token, "machine", { bootId: B });
-    await again.request({ type: "session.register", session: registration(sid) });
+    await registers(again, registration(sid));
     first.peer.close();
     await prompt(sid);
     expect(await grantedAfter(again, sid, clock.t, 30_000)).toBeNull();
@@ -472,7 +472,7 @@ describe("two computers never share one identity (D-403)", () => {
     const { peer } = await hello(second.token, "machine", { bootId: B });
     const { peer: mac } = await laptop({ bootId: C });
     const sid = nextSid();
-    await mac.request({ type: "session.register", session: registration(sid) });
+    await registers(mac, registration(sid));
     const deviceId = second.device.deviceId as string;
     const unknown = { field: "deviceId", reason: "unknown" };
     expect((await fails(runOn(web, sid, deviceId), 422, "invalid_request")).details).toEqual(unknown);
@@ -537,7 +537,7 @@ describe("a grant counts once the device has it (D-404)", () => {
   async function waiting(): Promise<string> {
     const sid = nextSid();
     const { peer } = await laptop();
-    await peer.request({ type: "session.register", session: registration(sid) });
+    await registers(peer, registration(sid));
     peer.close();
     await peer.waitClosed();
     await prompt(sid);
@@ -597,7 +597,7 @@ describe("a grant counts once the device has it (D-404)", () => {
     const sid = nextSid();
     await machine();
     const { peer } = await laptop();
-    await peer.request({ type: "session.register", session: registration(sid) });
+    await registers(peer, registration(sid));
     await pick(sid, "machine");
     await pick(sid, "laptop"); // nothing waits in the session: only the pick asks for the laptop
     const refuse = (m: Json, code: string) => peer.send({ type: "error", replyTo: m.id, code, message: "no", retryable: false, details: { sessionId: sid, currentEpoch: m.lease.epoch + 2, holderDeviceId: null } });
