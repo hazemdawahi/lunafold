@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -269,7 +270,8 @@ func TestFirstLookLeavesTheSignInAlone(t *testing.T) {
 		}
 		if stopped {
 			wait(asked)
-			if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
+			// A Mac says EPERM of a group whose only process ended and is not waited for yet: on a slow one the look is over then.
+			if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.EPERM) {
 				t.Error(err)
 			}
 		}
