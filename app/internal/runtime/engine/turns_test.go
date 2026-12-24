@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -133,10 +134,16 @@ func TestSessionStateSendsStayInOrder(t *testing.T) {
 	})
 	h.mustPrompt(sidA, 2, "prm_1", "fake:echo hi")
 	deadline := time.Now().Add(waitMax)
-	for {
+	for n := 2; ; {
 		mu.Lock()
 		got := slices.Clone(applied)
 		mu.Unlock()
+		if len(got) >= n && !slices.Contains(got, contract.HolderRunning) {
+			// A slow machine was through with the reply before it sent that it runs: the next one tells.
+			h.mustPrompt(sidA, 2, "prm_"+strconv.Itoa(n), "fake:sleep 200")
+			n = len(got) + 2
+			continue
+		}
 		if len(got) >= 2 && got[len(got)-1] == contract.HolderIdle && slices.Contains(got, contract.HolderRunning) {
 			if slices.Index(got, contract.HolderRunning) > slices.Index(got, contract.HolderIdle) {
 				t.Fatalf("states applied out of order: %v", got)

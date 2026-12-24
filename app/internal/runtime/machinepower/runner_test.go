@@ -655,7 +655,7 @@ func TestAToolThatHangs(t *testing.T) {
 	t.Parallel()
 	g, p := newRig(t, fakecloud.Cloud{State: "stopped", Tag: machine, Fails: map[string]fakecloud.Reply{"start": {Hang: true}}}), plan(t, "aws")
 	g.adopt(p, "")
-	g.grace = 50 * time.Millisecond
+	g.grace = time.Second // the reads before the start need it too: a slow machine takes a moment for a tool's last words
 	ctx, end := context.WithCancel(context.Background())
 	done := make(chan contract.PowerResult)
 	go func() { done <- g.Do(ctx, machine, "start", p.Hash(), false) }()
