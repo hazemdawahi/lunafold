@@ -236,6 +236,8 @@ func TestAddSaysWhyThereIsNoAnswer(t *testing.T) {
 	}
 	older := addExample(t, "DeploymentStatus.adds")
 	delete(older, "connects")
+	joinsOnly := addExample(t, "DeploymentStatus.adds")
+	joinsOnly["connects"] = []string{"computer"}
 	quota := contract.NewError(contract.CodePlatformQuotaExceeded, "Cloudflare's daily limit is reached until midnight UTC.")
 	quota.RetryAfterMs = (5 * time.Hour).Milliseconds()
 	// Not a hub that closed: another test may have its port by now.
@@ -255,6 +257,7 @@ func TestAddSaysWhyThereIsNoAnswer(t *testing.T) {
 		"no token in this computer":           {args: code, rig: func(r *rig) { _ = r.secrets.Delete(context.Background(), contract.KeychainDeviceToken) }, want: "not_set_up"},
 		"the hub knows this computer no more": {args: hub, hub: refusal(contract.NewError(contract.CodeUnauthorized, "this device was removed")), asked: 1, want: "not_set_up"},
 		"the status of an older hub":          {args: hub, hub: addAnswer(200, older), asked: 1, want: "hub_too_old"},
+		"a hub that takes only computers":     {args: hub, hub: addAnswer(200, joinsOnly), asked: 1, want: "hub_too_old"},
 		"an older hub gives no code":          {args: code, hub: refusal(contract.NewError(contract.CodeForbidden, "admin only")), asked: 1, want: "hub_too_old"},
 		"another server is there": {args: code, asked: 1, want: "AddFailure",
 			hub: refusal(contract.NewError(contract.CodeAlreadyExists, "This hub has a server already: build-box.").WithDetails(map[string]any{"name": "build-box"}))},

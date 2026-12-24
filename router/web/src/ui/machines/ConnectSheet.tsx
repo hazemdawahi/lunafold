@@ -3,7 +3,9 @@ import { CircleCheck, Laptop, LoaderCircle, Server, type LucideIcon } from "luci
 import type { EnrollmentCodeResponse, ServerAdd } from "../../contract.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { asksOwner, createServerLine, getsReady, stoppedOnItsWay, unusedLine, useAdds } from "../../state/adds.ts";
+import { joins, joinShown } from "../../state/joins.ts";
 import type { Machine } from "../../state/machines.ts";
+import { useStore } from "../../state/store.ts";
 import { useSettled } from "../hooks.ts";
 import { buttonClass, Modal } from "../kit.tsx";
 import { CommandLine } from "../more/CopyLine.tsx";
@@ -11,7 +13,7 @@ import { href } from "../router.ts";
 import { Answers, ASK, AskWords } from "../shared/Ask.tsx";
 import { Disc, QUIET_TEXT } from "../shared/Rack.tsx";
 import { UnlockButton } from "../shared/UnlockButton.tsx";
-import { AddComputer } from "./AddComputer.tsx";
+import { AddComputer, useDoor } from "./AddComputer.tsx";
 import { AddAnswers, AddMore, AddTitle } from "./AddWords.tsx";
 import { ADD_COMMAND, connectWords, type Connectable } from "./connects.ts";
 import { ServerLine } from "./ServerLine.tsx";
@@ -46,12 +48,17 @@ function AddServer({ children }: { children: ReactNode }) {
   );
 }
 
-/** A server that asks, or an add that stopped. Its answers take no tap in the moment in which it comes. */
+/**
+ * A server that asks, or an add that stopped. Its answers take no tap in the moment in which it comes, or in which the card
+ * of a computer that asks (JoinCard.tsx) goes from over it: until then nobody has seen it.
+ */
 function AddCard({ add, machines, gone, again }: { add: ServerAdd; machines: readonly Machine[]; gone: (done: Promise<boolean>) => unknown; again?: ReactNode }) {
-  const settled = useSettled(add.addId);
+  const covered = useStore(joins, (s) => joinShown(s) !== null);
+  const settled = useSettled(covered ? "" : add.addId);
   const words = useRef<HTMLDivElement>(null);
-  const asks = add.state === "asks";
-  // A question that comes while the sheet is open is read out, and the keyboard goes on at its answers.
+  const asks = add.state === "asks" && !covered;
+  // A question that comes while the sheet is open is read out, and the keyboard goes on at its answers. Not while the owner
+  // types the number of a computer over it.
   useEffect(() => {
     if (asks) words.current?.querySelector<HTMLElement>("h3")?.focus({ preventScroll: true });
   }, [asks]);
@@ -95,6 +102,7 @@ export function ConnectSheet({ kinds, line: offersLine, machines, onClose }: { k
   if (ofLine) listed.current = ofLine.addId;
   const waits = line !== null && (ofLine ? unusedLine(ofLine) : listed.current !== line.addId);
   const [lineOpen, setLineOpen] = useState(false);
+  const door = useDoor();
   const [refused, setRefused] = useState(false);
   const make = async () => {
     setLine(await createServerLine());
@@ -103,11 +111,11 @@ export function ConnectSheet({ kinds, line: offersLine, machines, onClose }: { k
   };
   const asks = adds.find(asksOwner);
   const ready = adds.filter(getsReady);
-  // The one that the owner has just let in is what the sheet is about from then on: the ways to add another stay away,
-  // unless it stops on its way.
+  // Once a server is let in, the way to add another stays away, unless it stops on its way. A computer can come in all the
+  // time.
   const letIn = useRef(false);
   letIn.current = ready.some((a) => a.via === "line") || (letIn.current && !adds.some(stoppedOnItsWay));
-  const ways = letIn.current ? [] : kinds;
+  const ways = letIn.current ? kinds.filter((kind) => kind !== "server") : kinds;
   // What the sheet is about only grows. A server on its way takes the hub's one place, and the title stays as it is.
   const about = useRef(new Set<Connectable>());
   for (const kind of kinds) about.current.add(kind);
@@ -120,10 +128,27 @@ export function ConnectSheet({ kinds, line: offersLine, machines, onClose }: { k
     setRefused(true);
     setLineOpen(true);
   };
+  const came = added.map((m) => (
+    <Line key={m.id} icon={CircleCheck}>
+      <span className="min-w-0 flex-1">
+        <span className="block [overflow-wrap:anywhere]">
+          <RemoteText text={m.name} className="font-semibold" /> {m.kind === "computer" ? "is in. Your folder is on its way." : "is connected."}
+        </span>
+        {m.device?.addedVia === "line" && !m.device.agents.some((a) => a.ok) ? "Its console now opens the sign-in." : null}
+      </span>
+      <a href={href(["machines", m.id])} className={buttonClass({ variant: "outline" })}>
+        Open
+      </a>
+    </Line>
+  ));
   if (asks) {
     return (
       <Modal title={title} slot="connect-sheet" onClose={onClose}>
-        <div className="pt-2">
+        <div className={cn("flex flex-col pt-2", came.length > 0 && "gap-5")}>
+          {/* Over the question, whose answers stay where they are on a phone. */}
+          <div role="status" className={cn(QUIET_TEXT, "flex flex-col gap-2.5")}>
+            {came}
+          </div>
           <AddCard key={asks.addId} add={asks} machines={machines} gone={answered} />
         </div>
       </Modal>
@@ -144,7 +169,7 @@ export function ConnectSheet({ kinds, line: offersLine, machines, onClose }: { k
         {ways.map((kind) => {
           const way =
             kind === "computer" ? (
-              <AddComputer key={kind} />
+              <AddComputer key={kind} line={door} />
             ) : (
               <AddServer key={kind}>
                 {offersLine ? <ServerLine line={waits ? line : null} out={adds.find(unusedLine)} open={lineOpen} onOpen={setLineOpen} make={make} /> : null}
@@ -167,19 +192,7 @@ export function ConnectSheet({ kinds, line: offersLine, machines, onClose }: { k
               </span>
             </Line>
           ))}
-          {added.map((m) => (
-            <Line key={m.id} icon={CircleCheck}>
-              <span className="min-w-0 flex-1">
-                <span className="block [overflow-wrap:anywhere]">
-                  <RemoteText text={m.name} className="font-semibold" /> {m.kind === "computer" ? "is in. Your folder is on its way." : "is connected."}
-                </span>
-                {m.device?.addedVia === "line" && !m.device.agents.some((a) => a.ok) ? "Its console now opens the sign-in." : null}
-              </span>
-              <a href={href(["machines", m.id])} className={buttonClass({ variant: "outline" })}>
-                Open
-              </a>
-            </Line>
-          ))}
+          {came}
           {!refused && ready.length + added.length === 0 ? "It shows up here as soon as it is connected." : null}
         </div>
       </div>

@@ -10,6 +10,7 @@ import type { Control } from "../src/control/control.ts";
 import { nextUtcMidnight } from "../src/lib/clock.ts";
 import { platformLimit } from "../src/lib/platform.ts";
 import { blobKey } from "../src/lib/store.ts";
+import { unreachable } from "../src/worker/rpc.ts";
 import { call, device, fails, ok, stepUp, webLogin, type Json } from "./helpers/client.ts";
 import {
   MIB, advance, bucketKeys, commit, controlRuns, deploy, hub, inOwn, laptop, meta, name, own, piece, put, readAll, restart, save, spend, status, upload, used, useOwnHub, vars, withApp, type Piece,
@@ -230,6 +231,9 @@ it("knows the messages of the platform", () => {
   for (const [what, quota] of [["rows written", "doRowsWrittenPerDay"], ["volume of requests", "doRequestsPerDay"], ["duration", "duration"], ["rows read", "rows read"]] as const) {
     expect(platformLimit(new Error(`Exceeded allowed ${what} in Durable Objects free tier.`))).toMatchObject({ code: "platform_quota_exceeded", details: { quota } });
   }
+  // A new version cannot make its tables on such a day, so the object does not start: every call gets the message alone.
+  const { message } = platformLimit(new Error("Exceeded allowed rows written in Durable Objects free tier."))!;
+  expect(unreachable(new Error(message))).toMatchObject({ code: "platform_quota_exceeded", details: { quota: "doRowsWrittenPerDay", resetAt: expect.any(Number) } });
   expect(platformLimit(new Error("database or disk is full: SQLITE_FULL"))!.code).toBe("insufficient_storage");
   expect(platformLimit(new Error("network connection lost"))).toBeNull();
   expect(blobKey("x")).toBe("blobs/x");

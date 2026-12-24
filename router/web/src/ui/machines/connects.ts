@@ -1,6 +1,5 @@
 import { useMemo } from "react";
-import { SERVER_ADDRESS } from "../../../../../contracts/ts/src/server-add.ts";
-import type { DeploymentStatus } from "../../contract.ts";
+import { SERVER_ADDRESS, type DeploymentStatus } from "../../contract.ts";
 import { app } from "../../state/app.ts";
 import { useStore } from "../../state/store.ts";
 

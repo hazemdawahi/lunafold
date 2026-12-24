@@ -23,7 +23,7 @@ import { commandOnPath, endOfSetup, folderThere, helloOf, missingOf } from "./fi
 import { flyFirstStart, flyResources, flySecrets } from "./fly.ts";
 import { acpAdapter, hooks, launchAgent, writeConfig } from "./laptop.ts";
 import { agentCredential, machineChoice } from "./machine-choice.ts";
-import { ownMachine, serverSignIn } from "./own-machine.ts";
+import { ownMachine, serverRemoved, serverSignIn } from "./own-machine.ts";
 import { hubInAccount, routerHost } from "./router-host.ts";
 
 export interface HubHere {
@@ -188,6 +188,7 @@ export async function again(ctx: Ctx, hub: HubHere): Promise<number> {
   const { out } = io;
   // It stays where it is: another one that was named is a stop.
   if (opts.folder !== undefined) await chooseFolder(ctx, null);
+  if (hub.status !== null) serverRemoved(ctx, hub.status.devices);
   await machineChoice(ctx);
   if (hub.from !== undefined) out.info(`Updating from ${hub.from} to ${pkg.version}.`);
   const look = withKeys(await during(ctx, "Looking at your agents", firstLook(ctx)), io.sys.env);

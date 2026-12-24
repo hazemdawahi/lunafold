@@ -98,13 +98,16 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
 
   const lines = keyStored ? here.keyStays(opts.purge) : [];
   if (damaged) lines.push("Setup could not read what it had noted about your hub. If you have one, it is still in your Cloudflare account.");
-  else if (state.joined !== undefined) lines.push("Your hub stays, with everything in it: this computer only joined it.");
-  else lines.push(...cloudSide(ctx));
+  else if (state.joined !== undefined) {
+    lines.push("Your hub stays, with everything in it: this computer only joined it.");
+    if (state.machine?.provider === "own") lines.push("The server that you added here stays too. To take Lunafold off it:", ...serverSide(ctx));
+  } else lines.push(...cloudSide(ctx));
   if (lines.length > 0) io.out.info(lines.join("\n"));
 }
 
 /** How the owner deletes what lies in the cloud and on the server: only what the record says that setup made. */
-function cloudSide({ state }: Ctx): string[] {
+function cloudSide(ctx: Ctx): string[] {
+  const { state } = ctx;
   const { bucket, cloudflare, router } = state;
   const lines: string[] = [];
   // The name of a hub is recorded before its upload, so by itself it can be that of somebody else's.
@@ -116,18 +119,21 @@ function cloudSide({ state }: Ctx): string[] {
   if (hub !== undefined) lines.push(`  CLOUDFLARE_ACCOUNT_ID=${cloudflare?.accountId} npx wrangler delete --name ${hub.workerName}`);
   if (files !== undefined) lines.push(`  Cloudflare dashboard → R2 → ${files.name} → empty it, then delete it`);
   if (state.fly?.app !== undefined) lines.push(`  fly apps destroy ${state.fly.app}`);
-  if (state.machine?.provider === "own") {
-    // docker stop gives the runner its grace period to hand turns back (machine.md §6); never docker rm -f.
-    lines.push(
-      `  your server is ${state.own?.host ?? "the one you added"}; where docker says "permission denied" there, put sudo in front of it`,
-      "  on the Linux machine, sign out of Claude there:",
-      `    docker exec ${OWN_CONTAINER_NAME} lunafold agent logout claude`,
-      "  then stop and remove the container:",
-      "    docker compose --project-directory ~/.lunafold -f ~/.lunafold/compose.yaml down",
-      `    (installed without compose: docker stop -t 30 ${OWN_CONTAINER_NAME} && docker rm ${OWN_CONTAINER_NAME})`,
-      // -f: a server from before D-356 has only the first volume.
-      `  then delete its data and settings: docker volume rm -f ${OWN_VOLUME_NAMES.join(" ")} && rm ~/.lunafold/machine.env ~/.lunafold/compose.yaml; rm -rf ~/.lunafold/install.*`,
-    );
-  }
+  if (state.machine?.provider === "own") lines.push(...serverSide(ctx));
   return lines;
+}
+
+/** The server's part of it: a computer that joined can have added one too. */
+function serverSide({ state }: Ctx): string[] {
+  // docker stop gives the runner its grace period to hand turns back (machine.md §6); never docker rm -f.
+  return [
+    `  your server is ${state.own?.host ?? "the one you added"}; where docker says "permission denied" there, put sudo in front of it`,
+    "  on the Linux machine, sign out of Claude there:",
+    `    docker exec ${OWN_CONTAINER_NAME} lunafold agent logout claude`,
+    "  then stop and remove the container:",
+    "    docker compose --project-directory ~/.lunafold -f ~/.lunafold/compose.yaml down",
+    `    (installed without compose: docker stop -t 30 ${OWN_CONTAINER_NAME} && docker rm ${OWN_CONTAINER_NAME})`,
+    // -f: a server from before D-356 has only the first volume.
+    `  then delete its data and settings: docker volume rm -f ${OWN_VOLUME_NAMES.join(" ")} && rm ~/.lunafold/machine.env ~/.lunafold/compose.yaml; rm -rf ~/.lunafold/install.*`,
+  ];
 }

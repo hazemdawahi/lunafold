@@ -3259,6 +3259,8 @@ export type CreateEnrollmentCodeRequest =
   | { kind: "machine"; name: DeviceName }
   | { kind: "machine"; for: "new"; via: "ssh"; name: DeviceName; address: string }
   | { kind: "machine"; for: "new"; via: "line"; name?: DeviceName };
+/** The form of `ServerAddress` (schema files-api.json): `[user@]host`, or a name of the owner's ssh configuration. */
+export const SERVER_ADDRESS = /^[A-Za-z0-9._@:%[\]][A-Za-z0-9._@:%[\]-]{0,254}$/;
 export interface EnrollmentCodeResponse {
   code: EnrollmentCode;
   expiresAt: TimestampMs;

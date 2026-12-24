@@ -554,14 +554,14 @@ func TestAStopInTheMiddleOfASend(t *testing.T) {
 	s.has(t, "at the end", "shop/.env", "A=s3cret-shop\n")
 	s.has(t, "at the end", "blog/.env", "A=s3cret-blog\n")
 
-	// Its record of a copy is lost: it cannot tell, and sends once more.
+	// Its record of a copy is lost: it cannot tell whose that is, and leaves it until a file changes here.
 	if err := os.Remove(filepath.Join(d.Dir, "state/values.json")); err != nil {
 		t.Fatal(err)
 	}
 	d.restart()
 	d.welcome(t)
 	d.welcome(t)
-	d.asked(t, "without its record", "projects", "values", "devices", "put shop/.env", "put blog/.env", "projects", "values", "devices")
+	d.asked(t, "without its record", "projects", "values", "devices", "projects", "values", "devices")
 }
 
 // `values send` and the daemon at the same moment, on one state folder: no text of either goes out twice or gets lost.
@@ -757,6 +757,34 @@ func TestAProjectThatIsGone(t *testing.T) {
 	}
 	s.ask(t)
 	s.has(t, "at the end", "shop/.env", "A=s3cret-2\n")
+}
+
+// A router that knows the path for PUT alone answers 405 (values.md §9): the other values of that look are sent.
+func TestARouterThatCannotForgetYet(t *testing.T) {
+	h := newHub()
+	d := newDesk(t, h, "dev_mac", newServer(t, h, "dev_box"))
+	d.hub.before = func(call string) error {
+		if strings.HasPrefix(call, "forget ") {
+			return contract.NewError(contract.CodeMethodNotAllowed, "method not allowed here")
+		}
+		return nil
+	}
+	d.edit(t, "shop/.env", "A=s3cret-1\n")
+	d.write(t, "blog/.git/HEAD", "x")
+	d.clock.Advance(time.Minute)
+	d.welcome(t)
+	d.remove(t, "shop")
+	d.projects = []contract.Project{listed("blog")}
+	d.welcome(t)
+	d.clock.Advance(contract.ValuesForgetAfterMs * time.Millisecond)
+	d.edit(t, "blog/.env", "B=s3cret-2\n")
+	d.clock.Advance(time.Minute)
+	d.hub.calls = nil
+	d.welcome(t)
+	d.asked(t, "a day later", "projects", "values", "devices", "forget shop/.env", "put blog/.env")
+	if err := d.Forget(t.Context(), contract.ValuesProject{SpaceID: spc, Root: "blog"}); !errors.Is(err, ErrOldHub) {
+		t.Errorf("values forget: %v", err)
+	}
 }
 
 // The file of another computer is not forgotten because this one never had the project.

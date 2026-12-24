@@ -92,7 +92,7 @@ const pathOf = (sid: string | null): string => {
   const page = pageOf({ sid });
   return page === null ? "/#/" : `/#/s/${encodeURIComponent(page)}`;
 };
-/** A ring without a session of its own is on a page that shows none. A computer's request is only on its own (push.md §2). */
+/** A ring without a session of its own is on a page that shows none. No page holds back what a computer or a server asks (push.md §2). */
 const shownOn = (screen: Screen, r: Ring): boolean => r.kind !== "device" && pageOf(r) === screen.sessionId;
 /** The owner sent a prompt since the reply ended: that is the answer, also while it waits for a machine. */
 const answered = (s: SessionRec, r: Ring): boolean => s.queue.some((q) => q.queuedAt >= r.came);

@@ -36,6 +36,7 @@ import {
   type Route,
 } from "./http.ts";
 import { endYes, giveYes, standingYes } from "./owner-yes.ts";
+import { removeDevice } from "./routes-misc.ts";
 import { endOrders } from "./sessions/device.ts";
 
 export interface StoredPasskey extends Passkey {
@@ -98,6 +99,11 @@ export function findCode(app: App, code: string, kind: "setup" | "enroll", at: n
   const row = app.db.one<{ kind: string; expires_at: number; data: string }>("SELECT kind, expires_at, data FROM code WHERE hash = ?", hash);
   if (row === null || row.kind !== kind || row.expires_at <= at) return null;
   return { hash, data: JSON.parse(row.data) as Record<string, unknown> };
+}
+
+/** Codes go with the passkey or the computer that made them, and that of a copy with the server that it copied (auth.md §3). */
+export function endCodesOf(app: App, id: string): void {
+  app.db.run("DELETE FROM code WHERE ? IN (json_extract(data, '$.by'), json_extract(data, '$.copyOf'))", id);
 }
 
 /**
@@ -216,7 +222,7 @@ async function bootstrap(req: Req) {
     const md: ReturnType<App["devices"]["create"]> = machineDevice;
     machineOut = { device: app.deviceView(md), token: await app.auth.issueDeviceToken(md.deviceId, at) };
   } else if (provider === "own") {
-    machineOut = mintEnrollmentCode(app, machineName, at);
+    machineOut = mintEnrollmentCode(app, machineName, at, { by: created.deviceId });
   }
   app.warnings.security("bootstrap", { deviceId: created.deviceId }, at);
   app.statusChanged();
@@ -263,6 +269,8 @@ async function recoverDeployment(req: Req, hash: string, used: string[], laptopI
   app.startKeys.removeAll(at);
   app.hub.closeAll(4401, "unauthorized");
   const device = app.devices.get(laptop!.deviceId)!;
+  // The computer that recovers may have joined before. It is not that device any more, as when it joins again (§4.7).
+  for (const d of app.devices.active()) if (d.kind === "laptop" && d.deviceId !== device.deviceId && d.name === device.name) removeDevice(app, d, at);
   const token = await app.auth.issueDeviceToken(device.deviceId, at);
   const admin = await app.auth.issueAdminToken(device.deviceId, at, undefined, { recovery: true });
   app.warnings.security("recovery", { deviceId: device.deviceId }, at);
@@ -276,27 +284,31 @@ async function recoverDeployment(req: Req, hash: string, used: string[], laptopI
   });
 }
 
-/** `copy` (D-403): the code of a server that runs as `instanceId` on a copy of the machine `copyOf`; one code at a time. */
-function mintEnrollmentCode(app: App, name: string, at: number, copy: { copyOf?: string; instanceId?: string } = {}) {
+/**
+ * `by`: the computer whose admin token makes it. `copyOf` (D-403): the code of a server that runs as `instanceId` on a copy
+ * of that machine; one code at a time.
+ */
+function mintEnrollmentCode(app: App, name: string, at: number, about: { by: string } | { copyOf: string; instanceId: string }) {
   const code = newSecret("lfe_");
   const expiresAt = at + DEFAULTS.enrollmentCodeTtlMs;
-  if (copy.instanceId !== undefined) app.db.run("DELETE FROM code WHERE kind = 'enroll' AND json_extract(data, '$.instanceId') = ?", copy.instanceId);
-  app.db.run("INSERT INTO code (hash, kind, expires_at, data) VALUES (?, 'enroll', ?, ?)", sha256HexSync(code), expiresAt, JSON.stringify({ name, ...copy }));
+  if ("instanceId" in about) app.db.run("DELETE FROM code WHERE kind = 'enroll' AND json_extract(data, '$.instanceId') = ?", about.instanceId);
+  app.db.run("INSERT INTO code (hash, kind, expires_at, data) VALUES (?, 'enroll', ?, ?)", sha256HexSync(code), expiresAt, JSON.stringify({ name, ...about }));
   return { enrollmentCode: code, expiresAt };
 }
 
 // -- setup codes, admin token rotation --------------------------------------------------------------
 
-async function setupCode(req: Req) {
-  const { app, at } = req;
-  if (isAdmin(req.principal)) {
+function setupCode(req: Req) {
+  const { app, at, principal: p } = req;
+  if (isAdmin(p)) {
     if (passkeys(app).length > 0) forbid("admin tokens mint setup codes only while no passkey exists (auth.md §4.2)");
   } else {
     requireStepUp(req);
   }
+  const by = isAdmin(p) ? p.issuer : currentSession(req).session.passkeyId;
   const code = newSecret("lfs_");
   const expiresAt = at + DEFAULTS.setupCodeTtlMs;
-  app.db.run("INSERT INTO code (hash, kind, expires_at, data) VALUES (?, 'setup', ?, '{}')", await sha256Hex(code), expiresAt);
+  app.db.run("INSERT INTO code (hash, kind, expires_at, data) VALUES (?, 'setup', ?, ?)", sha256HexSync(code), expiresAt, JSON.stringify({ by }));
   app.warnings.security("setup_code_created", {}, at);
   return reply(201, { code, url: `${app.origin}/setup#code=${code}`, expiresAt });
 }
@@ -559,6 +571,8 @@ function deletePasskey(req: Req) {
     else app.settingsChanged();
     app.values.dropYeses(p.passkeyId); // values.md §5.3
     app.joins.passkeyGone(p.passkeyId, at);
+    app.adds.passkeyGone(p.passkeyId, at);
+    endCodesOf(app, p.passkeyId);
   });
   for (const s of sessions) app.hub.closeViewer(s.session.webSessionId, 4401, "unauthorized");
   app.warnings.security("passkey_deleted", { passkeyId: p.passkeyId }, at);

@@ -293,6 +293,8 @@ export class World {
   /** The servers whose key this computer read, and through which connection. */
   trusted: string[] = [];
   trustSockets: (string | null)[] = [];
+  /** Whether the reading of the server's key works. */
+  trusts = true;
   /** Every call of ssh, as it was made. */
   readonly calls: SshCall[] = [];
   /** What was asked of the outside, in this order. */
@@ -343,6 +345,7 @@ export class World {
       trust: async (address, socket) => {
         this.trusted.push(address);
         this.trustSockets.push(socket);
+        return this.trusts;
       },
       login: async (agent, address, socket) => {
         this.logins.push(`${agent} ${address}`);

@@ -125,13 +125,13 @@ describe("a call of ssh", () => {
 describe("the installed program", () => {
   const ANSWER = { hub: "https://moon.example.workers.dev", connects: ["server"] };
 
-  it("reads the server's key, says nothing of it and fails no add", async () => {
+  it("reads the server's key, and says only whether it did", async () => {
     lunafold("echo 'cannot reach it' >&2; exit 1");
-    expect(await io().trust("sam@build-box", null)).toBeUndefined();
+    expect(await io().trust("sam@build-box", null)).toBe(false);
     expect(started("lunafold")).toEqual([["values", "trust", "--ssh", "sam@build-box"]]);
     // Through the add's own connection: a server with a password asks for it once.
     lunafold('env > "$HOME/lunafold.env"');
-    expect(await io().trust("sam@build-box", "/s/m1")).toBeUndefined();
+    expect(await io().trust("sam@build-box", "/s/m1")).toBe(true);
     expect(readFileSync(join(home, "lunafold.env"), "utf8")).toContain("LUNAFOLD_SSH_SOCKET=/s/m1\n");
   });
 

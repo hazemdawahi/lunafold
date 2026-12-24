@@ -233,7 +233,8 @@ export class Joins {
   /**
    * `POST /v1/join-requests/{id}/device`: the computer checked the yes and shows its claim. The same claim gets the same
    * device, with a new token that ends the one before, until that device says `hello`. `oldTokenSha256` is of the key that
-   * the computer had: the device that it was goes in the same step, so its name is free.
+   * the computer had: the device that it was goes in the same step, so its name is free, and the servers that it added are
+   * the new one's.
    */
   letIn(id: string, { claim, oldTokenSha256 }: JoinDeviceRequest, ip: string | null, at: number): JoinDeviceResponse {
     const out = this.app.run(() => {
@@ -252,6 +253,7 @@ export class Joins {
       const old = app.devices.active().find((d) => d.kind === "laptop" && d.deviceId === was?.subject && d.deviceId !== j.deviceId);
       if (old !== undefined) removeDevice(app, old, at);
       const d = j.deviceId === undefined ? this.newDevice(j, at) : app.devices.get(j.deviceId)!;
+      if (was !== null) for (const s of app.devices.active()) if (s.addedBy === was.subject) app.devices.save(Object.assign(s, { addedBy: d.deviceId }));
       const token = newSecret("lfd_");
       app.db.run("DELETE FROM cred WHERE kind = 'device' AND subject = ?", d.deviceId);
       app.db.run("INSERT INTO cred (hash, kind, subject, state, created_at, expires_at) VALUES (?, 'device', ?, 'current', ?, NULL)", sha256HexSync(token), d.deviceId, at);

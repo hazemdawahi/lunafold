@@ -52,6 +52,22 @@ describe('passkeys: "none"', () => {
   });
 });
 
+describe("on a computer that had joined", () => {
+  it("takes the first one's device, and nobody is its old one any more", async () => {
+    const makes = async (name: string): Promise<string> => (await ok(call("POST", "/v1/devices", { token: dep.admin.token }, { kind: "laptop", name }), 201)).device.deviceId;
+    const [pc, mini] = [await makes("PC"), await makes("Mac mini")];
+    const rec = await ok(call("POST", "/v1/bootstrap", { token: await secret() }, { recover: true, laptop: { ...LAPTOP, name: "PC" }, passkeys: "delete" }), 201);
+    const all: Json[] = (await ok(call("GET", "/v1/devices", { token: rec.admin.token }))).devices;
+    // The other computer lost its token too, and joins again.
+    expect(all.filter((d) => d.revokedAt == null).map((d) => [d.deviceId, d.name])).toEqual([
+      [dep.laptop.device.deviceId, "PC"],
+      [mini, "Mac mini"],
+    ]);
+    expect(all.find((d) => d.deviceId === pc)?.revokedAt).toBeGreaterThan(0);
+    dep = { ...dep, laptop: rec.laptop, admin: rec.admin };
+  });
+});
+
 describe('passkeys: "delete"', () => {
   const RUNS = "8c5d2e6f-7a8b-4c9d-8e0f-000000000001";
   const RESTS = "8c5d2e6f-7a8b-4c9d-8e0f-000000000002";

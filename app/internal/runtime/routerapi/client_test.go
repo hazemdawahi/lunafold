@@ -81,6 +81,19 @@ func TestHeadersErrorsAndRetries(t *testing.T) {
 	}
 }
 
+// files-api.md §1: a day that is used up holds until the next UTC day, so the caller hears of it at once.
+func TestAUsedUpDayIsSaidAtOnce(t *testing.T) {
+	var asked atomic.Int32
+	tomorrow := int64(9 * time.Hour / time.Millisecond)
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		writeJSON(w, 503, contract.ErrorResponse{Error: contract.ErrorBody{Code: contract.CodePlatformQuotaExceeded, Message: "used up", Retryable: true, RetryAfterMs: &tomorrow}})
+	}))
+	if _, err := c.Projects(context.Background()); !contract.IsCode(err, contract.CodePlatformQuotaExceeded) || asked.Load() != 1 {
+		t.Fatalf("%v after %d requests", err, asked.Load())
+	}
+}
+
 func TestBringBackOutcomes(t *testing.T) {
 	var mu sync.Mutex
 	var bodies []string

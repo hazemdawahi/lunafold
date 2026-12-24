@@ -95,6 +95,9 @@ func (c *Client) Do(ctx context.Context, req Request, out any) (int, error) {
 		}
 		wait := time.Duration(rand.Int64N(int64(time.Second)<<i)) + retryAfter
 		if wait > 30*time.Second {
+			if contract.IsCode(err, contract.CodePlatformQuotaExceeded) {
+				return status, err // it holds until the next UTC day, which no call waits for (files-api.md §1)
+			}
 			wait = 30 * time.Second
 		}
 		if err := sleep(ctx, wait); err != nil {

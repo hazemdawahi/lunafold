@@ -878,6 +878,17 @@ describe("when it stays quiet (push.md §2)", () => {
     await inApp((app) => app.run(() => app.db.run("DELETE FROM atr")));
   });
 
+  it("no page holds back what a new computer or a new server asks: its owner has put the phone away and works over there", async () => {
+    const page = await bed.page();
+    for (const [who, path] of [["computer", "/#/"], ["server", "/#/machines?connect=1"]] as const) {
+      await page.look(null);
+      await inApp((app) => app.run(() => app.notify.deviceAsks(`new:${who}`, "fsn1", who, path, bed.clock.t + 10 * MIN, bed.clock.t)));
+      expect(says(await bed.later(DELAY))).toEqual([`This ${who} asks for your approval.`]);
+      expect((await last()).path).toBe(path);
+      await inApp((app) => app.run(() => app.notify.close(`new:${who}`)));
+    }
+  });
+
   it("a program that asks for approval again after each no rings three times, until the first one would have expired", async () => {
     const ask = () => call("POST", "/v1/admin-token-requests", { token: bed.dep.laptop.token }, { purpose: "x" });
     const first: Json = await ok(ask(), 201);

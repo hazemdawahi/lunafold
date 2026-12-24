@@ -179,17 +179,21 @@ func (e *Env) loginOn(ctx context.Context, dest, dir string, ifNeeded bool) erro
 	return nil
 }
 
-// lookScript reads the server's files and which docker works, and prints it as lunafold:<key>=<value> lines, which no
-// output of a login script is taken for. It never prints a value of machine.env. Where another user of the server set
-// Lunafold up, the files are his: a container that runs under Lunafold's name is enough for a sign-in, and changes nothing
-// of them.
-const lookScript = `at=$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2> /dev/null) || at=${DOCKER_HOST:-unix:}
+// findDocker sets docker to how this user runs the server's own docker, one of ownDockers, and quiet to the same where that
+// asks for no password, else to false.
+const findDocker = `at=$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2> /dev/null) || at=${DOCKER_HOST:-unix:}
 clean='' own=''
 case $at in unix:* | '') ;; *) clean='env DOCKER_TLS= DOCKER_TLS_VERIFY= ' own=' -H unix:///var/run/docker.sock' ;; esac
 if ${clean}docker$own info > /dev/null 2>&1; then docker="${clean}docker$own" quiet=$docker
 elif sudo -n docker$own info > /dev/null 2>&1; then docker="sudo -n docker$own" quiet=$docker
 else docker="sudo docker$own" quiet=false; fi
-if [ -f "$dir/machine.env" ] && [ -f "$dir/compose.yaml" ]; then
+`
+
+// lookScript reads the server's files and which docker works, and prints it as lunafold:<key>=<value> lines, which no
+// output of a login script is taken for. It never prints a value of machine.env. Where another user of the server set
+// Lunafold up, the files are his: a container that runs under Lunafold's name is enough for a sign-in, and changes nothing
+// of them.
+const lookScript = findDocker + `if [ -f "$dir/machine.env" ] && [ -f "$dir/compose.yaml" ]; then
   echo "lunafold:name=$(sed -n 's/^name: //p' "$dir/compose.yaml")"
   if grep -q ':/home/luna$' "$dir/compose.yaml" && grep -q ':/Users$' "$dir/compose.yaml"; then echo lunafold:homes=yes; fi
   for k in ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN; do
@@ -211,7 +215,7 @@ fi
 echo "lunafold:docker=$docker"
 `
 
-// ownDockers are the answers of lookScript that count. The server's own docker is meant: a context or DOCKER_HOST can lead
+// ownDockers are the answers of findDocker that count. The server's own docker is meant: a context or DOCKER_HOST can lead
 // this user's docker to another machine (D-626).
 var ownDockers = []string{"docker", "sudo -n docker", "sudo docker", "env DOCKER_TLS= DOCKER_TLS_VERIFY= docker" + ownDocker,
 	"sudo -n docker" + ownDocker, "sudo docker" + ownDocker}

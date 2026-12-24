@@ -8,7 +8,8 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
-// The routes of environment values (values.md §4.3). A router from before them answers 404.
+// The routes of environment values (values.md §4.3). A router from before them answers 404, or 405 where it knows the path
+// for another method.
 
 // Values is GET /v1/values: names, versions and yeses, never bytes.
 func (c *Client) Values(ctx context.Context) (contract.ValuesView, error) {

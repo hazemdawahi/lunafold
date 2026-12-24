@@ -8,6 +8,7 @@ import { newBootstrapToken } from "../lib/tokens.ts";
 import { platformOf } from "../platform/index.ts";
 import { hubHere, hubRefuses } from "./again.ts";
 import { laptopInfo, need, routerFor, wranglerFor } from "./common.ts";
+import { serverRemoved } from "./own-machine.ts";
 
 const refused = (e: unknown, code: string): e is ApiError => e instanceof ApiError && e.service === "router" && e.code === code;
 /** The Worker may answer with the previous secret for a moment after it changed. */
@@ -184,8 +185,14 @@ export async function recoverDeployment(ctx: Ctx, passkeys: "none" | "delete"): 
       need(state.bootstrap, "bootstrap").machineDeviceId = dev.device.deviceId;
     }
   } else if (machine.provider === "own") {
-    const code = await withRetry(io.clock, () => client.createEnrollmentCode(admin, { kind: "machine", name: machine.name }));
-    session.enrollment = { code: code.code, expiresAt: code.expiresAt };
+    const devices = ctx.dryRun ? null : await withRetry(io.clock, () => client.listDevices(admin));
+    if (devices !== null && serverRemoved(ctx, devices)) {
+      const now = devices.find((d) => d.kind === "machine" && d.revokedAt === null);
+      if (now !== undefined) io.out.info(`To use ${now.name} again, remove it on your phone, then add it: \`npx lunafold add user@server\`.`);
+    } else {
+      const code = await withRetry(io.clock, () => client.createEnrollmentCode(admin, { kind: "machine", name: machine.name }));
+      session.enrollment = { code: code.code, expiresAt: code.expiresAt };
+    }
   }
   await persist(ctx);
   if (passkeys === "delete" && machine.provider === "fly") {

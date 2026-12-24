@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -23,10 +25,9 @@ var (
 	sealKeyRE = regexp.MustCompile(`^B[A-P][A-Za-z0-9_-]{85}$`)
 )
 
-// sealKeyScript asks the runner in the server's container for the public half of its key, through sudo where this user
-// may not use Docker, as deploy/install.sh does.
-const sealKeyScript = `docker=docker
-docker info > /dev/null 2>&1 || docker='sudo -n docker'
+// sealKeyScript asks the runner in the server's container for the public half of its key. Where only a password opens
+// Docker, it prints how this user runs it instead.
+const sealKeyScript = findDocker + `[ "$quiet" != false ] || { echo "lunafold:docker=$docker"; exit 0; }
 exec $docker exec %s lunafold runner seal-key
 `
 
@@ -76,6 +77,13 @@ func runValuesTrust(ctx context.Context, e *Env, args []string) error {
 	}
 	var out bytes.Buffer
 	err = e.ssh(ctx, false, dest, "sh -s", strings.NewReader(fmt.Sprintf(sealKeyScript, name)), &out)
+	if i := slices.IndexFunc(ownDockers, func(docker string) bool { return strings.Contains(out.String(), "lunafold:docker="+docker+"\n") }); i >= 0 {
+		if !e.Interactive {
+			return fmt.Errorf("Docker on %s asks for a password, or does not run: run this in a terminal to see", dest)
+		}
+		out.Reset() // sudo asks on the owner's terminal, and what it says goes there too
+		err = e.ssh(ctx, true, dest, ownDockers[i]+" exec "+name+" lunafold runner seal-key", e.Stdin, io.MultiWriter(e.Stdout, &out))
+	}
 	if exitCode(err) == exitUsage {
 		return fmt.Errorf("the Lunafold on %s is older and has no key: update it, then run this again", dest)
 	}

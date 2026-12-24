@@ -4731,6 +4731,10 @@ SELinux, and one with an IPv6 address alone.
   the phone can only show the command, since the hub cannot reach the server; one that ends with Ctrl-C or a lost
   connection shows only after `addQuietMs`, since there the work can go on; one more address that a push may carry.
   Source: auth.md §3.1; push.md §5; machine.md §6.6, §6.7.
+  **Changed (2026-12-24):** no page holds the ring of a new server back, nor the one of a new computer. push.md §2 said
+  that a page without a session does so for a server, and the hub never did. Who has read the line on his phone puts the
+  phone away and works over there: two minutes of silence would be the time in which he is asked. Cost: a phone that
+  shows the question rings too. Source: push.md §2.
 - **D-633 Adding a server is switched on, and a part that is older says one line.** The hub needs one update by `npx
   lunafold init`, which brings the routes and the two variables of the line together. Until then `add` stops with
   `hub_too_old` and that command, before it has reached the server. A computer whose Lunafold is older stops with
@@ -5075,6 +5079,9 @@ failed. On Cloudflare itself nothing was tried.
   comes in 10 minutes later. What somebody deleted in the folder while it was not joined comes back, and he deletes it
   once more. Source: auth.md §3.1, §4.7; state.md §6, §9, §13.7; app/internal/sync/joined_again_sync_test.go;
   app/internal/agentstate/joined_again_test.go.
+  **Changed (2026-12-24):** with that hash the servers that it added name the new device too (`Device.addedBy`). The page
+  of such a server said "Added by A computer that is gone" with that computer in the list, and the question that removes
+  the computer did not name the server. Source: auth.md §3.1, §4.7.
 - **D-724 Before the yes a computer learns that a hub is there, and nothing else.** Every code and proof that is not
   good gets the same answer. The computer says how much its disk can take and hears only whether that is enough. The
   size, the folder's place, the workspace and the other computers come after the yes. What setup reads in the owner's
@@ -5176,7 +5183,6 @@ list is data, types and tests. Nothing shows it, installs from it or runs an age
   https://docs.devin.ai/cli/reference/permissions; https://kilo.ai/docs/code-with-ai/agents/using-agents;
   https://geminicli.com/docs/reference/policy-engine/.
 
-<<<<<<< d1085af6
 ## 75. Codex: its sign-in on a server, its setup there, what a key costs (2026-12-24)
 
 Inputs: runs of the published packages `@openai/codex` 0.171.0, 0.178.0, 0.179.0 and 0.180.0 and
@@ -5283,7 +5289,7 @@ and nothing calls them yet.
   Source: modes.md §11; router/src/control/sessions/sessions.ts `applyUpdate`; `codex-rs/protocol/src/protocol.rs`
   `TokenUsageRecord` and `RawResponseCompletedEvent`, `codex-rs/rollout/src/policy.rs`;
   developers.openai.com/api/docs/pricing, read 2026-12-24; run.
-=======
+
 ## 76. The order of a stop and a start (2026-12-23)
 
 The pieces of §53 get their order: who decides, who does it, and what has to be true before a server goes off. Nothing
@@ -5349,7 +5355,6 @@ on. What each part does is in power.md §10 to §14, §6.4 and §8.6, and machin
   [docker container run](https://docs.docker.com/reference/cli/docker/container/run/) (`--env-file`, `--label-file`),
   [systemd.link](https://www.freedesktop.org/software/systemd/man/latest/systemd.link.html) (only the first matching
   file applies).
->>>>>>> 9f3c4bd1
 
 ## 79. Environment values, switched on (2026-12-23)
 
@@ -5440,6 +5445,10 @@ ignored files (git-scm.com/docs/git-config, /gitignore).
   mistake comes back from the history without its `.env`, and then the server's copy is the last one: hence the day.
   Cost: two routes and one command; values that a machine made itself stay, since a database there has them; a server
   keeps the values of a deleted project for a day. Source: values.md §4.4, §4.6, §5.4, §6.6.
+  **Changed (2026-12-24):** the names that a removed computer was the last to send go too, where no copy is left, and a
+  computer that has the file sends its own. Since D-723 a computer that joins again is a new device. The names of the old
+  one made the card and the chat say for ever that the computer with the values is asleep, also when the same computer
+  was back and awake. Source: values.md §3.4, §4.3.
 
 ## 80. A project's environment (2026-12-23)
 
@@ -5869,3 +5878,30 @@ named the fault first.
   them: no ordinary name begins with `sk-ant-` or `glpat-`. Cost: a short key that somebody chose for a program of their
   own, such as `sk-1234`, is found by the name of its variable only. Source: a review of the setup that goes to a server,
   2026-12-24.
+
+## 97. A computer, a server and the values, where they meet (2026-12-24)
+
+Inputs: the review of the three pieces after they were put together, with a run for each rule here.
+
+- **D-940 What was made on behalf of somebody goes with him, and a recovery takes nobody else's place.** (1) A setup
+  code goes with the passkey that made it, a yes to a new server with the passkey that gave it until that server has its
+  device, an admin's enrollment code with its computer, and the code of a copied server with the server that was copied:
+  each in the transaction of the removal. (2) A recovery on a computer that had joined removes the device that it was,
+  found by its name, as a new join does. (3) Setup installs a server again, in a recovery or an update, only while the
+  hub has the one that its record names by id, or where the owner names one in that recovery. (4) A copy of environment
+  values under a computer's own id that it has no record of counts as another computer's. (5) A computer reads a
+  server's key on every server that `npx lunafold add` takes: it finds Docker as a sign-in does, and sudo asks on the
+  owner's terminal. Why: (1) an owner who deletes the passkey of a lost phone, as the guide says, has shut its finder
+  out. A code of ten minutes made a new passkey after that, and a yes let a server in for half an hour. (2) The computer
+  stood in the list twice, and its sessions waited for one that nobody could be any more. (3) An admin's code gave a
+  server that the owner had removed the name, the token and the files of the one that he has. (4) After a recovery an
+  older `.env`, or one made from `.env.example`, replaced the latest values on a server, and no computer gets those
+  back. (5) Where sudo wants a password no key could ever be read, and `lunafold doctor` named the command that failed.
+  Cost: (1) a code that was made with the lost phone for a new one has to be made again; a code of any other passkey
+  stays. (2) Another computer of the same name loses its old device before it joins again, and not then. (3) A server
+  that `init` itself installed has no id in the record, and is installed again as before. (4) When the record or the
+  answer to a first copy is lost, the computer sends its file again only after its next edit; the copy is the same text
+  then in nearly every case. (5) A new computer reads the key once more in its first add of a server that is there.
+  Source: auth.md §3, §3.1, §6, §11; values.md §3.3, §4.4; machine.md §6.7; router/src/control/routes-auth.ts
+  `endCodesOf`, `recoverDeployment`, adds.ts `passkeyGone`; setup/src/steps/own-machine.ts `serverRemoved`;
+  app/internal/runtime/values/computer.go `sendFile`; app/internal/runtime/cli/values_trust.go.

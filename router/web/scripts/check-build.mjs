@@ -36,6 +36,8 @@ const HEADERS = [
 const START_BUDGET_GZ = 250 * 1024;
 /** The parts the heaviest ordinary first screen loads on top of the start-up: together they must fit the budget too. */
 const FIRST_SCREEN_PARTS = ["chat", "sidebar"];
+/** Words that only the sheet for a new server shows (contracts/ts/src/server-add.ts): they load with that sheet. */
+const SHEET_WORDS = "Lunafold never creates, resizes or deletes a server.";
 
 const read = (p) => readFileSync(join(dist, p), "utf8");
 
@@ -113,6 +115,10 @@ for (const name of FIRST_SCREEN_PARTS) {
 const firstGz = startGz + sum([...first]);
 console.log(`check-build: start-up with ${FIRST_SCREEN_PARTS.join(" and ")} ${kb(firstGz)} gzip over ${startFiles.length + first.size} files (budget ${kb(START_BUDGET_GZ)})`);
 if (firstGz > START_BUDGET_GZ) problems.push(`the start-up with ${FIRST_SCREEN_PARTS.join(" and ")} is ${kb(firstGz)} gzip, over the ${kb(START_BUDGET_GZ)} budget`);
+const holds = files.map((f) => f.slice(dist.length + 1)).filter((f) => f.endsWith(".js") && read(f).includes(SHEET_WORDS));
+if (holds.length === 0 || holds.some((f) => start.has(f) || first.has(f))) {
+  problems.push(`"${SHEET_WORDS}" is in ${holds.join(", ") || "no file"}: it loads with the sheet that shows it, not with the first screen (SHEET_WORDS)`);
+}
 
 if (problems.length) {
   for (const p of problems) console.error(`check-build: ${p}`);

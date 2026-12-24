@@ -7,9 +7,10 @@ import { DEVICE_NAME, bodyOf, forbid, invalid, isAdmin, isDevice, isWeb, notFoun
 import type { App } from "./app.ts";
 import type { StoredDevice } from "./devices.ts";
 import { asksFirst, modeAllowed, yesCovers } from "./owner-yes.ts";
-import { findCode, mintEnrollmentCode } from "./routes-auth.ts";
+import { currentSession, endCodesOf, findCode, mintEnrollmentCode } from "./routes-auth.ts";
 import { onDeviceRevoked } from "./sessions/device.ts";
 import { parseSettingsPatch } from "./settings.ts";
+import { tellValuesChanged } from "./values.ts";
 
 // -- devices (files-api.md §12) ----------------------------------------------------------------------
 
@@ -61,7 +62,9 @@ export function removeDevice(app: App, d: StoredDevice, at: number): void {
     app.devices.save(d);
     app.auth.removeDeviceCredentials(d.deviceId);
     app.adds.endCodesOf(d.deviceId, at);
+    endCodesOf(app, d.deviceId);
     app.values.deviceRemoved(d.deviceId);
+    tellValuesChanged(app, (o) => o.kind === "laptop"); // values.md §4.3
     app.hub.closeDevice(d.deviceId, 4401, "unauthorized");
     app.hub.clearOutbox(d.deviceId);
     onDeviceRevoked(app.sessions, d, at);
@@ -97,7 +100,7 @@ function enrollmentCode(req: Req) {
   if (!isAdmin(p)) forbid("only an admin token makes a code for the server that is there", { required: ["admin"] });
   if (b["kind"] !== "machine") throw invalid("kind", "enum");
   const name = str(b, "name", DEVICE_NAME);
-  const out = mintEnrollmentCode(app, name, at);
+  const out = mintEnrollmentCode(app, name, at, { by: p.issuer });
   app.warnings.security("enrollment_code_created", {}, at);
   return reply(201, { code: out.enrollmentCode, expiresAt: out.expiresAt });
 }
@@ -160,7 +163,7 @@ function answerAdd(req: Req) {
   const yes = optBool(bodyOf(req), "yes");
   if (yes === undefined) throw invalid("yes", "required");
   if (yes) requireStepUp(req);
-  req.app.adds.answer(req.params["id"]!, yes, req.at);
+  req.app.adds.answer(req.params["id"]!, yes, req.at, currentSession(req).session.passkeyId);
   return reply(204);
 }
 

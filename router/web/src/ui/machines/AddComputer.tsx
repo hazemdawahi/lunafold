@@ -26,17 +26,21 @@ function useEnded(door: JoinDoorResponse | null): boolean {
   return used || (door !== null && over === door);
 }
 
+/** The line with a code. The sheet keeps it, as a server's question can stand in the place of `AddComputer` for a while. */
+export function useDoor() {
+  const [door, setDoor] = useState<JoinDoorResponse | null>(null);
+  return { door, ended: useEnded(door), make: async () => setDoor(await joinsApi.openDoor()) };
+}
+
 /**
  * The line for a new computer (contracts/auth.md §4.7): the workspace's name, for whoever signs in to Cloudflare there. For
  * a computer without that sign-in the hub makes a line with a code, after the owner's unlock. That one is in this sheet
  * alone, and goes with it: it is in no address and in no storage.
  */
-export function AddComputer() {
+export function AddComputer({ line: { door, ended, make } }: { line: ReturnType<typeof useDoor> }) {
   const workspace = useStore(app, (s) => s.status?.spaces[0]?.name ?? "");
   // Whether the button asks for the unlock changes with it.
   useStore(app, (s) => s.stepUpAt);
-  const [door, setDoor] = useState<JoinDoorResponse | null>(null);
-  const ended = useEnded(door);
   const open = door !== null && !ended;
   const part = useRef<HTMLDivElement>(null);
   // The button goes when its line is there: the focus goes on to the line's own.
@@ -54,7 +58,7 @@ export function AddComputer() {
           {open || stepUpFresh() ? null : <span className="block text-muted-foreground">Asks for {unlockName()}.</span>}
         </p>
         {open ? null : (
-          <UnlockButton variant="outline" reason="Make a line for a new computer" run={async () => setDoor(await joinsApi.openDoor())}>
+          <UnlockButton variant="outline" reason="Make a line for a new computer" run={make}>
             {ended ? "New line" : "Use this line"}
           </UnlockButton>
         )}

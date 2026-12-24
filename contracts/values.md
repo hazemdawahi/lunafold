@@ -107,8 +107,10 @@ for a key that is known in one of two ways, and the first one wins:
 1. **Read over SSH.** `lunafold values trust --ssh [user@]host` runs `lunafold runner seal-key` in the server's
    container over the owner's own SSH, finds the machine with that key in `GET /v1/devices`, and pins the key. The
    `ssh` call is that of an install (machine.md §6), which gives the server nothing of the owner's to use. A text that
-   is no public key of §2.1 is not pinned. Setup runs this by itself once a server that it installed over SSH is
-   online; when it fails, setup goes on and the second way is left.
+   is no public key of §2.1 is not pinned. It finds the server's own Docker as a sign-in there does (agents.md §3.10),
+   and where sudo asks for a password it asks on the owner's terminal. Setup runs this by itself once a server that it
+   installed over SSH is online, and so does `npx lunafold add` (machine.md §6.7). There no password is asked: when it
+   fails, they name the command and go on, and the second way is left.
 2. **Named in a yes that this computer checked** (§5.5), only for a machine that has **no pin**, and only for the one
    project that this yes names: a yes for every project vouches for no key. The key must be the one that the router
    lists for the machine now, and one that the yes names for it, also in a yes for every machine.
@@ -138,7 +140,7 @@ old ones, and pins of another deployment do not count.
 | A server runs on a copy of another one's disk | It starts with that one's key and values. Before it joins as a server of its own (machine.md §1.4), both go (§6.4), and it makes its own key: a computer and a yes take it for a new machine. |
 | A machine's private key leaked | Whoever has it opens every copy for that machine that he recorded, old ones too (RFC 9180 §9.7.4). A new key helps from then on; the secrets themselves must be changed where they were made. |
 | A machine was removed | §6.4. Its copies and the yeses that name only it are deleted. |
-| The computer with the files is gone | The copies stay, and the machines keep their files. Another computer that has the files goes on (§4.4). No computer gets values back in this version. |
+| The computer with the files is gone | The copies stay, and the machines keep their files. Another computer that has the files goes on (§4.4). No computer gets values back in this version. Once that computer is removed, the router drops the names that it was the last to send, each as soon as no copy of its file is left: nobody could seal them any more, so no start waits for them and no card promises them. A computer that has the file, also the same one after it joined again (auth.md §4.7), sends its names. |
 
 ## 4. Names and copies
 
@@ -206,8 +208,8 @@ skip numbers (§4.4).
 `values.changed` (router to device, no fields, not acknowledged) says "ask again". It goes to a machine when a copy
 for it was stored, a yes that covers it was given or taken back, or a project moved whose files it was given (§5.4),
 its files were forgotten (§4.6) or the owner asked for the computer's values again (§6.6), and to every laptop when a
-machine has a first or another key, a yes was given or a folder became a project (state.md §17.1), since a computer looks
-only at projects. A lost one costs nothing: a machine asks after every `welcome` too.
+machine has a first or another key, a yes was given, a device was removed (§3.4) or a folder became a project (state.md
+§17.1), since a computer looks only at projects. A lost one costs nothing: a machine asks after every `welcome` too.
 
 ### 4.4 When a computer seals again
 
@@ -223,8 +225,12 @@ what `GET /v1/values` says:
 |---|---|
 | nothing for the machine's key | seals and sends |
 | its own copy of this very text, in the version it remembers or a later one | sends nothing |
-| its own copy of another text, or in an older version, or one that it has no record of | seals and sends the next version |
+| its own copy of another text, or in an older version | seals and sends the next version |
 | another computer's copy | seals and sends the next version when its own `edited` is later than the copy's (`at` where the copy has none); else it sends nothing and remembers the version |
+
+**Its own** is a copy with its device id of which it remembers the text that it sent. One with its id that it has no
+record of counts as another computer's (D-940): after a recovery a computer has the id of the first one (auth.md §6), and
+what that one sent may be newer than the file here. The same holds when `state/values.json` was lost.
 
 A file that a computer finds for the first time, whose own time is later than what the router has of it from another
 computer, has `edited: 0`: a new laptop often makes its `.env` from `.env.example`. It gives way to every other copy until
@@ -623,7 +629,9 @@ None of them prints a value.
   `waiting` makes nobody ask and nobody wait.
 - A router that does not know the group `values` shows the item as one more under `more` and keeps its digest: the tap
   trusts the folder and gives no values. A page that does not know `TrustCard.values` does the same.
-- A computer from before §4.5 sends only when `values send` runs. A router from before §4.6 and §6.6 answers `404` there:
-  the command says that the hub is older, and the daemon goes on.
+- A computer from before §4.5 sends only when `values send` runs. A router from before §4.6 and §6.6 answers `404` there,
+  or `405` where it knows the path for another method: the command says that the hub is older, and the daemon goes on.
+- A machine from before §6.6 does not know `again`. The router answers `204` all the same, and the values there stay as
+  they are.
 - A computer or a router that does not know `edited` leaves it out: then the copy counts from when the router stored it.
 - A reader that does not know a `kind` never opens it, since the kind is part of the seal.

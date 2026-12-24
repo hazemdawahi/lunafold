@@ -195,6 +195,7 @@ export const SAYS = {
   agree_again: "Press Enter to go on, or type no to stop.",
   docker_runs: "Docker runs on {name}.",
   connected: "{name} is connected to your hub.",
+  no_key: "This computer could not read the key of {name}, which it seals your .env values for. To try again:",
   sign_in: "Sign in to {agent} on {name}",
   key: "Paste an API key from {maker} for {agent} on {name}. It does not show.",
   bad_paste: "That is not an API key from {maker}, which starts with {prefix}. Lunafold takes no token of a sign-in.",

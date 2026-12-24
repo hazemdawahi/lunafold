@@ -314,9 +314,10 @@ func (l *look) edited(ref contract.ValuesFileRef) int64 {
 	at := s.Edited - now + l.now()
 	if s.New {
 		s.New = false
+		own := func(by string) bool { return by == l.c.DeviceID && l.seen.sent(ref) }
 		for _, f := range l.view.Files {
-			if f.ValuesFileRef == ref && (f.By != l.c.DeviceID && f.At <= at || slices.ContainsFunc(f.Copies, func(h contract.ValuesCopy) bool {
-				return h.By != l.c.DeviceID && h.At <= at
+			if f.ValuesFileRef == ref && (!own(f.By) && f.At <= at || slices.ContainsFunc(f.Copies, func(h contract.ValuesCopy) bool {
+				return !own(h.By) && h.At <= at
 			})) {
 				s.Edited = 0
 			}
@@ -453,7 +454,7 @@ func (l *look) forgetGone(ctx context.Context, projects []contract.Project, spac
 			l.c.due = min(cmp.Or(l.c.due, due), due)
 			continue
 		}
-		if err := l.c.API.ForgetValues(ctx, f.SpaceID, f.Root, f.Name); contract.IsCode(err, contract.CodeNotFound) {
+		if err := l.c.API.ForgetValues(ctx, f.SpaceID, f.Root, f.Name); cannotForget(err) {
 			return nil // a router that cannot forget yet
 		} else if err != nil {
 			return err
@@ -471,7 +472,7 @@ func (c *Computer) Forget(ctx context.Context, p contract.ValuesProject) error {
 		return err
 	}
 	defer l.release()
-	if err := c.API.ForgetValues(ctx, p.SpaceID, p.Root, ""); contract.IsCode(err, contract.CodeNotFound) {
+	if err := c.API.ForgetValues(ctx, p.SpaceID, p.Root, ""); cannotForget(err) {
 		return ErrOldHub
 	} else if err != nil {
 		return err
@@ -480,6 +481,11 @@ func (c *Computer) Forget(ctx context.Context, p contract.ValuesProject) error {
 	l.seen.Copies = slices.DeleteFunc(l.seen.Copies, func(s seenCopy) bool { return s.ValuesProject == p })
 	l.seen.Files = slices.DeleteFunc(l.seen.Files, func(s seenFile) bool { return s.ValuesProject == p })
 	return l.save()
+}
+
+// cannotForget tells a router from before that route: one that knows its path for PUT alone answers 405.
+func cannotForget(err error) bool {
+	return contract.IsCode(err, contract.CodeNotFound) || contract.IsCode(err, contract.CodeMethodNotAllowed)
 }
 
 // Known reads the values of the files found last, without the router, so that they stay out of chats from the start on.
@@ -580,7 +586,9 @@ func (c *Computer) sendFile(ctx context.Context, s *seen, view contract.ValuesVi
 				held.Version = hidden[d.DeviceID]
 			}
 			if held.SealKey != nil && *held.SealKey == d.SealKey {
-				if last := s.copy(ref, d); held.By == c.DeviceID && last.Text == text && held.Version >= last.Version {
+				last := s.copy(ref, d)
+				own := held.By == c.DeviceID && last.Text != ""
+				if own && last.Text == text && held.Version >= last.Version {
 					out[d.DeviceID] = Same
 					s.note(ref, d, held.Version, text)
 					continue
@@ -589,7 +597,7 @@ func (c *Computer) sendFile(ctx context.Context, s *seen, view contract.ValuesVi
 				if held.Edited != nil {
 					at = *held.Edited
 				}
-				if held.By != c.DeviceID && edited <= at {
+				if !own && edited <= at {
 					out[d.DeviceID] = Other
 					s.note(ref, d, held.Version, "")
 					continue
@@ -715,6 +723,12 @@ func (s *seen) copy(f contract.ValuesFileRef, d contract.Device) seenCopy {
 		return s.Copies[i]
 	}
 	return seenCopy{}
+}
+
+// sent reports whether this computer remembers a text that it sent of the file. A copy with its id that it does not know of
+// counts as another computer's: after a recovery it has the id of the first one (values.md §4.4).
+func (s *seen) sent(f contract.ValuesFileRef) bool {
+	return slices.ContainsFunc(s.Copies, func(c seenCopy) bool { return c.ValuesFileRef == f && c.Text != "" })
 }
 
 // next is the version of the next copy for a machine: one above the router's, or above the last one that this computer sent

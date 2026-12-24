@@ -56,6 +56,8 @@ interface StoredAdd {
   /** Of a line that was used: drawn for its first claim, which is told it at every request. */
   word?: string;
   answer?: "yes" | "no";
+  /** The passkey that said yes. */
+  passkeyId?: string;
   /** The code let the server in (ssh), or the owner did (line). */
   letInAt?: number;
   /** The server's device, made when it came for its token. */
@@ -298,7 +300,7 @@ export class Adds {
   // -- the owner -------------------------------------------------------------------------------
 
   /** `POST /v1/adds/{id}/answer`: the owner compared the word. The first answer counts. A yes needs a step-up before. */
-  answer(addId: string, yes: boolean, at: number): void {
+  answer(addId: string, yes: boolean, at: number, passkeyId?: string): void {
     this.tx(() => {
       const a = this.find(addId);
       if (a.answer !== undefined) throw new FilesError("already_resolved", "this was already answered", { resolvedBy: a.answer });
@@ -308,6 +310,7 @@ export class Adds {
       if (yes) {
         this.needPlace(at, a);
         a.letInAt = a.signAt = at;
+        if (passkeyId !== undefined) a.passkeyId = passkeyId;
       }
       a.answer = yes ? "yes" : "no";
       this.save(a);
@@ -351,6 +354,11 @@ export class Adds {
     this.end(this.rows().filter((a) => a.by === deviceId || a.deviceId === deviceId), at);
   }
 
+  /** A passkey was deleted: a server that it said yes to and that has no device yet stays out (auth.md §3.1). */
+  passkeyGone(passkeyId: string, at: number): void {
+    this.end(this.rows().filter((a) => a.passkeyId === passkeyId && a.deviceId === undefined), at);
+  }
+
   /** A recovery ends every code (auth.md §6). */
   endAll(at: number): void {
     this.end(this.rows(), at);
@@ -389,15 +397,20 @@ export class Adds {
     this.end(rows.filter((a) => this.past(a, at)), at);
   }
 
-  /** A server that never said hello loses its place with its token, which reads the files all the same. Its add stays. */
+  /**
+   * A server that came with an add and never said hello loses its place with its token, which reads the files all the same.
+   * Its add stays, or went before it: with its computer, or because the owner took it away.
+   */
   private loseSilent(rows: StoredAdd[], at: number): void {
     const server = this.devices.machine();
-    const a = rows.find((r) => r.deviceId !== undefined && r.deviceId === server?.deviceId);
-    if (a === undefined || at < (this.keepsPlaceUntil(server) ?? Infinity)) return;
+    if (server?.addedVia === undefined || at < (this.keepsPlaceUntil(server) ?? Infinity)) return;
+    const a = rows.find((r) => r.deviceId === server.deviceId);
     this.tx(() => {
-      delete a.deviceId;
-      this.save(a);
-      this.host.gone(server!, at);
+      if (a !== undefined) {
+        delete a.deviceId;
+        this.save(a);
+      }
+      this.host.gone(server, at);
     });
   }
 

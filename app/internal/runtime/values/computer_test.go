@@ -180,11 +180,13 @@ func TestTheLatestEditWinsAndNothingUnseenIsReplaced(t *testing.T) {
 	if err := os.Remove(filepath.Join(a.Dir, "state/values.json")); err != nil {
 		t.Fatal(err)
 	}
-	step("its own copy, and its record is lost", a.send(t, "shop").outcome(t, "dev_box"), Sent, 4, "V=s3cret-a2\n")
+	step("its record is lost: it cannot tell whose copy it is", a.send(t, "shop").outcome(t, "dev_box"), Other, 3, "V=s3cret-a2\n")
+	a.write(t, "shop/.env", "V=s3cret-a2b\n")
+	step("and it changes its file", a.send(t, "shop").outcome(t, "dev_box"), Sent, 4, "V=s3cret-a2b\n")
 	if err := os.WriteFile(filepath.Join(b.Dir, "state/values.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	step("another one's copy, and the record is damaged", b.send(t, "shop").outcome(t, "dev_box"), Other, 4, "V=s3cret-a2\n")
+	step("another one's copy, and the record is damaged", b.send(t, "shop").outcome(t, "dev_box"), Other, 4, "V=s3cret-a2b\n")
 
 	// Another copy, of an older edit, comes between the look and the sending: it asks and decides again, once.
 	a.write(t, "shop/.env", "V=s3cret-a3\n")
@@ -206,6 +208,49 @@ func TestTheLatestEditWinsAndNothingUnseenIsReplaced(t *testing.T) {
 	a.send(t, "shop")
 	s.ask(t)
 	s.has(t, "the file is gone on the computer", "shop/.env", "V=s3cret-a4\n")
+}
+
+// After a recovery a computer has the id of the one that was first (auth.md §6). What that one sent is not its own.
+func TestARecoveryMakesNoOlderFileTheLatest(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		joined bool
+	}{{"on a computer that had joined, with an older file", true}, {"on a new one, with a file made from .env.example", false}} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHub()
+			s := newServer(t, h, "dev_box")
+			h.allow("*", "*")
+			step := func(what string, l *laptop, want Outcome, text string) {
+				t.Helper()
+				if got := l.send(t, "shop").outcome(t, "dev_box"); got != want {
+					t.Errorf("%s: %s, want %s", what, got, want)
+				}
+				s.ask(t)
+				s.has(t, what, "shop/.env", text)
+			}
+			mac, pc := newLaptop(t, h, "dev_mac", s), newLaptop(t, h, "dev_pc", s)
+			if c.joined {
+				pc.write(t, "shop/.env", "A=s3cret-old\n")
+				step("the PC is first", pc, Sent, "A=s3cret-old\n")
+			}
+			mac.write(t, "shop/.env", "A=s3cret-0\n")
+			mac.send(t, "shop")
+			mac.write(t, "shop/.env", "A=s3cret-new\n")
+			step("the Mac has the latest edit", mac, Sent, "A=s3cret-new\n")
+			if c.joined {
+				step("the PC looks", pc, Other, "A=s3cret-new\n")
+			} else {
+				pc.write(t, "shop/.env", "A=s3cret-example\n")
+			}
+
+			pc.API, pc.DeviceID = from{h, "dev_mac"}, "dev_mac"
+			step("the PC after its recovery", pc, Other, "A=s3cret-new\n")
+			step("and again", pc, Other, "A=s3cret-new\n")
+			pc.write(t, "shop/.env", "A=s3cret-newest\n")
+			step("the PC changes its file", pc, Sent, "A=s3cret-newest\n")
+			step("which is its own now", pc, Same, "A=s3cret-newest\n")
+		})
+	}
 }
 
 // A hub whose storage came back from an earlier time counts from there again, and a server takes no version twice. So the

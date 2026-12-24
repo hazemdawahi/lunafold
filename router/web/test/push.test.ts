@@ -363,6 +363,7 @@ describe("what rang while the app on an iPhone's Home Screen was in the back", (
     ["that session behind one of its documents", "#/s/old?doc=spc_1:a.md", "/#/s/old"],
     ["a session whose id needs escaping", "#/s/a%3Ab", "/#/s/a%3Ab"],
     ["the first page, where a ring without a page of its own leads", "", "/#/"],
+    ["the sheet in which a new server asks", "#/machines?connect=1", "/#/machines?connect=1"],
   ])("stays on a page with a ring of its own, which the tap can have meant: %s", async (_what, hash, path) => {
     router.status.open = [SESSION, path];
     await back(rang, hash);

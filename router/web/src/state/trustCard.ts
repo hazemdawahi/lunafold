@@ -67,14 +67,15 @@ export const canRead = (names: number, machine: string): string => `Everything t
 
 /**
  * "shop gets the", "6 values", "from its .env files. Everything that runs on build-box can read them.": the count stands
- * alone, since a tap on it shows the names. Then what the owner should know: that this session starts before they come, and
- * a name the agent signs in with.
+ * alone, since a tap on it shows the names. Then what the owner should know: that this session may start before they come,
+ * and a name the agent signs in with. "May": the hub knows the computer that sent their names last, not another one that is
+ * awake and has them too.
  */
 export function valuesText(values: TrustCardValues, project: string, machine: string, agent: AgentKind = FIRST_AGENT): { before: string; count: string; after: string } {
   const one = values.names === 1;
   const them = one ? "it" : "them";
   const more = [
-    values.ready ? "" : `The computer that has ${them} is asleep or away, so this session starts without ${them}. ${one ? "It comes" : "They come"} when that computer is back.`,
+    values.ready ? "" : `The computer that has ${them} is asleep or away, so this session may start without ${them}. ${one ? "It comes" : "They come"} when that computer is back.`,
     values.signIns.length > 0 ? `${agentName(agent)} could use ${values.signIns.join(", ")} to sign in.` : "",
   ];
   const files = `from its .env file${values.files === 1 ? "" : "s"}.`;

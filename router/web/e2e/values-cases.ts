@@ -252,7 +252,7 @@ export async function asksInTheChat(page: Page, mock: MockClient, authenticator:
   await page.goto(chat(S_LONG));
   const asks = page.locator('[data-slot="chat-scroll"] [data-slot="session-banner"]');
   await expect(asks.getByRole("heading")).toHaveText("First time on build-box");
-  await expect(asks).toContainText("docs gets the 6 values from its .env files. Everything that runs on build-box can read them. The computer that has them is asleep or away, so this session starts without them. They come when that computer is back. Claude could use ANTHROPIC_API_KEY to sign in.");
+  await expect(asks).toContainText("docs gets the 6 values from its .env files. Everything that runs on build-box can read them. The computer that has them is asleep or away, so this session may start without them. They come when that computer is back. Claude could use ANTHROPIC_API_KEY to sign in.");
   const before = (await authenticator.calls()).get;
   await asks.getByRole("button", { name: `Start with ${await unlockOf(page)}` }).click();
   await expect(page.locator('[data-slot="chat"]')).toContainText("Done: Run the checks.");

@@ -685,7 +685,8 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
 - `init` installs an own machine after it started the laptop's daemon, so that the router knows the laptop's paths and
   the agents' home is right from the machine's first start (D-356).
 - Uninstall prints the commands for the server and runs none there: `lunafold agent logout claude` in the container
-  first, then the container's removal and its three volumes.
+  first, then the container's removal and its three volumes. So it does on a computer that joined and added one (§6.7),
+  where it names nothing else to delete.
 - Big files (data.md §6, not switched on): a laptop's data pipe is `ssh` to this host with a key that may only run
   `docker exec -i <container> lunafold runner data-pipe`. install.sh does not write that key's line yet.
 - Router view: always on (§4). `POST /v1/machine/start|stop` → `409 machine_always_on`; resize → `501 not_supported`;
@@ -1008,7 +1009,9 @@ lacks one of them, or that is no release, offers no line. This is its form:
 5. `lunafold add --code`, only while the hub has no server.
 6. The install: `KEY=VALUE` lines and the script go through ssh's stdin as in §6, with `--env-stdin --report`, and
    `--install-docker` after the agreement.
-7. It waits until the hub shows the server `ready`, as setup does (D-339), and the server says so too.
+7. It waits until the hub shows the server `ready`, as setup does (D-339), and the server says so too. Then this computer
+   reads the server's key, for the owner's environment values (values.md §3.3). It does so too for a server that another
+   computer added and where nothing else is missing. When that fails, one line says so, with the command.
 8. The sign-in of each agent that is on (`agentsOn`, contracts/ts/src/agent-profiles.ts) and that the hub does not show
    as signed in there (`signedIn`), one after the other: `lunafold agent login <agent> --on <address> --if-needed`. Then
    it waits until the hub knows of them, for at most `addSignInSeenMs`, so that its last line is true: the server can be
@@ -1095,7 +1098,7 @@ key (contracts/ts/src/agent-profiles.ts):
 |---|---|---|---|
 | `not_set_up` | no installed program, or it answers `not_set_up` | This computer is not connected to a hub yet. Run this first: | `npx lunafold init` |
 | `old_program` | the installed program does not know `add --hub` | Lunafold on this computer is an older version. Run this, then add the server again: | `npx lunafold init` |
-| `hub_too_old` | `hub_too_old`: the hub's status has no `connects` | Your hub is an older version. Run this, then add the server again: | `npx lunafold init` |
+| `hub_too_old` | `hub_too_old`: the hub's status has no `connects`, or none with `server` while it has no server and its provider is `own` or `none` | Your hub is an older version. Run this, then add the server again: | `npx lunafold init` |
 | `hub_away` | `no_hub`: the hub does not answer this computer | This computer cannot reach your hub. Check its internet, then add the server again. | |
 | `hub_refused` | the hub's own code | Your hub did not take this server: {reason}. | |
 | `server_there` | `server_there`, or the hub has another server, also one that was quicker | Your hub has a server already, {server}, and takes one for now. Remove it on your phone to add this one. | |

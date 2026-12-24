@@ -79,10 +79,9 @@ export interface AddIo {
   login(agent: string, address: string, socket: string | null): Promise<boolean>;
   /**
    * `lunafold values trust --ssh <address>`, through the connection of `socket`: this computer reads the server's key over
-   * SSH, to seal environment values for it. It never fails and says nothing: without it the owner's own yes vouches for
-   * the key.
+   * SSH, to seal environment values for it. Whether it did; without it the owner's own yes vouches for the key.
    */
-  trust(address: string, socket: string | null): Promise<void>;
+  trust(address: string, socket: string | null): Promise<boolean>;
   record: { read(): Promise<ServerRecord>; write(record: ServerRecord): Promise<void> };
   /** Setup's lock; null while another setup has it. */
   lock(): Promise<(() => Promise<void>) | null>;
@@ -180,8 +179,8 @@ export function nodeAddIo(setup: AddSetup, screen: AddScreen): AddIo {
       return (await exec.run(program, ["agent", "login", agent, "--on", address, "--if-needed"], { inherit: true, env: sharing(socket) })).code === 0;
     },
     trust: (address, socket) => exec.run(program, ["values", "trust", "--ssh", address], { timeoutMs: 2 * DEFAULTS.setupHttpTimeoutMs, env: sharing(socket) }).then(
-      () => undefined,
-      () => undefined,
+      ({ code }) => code === 0,
+      () => false,
     ),
     record: {
       async read() {

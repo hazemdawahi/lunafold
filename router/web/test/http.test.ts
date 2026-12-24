@@ -104,13 +104,15 @@ describe("errors and retries (files-api.md §3)", () => {
     expect(sleeps).toEqual([900000]);
   });
 
-  it("does not retry non-retryable errors or upload_budget_exceeded", async () => {
+  it("does not retry non-retryable errors, nor what lasts until the next day", async () => {
     const a = scripted([apiError(409, "conflict"), json(200, {})]);
     await expect(http.get("/v1/x")).rejects.toMatchObject({ code: "conflict" });
     expect(a.calls).toHaveLength(1);
-    const b = scripted([json(429, { error: { code: "upload_budget_exceeded", message: "x", retryable: true } }), json(200, {})]);
-    await expect(http.get("/v1/x")).rejects.toMatchObject({ code: "upload_budget_exceeded" });
-    expect(b.calls).toHaveLength(1);
+    for (const [status, code] of [[429, "upload_budget_exceeded"], [503, "platform_quota_exceeded"]] as const) {
+      const b = scripted([json(status, { error: { code, message: "x", retryable: true, retryAfterMs: 36_000_000 } }), json(200, {})]);
+      await expect(http.get("/v1/x")).rejects.toMatchObject({ code });
+      expect([b.calls.length, b.sleeps]).toEqual([1, []]);
+    }
   });
 
   it("does not retry non-GET calls unless asked", async () => {

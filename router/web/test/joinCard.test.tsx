@@ -6,7 +6,7 @@ import { serverClock } from "../src/lib/clock.ts";
 import { app } from "../src/state/app.ts";
 import { follow, noteMine } from "../src/state/joining.ts";
 import { joins, joinShown } from "../src/state/joins.ts";
-import { AddComputer } from "../src/ui/machines/AddComputer.tsx";
+import { AddComputer, useDoor } from "../src/ui/machines/AddComputer.tsx";
 import { JoinCard } from "../src/ui/machines/JoinCard.tsx";
 import { apiError, json } from "./helpers/fakeRouter.ts";
 import { status } from "./helpers/hub.ts";
@@ -224,11 +224,13 @@ describe("the card with the number", () => {
 
 describe("Add a computer", () => {
   const status_ = () => root.querySelector('[data-slot="join-door"] > [role="status"]')!.textContent!;
+  /** The sheet keeps the line (ConnectSheet.tsx). */
+  const Sheet = () => <AddComputer line={useDoor()} />;
 
   it("shows the line by name at once, and the one with a code after a tap", async () => {
     app.set({ status: status({ joins: [] }) });
     const name = app.get().status!.spaces[0]!.name;
-    render(<AddComputer />, root);
+    render(<Sheet />, root);
     expect(root.querySelector('[aria-label="Add a computer: command"]')!.textContent).toBe(`npx lunafold join ${name}`);
     expect(sent).toEqual([]);
     expect(status_()).toBe("No Cloudflare sign-in on that computer?");

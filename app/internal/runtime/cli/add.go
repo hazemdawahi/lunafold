@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"time"
 
 	"golang.org/x/term"
@@ -92,8 +93,10 @@ func (e *Env) addAnswer(ctx context.Context, name, address, stopped string) (any
 	if err != nil {
 		return nil, addFailure(err)
 	}
-	if st.Connects == nil {
-		return nil, &contract.AddFailureError{Code: contract.AddErrHubTooOld, Message: "this hub does not say what it can connect"}
+	// No provider runs a machine there and it has none, so a hub that knows how to take a server would take one.
+	takesNone := st.Machine.DeviceID == nil && slices.Contains([]string{"own", "none"}, st.Machine.Provider) && !slices.Contains(st.Connects, "server")
+	if st.Connects == nil || takesNone {
+		return nil, &contract.AddFailureError{Code: contract.AddErrHubTooOld, Message: "this hub does not say that it takes a server"}
 	}
 	answer := contract.AddHubAnswer{Hub: cfg.RouterURL, Connects: st.Connects}
 	for _, d := range st.Devices {

@@ -326,13 +326,25 @@ export class Values {
   keyChanged(deviceId: string): void {
     this.db.run("UPDATE value_copy SET seal_key = NULL, sealed = NULL WHERE device = ?", deviceId);
     this.db.run("DELETE FROM value_again WHERE device = ?", deviceId);
+    this.dropNames();
   }
 
-  /** values.md §3.4: its copies and the yeses that name only it. */
+  /** values.md §3.4: its copies and the yeses that name only it, and what it was the last to name. */
   deviceRemoved(deviceId: string): void {
     this.db.run("DELETE FROM value_copy WHERE device = ?", deviceId);
     this.db.run("DELETE FROM value_yes WHERE device = ?", deviceId);
     this.db.run("DELETE FROM value_again WHERE device = ?", deviceId);
+    this.dropNames();
+  }
+
+  /**
+   * values.md §3.4: the names that a removed computer sent and of which no copy is left. It never comes back to seal them. A
+   * computer that has the file sends the names of its own, since here are none.
+   */
+  private dropNames(): void {
+    this.db.run(
+      "UPDATE value_file SET names = '[]' WHERE names <> '[]' AND writer NOT IN (SELECT id FROM device WHERE json_extract(data, '$.revokedAt') IS NULL) AND NOT EXISTS (SELECT 1 FROM value_copy c WHERE c.space = value_file.space AND c.root = value_file.root AND c.name = value_file.name AND c.sealed IS NOT NULL)",
+    );
   }
 
   /**

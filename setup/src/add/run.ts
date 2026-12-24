@@ -217,7 +217,10 @@ class Add {
     const online = !this.#installed && this.#hub?.server?.state === "ready";
     if (online && this.#toSignIn().length === 0) {
       // Another computer added it, or the run that did was cut off.
-      if (this.#record.own?.deviceId !== this.#hub?.server?.deviceId) await this.#signedIn();
+      if (this.#record.own?.deviceId !== this.#hub?.server?.deviceId) {
+        await this.#readKey();
+        await this.#signedIn();
+      }
       return this.#say("full", SAYS.nothing);
     }
 
@@ -230,7 +233,7 @@ class Add {
     this.#here = "connected";
     const took = (this.#opened?.at ?? io.clock.now()) - this.#started - this.#asked;
     await this.#remember({ onlineAt: io.clock.now(), deviceId: this.#hub?.server?.deviceId });
-    await this.#or(io.trust(this.#options.address, this.#ssh.socket()));
+    await this.#readKey();
 
     const agents = this.#toSignIn();
     const left: string[] = [];
@@ -655,6 +658,13 @@ class Add {
       signIn: () => false,
       screen: (text) => this.#io.raw(text, true),
     };
+  }
+
+  /** This computer reads the server's key, for environment values (contracts/values.md §3.3). Nothing waits for it. */
+  async #readKey(): Promise<void> {
+    const { address } = this.#options;
+    if (await this.#or(this.#io.trust(address, this.#ssh.socket()))) return;
+    this.#show("note", { line: fill(SAYS.no_key, { name: this.#name }), command: `lunafold values trust --ssh ${address}` });
   }
 
   /** The hub shows the server, and its agents can work there. On a key that setup gave it there is no sign-in to note. */

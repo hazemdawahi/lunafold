@@ -38,8 +38,8 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
   that error; a request that makes progress is never given up. A missing check that is older than `blobRecheckAfterMs`
   by the wall clock once its uploads end (a device that slept in the middle of either) runs again before the commit
   (§5).
-- **A day that is used up (devices).** `platform_quota_exceeded` holds until the next UTC day (`resetAt`), so a device
-  does not send that request again within the same call. The caller gets the answer at once and tries again later
+- **A day that is used up (devices, web app).** `platform_quota_exceeded` holds until the next UTC day (`resetAt`), so
+  they do not send that request again within the same call. The caller gets the answer at once and tries again later
   (§3.3): a call that waited for the next day would hold up everything that waits for it.
 - **Pagination**: list routes take `limit` (default and max `pageMax` unless stated) and `cursor` (opaque string) and
   return `nextCursor` (null at the end). Feed-like routes use their own position fields (`since`, `beforeSeq`, `afterSeq`).
@@ -299,7 +299,8 @@ device path in tokenized form (state.md §15.1).
   `doRowsWrittenPerDay` for each started `doPieceMaxBytes`, and the router counts them with its own. Uploads (`PUT
   /v1/blobs/…`, a batch, a WebDAV `PUT`) answer `503 platform_quota_exceeded` with `resetAt` as soon as only
   `doRowsReservePercent` of the day is left: sign-in, leases, prompts and events live on the rest. When the whole day is
-  used up, on any storage, the router still starts and answers what only reads: status, listings, downloads.
+  used up, on any storage, the router still starts and answers what only reads: status, listings, downloads. Only a new
+  version that has a table to make cannot start on such a day: every route then answers this error until the next one.
 - **Requests** (D-504). The same holds for `doRequestsPerDay`, whichever of the two ends first; `quota` names it, in the
   error and in `free_plan_quota`. The router counts every call to `Control`, an incoming WebSocket message as a
   twentieth, each alarm, and every call to the objects of its own storage, which a Worker reports with its next request.
@@ -795,8 +796,9 @@ Worker answers `303` to `/#/share?error=no_service_worker` without reading the b
 "agents": [AgentAuthStatus], "claudeCodeVersion": string|null, "revokedAt": int|null, "sealKey"?: string, "hardware"?:
 Hardware, "diskFreeBytes"?: int, "addedBy"?: deviceId, "addedVia"?: "ssh"|"line" }`; `sealKey` is the public half of a
 machine's seal key (values.md §3), absent for a device that has none. `addedVia` is how a new server came in (auth.md
-§3.1), and `addedBy` the computer that let it in over SSH, also after that computer was removed. A server that came by a
-line has no computer that reaches it: its sign-in opens on its own console.
+§3.1), and `addedBy` the computer that let it in over SSH, also after that computer was removed; one that joins again is
+there with its new id (auth.md §4.7). A server that came by a line has no computer that reaches it: its sign-in opens on
+its own console.
 `os` is `darwin`, `linux` or, for a laptop, `windows` (D-420); a page shows a value it does not know as written.
 
 `hardware` and `diskFreeBytes` are what the device said of itself in its last `device.status` (stream.md §7.6, D-611).

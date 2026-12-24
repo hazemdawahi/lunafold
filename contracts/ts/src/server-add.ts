@@ -49,8 +49,7 @@ export function agreement(parts: readonly AgreementPart[], server: string | null
   };
 }
 
-/** The form of `ServerAddress` (schema files-api.json): `[user@]host`, or a name of the owner's ssh configuration. */
-export const SERVER_ADDRESS = /^[A-Za-z0-9._@:%[\]][A-Za-z0-9._@:%[\]-]{0,254}$/;
+export { SERVER_ADDRESS } from "./index.ts";
 
 /** Whether `[user@]host` is a machine in a private network or at home, which nobody bills. */
 export function isPrivateAddress(address: string): boolean {

@@ -79,8 +79,8 @@ describe("trust question", () => {
       expect(valuesText(values(6), "shop", "build-box").count).toBe("6 values");
     });
 
-    it("says that this session starts without them while their computer is away, and names what the agent could sign in with", () => {
-      const late = "is asleep or away, so this session starts without";
+    it("says that this session may start without them while their computer is away, since another one can have them too, and names what the agent could sign in with", () => {
+      const late = "is asleep or away, so this session may start without";
       expect(line(values(6, { ready: false }))).toBe(`shop gets the 6 values from its .env files. Everything that runs on build-box can read them. The computer that has them ${late} them. They come when that computer is back.`);
       expect(line(values(1, { ready: false }))).toContain(`can read it. The computer that has it ${late} it. It comes when that computer is back.`);
       expect(line(values(6, { signIns: ["OPENAI_API_KEY"] }), "codex")).toMatch(/can read them\. Codex could use OPENAI_API_KEY to sign in\.$/);

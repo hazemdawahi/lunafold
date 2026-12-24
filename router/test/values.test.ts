@@ -676,9 +676,8 @@ describe("what the owner has not decided, and what a machine waits for (§6.1)",
     await closedAt(null); // the hub itself went away, and heard of no close
     expect(await waits(), "it comes back by itself").toEqual([[true, 1, true]]);
     await ok(call("DELETE", `/v1/devices/${id}`, { token: dep.admin.token }), 204);
-    expect(await waits(), "a removed one never comes").toEqual([[true, 1, false]]);
+    expect(await waits(), "a removed one never comes: nothing is waited for").toEqual([]);
     await ok(takeBack(yes), 204);
-    expect(await waits()).toEqual([]);
   });
 
   it("asks about a project that only a yes for every project covers, until a copy is there: no computer seals on that word", async () => {
@@ -940,6 +939,33 @@ describe("a machine that goes, or comes again (§3.4, §6.4)", () => {
     for (const token of [m.token, next, m.token]) expect((await fails(call("GET", "/v1/values/mine", { token }), 401, "unauthorized")).details).toEqual({ reason: "revoked" });
     clock.t = t;
     await ok(takeBack(every), 204);
+  });
+
+  it("a removed computer takes the names of which no copy is left, and the others are told to send theirs", async () => {
+    const [m, server, renewed] = [await machine(), await machine(), await machine()];
+    const old = await ok(call("POST", "/v1/devices", { token: dep.admin.token }, { kind: "laptop", name: "Air" }), 201);
+    const alone = place("of-the-air");
+    await ok(put({ ...alone, edited: clock.t }, ["A"], [], old.token));
+    const [onServer, onRenewed] = [place("of-the-air", "api/.env"), place("of-the-air", "web/.env")];
+    await ok(put(onServer, ["B"], [copy(server, 1)], old.token));
+    await ok(put(onRenewed, ["C", "D"], [copy(renewed, 1)], old.token));
+    const names = async () => (await Promise.all([alone, onServer, onRenewed].map(fileOf))).map((f) => f.names);
+    await told(laptop);
+    await ok(call("DELETE", `/v1/devices/${old.device.deviceId}`, { token: dep.admin.token }), 204);
+    expect(await told(laptop)).toBe(1);
+    expect(await names(), "a server still has the others").toEqual([[], ["B"], ["C", "D"]]);
+    expect(await asksFor(m, alone)).toEqual([{ ...projectOf(alone), files: 2, names: 3 }]);
+    // The last copy goes with its server, or with the key that opened it.
+    await remove(server);
+    expect(await names()).toEqual([[], [], ["C", "D"]]);
+    await again(renewed, { sealKey: newKey() });
+    expect(await names()).toEqual([[], [], []]);
+    expect(await asksFor(m, alone)).toEqual([]);
+
+    // Another computer has the file, or that one joined again: its own names count, also with an older text.
+    await say({ ...alone, edited: 0 }, ["A"]);
+    expect(await fileOf(alone)).toMatchObject({ names: ["A"], by: dep.laptop.device.deviceId });
+    expect(await asksFor(m, alone)).toEqual([{ ...projectOf(alone), files: 1, names: 1 }]);
   });
 
   it("a computer is told so too, and the admin tokens it got end with it", async () => {

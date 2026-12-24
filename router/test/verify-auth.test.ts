@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { SoftAuthenticator } from "./helpers/authenticator.ts";
 import { BOOTSTRAP_TOKEN, ORIGIN, call, cookieOf, fails, ok, stepUp, type Deployment, type Web } from "./helpers/client.ts";
+import { addPasskey } from "./helpers/second-passkey.ts";
 
 const SETUP = { laptop: { name: "Test MacBook", appVersion: "0.1.0", os: "darwin", arch: "arm64" }, space: { name: "Files" }, machine: { provider: "none" } };
 const WRONG_BOOTSTRAP = "lfb_" + "x".repeat(43);
@@ -87,6 +88,24 @@ describe("settings bodies (files-api.md §1, §14)", () => {
 });
 
 describe("passkeys (auth.md §11)", () => {
+  it("ends the setup codes that it made with a passkey, and those of no other one", async () => {
+    const lost = await addPasskey(web, "Lost phone");
+    const made = async (by: Web) => (await stepUp(by), (await ok(call("POST", "/v1/setup-codes", { cookie: by.cookie }, {}), 201)).code as string);
+    const begin = (setupCode: string) => call("POST", "/v1/auth/register/options", {}, { setupCode });
+    const register = async (o: { ceremonyId: string; optionsJSON: never }) => {
+      const response = await new SoftAuthenticator(ORIGIN, env.LUNAFOLD_RP_ID).register(o.optionsJSON);
+      return call("POST", "/v1/auth/register/verify", {}, { ceremonyId: o.ceremonyId, response, name: "New phone" });
+    };
+    const [his, begun, mine] = [await made(lost), await made(lost), await made(web)];
+    const [open, next] = [await ok(begin(begun)), await ok(begin(mine))];
+    await ok(call("DELETE", `/v1/passkeys/${lost.passkeyId}`, { cookie: web.cookie }), 204);
+    await fails(begin(his), 401, "code_invalid");
+    await fails(register(open), 401, "code_invalid");
+    // The owner made this one for his next phone before he deleted the lost one.
+    const { passkey } = await ok(register(next), 201);
+    await ok(call("DELETE", `/v1/passkeys/${passkey.passkeyId}`, { cookie: web.cookie }), 204);
+  });
+
   it("deletes the last passkey only with force=1 and ends its web sessions", async () => {
     await stepUp(web);
     const list = await ok(call("GET", "/v1/passkeys", { cookie: web.cookie }));

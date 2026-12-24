@@ -3,7 +3,7 @@
 // install.sh with only `--image` (SEC-12/S-3): the host keeps its machine.env.
 import { join } from "node:path";
 import { type Ctx, persist, routerUrl } from "../context.ts";
-import { DEFAULTS, type MachineStatus } from "../contract.ts";
+import { DEFAULTS, type Device, type MachineStatus } from "../contract.ts";
 import { SetupError } from "../errors.ts";
 import { devInstallInstructions, type Installer, oneLiner, sshInstallStream } from "../lib/remote-script.ts";
 import { sha256Hex } from "../lib/tokens.ts";
@@ -49,6 +49,21 @@ async function printForHost(ctx: Ctx, inst: Installer, args: { image: string; ro
   const { io, opts, pkg } = ctx;
   const a = { ...args, sha256: inst.sha256 };
   io.out.block(opts.dev !== undefined ? devInstallInstructions(installShPath(ctx), a) : oneLiner({ ...a, version: pkg.version }));
+}
+
+/**
+ * Whether the owner removed the server of this computer's record from the hub, where another one may have its place now.
+ * Then nothing is installed on it, and the record forgets it (auth.md §6). Only `npx lunafold add` knows a server's id.
+ */
+export function serverRemoved({ io, state }: Ctx, devices: Device[]): boolean {
+  const own = state.machine?.provider === "own" ? state.own : undefined;
+  if (own?.host === undefined || own.deviceId === undefined) return false;
+  if (devices.some((d) => d.deviceId === own.deviceId && d.revokedAt === null)) return false;
+  io.out.info(`${serverName(own.host)} is not in your hub any more, so nothing was installed there.`);
+  state.machine = { provider: "none", name: "No machine" };
+  delete state.own;
+  delete state.credential;
+  return true;
 }
 
 export async function ownMachine(ctx: Ctx): Promise<void> {

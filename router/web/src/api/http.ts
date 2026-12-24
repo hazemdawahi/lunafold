@@ -90,7 +90,7 @@ export async function send(method: string, path: string, opts: RequestOptions = 
     const err = await errorFromResponse(res);
     // Only a missing or expired session signs out; `401 code_invalid` is a wrong setup or user code.
     if (err.status === 401 && err.code === "unauthorized" && unauthorizedHandler) unauthorizedHandler();
-    if (!err.retryable || err.code === "upload_budget_exceeded") throw err;
+    if (!err.retryable || err.code === "upload_budget_exceeded" || err.code === "platform_quota_exceeded") throw err;
     lastError = err;
   }
   throw lastError ?? networkError(null);

@@ -276,6 +276,8 @@ const typing = () => [...typedIn].some((el) => el.isConnected && (el.value ?? el
 function ringPath(): string | null {
   const { parts } = parseHash(location.hash);
   if (parts.length === 0) return HOME;
+  // A new server asks in the sheet of Machines, whose address has it. No ring names another page there.
+  if (parts[0] === "machines") return `/${location.hash}`;
   return parts[0] === "s" && parts[1] ? `${HOME}s/${encodeURIComponent(parts[1])}` : null;
 }
 

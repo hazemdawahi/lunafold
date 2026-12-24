@@ -12,7 +12,9 @@ import type { Control } from "../src/control/control.ts";
 import { setClock } from "../src/lib/clock.ts";
 import { base64url, randomBytes, sha256Hex } from "../src/lib/crypto.ts";
 import { bootstrap, call, device, fails, ok, registers, runOn, stepUp, webLogin, type Deployment, type Json, type Peer, type Web, type Who } from "./helpers/client.ts";
+import { joinComputer, NewComputer, openDoor, sayYes } from "./helpers/join.ts";
 import { asRelease, HUB, setVars } from "./helpers/release-hub.ts";
+import { addPasskey } from "./helpers/second-passkey.ts";
 
 const HOUR = DEFAULTS.enrollmentCodeTtlMs;
 const QUIET = DEFAULTS.addQuietMs;
@@ -390,6 +392,56 @@ describe("what ends an add", () => {
     await fails(enroll(his.code, newClaim()), 401, "code_invalid");
   });
 
+  it.each(["its computer is removed", "the owner takes the add away"])("a server that never said hello loses its place also when %s before", async (how) => {
+    const mini = await ok(call("POST", "/v1/devices", admin, { kind: "laptop", name: "Mac mini" }), 201);
+    const made = await ok(code({ token: mini.token }, ssh("lab")), 201);
+    const lab = await ok(enroll(made.code, newClaim()), 201);
+    if (how === "its computer is removed") await ok(remove(mini.device.deviceId), 204);
+    else await ok(call("DELETE", `/v1/adds/${made.addId}`, page), 204);
+    const until = clock.t + QUIET;
+    clock.t = until - 1;
+    await withApp((app) => app.alarm());
+    expect([await works(lab.token), await withApp((app) => app.adds.nextChangeAt(clock.t))]).toEqual([true, until]);
+    clock.t = until;
+    await withApp((app) => app.alarm());
+    expect([await works(lab.token), await servers()]).toEqual([false, []]);
+    await call("DELETE", `/v1/devices/${mini.device.deviceId}`, admin);
+  });
+
+  it("an admin's code ends with its computer, and a copy's code with the server that it copied", async () => {
+    const mini = await ok(call("POST", "/v1/devices", admin, { kind: "laptop", name: "Mac mini" }), 201);
+    const { token } = await withApp((app) => app.auth.issueAdminToken(mini.device.deviceId, clock.t));
+    const [his, mine] = [await ok(code({ token }, OLD), 201), await ok(code(admin, OLD), 201)];
+    await ok(remove(mini.device.deviceId), 204);
+    await fails(enroll(his.code), 401, "code_invalid");
+    const { device: box } = await ok(enroll(mine.code), 201);
+    const copy = await withApp(async (app) => {
+      const { mintEnrollmentCode } = await import("../src/control/routes-auth.ts");
+      return mintEnrollmentCode(app, "box", clock.t, { copyOf: box.deviceId, instanceId: "COPY".padEnd(26, "0") }).enrollmentCode;
+    });
+    await ok(remove(box.deviceId), 204);
+    await fails(enroll(copy, newClaim()), 401, "code_invalid");
+    expect(await servers()).toEqual([]);
+  });
+
+  it("a yes ends with the passkey that gave it, and not once its server has a device", async () => {
+    const lines: [string, boolean, number][] = [["the lost phone", false, 401], ["the lost phone", true, 201], ["the owner's other one", false, 201]];
+    for (const [by, came, answers] of lines) {
+      const lost = await addPasskey(web, "Lost phone");
+      await stepUp(lost);
+      const line = await ok(code({ cookie: lost.cookie }, LINE), 201);
+      const claim = newClaim();
+      await ok(enroll(line.code, claim), 202);
+      await stepUp(web);
+      await ok(answer(line.addId, true, by === "the lost phone" ? { cookie: lost.cookie } : page), 204);
+      if (came) await ok(enroll(line.code, claim), 201);
+      await ok(call("DELETE", `/v1/passkeys/${lost.passkeyId}`, page), 204);
+      expect((await enroll(line.code, claim)).status, by).toBe(answers);
+      expect([(await servers()).length, ((await status()).adds ?? []).length]).toEqual(answers === 201 ? [1, 1] : [0, 0]);
+      for (const d of await servers()) await ok(remove(d.deviceId, page), 204);
+    }
+  });
+
   it("a yes in the last moment of the hour counts for addQuietMs, and one after it is too late", async () => {
     for (const late of [0, 1]) {
       await stepUp(web);
@@ -432,6 +484,32 @@ describe("what ends an add", () => {
     const res = await call("POST", "/v1/auth/login/verify", {}, { ceremonyId: o.ceremonyId, response: await web.auth.assert(o.optionsJSON) });
     return { cookie: res.headers.get("set-cookie")!.split(";")[0]!, auth: web.auth };
   }
+});
+
+describe("the computer that added it", () => {
+  it("is the same one after it joined again, also when it was removed in between (auth.md §4.7)", async () => {
+    const first = await joinComputer(web);
+    const made = await ok(code({ token: first.token }, ssh("lab")), 201);
+    const server = (await ok(enroll(made.code, newClaim()), 201)).device;
+    const addedBy = async () => (await servers()).find((d) => d.deviceId === server.deviceId)!.addedBy;
+    expect(await addedBy()).toBe(first.device.deviceId);
+    /** It asks again, with the key that it has from before. */
+    const back = async (oldToken: string): Promise<{ device: Json; token: string }> => {
+      const mac = await new NewComputer().asks({ door: await openDoor(web) });
+      await sayYes(web, mac.id, mac.number);
+      return ok(mac.come(mac.claim, oldToken), 201);
+    };
+    const second = await back(first.token);
+    expect(second.device.deviceId).not.toBe(first.device.deviceId);
+    expect(await addedBy()).toBe(second.device.deviceId);
+    await ok(remove(second.device.deviceId), 204);
+    const third = await back(second.token);
+    expect(await addedBy()).toBe(third.device.deviceId);
+    // One without such a key is another computer.
+    const other = await joinComputer(web, "PC");
+    expect(await addedBy()).toBe(third.device.deviceId);
+    for (const d of [server, third.device, other.device]) await ok(remove(d.deviceId), 204);
+  });
 });
 
 describe("an older or a failing hub", () => {

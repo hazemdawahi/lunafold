@@ -72,8 +72,10 @@ events and states that every agent has (stream.md §7, §8). Each ring has a key
      session or offline. A phone that was put away looks the same as one that went dark by itself, so a page that
      nobody touched proves nothing.
    - A ring without one session of its own (several sessions, a session request) is held back by a page that shows no
-     session, and is never seen there. So is the ring of a new server. The ring of a computer that asks is on no page
-     but its own, which closes it.
+     session, and is never seen there.
+   - No page holds a ring of the kind `device` back: somebody waits at that computer or server, and a phone that was put
+     away after the line was read looks like one in use. An approval's own page closes its ring. A new computer's card,
+     which lies over every page, and a new server's question close theirs with the answer.
    - A terminal that was closed after a reply ended or failed counts as used.
    - What stops the agent waits, too, while the machine that asks has no connection: an answer given there comes with
      the next one. It rings `notifyDelayMs` after that one began, or goes with the lease when none comes. A connection
@@ -134,7 +136,7 @@ near a phone reads its lock screen.
 |---|---|
 | `title` | `<project> on <machine>`; `<machine>` when several sessions fell asleep, or several projects wait for one cause; for `device` the name of the computer or the server; for a test `Lunafold`. The project is the session's (state.md §17.4), by its name; a worktree of Claude Code (in `.claude/worktrees`) goes by its repository, or by the folder above. A session in no project but the linked folder goes by the last part of the folder it was started in, or by the space's name at its root |
 | `body` | one of the sentences below |
-| `navigate` | `LUNAFOLD_ORIGIN` with `/#/s/<sessionId>`; `/#/` for a request or several sessions; `/approve#atr_…` for a computer that asks; `/#/machines?connect=1` for a server that asks: the page with its word and the question |
+| `navigate` | `LUNAFOLD_ORIGIN` with `/#/s/<sessionId>`; `/#/` for a request or several sessions, and for a new computer, whose card lies over every page; `/approve#atr_…` for a computer that asks for an approval; `/#/machines?connect=1` for a server that asks: the page with its word and the question |
 | `tag` | the first 32 characters of base64url(SHA-256(the session's id, or the ring's key without one)): a newer ring of a session takes the place of the older one, where the system does that |
 
 Names are cut at `pushNameMaxChars`, without control, bidi and zero-width characters. `<Agent>` is the

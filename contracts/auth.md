@@ -97,12 +97,17 @@ each to `POST /v1/enroll`:
 
 | Code | Who may make it | What it may touch | When it ends |
 |---|---|---|---|
-| an admin's (`POST /v1/enrollment-codes` without `for`; bootstrap with `own`) | an admin token | the server that is there, of which it ends the token, or the first one while there is none | its first use; its hour |
-| of a copied server (`device.copied`) | the router itself, for the copy of a server that is connected | only a new device beside the first one | its first use; its hour; the next code for the same process |
+| an admin's (`POST /v1/enrollment-codes` without `for`; bootstrap with `own`) | an admin token | the server that is there, of which it ends the token, or the first one while there is none | its first use; its hour; the removal of its computer |
+| of a copied server (`device.copied`) | the router itself, for the copy of a server that is connected | only a new device beside the first one | its first use; its hour; the next code for the same process; the removal of the server that was copied |
 | for a new server (`for: "new"`, §3.1) | a computer; the web app, after a step-up | only a new device, and only while the router has no server | the first `hello` of a server; its hour; a no; a newer one in its place; the removal of its computer; a recovery |
 
 An admin's code that gives a server a new token also ends the add that this server came with (§3.1), so the one that had
 it before cannot ask its token back.
+
+**A code goes with who made it** (D-940). The router keeps with a setup code the passkey whose web session made it, and
+with an admin's code the computer that the token was issued to. Deleting that passkey or removing that computer ends the
+code in the same transaction, and nobody registers or enrolls with it any more. A code of another passkey stays: the
+owner may have made it for his next phone before he deletes the lost one.
 
 ### 3.1 A code for a new server
 
@@ -145,7 +150,8 @@ a page with `403`.
   the first request spends the code, as in §3.
 - **Waiting for the owner.** The first claim of a line gets `202 EnrollWaitingResponse` with the word, and asks again every
   `retryAfterMs`, also after a restart. No device and no token exist before the yes: they are made when that claim asks
-  next. A yes that came while the code lived counts for `addQuietMs`, also past the end of the code. After a no, or when
+  next. A yes that came while the code lived counts for `addQuietMs`, also past the end of the code, but no longer than
+  the passkey that gave it: deleting that one ends the add, until the server has its device (D-940). After a no, or when
   the code has ended, the answer is `401 code_invalid`, and the runner asks nothing more until it is started with another
   code. To the claim that has the code this `401` is no wrong code and counts for no limit, so it comes however many
   others guess from the same address. A line used without a claim gets `401 code_invalid` and stays unspent: a runner
@@ -171,8 +177,8 @@ a page with `403`.
 | `stopped` | the code has ended; or a server used it and nothing came from it for `addQuietMs`; or the computer that adds the server said that its command ended and nothing is at work there (`POST /v1/adds/{id}/stopped`). A later request of the server takes that back while its code lives |
 
 An add leaves the list with the first `hello` of a server, with a no, when a newer one takes its place, when the owner
-takes it away (which ends its code too), and after `addListedMs`. The router wakes itself once for the change to
-`stopped`, and once when a server that never said `hello` loses its place.
+takes it away (which ends its code too), with the passkey of its yes as above, and after `addListedMs`. The router wakes
+itself once for the change to `stopped`, and once when a server that never said `hello` loses its place.
 
 The web app shows the list beside the machines (D-632). One that `asks` opens the question, and its ring leads there too
 (push.md §5). One that `stopped` has **Try again**: for a `line` a new line, after a step-up; for `ssh` the command with
@@ -432,7 +438,8 @@ contracts/ts/src/join.ts; `JoinStatement` in Go):
   joined and said no `hello` for `joinRequestTtlMs`, or has no token any more because of a recovery (§6).
 - **A computer that was here before** is a new device, and never the one that it was. The token of a removed device goes
   on answering `revoked`. A computer that still holds one from before sends its SHA-256 with the claim
-  (`oldTokenSha256`): the router removes the device that it was in the same step.
+  (`oldTokenSha256`): the router removes the device that it was in the same step, and the servers that this one added
+  name the new device from then on (`Device.addedBy`, §3.1).
 - **The place** is where the space lies on the laptop that made the deployment, below its home folder (`PathProfile`,
   stream.md §7.7), or null when it is not in there. No other path of that computer is told, only its name
   and the day the deployment was made (`madeOn`, `madeAt`).
@@ -495,13 +502,19 @@ lunafold init` on the computer that made the deployment updates it.
   (push.md §6) and every yes for environment values (values.md §5.3), mints a new admin token (in memory) and a new
   laptop token, and returns them. Setup re-tokens the machine: Fly: `GET /v1/devices`, the unrevoked `machine` device, `POST /v1/devices/{id}/rotate-token` with the admin token, the result as the Fly secret
   `LUNAFOLD_MACHINE_TOKEN` (`POST /v1/devices {kind: "machine"}` only when no machine device exists; while one exists
-  it answers `409 already_exists`); own machine: a new enrollment code and one-liner. The router marks this admin
+  it answers `409 already_exists`); own machine: a new enrollment code and one-liner, but only for a server that the
+  router still has: when setup knows the device id of the server that it would install on, and `GET /v1/devices` has no
+  unrevoked one with it, it makes no code, installs nothing there and forgets that server (D-940). The owner removed it,
+  and the code would give it the identity of the one that he has now. A server that he names in that run
+  (`--own-host`, `--own-one-liner`) has no such id, and is his word. The router marks this admin
   token as a recovery token: until it expires it may also `DELETE /v1/passkeys/{id}` (`force=1` for the last one).
   With no passkey left the admin token may mint a setup code (§4.2), and setup shows it. With a Fly server it prints how to revoke Fly tokens (`fly tokens list`, `fly tokens revoke <id>`,
   research fly.md). Spaces, history and sessions stay; what somebody read or ran before is not undone. The owner's yes
   ends as if he took it back (§4.5), and every device that gets its new token or code trusts the passkeys afresh. The other computers have no token
   any more: each one joins again (§4.7), and setup tells such a computer from one that is in by the answer of `lunafold
-  first-look --hub` (architecture.md §4.2).
+  first-look --hub` (architecture.md §4.2). The computer that runs the recovery gets the first one's device. When it had
+  joined before, nobody is its own old device any more: the router removes the other computer that has the name which
+  this one sends (D-940).
 - **What `--recover` takes along** (D-643): it sends `passkeys: "delete"` and asks nothing. In the recovery's own
   transaction every passkey goes, every lease ends (modes.md §5.5) and nothing that waits runs any more: requests for a
   session, queued prompts, a cut reply that would go on, a picked mode, and the folders' trust records (agents.md §3.9).
@@ -615,7 +628,7 @@ lunafold init` on the computer that made the deployment updates it.
 | Admin token | `POST /v1/admin/rotate-token` (SHOULD; same expiry) | expiry (`adminTokenTtlMs`), revoking its laptop device, recovery (§6) | immediate |
 | Web session | idle and absolute expiry (§5) | logout, `DELETE /v1/web-sessions/{id}` (step-up for other sessions), passkey deletion | immediate |
 | Door and proof of a new computer (§4.7) | a newer one | used once, `joinDoorTtlMs`; a door also after `joinDoorMaxTries` wrong codes; recovery (§6) | immediate |
-| Passkey | — | `DELETE /v1/passkeys/{id}` (step-up, or a recovery admin token, §6; last one needs `force=1`), a recovery with `passkeys: "delete"` (§6) | its web sessions revoked; it can give no new yes; the owner's yes it gave stands, but not when a recovery deletes the passkey (§4.5); its yeses for environment values go with it (values.md §5.3) |
+| Passkey | — | `DELETE /v1/passkeys/{id}` (step-up, or a recovery admin token, §6; last one needs `force=1`), a recovery with `passkeys: "delete"` (§6) | its web sessions revoked; its open setup codes end, and so does its yes to a line whose server has no device yet (§3); it can give no new yes; the owner's yes it gave stands, but not when a recovery deletes the passkey (§4.5); its yeses for environment values go with it (values.md §5.3) |
 | The owner's yes (§4.5) | giving it again | `DELETE /v1/owner-yes` (no step-up), recovery (§6) | at once on every connected device, on the others at their next `welcome` |
 | App password | create a new one | `DELETE /v1/app-passwords/{id}` (its locks, lock-null and seen records go too); exposure over `http:` (§7) | immediate |
 | Agent API key (DESIGN §16.12) | `lunafold agent auth set` on the laptop writes the provider secret directly (Fly API with a short-lived token the owner pastes or the CLI mints with `fly tokens create deploy -a <app> --expiry 1h`, never stored; or SSH to the own machine's env file) and updates the machine with `min_secrets_version` at a safe point | same, and the owner deletes the old key in Anthropic's Console | never passes through the router or storage; the phone cannot change it |

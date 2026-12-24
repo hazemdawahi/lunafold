@@ -39,7 +39,10 @@ export async function machineChoice(ctx: Ctx): Promise<void> {
   const provider: MachineChoice = wanted ?? before ?? "none";
   // A server that was added has a name of its own.
   if (before !== provider) state.machine = { provider, name: provider === "none" ? "No machine" : machineName(provider) };
-  if (provider === "own" && state.done.machineSecrets === undefined) {
+  // A recovery installs an own server again.
+  if (provider === "own" && (opts.recover || state.done.machineSecrets === undefined)) {
+    // One that the owner names is his word, whatever the hub has of the one before (auth.md §6).
+    if (opts.ownHost !== undefined || opts.ownOneLiner) delete state.own?.deviceId;
     const mode =
       opts.ownOneLiner ? "oneliner" : opts.ownHost !== undefined ? "ssh" : state.own?.mode ??
       // A server that this computer never saw: its owner knows where it is, and pastes the line there.

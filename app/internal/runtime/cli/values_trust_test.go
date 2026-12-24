@@ -15,18 +15,28 @@ import (
 )
 
 // Stand-ins for docker and sudo on a server. docker keeps its command line; with NO_DOCKER in its environment only sudo may
-// use it. The runner in the container answers as `lunafold runner seal-key` does: SEAL_KEY, or it SAYS why it ENDS, as an
-// older one does.
+// use it, and with CONTEXT only its own socket leads to this server. The runner in the container answers as `lunafold runner
+// seal-key` does: SEAL_KEY, or it SAYS why it ENDS, as an older one does. With PASSWORD sudo asks for it.
 const (
 	dockerOfAServer = `#!/bin/sh
 echo "$*" >> "$HOME/docker-calls"
+[ "$1" = context ] && { echo "${CONTEXT:-unix:///var/run/docker.sock}"; exit 0; }
 [ -z "$NO_DOCKER" ] || [ -n "$BY_SUDO" ] || { echo "permission denied while trying to connect to the Docker daemon socket" >&2; exit 1; }
-[ "$1" = info ] && exit 0
+[ -z "$CONTEXT" ] || [ "$1 $2" = "-H unix:///var/run/docker.sock" ] || { echo "Error: No such container: lunafold-machine" >&2; exit 1; }
+case "$*" in *info) exit 0 ;; esac
 [ -n "$SEAL_KEY" ] || { echo "lunafold: ${SAYS:-unexpected arguments}" >&2; exit "${ENDS:-2}"; }
 echo "$SEAL_KEY"
 `
 	sudoOfAServer = `#!/bin/sh
-[ "$1" = -n ] && shift || { echo "sudo would ask for a password" >&2; exit 1; }
+if [ -n "$PASSWORD" ]; then
+  [ "$1" != -n ] || { echo "sudo: a password is required" >&2; exit 1; }
+  printf '[sudo] password for sam: '
+  read -r typed
+  echo
+  [ "$typed" = "$PASSWORD" ] || { echo "sudo: 1 incorrect password attempt"; exit 1; }
+else
+  [ "$1" = -n ] && shift || { echo "sudo would ask for a password" >&2; exit 1; }
+fi
 BY_SUDO=1 exec "$@"
 `
 )
@@ -43,7 +53,7 @@ func aServer(t *testing.T, r *rig, login string, env ...string) (home string, ca
 	r.runInput = func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, name string, args ...string) error {
 		*calls = append(*calls, strings.Join(append([]string{name}, args...), " "))
 		_, _ = io.WriteString(stdout, login)
-		cmd := exec.CommandContext(ctx, "sh", "-s")
+		cmd := exec.CommandContext(ctx, "sh", "-c", args[len(args)-1])
 		cmd.Env = append([]string{"PATH=" + home + ":/usr/bin:/bin", "HOME=" + home}, env...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 		return cmd.Run()
@@ -72,6 +82,8 @@ func TestValuesTrust(t *testing.T) {
 		"as it should be":                {server: []string{"SEAL_KEY=" + key}, exec: "lunafold-machine"},
 		"a login that talks":             {login: "Welcome to Ubuntu\n" + key + "x\n", server: []string{"SEAL_KEY=" + key}, exec: "lunafold-machine"},
 		"a user who needs sudo":          {server: []string{"SEAL_KEY=" + key, "NO_DOCKER=1"}, exec: "lunafold-machine"},
+		"docker leads elsewhere":         {server: []string{"SEAL_KEY=" + key, "CONTEXT=ssh://me@other"}, exec: "lunafold-machine"},
+		"sudo wants a password":          {server: []string{"SEAL_KEY=" + key, "NO_DOCKER=1", "PASSWORD=open"}, says: "asks for a password"},
 		"another name of the container":  {args: []string{"--name", "gpu_box-1.2"}, server: []string{"SEAL_KEY=" + key}, exec: "gpu_box-1.2"},
 		"a key that no machine here has": {server: []string{"SEAL_KEY=" + another}, exec: "lunafold-machine", says: "no machine with this server's key"},
 		"an answer that is no key":       {server: []string{"SEAL_KEY=hello"}, exec: "lunafold-machine", says: "did not say which key"},
@@ -91,7 +103,7 @@ func TestValuesTrust(t *testing.T) {
 			if want := strings.Join(sshArgv("-T", "sam@box.example", "sh -s"), " "); len(*calls) != 1 || (*calls)[0] != want {
 				t.Fatalf("ran %q", *calls)
 			}
-			if asked, _ := os.ReadFile(filepath.Join(home, "docker-calls")); !strings.HasSuffix(string(asked), "exec "+tc.exec+" lunafold runner seal-key\n") {
+			if asked, _ := os.ReadFile(filepath.Join(home, "docker-calls")); tc.exec != "" && !strings.HasSuffix(string(asked), "exec "+tc.exec+" lunafold runner seal-key\n") {
 				t.Errorf("docker ran %q", asked)
 			}
 			pins, err := os.ReadFile(filepath.Join(r.home, ".lunafold", "seal-keys.json"))
@@ -105,6 +117,38 @@ func TestValuesTrust(t *testing.T) {
 				t.Fatalf("exit %d, %q %q, pins %s", code, out, errOut, pins)
 			}
 		})
+	}
+}
+
+// Where sudo asks for a password there, it asks on the owner's terminal: `npx lunafold add` takes such a server too
+// (machine.md §6.7), and doctor names this command for it.
+func TestValuesTrustAsksForThePassword(t *testing.T) {
+	_, key, err := contract.NewSealKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, typed := range []string{"open", "wrong"} {
+		r := newRig(t, true)
+		machine := contract.Device{DeviceID: "dev_box", Kind: contract.DeviceMachine, Name: "gpu-box", Agents: []contract.AgentAuthStatus{}, SealKey: key}
+		r.router.Handle("GET /v1/devices", func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(contract.DevicesResponse{Devices: []contract.Device{machine}})
+		})
+		_, calls := aServer(t, r, "", "SEAL_KEY="+key, "NO_DOCKER=1", "PASSWORD=open", "CONTEXT=ssh://me@other")
+		e, out, errOut := r.env(typed+"\n", "values", "trust", "--ssh", "sam@box.example")
+		e.Interactive = true
+		code := Run(t.Context(), e)
+
+		want := strings.Join(sshArgv("-tt", "sam@box.example", "sudo docker -H unix:///var/run/docker.sock exec lunafold-machine lunafold runner seal-key"), " ")
+		if len(*calls) != 2 || (*calls)[1] != want {
+			t.Fatalf("ran %q, want %q", *calls, want)
+		}
+		if !strings.Contains(out.String(), "[sudo] password for sam: ") {
+			t.Errorf("the question does not show: %q", out)
+		}
+		pins, _ := os.ReadFile(filepath.Join(r.home, ".lunafold", "seal-keys.json"))
+		if good := typed == "open"; (code == 0) != good || strings.Contains(string(pins), key) != good || strings.Contains(out.String(), "knows its key now") != good {
+			t.Errorf("typed %s: exit %d, %q %q, pins %s", typed, code, out, errOut, pins)
+		}
 	}
 }
 

@@ -177,6 +177,34 @@ it("gives a connected server an API key, and takes one that it has already as do
   }
 });
 
+describe("the server's key for the .env values", () => {
+  const LINES = ["This computer could not read the key of build-box, which it seals your .env values for. To try again:", "lunafold values trust --ssh sam@build-box"];
+
+  it("is read by each computer once, also where another one added the server and nothing is missing", async () => {
+    const w = world(ways[0] as Way);
+    expect(await w.add(), w.drawn(80)).toBe(0);
+    expect(w.text()).not.toContain("could not read the key");
+    // A computer that joined has no record of the server.
+    for (const [record, reads] of [[w.record, 0], [{ done: {} }, 1], [null, 0]] as const) {
+      if (record !== null) w.record = record;
+      w.trusted.length = 0;
+      expect(await w.add()).toBe(0);
+      expect(w.lines().at(-1)).toContain("build-box is connected, and nothing is missing.");
+      expect(w.trusted.length).toBe(reads);
+    }
+  });
+
+  it("stops no add where this computer cannot read it, and the command stands there", async () => {
+    const w = world(ways[0] as Way);
+    w.trusts = false;
+    expect(await w.add(), w.drawn(80)).toBe(0);
+    const at = w.lines().indexOf(LINES[0]!);
+    expect(w.lines().slice(at, at + 2)).toEqual(LINES);
+    expect(w.logins).toEqual(["claude sam@build-box"]);
+    expect(w.record.own?.signIn).toBe("confirmed");
+  });
+});
+
 describe("the server that the hub shows", () => {
   const other = { deviceId: "dev_9", name: "build-box", state: "ready" as const };
 
