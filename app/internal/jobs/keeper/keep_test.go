@@ -401,8 +401,13 @@ func TestNoFolderForAShortCommand(t *testing.T) {
 		w.empty()
 	}
 	// What a command leaves behind is nothing that its reader has passed on.
-	s := w.start("(sleep 0.5; echo late) & echo first")
+	w = newWorld(t, jobTest+"MIN_MS=300")
+	s := w.start("(until [ -e go ]; do sleep 0.02; done; echo late) & echo first")
 	s.code()
+	eventually(t, "a job that goes on without its command", func() bool { l, ok := s.job(); return ok && l.Main != nil && l.Main.Behind })
+	if err := os.WriteFile(filepath.Join(w.work, "go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if l := s.end(); w.read(l.JobID) != "first\nlate\n" {
 		t.Errorf("%+v", l)
 	}

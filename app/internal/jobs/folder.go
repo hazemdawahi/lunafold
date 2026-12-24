@@ -350,9 +350,11 @@ func (f *Folder) Look() (contract.Job, error) {
 	if err != nil {
 		return l, f.gone(err)
 	}
+	// The reader before the command's own end: a keeper writes that before its reader hears of it and goes, so a job without
+	// both goes on without a reader.
+	l.Followed = f.followed()
 	l.Main = read[contract.JobMain](f, mainName)
 	l.StopAsked = f.StopAsked()
-	l.Followed = f.followed()
 	l.WorkedAt = l.StartedAt
 	if st, err := f.stat(workedName); err == nil {
 		l.WorkedAt = max(l.StartedAt, st.ModTime().UnixMilli())

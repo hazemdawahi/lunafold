@@ -56,15 +56,26 @@ type pickAgents struct {
 	elsewhere map[string]string      // asked for the first, the agent goes to the second
 	deaf      string                 // a mode whose session/set_mode is never answered
 	hold      map[string]chan string // a method that waits until its channel is closed (holdBack)
+	holding   string                 // the method of the call that waits for it
 }
 
 // holdBack makes the agents wait with method until the channel is closed.
 func (p *pickAgents) holdBack(method string) chan string {
 	hold := make(chan string)
 	p.mu.Lock()
-	p.hold = map[string]chan string{method: hold}
+	p.hold, p.holding = map[string]chan string{method: hold}, ""
 	p.mu.Unlock()
 	return hold
+}
+
+// waitHeld waits until an agent has got the call that is held back.
+func (h *harness) waitHeld(p *pickAgents, method string) {
+	h.t.Helper()
+	h.waitFor(method+" that is held", func([]contract.Message) bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return p.holding == method
+	})
 }
 
 type pickAgent struct {
@@ -151,6 +162,9 @@ func (a *pickAgent) run(proc *fakes.Process) {
 		}
 		a.all.mu.Lock()
 		hold := a.all.hold[m.Method]
+		if hold != nil {
+			a.all.holding = m.Method
+		}
 		a.all.mu.Unlock()
 		if hold != nil {
 			<-hold
@@ -777,8 +791,7 @@ func TestWhatComesDuringACrashRestartKeepsTheReply(t *testing.T) {
 		h.mustPrompt(sidA, 2, "prm_1", "wait")
 		hold := p.holdBack("session/resume")
 		h.proc(0).Exit(contract.NewError(contract.CodeAgentCrashed, "exit status 1"))
-		h.waitFor("the new agent", func([]contract.Message) bool { return h.spawns() == 2 })
-		settle() // it was opened for no pick, and its session/resume waits
+		h.waitHeld(p, "session/resume") // of the new agent, which was opened for no pick
 		if revoke {
 			h.mustAck(&contract.LeaseRevokeMsg{SessionID: sidA, Epoch: 2, Reason: contract.RevokeOwner, When: "turn_end"})
 			settle()
@@ -1004,8 +1017,7 @@ func TestTheYesEndsDuringAStart(t *testing.T) {
 		hold := p.holdBack(held)
 		cont := contract.Continuation{Needed: true, Reason: contract.ContinuationSleep, TurnState: contract.TurnMidTurn}
 		h.grant(sidA, 2, picked(bypassMode), withContinuation(cont))
-		h.waitFor("the agent", func([]contract.Message) bool { return h.spawns() == 1 })
-		settle()
+		h.waitHeld(p, held)
 		y.end()
 		h.e.EndYes()
 		close(hold)
@@ -1023,8 +1035,7 @@ func TestTheYesEndsDuringAStart(t *testing.T) {
 	h, y, p := newPickHarness(t, contract.OwnerYesModes)
 	hold := p.holdBack("session/set_mode")
 	h.mustAck(h.createMsg("req_1", bypassMode, "hello"))
-	h.waitFor("the agent", func([]contract.Message) bool { return slices.Contains(p.got(), "0:new "+bypassMode) })
-	settle()
+	h.waitHeld(p, "session/set_mode")
 	y.end()
 	h.e.EndYes()
 	close(hold)
