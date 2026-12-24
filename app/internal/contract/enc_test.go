@@ -86,6 +86,8 @@ func TestPathRules(t *testing.T) {
 		{".env", true, false}, {"app/.env.local", true, false}, {".env.example", false, false},
 		{"sub/.aws/config", true, false}, {"x/.git/hooks/pre-commit", true, true}, {"notes/task-sk.md", false, false},
 		{".git/config", false, true}, {"lib/.git/objects/ab/cdef", false, false}, {".git/HEAD", false, false},
+		{".git/COMMIT_EDITMSG", false, false}, {"app/.git/MERGE_MSG", false, false}, {".git/CHERRY_PICK_HEAD", false, false},
+		{".git/info/attributes", false, true}, {".git/rebase-merge/git-rebase-todo", false, true},
 		{".claude/settings.json", false, true}, {".claude/memory/notes.md", false, true},
 		{"pkg/.claude/agents/x/memory/m.md", false, true}, {".claude/skills/memory/SKILL.md", false, true},
 		{".claude/agent-memory/reviewer/MEMORY.md", false, false}, {".mcp.json", false, true},

@@ -6010,3 +6010,27 @@ Inputs: the review of the three pieces after they were put together, with a run 
   Source: auth.md §3, §3.1, §6, §11; values.md §3.3, §4.4; machine.md §6.7; router/src/control/routes-auth.ts
   `endCodesOf`, `recoverDeployment`, adds.ts `passkeyGone`; setup/src/steps/own-machine.ts `serverRemoved`;
   app/internal/runtime/values/computer.go `sendFile`; app/internal/runtime/cli/values_trust.go.
+
+## 98. What a real server taught (2026-12-24)
+
+Inputs: a rented server with 2 GB of memory, added over the internet, with a restart and two power cuts in its work.
+
+- **D-941 What git only writes down asks nobody.** `COMMIT_EDITMSG`, `MERGE_MSG`, `SQUASH_MSG`, `MERGE_MODE`,
+  `AUTO_MERGE`, `CHERRY_PICK_HEAD`, `REVERT_HEAD` and `REBASE_HEAD` of a `.git` folder are no protected files. Why:
+  after every commit that an agent made on a server, the owner's phone said that a protected file waits for an OK. git
+  writes these names, ids and texts itself and runs none of them, and whoever can change them can change the commits
+  and the branches, which are no protected files either. What can name a program stays protected: the configuration,
+  `info/`, and the to-do list of a rebase. So does all that is below `.git/modules/` and `.git/worktrees/`: a folder
+  there has hooks of its own, under a name that its repository picks. Cost: a device of an older version still asks.
+  Source: state.md §10.4; https://git-scm.com/docs/gitrepository-layout.
+- **D-942 A system that started again runs once.** When a device comes back with another `bootId` and its first
+  connection had gone silent, the router raises no `duplicate_instance`, and that warning goes when its device is
+  removed. Why: after a power cut a server is back within the 30 s in which its old connection still counts, so the
+  phone said for seven days that Lunafold runs twice there, also when the server was removed. A real copy is told
+  otherwise: its first system still answers (`device.copied`, D-403). Cost: a copy whose first system is cut off at
+  that moment is told only once that one is back. Source: modes.md §5.4; router/src/control/ws.ts `deviceHello`.
+- **D-943 An empty file gives way without a copy.** When a space is filled from the index again, a local file of 0
+  bytes gets the stored text, and no conflict copy is made of it. Why: a power cut leaves such a file wherever a text
+  had not reached the disk yet. Seconds after 40 new files and a commit there were 41 of them, and the empty copies
+  went to every machine, with a warning that names them as changes of two machines. Cost: a file that somebody emptied
+  while the device forgot its records is full again; its text and its versions are all there. Source: state.md §9.

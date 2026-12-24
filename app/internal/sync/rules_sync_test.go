@@ -148,6 +148,38 @@ func TestSyncProtectedChangesNeedReviewOnLaptops(t *testing.T) {
 	}
 }
 
+// A commit or a merge that the agent makes on a server is ordinary work: nothing of it waits for the owner (state.md §10.4).
+func TestSyncACommitOnAServerNeedsNoReview(t *testing.T) {
+	c := newCluster(t)
+	l := c.device("Laptop", contract.DeviceLaptop)
+	m := c.device("Mach", contract.DeviceMachine)
+	l.gitRepo(objectID("one"))
+	l.write(".git/COMMIT_EDITMSG", "one\n")
+	l.flush()
+	m.apply()
+	id := objectID("two")
+	m.writeObject(id)
+	m.write(".git/index", string(gitIndexFile(map[string]string{"a.txt": id}, nil)))
+	m.write(".git/refs/heads/main", id+"\n")
+	m.write(".git/logs/HEAD", "one two\n")
+	m.write(".git/COMMIT_EDITMSG", "two\n")
+	m.flush()
+	l.apply()
+	l.mustRead(".git/refs/heads/main", id+"\n")
+	l.mustRead(".git/COMMIT_EDITMSG", "two\n")
+	// A merge that stopped at a conflict, and a commit picked from another branch.
+	for name, text := range map[string]string{"MERGE_HEAD": id, "MERGE_MODE": "", "MERGE_MSG": "Merge branch 'two'", "AUTO_MERGE": id,
+		"CHERRY_PICK_HEAD": id, "SQUASH_MSG": "two", "REBASE_HEAD": id, "REVERT_HEAD": id} {
+		m.write(".git/"+name, text+"\n")
+	}
+	m.flush()
+	l.apply()
+	l.mustRead(".git/MERGE_MSG", "Merge branch 'two'\n")
+	if r := l.s.Reviews(testNS); len(r) != 0 || len(l.warnings(contract.WarnProtectedChangePending)) != 0 {
+		t.Fatalf("a commit or a merge waits for the owner: %+v", r)
+	}
+}
+
 func TestSyncRuleFilesFromOthersNeedReviewForUploads(t *testing.T) {
 	c := newCluster(t)
 	l := c.device("Laptop", contract.DeviceLaptop)

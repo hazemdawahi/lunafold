@@ -332,7 +332,8 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
     d.sleepDeadline = null;
     d.closedAt = null;
     d.lastSeenAt = at;
-    if (at - seenAt <= DEFAULTS.offlineAfterMs) duplicateWarning(app, d, `two ${d.kind} processes use the token of ${d.name}`, at);
+    // Another system, whose first connection went silent, has started again, as after a power cut. Nothing runs twice there.
+    if (at - seenAt <= DEFAULTS.offlineAfterMs && sameSystem(d.bootId, bootId)) duplicateWarning(app, d, `two ${d.kind} processes use the token of ${d.name}`, at);
     const leases = onHello(app.sessions, { device: d, instanceId }, bootId, m["held"], at);
     d.bootId = bootId;
     app.devices.save(d);
@@ -377,8 +378,10 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
 /** modes.md §8: the oldest server is the machine of the lifecycle; a copied one that enrolled (D-403) is not. */
 const isTheMachine = (app: App, d: StoredDevice): boolean => app.devices.machine()?.deviceId === d.deviceId;
 
+export const duplicateKey = (deviceId: string): string => `duplicate_instance:${deviceId}`;
+
 function duplicateWarning(app: App, d: StoredDevice, message: string, at: number): void {
-  app.warnings.raise("duplicate_instance", message, { deviceId: d.deviceId }, at, { key: `duplicate_instance:${d.deviceId}` });
+  app.warnings.raise("duplicate_instance", message, { deviceId: d.deviceId }, at, { key: duplicateKey(d.deviceId) });
 }
 
 /**

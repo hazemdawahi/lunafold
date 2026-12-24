@@ -1229,6 +1229,9 @@ func (e *engine) prepare(ctx context.Context, it applyItem) (*dlJob, error) {
 		}
 		return job, nil
 	}
+	if it.initial && cur.Kind == kindFile && cur.Size == 0 && en.Kind == contract.EntryFile {
+		return job, nil // nothing in it to keep: a power cut leaves such a file where the text had not reached the disk
+	}
 	if _, err := e.conflictCopyLocal(p); err != nil {
 		if !kept(err) {
 			e.log.Warn("conflict copy before applying", "path", p, "err", err)

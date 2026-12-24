@@ -261,6 +261,14 @@ describe("two computers never share one identity (D-403)", () => {
     expect(await warnings("duplicate_instance")).toHaveLength(1);
   });
 
+  it("the warning that a device runs twice goes with the device", async () => {
+    await machine({ bootId: A });
+    await machine({ bootId: A });
+    expect((await warnings("duplicate_instance")).map((w) => w.details.deviceId)).toEqual([dep.machine.device.deviceId]);
+    await ok(call("DELETE", `/v1/devices/${dep.machine.device.deviceId}`, { token: dep.admin.token }), 204);
+    expect(await warnings("duplicate_instance")).toEqual([]);
+  });
+
   it("it also ends the wait for a lease that its earlier process lost", async () => {
     const sid = nextSid();
     const { peer: next } = await machine();
@@ -369,6 +377,7 @@ describe("two computers never share one identity (D-403)", () => {
     const next = await machine({ bootId: B, instanceId: early.id });
     expect(next.answer).toMatchObject({ type: "welcome", leases: [] });
     expect((await first.peer.waitClosed()).code).toBe(4409);
+    expect(await warnings("duplicate_instance"), "a server that started again, as after a power cut, does not run twice").toEqual([]);
     expect(await grantedAfter(next.peer, sid, from)).toBe(TTL);
   });
 

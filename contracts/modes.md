@@ -60,9 +60,10 @@ place or machine changes.
     of §5.5. Nobody waits for them.
   - **Another `bootId`, and no older connection or one that was silent for `duplicateCheckMs`:** the system started
     again, or another computer has this identity while the first cannot reach the router. The newest wins as above, but
-    the old leases may still run somewhere, so their sessions go to nobody, this process included, before their time ran
-    out (§5.6). A computer that takes over the identity of another one, after a recovery (auth.md §6) or with an
-    ordinary enrollment code (files-api.md §12), counts as another system also when the old one never sent a `bootId`.
+    without the warning, since a system that started again runs once. The old leases may still run somewhere, so their
+    sessions go to nobody, this process included, before their time ran out (§5.6). A computer that takes over the
+    identity of another one, after a recovery (auth.md §6) or with an ordinary enrollment code (files-api.md §12), counts
+    as another system also when the old one never sent a `bootId`.
   - **Another `bootId`, and the older connection was seen within `duplicateCheckMs`:** the router answers `error
     unavailable {retryAfterMs: duplicateCheckMs}` and closes the new connection with `4429`; the older one goes on. When
     the same process says `hello` again and the older connection was seen since its first `hello`, two computers share

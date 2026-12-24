@@ -914,9 +914,10 @@ observed on disk under that identity. A device infers a delete only for a path i
 tree identity. When the identity differs (root replaced, restored from a backup, a Fly start that could not mount its
 trees (machine.md §1.3), a re-created container, a machine's space folder that moved, D-337), the device discards its
 per-path state for that space and re-materializes from the index: local files that differ from the index are
-committed as conflict copies (§8.1), and no deletes are inferred across the change. Until that materialization is
-done the space's applied seq is 0, so `WaitApplied` and a new holder's A2 wait for it (handoff.md §2.2). The
-runner scans a space for local changes only after the initial materialization of that space has reached the index head
+committed as conflict copies (§8.1), and no deletes are inferred across the change. Only an empty file gives way without
+a copy: nothing is in it to keep, and a power cut leaves one wherever a text had not reached the disk yet. Until that
+materialization is done the space's applied seq is 0, so `WaitApplied` and a new holder's A2 wait for it (handoff.md
+§2.2). The runner scans a space for local changes only after the initial materialization of that space has reached the index head
 it read at start (machine.md §1.3). **Suddenly empty** = the previous scan saw at least one tracked file and the root now
 has no entries.
 
@@ -1127,7 +1128,10 @@ sealed for it, outside the file sync, after a yes of the owner (values.md).
 
 **Protected** (gitignore syntax, any depth) = files that make tools run code or change agent behaviour with no owner
 action: `.git/**` except `objects/**`, `refs/**`, `packed-refs`, `HEAD`, `index`, `logs/**`, `ORIG_HEAD`, `FETCH_HEAD`,
-`MERGE_HEAD` (so `.git/config` and `.git/info/**` are protected; `.git/hooks/` is never synced at all, §10.3);
+`MERGE_HEAD`, and the names, ids and texts that git writes while it commits, merges, picks, reverts or rebases, and never
+runs: `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `REBASE_HEAD`, `AUTO_MERGE`, `MERGE_MODE`, `MERGE_MSG`, `SQUASH_MSG` and
+`COMMIT_EDITMSG` (so `.git/config`, `.git/info/**` and the to-do list of a rebase, which can name programs, are protected;
+`.git/hooks/` is never synced at all, §10.3);
 `.claude/**` except `.claude/agent-memory/**` (project subagent memory, claude-state.md §1.5; nothing else under
 `.claude/` is exempt, so a skill or agent named `memory` stays protected, sec-router F1); `.mcp.json`; `.envrc`; `.vscode/**`; `.idea/**`; `.devcontainer/**`;
 `.husky/**`. The router applies the check to commits, restores and WebDAV writes (§4.2 step 2; every entry of a

@@ -11,6 +11,7 @@ import { currentSession, endCodesOf, findCode, mintEnrollmentCode } from "./rout
 import { onDeviceRevoked } from "./sessions/device.ts";
 import { parseSettingsPatch } from "./settings.ts";
 import { tellValuesChanged } from "./values.ts";
+import { duplicateKey } from "./ws.ts";
 
 // -- devices (files-api.md §12) ----------------------------------------------------------------------
 
@@ -70,6 +71,7 @@ export function removeDevice(app: App, d: StoredDevice, at: number): void {
     onDeviceRevoked(app.sessions, d, at);
     app.files.dropPrincipalState("device", d.deviceId);
     app.startKeys.remove(d.deviceId, at);
+    app.warnings.clear("duplicate_instance", duplicateKey(d.deviceId));
     app.warnings.security("device_revoked", { deviceId: d.deviceId }, at);
     app.sessions.evaluateAll(at);
     app.statusChanged();

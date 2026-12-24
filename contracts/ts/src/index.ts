@@ -1290,7 +1290,9 @@ export const PATH_RULES: PathRules = {
   protected: [".git/**", ".claude/**", ".mcp.json", ".envrc", ".vscode/**", ".idea/**", ".devcontainer/**", ".husky/**"],
   protectedExceptions: [
     ".git/objects/**", ".git/refs/**", ".git/packed-refs", ".git/HEAD", ".git/index", ".git/logs/**",
-    ".git/ORIG_HEAD", ".git/FETCH_HEAD", ".git/MERGE_HEAD", ".claude/agent-memory/**",
+    ".git/ORIG_HEAD", ".git/FETCH_HEAD", ".git/MERGE_HEAD", ".git/CHERRY_PICK_HEAD", ".git/REVERT_HEAD",
+    ".git/REBASE_HEAD", ".git/AUTO_MERGE", ".git/MERGE_MODE", ".git/MERGE_MSG", ".git/SQUASH_MSG", ".git/COMMIT_EDITMSG",
+    ".claude/agent-memory/**",
   ],
 };
 

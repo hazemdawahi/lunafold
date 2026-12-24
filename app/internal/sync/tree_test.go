@@ -824,6 +824,42 @@ func TestSyncADriveInsideTheWorkspaceComesBackOlder(t *testing.T) {
 	}
 }
 
+// A server loses its power seconds after an agent wrote files that the hub has already. Its disk had only their names, so they are
+// empty at the next start. The text comes back from the hub, and no copy of an empty file is made: there is nothing in it to keep.
+func TestSyncAPowerCutLeavesNoEmptyCopies(t *testing.T) {
+	c := newCluster(t)
+	l, m := c.device("Laptop", contract.DeviceLaptop), c.device("Mach", contract.DeviceMachine)
+	m.write("old.txt", "on the disk for long")
+	m.write("proj/half.txt", "the first half and the second half")
+	m.write("proj/none.txt", "written seconds ago")
+	m.write("proj/meant.txt", "") // an empty file that the agent wanted
+	m.flush()
+	m.stop()
+	m.write("proj/half.txt", "the first half")
+	m.write("proj/none.txt", "")
+	m.editRecords(func(_ *treeID, recs map[string]*record) {
+		for _, p := range []string{"proj/half.txt", "proj/none.txt"} {
+			recs[p].Local.CtimeNs = time.Now().Add(time.Hour).UnixNano() // the disk went back
+		}
+	})
+	m.start()
+	m.flush()
+	m.flush()
+	l.apply()
+	for _, d := range []*device{m, l} {
+		for p, text := range map[string]string{"old.txt": "on the disk for long", "proj/half.txt": "the first half and the second half",
+			"proj/none.txt": "written seconds ago", "proj/meant.txt": ""} {
+			d.mustRead(p, text)
+		}
+		if n := len(d.conflictCopies("proj", "none.txt")); n != 0 {
+			t.Errorf("%s has %d copies of an empty file: %v", d.name, n, d.names("proj"))
+		}
+		if n := len(d.conflictCopies("proj", "half.txt")); n != 1 {
+			t.Errorf("%s has %d copies of the text that did reach the disk, want 1: %v", d.name, n, d.names("proj"))
+		}
+	}
+}
+
 // A folder of the workspace becomes a volume of its own, with the files that are in it, as a container can get it. What its owner deletes
 // there is deleted, and what is there when the volume goes is not.
 func TestSyncAFolderThatBecomesAVolume(t *testing.T) {
