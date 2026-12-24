@@ -9,6 +9,7 @@
 1 app/internal/agentstate/materialize.go
 1 app/internal/agentstate/sync.go
 5 app/internal/agentstate/tokenizer.go
+1 app/internal/agentstate/winpaths.go
 1 app/internal/contract/adaptertest/suite.go
 1 app/internal/contract/agents.go
 2 app/internal/contract/config.go

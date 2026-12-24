@@ -767,7 +767,7 @@ D-131).
 
 - Runs `claude` with the same args in a PTY (raw mode, `SIGWINCH` forwarding, exit code passthrough), registers with
   `POST /v1/wrapper`, follows `WrapperEvent`s (config.md §3). On Windows the PTY is a pseudoconsole, the console's size
-  is read every `wrapperResizePollMs`, and Ctrl+C typed into it stands for SIGINT (D-428).
+  is read every `wrapperResizePollMs`, and a Ctrl+C that a person types goes to `claude` (D-428).
 - `--resume <id>` (or `-r <id>`): first `lease.request {local_resume}` through the daemon; when another laptop holds
   the session (`lease_held` with `holderKind: laptop`), print the elsewhere text (§4.4) naming it (`GET /v1/devices`;
   unknown: `another device`), ask nothing and exit 1. If the machine has the session (`holderKind: machine`, also with

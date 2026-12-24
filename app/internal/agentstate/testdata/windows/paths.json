@@ -1,0 +1,628 @@
+{
+  "about": "device: a text on the PC. stored: what every other device reads. written: what the PC writes for it. guess: no recording of a real session proves this row; compare it with the first one.",
+  "profiles": {
+    "alice": {
+      "home": "C:\\Users\\alice",
+      "spaces": {
+        "spc_A": "C:\\Users\\alice\\dev"
+      },
+      "tmpRoot": "C:\\Users\\alice\\AppData\\Local\\Temp\\claude",
+      "claudeConfigDir": "C:\\Users\\alice\\.claude",
+      "uid": 0
+    },
+    "John Smith": {
+      "home": "C:\\Users\\John Smith",
+      "spaces": {
+        "spc_A": "C:\\Users\\John Smith\\dev"
+      },
+      "tmpRoot": "C:\\Users\\John Smith\\AppData\\Local\\Temp\\claude",
+      "claudeConfigDir": "C:\\Users\\John Smith\\.claude",
+      "uid": 0
+    },
+    "Jürgen": {
+      "home": "C:\\Users\\Jürgen",
+      "spaces": {
+        "spc_A": "C:\\Users\\Jürgen\\dev"
+      },
+      "tmpRoot": "C:\\Users\\Jürgen\\AppData\\Local\\Temp\\claude",
+      "claudeConfigDir": "C:\\Users\\Jürgen\\.claude",
+      "uid": 0
+    }
+  },
+  "rows": [
+    {
+      "name": "the folder itself",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "C:\\Users\\alice\\dev",
+      "stored": "@@LF_SPACE:spc_A@@",
+      "written": "C:\\Users\\alice\\dev"
+    },
+    {
+      "name": "a file",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "C:\\Users\\alice\\dev\\shop\\web\\src\\app.ts",
+      "stored": "@@LF_SPACE:spc_A@@/shop/web/src/app.ts",
+      "written": "C:\\Users\\alice\\dev\\shop\\web\\src\\app.ts",
+      "guess": "No recording of a session on Windows: compare with the first real one."
+    },
+    {
+      "name": "a small drive letter",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "c:\\Users\\alice\\dev\\shop\\web",
+      "stored": "@@LF_SPACE:spc_A@@/shop/web",
+      "written": "C:\\Users\\alice\\dev\\shop\\web",
+      "guess": "VS Code gives a small drive letter (reported for Claude Code), not recorded here."
+    },
+    {
+      "name": "with / as Git and Node write it",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "C:/Users/alice/dev/shop/a.ts",
+      "stored": "@@LF_SPACE:spc_A@@/shop/a.ts",
+      "written": "C:\\Users\\alice\\dev\\shop\\a.ts"
+    },
+    {
+      "name": "both separators",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "C:/Users/alice/dev/shop\\src\\a.ts",
+      "stored": "@@LF_SPACE:spc_A@@/shop/src/a.ts",
+      "written": "C:\\Users\\alice\\dev\\shop\\src\\a.ts"
+    },
+    {
+      "name": "any case",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "c:\\USERS\\Alice\\Dev\\Shop",
+      "stored": "@@LF_SPACE:spc_A@@/Shop",
+      "written": "C:\\Users\\alice\\dev\\Shop"
+    },
+    {
+      "name": "a long path",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "\\\\?\\C:\\Users\\alice\\dev\\a.ts",
+      "stored": "@@LF_SPACE:spc_A@@/a.ts",
+      "written": "C:\\Users\\alice\\dev\\a.ts"
+    },
+    {
+      "name": "Git Bash",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "cat /c/Users/alice/dev/a.ts",
+      "stored": "cat @@LF_SPACE:spc_A@@/a.ts",
+      "written": "cat C:\\Users\\alice\\dev\\a.ts"
+    },
+    {
+      "name": "Git Bash, a capital letter",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "/C/users/alice/notes",
+      "stored": "@@LF_HOME@@/notes",
+      "written": "C:\\Users\\alice\\notes"
+    },
+    {
+      "name": "a separator at the end",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "C:\\Users\\alice\\dev\\",
+      "stored": "@@LF_SPACE:spc_A@@/",
+      "written": "C:\\Users\\alice\\dev\\"
+    },
+    {
+      "name": "the config folder",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "C:\\Users\\alice\\.claude\\projects\\c--Users-alice-dev\\s.jsonl",
+      "stored": "@@LF_CLAUDE_CONFIG@@/projects/c--Users-alice-dev/s.jsonl",
+      "written": "C:\\Users\\alice\\.claude\\projects\\c--Users-alice-dev\\s.jsonl",
+      "guess": "No recording of a session on Windows: compare with the first real one."
+    },
+    {
+      "name": "beside the config folder",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "C:\\Users\\alice\\.claude.json",
+      "stored": "@@LF_HOME@@/.claude.json",
+      "written": "C:\\Users\\alice\\.claude.json"
+    },
+    {
+      "name": "the temp folder",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "C:\\Users\\alice\\AppData\\Local\\Temp\\claude\\x\\scratchpad",
+      "stored": "@@LF_TMP@@/x/scratchpad",
+      "written": "C:\\Users\\alice\\AppData\\Local\\Temp\\claude\\x\\scratchpad",
+      "guess": "No recording of a session on Windows: compare with the first real one."
+    },
+    {
+      "name": "another user",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "C:\\Users\\alice2\\dev\\a",
+      "stored": "C:\\Users\\alice2\\dev\\a",
+      "written": "C:\\Users\\alice2\\dev\\a"
+    },
+    {
+      "name": "a letter before the drive",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "XC:\\Users\\alice\\dev",
+      "stored": "XC:\\Users\\alice\\dev",
+      "written": "XC:\\Users\\alice\\dev"
+    },
+    {
+      "name": "another drive",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "D:\\Users\\alice\\dev\\a",
+      "stored": "D:\\Users\\alice\\dev\\a",
+      "written": "D:\\Users\\alice\\dev\\a"
+    },
+    {
+      "name": "doubled, as a program text has it",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "\"C:\\\\Users\\\\alice\\\\dev\"",
+      "stored": "\"C:\\\\Users\\\\alice\\\\dev\"",
+      "written": "\"C:\\\\Users\\\\alice\\\\dev\""
+    },
+    {
+      "name": "a share",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "\\\\server\\C$\\Users\\alice\\dev and \\\\?\\UNC\\server\\x",
+      "stored": "\\\\server\\C$\\Users\\alice\\dev and \\\\?\\UNC\\server\\x",
+      "written": "\\\\server\\C$\\Users\\alice\\dev and \\\\?\\UNC\\server\\x"
+    },
+    {
+      "name": "WSL",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "/mnt/c/Users/alice/dev",
+      "stored": "/mnt/c/Users/alice/dev",
+      "written": "/mnt/c/Users/alice/dev"
+    },
+    {
+      "name": "no known folder",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "C:\\Windows\\System32\\cmd.exe /c dir a\\b \"x\\y\" https://a.b/c",
+      "stored": "C:\\Windows\\System32\\cmd.exe /c dir a\\b \"x\\y\" https://a.b/c",
+      "written": "C:\\Windows\\System32\\cmd.exe /c dir a\\b \"x\\y\" https://a.b/c"
+    },
+    {
+      "name": "a PowerShell command with quotes",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "Get-Content \"C:\\Users\\alice\\dev\\shop\\web\\Design Notes\\a.md\"",
+      "stored": "Get-Content \"@@LF_SPACE:spc_A@@/shop/web/Design Notes/a.md\"",
+      "written": "Get-Content \"C:\\Users\\alice\\dev\\shop\\web\\Design Notes\\a.md\"",
+      "guess": "No recording of a session on Windows: compare with the first real one."
+    },
+    {
+      "name": "quotes, a word without a separator",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "cd 'C:\\Users\\alice\\dev\\A - B\\c'; dir x\\y",
+      "stored": "cd '@@LF_SPACE:spc_A@@/A - B/c'; dir x\\y",
+      "written": "cd 'C:\\Users\\alice\\dev\\A - B\\c'; dir x\\y"
+    },
+    {
+      "name": "quotes, wildcards",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "\"C:\\Users\\alice\\dev\\**\\my docs\\*.ts\"",
+      "stored": "\"@@LF_SPACE:spc_A@@/**/my docs/*.ts\"",
+      "written": "\"C:\\Users\\alice\\dev\\**\\my docs\\*.ts\""
+    },
+    {
+      "name": "quotes, \\ before the closing one",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "cd \"C:\\Users\\alice\\dev\\\"",
+      "stored": "cd \"@@LF_SPACE:spc_A@@\\\"",
+      "written": "cd \"C:\\Users\\alice\\dev\\\""
+    },
+    {
+      "name": "an escaped quote behind it",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "node -e \"f(\\\"C:/Users/alice/dev/a\\\")\"",
+      "stored": "node -e \"f(\\\"@@LF_SPACE:spc_A@@/a\\\")\"",
+      "written": "node -e \"f(\\\"C:\\Users\\alice\\dev\\a\\\")\""
+    },
+    {
+      "name": "an escaped space",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "ls C:/Users/alice/dev/My\\ Dir/x",
+      "stored": "ls @@LF_SPACE:spc_A@@/My\\ Dir/x",
+      "written": "ls C:\\Users\\alice\\dev\\My\\ Dir/x"
+    },
+    {
+      "name": "a sentence",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "I changed C:\\Users\\alice\\dev\\a.ts and src\\b.ts.",
+      "stored": "I changed @@LF_SPACE:spc_A@@/a.ts and src\\b.ts.",
+      "written": "I changed C:\\Users\\alice\\dev\\a.ts and src\\b.ts."
+    },
+    {
+      "name": "a sentence, a folder with a space",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "See C:\\Users\\alice\\dev\\Design Notes\\a.md now.",
+      "stored": "See @@LF_SPACE:spc_A@@/Design Notes/a.md now.",
+      "written": "See C:\\Users\\alice\\dev\\Design Notes\\a.md now."
+    },
+    {
+      "name": "two paths in a sentence",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "copy C:\\Users\\alice\\dev\\a.ts C:\\Users\\alice\\old\\b.ts",
+      "stored": "copy @@LF_SPACE:spc_A@@/a.ts @@LF_HOME@@/old/b.ts",
+      "written": "copy C:\\Users\\alice\\dev\\a.ts C:\\Users\\alice\\old\\b.ts"
+    },
+    {
+      "name": "another drive behind it",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "copy C:\\Users\\alice\\dev\\a.ts D:\\x\\b.ts",
+      "stored": "copy @@LF_SPACE:spc_A@@/a.ts D:\\x\\b.ts",
+      "written": "copy C:\\Users\\alice\\dev\\a.ts D:\\x\\b.ts"
+    },
+    {
+      "name": "a share behind it",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "copy C:\\Users\\alice\\dev\\a.ts \\\\nas\\x",
+      "stored": "copy @@LF_SPACE:spc_A@@/a.ts \\\\nas\\x",
+      "written": "copy C:\\Users\\alice\\dev\\a.ts \\\\nas\\x"
+    },
+    {
+      "name": "a switch behind it",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "copy C:\\Users\\alice\\dev\\a.ts /Y",
+      "stored": "copy @@LF_SPACE:spc_A@@/a.ts /Y",
+      "written": "copy C:\\Users\\alice\\dev\\a.ts /Y"
+    },
+    {
+      "name": "words with / behind it",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "In C:\\Users\\alice\\dev\\a.ts and/or b",
+      "stored": "In @@LF_SPACE:spc_A@@/a.ts and/or b",
+      "written": "In C:\\Users\\alice\\dev\\a.ts and\\or b"
+    },
+    {
+      "name": "the text is one path",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "C:\\Users\\alice\\dev\\A - B\\c d.ts",
+      "stored": "@@LF_SPACE:spc_A@@/A - B/c d.ts",
+      "written": "C:\\Users\\alice\\dev\\A - B\\c d.ts"
+    },
+    {
+      "name": "a list",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "PATH=C:\\Users\\alice\\dev\\bin;C:\\Users\\alice\\bin;C:\\Windows",
+      "stored": "PATH=@@LF_SPACE:spc_A@@/bin;@@LF_HOME@@/bin;C:\\Windows",
+      "written": "PATH=C:\\Users\\alice\\dev\\bin;C:\\Users\\alice\\bin;C:\\Windows"
+    },
+    {
+      "name": "a place in a file",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "C:\\Users\\alice\\dev\\a.ts:12:3 error",
+      "stored": "@@LF_SPACE:spc_A@@/a.ts:12:3 error",
+      "written": "C:\\Users\\alice\\dev\\a.ts:12:3 error"
+    },
+    {
+      "name": "lines",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "C:\\Users\\alice\\dev\\a.ts\nC:\\Users\\alice\\dev\\b c\\d.ts\r\nx\\y",
+      "stored": "@@LF_SPACE:spc_A@@/a.ts\n@@LF_SPACE:spc_A@@/b c/d.ts\r\nx\\y",
+      "written": "C:\\Users\\alice\\dev\\a.ts\nC:\\Users\\alice\\dev\\b c\\d.ts\r\nx\\y"
+    },
+    {
+      "name": "a mention",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "@C:\\Users\\alice\\dev\\a.ts",
+      "stored": "@@@LF_SPACE:spc_A@@/a.ts",
+      "written": "@C:\\Users\\alice\\dev\\a.ts"
+    },
+    {
+      "name": "text that looks like a token",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "@@LF_HOME@@ C:\\Users\\alice\\dev",
+      "stored": "@@LF_ESC@@HOME@@ @@LF_SPACE:spc_A@@",
+      "written": "@@LF_HOME@@ C:\\Users\\alice\\dev"
+    },
+    {
+      "name": "settings, a hook",
+      "profile": "alice",
+      "file": "config/settings.json",
+      "device": "C:/Users/alice/.claude/hooks/check.sh --all",
+      "stored": "@@LF_CLAUDE_CONFIG@@/hooks/check.sh --all",
+      "written": "C:/Users/alice/.claude/hooks/check.sh --all",
+      "guess": "What Claude Code writes into settings on Windows is not recorded."
+    },
+    {
+      "name": "settings, with \\",
+      "profile": "alice",
+      "file": "config/settings.json",
+      "device": "C:\\Users\\alice\\.claude\\hooks\\check.ps1",
+      "stored": "@@LF_CLAUDE_CONFIG@@/hooks/check.ps1",
+      "written": "C:/Users/alice/.claude/hooks/check.ps1",
+      "guess": "What Claude Code writes into settings on Windows is not recorded."
+    },
+    {
+      "name": "a permission rule",
+      "profile": "alice",
+      "file": "config/settings.json",
+      "device": "Read(//c/Users/alice/dev/**)",
+      "stored": "Read(/@@LF_SPACE:spc_A@@/**)",
+      "written": "Read(//c/Users/alice/dev/**)",
+      "guess": "The form is in Claude Code's documents, not recorded here."
+    },
+    {
+      "name": "a permission rule with a folder",
+      "profile": "alice",
+      "file": "config/settings.json",
+      "device": "Edit(//c/Users/alice/dev/shop/src/*.ts)",
+      "stored": "Edit(/@@LF_SPACE:spc_A@@/shop/src/*.ts)",
+      "written": "Edit(//c/Users/alice/dev/shop/src/*.ts)",
+      "guess": "The form is in Claude Code's documents, not recorded here."
+    },
+    {
+      "name": "a rule in a transcript",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "Read(//c/Users/alice/dev/**)",
+      "stored": "Read(/@@LF_SPACE:spc_A@@/**)",
+      "written": "Read(//c/Users/alice/dev/**)",
+      "guess": "The form is in Claude Code's documents, not recorded here."
+    },
+    {
+      "name": "a rule with a drive letter",
+      "profile": "alice",
+      "file": "config/settings.json",
+      "device": "Read(C:\\Users\\alice\\dev\\shop\\**)",
+      "stored": "Read(@@LF_SPACE:spc_A@@/shop/**)",
+      "written": "Read(C:/Users/alice/dev/shop/**)"
+    },
+    {
+      "name": "a project in .claude.json",
+      "profile": "alice",
+      "file": "config/claude.json",
+      "device": "C:/Users/alice/dev/shop",
+      "stored": "@@LF_SPACE:spc_A@@/shop",
+      "written": "C:/Users/alice/dev/shop",
+      "guess": "The key's / is in Claude Code's list of changes, not recorded here."
+    },
+    {
+      "name": "a project in .claude.json, small letter",
+      "profile": "alice",
+      "file": "config/claude.json",
+      "device": "c:/Users/alice/dev/shop",
+      "stored": "@@LF_SPACE:spc_A@@/shop",
+      "written": "C:/Users/alice/dev/shop",
+      "guess": "The key's / is in Claude Code's list of changes, not recorded here."
+    },
+    {
+      "name": "a token beside a token",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "C:\\Users\\alice\\dev\\a\\/c/Users/alice/dev/b",
+      "stored": "@@LF_SPACE:spc_A@@/a/@@LF_SPACE:spc_A@@/b",
+      "written": "C:\\Users\\alice\\dev\\a\\/c/Users/alice/dev/b"
+    },
+    {
+      "name": "a user name with a space",
+      "profile": "John Smith",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "C:\\Users\\John Smith\\dev\\My Notes\\a b.md",
+      "stored": "@@LF_SPACE:spc_A@@/My Notes/a b.md",
+      "written": "C:\\Users\\John Smith\\dev\\My Notes\\a b.md"
+    },
+    {
+      "name": "a user name with a space, in a sentence",
+      "profile": "John Smith",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "open C:\\Users\\John Smith\\dev\\a.md or C:\\Users\\John Smith\\b.md",
+      "stored": "open @@LF_SPACE:spc_A@@/a.md or @@LF_HOME@@/b.md",
+      "written": "open C:\\Users\\John Smith\\dev\\a.md or C:\\Users\\John Smith\\b.md"
+    },
+    {
+      "name": "a short name",
+      "profile": "John Smith",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "C:\\Users\\JOHNSM~1\\dev\\a.md",
+      "stored": "@@LF_SPACE:spc_A@@/a.md",
+      "written": "C:\\Users\\John Smith\\dev\\a.md"
+    },
+    {
+      "name": "a short name in the temp folder",
+      "profile": "John Smith",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "C:\\Users\\JOHNSM~1\\AppData\\Local\\Temp\\claude\\t.txt",
+      "stored": "@@LF_TMP@@/t.txt",
+      "written": "C:\\Users\\John Smith\\AppData\\Local\\Temp\\claude\\t.txt",
+      "guess": "No recording of a session on Windows: compare with the first real one."
+    },
+    {
+      "name": "a user name with a space, in a rule",
+      "profile": "John Smith",
+      "file": "config/settings.json",
+      "device": "Read(//c/Users/John Smith/dev/**)",
+      "stored": "Read(/@@LF_SPACE:spc_A@@/**)",
+      "written": "Read(//c/Users/John Smith/dev/**)",
+      "guess": "The form is in Claude Code's documents, not recorded here."
+    },
+    {
+      "name": "a user name with ü",
+      "profile": "Jürgen",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "c:\\users\\Jürgen\\dev\\Übung\\ä.md",
+      "stored": "@@LF_SPACE:spc_A@@/Übung/ä.md",
+      "written": "C:\\Users\\Jürgen\\dev\\Übung\\ä.md"
+    },
+    {
+      "name": "a user name with ü, Git Bash",
+      "profile": "Jürgen",
+      "file": "config/settings.json",
+      "device": "/c/Users/Jürgen/x",
+      "stored": "@@LF_HOME@@/x",
+      "written": "C:/Users/Jürgen/x"
+    },
+    {
+      "name": "an escaped sign in a rule",
+      "profile": "alice",
+      "file": "config/settings.json",
+      "device": "Read(//c/Users/alice/dev/post-\\[id\\]/**)",
+      "stored": "Read(/@@LF_SPACE:spc_A@@/post-\\[id\\]/**)",
+      "written": "Read(//c/Users/alice/dev/post-\\[id\\]/**)",
+      "guess": "The form is in Claude Code's documents, not recorded here."
+    },
+    {
+      "name": "an escaped sign, Git Bash",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "cat /c/Users/alice/dev/report\\(1\\).txt",
+      "stored": "cat @@LF_SPACE:spc_A@@/report\\(1\\).txt",
+      "written": "cat C:/Users/alice/dev/report\\(1\\).txt"
+    },
+    {
+      "name": "an escaped sign behind C:/",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "cat C:/Users/alice/dev/my-\\(1\\)/a.txt",
+      "stored": "cat @@LF_SPACE:spc_A@@/my-\\(1\\)/a.txt",
+      "written": "cat C:/Users/alice/dev/my-\\(1\\)/a.txt"
+    },
+    {
+      "name": "a \\ in the words behind a path of Git Bash",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "/c/Users/alice/dev/run.sh a\\.b",
+      "stored": "@@LF_SPACE:spc_A@@/run.sh a\\.b",
+      "written": "/c/Users/alice/dev/run.sh a\\.b"
+    },
+    {
+      "name": "a text that begins with a file",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "C:\\Users\\alice\\dev\\shop\\app\\User.php should extend App\\Models\\Base",
+      "stored": "@@LF_SPACE:spc_A@@/shop/app/User.php should extend App\\Models\\Base",
+      "written": "C:\\Users\\alice\\dev\\shop\\app\\User.php should extend App\\Models\\Base"
+    },
+    {
+      "name": "a command with an option",
+      "profile": "alice",
+      "file": "config/settings.json",
+      "device": "C:/Users/alice/bin/check --match foo\\.bar",
+      "stored": "@@LF_HOME@@/bin/check --match foo\\.bar",
+      "written": "C:/Users/alice/bin/check --match foo\\.bar"
+    },
+    {
+      "name": "an address",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "    at file:///C:/Users/alice/dev/shop/index.mjs:3:7",
+      "stored": "    at file://@@LF_SPACE:spc_A@@/shop/index.mjs:3:7",
+      "written": "    at file:///C:/Users/alice/dev/shop/index.mjs:3:7"
+    },
+    {
+      "name": "an address, as VS Code writes it",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "file:///c%3A/Users/alice/dev/shop/a.ts",
+      "stored": "file://@@LF_SPACE:spc_A@@/shop/a.ts",
+      "written": "file:///C:/Users/alice/dev/shop/a.ts",
+      "guess": "No recording of a session on Windows: compare with the first real one."
+    },
+    {
+      "name": "an address with a space",
+      "profile": "John Smith",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "file:///C:/Users/John%20Smith/dev/a%20b.ts",
+      "stored": "file://@@LF_SPACE:spc_A@@/a%20b.ts",
+      "written": "file:///C:/Users/John%20Smith/dev/a%20b.ts"
+    },
+    {
+      "name": "an address with ü",
+      "profile": "Jürgen",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "file:///C:/Users/J%C3%BCrgen/x",
+      "stored": "file://@@LF_HOME@@/x",
+      "written": "file:///C:/Users/J%C3%BCrgen/x"
+    },
+    {
+      "name": "an address of another user",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "file:///C:/Users/alice2/x file:///C:/Users/alice%20b/x",
+      "stored": "file:///C:/Users/alice2/x file:///C:/Users/alice%20b/x",
+      "written": "file:///C:/Users/alice2/x file:///C:/Users/alice%20b/x"
+    },
+    {
+      "name": "a copy of a disk on another one",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "D:/c/Users/alice/dev/photos file:///D:/c/Users/alice/x",
+      "stored": "D:/c/Users/alice/dev/photos file:///D:/c/Users/alice/x",
+      "written": "D:/c/Users/alice/dev/photos file:///D:/c/Users/alice/x"
+    },
+    {
+      "name": "a switch",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "csc /r:C:\\Users\\alice\\dev\\lib\\x.dll /r:/c/Users/alice/dev/y.dll",
+      "stored": "csc /r:@@LF_SPACE:spc_A@@/lib/x.dll /r:@@LF_SPACE:spc_A@@/y.dll",
+      "written": "csc /r:C:\\Users\\alice\\dev\\lib\\x.dll /r:C:\\Users\\alice\\dev\\y.dll"
+    },
+    {
+      "name": "a list of Git Bash",
+      "profile": "alice",
+      "file": "sessions/s/transcript.jsonl",
+      "device": "PATH=/usr/bin:/c/Users/alice/dev/bin",
+      "stored": "PATH=/usr/bin:@@LF_SPACE:spc_A@@/bin",
+      "written": "PATH=/usr/bin:C:\\Users\\alice\\dev\\bin"
+    },
+    {
+      "name": "a rule for PowerShell",
+      "profile": "alice",
+      "file": "config/settings.json",
+      "device": "PowerShell(Remove-Item C:\\Users\\alice\\dev\\prod\\*)",
+      "stored": "PowerShell(Remove-Item @@LF_SPACE:spc_A@@/prod/*)",
+      "written": "PowerShell(Remove-Item C:\\Users\\alice\\dev\\prod\\*)",
+      "guess": "The form is in Claude Code's documents, not recorded here."
+    },
+    {
+      "name": "a command of cmd",
+      "profile": "alice",
+      "file": "config/settings.json",
+      "device": "cmd /c C:\\Users\\alice\\.claude\\hooks\\notify.bat done",
+      "stored": "cmd /c @@LF_CLAUDE_CONFIG@@/hooks/notify.bat done",
+      "written": "cmd /c C:\\Users\\alice\\.claude\\hooks\\notify.bat done"
+    },
+    {
+      "name": "a project in the history",
+      "profile": "alice",
+      "file": "history/history.jsonl",
+      "device": "C:\\Users\\alice\\dev\\shop",
+      "stored": "@@LF_SPACE:spc_A@@/shop",
+      "written": "C:\\Users\\alice\\dev\\shop",
+      "guess": "No recording of a session on Windows: compare with the first real one."
+    }
+  ]
+}

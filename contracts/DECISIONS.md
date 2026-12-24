@@ -3098,9 +3098,11 @@ Windows code has to do, not what it was seen to do, and the README, the website 
   what it started runs on, and may keep its output open for `agentExitWaitMs` more. The calls that list npm's packages
   (D-602) run in a job too and end with all that they started: npm is a batch file there, and the try of each hour would
   leave its node behind. A pid counts as alive only when its process still runs and started before the pid was written
-  down, since Windows gives pids out again soon. `lunafold claude` runs `claude.exe` on a pseudoconsole (ConPTY): the
-  wrapper reads the size of its own console every `wrapperResizePollMs`, interrupts with Esc and then Ctrl+C typed into
-  it, and takes SIGTERM, which Go makes of a closed window, as SIGHUP elsewhere. Why: libuv, with which node starts the
+  down, since Windows gives pids out again soon. `lunafold claude` runs `claude.exe` on a pseudoconsole (ConPTY) and in
+  no job: when it ends, its console closes and what it left there ends too, while a browser or an editor that it opened
+  lives on, as on a Mac. The wrapper reads the size of its own console every `wrapperResizePollMs`, interrupts with Esc
+  typed into it (config.md §3), ends `claude` by closing that console and by force after half of `agentExitWaitMs`, and
+  takes SIGTERM, which Go makes of a closed window, as SIGHUP elsewhere. Why: libuv, with which node starts the
   adapter's children, puts each into a job they may leave, and a process that leaves one job leaves every job above it
   that allows it, so a job of ours that allowed it would lose Claude's shells and tools; creack/pty has no Windows side.
   Cost: our own `CreateProcess`, since `os/exec` takes neither a job nor a pseudoconsole; an agent that gets no signal
@@ -5995,6 +5997,101 @@ processors; for linux/amd64 only the sizes, from Debian's package lists and the 
   session in the workspace's root shows the ports of all projects on that machine, and two sessions in one folder show
   the same ones; an app that is only an API opens as its bare answer; a program that a project runs for something else
   is opened with its app. Source: stream.md §7; state.md §5, §17.
+
+## 85. Windows: paths, git's own settings, the start, PATH, the command (2026-12-24)
+
+Not switched on. The parts below are functions, packages and a hidden command that nothing calls yet, and setup still
+refuses a PC. They carry out what D-420 to D-435 leave open. Inputs: the code of section 46; the pages of Microsoft, git,
+Node.js and Claude Code named with each rule, as they are today.
+
+- **D-858 A path on a PC is stored with `/` behind its token, and written back the way its reader takes it.** In what a
+  session or a setup file says, a PC finds its folders in every form that programs there write: with `\` or `/`, letters
+  A to Z in any case, with `\\?\` in front, as Git Bash writes them (`/c/Users/alice`), as an address
+  (`file:///c%3A/Users/alice`), and by their short or real name. Behind the token each `\` of the path becomes `/`. So
+  every other device reads the stored text as if a Mac had written it, and no token is new. The folder of a session is
+  found as the person typed it too, and stored with the disk's own letters: Windows opens `C:\dev\myapp` when the disk
+  has `MyApp`, a server does not. Written on a PC, a token becomes the configured folder with a capital drive letter. The
+  path gets `\` in the files of a session, in the history of prompts and in a text for PowerShell or `cmd`, everywhere
+  else `/`. Right after a `/` or `\` it is written as `/c/...`, which is how Claude Code's permission rules name a folder
+  (`Read(//c/Users/alice/dev/**)`). Of two keys of one object that would become the same only one changes, and the
+  relative paths of Claude Code's rewind get the separator of the device. state.md §15.2 has the exact rules: where a path
+  ends, and which `\` is an escape. Which workspace a folder is in is decided without regard to case too, and its path in
+  the workspace has the disk's own letters. Guarantee: what a PC wrote back is stored again as the same text, but for two
+  rare cases that state.md names; what the PC itself had written in another form can come back in the form above. Why:
+  Windows takes both separators and any case, and VS Code, Git Bash and Claude each write another form; a shell command
+  in a settings file runs in Git Bash, where a `\` takes the next letter away, while a permission rule for PowerShell is
+  compared with the command as it is typed and `cmd` takes a `/` for a switch; a server cannot open a path with `\`. Cost:
+  a UNC path, one behind `/mnt/c` and one inside a program text in a string (`"C:\\Users\\alice"`) stay a PC's; in a
+  sentence a path keeps its `\` behind a folder whose name has three words or more, unless that is the session's own; a
+  `\n` in a program text right behind a path becomes `/n`; a `/` in words right behind a path can come back as `\` in a
+  transcript. Source: state.md §15; https://code.claude.com/docs/en/permissions ("On Windows, paths are normalized to
+  POSIX form before matching"), https://code.claude.com/docs/en/hooks (shell form); MS windows/win32/fileio/naming-a-file.
+- **D-859 Three keys of `.git/config` belong to one disk, and a PC adds `core.autocrlf=input` for all.** `git init` and
+  `git clone` try the disk and write down `core.filemode`, `core.symlinks` and `core.ignorecase`. A PC writes its own
+  values of these three into its copy (`false`, whether it may make links, `true`), remembers the ones that the stored
+  file had, and puts those back into what it sends. A repository that began on a PC is stored without the three, and git's
+  defaults hold elsewhere. No other key is taken out: `core.worktree` of a submodule is a relative path that every device
+  needs, `core.precomposeunicode` is read by macOS alone, and the rest was written by the owner. Where the file sets no
+  `core.autocrlf`, and no `core.eol` other than `lf`, the PC writes `core.autocrlf=input` into it, and that line syncs
+  like any other. macOS, Linux and older versions do nothing new. A file that the code cannot read with certainty syncs
+  as it is. Why: `filemode=false` from a PC would hide
+  every change of the executable bit on a server, and `symlinks=false` would have it check out links as text files. Git
+  for Windows can be installed with `core.autocrlf=true`; then a clone on the PC has CRLF files, which any other machine
+  shows as changed, and with `input` git compares them as LF, writes files as they are stored and commits LF. In the
+  shared file the rule reaches a server of any age, and nobody has to know whether a PC is linked. An owner who set
+  `core.eol=crlf` wants CRLF, and git would no longer read that key beside `input`. Cost: one line in the
+  config of each repository, which stays when the PC goes; CRLF files of a clone made before stay CRLF on disk, so such a
+  shell script fails on Linux until the owner changes it; an owner's `core.autocrlf=true` in the file goes everywhere, as
+  before. Source: state.md §12; https://git-scm.com/docs/git-config (`core.fileMode`, `core.symlinks`, `core.ignoreCase`,
+  `core.precomposeUnicode`, `core.worktree`, `core.autocrlf`, `core.eol`); https://git-scm.com/docs/gitattributes.
+- **D-860 The program itself writes its start at sign-in, and a refused task stops nothing.** `lunafold startup add`
+  writes the `Run` value and the task of D-427, and `lunafold startup remove` takes both away; setup only runs them. The
+  value has the program's path in quotes and at most 260 characters: with a longer path the command fails and says so. The
+  task has no trigger. It runs as the user, with his normal rights and only while he is signed in, on battery too, without
+  a time limit and with priority 4. It also starts while one of its programs still runs, and of two supervisors the lock
+  of D-427 lets one live. `lunafold daemon start` and the `SessionStart` hook run it. Windows' yes means that it took the
+  order, not that the daemon runs: when there is no task, or no daemon answers after it, the daemon starts directly as
+  before. When Windows refuses to register the task, `startup add` still succeeds and says that there is none. A program
+  switched off under "Startup apps" stays off. Why: one program knows how to quote for the registry and for the task, and
+  its tests run on Windows. A daemon that was stopped is on its way out for a moment more, and a task that runs one at a
+  time (`IgnoreNew`) would start nothing then, without a word. A task's priority is 7 unless it says otherwise, which is
+  below normal, and the seconds before a sleep are short; 4 is normal for the processor, the disk and the memory, 5 is not
+  for the memory. Microsoft's page says that only administrators can schedule tasks, others report that a user can for
+  himself, and a company can forbid it. Cost:
+  without the task, a daemon that a terminal or an agent's hook started can end with it, and starts again at the next
+  sign-in or the next command. Source: D-427; MS windows/win32/setupapi/run-and-runonce-registry-keys,
+  windows-server/administration/windows-commands/schtasks-create, windows/win32/taskschd/tasksettings-priority,
+  windows/win32/taskschd/tasksettings-multipleinstances.
+- **D-861 On a PC, setup puts Lunafold's folder first in the user's own `Path`, in the registry.** `startup add` reads
+  `Path` in `HKCU\Environment` as it is stored, puts `<home>\.lunafold\bin` in front unless an entry names that folder
+  already (in any case, with a variable such as `%USERPROFILE%`, or with a `\` at its end), keeps the value's kind and
+  every other entry as it was, and tells the open programs (`WM_SETTINGCHANGE`, each at most `windowsSettingNoticeMs`).
+  `--no-modify-path` leaves `Path` alone. `startup remove` takes out the entries that name that folder and nothing else.
+  The system's `Path` is never touched, and never through `setx`, which cuts a long value. The daemon needs no list of
+  folders from setup, as launchd and systemd do: Windows gives a program that starts at sign-in, or as a task, the user's
+  own variables. Why: first, as on a Mac, since `npm install -g lunafold` puts a command of the same name into npm's
+  folder. Cost: a terminal that is open keeps its old `Path`, so setup's last lines name the full path or a new window.
+  Source: config.md §7; MS windows/win32/procthread/environment-variables,
+  windows-server/administration/windows-commands/setx.
+- **D-862 On a PC the command is `npx.cmd lunafold`, and setup asks for nothing but Node.js.** What a person types in
+  PowerShell or CMD is `npx.cmd lunafold`, `npx.cmd lunafold join` and `npx.cmd lunafold add`: every text for a PC says
+  so, and texts for all computers keep `npx`. Setup starts npm through `node` and npm's own script, and never hands a
+  batch file an argument that `cmd.exe` could read as more than text. Setup and the daemon find Claude Code's program
+  folder by folder of `Path`: `claude.exe`, else the one in npm's package beside a `claude.cmd`; last they look in
+  `%USERPROFILE%\.local\bin`. A file that is no program is passed over. Git for Windows is no condition. Windows 10 from
+  version 1809 and Windows 11 are set up, older ones refused. Why: PowerShell takes `npx.ps1` before `npx.cmd`, and
+  Windows' own PowerShell runs no script until its user allows it. So `npx` ends in an error there; `npx.cmd` runs in both
+  shells under every setting. Claude Code's own installer puts the program into that last folder and does not add it to
+  `Path`, and an old Claude Desktop puts a `Claude.exe` first in `Path` that no program can open. Claude Code needs no Git
+  for Windows either and uses PowerShell without it. The pseudoconsole (D-428) is there since 1809. Cost: one word that
+  differs from every other computer, until Node.js or npm change theirs; hooks that were written for a Unix shell can
+  fail on a PC without Git Bash. Source:
+  https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies (all
+  scopes undefined: `Restricted` on Windows clients); https://github.com/nodejs/node/issues/62427;
+  https://code.claude.com/docs/en/setup ("Installing Git for Windows is optional");
+  https://code.claude.com/docs/en/troubleshoot-install (the installer and `Path`, an old Claude Desktop); MS
+  windows/console/createpseudoconsole; https://nodejs.org/api/child_process.html (batch files on Windows).
+
 
 ## 86. A new laptop: merging the setup, npm tools, what is back (2026-12-23)
 

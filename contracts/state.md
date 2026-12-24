@@ -1324,7 +1324,9 @@ them.
    `lunafold-conflicts/`. Contents are never tokenized. A `.git` **file** (worktree or submodule pointer) syncs as a
    normal file; its absolute `gitdir:` path works only in `mirror` path mode (documented limitation). A device
    materializes a `.git` file only when its `gitdir:` resolves inside a synced space on that device; otherwise it skips
-   it with warning `gitdir_outside_space {path}` (SEC-9).
+   it with warning `gitdir_outside_space {path}` (SEC-9). On a PC the values of `core.filemode`, `core.symlinks` and
+   `core.ignorecase` in a git `config` are the PC's own and are not sent, and a `config` that sets neither
+   `core.autocrlf` nor a `core.eol` other than `lf` gets `core.autocrlf=input` there (D-859, not in use yet).
 2. Remote `.git` changes are applied only while no `index.lock` exists in that `.git` (re-check every `gitLockRetryMs`,
    report `git_locked` after `gitLockMaxWaitMs`; during a handoff flush A2 waits at most `handoffSyncStallMs`, then
    releases without the git state and reports `git_locked`), in this order: `objects/**`, then `packed-refs`, `refs/**`,
@@ -2032,6 +2034,30 @@ detector matches it or it is at least 16 bytes.
 - **After `file://`** (D-575) a path prefix is matched, and written back, as it stands in an address: each space, control
   byte, byte above 0x7E and each of ``"#%<>?\`{}`` as `%XX` in capitals. A path there that is written in another way is not
   replaced, so the guarantee below holds. Codex writes the folder of each command as such an address.
+- **On a PC** (D-858, not in use yet) the same steps hold, with these differences:
+  - A prefix matches with `\` or `/`, letters A to Z in any case, also behind `\\?\`, as Git Bash writes it (`/c/…`),
+    after `file://` (`/C:/…`, where any byte can be `%XX`), and by its short or real name. `C:` starts no path right
+    behind a letter, a digit, `/` or `\`, and neither does `/c/` behind a PathChar or a drive (`D:/c/…`). A path with
+    doubled `\\` and a UNC path are not found.
+  - The folder of a session, and each one between it and its known folder, is a prefix too, as it was typed and as it is
+    on the disk. The stored text has the disk's letters, or for a link the folder that it leads to.
+  - Each `\` that separates names of the path behind a prefix becomes `/`. Behind `C:\` every `\` does; behind `C:/` none
+    in front of one of `[](){}*?!#$&;`, where it is an escape; behind `/c/…`, after `file://` and in a stored text none.
+  - That path ends at a control character, a quote, one of `<>:|`, the next token or known folder, and a `\` that
+    separates nothing. In a sentence it also ends at `*`, `?` and a space, unless the next word goes on with a separator
+    inside it. Right behind a quote it goes to the closing quote, and a text that begins with a path is one path to its
+    end, unless a name before a space has an extension or an option follows (`User.php should be`, `check --all`); when
+    something of the above is in the way, it ends as in a sentence. A separator right in front of a space, a quote or
+    another separator is not part of the path.
+  - A token is written as the configured folder with a capital drive letter. The path gets `\` in `sessions/**`, in
+    `history/**` and in a text that begins with `PowerShell(`, `cmd ` or `cmd.exe `, else `/`. Right behind a `/` or `\` it
+    is written as `/c/…`, after `file://` as an address. With a `\` behind it that another computer stored, it takes the
+    first of `C:\`, `C:/` and `/c/…` in which it ends there again.
+  - Of two keys of one object that would become the same, one changes: the one that this PC itself writes, else the first.
+  - The relative paths of a rewind record (keys of `trackedFileBackups`, and `trackingPath` of `file-history-delta`) are
+    stored with `/` and have `\` on a PC.
+  - The guarantee there: tokenize(detokenize(x)) = x, but for a `\` in such a relative path, and for a path right behind a
+    drive (`D:`) with a `\` behind it that separates nothing.
 - Guarantee: detokenize(tokenize(s)) = s on the same device, except that the text of a Claude login stays a secret
   token (§15.1); tokenize is applied to every JSON string value **and every object key** (e.g. `~/.claude.json` project
   keys, `file-history-snapshot.snapshot.trackedFileBackups` keys).
