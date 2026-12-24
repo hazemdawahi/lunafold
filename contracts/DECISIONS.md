@@ -4679,6 +4679,64 @@ on. What each part does is in power.md §10 to §14, §6.4 and §8.6, and machin
   `config/gitleaks.toml` of gitleaks; AWS IAM "IAM identifiers"; Cloudflare API "Token formats"; Claude API "Prefix
   checks on thinking blocks" and "Change tools or instructions without failing the prefix check".
 
+## 83. A job seen from outside its machine (2026-12-24)
+
+Not switched on. The four parts below are packages, classes and functions that nothing calls yet: a server's runner is one
+process as before, no device sends a job, no router has a route for one, and no page shows one. jobs.md §10 and machine.md
+§1.5 say what holds today, and they change together with the code that calls these parts. D-850 takes the place kept for
+D-447. Inputs: the parts of section 48; the outputs of ten test runners in `app/internal/jobs/store/testdata/runners/`.
+
+- **D-850 A server's container stays while a job runs.** `lunafold runner` becomes two processes. The outer one starts
+  the inner one, which does all that the runner does today; it holds no connection and runs no agent. When the inner one
+  ends, the outer one first ends what that left of its agents: its own children that are no keepers, until a look finds
+  none, all within one time limit. If no job runs, it ends with the same status and Docker starts a clean container, as
+  today. If one runs, or nobody can tell, it starts the inner one again, after longer and longer waits. If the router
+  refused the server for good, it starts nothing more and asks the jobs to stop, again and again until that worked. At a
+  stop signal it asks every job to stop while the inner one gives its sessions back, and once more when that has ended,
+  for a command that began in between; both share the one time limit of a stop. Why: a container ends with its first
+  program, and every job in it, so one crash or one refusal by a proxy would end a night's training. Cost: one more
+  process per server, which sleeps; and what a job left behind in a session of its own ends with the inner one, because
+  nobody knows it from an agent's. Source: jobs.md §4, §8; machine.md §1.5; Docker "Start containers automatically";
+  prctl(2) `PR_SET_CHILD_SUBREAPER`; wait(2).
+- **D-851 How far a job is comes from the program's own lines, as two numbers.** `done` and `total` are whole numbers,
+  both there or neither, and no word of the output goes with them. A total counts only when the program says it before
+  the work. Of test runners these are pytest's `collected 10 items`, Playwright's `Running 10 tests`, cargo's
+  `running 10 tests` (for each test program anew) and a TAP plan in front; then their results are counted, and `tests`
+  says that the numbers are tests. go test, jest, vitest and TAP without such a plan say how many tests there are only
+  at their end: they have no count, whatever their tests print, and the page shows the time alone. Any other program
+  counts when it prints `12/300`, `12 of 300` or a percentage, and does so again in the same form with more done. Of
+  several forms the oldest one that keeps coming counts, so the bar inside an epoch is not the end of a training. One
+  that goes back is a loop inside the work and counts no more. When the oldest one stays away before it is full, nothing
+  counts for a long time, because what comes now can be a part of it. Where a program names its epochs, folds or frames,
+  only these count, and a bare `Epoch 3/300` says that 2 are done. Tries, patience, a best value, sizes and other
+  measures are no count. Why: a wrong bar is worse than none, and an estimate from an earlier run would be one. Cost:
+  many test runs show no bar; the first line of a training shows none yet; mocha, ava and unittest have no first line
+  that tells them from other programs, so a count that a test of theirs prints again and again would be shown. Source:
+  jobs.md §6.3, §6.4; the recorded outputs; Test Anything Protocol 14 "Plan".
+- **D-852 The router knows a job's short name and asks for the rest.** Extends D-445, and changes jobs.md §10, which
+  says that no word of the command leaves the machine. The name is the command's words before its first option, quote,
+  variable, address or operator, without assignments, made by the device from the masked command: `npm test`,
+  `python train.py`. It is a new optional field of JobRef, as are `done`, `total`, `tests`, `quietSince` and
+  `stoppedBy`. A job counts when its device holds the session or ever held it, because a session can move on before the
+  first list with the job comes. The end of a job is news when nobody asked for it: the owner and the agent do, a
+  machine that stops cuts it off (jobs.md §9.1). A job that ran on a device which sends no list any more stays as it was
+  last heard of, and says so. An output is read from the machine when somebody looks, passed on masked, and neither
+  stored nor logged. One thing is kept: when a job ended and nobody read its end, the device sends the masked last 64
+  KB, and the router keeps them for 7 days, or until the end is read or the session is deleted; for each device it keeps
+  as many as a list has jobs. Why: a list of jobs without names helps nobody, the end of a job must be there when its
+  machine is off, and an output that grows would use up the day's free requests. Cost: the router's storage holds the
+  first words of a command and, for some days, the end of an output, where a secret that no mask knows can stand.
+  Source: jobs.md §6, §10, §11; state.md §14.3; Cloudflare Durable Objects "Limits" and "Pricing".
+- **D-853 A question to a device is sent once.** Reading an output and stopping a job go to the device's open
+  connection, outside the outbox, which keeps the router's other messages until their ack (modes.md §7). Without a
+  connection the caller hears `unavailable` at once, and without an answer after 10 seconds; a read that waits for news
+  has its wait on top. Nothing is sent again, and an answer that comes later is dropped. A connection can hold a
+  question back while the network pauses, so a device leaves out one that is older than those 10 seconds: by the `ts` of
+  the frame, and measured against the quickest frame of the same connection, because two clocks can differ. A device has
+  only a few open questions at a time; a Stop goes out beside them and is never refused for their number. Why: a Stop
+  for a laptop that just fell asleep must not end a job the next morning. Cost: the owner taps again; a Stop whose
+  answer got lost can have worked, and the next list shows it. Source: stream.md §2, §4; modes.md §7.
+
 ## 86. A new laptop: merging the setup, npm tools, what is back (2026-12-23)
 
 Inputs: this repository's code and contracts; npm's own source (its settings, and what it does with a dependency from
