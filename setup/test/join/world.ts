@@ -1,7 +1,7 @@
 // A new computer that joins: the fake world of setup with a hub that keeps the rules of auth.md §4.7, a person who reads
 // the number and answers on a phone, and a way to kill the run at any call that leaves it.
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, vi } from "vitest";
@@ -258,10 +258,9 @@ export interface Cut {
   after: boolean;
 }
 
-const roots: string[] = [];
-afterAll(() => {
-  for (const root of roots) rmSync(root, { recursive: true, force: true });
-});
+/** What the package has on a real disk. Every world of a test file has the same, and none writes there. */
+const real = mkdtempSync(join(tmpdir(), "lunafold-join-test-"));
+afterAll(() => rmSync(real, { recursive: true, force: true }));
 
 export class JoinWorld extends World {
   hub1 = new Hub(this);
@@ -276,17 +275,18 @@ export class JoinWorld extends World {
   /** How often the system says no to the background program. */
   launchdFails = 0;
   private trusts = false;
-  private readonly root = mkdtempSync(join(tmpdir(), "lunafold-join-test-"));
 
   constructor() {
     super();
     this.t = TODAY;
     this.env = { ...this.env, SHELL: "/bin/zsh" };
-    roots.push(this.root);
-    writeFileSync(join(this.root, "package.json"), JSON.stringify({ version: this.version }));
-    writeFileSync(join(this.root, "release-digests.json"), JSON.stringify(this.digests));
-    this.fs.writeSync(`${this.root}/assets/acp/package.json`, ACP_MANIFEST);
-    this.fs.writeSync(`${this.root}/assets/acp/package-lock.json`, ACP_LOCK);
+    if (!existsSync(join(real, "package.json"))) {
+      writeFileSync(join(real, "release-digests.json"), JSON.stringify(this.digests));
+      writeFileSync(join(real, "package.json"), JSON.stringify({ version: this.version }));
+    }
+    this.fs.writeSync(`${real}/assets/acp/package.json`, ACP_MANIFEST);
+    this.fs.writeSync(`${real}/assets/acp/package-lock.json`, ACP_LOCK);
+    this.packTool(`${real}/assets/wrangler`);
     this.fs.dirs.delete(`${HOME}/notes`);
     this.put();
     this.firstLook = { complete: true, agents: [{ kind: "claude", name: "Claude Code", command: "claude", version: "2.3.0", state: "signed_in" }], folders: [] };
@@ -391,7 +391,7 @@ export class JoinWorld extends World {
       let killed!: (status: null) => void;
       const end = new Promise<null>((resolve) => (killed = resolve));
       const run = runJoin(argv, {
-        root: this.root,
+        root: real,
         makeIo: () => this.wired({ ...this.io(), out: both(this.screen.output(), screen) }, cut, () => killed(null)),
         write: (s) => void (this.text += s),
         installSignalHandlers: false,

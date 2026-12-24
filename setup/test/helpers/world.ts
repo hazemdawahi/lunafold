@@ -10,6 +10,8 @@ import { dryRunIo } from "../../src/io/dry-run.ts";
 import type { Choice, ExecResult, Io, Key, Prompter, SystemInfo, TextOptions } from "../../src/io/types.ts";
 import { archiveName, archiveUrl, imageReference, type ReleaseDigests } from "../../src/lib/release.ts";
 import { loadState } from "../../src/state.ts";
+import { background } from "../../src/run/background.ts";
+import { loadTool } from "../../src/steps/cloudflare-tool.ts";
 import { runInit } from "../../src/steps/init.ts";
 import { runUninstall } from "../../src/steps/uninstall.ts";
 import { FakeCloudflare, FakeRouter } from "./fake-cloud.ts";
@@ -30,6 +32,16 @@ export const ACP_MANIFEST = readFileSync(new URL("../../../machine/acp/package.j
 export const ACP_LOCK = readFileSync(new URL("../../../machine/acp/package-lock.json", import.meta.url), "utf8");
 /** Where setup installs the adapter (agents.md §2.1). */
 export const ACP_DIR = `${HOME}/.lunafold/agents/claude-agent-acp/${DEFAULTS.claudeAgentAcpVersion}`;
+/** The files of setup/wrangler/ that setup installs Cloudflare's tool from: packaged as assets/wrangler/. */
+export const TOOL_FILES = Object.fromEntries(
+  ["package.json", "package-lock.json", "workerd/package.json", "workerd/index.js", "sharp/package.json"].map((name) => [
+    name,
+    readFileSync(new URL(`../../wrangler/${name}`, import.meta.url), "utf8"),
+  ]),
+);
+/** Where setup installs it (config.md §7). */
+export const TOOL_ROOT = `${HOME}/.lunafold/tools/wrangler`;
+export const TOOL_DIR = `${TOOL_ROOT}/${DEFAULTS.wranglerVersion}`;
 export const API_KEY = "sk-ant-api03-test-key-not-real-000000";
 /** A `claude setup-token` token: setup takes none any more (D-355). */
 export const CLAUDE_TOKEN = "sk-ant-oat01-test-token-not-real-0123456789";
@@ -73,7 +85,13 @@ export const NPM_ERRORS = {
     "npm error code EACCES\nnpm error syscall mkdir\nnpm error path /Users/owner/.lunafold/agents/claude-agent-acp/.0.118.1.partial/node_modules\nnpm error errno -13",
   ENOSPC:
     "npm error code ENOSPC\nnpm error syscall write\nnpm error errno -28\nnpm error nospc There appears to be insufficient space on your system to finish.",
+  E401: "npm error code E401\nnpm error Incorrect or missing password.",
+  EUSAGE: "npm error code EUSAGE\nnpm error `npm ci` can only install packages when your package.json and package-lock.json or npm-shrinkwrap.json are in sync.",
   EINTEGRITY: "npm error code EINTEGRITY\nnpm error sha512-AAAA integrity checksum failed when using sha512: wanted sha512-AAAA but got sha512-BBBB.",
+  // It warns of a package in every install of Cloudflare's tool, and that has nothing to do with how it ends.
+  E429:
+    "npm warn deprecated node-domexception@1.0.0: Use your platform's native DOMException instead\nnpm error code E429\nnpm error 429 Too Many Requests - GET https://registry.npmjs.org/ws/-/ws-8.23.1.tgz",
+  EIO: "npm warn deprecated node-domexception@1.0.0: Use your platform's native DOMException instead\nnpm error code EIO\nnpm error syscall write\nnpm error errno -5\nnpm error EIO: i/o error, write",
 } as const;
 /** Lines of npm 10.9.4's debug log (`<cache>/_logs/<time>-debug-0.log`) for `offline`: HTTPS_PROXY at a closed port. */
 export const NPM_OFFLINE_LOG = [
@@ -262,6 +280,18 @@ export class World {
   npmFails = 0;
   npmError: keyof typeof NPM_ERRORS | "timeout" = "offline";
   npmRuns: { args: string[]; env: Record<string, string>; cwd: string; timeoutMs: number }[] = [];
+  /**
+   * The same for Cloudflare's tool, which has runs of its own; "silent" is a registry that sends nothing any more.
+   * `toolStarts`: false is a tree that does not start. `toolWhole`: false is one without esbuild's program, which npm could
+   * not load and may leave out.
+   */
+  toolRuns: { args: string[]; env: Record<string, string>; cwd: string; timeoutMs: number; silent?: ((is: boolean) => void) | undefined; npmrc: string; npmrcMode: number }[] = [];
+  toolFails = 0;
+  toolError: keyof typeof NPM_ERRORS | "timeout" | "silent" = "offline";
+  toolStarts = true;
+  toolWhole = true;
+  /** What happens while npm loads it. */
+  onTool: () => void | Promise<void> = () => undefined;
   goBuilds = 0;
   version = "1.2.3";
   digests!: ReleaseDigests;
@@ -297,6 +327,9 @@ export class World {
     this.fs.writeSync(`${PKG}/assets/deploy/install.sh`, INSTALL_SH);
     this.fs.writeSync(`${PKG}/assets/acp/package.json`, ACP_MANIFEST);
     this.fs.writeSync(`${PKG}/assets/acp/package-lock.json`, ACP_LOCK);
+    this.packTool(`${PKG}/assets/wrangler`);
+    // A run with --dev takes the checkout's.
+    this.packTool("/src/lunafold/setup/wrangler");
     const archives: Record<string, string> = {};
     for (const [os, arch] of [["darwin", "arm64"], ["darwin", "amd64"], ["linux", "amd64"], ["linux", "arm64"]] as const) {
       const name = archiveName(version, os, arch);
@@ -312,6 +345,17 @@ export class World {
       archives,
       image: { repository: "ghcr.io/hazemdawahi/lunafold-machine", tag: version, digest, reference: imageReference(version, digest) },
     };
+  }
+
+  /** What setup installs Cloudflare's tool from, in the folder `dir` of a package or a checkout. */
+  packTool(dir: string): void {
+    for (const [name, text] of Object.entries(TOOL_FILES)) this.fs.writeSync(`${dir}/${name}`, text);
+  }
+
+  /** A computer that has Cloudflare's tool from a run before, for a test that is about something else of npm. */
+  async haveTool(): Promise<this> {
+    await loadTool(background(await this.ctx())).result();
+    return this;
   }
 
   private keys(): Io["keys"] {
@@ -492,25 +536,39 @@ export class World {
         which: async () => (w.npmOnPath ? "/opt/homebrew/bin/npm" : null),
         // `npm ci --prefix <p>`: installs what <p>/package-lock.json pins, the adapter's package and entry.
         run: async (args, opts) => {
-          w.npmRuns.push({ args: [...args], ...opts });
+          const prefix = args[args.indexOf("--prefix") + 1] ?? "";
+          const tool = prefix.startsWith(TOOL_ROOT);
+          if (tool) {
+            const npmrc = args[args.indexOf("--userconfig") + 1] ?? "";
+            w.toolRuns.push({ args: [...args], ...opts, npmrc: w.fs.text(npmrc) ?? "", npmrcMode: w.fs.files.get(npmrc)?.mode ?? 0 });
+            await w.onTool();
+          } else w.npmRuns.push({ args: [...args], ...opts });
           const notice = args.includes("--no-update-notifier") ? "" : `${NPM_UPDATE_NOTICE}\n`;
-          if (w.npmFails > 0) {
-            w.npmFails--;
-            if (w.npmError === "timeout") {
+          const error = tool ? w.toolError : w.npmError;
+          if ((tool ? w.toolFails : w.npmFails) > 0) {
+            if (tool) w.toolFails--;
+            else w.npmFails--;
+            if (error === "timeout") {
               w.t += opts.timeoutMs; // killed by setup's timeout
               return { code: 1, stdout: "", stderr: "" };
             }
+            if (error === "silent") return { code: 1, stdout: "", stderr: "", stopped: true };
             // Its debug log, in its cache, named last.
             const log = `${opts.env.npm_config_cache}/_logs/2026-12-18T13_56_54_913Z-debug-0.log`;
-            w.fs.writeSync(log, w.npmError === "offline" ? NPM_OFFLINE_LOG : "0 verbose cli /opt/homebrew/bin/node /opt/homebrew/bin/npm\n1 info using npm@10.9.4");
+            w.fs.writeSync(log, error === "offline" ? NPM_OFFLINE_LOG : "0 verbose cli /opt/homebrew/bin/node /opt/homebrew/bin/npm\n1 info using npm@10.9.4");
             return {
               code: 1,
               stdout: "",
-              stderr: `${NPM_ERRORS[w.npmError]}\n${notice}npm error A complete log of this run can be found in: ${log}`,
+              stderr: `${NPM_ERRORS[error]}\n${notice}npm error A complete log of this run can be found in: ${log}`,
             };
           }
-          const prefix = args[args.indexOf("--prefix") + 1] ?? "";
           const lock = JSON.parse(w.fs.text(`${prefix}/package-lock.json`) ?? "{}") as { packages?: Record<string, { version: string }> };
+          const wrangler = lock.packages?.["node_modules/wrangler"]?.version;
+          if (tool && wrangler !== undefined) {
+            w.fs.writeSync(`${prefix}/node_modules/wrangler/bin/wrangler.js`, w.toolStarts ? wrangler : "damaged");
+            if (w.toolWhole) w.fs.writeSync(`${prefix}/node_modules/@esbuild/darwin-arm64/bin/esbuild`, "esbuild", 0o755);
+            return { code: 0, stdout: "added 95 packages in 3s", stderr: notice.trimEnd() };
+          }
           const pkg = "node_modules/@agentclientprotocol/claude-agent-acp";
           const version = lock.packages?.[pkg]?.version;
           if (args[0] !== "ci" || version === undefined) return { code: 1, stdout: "", stderr: "npm error `npm ci` needs a package-lock.json" };

@@ -52,10 +52,10 @@ describe("a new computer", () => {
     w.fs.mkdirSync(`${HOME}/.lunafold/lunafold-cf-AbCdEf`, 0o700);
     expect(await w.join([LINE])).toBe(0);
     expect(w.outs.filter((call) => /^(wrangler|cloudflare)\./.test(call))).toEqual([]);
-    expect(w.cf.wranglerInits).toEqual([]);
+    expect([w.cf.wranglerInits, w.toolRuns]).toEqual([[], []]);
   });
 
-  it("writes nothing before the yes but the record of the run, and sends the claim only after its own check", async () => {
+  it("writes nothing before the yes but the record of the run and Cloudflare's tool, and sends the claim only after its own check", async () => {
     const w = new JoinWorld();
     const before = new Set(w.fs.files.keys());
     let seen: string[] = [];
@@ -72,7 +72,7 @@ describe("a new computer", () => {
       },
     ];
     expect(await w.join(["my-workspace"])).toBe(0);
-    expect(seen.filter((f) => !/\/(setup-state\.json|setup\.lock)$|lunafold-cf-/.test(f))).toEqual([]);
+    expect(seen.filter((f) => !/\/(setup-state\.json|setup\.lock)$|lunafold-cf-|\/\.lunafold\/tools\/wrangler\//.test(f))).toEqual([]);
     expect(w.downloaded).toHaveLength(1);
     expect(w.outs.indexOf("hub.call POST")).toBeLessThan(w.outs.findIndex((c) => c.startsWith("lunafold.joinCheck")));
   });
@@ -191,6 +191,20 @@ describe("the number", () => {
     expect(w.said).toContain("Nobody answered. Nothing was changed on this computer.");
     expect(w.hub1.requests[0]?.numbers).toBe(2);
     expect(w.fs.isDir(DEV)).toBe(false);
+    // What it loaded for the sign-in has gone too.
+    expect(w.toolRuns).toHaveLength(1);
+    expect([w.fs.isDir(`${HOME}/.lunafold/tools`), (w.state() as { tool?: string }).tool]).toEqual([false, undefined]);
+  });
+
+  it("ends the sign-in at Cloudflare when the hub does not take the request, and keeps Cloudflare's tool for the next try", async () => {
+    const w = new JoinWorld();
+    w.hub1.is = "old";
+    expect(await w.join(["my-workspace"])).toBe(1);
+    expect([w.cf.logouts, w.cf.live.size]).toEqual([1, 0]);
+    expect(w.said).not.toContain("What exists now");
+    w.hub1.is = "new";
+    expect(await w.join(["my-workspace"])).toBe(0);
+    expect(w.toolRuns).toHaveLength(1);
   });
 
   it("stays while the hub still waits for it, also when this computer's clock runs ahead", async () => {

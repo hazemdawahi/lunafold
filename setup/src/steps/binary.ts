@@ -12,7 +12,7 @@ import { extractSingleFile } from "../lib/tar.ts";
 import { TEMP_PREFIXES, withTempDir } from "../lib/temp.ts";
 import { sha256Hex } from "../lib/tokens.ts";
 import { platformOf } from "../platform/index.ts";
-import type { Background } from "../run/background.ts";
+import type { Background, Job } from "../run/background.ts";
 import { laptopArch } from "./common.ts";
 import { making } from "./laptop.ts";
 
@@ -102,13 +102,14 @@ export async function installBinary(ctx: Ctx, silent?: () => void): Promise<void
   io.out.success(`Installed ${paths.bin} (${pkg.version}).`);
 }
 
-/** The same behind the screen, with the line that waits for it. */
+/** The same behind the screen, or the one that runs. */
+export const loadProgram = (behind: Background, silent?: () => void): Job<void> =>
+  behind.start("Lunafold's program", "Lunafold's program could not be installed.", (own) => installBinary(own, silent));
+
+/** With the line that waits for it. */
 export async function getProgram({ io }: Ctx, behind: Background): Promise<void> {
   const wait = io.out.wait("Getting Lunafold");
-  await behind
-    .start("Lunafold's program", "Lunafold's program could not be installed.", (own) =>
-      installBinary(own, () => wait.say("Getting Lunafold. github.com does not answer yet")),
-    )
+  await loadProgram(behind, () => wait.say("Getting Lunafold. github.com does not answer yet"))
     .result()
     .finally(() => wait.clear());
 }

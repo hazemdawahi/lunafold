@@ -32,6 +32,7 @@ $ npx lunafold join
 $ npx lunafold join
     Asking your hub
     This computer was signed out of my-workspace. It joins again.
+    Getting Cloudflare's sign-in ready
     Cloudflare opens in your browser. Sign in with the account
     your hub is in.
     Waiting for Allow in your browser
@@ -64,6 +65,7 @@ $ npx lunafold join
 
 == a run that was killed before the yes
 $ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready
     Cloudflare opens in your browser. Sign in with the account
     your hub is in.
     Waiting for Allow in your browser

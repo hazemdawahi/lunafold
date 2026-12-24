@@ -26,6 +26,7 @@ function packageRoot(w: World, digests: string | null): string {
   w.fs.writeSync(join(root, "assets/router/web/index.html"), "<!doctype html>");
   w.fs.writeSync(join(root, "assets/router/web/_headers"), "/*\n");
   w.fs.writeSync(join(root, "assets/deploy/install.sh"), INSTALL_SH);
+  w.packTool(join(root, "assets/wrangler"));
   return root;
 }
 

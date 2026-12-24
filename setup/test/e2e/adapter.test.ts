@@ -285,7 +285,8 @@ describe("Claude's ACP adapter", () => {
   });
 
   it("without npm on PATH: warns how to retry and goes on", async () => {
-    const w = new World();
+    // Without npm and without Cloudflare's tool there is no hub (cloudflare-tool.test.ts).
+    const w = await new World().haveTool();
     w.npmOnPath = false;
     await w.init();
     expect(w.npmRuns).toHaveLength(0);

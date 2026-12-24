@@ -112,12 +112,14 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   const keys = damaged || state.joined !== undefined ? [] : await atProviders(ctx);
   const program = await takeAway(ctx, paths.binDir);
   const part = await takeAway(ctx, paths.agentsDir);
-  took ||= program || part;
+  const tool = await takeAway(ctx, paths.toolsDir);
+  took ||= program || part || tool;
   const programStays = (await io.fs.stat(paths.binDir)) !== null;
   if (!programStays) delete state.binary;
   delete state.adapterVersionsInUse;
+  delete state.tool;
   if (opts.purge) took = (await purge(ctx)) || took;
-  else if ((program || part) && !programStays) {
+  else if ((program || part || tool) && !programStays) {
     io.out.success(
       "Removed Lunafold's program. The rest of ~/.lunafold stays, for a setup that comes later: `npx lunafold uninstall --purge` removes it too.",
     );

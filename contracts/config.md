@@ -59,6 +59,7 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `logs/daemon.log` | A3 | JSON lines, rotated at `logMaxBytes`, `logFilesKept` files kept. Every part of the daemon logs here under its `component` (`router`, `leases`, `events`, `engine`, `claude`, `control`, `power`), since D-324 also the file sync (`sync`, with the space's `namespace`) and the agent state sync (`agentstate`). No file path at `info` or above (machine.md §1.8). |
 | `bin/lunafold` (0755) | C2 | The laptop binary from GitHub Releases (architecture.md §4.2); dev mode builds it from the repo. On Windows `bin\lunafold.exe`, and `bin\lunafoldw.exe`, the same program without a console, which starts it at sign-in (§7, D-427). |
 | `agents/claude-agent-acp/<claudeAgentAcpVersion>/` (0755) | C2 | Claude's ACP adapter, which the daemon starts; setup installs it from the pinned lockfile (agents.md §2.1). |
+| `tools/wrangler/<wranglerVersion>/` (0755) | C2 | Cloudflare's tool, which only setup starts (§7, "Cloudflare's tool"). |
 | `agents/<name>.json` | owner | An agent the owner added himself (agent-profiles.md §8; no daemon reads it yet). Never synced. |
 | `agents/codex-acp/<codexAcpVersion>/` (0755) | C2 | Codex's ACP adapter, in the same way (agents.md §8.1). Setup does not install it yet. |
 | `setup-state.json` | C2 | Non-secret progress of `npx lunafold init` and `npx lunafold join` for idempotent re-runs (setup.md not needed: fields are private to C2). |
@@ -303,7 +304,8 @@ Deploy: `wrangler deploy --config <file> --secrets-file <temp JSON>`; upgrades a
   While wrangler waits for the owner it ends when setup does, also when setup was killed. On every way out of the run, a
   signal too, setup runs `wrangler logout` for at most `setupSignOutTimeoutMs` and then deletes the folder, whatever the
   answer. The next run, or an uninstall, does the same with one that a killed run left behind, and only with a real
-  folder of this user and mode 0700. `CLOUDFLARE_API_TOKEN` takes the place of the sign-in: it is held only in memory,
+  folder of this user and mode 0700. It loads no wrangler for that: without one of this version it only deletes the
+  folder (§7, D-920). `CLOUDFLARE_API_TOKEN` takes the place of the sign-in: it is held only in memory,
   and there is nothing to end; wrangler's home is then a temporary folder. The credential never enters
   `setup-state.json`, an argument or another program's environment. Every wrangler runs beside a config of setup's own,
   so no `wrangler.json` in a folder above it counts.
@@ -399,6 +401,7 @@ until the owner has seen what goes:
 | Own machine: container `lunafold-machine`, volumes `lunafold-data`, `lunafold-home` and `lunafold-users` | owner's Linux host | machine.md §6. |
 | `~/.lunafold/config.json` | laptop | §1. |
 | ACP adapter `~/.lunafold/agents/claude-agent-acp/<claudeAgentAcpVersion>/` | laptop | agents.md §2.1 (D-111); about 80 MB. |
+| Cloudflare's tool `~/.lunafold/tools/wrangler/<wranglerVersion>/`, only by a run that needs Cloudflare | laptop | "Cloudflare's tool" below; about 110 MB. |
 | Keychain items (Mac), `~/.lunafold/secrets/device-token` (Linux), Credential Manager (Windows) | laptop | §2. |
 | launchd agent `~/Library/LaunchAgents/com.github.hazemdawahi.lunafold.plist` | laptop | Label `com.github.hazemdawahi.lunafold`; runs `lunafold daemon`; `KeepAlive` true; logs to `~/.lunafold/logs/`; `EnvironmentVariables`: `PATH` = `~/.lunafold/bin` followed by the owner's clean `PATH` at setup time ("The PATH that stays" below; the daemon finds `claude` and `node` through it), and for each agent whose profile is shown its `home.dirEnv` when the owner has it set (`CLAUDE_CONFIG_DIR`). |
 | systemd user unit `${XDG_CONFIG_HOME:-~/.config}/systemd/user/lunafold.service` (0644) | Linux computer with a systemd user manager (`systemctl --user show-environment` exits 0 within `setupUserManagerMs`; asked once more with `XDG_RUNTIME_DIR=/run/user/<uid>` when that folder is there and the variable does not name it) | D-187. The text below; then `systemctl --user daemon-reload` and `enable --now lunafold.service`, `restart` when the unit, the binary or the token changed. A daemon that runs without the unit is stopped first, since it holds the lock, and `lunafold daemon start` then waits until the new one answers. `systemctl --user reset-failed lunafold.service` comes before each `enable --now`: after five starts within two minutes systemd starts it no more until then, and `enable --now` ends with 0 all the same (systemd 255). `Restart=on-failure` (not launchd's `KeepAlive`): `lunafold daemon stop` stays stopped, and every text that says "stop" names `lunafold daemon start`. `Environment=PATH=` is quoted, every `%` doubled, and in WSL 2 the `/mnt/*` entries are left out. Each `home.dirEnv` that the launchd agent would carry gets a line of its own. |
@@ -455,6 +458,39 @@ sudo sysctl --system`, with `setupInotifyWatches` or the next power of two that 
 out every `node_modules/.bin`, npx's own cache, npm's `node-gyp-bin`, every entry that is empty or relative, and every
 folder inside the linked one: in the `PATH` it writes for the daemon, and when it looks for a program itself (`gh`,
 `git`, `ssh`, `npm`, `open`, `systemctl`). D-641.
+
+### Cloudflare's tool
+
+wrangler is not in the npm package (D-917). The package holds its exact version with a lockfile, `assets/wrangler/`, and
+a run that needs Cloudflare installs it from there and starts it from `~/.lunafold/tools/wrangler/<wranglerVersion>/`.
+
+- **What is installed** (D-918): `npm ci --omit=dev --ignore-scripts` of that lockfile, checked by npm against its
+  hashes. Two packages that only `wrangler dev` needs, `workerd` and `sharp`, are small stand-ins that lie beside the
+  lockfile. esbuild's program for this computer comes with it: `wrangler deploy` does not start without it. npm is the
+  one on the `PATH`, else the one whose `npx` started setup (`npm_execpath`), for Claude's adapter too.
+- **The owner's npm settings** (D-919): from npm's user and global settings files and the `npm_config_*` variables hold
+  `registry`, `proxy`, `https-proxy`, `noproxy`, `cafile`, `ca` and `strict-ssl`, and, for a registry that is not npm's
+  own, its sign-in lines (`//<host>/<path>/:...`), also those of the project that he stands in: npx hands on a project's
+  registry, but not its sign-in. They go to npm in a file of mode 0600 in a temporary folder that is deleted with it,
+  with the variables that these lines name. The variables for a proxy and for certificates hold as for Claude's adapter
+  (agents.md §2.1), for the tool itself too. Nothing else of the owner's npm reaches this install.
+- **When** (D-920): behind the screen, as soon as a run knows that it needs Cloudflare: at once when the record holds no
+  hub of this computer or with `--recover`, at once in a `join` without a line, else when the hub needs an upload. The
+  sign-in waits for it before it says that the browser opens, and the line says "Getting Cloudflare's sign-in ready".
+  Claude's adapter loads after it and after Lunafold's program, so it takes nothing of a slow line from what the person
+  waits for. A computer that is set up and up to date, `add`, `join` with a line, `init --adapter`, `uninstall` and
+  `--dry-run` load nothing.
+- **A registry that fails or is silent** (D-920): npm's pauses between its tries are `reconnectBaseMs` and
+  `reconnectFactor`. While npm waits for the registry and nothing comes, the line says from `setupHelpAfterMs` on which
+  registry does not answer, and after `setupHttpTimeoutMs` setup ends that npm. An install that takes longer than
+  `setupToolTimeoutMs` has failed. A second try comes by itself; then the run stops with one line that says why and what
+  helps.
+- **Once for each version** (D-921): it is built beside its place, marked with the hash of its files and renamed. A run
+  that needs it asks the one that is there, and its esbuild, for their version, and installs it again when one of them
+  does not answer right. Older versions go once the new one answers. When a call of the tool fails and neither
+  Cloudflare nor the network was the reason, the mark goes, so the next run installs it again.
+- **Uninstall** removes `~/.lunafold/tools/`. So does a `join` whose request gets no yes, when that run brought it, once
+  its sign-in has ended. A `join` that stops before its request keeps it for the next try and says nothing of it.
 
 ### The hub in the account
 
@@ -1062,7 +1098,7 @@ the value is the same on both plans.
 | laptop | `supervisorRestartMaxMs` | 60000 | | L | A3 | the most it waits |
 | setup | `setupRouterHealthWaitMs` | 300000 | | L | C2 | after a deploy, setup waits this long for `GET /v1/health` |
 | setup | `setupHttpAttempts` | 5 | | L | C2 | attempts per HTTP call, with the `reconnect*` backoff between them |
-| setup | `setupHttpTimeoutMs` | 60000 | | L | C2, A3 | per HTTP request; for downloads, the longest time without data; for `lunafold add --hub` and `--code` the whole answer, with what is asked again |
+| setup | `setupHttpTimeoutMs` | 60000 | | L | C2, A3 | per HTTP request; for downloads, npm's of Cloudflare's tool too (§7), the longest time without data; for `lunafold add --hub` and `--code` the whole answer, with what is asked again |
 | setup | `setupArchiveMaxBytes` | 209715200 | | L | C2 | release archive download cap |
 | setup | `setupFlyAppNameAttempts` | 5 | | L | C2 | random `lunafold-<rand6>` Fly app names tried before giving up |
 | setup | `setupFlyLoginTimeoutMs` | 600000 | | L | C2 | setup's `fly auth login` in the browser; then the owner pastes a Fly token (machine.md §3.3, D-130) |
@@ -1076,7 +1112,9 @@ the value is the same on both plans.
 | setup | `setupR2WaitMs` | 1200000 | | L | C2 | and stops after this long |
 | setup | `setupCodesMax` | 3 | | L | C2 | setup codes for the first passkey that one run makes, each for `setupCodeTtlMs`, before it stops |
 | setup | `setupLookAtOnce` | 16 | | L | A3 | folders, files and agents that the first look looks at side by side |
-| setup | `setupHelpAfterMs` | 8000 | | L | C2 | while the person is at Cloudflare's page, the waiting line says from then on what Enter does |
+| setup | `setupHelpAfterMs` | 8000 | | L | C2 | while the person is at Cloudflare's page, the waiting line says from then on what Enter does; while Cloudflare's tool loads and nothing comes, it says from then on which registry does not answer (§7) |
+| setup | `wranglerVersion` | 4.175.0 | | L | C2 | exact pin of Cloudflare's tool (§7); the same as in `router/package.json` |
+| setup | `setupToolTimeoutMs` | 900000 | | L | C2 | one install of Cloudflare's tool while something still comes (§7): 17 MB in that time are 0.15 Mbit/s |
 | setup | `setupLinkHoldMs` | 300 | | L | C2 | the link of a sign-in is shown when `wrangler login` still runs this long after it printed it: it prints the link before it knows that its port is in use |
 | setup | `setupHelloWaitMs` | 20000 | | L | C2 | after it started the program in the background, setup waits this long until the hub shows this computer online; the last line says so when it does not (§7, D-646) |
 | setup | `setupWorkersAtOnce` | 8 | | L | C2 | Workers whose settings setup reads at the same time (§7) |

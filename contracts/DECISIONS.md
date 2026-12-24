@@ -4956,8 +4956,8 @@ parts of D-638 to D-640. Not seen here: a real Cloudflare account and a real pho
   would come and wrangler would not, and without wrangler there is no hub, while a missing adapter costs only the
   sessions from the phone; the person waits for the same bytes before Cloudflare's page either way; and it needs a second
   lockfile that the release has to pack and check. Cost: npm's own progress is all that the first `npx` shows until its
-  download ends. It can be looked at again when setup needs less of wrangler. Source: setup/package.json;
-  setup/src/lib/adapter.ts; https://docs.npmjs.com/cli/v11/configuring-npm/npmrc.
+  download ends. It can be looked at again when setup needs less of wrangler. **Superseded by D-917 to D-921.** Source:
+  setup/package.json; setup/src/lib/adapter.ts; https://docs.npmjs.com/cli/v11/configuring-npm/npmrc.
 - **D-649 The phone shows one next step until the first reply.** The page of the setup link has one button and no field:
   the passkey gets the device's name, and Passkeys renames it. While no session exists and the hub has no server, Home
   says one thing: what to type on that computer, with its name, the workspace's name and the command of an agent that is
@@ -6360,6 +6360,84 @@ named the fault first.
   records before its end would need none of this for new turns; the hub's older events would. Source: stream.md §8.2,
   §8.5, §8.6; router/web/src/state/chatView.ts `inOrder`, timeline.ts `leaveTurn`, sessionController.ts
   `turnBoundaries`.
+
+## 94. The first line of setup (2026-12-24)
+
+Inputs: `npx lunafold` with the package before and after this change, from a stand-in for npm's registry with an empty
+npm store, in a clean Ubuntu 24.04 container with npm 10.9, 11.21 and 12.2; wrangler 4.175.0 with all it brings and
+without `workerd` and `sharp`; both trees against a stand-in for Cloudflare's API; an install through a stand-in
+registry below a path, behind a token, with a certificate of its own, over a slow line, and from one that breaks off,
+says no, sends other bytes or goes silent.
+
+- **D-917 The package is one file to load.** It has no `dependencies` and no `npm-shrinkwrap.json`. wrangler stays one
+  of its `devDependencies`, for the tests that check setup's Worker config against its schema, and setup installs it
+  itself, after its first line, as it does Claude's adapter. `uqr`, the only other one, is bundled into `dist/main.js`,
+  with its license beside it. Why: on a computer that never ran it, the first line of `npx lunafold` came after 19 to 24
+  s with npm 10, 71 to 96 s with npm 11 and 12 to 14 s with npm 12, and npm showed nothing meanwhile; now it comes after
+  0.4 to 1.3 s, and npm's store takes 8 MB in place of 458 to 3,181. The shrinkwrap had to go with the tool: of a
+  package that comes from a registry, npm 10 and 11 load all that its shrinkwrap names, what only its own tests need
+  too. Of a file they do not, so the first line is measured through a registry. The sign-in needs the tool a while
+  later, so most of the load falls into time that passes anyway. The reason against it (D-648) was a company's registry:
+  D-919 answers it. Cost: a lockfile for the tool in the package; a failed load shows at the sign-in; npm has to be
+  there when setup runs, which `npx` brings; what setup's code takes from npm has to be bundled, with its license; npx
+  itself asks the registry for warnings before it starts the package, so a slow registry still holds the first line up.
+  **Deviation:** D-648. Source: setup/package.json; config.md §7; architecture.md §4.2;
+  https://docs.npmjs.com/cli/v11/configuring-npm/npm-shrinkwrap-json.
+- **D-918 Two parts of wrangler stay out.** The package's own `package.json` for it names `workerd` and `sharp` as
+  folders beside it and makes them npm `overrides`, so npm writes the lockfile and nobody edits it. The stand-in for
+  `workerd` answers with no program, and its version and date. Why: they are the runtime and the pictures of `wrangler
+  dev`, which setup never starts. Without them the load is 17 MB in place of 86, the tree 110 MB in place of 309, and
+  the install took 2.5 to 5.6 s in place of 7.1 to 8.6. The sign-in's link, `whoami`, `auth token`, `logout`, `deploy`,
+  `secret bulk` and `versions` ended alike with both trees and made the same calls. `--omit=optional` is not enough and
+  too much: wrangler loads `workerd` at its start and ends when that finds no program, and `deploy` needs esbuild's.
+  That one is an optional package too, and when a single request for it fails, npm leaves it out and ends well. So setup
+  looks for it before the tree counts as whole, and the second try brings it. Cost: a new wrangler can want more of the
+  two, so each new version goes through the same calls (D-921). Source: `workerd` 1.20261210.1 `lib/main.js`
+  `generateBinPath`; https://docs.npmjs.com/cli/v11/configuring-npm/package-json#overrides and
+  `#optionaldependencies`.
+- **D-919 The way to the registry is the owner's, the rest is not.** His registry, proxy, certificates and, for a
+  registry that is not npm's own, its sign-in hold for this install, the sign-in also from the project that he stands
+  in; no other setting does (config.md §7). Why: the package itself just came that way, so what follows has to come that
+  way too, and a company's registry without its sign-in answers 401. A setting such as `omit`, `before` or
+  `ignore-scripts=false` could change what is installed, and the token of a public registry is of no use there. npm puts
+  his registry in the place of the one in the lockfile, with its path, and the lockfile's hashes hold whatever the
+  registry sends. The variables with which Node takes the system's certificates hold too, for npm and for the tool,
+  which goes to Cloudflare through the same proxy: a company puts its certificate into the system's store, and without
+  them the package came and the tool did not. Cost: npm's file formats are read here by a list of names, so a new npm
+  setting for the network has to be added to it; the sign-in line lies in a file of mode 0600 while npm runs. Claude's
+  adapter gets the certificates, and else keeps its rule (agents.md §2.1). Source:
+  https://docs.npmjs.com/cli/v11/using-npm/config (`registry`, `cafile`, `replace-registry-host`);
+  https://docs.npmjs.com/cli/v11/configuring-npm/npmrc; https://nodejs.org/api/cli.html (`--use-system-ca`,
+  `NODE_USE_SYSTEM_CA=1`, `SSL_CERT_FILE=file`).
+- **D-920 It loads behind the screen, and only for Cloudflare.** It starts as soon as a run knows that it needs
+  Cloudflare, and `cloudflareSignIn` waits for it, since every other use comes after that. The person reads "Getting
+  Cloudflare's sign-in ready" when it is not there yet, and nothing when it is; "Your browser opens now" comes after it,
+  when the browser does. Claude's adapter loads after the tool and Lunafold's program, which the person waits for. npm's
+  pauses between its tries are setup's own numbers. While npm waits for the registry and nothing comes, the line names
+  the registry after 8 s, and after 60 s setup ends that npm; setup sees it in npm's own log and in its store. When the
+  tool cannot be loaded twice, the run stops with one line: what did not work, why, and what helps. A sign-in that a
+  killed run left is ended with the tool of this version when it is there; else its folder is only deleted. Why: a tool
+  is no news to a person, and without it there is no hub, so going on is of no use; to load 17 MB for a sign-out would
+  hold up an uninstall. By itself npm says nothing while it waits, pauses 10 and then 60 s, and gives each connection 5
+  minutes without a byte: a network that went away in the middle took 374 s to be named. That limit stays as it is,
+  because on a slow line one connection waits longer than a minute while the others load. An install that still comes,
+  however slowly, gets 15 minutes. Cost: a sign-in that was left by a run of an older version is not ended at
+  Cloudflare; its login is gone from the computer. The second try loads all of it again: npm keeps whole files only, and
+  a store that stays would need rules of its own for when it goes. Source: architecture.md §3.5; config.md §4, §7, §9;
+  setup/src/run/background.ts; setup/src/steps/cloudflare.ts;
+  https://docs.npmjs.com/cli/v11/using-npm/config (`fetch-retry-mintimeout`, `fetch-timeout`).
+- **D-921 One version, one place, one command for a new one.** `wranglerVersion` (config.md §9) is the version that
+  `router/` deploys with. `npm run lock-wrangler` in `setup/` takes it from `router/package.json` and writes
+  `setup/wrangler/`; a test fails while the two, the lockfile, the stand-in and the table differ. On a computer each
+  version has a folder of its own, is asked for its version once in each run that needs it, esbuild too, and goes when a
+  newer one answers. When a call of it fails, and what it said names neither Cloudflare nor the network, its mark goes:
+  the next run installs it again, so "run the same command again" helps against a damaged file too. It is not flushed to
+  disk file by file, as the adapter is: on a busy Mac that took 23 to 25 s for its 11,800 files, as long as the install,
+  and stood before the sign-in. Why: the hub is built and uploaded with one version, and a second run must not load
+  again; two short questions find a missing or cut program before the person signs in, and what they do not touch shows
+  at its first use. Cost: 110 MB stay on the computer; after a power loss right behind the install one run can end at
+  such a file; a failure that is neither and that a whole tool has too costs one more load of 17 MB. Source: config.md
+  §7, §9; setup/src/io/fs.ts `syncTree`; setup/src/io/wrangler.ts.
 
 ## 95. A name that looks like a key (2026-12-24)
 

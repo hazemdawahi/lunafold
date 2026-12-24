@@ -10,6 +10,7 @@ import { DEFAULTS } from "../../src/contract.ts";
 import { ApiError, SetupError } from "../../src/errors.ts";
 import type { SignInEnd } from "../../src/io/types.ts";
 import { dropTempDir, liveTempDirs } from "../../src/lib/temp.ts";
+import { background } from "../../src/run/background.ts";
 import type { SetupState } from "../../src/state.ts";
 import { cloudflareSignIn, endLeftSignIns, endSignIn } from "../../src/steps/cloudflare.ts";
 import { runAdapter, runInit } from "../../src/steps/init.ts";
@@ -86,7 +87,7 @@ async function signIn(w: World, args: string[] = [], record: Partial<SetupState>
   const ctx = await w.ctx(args);
   Object.assign(ctx.state, record);
   try {
-    await cloudflareSignIn(ctx);
+    await cloudflareSignIn(ctx, background(ctx));
     await endSignIn(ctx);
   } finally {
     await ctx.exit?.run();
@@ -153,7 +154,7 @@ describe("the sign-in", () => {
     const w = computer((x) => (x.prompt.interactive = false));
     w.cf.onLogin = () => new Promise((r) => setImmediate(r));
     await signIn(w);
-    expect(w.out).toEqual([PAGE, WAIT, LOOKS, "ok Signed in: Owner's Account."]);
+    expect(w.out).toEqual([".. Getting Cloudflare's sign-in ready", PAGE, WAIT, LOOKS, "ok Signed in: Owner's Account."]);
   });
 
   const didNot = "The Cloudflare sign-in did not finish.";
@@ -566,7 +567,7 @@ describe("the end of the sign-in", () => {
     const w = computer();
     w.fs.mkdirSync(`${HOME}/.lunafold`, 0o700);
     const ctx = await w.ctx();
-    await cloudflareSignIn(ctx);
+    await cloudflareSignIn(ctx, background(ctx));
     expect(w.cf.live.size).toBe(1);
     await Promise.all([endSignIn(ctx), endSignIn(ctx, true)]);
     await endSignIn(ctx, true);
@@ -595,7 +596,7 @@ describe("the end of the sign-in", () => {
 
   it("the next run ends a sign-in that a killed one left, and touches nothing that is not surely setup's", async () => {
     for (const command of [runInit, runAdapter]) {
-      const w = computer();
+      const w = await computer().haveTool();
       const left = `${FOLDER}left01`;
       w.fs.mkdirSync(left, 0o700);
       w.fs.writeSync(`${left}/.wrangler/config/default.toml`, 'oauth_token = "cf-oauth-token-left"\n', 0o600);
@@ -622,7 +623,7 @@ describe("the end of the sign-in", () => {
   });
 
   it("one that cannot be signed out or deleted holds up nothing", async () => {
-    const w = computer((x) => (x.cf.deaf = true));
+    const w = await computer((x) => (x.cf.deaf = true)).haveTool();
     const [gone, stays] = [`${FOLDER}left01`, `${FOLDER}left02`];
     for (const path of [gone, stays]) w.fs.mkdirSync(path, 0o700);
     w.fs.fault("remove", stays, "EPERM");

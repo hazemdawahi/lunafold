@@ -79,7 +79,7 @@ describe("the usual run", () => {
   });
 
   it("shows the code while Claude's part still installs, and waits for it at the end", async () => {
-    const w = sam();
+    const w = await sam().haveTool();
     let installed = () => undefined as void;
     const done = new Promise<void>((resolve) => (installed = resolve));
     const io = w.io();
@@ -339,7 +339,7 @@ describe("work behind the screen that fails", () => {
     w.downloads.clear();
     await expect(w.init()).rejects.toMatchObject({ message: "Lunafold's program could not be installed.", hint: expect.stringContaining("run the same command again") });
     expect(w.downloaded.length).toBeGreaterThanOrEqual(2);
-    expect(w.calls.filter((c) => c.startsWith("wrangler") || c.startsWith("cloudflare"))).toEqual([]);
+    expect(w.calls.filter((c) => (c.startsWith("wrangler") && c !== "wrangler.version") || c.startsWith("cloudflare"))).toEqual([]);
   });
 
   it("the program, once: nobody hears of it", async () => {
@@ -364,7 +364,7 @@ describe("work behind the screen that fails", () => {
     ["early", 0],
     ["late, after the phone", 1],
   ])("Claude's part, twice and %s: the end says it, and one command", async (_, when) => {
-    const w = sam();
+    const w = await sam().haveTool();
     const io = w.io();
     const ctx = await w.ctx();
     let connected = () => undefined as void;

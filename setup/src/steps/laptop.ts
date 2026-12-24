@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { type Ctx, type Made, persist, routerUrl } from "../context.ts";
 import { DEFAULTS } from "../contract.ts";
 import { SetupError } from "../errors.ts";
-import { tail } from "../io/tools.ts";
 import {
   ACP_SIZE,
   ACP_VERSION,
@@ -12,24 +11,20 @@ import {
   INSTALL_MARKER,
   InstallError,
   adapterProblem,
-  failedRequests,
   installCause,
   isVersionName,
   lockfileKey,
   npmCiArgs,
-  npmEnv,
-  npmFailureCause,
   removeLeftovers,
   treeKey,
 } from "../lib/adapter.ts";
-import { realPath } from "../lib/clean-path.ts";
 import { daemonPath } from "../lib/launchd-plist.ts";
 import { mergeLaptopConfig } from "../lib/laptop-config.ts";
 import { tilde } from "../lib/shell-path.ts";
-import { TEMP_PREFIXES, withTempDir } from "../lib/temp.ts";
 import { platformOf } from "../platform/index.ts";
 import { FIRST_AGENT } from "../run/agents.ts";
 import { inPassing, need } from "./common.ts";
+import { installTree, partOf } from "./npm-tree.ts";
 
 /**
  * `work` makes `what`. It is noted (Ctx.made) before the call, so that a cut in the middle hides nothing, and not any
@@ -69,7 +64,7 @@ export const acpManifestDir = (ctx: Ctx): string =>
 export async function acpAdapter(ctx: Ctx, binaryBefore: string | undefined): Promise<boolean> {
   const { io, paths, state } = ctx;
   const root = join(paths.agentsDir, "claude-agent-acp");
-  const staging = join(root, `.${ACP_VERSION}.partial`);
+  const { staging } = partOf(root, ACP_VERSION);
   const without = `Without it, sessions that you start from your phone do not run on ${platformOf(io).thisComputer}.`;
   io.out.step(PART);
   // The record holds while the binary this run found is the one it was kept with: a setup that keeps none may have
@@ -133,7 +128,6 @@ async function removeUnusedAdapters(ctx: Ctx, root: string, inUse: string[] | un
 async function installAdapter(ctx: Ctx, root: string, staging: string, without: string): Promise<boolean> {
   const { io } = ctx;
   const dir = join(root, ACP_VERSION);
-  const old = join(root, `.${ACP_VERSION}.old.partial`);
   const shown = tilde(io.sys.home, dir);
   const src = acpManifestDir(ctx);
   // In setup's own package (npx's cache) or the checkout, not in ~/.lunafold/agents.
@@ -166,53 +160,20 @@ async function installAdapter(ctx: Ctx, root: string, staging: string, without: 
     );
     return true;
   }
-  await io.fs.mkdir(root, 0o755);
-  // This version's leftovers (the others' cannot block the install).
-  await io.fs.remove(staging);
-  await io.fs.remove(old);
-  await io.fs.mkdir(staging, 0o755);
-  await io.fs.writeFileAtomic(join(staging, "package.json"), manifest, 0o644);
-  await io.fs.writeFileAtomic(join(staging, "package-lock.json"), lock, 0o644);
-  const started = io.clock.now();
-  const r = await withTempDir(io.fs, io.sys.tmpdir, TEMP_PREFIXES.npm, async (tmp) => {
-    const empty = join(tmp, "empty.npmrc");
-    await io.fs.writeFileAtomic(empty, "", 0o444);
-    // As on the machine: no npm setting of the owner's steers npm, and its cache goes once the install is done.
-    const cache = join(tmp, "cache");
-    const env = npmEnv(io.sys.env, io.sys.home, cache);
-    // The real folder: from 11.14 on npm takes one behind a link, such as a home folder that lies elsewhere, for another package.
-    const run = await io.npm.run(npmCiArgs(realPath(staging), empty), { env, cwd: staging, timeoutMs: DEFAULTS.claudeInstallTimeoutMs });
-    // npm's log goes with the cache, and it may be all that says why npm failed.
-    return { ...run, failed: run.code === 0 ? [] : await failedRequests(io.fs, cache) };
+  const stays = await installTree(ctx, {
+    root,
+    version: ACP_VERSION,
+    files: { "package.json": manifest, "package-lock.json": lock },
+    key,
+    timeoutMs: DEFAULTS.claudeInstallTimeoutMs,
+    // The daemon starts it, long after this run.
+    flush: true,
+    problem: (at) => adapterProblem(io.fs, at),
   });
-  if (r.code !== 0) {
-    if (io.clock.now() - started >= DEFAULTS.claudeInstallTimeoutMs) {
-      throw new InstallError(`npm ci did not finish within ${DEFAULTS.claudeInstallTimeoutMs / 60_000} minutes.`, "network");
-    }
-    // npm's log goes with its temporary cache: the line naming it is left out, the last request it says failed is shown.
-    const output = { ...r, stderr: r.stderr.replace(/^.*A complete log of this run can be found in.*$/gm, "") };
-    const logged = r.failed.at(-1);
-    throw new InstallError(
-      `npm ci failed (exit ${r.code}).\n${tail(output)}${logged === undefined ? "" : `\nnpm's log: ${logged}`}`,
-      npmFailureCause(`${r.stderr}\n${r.stdout}`),
-    );
-  }
-  const problem = await adapterProblem(io.fs, staging);
-  if (problem !== null) throw new Error(`npm ci finished, but ${problem}.`);
-  await io.fs.writeFileAtomic(join(staging, INSTALL_MARKER), `${key}\n`, 0o644);
-  // What npm wrote is on disk before the tree takes the version's name: a crash or a power loss after the renames
-  // cannot leave the daemon a tree of empty or partial files.
-  await io.fs.syncTree(staging);
-  if ((await io.fs.stat(dir)) !== null) await io.fs.rename(dir, old);
-  await io.fs.rename(staging, dir);
   io.out.success(`Installed ${PART} ${ACP_VERSION} in ${shown}.`);
-  // Installed: the tree it replaced stays a leftover when this fails, and the next run removes it.
-  try {
-    await io.fs.syncDir(root); // the new tree is in place on disk before the old one goes
-    await io.fs.remove(old);
-  } catch (e) {
+  if (stays !== null) {
     io.out.warn(
-      `The old copy of ${PART}, ${tilde(io.sys.home, old)}, was not removed: ${(e as Error).message}\n${hint(e)}, ${AGAIN}`,
+      `The old copy of ${PART}, ${tilde(io.sys.home, partOf(root, ACP_VERSION).old)}, was not removed: ${stays.message}\n${hint(stays)}, ${AGAIN}`,
     );
   }
   return true;

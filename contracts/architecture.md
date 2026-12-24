@@ -176,7 +176,8 @@ what stands before it:
 4. **After the passkey:** the program in the background, the line in the shell's profile, a server that was named with a
    flag or is there from before (machine.md §3.3, §6), the end of the Cloudflare sign-in, and the last lines.
 
-Behind the screen, and silent, go Claude's adapter, from step 1 on, and the agent's hooks, once `config.json` is there:
+Behind the screen, and silent, go Cloudflare's tool, from the first moment of a run that needs it (config.md §7),
+Claude's adapter, right after it and Lunafold's program, and the agent's hooks, once `config.json` is there:
 `lunafold hooks install` reads and writes it, and a hook does nothing until the program in the background runs. Until
 step 4 the program that sends files does not run, so no file has left this computer, only the folder's name as that of
 the workspace, and the owner can still take another folder (config.md §7).
@@ -200,7 +201,7 @@ there (auth.md §4.7): what this computer has already → which hub, by the line
 sign-in, in the account (config.md §7, "The hub in the account") → the proof as a Worker secret, and that sign-in ends →
 the request, the number, the owner's yes, checked here → the device's token into the Keychain → the folder (config.md
 §7, "The linked folder") → laptop binary, Claude's part, config, hooks and the background program with `init`'s own
-steps. With a line it never opens Cloudflare and never starts wrangler. Before the yes it writes nothing of the
+steps. With a line it never opens Cloudflare and never loads or starts wrangler. Before the yes it writes nothing of the
 workspace, and the file sync sends nothing from the folder before its first download is through (state.md §9).
 
 ## 4. Repo layout and ownership
@@ -262,11 +263,15 @@ step.
   "reference": "ghcr.io/hazemdawahi/lunafold-machine:<version>@sha256:<hex>"}}`; setup refuses a file whose
   `schemaVersion` or `version` differs from its own.
 - npm package `lunafold@<version>`: `dist/cli.js` (what `npx` starts: it says when Node is too old, so it is ES2018 and
-  imports nothing but `./main.js`), `dist/main.js` (setup, with `providers/` bundled), `assets/router/worker.js` and
+  imports nothing but `./main.js`), `dist/main.js` (setup, with `providers/` and `uqr` bundled; uqr's license is
+  `assets/licenses/uqr.txt`), `assets/router/worker.js` and
   `assets/router/web/` (the prebuilt router bundle and web assets), `assets/deploy/install.sh` (machine.md §6),
   `assets/acp/package.json` and `assets/acp/package-lock.json` (`machine/acp/`, the ACP adapter's lockfile; agents.md
-  §2.1), `release-digests.json`, `npm-shrinkwrap.json`, and the repository's `README.md` and `LICENSE` as they are at the tag
-  (copied in when packing); the release job checks that each is in the packed tarball.
+  §2.1), `assets/wrangler/` (`setup/wrangler/`: Cloudflare's tool as a `package.json`, its lockfile and two stand-ins;
+  config.md §7), `release-digests.json`, and the repository's `README.md` and `LICENSE` as they are at the tag (copied in
+  when packing); the release job checks that each is in the packed tarball. It has no dependency and no
+  `npm-shrinkwrap.json`, so npm loads this one file before the first line: what else setup needs of npm it installs
+  itself, after that line (D-917).
 - The `lunafold` CLI commands setup calls (C2 ↔ A3): `lunafold version` (prints `lunafold <version>`), `lunafold
   keychain set device-token` (the token on stdin), `lunafold hooks install|uninstall`, `lunafold machine status --json`
   (D-339), `lunafold add --hub` and `lunafold add --code` (one JSON object each, machine.md §6.7),

@@ -311,6 +311,8 @@ const (
 	SetupCodesMax             = 3
 	SetupLookAtOnce           = 16
 	SetupHelpAfterMs          = 8000
+	WranglerVersion           = "4.175.0"
+	SetupToolTimeoutMs        = 900000
 	SetupLinkHoldMs           = 300
 	SetupHelloWaitMs          = 20000
 	SetupWorkersAtOnce        = 8
@@ -914,6 +916,8 @@ var Defaults = map[string]any{
 	"setupCodesMax":             int64(SetupCodesMax),
 	"setupLookAtOnce":           int64(SetupLookAtOnce),
 	"setupHelpAfterMs":          int64(SetupHelpAfterMs),
+	"wranglerVersion":           WranglerVersion,
+	"setupToolTimeoutMs":        int64(SetupToolTimeoutMs),
 	"setupLinkHoldMs":           int64(SetupLinkHoldMs),
 	"setupHelloWaitMs":          int64(SetupHelloWaitMs),
 	"setupWorkersAtOnce":        int64(SetupWorkersAtOnce),

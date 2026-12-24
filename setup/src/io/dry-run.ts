@@ -120,6 +120,7 @@ export function dryRunIo(real: Io): Io {
       },
     },
     wrangler: () => ({
+      version: async () => null,
       whoami: async () => ({ loggedIn: true, email: "you@example.com", accounts: [{ id: DRY_ACCOUNT, name: "Your account" }] }),
       login: async () => (would("run `wrangler login` (browser)"), { end: "signed_in" }),
       logout: async () => would("run `wrangler logout`"),

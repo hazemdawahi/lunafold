@@ -305,14 +305,15 @@ describe("a computer that is set up", () => {
 });
 
 describe("almost full: the one thing that is missing, and its command", () => {
-  it.each<[string, (t: Terminal) => void]>([
-    ["no-npm", (t) => (t.npmOnPath = false)],
+  it.each<[string, (t: Terminal) => unknown]>([
+    // It needed npm for Cloudflare's tool too: npm went after that.
+    ["no-npm", async (t) => ((await t.haveTool()).npmOnPath = false)],
     ["part-missing", (t) => (t.npmFails = 9)],
     ["hooks-missing", (t) => (t.hooksFailures = 9)],
     ["not-seen", (t) => (t.online = () => false)],
   ])("%s", async (name, breaks) => {
     await saved(name, async (t) => {
-      breaks(t);
+      await breaks(t);
       expect(await quiet(t)).toBe(0);
     });
   });

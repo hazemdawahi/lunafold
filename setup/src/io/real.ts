@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { createRequire } from "node:module";
 import { homedir, hostname, release, tmpdir, uptime } from "node:os";
-import { dirname, join } from "node:path";
+import { pathsFor, wranglerJs } from "../context.ts";
 import { userAgent } from "../contract.ts";
 import { cloudflareApi } from "./cloudflare-api.ts";
 import { childEnv, nodeExec } from "./exec.ts";
@@ -38,8 +37,6 @@ export function realIo(version: string, { verbose = false, linked }: IoOptions =
     sleep: (ms: number) => answered(() => new Promise<void>((r) => setTimeout(r, ms))),
   };
   const arch = goArch(process.arch);
-  const require = createRequire(import.meta.url);
-  const wranglerJs = join(dirname(require.resolve("wrangler/package.json")), "bin", "wrangler.js");
   const fetchFn = (url: string, init: RequestInit) => answered(() => fetch(url, init));
   const ua = userAgent(version, here.os, arch === "amd64" ? "amd64" : "arm64", "laptop");
   const uid = process.getuid?.() ?? 0;
@@ -51,7 +48,7 @@ export function realIo(version: string, { verbose = false, linked }: IoOptions =
         exec,
         fs,
         node: process.execPath,
-        wranglerJs,
+        wranglerJs: wranglerJs(pathsFor(homedir())),
         baseEnv: env,
         tmpdir: tmpdir(),
         show: (text) => out.program("wrangler", text),
@@ -67,7 +64,7 @@ export function realIo(version: string, { verbose = false, linked }: IoOptions =
     ssh: ssh(exec),
     gh: gh(exec),
     icloud: icloud(exec),
-    npm: npmCli(exec),
+    npm: npmCli(exec, fs, env.npm_execpath),
     go: goBuilder(exec, childEnv(env), here.os),
     downloader: downloader(fetchFn),
     prompt: ttyPrompter({ ...terminal, keys }),

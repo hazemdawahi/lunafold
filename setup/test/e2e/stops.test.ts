@@ -17,7 +17,7 @@ function toldAndTrue(t: Terminal): void {
   const words = t.text.replace(/\s+/g, " ");
   const said = words.slice(Math.max(words.lastIndexOf("What exists now"), words.lastIndexOf("Nothing was "), 0));
   const there: Partial<Record<Made, [RegExp, boolean]>> = {
-    program: [/Lunafold's program|Claude Code's part/, files.some((f) => /\.lunafold\/(?:bin|agents)\//.test(f))],
+    program: [/Lunafold's program|Claude Code's part|Cloudflare's tool/, files.some((f) => /\.lunafold\/(?:bin|agents|tools)\//.test(f))],
     config: [/settings in ~\/\.lunafold/, files.includes(`${HOME}/.lunafold/config.json`)],
     token: [/this computer's key/, t.keychain.size > 0],
     hooks: [/hooks for Claude Code/, t.hooksInstalled > t.hooksUninstalled],

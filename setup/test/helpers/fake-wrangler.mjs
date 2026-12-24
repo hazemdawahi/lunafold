@@ -14,6 +14,12 @@ const args = process.argv.slice(2);
 const [command] = args;
 const { env } = process;
 
+// Setup asks for it before every use: it is no call that a test looks for.
+if (command === "--version") {
+  process.stdout.write("4.175.0\n");
+  process.exit(0);
+}
+
 const text = (path) => (existsSync(path) ? readFileSync(path, "utf8") : "");
 const calls = join(here, "calls.jsonl");
 const before = text(calls).split("\n").filter((line) => line !== "" && JSON.parse(line).args?.[0] === command).length;

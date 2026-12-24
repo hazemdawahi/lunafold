@@ -1,6 +1,6 @@
 // The whole of `npx lunafold join` (auth.md §4.7, config.md §7): what this computer has already, which hub, the owner's yes,
 // and then this computer's own part with init's steps. It asks no question. Before the yes nothing is written here but the
-// record of the run.
+// record of the run and Cloudflare's tool.
 import { type Ctx, persist } from "../context.ts";
 import { DEFAULTS, type LookAgent } from "../contract.ts";
 import { SetupError } from "../errors.ts";
@@ -16,6 +16,7 @@ import { hasHub } from "../state.ts";
 import { keyGone } from "../steps/again.ts";
 import { installBinary } from "../steps/binary.ts";
 import { cloudflareSignIn, endLeftSignIns, endSignIn, guarded } from "../steps/cloudflare.ts";
+import { loadTool, toolIsHere } from "../steps/cloudflare-tool.ts";
 import { laptopArch, need, wranglerFor } from "../steps/common.ts";
 import { commandOnPath } from "../steps/finish.ts";
 import { acpAdapter, hooks, keychain, launchAgent, writeConfig } from "../steps/laptop.ts";
@@ -143,12 +144,15 @@ async function letThisIn(ctx: Ctx, { word, door }: JoinArgs, work: Background): 
   const { io, opts, paths, session, state } = ctx;
   await checkNamed(ctx);
   const programHere = (await io.fs.stat(paths.bin)) !== null;
+  const toolHere = await toolIsHere(ctx);
+  // With a line nothing here needs Cloudflare. It takes longer than the program, so it starts first.
+  if (door === undefined) loadTool(work);
   loadProgram(ctx);
 
   let signedOut: Promise<void> | undefined;
   const place: Pick<Approval, "pass" | "madeOn"> & { host: string } = await (async () => {
     if (door !== undefined) return { host: door.host, pass: { door: door.code }, madeOn: null };
-    await cloudflareSignIn(ctx);
+    await cloudflareSignIn(ctx, work);
     const hub = await findHub(ctx, word);
     io.out.success(`Found ${described(ctx, hub)}.`);
     const prove = async () => {
@@ -196,6 +200,15 @@ async function letThisIn(ctx: Ctx, { word, door }: JoinArgs, work: Background): 
       await io.fs.remove(paths.binDir);
       delete state.binary;
       ctx.made?.delete("program");
+      await persist(ctx);
+    }
+    // Without a yes the tool goes too, after the sign-in that needs it has ended. A stop before the hub had the request keeps
+    // it, for the next try.
+    await signedOut;
+    if (signedOut !== undefined && state.joined === undefined && !toolHere && state.tool !== undefined) {
+      await io.fs.remove(paths.toolsDir);
+      delete state.tool;
+      ctx.made?.delete("tool");
       await persist(ctx);
     }
     throw e;

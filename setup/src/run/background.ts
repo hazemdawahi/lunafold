@@ -4,7 +4,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { Ctx } from "../context.ts";
 import { ApiError, GOES_ON, plainly, SetupError } from "../errors.ts";
 import { freeFs, never } from "../io/over.ts";
-import type { CodeWait, Io, Output, Wait } from "../io/types.ts";
+import type { CodeWait, Fs, Io, Output, Wait } from "../io/types.ts";
 import { backoffMs } from "../lib/retry.ts";
 import { cleaned } from "../ui/look.ts";
 
@@ -91,10 +91,19 @@ export function background(ctx: Ctx): Background {
         };
       },
     });
-  /** `io` for a job. Its files stay as they are: work that was stopped still takes its folders away. */
+  /** Files for a job. A flush of a tree can take a minute, and nobody needs one that was stopped: a stop does not wait for it. */
+  const filesOf = (fs: Fs): Fs =>
+    new Proxy(fs, {
+      get(target, key) {
+        if (key === "syncTree") return (path: string) => Promise.race([target.syncTree(path), over]);
+        const member: unknown = Reflect.get(target, key);
+        return typeof member === "function" ? (...args: unknown[]): unknown => member.apply(target, args) : member;
+      },
+    });
+  /** `io` for a job. Its other calls to files stay as they are: work that was stopped still takes its folders away. */
   const ioFor = (name: string): Io => {
     const parts = Object.entries(io).map(([key, part]) => {
-      if (key === "fs") return [key, freeFs(io.fs)];
+      if (key === "fs") return [key, filesOf(freeFs(io.fs))];
       if (key === "random" || key === "sys") return [key, part];
       return [key, typeof part === "function" ? (...args: unknown[]) => held(part(...args)) : held(part)];
     });

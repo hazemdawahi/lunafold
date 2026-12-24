@@ -99,6 +99,7 @@ What keeps a test away from your own setup:
 | --- | --- | --- |
 | `site/docs/`, `site/docs.md`, `site/404.html`, `site/llms.txt`, `site/llms-full.txt` | `docs/guide/` and `tools/docs/` | `make docs` |
 | `contracts/agent-list.json`, its copy in `app/internal/contract/agentlist/`, `app/internal/agents/agentlist/locks/` | `tools/agents/choices.json`, the public registry and what the tests saw | `make agents` |
+| `setup/wrangler/` | `router/package.json`, whose wrangler setup installs too | `npm run lock-wrangler` in `setup/` |
 | `machine/requirements.txt` | `machine/requirements.in` | `python3 machine/lock-requirements.py > machine/requirements.txt` (needs Docker) |
 | `router/web/screenshots/` | `router/web/e2e/screenshots.spec.ts` | `make web` |
 | `site/demo/` (not in git; `site/.vercelignore` keeps it off the website until a release) | `router/web/src/`, `router/web/e2e/mock/` and `router/web/demo/` | `make demo` |

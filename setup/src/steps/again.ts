@@ -16,6 +16,7 @@ import { isSetUp } from "../state.ts";
 import { getProgram } from "./binary.ts";
 import { serverPending } from "./bootstrap.ts";
 import { cloudflareSignIn, endSignIn } from "./cloudflare.ts";
+import { loadTool } from "./cloudflare-tool.ts";
 import { during, need, routerFor } from "./common.ts";
 import { alwaysUseHttps, deployRouter, waitForRouter } from "./deploy.ts";
 import { commandOnPath, endOfSetup, folderThere, helloOf, missingOf } from "./finish.ts";
@@ -187,6 +188,8 @@ async function uploadHub(ctx: Ctx, hub: HubHere): Promise<void> {
 export async function again(ctx: Ctx, hub: HubHere): Promise<number> {
   const { io, opts, paths, pkg, state } = ctx;
   const { out } = io;
+  const behind = background(ctx);
+  const tool = hub.needs === "nothing" ? undefined : loadTool(behind);
   // It stays where it is: another one that was named is a stop.
   if (opts.folder !== undefined) await chooseFolder(ctx, null);
   // "Add storage", run again.
@@ -198,15 +201,17 @@ export async function again(ctx: Ctx, hub: HubHere): Promise<number> {
   const signedOut = signedOutOf(look);
   const signedIn = signedOut !== null && (await agentSignIn(ctx, signedOut));
 
-  const behind = background(ctx);
   const partName = `${FIRST_AGENT.name}'s part`;
   const adapter = behind
-    .start(partName, `${partName} could not be installed.`, (own) => acpAdapter(own, hub.programBefore))
+    .start(partName, `${partName} could not be installed.`, async (own) => {
+      await tool?.result();
+      return acpAdapter(own, hub.programBefore);
+    })
     .result()
     .catch(() => false);
   if (hub.needs !== "nothing") {
     out.step("Cloudflare", { n: 1, of: 1 });
-    await cloudflareSignIn(ctx);
+    await cloudflareSignIn(ctx, behind);
     await during(ctx, "Getting your hub ready", uploadHub(ctx, hub));
   }
   // The upload can have brought another plan.

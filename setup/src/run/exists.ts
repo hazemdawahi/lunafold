@@ -21,12 +21,13 @@ export function whatExists({ io, session, state, made, dryRun }: Ctx, after: "st
 
   const program = is("program", state.binary);
   const part = is("part", state.adapterVersionsInUse);
+  const tool = is("tool", state.tool);
   const settings = is("config", done.config);
   const line = is("profile_line", ...profiles);
   const computer = [
     is("folder", folder?.made) && `the new folder ${tilde(home, folder?.path ?? join(home, NEW_FOLDER))}`,
     (program || settings) && `Lunafold's ${listed([...(program ? ["program"] : []), ...(settings ? ["settings"] : [])])} in ~/.lunafold`,
-    part && !program && `${FIRST_AGENT.name}'s part in ~/.lunafold`,
+    (part || tool) && !program && `${part ? `${FIRST_AGENT.name}'s part` : "Cloudflare's tool"} in ~/.lunafold`,
     // Recovery makes a new key and forgets that the old one is stored and that the program was started with it.
     is("token", done.keychain, done.config) && `this computer's key in ${platformOf(io).tokenPlace}`,
     is("hooks", done.hooks) && `hooks for ${FIRST_AGENT.name}`,
@@ -48,7 +49,7 @@ export function whatExists({ io, session, state, made, dryRun }: Ctx, after: "st
   else if (computer.length === 0) all = `${place} ${listed(account)}`;
   else if (computer.length + account.length === 2) all = `${computer[0]} and ${account[0]} ${place}`;
   // Uninstall leaves the folder, the settings and the key, and takes the hooks out with the program alone.
-  const away = program || part || line;
+  const away = program || part || tool || line;
   if (after === "stop") return `What exists now: ${all}.${away ? " To take it off this computer: `npx lunafold uninstall`" : ""}`;
   return `What exists now: ${all}. ${session.goOn ?? "Run the same command again to go on"}${away ? ", or `npx lunafold uninstall` to take it off this computer" : ""}.`;
 }

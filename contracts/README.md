@@ -351,6 +351,8 @@ COULD = only if time remains. Every item names the section that defines it; test
   deleted in `finally`, invocation logs off, "Always Use HTTPS" with a custom domain (config.md §4), workers.dev URL;
   setup's own wrangler sign-in, ended on every way out; no question about the account, a name or the plan, no Worker
   touched that is not Lunafold's, and a hub that this computer does not know is never taken over (config.md §4, §7).
+- MUST show the first line before anything but the package itself is loaded; Cloudflare's tool comes behind the screen,
+  only in a run that needs Cloudflare, once for each version (config.md §7, D-917 to D-921).
 - MUST, for a deployment that has a Fly server from before (D-647), Fly through providers/ `createFlyProvider`: org
   token, app, volume, machine, secrets, one deploy token with expiry `flyTokenExpiryHours`, region, plan, adoption and
   image updates (machine.md §3.3); `LUNAFOLD_MACHINE_IMAGE` (machine.md §1.1); no Fly token on the laptop; or own

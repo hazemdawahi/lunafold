@@ -112,6 +112,9 @@ still be published by hand this way.
 
 ## Before the next release
 
+A new wrangler in `router/package.json` goes to setup too: run `npm run lock-wrangler` in `setup/`, change
+`wranglerVersion` (contracts/config.md §9), and sign in and deploy once with it (D-921). Tests fail until all are the same.
+
 1. On npmjs.com, package `lunafold` → Settings → Trusted publishing → GitHub Actions: Organization or user
    `hazemdawahi`, Repository `lunafold`, Workflow filename `release.yml`, Environment name `npm`, and under allowed
    actions tick `npm publish`. A setting expires when no publish succeeds with it within 2 days.

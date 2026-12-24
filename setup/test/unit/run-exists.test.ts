@@ -98,6 +98,12 @@ describe("the last line of a stop", () => {
     );
   });
 
+  it("names the agent's part or Cloudflare's tool only where the program is not there", async () => {
+    expect(await line({ tool: "4.175.0" })).toBe(`What exists now: Cloudflare's tool in ~/.lunafold. ${AWAY}`);
+    expect(await line({}, ["tool", "part"])).toBe(`What exists now: Claude Code's part in ~/.lunafold. ${AWAY}`);
+    expect(await line({ binary: RELEASE, tool: "4.175.0" })).toBe(`What exists now: Lunafold's program in ~/.lunafold. ${AWAY}`);
+  });
+
   it("speaks of the place and the file that are there on this computer", async () => {
     const linux = (ctx: Ctx) => void (ctx.io.sys = { ...ctx.io.sys, platform: "linux" });
     expect(await line({ startLine: { profile: `${HOME}/.bashrc`, created: false } }, ["program", "token"], linux)).toBe(
@@ -128,9 +134,9 @@ describe("the last line of a stop", () => {
 
 // ---- a whole run, cut at each of its calls ----------------------------------------------------------------------------
 
-/** What each word of the line stands for. The agent's part is named only where the program is not there. */
-const SAYS: Record<Exclude<Made, "folder" | "part">, RegExp> = {
-  program: /Lunafold's program|Claude Code's part/,
+/** What each word of the line stands for. The agent's part and Cloudflare's tool are named only where the program is not there. */
+const SAYS: Record<Exclude<Made, "folder" | "part" | "tool">, RegExp> = {
+  program: /Lunafold's program|Claude Code's part|Cloudflare's tool/,
   config: /settings in ~\/\.lunafold/,
   token: /this computer's key/,
   hooks: /hooks for Claude Code/,
@@ -147,7 +153,7 @@ const saidBy = (sentence: string) => KINDS.filter((what) => SAYS[what].test(sent
 function heldBy(w: World): (keyof typeof SAYS)[] {
   const files = [...w.fs.files.keys()];
   const there: Record<keyof typeof SAYS, boolean> = {
-    program: files.some((path) => path.startsWith(`${HOME}/.lunafold/bin/`) || path.startsWith(`${HOME}/.lunafold/agents/`)),
+    program: files.some((path) => ["bin", "agents", "tools"].some((dir) => path.startsWith(`${HOME}/.lunafold/${dir}/`))),
     config: files.includes(`${HOME}/.lunafold/config.json`),
     token: w.keychain.size > 0,
     hooks: w.hooksInstalled > w.hooksUninstalled,

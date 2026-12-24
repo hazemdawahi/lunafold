@@ -1,6 +1,7 @@
 // Fakes of Cloudflare (wrangler + REST) and of the router the deployed Worker runs.
 import { createHash } from "node:crypto";
 import { SIGN_IN_PERMISSIONS } from "../../src/constants.ts";
+import { pathsFor, wranglerJs } from "../../src/context.ts";
 import type { BootstrapRequest, BootstrapResponse, Device, MachineStatus, Passkey, Space, StorageKind, StorageStatus } from "../../src/contract.ts";
 import { ApiError, SetupError } from "../../src/errors.ts";
 import { storageOf } from "../../src/io/cloudflare-api.ts";
@@ -75,6 +76,8 @@ export class FakeCloudflare {
   secretsFiles: SecretsFileSeen[] = [];
   putSecretsCalls: Record<string, string | null>[] = [];
   wranglerInits: WranglerMode[] = [];
+  /** Where Cloudflare's tool has to be before anything is asked of it. */
+  toolJs = wranglerJs(pathsFor("/Users/owner"));
   /** Every call to the account, in order: its name, then what followed the account's id. */
   calls: string[] = [];
   /** What the next calls of a name get in place of their answer. */
@@ -105,9 +108,12 @@ export class FakeCloudflare {
   }
 
   wrangler(opts: WranglerMode): Wrangler {
+    // What the fake npm put there (world.ts): the real one is a file that node starts.
+    const version = async () => this.fs.text(this.toolJs);
+    // wrangler would take the login of the person's own wrangler: without a sign-in it is asked for its version alone.
+    if (opts.apiToken === null && opts.home === null) return { version } as Wrangler;
+    if (this.fs.text(this.toolJs) === null) throw new Error("fake wrangler: Cloudflare's tool is not there yet");
     this.wranglerInits.push(opts);
-    // wrangler would then take the login of the person's own wrangler.
-    if (opts.apiToken === null && opts.home === null) throw new Error("fake wrangler: no sign-in of setup's own");
     const file = `${opts.home}/.wrangler/config/default.toml`;
     const signedIn = () => /oauth_token = "(.+)"/.exec(this.fs.text(file) ?? "")?.[1] ?? null;
     const signIn = (token: string) => {
@@ -120,6 +126,7 @@ export class FakeCloudflare {
     };
     const signedOut = { loggedIn: false, email: null, accounts: [] };
     return {
+      version,
       whoami: async () => {
         const { email, accounts } = this;
         if (opts.apiToken !== null) {

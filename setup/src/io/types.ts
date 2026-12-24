@@ -177,11 +177,13 @@ export interface WranglerDeployResult {
 export interface WranglerMode {
   apiToken: string | null;
   accountId: string | null;
-  /** wrangler's HOME and XDG_CONFIG_HOME, never the person's own (config.md §4); null with an API token. */
+  /** wrangler's HOME and XDG_CONFIG_HOME, never the person's own (config.md §4); null with an API token, and for `version`. */
   home: string | null;
 }
 /** The pinned wrangler CLI (config.md §4). Its output is never shown but for `--verbose`. One instance per mode. */
 export interface Wrangler {
+  /** What the tool says that it is; null when it is not there or does not start. It gets no sign-in. */
+  version(): Promise<string | null>;
   whoami(): Promise<WranglerWhoami>;
   /** The sign-in in the browser. Every way it can end is an answer, not an error. */
   login(opts: SignInOptions): Promise<SignInEnd>;
@@ -447,12 +449,15 @@ export interface ICloud {
    */
   holds(path: string): Promise<boolean>;
 }
-/** The owner's npm, for the ACP adapter's lockfile install (agents.md §2.1). */
+/** The owner's npm, for the lockfile installs of the ACP adapter (agents.md §2.1) and of Cloudflare's tool (config.md §7). */
 export interface Npm {
-  /** Absolute path of `npm` on PATH, or null. */
+  /** Absolute path of `npm` on PATH, else of the one whose `npx` started setup, or null. */
   which(): Promise<string | null>;
-  /** Runs npm with exactly `env` as its environment. */
-  run(args: readonly string[], opts: { env: Record<string, string>; cwd: string; timeoutMs: number }): Promise<ExecResult>;
+  /**
+   * Runs npm with exactly `env` as its environment. `silent` hears again and again whether npm waits for its registry and
+   * nothing came for setupHelpAfterMs; after setupHttpTimeoutMs of that npm is stopped (`ExecResult.stopped`).
+   */
+  run(args: readonly string[], opts: { env: Record<string, string>; cwd: string; timeoutMs: number; silent?: ((is: boolean) => void) | undefined }): Promise<ExecResult>;
 }
 export interface GoBuilder {
   /** Builds `./cmd/lunafold` in `<repoRoot>/app` into `out` (dev mode). */

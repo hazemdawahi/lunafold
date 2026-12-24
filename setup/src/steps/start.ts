@@ -15,9 +15,10 @@ import { firstLook, makeFolder, nameWorkspace, type Pick, pickFolder, wasSent } 
 import { connectPhone, nobodyScanned } from "../run/phone.ts";
 import { isSetUp } from "../state.ts";
 import { again, hubHere, olderPackage } from "./again.ts";
-import { getProgram } from "./binary.ts";
+import { getProgram, loadProgram } from "./binary.ts";
 import { bootstrapOrRecover, serverPending } from "./bootstrap.ts";
 import { cloudflareSignIn, endLeftSignIns, endSignIn } from "./cloudflare.ts";
+import { loadTool, needsCloudflare } from "./cloudflare-tool.ts";
 import { during, inPassing } from "./common.ts";
 import { alwaysUseHttps, checkRouterVersion, deployRouter, waitForRouter } from "./deploy.ts";
 import { commandOnPath, endOfSetup, flyLogout, helloOf } from "./finish.ts";
@@ -99,13 +100,19 @@ async function firstSetup(ctx: Ctx): Promise<number> {
   const { io, opts, session, state } = ctx;
   const { out } = io;
   const behind = background(ctx);
+  // Cloudflare's tool takes the longest of all, so it starts first.
+  const tool = needsCloudflare(ctx) ? loadTool(behind) : undefined;
   const binaryBefore = state.binary?.sha256;
 
   out.success(await platformOf(io).line(io));
   const program = getProgram(ctx, behind);
   const partName = `${FIRST_AGENT.name}'s part`;
   const adapter = behind
-    .start(partName, `${partName} could not be installed.`, (own) => agentPart(own, binaryBefore))
+    .start(partName, `${partName} could not be installed.`, async (own) => {
+      // They would share a slow line, and the person waits for those two.
+      await Promise.all([loadProgram(behind).result(), tool?.result()]);
+      return agentPart(own, binaryBefore);
+    })
     .result()
     .catch(() => false as const);
   await program;
@@ -116,11 +123,12 @@ async function firstSetup(ctx: Ctx): Promise<number> {
   // A recovery asks nothing of a hub that may not know this computer any more.
   const hub = opts.recover ? null : await hubHere(ctx);
   let passkey = hub?.status?.passkeys?.newest ?? null;
-  const pick = await pickFolder(ctx, look, behind, passkey === null ? undefined : true);
   const atCloudflare = hub?.needs !== "nothing" || serverPending(ctx);
+  if (atCloudflare) loadTool(behind);
+  const pick = await pickFolder(ctx, look, behind, passkey === null ? undefined : true);
   if (atCloudflare) {
     out.step("Cloudflare", { n: 1, of: passkey === null ? 2 : 1 });
-    await cloudflareSignIn(ctx);
+    await cloudflareSignIn(ctx, behind);
   }
 
   /** From the sign-in to the last lines; false: nobody scanned the code. */

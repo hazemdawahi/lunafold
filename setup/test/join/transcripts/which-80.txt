@@ -1,5 +1,6 @@
 == no hub
 $ npx lunafold join
+    Getting Cloudflare's sign-in ready
     Cloudflare opens in your browser. Sign in with the account
     your hub is in.
     Waiting for Allow in your browser
@@ -15,6 +16,7 @@ $ npx lunafold join
 
 == the name fits none, one hub
 $ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready
     Cloudflare opens in your browser. Sign in with the account
     your hub is in.
     Waiting for Allow in your browser
@@ -29,6 +31,7 @@ $ npx lunafold join my-workspace
 
 == the name fits none, two hubs
 $ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready
     Cloudflare opens in your browser. Sign in with the account
     your hub is in.
     Waiting for Allow in your browser
@@ -46,6 +49,7 @@ $ npx lunafold join my-workspace
 
 == no name, two hubs
 $ npx lunafold join
+    Getting Cloudflare's sign-in ready
     Cloudflare opens in your browser. Sign in with the account
     your hub is in.
     Waiting for Allow in your browser
@@ -63,6 +67,7 @@ $ npx lunafold join
 
 == two hubs with one name
 $ npx lunafold join dev
+    Getting Cloudflare's sign-in ready
     Cloudflare opens in your browser. Sign in with the account
     your hub is in.
     Waiting for Allow in your browser
@@ -80,6 +85,7 @@ $ npx lunafold join dev
 
 == a hub whose name is a command
 $ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready
     Cloudflare opens in your browser. Sign in with the account
     your hub is in.
     Waiting for Allow in your browser

@@ -593,6 +593,8 @@ export const DEFAULTS = {
   setupCodesMax: 3,
   setupLookAtOnce: 16,
   setupHelpAfterMs: 8000,
+  wranglerVersion: "4.175.0",
+  setupToolTimeoutMs: 900000,
   setupLinkHoldMs: 300,
   setupHelloWaitMs: 20_000,
   setupWorkersAtOnce: 8,

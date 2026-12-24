@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { DEFAULTS, type Os } from "../contract.ts";
 import { ApiError, SetupError } from "../errors.ts";
 import { atHome } from "../lib/at-home.ts";
+import { fromRegistry } from "../lib/adapter.ts";
 import { backoffMs } from "../lib/retry.ts";
 import type { Platform } from "../platform/index.ts";
 import { lastUsefulLine } from "../ui/look.ts";
@@ -272,10 +273,30 @@ function errorLine(r: ExecResult): string {
   return line === undefined ? "" : `\n${line.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "(email)")}`;
 }
 
-export function npmCli(exec: Exec): Npm {
+const SECOND = 1000;
+
+/** `started`: what `npm_execpath` says, the npm whose `npx` runs setup. It need not be on the PATH. */
+export function npmCli(exec: Exec, fs: Fs, started = ""): Npm {
+  const which = async () => (await exec.which("npm")) ?? (/[\\/]npm-cli\.js$/.test(started) && (await fs.stat(started)) !== null ? started : null);
   return {
-    which: () => exec.which("npm"),
-    run: (args, opts) => exec.run("npm", args, opts),
+    which,
+    async run(args, { silent, ...opts }) {
+      const npm = (await which()) ?? "npm";
+      if (silent === undefined) return exec.run(npm, args, opts);
+      const dead = new AbortController();
+      let had = 0;
+      // Counted by looks and not by the clock: a computer that slept meanwhile gives its registry the same time.
+      let quietMs = 0;
+      const look = async () => {
+        const has = await fromRegistry(fs, opts.env.npm_config_cache ?? "");
+        quietMs = has === null || has > had ? 0 : quietMs + SECOND;
+        had = has ?? 0;
+        silent(quietMs >= DEFAULTS.setupHelpAfterMs);
+        if (quietMs >= DEFAULTS.setupHttpTimeoutMs) dead.abort();
+      };
+      const looks = setInterval(() => void look(), SECOND);
+      return exec.run(npm, args, { ...opts, signal: dead.signal }).finally(() => clearInterval(looks));
+    },
   };
 }
 

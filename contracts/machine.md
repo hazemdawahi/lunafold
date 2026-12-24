@@ -87,8 +87,8 @@ integration: docs/integration/decisions-machine.md.
   (`~/.npmrc`) cannot steer it and npm makes no request for its own version; root's npm uses the root-owned cache
   `<LUNAFOLD_DATA>/cache/npm`. Of the runner's environment, npm gets `PATH` (as `luna` also `LANG` when set,
   agents.md §5) and those of the proxy and CA variables `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` (each in either case)
-  and `NODE_EXTRA_CA_CERTS` that are set (Go: `contract.NpmPassthrough`, the list setup's npm gets on the laptop,
-  agents.md §2.1); the owner's `machine-setup.sh` gets them too (agents.md §5). Residual risks, stated: the agent, and
+  and `NODE_EXTRA_CA_CERTS` that are set (Go: `contract.NpmPassthrough`; setup's npm on the laptop gets these and a few
+  more, agents.md §2.1); the owner's `machine-setup.sh` gets them too (agents.md §5). Residual risks, stated: the agent, and
   every program it runs as `luna`, can read its own Claude credential (it is in its environment) or login (it is a
   file in its home, D-358); a login printed into a session goes up as a secret token (state.md §15.1) only where it has
   its known form, and encoded or cut in pieces it reaches the owner's router with the transcript, because the runner

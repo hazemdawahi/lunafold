@@ -30,8 +30,8 @@ func TestMachineNpmConfigArgs(t *testing.T) {
 	}
 }
 
-// Every npm Lunafold runs gets the same proxy and CA variables, those set, and no other: setup's list on the laptop
-// (setup/src/lib/adapter.ts NPM_PASSTHROUGH) is NpmPassthrough.
+// Every npm Lunafold runs gets the same proxy and CA variables, those set, and no other but the few that make Node take
+// the system's certificates on the laptop: setup's list there (setup/src/lib/adapter.ts NPM_PASSTHROUGH) is NpmPassthrough.
 func TestNpmPassthrough(t *testing.T) {
 	env := []string{"PATH=/usr/bin", "NODE_EXTRA_CA_CERTS=/ca.pem", "HTTP_PROXY=", "https_proxy=http://p:1", "npm_config_registry=x",
 		"HTTPS_PROXY=http://P:1", "no_proxy=localhost", "HTTPS_PROXY_X=y"}

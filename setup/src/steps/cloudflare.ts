@@ -9,7 +9,9 @@ import type { CloudflareAccount, CloudflareApi, SignInEnd, Wait, WranglerWhoami 
 import { withRetry } from "../lib/retry.ts";
 import { dropTempDir, openTempDir, SIGN_IN_PREFIX, staleTempDirs } from "../lib/temp.ts";
 import { platformOf } from "../platform/index.ts";
+import type { Background } from "../run/background.ts";
 import { hasHub } from "../state.ts";
+import { loadTool, toolIsHere, toolLoaded } from "./cloudflare-tool.ts";
 import { during, need, type Trouble, untilEnter, wranglerFor } from "./common.ts";
 
 // ---- one sign-in --------------------------------------------------------------------------------------------------
@@ -150,11 +152,16 @@ async function signInOnce(ctx: Ctx): Promise<WranglerWhoami | Trouble> {
   return troubleOf(ctx, end);
 }
 
-/** Signs in and takes the account, as often as the person presses Enter. `midway`: the run works in that account already. */
-async function signIn(ctx: Ctx, midway: boolean): Promise<void> {
+/**
+ * Signs in and takes the account, as often as the person presses Enter. `midway`: the run works in that account already.
+ * `tool`: what the first page waits for.
+ */
+async function signIn(ctx: Ctx, midway: boolean, tool?: () => Promise<void>): Promise<void> {
   const { io } = ctx;
   // Without a network its page would not load either: the run stops here, with the words for that.
   await withRetry(io.clock, () => io.cloudflare("").reached());
+  // Before the words: who reads that the browser opens now looks for it.
+  await tool?.();
   if (ctx.opts.command === "join") {
     io.out.info(`${io.browser.here ? "Cloudflare opens in your browser. Sign in" : "Sign in to Cloudflare"} with the account your hub is in.`);
   } else {
@@ -201,13 +208,14 @@ export async function endSignIn(ctx: Ctx, stopped = false): Promise<void> {
   else if (stopped && asking === undefined && !ctx.dryRun) io.out.info("Setup ended the Cloudflare sign-in it made.");
 }
 
-/** The sign-in that a killed run left behind ends as this run's own does. Whatever comes of it stops nothing. */
+/**
+ * The sign-in that a killed run left behind ends as this run's own does, but nothing is loaded for it: without Cloudflare's
+ * tool only its folder goes (D-920). Whatever comes of it stops nothing.
+ */
 export async function endLeftSignIns({ io, paths }: Ctx): Promise<void> {
   for (const home of await staleTempDirs(io.fs, paths.dir, io.sys.uid, [SIGN_IN_PREFIX])) {
-    await io
-      .wrangler({ apiToken: null, accountId: null, home })
-      .logout()
-      .catch(() => undefined);
+    const tool = await toolIsHere({ io, paths }).catch(() => false);
+    if (tool) await io.wrangler({ apiToken: null, accountId: null, home }).logout().catch(() => undefined);
     await io.fs.remove(home).catch(() => undefined);
   }
 }
@@ -316,14 +324,20 @@ const tokenRefused = (): SetupError =>
     "set one that works, or unset it: setup then signs in in your browser.",
   );
 
-/** The account this run works in, with a sign-in for it: setup's own, or the person's CLOUDFLARE_API_TOKEN. */
-export async function cloudflareSignIn(ctx: Ctx): Promise<void> {
+/**
+ * The account this run works in, with a sign-in for it: setup's own, or the person's CLOUDFLARE_API_TOKEN. Cloudflare's tool
+ * loads in `behind`, and every other call of it comes after this one, so nothing else has to wait for it.
+ */
+export async function cloudflareSignIn(ctx: Ctx, behind: Background): Promise<void> {
   const { io, opts, session, state } = ctx;
   if (hasHub(state) && opts.accountId !== undefined && opts.accountId !== state.cloudflare?.accountId) {
     throw new SetupError("cloudflare_account_changed", inAnotherAccount(need(state.cloudflare, "Cloudflare account").accountName), "leave --account-id out.");
   }
+  const load = loadTool(behind);
+  const tool = (): Promise<void> => toolLoaded(ctx, load);
   const token = io.sys.env.CLOUDFLARE_API_TOKEN;
-  if (!token) return signIn(ctx, false);
+  if (!token) return signIn(ctx, false, tool);
+  await tool();
   session.cloudflareApiToken = token;
   session.cloudflareToken = token;
   const who = await wranglerFor(ctx).whoami();

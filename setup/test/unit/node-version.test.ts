@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { transformSync } from "esbuild";
@@ -11,12 +11,11 @@ const pkg = JSON.parse(readFileSync(join(setupRoot, "package.json"), "utf8")) as
 let root = "";
 let cli = "";
 
-/** The package as `npm run build` makes it, in a folder of its own. */
+/** The package as `npm run build` makes it, in a folder of its own, with no other package near it. */
 beforeAll(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "lunafold-c2-test-")));
   cli = join(root, "dist", "cli.js");
   writeFileSync(join(root, "package.json"), JSON.stringify(pkg));
-  symlinkSync(join(setupRoot, "node_modules"), join(root, "node_modules"));
   const build = pkg.scripts.build.replaceAll("--outfile=dist/", `--outfile=${root}/dist/`);
   expect(build).not.toBe(pkg.scripts.build);
   const r = spawnSync("sh", ["-c", build], {

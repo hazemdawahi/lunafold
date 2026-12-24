@@ -95,7 +95,8 @@ function lastLine(ctx: Ctx, after: "stop" | "cut"): string {
   if (ctx.opts.command === "init" && !ctx.opts.adapter) return whatExists(ctx, after);
   if (ctx.opts.command === "join") {
     // A stop of `join` that made nothing says so itself, or its fix is all there is to say.
-    if (after === "stop") return ctx.made !== undefined && ctx.made.size > 0 ? whatExists(ctx, after) : "";
+    // Cloudflare's tool alone is no news: the next try finds it.
+    if (after === "stop") return [...(ctx.made ?? [])].some((what) => what !== "tool") ? whatExists(ctx, after) : "";
     const there = whatExists(ctx, after);
     return there === NOTHING && ctx.session.goOn !== undefined ? `${NOTHING} ${ctx.session.goOn}.` : there;
   }

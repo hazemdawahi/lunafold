@@ -1,5 +1,6 @@
 == three wrong numbers, by name
 $ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready
     Cloudflare opens in your browser. Sign in with the account
     your hub is in.
     Waiting for Allow in your browser
@@ -72,6 +73,7 @@ $ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
 
 == nobody answers, by name
 $ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready
     Cloudflare opens in your browser. Sign in with the account
     your hub is in.
     Waiting for Allow in your browser
@@ -152,6 +154,7 @@ $ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
 
 == an older hub, by name
 $ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready
     Cloudflare opens in your browser. Sign in with the account
     your hub is in.
     Waiting for Allow in your browser
@@ -229,6 +232,7 @@ $ npx lunafold join lunafold-k3x9a2.sam.workers.dev/7777-7777
 
 == the proof is refused twice
 $ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready
     Cloudflare opens in your browser. Sign in with the account
     your hub is in.
     Waiting for Allow in your browser
@@ -266,6 +270,7 @@ $ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
 
 == the disk is too small
 $ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready
     Cloudflare opens in your browser. Sign in with the account
     your hub is in.
     Waiting for Allow in your browser

@@ -7,12 +7,14 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { SIGN_IN_PERMISSIONS } from "../../src/constants.ts";
-import { pathsFor } from "../../src/context.ts";
+import { pathsFor, wranglerJs } from "../../src/context.ts";
 import { DEFAULTS } from "../../src/contract.ts";
 import { nodeExec } from "../../src/io/exec.ts";
 import { nodeFs } from "../../src/io/fs.ts";
-import type { ExecResult, SignInEnd } from "../../src/io/types.ts";
+import type { ExecResult, Npm, SignInEnd, Wrangler } from "../../src/io/types.ts";
 import { whyOf, wranglerCli, wranglerEnv, type WranglerRunnerConfig } from "../../src/io/wrangler.ts";
+import { INSTALL_MARKER } from "../../src/lib/adapter.ts";
+import { background } from "../../src/run/background.ts";
 import { cloudflareSignIn, endLeftSignIns, endSignIn } from "../../src/steps/cloudflare.ts";
 import { fakeExec, type Ran } from "../helpers/fake-exec.ts";
 import { World } from "../helpers/world.ts";
@@ -39,7 +41,7 @@ const baseEnv = {
 };
 const WRANGLER_JS = "/pkg/node_modules/wrangler/bin/wrangler.js";
 
-function runner(handler: (r: Ran) => Partial<ExecResult>, apiToken: string | null = null) {
+function runner(handler: (r: Ran) => Partial<ExecResult>, apiToken: string | null = null, wranglerJs = WRANGLER_JS) {
   const tmp = tempDir();
   const home = join(tmp, "lunafold-cf-abc123");
   mkdirSync(home, { mode: 0o700 });
@@ -51,7 +53,7 @@ function runner(handler: (r: Ran) => Partial<ExecResult>, apiToken: string | nul
     exec: f.exec,
     fs: nodeFs(),
     node: "/usr/local/bin/node",
-    wranglerJs: WRANGLER_JS,
+    wranglerJs,
     baseEnv,
     tmpdir: tmp,
     show: (text) => shown.push(text),
@@ -59,6 +61,7 @@ function runner(handler: (r: Ran) => Partial<ExecResult>, apiToken: string | nul
   return { w: wranglerCli(cfg), ran: f.ran, tmp, home, shown, env: (dir = home) => wranglerEnv({ baseEnv, ...mode }, dir) };
 }
 const ask = { permissions: SIGN_IN_PERMISSIONS, way: "browser", onLink: () => undefined } as const;
+const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 /** What makes wrangler end with setup while the page is open. */
 const TIE = ["--import", expect.stringMatching(/^data:text\/javascript,process\.stdin\.on\("end"/)];
 
@@ -90,12 +93,50 @@ describe("wrangler environment", () => {
     });
   });
 
+  it("has the person's way to the network, as npm has it", () => {
+    const network = { HTTPS_PROXY: "http://proxy.example:3128", NODE_EXTRA_CA_CERTS: "/etc/corp.pem", NODE_USE_SYSTEM_CA: "1" };
+    const env = wranglerEnv({ baseEnv: { ...baseEnv, ...network, NODE_OPTIONS: "--use-system-ca --require /tmp/x.js", http_proxy: "" }, apiToken: null, accountId: null, home: "/h" }, "/d");
+    expect(env).toMatchObject({ ...network, NODE_OPTIONS: "--use-system-ca" });
+    expect(env).not.toHaveProperty("http_proxy");
+  });
+
   it("without either it does not run: it would take the login of the person's own wrangler", () => {
     expect(() => wranglerEnv({ baseEnv, apiToken: null, accountId: null, home: null }, "/d")).toThrow("internal: wrangler has no sign-in");
   });
 });
 
 describe("wrangler runner", () => {
+  it("says its version only while esbuild, which a deploy starts, says one too", async () => {
+    const says = (esbuild: Partial<ExecResult>, wrangler: Partial<ExecResult> = { stdout: "4.175.0\n" }) => {
+      const { w, ran } = runner((r) => (r.args[0] === "/pkg/node_modules/esbuild/bin/esbuild" ? esbuild : wrangler));
+      return w.version().then((version) => [version, ran.length]);
+    };
+    expect(await says({ stdout: "0.25.4\n" })).toEqual(["4.175.0", 2]);
+    expect(await says({ code: 1, stderr: 'The package "@esbuild/linux-x64" could not be found' })).toEqual([null, 1]);
+    // An empty file with its x bit counts as a shell script that does nothing.
+    expect(await says({ stdout: "" })).toEqual([null, 1]);
+    expect(await says({ stdout: "0.25.4\n" }, { code: 1 })).toEqual([null, 2]);
+  });
+
+  it("a call that fails, and neither Cloudflare nor the network was it: the mark of a whole tool goes, so the next run installs it anew", async () => {
+    const tree = tempDir();
+    const mark = join(tree, INSTALL_MARKER);
+    const stays = async (stderr: string, call: (w: Wrangler) => Promise<unknown>) => {
+      writeFileSync(mark, "files sha256:00\n");
+      await call(runner(() => ({ code: 1, stderr }), null, join(tree, "node_modules/wrangler/bin/wrangler.js")).w).catch(() => undefined);
+      return existsSync(mark);
+    };
+    const login = (w: Wrangler) => w.login({ ...ask, signal: new AbortController().signal });
+    const deploy = (w: Wrangler) => w.deploy({ dir: tempDir(), configPath: "/d/wrangler.json", secretsFile: null, upgrade: false, accountId: "a".repeat(32) });
+    const secrets = (w: Wrangler) => w.putSecrets({ workerName: "lunafold", accountId: "a".repeat(32), secrets: {} });
+    for (const call of [(w: Wrangler) => w.whoami(), (w: Wrangler) => w.authToken(), login, deploy, secrets]) {
+      expect(await stays("Error: Cannot find module 'undici'", call)).toBe(false);
+    }
+    expect(await stays("[ERROR] A request to the Cloudflare API (/x) failed.\n\n  Too big [code: 10027]", deploy)).toBe(true);
+    expect(await stays("[ERROR] The request to Cloudflare's API timed out.\nThis is likely due to network connectivity issues or slow network speeds.", deploy)).toBe(true);
+    expect(await stays("[ERROR] Timed out waiting for authorization code, please try again.", login)).toBe(true);
+  });
+
   it("whoami parses JSON after a banner and runs in the folder of the sign-in, or in a clean temp folder that goes again", async () => {
     const stdout =
       ' ⛅️ wrangler 4.175.0\n{"loggedIn":true,"email":"o@example.com","accounts":[{"id":"a1","name":"Acct"},{"name":"no id"}]}\n';
@@ -261,6 +302,11 @@ describe("wrangler runner", () => {
     ["the line with Cloudflare's code", "Uploading\n[ERROR] A request to the Cloudflare API (/x) failed.\n\n  Too big [code: 10027]\n\n  If you think this is a bug, please open an issue at: https://x", "Too big [code: 10027]"],
     ["the last error's first line", "[ERROR] first\n[ERROR] fetch failed\n  at somewhere\n\u{1fab5}  Logs were written to \"/tmp/x.log\"", "fetch failed"],
     ["without an error the last line", "Attempting to login via OAuth...\nit just ended\n", "it just ended"],
+    [
+      "the error that ended it",
+      "/x/cli.js:9\n\t\tthrow e;\n\t\t^\n\nError: Cannot find module 'undici'\nRequire stack:\n- /x/cli.js\n    at Module._load (node:internal/modules/cjs/loader:1192:37) {\n  code: 'MODULE_NOT_FOUND'\n}\n\nNode.js v22.22.1\n",
+      "Error: Cannot find module 'undici'",
+    ],
     ["nothing", "\n\n", null],
   ])("takes for its reason: %s", (_what, stderr, why) => {
     expect(whyOf({ stdout: "", stderr })).toBe(why);
@@ -288,9 +334,10 @@ const tree = (dir: string) =>
 /** The stand-in in a folder of its own, a person whose own wrangler is signed in in every place it knows, and setup's folder. */
 function standIn(plan: Record<string, string[]> = {}) {
   const dir = tempDir();
-  const [tool, person, tmp] = [join(dir, "tool"), join(dir, "person"), join(dir, "tmp")] as const;
-  const home = join(tmp, "lunafold-cf-abc123");
-  for (const d of [tool, home]) mkdirSync(d, { recursive: true, mode: 0o700 });
+  const [tool, person, tmp] = [join(dir, "node_modules/wrangler/bin"), join(dir, "person"), join(dir, "tmp")] as const;
+  const [home, esbuild] = [join(tmp, "lunafold-cf-abc123"), join(dir, "node_modules/esbuild/bin")] as const;
+  for (const d of [tool, home, esbuild]) mkdirSync(d, { recursive: true, mode: 0o700 });
+  writeFileSync(join(esbuild, "esbuild"), 'console.log("0.25.4");\n');
   const wranglerJs = join(tool, "wrangler.mjs");
   copyFileSync(new URL("../helpers/fake-wrangler.mjs", import.meta.url), wranglerJs);
   writeFileSync(join(tool, "plan.json"), JSON.stringify(plan));
@@ -478,6 +525,13 @@ describe("the sign-in as a real process", () => {
     expect(readdirSync(s.tmp)).toEqual(["lunafold-cf-abc123"]);
   });
 
+  /** An npm that puts a file where setup looks for wrangler. What starts then is the stand-in. */
+  const npmPuts: Npm["run"] = async (_args, { cwd }) => {
+    const js = wranglerJs({ toolsDir: "" }, cwd);
+    for (const dir of [dirname(js), join(cwd, "node_modules/@esbuild/here")]) mkdirSync(dir, { recursive: true });
+    writeFileSync(js, "");
+    return { code: 0, stdout: "", stderr: "" };
+  };
   /** Setup's own step on real files and processes. */
   const realParts = (s: ReturnType<typeof standIn>, w = new World()) => {
     const fake = w.io();
@@ -486,12 +540,13 @@ describe("the sign-in as a real process", () => {
       exec: s.exec,
       fs: nodeFs(),
       wrangler: (mode: Partial<WranglerRunnerConfig>) => s.wrangler(mode),
+      npm: { ...fake.npm, run: npmPuts },
       sys: { ...fake.sys, home: s.person, tmpdir: s.tmp, uid: process.getuid?.() ?? 0 },
     };
   };
   const step = async (s: ReturnType<typeof standIn>) => {
     const w = new World();
-    const ctx = { ...(await w.ctx(["--verbose"])), io: realParts(s, w), paths: pathsFor(s.person) };
+    const ctx = { ...(await w.ctx(["--verbose", "--dev", ROOT])), io: realParts(s, w), paths: pathsFor(s.person) };
     mkdirSync(ctx.paths.dir);
     rmSync(s.home, { recursive: true });
     return { w, ctx };
@@ -511,7 +566,7 @@ describe("the sign-in as a real process", () => {
       return "enter";
     };
     const theirs = tree(join(s.person, ".wrangler"));
-    await cloudflareSignIn(ctx);
+    await cloudflareSignIn(ctx, background(ctx));
     const { cloudflareHome: home = "", cloudflareToken } = ctx.session;
     expect(cloudflareToken).toBe("cf-oauth-standin-2");
     expect(folders(s)).toEqual([home]);
@@ -540,21 +595,34 @@ describe("the sign-in as a real process", () => {
     const from = (file: string) => JSON.stringify(pathToFileURL(join(src, file)).href);
     writeFileSync(
       script,
-      `import { mkdirSync } from "node:fs";
+      `import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { parseOptions } from ${from("args.ts")};
 import { realIo } from ${from("io/real.ts")};
 import { wranglerCli } from ${from("io/wrangler.ts")};
 import { mainDeps, openRun } from ${from("open-run.ts")};
+import { wranglerJs } from ${from("context.ts")};
+import { background } from ${from("run/background.ts")};
 import { cloudflareSignIn } from ${from("steps/cloudflare.ts")};
+// Setup installs Cloudflare's tool first; what starts is the stand-in.
+const npm = {
+  which: async () => "npm",
+  async run(_args, { cwd }) {
+    const js = wranglerJs({ toolsDir: "" }, cwd);
+    for (const dir of [dirname(js), join(cwd, "node_modules/@esbuild/here")]) mkdirSync(dir, { recursive: true });
+    writeFileSync(js, "");
+    return { code: 0, stdout: "", stderr: "" };
+  },
+};
 const makeIo = (version, options) => {
   const io = realIo(version, options);
   const wrangler = (mode) =>
     wranglerCli({ exec: io.exec, fs: io.fs, node: process.execPath, wranglerJs: ${JSON.stringify(join(s.tool, "wrangler.mjs"))}, baseEnv: process.env, tmpdir: io.sys.tmpdir, ...mode });
-  return { ...io, wrangler, browser: { here: true, open: async () => true } };
+  return { ...io, npm, wrangler, browser: { here: true, open: async () => true } };
 };
-const ctx = await openRun(parseOptions(["init"]), mainDeps({ makeIo }));
+const ctx = await openRun(parseOptions(["init", "--dev", ${JSON.stringify(ROOT)}]), mainDeps({ makeIo }));
 mkdirSync(ctx.paths.dir, { recursive: true });
-await cloudflareSignIn(ctx);
+await cloudflareSignIn(ctx, background(ctx));
 console.log("goes on");
 ${then}
 setInterval(() => undefined, 1000);
@@ -589,11 +657,14 @@ setInterval(() => undefined, 1000);
   // `npx lunafold init | head`, or an agent whose shell is gone.
   it("nobody reads its lines any more: the sign-in ends all the same", async () => {
     const s = standIn();
-    const { child, ended } = setup(s);
-    child.stdout.once("data", () => {
+    const { child, ended, printed } = setup(s);
+    const stop = () => {
+      // Before that line there is no sign-in to end.
+      if (!printed().includes("Waiting for Allow in your browser")) return;
       child.stdout.destroy();
       child.stderr.destroy();
-    });
+    };
+    for (const out of [child.stdout, child.stderr]) out.on("data", stop);
     const status = new Promise((resolve) => child.on("exit", resolve));
     expect([await status, folders(s), s.calls().at(-1)?.args]).toEqual([130, [], ["logout"]]);
     await ended;
@@ -629,6 +700,7 @@ describe("the pinned wrangler itself, without a network", () => {
     const theirs = s.own();
     const wranglerJs = join(dirname(createRequire(import.meta.url).resolve("wrangler/package.json")), "bin", "wrangler.js");
     const w = s.wrangler({ wranglerJs });
+    expect(await w.version()).toBe(DEFAULTS.wranglerVersion);
     expect(await w.whoami()).toEqual({ loggedIn: false, email: null, accounts: [] });
     await expect(w.authToken()).rejects.toMatchObject({ code: "wrangler_failed" });
     await w.logout();

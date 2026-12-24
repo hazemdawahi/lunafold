@@ -1,10 +1,12 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { DEFAULTS } from "../../src/contract.ts";
 import { parseReleaseDigests } from "../../src/lib/release.ts";
 
 const setupRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -21,6 +23,9 @@ function put(path: string, data: string): void {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, data);
 }
+/** What setup installs Cloudflare's tool from. */
+const TOOL_FILES = ["package.json", "package-lock.json", "workerd/package.json", "workerd/index.js", "sharp/package.json"];
+const read = (path: string): string => readFileSync(join(setupRoot, path), "utf8");
 const script = (name: string, args: string[]) =>
   spawnSync(process.execPath, [join(setupRoot, "scripts", name), ...args], { encoding: "utf8" });
 
@@ -59,6 +64,7 @@ describe("release.yml", () => {
     expect(yml).not.toContain("setup/package.json has version");
     expect(yml).toMatch(/package\/assets\/router\/web\/_headers \\\n\s+package\/assets\/deploy\/install\.sh; do/);
     expect(yml).toMatch(/ package\/assets\/acp\/package\.json package\/assets\/acp\/package-lock\.json \\\n/);
+    for (const f of TOOL_FILES) expect(yml).toContain(` package/assets/wrangler/${f} `);
   });
 
   // npm sets up trusted publishing only for a package that exists, so the owner publishes the first version by hand
@@ -111,15 +117,12 @@ describe("release.yml", () => {
   const loop = /for f in ([^;]+); do\n\s+grep -qx "\$f"/.exec(yml)?.[1] ?? "";
   const required = loop.split(/[\s\\]+/).filter((f) => f.startsWith("package/"));
 
-  // npm packs npm-shrinkwrap.json only when `files` lists it (npm-packlist 9 and 10 have no rule for it).
-  it("npm pack packs every file the pack step checks for, the shrinkwrap included", () => {
-    for (const f of ["package/npm-shrinkwrap.json", "package/README.md", "package/LICENSE"]) expect(required).toContain(f);
+  it("npm pack packs every file the pack step checks for", () => {
+    for (const f of ["package/README.md", "package/LICENSE", "package/assets/licenses/uqr.txt"]) expect(required).toContain(f);
     const dir = tempDir();
     const cache = tempDir();
     put(join(dir, "package.json"), readFileSync(join(setupRoot, "package.json"), "utf8"));
-    for (const f of required.map((p) => p.slice("package/".length)).filter((f) => f !== "package.json")) {
-      put(join(dir, f), f === "npm-shrinkwrap.json" ? readFileSync(join(setupRoot, "package-lock.json"), "utf8") : "x\n");
-    }
+    for (const f of required.map((p) => p.slice("package/".length)).filter((f) => f !== "package.json")) put(join(dir, f), "x\n");
     put(join(dir, "src", "cli.ts"), "x\n");
     const r = spawnSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
       cwd: dir,
@@ -134,7 +137,7 @@ describe("release.yml", () => {
 
   // npm shows the package's README.md on its page. The pack step copies in the repository's README.md and LICENSE, so
   // the package carries them as they are at the tag, and no copy in setup/ can go stale.
-  it("the pack step packs the repository's README.md and LICENSE", () => {
+  it("the pack step packs the repository's README.md and LICENSE, and npm has nothing else to load before the first line (D-917)", () => {
     const step = /- name: Pack\n {8}working-directory: setup\n {8}run: \|\n((?: {10}.*\n)+)/.exec(job("package"));
     expect(step).not.toBeNull();
     const root = tempDir();
@@ -145,7 +148,7 @@ describe("release.yml", () => {
     for (const f of ["README.md", "LICENSE"]) put(join(dir, f), "an old copy\n");
     for (const f of ["package.json", "package-lock.json"]) put(join(dir, f), readFileSync(join(setupRoot, f), "utf8"));
     // The rest comes from the steps before it (build, package-assets.mjs) or from the pack step itself.
-    const made = ["package.json", "npm-shrinkwrap.json", "release-digests.json", "README.md", "LICENSE"];
+    const made = ["package.json", "release-digests.json", "README.md", "LICENSE"];
     for (const f of required.map((p) => p.slice("package/".length)).filter((f) => !made.includes(f))) put(join(dir, f), "x\n");
     put(join(runnerTemp, "release", "release-digests.json"), "{}\n");
     const { version } = JSON.parse(readFileSync(join(setupRoot, "package.json"), "utf8")) as { version: string };
@@ -156,9 +159,11 @@ describe("release.yml", () => {
     });
     expect(r.status, `${r.stdout}${r.stderr}`).toBe(0);
     const tarball = join(runnerTemp, "pack", `lunafold-${version}.tgz`);
-    for (const f of ["README.md", "LICENSE"]) {
-      expect(spawnSync("tar", ["-xOzf", tarball, `package/${f}`], { encoding: "utf8" }).stdout).toBe(readFileSync(join(root, f), "utf8"));
-    }
+    const packed = (...args: string[]) => spawnSync("tar", [args[0] ?? "", tarball, ...args.slice(1)], { encoding: "utf8" }).stdout;
+    for (const f of ["README.md", "LICENSE"]) expect(packed("-xOzf", `package/${f}`)).toBe(readFileSync(join(root, f), "utf8"));
+    // From a registry npm 10 and 11 load everything that a package's shrinkwrap names, its dev packages too.
+    expect(packed("-tzf")).not.toContain("shrinkwrap");
+    expect(Object.keys(JSON.parse(packed("-xOzf", "package/package.json")) as object).filter((key) => /dependencies$/i.test(key))).toEqual(["devDependencies"]);
   }, 60_000);
 });
 
@@ -192,6 +197,17 @@ describe("package-assets.mjs (placeholder builds)", () => {
     expect(readFileSync(join(t, "out/acp/package-lock.json"), "utf8")).toBe(acp["package-lock.json"]);
   });
 
+  it("copies the lockfile of Cloudflare's tool with its stand-ins, and nothing that an install left beside them", () => {
+    const { t, args } = builds();
+    expect(script("package-assets.mjs", args).status).toBe(0);
+    const files = readdirSync(join(t, "out/wrangler"), { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
+    expect(files.map((f) => relative(join(t, "out/wrangler"), join(f.parentPath, f.name))).sort()).toEqual([...TOOL_FILES].sort());
+    for (const f of TOOL_FILES) expect(readFileSync(join(t, "out/wrangler", f), "utf8")).toBe(read(`wrangler/${f}`));
+    put(join(t, "other/package-lock.json"), '{"packages":{}}');
+    const other = script("package-assets.mjs", [...args, "--wrangler", join(t, "other")]);
+    expect([other.status, other.stderr]).toEqual([1, expect.stringContaining("is not the lockfile of Cloudflare's tool")]);
+  });
+
   it("copies the Worker module, the web build and install.sh, replacing an old copy", () => {
     const { t, args } = builds();
     put(join(t, "out/router/web/stale.js"), "old");
@@ -203,6 +219,8 @@ describe("package-assets.mjs (placeholder builds)", () => {
     expect(existsSync(join(t, "out/router/web/stale.js"))).toBe(false);
     expect(existsSync(join(t, "out/router/index.js.map"))).toBe(false);
     expect(readFileSync(join(t, "out/deploy/install.sh"), "utf8")).toBe(installSh);
+    // dist/main.js holds this package, and its license asks for it.
+    expect(readFileSync(join(t, "out/licenses/uqr.txt"), "utf8")).toMatch(/^MIT License\n[^]*Anthony Fu/);
   });
 
   it("by default takes deploy/install.sh of the repository", () => {
@@ -226,6 +244,40 @@ describe("package-assets.mjs (placeholder builds)", () => {
     expect(r.status).toBe(1);
     expect(r.stderr).toMatch(message);
     expect(existsSync(join(t, "out"))).toBe(false);
+  });
+});
+
+// config.md §7, "Cloudflare's tool"; D-917, D-918 and D-921.
+describe("Cloudflare's tool in the package", () => {
+  type Lock = { packages: Record<string, { version: string; link?: boolean; hasInstallScript?: boolean; resolved?: string; integrity?: string }> };
+  const lock = JSON.parse(read("wrangler/package-lock.json")) as Lock;
+  const router = JSON.parse(read("../router/package-lock.json")) as Lock;
+
+  it("has one version everywhere: what the hub is built with, what setup installs, the table and the stand-in", () => {
+    const { dependencies } = JSON.parse(read("wrangler/package.json")) as { dependencies: Record<string, string> };
+    const { devDependencies } = JSON.parse(read("package.json")) as { devDependencies: Record<string, string> };
+    const { version } = router.packages["node_modules/wrangler"] ?? {};
+    const all = [dependencies.wrangler, devDependencies.wrangler, lock.packages["node_modules/wrangler"]?.version, DEFAULTS.wranglerVersion];
+    expect(all, "run `npm run lock-wrangler`, and change wranglerVersion in config.md §9").toEqual([version, version, version, version]);
+    expect(spawnSync(process.execPath, [join(setupRoot, "test/helpers/fake-wrangler.mjs"), "--version"], { encoding: "utf8" }).stdout).toBe(`${version}\n`);
+  });
+
+  it("holds no runtime and no pictures: two stand-ins, the one for workerd with its version and date and no program", () => {
+    for (const name of ["workerd", "sharp"]) expect(lock.packages[`node_modules/${name}`]).toEqual({ resolved: name, link: true });
+    expect(Object.keys(lock.packages).filter((name) => /@cloudflare\/workerd-|@img\//.test(name))).toEqual([]);
+    const workerd: unknown = createRequire(import.meta.url)("../../wrangler/workerd/index.js");
+    const real = createRequire(join(setupRoot, "package.json"))("workerd") as { version: string; compatibilityDate: string };
+    expect(real.version).toBe(router.packages["node_modules/workerd"]?.version);
+    expect(workerd).toEqual({ default: "", version: real.version, compatibilityDate: real.compatibilityDate });
+  });
+
+  it("everything else comes from npm's registry with a hash", () => {
+    const others = Object.entries(lock.packages).filter(([name, it]) => name.startsWith("node_modules/") && it.link !== true);
+    expect(others.length).toBeGreaterThan(50);
+    for (const [name, { resolved, integrity }] of others) {
+      expect(resolved, name).toMatch(/^https:\/\/registry\.npmjs\.org\//);
+      expect(integrity, name).toMatch(/^sha512-/);
+    }
   });
 });
 

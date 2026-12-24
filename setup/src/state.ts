@@ -89,6 +89,8 @@ export interface SetupState {
    * installed it, and may have restarted the daemon with it).
    */
   adapterVersionsInUse?: { binary: string; versions: string[] };
+  /** The version of Cloudflare's tool that setup installed (config.md §7). */
+  tool?: string;
   bootstrap?: {
     deploymentId: string;
     laptopDeviceId: string;

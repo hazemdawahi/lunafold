@@ -1,9 +1,10 @@
 // The pinned wrangler CLI (cloudflare.md §5; config.md §4). It runs with an allowlisted environment, so stray variables
 // (a CLOUDFLARE_* of another project, or a variable that overrides a secrets-file value) cannot leak in, and with the
 // folder of this run's own sign-in as its home, so it never sees the login of the person's own wrangler.
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DEFAULTS } from "../contract.ts";
 import { SetupError } from "../errors.ts";
+import { INSTALL_MARKER, networkEnv } from "../lib/adapter.ts";
 import { TEMP_PREFIXES, withTempDir } from "../lib/temp.ts";
 import { cleaned, oneLine } from "../ui/look.ts";
 import { asObject, asString } from "./http.ts";
@@ -19,13 +20,6 @@ const PASSTHROUGH = [
   "LC_ALL",
   "LC_CTYPE",
   "TERM",
-  "HTTPS_PROXY",
-  "HTTP_PROXY",
-  "NO_PROXY",
-  "https_proxy",
-  "http_proxy",
-  "no_proxy",
-  "NODE_EXTRA_CA_CERTS",
 ];
 
 export interface WranglerRunnerConfig {
@@ -47,7 +41,7 @@ export interface WranglerRunnerConfig {
 
 /** `dir`: the folder it runs in. With an API token that is its home too: what wrangler writes down goes with it. */
 export function wranglerEnv(cfg: Pick<WranglerRunnerConfig, "baseEnv" | "apiToken" | "accountId" | "home">, dir: string): Record<string, string> {
-  const env: Record<string, string> = {};
+  const env = networkEnv(cfg.baseEnv);
   for (const k of PASSTHROUGH) {
     const v = cfg.baseEnv[k];
     if (v !== undefined) env[k] = v;
@@ -72,7 +66,13 @@ const ENDS_WITH_SETUP = 'data:text/javascript,process.stdin.on("end",()=>process
 /** Lines around an error that say nothing about it. */
 const NOISE = /Logs were written to|If you think this is a bug|^Enable debug logging|^To learn more/;
 
-/** What wrangler says went wrong: the line with Cloudflare's code, else the first line of its last error, else its last line. */
+/** Cloudflare refused it with a code, or wrangler says in many words that the network failed: the tool itself is not broken. */
+const NOT_THE_TOOL = /\[code: \d+\]|connectivity/;
+
+/**
+ * What wrangler says went wrong: the line with Cloudflare's code, else the first line of its last error, else the error
+ * that ended it, else its last line.
+ */
 export function whyOf(r: Pick<ExecResult, "stdout" | "stderr">): string | null {
   const text = cleaned(`${r.stdout}\n${r.stderr}`);
   const error = text.lastIndexOf("[ERROR]");
@@ -81,17 +81,8 @@ export function whyOf(r: Pick<ExecResult, "stdout" | "stderr">): string | null {
     .split("\n")
     .map((l) => l.trim())
     .filter((l) => l !== "" && !NOISE.test(l));
-  return lines.find((l) => /\[code: \d+\]$/.test(l)) ?? (error < 0 ? lines.at(-1) : lines[0]) ?? null;
-}
-
-function failure(command: string, r: ExecResult): SetupError {
-  const why = whyOf(r);
-  return new SetupError(
-    "wrangler_failed",
-    `Cloudflare's tool failed: \`wrangler ${command}\` ended with ${r.code}.`,
-    "run the same command again. It goes on from here.",
-    why === null ? {} : { why },
-  );
+  const ended = lines.find((l) => /^\w*Error\b[^:]*: /.test(l)) ?? lines.at(-1);
+  return lines.find((l) => /\[code: \d+\]$/.test(l)) ?? (error < 0 ? ended : lines[0]) ?? null;
 }
 
 function parseJsonOutput(stdout: string): unknown {
@@ -131,6 +122,22 @@ function linkIn(printed: string, way: "browser" | "device"): { link: string; cod
 }
 
 export function wranglerCli(cfg: WranglerRunnerConfig): Wrangler {
+  /** Where setup installed it (steps/npm-tree.ts). */
+  const tree = join(dirname(cfg.wranglerJs), "../../..");
+  /** A call failed. When the tool may be damaged, its mark goes, and "run the same command again" installs it anew (D-921). */
+  const distrust = async (r: ExecResult): Promise<void> => {
+    if (!NOT_THE_TOOL.test(`${r.stdout}\n${r.stderr}`)) await cfg.fs.remove(join(tree, INSTALL_MARKER)).catch(() => undefined);
+  };
+  const failure = async (command: string, r: ExecResult): Promise<SetupError> => {
+    await distrust(r);
+    const why = whyOf(r);
+    return new SetupError(
+      "wrangler_failed",
+      `Cloudflare's tool failed: \`wrangler ${command}\` ended with ${r.code}.`,
+      "run the same command again. It goes on from here.",
+      why === null ? {} : { why },
+    );
+  };
   /** `env`: what this call gets beside the variables of every one. */
   const quietly = (args: string[], { cwd, env, ...opts }: ExecOptions = {}): Promise<ExecResult> => {
     const at = async (dir: string) => {
@@ -150,6 +157,17 @@ export function wranglerCli(cfg: WranglerRunnerConfig): Wrangler {
   };
 
   return {
+    version() {
+      return withTempDir(cfg.fs, cfg.tmpdir, TEMP_PREFIXES.wrangler, async (home) => {
+        const says = async (js: string): Promise<string | null> => {
+          const env = wranglerEnv({ ...cfg, apiToken: null, accountId: null, home }, home);
+          const r = await cfg.exec.run(cfg.node, [js, "--version"], { env, cwd: home, timeoutMs: DEFAULTS.setupToolTimeoutMs });
+          return r.code === 0 ? r.stdout.trim() || null : null;
+        };
+        // `deploy` starts esbuild's program, and wrangler answers without it.
+        return (await says(join(tree, "node_modules/esbuild/bin/esbuild"))) === null ? null : says(cfg.wranglerJs);
+      });
+    },
     async whoami(): Promise<WranglerWhoami> {
       const r = await run(["whoami", "--json"]);
       const o = asObject(parseJsonOutput(r.stdout));
@@ -162,7 +180,7 @@ export function wranglerCli(cfg: WranglerRunnerConfig): Wrangler {
           return { loggedIn: true, email: null, accounts: [], ...(cfg.apiToken === null ? { permissions: [] } : {}) };
         }
         if (cfg.apiToken !== null && TOKEN_REFUSED.test(said)) return signedOut;
-        throw failure("whoami", r);
+        throw await failure("whoami", r);
       }
       const accounts = (Array.isArray(o.accounts) ? o.accounts : []).map(asObject).flatMap((a) => {
         const id = asString(a.id);
@@ -193,7 +211,9 @@ export function wranglerCli(cfg: WranglerRunnerConfig): Wrangler {
       if (r.stopped === true) return { end: "stopped" };
       if (r.code === 0) return { end: "signed_in" };
       const end = ENDS.find(([, words]) => words.test(`${r.stdout}\n${r.stderr}`))?.[0];
-      return end === undefined ? { end: "failed", status: r.code, why: whyOf(r) } : { end };
+      if (end !== undefined) return { end };
+      await distrust(r);
+      return { end: "failed", status: r.code, why: whyOf(r) };
     },
     async logout() {
       const r = await run(["logout"], { timeoutMs: DEFAULTS.setupSignOutTimeoutMs });
@@ -212,6 +232,7 @@ export function wranglerCli(cfg: WranglerRunnerConfig): Wrangler {
       const token = asString(o.token);
       // What it printed may hold the token: only its status is told.
       if (r.code !== 0 || token === null) {
+        await distrust(r);
         throw new SetupError("wrangler_failed", `Cloudflare's tool failed: \`wrangler auth token\` ended with ${r.code}.`);
       }
       return token;
@@ -226,7 +247,7 @@ export function wranglerCli(cfg: WranglerRunnerConfig): Wrangler {
           cwd: args.dir,
           env: { CLOUDFLARE_ACCOUNT_ID: args.accountId, WRANGLER_OUTPUT_FILE_PATH: outFile },
         });
-        if (r.code !== 0) throw failure("deploy", r);
+        if (r.code !== 0) throw await failure("deploy", r);
         const lines = ((await cfg.fs.readText(outFile)) ?? "").split("\n").filter((l) => l.trim() !== "");
         for (const line of lines.reverse()) {
           let entry: Record<string, unknown>;
@@ -248,7 +269,7 @@ export function wranglerCli(cfg: WranglerRunnerConfig): Wrangler {
         stdin: JSON.stringify(secrets),
         env: { CLOUDFLARE_ACCOUNT_ID: accountId },
       });
-      if (r.code !== 0) throw failure("secret bulk", r);
+      if (r.code !== 0) throw await failure("secret bulk", r);
     },
   };
 }

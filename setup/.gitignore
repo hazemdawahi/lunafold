@@ -1,4 +1,3 @@
 # Written by scripts/package-assets.mjs and scripts/write-release-digests.mjs in the release job.
 /assets/
 /release-digests.json
-/npm-shrinkwrap.json

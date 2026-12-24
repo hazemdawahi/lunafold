@@ -2,9 +2,10 @@
 // computer is real. It cannot reach the owner's launchd, systemd, Cloudflare or npm: those calls go to the test instead.
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { REPO } from "../../setup/src/constants.ts";
-import { MACHINE_IMAGE } from "../../setup/src/contract.ts";
+import { pathsFor, wranglerJs } from "../../setup/src/context.ts";
+import { DEFAULTS, MACHINE_IMAGE } from "../../setup/src/contract.ts";
 import type { CloudflareApi, Io, IoOptions, SignInOptions, Wrangler } from "../../setup/src/io/types.ts";
 import { ACP_PACKAGE_DIR, ACP_VERSION } from "../../setup/src/lib/adapter.ts";
 import { realIo } from "../../setup/src/io/real.ts";
@@ -29,6 +30,7 @@ function pack(): void {
   rmSync(npm, { recursive: true, force: true });
   mkdirSync(join(root, "assets"), { recursive: true });
   cpSync(join(packageRoot(), "..", "machine", "acp"), join(root, "assets", "acp"), { recursive: true });
+  cpSync(join(packageRoot(), "wrangler"), join(root, "assets", "wrangler"), { recursive: true });
   cpSync(lunafold, join(npm, "bin", "lunafold"));
   // Setup reads plain entries only: without that format and that variable the tar of macOS adds some of its own.
   execFileSync("tar", ["--format=ustar", "-czf", archive, "-C", join(npm, "bin"), "lunafold"], { env: { PATH: "/usr/bin:/bin", COPYFILE_DISABLE: "1" } });
@@ -91,15 +93,22 @@ function makeIo(version: string, options: IoOptions): Io {
       bootout: () => outside("daemon.stop"),
     },
     // Two of the arguments of its sign-in are no data.
-    wrangler: () => ({ ...outsideWrangler, login: ({ permissions, way }: SignInOptions) => outside("wrangler.login", { permissions, way }) }),
+    wrangler: () => ({ ...outsideWrangler, version: async () => DEFAULTS.wranglerVersion, login: ({ permissions, way }: SignInOptions) => outside("wrangler.login", { permissions, way }) }),
     cloudflare: () => outsideAll<CloudflareApi>("cloudflare"),
     router: (url) => io.router(url === origin ? routerUrl : url),
     downloader: { download: async () => new Uint8Array(readFileSync(archive)) },
     gh: { ...io.gh, available: async () => false },
     npm: {
       which: async () => "/npm-of-the-harness",
-      // What `npm ci` leaves of Claude's adapter. The sessions run the fake agent.
+      // What `npm ci` leaves of Cloudflare's tool, which the test answers for, and of Claude's adapter. The sessions run the fake agent.
       async run(_args, { cwd }) {
+        const { toolsDir } = pathsFor(sys.home);
+        if (cwd.startsWith(toolsDir)) {
+          const tool = wranglerJs({ toolsDir }, cwd);
+          for (const dir of [dirname(tool), join(cwd, "node_modules", "@esbuild", "here")]) mkdirSync(dir, { recursive: true });
+          writeFileSync(tool, "");
+          return { code: 0, stdout: "", stderr: "" };
+        }
         const dir = join(cwd, ACP_PACKAGE_DIR);
         mkdirSync(join(dir, "dist"), { recursive: true });
         writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "@agentclientprotocol/claude-agent-acp", version: ACP_VERSION }));
@@ -114,7 +123,7 @@ function makeIo(version: string, options: IoOptions): Io {
 }
 const outsideWrangler = Object.fromEntries(
   (["whoami", "logout", "authToken", "putSecrets", "deploy"] as const).map((name) => [name, (...args: unknown[]) => outside(`wrangler.${name}`, ...args)]),
-) as unknown as Omit<Wrangler, "login">;
+) as unknown as Omit<Wrangler, "login" | "version">;
 
 pack();
 process.exit(await main(process.argv.slice(2), { root, makeIo }));

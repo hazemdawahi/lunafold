@@ -1,13 +1,17 @@
 import { join } from "node:path";
 import type { Options } from "./args.ts";
 import { LAUNCHD_LABEL } from "./constants.ts";
-import type { CloudflareAccount, Io } from "./io/types.ts";
+import { DEFAULTS } from "./contract.ts";
+import type { CloudflareAccount, Io, Wait } from "./io/types.ts";
 import type { ReleaseDigests } from "./lib/release.ts";
 import type { StoragePick } from "./lib/storage-choice.ts";
 import { saveState, type SetupState } from "./state.ts";
 
 /** Secrets of this run. Memory only: never written to disk, never logged, dropped at exit. */
 export interface Session {
+  /** What the line says that waits for Cloudflare's tool, and that line once somebody waits (`toolLoaded`). */
+  toolWords?: string;
+  toolLine?: Wait;
   cloudflareToken?: string;
   /**
    * The folder of this run's own Cloudflare sign-in (`WranglerMode.home`, config.md §4), from before the sign-in starts
@@ -65,6 +69,8 @@ export interface Paths {
   bin: string;
   /** Agent software setup installs: `claude-agent-acp/<claudeAgentAcpVersion>/` (agents.md §2.1). */
   agentsDir: string;
+  /** What setup alone starts: `wrangler/<wranglerVersion>/` (config.md §7). */
+  toolsDir: string;
   logsDir: string;
   plist: string;
 }
@@ -121,6 +127,8 @@ export type Made =
   | "program"
   /** An agent's part (`acpAdapter`), once it is whole. */
   | "part"
+  /** Cloudflare's tool (`cloudflareTool`). */
+  | "tool"
   /** The account's workers.dev name. */
   | "address"
   | "storage"
@@ -156,10 +164,15 @@ export function pathsFor(home: string): Paths {
     binDir: join(dir, "bin"),
     bin: join(dir, "bin", "lunafold"),
     agentsDir: join(dir, "agents"),
+    toolsDir: join(dir, "tools"),
     logsDir: join(dir, "logs"),
     plist: join(home, "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`),
   };
 }
+
+/** What node starts, in the one place of this version's tool, or in the tree `at`: never the one of a project or of the PATH. */
+export const wranglerJs = ({ toolsDir }: Pick<Paths, "toolsDir">, at = join(toolsDir, "wrangler", DEFAULTS.wranglerVersion)): string =>
+  join(at, "node_modules", "wrangler", "bin", "wrangler.js");
 
 /** By the record itself: work behind the screen has a `Ctx` of its own with the same record. */
 const saving = new WeakMap<SetupState, Promise<void>>();

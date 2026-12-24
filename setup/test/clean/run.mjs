@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // One command on a clean Linux computer, from its first line to a file that is in the hub: the packed npm package with this
 // build's program, in containers that have Node and nothing of Lunafold. Cloudflare is a stand-in behind a real HTTPS port,
-// the hub is the real one under `wrangler dev`, and inside.ts plays the person, the agent and the phone. Each computer goes
-// the whole way twice, and once with a cut in the middle.
+// and so is npm's registry for this one package. The hub is the real one under `wrangler dev`, and inside.ts plays the
+// person, the agent and the phone. Each computer goes the whole way twice, and once with a cut in the middle.
 //
 //   node setup/test/clean/run.mjs [--release <dir>] [--only plain|server|plain-cut|...]
 //
@@ -56,7 +56,6 @@ function build(release) {
   run("npm", ["run", "package-assets"], at("setup"));
   run("node", ["scripts/write-release-digests.mjs", "--version", VERSION, "--dist", release, "--image-digest", `sha256:${"0".repeat(64)}`, "--out", "release-digests.json"], at("setup"));
   for (const file of ["README.md", "LICENSE"]) cpSync(join(tree, file), join(tree, "setup", file));
-  run("npm", ["shrinkwrap"], at("setup"));
   run("npm", ["pack", "--pack-destination", release], at("setup"));
 }
 
@@ -68,7 +67,7 @@ const image = (computer) => `${PREFIX}clean-${computer}`;
 for (const computer of new Set(scenes.map((scene) => scene.split("-")[0]))) {
   if (computer === "server") run("docker", ["build", "-q", "--target", "bare", "-t", image("bare"), "machine/test/serverbox"]);
   const bare = computer === "server" ? ["--build-arg", `BARE=${image("bare")}`] : [];
-  run("docker", ["build", "-q", "--target", computer, ...bare, "-t", image(computer), import.meta.dirname]);
+  run("docker", ["build", "-q", "--target", computer, "--build-context", `setup=${join(ROOT, "setup")}`, ...bare, "-t", image(computer), import.meta.dirname]);
 }
 
 let bad = scenes.length === 0;

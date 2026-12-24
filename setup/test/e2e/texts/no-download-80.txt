@@ -6,5 +6,5 @@
     Why: github.com did not answer.
     Fix: look at your network, then run the same command again. It
     goes on from here.
-  What exists now: Claude Code's part in ~/.lunafold. To take it
+  What exists now: Cloudflare's tool in ~/.lunafold. To take it
   off this computer: `npx lunafold uninstall`

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULTS } from "../../src/contract.ts";
 import { nodeFs, syncBatches } from "../../src/io/fs.ts";
 import { npmCli } from "../../src/io/tools.ts";
@@ -15,6 +15,7 @@ import {
   installCause,
   isVersionName,
   lockfileKey,
+  networkEnv,
   npmCiArgs,
   npmEnv,
   npmFailureCause,
@@ -61,11 +62,106 @@ describe("ACP adapter install (agents.md §2.1)", () => {
 
   it("npm runs with exactly the environment, folder and timeout given", async () => {
     const { exec, ran } = fakeExec(() => ({ code: 0 }), { npm: "/opt/homebrew/bin/npm" });
-    const npm = npmCli(exec);
+    const npm = npmCli(exec, new FakeFs(), "/node/lib/node_modules/npm/bin/npm-cli.js");
     expect(await npm.which()).toBe("/opt/homebrew/bin/npm");
     const opts = { env: { PATH: "/usr/bin", HOME: "/h", npm_config_cache: "/c" }, cwd: "/p", timeoutMs: 5 };
     await npm.run(["ci"], opts);
-    expect(ran).toEqual([{ cmd: "npm", args: ["ci"], opts }]);
+    expect(ran).toEqual([{ cmd: "/opt/homebrew/bin/npm", args: ["ci"], opts }]);
+  });
+
+  it("without an npm on the PATH the one whose npx runs setup is taken, and never pnpm, yarn or bun, which give the same variable", async () => {
+    const { exec, ran } = fakeExec();
+    const fs = new FakeFs();
+    const mine = "/node/lib/node_modules/npm/bin/npm-cli.js";
+    expect(await npmCli(exec, fs, mine).which()).toBeNull();
+    fs.writeSync(mine, "#!/usr/bin/env node\n", 0o755);
+    fs.writeSync("/pnpm/bin/pnpm.cjs", "#!/usr/bin/env node\n", 0o755);
+    expect(await npmCli(exec, fs, "/pnpm/bin/pnpm.cjs").which()).toBeNull();
+    expect(await npmCli(exec, fs).which()).toBeNull();
+    expect(await npmCli(exec, fs, mine).which()).toBe(mine);
+    await npmCli(exec, fs, mine).run(["ci"], { env: {}, cwd: "/p", timeoutMs: 5 });
+    expect(ran.map(({ cmd }) => cmd)).toEqual([mine]);
+  });
+
+  describe("a registry that npm waits for (config.md §7)", () => {
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+    const LOG = "/c/_logs/2026-12-24T21_00_53_356Z-debug-0.log";
+    const TMP = "/c/_cacache/tmp/b21a5f77";
+    // Lines of npm 10.9.4, 11.21.3 and 12.2.3.
+    const asks = (name: string) => `135 silly tarball no local data for ${name}@https://registry.npmjs.org/${name}/-/${name}-1.0.0.tgz. Extracting by manifest.\n`;
+    const answers = (name: string) => `162 http fetch GET 200 https://registry.npmjs.org/${name}/-/${name}-1.0.0.tgz 386ms (cache miss)\n`;
+    /** An npm that ends when it is stopped, or when the test says so. */
+    const start = () => {
+      const fs = new FakeFs();
+      let end = (): void => undefined;
+      const { exec } = fakeExec(
+        (r) =>
+          new Promise((resolve) => {
+            end = () => resolve({});
+            r.opts.signal?.addEventListener("abort", () => resolve({ code: 1, stopped: true }));
+          }),
+        { npm: "/bin/npm" },
+      );
+      const told: boolean[] = [];
+      const run = npmCli(exec, fs).run(["ci"], { env: { npm_config_cache: "/c" }, cwd: "/p", timeoutMs: 900_000, silent: (is) => told.push(is) });
+      let over = false;
+      void run.then(() => (over = true));
+      /** What it was told in these seconds, each word once. */
+      const seconds = async (n: number) => {
+        told.length = 0;
+        await vi.advanceTimersByTimeAsync(n * 1000);
+        return [...new Set(told)];
+      };
+      return { fs, run, seconds, end: () => end(), over: () => over };
+    };
+
+    it("a download that stands still is told after setupHelpAfterMs, one that grows is not, and after setupHttpTimeoutMs npm is stopped", async () => {
+      const { fs, run, seconds, over } = start();
+      expect(await seconds(20)).toEqual([false]);
+      fs.writeSync(LOG, asks("esbuild") + answers("esbuild"));
+      for (let n = 1; n <= 20; n++) {
+        fs.writeSync(TMP, "x".repeat(n));
+        expect(await seconds(1)).toEqual([false]);
+      }
+      expect(await seconds(DEFAULTS.setupHelpAfterMs / 1000 - 1)).toEqual([false]);
+      expect(await seconds(2)).toEqual([true]);
+      fs.writeSync(TMP, "x".repeat(21));
+      expect(await seconds(1)).toEqual([false]);
+      await seconds(DEFAULTS.setupHttpTimeoutMs / 1000 - 1);
+      expect(over()).toBe(false);
+      await seconds(2);
+      expect(await run).toMatchObject({ code: 1, stopped: true });
+    });
+
+    it("a file that npm gives up is nothing that came: the registry stays silent, and npm is stopped as early", async () => {
+      const { fs, run, seconds, over } = start();
+      fs.writeSync(LOG, asks("esbuild") + asks("ws") + answers("esbuild"));
+      fs.writeSync(TMP, "x");
+      expect(await seconds(1)).toEqual([false]);
+      await seconds(DEFAULTS.setupHttpTimeoutMs / 1000 - 2);
+      await fs.remove(TMP);
+      expect(await seconds(1)).toEqual([true]);
+      expect(over()).toBe(false);
+      await seconds(2);
+      expect(await run).toMatchObject({ stopped: true });
+    });
+
+    it("a request without an answer counts too; what comes after the last answer is npm's own work, however long it takes", async () => {
+      const { fs, run, seconds, end, over } = start();
+      fs.writeSync(LOG, asks("ws") + asks("ms") + answers("ws"));
+      await seconds(DEFAULTS.setupHelpAfterMs / 1000 + 1);
+      expect(await seconds(1)).toEqual([true]);
+      // A try that failed is no answer.
+      fs.writeSync(LOG, `${asks("ws") + asks("ms") + answers("ws")}170 http fetch GET https://registry.npmjs.org/ms/-/ms-1.0.0.tgz attempt 1 failed with ETIMEDOUT\n`);
+      expect(await seconds(1)).toEqual([true]);
+      fs.writeSync(LOG, asks("ws") + asks("ms") + answers("ws") + answers("ms"));
+      expect(await seconds(DEFAULTS.setupHttpTimeoutMs / 1000 * 5)).toEqual([false]);
+      expect(over()).toBe(false);
+      end();
+      expect(await run).toMatchObject({ code: 0 });
+      expect(await seconds(5)).toEqual([]);
+    });
   });
 
   it("npm's environment: PATH, HOME, its cache and the owner's proxy and CA variables, none of npm's own settings", () => {
@@ -97,6 +193,15 @@ describe("ACP adapter install (agents.md §2.1)", () => {
       NODE_EXTRA_CA_CERTS: "/Users/o/ca.pem",
     });
     expect(npmEnv({ HTTPS_PROXY: "", no_proxy: undefined }, "/h", "/c")).toEqual({ PATH: "/usr/bin:/bin", HOME: "/h", npm_config_cache: "/c" });
+  });
+
+  it("npm takes the certificates of the system when the owner's own Node does, and nothing else from NODE_OPTIONS", () => {
+    const system = { NODE_USE_SYSTEM_CA: "1", SSL_CERT_FILE: "/etc/ssl/corp.pem", SSL_CERT_DIR: "/etc/ssl/certs" };
+    expect(networkEnv({ ...system, NODE_OPTIONS: "--require /tmp/x.js  --use-openssl-ca --max-old-space-size=100 --use-system-ca" })).toEqual({
+      ...system,
+      NODE_OPTIONS: "--use-openssl-ca --use-system-ca",
+    });
+    expect(networkEnv({ NODE_USE_SYSTEM_CA: "", NODE_OPTIONS: "--use-system-ca-of-mine" })).toEqual({});
   });
 
   it.each([

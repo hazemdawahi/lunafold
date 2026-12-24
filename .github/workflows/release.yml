@@ -220,15 +220,17 @@ jobs:
           cp "$RUNNER_TEMP/release/release-digests.json" release-digests.json
           # The repository's README.md (npm's package page) and LICENSE, as they are at the tag.
           cp ../README.md ../LICENSE .
-          npm shrinkwrap
           mkdir -p "$RUNNER_TEMP/pack"
           npm pack --pack-destination "$RUNNER_TEMP/pack"
           tarball="$RUNNER_TEMP/pack/lunafold-$VERSION.tgz"
           tar -tzf "$tarball" | sort > "$RUNNER_TEMP/contents.txt"
           cat "$RUNNER_TEMP/contents.txt"
-          for f in package/package.json package/README.md package/LICENSE package/npm-shrinkwrap.json \
+          for f in package/package.json package/README.md package/LICENSE package/assets/licenses/uqr.txt \
             package/dist/cli.js package/dist/main.js package/release-digests.json package/assets/router/worker.js \
             package/assets/acp/package.json package/assets/acp/package-lock.json \
+            package/assets/wrangler/package.json package/assets/wrangler/package-lock.json \
+            package/assets/wrangler/workerd/package.json package/assets/wrangler/workerd/index.js \
+            package/assets/wrangler/sharp/package.json \
             package/assets/router/web/index.html package/assets/router/web/_headers \
             package/assets/deploy/install.sh; do
             grep -qx "$f" "$RUNNER_TEMP/contents.txt" || { echo "::error::$f missing from the package"; exit 1; }

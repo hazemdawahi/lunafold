@@ -252,6 +252,22 @@ describe("a stop", () => {
     expect(late).toBe(false);
   });
 
+  it("does not wait for the flush of a tree, and the tree goes no further", async () => {
+    const w = new World();
+    const ctx = await w.ctx();
+    const all = background(ctx);
+    let asked = "";
+    w.fs.syncTree = (path) => ((asked = path), new Promise(() => undefined));
+    let further = false;
+    all.start(PART, "Claude Code's part did not install.", async ({ io }) => {
+      await io.fs.syncTree("/tree");
+      further = true;
+    });
+    await turn();
+    await all.stopAll();
+    expect([asked, further, all.left()]).toEqual(["/tree", false, []]);
+  });
+
   it("ends work before what it uses", async () => {
     const w = new World();
     const ctx = await w.ctx();

@@ -1,20 +1,23 @@
-// A clean computer of run.mjs, from the inside. Root is the world around it: Cloudflare's API and GitHub's downloads at their
-// own names on a real HTTPS port, the hub under `wrangler dev` at the address that it got, and the person's phone. The person
-// types one line into a terminal, and nothing else.
+// A clean computer of run.mjs, from the inside. Root is the world around it: Cloudflare's API, GitHub's downloads and npm's
+// registry at their own names on a real HTTPS port, the hub under `wrangler dev` at the address that it got, and the person's
+// phone. The person types one line into a terminal, and nothing else.
 //
 //   node --experimental-transform-types inside.ts <plain | server> <whole | cut>
 //
 // It prints what the person saw, then one line of JSON: what failed, and what it measured.
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, cpSync, createReadStream, existsSync, globSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { createServer as createHttpServer, type IncomingMessage } from "node:http";
-import { createServer as createHttpsServer } from "node:https";
+import { createHash } from "node:crypto";
+import { resolve4 } from "node:dns/promises";
+import { appendFileSync, chmodSync, cpSync, createReadStream, existsSync, globSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer as createHttpsServer, request } from "node:https";
 import { basename, dirname, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { setTimeout as sleep } from "node:timers/promises";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { Phone } from "../../../e2e/src/phone.ts";
 import { writeStubs } from "../../../e2e/src/stubs.ts";
+import { DEFAULTS } from "../../src/contract.ts";
 import { ApiError } from "../../src/errors.ts";
 import { CF } from "../../src/io/cloudflare-api.ts";
 import { cfError, FakeCloudflare } from "../helpers/fake-cloud.ts";
@@ -25,14 +28,14 @@ const [computer, scene] = process.argv.slice(2);
 const RELEASE = "/release";
 const WORLD = "/world";
 const SAM = "/home/sam";
-/** Cloudflare and GitHub, the hub, and where the stand-in wrangler brings its upload. */
+/** Cloudflare, GitHub and npm, the hub, and where the stand-in wrangler brings its upload. */
 const INTERNET = "127.0.0.2";
 const HUB = "127.0.0.3";
 const UPLOADS = 8788;
 const TGZ = globSync(`${RELEASE}/*.tgz`)[0] ?? "";
 const VERSION = basename(TGZ, ".tgz").replace("lunafold-", "");
-/** `npx lunafold`, with the package of this build in place of the one at npm. */
-const NPX = `npx --yes --package ${TGZ} -- lunafold`;
+const NPM = "registry.npmjs.org";
+const NPX = "npx --yes lunafold";
 const HELLO = "Hello from a clean computer.\n";
 
 const run = (command: string, ...args: string[]) => execFileSync(command, args, { cwd: WORLD, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -99,12 +102,31 @@ async function cloudflare(method: string, path: string, token: string, body: Rec
 
 const read = async (req: IncomingMessage) => JSON.parse(Buffer.concat(await req.toArray()).toString() || "{}") as Record<string, unknown>;
 
-/** Cloudflare's API and GitHub's downloads. */
+/** npm's registry, where `lunafold` is the package of this build. For all else the real one is asked. */
+async function registry(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const tarball = `/lunafold/-/${basename(TGZ)}`;
+  if (req.url === tarball) return void createReadStream(TGZ).pipe(res);
+  if (req.url === "/lunafold") {
+    const manifest = JSON.parse(run("tar", "-xOzf", TGZ, "package/package.json")) as object;
+    const _hasShrinkwrap = run("tar", "-tzf", TGZ).includes("package/npm-shrinkwrap.json");
+    const dist = { tarball: `https://${NPM}${tarball}`, integrity: `sha512-${createHash("sha512").update(readFileSync(TGZ)).digest("base64")}` };
+    return void res.end(JSON.stringify({ name: "lunafold", "dist-tags": { latest: VERSION }, versions: { [VERSION]: { ...manifest, _hasShrinkwrap, dist } } }));
+  }
+  const [host] = await resolve4(NPM);
+  const real = request({ host, servername: NPM, method: req.method, path: req.url, headers: req.headers }, (answer) => {
+    answer.pipe(res.writeHead(answer.statusCode ?? 502, answer.headers));
+  });
+  real.on("error", () => res.destroy());
+  req.pipe(real);
+}
+
+/** Cloudflare's API, GitHub's downloads and npm's registry. */
 function internet(): void {
-  certificate("internet", "api.cloudflare.com", "github.com");
-  appendFileSync("/etc/hosts", `${INTERNET} api.cloudflare.com github.com\n`);
+  certificate("internet", "api.cloudflare.com", "github.com", NPM);
+  appendFileSync("/etc/hosts", `${INTERNET} api.cloudflare.com github.com ${NPM}\n`);
   createHttpsServer({ key: readFileSync(`${WORLD}/internet.key`), cert: readFileSync(`${WORLD}/internet.pem`) }, async (req, res) => {
     const { host, pathname } = new URL(req.url ?? "/", `https://${req.headers.host}`);
+    if (host === NPM) return registry(req, res);
     if (host === "github.com") {
       const file = join(RELEASE, basename(pathname));
       const there = pathname === `/hazemdawahi/lunafold/releases/download/v${VERSION}/${basename(file)}` && existsSync(file);
@@ -129,8 +151,8 @@ interface Upload {
   name?: string;
   secrets: Record<string, string | null>;
 }
-/** wrangler of the package, which the stand-in took the place of. */
-let wrangler = "";
+/** The whole wrangler, for the hub: the one that setup installs has no runtime. */
+const WRANGLER = "/opt/hub/node_modules/wrangler/bin/wrangler.js";
 let hub: ChildProcess | undefined;
 /** The hub that setup uploads: what it put into its folder is all that runs. Its data stays from one upload to the next. */
 async function upload({ config: path, name = "", secrets }: Upload): Promise<string[]> {
@@ -156,7 +178,7 @@ async function upload({ config: path, name = "", secrets }: Upload): Promise<str
   }
   const log = openSync(`${WORLD}/hub.log`, "a");
   const at = ["--ip", HUB, "--port", "443", "--local-protocol", "https", "--https-key-path", `${WORLD}/hub.key`, "--https-cert-path", `${WORLD}/hub.pem`];
-  hub = spawn(process.execPath, [wrangler, "dev", "--config", `${dir}/wrangler.json`, ...at, "--persist-to", `${WORLD}/state`, "--show-interactive-dev-session=false"], {
+  hub = spawn(process.execPath, [WRANGLER, "dev", "--config", `${dir}/wrangler.json`, ...at, "--persist-to", `${WORLD}/state`, "--show-interactive-dev-session=false"], {
     cwd: dir,
     detached: true,
     stdio: ["ignore", log, log],
@@ -166,9 +188,28 @@ async function upload({ config: path, name = "", secrets }: Upload): Promise<str
   return [`https://${host}`];
 }
 
+/** Where setup installs Cloudflare's tool, and starts it from. */
+const TOOL = `${SAM}/.lunafold/tools/wrangler/${DEFAULTS.wranglerVersion}/node_modules/wrangler/bin`;
+/** What the wrangler that setup installed says of itself, a line for each install. */
+const INSTALLED = `${SAM}/installed.txt`;
+/** sam's npm: the real one. When it has installed Cloudflare's tool, that starts once, and the stand-in takes its place. */
+function watchNpm(): void {
+  writeFileSync(`${WORLD}/plan.json`, JSON.stringify({ hub: `http://127.0.0.1:${UPLOADS}` }));
+  rmSync("/usr/local/bin/npm");
+  const lines = [
+    "#!/bin/sh",
+    'node /usr/local/lib/node_modules/npm/bin/npm-cli.js "$@" || exit',
+    'case "$PWD" in */.lunafold/tools/wrangler/*) ;; *) exit 0 ;; esac',
+    "cd node_modules/wrangler/bin || exit",
+    `node wrangler.js --version >> ${INSTALLED} || exit`,
+    `cp ${join(import.meta.dirname, "../helpers/fake-wrangler.mjs")} wrangler.js && cp ${WORLD}/plan.json .`,
+  ];
+  writeFileSync("/usr/local/bin/npm", `${lines.join("\n")}\n`, { mode: 0o755 });
+}
+
 /** What the stand-in wrangler was asked, and the credential of the sign-in that lives now. */
 const calls = () => {
-  const file = join(dirname(wrangler), "calls.jsonl");
+  const file = join(TOOL, "calls.jsonl");
   return (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : []).map((line) => JSON.parse(line) as { args?: string[]; env: { HOME: string } });
 };
 function signedIn(): string | null {
@@ -277,7 +318,8 @@ let sam = "";
 
 /** After every end: Cloudflare's sign-in is over, and nothing of the run is left but the program in the background. */
 async function nothingLeft(when: string): Promise<void> {
-  await until(`${when}: setup's own programs are gone`, 20, () => programs().every((line) => line.includes("/.lunafold/")) || undefined).catch(() =>
+  const stays = (line: string) => line.includes("/.lunafold/") && !line.includes("/.lunafold/tools/");
+  await until(`${when}: setup's own programs are gone`, 20, () => programs().every(stays) || undefined).catch(() =>
     failed.push(`${when}: these still run: ${programs().join(" | ")}`),
   );
   const asked = calls().map((call) => call.args?.[0]);
@@ -314,6 +356,8 @@ async function whole(name: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  // Until then systemd still makes and empties /tmp.
+  if (computer === "server") await until("the SSH server", 60, () => spawnSync("systemctl", ["is-active", "ssh.service"]).status === 0);
   mkdirSync(WORLD, { recursive: true });
   run("openssl", "req", "-x509", ...KEY, "-keyout", "ca.key", "-out", "ca.pem", "-subj", "/CN=Lunafold test authority");
   cpSync(`${WORLD}/ca.pem`, "/usr/local/share/ca-certificates/lunafold-test.crt");
@@ -339,21 +383,18 @@ async function main(): Promise<void> {
   }
   run("chown", "-R", "sam:sam", SAM);
   if (computer === "server") {
-    await until("the SSH server", 60, () => spawnSync("systemctl", ["is-active", "ssh.service"]).status === 0);
     // The shell that he types in stays open.
     typed("sleep 3600");
   }
 
-  // The first line of a package that npm has never seen here. Then the stand-in takes the place of its wrangler.
+  // The first line of a package that npm has never seen here. What takes long is not in it.
   const version = new Window("--version");
   const good = (await version.ended) === 0 && version.screen.all().includes(VERSION);
   must(`the package says its version, and not: ${version.screen.all().join("|")}`, good);
   measures.fromNothing = version.seconds;
-  const place = globSync(`${SAM}/.npm/_npx/*/node_modules/wrangler/bin/wrangler.js`)[0] ?? "";
-  wrangler = join(dirname(place), "wrangler-of-the-package.js");
-  renameSync(place, wrangler);
-  cpSync(join(import.meta.dirname, "../helpers/fake-wrangler.mjs"), place);
-  writeFileSync(join(dirname(place), "plan.json"), JSON.stringify({ hub: `http://127.0.0.1:${UPLOADS}` }));
+  const loaded = globSync(`${SAM}/.npm/_npx/*/node_modules/*`).map((path) => basename(path));
+  must(`npx loaded setup and nothing else: ${loaded.join()}`, loaded.join() === "lunafold");
+  watchNpm();
 
   if (scene === "cut") {
     const window = open("cut");
@@ -374,6 +415,8 @@ async function main(): Promise<void> {
   must("again: it ends well", (await again.ended) === 0);
   must("again: it asks nothing and makes nothing", said(again).includes("Lunafold is set up here") && again.keys === 0);
   await nothingLeft("again");
+  const installed = readFileSync(INSTALLED, "utf8");
+  must(`Cloudflare's tool was installed once, and starts: ${installed}`, installed === `${DEFAULTS.wranglerVersion}\n`);
 }
 
 await main().catch((e: Error) => failed.push(e.message));

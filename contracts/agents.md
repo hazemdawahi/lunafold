@@ -67,7 +67,9 @@ An adapter also has these three, when its agent needs them (Go: `contract.CutRep
     copy it ships as `assets/acp/` (dev mode: the checkout's `machine/acp/`), with the owner's `npm`, under setup's
     lock, within `claudeInstallTimeoutMs`; npm's environment is only `PATH`, `HOME`, a temporary cache and those of the
     proxy and CA variables `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` (each in either case) and `NODE_EXTRA_CA_CERTS` the
-    owner set. Before the renames setup fsyncs every regular file and every folder of the new tree, marker included,
+    owner set, with those that tell Node to take the system's certificates: `NODE_USE_SYSTEM_CA`, `SSL_CERT_FILE`,
+    `SSL_CERT_DIR` and, of his `NODE_OPTIONS`, only `--use-system-ca` and `--use-openssl-ca` (D-919).
+    Before the renames setup fsyncs every regular file and every folder of the new tree, marker included,
     each folder after what it holds and the tree last (8 at a time; 1.2 to 7.4 s for the 80 MB adapter tree of 9,731
     files and 844 folders on a busy Apple-silicon Mac), so a crash or a power loss after them cannot leave a tree of empty
     or partial files; a failed fsync counts as a failed install. After the renames setup fsyncs the folder, then

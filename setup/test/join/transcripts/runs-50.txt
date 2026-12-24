@@ -1,5 +1,6 @@
 == by the workspace's name
 $ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready
     Cloudflare opens in your browser. Sign in
     with the account your hub is in.
     Waiting for Allow in your browser
@@ -39,6 +40,7 @@ $ npx lunafold join my-workspace
 
 == alone: the account has one hub
 $ npx lunafold join
+    Getting Cloudflare's sign-in ready
     Cloudflare opens in your browser. Sign in
     with the account your hub is in.
     Waiting for Allow in your browser
@@ -78,6 +80,7 @@ $ npx lunafold join
 
 == a name in other capitals and with a space
 $ npx lunafold join "My Workspace"
+    Getting Cloudflare's sign-in ready
     Cloudflare opens in your browser. Sign in
     with the account your hub is in.
     Waiting for Allow in your browser

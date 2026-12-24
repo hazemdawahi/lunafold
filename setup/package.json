@@ -16,21 +16,17 @@
   "files": [
     "dist/",
     "assets/",
-    "release-digests.json",
-    "npm-shrinkwrap.json"
+    "release-digests.json"
   ],
   "engines": {
     "node": ">=22.19.0"
   },
   "scripts": {
-    "build": "esbuild src/cli.ts --bundle --platform=node --format=esm --target=es2018 --external:./main.js --outfile=dist/cli.js && esbuild src/main.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=dist/main.js",
+    "build": "esbuild src/cli.ts --bundle --platform=node --format=esm --target=es2018 --external:./main.js --outfile=dist/cli.js && esbuild src/main.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/main.js",
     "typecheck": "tsc -p tsconfig.json",
     "test": "tsc -p tsconfig.json && vitest run",
-    "package-assets": "node scripts/package-assets.mjs"
-  },
-  "dependencies": {
-    "uqr": "0.1.3",
-    "wrangler": "4.175.0"
+    "package-assets": "node scripts/package-assets.mjs",
+    "lock-wrangler": "node scripts/lock-wrangler.mjs"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
@@ -38,6 +34,8 @@
     "ajv-formats": "3.0.1",
     "esbuild": "0.28.2",
     "typescript": "7.0.2",
-    "vitest": "5.1.2"
+    "uqr": "0.1.3",
+    "vitest": "5.1.2",
+    "wrangler": "4.175.0"
   }
 }

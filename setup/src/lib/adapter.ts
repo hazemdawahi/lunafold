@@ -1,6 +1,6 @@
 // Claude's ACP adapter on the Mac (agents.md §2.1, D-111): the runner's lockfile install (machine.md §1.7) with the same
-// npm flags, into ~/.lunafold/agents/claude-agent-acp/<claudeAgentAcpVersion>/, where the daemon starts it. A tree
-// exists under that name only complete: built in `.<version>.partial`, marked last, then renamed into place.
+// npm flags, into ~/.lunafold/agents/claude-agent-acp/<claudeAgentAcpVersion>/, where the daemon starts it. What it
+// shares with Cloudflare's tool (steps/npm-tree.ts) stands here too.
 import { join } from "node:path";
 import { DEFAULTS } from "../contract.ts";
 import type { Fs } from "../io/types.ts";
@@ -21,20 +21,25 @@ export const lockfileKey = (lock: Uint8Array): string => `lockfile sha256:${sha2
  * The runner's `npm ci` for the adapter (machine.md §1.7): only what the lockfile pins, checked against its integrity
  * hashes; no dev or optional packages (the optional ones are the Agent SDK's own `claude` binaries: the daemon gives
  * the adapter the owner's Claude Code in `CLAUDE_CODE_EXECUTABLE`); no install scripts; no npmrc but an empty global one;
- * no check for a newer npm (a registry request, and a notice at the end of the output a failure shows).
+ * no check for a newer npm (a registry request, and a notice at the end of the output a failure shows). Cloudflare's
+ * tool takes its optional packages, and a user's npmrc that setup wrote (config.md §7).
  */
-export const npmCiArgs = (prefix: string, globalconfig: string): string[] => [
+export const npmCiArgs = (
+  prefix: string,
+  globalconfig: string,
+  { userconfig = "/dev/null", optional = false }: { userconfig?: string | undefined; optional?: boolean | undefined } = {},
+): string[] => [
   "ci",
   "--omit=dev",
   "--no-audit",
   "--no-fund",
   "--no-update-notifier",
   "--userconfig",
-  "/dev/null",
+  userconfig,
   "--globalconfig",
   globalconfig,
   "--ignore-scripts",
-  "--omit=optional",
+  ...(optional ? [] : ["--omit=optional"]),
   "--prefix",
   prefix,
 ];
@@ -42,15 +47,29 @@ export const npmCiArgs = (prefix: string, globalconfig: string): string[] => [
 /** The owner's variables npm gets besides `PATH`: a proxy and its certificate authority, none of npm's own settings. */
 export const NPM_PASSTHROUGH = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS"];
 
-/** npm's whole environment: `PATH`, `HOME`, its temporary cache and those of `NPM_PASSTHROUGH` the owner set. */
-export function npmEnv(owner: Readonly<Record<string, string | undefined>>, home: string, cache: string): Record<string, string> {
-  const env: Record<string, string> = { PATH: owner.PATH ?? "/usr/bin:/bin", HOME: home, npm_config_cache: cache };
-  for (const name of NPM_PASSTHROUGH) {
+/** With these, and with these two of `NODE_OPTIONS`, Node takes the certificates of the system. */
+const SYSTEM_CA = ["NODE_USE_SYSTEM_CA", "SSL_CERT_FILE", "SSL_CERT_DIR"];
+const SYSTEM_CA_FLAGS = ["--use-system-ca", "--use-openssl-ca"];
+
+/** The owner's way to the network, those he set, for npm and for Cloudflare's tool: a proxy and the certificates he trusts. */
+export function networkEnv(owner: Readonly<Record<string, string | undefined>>): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const name of [...NPM_PASSTHROUGH, ...SYSTEM_CA]) {
     const value = owner[name];
     if (value !== undefined && value !== "") env[name] = value;
   }
+  const flags = (owner.NODE_OPTIONS ?? "").split(/\s+/).filter((flag) => SYSTEM_CA_FLAGS.includes(flag));
+  if (flags.length > 0) env.NODE_OPTIONS = flags.join(" ");
   return env;
 }
+
+/** npm's whole environment: `PATH`, `HOME`, its temporary cache and the owner's way to the network. */
+export const npmEnv = (owner: Readonly<Record<string, string | undefined>>, home: string, cache: string): Record<string, string> => ({
+  PATH: owner.PATH ?? "/usr/bin:/bin",
+  HOME: home,
+  npm_config_cache: cache,
+  ...networkEnv(owner),
+});
 
 /** What a failed install needs: the registry, files the owner may write, disk space, or what the error says. */
 export type InstallCause = "network" | "permission" | "space" | "other";
@@ -94,25 +113,37 @@ export function npmFailureCause(output: string): InstallCause {
   return cause === "other" && !/^npm (error|ERR!) code /m.test(output) ? "network" : cause;
 }
 
-/**
- * The requests npm's debug logs in `cache` (`_logs/<time>-debug-<n>.log`) say failed, oldest first, as `GET <url>
- * attempt <n> failed with <code>`; none when there is no log or it cannot be read.
- */
-export async function failedRequests(fs: Fs, cache: string): Promise<string[]> {
+/** npm's debug logs in `cache` (`_logs/<time>-debug-<n>.log`), oldest first; "" when there is none or it cannot be read. */
+async function debugLog(fs: Fs, cache: string): Promise<string> {
   const logs = join(cache, "_logs");
   try {
-    const failed: string[] = [];
-    for (const name of (await fs.readdir(logs)).filter((n) => /-debug-\d+\.log$/.test(n)).sort()) {
-      const text = (await fs.readText(join(logs, name))) ?? "";
-      for (const m of text.matchAll(/ fetch (\S+ \S+ attempt \d+ failed with \S+)/g)) failed.push(m[1] ?? "");
-    }
-    return failed;
+    const names = (await fs.readdir(logs)).filter((n) => /-debug-\d+\.log$/.test(n)).sort();
+    return (await Promise.all(names.map((name) => fs.readText(join(logs, name))))).join("\n");
   } catch {
-    return [];
+    return "";
   }
 }
 
-/** A folder named like an adapter version (`<root>/<version>`); leftovers start with a dot. */
+/** The requests that npm's debug logs in `cache` say failed, oldest first, as `GET <url> attempt <n> failed with <code>`. */
+export const failedRequests = async (fs: Fs, cache: string): Promise<string[]> =>
+  [...(await debugLog(fs, cache)).matchAll(/ fetch (\S+ \S+ attempt \d+ failed with \S+)/g)].map((m) => m[1] ?? "");
+
+/**
+ * How much an npm that installs with `cache` has got of the registry by now: more with each answer and each byte. null: it
+ * waits for nothing there. Its log names each package that it asks for and each answer; what still comes lies in `tmp`.
+ */
+export async function fromRegistry(fs: Fs, cache: string): Promise<number | null> {
+  const log = await debugLog(fs, cache);
+  const asked = log.match(/ no local data for /g)?.length ?? 0;
+  const answered = log.match(/ fetch GET \d+ /g)?.length ?? 0;
+  const tmp = join(cache, "_cacache", "tmp");
+  const names = await fs.readdir(tmp).catch(() => []);
+  const sizes = await Promise.all(names.map(async (name) => (await fs.stat(join(tmp, name)).catch(() => null))?.size ?? 0));
+  // An answer counts more than all bytes: a file that is whole, or that npm gave up, is no longer in `tmp`.
+  return names.length === 0 && answered >= asked ? null : answered * 2 ** 32 + sizes.reduce((sum, size) => sum + size, 0);
+}
+
+/** A folder named like a version (`<root>/<version>`); leftovers start with a dot. */
 export const isVersionName = (name: string): boolean => /^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$/.test(name);
 
 /** The key in `dir`'s marker, "" while `dir` is no complete tree. */
