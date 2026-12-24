@@ -401,7 +401,7 @@ lf_look() {
   fact_os=$(uname -s | tr '[:upper:]' '[:lower:]')
   if [ "$fact_os" = linux ]; then
     # Folders that the PATH of a plain user or of an ssh command can lack.
-    PATH=$PATH:/usr/sbin:/sbin:/snap/bin
+    PATH=$PATH:$look_root/usr/sbin:$look_root/sbin:$look_root/snap/bin
     if timeout 1 true > /dev/null 2>&1; then ask_limit="timeout $serverCheckTimeoutS"; fi
     lf_see_system
     lf_see_root
