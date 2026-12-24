@@ -18,7 +18,11 @@ import (
 // One that starts from a transcript ending between the two has an empty conversation and does not say so. A release's
 // flush always stopped before such an end; the background pass a second later did not.
 
-// waitClock is the world's clock for a device whose waits the test sees: the time then moves only while it waits.
+// flushPoll is how often a flush looks whether the compaction ended.
+const flushPoll = 250 * time.Millisecond
+
+// waitClock is the world's clock for a device whose waits for the end of a compaction the test sees: the time then moves only
+// while it waits, and not for a timer that something else starts meanwhile.
 type waitClock struct {
 	*fakes.Clock
 	waits chan struct{}
@@ -26,7 +30,9 @@ type waitClock struct {
 
 func (c waitClock) NewTimer(d time.Duration) contract.Timer {
 	timer := c.Clock.NewTimer(d)
-	c.waits <- struct{}{}
+	if d == flushPoll {
+		c.waits <- struct{}{}
+	}
 	return timer
 }
 
@@ -88,7 +94,7 @@ func (d *compacting) flush(t *testing.T, onWait func()) contract.FlushResult {
 				onWait()
 				onWait = nil
 			}
-			d.w.clock.Advance(250 * time.Millisecond)
+			d.w.clock.Advance(flushPoll)
 		}
 	}
 }
@@ -149,7 +155,7 @@ func TestAFlushWaitsForTheEndOfACompaction(t *testing.T) {
 	summary := compactSummary(t, "cs1", lap.space, 4)
 	lap.flush(t, func() { lap.appendTranscript(t, summary) })
 	lap.wantStored(t, "the flush", lap.before+lap.half+summary)
-	if waited := lap.w.clock.Now().Sub(start); waited != 250*time.Millisecond {
+	if waited := lap.w.clock.Now().Sub(start); waited != flushPoll {
 		t.Fatalf("the flush waited %v", waited)
 	}
 }
