@@ -81,9 +81,16 @@ app-vet:
 	cd app && GOOS=darwin $(GO) vet ./... && GOOS=darwin $(GO) vet -tags '$(DARWIN_VET_TAGS)' ./...
 	cd app && GOOS=linux $(GO) vet ./... && GOOS=linux $(GO) vet -tags '$(TRAY_TAGS)' ./...
 
+# Two rounds: the packages of the second one write gigabytes, and beside them every small save of the others waits for
+# the disk. RACE= leaves the race detector out, for a slow machine beside one that has it on.
+RACE ?= -race
+APP_TEST := $(GO) test $(RACE) -count=1 -timeout 25m
+APP_DISK := /internal/data$$|/internal/data/|/internal/runtime/datapipe$$
+
 app-test:
-	cd app && $(GO) test -race -count=1 ./...
-	$(if $(WIRE_TAG),cd app && $(GO) test -race -count=1 $(GO_TAGS) ./cmd/lunafold/)
+	cd app && $(GO) list ./... | grep -vE '$(APP_DISK)' | xargs $(APP_TEST)
+	cd app && $(GO) list ./... | grep -E '$(APP_DISK)' | xargs $(APP_TEST)
+	$(if $(WIRE_TAG),cd app && $(APP_TEST) $(GO_TAGS) ./cmd/lunafold/)
 
 app-build:
 	cd app && $(GO) build $(GO_TAGS) ./...

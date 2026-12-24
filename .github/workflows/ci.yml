@@ -59,7 +59,7 @@ jobs:
   app-linux:
     name: app (linux)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,7 +82,8 @@ jobs:
 
   app-macos:
     name: app (macos)
-    # GitHub's Apple silicon machines can have a queue of hours; the Intel ones run the same tests.
+    # GitHub's Apple silicon machines can have a queue of hours; the Intel ones run the same tests. They are slow, so the
+    # race detector runs on Linux only.
     runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
@@ -98,7 +99,7 @@ jobs:
           path: ${{ env.GO_CACHES }}
           key: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/go.sum', 'app/**/*.go') }}
           restore-keys: go-${{ runner.os }}-${{ runner.arch }}-
-      - run: make app binaries-darwin
+      - run: make app binaries-darwin RACE=
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.ref == 'refs/heads/main'
         with:
