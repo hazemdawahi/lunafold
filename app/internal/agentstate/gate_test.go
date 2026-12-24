@@ -174,6 +174,8 @@ func TestWordsOfAnOldCopyGoToABranch(t *testing.T) {
 	lap.lease(3, machineID)
 	lap.appendTranscript(t, prompt(t, "u9", lap.space, 9, "typed in the old terminal"), lap.line(t, "informational"))
 	mine := lap.logical(t, lap.readTranscript(t))
+	must(t, lap.s.Upload(ctx, sid, contract.UploadFull)) // the router asked for it
+	w.clock.Advance(3 * time.Second)                     // a branch is named after its second
 	_, err := lap.s.FlushSession(ctx, sid, 3)
 	must(t, err)
 	lap.release(3)
@@ -282,22 +284,37 @@ func (a *atCall) Commit(ctx context.Context, ns string, req contract.CommitReque
 // The old terminal closes while a pass talks to the router: its last lines are looked at before its file is replaced.
 func TestTheLastLinesOfATerminalThatCloses(t *testing.T) {
 	ctx := context.Background()
-	const last = "THE LAST THING SAID THERE"
-	for _, call := range []string{"GetBlob", "MissingBlobs", "Commit", "a preparation"} {
-		t.Run(call, func(t *testing.T) {
+	const typed, last = "typed in the old terminal", "THE LAST THING SAID THERE" // as long as each other
+	more := func(t *testing.T, d *device) { d.appendTranscript(t, reply(t, "o2", "msg_o2", d.space, 6, text(last))) }
+	for name, c := range map[string]struct {
+		call string
+		ends func(t *testing.T, d *device)
+	}{
+		"GetBlob":       {"GetBlob", more},
+		"MissingBlobs":  {"MissingBlobs", more},
+		"Commit":        {"Commit", more},
+		"a preparation": {"", more},
+		"a shorter file": {"GetBlob", func(t *testing.T, d *device) {
+			d.writeTranscript(t, prompt(t, "o3", d.space, 6, last))
+		}},
+		"other words, as long": {"GetBlob", func(t *testing.T, d *device) {
+			d.writeTranscript(t, strings.Replace(d.readTranscript(t), typed, last, 1))
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
 			w, lap, _, closes, stored := anHourElsewhere(t)
-			at := &atCall{Storage: lap.deps.Storage, name: call}
+			at := &atCall{Storage: lap.deps.Storage, name: c.call}
 			lap.deps.Storage = at
 			lap.restart(t)
 			lap.run(t)
-			lap.appendTranscript(t, prompt(t, "o1", lap.space, 5, "typed in the old terminal"))
+			lap.appendTranscript(t, prompt(t, "o1", lap.space, 5, typed))
 			end := func() {
-				lap.appendTranscript(t, reply(t, "o2", "msg_o2", lap.space, 6, text(last)))
+				c.ends(t, lap)
 				closes()
 			}
-			if at.step = end; call == "a preparation" {
+			if at.step = end; name == "a preparation" {
 				closes()
-				at.name, at.step = "GetBlob", func() { lap.appendTranscript(t, reply(t, "o2", "msg_o2", lap.space, 6, text(last))) }
+				at.name, at.step = "GetBlob", func() { c.ends(t, lap) }
 				lap.lease(3, machineID)
 				must(t, lap.s.PrepareSession(ctx, sid, 3, contract.ResumeFrom{AgentSeq: stored.AgentSeq, Transcript: stored.Transcript}, false))
 			}
@@ -601,6 +618,9 @@ func TestAPowerCutTakesNothingBack(t *testing.T) {
 				return
 			}
 			lap.wantStored(t, "after the first look", whole)
+			if got := lap.readTranscript(t); c.epoch != 0 && got != cut {
+				t.Errorf("the look changed the file of a session that is held here, perhaps under its agent: %q", got)
+			}
 			if c.epoch == 0 {
 				c.epoch = 3
 				lap.lease(3, laptopID)
@@ -640,6 +660,50 @@ func TestARewriteAfterAKill(t *testing.T) {
 	lap.wantStored(t, "after the flush", want)
 	if b := w.storedUnder(t, "conflicts/"); len(b) != 1 {
 		t.Errorf("branches %v, want the one of the broken answer", b)
+	}
+}
+
+// Nobody said what the agent took back while the daemon was away: the new text goes up, without a branch.
+func TestARewriteOfLinesThatNobodySaid(t *testing.T) {
+	w, lap, _, first := holder(t)
+	defer lap.open(t)()
+	lap.appendTranscript(t, lap.line(t, "away_summary"))
+	lap.run(t)
+	want := first + reply(t, "a2", "msg_2", lap.space, 4, text("and on"))
+	lap.writeTranscript(t, want)
+	lap.restart(t)
+	w.clock.Advance(3 * time.Second)
+	lap.run(t)
+	lap.wantStored(t, "after the start", want)
+	if b := w.storedUnder(t, "conflicts/"); len(b) != 0 {
+		t.Errorf("branches %v", b)
+	}
+}
+
+// The daemon's own notes are gone, and a backup set the conversation back to an older copy, where somebody went on. This
+// very computer stored the hour that is missing there: the copy did not grow out of it all the same.
+func TestAComputerThatWasSetBackReplacesNothing(t *testing.T) {
+	w, lap, _, first := holder(t)
+	hour := first + reply(t, "a2", "msg_2", lap.space, 4, text(anHour))
+	lap.writeTranscript(t, hour)
+	lap.run(t)
+	lap.release(1)
+	must(t, os.RemoveAll(filepath.Join(lap.state, "agentstate")))
+	mine := first + reply(t, "a3", "msg_3", lap.space, 5, text("words beside it"))
+	lap.writeTranscript(t, mine)
+	lap.restart(t)
+	for range 2 {
+		lap.run(t)
+		w.clock.Advance(3 * time.Second)
+	}
+	lap.wantStored(t, "after the start", hour)
+	if got := lap.readTranscript(t); got != hour {
+		t.Errorf("the next agent starts from %q", got)
+	}
+	if b := w.storedUnder(t, "conflicts/"); len(b) != 1 {
+		t.Errorf("branches %v", b)
+	} else if got, _ := w.stored(t, b[0]); got != lap.logical(t, mine) {
+		t.Errorf("the branch has %q", got)
 	}
 }
 

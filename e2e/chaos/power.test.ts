@@ -700,6 +700,12 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
     const tp = await w.phone.prompt(sid, ticksPrompt(dir, 120, 1_500));
     const run = await runningOn(w, sid, "laptop", dir, 3);
     const turn = await turnOf(w, sid, tp.prompt.promptId);
+    // The machine finds the message in the conversation then. One that is not there yet runs once more from its start
+    // (cut-reply.test.ts, R3), and these 120 files take three minutes.
+    await waitFor("the message is in the hub's conversation", async () => {
+      const ev = await w.phone.allEvents(sid);
+      return ev.some((e) => e.type === "acp.update" && e.data.promptId === tp.prompt.promptId) ? true : undefined;
+    }, { timeoutMs: SYNC_MS });
     const frozen = freezeLaptop(w.laptop);
     const atFreeze = ticksIn(localUnder(w.laptop.spacePath, dir), dir);
     // state.md §8.2 compares each edit's write time with the laptop's last acknowledged renew.

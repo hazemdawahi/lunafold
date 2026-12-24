@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/agents/claude"
+	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
@@ -264,6 +265,15 @@ func TestAReplacedConfigFolderKeepsTheMemory(t *testing.T) {
 				must(t, os.RemoveAll(filepath.Join(lap.cfg, e.Name())))
 			}
 		}},
+		"the workspace is not linked here any more": {change: func(t *testing.T, lap *device) {
+			p := lap.tok.Profile()
+			p.Spaces = nil
+			tok, err := agentstate.NewTokenizer(p, ownSecret)
+			must(t, err)
+			lap.deps.Tokenizer = tok
+			lap.restart(t)
+			must(t, os.Remove(memory(lap)))
+		}},
 		"the owner deleted the file": {deletes: true, change: func(t *testing.T, lap *device) { must(t, os.Remove(memory(lap))) }},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -372,6 +382,13 @@ func TestMemoryInAnotherFolderReplacesNothing(t *testing.T) {
 		"only the projects removed": {want: year, step: func(t *testing.T, lap, _ *device, _ looks) {
 			must(t, os.RemoveAll(filepath.Join(lap.cfg, "projects")))
 		}},
+		"only this project's folder moved aside, and a new file": {want: year, beside: fresh, step: func(t *testing.T, lap, _ *device, _ looks) {
+			aside(t, filepath.Dir(filepath.Dir(memory(lap))))
+			writeFile(t, memory(lap), fresh)
+		}},
+		"only this project's folder removed": {want: year, step: func(t *testing.T, lap, _ *device, _ looks) {
+			must(t, os.RemoveAll(filepath.Dir(filepath.Dir(memory(lap)))))
+		}},
 		"put back after an hour with a new folder": {want: more, beside: year, step: func(t *testing.T, lap, pc *device, look looks) {
 			aside(t, lap.cfg)
 			must(t, os.MkdirAll(lap.cfg, 0o700))
@@ -415,9 +432,13 @@ func TestMemoryInAnotherFolderReplacesNothing(t *testing.T) {
 					must(t, d.s.SyncConfig(ctx))
 				}
 			}
+			must(t, os.RemoveAll(pc.cfg)) // no agent ran there yet: the memory comes before it
 			writeFile(t, memory(lap), year)
 			look(3 * time.Second)
 			look(3 * time.Second)
+			if _, err := os.Stat(memory(pc)); err != nil {
+				t.Fatal("the memory is not on the second computer before the change")
+			}
 			c.step(t, lap, pc, look)
 			look(3 * time.Second)
 			look(goneWait)

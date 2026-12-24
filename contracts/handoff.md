@@ -37,7 +37,8 @@ conversation: the copy on H may be an old one.
 modes.md §5.5) names what is only on H all the same: `pendingPaths`, with `spaceComplete: false`.
 
 **A reply that the owner stopped is not a cut one.** When the release comes while its stop is still under way, its
-`turn.ended` says `cancelled` and the continuation is `{needed: false}`: nobody goes on with it.
+`turn.ended` says `cancelled` and the continuation is `{needed: false}`: nobody goes on with it. Nor with the message of a
+granted cut reply that waited behind it (§11 rule 2): the reason is `none` then, in so many words (modes.md §5.2 item 8).
 
 **A cut reply that H was granted and nobody dealt with** (§11 rule 5) goes back with R6 as it came, whatever the release
 is for: a pick, a sleep, a stop, a fence, a failed sign-in, an agent that crashed. A reply of H's own whose agent

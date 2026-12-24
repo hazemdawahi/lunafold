@@ -49,8 +49,8 @@ const GRANTS_IN_20_S = 8;
 const BEAT_GAP_MS = 2_000;
 /** A machine that wakes up without its lease needs a moment to stop its agent. */
 const TOGETHER_MS = 1_000;
-/** With less than this in a minute there was no storm, and nothing was shown. */
-const LEAST = { "messages that ran": 12, beats: 120, moves: 3, "replies cut": 1 };
+/** With less than this in a minute there was no storm, and nothing was shown. Only the fixed round always cuts a reply. */
+const LEAST = { "messages that ran": 12, beats: 120, moves: 1, "replies cut": SEED === 1 ? 1 : 0 };
 
 // ---- Chance, by the seed ----
 

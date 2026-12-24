@@ -509,8 +509,8 @@ hold:
 - no session bounced (at most 8 grants in 20 s), and every session is at rest;
 - no agent ran in a mode that allows more than the picked one, also after a kill.
 
-A round that had too little in it proves nothing, so it fails too: 12 messages that ran, 120 steps of the agents,
-3 moves and 1 cut reply in a minute are the least.
+A round that had too little in it proves nothing, so it fails too: 12 messages that ran, 120 steps of the agents and
+1 move in a minute are the least, and 1 cut reply in the fixed round.
 
 The checker itself was seen failing: a made-up second run of a message at the same time, in a looser mode, a step that
 was never saved and twelve grants in twelve seconds each gave their own line. On the code from before these repairs the

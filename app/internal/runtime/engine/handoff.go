@@ -294,7 +294,8 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 	s.takesWork()                                                            // a question waiting for the start ends
 	me := e.deviceID()
 	cont := base
-	if !stateSent && granted != nil && granted.Needed {
+	waits := !stateSent && granted != nil && granted.Needed
+	if waits {
 		// The continuation was never consumed (modes.md §5.2 item 8): hand it on unchanged.
 		cont = *granted
 	} else if crashed != nil {
@@ -354,13 +355,17 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 	} else {
 		<-stopDone
 	}
-	if begun() && !stopped {
+	switch {
+	case !begun():
+	case !stopped:
 		ts := contract.TurnMidTurn
 		if len(inputs) > 0 {
 			ts = contract.TurnAwaitingPermission
 		}
 		tid := t.id
 		cont = contract.Continuation{Needed: true, Reason: base.Reason, TurnState: ts, TurnID: &tid, CutAt: &cutAt, FromDeviceID: &me}
+	case waits: // the message behind the reply that the owner stopped goes no more either: in so many words (modes.md §5.2 item 8)
+		cont = contract.Continuation{Needed: false, Reason: contract.ContinuationNone, TurnState: contract.TurnIdle, FromDeviceID: &me}
 	}
 	// R4 (2)+(3): resume set, transcript tail and its canonical events. Not of a session that never got ready here: no
 	// agent of this lease ran, so the copy here has nothing new and can be an old one (§2.1 R5).

@@ -664,24 +664,37 @@ func TestTheMessageAfterAnOlderReplyIsNotForgottenInBetween(t *testing.T) {
 
 // The owner stops the older reply: the message behind it goes no more, and nothing waits (handoff.md §11 rule 2).
 func TestStoppingTheOlderReplyStopsItsMessageToo(t *testing.T) {
-	w := newCutWorld()
-	w.know("msg:u0:0", "turn:"+firstTurn+":start")
-	w.say("u0", "build it")
-	w.turnIs(contract.TurnMidTurn)
-	m := w.machine(t)
-	m.grant(sidA, 3, withContinuation(cutText("deploy to staging")))
-	m.resumed()
-	m.speaks()
-	m.waitState(sidA, contract.HolderRunning)
-	m.mustAck(&contract.SessionCancelMsg{SessionID: sidA, Epoch: 3})
-	m.adapter.setTurn(sidA, contract.TurnIdle)
-	m.advanceUntil("idle", 250*time.Millisecond, 20*time.Second, func() bool {
-		st := m.states(sidA)
-		return st[len(st)-1].State == contract.HolderIdle
-	})
-	m.advance(10*time.Second, 500*time.Millisecond)
-	if len(m.texts()) != 0 || m.e.session(sidA).cutReplyWaits() {
-		t.Fatalf("after the stop the agent got %q", m.texts())
+	for _, picks := range []string{"", "and he picks another machine before it ended"} {
+		t.Run("he stops it "+picks, func(t *testing.T) {
+			w := newCutWorld()
+			w.know("msg:u0:0", "turn:"+firstTurn+":start")
+			w.say("u0", "build it")
+			w.turnIs(contract.TurnMidTurn)
+			m := w.machine(t)
+			m.grant(sidA, 3, withContinuation(cutText("deploy to staging")))
+			m.resumed()
+			m.speaks()
+			m.waitState(sidA, contract.HolderRunning)
+			m.mustAck(&contract.SessionCancelMsg{SessionID: sidA, Epoch: 3})
+			if picks != "" {
+				deadline := int64(30000)
+				m.mustAck(&contract.LeaseRevokeMsg{SessionID: sidA, Epoch: 3, Reason: contract.RevokeOwner, When: "now", DeadlineMs: &deadline})
+				m.advanceUntil("the release", 250*time.Millisecond, 25*time.Second, func() bool { return len(m.releases(sidA)) > 0 })
+				if c := m.releases(sidA)[0].Continuation; c.Needed || c.Reason != contract.ContinuationNone {
+					t.Fatalf("the release says %+v", c)
+				}
+				return
+			}
+			m.adapter.setTurn(sidA, contract.TurnIdle)
+			m.advanceUntil("idle", 250*time.Millisecond, 20*time.Second, func() bool {
+				st := m.states(sidA)
+				return st[len(st)-1].State == contract.HolderIdle
+			})
+			m.advance(10*time.Second, 500*time.Millisecond)
+			if len(m.texts()) != 0 || m.e.session(sidA).cutReplyWaits() {
+				t.Fatalf("after the stop the agent got %q", m.texts())
+			}
+		})
 	}
 }
 
@@ -803,6 +816,45 @@ func TestACrashBeforeAMessageWasWrittenDown(t *testing.T) {
 		if st := m.starts(t); len(st) != 2 || st[1].PromptID == nil || *st[1].PromptID != "prm_9" || !there && len(st[1].Prompt) > 0 {
 			t.Fatalf("there %v: turn.started %+v", there, st[len(st)-1])
 		}
+	}
+}
+
+// Nothing is left of a crash once its reply went on here, or had ended before it, or the owner stopped it as it went on: the
+// release that comes later says so.
+func TestAPickAfterACrashThatIsOver(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		ended, stops bool
+		texts        int
+	}{{"it went on", false, false, 2}, {"it had ended", true, false, 1}, {"he stops it", false, true, 2}} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newCutWorld()
+			m := w.machine(t)
+			m.hold, m.mute = true, true
+			m.ready(sidA, 3)
+			m.mustPrompt(sidA, 3, "prm_9", "go on")
+			w.say("u1", "go on")
+			if w.turnIs(contract.TurnMidTurn); c.ended {
+				w.turnIs(contract.TurnIdle)
+			}
+			m.sync(t)
+			m.mu2.Lock()
+			m.hold, m.mute = c.stops, false
+			m.mu2.Unlock()
+			m.proc(0).Exit(nil)
+			m.advanceUntil("what comes after the crash", 250*time.Millisecond, 30*time.Second, func() bool {
+				s := m.e.session(sidA)
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				return (s.restsLocked() || c.stops && s.turn != nil && s.turn.begun) && len(m.texts()) == c.texts
+			})
+			if c.stops {
+				m.mustAck(&contract.SessionCancelMsg{SessionID: sidA, Epoch: 3, Reason: "owner"})
+			}
+			if rel := m.moveAway().Continuation; rel.Needed {
+				t.Fatalf("the release says %+v", rel)
+			}
+		})
 	}
 }
 
