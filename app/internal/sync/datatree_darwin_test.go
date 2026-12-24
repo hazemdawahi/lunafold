@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/diskimage"
 )
 
 // data.md §4.3: macOS gives a disk another number after a restart, or when a drive comes back. It is the same tree all the same,
@@ -35,7 +36,7 @@ func TestDataTreeOnADrive(t *testing.T) {
 		detach = func() {
 			if mounted {
 				mounted = false
-				if err := hdiutil("detach", "-force", on); err != nil {
+				if err := diskimage.LetGo(on, func() error { return hdiutil("detach", "-force", on) }); err != nil {
 					t.Errorf("detaching %s: %v", image, err)
 				}
 			}

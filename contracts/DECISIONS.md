@@ -4166,4 +4166,3 @@ permissions, and its changelog up to the version that the server image pins.
   https://code.claude.com/docs/en/settings ("When edits take effect");
   https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md (1.0.90, 2.1.98, 2.1.334, 2.1.341); state.md §6,
   §13.6, §13.7, §14.6; app/internal/runtime/engine/turns.go `runTurn`, create.go.
-  files-api.md §10.6; auth.md §4.4; router/src/control/routes-sessions.ts `guardPlugins`.

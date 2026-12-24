@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/diskimage"
 )
 
 // volume mounts a small disk of its own, as an external drive is one.
@@ -31,8 +32,9 @@ func volume(t *testing.T, fs, size string) string {
 		}
 	}
 	t.Cleanup(func() {
-		if out, err := exec.Command("/usr/bin/hdiutil", "detach", "-quiet", "-force", on).CombinedOutput(); err != nil {
-			t.Errorf("detaching %s: %v %s", on, err, out)
+		detach := func() error { return exec.Command("/usr/bin/hdiutil", "detach", "-quiet", "-force", on).Run() }
+		if err := diskimage.LetGo(on, detach); err != nil {
+			t.Errorf("detaching %s: %v", on, err)
 		}
 	})
 	return on

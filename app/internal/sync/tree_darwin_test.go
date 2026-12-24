@@ -15,6 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/diskimage"
 )
 
 // macDisk is a small disk of its own, mounted at on while it is there.
@@ -79,21 +80,9 @@ func (d *macDisk) detach() {
 		return
 	}
 	d.there = false
-	_, err := hdiutil("detach", "-force", d.on)
-	for range 20 { // busy for a moment on a slow Mac, or gone although it says no
-		if err == nil || !d.mounted() {
-			return
-		}
-		time.Sleep(500 * time.Millisecond)
-		_, err = hdiutil("detach", "-force", d.on)
+	if err := diskimage.LetGo(d.on, func() error { _, err := hdiutil("detach", "-force", d.on); return err }); err != nil {
+		d.t.Error(err)
 	}
-	d.t.Error(err)
-}
-
-// mounted: the disk is at its place, and not the folder below it.
-func (d *macDisk) mounted() bool {
-	var at, above unix.Stat_t
-	return errors.Join(unix.Stat(d.on, &at), unix.Stat(filepath.Dir(d.on), &above)) == nil && at.Dev != above.Dev
 }
 
 // number is the one that macOS gave the disk.

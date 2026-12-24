@@ -5,6 +5,8 @@ package firstlook
 import (
 	"os/exec"
 	"testing"
+
+	"github.com/hazemdawahi/lunafold/app/internal/diskimage"
 )
 
 // What is on another disk, one that is mounted in a project folder, counts only for one who is there or names it.
@@ -23,7 +25,7 @@ func TestAnotherDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := hdiutil("detach", "-quiet", "-force", on); err != nil {
+		if err := diskimage.LetGo(on, func() error { return hdiutil("detach", "-quiet", "-force", on) }); err != nil {
 			t.Error(err)
 		}
 	})
