@@ -199,7 +199,7 @@ func TestWhatAStartSaysIsMissing(t *testing.T) {
 	says("all is there", "shop/web", "")
 	h.waits(false, 1, "shop")
 	s.ask(t)
-	says("the computer sleeps", "shop/web", "asleep or away")
+	says("the computer sleeps, or was removed", "shop/web", "is asleep or away. They come here when a computer that has them is back.")
 	says("in another project", "blog", "")
 	says("in a folder that is not here", "gone", "")
 	h.waits(true, 1, "shop")

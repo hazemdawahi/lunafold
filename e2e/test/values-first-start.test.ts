@@ -193,7 +193,7 @@ describe.skipIf(gate.binaries === null)("environment values at a first start: on
       const { sessionId, read } = await ran(requestId);
       hasNone(read);
       expect(Date.now() - from, "nobody waits for a computer that is away").toBeLessThan(DEFAULTS.valuesReadyWaitMs * 2);
-      expect(await missing(sessionId), "the chat says it once").toEqual(["The computer that has them is asleep or away. They come here when it is back."]);
+      expect(await missing(sessionId), "the chat says it once").toEqual(["The computer that had them last is asleep or away. They come here when a computer that has them is back."]);
       expect(existsSync(there("asleep", ".env"))).toBe(false);
       await laptop.start();
       await waitFor("the values after the computer came back", () => (text(there("asleep", ".env")) === dotenv("asleep") ? true : undefined), { timeoutMs: SYNC_MS });

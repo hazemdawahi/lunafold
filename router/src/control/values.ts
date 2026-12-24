@@ -119,7 +119,7 @@ export class Values {
    * values.md §4.2, steps 2 to 4, inside the caller's transaction. `fresh` are the machines that have a new copy: a
    * repeated request answers `stored` again and changes nothing, not even the names.
    */
-  put(r: PutValuesFileRequest, by: string, at: number, sealKeyOf: SealKeyOf): { results: CopyResult[]; fresh: string[] } {
+  put(r: PutValuesFileRequest, by: string, at: number, sealKeyOf: SealKeyOf, removed: (deviceId: string) => boolean): { results: CopyResult[]; fresh: string[] } {
     const place = [r.spaceId, r.root, r.name];
     const known = this.db.one<FileRow>("SELECT * FROM value_file WHERE space = ? AND root = ? AND name = ?", ...place);
     if (known === null && this.db.one<{ n: number }>("SELECT count(*) AS n FROM value_file")!.n >= DEFAULTS.valueFilesMax) {
@@ -147,7 +147,7 @@ export class Values {
       fresh.push(c.to);
       return { to: c.to, status: "stored", version: c.version };
     });
-    const later = known !== null && known.writer !== by && known.names !== "[]" && (known.edited ?? known.at) > (edited ?? at);
+    const later = known !== null && known.writer !== by && !removed(known.writer) && known.names !== "[]" && (known.edited ?? known.at) > (edited ?? at);
     if (!later && (r.copies.length === 0 || fresh.length > 0)) {
       this.db.run(
         "INSERT INTO value_file (space, root, name, names, writer, at, edited) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (space, root, name) DO UPDATE SET names = excluded.names, writer = excluded.writer, at = excluded.at, edited = excluded.edited",
@@ -326,25 +326,13 @@ export class Values {
   keyChanged(deviceId: string): void {
     this.db.run("UPDATE value_copy SET seal_key = NULL, sealed = NULL WHERE device = ?", deviceId);
     this.db.run("DELETE FROM value_again WHERE device = ?", deviceId);
-    this.dropNames();
   }
 
-  /** values.md §3.4: its copies and the yeses that name only it, and what it was the last to name. */
+  /** values.md §3.4: its copies and the yeses that name only it. */
   deviceRemoved(deviceId: string): void {
     this.db.run("DELETE FROM value_copy WHERE device = ?", deviceId);
     this.db.run("DELETE FROM value_yes WHERE device = ?", deviceId);
     this.db.run("DELETE FROM value_again WHERE device = ?", deviceId);
-    this.dropNames();
-  }
-
-  /**
-   * values.md §3.4: the names that a removed computer sent and of which no copy is left. It never comes back to seal them. A
-   * computer that has the file sends the names of its own, since here are none.
-   */
-  private dropNames(): void {
-    this.db.run(
-      "UPDATE value_file SET names = '[]' WHERE names <> '[]' AND writer NOT IN (SELECT id FROM device WHERE json_extract(data, '$.revokedAt') IS NULL) AND NOT EXISTS (SELECT 1 FROM value_copy c WHERE c.space = value_file.space AND c.root = value_file.root AND c.name = value_file.name AND c.sealed IS NOT NULL)",
-    );
   }
 
   /**
@@ -462,7 +450,8 @@ function putFile(req: Req) {
   });
   if (new Set(copies.map((c) => c.to)).size < copies.length) throw invalid("copies", "machine_twice");
   const edited = b["edited"] === undefined ? {} : { edited: int(b, "edited", { min: 0 }) };
-  const { results, fresh } = app.run(() => app.values.put({ ...project, name, names, copies, ...edited }, req.principal!.id, at, sealKeysOf(app)));
+  const removed = (id: string) => app.devices.get(id)?.revokedAt !== null;
+  const { results, fresh } = app.run(() => app.values.put({ ...project, name, names, copies, ...edited }, req.principal!.id, at, sealKeysOf(app), removed));
   tellValuesChanged(app, (d) => fresh.includes(d.deviceId));
   return reply(200, { copies: results });
 }

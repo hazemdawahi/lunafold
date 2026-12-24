@@ -140,7 +140,7 @@ old ones, and pins of another deployment do not count.
 | A server runs on a copy of another one's disk | It starts with that one's key and values. Before it joins as a server of its own (machine.md §1.4), both go (§6.4), and it makes its own key: a computer and a yes take it for a new machine. |
 | A machine's private key leaked | Whoever has it opens every copy for that machine that he recorded, old ones too (RFC 9180 §9.7.4). A new key helps from then on; the secrets themselves must be changed where they were made. |
 | A machine was removed | §6.4. Its copies and the yeses that name only it are deleted. |
-| The computer with the files is gone | The copies stay, and the machines keep their files. Another computer that has the files goes on (§4.4). No computer gets values back in this version. Once that computer is removed, the router drops the names that it was the last to send, each as soon as no copy of its file is left: nobody could seal them any more, so no start waits for them and no card promises them. A computer that has the file, also the same one after it joined again (auth.md §4.7), sends its names. |
+| The computer with the files is gone | The copies stay, and the machines keep their files. Another computer that has the files goes on (§4.4). No computer gets values back in this version. The names that it was the last to send stay after its removal: they are all that is left of a file that only it had, and a session goes on saying that values are missing (§6.5). A computer that has the file takes them over, also the same one after it joined again as a new device (auth.md §4.7). |
 
 ## 4. Names and copies
 
@@ -185,8 +185,8 @@ another machine. The router, in one transaction:
    with nothing changed, when it is the copy held already (a repeated request); else `stale`. The answer's `version`
    is what the router holds now;
 4. takes the names, with `by` and `at`, when the request has no copies or one was stored that was not held already,
-   unless it holds names of another computer from a later edit. It keeps them sorted, each once, and `edited` with the
-   names and with each stored copy.
+   unless it holds names of another computer, that was not removed, from a later edit. It keeps them sorted, each once,
+   and `edited` with the names and with each stored copy.
 
 The version is a counter, not a time, and never goes back, also not when the bytes were dropped (§3.2, §5.4). It can
 skip numbers (§4.4).
@@ -208,7 +208,7 @@ skip numbers (§4.4).
 `values.changed` (router to device, no fields, not acknowledged) says "ask again". It goes to a machine when a copy
 for it was stored, a yes that covers it was given or taken back, or a project moved whose files it was given (§5.4),
 its files were forgotten (§4.6) or the owner asked for the computer's values again (§6.6), and to every laptop when a
-machine has a first or another key, a yes was given, a device was removed (§3.4) or a folder became a project (state.md
+machine has a first or another key, a yes was given, a device was removed (§4.4) or a folder became a project (state.md
 §17.1), since a computer looks only at projects. A lost one costs nothing: a machine asks after every `welcome` too.
 
 ### 4.4 When a computer seals again
@@ -242,10 +242,10 @@ through versions that the machine has taken already, and the machine ignores tho
 router's version, so a copy that this computer has not seen still answers `stale`.
 
 After `stale` it asks again and decides again, once. Names go alone (`copies: []`) when the router has no name of the
-file, or has older names from this computer. A file that this computer sent, and that is gone or left out (§4.1) in a
-project that it looked through, goes once with `names: []`: it counts for no question and no wait any more (§6.1). It
-deletes nothing on a machine: only the owner takes values back, and of a folder that moved the router hears from the file
-sync (§5.4).
+file, has older names from this computer, or has those of a computer that was removed. A file that this computer sent,
+and that is gone or left out (§4.1) in a project that it looked through, goes once with `names: []`: it counts for no
+question and no wait any more (§6.1). It deletes nothing on a machine: only the owner takes values back, and of a
+folder that moved the router hears from the file sync (§5.4).
 
 A file that was once sent under a project inside another one is never sent under the project around it: a machine that
 writes in the space could delete the inner `.git` and so make its values part of the outer project. Once sent means:

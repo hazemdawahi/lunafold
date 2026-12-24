@@ -5445,10 +5445,13 @@ ignored files (git-scm.com/docs/git-config, /gitignore).
   mistake comes back from the history without its `.env`, and then the server's copy is the last one: hence the day.
   Cost: two routes and one command; values that a machine made itself stay, since a database there has them; a server
   keeps the values of a deleted project for a day. Source: values.md §4.4, §4.6, §5.4, §6.6.
-  **Changed (2026-12-24):** the names that a removed computer was the last to send go too, where no copy is left, and a
-  computer that has the file sends its own. Since D-723 a computer that joins again is a new device. The names of the old
-  one made the card and the chat say for ever that the computer with the values is asleep, also when the same computer
-  was back and awake. Source: values.md §3.4, §4.3.
+  **Changed (2026-12-24):** since D-723 a computer that joins again is a new device. The names that the old one had
+  sent made the card and the chat say for ever that the computer with the values is asleep, also when the same computer
+  was back and awake. So a computer that has the file takes over the names of a removed one, whatever its edit is, and
+  hears of each removal. Names that nobody takes over stay: else an agent would start without values in silence
+  (values.md §6.5), and they are the only hint at what an `.env` held whose computer is gone. The card and the chat
+  promise the values from any computer that has them, no more from that one. Source: values.md §3.4, §4.2 to §4.4,
+  §6.5.
 
 ## 80. A project's environment (2026-12-23)
 

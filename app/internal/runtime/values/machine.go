@@ -247,7 +247,8 @@ func (m *Machine) Missing(spaceID, cwd string) string {
 		if w.Soon {
 			return "The computer that has them did not send them in time. They come here as soon as it does. If they don't, run lunafold doctor on that computer: it says why."
 		}
-		return "The computer that has them is asleep or away. They come here when it is back."
+		// It can be removed by now, and another one can have them too: the router says neither.
+		return "The computer that had them last is asleep or away. They come here when a computer that has them is back."
 	}
 	return ""
 }

@@ -343,6 +343,12 @@ func (l *look) ask(ctx context.Context) (err error) {
 	if l.devices, err = c.API.Devices(ctx); err != nil {
 		return err
 	}
+	// The names that a removed computer sent count as none: one that has the file sends its own (values.md §4.4).
+	for i, f := range l.view.Files {
+		if slices.ContainsFunc(l.devices, func(d contract.Device) bool { return d.DeviceID == f.By && d.RevokedAt != nil }) {
+			l.view.Files[i].Names = nil
+		}
+	}
 	if err := c.forget(ctx, &l.pins, l.devices); err != nil {
 		return err
 	}

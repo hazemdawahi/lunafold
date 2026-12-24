@@ -800,6 +800,28 @@ func TestAnotherComputersFileStays(t *testing.T) {
 	d.asked(t, "a project that is not here", "projects", "values", "devices", "put shop/.env")
 }
 
+// values.md §4.4: the names of a computer that was removed go over to one that has the file, once. Else the hub waits for ever
+// for a computer that never comes, also when that one joined again with a new id.
+func TestTheNamesOfARemovedComputer(t *testing.T) {
+	h := newHub()
+	h.devices = []contract.Device{{DeviceID: "dev_old", Kind: contract.DeviceLaptop}}
+	h.files = []contract.ValuesFile{{ValuesFileRef: fileRef("shop", ".env"), Names: []string{"A"}, By: "dev_old"}}
+	d := newDesk(t, h, "dev_new")
+	d.edit(t, "shop/.env", "A=s3cret-1\n")
+	d.ticks(t, 2)
+	d.welcome(t)
+	d.asked(t, "the other one is there", "projects", "values", "devices")
+	at := int64(1)
+	h.devices[0].RevokedAt = &at
+	d.welcome(t)
+	d.asked(t, "it was removed", "projects", "values", "devices", "put shop/.env")
+	if f := h.files[0]; f.By != "dev_new" || !slices.Equal(f.Names, []string{"A"}) {
+		t.Errorf("the names are of %s: %q", f.By, f.Names)
+	}
+	d.welcome(t)
+	d.asked(t, "after that", "projects", "values", "devices")
+}
+
 // `values forget`: a project that was merged into the one around it goes with that one from then on.
 func TestForgetAnInnerProject(t *testing.T) {
 	h := newHub()
