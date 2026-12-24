@@ -27,6 +27,55 @@ type AgentAuthStatus struct {
 	CheckedAt       int64         `json:"checkedAt"`
 }
 
+// AgentSignInWay is how a person signs an agent in on a machine (agents.md §3.11): a page in the browser of his computer,
+// or a page anywhere and a short code.
+type AgentSignInWay string
+
+const (
+	SignInBrowser AgentSignInWay = "browser"
+	SignInCode    AgentSignInWay = "code"
+)
+
+// AgentSignInWhy is why a sign-in ended without a login. A reader takes a word it does not know as failed.
+type AgentSignInWhy string
+
+const (
+	SignInLeft         AgentSignInWhy = "left"
+	SignInRefused      AgentSignInWhy = "refused"
+	SignInRanOut       AgentSignInWhy = "ran_out"
+	SignInNoNetwork    AgentSignInWhy = "no_network"
+	SignInCodeOff      AgentSignInWhy = "code_off"
+	SignInNotInstalled AgentSignInWhy = "not_installed"
+	SignInFailed       AgentSignInWhy = "failed"
+)
+
+// AgentSignInLineType is the t of an AgentSignInLine. A line with another one is left out.
+type AgentSignInLineType string
+
+const (
+	SignInLineHello    AgentSignInLineType = "hello"    // from the computer, as the next two
+	SignInLineAnswer   AgentSignInLineType = "answer"   //
+	SignInLineCancel   AgentSignInLineType = "cancel"   //
+	SignInLineOpen     AgentSignInLineType = "open"     // from the container, as all below
+	SignInLineCode     AgentSignInLineType = "code"     //
+	SignInLineAnswered AgentSignInLineType = "answered" //
+	SignInLineDone     AgentSignInLineType = "done"     //
+)
+
+// AgentSignInLine is one line between the two halves of a sign-in on a machine (agents.md §3.11), the union of its types.
+type AgentSignInLine struct {
+	T      AgentSignInLineType `json:"t"`
+	V      *int64              `json:"v,omitzero"`      // hello: 1
+	Way    AgentSignInWay      `json:"way,omitempty"`   // hello
+	Query  string              `json:"query,omitempty"` // answer
+	URL    string              `json:"url,omitempty"`   // open, code
+	Code   string              `json:"code,omitempty"`  // code
+	EndsAt *int64              `json:"endsAt,omitzero"` // code, by the machine's clock
+	Status *int64              `json:"status,omitzero"` // answered
+	OK     *bool               `json:"ok,omitzero"`     // done
+	Why    AgentSignInWhy      `json:"why,omitempty"`   // done without a login
+}
+
 // NpmPackage is one global npm package in the tooling manifest.
 type NpmPackage struct {
 	Name    string `json:"name"`

@@ -1,0 +1,1 @@
+{ "t": "open", "url": "https://auth.openai.com/oauth/authorize?response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&state=example" }

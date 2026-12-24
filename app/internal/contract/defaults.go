@@ -402,6 +402,7 @@ const (
 	AgentFamilyLookMs       = 500
 	AgentPackageMinAgeMs    = 604800000
 	AgentSignInTimeoutMs    = 900000
+	AgentSignInLineMaxBytes = 65536
 	AgentDownloadMaxBytes   = 1073741824
 	AgentUnpackedMaxBytes   = 3221225472
 	AgentFilesMax           = 100000
@@ -941,6 +942,7 @@ var Defaults = map[string]any{
 	"agentFamilyLookMs":       int64(AgentFamilyLookMs),
 	"agentPackageMinAgeMs":    int64(AgentPackageMinAgeMs),
 	"agentSignInTimeoutMs":    int64(AgentSignInTimeoutMs),
+	"agentSignInLineMaxBytes": int64(AgentSignInLineMaxBytes),
 	"agentDownloadMaxBytes":   int64(AgentDownloadMaxBytes),
 	"agentUnpackedMaxBytes":   int64(AgentUnpackedMaxBytes),
 	"agentFilesMax":           int64(AgentFilesMax),

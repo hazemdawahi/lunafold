@@ -939,6 +939,7 @@ the value is the same on both plans.
 | agents | `agentFamilyLookMs` | 500 | | L | A3 | how often a device looks meanwhile at what the agent started: what it started and left in between is not found (agent-profiles.md §11.4) |
 | agents | `agentPackageMinAgeMs` | 604800000 | | L | tools/agents | an npm package, and each one that it brings, comes into the list only when npm has had it for this long: most bad ones are found and gone by then (agent-profiles.md §11.6). Only `tools/agents/refresh.mjs` reads it |
 | agents | `agentSignInTimeoutMs` | 900000 | | L | A2 | an agent's own sign-in, from the person's tap until the agent says that it worked (agent-profiles.md §11.5); as `agentLoginWaitMs` |
+| agents | `agentSignInLineMaxBytes` | 65536 | | L | A2, C2 | one line between the two halves of a sign-in on a machine, without its end; a longer one ends the sign-in (agents.md §3.11) |
 | agents | `agentDownloadMaxBytes` | 1073741824 | | L | A3 | an agent's download stops past this; the largest of the list was 603 MB on 2026-12-23, Muse Code for an Intel Mac (agent-profiles.md §11.2) |
 | agents | `agentUnpackedMaxBytes` | 3221225472 | | L | A3 | what an archive may hold when it is unpacked (agent-profiles.md §11.2) |
 | agents | `agentFilesMax` | 100000 | | L | A3 | files and folders an archive may hold (agent-profiles.md §11.2) |

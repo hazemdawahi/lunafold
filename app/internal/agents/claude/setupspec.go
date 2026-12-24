@@ -508,6 +508,13 @@ var (
 // hasKey: sanitize.go would change s (an older version stored what it left), or s holds a key without a form of its own.
 func hasKey(s string) bool { return holdsKey(s, 1) }
 
+// HoldsKey reports whether text holds a key, with a form of its own or without one. It stands at name, "" for none. The
+// setup of another agent asks it, too.
+func HoldsKey(name, text string) bool {
+	words := strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(" \t\r\n:=,;\"'", r) })
+	return hasKey(text) || keyByName(name, text, 1) || slices.ContainsFunc(words, isRandom)
+}
+
 // holdsKey is hasKey, where a value after a sure name counts from least characters on.
 func holdsKey(s string, least int) bool {
 	_, inURL := agentstate.StripURLCredentials(s)

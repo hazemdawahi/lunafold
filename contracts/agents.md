@@ -590,6 +590,62 @@ claude` signs in, `lunafold agent logout claude` signs out. Go: an adapter that 
   ssh takes it, runs that command on an own machine over SSH and then takes the credential that the server had out of
   its settings (machine.md §6). It ends with 0 when Claude can work there: signed in, or with a key that stays.
 
+### 3.11 A sign-in in two halves (D-750)
+
+An agent whose own program can say as data how its sign-in goes signs in on a machine without a terminal: one half runs
+in the machine's container and starts that program there, the other one runs where the person is, on his computer or,
+later, behind a web page. Between them go lines, over SSH and `docker exec -i`. The two can be two versions of
+Lunafold. Nothing calls this yet. Schema and Go: `AgentSignInLine`; which agent it is, the command that starts the half
+in the container says.
+
+**One JSON object a line**, at most `agentSignInLineMaxBytes`. A line that is no JSON object, or whose `t` a half does
+not know, is left out: a server can greet before the first one. New types and fields may come, and a half goes on with a
+higher `v`.
+
+| `t` | From | Fields | Meaning |
+|---|---|---|---|
+| `hello` | computer | `v`: 1, `way`: `browser`\|`code` | the first line. A later one starts over in the way that it names, and what ran is given up: so a computer whose browser does not open, or whose port is taken, goes on with `code` |
+| `answer` | computer | `query` | what stood behind the `?` when the browser came back from the maker's page |
+| `cancel` | computer | | the person left. An input that ends says the same |
+| `open` | container | `url` | the maker's page, for `browser` |
+| `code` | container | `url`, `code`, `endsAt` | the maker's page and what to type there, for `code`. `endsAt` is by the machine's clock and only for a screen: when it is over, the container says |
+| `answered` | container | `status` | what the agent's program answered to the browser's answer, as an HTTP status. It is no yes: a program can refuse with 200 |
+| `done` | container | `ok`, `why` | the last line. `why` only without `ok` |
+
+- **`browser`.** The computer takes `url` only when it is the page that it knows itself as the maker's for a sign-in, over
+  https, with each parameter once and none that it does not know: a server could ask for more there. The `redirect_uri`
+  in it has to be a loopback address with a port. The computer listens there, on its own loopback only, and opens an
+  address of that listener with a random path. The first browser that asks for it gets a cookie and is sent on to `url`.
+  So `url` is in no program's arguments: every user of the computer can read those, and with it he could sign the machine
+  in to an account of his own. Beside that address the computer takes one path, that of `redirect_uri`, believes only an
+  answer that brings the cookie, and passes on only the query. When a second browser asks, or an answer comes without the
+  cookie, it goes on with `code`. The browser gets its page from Lunafold, after `done`.
+- **The container** asks the agent's program with that query, on its loopback and at the port of the same
+  `redirect_uri`, through no proxy. When the program answers with a redirect to itself, the container follows it:
+  some end the sign-in only then, and the address can hold tokens. So the status goes out and the address never does.
+  An answer with a status from 400 on ends nothing: it can come from another page than the maker's.
+- **`code`.** The computer shows the code only beside an address that it knows itself as the maker's page for codes, and
+  says to type it only if the person started this sign-in: whoever types somebody else's code signs that one in.
+- **The end.** The agent's own status decides (§3.10), not what its program says of the sign-in: that can call one failed
+  that is stored. A login from before is no yes to a new one that failed. After `done`, `cancel` or the end of its
+  input the half in the container ends the program and itself, so nothing waits on for a code. It does the same after
+  the time that its caller gives it. A computer that sees the lines end without `done` knows nothing, and asks the
+  agent's status.
+- `why` is one of these, and an unknown word counts as `failed`:
+
+  | `why` | When |
+  |---|---|
+  | `left` | the person left, or the connection ended |
+  | `refused` | the maker said no, or the person did on his page |
+  | `ran_out` | nobody finished it in time |
+  | `no_network` | the machine did not reach the maker |
+  | `code_off` | the maker gives this machine no code |
+  | `not_installed` | the agent's program is not there |
+  | `failed` | anything else |
+
+- **No line holds** a token, a name of an account, or text of the agent's: that can hold both. It is in no log and no
+  error either.
+
 ## 4. TUI integration (plain `claude` in a laptop terminal)
 
 ### 4.1 Hooks

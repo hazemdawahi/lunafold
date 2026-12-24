@@ -423,6 +423,7 @@ export const DEFAULTS = {
   agentFamilyLookMs: 500,
   agentPackageMinAgeMs: 604800000,
   agentSignInTimeoutMs: 900000,
+  agentSignInLineMaxBytes: 65536,
   agentDownloadMaxBytes: 1073741824,
   agentUnpackedMaxBytes: 3221225472,
   agentFilesMax: 100000,
@@ -1479,6 +1480,19 @@ export interface AgentAuthStatus {
   warnings: WarningCode[];
   checkedAt: TimestampMs;
 }
+export type AgentSignInWay = "browser" | "code";
+/** Why a sign-in ended without a login (agents.md §3.11). A reader takes a word it does not know as `failed`. */
+export type AgentSignInWhy = "left" | "refused" | "ran_out" | "no_network" | "code_off" | "not_installed" | "failed";
+/** One line between the two halves of a sign-in on a machine (agents.md §3.11). A line with another `t` is left out. */
+export type AgentSignInLine =
+  | { t: "hello"; v: 1; way: AgentSignInWay }
+  | { t: "answer"; query: string }
+  | { t: "cancel" }
+  | { t: "open"; url: string }
+  | { t: "code"; url: string; code: string; /** By the machine's clock. */ endsAt: TimestampMs }
+  | { t: "answered"; status: number }
+  | { t: "done"; ok: true }
+  | { t: "done"; ok: false; why: AgentSignInWhy };
 export interface NpmPackage {
   name: string;
   version: Semver;

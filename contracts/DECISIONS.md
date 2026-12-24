@@ -4778,6 +4778,113 @@ list is data, types and tests. Nothing shows it, installs from it or runs an age
   https://docs.devin.ai/cli/reference/permissions; https://kilo.ai/docs/code-with-ai/agents/using-agents;
   https://geminicli.com/docs/reference/policy-engine/.
 
+## 75. Codex: its sign-in on a server, its setup there, what a key costs (2026-12-24)
+
+Inputs: runs of the published packages `@openai/codex` 0.171.0, 0.178.0, 0.179.0 and 0.180.0 and
+`@agentclientprotocol/codex-acp` 2.16.1; Codex's source at `rust-v0.171.0`, `rust-v0.179.0` and `rust-v0.180.0`
+(github.com/openai/codex, `codex-rs/` below); OpenAI's pages. Three packages below `app/internal/agents/codex/` hold it,
+and nothing calls them yet.
+
+- **D-750 Codex signs in on a server through its own sign-in, driven as data in two halves.** The half in the
+  container starts `codex app-server` as the agent's user and sends `account/login/start`, with `chatgpt` for a
+  browser and with `chatgptDeviceCode` for a code. The lines of agents.md §3.11 go between it and the person's
+  computer. That one takes only `https://auth.openai.com/oauth/authorize` with the parameters that Codex sends, each one
+  once, and shows a code only for `https://auth.openai.com/codex/device`. The browser is the first way: nothing is
+  typed, and no setting of the account changes. The code is for where no browser opens, and later for a phone. Codex
+  makes and keeps the tokens on the server, and Lunafold names itself to OpenAI as `lunafold`. OpenAI's link stands in no
+  program's arguments: the browser gets an address of the computer's own listener, the first one that asks there gets a
+  cookie and is sent on, and when there is a second one the person goes on by code. Why, line by line: every user of a
+  computer can read the arguments of its programs, and with the link he could sign the server in to an account of his
+  own, which no line could tell; a file that only the person can read does not do instead, since a browser from a snap,
+  as Ubuntu's Firefox is, cannot open one in a hidden folder; `codex login` typed into a lost connection goes on waiting
+  in the container, and a code typed then would still sign the server in; Codex ends a browser sign-in only when
+  somebody asks for the page to which it sends the browser, and that address holds tokens, so the container asks for it
+  itself; it answers a refusal with status 200; and it says `success: false` for a login that is stored when a later
+  request fails, but sends `account/updated` only for one that is stored. So `codex login status` decides, and where the
+  server had a login before, a failed one needs that message, too. Cost: a layer over a part of Codex that can change,
+  which is why a test drives the published one; a Codex that puts something new into its link needs a newer Lunafold for
+  the browser way; that way needs a free port on the computer, the one that Codex names, else the person types a code;
+  somebody on the same computer who reads the listener's address, is there before the person's browser and has signed in
+  at OpenAI before that one asks still wins; OpenAI's page lets local and open-source applications go on with this,
+  recommends its newer Sign in with ChatGPT, and never allowed it to a hosted service. **Deviation:** none; §3.10 stays
+  as it is for Claude. Source: agents.md §3.10, §3.11, §8.8; `codex-rs/login/src/server.rs`,
+  `codex-rs/login/src/device_code_auth.rs`, `codex-rs/app-server/src/request_processors/account_processor.rs`;
+  learn.chatgpt.com/docs/app-server, learn.chatgpt.com/docs/auth, learn.chatgpt.com/docs/environments/dev-box; RFC
+  8628, section 5.4; snapcraft.io/docs/reference/interfaces/home-interface; run.
+- **D-751 Codex's setup goes from computers to servers, and of `config.toml` only what Lunafold knows.** What goes:
+  `AGENTS.md`, `AGENTS.override.md`, `prompts/`, `skills/` and each `<name>.rules` right in `rules/` of `CODEX_HOME`,
+  the skills of `~/.agents/skills`, and the keys of `config.toml` on a list: the model and how it reasons, answers and
+  sounds, how much of a project's instructions and of a command's output it reads, its tools, and the servers of
+  `mcp_servers`. Every other key stays, also one of a later version. The two folders of skills are one tree, and a server
+  has a skill in one place, since Codex takes neither of two with one name. Codex's own `skills/.system` stays. No
+  computer takes another one's setup (state.md §13.7), and no `config.toml` of a computer is ever written.
+  What looks like a secret stays, by state.md §14.1 and §14.3 and by what §13.7 says of a key without a form of its own.
+  Of an MCP server's `env` and headers only that entry stays, but with a secret in its command, its arguments or its
+  address the server stays as a whole: without it, it would be another program. So does a rule with one, and when that
+  one asks or forbids, the rules of its file that allow stay with it, since one of them could allow what it was there
+  for. A word that only begins like a token, as the tool `hf_jobs` does, is none. The other files and all names of files
+  go as they are, as Claude's do. A `config.toml` or a rules file that Codex cannot read, such as one saved halfway, does
+  not go: with the first Codex does not start on a server, with the other it has no rule at all.
+  Left on the computer on purpose: `projects`, since a yes for a folder counts on one device;
+  `approval_policy`, `approvals_reviewer`, `sandbox_mode`, `sandbox_workspace_write`, `default_permissions` and
+  `permissions`, since a session of Lunafold's has its mode from the owner's pick, and full access on a laptop must
+  not become full access on a server; `hooks` and `notify`, since they start programs of the computer, and Codex runs
+  no hook that nobody reviewed; `shell_environment_policy`, since it decides what commands see;
+  `cli_auth_credentials_store`, since a sign-in into a keyring fails on a server; `model_providers`, their addresses and
+  `forced_login_method`, since the login there belongs to another service, and with another maker in `model_provider` the
+  names of the models, too; of an MCP server `http_headers_helper`, which prints a login, and `required`, with which a
+  server that lost its secret keeps Codex from starting; of `host_executable` the paths of a Windows PC, which are an
+  error on Linux; files that a key names. Why: Codex should know on a server what it knows on the computer, as Claude
+  does, and a list of what goes fails to a missing preference, where a list of what stays fails to a leaked key. Cost: a
+  new setting of Codex's reaches servers with the next release of Lunafold; `web_search = "disabled"` and a no to
+  statistics do not reach them; an MCP server that lost its secret does not work on a server until it gets one there; a
+  comment in `config.toml` does not come along. Source: state.md §13.5, §13.7, §14, §14.5;
+  `codex-rs/core/config.schema.json`, `codex-rs/config/src/mcp_types.rs`, `codex-rs/execpolicy/src/parser.rs`;
+  learn.chatgpt.com/docs/config-file/config-reference, learn.chatgpt.com/docs/build-skills; run.
+- **D-752 A server joins Codex's `config.toml` and `default.rules` with its own, three ways.** Codex writes "yes, and
+  don't ask again" for a command as one line into `rules/default.rules`, and for a tool of an MCP server as
+  `approval_mode` into `config.toml`. These two files are joined by the rule of state.md §14.6; the base is the
+  computer's text that the server's copy was last joined with. What only the server has or changed stays: its other
+  keys, `projects` too, its own MCP servers, a token or arguments that it got for one of the computer's. What both
+  changed is the computer's, and what the base has and the computer has no more goes. A no of either side counts. A yes
+  that was given on the server counts there for the same program only, and without a base not at all. A server with a
+  model provider of its own keeps its own model. Of the server's own rules, those that allow stand before the computer's
+  and those that ask, forbid or narrow after them, since Codex takes the last network rule for a host. A computer's
+  rules file that is not whole is refused, and the server keeps its own. For a computer whose file is gone or cannot be
+  read, what allows goes, and what asks or forbids stays until it has one again. Every other file is the computer's as it
+  is. Why: a rule that the owner takes back on his computer must not live on where the agent runs alone, and one that he
+  gave on the server lasts over the next change of his setup (D-906). A join of two texts alone cannot tell these two
+  apart. Cost: what somebody takes out on the server of the computer's setup comes back with its next change, so he
+  turns it off there instead (`enabled = false`, `disabled_tools`); a rule of the server's own that uses a name of its
+  file, is indented or shares its line with another one is gone then, and so are its comments; the owner's file is
+  written anew there, with its keys in another order. D-582 said that Lunafold never writes such a file: that holds for
+  computers. Source: state.md §14.6; `codex-rs/execpolicy/src/amend.rs`, `codex-rs/execpolicy-rules/src/policy.rs`,
+  `codex-rs/config/src/mcp_types.rs`, `codex-rs/core/src/mcp_tool_call.rs`;
+  learn.chatgpt.com/docs/agent-configuration/rules; run.
+- **D-753 What Codex costs with a key comes from its session file and OpenAI's price list.** Codex writes a
+  `token_usage_record` for each answer of a model, with the model and its tokens: new input, input from the cache,
+  input written into it, and output. Each is priced on its own, by OpenAI's list for that model, at the price for long
+  input when that one request is over OpenAI's limit for it, and at the price of the faster service when the session
+  uses it and the model is sold in it. A model that is not in the list costs what the dearest one on OpenAI's page does,
+  a service that is not there six times the standard price, and where the record names another model than the turn did,
+  the dearer one counts: 0.180.0 names the model that the person has just picked for the request that compacts the
+  session before, and that one still goes to the model before. In these three cases the sum says that it is not exact.
+  What reviews commands in the mode Auto review counts, too: since 0.175.0 its requests stand in the session's file as
+  `raw_response_completed`, so its own file is left out then. Only the records of the file's own session count, since a
+  fork of the older kind (`history_mode` `legacy`) begins with those of its parent. The list is one file, with its
+  source and its day: these are OpenAI's numbers, not limits of ours.
+  Why: the daily limit of modes.md §11 counts the cost that an agent reports, and `codex-acp` reports none, so with a
+  key nothing would ever stop. The sums in `token_count` do not do: they leave out the request that compacts a
+  session, and in a forked one they hold what its parent used. Too high is the right mistake for a limit: it pauses
+  too early and says so. Cost: a new price counts only with the next release; an answer that was cut leaves no record,
+  and neither do the title that `codex-acp` asks for once, a second review of commands beside the first one before
+  0.175.0, the fees of a tool that OpenAI bills by the call or a surcharge for a region, and nobody sees when a project
+  at OpenAI has the faster service as its default; so the figure is no bill, as with Claude (modes.md §11). A helper's
+  session has a file of its own, to be counted with its parent's.
+  Source: modes.md §11; router/src/control/sessions/sessions.ts `applyUpdate`; `codex-rs/protocol/src/protocol.rs`
+  `TokenUsageRecord` and `RawResponseCompletedEvent`, `codex-rs/rollout/src/policy.rs`;
+  developers.openai.com/api/docs/pricing, read 2026-12-24; run.
+
 ## 79. Environment values, switched on (2026-12-23)
 
 Inputs: section 56; the code of the yes to modes (app/internal/runtime/owner); the order in which the engine prepares,

@@ -1,11 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schema.lunafold.invalid/v1/agents.json",
-  "title": "Lunafold agent records: auth status, tool manifest, ACP initialize params (agents.md)",
+  "title": "Lunafold agent records: auth status, tool manifest, ACP initialize params, lines of a sign-in (agents.md)",
   "anyOf": [
     { "$ref": "#/$defs/AgentAuthStatus" },
     { "$ref": "#/$defs/ToolingManifest" },
-    { "$ref": "#/$defs/AcpInitializeParams" }
+    { "$ref": "#/$defs/AcpInitializeParams" },
+    { "$ref": "#/$defs/AgentSignInLine" }
   ],
   "$defs": {
     "AuthKind": { "enum": ["subscription", "api_key", "cloud_provider", "other", "none"] },
@@ -25,6 +26,57 @@
         "warnings": { "type": "array", "items": { "$ref": "common.json#/$defs/WarningCode" } },
         "checkedAt": { "$ref": "common.json#/$defs/TimestampMs" }
       },
+      "unevaluatedProperties": false
+    },
+    "AgentSignInWay": { "description": "agents.md §3.11", "enum": ["browser", "code"] },
+    "AgentSignInWhy": {
+      "description": "why a sign-in ended without a login (agents.md §3.11); a reader takes a word it does not know as failed",
+      "enum": ["left", "refused", "ran_out", "no_network", "code_off", "not_installed", "failed"]
+    },
+    "AgentSignInLine": {
+      "description": "one line between the two halves of a sign-in on a machine (agents.md §3.11)",
+      "type": "object",
+      "required": ["t"],
+      "properties": { "t": { "enum": ["hello", "answer", "cancel", "open", "code", "answered", "done"] } },
+      "oneOf": [
+        {
+          "required": ["v", "way"],
+          "properties": { "t": { "const": "hello" }, "v": { "const": 1 }, "way": { "$ref": "#/$defs/AgentSignInWay" } }
+        },
+        {
+          "required": ["query"],
+          "properties": {
+            "t": { "const": "answer" },
+            "query": { "type": "string", "minLength": 1, "pattern": "^[!-~]+$", "description": "what stood behind the ? of the browser's request" }
+          }
+        },
+        { "properties": { "t": { "const": "cancel" } } },
+        {
+          "required": ["url"],
+          "properties": { "t": { "const": "open" }, "url": { "type": "string", "pattern": "^https://[!-~]+$" } }
+        },
+        {
+          "required": ["url", "code", "endsAt"],
+          "properties": {
+            "t": { "const": "code" },
+            "url": { "type": "string", "pattern": "^https://[!-~]+$" },
+            "code": { "type": "string", "pattern": "^[A-Za-z0-9-]+$" },
+            "endsAt": { "$ref": "common.json#/$defs/TimestampMs", "description": "by the machine's clock" }
+          }
+        },
+        {
+          "required": ["status"],
+          "properties": { "t": { "const": "answered" }, "status": { "type": "integer", "minimum": 100, "maximum": 599 } }
+        },
+        {
+          "required": ["ok"],
+          "properties": { "t": { "const": "done" }, "ok": { "const": true } }
+        },
+        {
+          "required": ["ok", "why"],
+          "properties": { "t": { "const": "done" }, "ok": { "const": false }, "why": { "$ref": "#/$defs/AgentSignInWhy" } }
+        }
+      ],
       "unevaluatedProperties": false
     },
     "NpmPackage": {

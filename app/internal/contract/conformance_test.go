@@ -81,6 +81,7 @@ var registry = map[string]func() any{
 	"agents/AgentAuthStatus":     ctor[AgentAuthStatus](),
 	"agents/ToolingManifest":     ctor[ToolingManifest](),
 	"agents/AcpInitializeParams": ctor[AcpInitializeParams](),
+	"agents/AgentSignInLine":     ctor[AgentSignInLine](),
 
 	"agent-list/AgentList":          ctor[AgentListFile](),
 	"agent-profile/AgentProfile":    ctor[AgentProfile](),
