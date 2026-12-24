@@ -88,14 +88,22 @@ app-vet:
 
 # Two rounds: the packages of the second one write gigabytes, and beside them every small save of the others waits for
 # the disk. RACE= leaves the race detector out, for a slow machine beside one that has it on.
+# APP_PART=files is the file sync and that second round, APP_PART=rest all others: two slow machines share the work.
 RACE ?= -race
+APP_PART ?=
 APP_TEST := $(GO) test $(RACE) -count=1 -timeout 25m
 APP_DISK := /internal/data$$|/internal/data/|/internal/runtime/datapipe$$
 
 app-test:
-	cd app && $(GO) list ./... | grep -vE '$(APP_DISK)' | xargs $(APP_TEST)
-	cd app && $(GO) list ./... | grep -E '$(APP_DISK)' | xargs $(APP_TEST)
+ifeq ($(APP_PART),files)
+	cd app && $(APP_TEST) ./internal/sync/
+else
+	cd app && $(GO) list ./... | grep -vE '$(APP_DISK)$(if $(filter rest,$(APP_PART)),|/internal/sync$$)' | xargs $(APP_TEST)
 	$(if $(WIRE_TAG),cd app && $(APP_TEST) $(GO_TAGS) ./cmd/lunafold/)
+endif
+ifneq ($(APP_PART),rest)
+	cd app && $(GO) list ./... | grep -E '$(APP_DISK)' | xargs $(APP_TEST)
+endif
 
 app-build:
 	cd app && $(GO) build $(GO_TAGS) ./...

@@ -601,9 +601,9 @@ func TestReplaceKeysTakesTimeInAStraightLine(t *testing.T) {
 		return time.Since(start)
 	}
 	check := func(name, small, large string) {
-		var a, b time.Duration
-		for range 3 { // a busy machine is slow now and then
-			if a, b = took(small), took(large); b <= 24*a+20*time.Millisecond { // 8 times the text; 64 times the time is a square
+		a, b := time.Hour, time.Hour
+		for range 10 { // the best of its tries: a busy machine stands still now and then
+			if a, b = min(a, took(small)), min(b, took(large)); b <= 24*a+20*time.Millisecond { // 8 times the text; 64 times the time is a square
 				return
 			}
 		}

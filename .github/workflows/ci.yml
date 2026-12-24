@@ -81,11 +81,15 @@ jobs:
           key: go-${{ runner.os }}-${{ hashFiles('app/go.sum', 'app/**/*.go') }}
 
   app-macos:
-    name: app (macos)
+    name: app (macos, ${{ matrix.part }})
     # GitHub's Apple silicon machines can have a queue of hours; the Intel ones run the same tests. They are slow, so the
-    # race detector runs on Linux only.
+    # race detector runs on Linux only, and two of them share the work: the file sync and big files are half of it.
     runs-on: macos-26-intel
     timeout-minutes: 60 # more than Go's own limit for a package after the longest one, so that a test that hangs is named
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [files, rest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -99,9 +103,11 @@ jobs:
           path: ${{ env.GO_CACHES }}
           key: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/go.sum', 'app/**/*.go') }}
           restore-keys: go-${{ runner.os }}-${{ runner.arch }}-
-      - run: make app binaries-darwin RACE=
+      - run: make app-test RACE= APP_PART=${{ matrix.part }}
+      - if: matrix.part == 'rest'
+        run: make app-fmt app-vet app-build binaries-darwin
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && matrix.part == 'rest'
         with:
           path: ${{ env.GO_CACHES }}
           key: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/go.sum', 'app/**/*.go') }}
