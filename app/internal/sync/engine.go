@@ -343,6 +343,7 @@ func (e *engine) init() {
 
 func (e *engine) shutdown() {
 	e.takeLosses() // one reported right before the stop
+	e.takeSettled()
 	e.releaseOwnerLocks()
 	if e.watch != nil {
 		e.watch.Close()

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -37,7 +38,7 @@ func TestAMachineMakesItsKeyOnce(t *testing.T) {
 		t.Fatalf("opened %q %v", text, err)
 	}
 	for path, mode := range map[string]os.FileMode{dir: 0o700 | os.ModeDir, filepath.Join(dir, keyFile): 0o600} {
-		if st, err := os.Stat(path); err != nil || st.Mode() != mode {
+		if st, err := os.Stat(path); err != nil || st.Mode() != mode && runtime.GOOS != "windows" {
 			t.Errorf("%s: %v %v", path, st.Mode(), err)
 		}
 	}
@@ -73,7 +74,7 @@ func TestADamagedKeyIsReplacedAndAnUnreadableOneIsNot(t *testing.T) {
 		t.Errorf("a line end after the key: %v", err)
 	}
 
-	if os.Getuid() != 0 { // root reads it all the same
+	if os.Getuid() != 0 && runtime.GOOS != "windows" { // root reads it all the same, and a mode keeps nobody out there
 		if err := os.Chmod(file, 0); err != nil {
 			t.Fatal(err)
 		}

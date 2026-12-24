@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -69,7 +70,7 @@ func TestTrustPinsTheMachineOfThatKey(t *testing.T) {
 	if want := `{"version":1,"deploymentId":"` + trustDep + `","keys":[{"sealKey":"` + k1 + `","deviceId":"dev_a","name":"a","at":1000}]}`; err != nil || string(text) != want {
 		t.Fatalf("the file holds %s %v", text, err)
 	}
-	if st, err := os.Stat(file); err != nil || st.Mode() != 0o600 {
+	if st, err := os.Stat(file); err != nil || st.Mode() != 0o600 && runtime.GOOS != "windows" {
 		t.Fatalf("mode %v %v", st.Mode(), err)
 	}
 	if got := stateOf(t, c, b); got != KeyUnknown {

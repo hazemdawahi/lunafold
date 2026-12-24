@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -39,7 +40,7 @@ func newLaptop(t *testing.T, h *hub, id string, trusts ...*server) *laptop {
 			if data, err := os.ReadFile(filepath.Join(l.Dir, f)); err == nil && strings.Contains(string(data), "s3cret") {
 				t.Errorf("a value stands in %s", f)
 			}
-			if st, err := os.Stat(filepath.Join(l.Dir, f)); err == nil && st.Mode().Perm() != 0o600 {
+			if st, err := os.Stat(filepath.Join(l.Dir, f)); err == nil && st.Mode().Perm() != 0o600 && runtime.GOOS != "windows" { // there the folder's rights count
 				t.Errorf("%s has mode %v", f, st.Mode())
 			}
 		}

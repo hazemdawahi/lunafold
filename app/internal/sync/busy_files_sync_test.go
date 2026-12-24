@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -115,6 +116,9 @@ func TestAnEditRightAfterTheReadingGoesUpNext(t *testing.T) {
 	a.st.mu.Lock()
 	a.st.onPutBlobs = func(context.Context, []contract.BlobSource) error {
 		if text, _ := a.read("a.txt"); text == "read" {
+			if runtime.GOOS == "windows" {
+				time.Sleep(20 * time.Millisecond) // it stamps files with a clock that moves in steps of up to 16 ms
+			}
 			a.write("a.txt", "last") // as long as "read"
 		}
 		return nil

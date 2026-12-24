@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -138,6 +139,19 @@ func (e *engine) settle(k lossKey, kept bool) {
 	}
 	e.metaDirty = true
 	e.persist()
+}
+
+// takeSettled writes down what SettleLoss said right before a stop, whose task does not run any more. Else the next start asks
+// the router again, and the folder waits until it answers.
+func (e *engine) takeSettled() {
+	e.mu.Lock()
+	settled := maps.Clone(e.settledLosses)
+	e.mu.Unlock()
+	for k, kept := range settled {
+		if slices.ContainsFunc(e.meta.Losses, func(l loss) bool { return !l.Taken && l.key() == k }) {
+			e.settle(k, kept)
+		}
+	}
 }
 
 // loadLosses goes on with the losses an earlier process left. Its agents ended with it, and who had the
