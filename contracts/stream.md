@@ -148,9 +148,9 @@ D→R = device to router, R→D = router to device. "Id" = the message carries `
 | `presence.sleeping` | D→R | yes | `reason`: `system_sleep`\|`shutdown`\|`user`; `flushBudgetMs`: int | ack. Every reason is valid from a laptop; `shutdown` (the laptop shuts down or the daemon gets SIGTERM) is handled like `system_sleep`. Router marks the laptop not awake and starts laptop→cloud for sessions that need a runner (handoff.md §3). `flushBudgetMs` also bounds a laptop's leases: they end at the sleep deadline of modes.md §5.5 (D-185). The laptop writes it before any frame of its releases, outside the in-flight limit (§8.8). |
 | `presence.awake` | D→R | yes | — | ack. From a laptop: awake again. From a machine: its start-up set-up has ended; the router marks the machine ready (modes.md §8). A machine sends it again until it is acked. |
 | `presence.owner` | D→R | yes | `active`: bool | ack. From laptops only: whether somebody used the computer within `notifyTouchedMs` (push.md §4). Sent while a session is open in a terminal there, when it changes, and after a `welcome` when `true`. It moves no session: only push notifications read it. |
-| `device.status` | D→R | no | `status`: DeviceRuntimeStatus (§7.6) | Stored; shown in `status.changed`. At most one per `deviceStatusMinIntervalMs`. |
+| `device.status` | D→R | no | `status`: DeviceRuntimeStatus (§7.6) | Stored; what is right in it is shown in `status.changed` (files-api.md §12). At most one per `deviceStatusMinIntervalMs`. For a machine without a lease one per `deviceStatusIdleIntervalMs` will do (§7.6). |
 | `settings.changed` | R→D | no | `settings`: Settings; `caps`: Caps; `owner`?: OwnerProof, as in `welcome` | Mode and thresholds changed; a passkey was added or deleted; the owner's yes was given or ended (auth.md §4.5). The device checks `owner` before it handles the next message, so a `session.set_mode` that follows a new yes finds it. |
-| `sync.head` | R→D | no | `namespace`; `seq`: int | A commit landed; pull `changes?since=` (state.md §6). Also sent to viewers subscribed to `files:<namespace>` as `files.changed`. |
+| `sync.head` | R→D | no | `namespace`; `seq`: int | A commit landed; pull `changes?since=` (state.md §6); a machine without work may wait (§7.6). Also sent to viewers subscribed to `files:<namespace>` as `files.changed`. |
 | `lease.request` | D→R | yes | `sessionId`; `kind`: `tui`\|`acp`; `reason`: `tui_prompt`\|`tui_started`\|`local_new`\|`local_resume` | ack `result: {lease: Lease}`, or `error` `lease_held` (details `{holderDeviceId, holderKind}`; for a laptop also when the session stays on the cloud machine with no lease held, naming the machine, modes.md §4.1), `mode_forbids` (details `{mode}`), `session_not_found`. modes.md §6. |
 | `lease.granted` | R→D | yes | `lease`: Lease; `reason`: GrantReason; `resumeFrom`: ResumeFrom\|null; `continuation`: Continuation\|null; `session`: SessionSummary; `trust`?: TrustGrant (§7.5); `pickedModeId`?: string, the owner's pick for this session among `OWNER_YES_MODES` (modes.md §6.1) | Device acks when it has accepted the work (before syncing). One it does not take, for an epoch it has ended already, it answers with `error stale_epoch`: the router withdraws the grant (D-404). Not acked within `leaseGrantAckTimeoutMs` → the router re-evaluates (modes.md §5.4). A grant whose `continuation` is needed goes on with a reply that a move cut and never waits for folder trust: the holder names what is new in the folder in one canonical `notice` (key §8.4; agents.md §3.9 item 4, D-345). Any other grant, and one whose continuation has the reason `agent_restarted`, starts a new agent, so the holder starts it only where a `session.create` would start (agents.md §3.9 item 3); else it sends `session.trust_needed` (D-348). A `pickedModeId` that the owner's yes does not cover there is ignored: the session goes on in a mode that needs no yes (agents.md §2.4), and the holder's `current_mode_update` says which. When `session.wantedAgentModeId` is a mode in which the agent asks first, the holder sets it before any reply goes on (auth.md §4.4); so it does for `plan` as the session's mode beside a `pickedModeId`. Where its own list leaves `plan` out it sets `default` instead. |
 | `lease.renew` | D→R | yes | `leases`: [{`sessionId`, `epoch`}] (all leases held) | ack `result: {leases: [{sessionId, epoch, ok: bool, expiresAt: int\|null}]}`. `ok: false` → lease lost: stop driving at once. Sent every `leaseRenewIntervalMs` while holding ≥ 1 lease. |
@@ -325,6 +325,45 @@ device, which means neither (files-api.md §10.3).
 "pendingDownloads": int, "lastError": ErrorBody|null } ], "guards": [LocalGuard] }, "agents": [AgentAuthStatus],
 "diskFreeBytes": int|null, "uptimeS": int, "warnings": [Warning] }`. `warnings` are the device's current warnings
 (files-api.md §3.2 codes, §4 shape); `GET /v1/status` shows them.
+
+`"hardware"?: Hardware` is what the device is made of, computers too (D-610).
+
+`Hardware` = `{ "cpus"?: int, "cpuModel"?: string, "memoryBytes"?: int, "diskBytes"?: int, "gpus"?: [ { "model": string,
+"vramBytes"?: int } ], "xcode"?: true }`. A field that is absent is not known, or there is none of it; with no field at
+all there is no `hardware`.
+
+| Field | What it says | Limit |
+|---|---|---|
+| `cpus` | the CPUs that programs here can use: a container's limit counts, half a CPU as a whole one | 1 to `hardwareCpusMax` |
+| `cpuModel` | the processor's name | text |
+| `memoryBytes` | the memory that programs here can use: a container's limit counts | 1 to `hardwareBytesMax` |
+| `diskBytes`, `diskFreeBytes` | the size of the disk that holds the linked folder, and what is free on it for the agent's user; a full disk has 0 free | to `hardwareBytesMax` |
+| `gpus` | each graphics card that programs here can reach, by its maker's own name (`NVIDIA GeForce RTX 4090`), and its memory | at most `hardwareGpusMax`, never an empty list; `vramBytes` as `memoryBytes` |
+| `xcode` | Xcode is installed | only `true` |
+
+A text has 1 to `hardwareTextMaxChars` characters (Unicode code points), none of them a control or format character or a
+line break (categories Cc, Cf, Cs, Zl, Zp): the device puts a blank for each, joins blanks and cuts the rest. A number
+over its limit is left out, since some network disks report more than there is.
+
+The device reads its hardware once for each process, in the background: nothing waits for it, and a `device.status`
+before it is read goes without, so the router shows the last one. Nobody asks the owner for anything, and no program runs
+for it but `nvidia-smi`, from a folder of the system, for at most `hardwareReadTimeoutMs`. A disk has `diskReadTimeoutMs`
+to say its size, and what is free. The router checks every field again (files-api.md §12).
+
+A machine that holds no lease may send `device.status` every `deviceStatusIdleIntervalMs`, and at once when it finds other
+warnings, sign-ins or leases. It goes on looking at the sign-ins as often as with a lease: a sign-out there tells it
+nothing.
+
+**A machine without work** (D-612) may also let hints wait, `sync.head` and the entries of `welcome.heads`. A space's
+hints lead to a pull at most every `machineSpaceIdlePullIntervalMs` while no session of that space has a lease or starts
+there, and those of the agent state at most every `machineIdlePullIntervalMs` while no session at all does: a permission
+that the owner takes back is for an agent that runs, too. The first hint after a quiet time passes at once, and so does
+the first one of each namespace after a reconnect. The newest hint that waits always leads to a pull when its time comes.
+**A session never starts on what waits:** before its agent starts, after a grant and after a `session.create`, the
+machine lets the hints of its space and of the agent state go, and waits until the newest one it knows is applied. A
+grant alone does not do that: it names the seqs of the last release, which can be older, and a `session.create` names
+none. That wait ends after `handoffSyncStallMs`, and then the session starts with what is there. What programs on the
+machine write goes up at once, as always. Computers let no hint wait.
 
 ### 7.7 PathProfile
 

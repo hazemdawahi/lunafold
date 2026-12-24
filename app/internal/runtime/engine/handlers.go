@@ -3,6 +3,7 @@ package engine
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"time"
 
@@ -52,7 +53,41 @@ func (e *Engine) register() {
 }
 
 func (e *Engine) onHead(ns string, seq int64) {
-	if e.d.Adapter != nil && ns == contract.AgentNamespace(e.d.Adapter.Kind()) {
+	if e.d.Hints == nil {
+		e.deliverHead(ns, seq)
+		return
+	}
+	e.d.Hints.Head(ns, seq, ns == e.stateNS(), e.worksIn(ns), e.deliverHead)
+}
+
+// stateNS is the namespace of the agent's state, "" without an agent.
+func (e *Engine) stateNS() string {
+	if e.d.Adapter == nil {
+		return ""
+	}
+	return contract.AgentNamespace(e.d.Adapter.Kind())
+}
+
+// worksIn reports whether a session that reads ns has its lease here or is being created: for the agent state any session.
+func (e *Engine) worksIn(ns string) bool {
+	state := ns == e.stateNS()
+	e.mu.Lock()
+	creating := slices.ContainsFunc(slices.Collect(maps.Values(e.creating)), func(space string) bool { return state || space == ns })
+	var ids []string
+	for id, s := range e.sessions {
+		if state || s.spaceID == ns {
+			ids = append(ids, id)
+		}
+	}
+	e.mu.Unlock()
+	return creating || slices.ContainsFunc(ids, func(id string) bool {
+		_, held := e.d.Leases.Lease(id)
+		return held
+	})
+}
+
+func (e *Engine) deliverHead(ns string, seq int64) {
+	if ns == e.stateNS() {
 		if e.d.Agent != nil {
 			e.d.Agent.OnHead(ns, seq)
 		}

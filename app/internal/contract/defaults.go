@@ -363,6 +363,21 @@ const (
 	ValueFilesMax            = 2000
 	ValueCopiesPerRequestMax = 8
 	ValuesPassIntervalMs     = 30000
+
+	// Added by what a machine says about itself (DECISIONS.md §62, D-610 to D-612).
+	DeviceStatusIdleIntervalMs     = 300000
+	DeviceAgentsMax                = 16
+	DeviceWarningsMaxBytes         = 32768
+	MachineSpaceIdlePullIntervalMs = 60000
+	MachineIdlePullIntervalMs      = 300000
+	HardwareTextMaxChars           = 64
+	HardwareGpusMax                = 16
+	HardwareCpusMax                = 8192
+	HardwareBytesMax               = 1125899906842624
+	HardwareReadTimeoutMs          = 60000
+	DiskReadTimeoutMs              = 5000
+	DiskFreeChangeBytes            = 1073741824
+	DiskFreeChangePercent          = 2
 )
 
 // MachineStartRetryDelaysMs are the delays between machine start retries (config.md §9).
@@ -737,6 +752,20 @@ var Defaults = map[string]any{
 	"valueFilesMax":            int64(ValueFilesMax),
 	"valueCopiesPerRequestMax": int64(ValueCopiesPerRequestMax),
 	"valuesPassIntervalMs":     int64(ValuesPassIntervalMs),
+
+	"deviceStatusIdleIntervalMs":     int64(DeviceStatusIdleIntervalMs),
+	"deviceAgentsMax":                int64(DeviceAgentsMax),
+	"deviceWarningsMaxBytes":         int64(DeviceWarningsMaxBytes),
+	"machineSpaceIdlePullIntervalMs": int64(MachineSpaceIdlePullIntervalMs),
+	"machineIdlePullIntervalMs":      int64(MachineIdlePullIntervalMs),
+	"hardwareTextMaxChars":           int64(HardwareTextMaxChars),
+	"hardwareGpusMax":                int64(HardwareGpusMax),
+	"hardwareCpusMax":                int64(HardwareCpusMax),
+	"hardwareBytesMax":               int64(HardwareBytesMax),
+	"hardwareReadTimeoutMs":          int64(HardwareReadTimeoutMs),
+	"diskReadTimeoutMs":              int64(DiskReadTimeoutMs),
+	"diskFreeChangeBytes":            int64(DiskFreeChangeBytes),
+	"diskFreeChangePercent":          int64(DiskFreeChangePercent),
 }
 
 // FreePlanDefaults maps the config.md §9 names whose Free-plan value differs.

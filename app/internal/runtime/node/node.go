@@ -12,11 +12,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/events"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/hardware"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/leases"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/owner"
@@ -172,6 +174,8 @@ type Config struct {
 	OwnerIdle func(pids []int64) (time.Duration, bool)
 	// OnValuesChanged runs on values.changed: this device asks the router again (values.md §4.3). It must return at once.
 	OnValuesChanged func()
+	// Hints is engine.Deps.Hints; nil on laptops, where the owner looks at his files.
+	Hints engine.Hints
 	// Warnings (device.status) and AgentWarnings (agent auth status) of this device; nil: none.
 	Warnings      func() []contract.Warning
 	AgentWarnings func() []contract.WarningCode
@@ -219,6 +223,7 @@ type Node struct {
 	syncing  bool
 	// deployment is the deploymentId of the last welcome.
 	deployment string
+	hardware   atomic.Pointer[contract.Hardware] // nil until readHardware has it
 	// agentStop ends the AgentStateSync loop StartSync started.
 	agentStop context.CancelFunc
 	// syncMu orders StartSync, RestartSync and stopSync; syncRoots are the space roots A1 last started with.
@@ -296,7 +301,8 @@ func New(cfg Config) (*Node, error) {
 		StateDir: cfg.StateDir, Spaces: cfg.Spaces, SpawnOptions: n.spawnOptions, Prepare: cfg.Prepare, SpaceCheck: cfg.SpaceCheck,
 		RemoteModes: cfg.RemoteModes, Covers: n.covers, YesUnknown: n.yesUnknown,
 		Settings: n.Settings, SetOnline: n.WS.SetOnline, Storage: n.Storage, HolderOf: n.holderOf,
-		Sessions: n.API.ListSessions, OwnerIdle: cfg.OwnerIdle, Warnings: cfg.Warnings, AgentWarnings: cfg.AgentWarnings, Timing: cfg.Timing})
+		Sessions: n.API.ListSessions, OwnerIdle: cfg.OwnerIdle, Warnings: cfg.Warnings, AgentWarnings: cfg.AgentWarnings, Timing: cfg.Timing,
+		Hints: cfg.Hints, Hardware: n.hardware.Load, DiskFree: func() *int64 { return hardware.FreeDisk(n.diskFolder()) }})
 	n.WS.Handle(contract.TypeSettingsChanged, n.onSettingsChanged)
 	if changed := cfg.OnValuesChanged; changed != nil {
 		n.WS.Handle(contract.TypeValuesChanged, func(context.Context, contract.Message) (any, error) {

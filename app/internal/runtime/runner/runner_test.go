@@ -156,6 +156,30 @@ func TestRunnerServesAndStopsOnSIGTERM(t *testing.T) {
 	}
 }
 
+// A server says what it is made of, and lets hints wait while it has no work (stream.md §7.6).
+func TestRunnerSaysItsHardwareAndLetsHintsWait(t *testing.T) {
+	g := newRig(t, nil)
+	g.run(t)
+	eventually(t, "a status with the hardware and the free disk", func() bool {
+		all := fakews.OfType[*contract.DeviceStatusMsg](g.router)
+		if len(all) == 0 {
+			return false
+		}
+		st := all[len(all)-1].Status
+		return st.Hardware != nil && st.Hardware.CPUs != nil && st.Hardware.DiskBytes != nil && st.DiskFreeBytes != nil
+	})
+	for seq := range int64(3) {
+		if err := g.router.Push(&contract.SyncHeadMsg{Namespace: "spc_1", Seq: seq + 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eventually(t, "the first hint", func() bool { return g.syncer.Heads()["spc_1"] > 0 })
+	time.Sleep(50 * time.Millisecond)
+	if got := g.syncer.Heads()["spc_1"]; got != 1 {
+		t.Errorf("hint %d passed; the later ones wait", got)
+	}
+}
+
 func hasCall(calls []fakes.AgentCall, m string) bool {
 	for _, c := range calls {
 		if c.Method == m {

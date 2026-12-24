@@ -416,7 +416,9 @@
         "agents": { "type": "array", "items": { "$ref": "agents.json#/$defs/AgentAuthStatus" } },
         "claudeCodeVersion": { "anyOf": [ { "$ref": "common.json#/$defs/Semver" }, { "type": "null" } ] },
         "revokedAt": { "type": ["integer", "null"], "minimum": 0 },
-        "sealKey": { "$ref": "values.json#/$defs/SealKey", "description": "absent for a device that has none (values.md §3)" }
+        "sealKey": { "$ref": "values.json#/$defs/SealKey", "description": "absent for a device that has none (values.md §3)" },
+        "hardware": { "$ref": "stream.json#/$defs/Hardware" },
+        "diskFreeBytes": { "type": "integer", "minimum": 0, "maximum": 1125899906842624 }
       },
       "unevaluatedProperties": false
     },

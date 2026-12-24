@@ -1,0 +1,154 @@
+// What a device says of itself, as the hub keeps and shows it (files-api.md §12, D-611): its report in `device.status`,
+// and its agents in `hello` and `device.status`. Nothing here stores anything: the caller keeps both on the device's record.
+import {
+  DEFAULTS,
+  WARNING_CODES,
+  type AgentAuthStatus,
+  type AuthKind,
+  type Bytes,
+  type Device,
+  type Hardware,
+  type HardwareGpu,
+  type JsonObject,
+  type Warning,
+  type WarningCode,
+} from "../../../contracts/ts/src/index.ts";
+import { canonicalJson, isRecord, utf8Bytes } from "../lib/json.ts";
+
+export interface Report {
+  hardware?: Hardware;
+  diskFreeBytes?: Bytes;
+  /** Absent for none; without a device's id. */
+  warnings?: Warning[];
+}
+
+/** For each field its check: the value to keep, or undefined for a wrong one. A new field is one line in its table. */
+type Checks<T> = { [K in keyof T]-?: (v: unknown) => T[K] | undefined };
+
+/** The fields of `v` that are right. Only the table's names are read, so no other key of `v` can do anything. */
+function take<T>(v: Record<string, unknown>, checks: Checks<T>): Partial<T> {
+  const out: Partial<T> = {};
+  for (const name of Object.keys(checks) as (keyof T & string)[]) {
+    const kept = checks[name](v[name]);
+    if (kept !== undefined) out[name] = kept;
+  }
+  return out;
+}
+
+const whole = (min: number, max: number) => (v: unknown) => (Number.isInteger(v) && (v as number) >= min && (v as number) <= max ? (v as number) : undefined);
+const bytes = whole(1, DEFAULTS.hardwareBytesMax);
+
+/** `HardwareText` in app/internal/contract: what does not show, or turns the direction of writing, is a blank. */
+const HIDDEN = /[\p{White_Space}\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\ufffd]+/gu;
+function text(v: unknown): string | undefined {
+  if (typeof v !== "string") return undefined;
+  return Array.from(v.replace(HIDDEN, " ").trim()).slice(0, DEFAULTS.hardwareTextMaxChars).join("").trim() || undefined;
+}
+
+const GPU: Checks<HardwareGpu> = { model: text, vramBytes: bytes };
+function gpus(v: unknown): HardwareGpu[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const cards = v.filter(isRecord).map((card) => take(card, GPU)).filter((card): card is HardwareGpu => card.model !== undefined);
+  return cards.length > 0 ? cards.slice(0, DEFAULTS.hardwareGpusMax) : undefined;
+}
+
+const HARDWARE: Checks<Hardware> = {
+  cpus: whole(1, DEFAULTS.hardwareCpusMax),
+  cpuModel: text,
+  memoryBytes: bytes,
+  diskBytes: bytes,
+  gpus,
+  xcode: (v) => (v === true ? v : undefined),
+};
+function hardware(v: unknown): Hardware | undefined {
+  const kept = isRecord(v) ? take(v, HARDWARE) : {};
+  return Object.keys(kept).length > 0 ? kept : undefined;
+}
+
+/** A warning's code, also one that a newer version has. No name that every object has (`constructor`) looks like one. */
+const isCode = (v: unknown): v is WarningCode => typeof v === "string" && /^[a-z]+(_[a-z0-9]+)+$/.test(v);
+
+const isPlain = (v: unknown) => typeof v !== "object" || v === null;
+/** Texts and numbers, and with `lists` lists and records of those. Deeper ones can be too deep to be written down again. */
+const details = (v: unknown, lists: boolean) =>
+  isRecord(v) ? (Object.fromEntries(Object.entries(v).filter(([, x]) => isPlain(x) || (lists && Object.values(x as object).every(isPlain)))) as JsonObject) : null;
+
+function warnings(v: unknown): Warning[] | undefined {
+  const kept: Warning[] = [];
+  let left: number = DEFAULTS.deviceWarningsMaxBytes;
+  for (const w of Array.isArray(v) ? v.filter(isRecord) : []) {
+    const { code, message } = w;
+    if (!isCode(code)) continue;
+    for (const lists of [true, false]) {
+      const warning = { code, message: typeof message === "string" ? message : "", details: details(w["details"], lists), deviceId: null };
+      const size = utf8Bytes(JSON.stringify(warning));
+      if (size > left) continue; // a long list of paths goes before the warning does
+      left -= size;
+      kept.push(warning);
+      break;
+    }
+  }
+  return kept.length > 0 ? kept : undefined;
+}
+
+const REPORT: Checks<Report> = { hardware, diskFreeBytes: whole(0, DEFAULTS.hardwareBytesMax), warnings };
+
+/**
+ * What is right in a `device.status`. A wrong field is left out and costs no other one. The hardware of the `last` report
+ * stays while this one names none: a device that has just started has not read it yet.
+ */
+export function takeReport(status: Record<string, unknown>, last?: Report | null): Report {
+  const report = take(status, REPORT);
+  if (last?.hardware !== undefined) report.hardware ??= last.hardware;
+  return report;
+}
+
+/** What pages and other devices see of a report on its device: only what is named here. */
+export function showReport(report: Report | null | undefined): Pick<Device, "hardware" | "diskFreeBytes"> {
+  const { hardware, diskFreeBytes } = report ?? {};
+  return { ...(hardware !== undefined && { hardware }), ...(diskFreeBytes !== undefined && { diskFreeBytes }) };
+}
+
+/**
+ * Whether `next` is no news for a page: then the caller keeps `shown`. Free disk that moved a little is none, unless the
+ * disk is full or was. It is held against the value that is shown, so a disk that fills slowly is told in the end.
+ */
+export function sameReport(shown: Report | null | undefined, next: Report): boolean {
+  const { diskFreeBytes: was, ...before } = shown ?? {};
+  const { diskFreeBytes: is, ...now } = next;
+  if (canonicalJson(before) !== canonicalJson(now)) return false;
+  if (!was || !is) return was === is; // not known, or full
+  return Math.abs(is - was) < Math.max(DEFAULTS.diskFreeChangeBytes, (was * DEFAULTS.diskFreeChangePercent) / 100);
+}
+
+const AUTH_KINDS: readonly AuthKind[] = ["subscription", "api_key", "cloud_provider", "other", "none"];
+const time = (v: unknown) => whole(0, Number.MAX_SAFE_INTEGER)(v) ?? null;
+/** Semver in common.json. */
+const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
+const version = (v: unknown) => {
+  const said = text(v);
+  return said !== undefined && SEMVER.test(said) ? said : null;
+};
+
+/** The agents of a `hello` or a `device.status`, each with every field of AgentAuthStatus and no other. */
+export function takeAgents(said: unknown): AgentAuthStatus[] {
+  const agents = (Array.isArray(said) ? said : []).filter(isRecord).filter((a) => typeof a["agent"] === "string" && /^[a-z][a-z0-9]{1,31}$/.test(a["agent"]));
+  return agents.slice(0, DEFAULTS.deviceAgentsMax).map((a) => ({
+    agent: a["agent"] as string,
+    kind: AUTH_KINDS.find((kind) => kind === a["kind"]) ?? "other",
+    method: text(a["method"]) ?? null,
+    ok: a["ok"] === true,
+    cliVersion: version(a["cliVersion"]),
+    adapterVersion: version(a["adapterVersion"]),
+    credentialSetAt: time(a["credentialSetAt"]),
+    loginExpiresAt: time(a["loginExpiresAt"]),
+    warnings: WARNING_CODES.filter((code) => Array.isArray(a["warnings"]) && a["warnings"].includes(code)), // a page has no words for another one
+    checkedAt: time(a["checkedAt"]) ?? 0,
+  }));
+}
+
+/** Whether the agents are no news for a page. The time of a check is none: every report has another one. */
+export function sameAgents(shown: AgentAuthStatus[], next: AgentAuthStatus[]): boolean {
+  const said = (agents: AgentAuthStatus[]) => canonicalJson(agents.map((a) => ({ ...a, checkedAt: 0 })));
+  return said(shown) === said(next);
+}

@@ -44,8 +44,8 @@ Most days you need two commands: `lunafold claude` to start Claude, and `lunafol
 
 ## Details
 
-For a script, add `--json` to `status`, `sessions`, `projects`, `doctor`, `machine` or `version`. Exit codes: 0 when
-it works, 1 when it fails, 2 on wrong usage. `lunafold claude` passes on Claude Code's own exit code.
+For a script, add `--json` to `status`, `sessions`, `projects`, `doctor`, `machine`, `machines` or `version`. Exit codes: 0
+when it works, 1 when it fails, 2 on wrong usage. `lunafold claude` passes on Claude Code's own exit code.
 
 `lunafold daemon stop`, then `lunafold daemon start`, restarts Lunafold on this computer. `lunafold hooks install` puts
 Lunafold's Claude Code hooks back, and `lunafold hooks uninstall` takes them out. Setup's own commands are on

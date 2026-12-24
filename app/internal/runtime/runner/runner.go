@@ -169,7 +169,7 @@ func Run(ctx context.Context, o Options) error {
 	}
 	r.makeValues(*api)
 	r.health = &healthFile{path: r.healthPath(), version: o.Version, clock: r.clock, probe: r.probe}
-	if err := r.build(tok); err != nil {
+	if err := r.build(ctx, tok); err != nil {
 		return err
 	}
 	defer r.installAtStart(ctx)()
@@ -220,7 +220,7 @@ func (r *runner) enrollAsNew(ctx context.Context, c copiedError) error {
 	r.mu.Lock()
 	r.syncedUp, r.changed = false, false
 	r.mu.Unlock()
-	return r.build(r.tok)
+	return r.build(ctx, r.tok)
 }
 
 // installAtStart installs the agent software in the background from the start on (machine.md §1.5), never with the
@@ -410,7 +410,7 @@ func (r *runner) newVersions() *claudeVersions {
 }
 
 // build makes the node for the current layout; the adapter and agent state get the agent's paths.
-func (r *runner) build(tok *tokens) error {
+func (r *runner) build(ctx context.Context, tok *tokens) error {
 	o := r.o
 	r.versions = r.newVersions()
 	secretValues := []string{}
@@ -437,7 +437,7 @@ func (r *runner) build(tok *tokens) error {
 		Setup: r.setupState, Spaces: r.spaces, Spawn: r.spawn,
 		Prepare: r.versions.Prepare, AcceptWelcome: func(w contract.DeviceWelcomeMsg) bool { return r.acceptWelcome(n, w) },
 		SpaceCheck: func(id string) error { r.waitMove(); return spaceTooLarge(n, id) }, Warnings: r.warnings, AgentWarnings: r.agentWarnings,
-		Clock: r.clock, Logger: r.log, HTTPClient: o.HTTPClient, Timing: o.Timing, TuneWS: o.TuneWS})
+		Hints: NewQuiet(ctx, r.clock), Clock: r.clock, Logger: r.log, HTTPClient: o.HTTPClient, Timing: o.Timing, TuneWS: o.TuneWS})
 	if err != nil {
 		return err
 	}

@@ -50,7 +50,7 @@ func (r *runner) serve(ctx context.Context) error {
 			// state are rebuilt for it before anything runs.
 			stopNode()
 			<-nodeDone
-			if err := r.build(r.tok); err != nil {
+			if err := r.build(ctx, r.tok); err != nil {
 				r.health.set(StateError)
 				return err
 			}

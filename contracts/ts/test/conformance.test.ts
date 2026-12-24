@@ -226,6 +226,16 @@ describe("names", () => {
     expect(push.PushTitle.maxLength).toBe(2 * DEFAULTS.pushNameMaxChars + " on ".length);
   });
 
+  it("the limits of a device's hardware in the schemas are the defaults", () => {
+    const stream = schemaFiles.find((f) => f.stem === "stream")!.schema.$defs;
+    const device = schemaFiles.find((f) => f.stem === "files-api")!.schema.$defs.Device;
+    expect(stream.HardwareText.maxLength).toBe(DEFAULTS.hardwareTextMaxChars);
+    expect(stream.HardwareBytes.maximum).toBe(DEFAULTS.hardwareBytesMax);
+    expect(stream.Hardware.properties.cpus.maximum).toBe(DEFAULTS.hardwareCpusMax);
+    expect(stream.Hardware.properties.gpus.maxItems).toBe(DEFAULTS.hardwareGpusMax);
+    expect(device.properties.diskFreeBytes.maximum).toBe(DEFAULTS.hardwareBytesMax);
+  });
+
   // D-342 (from design rule D-486, 5.3 point 10); app/internal/contract TestSessionModesAsk checks Go against these.
   it("the default session mode asks and is on the list; no list or default holds a mode where a model or nothing answers", () => {
     const remote: readonly string[] = DEFAULT_REMOTE_SESSION_MODES;

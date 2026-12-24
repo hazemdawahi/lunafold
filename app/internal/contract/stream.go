@@ -515,6 +515,7 @@ type DeviceRuntimeStatus struct {
 	DiskFreeBytes *int64            `json:"diskFreeBytes"`
 	UptimeS       int64             `json:"uptimeS"`
 	Warnings      []Warning         `json:"warnings"`
+	Hardware      *Hardware         `json:"hardware,omitempty"`
 }
 
 // PathProfile is a device's paths (stream.md §7.7, state.md §15).

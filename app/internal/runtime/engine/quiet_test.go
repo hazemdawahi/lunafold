@@ -1,0 +1,141 @@
+package engine
+
+import (
+	"fmt"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/testrouter"
+)
+
+// shutGate is a gate that keeps every hint until somebody asks for it.
+type shutGate struct {
+	mu   sync.Mutex
+	told []string // what it was told of each hint
+	seqs map[string]int64
+	held map[string]func()
+}
+
+func (g *shutGate) Head(ns string, seq int64, state, leased bool, deliver func(ns string, seq int64)) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.told = append(g.told, fmt.Sprintf("%s %d state %t leased %t", ns, seq, state, leased))
+	g.seqs[ns], g.held[ns] = seq, func() { deliver(ns, seq) }
+}
+
+func (g *shutGate) Release(ns string) int64 {
+	g.mu.Lock()
+	seq, deliver := g.seqs[ns], g.held[ns]
+	delete(g.held, ns)
+	g.mu.Unlock()
+	if deliver != nil {
+		deliver()
+	}
+	return seq
+}
+
+func (g *shutGate) Reconnected() {}
+
+func (g *shutGate) last(n int) []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.told[len(g.told)-n:])
+}
+
+var agentNS = contract.AgentNamespace("claude")
+
+// idleServer is a server whose gate holds hint 7 of its space and hint 9 of the agent state.
+func idleServer(t *testing.T) (*harness, *shutGate) {
+	t.Helper()
+	g := &shutGate{seqs: map[string]int64{}, held: map[string]func(){}}
+	h := newHarness(t, func(d *Deps) { d.Role, d.Hints = contract.DeviceMachine, g })
+	h.mustAck(&contract.SyncHeadMsg{Namespace: spaceID, Seq: 7})
+	h.mustAck(&contract.SyncHeadMsg{Namespace: agentNS, Seq: 9})
+	if got, want := g.last(2), []string{spaceID + " 7 state false leased false", agentNS + " 9 state true leased false"}; !slices.Equal(got, want) {
+		t.Fatalf("the gate was told %q, want %q", got, want)
+	}
+	if got := h.syncer.Heads(); len(got) != 0 {
+		t.Fatalf("hints passed the gate: %v", got)
+	}
+	return h, g
+}
+
+// stream.md §7.6: a session never starts on what waits, whether it is new or comes from another machine.
+func TestSessionWaitsForTheHintsThatWereHeldBack(t *testing.T) {
+	started := func(h *harness) bool { h.mu.Lock(); defer h.mu.Unlock(); return len(h.procs) > 0 }
+	for name, start := range map[string]func(h *harness){
+		"new":     func(h *harness) { h.mustAck(h.createMsg("req_1", "", "go")) },
+		"granted": func(h *harness) { h.grant(sidA, 2) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, g := idleServer(t)
+			start(h)
+			h.waitFor("the hint", func([]contract.Message) bool { return h.syncer.Heads()[spaceID] == 7 })
+			if seq, _ := h.agent.Apply(t.Context()); seq != 9 {
+				t.Errorf("the agent state heard of %d", seq)
+			}
+			h.mustAck(&contract.SyncHeadMsg{Namespace: spaceID, Seq: 8})
+			h.mustAck(&contract.SyncHeadMsg{Namespace: agentNS, Seq: 10})
+			if got, want := g.last(2), []string{spaceID + " 8 state false leased true", agentNS + " 10 state true leased true"}; !slices.Equal(got, want) {
+				t.Errorf("while it starts the gate was told %q, want %q", got, want)
+			}
+			settle()
+			if started(h) {
+				t.Error("the agent started before the files were there")
+			}
+			h.syncer.SetApplied(spaceID, 7)
+			h.waitFor("the agent", func([]contract.Message) bool { return started(h) })
+		})
+	}
+}
+
+// A pull that is stuck does not keep a session from starting.
+func TestSessionStartsWithoutAPullThatIsStuck(t *testing.T) {
+	h, _ := idleServer(t)
+	h.mustAck(h.createMsg("req_1", "", "go"))
+	h.waitFor("the hint", func([]contract.Message) bool { return h.syncer.Heads()[spaceID] == 7 })
+	settle()
+	stall := contract.HandoffSyncStallMs * time.Millisecond
+	h.advanceWithin("the session", h.clk.Now(), time.Second, stall-time.Second, stall+time.Second, func() bool { return len(h.registrations()) == 1 })
+}
+
+func TestStatusOfAnIdleServer(t *testing.T) {
+	cpus, free := int64(8), int64(5)
+	h := newHarness(t, func(d *Deps) {
+		d.Role = contract.DeviceMachine
+		d.Hardware = func() *contract.Hardware { return &contract.Hardware{CPUs: &cpus} }
+		d.DiskFree = func() *int64 { return &free }
+	})
+	sent := func() int { return countType[*contract.DeviceStatusMsg](h) }
+	h.e.RefreshStatus()
+	statusQuiet(h)
+	last := testrouter.OfType[*contract.DeviceStatusMsg](h.r)[sent()-1].Status
+	if last.Hardware == nil || *last.Hardware.CPUs != 8 || last.DiskFreeBytes == nil || *last.DiskFreeBytes != 5 {
+		t.Errorf("status %+v", last)
+	}
+
+	// Nothing new: every deviceStatusIdleIntervalMs, give or take half a minute.
+	next := func(what string, from, to time.Duration) {
+		t.Helper()
+		n := sent()
+		h.advanceWithin(what, h.clk.Now(), 500*time.Millisecond, from, to, func() bool { return sent() > n })
+	}
+	idle := contract.DeviceStatusIdleIntervalMs * time.Millisecond
+	next("the report after a kick", idle-2*time.Minute, idle+time.Minute)
+	next("the report of an idle server", idle-time.Second, idle+time.Second)
+
+	// A sign-out is told within a minute, once.
+	h.adapter.Auth = contract.AgentAuthStatus{Agent: "claude", Kind: "none"}
+	next("the sign-out", 0, time.Minute+time.Second)
+	next("the report after it", idle-time.Second, idle+time.Second)
+
+	// While a reply runs every minute.
+	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", "fake:sleep 600000")
+	statusQuiet(h)
+	n := sent()
+	h.advanceUntil("four reports while a reply runs", 500*time.Millisecond, idle, func() bool { return sent() >= n+4 })
+}

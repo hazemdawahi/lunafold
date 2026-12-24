@@ -113,7 +113,7 @@ func (e *Engine) onCreate(_ context.Context, m *contract.SessionCreateMsg) (any,
 		return nil, nil
 	}
 	e.mu.Lock()
-	e.creating[m.RequestID] = true
+	e.creating[m.RequestID] = m.SpaceID
 	e.mu.Unlock()
 	go e.runCreate(m, mode)
 	return nil, nil
@@ -242,7 +242,8 @@ func (e *Engine) startIn(spaceID, requestID string) (root string, started func()
 func (e *Engine) creatingNow(requestID string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.creating[requestID]
+	_, creating := e.creating[requestID]
+	return creating
 }
 
 // createFailed answers an attempt that failed. One that lost its lease (leased), or whose lease goes back
@@ -345,6 +346,7 @@ func (e *Engine) create(m *contract.SessionCreateMsg, mode string) {
 			return
 		}
 	}
+	e.catchUp(ctx, m.SpaceID)
 	// The space's folder is read once the agent software is there (which can take minutes) and a move of the space
 	// folders is over; until the session is registered a move waits for it (D-337).
 	root, started, err := e.startIn(m.SpaceID, m.RequestID)

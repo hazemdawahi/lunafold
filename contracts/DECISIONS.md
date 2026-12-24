@@ -3723,6 +3723,62 @@ gitrepository-layout(5) and git's `wildmatch.c`; Claude Code's settings page
   machines until the key is out of it. Source: https://code.claude.com/docs/en/settings ("Settings files are strict
   JSON"); infoworld.com, November 11, 2026; state.md §10.3, §14.3.
 
+## 62. What a machine says about itself, part 1 (2026-12-23)
+
+Inputs: this repository's code; the public pages named below, read on 2026-12-23. A device or a router of any age ignores
+the new fields.
+
+- **D-610 A device says what it is made of, and only what it can read.** `device.status` gets `hardware`: CPUs, memory,
+  the disk of the linked folder, graphics cards, Xcode; computers too. Every field is optional and an absent one means
+  "not known, or none", so a system that gives the CPUs alone still says those. The numbers are what programs there can
+  use: the limit of a container counts, not the size of its host. It is read once for each process in the background;
+  nothing waits for it and nobody is asked. The only program that runs is `nvidia-smi`, from `/usr/bin` or, under WSL,
+  `/usr/lib/wsl/lib`, never from `PATH`, since a runner is root and a folder on `PATH` can belong to the agent's user.
+  It gets `hardwareReadTimeoutMs`, then it and its children are ended: a card that no program keeps awake takes it 1 to 3
+  seconds, and there can be `hardwareGpusMax`. Why: the owner picks a machine by what it is good at. Cost: a card that is
+  added or a limit that is changed shows after the next start of the program; a card whose tools are elsewhere, or that no
+  container was given, is not named, and an AMD card only when its driver has a product name, which certain server cards
+  have.
+  Source: stream.md §7.6; Linux `Documentation/admin-guide/cgroup-v2.rst`, `cpu.max` and `memory.max`,
+  `arch/x86/Kconfig`, `NR_CPUS_RANGE_END`, and https://docs.kernel.org/gpu/amdgpu/driver-misc.html, `product_name`;
+  https://docs.nvidia.com/cuda/wsl-user-guide/index.html; https://docs.nvidia.com/deploy/nvidia-smi/index.html;
+  https://docs.nvidia.com/deploy/driver-persistence/overview.html.
+- **D-611 The router checks a report field by field, keeps the last one, and wakes pages only for news.** It shows it as
+  `Device.hardware` and `Device.diskFreeBytes`. A wrong field is left out and never refuses the message or costs another
+  field; every text and list has a limit, so a record stays small whatever a device sends. Agents and warnings are
+  checked the same way, since every page and device reads the lists of all devices. The next report replaces the last
+  one, but for the hardware when it names none: a device that starts has not read it yet, and the fact would go and come
+  back at every restart. Free disk is news only when it moved by `diskFreeChangeBytes` or `diskFreeChangePercent`,
+  whichever is more, from the value that is shown, or to or from 0; until then the shown one stays: compared with the last
+  report instead, a disk that fills slowly would never be news. Why: a server that somebody took over must not break a
+  page, and one that writes files must not wake every phone. Cost: the free disk on a page can be 1 GB or 2 percent old,
+  also on a disk that is nearly full; an open page does not hear when a device was last seen while nothing else changes;
+  hardware that a device says no more stays until it says other; a warning with a very long list of paths loses the list.
+  Source: files-api.md §12; README §2; `router/src/control/ws.ts`, `deviceStatus`, and `router/src/control/app.ts`,
+  `status`.
+- **D-612 A machine without work asks the router seldom.** Without a lease in a space, hints of that space lead to a
+  pull at most every `machineSpaceIdlePullIntervalMs`. Without any lease, hints of the agent state do at most every
+  `machineIdlePullIntervalMs`, and `device.status` goes out every `deviceStatusIdleIntervalMs`. The newest hint is never
+  lost. A session never starts on what waits: the machine lets it go and waits for the newest seq that it knows, because
+  a `session.create` names no seq and a grant only those of the last release, and an agent that starts on an old file
+  ends in a conflict copy. That wait fails nothing: a pull that is stuck delays a start by `handoffSyncStallMs` at most.
+  Only machines do this: on a computer the owner looks at his files. Why: each commit elsewhere costs every connected
+  machine a pull, and the free day of a Durable Object is `doRequestsPerDay`; several idle servers would use it up for
+  nobody. With a lease the agent state waits for nothing, though most of its hints are other sessions' conversations:
+  what the owner changes in his settings, such as a permission that he takes back, is for an agent that runs, too, and
+  no hint says which file it is about. Cost: the files of a space without a lease are up to one minute old, the agent
+  state of an idle machine up to five; a machine that works pulls at each commit elsewhere, as before; a session starts
+  on an idle machine later by one pull. Source: stream.md §7.6; handoff.md §2.2 and §12;
+  https://developers.cloudflare.com/durable-objects/platform/pricing/.
+- **D-613 `lunafold machines` prints one table of all machines.** Computers first, then machines, each with its state in
+  the web app's words, what it is made of, the sessions that work there, and which one is this computer. It reads
+  `GET /v1/status` and `GET /v1/sessions` with the device token, only the fields that it prints, and changes nothing. What
+  is not known is a gap, not a word; memory has the size it is sold with, by the web app's rule, so that both say `64 GB`;
+  of several cards the one with the most memory has its name there, since that is the one he picks the machine for.
+  `lunafold machine` stays as it is. Why: the same list as in the app, for picking a machine in a terminal. Cost: two
+  commands that differ in one letter; two requests for each run; a second, smaller card shows only in `--json`. Source:
+  files-api.md §12.
+
 ## 64. Setup without questions, part 1 (2026-12-23)
 
 Inputs: this repository's code; wrangler 4.175.0 as npm has it, read and never signed in with; npm 10's code;

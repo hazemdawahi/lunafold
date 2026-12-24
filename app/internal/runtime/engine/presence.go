@@ -154,6 +154,9 @@ func (e *Engine) OnReplaced() { e.d.Leases.LoseAll() }
 func (e *Engine) OnWelcome(_ context.Context, w contract.DeviceWelcomeMsg) {
 	// Commits that landed while this device was away sent it no sync.head; the welcome's heads are
 	// that hint, so the namespaces pull them now (state.md §6).
+	if e.d.Hints != nil {
+		e.d.Hints.Reconnected()
+	}
 	for ns, seq := range w.Heads {
 		e.onHead(ns, seq)
 	}
@@ -284,7 +287,8 @@ func (e *Engine) sendRegistration(ctx context.Context, r contract.SessionRegistr
 // ---- device.status and DaemonStatus ----
 
 // statusLoop sends device.status when kicked, every StatusEvery, and when the device's warnings
-// differ from those of the last device.status sent, checked every deviceStatusMinIntervalMs. A
+// differ from those of the last device.status sent, checked every deviceStatusMinIntervalMs; a
+// machine without a lease every deviceStatusIdleIntervalMs while its sign-ins stay as they are. A
 // warning can come with no kick of its own: A1 raises lease_lost_edits on its goroutine after the
 // lease change kicked, and the kicks of a welcome can find the socket not ready yet (it is ready
 // once OnWelcome returned).
@@ -298,6 +302,9 @@ func (e *Engine) statusLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C():
+			if !e.statusDue(ctx) {
+				continue
+			}
 		case <-e.kickStat:
 		case <-check.C():
 			if !e.warningsUnsent() {
@@ -306,6 +313,30 @@ func (e *Engine) statusLoop(ctx context.Context) {
 		}
 		e.sendDeviceStatus(ctx)
 	}
+}
+
+// statusDue reports whether a tick of StatusEvery sends a device.status. On a machine without a lease most say nothing new
+// (stream.md §7.6, D-612), but nothing else tells of a sign-out there.
+func (e *Engine) statusDue(ctx context.Context) bool {
+	if e.d.Role != contract.DeviceMachine || e.d.Leases.Count() > 0 {
+		return true
+	}
+	signIns := signInKey(e.AgentAuth(ctx))
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	// Half a tick less, so that a tick that comes a moment early does not wait for the next one.
+	idle := contract.DeviceStatusIdleIntervalMs*time.Millisecond - e.d.Timing.StatusEvery/2
+	return signIns != e.sentAuth || e.now().Sub(e.lastStat) >= idle
+}
+
+// signInKey identifies what the agents' sign-ins say, whenever that was looked at.
+func signInKey(agents []contract.AgentAuthStatus) string {
+	agents = slices.Clone(agents)
+	for i := range agents {
+		agents[i].CheckedAt = 0
+	}
+	b, _ := json.Marshal(agents)
+	return string(b)
 }
 
 // warningsUnsent reports whether the router is connected and the device's warnings differ from
@@ -489,12 +520,18 @@ func (e *Engine) sendDeviceStatus(ctx context.Context) {
 	}
 	st := contract.DeviceRuntimeStatus{Agents: e.AgentAuth(ctx), UptimeS: int64(e.now().Sub(e.startedAt).Seconds()), Warnings: e.deviceWarnings()}
 	st.Sync = e.syncStatus()
+	if e.d.Hardware != nil {
+		st.Hardware = e.d.Hardware()
+	}
+	if e.d.DiskFree != nil {
+		st.DiskFreeBytes = e.d.DiskFree()
+	}
 	sent := warningsKey(st.Warnings)
 	st.Warnings = append(st.Warnings, loginWarnings(st.Agents, e.now())...)
 	if err := e.d.Router.Send(&contract.DeviceStatusMsg{Status: st}); err == nil {
 		e.mu.Lock()
 		e.lastStat = e.now()
-		e.sentWarn = sent
+		e.sentWarn, e.sentAuth = sent, signInKey(st.Agents)
 		e.mu.Unlock()
 	}
 }

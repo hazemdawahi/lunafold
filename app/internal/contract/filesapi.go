@@ -370,6 +370,9 @@ type Device struct {
 	RevokedAt         *int64            `json:"revokedAt"`
 	// SealKey is the public half of the device's seal key; empty for a device that has none (values.md §3).
 	SealKey string `json:"sealKey,omitempty"`
+	// Hardware and DiskFreeBytes are what the device said in its last device.status (files-api.md §12).
+	Hardware      *Hardware `json:"hardware,omitempty"`
+	DiskFreeBytes *int64    `json:"diskFreeBytes,omitempty"`
 }
 
 // DevicesResponse is GET /v1/devices.

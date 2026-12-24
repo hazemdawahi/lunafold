@@ -109,6 +109,19 @@ export const DEFAULTS = {
   wsCloseGraceMs: 20000,
   presenceCheckIntervalMs: 10000,
   deviceStatusMinIntervalMs: 5000,
+  deviceStatusIdleIntervalMs: 300000,
+  deviceAgentsMax: 16,
+  deviceWarningsMaxBytes: 32768,
+  machineSpaceIdlePullIntervalMs: 60000,
+  machineIdlePullIntervalMs: 300000,
+  hardwareTextMaxChars: 64,
+  hardwareGpusMax: 16,
+  hardwareCpusMax: 8192,
+  hardwareBytesMax: 1125899906842624,
+  hardwareReadTimeoutMs: 60000,
+  diskReadTimeoutMs: 5000,
+  diskFreeChangeBytes: 1073741824,
+  diskFreeChangePercent: 2,
   wsMessageMaxBytes: 1048576,
   wsMaxInFlight: 8,
   ackTimeoutMs: 15000,
@@ -2076,12 +2089,28 @@ export interface DeviceSyncStatus {
   namespaces: NamespaceSyncStatus[];
   guards: LocalGuard[];
 }
+/** A graphics card, by its maker's own name ("NVIDIA GeForce RTX 4090"). */
+export interface HardwareGpu {
+  model: string;
+  vramBytes?: Bytes;
+}
+/** What a device is made of (stream.md §7.6, D-610): a field that is absent is not known, or there is none. Text from outside. */
+export interface Hardware {
+  cpus?: number;
+  cpuModel?: string;
+  memoryBytes?: Bytes;
+  /** The size of the disk that holds the linked folder. */
+  diskBytes?: Bytes;
+  gpus?: HardwareGpu[];
+  xcode?: true;
+}
 export interface DeviceRuntimeStatus {
   sync: DeviceSyncStatus;
   agents: AgentAuthStatus[];
   diskFreeBytes: Bytes | null;
   uptimeS: number;
   warnings: Warning[];
+  hardware?: Hardware;
 }
 export interface PathProfile {
   home: AbsPath;
@@ -2950,6 +2979,9 @@ export interface Device {
   revokedAt: TimestampMs | null;
   /** The public half of the device's seal key; absent for a device that has none (values.md §3). */
   sealKey?: string;
+  /** What the device said of itself in its last device.status (files-api.md §12, D-611). */
+  hardware?: Hardware;
+  diskFreeBytes?: Bytes;
 }
 export interface DevicesResponse {
   devices: Device[];

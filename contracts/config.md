@@ -515,6 +515,9 @@ the same on both plans.
 | presence | `wsCloseGraceMs` | 20000 | | L | B1 | DESIGN §15 |
 | presence | `presenceCheckIntervalMs` | 10000 | | L | B1 | minimum spacing of DO alarms; the alarm is set to the earliest stored deadline (stream.md §2.6), never later than this while any lease exists or any session needs a runner |
 | presence | `deviceStatusMinIntervalMs` | 5000 | | L | A3 | min gap between `device.status` messages |
+| presence | `deviceStatusIdleIntervalMs` | 300000 | | L | A3 | `device.status` of a machine without a lease (stream.md §7.6, D-612) |
+| presence | `deviceAgentsMax` | 16 | | L | B1 | agents that the router keeps of a device's `hello` or `device.status` (files-api.md §12, D-611) |
+| presence | `deviceWarningsMaxBytes` | 32768 | | L | B1 | the warnings of one device that the router keeps and shows, as JSON (files-api.md §12, D-611) |
 | websocket | `wsMessageMaxBytes` | 1048576 | | L | all | DESIGN §8 (platform max 33554432) |
 | websocket | `wsMaxInFlight` | 8 | | L | A3 | unacked device→router messages |
 | websocket | `ackTimeoutMs` | 15000 | | L | A3, B1 | no ack → resend after reconnect |
@@ -559,6 +562,16 @@ the same on both plans.
 | machine | `flyTokenExpiryHours` | 8760 | | L | C2 | explicit expiry of the Fly token stored in the Worker (machine.md §3) |
 | machine | `logMaxBytes` | 10485760 | | L | A3 | log file rotation size (daemon and runner) |
 | machine | `logFilesKept` | 5 | | L | A3 | rotated files kept per log |
+| machine | `machineSpaceIdlePullIntervalMs` | 60000 | | L | A3 | a machine without a lease in a space: min gap between two pulls that a hint of that space starts (stream.md §7.6, D-612) |
+| machine | `machineIdlePullIntervalMs` | 300000 | | L | A3 | a machine without any lease: min gap between two pulls that a hint of the agent state starts (stream.md §7.6, D-612) |
+| machine | `hardwareTextMaxChars` | 64 | | L | A3, B1 | a text of Hardware (stream.md §7.6, D-610), in Unicode code points |
+| machine | `hardwareGpusMax` | 16 | | L | A3, B1 | graphics cards in Hardware; the largest servers for rent have 8 or 16 |
+| machine | `hardwareCpusMax` | 8192 | | L | A3, B1 | `cpus` in Hardware; the most that a Linux kernel for x86 can be built for (`NR_CPUS`) |
+| machine | `hardwareBytesMax` | 1125899906842624 | | L | A3, B1 | each number of bytes in Hardware, and the free disk in Device: 1 PiB; a network disk can report 8 EiB, which no JSON number holds exactly |
+| machine | `hardwareReadTimeoutMs` | 60000 | | L | A3 | `nvidia-smi`, then it and its children are ended: a card that no program keeps awake takes it 1 to 3 s, and there can be `hardwareGpusMax`; with a broken driver it can hang (stream.md §7.6, D-610) |
+| machine | `diskReadTimeoutMs` | 5000 | | L | A3 | a disk's answer about its size and what is free; a network disk that is away can keep a call for ever (stream.md §7.6) |
+| machine | `diskFreeChangeBytes` | 1073741824 | | L | B1 | free disk that moved less than this, or than the next line, counts as unchanged (files-api.md §12, D-611) |
+| machine | `diskFreeChangePercent` | 2 | | L | B1 | the same, in percent of the free disk that is shown; the larger of the two counts |
 | machine | `localProviderPollMs` | 1000 | | L | C1 | the local provider follows `starting`/`stopping` with `GET /status` at this interval, within the operation's deadline (machine.md §5) |
 | power | `hostFactsTimeoutMs` | 2000 | | L | A3 | `lunafold runner facts`: each request to a provider's metadata service, on the host's own network (power.md §1) |
 | power | `powerReadTimeoutMs` | 30000 | | L | A3 | a provider's tool on a laptop: a read, a tag, a list of sign-ins (power.md §5.3) |

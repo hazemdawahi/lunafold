@@ -62,6 +62,7 @@ func (s *session) acquire(from contract.ResumeFrom, cont *contract.Continuation)
 		fail(err)
 		return
 	}
+	e.catchUp(ctx, s.spaceID)
 	// One local writer (CR-5): a wrapped terminal with the session open ends its child first, and an agent
 	// that an earlier epoch left stopping here is gone before the session's files are touched (D-402).
 	e.wrappers.stopChildren(s.id, "kind_switch", nil)
@@ -171,6 +172,21 @@ func (e *Engine) syncTo(ctx context.Context, from contract.ResumeFrom) error {
 		}
 	}
 	return nil
+}
+
+// catchUp lets go what the gate holds back of the space ns and of the agent state, and waits until both are as new as the
+// router said last: a session never starts on what waits (stream.md §7.6). It fails nothing: after handoffSyncStallMs the
+// session starts with what is there.
+func (e *Engine) catchUp(ctx context.Context, ns string) {
+	if e.d.Hints == nil {
+		return
+	}
+	newest := contract.ResumeFrom{AgentSeq: e.d.Hints.Release(e.stateNS()), SpaceSeqs: map[string]int64{ns: e.d.Hints.Release(ns)}}
+	wait, cancel := e.withTimeout(ctx, e.d.Timing.HandoffSyncStall)
+	defer cancel()
+	if err := e.syncTo(wait, newest); err != nil && ctx.Err() == nil {
+		e.log.Warn("a session starts before the newest files are here", "spaceId", ns, "code", string(contract.CodeOf(err)))
+	}
 }
 
 // waitSpace waits until ns reached seq. Progress is a newer applied seq or a changed download

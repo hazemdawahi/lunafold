@@ -94,6 +94,12 @@ type Deps struct {
 	// reports that it does not only since it does not know the passkey of the router's yes. Both run under session locks.
 	Covers     func(mode string) bool
 	YesUnknown func(mode string) bool
+	// Hints is the gate of a machine without work; nil: every hint leads to a pull at once.
+	Hints Hints
+	// Hardware is what this device is made of, nil until it is read; DiskFree is what is free on the linked folder's disk, nil
+	// when nobody knows, and can take diskReadTimeoutMs. nil: device.status says neither (tests).
+	Hardware func() *contract.Hardware
+	DiskFree func() *int64
 	// Settings returns the deployment settings (welcome, settings.changed).
 	Settings func() contract.Settings
 	// SetOnline closes or reopens the router socket (dark wake); nil when unsupported.
@@ -116,6 +122,14 @@ type Deps struct {
 	Timing        Timing
 }
 
+// Hints holds back hints that other devices' commits send (runner.Quiet, D-612). Head calls deliver now or later; Release
+// lets go what waits in ns and returns the newest seq that a hint named there; Reconnected lets the next ones through.
+type Hints interface {
+	Head(ns string, seq int64, state, leased bool, deliver func(ns string, seq int64))
+	Release(ns string) int64
+	Reconnected()
+}
+
 // Engine runs the sessions of one device.
 type Engine struct {
 	d   Deps
@@ -128,7 +142,7 @@ type Engine struct {
 
 	mu       sync.Mutex
 	sessions map[string]*session
-	creating map[string]bool // session.create request ids being created
+	creating map[string]string // the space of each session.create that is being created, by request id
 	// agents are the agent processes that run: one counts until it has ended, also while it is being
 	// stopped (D-402).
 	agents map[*agentProc]struct{}
@@ -154,6 +168,7 @@ type Engine struct {
 	ownerHere bool // the last presence.owner the router has
 	lastStat  time.Time
 	sentWarn  string // warningsKey of the last device.status sent
+	sentAuth  string // and its signInKey
 	regSent   map[string]string
 	tuiClosed map[string]int64      // the epoch whose terminal lease terminalClosed gave back last, by session
 	hookIns   map[string]*hookInput // terminal permission prompts relayed to viewers
@@ -180,7 +195,7 @@ func New(d Deps) *Engine {
 	if d.Settings == nil {
 		d.Settings = func() contract.Settings { return contract.Settings{} }
 	}
-	e := &Engine{d: d, log: d.Logger, sessions: map[string]*session{}, creating: map[string]bool{}, ctx: context.Background(), awake: true,
+	e := &Engine{d: d, log: d.Logger, sessions: map[string]*session{}, creating: map[string]string{}, ctx: context.Background(), awake: true,
 		agents: map[*agentProc]struct{}{}, terminals: map[string]*terminal{}, lossTold: map[string]int64{},
 		answered: map[string]bool{}, startedAt: d.Clock.Now(), kickReg: make(chan struct{}, 1), kickStat: make(chan struct{}, 1),
 		kickOwn: make(chan struct{}, 1), regSent: map[string]string{}, tuiClosed: map[string]int64{}, hookIns: map[string]*hookInput{}}

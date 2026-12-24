@@ -2,11 +2,13 @@ package node
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/hardware"
 )
 
 const (
@@ -35,6 +37,7 @@ func (n *Node) Run(ctx context.Context) error {
 			run(ctx)
 		}()
 	}
+	go n.readHardware(ctx) // nothing waits for it, a stop neither
 	err := n.WS.Run(ctx)
 	if err != nil {
 		n.Engine.StopForGood()
@@ -46,6 +49,26 @@ func (n *Node) Run(ctx context.Context) error {
 		_ = c.Close()
 	}
 	return err
+}
+
+// readHardware finds out once what this device is made of, and says it (stream.md §7.6, D-610).
+func (n *Node) readHardware(ctx context.Context) {
+	h := hardware.Read(ctx, hardware.Options{Folder: n.diskFolder()})
+	if !reflect.DeepEqual(h, contract.Hardware{}) {
+		n.hardware.Store(&h)
+		n.Engine.RefreshStatus()
+	}
+}
+
+// diskFolder is a folder on the disk of the linked one; "" when no disk answers. On a machine the linked one comes with the
+// first sync, and until then its data folder stands for it.
+func (n *Node) diskFolder() string {
+	for _, sp := range n.cfg.Spaces() {
+		if hardware.FreeDisk(sp.Path) != nil {
+			return sp.Path
+		}
+	}
+	return n.cfg.DataDir
 }
 
 // StartSync starts A1's Syncer and A2's AgentStateSync (laptop: at start; machine: after the first

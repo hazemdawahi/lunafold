@@ -769,8 +769,27 @@ Worker answers `303` to `/#/share?error=no_service_worker` without reading the b
 
 `Device` = `{ "deviceId", "kind": "laptop"|"machine", "name", "primary": bool, "createdAt", "lastSeenAt": int|null,
 "presence": "online"|"sleeping"|"offline", "appVersion": string|null, "os": string|null, "arch": string|null,
-"agents": [AgentAuthStatus], "claudeCodeVersion": string|null, "revokedAt": int|null, "sealKey"?: string }`; `sealKey`
-is the public half of a machine's seal key (values.md §3), absent for a device that has none.
+"agents": [AgentAuthStatus], "claudeCodeVersion": string|null, "revokedAt": int|null, "sealKey"?: string, "hardware"?:
+Hardware, "diskFreeBytes"?: int }`; `sealKey` is the public half of a machine's seal key (values.md §3), absent for a
+device that has none.
+
+`hardware` and `diskFreeBytes` are what the device said of itself in its last `device.status` (stream.md §7.6, D-611).
+The router checks each field by itself: a wrong one, or a number over its limit, is left out and costs neither the others
+nor the message; a text is cleaned and cut as there; of a list that is too long the first `hardwareGpusMax` cards stay. A
+`device.status` without hardware keeps the last one, since a device that has just started has not read it yet; one
+without free disk takes that away. A reader draws the texts as text from outside.
+
+The agents and the warnings of a device are checked like that too, since every page and every device reads them. An agent
+needs a right `agent` and has the fields of AgentAuthStatus alone: a `kind` that the router does not know is `other`, a
+wrong text or time is null, and of its `warnings` the codes of §3.2 stay; at most `deviceAgentsMax` agents stay. A warning
+needs a code in the form of §3.2, also one that the router does not know. Its `details` hold texts, numbers, yes or no,
+and lists and records of those; what goes deeper is left out. The warnings of a device have `deviceWarningsMaxBytes`
+together: one that does not fit loses the lists and records of its details, and is left out where that is not enough.
+
+A page hears of a report (`status.changed`) when something in it is news, not of each one. Free disk is none while it is
+less than `diskFreeChangeBytes` or `diskFreeChangePercent` percent, whichever is more, away from the value that the router
+shows, and the router goes on showing that one; a disk that gets full, or is full no longer, is always news. The time of
+an agent's check is none either. So on an open page `lastSeenAt` says something only of a device that is away.
 
 | Route | Request | Response |
 |---|---|---|
@@ -781,6 +800,18 @@ is the public half of a machine's seal key (values.md §3), absent for a device 
 | `POST /v1/devices/{id}/rotate-token` | — | `200 { "token" }`: a pending new token. The old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; a second rotation before that replaces the pending token. Callers: the device itself (the runner rotates its own token, auth.md §11), or an admin token for a machine device (setup's recovery, which then writes the Fly secret `LUNAFOLD_MACHINE_TOKEN`, auth.md §6); never a web session (SEC-3). Router adds status warning `security_event`. |
 | `POST /v1/enrollment-codes` | `{ "kind": "machine", "name" }` | `201 { "code": "lfe_…", "expiresAt" }` |
 | `POST /v1/enroll` | `{ "code", "appVersion" (≤ 64 chars), "os": "darwin"\|"linux", "arch": "arm64"\|"amd64" }` | `201 { "deploymentId", "device": Device, "token" }`; a string that is not a valid code → `401 code_invalid`; a `code` that is not a string or another invalid field → `422 invalid_request`. A machine code while an unrevoked machine device exists re-tokens that device, revokes its other tokens, forgets its start key (power.md §8.2) and closes its open connection with `4401` (one machine device per deployment): the computer that enrolls takes its place, and the one that had it stops for good (modes.md §5.5). Only a code of `device.copied` (auth.md §3, D-403) makes another machine device and leaves the first one as it is |
+
+On a computer, `lunafold machines [--json]` (A3, D-613) lists them with the laptop's device token, from
+`GET /v1/status` and `GET /v1/sessions`. One line for each device that is not removed
+(without a server set up, not for a machine that never connected), the main computer first, then the other computers by
+name, then the machines by age: its name, its state in the web app's words (`Online`, `Starting`, `Stopping`, `Off`,
+`Asleep`, `Offline`, `Did not start`), its CPUs, its memory, its graphics card or else `Xcode`, its free disk, how many
+sessions run or ask there, and `this computer`. What is not known is a gap, and so is no session. Memory has the size it
+is sold with, as in the web app: 62.7 GB are `64 GB`. Of several graphics cards the one with the most memory is named,
+with the number of its like: `2 × H100`. A terminal that is too narrow loses the free disk first, then the CPUs, then
+`this computer`, and then the ends of long names. `--json` prints `{ "machines": [ { "deviceId", "name", "kind", "state":
+"online"|"starting"|"stopping"|"off"|"asleep"|"offline"|"failed", "thisComputer": bool, "sessions": int, "hardware"?:
+Hardware, "diskFreeBytes"?: int } ] }` in the same order.
 
 ## 13. Machine
 

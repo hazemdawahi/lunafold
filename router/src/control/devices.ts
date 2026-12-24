@@ -1,7 +1,8 @@
 // Device registry (files-api.md §12, stream.md §3, §7.6).
-import type { AgentAuthStatus, Device, DeviceRuntimeStatus, PathProfile, Presence } from "../../../contracts/ts/src/index.ts";
+import type { AgentAuthStatus, Device, PathProfile, Presence } from "../../../contracts/ts/src/index.ts";
 import { newId } from "../lib/ids.ts";
 import type { Db } from "./db.ts";
+import { showReport, type Report } from "./reports.ts";
 
 export interface StoredDevice {
   deviceId: string;
@@ -25,7 +26,10 @@ export interface StoredDevice {
   sleepDeadline?: number | null;
   /** Socket closed at (wsCloseGraceMs keeps the device online for a while). */
   closedAt: number | null;
-  runtime: DeviceRuntimeStatus | null;
+  /** The whole last `device.status`, until version 0.1.3; the next one takes it away. */
+  runtime?: null;
+  /** What is right in its reports so far (reports.ts); absent before the first one. */
+  report?: Report;
   paths: PathProfile | null;
   instanceId: string | null;
   /** The system its last welcomed `hello` came from (`hello.bootId`, modes.md §2); null or absent when it did not say. */
@@ -96,7 +100,6 @@ export class Devices {
       revokedAt: null,
       awake: true,
       closedAt: null,
-      runtime: null,
       paths: null,
       instanceId: null,
       capabilities: [],
@@ -147,6 +150,7 @@ export class Devices {
       agents: d.agents,
       claudeCodeVersion: d.claudeCodeVersion as Device["claudeCodeVersion"],
       revokedAt: d.revokedAt,
+      ...showReport(d.report),
     };
     if (d.sealKey !== undefined) view.sealKey = d.sealKey;
     return view;

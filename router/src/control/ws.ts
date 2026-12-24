@@ -9,6 +9,7 @@ import type { StoredDevice } from "./devices.ts";
 import type { OutMsg, Screen, SocketInfo } from "./hub.ts";
 import { ownerProof } from "./owner-yes.ts";
 import { mintEnrollmentCode } from "./routes-auth.ts";
+import { sameAgents, sameReport, takeAgents, takeReport } from "./reports.ts";
 import {
   badMessage,
   onAck,
@@ -319,7 +320,6 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
   const seenAt = other === null ? 0 : app.hub.lastSeen(other);
   if (at - seenAt < DEFAULTS.duplicateCheckMs && !sameSystem(d.bootId, bootId)) return secondSystem(app, ws, d, instanceId, seenAt, id, at);
   for (const o of older) app.hub.close(o, 4409, "replaced");
-  const agents = Array.isArray(m["agents"]) ? m["agents"].filter(isRecord).slice(0, 16) : [];
   const { sealKey } = d;
   const welcome = app.run(() => {
     d.appVersion = typeof m["appVersion"] === "string" ? m["appVersion"].slice(0, 64) : d.appVersion;
@@ -327,7 +327,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
     d.arch = typeof m["arch"] === "string" ? m["arch"].slice(0, 16) : d.arch;
     d.paths = isRecord(m["paths"]) ? (m["paths"] as never) : d.paths;
     d.capabilities = Array.isArray(m["capabilities"]) ? m["capabilities"].filter((x): x is string => typeof x === "string").slice(0, 16) : [];
-    setAgents(app, d, agents as never, at);
+    setAgents(app, d, m["agents"], at);
     if (d.kind === "machine") {
       // stream.md §5 (D-133): `setup: "running"` until the runner's set-up has ended in that process. A reconnect of
       // the same process keeps the time of its first such hello, so it does not move the set-up deadline.
@@ -422,8 +422,8 @@ function secondSystem(app: App, ws: WebSocket, d: StoredDevice, instanceId: stri
  * device whose agent failed can say so, or the one that is to run the session now: at the reports of any other, which
  * come every minute, the prompt would fail and ring again.
  */
-function setAgents(app: App, d: StoredDevice, agents: StoredDevice["agents"], at: number): void {
-  d.agents = agents;
+function setAgents(app: App, d: StoredDevice, said: unknown, at: number): void {
+  const agents = (d.agents = takeAgents(said));
   const claude = agents.find((a) => a.agent === "claude");
   if (claude !== undefined && typeof claude.cliVersion === "string") d.claudeCodeVersion = claude.cliVersion;
   for (const s of app.sessions.store.list()) {
@@ -438,12 +438,16 @@ function setAgents(app: App, d: StoredDevice, agents: StoredDevice["agents"], at
 
 function deviceStatus(app: App, d: StoredDevice, status: unknown, at: number): void {
   if (!isRecord(status) || JSON.stringify(status).length > 256 * 1024) return;
-  d.runtime = status as never;
+  const { report, agents } = d;
+  const next = takeReport(status, report);
+  const same = sameReport(report, next);
+  if (!same) d.report = next;
+  d.runtime = null;
   d.lastSeenAt = at;
-  if (Array.isArray(status["agents"])) setAgents(app, d, status["agents"].filter(isRecord).slice(0, 16) as never, at);
+  if (Array.isArray(status["agents"])) setAgents(app, d, status["agents"], at);
   app.devices.save(d);
   app.sessions.evaluateAll(at);
-  app.statusChanged();
+  if (!same || !sameAgents(agents, d.agents)) app.statusChanged();
 }
 
 // -- viewers ------------------------------------------------------------------------------------

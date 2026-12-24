@@ -684,7 +684,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     }
     const warnings: Warning[] = [...this.warnings.list(at)];
     for (const d of this.devices.active()) {
-      for (const w of d.runtime?.warnings ?? []) warnings.push({ ...w, deviceId: d.deviceId });
+      for (const w of d.report?.warnings ?? []) warnings.push({ ...w, deviceId: d.deviceId });
     }
     const spent = this.quota.spent(at);
     if (spent.percent >= 80) {

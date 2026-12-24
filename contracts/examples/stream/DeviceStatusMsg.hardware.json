@@ -1,0 +1,41 @@
+{
+  "v": 1,
+  "type": "device.status",
+  "ts": 1797431405000,
+  "status": {
+    "sync": {
+      "state": "idle",
+      "namespaces": [],
+      "guards": []
+    },
+    "agents": [
+      {
+        "agent": "claude",
+        "kind": "subscription",
+        "method": "claude.ai",
+        "ok": true,
+        "cliVersion": "2.1.340",
+        "adapterVersion": "0.118.1",
+        "credentialSetAt": null,
+        "loginExpiresAt": null,
+        "warnings": [],
+        "checkedAt": 1797431405000
+      }
+    ],
+    "diskFreeBytes": 120000000000,
+    "uptimeS": 86400,
+    "warnings": [],
+    "hardware": {
+      "cpus": 32,
+      "cpuModel": "AMD Ryzen 9 7950X 16-Core Processor",
+      "memoryBytes": 67321389056,
+      "diskBytes": 1967319334912,
+      "gpus": [
+        {
+          "model": "NVIDIA GeForce RTX 4090",
+          "vramBytes": 25757220864
+        }
+      ]
+    }
+  }
+}

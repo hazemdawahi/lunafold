@@ -1,0 +1,5 @@
+12:cpuset:/docker/5f1c
+7:memory:/docker/5f1c
+4:cpu,cpuacct:/docker/5f1c
+1:name=systemd:/docker/5f1c
+0::/docker/5f1c
