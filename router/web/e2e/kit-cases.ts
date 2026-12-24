@@ -442,34 +442,33 @@ export async function sheetPlaysItsWayOut(page: Page, mock: MockClient, size: Si
   await openSignedIn(page, mock, chat(S_MAIN));
   const { open } = sheetOf(page, size);
   const sheet = page.locator(`[role="dialog"][aria-label="${size === "phone" ? "Session" : "Rename this session"}"]`);
-  /** What the sheet did from the key on: how it left, and how many frames it was still there. */
+  /**
+   * How the sheet left from the key on, and how long that takes. It is looked at when the page changes and not in each frame:
+   * a busy machine may draw none of them.
+   */
   const leaves = async () => {
     await open();
     await settled(sheet);
     await sheet.evaluate((el) => {
-      const seen = { names: [] as string[], frames: 0, opacity: [] as number[] };
+      const seen = { names: [] as string[], ms: 0 };
       (window as unknown as { __out: typeof seen }).__out = seen;
-      const look = () => {
-        if (!el.isConnected) return;
-        if (el.hasAttribute("data-leaving")) {
-          seen.frames += 1;
-          const name = getComputedStyle(el).animationName;
-          if (!seen.names.includes(name)) seen.names.push(name);
-        }
-        requestAnimationFrame(look);
-      };
-      look();
+      new MutationObserver(() => {
+        if (!el.isConnected || !el.hasAttribute("data-leaving")) return;
+        const name = getComputedStyle(el).animationName;
+        if (!seen.names.includes(name)) seen.names.push(name);
+        for (const move of el.getAnimations()) seen.ms = Math.max(seen.ms, Number(move.effect?.getTiming().duration));
+      }).observe(document.body, { attributes: true, childList: true, subtree: true });
     });
     await page.keyboard.press("Escape");
     await expect(sheet).toHaveCount(0);
     await expect(dots(page)).toBeFocused();
-    return page.evaluate(() => (window as unknown as { __out: { names: string[]; frames: number } }).__out);
+    return page.evaluate(() => (window as unknown as { __out: { names: string[]; ms: number } }).__out);
   };
   const moving = await leaves();
-  expect(moving.frames).toBeGreaterThanOrEqual(2);
   expect(moving.names).toEqual([expect.stringMatching(/out/)]);
+  expect(moving.ms).toBeGreaterThanOrEqual(100);
   await page.emulateMedia({ reducedMotion: "reduce" });
-  expect((await leaves()).frames).toBe(0);
+  expect(await leaves()).toEqual({ names: [], ms: 0 });
 }
 
 /**
