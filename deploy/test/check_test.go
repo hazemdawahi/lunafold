@@ -47,7 +47,7 @@ func addShells(t *testing.T) []addShell {
 	}
 	for _, argv := range all {
 		path, err := exec.LookPath(argv[0])
-		if err != nil {
+		if err != nil || argv[0] == "busybox" && standsAlone(path) {
 			continue
 		}
 		program := path
@@ -65,6 +65,14 @@ func addShells(t *testing.T) []addShell {
 	return list
 }
 
+// standsAlone reports whether this busybox takes its own commands before those of PATH, as Ubuntu's does, which is made
+// for a computer that does not start. No server has such a sh, and the stand-ins of a test do not reach it.
+func standsAlone(busybox string) bool {
+	cmd := exec.Command(busybox, "sh", "-c", "ls /")
+	cmd.Env = []string{"PATH=/nowhere"}
+	return cmd.Run() == nil
+}
+
 // eachShell runs a test once with each shell, all at the same time.
 func eachShell(t *testing.T, test func(t *testing.T, sh addShell)) {
 	t.Parallel()
@@ -76,19 +84,19 @@ func eachShell(t *testing.T, test func(t *testing.T, sh addShell)) {
 	}
 }
 
-// On another system than Linux these tests, whose names all start with TestAdd, run once more inside Linux: in the image
-// that DEPLOY_TEST_SHELL_IMAGE names, with GNU's tools, and in that of DEPLOY_TEST_BUSYBOX_IMAGE (such as alpine:3), whose
-// tools are all busybox.
+// These tests, whose names all start with TestAdd, run once more inside another Linux: in the image that
+// DEPLOY_TEST_BUSYBOX_IMAGE names (such as alpine:3), whose tools are all busybox, and on another system than Linux in that
+// of DEPLOY_TEST_SHELL_IMAGE, with GNU's tools.
 func TestLinux(t *testing.T) {
-	if runtime.GOOS == "linux" {
-		t.Skip("they run in Linux already")
-	}
 	t.Parallel()
 	for _, name := range []string{"DEPLOY_TEST_SHELL_IMAGE", "DEPLOY_TEST_BUSYBOX_IMAGE"} {
 		t.Run(name, func(t *testing.T) {
 			img := os.Getenv(name)
 			if img == "" {
 				t.Skip(name + " is not set")
+			}
+			if runtime.GOOS == "linux" && name == "DEPLOY_TEST_SHELL_IMAGE" {
+				t.Skip("they run with GNU's tools already")
 			}
 			t.Parallel()
 			program := filepath.Join(t.TempDir(), "deploy.test")

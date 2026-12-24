@@ -27,6 +27,8 @@ IMAGE ?= lunafold-machine:dev
 LUNAFOLD_TEST_IMAGE ?= lunafold-machine:test
 LUNAFOLD_TEST_PREFIX ?= lunafold-test-
 LUNAFOLD_TEST_OWN_SERVER ?= 1
+# A server whose sh and tools are busybox, for install.sh.
+BUSYBOX_TEST_IMAGE ?= alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
 export LUNAFOLD_TEST_IMAGE LUNAFOLD_TEST_PREFIX LUNAFOLD_TEST_OWN_SERVER
 
 HOST_OS := $(shell uname -s)
@@ -129,8 +131,9 @@ machine-image-test: router/node_modules/.package-lock.json e2e/node_modules/.pac
 machine-server-test: router/node_modules/.package-lock.json e2e/node_modules/.package-lock.json setup/node_modules/.package-lock.json
 	sh machine/test/run.sh --own-server
 
-# install.sh tests, with the dash variants in the test image and a live install of it. The live install pins the image
-# as <name>:<tag>@<image id>, which only the containerd image store resolves; elsewhere TestLiveInstall skips.
+# install.sh tests, with the dash variants in the test image, those of an add in Alpine too, and a live install of the
+# test image. The live install pins the image as <name>:<tag>@<image id>, which only the containerd image store resolves;
+# elsewhere TestLiveInstall skips.
 deploy-test: machine-image-test
 	@cd deploy/test && $(call gofmt_check,.)
 	cd deploy/test && $(GO) vet ./...
@@ -138,7 +141,8 @@ deploy-test: machine-image-test
 		live='$(LUNAFOLD_TEST_IMAGE)'"@$$id" && \
 		if ! $(DOCKER) image inspect "$$live" >/dev/null 2>&1; then \
 			echo "deploy-test: this Docker image store does not resolve $$live; TestLiveInstall skips" >&2; live=; fi && \
-		DEPLOY_TEST_SHELL_IMAGE='$(LUNAFOLD_TEST_IMAGE)' DEPLOY_TEST_LIVE_IMAGE="$$live" $(GO) test -race -count=1 -timeout 30m ./...
+		DEPLOY_TEST_SHELL_IMAGE='$(LUNAFOLD_TEST_IMAGE)' DEPLOY_TEST_BUSYBOX_IMAGE='$(BUSYBOX_TEST_IMAGE)' \
+		DEPLOY_TEST_LIVE_IMAGE="$$live" $(GO) test -race -count=1 -timeout 20m ./...
 
 # C2 setup CLI (npm package lunafold): typecheck and tests, then the bundle (setup/dist/).
 setup: setup/node_modules/.package-lock.json
