@@ -2523,6 +2523,28 @@ is kept under a project's id must not be lost, so these rules have to hold for g
   `.git`, so a `.git` folder counts once it holds a `HEAD` or an `objects` (state.md §17.1). Why: files must sync
   whatever the list does; an agent that makes and removes a worktree per task would fill the list within weeks. Cost:
   past 1,000 projects new ones are not listed. Source: state.md §17.1, §17.5, §17.6.
+- **D-922 A folder and what is in it are recorded and told together.** *Recorded:* when another folder took the place
+  of a recorded one, the computer records it, and what is in it with the same bytes, only after the changes of that
+  look went through (state.md §4.1). And its record keeps the version from which on the entries in it are its own, so
+  what was recorded in the one before says nothing about the disk (state.md §9, D-712). Why: the owner deletes a
+  project and puts an older copy in its place while the router is away. The computer had taken over at once what was
+  the same in both, and still knew the rest as it was in the deleted one. After a restart the older copy, with its
+  older times, looked like a disk that had gone back: the whole workspace was filled from the hub again, what he had
+  renamed or deleted was back, and the copy was another project. The random test of D-382 found that at two seeds
+  within a day of D-712. A big delete that waited for his yes did the same, days later and with the router there: a
+  restart put the deleted files into the older copy. Without a restart, the next look took a folder in the copy for one
+  that had stayed, so a repository in that one got the id of the deleted one. And when another computer deleted the
+  project as well, the copy lost the files that were the same in both, on every computer. *Told:* when folders keep
+  moving through all looks of a scan, a repository that the last look did not find waits for the next scan, and so do
+  the delete of a folder around it and the moves of folders that it may have left. Why: the router refused that delete,
+  because the repository was still in the folder, and the computer put all of it back, a deleted repository too. And a
+  folder that was named alone took the project of a repository along that had just left it. The random test found that
+  at one of 30 seeds. Cost: one number in the record of a folder that took another one's place. While its changes do
+  not get through, its files are read again at every try, as those of a renamed folder always were. That the disk lost
+  an entry which came along with such a folder shows only by the time of the folder above. On Linux a folder that is
+  deleted and made again at once can get the inode of the old one, and counts as the same one, as before. A move can be
+  told one scan later. A WebDAV lock on the folder alone (depth 0) still lets a repository in it go ahead, which gets
+  the id of the deleted one then. Source: state.md §4.1, §8.1, §9.
 
 ## 43. Claude's setup with several computers (2026-12-21)
 

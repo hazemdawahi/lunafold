@@ -60,6 +60,7 @@ func (e *engine) scanAndUpload(ctx context.Context, full bool, dirty []string, k
 	e.syncOwnerLocks(ctx, out)
 	back := e.takeBack(ctx, out)
 	if err = e.upload(ctx, changes, kind); err == nil {
+		e.adoptLate(out)
 		err = back
 	}
 	for dir := range e.unreadRules {

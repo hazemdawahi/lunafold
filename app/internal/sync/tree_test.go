@@ -328,6 +328,28 @@ func TestSyncAFolderThatWentBack(t *testing.T) {
 	}
 }
 
+// The same in a folder that took the place of another one before: what was written in it since still tells, though something is new
+// beside it.
+func TestSyncAFolderInThePlaceOfAnotherWentBack(t *testing.T) {
+	c := newCluster(t)
+	a := c.device("Alpha", contract.DeviceLaptop)
+	a.write("sub/b.txt", "in the folder before")
+	a.flush()
+	a.remove("sub")
+	a.write("sub/b.txt", "b")
+	a.flush()
+	anotherFolder(t, c, a, func() {
+		a.remove("sub/b.txt")
+		recorded := changed(t, a.abs("sub"))
+		a.tick()
+		a.editRecords(func(_ *treeID, recs map[string]*record) { recs["sub/b.txt"].Local.CtimeNs = recorded })
+	})
+	a.mustRead("sub/b.txt", "b")
+	if got := c.remoteContent("sub/b.txt"); got != "b" {
+		t.Errorf("the hub has %q", got)
+	}
+}
+
 // A machine's change of a protected file that the owner accepted is on the disk, so the refill does not ask about it again, and what he
 // writes there next goes up. One that still waits is asked again, and the disk keeps his own text.
 func TestSyncAFolderThatWentBackAsksOnlyWhatWaits(t *testing.T) {
@@ -368,19 +390,6 @@ func TestSyncAFolderThatWentBackAsksOnlyWhatWaits(t *testing.T) {
 				t.Errorf("the hub has %s, want %s", c.remoteContent(p), want)
 			}
 		})
-	}
-}
-
-// tick returns when the clock of the disk has moved on, so that what is done next in the folder of d has a later time than all that is
-// recorded. That clock goes in steps, of up to 10 ms on Linux: nobody changes a file so soon after Lunafold saw it.
-func (d *device) tick() {
-	d.t.Helper()
-	at := func() int64 {
-		d.mkdir("tick")
-		d.remove("tick")
-		return changed(d.t, d.root)
-	}
-	for was := at(); at() == was; {
 	}
 }
 
@@ -477,6 +486,70 @@ func TestSyncFilesOfOneMomentThatSwapped(t *testing.T) {
 		}
 	}
 	noConflictCopies(t, c, a)
+}
+
+// Somebody goes back to an older copy of a project, and his computer starts again before all of that went up: what only the newer one
+// had waits for his yes, or the network went after the first commit. The older one has older times than what is recorded at its place,
+// and still no disk went back: what he wrote goes up, and what he deleted stays deleted.
+func TestSyncAnOlderProjectTookThePlaceOfANewerOne(t *testing.T) {
+	for name, back := range map[string]func(t *testing.T, c *cluster, a *device){
+		"what it lacks waits for his yes": func(t *testing.T, c *cluster, a *device) {
+			a.remove("app")
+			a.mv("app-old", "app")
+			for range 3 { // the newer one is forgotten by then (dropFormer)
+				a.flush()
+			}
+			if held := c.base.Guards(); len(held) != 1 || held[0].State != contract.GuardPending {
+				t.Fatalf("held deletes %+v, want one that waits", held)
+			}
+			c.commitAs("dev_pc", "PC", contract.Mkdir("app/src", contract.BaseVersion(c.mustEntry("app/src").Version), 1))
+			a.flush()
+		},
+		"the network went after the first commit": func(t *testing.T, _ *cluster, a *device) {
+			a.mv("app", "app-new")
+			a.mv("app-old", "app")
+			n := len(a.st.requests())
+			a.st.onCommit = func(contract.CommitRequest) error {
+				if len(a.st.requests()) > n+1 {
+					return contract.NewError(contract.CodeUnavailable, "the network is gone")
+				}
+				return nil
+			}
+			if _, err := a.s.Flush(testCtx(t), testNS); err == nil {
+				t.Fatal("the flush went through without the network")
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCluster(t)
+			a := c.device("Alpha", contract.DeviceLaptop)
+			a.write("old.txt", "old")
+			a.repo("app-old")
+			a.tick()
+			a.repo("app")
+			for p, text := range bulkFiles("app/src", 60) {
+				a.write(p, text)
+			}
+			a.flush()
+			back(t, c, a)
+			a.stop()
+			a.write("other.txt", "written before the start")
+			a.remove("old.txt")
+			a.start()
+			a.away(false)
+			a.flush()
+			if got := a.names("app/src"); !slices.Equal(got, []string{"main.go"}) {
+				t.Errorf("app/src has %d files, want the one of the older project", len(got))
+			}
+			if got := c.remoteContent("other.txt"); got != "written before the start" {
+				t.Errorf("the hub has %q", got)
+			}
+			if c.noEntry("old.txt"); a.exists("old.txt") {
+				t.Error("the file that he deleted is back")
+			}
+			noConflictCopies(t, c, a)
+		})
+	}
 }
 
 // A first copy that is cut in the middle, and the refill of a folder that is, lie in the folder of then. When another one is there at
@@ -644,6 +717,28 @@ func TestSyncADriveInsideTheWorkspaceGoesAndComes(t *testing.T) {
 	if n := len(a.conflictCopies("drive", "b.txt")); n != 1 || len(a.conflictCopies("drive/sub", "c.txt")) != 0 {
 		t.Errorf("%d copies of the older text, want 1; the folder has %v", n, a.names("drive"))
 	}
+}
+
+// A drive comes while the network is gone, with a file that the folder below it has too. What its owner deletes on it then is deleted.
+func TestSyncADriveComesWithoutTheNetwork(t *testing.T) {
+	c := newCluster(t)
+	a := c.device("Alpha", contract.DeviceLaptop)
+	drive := newInsideDrive(a, "drive", false)
+	a.write("drive/b.txt", "b")
+	a.flush()
+	if err := os.WriteFile(filepath.Join(a.root+".drive", "b.txt"), []byte("b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	drive.now(func(*engine) { drive.swap() })
+	a.away(true)
+	a.write("new.txt", "beside the drive")
+	if _, err := a.s.Flush(testCtx(t), testNS); err == nil {
+		t.Fatal("the flush went through without the network")
+	}
+	a.remove("drive/b.txt")
+	a.away(false)
+	a.flush()
+	c.noEntry("drive/b.txt")
 }
 
 // A project whose folder is a drive stays the project it is when the drive goes and comes back. The folder that the drive covers is not

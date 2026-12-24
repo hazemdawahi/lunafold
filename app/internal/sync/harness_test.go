@@ -790,6 +790,19 @@ func changed(t testing.TB, p string) int64 {
 	return st.CtimeNs
 }
 
+// tick returns when the clock of the disk has moved on, so that what is done next in the folder of d has a later time than all that is
+// recorded. That clock goes in steps, of up to 10 ms on Linux and 16 ms on Windows: nobody changes a file so soon after Lunafold saw it.
+func (d *device) tick() {
+	d.t.Helper()
+	at := func() int64 {
+		d.mkdir("tick")
+		d.remove("tick")
+		return changed(d.t, d.root)
+	}
+	for was := at(); at() == was; {
+	}
+}
+
 // insideDrive stands for a drive that can be mounted at the folder p of the workspace of d: swap puts the other of the two folders in that
 // place, the drive or the one that it covers, and the engine hears from list which one is there.
 type insideDrive struct {

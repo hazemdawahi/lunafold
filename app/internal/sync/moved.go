@@ -326,6 +326,23 @@ func markFolders(out *scanOut, changes []change) {
 	}
 }
 
+// oneLeft reports whether a repository that the last look did not find (torn) was in a folder that moved. It can have gone
+// somewhere else: named without it, the folder would take its project along. Another folder holds no move back, since a
+// program can make and remove those all day.
+func (e *engine) oneLeft(out *scanOut) bool {
+	for p, from := range out.moved {
+		for _, was := range out.torn {
+			if isUnder(was, p) {
+				was = from.path + was[len(p):] // where this device knew it
+			}
+			if was != from.path && isUnder(was, from.path) && e.recs[joinPath(was, ".git")] != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // projectMoved reports whether a project can be concerned by the folders that moved: one of them holds a .git, or no
 // repository is around one of its two places. A folder inside of a repository without one is a part of it, and Claude
 // renames those all day.

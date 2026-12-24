@@ -51,11 +51,12 @@ func (e *engine) older() bool {
 			return true // the disk has the name of a new file and not all of its text yet
 		}
 		for q, last := p, was.CtimeNs-1; err == nil && st.CtimeNs <= last; st, err = e.lstatPath(q) {
-			if at := e.recs[q]; q == "" || at != nil && st.Kind != kindNone && st.Ino == at.Local.Ino {
+			if at := e.recs[q]; q == "" || at != nil && st.Kind != kindNone && st.Ino == at.Local.Ino && r.Version >= at.From {
 				return true
 			}
-			// It is gone, or another one is there: the folder above has the time when that was done. The recorded one is too early
-			// for that as well: a rename gives the file and its folder one time, and the clock of a disk goes in steps of up to 2 s.
+			// It is gone, or another one is there than p was recorded in: the folder above has the time when that was done. The recorded
+			// one is too early for that as well: a rename gives the file and its folder one time, and the clock of a disk goes in steps
+			// of up to 2 s.
 			q, last = parentOf(q), was.CtimeNs
 		}
 	}

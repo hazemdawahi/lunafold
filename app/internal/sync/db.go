@@ -35,6 +35,9 @@ type record struct {
 	// this start. sought: the folder is gone from its path, and a scan looked for it everywhere (findMoved).
 	since  int
 	sought bool
+	// From is set for a folder that took the place of another one (setRec): what is recorded in it with an older
+	// version than this can be from that one (older).
+	From int64 `json:"f,omitempty"`
 	// Refs are the refs this version of a packed-refs file names, remote-tracking branches left out
 	// (gitkeep.go). nil: a record from before it, or not known.
 	Refs map[string]string `json:"r,omitzero"`

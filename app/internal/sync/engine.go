@@ -824,11 +824,14 @@ func (e *engine) reconnected() {
 // setRec stores a record change for the next persist.
 func (e *engine) setRec(p string, r *record) {
 	if old := e.recs[p]; old != nil && old.Local.Ino == r.Local.Ino {
-		r.since, r.Mark = old.since, cmp.Or(r.Mark, old.Mark)
+		r.since, r.Mark, r.From = old.since, cmp.Or(r.Mark, old.Mark), old.From
 	} else {
 		e.keepFormer(p, old)
 		e.seen++
-		r.since, r.sought = e.seen, false
+		r.since, r.sought, r.From = e.seen, false, 0
+		if old.observed() && old.Local.Kind == kindDir && r.Local.Kind == kindDir {
+			r.From = e.headSeq() + 1 // all that is recorded by now was seen in the other one, or came along
+		}
 	}
 	if r.Refs == nil && r.observed() && isPackedRefs(p) {
 		r.Refs = e.syncedRefs(p, r.ContentID)

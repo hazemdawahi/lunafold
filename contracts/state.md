@@ -355,15 +355,19 @@ there as the device knew it, and `seenSeq` the device's feed position, as in a f
   Only a delete that frees a name (another spelling of what gets it, §5.3) goes ahead of that.
 - **Both ends.** A device that finds such a folder in a partial scan, a repository gone from its place, or a listed
   folder gone or replaced a moment later, looks at the whole space until two looks agree and the files it then reads are
-  the ones it saw, at most `movedLooksMax` times; a folder that is still on the move then waits for the next scan. It
-  does not look again for folders that lie in a repository, before and after, and hold no `.git`: no project moves with
-  those, and a build or git itself makes and removes them all day. Nor does it for the same moves after a round that
-  failed. It stores the records it dropped or replaced until the second full scan after that has gone through, since it
-  can find the old place empty, or taken, before it finds the new one. While it leaves a folder alone after a lost
-  lease (§8.2) it drops none of them: the folder can have moved in there.
+  the ones it saw, at most `movedLooksMax` times; a folder that is still on the move then waits for the next scan. The
+  delete of a folder around it waits with it. So do all moves when it is a repository that may have left one of the
+  folders that moved, since the router would take its project along with that folder (D-922). The device does not look
+  again for folders that lie in a repository, before and after, and hold no `.git`: no project moves with those, and a
+  build or git itself makes and removes them all day. Nor does it for the same moves after a round that failed. It
+  stores the records it dropped or replaced until the second full scan after that has gone through, since it can find
+  the old place empty, or taken, before it finds the new one. While it leaves a folder alone after a lost lease (§8.2)
+  it drops none of them: the folder can have moved in there.
 - **Cut off.** The device stores that a commit with a `movedFrom` went through before it sends the next one. When the
   answer to one is lost, it reads the feed before it names a move again. A commit of its own in there that it does not
-  know, with the paths and contents it sent last, is that one.
+  know, with the paths and contents it sent last, is that one. A folder that is another one than recorded, and what is
+  in it with the same bytes, is recorded only when the changes of that look went through (D-922). Until then the router
+  speaks of the folder before, and every look finds the same moves.
 
 A WebDAV `MOVE` in parts (webdav.md §7.2) has `movedFrom` on the `mkdir` of the new folder. The router uses it for the
 ids of projects and for nothing else (§17.2). It is no part of the entry, the log or the feed, whose `movedFrom` (§6) is
@@ -944,7 +948,9 @@ back when one that is not has no later time:
 
 - the entry is there with the recorded inode, and its time is before the recorded one;
 - it is missing, or another one with an older time is there, and the time of its folder is not after the recorded one.
-  When that folder is itself missing or another one than recorded, the folder above it counts, up to the root;
+  When that folder is itself missing, or another one than the entry was recorded in, the folder above it counts, up to
+  the root. So the record of a folder that took the place of another one (§4.1) keeps the version from which on the
+  entries in it were recorded in this one (D-922);
 - it is a file with the recorded time and a shorter text, and no other path recorded it as it is: the rest never reached
   the disk. Files that are written at once can have one time, so one that swapped places with another is only moved.
 

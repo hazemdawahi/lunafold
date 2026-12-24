@@ -549,6 +549,74 @@ func TestMovedAsideWhileTheRouterIsAway(t *testing.T) {
 	}
 }
 
+// Somebody goes back to an older copy of a project while the router is away: he deletes the newer one and gives its place
+// to the older one. The computer looks twice, and may start again, before the router is back. What it knew at that place
+// is still of the deleted one, so the older one keeps its project, and so does the repository in it.
+func TestMovedOntoADeletedOneWhileTheRouterIsAway(t *testing.T) {
+	for _, restart := range []bool{true, false} {
+		t.Run(fmt.Sprintf("restart=%v", restart), func(t *testing.T) {
+			c := newCluster(t)
+			d := c.device("Mac", contract.DeviceLaptop)
+			h := newHub(d)
+			d.write("keep.txt", "x")
+			for _, p := range []string{"app-old", "app"} {
+				d.repo(p)
+				d.repo(p + "/vendor/lib")
+				d.tick()
+			}
+			d.write("app/src/more.go", "package main\n")
+			d.flush()
+			first := h.ids()
+			h.reset()
+			d.away(true)
+			d.remove("app")
+			d.mv("app-old", "app")
+			for range 2 {
+				if _, err := d.s.Flush(testCtx(t), testNS); err == nil {
+					t.Fatal("the flush went through without the router")
+				}
+				if restart {
+					d.restart()
+				}
+			}
+			d.away(false)
+			d.flush()
+			h.want(t, first, []string{"app <- app-old"}, map[string]string{"app": "app-old", "app/vendor/lib": "app-old/vendor/lib"})
+			if here, there := d.tree(), slices.Sorted(slices.Values(c.remotePaths(""))); !slices.Equal(here, there) {
+				t.Errorf("the disk has\n%q, the router\n%q", here, there)
+			}
+		})
+	}
+}
+
+// Another device has a lock on the folder whose place an older one took. So what names the move waits, though the rest goes
+// through, and what is in the folder is not taken for what stayed there.
+func TestMovedOntoALockedOne(t *testing.T) {
+	c := newCluster(t)
+	d := c.device("Mac", contract.DeviceLaptop)
+	h := newHub(d)
+	d.write("keep.txt", "x")
+	d.repo("app-old")
+	d.repo("app")
+	d.flush()
+	first := h.ids()
+	h.reset()
+	other := c.base.As("dev_other", "Other")
+	l, err := other.AcquireLock(testCtx(t), testNS, contract.CreateLockRequest{Path: "app", Depth: contract.DepthZero, Reason: contract.LockReasonUser})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.remove("app")
+	d.mv("app-old", "app")
+	d.flush()
+	if err := other.ReleaseLock(testCtx(t), testNS, l.LockID, false); err != nil {
+		t.Fatal(err)
+	}
+	d.s.OnLockChanged(contract.LockChangedMsg{Namespace: testNS, Path: "app"})
+	d.flush()
+	h.want(t, first, []string{"app <- app-old"}, map[string]string{"app": "app-old"})
+}
+
 // The process is killed right after the router took the first commit of a rename, and the folder has another name by the
 // next start: what was sent of it is known, and does not come back beside it with its id.
 func TestMovedOnAfterAKill(t *testing.T) {
@@ -734,6 +802,25 @@ func TestMovedWhileAnotherComputerMovesToo(t *testing.T) {
 			d.mv("app-new", "app")
 		}, func(d *device) { d.remove("app") },
 			[]string{"app <- app-new"}, names{"app": "app-new"}, []string{"app"}, []string{"app"}},
+		{"the same, and here it is looked at while the router is away", func(d *device) {
+			d.away(true)
+			d.remove("app")
+			d.mv("app-new", "app")
+			_, _ = d.s.Flush(testCtx(d.t), testNS)
+			d.away(false)
+		}, func(d *device) { d.remove("app") },
+			[]string{"app <- app-new"}, names{"app": "app-new"}, []string{"app"}, []string{"app"}},
+		{"it deletes a folder in one, and here that was made again with one more file, and looked at while the router was away", func(d *device) {
+			d.away(true)
+			// Made beside the old one: in its place, a disk of Linux can give it the old one's inode, and it counts as that one.
+			d.write("app/src-2/main.go", "package main\n")
+			d.write("app/src-2/more.go", "package main\n\nvar more int\n")
+			d.remove("app/src")
+			d.mv("app/src-2", "app/src")
+			_, _ = d.s.Flush(testCtx(d.t), testNS)
+			d.away(false)
+		}, func(d *device) { d.remove("app/src") },
+			nil, names{"app": "app", "app-new": "app-new"}, []string{"app", "app-new"}, []string{"app", "app-new"}},
 		{"it moves one aside and clones it again, and here it is renamed", func(d *device) { d.mv("app", "app-mac") }, func(d *device) {
 			d.mv("app", "app-old")
 			d.repo("app")
@@ -908,6 +995,86 @@ func TestMovedDuringALook(t *testing.T) {
 	}
 	if named != 1 || looks != 3 { // the third one agrees with the second
 		t.Errorf("%d commits name a move after %d looks at the whole tree, want 1 after 3", named, looks)
+	}
+}
+
+// Folders keep moving during all looks of a scan, and the last look sees a repository nowhere: that one waits for the next
+// scan, which comes by itself, and what is around it waits with it. When it was deleted it does not come back, and else it
+// keeps its project.
+func TestMovedWhileOthersKeepMoving(t *testing.T) {
+	type names = map[string]string
+	for _, tc := range []struct {
+		name  string
+		do    func(d *device)
+		back  string // where the next scan sees it
+		moves []string
+		ids   names
+	}{
+		{"deleted with the folder around it", func(d *device) { d.remove("work") }, "", []string{"deep/z5 <- deep/z0"}, names{"deep/z5": "deep/z0"}},
+		{"deleted, and the folder around it renamed", func(d *device) {
+			d.remove("work/lib")
+			d.mv("work", "deep/jobs")
+		}, "", []string{"deep/jobs <- work", "deep/z5 <- deep/z0"}, names{"deep/z5": "deep/z0"}},
+		{"moved out of a folder that is renamed", func(d *device) {
+			d.mv("work/lib", "lib")
+			d.mv("work", "deep/jobs")
+		}, "kit", []string{"deep/jobs <- work", "deep/z5 <- deep/z0", "kit <- work/lib"}, names{"deep/z5": "deep/z0", "kit": "work/lib"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newCluster(t)
+			d := c.device("Mac", contract.DeviceLaptop)
+			h := newHub(d)
+			d.write("keep.txt", "x")
+			d.write("work/list.txt", "eggs")
+			d.repo("work/lib")
+			d.repo("deep/z0")
+			d.flush()
+			first := h.ids()
+			h.reset()
+			looks, between := 0, filepath.Join(t.TempDir(), "between")
+			d.onLook = func() {
+				var err error
+				if looks++; looks <= contract.MovedLooksMax {
+					d.mv(fmt.Sprintf("deep/z%d", looks-1), fmt.Sprintf("deep/z%d", looks))
+				}
+				if looks == contract.MovedLooksMax && tc.back != "" {
+					err = os.Rename(d.abs("lib"), between) // from ahead of the look to behind it
+				} else if looks == contract.MovedLooksMax+1 && tc.back != "" {
+					err = os.Rename(between, d.abs(tc.back))
+				}
+				if err != nil {
+					t.Error(err)
+				}
+			}
+			tc.do(d)
+			d.flush()
+			eventually(t, 10*time.Second, "the next scan", func() bool {
+				_, work := c.entry("work")
+				h.mu.Lock()
+				defer h.mu.Unlock()
+				return !work && len(h.moves) == len(tc.moves)
+			})
+			d.flush()
+			h.want(t, first, tc.moves, tc.ids)
+			if here, there := d.tree(), slices.Sorted(slices.Values(c.remotePaths(""))); !slices.Equal(here, there) {
+				t.Errorf("the disk has\n%q, the router\n%q", here, there)
+			}
+		})
+	}
+}
+
+// The moves wait for a known repository that may have left one of the folders, and for nothing else.
+func TestMovedWaitsForARepositoryOnly(t *testing.T) {
+	e, out := &engine{recs: map[string]*record{}}, newScanOut(true)
+	for _, p := range []string{"work/.git", "work/lib/.git", "work/tmp", "lib/.git", "workshop/lib/.git"} {
+		e.recs[p] = &record{Kind: contract.EntryDir, Version: 1, Local: localStat{Kind: kindDir, Ino: 1}}
+	}
+	out.moved["jobs"] = origin{"work", 1}
+	for p, want := range map[string]bool{"work/lib": true, "jobs/lib": true, "work": false, "jobs": false, "work/tmp": false,
+		"jobs/tmp": false, "jobs/new": false, "lib": false, "workshop/lib": false} {
+		if out.torn = []string{p}; e.oneLeft(out) != want {
+			t.Errorf("%s holds the moves back: %v, want %v", p, !want, want)
+		}
 	}
 }
 

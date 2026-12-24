@@ -61,6 +61,7 @@ type scanOut struct {
 	torn     []string              // those of them that wait for the next scan (scan)
 	alone    []string              // folders the scan leaves alone (lostRoots)
 	peek     bool                  // of a scan after which nothing is sent: no record goes to what is there (diff)
+	late     []*localItem          // what is recorded after the upload (diff)
 	never    []contract.UnsentFile // what does not sync for its name or its size
 	rootSeen bool
 	rootLen  int
@@ -130,7 +131,8 @@ func (o *scanOut) excludedAt(p string) bool {
 // a project, or one end of a move may be missing, it looks at the whole tree until two looks agree and every file read
 // is the one seen: folders that moved together are named together (state.md §4.1), and they can move on at any moment.
 // Moves that two looks agreed on before, in a round that failed, are not looked for again. One from or to a place in, or
-// above, a folder that is left alone waits: whether a lost run made it, and it is undone, shows later (handleLosses).
+// above, a folder that is left alone waits: whether a lost run made it, and it is undone, shows later (handleLosses). And
+// all of them wait for the next scan with a repository that may have left a folder that moved (oneLeft).
 func (e *engine) scan(ctx context.Context, full bool, dirty []string) (*scanOut, error) {
 	var dirs []string
 	if !full {
@@ -166,8 +168,12 @@ func (e *engine) scan(ctx context.Context, full bool, dirty []string) (*scanOut,
 			e.notify([]string{e.localPath(p)}, false)
 		}
 	}
+	together := e.oneLeft(out)
 	for p, from := range out.moved {
-		if e.lossAt(p) || e.lossAt(from.path) {
+		if together {
+			e.notify([]string{e.localPath(p), e.localPath(from.path)}, false)
+		}
+		if together || e.lossAt(p) || e.lossAt(from.path) {
 			out.torn = append(out.torn, p, from.path)
 		}
 	}

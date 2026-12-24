@@ -143,11 +143,18 @@ func inGit(p string) bool { _, inner, ok := gitDirOf(p); return ok && inner != "
 
 // diff compares a scan with the records and returns the changes to commit. Deletes are inferred
 // only for paths observed on disk under the current tree identity (record.observed, state.md §9),
-// and not for git refs that are in packed-refs now (packedAway).
+// and not for git refs that are in packed-refs now (packedAway). What is as the router has it is
+// recorded at once (adopt), but a folder that is another one than recorded, and what is in it, only
+// after the upload (adoptLate): until then the router speaks of the one before (state.md §4.1).
 func (e *engine) diff(out *scanOut) []change {
-	adopt := e.adopt
-	if out.peek {
-		adopt = func(string, *localItem) {}
+	adopt := func(p string, it *localItem) {
+		switch {
+		case out.peek:
+		case e.another(out, p) || e.another(out, parentOf(p)):
+			out.late = append(out.late, it)
+		default:
+			e.adopt(p, it)
+		}
 	}
 	e.unpackScanned(out)
 	var changes, deletes []change
@@ -268,6 +275,9 @@ func (e *engine) diff(out *scanOut) []change {
 		if !rec.observed() || out.items[p] != nil || !(out.covers(p) || inSwapped) || e.reviewHeld(p) || underAny(p, out.torn) || e.packedAway(p) {
 			continue
 		}
+		if aboveAny(p, out.torn) {
+			continue // it goes with what is in it: the router refuses it before, and all of it would come back (restoreTree)
+		}
 		if rec.left() {
 			e.delRec(p)
 			continue
@@ -309,6 +319,21 @@ func localNameFor(it *localItem) string {
 		return ""
 	}
 	return it.name
+}
+
+// another reports whether the scan found another folder at p than the recorded one. A drive that came or went is none.
+func (e *engine) another(out *scanOut, p string) bool {
+	it, r := out.items[p], e.recs[p]
+	return it != nil && it.st.Kind == kindDir && r.observed() && r.Local.Kind == kindDir && it.st.Ino != r.Local.Ino && !e.away(p, r.Local)
+}
+
+// adoptLate adopts what diff left for after the upload, but for what is in a folder that waits still (filter).
+func (e *engine) adoptLate(out *scanOut) {
+	for _, it := range out.late { // a folder comes before what is in it
+		if e.recs[it.path] != nil && !e.another(out, parentOf(it.path)) {
+			e.adopt(it.path, it)
+		}
+	}
 }
 
 // adopt records that a local item already matches its record's remote entry.
