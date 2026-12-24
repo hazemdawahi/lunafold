@@ -12,10 +12,12 @@ import { extractSingleFile } from "../lib/tar.ts";
 import { TEMP_PREFIXES, withTempDir } from "../lib/temp.ts";
 import { sha256Hex } from "../lib/tokens.ts";
 import { platformOf } from "../platform/index.ts";
+import type { Background } from "../run/background.ts";
 import { laptopArch } from "./common.ts";
 import { making } from "./laptop.ts";
 
-export async function installBinary(ctx: Ctx): Promise<void> {
+/** `silent`: called when the place that the program comes from did not answer, before it is asked again. */
+export async function installBinary(ctx: Ctx, silent?: () => void): Promise<void> {
   const { io, pkg, paths, state, opts } = ctx;
   await io.fs.mkdir(paths.binDir, 0o755);
 
@@ -65,7 +67,7 @@ export async function installBinary(ctx: Ctx): Promise<void> {
     return;
   }
   io.out.info(`Downloading ${url}`);
-  const archive = await withRetry(io.clock, () => io.downloader.download(url, DEFAULTS.setupArchiveMaxBytes));
+  const archive = await withRetry(io.clock, () => io.downloader.download(url, DEFAULTS.setupArchiveMaxBytes), { onRetry: silent });
   if (sha256Hex(archive) !== expected) {
     throw new SetupError(
       "digest_mismatch",
@@ -98,4 +100,15 @@ export async function installBinary(ctx: Ctx): Promise<void> {
   state.binary = { version: pkg.version, sha256: sha256Hex(binary), source: "release", installedAt: io.clock.now() };
   await persist(ctx);
   io.out.success(`Installed ${paths.bin} (${pkg.version}).`);
+}
+
+/** The same behind the screen, with the line that waits for it. */
+export async function getProgram({ io }: Ctx, behind: Background): Promise<void> {
+  const wait = io.out.wait("Getting Lunafold");
+  await behind
+    .start("Lunafold's program", "Lunafold's program could not be installed.", (own) =>
+      installBinary(own, () => wait.say("Getting Lunafold. github.com does not answer yet")),
+    )
+    .result()
+    .finally(() => wait.clear());
 }

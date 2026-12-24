@@ -6,7 +6,7 @@
 // (setup's sources use TypeScript parameter properties, which node only runs with that flag.)
 //
 // Real: the argument parser, the check of release-digests.json, setup's state file, the steps machineChoice,
-// agentCredential, ownMachine and claudeSignIn (or all of uninstall), the prompts (answers come from stdin, as typed at
+// agentCredential, ownMachine and serverSignIn (or all of uninstall), the prompts (answers come from stdin, as typed at
 // a terminal), the output, the file system, ssh, found on the request's PATH, setup's router client with the admin token
 // of the router's bootstrap, which mints enrollment codes and asks whether the machine is online (GET /v1/machine), and
 // this computer's lunafold (the request's `lunafold`) for one command, `lunafold agent login claude --on <host>`.
@@ -37,7 +37,7 @@ import type { Io } from "../../../setup/src/io/types.ts";
 import { parseReleaseDigests } from "../../../setup/src/lib/release.ts";
 import { loadState } from "../../../setup/src/state.ts";
 import { agentCredential, machineChoice } from "../../../setup/src/steps/machine-choice.ts";
-import { claudeSignIn, ownMachine } from "../../../setup/src/steps/own-machine.ts";
+import { ownMachine, serverSignIn } from "../../../setup/src/steps/own-machine.ts";
 import { runUninstall } from "../../../setup/src/steps/uninstall.ts";
 
 interface Request {
@@ -95,7 +95,6 @@ function makeIo(req: Request, calls: string[]): Io {
       keychainSetDeviceToken: never("lunafold keychain set"),
       hooksInstall: never("lunafold hooks install"),
       hooksUninstall: never("lunafold hooks uninstall"),
-      doctor: never("lunafold doctor"),
       machineStatus: never("lunafold machine status"),
       // Its secrets, which this command does not read, would be in the test's home, never in a Keychain.
       agentLogin: (_bin, host, ifNeeded) =>
@@ -119,6 +118,7 @@ function makeIo(req: Request, calls: string[]): Io {
       env: req.env,
       pid: process.pid,
       processAlive: () => false,
+      bootedAt: 0,
     },
   };
   return new Proxy(real, {
@@ -160,7 +160,7 @@ async function run(req: Request, opts: Options, calls: string[]): Promise<void> 
   if (req.enrollment !== undefined && ctx.state.done.machineSecrets === undefined) ctx.session.enrollment = req.enrollment;
   io.out.step("This Mac and the machine");
   await ownMachine(ctx);
-  await claudeSignIn(ctx);
+  await serverSignIn(ctx);
   if (req.memory !== undefined) {
     writeHeapSnapshot(req.memory);
     void ctx.session; // still in use, so all that setup kept of this run is in the snapshot

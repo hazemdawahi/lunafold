@@ -55,7 +55,7 @@ export function SignInScreen({ offline }: { offline: boolean }) {
       )}
       {message ? <AuthMessage>{message}</AuthMessage> : null}
       <AuthNote>
-        First time here? Open the setup link that <code>npx lunafold init</code> printed on your computer.
+        First time here? Run <code>npx lunafold init</code> on your computer and scan the code it shows.
       </AuthNote>
     </AuthLayout>
   );

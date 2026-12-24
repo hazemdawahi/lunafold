@@ -1,5 +1,5 @@
 import { expect, leaveApp, openSignedIn, test } from "./fixtures.ts";
-import { answeredOneByOne, dailyTasks, homeOverview, homeParts, nothingMovesUnderAFinger, readsOnTheGround, realRequests, rowsKeepTheirPlaces, sleepCard, titlesShowWhole, wakesTheComputer } from "./home-cases.ts";
+import { answeredOneByOne, dailyTasks, firstDay, firstSessionOpens, firstSessionStays, homeOverview, homeParts, nothingMovesUnderAFinger, readsOnTheGround, realRequests, rowsKeepTheirPlaces, sleepCard, titlesShowWhole, wakesTheComputer } from "./home-cases.ts";
 import { LAPTOP, PHONE, shot, SHOTS_DIR, TABLET, wantsWidth, wholeShot } from "./look.ts";
 
 // Home beside the sidebar: one column in the middle of the room there is, at laptop size, 1440x900, on a tablet and in a
@@ -106,5 +106,21 @@ test.describe("pictures of Home", () => {
         }
       }
     }
+  });
+});
+
+test.describe("the first minutes", () => {
+  test.use({ withCredential: false });
+
+  test("laptop: says the one next step, from the seconds before the computer is there on", async ({ page, mock }) => {
+    await firstDay(page, mock);
+  });
+
+  test("laptop: the first session opens by itself, once, and its reply appears as it is written", async ({ page, mock }) => {
+    await firstSessionOpens(page, mock);
+  });
+
+  test("laptop: the first session stays closed when something else is open, and an old one always", async ({ page, mock }) => {
+    await firstSessionStays(page, mock);
   });
 });

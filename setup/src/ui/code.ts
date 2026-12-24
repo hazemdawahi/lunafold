@@ -23,9 +23,13 @@ const drawn = (look: Look, row: string): string => {
 export function codeLines(look: Look, link: string, fit: FitCode | undefined, over: OverCode | undefined, words: string): string[] {
   // Where nothing moves, the words take all the rows they need, and the cursor stands on one more.
   const under = look.color ? 0 : lay(look, words).length;
-  const code = look.draws ? fit?.(link, { columns: look.columns(), rows: look.rows() - under }) : undefined;
   const say = (text: string | undefined) => (text === undefined ? [] : lay(look, text));
-  if (code?.lines) return [...say(over?.scan), ...code.lines.map((row) => `  ${drawn(look, row)}`)];
+  const fitted = (rows: number) => (look.draws ? fit?.(link, { columns: look.columns(), rows: look.rows() - under - rows }) : undefined);
+  const said = say(over?.scan);
+  // A smaller code before one without its words. Words that would leave the window are left out.
+  const withWords = fitted(said.length);
+  const code = withWords?.lines ? withWords : fitted(0);
+  if (code?.lines) return [...(code === withWords ? said : []), ...code.lines.map((row) => `  ${drawn(look, row)}`)];
   const larger = code && `Make this window larger (${code.need.columns} x ${code.need.rows + under}) and a code to scan appears.`;
   return [...say(over?.open), ...lay(look, link), ...say(larger)];
 }

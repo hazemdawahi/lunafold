@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
-import { homedir, hostname, release, tmpdir } from "node:os";
+import { homedir, hostname, release, tmpdir, uptime } from "node:os";
 import { dirname, join } from "node:path";
 import { userAgent } from "../contract.ts";
 import { cloudflareApi } from "./cloudflare-api.ts";
@@ -11,7 +11,7 @@ import { terminalKeys } from "../ui/keys.ts";
 import { flyProvider } from "./fly.ts";
 import { nodeFs } from "./fs.ts";
 import { consoleOutput } from "./output.ts";
-import { answered } from "./over.ts";
+import { answered, heldFs } from "./over.ts";
 import { ttyPrompter } from "./prompt.ts";
 import { routerClient } from "./router-client.ts";
 import { browser, downloader, flyctl, gh, goBuilder, icloud, launchd, look, lunafoldCli, npmCli, ssh } from "./tools.ts";
@@ -31,7 +31,7 @@ export function realIo(version: string, { verbose = false, linked }: IoOptions =
     run: (cmd, args, opts) =>
       opts?.inherit === true ? keys.lend(() => programs.run(cmd, args, opts)) : programs.run(cmd, args, opts),
   };
-  const fs = nodeFs();
+  const fs = heldFs(nodeFs());
   const out = consoleOutput(process.stdout, process.stderr, { verbose, fitCode });
   const clock = {
     now: () => Date.now(),
@@ -72,7 +72,7 @@ export function realIo(version: string, { verbose = false, linked }: IoOptions =
     downloader: downloader(fetchFn),
     prompt: ttyPrompter({ ...terminal, keys }),
     keys,
-    browser: browser(exec, env, here),
+    browser: browser({ exec, fs, home: homedir() }, env, here),
     out,
     clock,
     random: { bytes: (n) => new Uint8Array(randomBytes(n)) },
@@ -95,6 +95,7 @@ export function realIo(version: string, { verbose = false, linked }: IoOptions =
           return (e as NodeJS.ErrnoException).code === "EPERM";
         }
       },
+      bootedAt: Date.now() - uptime() * 1000,
     },
   };
 }

@@ -664,8 +664,26 @@
         "warnings": { "type": "array", "items": { "$ref": "common.json#/$defs/Warning" } },
         "ownerYes": { "$ref": "#/$defs/OwnerYesStatus", "description": "absent when none stands" },
         "storage": { "$ref": "#/$defs/StorageStatus" },
+        "passkeys": { "$ref": "#/$defs/PasskeysStatus" },
         "connects": { "type": "array", "items": { "type": "string" }, "description": "what can be connected now: `server`, `line`; a reader skips a word it does not know (files-api.md §14.1)" },
         "adds": { "type": "array", "items": { "$ref": "#/$defs/ServerAdd" }, "description": "new servers that are not there yet, the newest first; absent when there is none" }
+      },
+      "unevaluatedProperties": false
+    },
+    "PasskeysStatus": {
+      "description": "the newest passkey, null while there is none (auth.md §3)",
+      "type": "object", "required": ["newest"],
+      "properties": {
+        "newest": { "anyOf": [{ "$ref": "#/$defs/PasskeyNote" }, { "type": "null" }] }
+      },
+      "unevaluatedProperties": false
+    },
+    "PasskeyNote": {
+      "description": "a passkey's name, which the page that made it chose, and when it was made",
+      "type": "object", "required": ["name", "createdAt"],
+      "properties": {
+        "name": { "$ref": "common.json#/$defs/DisplayName" },
+        "createdAt": { "$ref": "common.json#/$defs/TimestampMs" }
       },
       "unevaluatedProperties": false
     },
@@ -743,7 +761,8 @@
         "laptop": { "$ref": "#/$defs/BootstrapLaptop" },
         "space": { "$ref": "#/$defs/BootstrapSpace" },
         "machine": { "$ref": "#/$defs/BootstrapMachine" },
-        "recover": { "type": "boolean" }
+        "recover": { "type": "boolean" },
+        "passkeys": { "description": "With recover: true, what it does with the passkeys that exist; absent: they stay", "enum": ["none", "delete"] }
       },
       "if": { "properties": { "recover": { "const": true } }, "required": ["recover"] },
       "else": { "required": ["space", "machine"] },

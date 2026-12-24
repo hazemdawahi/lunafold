@@ -168,4 +168,4 @@ export function pageLimit(q: Record<string, string>, max: number = DEFAULTS.page
 }
 
 export const DEVICE_NAME = { min: 1, max: DEFAULTS.deviceNameMaxChars };
-export const DISPLAY_NAME = { min: 1, max: 64 };
+export const DISPLAY_NAME = { min: 1, max: DEFAULTS.displayNameMaxChars };

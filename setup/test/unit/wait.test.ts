@@ -85,6 +85,20 @@ describe("a wait on a terminal", () => {
     expect(screen.all()).toEqual(["  ✓ The second is done.", "  ✓ The first is done.", ""]);
   });
 
+  it("without words hides the others, with the cursor for the person, until it ends", () => {
+    const { out, screen, last } = aTerminal();
+    out.wait("Getting your hub ready");
+    pass(4);
+    out.fail({ what: "Cloudflare did not allow access.", fix: "press Enter to try again." });
+    const still = out.wait("");
+    pass(4);
+    expect(screen.all()).toEqual(["  × Cloudflare did not allow access.", "    Fix: press Enter to try again.", ""]);
+    expect(screen.cursor).toBe(true);
+    still.clear();
+    expect(words(last())).toBe("Getting your hub ready (8 s)");
+    expect(screen.cursor).toBe(false);
+  });
+
   it("stays one row in a small window: its last sentences go, then the end of its words, never its seconds", () => {
     const { out, last } = aTerminal(40);
     const wait = out.wait("Waiting for the server. Is it on? Look at its lights.");
@@ -139,6 +153,24 @@ describe("a wait on a terminal", () => {
     wait.clear();
   });
 
+  it.each([{}, { NO_COLOR: "1" }])("while a program has the terminal no line comes between: they stand under it when it ends, or at the end of the run (%j)", (env) => {
+    terminalEnv(env);
+    for (const close of [false, true]) {
+      const { out, screen, stream } = aTerminal();
+      const bottom = bottomOf(stream);
+      const [first, second] = [bottom.leave(true), bottom.leave(true)];
+      out.info("One.");
+      second();
+      out.warn("Two.");
+      expect(screen.written).not.toMatch(/One|Two/);
+      if (close) bottom.close();
+      else first();
+      expect(screen.all().filter(Boolean)).toEqual(["    One.", "  ! Two."]);
+      out.info("Three.");
+      expect(screen.all().filter(Boolean).at(-1)).toBe("    Three.");
+    }
+  });
+
   // `ssh -t` turns that off for as long as it has the terminal.
   it("no line needs a terminal that goes back to the left at a line end by itself", () => {
     for (const env of [{}, { NO_COLOR: "1" }]) {
@@ -174,6 +206,7 @@ describe("a wait where nothing can move", () => {
     pass(60);
     wait.say("Waiting for the server");
     wait.say("Waiting for its answer");
+    out.wait("").clear();
     out.info("Meanwhile.");
     wait.done("It answered.");
     expect(text()).toBe("    Waiting for the server\n    Waiting for its answer\n    Meanwhile.\n  ✓ It answered.\n");

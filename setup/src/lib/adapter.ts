@@ -67,7 +67,7 @@ export class InstallError extends Error {
   }
 }
 
-/** The hint for each cause; "then re-run setup" follows. */
+/** The hint for each cause; "then run ..." follows. */
 export const INSTALL_HINTS: Record<InstallCause, string> = {
   network: "Check that npm can reach registry.npmjs.org (behind a proxy, set HTTPS_PROXY, and NODE_EXTRA_CA_CERTS for its certificate)",
   permission: "Check that you own ~/.lunafold/agents and everything in it (a run with sudo leaves files that belong to root)",

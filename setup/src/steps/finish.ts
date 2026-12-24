@@ -1,27 +1,33 @@
+// The end of a run: the `lunafold` command on PATH, the last lines, and whether what they say is true.
 import { DASHBOARD } from "../constants.ts";
-import type { Ctx } from "../context.ts";
-import { persist, routerUrl } from "../context.ts";
+import { type Ctx, persist, routerUrl } from "../context.ts";
+import { DEFAULTS, type FirstLook, type LookAgent } from "../contract.ts";
 import {
   PATH_EXPORT,
   PATH_LINE,
-  PATH_MARKER,
   hasPathLine,
   loginProfile,
   onPath,
   pathLineCommentedOut,
   readProfile,
   tilde,
+  typed,
   withPathLine,
   writeProfile,
 } from "../lib/shell-path.ts";
 import { platformOf } from "../platform/index.ts";
+import { FIRST_AGENT, signInOf } from "../run/agents.ts";
+import { listed } from "../run/background.ts";
+import { need } from "./common.ts";
+
+// ---- the `lunafold` command -------------------------------------------------------------------------------------------
 
 /**
  * The `lunafold` command on PATH: unless ~/.lunafold/bin is on PATH already, adds one marked line to the login
- * shell's profile (lib/shell-path.ts) without asking (D-126), which uninstall removes. `--no-modify-path` (kept in
- * setup-state.json for later runs), or a shell setup does not write, gets the line to add by hand. A profile setup
- * cannot read or write (EACCES, a directory) gets the same: it must not fail a run that set everything up. A marked
- * line the owner commented out is the owner's choice: setup adds nothing.
+ * shell's profile (lib/shell-path.ts) without asking (D-126), which uninstall removes; the last lines name it.
+ * `--no-modify-path` (kept in setup-state.json for later runs), or a shell setup does not write, gets the line to add by
+ * hand. A profile setup cannot read or write (EACCES, a directory) gets the same: it must not fail a run that set
+ * everything up. A marked line the owner commented out is the owner's choice: setup adds nothing.
  */
 export async function commandOnPath(ctx: Ctx): Promise<void> {
   const { io, opts, paths, state } = ctx;
@@ -30,49 +36,164 @@ export async function commandOnPath(ctx: Ctx): Promise<void> {
     await persist(ctx);
   }
   if (onPath(io.sys.env.PATH, paths.binDir)) return;
-  io.out.step("The lunafold command");
   const byHand = (where: string) => io.out.info(`To use the \`lunafold\` command, add this line to ${where}:\n  ${PATH_EXPORT}`);
+  const why = (e: unknown) => io.out.program("setup", (e as Error).message);
   let profile: string | null = null;
   let text: string | null;
   try {
     profile = await loginProfile(io.fs, io.sys.home, io.sys.env, platformOf(io).os);
-    if (profile === null) {
-      io.out.info("To use the `lunafold` command, add ~/.lunafold/bin to your PATH in your shell's startup file (setup writes it for zsh and bash).");
-      return;
-    }
+    if (profile === null) return io.out.info("To use the `lunafold` command, add ~/.lunafold/bin to the PATH in your shell's startup file.");
     text = await readProfile(io.fs, profile);
   } catch (e) {
-    io.out.warn(`Could not read your shell profile: ${(e as Error).message}`);
-    return byHand(profile === null ? "your shell profile" : tilde(io.sys.home, profile));
+    why(e);
+    return byHand(profile === null ? "your shell's profile" : tilde(io.sys.home, profile));
   }
+  if (text !== null && (hasPathLine(text) || pathLineCommentedOut(text))) return;
   const shown = tilde(io.sys.home, profile);
-  if (text !== null && hasPathLine(text)) {
-    io.out.info(`${shown} puts ~/.lunafold/bin on your PATH: open a new terminal to use the \`lunafold\` command.`);
-    return;
-  }
-  if (text !== null && pathLineCommentedOut(text)) {
-    io.out.info(`${shown} has setup's PATH line commented out, so setup leaves it as it is.`);
-    return;
-  }
   if (state.noModifyPath === true) return byHand(shown);
-  if (ctx.dryRun) {
-    io.out.info(`Would add this line to ${shown}:\n  ${PATH_LINE}`);
-    return;
-  }
+  if (ctx.dryRun) return io.out.info(`Would add this line to ${shown}:\n  ${PATH_LINE}`);
   ctx.made?.add("profile_line");
   try {
     await writeProfile(io.fs, profile, withPathLine(text));
   } catch (e) {
     ctx.made?.delete("profile_line");
-    io.out.warn(`Could not write ${shown}: ${(e as Error).message}`);
+    why(e);
     return byHand(shown);
   }
   state.pathLine = { profile, created: text === null };
   await persist(ctx);
-  io.out.success(
-    `Added ~/.lunafold/bin to your PATH in ${shown} with a line marked "${PATH_MARKER}" (uninstall removes it): open a new terminal to use the \`lunafold\` command.`,
+}
+
+// ---- the last lines (config.md §7) ------------------------------------------------------------------------------------
+
+/** What a run knows at its end. That a passkey exists goes without saying: without one it ends in another way. */
+export interface LastFacts {
+  look: FirstLook | null;
+  /** The agent that was signed out has signed in since. */
+  signedIn: boolean;
+  /** Claude's part for the sessions that the phone starts; "no npm": there is no npm that could install it. */
+  adapter: boolean | "no npm";
+  hooks: boolean;
+  online: boolean;
+  /** The linked folder is where it was. */
+  folder: boolean;
+  /** The project that the person starts in when he stands outside the linked folder. */
+  here: string;
+  /** The passkey was made on this computer, so the reply shows in its browser. */
+  onThisComputer?: true;
+}
+
+/** `what`: a sentence with a small letter. `next`: the one way on. `reply`: after it the first message can be sent. */
+interface Missing {
+  what: string;
+  next: string;
+  reply?: true;
+}
+
+/** The agent that the person starts: one that is signed in, or that does not say whether it is. */
+function agentThere({ look, signedIn }: Pick<LastFacts, "look" | "signedIn">): LookAgent | undefined {
+  const agents = look?.agents ?? [];
+  return (
+    agents.find((a) => a.state === "signed_in" || a.state === "unknown") ?? (signedIn ? agents.find((a) => a.state === "signed_out") : undefined)
   );
 }
+
+/** With its folder: whether a new window finds it without depends on the shell and on `--no-modify-path`. */
+const COMMAND = "~/.lunafold/bin/lunafold";
+
+/** The first thing that is not as it has to be; null: all is. */
+export function missingOf({ io, state }: Ctx, facts: Omit<LastFacts, "here">): Missing | null {
+  const { look, adapter, hooks, online } = facts;
+  const agents = look?.agents ?? [];
+  if (!facts.folder) return { what: `your folder ${tilde(io.sys.home, state.folder?.path ?? "")} is gone.`, next: "put it back. Until then nothing syncs." };
+  if (agentThere(facts) === undefined) {
+    const signedOut = agents.find((a) => a.state === "signed_out");
+    if (signedOut !== undefined) return { what: `${signedOut.name} is not signed in yet.`, next: `run ${signInOf(signedOut)}.`, reply: true };
+    const [old] = agents;
+    if (old !== undefined) return { what: `${old.name} is too old.`, next: `update ${old.name}${old.minVersion ? ` to ${old.minVersion} or later` : ""}.`, reply: true };
+    // A look that was cut short says nothing about what it did not see.
+    if (look?.complete === true) return { what: "a coding agent is missing.", next: `install ${FIRST_AGENT.name} (${FIRST_AGENT.install.laptop.docs}).`, reply: true };
+  }
+  if (adapter !== true) {
+    const run = "`npx lunafold init --adapter`";
+    return {
+      what: `${FIRST_AGENT.name}'s part for sessions from your phone is missing.`,
+      next: `${adapter === "no npm" ? `install Node from nodejs.org, it comes with npm. Then run ${run}.` : `run ${run}. It says what is in the way.`} Sessions that you start here show on your phone already.`,
+    };
+  }
+  if (!hooks) {
+    return { what: `the hooks for ${FIRST_AGENT.name} are missing.`, next: `run \`${COMMAND} hooks install\`. It says what is in the way.` };
+  }
+  if (!online) {
+    return { what: `your hub does not see ${platformOf(io).thisComputer} yet.`, next: `run \`${COMMAND} doctor\`. It says what is wrong.` };
+  }
+  return null;
+}
+
+/** "a program in the background, hooks for Claude Code and one line in ~/.zshrc": all that uninstall takes away again. */
+function addedHere({ io, state }: Ctx): string[] {
+  const lines = [state.pathLine, state.startLine].flatMap((line) => (line === undefined ? [] : tilde(io.sys.home, line.profile)));
+  const files = [...new Set(lines)].map((file) => `${lines.filter((f) => f === file).length === 1 ? "one line" : "two lines"} in ${file}`);
+  return [
+    ...(state.done.launchd === undefined ? [] : ["a program in the background"]),
+    ...(state.done.hooks === undefined ? [] : [`hooks for ${FIRST_AGENT.name}`]),
+    ...files,
+  ];
+}
+
+/** "Full moon" when nothing is missing, else the first thing that is; what was added here, and the first message. */
+export function lastLines(ctx: Ctx, facts: LastFacts): void {
+  const { io, state } = ctx;
+  const { cwd, home } = io.sys;
+  const missing = missingOf(ctx, facts);
+  io.out.finish(missing === null, missing?.what ?? "setup is done.");
+  const added = addedHere(ctx);
+  // One line in one file is one thing, all else are several.
+  const one = added.length === 1 && /^(?:a|one) /.test(added[0] ?? "");
+  if (added.length > 0) io.out.info(`Added here: ${listed(added)}. \`npx lunafold uninstall\` removes ${one ? "it" : "them"}.`);
+
+  const command = `\`${agentThere(facts)?.command ?? facts.look?.agents[0]?.command ?? FIRST_AGENT.find.commands[0]}\``;
+  const inside = `${cwd}/`.startsWith(`${state.folder?.path ?? facts.here}/`);
+  const start = inside ? `type ${command} here and ask something` : `run \`cd ${typed(home, facts.here)}\`, type ${command} and ask something`;
+  const reply = facts.onThisComputer ? "The page in your browser shows the reply." : "Your phone shows the reply.";
+  if (missing === null) io.out.info(`Next: ${start}. ${reply}`);
+  else io.out.info(`Next: ${missing.next}${missing.reply ? ` Then ${start}. ${reply}` : ""}`);
+  if (state.cloudflare?.plan === "paid") io.out.info(`Workers Paid bills by use. Set a limit for it:\n${DASHBOARD.spendLimitsGuide}`);
+}
+
+/** Says them, once for each first setup: where they were due and a run was cut, the next one says them (`again`). */
+export async function endOfSetup(ctx: Ctx, facts: Omit<LastFacts, "folder" | "here">): Promise<void> {
+  const { io, state } = ctx;
+  const { path } = need(state.folder, "folder");
+  const here = facts.look?.folders.find((f) => f.path === path)?.lastProject ?? path;
+  lastLines(ctx, { ...facts, folder: await folderThere(ctx), here, ...(state.lastLines?.here ? { onThisComputer: true } : {}) });
+  delete state.lastLines;
+  await persist(ctx);
+  await platformOf(io).lastWords(ctx);
+}
+
+export const folderThere = async ({ dryRun, io, state }: Ctx): Promise<boolean> =>
+  dryRun || (await io.fs.stat(need(state.folder, "folder").path))?.isDirectory === true;
+
+/** Waits until the hub shows this computer online, for at most setupHelloWaitMs after its program was started. */
+export async function helloOf(ctx: Ctx): Promise<boolean> {
+  const { io, paths, state } = ctx;
+  if (ctx.dryRun) return true;
+  const until = io.clock.now() + DEFAULTS.setupHelloWaitMs;
+  const wait = io.out.wait(`Waiting for your hub to see ${platformOf(io).thisComputer}`);
+  try {
+    for (;;) {
+      const status = await io.look.hub(paths.bin);
+      if (status?.devices.some((d) => d.deviceId === state.bootstrap?.laptopDeviceId && d.presence !== "offline")) return true;
+      if (io.clock.now() >= until) return false;
+      await io.clock.sleep(DEFAULTS.cliPollIntervalMs);
+    }
+  } finally {
+    wait.clear();
+  }
+}
+
+// ---- Fly, from a setup before ------------------------------------------------------------------------------------------
 
 /**
  * D-130: a flyctl login setup made in this run ends with `fly auth logout` unless the owner keeps it; one from before
@@ -87,7 +208,7 @@ export async function flyLogout(ctx: Ctx): Promise<void> {
   session.flyLoggedInBefore = false;
   const risk = "Any program running as you can read that login and use your Fly account (the machine and its secrets, and new machines on your bill).";
   const stay = bySetup
-    ? await io.prompt.confirm(`Stay signed in to Fly with flyctl on this Mac? ${risk}`, false)
+    ? await io.prompt.confirm(`Stay signed in to Fly with flyctl on ${platformOf(io).thisComputer}? ${risk}`, false)
     : await io.prompt.confirm(`Stay signed in to Fly with the flyctl login you had before setup? ${risk}`, true);
   if (stay) {
     io.out.info("flyctl keeps the login in ~/.fly. Sign out with `fly auth logout`.");
@@ -99,31 +220,4 @@ export async function flyLogout(ctx: Ctx): Promise<void> {
   } catch (e) {
     io.out.warn(`${(e as Error).message}\nSign out with \`fly auth logout\`.`);
   }
-}
-
-export async function doctor(ctx: Ctx): Promise<void> {
-  const { io, paths } = ctx;
-  io.out.step("Checking the installation (lunafold doctor)");
-  if (!(await io.lunafold.doctor(paths.bin))) {
-    io.out.warn("`lunafold doctor` reported problems (above). Re-run it after fixing them.");
-  }
-}
-
-export function summary(ctx: Ctx): void {
-  const { io, state, session } = ctx;
-  const pending: string[] = [];
-  if (session.signInLater !== undefined) pending.push(`Claude's sign-in on your server (\`${session.signInLater}\`)`);
-  if (state.done.hooks === undefined) pending.push("Claude Code hooks (`lunafold hooks install`)");
-  if (state.machine?.provider === "fly" && state.fly?.spendAlertConfirmedAt === undefined) pending.push("Fly spend alert");
-  io.out.step("Done");
-  io.out.info(
-    [
-      `Hub:     ${routerUrl(ctx)}`,
-      `Folder:  ${state.folder?.path ?? ""} (workspace "${state.bootstrap?.spaceName ?? state.folder?.name ?? ""}")`,
-      `Machine: ${state.machine?.provider === "fly" ? `Fly app ${state.fly?.app} (${state.fly?.region})` : state.machine?.provider === "own" ? "own Linux machine" : "none"}`,
-      "Open the hub's address on your phone and sign in with your passkey.",
-    ].join("\n"),
-  );
-  if (pending.length > 0) io.out.warn(`Still to do: ${pending.join("; ")}.`);
-  if (state.cloudflare?.plan === "paid") io.out.info(`Workers Paid bills by use. Set a limit for it:\n${DASHBOARD.spendLimitsGuide}`);
 }

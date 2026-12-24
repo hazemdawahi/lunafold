@@ -1,0 +1,14 @@
+
+  ☾ Lunafold 0.4.0
+
+  × The key of this Mac for your hub cannot be
+    read.
+    Why: it was deleted, or the Keychain is
+    locked, as it is over SSH.
+    Fix: run the same command again in a
+    terminal window on this computer itself.
+    If it says the same there:
+    `npx lunafold --recover` takes the hub back.
+    Every other device then has to be connected
+    again.
+  Nothing was changed.

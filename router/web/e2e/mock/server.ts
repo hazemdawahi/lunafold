@@ -6,7 +6,7 @@ import { authRoutes, COOKIE, createWebSession, reqSession } from "./auth.ts";
 import { later, stopTimers } from "./clock.ts";
 import { seedDemo } from "./demo.ts";
 import { filesRoutes, remoteWrite } from "./files.ts";
-import { SCENES, secondAgent, setScene, type Scene } from "./home.ts";
+import { askInTerminal, FIRST, SCENES, secondAgent, setScene, type Scene } from "./home.ts";
 import { longSession, streamReply } from "./long.ts";
 import { delayOf, isOffline, setDelay, setOffline } from "./net.ts";
 import { MOMENTS, setPicture, type Moment } from "./picture.ts";
@@ -281,6 +281,22 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
       setProjects(state);
       tellAll(before.filter((id) => !state.sessions.has(id)));
       return reply(null);
+    }
+    case "/__mock/use-code":
+      state.setupCode = `used-${state.setupCode}`;
+      return reply(null);
+    case "/__mock/status": {
+      // What another hub would say of itself: `{connects: ["server"]}`, or null for a field that it does not have.
+      Object.assign(state.status, body);
+      for (const [k, v] of Object.entries(body)) if (v === null) delete (state.status as unknown as Record<string, unknown>)[k];
+      viewers.statusChanged(currentStatus(state));
+      return reply(null);
+    }
+    case "/__mock/terminal": {
+      const s = askInTerminal(state, String(body.sessionId ?? FIRST), typeof body.at === "number" ? body.at : undefined);
+      state.sessions.set(s.sessionId, s);
+      viewers.sessionChanged(s);
+      return reply({ sessionId: s.sessionId });
     }
     case "/__mock/agents":
       secondAgent(state, body.second !== false);

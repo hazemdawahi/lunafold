@@ -24,7 +24,13 @@ export function consoleOutput(stdout: NodeJS.WriteStream, stderr: NodeJS.WriteSt
   let steps = 0;
   let indent = 4;
 
-  const print = (lines: string[], to = stdout) => bottom.above(() => void to.write(linesTo(to, lines)));
+  let last: string | undefined;
+  /** An empty line parts two pieces, and one is enough. */
+  const print = (lines: string[], to = stdout) =>
+    bottom.above(() => {
+      to.write(linesTo(to, last === "" && lines[0] === "" ? lines.slice(1) : lines));
+      last = lines.at(-1);
+    });
   const info = (message: string) => print(lay(look, message, { indent }));
   const warn = (message: string) => print(marked(errors, "look", message), stderr);
   const success = (message: string) => print(marked(look, "done", message));
@@ -69,15 +75,23 @@ export function consoleOutput(stdout: NodeJS.WriteStream, stderr: NodeJS.WriteSt
     success,
     fail,
     block: (text) => print(plain(text).split("\n")),
-    raw: (text) => bottom.raw(plain(text).replaceAll("\n", lineEnd(stdout))),
+    raw(text) {
+      last = undefined;
+      bottom.raw(plain(text).replaceAll("\n", lineEnd(stdout)));
+    },
     wait: (words) => waiting({ words, since: Date.now(), head: () => [] }),
     code(link, words, over): CodeWait {
       let now = link;
-      const live: Live = { words, since: Date.now(), head: () => codeLines(look, now, fitCode, over, live.words) };
+      let fit = fitCode;
+      const live: Live = { words, since: Date.now(), head: () => codeLines(look, now, fit, over, live.words) };
       return {
         ...waiting(live),
         renew(next) {
           now = next;
+          bottom.changed(live);
+        },
+        bare() {
+          fit = undefined;
           bottom.changed(live);
         },
       };

@@ -1,0 +1,10 @@
+
+  ☾ Lunafold 0.4.0
+
+  × Your hub does not know this Mac any more.
+    Why: it was removed on another device, or
+    another computer took the hub back.
+    Fix: `npx lunafold --recover` takes the hub
+    back. Every other device then has to be
+    connected again.
+  Nothing was changed.

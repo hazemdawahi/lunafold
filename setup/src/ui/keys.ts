@@ -40,14 +40,14 @@ export function withoutEscapes(): (text: string) => string {
 
 export function terminalKeys({ input, output }: Terminal): Keys {
   const bottom = bottomOf(output);
-  const listeners: ((key: Key) => void)[] = [];
+  const listeners: Parameters<Keys["listen"]>[0][] = [];
   /** How many have the terminal instead of the keys: a question, a program, or a shell after Ctrl-Z. */
   let lent = 0;
   let closed = false;
   let ended = false;
   let giveBack: (() => void) | undefined;
 
-  const tell = (key: Key) => listeners.at(-1)?.(key);
+  const tell = (key: Key) => void listeners.findLast((listener) => listener(key) !== false);
   const take = () => {
     const typed = withoutEscapes();
     // What was typed before was not meant for whoever listens now.
@@ -96,7 +96,7 @@ export function terminalKeys({ input, output }: Terminal): Keys {
     };
   };
   const close = () => {
-    if (!closed) bottom.leave();
+    if (!closed) bottom.close();
     closed = true;
     listeners.length = 0;
     settle();

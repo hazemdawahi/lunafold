@@ -8,7 +8,6 @@ import type { MachineChoice, Storage } from "./state.ts";
 export interface Options {
   command: "init" | "uninstall" | "help" | "version";
   dryRun: boolean;
-  /** Also `npx lunafold --recover`, without a command. */
   recover: boolean;
   /** init --new: a second, separate hub in an account that has one (D-637). */
   newHub: boolean;
@@ -44,33 +43,26 @@ export interface Options {
   purge: boolean;
 }
 
+/** What this version has, and the flags that a person may need; the others work for whoever knows them. */
 export const USAGE = `Usage:
-  npx lunafold init [options]        set up Lunafold (safe to run again)
-  npx lunafold --recover             take your hub back; every device signs in again
+  npx lunafold [init] [options]      set up this computer (safe to run again)
+${HAS.join ? "  npx lunafold join <workspace>      add this computer to a workspace\n" : ""}${HAS.add ? "  npx lunafold add <user@server>     add a server\n" : ""}  npx lunafold --recover             take your hub back; connect devices again
   npx lunafold init --new            make a second hub, separate from the first
   npx lunafold init --adapter        install or repair only Claude's part here
-${HAS.add ? "  npx lunafold add <user@server>     add a server\n" : ""}${HAS.join ? "  npx lunafold join <workspace>      add this computer to a workspace\n" : ""}  npx lunafold uninstall [--purge]   remove Lunafold from this computer
+  npx lunafold uninstall [--purge]   remove Lunafold from this computer
 
 Options:
-  --dry-run              print every step, change nothing
-  --verbose              show what the programs that setup runs print
-  --folder <path>        the folder to link (default: the folder you are in)
+  --folder <path>        the folder to link (default: setup finds it)
   --space-name <name>    the workspace's name (default: the folder's name)
   --device-name <name>   this computer's name (default: its host name)
   --account-id <id>      the Cloudflare account, when you have several
   --subdomain <name>     the address name of a new account: <name>.workers.dev
-  --plan free|paid       your Cloudflare Workers plan (default: free)
-  --worker-name <name>   the hub's name in your account
   --domain <host>        the hub's address on a domain of yours in that account
-  --storage r2|s3        how the hub reaches R2: directly (default), or its S3 API
-  --machine fly|own|none a machine you can move sessions to
-  --fly-plan free|paid   your Fly plan
-  --region <code>        the Fly region (default: the nearest)
-  --own-host <ssh host>  your own server, over SSH
-  --own-one-liner        your own server, with a command to paste there
+  --plan free|paid       your Cloudflare Workers plan (default: free)
+  --storage r2|s3        how the hub reaches R2: directly (default) or over S3
   --no-modify-path       leave your shell's profile alone and print its line
-  --dev <repo>           build the program from a Lunafold checkout
-  --image <ref>          the server's image, by digest (with --dev)
+  --dry-run              print every step, change nothing
+  --verbose              show what the programs that setup runs print
 `;
 
 /** `init` without a flag. `add` and `join` give it to the steps they share with init. */
@@ -138,9 +130,8 @@ export function parseOptions(argv: readonly string[]): Options {
   let cmd: Options["command"];
   if (v.version) cmd = "version";
   else if (v.help) cmd = "help";
-  else if (command === undefined && v.recover) cmd = "init";
-  else if (command === undefined || command === "help") cmd = "help";
-  else if (command === "init" || command === "uninstall") cmd = command;
+  else if (command === undefined) cmd = "init";
+  else if (command === "help" || command === "init" || command === "uninstall") cmd = command;
   else throw new SetupError("usage", `Unknown command: ${command}`, "run `npx lunafold --help`.");
 
   if (v["account-id"] !== undefined && !/^[0-9a-f]{32}$/.test(v["account-id"])) {

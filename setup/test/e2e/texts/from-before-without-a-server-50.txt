@@ -1,0 +1,39 @@
+
+  ☾ Lunafold 0.4.0
+
+    Updating from 0.1.3 to 0.4.0.
+
+  ◔ 1 of 1  Cloudflare
+    Your hub runs in your own account there.
+    Your browser opens now: sign in, then choose
+    Allow.
+  ✓ Signed in: Sam's Account.
+  ✓ Your hub: https://lunafold.you.workers.dev
+
+  ✓ Lunafold 0.4.0 is here: ~/dev,
+    https://lunafold.you.workers.dev
+
+  ☾ Lunafold 0.4.0
+
+  ✓ Lunafold is set up here: ~/dev,
+    https://lunafold.you.workers.dev
+
+  Remove Lunafold from this Mac
+  ✓ Stopped Lunafold in the background, and
+    removed what starts it.
+  ✓ Removed the hooks for Claude Code.
+  ✓ Removed Lunafold's program. The rest of
+    ~/.lunafold stays, for a setup that comes
+    later: `npx lunafold uninstall --purge`
+    removes it too.
+  ✓ Removed ~/.zprofile, which setup had created
+    for its PATH line.
+    This Mac's key stays in the Keychain. To
+    delete it:
+      security delete-generic-password -s lunafold -a device-token
+    To delete the cloud side too, in your
+    Cloudflare account Sam's Account (this
+    deletes your synced files and history
+    there):
+      CLOUDFLARE_ACCOUNT_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa npx wrangler delete --name lunafold
+      Cloudflare dashboard → R2 → lunafold-5cjqx4 → empty it, then delete it

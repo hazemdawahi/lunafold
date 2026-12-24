@@ -4,6 +4,7 @@ import { DEFAULTS, type Os } from "../contract.ts";
 import { ApiError, SetupError } from "../errors.ts";
 import { backoffMs } from "../lib/retry.ts";
 import type { Platform } from "../platform/index.ts";
+import { lastUsefulLine } from "../ui/look.ts";
 import { asObject, type FetchFn } from "./http.ts";
 import type {
   Browser,
@@ -12,6 +13,7 @@ import type {
   Exec,
   ExecResult,
   FlyCtl,
+  Fs,
   Gh,
   GoBuilder,
   ICloud,
@@ -23,14 +25,16 @@ import type {
 } from "./types.ts";
 
 export const tail = (r: ExecResult) => `${r.stderr}\n${r.stdout}`.trim().split("\n").slice(-8).join("\n");
+/** The last thing that a program said, for a "Why:". */
+const saidBy = (command: string, r: ExecResult): string => lastUsefulLine(`${r.stdout}\n${r.stderr}`) ?? `\`${command}\` ended with status ${r.code}.`;
+/** Over SSH a Mac keeps its Keychain locked, and nobody logged in there means no place for a background program. */
+export const AT_IT = "run the same command again in a terminal window on this computer itself.";
 
 export function lunafoldCli(exec: Exec): LunafoldCli {
   return {
     async keychainSetDeviceToken(bin, token) {
       const r = await exec.run(bin, ["keychain", "set", "device-token"], { stdin: token });
-      if (r.code !== 0) {
-        throw new SetupError("keychain_failed", `lunafold keychain set device-token failed (exit ${r.code}).\n${tail(r)}`);
-      }
+      if (r.code !== 0) throw new SetupError("keychain_failed", "This computer's key could not be stored.", AT_IT, { why: saidBy("lunafold keychain set", r) });
     },
     async hooksInstall(bin) {
       const r = await exec.run(bin, ["hooks", "install"]);
@@ -39,10 +43,6 @@ export function lunafoldCli(exec: Exec): LunafoldCli {
     async hooksUninstall(bin) {
       const r = await exec.run(bin, ["hooks", "uninstall"]);
       if (r.code !== 0) throw new SetupError("hooks_failed", `lunafold hooks uninstall failed (exit ${r.code}).\n${tail(r)}`);
-    },
-    async doctor(bin) {
-      const r = await exec.run(bin, ["doctor"], { inherit: true });
-      return r.code === 0;
     },
     async machineStatus(bin) {
       // Bounded like setup's own requests: setup waits for the machine in a loop that must end (D-339).
@@ -70,7 +70,7 @@ export function launchd(exec: Exec, uid: number, clock: Clock): Launchd {
       if (!(await isLoaded(label))) return;
       const r = await exec.run("/bin/launchctl", ["bootout", `${domain}/${label}`]);
       if (r.code !== 0 && (await isLoaded(label))) {
-        throw new SetupError("launchd_failed", `launchctl bootout failed (exit ${r.code}).\n${tail(r)}`);
+        throw new SetupError("launchd_failed", "Lunafold could not be stopped in the background.", AT_IT, { why: saidBy("launchctl bootout", r) });
       }
     },
     async bootstrap(plistPath) {
@@ -78,7 +78,8 @@ export function launchd(exec: Exec, uid: number, clock: Clock): Launchd {
       for (let n = 1; ; n++) {
         const r = await exec.run("/bin/launchctl", ["bootstrap", domain, plistPath]);
         if (r.code === 0) return;
-        if (n >= 3) throw new SetupError("launchd_failed", `launchctl bootstrap failed (exit ${r.code}).\n${tail(r)}`);
+        // Over SSH, with nobody logged in at the Mac, there is no place for it.
+        if (n >= 3) throw new SetupError("launchd_failed", "Lunafold could not be started in the background.", AT_IT, { why: saidBy("launchctl bootstrap", r) });
         await clock.sleep(backoffMs(n));
       }
     },
@@ -273,18 +274,20 @@ export function goBuilder(exec: Exec, env: Record<string, string>, os: Os): GoBu
 export const overSsh = (env: Readonly<Record<string, string | undefined>>): boolean =>
   [env.SSH_CONNECTION, env.SSH_TTY].some((v) => (v ?? "") !== "");
 
-export function browser(exec: Exec, env: Readonly<Record<string, string | undefined>>, platform: Platform): Browser {
+export function browser(io: { exec: Exec; fs: Fs; home: string }, env: Readonly<Record<string, string | undefined>>, platform: Platform): Browser {
   const display = platform.display(env);
   return {
     here: display && !overSsh(env),
-    open: async (url) => display && (await platform.open(exec, url)),
+    open: async (url) => display && (await platform.open(io.exec, url)),
+    openSecret: async (url) => display && (await platform.openSecret(io, url)),
   };
 }
 
 /** `lunafold first-look` (architecture.md §4.2): a program without it, a late answer and another shape are all null. */
 export function look(exec: Exec): Look {
-  async function ask<T>(bin: string, args: string[], timeoutMs: number, readable: (o: Record<string, unknown>) => boolean): Promise<T | null> {
+  async function ask<T>(bin: string, args: string[], timeoutMs: number, readable: (o: Record<string, unknown>) => boolean, noKey?: () => void): Promise<T | null> {
     const r = await exec.run(bin, ["first-look", ...args], { timeoutMs });
+    if (r.code === 4) noKey?.();
     if (r.code !== 0) return null;
     try {
       const o = asObject(JSON.parse(r.stdout));
@@ -309,8 +312,8 @@ export function look(exec: Exec): Look {
         DEFAULTS.setupHttpTimeoutMs,
         (o) => [o.files, o.folders, o.bytes].every((n) => typeof n === "number") && typeof o.over === "boolean",
       ),
-    hub: (bin) =>
-      ask(bin, ["--hub"], DEFAULTS.setupHttpTimeoutMs, (o) => typeof o.deploymentId === "string" && Array.isArray(o.devices) && Array.isArray(o.spaces)),
+    hub: (bin, noKey) =>
+      ask(bin, ["--hub"], DEFAULTS.setupHttpTimeoutMs, (o) => typeof o.deploymentId === "string" && Array.isArray(o.devices) && Array.isArray(o.spaces), noKey),
   };
 }
 

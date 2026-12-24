@@ -112,6 +112,22 @@ describe("a view transition", () => {
     });
   });
 
+  it("draws no screen that the owner left before the old one's picture was taken", () => {
+    query(true);
+    mount();
+    let update = (): void => undefined;
+    const transition = { ready: Promise.resolve(), finished: new Promise<void>(() => undefined), skipTransition: () => undefined };
+    Object.defineProperty(document, "startViewTransition", { configurable: true, value: (draw: () => void) => ((update = draw), transition) });
+    const before = root!.textContent;
+    go("#/s/a");
+    go("#/");
+    update();
+    expect(root!.textContent).toBe(before);
+    go("#/s/a");
+    update();
+    expect(root!.textContent).toBe("#/s/a");
+  });
+
   it("runs under a finger, named before the old screen's picture is taken, and leaves nothing behind", async () => {
     query(true);
     mount();

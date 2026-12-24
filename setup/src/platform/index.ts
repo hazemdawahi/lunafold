@@ -1,8 +1,8 @@
 // This computer: what differs between macOS and Linux, behind one interface. A step asks it and never the system's
 // name. Windows gets a file of its own beside these two.
-import type { Ctx } from "../context.ts";
+import type { Ctx, Paths } from "../context.ts";
 import type { Arch, Os } from "../contract.ts";
-import type { Exec, Io, Problem, Service, SystemInfo } from "../io/types.ts";
+import type { Exec, Fs, Io, Problem, Service, SystemInfo } from "../io/types.ts";
 import { darwin } from "./darwin.ts";
 import { linux } from "./linux.ts";
 
@@ -22,8 +22,14 @@ export interface Platform {
   display(env: SystemInfo["env"]): boolean;
   /** Opens a link in the person's browser; false: nothing took it. */
   open(exec: Exec, link: string): Promise<boolean>;
+  /** The same without the link among a program's arguments, which every user of a computer can read while it runs. */
+  openSecret(io: { exec: Exec; fs: Fs; home: string }, link: string): Promise<boolean>;
+  /** The file that starts the background program. */
+  startsIt(sys: SystemInfo, paths: Paths): string;
   /** The background program. On Linux it asks first whether the systemd user manager answers. */
   service(ctx: Ctx): Promise<Service>;
+  /** What a first setup says under its last lines: when the background program does not run by itself. */
+  lastWords(ctx: Ctx): Promise<void>;
   /** What uninstall says of this computer's key, which it leaves; `purged`: ~/.lunafold is gone. */
   keyStays(purged: boolean): string[];
   /** Warns when `folder` holds more folders than this computer may watch, with the one command that helps. */

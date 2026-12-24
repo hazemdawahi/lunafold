@@ -164,12 +164,32 @@ the machine is not `ready`, the DO calls `MachineProvider.start` and waits for t
 
 ### 3.5 Setup
 
-`npx lunafold@<exact version> init` (C2): pick the folder → Cloudflare (setup's own sign-in, the account and what is in
-it, config.md §4, §7; then bucket, address, Worker with secrets and vars) → machine (Fly app, volume, machine, secrets,
-one deploy token with expiry, machine.md §3.3; or an own machine and how Claude signs in there, machine.md §6) →
-`POST /v1/bootstrap` → laptop binary, config, Keychain (device token only), launchd agent, hooks (config.md §7) → the own
-machine's install, now that the laptop has said hello → passkey link and QR → optional app password → Claude's own
-sign-in on the own machine, if the owner chose it (agents.md §3.10).
+`npx lunafold@<exact version>`, with `init` or without (C2, D-642), asks nothing. Its order, where each arrow waits for
+what stands before it:
+
+1. **This computer:** the system, the lock, the program (downloaded and checked), then `lunafold first-look` → the agents,
+   with the own sign-in of one that is signed out, and the folder (config.md §7).
+2. **Cloudflare:** setup's own sign-in, the account and what is in it → the folder's size (config.md §7) → bucket,
+   address, Worker with secrets and vars → `GET /v1/health` → `POST /v1/bootstrap` → this computer's token, the folder
+   when it is new, `config.json`. Nothing is made in the account before the first two have looked at it.
+3. **The phone:** the link and the code (auth.md §3), until a passkey exists.
+4. **After the passkey:** the program in the background, the line in the shell's profile, a server that was named with a
+   flag or is there from before (machine.md §3.3, §6), the end of the Cloudflare sign-in, and the last lines.
+
+Behind the screen, and silent, go Claude's adapter, from step 1 on, and the agent's hooks, once `config.json` is there:
+`lunafold hooks install` reads and writes it, and a hook does nothing until the program in the background runs. Until
+step 4 the program that sends files does not run, so no file has left this computer, only the folder's name as that of
+the workspace, and the owner can still take another folder (config.md §7).
+
+- **A run after a cut** goes through the same order; what is there already is not made again. When the hub says that a
+  passkey exists, step 3 is over. When there is none, step 2 gets new tokens by the recovery of auth.md §6.
+- **A computer that is set up** (D-645): 1, then what is missing or old here is put right. Step 2 comes only when the hub
+  needs an upload, because the package is newer or the hub does not answer. A package that is older than what is here
+  changes nothing and says so. `lunafold setup` starts the same (§4.2).
+- **Without a terminal** and without an option setup prints its commands, changes nothing and exits 2.
+- **A deployment with a server from before** keeps the steps of that server, a Fly one with its questions too. In a first
+  setup `--machine own`, `--own-host` and `--own-one-liner` install one as before, `--machine fly` does nothing but say
+  so, and the help names none of them (D-647).
 
 Setup's other commands are parts of their own: the first word `add` goes to `setup/src/add/` and `join` to
 `setup/src/join/`, each with its own options. A version without one of them answers it with one line and exit 2, and
@@ -258,7 +278,8 @@ step.
     only when it exists, belongs to this user, lies below the home folder on the same disk and may be linked.
   - `--size <dir> --max-bytes <n>` → `FolderSize`: the files, folders and bytes that would sync (state.md §10), by names
     and sizes alone. It stops at the first byte over `n` (`over`).
-  - `--hub` → `DeploymentStatus`: `GET /v1/status` with this computer's token, for a setup run that holds none.
+  - `--hub` → `DeploymentStatus`: `GET /v1/status` with this computer's token, for a setup run that holds none. Exit 4:
+    that token is not there or cannot be read, as over SSH, where a Mac's Keychain is locked.
 - GitHub Release `v<version>` on `github.com/hazemdawahi/lunafold`: `lunafold-<version>-darwin-arm64.tar.gz`,
   `lunafold-<version>-darwin-amd64.tar.gz`, `lunafold-<version>-linux-amd64.tar.gz`,
   `lunafold-<version>-linux-arm64.tar.gz` (each holds one file, `lunafold`), `SHA256SUMS` (`sha256sum` format),

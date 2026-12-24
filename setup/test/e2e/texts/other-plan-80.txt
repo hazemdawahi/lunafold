@@ -1,0 +1,11 @@
+
+  ☾ Lunafold 0.4.0
+
+  ◔ 1 of 1  Cloudflare
+    Your hub runs in your own account there. Your browser opens
+    now: sign in, then choose Allow.
+  ✓ Signed in: Sam's Account.
+  ✓ Your hub: https://lunafold-07elsz.you.workers.dev
+
+  ✓ Lunafold is set up here: ~/dev,
+    https://lunafold-07elsz.you.workers.dev

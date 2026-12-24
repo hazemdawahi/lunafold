@@ -1,0 +1,6 @@
+
+  ☾ Lunafold 0.4.0
+
+  × This is Lunafold 0.4.0, and 0.6.0 is set up here.
+    Fix: `npx lunafold@latest init`
+  Nothing was changed.

@@ -3,6 +3,7 @@ import { encode, renderUnicodeCompact } from "uqr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { consoleOutput } from "../../src/io/output.ts";
 import { fitCode } from "../../src/lib/qr.ts";
+import { scan } from "../helpers/scan.ts";
 import { terminalEnv } from "../terminal/env.ts";
 import { terminalStream } from "../terminal/screen.ts";
 
@@ -55,30 +56,34 @@ function aTerminal(columns: number, rows: number) {
 }
 
 describe("a code to scan", () => {
+  // The words over it stay in the window too, on a smaller code before none. Where not even that has room they are left out:
+  // the line under the code says what is waited for.
   it.each([
-    [80, 40, "M"],
-    [80, 30, "M"],
-    [80, 24, "M"],
-    [80, 23, "L"],
-    [80, 22, "L"],
-    [80, 21, null],
-    [80, 12, null],
-    [50, 24, "M"],
-    [50, 22, "L"],
-    [46, 30, "L"],
-    [43, 22, "L"],
-    [42, 30, null],
-    [40, 40, null],
-  ] as const)("in a window of %i x %i: level %s, whole, with the waiting line under it", (columns, rows, ecc) => {
+    [80, 40, "M", true],
+    [80, 25, "M", true],
+    [80, 24, "L", true],
+    [80, 23, "L", true],
+    [80, 22, "L", false],
+    [80, 21, null, false],
+    [80, 12, null, false],
+    [50, 25, "M", true],
+    [50, 22, "L", false],
+    [46, 30, "L", true],
+    [43, 23, "L", true],
+    [43, 22, "L", false],
+    [42, 30, null, false],
+    [40, 40, null, false],
+  ] as const)("in a window of %i x %i: level %s, whole, with the waiting line under it; its words over it: %s", (columns, rows, ecc, said) => {
     const { out, show, read, screen } = aTerminal(columns, rows);
     for (let i = 0; i < 50; i++) out.info("A line from before.");
     show();
     expect(read().last).toBe(WAITING);
     expect(read().code).toEqual(ecc === null ? [] : drawnBy(LINK, ecc));
+    expect(read().over.includes(`    ${OVER.scan}`)).toBe(said);
     // A link that is a code is not shown as text: a person would copy it into the browser of this computer.
     expect(screen.written.includes(LINK)).toBe(ecc === null);
     expect(screen.written.includes(OVER.open)).toBe(ecc === null);
-    expect(screen.written.includes(OVER.scan)).toBe(ecc !== null);
+    expect(screen.written.includes(OVER.scan)).toBe(said);
     expect(screen.written.includes("Make this window larger (43 x 22)")).toBe(ecc === null);
   });
 
@@ -87,14 +92,14 @@ describe("a code to scan", () => {
     (length, ecc) => {
       const link = LINK.padEnd(length, "x").slice(0, length);
       const rows = drawnBy(link, ecc);
-      const { show, read } = aTerminal((rows[0] ?? "").length + 2, rows.length + 1);
+      const { show, read } = aTerminal((rows[0] ?? "").length + 2, rows.length + 2);
       show(link);
-      expect(read()).toEqual({ code: rows, over: [], last: WAITING });
+      expect(read()).toEqual({ code: rows, over: [`    ${OVER.scan}`], last: WAITING });
     },
   );
 
   it("is black on white whatever the colors of the terminal are", () => {
-    const { show, screen } = aTerminal(80, 24);
+    const { show, screen } = aTerminal(80, 25);
     show();
     const rows = screen.written.split("\r\n").filter((row) => /[█▀]/.test(row));
     expect(rows).toEqual(drawnBy(LINK, "M").map((row) => `  \u001b[38;5;231;48;5;16m${row}\u001b[0m`));
@@ -140,6 +145,32 @@ describe("a code to scan", () => {
     code.done("Your phone is connected.");
     expect(screen.all()).toEqual(["    Someone else used the code.", "  ✓ Your phone is connected.", ""]);
   });
+
+  it("gives its place to the link when no browser took that one", () => {
+    const { show, read, screen } = aTerminal(80, 30);
+    const code = show();
+    code.bare();
+    // Setup breaks no link: a terminal that wraps it still opens it as one.
+    expect(read()).toEqual({ code: [], over: [`    ${OVER.open}`, `    ${LINK.slice(0, 76)}`, LINK.slice(76)], last: WAITING });
+    code.renew(`${LINK}b`);
+    expect(screen.window().join("")).toContain(`${LINK}b`);
+    code.done("Your phone is connected.");
+    expect(screen.all()).toEqual(["  ✓ Your phone is connected.", ""]);
+  });
+});
+
+it("a phone reads each code back, also the smaller one that a low window gets", () => {
+  const sizes = new Set<number>();
+  for (let name = 1; name <= 40; name++) {
+    const link = LINK.replace("sam-smith", "a".repeat(name));
+    for (let rows = 20; rows <= 30; rows++) {
+      const { lines } = fitCode(link, { columns: 80, rows });
+      if (lines === null) continue;
+      expect(scan(lines), `${name} letters, ${rows} rows`).toBe(link);
+      sizes.add(lines.length);
+    }
+  }
+  expect([...sizes].sort()).toEqual([21, 23, 25, 27]);
 });
 
 describe("where colors or drawings are not possible", () => {
@@ -154,7 +185,7 @@ describe("where colors or drawings are not possible", () => {
     ["light", "0;15", "black"],
   ] as const)("NO_COLOR on a %s background keeps the dark parts dark", (_, ground, ink) => {
     terminalEnv({ NO_COLOR: "1", COLORFGBG: ground });
-    const { show, screen } = aTerminal(80, 25);
+    const { show, screen } = aTerminal(80, 26);
     show();
     const { data, size } = encode(LINK, { ecc: "M", border: 2 });
     const rows = screen.written.split("\r\n").slice(1, 24).map((row) => row.slice(2));
@@ -168,23 +199,26 @@ describe("where colors or drawings are not possible", () => {
     const before = screen.written;
     expect(before).toContain(LINK);
     pull(80, 19);
-    pull(80, 25);
+    pull(80, 26);
     pull(80, 30);
     expect(screen.written.slice(before.length)).toBe([`    ${OVER.scan}`, ...drawnBy(LINK, "M").map((row) => `  ${row}`), `    ${WAITING}`, ""].join("\r\n"));
   });
 
   // The words under it take more than one row there, and the cursor stands under them.
   it.each([
-    [80, 24, WAITING, "L"],
-    [80, 23, WAITING, "L"],
-    [80, 22, WAITING, null],
-    [46, 24, "Waiting for your phone. No phone? Press Enter", "L"],
-    [46, 23, "Waiting for your phone. No phone? Press Enter", null],
-  ] as const)("NO_COLOR in a window of %i x %i, with `%s` under it: the whole code (%s) or the link", (columns, rows, waiting, ecc) => {
+    [80, 26, WAITING, "M", true],
+    [80, 24, WAITING, "L", true],
+    [80, 23, WAITING, "L", false],
+    [80, 22, WAITING, null, false],
+    [46, 25, "Waiting for your phone. No phone? Press Enter", "L", true],
+    [46, 24, "Waiting for your phone. No phone? Press Enter", "L", false],
+    [46, 23, "Waiting for your phone. No phone? Press Enter", null, false],
+  ] as const)("NO_COLOR in a window of %i x %i, with `%s` under it: the whole code (%s) or the link, and its words: %s", (columns, rows, waiting, ecc, said) => {
     terminalEnv({ NO_COLOR: "1" });
     const { out, screen } = aTerminal(columns, rows);
     out.code(LINK, waiting, OVER);
     expect(read(screen.window()).code).toEqual(ecc === null ? [] : drawnBy(LINK, ecc));
+    expect(screen.window().includes(`    ${OVER.scan}`)).toBe(said);
     expect(screen.written.includes(LINK)).toBe(ecc === null);
     if (ecc === null) expect(screen.written.replace(/\s+/g, " ")).toContain(`Make this window larger (43 x ${rows + 1}) and a code to scan appears.`);
   });

@@ -8,7 +8,11 @@ import { platformOf } from "../platform/index.ts";
 import { FIRST_AGENT } from "./agents.ts";
 import { listed } from "./background.ts";
 
-export function whatExists({ io, state, made, dryRun }: Ctx): string {
+/** Where nothing is there. */
+export const NOTHING = "Nothing was created or changed.";
+
+/** `cut`: Ctrl-C or another signal, so it says how to go on too. After a `stop` that stands above, as its Fix. */
+export function whatExists({ io, state, made, dryRun }: Ctx, after: "stop" | "cut"): string {
   const { done, folder, cloudflare, bucket, router } = state;
   const { home } = io.sys;
   /** This run is making it or has made it, or an earlier one wrote down that it did. */
@@ -16,14 +20,16 @@ export function whatExists({ io, state, made, dryRun }: Ctx): string {
   const profiles = new Set([state.pathLine, state.startLine].flatMap((line) => (line === undefined ? [] : tilde(home, line.profile))));
 
   const program = is("program", state.binary);
+  const part = is("part", state.adapterVersionsInUse);
   const settings = is("config", done.config);
   const line = is("profile_line", ...profiles);
   const computer = [
     is("folder", folder?.made) && `the new folder ${tilde(home, folder?.path ?? join(home, NEW_FOLDER))}`,
     (program || settings) && `Lunafold's ${listed([...(program ? ["program"] : []), ...(settings ? ["settings"] : [])])} in ~/.lunafold`,
+    part && !program && `${FIRST_AGENT.name}'s part in ~/.lunafold`,
     // Recovery makes a new key and forgets that the old one is stored and that the program was started with it.
     is("token", done.keychain, done.config) && `this computer's key in ${platformOf(io).tokenPlace}`,
-    is("hooks", done.hooks) && `hooks in ${FIRST_AGENT.name}`,
+    is("hooks", done.hooks) && `hooks for ${FIRST_AGENT.name}`,
     is("background", done.launchd, state.adapterVersionsInUse) && "the program in the background",
     line && `a line in ${profiles.size > 0 ? listed(profiles) : "your shell's profile"}`,
   ].filter((it) => it !== false);
@@ -35,13 +41,14 @@ export function whatExists({ io, state, made, dryRun }: Ctx): string {
   ].filter((it) => it !== false);
   const account = state.joined ? [] : inAccount;
 
-  if (dryRun || computer.length + account.length === 0) return "Nothing was created or changed.";
+  if (dryRun || computer.length + account.length === 0) return NOTHING;
   const place = "in your Cloudflare account";
   let all = `${computer.join(", ")}, and ${place} ${listed(account)}`;
   if (account.length === 0) all = listed(computer);
   else if (computer.length === 0) all = `${place} ${listed(account)}`;
   else if (computer.length + account.length === 2) all = `${computer[0]} and ${account[0]} ${place}`;
   // Uninstall leaves the folder, the settings and the key, and takes the hooks out with the program alone.
-  const away = program || line ? ", or `npx lunafold uninstall` to take it off this computer" : "";
-  return `What exists now: ${all}. Run the same command again to go on${away}.`;
+  const away = program || part || line;
+  if (after === "stop") return `What exists now: ${all}.${away ? " To take it off this computer: `npx lunafold uninstall`" : ""}`;
+  return `What exists now: ${all}. Run the same command again to go on${away ? ", or `npx lunafold uninstall` to take it off this computer" : ""}.`;
 }

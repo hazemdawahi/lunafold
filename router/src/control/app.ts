@@ -51,7 +51,7 @@ import { pushRoutes } from "./notify/routes.ts";
 import { ownerProof, yesStatus } from "./owner-yes.ts";
 import { providerFor } from "./provider.ts";
 import { RateLimiter } from "./ratelimit.ts";
-import { authRoutes } from "./routes-auth.ts";
+import { authRoutes, passkeys } from "./routes-auth.ts";
 import { filesRoutes } from "./routes-files.ts";
 import { miscRoutes } from "./routes-misc.ts";
 import { sessionRoutes } from "./routes-sessions.ts";
@@ -671,6 +671,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   status(at: number): DeploymentStatus {
     const settings = this.settings();
     const ownerYes = yesStatus(this, (id) => this.devices.get(id)?.revokedAt === null);
+    const newest = passkeys(this).at(-1);
     const counts = { total: 0, running: 0, awaitingPermission: 0, paused: 0, error: 0 };
     for (const s of this.sessions.sessions()) {
       const d = this.sessions.derive(s, at);
@@ -705,6 +706,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       sessions: counts,
       warnings,
       ...(ownerYes === null ? {} : { ownerYes }),
+      passkeys: { newest: newest === undefined ? null : { name: newest.name, createdAt: newest.createdAt } },
       storage: this.storageStatus(),
     };
   }

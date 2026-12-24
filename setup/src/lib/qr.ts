@@ -1,8 +1,5 @@
 import { renderUnicodeCompact } from "uqr";
 
-/** A QR code drawn with half blocks, with a quiet zone so phone cameras find it on dark terminals too. */
-export const renderQr = (text: string): string => renderUnicodeCompact(text, { ecc: "M", border: 2 });
-
 export interface WindowSize {
   columns: number;
   rows: number;
@@ -15,8 +12,8 @@ export interface FittedCode {
 export type FitCode = (link: string, window: WindowSize) => FittedCode;
 
 /**
- * The code to scan for a window: whole on the screen with one waiting line under it and a margin of two columns. Level M
- * first, which still reads when a part is covered; level L is smaller.
+ * The code to scan for a window, in half blocks with a white edge that a camera needs: whole on the screen with one waiting
+ * line under it and a margin of two columns. Level M first, which still reads when a part is covered; level L is smaller.
  */
 export const fitCode: FitCode = (link, window) => {
   let need: WindowSize = { columns: 0, rows: 0 };

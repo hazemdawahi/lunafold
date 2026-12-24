@@ -412,7 +412,8 @@ lists it, and the grant is not sent again.
   session's conversation and its events (handoff.md §2.1 R4 (2) and (3)), not the space. One that the welcome does not
   list is lost, and its session ends on the device like any lost one.
 - **Device deletion** (CR-24): `DELETE /v1/devices/{id}` applies the expiry actions above to every lease of the device.
-  Its sessions go to another device once the leases' time ran out (§5.6).
+  Its sessions go to another device once the leases' time ran out (§5.6). A recovery with `passkeys: "delete"` (auth.md §6)
+  does it to every lease there is, and leaves nothing that waits: no request, prompt, continuation or mode.
 - **Stopped for good** (D-406): a device that the router will not serve again (stream.md §4.3: close `4001`, `4401` or
   `4403`, the third `4409` in a row, `device.copied`, or the same refusals of the upgrade) loses every lease at once. It
   cancels every turn, also one that an agent began by itself after a resume, interrupts wrapped terminals and ends its

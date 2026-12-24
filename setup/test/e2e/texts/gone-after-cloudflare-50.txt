@@ -1,0 +1,6 @@
+
+  Remove Lunafold from this Mac
+  ✓ Removed Lunafold's program. The rest of
+    ~/.lunafold stays, for a setup that comes
+    later: `npx lunafold uninstall --purge`
+    removes it too.

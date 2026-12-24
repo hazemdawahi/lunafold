@@ -229,6 +229,8 @@ func (e *Env) loadConfig() (contract.LaptopConfig, error) {
 	return cfg, err
 }
 
+var errNoToken = errors.New("no device token")
+
 // api is a router client authenticated with the laptop's Keychain device token.
 func (e *Env) api(ctx context.Context) (*routerapi.Client, contract.LaptopConfig, error) {
 	cfg, err := e.loadConfig()
@@ -236,7 +238,7 @@ func (e *Env) api(ctx context.Context) (*routerapi.Client, contract.LaptopConfig
 		return nil, cfg, err
 	}
 	if _, err := e.Secrets.Get(ctx, contract.KeychainDeviceToken); err != nil {
-		return nil, cfg, fmt.Errorf("no device token in %s: run `lunafold keychain set device-token`", secrets.Where(e.Secrets))
+		return nil, cfg, fmt.Errorf("%w in %s: run `lunafold keychain set device-token`", errNoToken, secrets.Where(e.Secrets))
 	}
 	ua := contract.UserAgent(e.Version, hostOS(), hostArch(), contract.DeviceLaptop)
 	return &routerapi.Client{BaseURL: cfg.RouterURL, UserAgent: ua, HTTP: e.HTTPClient, Token: func(ctx context.Context) (string, error) {

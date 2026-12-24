@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { SETS_UP } from "../../src/constants.ts";
 import type { Ctx } from "../../src/context.ts";
 import { AGENT_PROFILES } from "../../src/contract.ts";
 import { SetupError } from "../../src/errors.ts";
@@ -12,128 +11,12 @@ import { platformOf } from "../../src/platform/index.ts";
 import { keychain, launchAgent, making } from "../../src/steps/laptop.ts";
 import { checkPlatform } from "../../src/steps/preflight.ts";
 import { runUninstall } from "../../src/steps/uninstall.ts";
-import type { Ran } from "../helpers/fake-exec.ts";
+import { BASHRC, BIN, LINK, LinuxPc, OWN_PATH, PATH, PROBE, RESET, UNIT } from "../helpers/linux-pc.ts";
 import { FOLDER, HOME, World } from "../helpers/world.ts";
 
-const BIN = `${HOME}/.lunafold/bin/lunafold`;
-const UNIT = `${HOME}/.config/systemd/user/lunafold.service`;
-const LINK = `${HOME}/.config/systemd/user/default.target.wants/lunafold.service`;
-const BASHRC = `${HOME}/.bashrc`;
-const PROBE = "systemctl --user show-environment";
-const RESET = "systemctl --user reset-failed lunafold.service";
-const OWN_PATH = `${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin`;
-const PATH = `${HOME}/.lunafold/bin:${OWN_PATH}`;
-
-/** What systemd and the program do on a Linux computer, as far as setup can see it. */
-class Computer {
-  w = new World();
-  /** The environments in which the systemd user manager answers. */
-  manager: (env: Ran["opts"]["env"]) => boolean = () => true;
-  active = false;
-  /** Lunafold answers on its socket. */
-  runs = false;
-  /** Five starts within two minutes: systemd starts it no more until `reset-failed`. */
-  limit = false;
-  /** So many times `daemon start` finds the lock of the one that just ended, and starts nothing. */
-  lockHeld = 0;
-  linger = "Linger=no";
-  /** Command → how often it fails before it works. */
-  failures = new Map<string, number>();
-  sys: Partial<SystemInfo> = { platform: "linux", osRelease: "6.8.0-45-generic", arch: "amd64" };
-
-  constructor() {
-    this.w.env.SHELL = "/bin/bash";
-    this.w.env.PATH = `${HOME}/dev/app/node_modules/.bin:${OWN_PATH}`;
-    this.w.fs.writeSync(BIN, "the program", 0o755);
-    this.w.onExec = (r) => this.answer(r);
-  }
-
-  private answer({ cmd, args, opts }: Ran) {
-    const command = [cmd === BIN ? "lunafold" : cmd, ...args].join(" ");
-    const left = this.failures.get(command) ?? 0;
-    if (left > 0) {
-      this.failures.set(command, left - 1);
-      return { code: 1, stderr: `Job for lunafold.service failed.\nstart request repeated too quickly` };
-    }
-    const user = cmd === "systemctl" && !this.manager(opts.env);
-    if (user) return { code: 1, stderr: "Failed to connect to bus: No medium found" };
-    const start = () => {
-      this.active = this.runs = true;
-      return {};
-    };
-    switch (command) {
-      case PROBE:
-      case "systemctl --user daemon-reload":
-        return {};
-      case RESET:
-        this.limit = false;
-        return {};
-      case "systemctl --user is-active lunafold.service":
-        return { code: this.active ? 0 : 3 };
-      case "systemctl --user enable --now lunafold.service":
-        this.w.fs.writeSync(LINK, "");
-        // It ends with 0 all the same (systemd 255).
-        return this.limit ? { stderr: "Job for lunafold.service failed." } : start();
-      case "systemctl --user restart lunafold.service":
-        return start();
-      case "systemctl --user stop lunafold.service":
-        this.active = this.runs = false;
-        return {};
-      case "systemctl --user disable --now lunafold.service":
-        this.w.fs.files.delete(LINK);
-        this.active = this.runs = false;
-        return {};
-      case "lunafold daemon start":
-        if (this.lockHeld > 0) this.lockHeld--;
-        else this.runs = true;
-        return {};
-      case "lunafold daemon stop":
-        this.active = this.runs = false;
-        return {};
-      case "lunafold status --json":
-        return { code: this.runs ? 0 : 1 };
-      case `loginctl show-user 501 --property=Linger`:
-        return { stdout: `${this.linger}\n` };
-      default:
-        throw new Error(`the test knows no ${command}`);
-    }
-  }
-
-  async ctx(args: string[] = []): Promise<Ctx> {
-    const ctx = await this.w.ctx(args);
-    ctx.io = { ...ctx.io, sys: { ...ctx.io.sys, ...this.sys } };
-    return ctx;
-  }
-
-  /** What ran since the last call. */
-  ran(): string[] {
-    return this.w.exec.ran.splice(0).map(({ cmd, args }) => [cmd === BIN ? "lunafold" : cmd, ...args].join(" "));
-  }
-  /** What was said since the last call. */
-  said(): string[] {
-    return this.w.out.splice(0);
-  }
-
-  /** The step of `init` that starts Lunafold in the background. */
-  async background({ binaryChanged = false, args = [] as string[] } = {}): Promise<Ctx> {
-    const ctx = await this.ctx(args);
-    await launchAgent(ctx, { binaryChanged });
-    return ctx;
-  }
-  async uninstall(args: string[] = []): Promise<void> {
-    const ctx = await this.ctx();
-    ctx.opts = { ...ctx.opts, command: "uninstall", purge: args.includes("--purge") };
-    this.w.prompt.on(/^Remove /, true);
-    await runUninstall(ctx);
-  }
-}
-
-let pc: Computer;
+let pc: LinuxPc;
 beforeEach(() => {
-  pc = new Computer();
-  const before = SETS_UP.length;
-  SETS_UP.push("linux");
-  return () => void SETS_UP.splice(before);
+  pc = new LinuxPc();
 });
 
 describe("which computers may be set up", () => {
@@ -148,17 +31,15 @@ describe("which computers may be set up", () => {
     }
   };
 
-  it("a Linux computer not yet: the one constant that holds the systems decides it", async () => {
-    SETS_UP.pop();
-    expect(SETS_UP).toEqual(["darwin"]);
-    const said = "`npx lunafold init` sets up a Mac laptop.";
-    expect(await refuse({ platform: "linux", arch: "amd64" })).toMatchObject({ code: "unsupported_platform", message: said });
-    expect(await refuse({ platform: "win32", arch: "amd64" })).toMatchObject({ code: "unsupported_platform", message: said });
-    expect(await refuse({})).toBeNull();
-    SETS_UP.push("linux");
+  it("a Linux computer on both processors, but no Windows and nothing in it: one line each", async () => {
     expect(await refuse({ platform: "linux", arch: "amd64" })).toBeNull();
     expect(await refuse({ platform: "linux", arch: "arm64" })).toBeNull();
-    expect(await refuse({ platform: "win32", arch: "amd64" })).toMatchObject({ code: "unsupported_platform" });
+    const no = (what: string) => ({ code: "unsupported_platform", message: `Lunafold does not set up ${what}. Use a Mac or a Linux computer.`, why: undefined, hint: undefined });
+    expect(await refuse({ platform: "win32", arch: "amd64" })).toMatchObject(no("Windows"));
+    expect(await refuse({ platform: "freebsd", arch: "amd64" })).toMatchObject(no("this system"));
+    expect(await refuse({ platform: "linux", arch: "amd64", osRelease: "6.6.87.2-microsoft-standard-WSL2" })).toMatchObject(no("Linux inside Windows"));
+    // Uninstall takes away what is there all the same.
+    expect(await refuse({ platform: "linux", arch: "amd64", osRelease: "6.6.87.2-microsoft-standard-WSL2" }, true)).toBeNull();
   });
 
   it("no Mac older than macOS 13, but for the uninstall", async () => {
@@ -217,7 +98,7 @@ describe("what this computer is", () => {
     ctx.session.laptopToken = "lfd_test_not_real";
     await keychain(ctx);
     expect(pc.w.keychain.get("device-token")).toBe("lfd_test_not_real");
-    expect(pc.said()).toEqual(["ok This computer's key is in ~/.lunafold."]);
+    expect([pc.said(), pc.passed()]).toEqual([[], ["This computer's key is in ~/.lunafold."]]);
     expect([...ctx.made ?? []]).toEqual(["token"]);
   });
 });
@@ -272,10 +153,10 @@ describe("a Mac", () => {
     const path = `${HOME}/.lunafold/bin:/opt/homebrew/bin:/usr/bin`;
     const env = { CLAUDE_CONFIG_DIR: "/data/claude" };
     expect(w.fs.text(PLIST)).toBe(buildPlist({ binary: BIN, logsDir: `${HOME}/.lunafold/logs`, home: HOME, path, env }));
-    expect(w.out).toEqual(["ok Lunafold runs in the background, and starts when you log in."]);
+    expect([w.out, w.screen.programs]).toEqual([[], [{ name: "Lunafold", text: "Lunafold runs in the background, and starts when you log in." }]]);
     await agent();
     expect(calls()).toEqual([print]);
-    expect(w.out.at(-1)).toBe("Lunafold runs in the background.");
+    expect(w.screen.programs.at(-1)?.text).toBe("Lunafold runs in the background.");
     await agent(true);
     expect(calls()).toEqual([print, print, bootout, bootstrap]);
   });
@@ -297,7 +178,7 @@ describe("Linux with a systemd user manager", () => {
     expect(pc.w.fs.text(UNIT)).toBe(buildUnit({ path: PATH, env: {} }));
     expect(pc.w.fs.files.get(UNIT)?.mode).toBe(0o644);
     expect(pc.runs).toBe(true);
-    expect(pc.said()).toEqual(["ok Lunafold runs in the background, and starts when you log in."]);
+    expect([pc.said(), pc.passed()]).toEqual([[], ["Lunafold runs in the background, and starts when you log in."]]);
     expect([...(made ?? [])]).toEqual(["background"]);
     expect(pc.w.fs.files.has(BASHRC)).toBe(false);
 
@@ -305,13 +186,13 @@ describe("Linux with a systemd user manager", () => {
     await pc.background();
     expect(pc.ran()).toEqual([PROBE, "systemctl --user is-active lunafold.service"]);
     expect(pc.w.fs.writes).toEqual([]);
-    expect(pc.said()).toEqual(["Lunafold runs in the background."]);
+    expect([pc.said(), pc.passed()]).toEqual([[], ["Lunafold runs in the background."]]);
   });
 
   it("asks within 5 s whether one answers, and a dry run asks it too", async () => {
     await pc.background();
     expect(pc.w.exec.ran[0]).toEqual({ cmd: "systemctl", args: ["--user", "show-environment"], opts: { reads: true, timeoutMs: 5_000 } });
-    pc = new Computer();
+    pc = new LinuxPc();
     await pc.background({ args: ["--dry-run"] });
     expect(pc.ran()).toEqual([PROBE, "systemctl --user is-active lunafold.service", "systemctl --user is-active lunafold.service"]);
     expect(pc.w.fs.writes).toEqual([]);
@@ -386,7 +267,7 @@ describe("Linux with a systemd user manager", () => {
     pc.w.env.XDG_CONFIG_HOME = "/data/config";
     await pc.background();
     expect(pc.w.fs.files.has("/data/config/systemd/user/lunafold.service")).toBe(true);
-    pc = new Computer();
+    pc = new LinuxPc();
     pc.w.env.XDG_CONFIG_HOME = "relative";
     await pc.background();
     expect(pc.w.fs.files.has(UNIT)).toBe(true);
@@ -429,24 +310,18 @@ describe("Linux with a systemd user manager", () => {
     expect(kept).toContain('Environment="CLAUDE_CONFIG_DIR=/data/CLAUDE_CONFIG_DIR"');
   });
 
-  it("says once, to whoever comes over SSH, how it stays when they log out", async () => {
-    pc.w.env.SSH_CONNECTION = "10.0.0.2 50000 10.0.0.9 22";
+  it("says at its end, to whoever comes over SSH, how it stays when they log out", async () => {
+    const ssh = { SSH_CONNECTION: "10.0.0.2 50000 10.0.0.9 22" };
+    Object.assign(pc.w.env, ssh);
     await pc.background();
-    expect(pc.said()).toEqual([
-      "Lunafold stops when you log out of this computer. To keep it running:",
-      "    loginctl enable-linger",
-      "ok Lunafold runs in the background, and starts when you log in.",
-    ]);
+    expect(await pc.lastWords()).toEqual(["Lunafold stops when you log out of this computer. To keep it running: `loginctl enable-linger`"]);
     pc.w.screen.check();
-    await pc.background({ binaryChanged: true });
-    expect(pc.said()).toEqual(["ok Lunafold runs in the background, and starts when you log in."]);
-
     for (const linger of ["Linger=yes", ""]) {
-      pc = new Computer();
-      pc.w.env.SSH_CONNECTION = "10.0.0.2 50000 10.0.0.9 22";
+      pc = new LinuxPc();
+      Object.assign(pc.w.env, ssh);
       pc.linger = linger;
       await pc.background();
-      expect(pc.said()).toEqual(["ok Lunafold runs in the background, and starts when you log in."]);
+      expect(await pc.lastWords()).toEqual([]);
     }
   });
 });
@@ -455,8 +330,7 @@ describe("Linux without a systemd user manager", () => {
   beforeEach(() => {
     pc.manager = () => false;
   });
-  const started = `ok Lunafold runs in the background.`;
-  const newLine = (file: string) => `${file} has one new line: it starts Lunafold when you open a terminal.`;
+  const newLine = (file: string) => `Lunafold starts here when you open a terminal, through its line in ${file}.`;
 
   it("adds one marked line to the profile and starts Lunafold now; a second run changes nothing", async () => {
     pc.w.fs.writeSync(BASHRC, "alias ll='ls -l'\n", 0o600);
@@ -467,7 +341,9 @@ describe("Linux without a systemd user manager", () => {
     expect(pc.w.fs.text(BASHRC)).toBe(`alias ll='ls -l'\n${START_LINE}\n`);
     expect(pc.w.fs.files.get(BASHRC)?.mode).toBe(0o600);
     expect(pc.w.state().startLine).toEqual({ profile: BASHRC, created: false });
-    expect(pc.said()).toEqual([newLine("~/.bashrc"), started]);
+    expect([pc.said(), pc.passed()]).toEqual([[], ["Lunafold runs in the background."]]);
+    expect(await pc.lastWords()).toEqual([newLine("~/.bashrc")]);
+    pc.ran();
     expect([...(made ?? [])]).toEqual(["background"]);
     expect(pc.w.fs.files.has(UNIT)).toBe(false);
     // As a terminal starts it: a clean PATH, and nothing that npx set.
@@ -478,17 +354,17 @@ describe("Linux without a systemd user manager", () => {
     await pc.background();
     expect(pc.ran()).toEqual([PROBE, "lunafold status --json"]);
     expect(pc.w.fs.writes).toEqual([]);
-    expect(pc.said()).toEqual(["Lunafold runs in the background."]);
+    expect(pc.passed()).toEqual(["Lunafold runs in the background."]);
   });
 
   it("zsh reads $ZDOTDIR/.zshrc, and a new file is marked as setup's own", async () => {
     Object.assign(pc.w.env, { SHELL: "/usr/bin/zsh", ZDOTDIR: `${HOME}/.config/zsh` });
     pc.w.fs.mkdirSync(`${HOME}/.config/zsh`);
     await pc.background();
+    expect(await pc.lastWords()).toEqual([newLine("~/.config/zsh/.zshrc")]);
     pc.w.screen.check();
     expect(pc.w.fs.text(`${HOME}/.config/zsh/.zshrc`)).toBe(`${START_LINE}\n`);
     expect(pc.w.state().startLine).toEqual({ profile: `${HOME}/.config/zsh/.zshrc`, created: true });
-    expect(pc.said()).toEqual([newLine("~/.config/zsh/.zshrc"), started]);
   });
 
   it.each([
@@ -500,10 +376,10 @@ describe("Linux without a systemd user manager", () => {
     const before = pc.w.fs.text(BASHRC);
     await pc.background({ args });
     expect(pc.w.fs.text(BASHRC)).toBe(before);
-    expect(pc.said().filter((l) => !l.startsWith("! "))).toEqual([
+    expect(pc.said().filter((l) => !l.startsWith("! "))).toEqual([]);
+    expect(await pc.lastWords(args)).toEqual([
       `To start Lunafold when you open a terminal, add this line to ${file}:`,
       `    ${START_LINE}`,
-      started,
     ]);
     expect(pc.runs).toBe(true);
     expect(pc.w.state().startLine).toBeUndefined();
@@ -513,7 +389,7 @@ describe("Linux without a systemd user manager", () => {
     pc.w.fs.writeSync(BASHRC, `# ${START_LINE}\n`);
     await pc.background();
     expect(pc.w.fs.text(BASHRC)).toBe(`# ${START_LINE}\n`);
-    expect(pc.said()).toEqual([started]);
+    expect(await pc.lastWords()).toEqual([]);
   });
 
   it("tries again while the one that stopped still holds its lock, and gives up after five", async () => {
@@ -522,7 +398,7 @@ describe("Linux without a systemd user manager", () => {
     expect(pc.ran().filter((c) => c === "lunafold daemon start")).toHaveLength(3);
     expect(pc.runs).toBe(true);
 
-    pc = new Computer();
+    pc = new LinuxPc();
     pc.manager = () => false;
     pc.lockHeld = 9;
     await expect(pc.background()).rejects.toMatchObject({
@@ -542,10 +418,7 @@ describe("Linux without a systemd user manager", () => {
     expect(pc.w.fs.text(BASHRC)).toBe("# mine\n");
     expect(pc.w.state().startLine).toBeUndefined();
     expect(pc.w.fs.files.has(UNIT)).toBe(true);
-    expect(pc.said()).toEqual([
-      "ok Removed the start line setup added to ~/.bashrc.",
-      "ok Lunafold runs in the background, and starts when you log in.",
-    ]);
+    expect(pc.said()).toEqual(["ok Removed the start line setup added to ~/.bashrc."]);
   });
 });
 
@@ -676,7 +549,7 @@ describe("the record after an uninstall", () => {
     await pc.uninstall();
     expect(pc.w.state()).toEqual({ version: 1, setupVersion: "1.2.3", done: { keychain: 2, config: 3 } });
 
-    pc = new Computer();
+    pc = new LinuxPc();
     await pc.uninstall();
     expect([...pc.w.fs.files.keys()].filter((f) => f.startsWith(`${HOME}/`))).toEqual([]);
   });

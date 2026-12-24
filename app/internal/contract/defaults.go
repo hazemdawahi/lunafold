@@ -100,6 +100,7 @@ const (
 	PathMaxBytes                 = 1024
 	SegmentMaxBytes              = 255
 	DeviceNameMaxChars           = 32
+	DisplayNameMaxChars          = 64
 	FileLockDefaultTtlS          = 600
 	FileLockMaxTtlS              = 3600
 	EditingLockTtlS              = 120
@@ -291,6 +292,7 @@ const (
 	SetupLookAtOnce           = 16
 	SetupHelpAfterMs          = 8000
 	SetupLinkHoldMs           = 300
+	SetupHelloWaitMs          = 20000
 	SetupWorkersAtOnce        = 8
 	SetupUploadAttempts       = 2
 	SetupProgramStopMs        = 2000
@@ -631,6 +633,7 @@ var Defaults = map[string]any{
 	"pathMaxBytes":                 int64(PathMaxBytes),
 	"segmentMaxBytes":              int64(SegmentMaxBytes),
 	"deviceNameMaxChars":           int64(DeviceNameMaxChars),
+	"displayNameMaxChars":          int64(DisplayNameMaxChars),
 	"fileLockDefaultTtlS":          int64(FileLockDefaultTtlS),
 	"fileLockMaxTtlS":              int64(FileLockMaxTtlS),
 	"editingLockTtlS":              int64(EditingLockTtlS),
@@ -821,6 +824,7 @@ var Defaults = map[string]any{
 	"setupLookAtOnce":           int64(SetupLookAtOnce),
 	"setupHelpAfterMs":          int64(SetupHelpAfterMs),
 	"setupLinkHoldMs":           int64(SetupLinkHoldMs),
+	"setupHelloWaitMs":          int64(SetupHelloWaitMs),
 	"setupWorkersAtOnce":        int64(SetupWorkersAtOnce),
 	"setupUploadAttempts":       int64(SetupUploadAttempts),
 	"setupProgramStopMs":        int64(SetupProgramStopMs),

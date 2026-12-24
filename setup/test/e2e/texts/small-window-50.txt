@@ -1,0 +1,31 @@
+
+  ☾ Lunafold 0.4.0
+
+  ✓ This Mac: macOS 26.1, Apple silicon
+  ✓ Claude Code, signed in
+  ✓ Your folder: ~/dev, 12 projects.
+    Another folder? Press f
+
+  ◔ 1 of 2  Cloudflare
+    Your hub runs in your own account there.
+    Your browser opens now: sign in or sign up,
+    then choose Allow.
+  ✓ Signed in: Sam's Account.
+  ✓ Your hub:
+    https://lunafold-07elsz.you.workers.dev
+
+  ◑ 2 of 2  Your phone
+    Open this link on your phone, then use your
+    face, fingerprint or screen lock:
+    https://code
+    Make this window larger (47 x 24) and a code
+    to scan appears.
+  ✓ Your phone is connected: iPhone, just now.
+    Not you? Run `npx lunafold --recover`
+
+  ○ ◔ ◑ ●  Full moon: setup is done.
+  Added here: a program in the background, hooks
+  for Claude Code and one line in ~/.zprofile.
+  `npx lunafold uninstall` removes them.
+  Next: type `claude` here and ask something.
+  Your phone shows the reply.

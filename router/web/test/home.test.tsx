@@ -3,7 +3,7 @@ import statusYes from "../../../contracts/examples/files-api/DeploymentStatus.ow
 import guardExample from "../../../contracts/examples/state/GuardConfirmation.json";
 import { flushSync } from "react-dom";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { DeploymentStatus, Entry, GuardConfirmation, PendingElicitation, PendingPermission, SessionDetail, SessionRequest, SessionSummary, TrustCard } from "../src/contract.ts";
+import { D, type DeploymentStatus, type Device, type Entry, type GuardConfirmation, type PendingElicitation, type PendingPermission, type SessionDetail, type SessionRequest, type SessionSummary, type TrustCard } from "../src/contract.ts";
 import { setFetch } from "../src/api/http.ts";
 import { completeStepUp, stepUpState } from "../src/auth/stepUp.ts";
 import { serverClock } from "../src/lib/clock.ts";
@@ -19,8 +19,9 @@ import { Leaves } from "../src/ui/home/motion.tsx";
 import { arrange, NeedsPanel, type Shown } from "../src/ui/home/NeedsPanel.tsx";
 import { answersOf, mainAnswer, ownTitle, questionsOf, quickQuestion } from "../src/ui/home/quick.ts";
 import { PROJECTS_SHOWN, steady, treeOf } from "../src/ui/home/tree.ts";
-import { asksWords, awayWords, doneWords, machineNow, mayWords, nowWords, waitingWords, wakeWords } from "../src/ui/home/words.ts";
+import { agentThere, asksWords, awayWords, doneWords, machineNow, mayWords, nowWords, or, waitingWords, wakeWords } from "../src/ui/home/words.ts";
 import { apiError, json } from "./helpers/fakeRouter.ts";
+import { AGENT_PROFILES } from "../../../contracts/ts/src/agent-profiles.ts";
 import { byId, device, LAPTOP, NS, power, SERVER, serverDevice, session, status } from "./helpers/hub.ts";
 import { render } from "./helpers/render.ts";
 import { flush } from "./helpers/timers.ts";
@@ -68,6 +69,11 @@ describe("words", () => {
     expect(done(NOW - 5 * DAY)).toBe("Done 5 d ago");
     expect(done(new Date(2026, 10, 3, 9).getTime())).toBe("Done Nov 3");
     expect(done(new Date(2025, 10, 3, 9).getTime())).toBe("Done Nov 3, 2025");
+  });
+
+  it("know each agent's command, and put names together", () => {
+    for (const p of AGENT_PROFILES) expect(agentThere({ agents: [{ agent: p.kind, ok: true } as never] })).toBe(p.find.commands[0]);
+    expect([or(["a"]), or(["a", "b"]), or(["a", "b", "c"])]).toEqual(["a", "a or b", "a, b or c"]);
   });
 
   it("say what a session does now: it needs you, something is being made there, or what it waits for", () => {
@@ -850,6 +856,55 @@ describe("the screen", () => {
     expect(home([])).toEqual(["home-first", "home-machines"]);
     expect(title()).toBe("No sessions yet.");
     expect([...root!.querySelectorAll('[data-slot="home-first"] button, [data-slot="home-first"] a')].map((b) => b.textContent)).toEqual(["New session"]);
+  });
+
+  it("says what to type on the computer while there is no server: its name, the folder's, and the command of an agent there", () => {
+    const has = (agent: string, patch = {}) => ({ ...device().agents[0]!, agent, ok: false, cliVersion: null, ...patch });
+    const first = (patch: Partial<Device>, folder: string | null = "dev") => {
+      const devices = [device({ name: "MacBook Pro", presence: "online", lastSeenAt: NOW, ...patch })];
+      const spaces = folder === null ? [] : [{ ...status().spaces[0]!, name: folder }];
+      app.set({ status: status({ devices, spaces, machine: power({ provider: "none", state: "not_configured", deviceId: null }) }), sessions: {}, sessionsLoaded: true, lastNeeds: 0, auth: "signed_in" });
+      show(<HomeScreen />);
+      return [root!.querySelector('[data-slot="home-first"] p')!.textContent, root!.querySelector('[data-slot="home-first"] button')?.textContent ?? null, parts().includes("home-machines")];
+    };
+    const typing = (agent: string) => `On MacBook Pro, type ${agent} in dev and ask something. The answer shows here.`;
+    expect(first({ agents: [has("codex", { ok: true })] })).toEqual([typing("codex"), "New session", true]);
+    // One that is signed in comes first. One that is not asks for that by itself, once it is typed.
+    expect(first({ agents: [has("claude", { cliVersion: "2.1.327" }), has("opencode", { ok: true })] })[0]).toBe(typing("opencode"));
+    expect(first({ agents: [has("claude", { cliVersion: "2.1.327" }), has("codex")] })[0]).toBe(typing("claude"));
+    // None is there: nothing could start.
+    expect(first({ agents: [has("claude")] })).toEqual(["On MacBook Pro, install Claude first. Then start it in dev and ask something. The answer shows here.", null, true]);
+    expect(first({ agents: [has("claude"), has("codex")] })[0]).toMatch(/install Claude or Codex first/);
+    expect(first({ agents: [has("codex", { ok: true })] }, null)[0]).toMatch(/type codex in your projects folder and/);
+    // Asleep: typing wakes it, so the step is the same.
+    expect(first({ agents: [has("codex", { ok: true })], presence: "sleeping" })[0]).toBe(typing("codex"));
+  });
+
+  it("says that the computer connects before its program has said hello, never that it is offline, and after a while where to look", async () => {
+    // Only the page's own waits stand still: React draws in turns of the real loop.
+    const real = setTimeout;
+    const turn = () => new Promise((done) => real(done, 20));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const on = (patch: Partial<Device>) => status({ devices: [device({ name: "MacBook Pro", agents: [], ...patch })], machine: power({ provider: "none", state: "not_configured", deviceId: null }) });
+      app.set({ status: on({ presence: "offline", lastSeenAt: null }), sessions: {}, sessionsLoaded: true, lastNeeds: 0, auth: "signed_in" });
+      show(<HomeScreen />);
+      expect(parts()).toEqual(["home-first"]);
+      expect(root!.textContent).toContain("MacBook Pro is connecting. That takes a few seconds.");
+      expect(root!.textContent).not.toMatch(/offline/i);
+      expect(root!.querySelector('[data-slot="home-first"] button')).toBeNull();
+      await turn();
+      vi.advanceTimersByTime(D.setupHelloWaitMs);
+      await turn();
+      expect(root!.querySelector('[data-slot="home-first"] p')!.textContent).toBe("MacBook Pro has not connected yet. The terminal there says what to do.");
+      // It is there, and could not say which agents it has.
+      app.set({ status: on({ presence: "online", lastSeenAt: NOW }) });
+      await turn();
+      expect(root!.querySelector('[data-slot="home-first"] p')!.textContent).toMatch(/^On MacBook Pro, start your agent in .+ and ask something\. The answer shows here\.$/);
+      expect(parts()).toEqual(["home-first", "home-machines"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("has its title and its buttons at once, and rows of the same shape while the sessions are on their way", () => {

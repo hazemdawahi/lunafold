@@ -26,15 +26,17 @@ export interface Bottom {
   /** Its words or its head are others now. */
   changed(live: Live): void;
   end(live: Live): void;
-  /** Prints lines over it. */
+  /** Prints lines over it. While a question or another program has the terminal they wait until its end. */
   above(print: () => void): void;
   /** Writes another program's text. While its line has no end, such as a question's, nothing is drawn behind it. */
   raw(text: string): void;
   /**
-   * Leaves the terminal to something else, with its cursor, until the function is called. `writes`: that leaves the
-   * cursor behind its own text, so a line that comes meanwhile begins under it.
+   * Leaves the terminal to something else, with its cursor, until the function is called. `writes`: a question or a
+   * program, whose text and answer no line of ours may cut.
    */
   leave(writes?: boolean): () => void;
+  /** The end of the run: lines that waited are printed now, and nothing is drawn any more. */
+  close(): void;
   waits(): boolean;
   /** `told` hears when the first wait starts and the last one ends. */
   watch(told: () => void): void;
@@ -58,6 +60,27 @@ export function waitLine(look: Look, words: string, ms: number): string {
   const frames = look.unicode ? FRAMES : ASCII_FRAMES;
   const frame = frames[Math.floor(ms / FRAME_MS) % frames.length] ?? "";
   return `  ${paint(look, "violet", frame)} ${styled(look, timed(line.join("")), (text) => paint(look, "grey", text))}`;
+}
+
+/** `print` for lines that wait while something else has the terminal: they would land in what the person types there. */
+function patient(print: (lines: () => void) => void) {
+  const waiting: (() => void)[] = [];
+  let lent = 0;
+  const release = () => waiting.splice(0).forEach(print);
+  return {
+    print: (lines: () => void): void => {
+      if (lent > 0) waiting.push(lines);
+      else print(lines);
+    },
+    lend: () => void lent++,
+    giveBack: () => {
+      if (--lent === 0) release();
+    },
+    close: () => {
+      lent = Number.NEGATIVE_INFINITY;
+      release();
+    },
+  };
 }
 
 const bottoms = new WeakMap<NodeJS.WriteStream, Bottom>();
@@ -121,10 +144,10 @@ function moving(stream: NodeJS.WriteStream, look: Look): Bottom {
     erase();
     write(SHOW_CURSOR);
   };
-  /** Draws the newest wait, or gives the cursor back when there is none. */
+  /** Draws the newest wait, or gives the cursor back when there is none, or one without words. */
   const draw = () => {
     const live = left === 0 && !behind ? lives.at(-1) : undefined;
-    if (live === undefined) {
+    if (live === undefined || live.words === "") {
       gone = [];
       if (timer === undefined) return;
       clearInterval(timer);
@@ -155,6 +178,15 @@ function moving(stream: NodeJS.WriteStream, look: Look): Bottom {
     draw();
   };
 
+  const lines = patient((print) => {
+    erase();
+    if (behind) write(lineEnd(stream));
+    behind = false;
+    print();
+    gone = [];
+    draw();
+  });
+
   onResize(
     stream,
     () => (pulled = true),
@@ -175,14 +207,7 @@ function moving(stream: NodeJS.WriteStream, look: Look): Bottom {
       redraw();
       told?.();
     },
-    above(print) {
-      erase();
-      if (behind) write(lineEnd(stream));
-      behind = false;
-      print();
-      gone = [];
-      draw();
-    },
+    above: lines.print,
     raw(text) {
       erase();
       write(text);
@@ -192,13 +217,23 @@ function moving(stream: NodeJS.WriteStream, look: Look): Bottom {
     },
     leave(writes = false) {
       left++;
+      if (writes) lines.lend();
       behind ||= writes;
       redraw();
       return () => {
         left--;
         behind = false;
+        if (writes) lines.giveBack();
         redraw();
       };
+    },
+    close() {
+      left++;
+      erase();
+      if (behind) write(lineEnd(stream));
+      behind = false;
+      lines.close();
+      redraw();
     },
     waits: () => lives.length > 0,
     watch: (listener) => void (told = listener),
@@ -210,18 +245,19 @@ function printed(stream: NodeJS.WriteStream, look: Look): Bottom {
   const lives = new Map<Live, { head: string; words: string }>();
   let told = (): void => undefined;
   let behind = false;
-  const above = (lines: () => void) => {
+  const lines = patient((text) => {
     if (behind) stream.write(lineEnd(stream));
     behind = false;
-    lines();
-  };
+    text();
+  });
   const print = (live: Live) => {
     const before = lives.get(live);
     const now = { head: linesTo(stream, live.head()), words: live.words };
     lives.set(live, now);
+    if (now.words === "") return;
     // The words stand under the head, so a new head brings them along.
     const head = now.head === before?.head ? "" : now.head;
-    if (head !== "" || now.words !== before?.words) above(() => void stream.write(head + linesTo(stream, lay(look, now.words))));
+    if (head !== "" || now.words !== before?.words) lines.print(() => void stream.write(head + linesTo(stream, lay(look, now.words))));
   };
   onResize(
     stream,
@@ -238,14 +274,23 @@ function printed(stream: NodeJS.WriteStream, look: Look): Bottom {
       lives.delete(live);
       told();
     },
-    above,
+    above: lines.print,
     raw(text) {
       stream.write(text);
       behind = !text.endsWith("\n");
     },
     leave(writes = false) {
+      if (writes) lines.lend();
       behind ||= writes;
-      return () => void (behind = false);
+      return () => {
+        behind = false;
+        if (writes) lines.giveBack();
+      };
+    },
+    close() {
+      if (behind) stream.write(lineEnd(stream));
+      behind = false;
+      lines.close();
     },
     waits: () => lives.size > 0,
     watch: (listener) => void (told = listener),

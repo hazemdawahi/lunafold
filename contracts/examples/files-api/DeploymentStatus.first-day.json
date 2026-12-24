@@ -1,0 +1,52 @@
+{
+  "deploymentId": "dep_01m1kd33y8hkhye7qrcdejqwks",
+  "routerVersion": "0.2.0",
+  "protocol": 1,
+  "serverTime": 1797431465000,
+  "mode": "laptop",
+  "settings": {
+    "mode": "laptop",
+    "pathMode": "mirror",
+    "sessionRecentDays": 14,
+    "massDeleteMinFiles": 50,
+    "massDeletePercent": 30,
+    "historyRetentionDays": 30,
+    "webdavLockTimeoutDefaultS": 600,
+    "storageBudgetBytes": 107374182400,
+    "awaitingInputMaxS": 3600,
+    "turnMaxDurationS": 14400,
+    "machineDailyRunMaxS": 43200,
+    "apiSpendDailyMaxUsd": 25,
+    "machineSize": "small",
+    "machineRegion": null
+  },
+  "caps": {
+    "plan": "free",
+    "webdavPutMaxBytes": 8388608,
+    "downloadMaxChunkReads": 900,
+    "zipMaxChunkReads": 900,
+    "blobBatchMaxCount": 256,
+    "blobMissingQueryMax": 900,
+    "workerCpuMs": 10
+  },
+  "devices": [],
+  "machine": {
+    "provider": "none",
+    "state": "not_configured",
+    "size": null,
+    "region": null,
+    "deviceId": null,
+    "image": null,
+    "claudeCodeVersion": null,
+    "startedAt": null,
+    "lastError": null,
+    "retry": null,
+    "alwaysOn": false
+  },
+  "spaces": [],
+  "sync": { "namespaces": [] },
+  "guards": [],
+  "sessions": { "total": 0, "running": 0, "awaitingPermission": 0, "paused": 0, "error": 0 },
+  "warnings": [],
+  "passkeys": { "newest": null }
+}

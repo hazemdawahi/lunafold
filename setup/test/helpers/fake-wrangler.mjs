@@ -1,7 +1,9 @@
 // A stand-in for wrangler 4.175.0 as a real process: its words, its exit statuses, and the place where it keeps a login. It
 // talks to nobody. A test copies it into a folder of its own, says in `plan.json` beside it how the calls of each command go
 // ({"login": ["denied", "allow"]}: the first one is refused, the second one works), and reads what was asked of it in
-// `calls.jsonl`. Neither comes from the environment, because setup hands only a short list of variables on.
+// `calls.jsonl`. Neither comes from the environment, because setup hands only a short list of variables on. `hub` in the
+// plan is the address of a test that takes an upload, or new secrets, and runs the hub (test/clean): it answers with the
+// hub's addresses.
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -15,11 +17,14 @@ const { env } = process;
 const text = (path) => (existsSync(path) ? readFileSync(path, "utf8") : "");
 const calls = join(here, "calls.jsonl");
 const before = text(calls).split("\n").filter((line) => line !== "" && JSON.parse(line).args?.[0] === command).length;
-const does = JSON.parse(text(join(here, "plan.json")) || "{}")[command]?.[before] ?? "works";
+const plan = JSON.parse(text(join(here, "plan.json")) || "{}");
+const does = plan[command]?.[before] ?? "works";
 const note = (what) => appendFileSync(calls, `${JSON.stringify(what)}\n`);
 note({ args, env, cwd: process.cwd(), pid: process.pid });
 
 const say = (line) => process.stdout.write(`${line}\n`);
+/** What the test at `plan.hub` answers. */
+const tell = async (what) => (await fetch(plan.hub, { method: "POST", body: JSON.stringify(what) })).json();
 const fail = (message, status = 1) => {
   const home = env.HOME ?? "";
   process.stderr.write(
@@ -109,11 +114,21 @@ const commands = {
     return say("Successfully logged out.");
   },
 
-  deploy() {
+  async deploy() {
     if (login === undefined && env.CLOUDFLARE_API_TOKEN === undefined) return fail("Not logged in.");
     if (does === "refused") return fail("A request to the Cloudflare API (/accounts/a/workers/scripts/lunafold) failed.\n\n  Your upload is too big [code: 10027]\n\n  If you think this is a bug, please open an issue at: https://github.com/cloudflare/workers-sdk/issues/new/choose");
-    writeFileSync(env.WRANGLER_OUTPUT_FILE_PATH, `${JSON.stringify({ type: "deploy", version_id: "v-1", targets: ["https://lunafold.sam.workers.dev"] })}\n`);
+    const after = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
+    const secrets = JSON.parse(text(after("--secrets-file") ?? "") || "{}");
+    const targets = plan.hub === undefined ? ["https://lunafold.sam.workers.dev"] : await tell({ config: after("--config"), secrets });
+    writeFileSync(env.WRANGLER_OUTPUT_FILE_PATH, `${JSON.stringify({ type: "deploy", version_id: "v-1", targets })}\n`);
     return say("Uploaded lunafold");
+  },
+
+  /** `secret bulk --name <hub>`: the new values come in on stdin, null for one that goes. */
+  async secret() {
+    if (login === undefined && env.CLOUDFLARE_API_TOKEN === undefined) return fail("Not logged in.");
+    await tell({ name: args[args.indexOf("--name") + 1], secrets: JSON.parse(readFileSync(0, "utf8")) });
+    return say("Finished processing secrets file");
   },
 };
 

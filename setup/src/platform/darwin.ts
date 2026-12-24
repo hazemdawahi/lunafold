@@ -29,6 +29,10 @@ export const darwin: Platform = {
 
   display: () => true,
   open: async (exec, link) => (await exec.run("/usr/bin/open", [link])).code === 0,
+  // `open` takes a link only as an argument. A string of JSON is one of AppleScript too.
+  openSecret: async ({ exec }, link) => (await exec.run("/usr/bin/osascript", ["-"], { stdin: `open location ${JSON.stringify(link)}\n` })).code === 0,
+
+  startsIt: (_, paths) => paths.plist,
 
   async service({ io, paths }) {
     const running = () => io.launchd.isLoaded(LAUNCHD_LABEL);
@@ -42,7 +46,7 @@ export const darwin: Platform = {
           env: agentDirs(io.sys.env),
         });
         await io.fs.mkdir(paths.logsDir, 0o700);
-        await io.fs.mkdir(dirname(paths.plist), 0o755);
+        await io.fs.mkdir(dirname(paths.plist));
         if ((await io.fs.readText(paths.plist)) === plist) return false;
         await io.fs.writeFileAtomic(paths.plist, plist, 0o644);
         return true;
@@ -64,8 +68,12 @@ export const darwin: Platform = {
     };
   },
 
+  async lastWords() {
+    // launchd keeps it running.
+  },
+
   keyStays: () => [
-    "Setup does not touch the Keychain. To delete this Mac's device token:",
+    "This Mac's key stays in the Keychain. To delete it:",
     `  security delete-generic-password -s ${KEYCHAIN.service} -a ${KEYCHAIN.deviceTokenAccount}`,
   ],
 

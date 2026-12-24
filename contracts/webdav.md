@@ -252,7 +252,7 @@ Body present → `415`. URL mapped → `405`. Parent missing → `409`. Else com
 | Android SAF provider | Owlfiles (documented with Word and Acrobat), DAVx⁵ |
 | In-app WebDAV clients | Documents (Readdle), Solid Explorer: browse and edit inside the app only (PLAN's examples; they do not let other apps save back) |
 
-- **Phones** (setup step 7, web page "Connect a file app"): URL `https://<host>/dav/`, username `lunafold`, the app
+- **Phones** (web page "Connect a file app"): URL `https://<host>/dav/`, username `lunafold`, the app
   password (shown once). iOS: install Owlfiles or WebDAV Manager (or FE File Explorer), add a WebDAV server with these
   values, enable its Files integration. Android: Owlfiles (or DAVx⁵ → WebDAV mount). The iPhone Files app's own
   "Connect to Server" is SMB only.

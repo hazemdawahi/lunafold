@@ -37,6 +37,11 @@ const before = (ctx: Ctx, path: string, more: Partial<NonNullable<Ctx["state"]["
   void (ctx.state.folder = { path: at(path), name: "dev", caseInsensitive: true, ...more });
 const hubIsThere = (ctx: Ctx) =>
   void (ctx.state.bootstrap = { deploymentId: "dep_1", laptopDeviceId: "dev_1", machineDeviceId: null, spaceId: "spc_1", spaceName: "dev", at: 1 });
+/** From then on the program can have sent files of it. */
+const phoneIsThere = (ctx: Ctx) => {
+  hubIsThere(ctx);
+  ctx.state.done.passkey = 1;
+};
 /** What the stop says, a line each. They fit the screen. */
 async function stopOf(work: Promise<unknown>): Promise<string[]> {
   const { message, why, hint } = (await work.then(
@@ -51,34 +56,34 @@ async function stopOf(work: Promise<unknown>): Promise<string[]> {
 
 describe("the folder that is linked, and its line", () => {
   it.each<[string, string, FirstLook, string]>([
-    ["you are in it", "~/dev", answer([found("~/dev", "here", 2, "~/dev/app"), NEW]), "Linked ~/dev, 2 projects."],
-    ["around the repository you are in", "~/dev/app", answer([DEV, APP, NEW]), "Linked ~/dev, 2 projects, this one too."],
-    ["the same from a folder in it", "~/dev/app/src/lib", answer([DEV, APP, NEW]), "Linked ~/dev, 2 projects, this one too."],
-    ["the repository, nothing else was used", "~/dev/app", answer([APP, NEW]), "Linked ~/dev/app, the project you are in."],
-    ["two levels up", "~/clients/a/app", answer([found("~/clients", "around", 3), NEW]), "Linked ~/clients, 3 projects, this one too."],
-    ["the deepest of equal ones", "~/clients/a/app", answer([found("~/clients/a", "around", 2), NEW]), "Linked ~/clients/a, 2 projects, this one too."],
-    ["a worktree beside its repository", "~/dev/app-fix", answer([found("~/dev", "around", 1, "~/dev/app"), NEW]), "Linked ~/dev, with the project you are in."],
-    ["a worktree of a repository outside home", "~/fix", answer([found("~/fix", "repository", 1, "~/fix"), NEW]), "Linked ~/fix, the project you are in."],
-    ["a clone in a repository", "~/dev/app/tools/x", answer([found("~/dev/app", "around", 2), NEW]), "Linked ~/dev/app, 2 projects, this one too."],
-    ["a repository outside home", "/srv/app", answer([found("/srv/app", "repository", 1), NEW]), "Linked /srv/app, the project you are in."],
-    ["in Documents", "~/Documents/app", answer([found("~/Documents/app", "repository", 1), NEW]), "Linked ~/Documents/app, the project you are in."],
-    ["around it in Documents", "~/Documents/code/app", answer([found("~/Documents/code", "around", 2), NEW]), "Linked ~/Documents/code, 2 projects, this one too."],
-    ["no project in it", "~/notes", answer([found("~/notes", "here"), NEW]), "Linked ~/notes."],
-    ["at home, where you work most", "~", answer([MOST, NEW], refused("home", "~")), "Linked ~/dev, 2 projects. You work there most."],
-    ["at home, one project was used", "~", answer([found("~/dev/app", "most_used", 1, "~/dev/app"), NEW], refused("home", "~")), "Linked ~/dev/app, the project you used last."],
-    ["at home, one that is no repository", "~", answer([found("~/plans", "most_used", 0, "~/plans"), NEW], refused("home", "~")), "Linked ~/plans, the project you used last."],
-    ["at home, a used folder with one project in it", "~", answer([found("~/dev", "most_used", 1, "~/dev/app"), NEW], refused("home", "~")), "Linked ~/dev, 1 project. You work there most."],
-    ["at home, a project with more of them in it", "~", answer([found("~/dev", "most_used", 12, "~/dev"), NEW], refused("home", "~")), "Linked ~/dev, 12 projects. You work there most."],
-    ["at home, found by its name", "~", answer([found("~/code", "usual_name", 5), NEW], refused("home", "~")), "Linked ~/code, 5 projects. Most of yours are there."],
-    ["at home, nothing", "~", answer([NEW], refused("home", "~")), "Linked ~/my-workspace, a new folder. Put your projects in it."],
+    ["you are in it", "~/dev", answer([found("~/dev", "here", 2, "~/dev/app"), NEW]), "Your folder: ~/dev, 2 projects."],
+    ["around the repository you are in", "~/dev/app", answer([DEV, APP, NEW]), "Your folder: ~/dev, 2 projects, this one too."],
+    ["the same from a folder in it", "~/dev/app/src/lib", answer([DEV, APP, NEW]), "Your folder: ~/dev, 2 projects, this one too."],
+    ["the repository, nothing else was used", "~/dev/app", answer([APP, NEW]), "Your folder: ~/dev/app, the project you are in."],
+    ["two levels up", "~/clients/a/app", answer([found("~/clients", "around", 3), NEW]), "Your folder: ~/clients, 3 projects, this one too."],
+    ["the deepest of equal ones", "~/clients/a/app", answer([found("~/clients/a", "around", 2), NEW]), "Your folder: ~/clients/a, 2 projects, this one too."],
+    ["a worktree beside its repository", "~/dev/app-fix", answer([found("~/dev", "around", 1, "~/dev/app"), NEW]), "Your folder: ~/dev, with the project you are in."],
+    ["a worktree of a repository outside home", "~/fix", answer([found("~/fix", "repository", 1, "~/fix"), NEW]), "Your folder: ~/fix, the project you are in."],
+    ["a clone in a repository", "~/dev/app/tools/x", answer([found("~/dev/app", "around", 2), NEW]), "Your folder: ~/dev/app, 2 projects, this one too."],
+    ["a repository outside home", "/srv/app", answer([found("/srv/app", "repository", 1), NEW]), "Your folder: /srv/app, the project you are in."],
+    ["in Documents", "~/Documents/app", answer([found("~/Documents/app", "repository", 1), NEW]), "Your folder: ~/Documents/app, the project you are in."],
+    ["around it in Documents", "~/Documents/code/app", answer([found("~/Documents/code", "around", 2), NEW]), "Your folder: ~/Documents/code, 2 projects, this one too."],
+    ["no project in it", "~/notes", answer([found("~/notes", "here"), NEW]), "Your folder: ~/notes."],
+    ["at home, where you work most", "~", answer([MOST, NEW], refused("home", "~")), "Your folder: ~/dev, 2 projects. You work there most."],
+    ["at home, one project was used", "~", answer([found("~/dev/app", "most_used", 1, "~/dev/app"), NEW], refused("home", "~")), "Your folder: ~/dev/app, the project you used last."],
+    ["at home, one that is no repository", "~", answer([found("~/plans", "most_used", 0, "~/plans"), NEW], refused("home", "~")), "Your folder: ~/plans, the project you used last."],
+    ["at home, a used folder with one project in it", "~", answer([found("~/dev", "most_used", 1, "~/dev/app"), NEW], refused("home", "~")), "Your folder: ~/dev, 1 project. You work there most."],
+    ["at home, a project with more of them in it", "~", answer([found("~/dev", "most_used", 12, "~/dev"), NEW], refused("home", "~")), "Your folder: ~/dev, 12 projects. You work there most."],
+    ["at home, found by its name", "~", answer([found("~/code", "usual_name", 5), NEW], refused("home", "~")), "Your folder: ~/code, 5 projects."],
+    ["at home, nothing", "~", answer([NEW], refused("home", "~")), "Your folder: ~/my-workspace, a new folder. Put your projects in it."],
     ...(["home", "agent_settings", "hidden", "library", "whole", "temporary", "disk", "not_yours"] as const).map(
-      (why): [string, string, FirstLook, string] => [`in one that may not be linked: ${why}`, "/x", answer([MOST, NEW], refused(why, "/x")), "Linked ~/dev, 2 projects. You work there most."],
+      (why): [string, string, FirstLook, string] => [`in one that may not be linked: ${why}`, "/x", answer([MOST, NEW], refused(why, "/x")), "Your folder: ~/dev, 2 projects. You work there most."],
     ),
     // The time was over: what was counted by then is not said.
-    ["you are in it, not all was seen", "~/dev", answer([found("~/dev", "here", 2), NEW], { complete: false }), "Linked ~/dev."],
-    ["around, not all was seen", "~/dev/app", answer([DEV, APP, NEW], { complete: false }), "Linked ~/dev, with the project you are in."],
-    ["where you work most, not all was seen", "~", answer([MOST, NEW], { complete: false }), "Linked ~/dev. You work there most."],
-    ["by its name, not all was seen", "~", answer([found("~/code", "usual_name", 5), NEW], { complete: false }), "Linked ~/code. Most of yours are there."],
+    ["you are in it, not all was seen", "~/dev", answer([found("~/dev", "here", 2), NEW], { complete: false }), "Your folder: ~/dev."],
+    ["around, not all was seen", "~/dev/app", answer([DEV, APP, NEW], { complete: false }), "Your folder: ~/dev, with the project you are in."],
+    ["where you work most, not all was seen", "~", answer([MOST, NEW], { complete: false }), "Your folder: ~/dev. You work there most."],
+    ["by its name, not all was seen", "~", answer([found("~/code", "usual_name", 5), NEW], { complete: false }), "Your folder: ~/code."],
   ])("%s", async (_, cwd, look, line) => {
     const { w, ctx } = await run(cwd);
     w.firstLook = look;
@@ -94,7 +99,7 @@ describe("the folder that is linked, and its line", () => {
     const { w, ctx } = await run("~");
     w.fs.mkdirSync(at("~/my-workspace"));
     expect(await chooseFolder(ctx, answer([NEW]))).toMatchObject({ path: at("~/my-workspace"), why: "new" });
-    expect(w.out).toEqual([`ok Linked ~/my-workspace. Put your projects in it.${F}`]);
+    expect(w.out).toEqual([`ok Your folder: ~/my-workspace. Put your projects in it.${F}`]);
     w.screen.check();
   });
 
@@ -104,7 +109,7 @@ describe("the folder that is linked, and its line", () => {
     await chooseFolder(ctx, answer([found("~/dev", "here", 2)]));
     const dry = await run("~/dev", ["--dry-run"]);
     await chooseFolder(dry.ctx, answer([found("~/dev", "here", 2)]));
-    expect([w.out, dry.w.out]).toEqual([["ok Linked ~/dev, 2 projects."], ["ok Linked ~/dev, 2 projects."]]);
+    expect([w.out, dry.w.out]).toEqual([["ok Your folder: ~/dev, 2 projects."], ["ok Your folder: ~/dev, 2 projects."]]);
   });
 });
 
@@ -113,9 +118,9 @@ describe("a folder in iCloud Drive", () => {
   const here = found("~/Documents/app", "repository", 1, "~/Documents/app");
 
   it.each<[string, FirstLook, string, string]>([
-    ["the next one", answer([here, found("~/dev", "most_used", 12, "~/dev/app"), NEW]), "~/dev", `Linked ~/dev, 12 projects. ${CLOUD}`],
-    ["the next one that is not there", answer([here, found("~/Documents/site", "most_used", 1), found("~/code", "usual_name", 5), NEW]), "~/code", `Linked ~/code, 5 projects. ${CLOUD}`],
-    ["a new one, when there is no other", answer([here, NEW]), "~/my-workspace", `Linked ~/my-workspace, a new folder. ${CLOUD}`],
+    ["the next one", answer([here, found("~/dev", "most_used", 12, "~/dev/app"), NEW]), "~/dev", `Your folder: ~/dev, 12 projects. ${CLOUD}`],
+    ["the next one that is not there", answer([here, found("~/Documents/site", "most_used", 1), found("~/code", "usual_name", 5), NEW]), "~/code", `Your folder: ~/code, 5 projects. ${CLOUD}`],
+    ["a new one, when there is no other", answer([here, NEW]), "~/my-workspace", `Your folder: ~/my-workspace, a new folder. ${CLOUD}`],
   ])("is not taken by itself: %s", async (_, look, path, line) => {
     const { w, ctx } = await run("~/Documents/app");
     w.icloud = [at("~/Documents")];
@@ -138,7 +143,7 @@ describe("a folder in iCloud Drive", () => {
     w.firstLook = answer([found("~/Documents/app", "named", 1)]);
     expect((await chooseFolder(ctx, await firstLook(ctx))).path).toBe(at("~/Documents/app"));
     expect(w.out).toEqual([
-      `ok Linked ~/Documents/app, 1 project.${F}`,
+      `ok Your folder: ~/Documents/app, 1 project.${F}`,
       "~/Documents/app is in iCloud Drive too. To save space, iCloud can take its files off this Mac until you open them.",
     ]);
     w.screen.check();
@@ -169,7 +174,7 @@ describe("--folder", () => {
     const folder = await chooseFolder(ctx, await firstLook(ctx));
     expect(w.looks).toEqual([`--cwd ${at(cwd)} --folder ${at(path)}`]);
     expect(folder).toEqual({ path: at(path), why: "named", lastProject: null, smaller: null });
-    expect(w.out).toEqual([`ok Linked ${path}, 2 projects.${F}`]);
+    expect(w.out).toEqual([`ok Your folder: ${path}, 2 projects.${F}`]);
     expect(w.prompt.asked).toEqual([]);
   });
 });
@@ -207,7 +212,7 @@ describe("a folder that may not be linked", () => {
     ctx.io.look.first = async (_, { folder }) => (folder === at("~/play") ? answer([found("~/play", "named", 3)]) : answer([], refused(why, path)));
     expect(await otherFolder(ctx, now)).toMatchObject({ path: at("~/play"), why: "named" });
     expect(w.prompt.asked).toEqual(["Folder (Enter keeps ~/dev)", "Folder (Enter keeps ~/dev)"]);
-    expect(w.out).toEqual([`x ${says[0]}`, ...says.slice(1), `ok Linked ~/play, 3 projects.${F}`]);
+    expect(w.out).toEqual([`x ${says[0]}`, ...says.slice(1), `ok Your folder: ~/play, 3 projects.${F}`]);
     w.screen.check();
   });
 });
@@ -219,7 +224,7 @@ describe("f", () => {
     const { w, ctx } = await run("~/dev");
     w.prompt.on(/^Folder \(Enter keeps ~\/dev\)$/, typed);
     expect(await otherFolder(ctx, now)).toBe(now);
-    expect([w.out, w.looks, w.prompt.asked.length]).toEqual([["ok Linked ~/dev, as before."], [], 1]);
+    expect([w.out, w.looks, w.prompt.asked.length]).toEqual([["ok Your folder: ~/dev, as before."], [], 1]);
     w.screen.check();
   });
 
@@ -237,7 +242,7 @@ describe("f", () => {
     w.firstLook = answer([found(path, "named", 2)]);
     expect(await otherFolder(ctx, now)).toMatchObject({ path: at(path), why: "named" });
     expect(w.looks).toEqual([`--cwd ${at("~/dev")} --folder ${at(path)}`]);
-    expect(w.out).toEqual([`ok Linked ${path}, 2 projects.${F}`]);
+    expect(w.out).toEqual([`ok Your folder: ${path}, 2 projects.${F}`]);
   });
 
   it("asks twice at most: then the folder stays", async () => {
@@ -246,20 +251,20 @@ describe("f", () => {
     w.firstLook = answer([], refused("missing", "~/apq"));
     expect(await otherFolder(ctx, now)).toBe(now);
     expect(w.prompt.asked).toHaveLength(2);
-    expect(w.out).toEqual(["x There is no folder ~/apq.", "x There is no folder ~/apq.", "ok Linked ~/dev, as before."]);
+    expect(w.out).toEqual(["x There is no folder ~/apq.", "x There is no folder ~/apq.", "ok Your folder: ~/dev, as before."]);
   });
 });
 
 describe("the folder of a run before", () => {
-  it("stays when its hub is there, and no other one can be named with f", async () => {
+  it("stays when somebody has a passkey of its hub, and no other one can be named with f", async () => {
     const { w, ctx } = await run("~/play");
     before(ctx, "~/dev");
-    hubIsThere(ctx);
+    phoneIsThere(ctx);
     ctx.state.done.config = 1;
     w.firstLook = answer([found("~/dev", "named", 12)]);
     expect(await chooseFolder(ctx, await firstLook(ctx))).toMatchObject({ path: at("~/dev"), why: "named" });
     expect(w.looks).toEqual([`--cwd ${at("~/play")} --folder ${at("~/dev")}`]);
-    expect(w.out).toEqual(["ok Linked ~/dev, 12 projects."]);
+    expect(w.out).toEqual(["ok Your folder: ~/dev, 12 projects."]);
     w.screen.check();
   });
 
@@ -269,34 +274,37 @@ describe("the folder of a run before", () => {
   ])("stays also when %s", async (_, look) => {
     const { w, ctx } = await run("~/play");
     before(ctx, "~/dev");
-    hubIsThere(ctx);
+    phoneIsThere(ctx);
     ctx.state.done.config = 1;
     if (look !== null) await w.fs.remove(at("~/dev"));
     expect(await chooseFolder(ctx, look)).toMatchObject({ path: at("~/dev"), why: "named" });
-    expect(w.out).toEqual(["ok Linked ~/dev."]);
+    expect(w.out).toEqual(["ok Your folder: ~/dev."]);
   });
 
-  it("is still to be made when the run stopped between the hub and the settings", async () => {
+  it("is still to be made when the run stopped before the settings", async () => {
     const { w, ctx } = await run("~/play");
     before(ctx, "~/my-workspace");
-    hubIsThere(ctx);
+    phoneIsThere(ctx);
     const folder = await chooseFolder(ctx, answer([], refused("missing", "~/my-workspace")));
     expect(folder).toMatchObject({ path: at("~/my-workspace"), why: "new" });
-    expect(w.out).toEqual(["ok Linked ~/my-workspace, a new folder. Put your projects in it."]);
+    expect(w.out).toEqual(["ok Your folder: ~/my-workspace, a new folder. Put your projects in it."]);
     await makeFolder(ctx, folder);
     expect((await w.fs.stat(at("~/my-workspace")))?.isDirectory).toBe(true);
   });
 
-  it("does not change for another --folder once its hub is there", async () => {
+  it("does not change for another --folder once somebody has a passkey of its hub", async () => {
     const { w, ctx } = await run("~", ["--folder", "~/play"]);
     before(ctx, "~/dev");
-    hubIsThere(ctx);
-    expect(await stopOf(chooseFolder(ctx, null))).toEqual(["This computer's workspace is ~/dev, and it stays there.", "Fix: leave `--folder` out."]);
+    phoneIsThere(ctx);
+    expect(await stopOf(chooseFolder(ctx, null))).toEqual([
+      "This computer's workspace is ~/dev, and it stays there.",
+      "Fix: leave `--folder` out.\nAnother folder gets a hub of its own: `npx lunafold uninstall`, then `npx lunafold init --new --folder ~/play`",
+    ]);
     const same = await run("~", ["--folder", "~/dev"]);
     before(same.ctx, "~/dev");
-    hubIsThere(same.ctx);
+    phoneIsThere(same.ctx);
     expect((await chooseFolder(same.ctx, null)).path).toBe(at("~/dev"));
-    expect([w.out, same.w.out]).toEqual([[], ["ok Linked ~/dev."]]);
+    expect([w.out, same.w.out]).toEqual([[], ["ok Your folder: ~/dev."]]);
   });
 
   it("is taken again, wherever the person is now, when that run stopped before the hub", async () => {
@@ -306,7 +314,7 @@ describe("the folder of a run before", () => {
     const folder = await chooseFolder(ctx, await firstLook(ctx));
     // Setup had found it, so its size still counts.
     expect(folder).toMatchObject({ path: at("~/dev"), why: "here", smaller: { path: at("~/dev/app") } });
-    expect(w.out).toEqual([`ok Linked ~/dev, 12 projects.${F}`]);
+    expect(w.out).toEqual([`ok Your folder: ~/dev, 12 projects.${F}`]);
   });
 
   it("stays the person's own when he had named it", async () => {
@@ -327,7 +335,7 @@ describe("the folder of a run before", () => {
     };
     expect((await chooseFolder(ctx, await firstLook(ctx))).path).toBe(at("~/play"));
     expect(w.looks).toEqual([at("~/apq"), "-"]);
-    expect(w.out).toEqual([`ok Linked ~/play.${F}`]);
+    expect(w.out).toEqual([`ok Your folder: ~/play.${F}`]);
   });
 
   it("gives way to --folder before the hub is there", async () => {
@@ -340,10 +348,10 @@ describe("the folder of a run before", () => {
 
 describe("without an answer of the first look", () => {
   it.each<[string, string, string]>([
-    ["the folder you are in", "~/dev", "Linked ~/dev."],
-    ["a folder in Documents", "~/Documents/app", "Linked ~/Documents/app."],
+    ["the folder you are in", "~/dev", "Your folder: ~/dev."],
+    ["a folder in Documents", "~/Documents/app", "Your folder: ~/Documents/app."],
     ...["~", "/", "/Users", "/srv/app", "~/.ssh", "~/.config/nvim", "~/.lunafold", "~/Library/Mail", "~/Documents", "~/Desktop", "~/Downloads", "~/apq"].map(
-      (cwd): [string, string, string] => ["not one that must never be linked", cwd, "Linked ~/my-workspace, a new folder. Put your projects in it."],
+      (cwd): [string, string, string] => ["not one that must never be linked", cwd, "Your folder: ~/my-workspace, a new folder. Put your projects in it."],
     ),
   ])("%s: %s", async (_, cwd, line) => {
     const { w, ctx } = await run(cwd);
@@ -358,14 +366,14 @@ describe("without an answer of the first look", () => {
       const { w, ctx } = await run(cwd);
       ctx.io.sys = { ...ctx.io.sys, env: { ...ctx.io.sys.env, [variable]: at("~/work/settings") } };
       await chooseFolder(ctx, null);
-      expect(w.out[0]).toContain("Linked ~/my-workspace");
+      expect(w.out[0]).toContain("Your folder: ~/my-workspace");
     }
   });
 
   it("a folder that was named is linked when setup sees nothing against it", async () => {
     const good = await run("~", ["--folder", "~/dev"]);
     expect(await chooseFolder(good.ctx, null)).toMatchObject({ path: at("~/dev"), why: "named" });
-    expect(good.w.out).toEqual([`ok Linked ~/dev.${F}`]);
+    expect(good.w.out).toEqual([`ok Your folder: ~/dev.${F}`]);
     const bad = await run("~", ["--folder", "~/apq"]);
     expect(await stopOf(chooseFolder(bad.ctx, null))).toEqual(["There is no folder ~/apq.", NAME_IT]);
     const above = await run("~", ["--folder", "/Users"]);
@@ -382,13 +390,13 @@ describe("the size of the folder", () => {
   const HERE = found("~/dev", "here", 12, "~/dev/app");
   const ALL = found("~/dev", "around", 12, "~/dev/site");
 
-  it.each<[string, FirstLook, Record<string, FolderSize>, string, string[]]>([
+  it.each<[string, FirstLook, Record<string, FolderSize | null>, string, string[]]>([
     ["it fits", answer([HERE]), { "~/dev": small }, "~/dev", []],
-    ["too big: the project used last", answer([HERE]), { "~/dev": big, "~/dev/app": small }, "~/dev/app", [`! ~/dev is over 7 GB. Setup links ~/dev/app instead, the project you used last.${F}`]],
-    ["too big, around the project you are in", answer([ALL, APP]), { "~/dev": big, "~/dev/app": small }, "~/dev/app", [`! ~/dev is over 7 GB. Setup links ~/dev/app instead, the project you are in.${F}`]],
+    ["too big: the project used last", answer([HERE]), { "~/dev": big, "~/dev/app": small }, "~/dev/app", [`! ~/dev is over 7 GB. Setup takes ~/dev/app instead, the project you used last.${F}`]],
+    ["too big, around the project you are in", answer([ALL, APP]), { "~/dev": big, "~/dev/app": small }, "~/dev/app", [`! ~/dev is over 7 GB. Setup takes ~/dev/app instead, the project you are in.${F}`]],
     // A worktree beside its repository: git needs both, so there is no folder for it alone.
-    ["too big, and the one you are in cannot stand alone", answer([ALL]), { "~/dev": big, "~/dev/site": small }, "~/dev/site", [`! ~/dev is over 7 GB. Setup links ~/dev/site instead, the project you used last.${F}`]],
-    ["its size does not come", answer([HERE]), { "~/dev/app": small }, "~/dev/app", [`! ~/dev is very big. Setup links ~/dev/app instead, the project you used last.${F}`]],
+    ["too big, and the one you are in cannot stand alone", answer([ALL]), { "~/dev": big, "~/dev/site": small }, "~/dev/site", [`! ~/dev is over 7 GB. Setup takes ~/dev/site instead, the project you used last.${F}`]],
+    ["its size does not come", answer([HERE]), { "~/dev": null, "~/dev/app": small }, "~/dev/app", [`! ~/dev is very big. Setup takes ~/dev/app instead, the project you used last.${F}`]],
     ["a new one has none", answer([NEW]), {}, "~/my-workspace", []],
   ])("%s", async (_, look, sizes, path, lines) => {
     const { w, ctx } = await run("~/dev");
@@ -400,7 +408,7 @@ describe("the size of the folder", () => {
     expect(w.out).toEqual([]);
     expect(settle(ctx, folder, weighed).path).toBe(at(path));
     expect(w.out).toEqual(lines);
-    expect(w.looks).toEqual([...new Set([...Object.keys(sizes), ...(lines.length > 0 ? ["~/dev"] : [])])].sort().map((dir) => `--size ${at(dir)} --max-bytes 7000000000`));
+    expect(w.looks).toEqual(Object.keys(sizes).sort().map((dir) => `--size ${at(dir)} --max-bytes 7000000000`));
     w.screen.check();
   });
 
@@ -416,12 +424,12 @@ describe("the size of the folder", () => {
     expect(await stopOf((async () => settle(ctx, folder, weighed))())).toEqual(["~/my-workspace is over 7 GB.", `Why: ${BILLS}`, NAME_IT]);
   });
 
-  it.each<[string, FirstLook, Record<string, FolderSize>, string]>([
+  it.each<[string, FirstLook, Record<string, FolderSize | null>, string]>([
     ["both are too big", answer([HERE]), { "~/dev": big, "~/dev/app": big }, "~/dev is over 7 GB, and ~/dev/app is too."],
-    ["one is, of the other nothing is known", answer([HERE]), { "~/dev": big }, "~/dev is over 7 GB, and ~/dev/app is very big."],
+    ["one is, of the other nothing is known", answer([HERE]), { "~/dev": big, "~/dev/app": null }, "~/dev is over 7 GB, and ~/dev/app is very big."],
     ["no project was used there", answer([found("~/code", "usual_name", 5)]), { "~/code": big }, "~/code is over 7 GB."],
     ["it is the project itself", answer([APP]), { "~/dev/app": big }, "~/dev/app is over 7 GB."],
-    ["no size, and no project was used there", answer([found("~/code", "usual_name", 5)]), {}, "~/code is very big."],
+    ["no size, and no project was used there", answer([found("~/code", "usual_name", 5)]), { "~/code": null }, "~/code is very big."],
   ])("a stop when %s", async (_, look, sizes, what) => {
     const { w, ctx } = await run("~/dev");
     for (const [dir, size] of Object.entries(sizes)) w.folderSizes.set(at(dir), size);
@@ -436,9 +444,8 @@ describe("the size of the folder", () => {
     const look = answer([found("~/dev", "named", 12, "~/dev/app")]);
     const folder = await chooseFolder(ctx, look);
     w.out.length = 0;
-    for (const size of [big, small, undefined]) {
-      if (size === undefined) w.folderSizes.clear();
-      else w.folderSizes.set(at("~/dev"), size);
+    for (const size of [big, small, null]) {
+      w.folderSizes.set(at("~/dev"), size);
       expect(settle(ctx, folder, await weigh(ctx, folder))).toBe(folder);
     }
     expect(w.out).toEqual([`~/dev is over 7 GB. ${BILLS}`]);

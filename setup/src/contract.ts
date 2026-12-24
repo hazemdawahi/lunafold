@@ -13,8 +13,6 @@ export type {
   Arch,
   BootstrapRequest,
   BootstrapResponse,
-  CreateAppPasswordRequest,
-  CreateAppPasswordResponse,
   CreateDeviceRequest,
   CreateEnrollmentCodeRequest,
   DeploymentStatus,
@@ -34,12 +32,13 @@ export type {
   MachineStatus,
   Os,
   Passkey,
+  PasskeyNote,
+  PasskeysStatus,
   Plan,
   ProviderState,
   SetupCodeResponse,
   Space,
   TokenResponse,
-  WebSession,
 } from "../../contracts/ts/src/index.ts";
 export { AGENT_PROFILES } from "../../contracts/ts/src/agent-profiles.ts";
 export { DEFAULT_SIZE, FLY_SIZES, MACHINE_IMAGE_REF, ProviderError, sameImage } from "../../contracts/ts/src/machine-provider.ts";

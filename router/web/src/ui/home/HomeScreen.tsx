@@ -1,5 +1,6 @@
 import { useMemo, type ReactNode } from "react";
-import { app, openNewSession } from "../../state/app.ts";
+import { app } from "../../state/app.ts";
+import { useFirstSession } from "../../state/firstSession.ts";
 import { useMachines } from "../../state/machines.ts";
 import { useNeeds } from "../../state/needs.ts";
 import { offersToRing, push } from "../../state/push.ts";
@@ -7,15 +8,14 @@ import { sortedSessions } from "../../state/sessions.ts";
 import { useStore } from "../../state/store.ts";
 import { EMPTY, WORKSPACE } from "../../state/words.ts";
 import { useNow } from "../hooks.ts";
-import { Button } from "../kit.tsx";
-import { Sentence, SlowLine } from "../shared/Lines.tsx";
+import { SlowLine } from "../shared/Lines.tsx";
 import { part } from "../shell/part.tsx";
+import { FirstDay } from "./FirstDay.tsx";
 import { Leaves, useGlide, useSlide } from "./motion.tsx";
 import { NeedsPanel, useWordsOf } from "./needs.tsx";
 import { MoonFrame } from "./MoonFrame.tsx";
 import { SkeletonAsk } from "./skeletons.tsx";
 import { MachineLines, ProjectTree, SkeletonTree } from "./Tree.tsx";
-import { FIRST_SESSION } from "./words.ts";
 
 // Home, "My workspace": the one panel that asks, then the projects with what goes on in each and what was done last,
 // then the machines. One column at every width, under the big line with the moon. Beside these it shows one card at a
@@ -52,6 +52,8 @@ export function HomeScreen() {
   const rest = useSlide<HTMLDivElement>();
   const { list } = useGlide<HTMLDivElement>();
   useWordsOf(loading ? [] : needs);
+  const firstDay = loaded && all.length === 0 && count === 0;
+  useFirstSession(firstDay, loaded && Object.keys(sessions).length > 0);
 
   if (!loaded) {
     return (
@@ -62,18 +64,10 @@ export function HomeScreen() {
       </MoonFrame>
     );
   }
-  if (all.length === 0 && count === 0) {
+  if (firstDay) {
     return (
       <MoonFrame slot="home-screen" line={EMPTY.sessions}>
-        <div data-slot="home-first" className="relative z-[1] mt-[18px] flex flex-col items-start gap-7 pl-1 md:mt-[22px] md:pl-0">
-          <p className="max-w-[min(22em,calc(100%-118px))] type-read text-pretty md:max-w-[32em] [&_code]:bg-transparent [&_code]:p-0">
-            <Sentence text={FIRST_SESSION} />
-          </p>
-          <Button onClick={() => openNewSession()}>New session</Button>
-        </div>
-        <div className="mt-10">
-          <MachineLines machines={machines} />
-        </div>
+        <FirstDay machines={machines} />
       </MoonFrame>
     );
   }

@@ -2,27 +2,42 @@
 // agent's own program in this terminal, unchanged, and reads nothing of it.
 import type { Ctx } from "../context.ts";
 import { AGENT_PROFILES, type FirstLook, type LookAgent } from "../contract.ts";
-import type { Output } from "../io/types.ts";
+import type { Output, SystemInfo } from "../io/types.ts";
 
 /** The first that Lunafold shows: setup names it where there is none, and it is the one that gets hooks. */
 export const FIRST_AGENT = AGENT_PROFILES.find((p) => p.shown) as (typeof AGENT_PROFILES)[number];
 
-const signInOf = (agent: LookAgent): string => `\`${[agent.command, ...(agent.signIn?.args ?? [])].join(" ")}\``;
+/** Its own sign-in, as it is typed. */
+export const signInOf = (agent: LookAgent): string => `\`${[agent.command, ...(agent.signIn?.args ?? [])].join(" ")}\``;
+
+/** Setup asks without the person's keys (io/exec.ts), so an agent that would use one of them cannot say that it is signed out. */
+export const withKeys = (look: FirstLook | null, env: SystemInfo["env"]): FirstLook | null =>
+  look && {
+    ...look,
+    agents: look.agents.map((a) =>
+      a.state === "signed_out" && AGENT_PROFILES.find((p) => p.kind === a.kind)?.signIn.secretEnv.some((name) => env[name]) ? { ...a, state: "unknown" } : a,
+    ),
+  };
+
+/** The agent whose own sign-in opens: the first that is signed out, when no other is signed in. One that does not say may be. */
+export const signedOutOf = (look: FirstLook | null): LookAgent | null => {
+  const agents = look?.agents ?? [];
+  if (agents.some((a) => a.state === "signed_in" || a.state === "unknown")) return null;
+  return agents.find((a) => a.state === "signed_out") ?? null;
+};
 
 /**
- * One line for each agent, but for the one whose own sign-in opens now, which is the answer (`agentSignIn` says it): the
- * first that is signed out, when no other is signed in. One that does not say may be signed in. Without an answer of the
- * first look nothing is known, and nothing is said.
+ * One line for each agent, but for the one whose own sign-in opens now, which is the answer (`agentSignIn` says it). Without
+ * an answer of the first look nothing is known, and nothing is said.
  */
 export function agentLines(look: FirstLook | null, out: Output): LookAgent | null {
   const agents = look?.agents ?? [];
   if (look?.complete === true && agents.length === 0) {
     const { name, install } = FIRST_AGENT;
-    out.info(`No coding agent here yet. Install ${name} (${install.laptop.docs}): Lunafold finds it by itself.`);
+    out.info(`${name} is not here yet. Install it (${install.laptop.docs}): Lunafold finds it by itself.`);
     return null;
   }
-  const signedOut = agents.filter((a) => a.state === "signed_out");
-  const opens = agents.some((a) => a.state === "signed_in" || a.state === "unknown") ? undefined : signedOut[0];
+  const opens = signedOutOf(look);
   for (const a of agents) {
     if (a === opens) continue;
     if (a.state === "signed_in") out.success(`${a.name}, signed in`);
@@ -33,7 +48,7 @@ export function agentLines(look: FirstLook | null, out: Output): LookAgent | nul
       out.warn(`${which} is too old: Lunafold needs ${a.minVersion ?? "a newer one"}. Update it, and your sessions show up.`);
     }
   }
-  return opens ?? null;
+  return opens;
 }
 
 /**

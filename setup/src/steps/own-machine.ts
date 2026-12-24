@@ -78,7 +78,7 @@ export async function ownMachine(ctx: Ctx): Promise<void> {
       delete own.signIn;
       delete session.apiKey;
     } else if (session.claudePlan || own.signIn !== undefined) own.signIn = "wanted";
-    // Else the server keeps the key it has: a reinstall after a takeover ("Is this you?" → no).
+    // Else the server keeps the key it has: a reinstall after `--recover`.
   } else {
     io.out.info("Run this on your Linux machine (it asks there how Claude signs in):");
     await printForHost(ctx, inst, { image, routerUrl: url, enrollmentCode: enrollment.code });
@@ -190,9 +190,9 @@ async function waitOnline(ctx: Ctx, replaced: boolean, codeExpiresAt?: number): 
  * opens it on this terminal, or finds that the server needs none, and setup learns only from its exit status whether
  * Claude can work there. After an update it looks again, so that a login that did not survive is found while the owner
  * is here. A server that still has a pasted token is asked about first, and keeps it until a sign-in is confirmed. A
- * sign-in that did not happen never fails setup: the summary names the command, and the next run offers it again.
+ * sign-in that did not happen never fails setup: a line names the command, and the next run offers it again.
  */
-export async function claudeSignIn(ctx: Ctx): Promise<void> {
+export async function serverSignIn(ctx: Ctx): Promise<void> {
   const { io, state, session } = ctx;
   const own = state.own;
   if (state.machine?.provider !== "own" || own?.mode !== "ssh" || own.host === undefined) return;
@@ -219,6 +219,5 @@ export async function claudeSignIn(ctx: Ctx): Promise<void> {
       return;
     }
   }
-  // The summary names the command, once.
-  session.signInLater = command;
+  io.out.info(`Claude is not signed in on ${server} yet. Sign in later: \`${command}\``);
 }

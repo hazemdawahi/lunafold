@@ -222,6 +222,7 @@ export const DEFAULTS = {
   pathMaxBytes: 1024,
   segmentMaxBytes: 255,
   deviceNameMaxChars: 32,
+  displayNameMaxChars: 64,
   storageBudgetBytes: 107374182400,
   storageWarnPercent: 80,
   appPasswordDailyUploadBytes: 5368709120,
@@ -541,6 +542,7 @@ export const DEFAULTS = {
   setupLookAtOnce: 16,
   setupHelpAfterMs: 8000,
   setupLinkHoldMs: 300,
+  setupHelloWaitMs: 20_000,
   setupWorkersAtOnce: 8,
   setupUploadAttempts: 2,
   setupProgramStopMs: 2000,
@@ -3323,10 +3325,21 @@ export interface DeploymentStatus {
   ownerYes?: OwnerYesStatus;
   /** Absent from a router older than D-505: its files are in a bucket. */
   storage?: StorageStatus;
+  /** Whether somebody can sign in with a passkey; absent from a router older than D-643. */
+  passkeys?: PasskeysStatus;
   /** What can be connected now: `server`, `line`; a reader skips a word it does not know (files-api.md §14.1). */
   connects?: string[];
   /** New servers that are not there yet, the newest first; absent when there is none. */
   adds?: ServerAdd[];
+}
+/** The newest passkey, or null while there is none (auth.md §3). */
+export interface PasskeysStatus {
+  newest: PasskeyNote | null;
+}
+/** The name comes from the page that made the passkey: text from outside. */
+export interface PasskeyNote {
+  name: DisplayName;
+  createdAt: TimestampMs;
 }
 /** The owner's yes that stands: when he gave it and the modes it covers (auth.md §4.5). */
 export interface OwnerYesStatus {
@@ -3373,6 +3386,11 @@ export interface BootstrapRequest {
   space?: BootstrapSpace;
   machine?: BootstrapMachine;
   recover?: boolean;
+  /**
+   * With `recover`, what it does with the passkeys that exist (auth.md §6): `none`: it goes through only while there is
+   * none; `delete`: they go with it, and so does all that waits to run. Absent: they stay.
+   */
+  passkeys?: "none" | "delete";
 }
 export interface MachineEnrollment {
   enrollmentCode: EnrollmentCode;

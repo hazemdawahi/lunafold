@@ -5,12 +5,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Try the early version | Lunafold docs</title>
-  <meta name="description" content="Run Lunafold today from source, on one Mac and, if you want, one server.">
+  <meta name="description" content="Run Lunafold today from source, on one Mac or Linux computer and, if you want, one server.">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0a0814">
   <meta property="og:type" content="article">
   <meta property="og:title" content="Try the early version | Lunafold docs">
-  <meta property="og:description" content="Run Lunafold today from source, on one Mac and, if you want, one server.">
+  <meta property="og:description" content="Run Lunafold today from source, on one Mac or Linux computer and, if you want, one server.">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=eccbf554db" defer></script>
+  <script src="/docs/docs.js?v=d04be07add" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -100,12 +100,12 @@
       </div>
       <div>
         <article class="docs-article">
-<p>Run Lunafold today from source, on one Mac and, if you want, one server. The other pages describe it as it launches. Not
-here yet: Linux and Windows computers, more machines, other agents, and jobs that outlast Claude. Also ports, Stop and
-Start, own copies for parallel sessions, and projects that get ready by themselves.</p>
+<p>Run Lunafold today from source, on one Mac or Linux computer and, if you want, one server. The other pages describe it as
+it launches. Not here yet: Windows computers, more machines, other agents, and jobs that outlast Claude. Also ports, Stop
+and Start, own copies for parallel sessions, and projects that get ready by themselves.</p>
 <ul>
-<li><strong>Your Mac:</strong> macOS 13 or later, Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later, signed in.</li>
-<li><strong>Cloudflare:</strong> an account with R2 turned on, which can need a card. R2 bills past 10 GB. You also need your phone.</li>
+<li><strong>Your computer:</strong> macOS 13 or later, or Linux, with Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later.</li>
+<li><strong>Cloudflare:</strong> an account. Setup opens the page to turn on R2, which can need a card. R2 bills past 10 GB.</li>
 <li><strong>A server, if you want one:</strong> Linux, Docker your SSH user can run (or <code>sudo</code> with no password), an Anthropic API key.
 No Claude plan, GPU, Auto mode or Bypass permissions there yet. It&#39;s untested with your build and on any real server.</li>
 </ul>
@@ -119,14 +119,14 @@ cd ../setup &amp;&amp; npm ci --ignore-scripts
 npm run build &amp;&amp; npm run package-assets &amp;&amp; cd ..
 </code></pre><button class="docs-copy" type="button">Copy</button></div>
 <p>Keep this folder: repair and removal run from it. Sync a folder such as <code>~/dev/my-app</code>, not your home folder or iCloud
-Drive. For a server, replace <code>--machine none</code> with <code class="docs-wrap"><span>--own-host</span> user@host <span>--image</span> &lt;ref&gt;</code>. You can&#39;t change either later:</p>
-<div class="docs-code docs-one"><pre tabindex="0"><code class="language-sh">node setup/dist/cli.js init --dev &quot;$PWD&quot; --folder ~/dev/my-app --machine none
+Drive. For a server, add <code class="docs-wrap"><span>--own-host</span> user@host <span>--image</span> &lt;ref&gt;</code> now: you can&#39;t add one later.</p>
+<div class="docs-code docs-one"><pre tabindex="0"><code class="language-sh">node setup/dist/cli.js init --dev &quot;$PWD&quot; --folder ~/dev/my-app
 </code></pre><button class="docs-copy" type="button">Copy</button></div>
 <ul>
 <li><code>&lt;ref&gt;</code> is the older server image: <code>image.reference</code> in <code>release-digests.json</code>, from the newest GitHub release.</li>
 <li>No SSH to the server? Use <code>--own-one-liner</code> instead of <code>--own-host user@host</code>, and follow the steps it prints.</li>
 <li>For the server&#39;s sign-in, paste an Anthropic API key, or later run <code class="docs-wrap">lunafold agent auth set <span>--ssh</span> user@host <span>--now</span></code>.</li>
-<li>Scan the QR code with your phone. If setup stops, run its command again. Last, run <code>lunafold doctor</code> in a new terminal.</li>
+<li>Scan the QR code with your phone. If setup stops, run its command again. It goes on from there.</li>
 </ul>
 <h2 id="how-it-works-today">How it works today <a class="docs-anchor" href="#how-it-works-today" aria-label="Link to this heading">#</a></h2>
 <ul>
@@ -146,7 +146,7 @@ Drive. For a server, replace <code>--machine none</code> with <code class="docs-
 <h2 id="repair-or-remove">Repair or remove <a class="docs-anchor" href="#repair-or-remove" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li>Can&#39;t sign in anywhere, or <code>lunafold doctor</code> fails <code>keychain</code>? Run <code class="docs-wrap">node setup/dist/cli.js init <span>--dev</span> &quot;$PWD&quot; <span>--recover</span></code>.
-With a server, add <code>--image &lt;ref&gt;</code>. It puts your build&#39;s hub back, signs out every device, then gives you a new link.</li>
+With a server, add <code>--image &lt;ref&gt;</code>. It signs out every device, deletes every passkey and shows a new code to scan.</li>
 <li><code>lunafold doctor</code> fails <code>claude_agent_acp</code>? Run <code class="docs-wrap">node setup/dist/cli.js init <span>--dev</span> &quot;$PWD&quot; <span>--adapter</span></code>.</li>
 <li>Remove it once everything synced: <code class="docs-wrap">node setup/dist/cli.js uninstall</code> also prints how to remove your server and hub.</li>
 </ul>

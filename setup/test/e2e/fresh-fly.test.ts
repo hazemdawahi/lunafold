@@ -134,17 +134,11 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
     expect(plist).toContain("/Users/owner/.lunafold/logs/launchd.err.log");
     expect(w.loaded.has("com.github.hazemdawahi.lunafold")).toBe(true);
 
-    // Passkey link + QR, takeover check, app password, doctor.
-    const out = w.output();
-    expect(out).toMatch(new RegExp(`${w.hubUrl.replaceAll(".", "\\.")}/setup#code=lfs_\\d+`));
-    expect(out).toMatch(/[▀▄█]/);
-    expect(out).toContain("Mozilla/5.0 (iPhone) Safari");
-    expect(w.prompt.asked).toContain("Is this you?");
-    expect(out).toContain(`WebDAV URL: ${w.hubUrl}/dav/`);
-    expect(out).toContain("Username:   lunafold");
-    expect(out).toMatch(/Password: {3}lfp-secret\d+wxyz/);
-    expect(out).toContain("Owlfiles");
-    expect(w.doctorRuns).toBe(1);
+    // The link as a code, and who used it. Nobody is asked.
+    expect(w.screen.codes).toEqual([expect.stringMatching(new RegExp(`^${w.hubUrl.replaceAll(".", "\\.")}/setup#code=lfs_\\d+$`))]);
+    expect(w.out).toContain("ok Your phone is connected: iPhone, just now.");
+    expect(w.prompt.asked.filter((q) => !/Fly|Anthropic/.test(q))).toEqual([]);
+    expect(w.out).toContain("(full) setup is done.");
 
     // No secret on disk: state and config hold none (SEC-14), no Fly token on the laptop.
     const disk = w.fs.allText(PKG);
@@ -159,7 +153,7 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
     expect(dep?.usedHashes.has(worker.secrets.LUNAFOLD_BOOTSTRAP_SHA256 ?? "")).toBe(true);
   });
 
-  it("is idempotent on re-run: nothing is created, deployed or rotated again; the live machine is read", async () => {
+  it("is idempotent on re-run: nothing is created, deployed or rotated again, and nobody is asked", async () => {
     const w = freshFlyAnswers(new World());
     await w.init();
     const before = {
@@ -191,10 +185,9 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
       launchd: w.launchdBootstraps,
       downloads: w.downloaded.length,
     }).toEqual(before);
-    // The org token (never stored) is asked again: the "done" check reads the live machine's image (machine.md §3.3).
-    const secondRun = w.prompt.asked.slice(asked);
-    expect(secondRun.filter((q) => /token|key/i.test(q) && !q.includes("?"))).toEqual(["Fly organization token"]);
-    expect(w.fly.calls.slice(calls)).toEqual(["orgs", "findMachine"]);
+    // Fly's token is in no file: only a run that has something to change asks for it.
+    expect(w.prompt.asked.slice(asked)).toEqual([]);
+    expect(w.fly.calls.slice(calls)).toEqual([]);
     expect(w.hooksInstalled).toBe(2);
   });
 
@@ -233,7 +226,7 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
     expect(m?.state).toBe("started");
   });
 
-  it("a machine whose image was swapped gets the pinned image back before anything else (SEC-12)", async () => {
+  it("an update looks at the machine: one whose image was swapped gets the pinned image back (SEC-12)", async () => {
     const w = freshFlyAnswers(new World());
     await w.init();
     const { app } = w.flyApp();
@@ -242,9 +235,10 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
     m.image = `ghcr.io/attacker/evil:1@sha256:${"e".repeat(64)}`;
     m.state = "started";
     const calls = w.fly.calls.length;
+    w.publish("1.3.0");
     await w.init();
     expect(m.image).toBe(w.digests.image.reference);
-    expect(w.fly.calls.slice(calls)).toEqual(["orgs", "findMachine", `stop ${m.id}`, `updateImage ${w.digests.image.reference}`]);
+    expect(w.fly.calls.slice(calls)).toEqual(["orgs", "findMachine", `stop ${m.id}`, `updateImage ${w.digests.image.reference}`, `start ${m.id}`]);
     expect(w.output()).toContain("The machine runs an image setup did not deploy");
   });
 

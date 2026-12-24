@@ -17,6 +17,7 @@ import {
   readProfile,
   takeLineOut,
   terminalProfile,
+  typed,
   terminalProfiles,
   tilde,
   withLine,
@@ -200,6 +201,24 @@ describe("the line that starts Lunafold (Linux without a user manager)", () => {
       "/home/o/.zshrc",
       "/home/o/.bashrc",
     ]);
+  });
+});
+
+describe("a path in a command that setup names", () => {
+  it.each(["dev/app", "my projects/app", "it's here", 'a "quoted" $HOME `x`', "naïve/ü"])("%s: the shell takes it as typed", (name) => {
+    const home = scratchHome();
+    const path = join(home, name);
+    mkdirSync(path, { recursive: true });
+    writeFileSync(join(path, "here"), name);
+    const command = `cd ${typed(home, path)} && cat here`;
+    expect(command.startsWith("cd ~/")).toBe(true);
+    expect(spawnSync("/bin/sh", ["-c", command], { env: { HOME: home, PATH: "/usr/bin:/bin" }, encoding: "utf8" }).stdout).toBe(name);
+  });
+
+  it("stays as it is where nothing in it is special", () => {
+    expect(typed("/Users/sam", "/Users/sam/dev/app")).toBe("~/dev/app");
+    expect(typed("/Users/sam", "/Volumes/Work")).toBe("/Volumes/Work");
+    expect(typed("/Users/sam", "/Volumes/My Work")).toBe("'/Volumes/My Work'");
   });
 });
 

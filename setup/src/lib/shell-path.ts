@@ -63,6 +63,14 @@ export const terminalProfiles = (home: string, env: Env): string[] => [
 export const tilde = (home: string, path: string): string =>
   (path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path).replace(/[\r\n\u2028\u2029]+/g, " ");
 
+/** The same path as a word that can be typed after `cd`: with quotes where the shell would read more than a name in it. */
+export function typed(home: string, path: string): string {
+  const shown = tilde(home, path);
+  if (/^[\w~@%+=:,./-]+$/.test(shown)) return shown;
+  const [, start = "", rest = ""] = /^(~\/)?(.*)$/.exec(shown) ?? [];
+  return `${start}'${rest.replaceAll("'", "'\\''")}'`;
+}
+
 /**
  * A line, not a comment, that sets PATH (`PATH=…`, `export PATH=…`, zsh's `path+=(…)`) with ~/.lunafold/bin in it:
  * setup's marked line or the owner's own. Other lines naming the directory (an alias to the binary) do not count.

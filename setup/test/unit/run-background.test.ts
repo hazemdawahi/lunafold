@@ -12,6 +12,7 @@ const PROGRAM = "Lunafold's program";
 const PART = "Claude Code's part";
 const FAILED = "Lunafold's program did not download.";
 const AGAIN = "run the same command again. It goes on from here.";
+const NETWORK = `look at your network, then ${AGAIN}`;
 const offline = () => new ApiError("download", 0, null, "GET https://github.com/x: fetch failed", true);
 const fails = (e: unknown) => () => Promise.reject(e);
 
@@ -37,6 +38,7 @@ async function comesBack(p: Promise<unknown>): Promise<boolean> {
 describe("work behind the screen", () => {
   it("runs at once and prints nothing: what a step says goes to --verbose alone", async () => {
     const w = new World();
+    w.folderSizes.set("/x", null);
     const ctx = await w.ctx();
     const all = background(ctx);
     const job = all.start(PROGRAM, FAILED, async ({ io, state }) => {
@@ -78,7 +80,7 @@ describe("work behind the screen", () => {
     const from = w.t;
     let runs = 0;
     const job = background(await w.ctx()).start(PROGRAM, FAILED, async () => {
-      if (++runs === 1) throw offline();
+      if (++runs === 1) throw new SetupError("npm_failed", "npm could not install it.");
       return "there";
     });
     expect(await job.result()).toBe("there");
@@ -97,7 +99,7 @@ describe("work behind the screen", () => {
 });
 
 describe("an error behind the screen", () => {
-  it("that comes early waits, without a word, until its answer is needed: then it says why, and one way on", async () => {
+  it("that comes early waits, without a word, until its answer is needed: then it says why, and one way on. Its step has asked a silent service several times already", async () => {
     const w = new World();
     const all = background(await w.ctx());
     let runs = 0;
@@ -108,10 +110,10 @@ describe("an error behind the screen", () => {
     // Whoever asks may await it later: an error that nobody hears would end setup with a stack, and this test run too.
     const asked = job.result();
     for (let i = 0; i < 20; i++) await turn();
-    expect([job.state(), runs, w.out]).toEqual(["failed", 2, []]);
+    expect([job.state(), runs, w.out]).toEqual(["failed", 1, []]);
     const e = await asked.catch((x: unknown) => x);
     expect(e).toBeInstanceOf(SetupError);
-    expect(e).toMatchObject({ message: FAILED, why: "github.com did not answer.", hint: AGAIN });
+    expect(e).toMatchObject({ message: FAILED, why: "github.com did not answer.", hint: NETWORK });
     // Whoever asked for it tells it, so the end does not.
     expect(await all.finish()).toBe(true);
     expect(w.out).toEqual([]);
@@ -127,22 +129,23 @@ describe("an error behind the screen", () => {
     expect(await comesBack(end)).toBe(false);
     late.fail(offline());
     expect(await end).toBe(false);
-    expect(w.out).toEqual([`.. Finishing: ${PROGRAM}`, `x ${FAILED}`, "Why: github.com did not answer.", `Fix: ${AGAIN}`]);
+    expect(w.out).toEqual([`.. Finishing: ${PROGRAM}`, `x ${FAILED}`, "Why: github.com did not answer.", `Fix: ${NETWORK}`]);
     expect(w.screen.open).toBe(0);
     w.screen.check();
   });
 
   it.each([
-    [new ApiError("download", 503, null, "GET https://github.com/x: HTTP 503", true), "github.com answered with 503."],
-    [new ApiError("router", 0, null, "Router GET /v1/status", true), "your hub did not answer."],
-    [new ApiError("cloudflare", 403, "10000", "Authentication error", false), "Cloudflare answered with 403."],
-    [new SetupError("npm_failed", "npm could not install it."), "npm could not install it."],
-    [new Error("npm ci failed (exit 1).\nnpm error code E404\n    at x.js:1"), "npm ci failed (exit 1)."],
-    [new Error(`refused: ${FLY_TOKEN}`), "refused: FlyV1 (hidden)"],
-    ["no error at all", "no error at all"],
-  ])("says why in the person's words: %s", async (e, why) => {
+    [new ApiError("download", 503, null, "GET https://github.com/x: HTTP 503", true), "github.com answered with 503.", AGAIN],
+    [new ApiError("router", 0, null, "Router GET /v1/status", true), "Your hub did not answer.", NETWORK],
+    [new ApiError("cloudflare", 403, "10000", "Authentication error", false), "Cloudflare answered with 403.", AGAIN],
+    [Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" }), "This computer's disk is full.", `make some room, then ${AGAIN}`],
+    [new SetupError("npm_failed", "npm could not install it."), "npm could not install it.", AGAIN],
+    [new Error("npm ci failed (exit 1).\nnpm error code E404\n    at x.js:1"), "npm ci failed (exit 1).", AGAIN],
+    [new Error(`refused: ${FLY_TOKEN}`), "refused: FlyV1 (hidden)", AGAIN],
+    ["no error at all", "no error at all", AGAIN],
+  ])("says why in the person's words: %s", async (e, why, hint) => {
     const job = background(await new World().ctx()).start(PROGRAM, FAILED, fails(e));
-    await expect(job.result()).rejects.toMatchObject({ message: FAILED, why, hint: AGAIN });
+    await expect(job.result()).rejects.toMatchObject({ message: FAILED, why, hint });
   });
 
   it("of a step that says its own way on stays as it is", async () => {

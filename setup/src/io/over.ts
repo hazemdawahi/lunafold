@@ -1,5 +1,5 @@
-// After a signal the run stands still: what it asks of a program or of the network is not answered any more, so it goes
-// no further and prints no error of its own. The work that ends it (`ExitWork`) still gets its answers.
+// After a signal the run stands still: what it asks of a program, the network or a file is not answered any more, so it
+// goes no further and prints no error of its own. The work that ends it (`ExitWork`) still gets its answers.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { DEFAULTS } from "../contract.ts";
 
@@ -32,6 +32,22 @@ export async function answered<T>(call: () => Promise<T>): Promise<T> {
   const answer = await call();
   return over() ? never() : answer;
 }
+
+const free = new WeakMap<object, object>();
+
+/** The files as the run gets them: after a signal it hears no more of them either, so it writes nothing under "Stopped.". */
+export function heldFs<F extends object>(fs: F, call: typeof answered = answered): F {
+  const held = new Proxy(fs, {
+    get(target, name) {
+      const member: unknown = Reflect.get(target, name);
+      return typeof member === "function" ? (...args: unknown[]) => call(() => member.apply(target, args) as Promise<unknown>) : member;
+    },
+  });
+  free.set(held, fs);
+  return held;
+}
+/** The same files for work that a signal stops in another way, and that then takes its folders away (run/background.ts). */
+export const freeFs = <F extends object>(fs: F): F => (free.get(fs) as F | undefined) ?? fs;
 
 let programs = 0;
 let theirs = Number.NEGATIVE_INFINITY;

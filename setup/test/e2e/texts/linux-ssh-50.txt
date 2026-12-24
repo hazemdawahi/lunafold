@@ -1,0 +1,36 @@
+
+  ☾ Lunafold 0.4.0
+
+  ✓ This computer: Ubuntu 24.04, x86-64
+  ✓ Claude Code, signed in
+  ✓ Your folder: ~/dev, 12 projects.
+    Another folder? Press f
+
+  ◔ 1 of 2  Cloudflare
+    Your hub runs in your own account there.
+    Check that Cloudflare's page shows
+    WXYZ-1234. It works for 5 minutes.
+    Open this link on any device, or scan it
+    with your phone:
+    https://dash.cloudflare.com/oauth2/device?user_code=WXYZ-1234
+  [the code to scan]
+  ✓ Signed in: Sam's Account.
+  ✓ Your hub:
+    https://lunafold-07elsz.you.workers.dev
+
+  ◑ 2 of 2  Your phone
+    Scan this with your camera, then use your
+    face, fingerprint or screen lock.
+  [the code to scan]
+  ✓ Your phone is connected: iPhone, just now.
+    Not you? Run `npx lunafold --recover`
+
+  ○ ◔ ◑ ●  Full moon: setup is done.
+  Added here: a program in the background, hooks
+  for Claude Code and one line in ~/.bashrc.
+  `npx lunafold uninstall` removes them.
+  Next: type `claude` here and ask something.
+  Your phone shows the reply.
+  Lunafold stops when you log out of this
+  computer. To keep it running:
+  `loginctl enable-linger`

@@ -73,9 +73,9 @@ export async function workerConfig(ctx: Ctx, workspace?: string): Promise<Record
 /**
  * A recovery deploys too, also the version that is there, and stops here when it cannot: whoever took the router over may
  * have changed its code, and after the recovery every device trusts what the router names (auth.md §6). Its two secrets,
- * the bootstrap hash and the Fly token, follow in recoverDeployment.
+ * the bootstrap hash and the Fly token, follow in recoverDeployment. `meanwhile`: a sentence for the wait of a new hub.
  */
-export async function deployRouter(ctx: Ctx): Promise<void> {
+export async function deployRouter(ctx: Ctx, meanwhile = ""): Promise<void> {
   const { io, state, session, pkg } = ctx;
   const { recover } = ctx.opts;
   const router = need(state.router, "router host");
@@ -138,7 +138,7 @@ export async function deployRouter(ctx: Ctx): Promise<void> {
       // The upload before this one may have made the hub before it failed.
       const made = exists || (n > 1 && (await uploaded()));
       if (!made) ctx.made?.delete("hub");
-      result = await guarded(ctx, upload(made), exists ? "Updating your hub" : "Making your hub");
+      result = await guarded(ctx, upload(made), exists ? "Updating your hub" : `Making your hub.${meanwhile}`);
       break;
     } catch (e) {
       if (!(e instanceof SetupError && e.code === "wrangler_failed")) throw e;
@@ -235,7 +235,8 @@ export async function waitForRouter(ctx: Ctx): Promise<void> {
   while (!(await answersInTime(ctx, client.health))) {
     await untilEnter(ctx, trouble, "run the same command again. It goes on from here.");
   }
-  io.out.success(`Your hub: ${url}`);
+  // A recovery has named the hub that it found.
+  if (!ctx.opts.recover) io.out.success(`Your hub: ${url}`);
 }
 
 async function answersInTime({ io }: Ctx, health: () => Promise<boolean>): Promise<boolean> {

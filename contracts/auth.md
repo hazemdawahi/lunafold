@@ -1,7 +1,7 @@
 # Auth and security
 
 Implemented by: B1 (all checks, storage of hashes, rate limits), B2 (passkey ceremonies in the page, CSRF header), B3
-(Basic auth through B1's lookup), A3 (device tokens, Keychain), C2 (bootstrap, setup codes, app password in step 7),
+(Basic auth through B1's lookup), A3 (device tokens, Keychain), C2 (bootstrap, setup codes),
 C1 (machine secrets). Routes and bodies are in files-api.md §15; limits are config.md §9 names.
 
 ## 1. Principals
@@ -60,15 +60,21 @@ NIST SP 800-63B look-up secret rule: ≥ 112 bits may use a plain approved hash)
 
 ## 3. Setup codes and enrollment codes
 
-- **Setup code** (passkey registration, setup step 5): minted by `POST /v1/setup-codes` (an admin token only while the
+- **Setup code** (passkey registration): minted by `POST /v1/setup-codes` (an admin token only while the
   deployment has no passkey, §4.2; or a signed-in owner with a step-up); valid `setupCodeTtlMs`, single use; shown as
   the URL `https://<host>/setup#code=<code>` and a QR code in the terminal. The code sits in the URL fragment so it
   never reaches server logs; the page reads it, removes the fragment with `history.replaceState` before any request,
   and sends it in the JSON body.
-- **Takeover check** (SEC-16): the CLI that minted a setup code polls `GET /v1/passkeys` until a new passkey appears,
-  then shows its name, creation time and the user agent of its first web session and asks "Is this you?"; "no" runs
-  recovery (§6), which deletes every passkey the owner does not re-confirm. Every passkey registration raises
-  `security_event`.
+- **Who made the passkey** (SEC-16, D-643): setup polls `GET /v1/passkeys` until the first passkey appears, then says in
+  one line of its terminal which device made it and when, and how to shut it out: `Not you? Run npx lunafold --recover`
+  (§6). It asks nothing. The name comes from the page, so setup prints one line of it without control characters. A
+  code works once: when somebody else was faster, the owner's own scan is refused, and the page then says to look at
+  that line. Every passkey registration raises `security_event`.
+- **What waits for the passkey** (D-642): setup shows a code only when this computer's token and settings are stored, and
+  starts the program in the background, which alone sends files, and installs a server only when a passkey exists. So a
+  first setup that nobody scanned has sent no file, and a run after a cut needs no new token once a passkey can exist.
+- **Whether there is one**: `DeploymentStatus.passkeys` (files-api.md §14.1) names the newest passkey and its time to
+  whoever may read the status. A run of setup that holds no admin token any more asks with this computer's token.
 - **Enrollment code** (own machine, the copy-paste one-liner): minted by `POST /v1/enrollment-codes` (admin); valid
   `enrollmentCodeTtlMs`, single use; the runner exchanges it once with `POST /v1/enroll` for its device token and stores
   the token in `LUNAFOLD_DATA` (mode 0600). The one-liner therefore contains no long-lived secret.
@@ -348,14 +354,27 @@ open for it end, and never those of the other kind.
   `LUNAFOLD_MACHINE_TOKEN` (`POST /v1/devices {kind: "machine"}` only when no machine device exists; while one exists
   it answers `409 already_exists`); own machine: a new enrollment code and one-liner. The router marks this admin
   token as a recovery token: until it expires it may also `DELETE /v1/passkeys/{id}` (`force=1` for the last one).
-  The CLI lists the passkeys (name, created, last used) and deletes every one the owner does not re-confirm,
-  and prints how to revoke Fly tokens (`fly tokens list`, `fly tokens revoke <id>`, research fly.md). Spaces, history
-  and sessions stay; with no passkey left, the admin token may mint a setup code (§4.2). The owner's yes ends as if he
-  took it back (§4.5), and every device that gets its new token or code trusts the passkeys afresh.
+  With no passkey left the admin token may mint a setup code (§4.2), and setup shows it. With a Fly server it prints how to revoke Fly tokens (`fly tokens list`, `fly tokens revoke <id>`,
+  research fly.md). Spaces, history and sessions stay; what somebody read or ran before is not undone. The owner's yes
+  ends as if he took it back (§4.5), and every device that gets its new token or code trusts the passkeys afresh.
+- **What `--recover` takes along** (D-643): it sends `passkeys: "delete"` and asks nothing. In the recovery's own
+  transaction every passkey goes, every lease ends (modes.md §5.5) and nothing that waits runs any more: requests for a
+  session, queued prompts, a cut reply that would go on, a picked mode, and the folders' trust records (agents.md §3.9).
+  With a passkey left, somebody else could sign in and make another one before the owner has answered a question about
+  it, and what he had ordered would run on the owner's computer after the recovery. An older setup leaves the field out,
+  lists the passkeys and deletes each one that the owner does not keep.
+- **A first setup that was cut** (D-644): the tokens of a stopped run are gone with it. While `passkeys.newest` is null
+  and setup has never recorded a passkey here, the next run does the same recovery by itself, without a word: all that
+  it cuts off was made by the stopped run. It sends `passkeys: "none"`, so the DO refuses it once somebody has a passkey,
+  whatever setup knew when it asked. Then a run whose key still works goes on with that passkey, which a code of the
+  stopped run made; one without a key stops and names `--recover`, since another computer has the hub. Setup counts its
+  own key as gone from the moment before the call: the call ends it, also when its answer gets lost. Where a passkey was
+  recorded and none is there now, setup does not do this by itself: other devices may hang on the hub, so it stops and
+  names `--recover`.
 
 ## 7. App passwords (WebDAV)
 
-- Created by the owner (web page, setup step 7) with `POST /v1/app-passwords`; one per
+- Created by the owner (web page) with `POST /v1/app-passwords`; one per
   device or app; the password is shown exactly once.
 - `AppPassword` = `{ "appPasswordId": "apw_…", "name": string (1–64, e.g. "iPhone Owlfiles"), "hint": string (last 4
   characters), "spaces": [spaceId] | null (null = all), "readOnly": bool, "createdAt", "lastUsedAt": int|null }`.
@@ -446,7 +465,7 @@ open for it end, and never those of the other kind.
 | Device token | `POST /v1/devices/{id}/rotate-token` by that device, or by an admin token for a machine device (never a web session, SEC-3): a pending token; the daemon stores it in the Keychain, then reconnects; the runner rotates its own token once after enrollment or first start and keeps it only in `/data/state` (SHOULD, SEC-8); an admin rotation of a machine token is setup's recovery path (§6), which writes the Fly secret; the laptop CLI does not rotate machine tokens in v1 | `DELETE /v1/devices/{id}` (deletes its locks too, CR-25); the router keeps the hashes of its tokens, so that they go on answering `401 {reason: "revoked"}` (D-546) | the old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; `security_event`; revoked → socket closed `4401` |
 | Admin token | `POST /v1/admin/rotate-token` (SHOULD; same expiry) | expiry (`adminTokenTtlMs`), revoking its laptop device, recovery (§6) | immediate |
 | Web session | idle and absolute expiry (§5) | logout, `DELETE /v1/web-sessions/{id}` (step-up for other sessions), passkey deletion | immediate |
-| Passkey | — | `DELETE /v1/passkeys/{id}` (step-up, or a recovery admin token, §6; last one needs `force=1`) | its web sessions revoked; it can give no new yes; those it gave stand, but not when a recovery deletes the passkey (§4.5, values.md §5.3) |
+| Passkey | — | `DELETE /v1/passkeys/{id}` (step-up, or a recovery admin token, §6; last one needs `force=1`), a recovery with `passkeys: "delete"` (§6) | its web sessions revoked; it can give no new yes; those it gave stand, but not when a recovery deletes the passkey (§4.5, values.md §5.3) |
 | The owner's yes (§4.5) | giving it again | `DELETE /v1/owner-yes` (no step-up), recovery (§6) | at once on every connected device, on the others at their next `welcome` |
 | App password | create a new one | `DELETE /v1/app-passwords/{id}` (its locks, lock-null and seen records go too); exposure over `http:` (§7) | immediate |
 | Agent API key (DESIGN §16.12) | `lunafold agent auth set` on the laptop writes the provider secret directly (Fly API with a short-lived token the owner pastes or the CLI mints with `fly tokens create deploy -a <app> --expiry 1h`, never stored; or SSH to the own machine's env file) and updates the machine with `min_secrets_version` at a safe point | same, and the owner deletes the old key in Anthropic's Console | never passes through the router or storage; the phone cannot change it |
@@ -494,6 +513,7 @@ open for it end, and never those of the other kind.
 | Start key of a machine: state, never the key; remove | state only | no | yes (remove: step-up) | yes | no |
 | Machine: start, stop, resize | no | no | yes | yes | no |
 | Status, settings, devices, machine: read | yes | yes | yes | yes | no |
+| Whether a passkey exists, with the name and time of the newest (in the status) | yes | yes | yes | yes | no |
 | Guard: confirm | no | no | yes | yes | no |
 | Guard: reject | the writing device | the writing device | yes | yes | no |
 | Environment values: names, sealed copies' versions, yeses (values.md §4.3) | yes | no | yes | yes | no |

@@ -90,8 +90,7 @@ describe.skipIf(!enabled || gate.binaries === null)("demo loop with the phone on
         await phone.stepUp();
         const { code } = (await phone.web<{ code: string }>("POST", "/v1/setup-codes", {})).body;
         await page.goto(`${s.router.url}/setup#code=${code}`);
-        await page.getByLabel("Passkey name").fill("E2E Pixel");
-        await page.getByRole("button", { name: "Create passkey" }).click();
+        await page.getByRole("button", { name: /^Use / }).click();
         await page.waitForURL(/\/#\/$/, { timeout: 30_000 });
       });
 

@@ -35,6 +35,11 @@ const named = (i: { group: string; name: string }): string => `${i.group}\u0000$
 export class FolderTrustRecords {
   constructor(private readonly db: Db) {}
 
+  /** auth.md §6: after a recovery the owner is asked again. */
+  forget(): void {
+    this.db.run("DELETE FROM folder_trust");
+  }
+
   /** The records that count for a device: those of `cwd` and its parents (near) and the others of the space, newest first. */
   private records(space: string, cwd: string, kind: string, by: ListedBy): { near: TrustItem[][]; far: TrustItem[][] } {
     const near: TrustItem[][] = [];

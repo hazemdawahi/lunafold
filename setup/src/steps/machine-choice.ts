@@ -1,5 +1,4 @@
-// Step 3a: the machine the owner can move a session to, where it goes on while the Mac sleeps (machine.md §3, §6), and
-// how Claude signs in there (step 4).
+// The server of a hub from before, or one that was named with a flag (machine.md §3, §6), and how Claude signs in there.
 import { type Ctx, persist } from "../context.ts";
 import { SetupError } from "../errors.ts";
 import { validateSshHost } from "../io/tools.ts";
@@ -7,33 +6,29 @@ import { apiKeyProblem } from "../lib/remote-script.ts";
 import type { MachineChoice } from "../state.ts";
 import { machineName, need, serverName } from "./common.ts";
 
+/**
+ * The server of this hub: the one that is there from before, or `--machine own` for whoever types it (D-647). Nobody is
+ * asked for one, and nothing new is made at Fly.
+ */
 export async function machineChoice(ctx: Ctx): Promise<void> {
   const { io, opts, state } = ctx;
-  let provider = state.machine?.provider;
-  if (provider !== undefined && state.bootstrap !== undefined) {
-    if (opts.machine !== undefined && opts.machine !== provider) {
-      throw new SetupError(
-        "machine_change_unsupported",
-        `This deployment uses ${provider === "none" ? "no cloud machine" : `the ${provider} machine`}; changing it is not supported by setup.`,
-      );
-    }
-  } else {
-    provider =
-      opts.machine ??
-      (await io.prompt.select<MachineChoice>(
-        opts.recover ? "Which cloud machine does this deployment use?" : "Where should sessions continue when you move them off this Mac?",
-        [
-          { value: "fly", label: "A Fly.io machine, started only when needed (about $0.04 per running hour)" },
-          { value: "own", label: "My own always-on Linux machine with Docker" },
-          { value: "none", label: "No cloud machine: sessions wait while the Mac sleeps" },
-        ],
-        provider ?? "fly",
-      ));
+  const before = state.machine?.provider;
+  let wanted = opts.machine;
+  if (wanted === "fly" && before !== "fly") {
+    io.out.info("Lunafold sets up no Fly server any more. Setup goes on without one.");
+    wanted = undefined;
   }
+  if (before !== undefined && state.bootstrap !== undefined && wanted !== undefined && wanted !== before) {
+    const what = `Your hub was set up ${before === "none" ? "without a server" : "with a server"}, and setup does not change that.`;
+    throw new SetupError("machine_change_unsupported", what, "leave `--machine` and `--own-host` out.");
+  }
+  const provider: MachineChoice = wanted ?? before ?? "none";
   state.machine = { provider, name: provider === "none" ? "No machine" : machineName(provider) };
   if (provider === "own" && state.done.machineSecrets === undefined) {
     const mode =
       opts.ownOneLiner ? "oneliner" : opts.ownHost !== undefined ? "ssh" : state.own?.mode ??
+      // A server that this computer never saw: its owner knows where it is, and pastes the line there.
+      (opts.recover ? "oneliner" : undefined) ??
       (await io.prompt.select<"ssh" | "oneliner">(
         "How should setup install the machine?",
         [
@@ -63,8 +58,8 @@ export async function machineChoice(ctx: Ctx): Promise<void> {
 }
 
 /**
- * Step 4: how Claude signs in on the machine (D-355). On an own server Enter is the owner's Claude plan, whose sign-in
- * Claude itself does there at the end (claudeSignIn), and a paste is an API key; Fly takes a key. The key is never
+ * How Claude signs in on the machine (D-355). On an own server Enter is the owner's Claude plan, whose sign-in
+ * Claude itself does there at the end (serverSignIn), and a paste is an API key; Fly takes a key. The key is never
  * echoed and lives in memory until it is written into the machine's secrets (D-25). The question comes once: a server
  * whose answer setup knows keeps what it has, in a recovery too.
  */

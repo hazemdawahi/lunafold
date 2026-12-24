@@ -36,6 +36,7 @@ import {
   type Route,
 } from "./http.ts";
 import { endYes, giveYes, standingYes } from "./owner-yes.ts";
+import { endOrders } from "./sessions/device.ts";
 
 export interface StoredPasskey extends Passkey {
   credentialId: string;
@@ -175,7 +176,11 @@ async function bootstrap(req: Req) {
   } else {
     if (dep === null) throw new FilesError("invalid_state", "nothing to recover: the deployment is not set up", { state: "not_bootstrapped" });
     if (used.includes(hash)) throw app.rate.fail("code", req.call.auth.ip, at, codeInvalid());
-    return recoverDeployment(req, hash, used, laptopInfo);
+    const those = optStr(b, "passkeys", { pattern: /^(none|delete)$/ });
+    if (those === "none" && passkeys(app).length > 0) {
+      throw new FilesError("invalid_state", "somebody has a passkey of this deployment", { state: "passkey_exists" });
+    }
+    return recoverDeployment(req, hash, used, laptopInfo, those === "delete");
   }
   const space = isRecord(b["space"]) ? b["space"] : null;
   const machine = isRecord(b["machine"]) ? b["machine"] : null;
@@ -218,7 +223,8 @@ async function bootstrap(req: Req) {
   });
 }
 
-async function recoverDeployment(req: Req, hash: string, used: string[], laptopInfo: { name: string; appVersion: string; os: string; arch: string }) {
+/** `takeBack`: whoever had the deployment before keeps no passkey either, and nothing that he ordered runs any more (D-643). */
+async function recoverDeployment(req: Req, hash: string, used: string[], laptopInfo: { name: string; appVersion: string; os: string; arch: string }, takeBack: boolean) {
   const { app, at } = req;
   const dep = app.deployment()!;
   let laptop = app.devices.primaryLaptop();
@@ -240,6 +246,10 @@ async function recoverDeployment(req: Req, hash: string, used: string[], laptopI
     // The new computer gets the old one's identity, whose process may still run a reply: a `bootId` that is no one's
     // makes its sessions wait for that, also when the old one never named its system (modes.md §2).
     else app.devices.save({ ...laptop, ...laptopInfo, primary: true, bootId: laptop.bootId ?? "" });
+    if (takeBack) {
+      app.db.run("DELETE FROM passkey");
+      endOrders(app.sessions, at);
+    }
     endYes(app, at);
   });
   app.startKeys.removeAll(at);

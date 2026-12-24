@@ -23,14 +23,15 @@ export async function untilEnter(ctx: Ctx, { code, ...problem }: Trouble, stopFi
   const stop = new SetupError(code, problem.what, stopFix, { why: problem.why });
   if (!io.prompt.interactive) throw stop;
   io.out.fail(problem);
+  const still = io.out.wait("");
   await new Promise<void>((resolve, reject) => {
     const quiet = io.keys.listen((key) => {
-      if (key !== "enter" && key !== "end") return;
+      if (key !== "enter" && key !== "end") return false;
       quiet();
       if (key === "enter") resolve();
       else reject(stop);
     });
-  });
+  }).finally(() => still.clear());
 }
 
 export const wranglerFor = (ctx: Ctx): Wrangler =>
@@ -74,4 +75,15 @@ export const serverName = (host: string): string => host.slice(host.lastIndexOf(
 
 export const machineName = (provider: "fly" | "own"): string => (provider === "fly" ? "Cloud machine" : "Own machine");
 
-export const fmtTime = (ms: number): string => new Date(ms).toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC");
+const TIME = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+/** "Dec 23, 14:02", by this computer's clock. */
+export const fmtTime = (ms: number): string => TIME.format(ms);
+
+/** `work` with a line that says what goes on. Another wait that starts meanwhile stands in its place until it ends. */
+export const during = <T>({ io }: Ctx, words: string, work: Promise<T>): Promise<T> => {
+  const wait = io.out.wait(words);
+  return work.finally(() => wait.clear());
+};
+
+/** What went well and nobody has to read: `--verbose` shows it. */
+export const inPassing = (ctx: Ctx, text: string): void => ctx.io.out.program("Lunafold", text);

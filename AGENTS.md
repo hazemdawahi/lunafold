@@ -4,11 +4,11 @@ Lunafold gives a developer one workspace for all their projects, with any agent 
 conversations stay in sync on their computers and servers, and a session moves to the machine they pick. The
 repository holds one Go program (`lunafold`: the daemon on a computer, the runner on a server, and the command line),
 the hub (a Cloudflare Worker in the user's own account, which serves the web app), the setup program (the npm package
-`lunafold`) and the server image. The code on `main` is an early version for Macs (0.1.3, built from source). The
-owner's plan for the launch in early 2027 is private: it lives only on the owner's computer, never in this repository.
-Until then the package on npm (0.0.1) only holds the name: its command prints a notice and changes nothing. This file
-is for an agent that changes the repository. To help a person use Lunafold, read `docs/guide/for-coding-agents.md`
-instead.
+`lunafold`) and the server image. The code on `main` is an early version for Macs and Linux computers (0.1.3, built
+from source). The owner's plan for the launch in early 2027 is private: it lives only on the owner's computer, never in
+this repository. Until then the package on npm (0.0.1) only holds the name: its command prints a notice and changes
+nothing. This file is for an agent that changes the repository. To help a person use Lunafold, read
+`docs/guide/for-coding-agents.md` instead.
 
 ## Layout
 
@@ -42,11 +42,17 @@ make binaries   # lunafold for Linux, for macOS on a Mac, and bin/fake-acp-agent
 cd app && go test -race -count=1 ./internal/sync/   # one Go package
 cd router && npm test -- test/files.test.ts         # one test file of a Node package
 cd e2e && npm test -- test/router.test.ts
+node setup/test/clean/run.mjs                       # the packed setup on clean Linux computers in Docker
 ```
 
 The two `npm test` lines need installed packages, and `e2e` also needs the built web app: run `make router` or
 `make e2e` once first. `make binaries` writes `dist/darwin-<arch>/lunafold`, `machine/dist/linux-<arch>/lunafold` and
 `bin/fake-acp-agent`. A plain `go build ./cmd/lunafold` prints the version `0.0.0-dev` and has no menu bar item.
+
+The last line takes about four minutes, more the first time, and is not part of `make test`. It packs the npm package
+from a copy of this folder and sets up six clean computers, from the first line to a file in the hub, with stand-ins for
+Cloudflare and the agent. `--only plain-whole` runs one scene, and `--release <folder>` takes a package that is built
+already.
 
 What keeps a test away from your own setup:
 

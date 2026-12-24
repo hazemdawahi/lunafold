@@ -53,7 +53,7 @@ export function routerClient(fetchFn: FetchFn, routerUrl: string, userAgent: str
     const retryable = typeof err.retryable === "boolean" ? err.retryable : isRetryableStatus(res.status);
     const hinted = typeof err.retryAfterMs === "number" ? err.retryAfterMs : retryAfterMs(res.headers);
     const message = asString(err.message) ?? `HTTP ${res.status}`;
-    throw new ApiError("router", res.status, code, `Router ${method} ${path}: ${message}`, retryable, hinted);
+    throw new ApiError("router", res.status, code, `Router ${method} ${path}: ${message}`, retryable, hinted, asObject(err.details));
   }
 
   return {
@@ -82,20 +82,6 @@ export function routerClient(fetchFn: FetchFn, routerUrl: string, userAgent: str
       const r = asObject(await call("GET", "/v1/passkeys", admin));
       if (!Array.isArray(r.passkeys)) throw invalid("GET /v1/passkeys");
       return r.passkeys as never;
-    },
-    async deletePasskey(admin, passkeyId, force) {
-      await call("DELETE", `/v1/passkeys/${encodeURIComponent(passkeyId)}?force=${force ? 1 : 0}`, admin);
-    },
-    async listWebSessions(admin) {
-      const r = asObject(await call("GET", "/v1/web-sessions", admin));
-      if (!Array.isArray(r.webSessions)) throw invalid("GET /v1/web-sessions");
-      return r.webSessions as never;
-    },
-    async createAppPassword(admin, req) {
-      const r = asObject(await call("POST", "/v1/app-passwords", admin, req));
-      const password = asString(r.password);
-      if (password === null || !password.startsWith(TOKEN_PREFIXES.appPassword)) throw invalid("POST /v1/app-passwords");
-      return r as never;
     },
     async listDevices(admin) {
       const r = asObject(await call("GET", "/v1/devices", admin));

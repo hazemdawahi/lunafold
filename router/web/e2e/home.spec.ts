@@ -1,7 +1,7 @@
 import { confirmStepUp, expect, openSignedIn, test } from "./fixtures.ts";
-import { answeredOneByOne, dailyTasks, homeOnAPhone, homeParts, namesGiveWay, nothingMovesUnderAFinger, posts, putBackAndRetry, readsOnTheGround, realRequests, rowsKeepTheirPlaces, sleepCard, theLineStandsStill, titlesShowWhole, wakesTheComputer } from "./home-cases.ts";
+import { addAServer, agent, answeredOneByOne, dailyTasks, firstDay, firstSessionOpens, firstSessionStays, hello, justSetUp, homeOnAPhone, homeParts, namesGiveWay, nothingMovesUnderAFinger, posts, putBackAndRetry, readsOnTheGround, realRequests, rowsKeepTheirPlaces, sleepCard, theLineStandsStill, titlesShowWhole, wakesTheComputer } from "./home-cases.ts";
 import { PHONE } from "./look.ts";
-import { SCENE } from "./mock/home.ts";
+import { FIRST, SCENE } from "./mock/home.ts";
 import { S_LONG } from "./mock/ids.ts";
 
 // Home at phone size, 390x844, in both phone browsers: what needs the owner, answered on its card (held deletes too,
@@ -168,4 +168,44 @@ test("a workspace without a session says so, with the one next step", async ({ p
   await expect(page.getByRole("button", { name: "New session" })).toHaveCount(1);
   await page.getByRole("button", { name: "New session" }).click();
   await expect(page.getByRole("dialog", { name: "New session" })).toBeVisible();
+});
+
+test.describe("the first minutes", () => {
+  test.use({ withCredential: false });
+
+  test("phone: says the one next step, from the seconds before the computer is there on", async ({ page, mock }) => {
+    await firstDay(page, mock);
+  });
+
+  test("phone: the first session opens by itself, once, and its reply appears as it is written", async ({ page, mock }) => {
+    await firstSessionOpens(page, mock);
+  });
+
+  test("phone: the first session stays closed when something else is open, and an old one always", async ({ page, mock }) => {
+    await firstSessionStays(page, mock);
+  });
+
+  test("phone: only the tab that made the passkey opens it, and no second device", async ({ page, mock, browser, baseURL }) => {
+    await justSetUp(page, mock);
+    const other = await browser.newContext({ baseURL, viewport: PHONE });
+    try {
+      const second = await other.newPage();
+      await openSignedIn(second, mock);
+      await hello(mock, agent("claude"));
+      const first = '[data-slot="home-first"]';
+      await expect(second.locator(first)).toContainText("On MacBook Pro");
+      await expect(page.locator(first)).toContainText("On MacBook Pro");
+      await mock.terminal();
+      await expect(page).toHaveURL(new RegExp(`#/s/${FIRST}$`));
+      await expect(second.getByRole("heading", { level: 1 })).toHaveText("My workspace");
+      await second.waitForTimeout(400);
+      expect(new URL(second.url()).hash.replace("#/", "")).toBe("");
+    } finally {
+      await other.close();
+    }
+  });
+
+  test("phone: one link under the first reply, while the hub takes a server and has none", async ({ page, mock }) => {
+    await addAServer(page, mock);
+  });
 });

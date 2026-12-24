@@ -1,0 +1,49 @@
+
+  ☾ Lunafold 0.4.0
+
+    Updating from 0.1.3 to 0.4.0.
+
+  ◔ 1 of 1  Cloudflare
+    Your hub runs in your own account there. Your browser opens
+    now: sign in, then choose Allow.
+  ✓ Signed in: Sam's Account.
+    Create an organization token in the Fly dashboard
+    (organization → Tokens) or with `fly tokens create org`.
+    Or, to sign in to Fly in the browser instead: install flyctl
+    (`curl -L https://fly.io/install.sh | sh`, then put it on your
+    PATH as it says) and run setup again.
+    Updating the machine image to
+    ghcr.io/hazemdawahi/lunafold-machine:0.4.0@sha256:e8a884a93fc7376dc3c034441cba4bc48c4a5df82bedd76e0babcf31facdf8ec.
+    The machine is running: stopping it first (running turns hand
+    back).
+  ✓ Machine image set to
+    ghcr.io/hazemdawahi/lunafold-machine:0.4.0@sha256:e8a884a93fc7376dc3c034441cba4bc48c4a5df82bedd76e0babcf31facdf8ec.
+  ✓ Your hub: https://lunafold.you.workers.dev
+  ✓ Machine started once to download Claude Code and its ACP
+    adapter from npm (about a minute); it stops by itself after 10
+    minutes without sessions.
+
+  ✓ Lunafold 0.4.0 is here: ~/dev,
+    https://lunafold.you.workers.dev
+
+  ☾ Lunafold 0.4.0
+
+  ✓ Lunafold is set up here: ~/dev,
+    https://lunafold.you.workers.dev
+
+  Remove Lunafold from this Mac
+  ✓ Stopped Lunafold in the background, and removed what starts
+    it.
+  ✓ Removed the hooks for Claude Code.
+  ✓ Removed Lunafold's program. The rest of ~/.lunafold stays, for
+    a setup that comes later: `npx lunafold uninstall --purge`
+    removes it too.
+  ✓ Removed ~/.zprofile, which setup had created for its PATH
+    line.
+    This Mac's key stays in the Keychain. To delete it:
+      security delete-generic-password -s lunafold -a device-token
+    To delete the cloud side too, in your Cloudflare account Sam's
+    Account (this deletes your synced files and history there):
+      CLOUDFLARE_ACCOUNT_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa npx wrangler delete --name lunafold
+      Cloudflare dashboard → R2 → lunafold-5cjqx4 → empty it, then delete it
+      fly apps destroy lunafold-07elsz

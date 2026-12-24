@@ -2,25 +2,28 @@ import { setImmediate as turn } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 import type { Ctx } from "../../src/context.ts";
 import { DEFAULTS } from "../../src/contract.ts";
-import { ApiError, type SetupError } from "../../src/errors.ts";
+import { ApiError } from "../../src/errors.ts";
 import { connectPhone, nobodyScanned } from "../../src/run/phone.ts";
 import type { FakeDeployment } from "../helpers/fake-cloud.ts";
 import { HOME, World } from "../helpers/world.ts";
 
 const HUB = "https://lunafold-k3x9a2.you.workers.dev";
-const SCAN = "Scan this with your camera, then use your face, fingerprint or screen lock. No phone here? Press Enter.";
+const STEP = "== 2 of 2 Your phone";
+const SCAN = "Scan this with your camera, then use your face, fingerprint or screen lock.";
 const OPEN = "Open this link on your phone, then use your face, fingerprint or screen lock:";
-const WAIT = ".. Waiting for your phone";
+const NO_BROWSER = ".. Waiting for your phone";
+/** Its offer stays together on one line. */
+const WAIT = `${NO_BROWSER}. No\u00a0phone\u00a0here?\u00a0Press\u00a0Enter.`;
 const AGAIN = "That code ran out. Here is a new one.";
-const HERE = "Opened here: use your fingerprint or this computer's password.";
+const HERE = ".. Opened here: use your fingerprint or this computer's password.";
 const PHONE = "ok Your phone is connected: iPhone, just now.";
 const NOT_YOU = "Not you? Run `npx lunafold --recover`";
 const MINUTE = 60_000;
 
 class Run {
   hub: FakeDeployment = {
-    deploymentId: "dep_1", usedHashes: new Set(), admins: new Set(["lfa_1"]), recoveryAdmins: new Set(), devices: [], passkeys: [], webSessions: [],
-    appPasswords: [], setupCodes: [], enrollmentCodes: [], spaceId: "spc_1", spaceName: "dev", spaceDavName: "dev", bootstraps: [],
+    deploymentId: "dep_1", usedHashes: new Set(), admins: new Set(["lfa_1"]), devices: [], passkeys: [],
+    setupCodes: [], enrollmentCodes: [], spaceId: "spc_1", spaceName: "dev", spaceDavName: "dev", bootstraps: [],
   };
   from: number;
   private due: { at: number; does: () => void }[] = [];
@@ -64,9 +67,9 @@ describe("the code for the phone", () => {
     const r = await Run.start();
     r.after(3 * MINUTE, () => r.scan());
     expect(await connectPhone(r.ctx)).toBe("connected");
-    expect(r.w.out).toEqual([SCAN, r.link(), WAIT, PHONE, NOT_YOU]);
+    expect(r.w.out).toEqual([STEP, SCAN, r.link(), WAIT, PHONE, NOT_YOU]);
     expect(r.link()).toMatch(/^https:\/\/lunafold-k3x9a2\.you\.workers\.dev\/setup#code=lfs_\d+$/);
-    expect(r.w.state()).toMatchObject({ done: { passkey: r.w.t }, passkeyLinkShownAt: r.from });
+    expect(r.w.state()).toMatchObject({ done: { passkey: r.w.t } });
     expect(r.w.t - r.from).toBeLessThanOrEqual(3 * MINUTE + DEFAULTS.cliPollIntervalMs);
     expect(r.w.browserOpened).toEqual([]);
     expect(r.w.prompt.asked).toEqual([]);
@@ -78,7 +81,7 @@ describe("the code for the phone", () => {
     r.w.screen.codeFits = false;
     r.after(MINUTE, () => r.scan());
     await connectPhone(r.ctx);
-    expect(r.w.out).toEqual([OPEN, r.link(), WAIT, PHONE, NOT_YOU]);
+    expect(r.w.out).toEqual([STEP, OPEN, r.link(), WAIT, PHONE, NOT_YOU]);
     expect(r.left()).toEqual([0, false]);
   });
 
@@ -86,7 +89,7 @@ describe("the code for the phone", () => {
     const r = await Run.start();
     r.after(14 * MINUTE, () => r.scan());
     expect(await connectPhone(r.ctx)).toBe("connected");
-    expect(r.w.out).toEqual([SCAN, r.link(0), WAIT, AGAIN, r.link(1), PHONE, NOT_YOU]);
+    expect(r.w.out).toEqual([STEP, SCAN, r.link(0), WAIT, AGAIN, r.link(1), WAIT, PHONE, NOT_YOU]);
     expect(r.link(1)).not.toBe(r.link(0));
     expect(r.left()).toEqual([0, false]);
   });
@@ -113,12 +116,14 @@ describe("the code for the phone", () => {
 
   it("nobody uses: after setupCodesMax codes the run ends, one short of full", async () => {
     const r = await Run.start();
+    r.ctx.made?.add("token");
     expect(await connectPhone(r.ctx)).toBe("nobody");
     nobodyScanned(r.ctx);
     expect(r.w.out).toEqual([
-      SCAN, r.link(0), WAIT, AGAIN, r.link(1), AGAIN, r.link(2),
+      STEP, SCAN, r.link(0), WAIT, AGAIN, r.link(1), WAIT, AGAIN, r.link(2), WAIT,
       "(almost full) nobody scanned the code.",
       "Run the same command again with your phone at hand.",
+      "What exists now: this computer's key in the Keychain.",
     ]);
     expect(r.hub.setupCodes).toHaveLength(DEFAULTS.setupCodesMax);
     expect(r.w.t - r.from).toBeGreaterThanOrEqual(DEFAULTS.setupCodesMax * DEFAULTS.setupCodeTtlMs);
@@ -128,7 +133,7 @@ describe("the code for the phone", () => {
 });
 
 describe("Enter", () => {
-  it("opens the link here, says so once for each link, and names what connected by its name", async () => {
+  it("opens the link here, the line under the code says so, and the last one names what connected", async () => {
     const r = await Run.start();
     r.after(MINUTE, () => r.w.screen.press("enter"))
       .after(2 * MINUTE, () => r.w.screen.press("enter"))
@@ -136,22 +141,33 @@ describe("Enter", () => {
       .after(12 * MINUTE, () => r.w.screen.press("enter"))
       .after(13 * MINUTE, () => r.scan("Mac"));
     expect(await connectPhone(r.ctx)).toBe("connected");
-    expect(r.w.out).toEqual([SCAN, r.link(0), WAIT, HERE, AGAIN, r.link(1), HERE, "ok Connected: Mac, just now.", NOT_YOU]);
+    expect(r.w.out).toEqual([STEP, SCAN, r.link(0), WAIT, HERE, HERE, AGAIN, r.link(1), WAIT, HERE, "ok Connected: Mac, just now.", NOT_YOU]);
     expect(r.w.browserOpened).toEqual([r.link(0), r.link(0), r.link(1)]);
     expect(r.left()).toEqual([0, false]);
   });
 
   it.each<[string, (r: Run) => void, number]>([
-    ["over SSH", (r) => void (r.ctx.io.browser = { ...r.ctx.io.browser, here: false }), 0],
-    ["and no browser takes it", (r) => void (r.w.browserHere = false), 1],
-    ["and the browser fails", (r) => void (r.ctx.io.browser = { here: true, open: () => Promise.reject(new Error("open: exit 1")) }), 0],
-  ])("%s: the link is shown", async (_, set, opened) => {
+    ["and no browser takes it", (r) => void (r.w.browserWorks = false), 1],
+    ["and the browser fails", (r) => void (r.ctx.io.browser = { ...r.ctx.io.browser, openSecret: () => Promise.reject(new Error("open: exit 1")) }), 0],
+  ])("%s: the link stands in the place of the code", async (_, set, opened) => {
     const r = await Run.start();
     set(r);
     r.after(MINUTE, () => r.w.screen.press("enter")).after(2 * MINUTE, () => r.scan());
     await connectPhone(r.ctx);
-    expect(r.w.out).toEqual([SCAN, r.link(), WAIT, `${OPEN}\n${r.link()}`, PHONE, NOT_YOU]);
+    expect(r.w.out).toEqual([STEP, SCAN, r.link(), WAIT, OPEN, r.link(), PHONE, NOT_YOU]);
     expect(r.w.browserOpened).toHaveLength(opened);
+    expect(r.left()).toEqual([0, false]);
+  });
+});
+
+describe("where no browser is", () => {
+  it("nothing is said of Enter, and it opens nothing", async () => {
+    const r = await Run.start();
+    r.ctx.io.browser = { ...r.ctx.io.browser, here: false };
+    r.after(MINUTE, () => expect(r.w.screen.press("enter")).toBe(false)).after(2 * MINUTE, () => r.scan());
+    await connectPhone(r.ctx);
+    expect(r.w.out).toEqual([STEP, SCAN, r.link(), NO_BROWSER, PHONE, NOT_YOU]);
+    expect(r.w.browserOpened).toEqual([]);
     expect(r.left()).toEqual([0, false]);
   });
 });
@@ -177,7 +193,7 @@ describe("the hub, while the code waits", () => {
     r.after(2 * MINUTE, () => r.scan());
     expect(await connectPhone(r.ctx)).toBe("connected");
     expect(r.w.t - r.from).toBeGreaterThanOrEqual(5 * MINUTE);
-    expect(r.w.out).toEqual([SCAN, r.link(), WAIT, PHONE, NOT_YOU]);
+    expect(r.w.out).toEqual([STEP, SCAN, r.link(), WAIT, PHONE, NOT_YOU]);
   });
 
   it("no longer takes this run's key: the wait ends with that error", async () => {
@@ -192,33 +208,49 @@ describe("the hub, while the code waits", () => {
 describe("a passkey that is there already", () => {
   it("needs no code: the line says whose it is, and since when", async () => {
     const r = await Run.start();
-    r.w.t = Date.UTC(2026, 11, 21, 8, 11);
+    r.w.t = new Date(2026, 11, 21, 8, 11).getTime();
     r.scan();
     r.w.t += 24 * 60 * MINUTE;
-    expect(await connectPhone(r.ctx)).toBe("connected");
-    expect(r.w.out).toEqual(["ok Your phone is connected: iPhone, since 2026-12-21 08:11:00 UTC.", NOT_YOU]);
+    // The hub gives no key once it has a passkey: it names the newest one.
+    delete r.ctx.session.adminToken;
+    expect(await connectPhone(r.ctx, r.hub.passkeys[0])).toBe("connected");
+    expect(r.w.out).toEqual(["ok Your phone is connected: iPhone, since Dec 21, 08:11.", NOT_YOU]);
     expect(r.hub.setupCodes).toEqual([]);
     expect(r.w.state()).toMatchObject({ done: { passkey: r.w.t } });
     expect(r.left()).toEqual([0, false]);
   });
 
-  it("is a stop when the person said that it is not his", async () => {
+  it("is named without the question who it is when an earlier run has said it", async () => {
     const r = await Run.start();
     r.scan();
-    r.ctx.session.untrustedPasskeys = r.hub.passkeys.map((p) => p.passkeyId);
-    const e = (await connectPhone(r.ctx).catch((x: unknown) => x)) as SetupError;
-    expect(e).toMatchObject({ code: "passkey_not_deleted", hint: expect.stringContaining("run the same command again") });
-    expect(r.w.out).toEqual([]);
-    r.w.screen.output().fail({ what: e.message, fix: e.hint ?? "" });
-    expect(r.left()).toEqual([0, false]);
+    delete r.ctx.session.adminToken;
+    r.ctx.state.done.passkey = 1;
+    await connectPhone(r.ctx, r.hub.passkeys[0]);
+    expect(r.w.out).toEqual([expect.stringMatching(/^ok Your phone is connected: iPhone, since /)]);
   });
 
   it("keeps its name to one line, and it is no command", async () => {
     const r = await Run.start();
     r.after(MINUTE, () => r.scan("my\n\u001b[2Jiphone `rm -rf ~`\u202e"));
     await connectPhone(r.ctx);
-    expect(r.w.out.at(-2)).toBe("ok Your phone is connected: my \u001b[2Jiphone rm -rf ~ \u202e, just now.");
-    // The screen takes the rest out.
-    expect(r.w.screen.shown(80)).toContain("  ✓ Your phone is connected: my iphone rm -rf ~ , just now.");
+    // Without its signs a sequence for the terminal is only text.
+    expect(r.w.screen.shown(80)).toContain("  ✓ Your phone is connected: my [2Jiphone rm -rf ~, just now.");
+  });
+
+  it("keeps its name short", async () => {
+    const r = await Run.start();
+    r.after(MINUTE, () => r.scan("🌙".repeat(200)));
+    await connectPhone(r.ctx);
+    expect(r.w.out).toContain(`ok Connected: ${"🌙".repeat(DEFAULTS.deviceNameMaxChars)}, just now.`);
+  });
+});
+
+describe("a dry run", () => {
+  it("shows no code and asks the hub for none", async () => {
+    const r = await Run.start();
+    r.ctx.dryRun = true;
+    expect(await connectPhone(r.ctx)).toBe("connected");
+    expect(r.w.out).toEqual(["[dry run] would show a code for your phone, and wait until it is used"]);
+    expect(r.hub.setupCodes).toEqual([]);
   });
 });

@@ -1,0 +1,17 @@
+
+  ☾ Lunafold 0.4.0
+
+  × This computer's workspace is ~/dev, and it
+    stays there.
+    Fix: leave `--folder` out.
+    Another folder gets a hub of its own:
+    `npx lunafold uninstall`, then
+    `npx lunafold init --new --folder ~/play`
+  What exists now: Lunafold's program and
+  settings in ~/.lunafold, this computer's key
+  in the Keychain, hooks for Claude Code, the
+  program in the background, a line in
+  ~/.zprofile, and in your Cloudflare account
+  the storage lunafold-5cjqx4 and your hub. To
+  take it off this computer:
+  `npx lunafold uninstall`

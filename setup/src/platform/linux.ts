@@ -11,6 +11,7 @@ import type { ExecOptions, ExecResult, Io, Service, SystemInfo } from "../io/typ
 import { agentDirs } from "../lib/launchd-plist.ts";
 import { archiveName } from "../lib/release.ts";
 import { backoffMs } from "../lib/retry.ts";
+import { openTempDir, TEMP_PREFIXES } from "../lib/temp.ts";
 import {
   readProfile,
   START_LINE,
@@ -66,8 +67,7 @@ async function tellLinger(io: Io, manager: Manager): Promise<void> {
   if (!overSsh(io.sys.env)) return;
   const { stdout } = await io.exec.run("loginctl", ["show-user", String(io.sys.uid), "--property=Linger"], { ...manager, reads: true, timeoutMs: DEFAULTS.setupUserManagerMs });
   if (stdout.trim() !== "Linger=no") return;
-  io.out.info("Lunafold stops when you log out of this computer. To keep it running:");
-  io.out.block("    loginctl enable-linger");
+  io.out.info("Lunafold stops when you log out of this computer. To keep it running: `loginctl enable-linger`");
 }
 
 /** Stops the program, whoever started it. No error when none runs or when the program itself is gone. */
@@ -133,10 +133,9 @@ function bySystemd(ctx: Ctx, manager: Manager): Service {
       const line = await takeStartLineOut(ctx);
       const before = await fs.readText(unit);
       if (before === text) return line;
-      if ((await fs.stat(dirname(unit))) === null) await fs.mkdir(dirname(unit), 0o755);
+      await fs.mkdir(dirname(unit));
       await fs.writeFileAtomic(unit, text, 0o644);
       await must("daemon-reload");
-      if (before === null) await tellLinger(ctx.io, manager);
       return true;
     },
     start: enable,
@@ -159,6 +158,18 @@ function bySystemd(ctx: Ctx, manager: Manager): Service {
   };
 }
 
+/** Where no user manager answers: which line starts it, or the line to add where setup wrote none. */
+async function tellStartLine({ io, state }: Ctx): Promise<void> {
+  const { env, home } = io.sys;
+  const file = state.startLine?.profile ?? terminalProfile(home, env);
+  const shown = file === null ? "your shell's startup file" : tilde(home, file);
+  if (state.startLine !== undefined) return io.out.info(`Lunafold starts here when you open a terminal, through its line in ${shown}.`);
+  const text = file === null ? null : await readProfile(io.fs, file).catch(() => null);
+  if (text?.includes(START_MARKER) === true) return;
+  io.out.info(`To start Lunafold when you open a terminal, add this line to ${shown}:`);
+  io.out.block(`    ${START_LINE}`);
+}
+
 function byTerminal(ctx: Ctx): Service {
   const { io, opts, paths, state } = ctx;
   const { env: owner, home } = io.sys;
@@ -178,14 +189,11 @@ function byTerminal(ctx: Ctx): Service {
           await writeProfile(io.fs, file, withLine(text, START_LINE));
           state.startLine = { profile: file, created: text === null };
           await persist(ctx);
-          io.out.info(`${shown} has one new line: it starts Lunafold when you open a terminal.`);
           return true;
         }
       } catch (e) {
         io.out.warn(`${shown} could not be changed: ${(e as Error).message}`);
       }
-      io.out.info(`To start Lunafold when you open a terminal, add this line to ${shown}:`);
-      io.out.block(`    ${START_LINE}`);
       return false;
     },
     start: () => start(ctx, { env }, logs(ctx)),
@@ -219,16 +227,32 @@ export const linux: Platform = {
     return `This computer: ${system}, ${io.sys.arch === "arm64" ? "arm64" : "x86-64"}`;
   },
 
-  setsUp: () => null,
+  // Its browser and its projects can lie on the Windows side, which nobody has tried.
+  setsUp: (sys) => (inWindows(sys) ? { what: "Lunafold does not set up Linux inside Windows. Use a Mac or a Linux computer." } : null),
 
   archive: (version, arch) => archiveName(version, "linux", arch),
 
   display: (env) => [env.DISPLAY, env.WAYLAND_DISPLAY].some((d) => (d ?? "") !== ""),
   open: async (exec, link) => (await exec.run("xdg-open", [link], { letGoAfterMs: DEFAULTS.setupLinkOpenerMs })).code === 0,
+  // A page that only its owner can read sends the browser on. It lies in the home folder, not in a hidden one or in /tmp:
+  // a browser from a snap reads neither. It goes at the end of the run, since a browser can take long to start.
+  async openSecret({ exec, fs, home }, link) {
+    const page = join(await openTempDir(fs, home, TEMP_PREFIXES.page), "lunafold.html");
+    const to = link.replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`);
+    await fs.writeFileAtomic(page, `<!doctype html><meta charset="utf-8"><title>Lunafold</title><meta http-equiv="refresh" content="0; url=${to}">\n`, 0o600);
+    return this.open(exec, page);
+  },
+
+  startsIt: (sys) => unitFile(sys),
 
   async service(ctx) {
     const manager = await userManager(ctx.io);
     return manager === null ? byTerminal(ctx) : bySystemd(ctx, manager);
+  },
+
+  async lastWords(ctx) {
+    const manager = await userManager(ctx.io);
+    return manager === null ? tellStartLine(ctx) : tellLinger(ctx.io, manager);
   },
 
   keyStays: (purged) =>

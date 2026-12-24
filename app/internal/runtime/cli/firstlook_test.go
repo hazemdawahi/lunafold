@@ -163,6 +163,12 @@ func TestFirstLookHub(t *testing.T) {
 	if code, out, errOut := r.run(t, "", "first-look", "--hub"); code != exitError || out != "" || errOut == "" {
 		t.Errorf("the hub refuses: exit %d, %q, %q", code, out, errOut)
 	}
+	if err := r.secrets.Delete(t.Context(), contract.KeychainDeviceToken); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := r.run(t, "", "first-look", "--hub"); code != exitNoToken || out != "" {
+		t.Errorf("without a token: exit %d, %q", code, out)
+	}
 }
 
 // computer is a made-up home folder with a stand-in for the shown agent whose sign-in command runs status, and with an agent

@@ -887,10 +887,16 @@ Fly machine through the provider; the runner's SIGTERM handling turns running tu
 "caps": Caps (config.md §8), "devices": [Device], "machine": MachineStatus, "spaces": [Space], "sync": { "namespaces":
 [ { "namespace", "headSeq", "trackedFiles", "totalBytes" } ] }, "guards": [GuardConfirmation] (pending),
 "sessions": { "total", "running", "awaitingPermission", "paused", "error" }, "warnings": [Warning], "ownerYes"?: { "at":
-int, "modes": { <agent kind>: [mode id] }, "refusedBy"?: [deviceId] }, "connects"?: [string], "adds"?: [ServerAdd] }`.
+int, "modes": { <agent kind>: [mode id] }, "refusedBy"?: [deviceId] }, "passkeys"?: { "newest": { "name", "createdAt" } |
+null }, "connects"?: [string], "adds"?: [ServerAdd] }`.
 Pushed to viewers as `status.changed`.
 `ownerYes` is there while the owner's yes stands (auth.md §4.5); `refusedBy` names the devices that answered
 `mode_not_allowed` to one of its modes since it was given and took none after: there the two modes are not on.
+
+`passkeys` says whether somebody can sign in with a passkey: `newest` is null while there is none, else the name and the
+time of the one made last (auth.md §3, D-643). Absent: a router from before, which says nothing about it. The name is
+text from the page that made the passkey. A passkey that is made, renamed or deleted pushes no `status.changed` of its
+own: the web app lists its passkeys with `GET /v1/passkeys`.
 
 `"storage": StorageStatus` (optional; absent from a router older than D-505, which has a bucket) says where the contents
 of files are: `{ "kind": "do"|"r2"|"s3", "usedBytes", "move"?: { "copiedBytes", "totalBytes" } }`. `kind` is where new
@@ -919,7 +925,7 @@ a valid device, admin or web credential; `503` with the error body when the DO i
 
 | Route | Request | Response |
 |---|---|---|
-| `POST /v1/bootstrap` | `{ "laptop": { "name", "appVersion", "os", "arch" }, "space": { "name", "caseInsensitive": bool }, "machine": { "provider": "fly"\|"own"\|"none", "name" }, "recover"?: bool }`; with `recover: true` only `laptop` is required (`space` and `machine` are ignored) | `201 { "deploymentId", "laptop": { "device", "token" }, "admin": { "token" }, "machine": { "device", "token" } \| { "enrollmentCode", "expiresAt" } \| null, "space": Space }`; on recovery `machine` is null and `space` is the existing first space; `409 already_bootstrapped`; auth.md §6. `machine.provider` only selects what is minted (fly: a machine device and token; own: an enrollment code; none: nothing); the router's provider is `LUNAFOLD_MACHINE_PROVIDER` (config.md §4), which setup sets to the same value |
+| `POST /v1/bootstrap` | `{ "laptop": { "name", "appVersion", "os", "arch" }, "space": { "name", "caseInsensitive": bool }, "machine": { "provider": "fly"\|"own"\|"none", "name" }, "recover"?: bool, "passkeys"?: "none"\|"delete" }`; with `recover: true` only `laptop` is required (`space` and `machine` are ignored), and `passkeys` (read only then) says what the recovery does with those that exist: `none`: it goes through only while there is none, else `409 invalid_state {state: "passkey_exists"}` and nothing changed; `delete`: they go with it, and so does all that waits to run (auth.md §6); absent: they stay | `201 { "deploymentId", "laptop": { "device", "token" }, "admin": { "token" }, "machine": { "device", "token" } \| { "enrollmentCode", "expiresAt" } \| null, "space": Space }`; on recovery `machine` is null and `space` is the existing first space; `409 already_bootstrapped`; auth.md §6. `machine.provider` only selects what is minted (fly: a machine device and token; own: an enrollment code; none: nothing); the router's provider is `LUNAFOLD_MACHINE_PROVIDER` (config.md §4), which setup sets to the same value |
 | `POST /v1/setup-codes` | `{}` | `201 { "code": "lfs_…", "url": "https://<host>/setup#code=lfs_…", "expiresAt" }` |
 | `POST /v1/admin/rotate-token` (SHOULD) | `{}` | `200 { "token": "lfa_…" }`; the calling admin token is revoked at once; the new one keeps its `expiresAt` (auth.md §4) |
 | `POST /v1/auth/register/options` | `{ "setupCode"? }` (or a web session) | `200 { "ceremonyId", "optionsJSON": PublicKeyCredentialCreationOptionsJSON }` |

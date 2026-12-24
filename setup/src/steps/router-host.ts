@@ -13,7 +13,7 @@ import { platformOf } from "../platform/index.ts";
 import { hasHub } from "../state.ts";
 import { oneLine } from "../ui/look.ts";
 import { ask, cloudflareFor, guarded } from "./cloudflare.ts";
-import { need } from "./common.ts";
+import { machineName, need } from "./common.ts";
 
 // ---- a hub that somebody made ---------------------------------------------------------------------------------------
 
@@ -110,8 +110,8 @@ function hubsThere(ctx: Ctx, hubs: Hub[]): SetupError {
   const back = `\`npx lunafold --recover${one && guessed ? ` --account-id ${first.account.id}` : ""}\``;
   const again =
     madeOn === ctx.state.deviceName
-      ? `Made on ${platformOf(ctx.io).thisComputer}? ${back} goes on with it. Every device then signs in again.`
-      : `${madeOn} is gone? ${back} takes ${one ? "the" : "its"} hub back. Every device then signs in again.`;
+      ? `Made on ${platformOf(ctx.io).thisComputer}? ${back} goes on with it. Every other device then has to be connected again.`
+      : `${madeOn} is gone? ${back} takes ${one ? "the" : "its"} hub back. Every other device then has to be connected again.`;
   return new SetupError(
     "hub_exists",
     `${guessed ? "Your Cloudflare accounts have" : "This Cloudflare account has"} ${one ? "a hub" : `${hubs.length} hubs`} already: ${all}.`,
@@ -178,7 +178,7 @@ function hubToRecover(ctx: Ctx, seen: Seen): Hub {
 
 /** What the record knows of the hub from before, and of all that hung on it. The folder and this computer's name stay. */
 function forgetHub({ state }: Ctx): void {
-  for (const part of ["bucket", "router", "machine", "fly", "own", "credential", "bootstrap", "passkeyLinkShownAt", "joined"] as const) {
+  for (const part of ["bucket", "router", "machine", "fly", "own", "credential", "bootstrap", "joined"] as const) {
     delete state[part];
   }
   state.done = {};
@@ -198,8 +198,9 @@ async function stillThere(ctx: Ctx): Promise<boolean> {
 }
 
 /**
- * Before any page opens: `--new`, or `--recover` of another hub, where this computer has a hub. A run of `--new`
- * that was cut goes on with the hub it made; after `uninstall`, which takes the program away, the old one is forgotten.
+ * Before the program is installed and any page opens: `--new`, or `--recover` of another hub, where this computer has a
+ * hub. A run of `--new` that was cut goes on with the hub it made; after `uninstall`, which takes the program away, the old
+ * one is forgotten.
  */
 export async function hubOfThisComputer(ctx: Ctx): Promise<void> {
   const { io, opts, paths, state } = ctx;
@@ -218,21 +219,25 @@ export async function hubOfThisComputer(ctx: Ctx): Promise<void> {
 
 /** Looks at the account before anything is made in it: a hub that this computer's record does not know is a stop. */
 export async function hubInAccount(ctx: Ctx): Promise<void> {
-  const { io, opts, paths, session, state } = ctx;
+  const { io, opts, session, state } = ctx;
   if (hasHub(state)) {
-    if (ctx.dryRun || (await stillThere(ctx))) return;
+    if (ctx.dryRun || (await stillThere(ctx))) return persist(ctx);
     const here = platformOf(io).thisComputer;
-    if ((await io.fs.stat(paths.bin)) !== null) {
+    if (state.done.launchd !== undefined) {
+      delete need(state.router, "hub").deployedAt;
+      await persist(ctx);
       throw new SetupError(
         "hub_gone",
         `Your hub is not in this Cloudflare account any more: ${routerUrl(ctx)}`,
         `take it off ${here}: \`npx lunafold uninstall\`. Then \`npx lunafold init\` makes a new one.`,
       );
     }
-    // After an uninstall nothing here hangs on it any more.
+    // After an uninstall, or a run that was cut before its end, nothing here hangs on it.
+    const { bucket } = state;
     forgetHub(ctx);
     await persist(ctx);
-    io.out.info(`The hub that ${here} had is not in this Cloudflare account any more.`);
+    const left = bucket?.privateCheckedAt === undefined ? "" : ` Its storage may still be there: ${bucket.name}`;
+    io.out.info(`The hub that ${here} had is not in this Cloudflare account any more.${left}`);
   }
   if (ctx.dryRun && opts.recover) {
     throw new SetupError("dry_run_recover", "A dry run does not look into your Cloudflare account, so it finds no hub to take back.", "leave --dry-run out.");
@@ -269,6 +274,9 @@ export async function hubInAccount(ctx: Ctx): Promise<void> {
         ...(bindings.some((b) => b.name === "S3_SECRET_ACCESS_KEY") ? { s3SecretsSetAt: io.clock.now() } : {}),
       };
       delete state.bucket;
+      // Its server, on a computer that knows nothing of it.
+      const provider = vars.LUNAFOLD_MACHINE_PROVIDER;
+      if (state.machine === undefined && (provider === "fly" || provider === "own")) state.machine = { provider, name: machineName(provider) };
       cloudflare.storage = opts.storage ?? (vars.LUNAFOLD_STORAGE === "s3" ? "s3" : "r2");
       cloudflare.plan = opts.plan ?? (vars.LUNAFOLD_PLAN === "paid" ? "paid" : "free");
       await persist(ctx);

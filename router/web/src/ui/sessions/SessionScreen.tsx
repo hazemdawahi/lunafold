@@ -35,6 +35,7 @@ import { Passage, speaksIn } from "./ChatBlock.tsx";
 import { ChatScroll, type ChatScrollControl } from "./ChatScroll.tsx";
 import { Composer } from "./Composer.tsx";
 import { Here, type HereValue } from "./context.ts";
+import { FirstReply } from "./FirstReply.tsx";
 import { QueueRows } from "./Queue.tsx";
 import { SessionHeader } from "./SessionHeader.tsx";
 import { StepDetails } from "./Steps.tsx";
@@ -342,6 +343,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
                       <TrustQuestion sessionId={sessionId} card={trust} agent={session?.agent} />
                     </div>
                   ) : null}
+                  {ready && session?.state === "idle" && !running && blocks.some((b) => b.kind === "assistant" && !b.live) ? <FirstReply /> : null}
                 </>
               }
             />

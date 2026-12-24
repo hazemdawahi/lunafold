@@ -114,6 +114,16 @@ describe("keys while something runs", () => {
     expect(heard).toEqual(["second f", "first f"]);
   });
 
+  it("go on to the one before when the newest has no use for them", async () => {
+    const { keys, type } = aTerminal();
+    const heard: string[] = [];
+    keys.listen((key) => (key === "f" ? void heard.push("folder") : false));
+    keys.listen((key) => (key === "enter" ? void heard.push("phone") : false));
+    await moment();
+    await type("f", "\r", "f");
+    expect(heard).toEqual(["folder", "phone", "folder"]);
+  });
+
   it("typed during a wait are not left over for the next question", async () => {
     const { input, out, prompt, screen, type } = aTerminal();
     const wait = out.wait("Waiting for the server");
@@ -203,6 +213,20 @@ describe("the terminal in other hands", () => {
     expect(screen.all()).toEqual([...asked, "  ⠋ Waiting for the server"]);
     wait.done("It answered.");
     expect(screen.all()).toEqual([...asked, "  ✓ It answered.", ""]);
+  });
+
+  it("a line that comes during a question waits for the answer, and lands in none", async () => {
+    const { out, prompt, screen, type } = aTerminal();
+    const wait = out.wait("Waiting for your phone");
+    const answer = prompt.text("Folder");
+    await type("~/ot");
+    out.success("Storage is on.");
+    out.info("That code ran out.");
+    expect(screen.all()).toEqual(["    Folder: ~/ot"]);
+    await type("her\n");
+    expect(await answer).toBe("~/other");
+    expect(screen.all()).toEqual(["    Folder: ~/other", "  ✓ Storage is on.", "    That code ran out.", "  ⠋ Waiting for your phone"]);
+    wait.clear();
   });
 
   it("Ctrl-Z stops the whole job with the terminal in its normal state, and fg brings everything back", async () => {

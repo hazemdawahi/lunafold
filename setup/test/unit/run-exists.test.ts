@@ -21,7 +21,7 @@ async function line(state: Partial<Ctx["state"]>, made: Made[] = [], more: (ctx:
   Object.assign(ctx.state, state);
   for (const what of made) ctx.made?.add(what);
   more(ctx);
-  const said = whatExists(ctx);
+  const said = whatExists(ctx, "cut");
   const out = w.screen.output();
   out.finish(false, "stopped.");
   out.info(said);
@@ -35,9 +35,14 @@ describe("the last line of a stop", () => {
     // What a run writes down before it makes anything: the folder, the account, the names that it is going to use.
     const names = { folder: { path: `${HOME}/dev`, name: "dev", caseInsensitive: true }, cloudflare: ACCOUNT, bucket: { name: "lunafold-x4t9b2" }, router: HUB };
     expect(await line(names)).toBe(NOTHING);
-    for (const what of ["folder", "program", "address", "storage", "hub", "token", "config", "hooks", "background", "profile_line"] as const) {
+    for (const what of ["folder", "program", "part", "address", "storage", "hub", "token", "config", "hooks", "background", "profile_line"] as const) {
       expect(await line(names, [what])).toMatch(/^What exists now: .+\. Run the same command again to go on/);
     }
+  });
+
+  it("names the agent's part alone when the program did not come", async () => {
+    expect(await line({}, ["part"])).toBe(`What exists now: Claude Code's part in ~/.lunafold. ${AWAY}`);
+    expect(await line({}, ["part", "program"])).toBe(`What exists now: Lunafold's program in ~/.lunafold. ${AWAY}`);
   });
 
   it("names the program and the storage", async () => {
@@ -46,11 +51,24 @@ describe("the last line of a stop", () => {
     );
   });
 
+  it("says after a stop how to take it off, and not how to go on: that stands above as the way out", async () => {
+    const w = new World();
+    const ctx = await w.ctx();
+    expect(whatExists(ctx, "stop")).toBe(NOTHING);
+    ctx.made?.add("storage");
+    ctx.state.bucket = { name: "lunafold-x4t9b2" };
+    expect(whatExists(ctx, "stop")).toBe("What exists now: in your Cloudflare account the storage lunafold-x4t9b2.");
+    ctx.state.binary = RELEASE;
+    expect(whatExists(ctx, "stop")).toBe(
+      "What exists now: Lunafold's program in ~/.lunafold and the storage lunafold-x4t9b2 in your Cloudflare account. To take it off this computer: `npx lunafold uninstall`",
+    );
+  });
+
   it("names all of it, the same by the record of an earlier run and by what this one made", async () => {
     const folder = { path: `${HOME}/my-workspace`, name: "my-workspace", caseInsensitive: true };
     const all =
       "What exists now: the new folder ~/my-workspace, Lunafold's program and settings in ~/.lunafold, this computer's key in the Keychain, " +
-      "hooks in Claude Code, the program in the background, a line in ~/.zshrc, and in your Cloudflare account the address name lunafold-q7m2, " +
+      "hooks for Claude Code, the program in the background, a line in ~/.zshrc, and in your Cloudflare account the address name lunafold-q7m2, " +
       `the storage lunafold-x4t9b2 and your hub. ${AWAY}`;
     const names = { cloudflare: { ...ACCOUNT, addressName: "lunafold-q7m2" }, pathLine: { profile: `${HOME}/.zshrc`, created: false } };
     const recorded = await line({
@@ -74,7 +92,7 @@ describe("the last line of a stop", () => {
     );
     expect(await line({}, ["folder"])).toBe(`What exists now: the new folder ~/my-workspace. ${GO_ON}.`);
     // An uninstall that could not take them out has removed the program, and without it another one cannot either.
-    expect(await line({ done: { hooks: 1 } })).toBe(`What exists now: hooks in Claude Code. ${GO_ON}.`);
+    expect(await line({ done: { hooks: 1 } })).toBe(`What exists now: hooks for Claude Code. ${GO_ON}.`);
     expect(await line({ ...storage, done: { keychain: 1, config: 1 } })).toBe(
       `What exists now: Lunafold's settings in ~/.lunafold, this computer's key in the Keychain, and in your Cloudflare account the storage lunafold-x4t9b2. ${GO_ON}.`,
     );
@@ -94,7 +112,7 @@ describe("the last line of a stop", () => {
 
   it("knows the key and the background program after a recovery forgot their marks", async () => {
     const said = await line({ binary: RELEASE, adapterVersionsInUse: { binary: "00", versions: ["1.0.0"] }, done: { config: 1, hooks: 1 } });
-    expect(said).toContain("this computer's key in the Keychain, hooks in Claude Code and the program in the background");
+    expect(said).toContain("this computer's key in the Keychain, hooks for Claude Code and the program in the background");
   });
 
   it("leaves out the account of a hub that this computer only joined", async () => {
@@ -110,12 +128,12 @@ describe("the last line of a stop", () => {
 
 // ---- a whole run, cut at each of its calls ----------------------------------------------------------------------------
 
-/** What each word of the line stands for. */
-const SAYS: Record<Exclude<Made, "folder">, RegExp> = {
-  program: /Lunafold's program/,
+/** What each word of the line stands for. The agent's part is named only where the program is not there. */
+const SAYS: Record<Exclude<Made, "folder" | "part">, RegExp> = {
+  program: /Lunafold's program|Claude Code's part/,
   config: /settings in ~\/\.lunafold/,
   token: /this computer's key/,
-  hooks: /hooks in Claude Code/,
+  hooks: /hooks for Claude Code/,
   background: /the program in the background/,
   profile_line: /a line in /,
   address: /\b(?:the|an) address name\b/,
@@ -162,7 +180,6 @@ async function cutAt(n: number, how: Cut) {
   const w = new World();
   w.cf.subdomain = null;
   w.env.SHELL = "/bin/zsh";
-  w.prompt.on(/Where should sessions continue/, "none");
   const ctx = await w.ctx();
   let calls = 0;
   let call: string | null = null;
@@ -177,6 +194,8 @@ async function cutAt(n: number, how: Cut) {
         const does = (...args: unknown[]) => member.apply(target, args) as Promise<unknown>;
         if ((name === "fs" && READS.includes(String(key))) || (how === "unheard" && !/^(?:cloudflare|wrangler)\./.test(id))) return does;
         return async (...args: unknown[]) => {
+          // Work behind the screen stands still with the rest (io/over.ts).
+          if ((how === "before" || how === "after") && call !== null) return new Promise(() => undefined);
           if (how === "unheard" && id === call) throw errorOf(id, how);
           if (calls++ !== n) return does(...args);
           call = id;
@@ -203,7 +222,7 @@ describe("the last line after a cut at each call of a whole run", () => {
     const wrong: string[] = [];
     for (let n = 0; ; n++) {
       const { w, ctx, call } = await cutAt(n, how);
-      const sentence = whatExists(ctx);
+      const sentence = whatExists(ctx, "cut");
       const said = saidBy(sentence);
       const held = heldBy(w);
       const hidden = held.filter((what) => !said.includes(what));
@@ -223,13 +242,13 @@ describe("the last line after a cut at each call of a whole run", () => {
     const wrong: string[] = [];
     for (let n = 0; ; n++) {
       const { w, ctx, call } = await cutAt(n, "after");
-      const offered = whatExists(ctx).includes("npx lunafold uninstall");
+      const offered = whatExists(ctx, "cut").includes("npx lunafold uninstall");
       const takes = heldBy(w).filter((what) => ["program", "hooks", "background", "profile_line"].includes(what));
       if (takes.length > 0 && !offered) wrong.push(`${n} ${call}: ${takes.join()} is there, and uninstall is not offered`);
       w.prompt.on(/^Remove /, true);
       await w.uninstall();
       const left = heldBy(w);
-      const next = whatExists(await w.ctx());
+      const next = whatExists(await w.ctx(), "cut");
       if (left.some((what) => takes.includes(what))) wrong.push(`${n} ${call}: uninstall leaves ${left.join()}`);
       if (next.includes("npx lunafold uninstall")) wrong.push(`${n} ${call}: after it ${next}`);
       if (call === null) break;
@@ -241,7 +260,7 @@ describe("the last line after a cut at each call of a whole run", () => {
     const wrong: string[] = [];
     for (let n = 0; ; n++) {
       const { w, call } = await cutAt(n, "after");
-      const said = saidBy(whatExists(await w.ctx()));
+      const said = saidBy(whatExists(await w.ctx(), "cut"));
       const held = heldBy(w);
       const hidden = held.filter((what) => !said.includes(what));
       const more = said.filter((what) => !held.includes(what));

@@ -10,8 +10,15 @@ const NOT_SAID = /\b(?:router|worker|bucket|daemon|adapter|token|chat|beta|plann
 const SECRET = /lfa_|lfd_|lfm_|lfe_|cf-oauth|cfut_|FlyV1|sk-ant|(?<!\/setup#code=)lfs_/;
 
 export class FakeScreen {
+  private waits: { words: string }[] = [];
   /** The waits that have not ended. */
-  open = 0;
+  get open(): number {
+    return this.waits.length;
+  }
+  /** What turns at the bottom: the newest of them, or "" when nothing does. */
+  get turns(): string {
+    return this.waits.at(-1)?.words ?? "";
+  }
   /** Every link that was shown as a code, renewed ones too. */
   codes: string[] = [];
   /** false: no code fits this window, so the bare link stands there. */
@@ -23,16 +30,14 @@ export class FakeScreen {
   closed = 0;
   /** What was asked of the screen, to show it again on the real one. */
   private calls: ((out: Output) => void)[] = [];
-  private listeners: ((key: Key) => void)[] = [];
+  private listeners: Parameters<Keys["listen"]>[0][] = [];
 
   /** `lines`: `== step`, `ok done`, `! look at this`, `x failed`, `.. a wait`, and other lines as they are. */
   constructor(readonly lines: string[] = []) {}
 
-  /** The newest listener hears it; false when nobody listens. */
+  /** The newest listener that has a use for it hears it; false when there is none. */
   press(key: Key): boolean {
-    const listener = this.listeners.at(-1);
-    listener?.(key);
-    return listener !== undefined;
+    return this.listeners.findLast((listener) => listener(key) !== false) !== undefined;
   }
 
   /** The same lines on the real screen, in a window without color that is `columns` wide. */
@@ -52,7 +57,7 @@ export class FakeScreen {
    */
   check(): void {
     for (const line of this.lines) {
-      expect(line.replace(/https:\/\/\S+/g, "")).not.toMatch(NOT_SAID);
+      expect(line.replace(/https:\/\/\S+|--[a-z-]+/g, "")).not.toMatch(NOT_SAID);
       expect(line).not.toMatch(SECRET);
     }
     for (const columns of [80, 50]) {
@@ -108,17 +113,19 @@ export class FakeScreen {
       again((out) => out.fail(problem));
     };
     const wait = (words: string): Wait => {
+      const live = { words };
       let ended = false;
       const end = (last: () => void) => {
         if (ended) return;
         ended = true;
-        this.open--;
+        this.waits.splice(this.waits.indexOf(live), 1);
         last();
       };
-      this.open++;
-      line(`.. ${words}`);
+      this.waits.push(live);
+      if (words !== "") line(`.. ${words}`);
       const w: Wait = {
         say: (more) => {
+          live.words = more;
           if (!ended) line(`.. ${more}`);
         },
         done: (text) => end(() => success(text)),
@@ -140,14 +147,19 @@ export class FakeScreen {
       raw: line,
       wait,
       code: (link, words, over): CodeWait => {
+        let last = link;
         const show = (l: string) => {
-          this.codes.push(l);
+          this.codes.push((last = l));
           line(l);
         };
         if (over !== undefined) line(this.codeFits ? over.scan : over.open);
         show(link);
         again((out) => out.code(link, words, over).clear());
-        return { ...wait(words), renew: show };
+        const bare = () => {
+          if (over !== undefined) line(over.open);
+          line(last);
+        };
+        return { ...wait(words), renew: show, bare };
       },
       finish: (full, text) => {
         line(`${full ? "(full)" : "(almost full)"} ${text}`);

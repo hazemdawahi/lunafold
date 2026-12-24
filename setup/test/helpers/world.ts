@@ -6,7 +6,7 @@ import { parseOptions } from "../../src/args.ts";
 import { type Ctx, exitWork, pathsFor } from "../../src/context.ts";
 import { DEFAULTS, type FirstLook, type FolderSize } from "../../src/contract.ts";
 import { dryRunIo } from "../../src/io/dry-run.ts";
-import type { Choice, ExecResult, Io, Key, Prompter, TextOptions } from "../../src/io/types.ts";
+import type { Choice, ExecResult, Io, Key, Prompter, SystemInfo, TextOptions } from "../../src/io/types.ts";
 import { archiveName, archiveUrl, imageReference, type ReleaseDigests } from "../../src/lib/release.ts";
 import { loadState } from "../../src/state.ts";
 import { runInit } from "../../src/steps/init.ts";
@@ -153,7 +153,23 @@ export class FakePrompter implements Prompter {
   }
 }
 
+/** `it` with every call of its functions told by name before it runs, also those of what `wrangler(...)` and its like answer. */
+function told<T extends object>(name: string, it: T, tell: (call: string) => void): T {
+  return new Proxy(it, {
+    get(of, key) {
+      const value = Reflect.get(of, key) as unknown;
+      if (typeof value !== "function" || typeof key !== "string") return value;
+      return (...args: unknown[]) => {
+        tell(`${name}.${key}`);
+        return Reflect.apply(value, of, args) as unknown;
+      };
+    },
+  });
+}
+
 export class World {
+  /** The calls that leave setup, in their order, with the lines of the screen between them (`> ok Your folder: ~/dev.`). */
+  calls: string[] = [];
   t = 1_800_000_000_000;
   fs = new FakeFs();
   cf = new FakeCloudflare(this.fs, () => this.t);
@@ -165,13 +181,13 @@ export class World {
   /** Where setup says what went wrong and waits for Enter: what the person does about it, and the key they press. */
   onTrouble: (what: string) => Key = () => "end";
   /** `io.exec`: what each program answers, what ran, and what `which` finds. The programs with a fake of their own are not here. */
-  onExec: (r: Ran) => Partial<ExecResult> | Promise<Partial<ExecResult>> = () => ({});
+  onExec: (r: Ran) => Partial<ExecResult> | Promise<Partial<ExecResult>> = ({ cmd }) => (cmd === "/usr/bin/sw_vers" ? { stdout: "26.1\n" } : {});
   onPath: Record<string, string> = {};
   exec = fakeExec((r) => this.onExec(r), this.onPath);
   /** What `lunafold first-look` answers; null: an older program, or no answer in time. */
   firstLook: FirstLook | null = null;
-  /** The same for `--size`, by folder. */
-  folderSizes = new Map<string, FolderSize>();
+  /** The same for `--size`, by folder; a small one where the test names none. */
+  folderSizes = new Map<string, FolderSize | null>();
   /** What was asked of `first-look`. */
   looks: string[] = [];
   /** false: a run over SSH, or Linux without a display. */
@@ -183,8 +199,9 @@ export class World {
   hooksInstalled = 0;
   hooksFailures = 0;
   hooksUninstalled = 0;
-  doctorRuns = 0;
   loaded = new Set<string>();
+  /** The program runs in the background, and the hub sees this computer online. */
+  online: () => boolean = () => this.loaded.size > 0;
   launchdBootstraps = 0;
   sshScripts: { host: string; script: string }[] = [];
   sshExit = 0;
@@ -224,6 +241,10 @@ export class World {
   env: Record<string, string | undefined> = { PATH: "/opt/homebrew/bin:/usr/bin:/bin" };
   /** os.release(): Darwin 25 is macOS 26. */
   osRelease = "25.2.0";
+  /** What is another computer about this one. */
+  sys: Partial<SystemInfo> = {};
+  /** Where the person stands. */
+  cwd = FOLDER;
   /**
    * The fake npm: present on PATH; `npmFails` runs exit 1 with `npmError`'s output and debug log (offline: npm 10.9.4
    * without the registry), or when "timeout", after setup's timeout with none.
@@ -237,12 +258,20 @@ export class World {
   digests!: ReleaseDigests;
 
   constructor() {
+    const push = this.out.push.bind(this.out);
+    Object.defineProperty(this.out, "push", {
+      value: (...lines: string[]) => {
+        this.calls.push(...lines.map((line) => `> ${line}`));
+        return push(...lines);
+      },
+    });
     this.fs.mkdirSync(HOME, 0o750);
     this.fs.mkdirSync(TMP, 0o777);
     this.fs.mkdirSync(FOLDER);
     this.publish("1.2.3");
     // How Claude signs in on the machine: Enter, the owner's Claude plan, on an own server; Fly takes a key.
     this.prompt.on(/^Sign in to Claude on /, "").on(/^Paste an Anthropic API key/, API_KEY).on(/^Fly organization token$/, FLY_TOKEN);
+    this.router.laptopOnline = () => this.online();
     this.router.onMachineStop = () => {
       for (const app of this.fly.apps.values()) for (const m of app.machines) m.state = "stopped";
     };
@@ -293,7 +322,27 @@ export class World {
     };
   }
 
+  /** Every interface of the fakes; `calls` hears of what goes to an account, a program, the hub and the screen. */
   io(): Io {
+    const io = this.fakes();
+    const tell = (call: string) => void this.calls.push(call);
+    const making = <A extends unknown[], T extends object>(name: string, make: (...args: A) => T) => (...args: A): T => told(name, make(...args), tell);
+    return {
+      ...io,
+      look: told("look", io.look, tell),
+      wrangler: making("wrangler", io.wrangler),
+      cloudflare: making("cloudflare", io.cloudflare),
+      router: making("hub", io.router),
+      lunafold: told("lunafold", io.lunafold, tell),
+      launchd: told("launchd", io.launchd, tell),
+      npm: told("npm", io.npm, tell),
+      downloader: told("downloader", io.downloader, tell),
+      browser: told("browser", io.browser, tell),
+      ssh: told("ssh", io.ssh, tell),
+    };
+  }
+
+  private fakes(): Io {
     const w = this;
     return {
       exec: this.exec.exec,
@@ -304,13 +353,16 @@ export class World {
         },
         size: async (_bin, folder, maxBytes) => {
           w.looks.push(`--size ${folder} --max-bytes ${maxBytes}`);
-          return w.folderSizes.get(folder) ?? null;
+          const size = w.folderSizes.get(folder);
+          return size === undefined ? { files: 3, folders: 2, bytes: 4_096, over: false } : size;
         },
-        hub: async (bin) => {
+        hub: async (bin, noKey) => {
           w.looks.push("--hub");
           const host = (w.state().router as { host?: string } | undefined)?.host;
           const token = w.keychain.get("device-token");
-          if (host === undefined || token === undefined || (await w.fs.stat(bin)) === null) return null;
+          if (host === undefined || (await w.fs.stat(bin)) === null) return null;
+          if (token === undefined) noKey?.();
+          if (token === undefined) return null;
           return w.router.client(`https://${host}`).status(token).catch(() => null);
         },
       },
@@ -373,10 +425,6 @@ export class World {
         },
         hooksUninstall: async () => {
           w.hooksUninstalled++;
-        },
-        doctor: async () => {
-          w.doctorRuns++;
-          return true;
         },
         machineStatus: async (bin) => (w.fs.files.get(bin) === undefined ? null : w.router.machineView()),
         agentLogin: async (bin, host, ifNeeded) => {
@@ -472,6 +520,10 @@ export class World {
           w.browserOpened.push(u);
           return w.browserHere && w.browserWorks;
         },
+        openSecret: async (u) => {
+          w.browserOpened.push(u);
+          return w.browserHere && w.browserWorks;
+        },
       },
       out: this.screen.output(),
       clock: {
@@ -496,10 +548,12 @@ export class World {
         osRelease: w.osRelease,
         arch: "arm64",
         hostname: "Owners-MacBook-Pro.local",
-        cwd: FOLDER,
+        cwd: w.cwd,
         env: this.env,
         pid: 4242,
         processAlive: (pid) => w.alivePids.has(pid),
+        bootedAt: 0,
+        ...w.sys,
       },
     };
   }
@@ -521,11 +575,15 @@ export class World {
     };
   }
 
+  /** What the last run answered. */
+  status: number | undefined;
+
   /** The run and its exit work, as main.ts does them. */
   async init(args: string[] = []): Promise<Ctx> {
     const ctx = await this.ctx(args);
+    this.status = undefined;
     try {
-      await runInit(ctx);
+      this.status = await runInit(ctx);
     } finally {
       await ctx.exit?.run();
     }
@@ -582,8 +640,14 @@ export class World {
   }
 }
 
-/** Answers for a standard fresh install: Fly machine on a paid plan. */
+/**
+ * A computer whose setup began before setup stopped making Fly servers (D-647), on a paid Fly plan: its record names one,
+ * so the run goes on with it.
+ */
 export function freshFlyAnswers(w: World): World {
-  w.prompt.on(/Where should sessions continue/, "fly").on(/Which Fly plan/, "paid").on(/Create an app password/, true);
+  const record = { version: 1, done: {}, machine: { provider: "fly", name: "Cloud machine" } };
+  w.fs.mkdirSync(`${HOME}/.lunafold`, 0o700);
+  w.fs.writeSync(`${HOME}/.lunafold/setup-state.json`, `${JSON.stringify(record)}\n`, 0o600);
+  w.prompt.on(/Which Fly plan/, "paid");
   return w;
 }

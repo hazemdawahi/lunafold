@@ -429,7 +429,7 @@ where it changed.
 | SEC-10 | Applied, except item 5 (delete unreferenced blobs after 24 h): it would delete blobs that offline devices' pending commits still need (CR-14); the budgets bound the cost. |
 | SEC-12 | Applied; token attenuation is SHOULD because its caveat mapping is unverified (open question 23). |
 | SEC-13 | Applied, except item 1 (register the npm name), an owner action (open question 21). Item 6 in part: `npm ls -g` reports no origin for global packages (verified on npm 10.9.4), so linked packages are left out and the rest install from the public registry with `--ignore-scripts` as `luna`. |
-| SEC-16 | Applied: the CLI shows the redeemed passkey and asks "Is this you?". Rejected: blocking step-up for unconfirmed passkeys; "no" and recovery remove them. |
+| SEC-16 | Applied: the CLI shows which device made the passkey, and how to shut it out (`--recover`). It asked "Is this you?" until D-643. Rejected: blocking step-up for unconfirmed passkeys; recovery removes every passkey (D-644). |
 | SEC-17 | Applied, except stateless HMAC ceremonies: open ceremonies are capped instead (`webauthnOpenCeremoniesMax`). |
 
 ## 12. Integration (2026-12-17)
@@ -4297,11 +4297,11 @@ follow. Not seen here: a real server with AppArmor or SELinux, and one with an I
   such a program added is seen in the list and not stopped before. No phone rings for it, and its warning can be pushed
   out by others, since the router keeps 50. Not switched on. Source: auth.md §3.1, §12; machine.md §6.7; state.md §14.
 
-## 64. Setup without questions, part 1 (2026-12-23)
+## 64. Setup without questions (2026-12-23)
 
 Inputs: this repository's code; wrangler 4.175.0 as npm has it, read and never signed in with; npm 10's code;
-Cloudflare's API pages, read on 2026-12-23. `init` uses the sign-in, the account, the hub rule and the clean PATH. It
-still asks for the folder and the server as before: the parts of D-638 to D-640 are there and nothing calls them yet.
+Cloudflare's API pages, read on 2026-12-23. With part 1 `init` used the sign-in, the account, the hub rule and the clean
+PATH, and still asked for the folder and the server; the parts of D-638 to D-640 came into use with part 2 below.
 Not seen here: a sign-in at Cloudflare itself, and how few permissions setup could do with.
 
 - **D-635 Setup signs in to Cloudflare for itself, and ends that sign-in.** Each run gives wrangler a new folder of its
@@ -4381,6 +4381,102 @@ Not seen here: a sign-in at Cloudflare itself, and how few permissions setup cou
   first in the `PATH`, so a repository that someone else wrote could give setup its own `git`, and the daemon its own
   `claude` for as long as it runs. Cost: a program that the owner has only in a project is not found. Source: config.md
   §7; npm's `@npmcli/run-script/lib/set-path.js`; https://docs.npmjs.com/cli/v11/commands/npx.
+
+### Part 2: the run that asks nothing (2026-12-23)
+
+Inputs: this repository's code and contracts; npm's documentation, read on 2026-12-23. From here on `init` calls the
+parts of D-638 to D-640. Not seen here: a real Cloudflare account and a real phone.
+
+- **D-642 A first setup asks nothing, and no file leaves before a passkey exists.** `npx lunafold` and `npx lunafold
+  init` are one command, in the order of architecture.md §3.5. The questions for the folder, its name, the server, the
+  address and an app password are gone. What setup took by itself stands in one line each, the folder with the key `f`
+  for another one, up to the passkey. This computer's token and settings are stored before the code is shown, and the
+  program in the background, which alone sends files, starts after the passkey. The agent's hooks go in earlier, so that
+  a session which starts during the wait is followed from its next message; they do nothing until that program runs.
+  Without a terminal and without an option setup prints its commands, changes nothing and exits 2. Why: a new person
+  cannot answer these questions, and each has an answer that setup can find; a folder that was found can be the wrong
+  one, so there has to be a time in which no file of it is gone yet; a script or an agent's shell that starts setup by
+  accident must not make things in an account. Since nobody is asked, the rule of D-638 leaves out more by itself: what
+  the system or a cloud's program made for a person's things of all kinds is never linked as a whole, on Linux also
+  under the names of the person's language, and a folder in which an agent only answered questions comes after the usual
+  ones. Cost: a wrong folder is seen only by who reads the line; the hub knows the first folder's name; a cloud's folder
+  with a name that the rule does not know counts as any other; the first upload starts later than it could; whoever
+  wants an app password makes it in the web app; `npx lunafold`, which printed the help, now sets up in a terminal, and
+  `--help` prints the help; a script has to name something, such as `--folder`. **Deviation:** config.md §7 up to now (an
+  app password in setup); D-638, where a folder with one session came before `~/dev`. Source: architecture.md §3.5;
+  config.md §7; app/internal/firstlook/folder.go; https://wiki.freedesktop.org/Software/xdg-user-dirs/ and
+  https://blog.tenstral.net/2026/04/hello-projects-directory.html (a Linux desktop's folders, and the one for projects).
+- **D-643 A line says who made the passkey, in place of a question.** Setup names the device and the time, and `Not you?
+  Run npx lunafold --recover`. It replaces "Is this you?" (SEC-16). `DeploymentStatus.passkeys` tells a run that holds
+  only this computer's token whether a passkey exists, with the newest one's name and time. What it stops: a code works
+  once and lives `setupCodeTtlMs`, so when somebody saw it and was faster, the owner's own scan is refused, and the
+  terminal names a device while the owner's phone shows nothing; the recovery then ends everything that person got:
+  every key and passkey, and all that he ordered and that has not run yet. What it does not stop: a person who does not
+  look at the terminal; a stranger's device with the same name, since the name comes from the page; and what was read or
+  run between the passkey and the recovery, now without an answer that has to come first. The question did not stop these
+  either once somebody pressed Enter, which was its default, and the program in the background ran before it was asked.
+  The line stays in the terminal, because the page that made the passkey could be the stranger's. Why: the honest answer
+  was always yes, and a question that is always yes is not read. Cost: the first files go up seconds after the passkey,
+  whoever made it; every device and server may read the name and the time of the newest passkey. An older router leaves
+  the field out, and an older setup or page ignores it. **Deviation:** SEC-16 as it was applied. Source: auth.md §3, §6,
+  §10; files-api.md §14.1.
+- **D-644 A first setup that was cut gets new tokens by itself.** The one-time tokens of a run die with it. When the hub
+  has no passkey and this computer never recorded one, the next run does the recovery of auth.md §6 without a question,
+  and the hub refuses it when somebody has a passkey after all (`passkeys: "none"`). Else a recovery stays what the
+  owner types: `--recover` ends every token, web session, app password, code, push address and yes, every passkey, and
+  all that waits to run (`passkeys: "delete"`), asks nothing and shows one new code. Why: without a passkey nobody has
+  signed in, so all that this recovery ends was made by the stopped run, and the same run makes it again; the old
+  question asked for a word that few know. Only the hub can tell that nobody came in between: a computer whose key was
+  never stored knows nothing of another one that took the hub over since. With a recorded passkey that is gone, other
+  computers and servers may hang on the hub, and a run that only wanted to update must not cut them off. A question for
+  each passkey left a stranger's one alive until the owner had answered, time enough to sign in and make another. Cost:
+  one more Allow at Cloudflare after such a cut; a server that the stopped run had installed is installed again; after
+  `--recover` the owner's other phones make a new passkey, a prompt that waited is sent again, and a folder with hooks of
+  its own is trusted again. **Deviation:** SEC-16, which kept the passkeys that the owner confirmed. Source: auth.md
+  §4.2, §6; files-api.md §15.
+- **D-645 A computer that is set up is put right without a word, and never set back.** The program, the adapter,
+  `config.json`, the hooks, the service and the profile's line are checked at each run and repaired. Cloudflare's page
+  opens only when the hub needs an upload: the package is newer than the hub, or the hub does not answer. A package
+  older than the program or the hub that is here changes nothing, says so and exits 1. A hub that answers but refuses
+  this computer's token is a stop that names `--recover`, and so is a token that is not here. One that cannot be read,
+  because a Mac keeps its Keychain locked over SSH, sends the owner to that Mac first. A bucket that was deleted under a
+  hub is a stop too, and never made again empty. Why: `npx` can start an older copy from its cache, and that one would
+  take a newer hub back to its own code; an Allow for a check that needs nothing there is one page too many; a recovery
+  cuts off every other device, so it is named only where it helps. Cost: a change by hand of the Worker in Cloudflare is
+  not seen by a run that has nothing to upload; going back to an older version needs an uninstall first. **Deviation:**
+  each run signed in before (D-635). Source: architecture.md §3.5, §4.2; https://docs.npmjs.com/cli/v11/commands/npx.
+- **D-646 The last line is true.** "Full moon: setup is done." comes only when the conditions of config.md §7, "The last
+  lines", hold; the hub has to show this computer online within `setupHelloWaitMs` after its program was started. Else
+  "Almost full:" names one missing thing and its one way on. Each first setup says these lines once: after a cut in
+  front of them the next run does. `lunafold doctor` does not run at the end any more. Why: a program that was started
+  can still fail to reach the hub, and the person would find out on the phone, minutes later; what setup added here has
+  to be said to whoever it was added for; doctor's list is for a problem, not for a success. Cost: up to 20 s more when
+  the network is slow, and then an "Almost full" that is over a moment later. Source: config.md §7, §9; files-api.md §12.
+- **D-647 Setup has no step for a server.** A first setup makes none and asks for none. `--machine own`, `--own-host`
+  and `--own-one-liner` go on working for whoever types them, with their questions, and the help leaves them out;
+  `--machine fly` says in one line that setup makes no Fly server any more, and goes on without. A deployment that has a
+  server from before, a Fly one too, keeps every step that updates and repairs it, and `--recover` on another computer
+  takes the kind from the hub's `LUNAFOLD_MACHINE_PROVIDER` and does not ask. Why: most people have no server on the
+  first day, and one can come later at any time; a flag that is gone would break who tests with it today. Cost: until a
+  server can be added by a command of its own, a new person has only these flags. **Deviation:** none for a deployment
+  that exists. Source: machine.md §3, §6; config.md §4.
+- **D-648 Cloudflare's tool stays a dependency of the package.** wrangler, the largest part of what the first `npx`
+  downloads, could be installed behind the first lines from a lockfile, as Claude's adapter is. It is not. Why: that
+  install takes nothing from the owner's npm settings, so where npm works only through a company's registry the package
+  would come and wrangler would not, and without wrangler there is no hub, while a missing adapter costs only the
+  sessions from the phone; the person waits for the same bytes before Cloudflare's page either way; and it needs a second
+  lockfile that the release has to pack and check. Cost: npm's own progress is all that the first `npx` shows until its
+  download ends. It can be looked at again when setup needs less of wrangler. Source: setup/package.json;
+  setup/src/lib/adapter.ts; https://docs.npmjs.com/cli/v11/configuring-npm/npmrc.
+- **D-649 The phone shows one next step until the first reply.** The page of the setup link has one button and no field:
+  the passkey gets the device's name, and Passkeys renames it. While no session exists and the hub has no server, Home
+  says one thing: what to type on that computer, with its name, the workspace's name and the command of an agent that is
+  there. The first session of the hub opens by itself, once, and only in the tab that made the passkey and still shows
+  that step. Under its first finished reply stands one link to add a server, while the hub's `connects` holds `server`,
+  it has none, and there is no second session. Why: the first reply on the phone is what shows that it works, and it
+  starts in the terminal, where the agent is signed in already. Cost: two phones of one kind have the same passkey name
+  until somebody renames one; a person who closed that tab opens the first session with a tap. Source: files-api.md §12,
+  §14.1; stream.md §8.6; auth.md §2.
 
 ## 71. The same folder after a restart (2026-12-22)
 

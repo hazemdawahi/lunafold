@@ -1,6 +1,8 @@
 // Temporary directories (SEC-25): secrets files live in a fresh 0700 `mkdtemp` directory outside the repo and are
 // deleted in `finally`; directories left behind by a killed run are removed at the next start.
 import { basename, join } from "node:path";
+import { LAUNCHD_LABEL, SYSTEMD_UNIT } from "../constants.ts";
+import { freeFs } from "../io/over.ts";
 import type { Fs } from "../io/types.ts";
 
 export const TEMP_PREFIXES = {
@@ -9,6 +11,8 @@ export const TEMP_PREFIXES = {
   wrangler: "lunafold-wrangler-",
   download: "lunafold-download-",
   npm: "lunafold-npm-",
+  /** In the home folder: a page that opens a link (platform/linux.ts). */
+  page: "lunafold-page-",
 } as const;
 
 /**
@@ -23,7 +27,8 @@ export const liveTempDirs = (): string[] => [...live];
 
 /** A fresh folder, mode 0700, for whoever ends it with `dropTempDir`. */
 export async function openTempDir(fs: Fs, tmpdir: string, prefix: string): Promise<string> {
-  const dir = await fs.mkdtemp(join(tmpdir, prefix));
+  // Its name is heard also when a signal comes meanwhile: the end of the process deletes it.
+  const dir = await freeFs(fs).mkdtemp(join(tmpdir, prefix));
   live.add(dir);
   return dir;
 }
@@ -69,6 +74,15 @@ export async function staleTempDirs(fs: Fs, tmpdir: string, uid: number, prefixe
     if (it !== null && it.isDirectory && it.uid === uid && it.mode === 0o700) stale.push(path);
   }
   return stale;
+}
+
+const WRITES = ["setup.lock", "setup-state.json", "config.json", "lunafold", SYSTEMD_UNIT, `${LAUNCHD_LABEL}.plist`];
+/** Removes what a run that was killed had not finished writing (`beside` in io/fs.ts). */
+export async function removeHalfFiles(fs: Fs, dirs: string[]): Promise<void> {
+  const half = (name: string) => /\.[0-9a-f]{12}\.tmp$/.test(name) && WRITES.some((file) => name.startsWith(`.${file}.`));
+  for (const dir of dirs) {
+    for (const name of await fs.readdir(dir).catch(() => [])) if (half(name)) await fs.remove(join(dir, name)).catch(() => undefined);
+  }
 }
 
 /** Removes those of `TEMP_PREFIXES`; returns their names. One that cannot be removed stays, and stops nothing. */

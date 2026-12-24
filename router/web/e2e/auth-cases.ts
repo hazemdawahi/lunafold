@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { expect, signInButton, unlockOf, type MockClient } from "./fixtures.ts";
+import { expect, signInButton, unlockOf, type Authenticator, type MockClient } from "./fixtures.ts";
 import { readsOnTheGround } from "./home-cases.ts";
 import { contrast, frame, settled, tabsStayInside, VIOLET, WHITE } from "./kit-cases.ts";
 import { css, noSidewaysScroll } from "./look.ts";
@@ -85,32 +85,47 @@ export async function signIn(page: Page, size: Size): Promise<void> {
   await readsOnTheGround(page, screen, "sign-in text");
 }
 
-/** The setup screen: a labelled field, in the same frame. */
+/** The one button of the setup page, which names the unlock of the device: "Use Face ID". */
+export const setupButton = (page: Page): Locator => page.getByRole("button", { name: /^Use ./ });
+
+/** The setup screen: one button and nothing to fill in, in the same frame. */
 export async function setup(page: Page, size: Size): Promise<void> {
   await page.goto(`/setup#code=${SETUP_CODE}`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Set up Lunafold");
-  const name = page.getByLabel("Passkey name");
-  await expect(name).toHaveAccessibleName("Passkey name");
-  const create = page.getByRole("button", { name: "Create passkey" });
+  const screen = page.locator('[data-slot="auth-screen"]');
+  const use = setupButton(page);
+  await expect(use).toHaveText(`Use ${await unlockOf(page)}`);
+  await expect(screen.locator("button, a, input")).toHaveCount(1);
   for (const scheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await authLayout(page, size);
-    await expect.poll(() => css(create, "background-color"), { message: scheme }).toBe(VIOLET);
-    expect(await css(create, "color"), scheme).toBe(WHITE);
-    await readable(page.locator('[data-slot="auth-screen"]').locator("input, button"), `${scheme} setup field and button`);
+    await expect.poll(() => css(use, "background-color"), { message: scheme }).toBe(VIOLET);
+    expect(await css(use, "color"), scheme).toBe(WHITE);
+    await readable(use, `${scheme} setup button`);
   }
-  await readsOnTheGround(page, page.locator('[data-slot="auth-screen"]'), "setup text");
-  // The field and the button are one size, and the field shows the ring when it has the focus.
-  const field = (await name.boundingBox())!;
-  expect(Math.round(field.height)).toBe(size === "phone" ? 48 : 44);
-  expect(Math.round((await create.boundingBox())!.height)).toBe(Math.round(field.height));
-  await create.focus();
-  const atRest = await css(name, "box-shadow");
-  await name.focus();
-  expect(await css(name, "box-shadow")).not.toBe(atRest);
-  // Without a name there is nothing to create.
-  await name.fill("  ");
-  await expect(create).toBeDisabled();
+  await readsOnTheGround(page, screen, "setup text");
+  expect(Math.round((await use.boundingBox())!.height)).toBe(size === "phone" ? 48 : 44);
+}
+
+/** One tap on the setup page: the passkey, by the name of the device, and Home. */
+export async function setsUp(page: Page, mock: MockClient, authenticator: Authenticator, unlock: string, name: string): Promise<void> {
+  await mock.home("setup");
+  await page.goto(`/setup#code=${SETUP_CODE}`);
+  expect(new URL(page.url()).hash).toBe("");
+  await expect(setupButton(page)).toHaveText(`Use ${unlock}`);
+  await setupButton(page).click();
+  // The page leaves /setup with location.replace("/#/") once signed in.
+  await expect(page).toHaveURL(/\/#\/$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("No sessions yet.");
+  expect((await authenticator.calls()).create).toBe(1);
+  const state = await mock.state();
+  expect([state.passkeys, state.setupCode.startsWith("used-")]).toEqual([1, true]);
+  const log = await mock.log();
+  expect(log.find((r) => r.path === "/v1/auth/register/options")?.body).toEqual({ setupCode: SETUP_CODE });
+  expect((log.find((r) => r.path === "/v1/auth/register/verify")?.body as { name?: string }).name).toBe(name);
+  // What setup reads next, on the computer.
+  const status = (await (await page.request.get("/v1/status")).json()) as { passkeys: unknown };
+  expect(status.passkeys).toEqual({ newest: { name, createdAt: expect.any(Number) } });
 }
 
 /**

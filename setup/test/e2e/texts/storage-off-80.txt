@@ -1,0 +1,21 @@
+
+  ☾ Lunafold 0.4.0
+
+  ✓ This Mac: macOS 26.1, Apple silicon
+  ✓ Claude Code, signed in
+  ✓ Your folder: ~/dev, 12 projects. Another folder? Press f
+
+  ◔ 1 of 2  Cloudflare
+    Your hub runs in your own account there. Your browser opens
+    now: sign in or sign up, then choose Allow.
+  ✓ Signed in: Sam's Account.
+  ! Storage (R2) is not turned on in this Cloudflare account yet.
+    Why: Cloudflare has every account turn it on once. It is free
+    up to 10 GB, and its form may ask for a card.
+    Fix: turn it on in the page that just opened. Setup goes on by
+    itself.
+  × Storage is still off.
+    Fix: turn it on in that page, then run the same command again.
+    Setup ended the Cloudflare sign-in it made.
+  What exists now: Lunafold's program in ~/.lunafold. To take it
+  off this computer: `npx lunafold uninstall`

@@ -3,12 +3,13 @@ import type { Reported } from "../../src/state/machineFacts.ts";
 import type { State } from "./state.ts";
 import { commandOptions, configOptions, devicesOf, sessionOf, Story } from "./story.ts";
 
-// Whole scenes for the mock hub, as an owner would find his workspace: a busy day, a quiet one, and the first one. A
+// Whole scenes for the mock hub, as an owner would find his workspace: a busy day, a quiet one, the first one, and the minute
+// in which setup ends. A
 // scene takes the place of the seeded sessions; the seed stays as it is for every other test. No Node here, and every
 // device comes from the state or is added to it.
 
-export type Scene = "busy" | "quiet" | "first";
-export const SCENES: readonly Scene[] = ["busy", "quiet", "first"];
+export type Scene = "busy" | "quiet" | "first" | "setup";
+export const SCENES: readonly Scene[] = ["busy", "quiet", "first", "setup"];
 
 /** The sessions of the scenes, for a test that opens or changes one. */
 export const SCENE = {
@@ -31,6 +32,9 @@ export const SCENE = {
   trip: "a1c0f3d2-1b7e-4c55-9a10-6f2b8d4e0c10",
   login: "a1c0f3d2-1b7e-4c55-9a10-6f2b8d4e0c11",
 } as const;
+
+/** The first session of a workspace that was just set up: typed in a terminal on its computer. */
+export const FIRST = "a1c0f3d2-1b7e-4c55-9a10-6f2b8d4e0c20";
 
 /** The machines a scene adds to the two of the seed. */
 export const SECOND_COMPUTER = "dev_01m6b1qk4t7zc2n8r5vw3xhj9a";
@@ -159,6 +163,7 @@ export function setScene(st: State, scene: Scene, write: Write): void {
   st.requests.clear();
   st.retainedFrom.clear();
   if (scene === "first") return;
+  if (scene === "setup") return justSetUp(st, m.home);
   const list = [...(scene === "busy" ? busy(st, ns, now, m) : [sync(st, ns, now)]), ...idle(st, ns, now)];
   for (const s of list) st.sessions.set(s.sessionId, s);
   if (scene === "quiet") return;
@@ -171,6 +176,19 @@ export function setScene(st: State, scene: Scene, write: Write): void {
   write(ns, copy, NOTES_ELSEWHERE);
   const entry = st.ns.get(ns)!.files.get(copy)!.entry;
   Object.assign(entry, { conflictOf: { path: "notes/ideas.md", deviceName: m.air.name, at: now - 25 * MINUTE }, deviceId: m.air.deviceId, deviceName: m.air.name });
+}
+
+/** One computer, whose program has not said hello yet, and no server. */
+function justSetUp(st: State, home: Device): void {
+  st.devices = [Object.assign(home, { name: "MacBook Pro", presence: "offline", lastSeenAt: null, agents: [], createdAt: Date.now() - MINUTE })];
+  Object.assign(st.status.machine, { provider: "none", state: "not_configured", deviceId: null, startedAt: null });
+}
+
+/** The owner asks something in a terminal on his computer: the session, whose reply is about to come. */
+export function askInTerminal(st: State, sessionId: string, at = Date.now()): SessionDetail {
+  const home = st.devices[0]!;
+  const story = new Story(sessionId, home, st.status.spaces[0]!.spaceId, at).ask("What is in this folder?");
+  return withEvents(st, sessionOf(story, "What is in this folder?", "shop", { registeredByDeviceId: home.deviceId, lastActivityAt: at, updatedAt: at }), story);
 }
 
 /** The agents that are signed in on the machines that are there. */

@@ -144,11 +144,12 @@ type finder struct {
 	open     func(dir string) (*os.File, error)
 
 	// The folders that say which others are never linked.
-	above     []step // the home folder and all above it
-	temporary []fs.FileInfo
-	settings  [][]step // of the agents, each with all above it
-	library   fs.FileInfo
-	whole     []fs.FileInfo
+	above      []step // the home folder and all above it
+	temporary  []fs.FileInfo
+	settings   [][]step // of the agents, each with all above it
+	library    fs.FileInfo
+	whole      []fs.FileInfo
+	projectsAt string // the folder that a Linux desktop made for projects, or ""
 
 	mine   *project // the repository you are in, when it may be linked
 	spaces []string // the folders whose programs are not the person's
@@ -175,8 +176,8 @@ func newFinder(o Options) *finder {
 	if o.Goos == "darwin" {
 		f.library = stat(filepath.Join(f.home, "Library"))
 	}
-	for _, name := range []string{"Documents", "Desktop", "Downloads"} {
-		f.whole = append(f.whole, stat(filepath.Join(f.home, name)))
+	for _, dir := range f.personal() {
+		f.whole = append(f.whole, stat(dir))
 	}
 
 	f.cwd = f.shown(real(o.Cwd))
@@ -201,6 +202,38 @@ func (f *finder) settingsOf(p contract.AgentProfile) (dirs []string) {
 	}
 	if dir := f.o.env(p.Home.DirEnv); filepath.IsAbs(dir) {
 		dirs = append(dirs, filepath.Clean(dir))
+	}
+	return dirs
+}
+
+// personal are the folders with a person's things of all kinds: the ones that the system makes for him, also as a Linux
+// desktop calls them in his language, and those that a cloud's program syncs.
+func (f *finder) personal() (dirs []string) {
+	for _, name := range []string{"Documents", "Desktop", "Downloads", "Pictures", "Music", "Movies", "Videos", "Public"} {
+		dirs = append(dirs, filepath.Join(f.home, name))
+	}
+	named := filepath.Join(cmp.Or(f.o.env("XDG_CONFIG_HOME"), filepath.Join(f.home, ".config")), "user-dirs.dirs")
+	for line := range strings.Lines(string(head(real(named), 8192))) {
+		name, dir, _ := strings.Cut(strings.TrimSpace(line), "=")
+		dir = strings.Trim(dir, `"`)
+		if rest, ok := strings.CutPrefix(dir, "$HOME"); ok {
+			dir = f.home + rest
+		}
+		switch {
+		case !strings.HasPrefix(name, "XDG_") || !filepath.IsAbs(dir):
+		case name == "XDG_PROJECTS_DIR":
+			f.projectsAt = filepath.Clean(dir)
+		default:
+			dirs = append(dirs, dir)
+		}
+	}
+	_, entries := f.list(f.home)
+	for _, e := range entries {
+		for _, name := range []string{"Dropbox", "OneDrive", "Google Drive", "My Drive", "Nextcloud", "ownCloud", "Sync", "MEGA", "pCloudDrive", "Insync", "Proton Drive", "Box"} {
+			if rest, ok := strings.CutPrefix(e.Name(), name); ok && (rest == "" || rest[0] == ' ') { // "OneDrive - Acme"
+				dirs = append(dirs, filepath.Join(f.home, e.Name()), filepath.Join(f.home, e.Name(), "My Drive"))
+			}
+		}
 	}
 	return dirs
 }
@@ -238,9 +271,10 @@ func (f *finder) find(ctx context.Context) contract.FirstLook {
 		} else {
 			out.Refused = &contract.RefusedFolder{Path: f.cwd, Why: why}
 		}
-		offer(f.mostUsed(), contract.FolderMostUsed)
 		usual, fresh := f.usual(), f.fresh()
-		f.walk(ctx, append(append(f.offered(out), usual...), fresh))
+		used, asked := f.mostUsed(usual)
+		offer(used, contract.FolderMostUsed)
+		f.walk(ctx, append(append(f.offered(out), usual...), asked, fresh))
 		best, most := "", 0
 		for _, dir := range usual {
 			if n := f.projects(dir, true); n > most {
@@ -248,6 +282,7 @@ func (f *finder) find(ctx context.Context) contract.FirstLook {
 			}
 		}
 		offer(best, contract.FolderUsualName)
+		offer(asked, contract.FolderMostUsed)
 		offer(fresh, contract.FolderNew)
 	}
 	for i, dir := range f.offered(out) {
@@ -290,36 +325,45 @@ func (f *finder) around(mine project) (best string) {
 }
 
 // mostUsed is the folder that holds the most used projects. Of those that hold the same ones it is the deepest, of others
-// the one used last.
-func (f *finder) mostUsed() (best string) {
-	most := 0
+// the one used last. asked is the same for a folder where none of them is a repository and that lies in no usual one: an
+// agent that only answered questions there can have been asked about private things.
+func (f *finder) mostUsed(usual []string) (used, asked string) {
+	most := map[*string]int{}
 	for _, p := range f.used {
 		for dir := p.folder; f.below(dir); dir = filepath.Dir(dir) {
-			n := 0
+			n, best := 0, &asked
+			if slices.ContainsFunc(usual, func(u string) bool { return within(dir, u) }) {
+				best = &used
+			}
 			for _, other := range f.used {
 				if within(other.folder, dir) {
 					n++
+					if other.repo {
+						best = &used
+					}
 				}
 			}
-			if n > most && f.refusal(dir, true) == "" {
-				best, most = dir, n
+			if n > most[best] && f.refusal(dir, true) == "" {
+				*best, most[best] = dir, n
 			}
 		}
 	}
-	return best
+	return used, asked
 }
 
-// usual are the folders of the home folder in which many people keep their projects. A link does not count: it can lead
-// into a folder for which the system would ask the person.
+// usual are the folders of the home folder in which many people keep their projects, in large letters too, and the one that
+// a Linux desktop made for them. A link does not count: it can lead into a folder for which the system would ask the person.
 func (f *finder) usual() (dirs []string) {
+	_, entries := f.list(f.home)
 	for _, name := range []string{"dev", "code", "projects", "src", "Developer", "repos", "git", "work"} {
-		p := filepath.Join(f.home, name)
-		if info, err := os.Lstat(p); err != nil || !info.IsDir() {
-			continue
+		for _, e := range entries {
+			if p := filepath.Join(f.home, e.Name()); e.IsDir() && strings.EqualFold(e.Name(), name) && f.refusal(p, true) == "" {
+				dirs = append(dirs, p)
+			}
 		}
-		if p = f.spelled(p); f.refusal(p, true) == "" {
-			dirs = append(dirs, p)
-		}
+	}
+	if f.below(f.projectsAt) && f.refusal(f.projectsAt, true) == "" {
+		dirs = append(dirs, f.projectsAt)
 	}
 	return dirs
 }

@@ -26,6 +26,10 @@ import (
 // exitSignedOut is the answer of `first-look --signed-in` for an agent that is signed out.
 const exitSignedOut = 3
 
+// exitNoToken is the answer of `first-look --hub` on a computer that holds no token for its hub or cannot read it, as over
+// SSH, where a Mac's Keychain is locked.
+const exitNoToken = 4
+
 // runFirstLook is `lunafold first-look`, which only setup calls (architecture.md §4.2). It writes nothing, and prints one
 // JSON document or nothing.
 func runFirstLook(ctx context.Context, e *Env, args []string) error {
@@ -55,7 +59,9 @@ func runFirstLook(ctx context.Context, e *Env, args []string) error {
 		return e.printJSON(size)
 	case form == "hub":
 		api, _, err := e.api(ctx)
-		if err != nil {
+		if errors.Is(err, errNoToken) {
+			return exitStatus(exitNoToken)
+		} else if err != nil {
 			return err
 		}
 		var status json.RawMessage

@@ -91,5 +91,6 @@
       "details": { "quota": "doRowsWrittenPerDay", "used": 80000 },
       "deviceId": null
     }
-  ]
+  ],
+  "passkeys": { "newest": { "name": "iPhone", "createdAt": 1797331465000 } }
 }

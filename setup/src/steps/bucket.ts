@@ -8,6 +8,7 @@ import { CF } from "../io/cloudflare-api.ts";
 import type { CloudflareApi } from "../io/types.ts";
 import { rand6 } from "../lib/names.ts";
 import { withRetry } from "../lib/retry.ts";
+import { platformOf } from "../platform/index.ts";
 import { hasHub } from "../state.ts";
 import { ask, cloudflareFor, guarded } from "./cloudflare.ts";
 import { need } from "./common.ts";
@@ -27,9 +28,9 @@ async function onceR2IsOn<T>(ctx: Ctx, accountId: string, first: (cf: Cloudflare
   }
   const page = DASHBOARD.r2Overview(accountId);
   const open = () => io.browser.open(page).catch(() => false);
-  const opened = io.browser.here && (await open());
   io.out.warn("Storage (R2) is not turned on in this Cloudflare account yet.");
   io.out.info("Why: Cloudflare has every account turn it on once. It is free up to 10 GB, and its form may ask for a card.");
+  const opened = io.browser.here && (await open());
   io.out.info(
     opened
       ? "Fix: turn it on in the page that just opened. Setup goes on by itself."
@@ -37,7 +38,8 @@ async function onceR2IsOn<T>(ctx: Ctx, accountId: string, first: (cf: Cloudflare
   );
   const again = io.browser.here && io.prompt.interactive;
   const quiet = io.keys.listen((key) => {
-    if (key === "enter" && again) void open();
+    if (key !== "enter" || !again) return false;
+    void open();
   });
   const until = io.clock.now() + DEFAULTS.setupR2WaitMs;
   const waiting = async (): Promise<T> => {
@@ -62,9 +64,18 @@ async function onceR2IsOn<T>(ctx: Ctx, accountId: string, first: (cf: Cloudflare
   }
 }
 
-/** Finds or makes the bucket `name`. `made` has it from right before the call that makes it. */
-async function findOrMake(ctx: Ctx, cf: CloudflareApi, accountId: string, name: string): Promise<void> {
-  if ((await cf.getBucket(accountId, name)) !== null) return;
+/** Finds the bucket `name`, or makes it for a hub that is still to come. `made` has it from right before that call. */
+async function findOrMake(ctx: Ctx, cf: CloudflareApi, accountId: string, name: string, exists: boolean): Promise<void> {
+  // A dry run asks nobody, so it goes by the record.
+  if ((await cf.getBucket(accountId, name)) !== null || (exists && ctx.dryRun)) return;
+  if (exists) {
+    throw new SetupError(
+      "bucket_gone",
+      `Your hub's storage is not in this Cloudflare account any more: ${name}`,
+      `take Lunafold off ${platformOf(ctx.io).thisComputer}: \`npx lunafold uninstall\`. Then \`npx lunafold init --new\` makes a new hub.`,
+      { why: "somebody deleted it, and your hub's files with it. Your folder here is as it was." },
+    );
+  }
   ctx.made?.add("storage");
   try {
     await cf.createBucket(accountId, name);
@@ -80,7 +91,8 @@ export async function storage(ctx: Ctx): Promise<void> {
   const { io, state } = ctx;
   const accountId = need(state.cloudflare, "Cloudflare account").accountId;
 
-  if (hasHub(state) || ctx.opts.recover) {
+  const exists = hasHub(state) || ctx.opts.recover;
+  if (exists) {
     // The hub exists, and a recovery uploads it again too, so it knows its storage: that wins over the name this computer
     // recorded, which the next upload would bind again. Never make an empty one, and never guess: with another hub's
     // storage this one would not find its own files, and would clean up what it does not know.
@@ -97,7 +109,7 @@ export async function storage(ctx: Ctx): Promise<void> {
   // Recorded before the call: a run after a crash finds the same bucket instead of making a second one.
   const { name } = (state.bucket ??= { name: `lunafold-${rand6(io.random.bytes)}` });
   await persist(ctx);
-  await onceR2IsOn(ctx, accountId, (cf) => findOrMake(ctx, cf, accountId, name));
+  await onceR2IsOn(ctx, accountId, (cf) => findOrMake(ctx, cf, accountId, name, exists));
 
   // Not public: no r2.dev URL, no custom domain.
   if ((await ask(ctx, (cf) => cf.getManagedDomain(accountId, name))).enabled) {

@@ -1,0 +1,9 @@
+
+  ☾ Lunafold 0.4.0
+
+  × Nobody can sign in to your hub any more: its
+    last passkey is gone.
+    Fix: `npx lunafold --recover` takes the hub
+    back. Every other device then has to be
+    connected again.
+  Nothing was changed.

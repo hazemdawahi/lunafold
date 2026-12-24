@@ -32,7 +32,7 @@ export interface SetupState {
     zoneId?: string;
     /** The computer that made the hub (`LUNAFOLD_MADE_ON`, config.md §4). */
     madeOn?: string;
-    /** `--recover` found this hub and has not got to its end: until then it is not this computer's (`hasHub`). */
+    /** `--recover` found this hub and has not taken it back yet: until then it is not this computer's (`hasHub`). */
     recovering?: true;
     alwaysUseHttps?: "api" | "owner";
     deployedVersion?: string;
@@ -83,8 +83,6 @@ export interface SetupState {
     spaceName: string;
     at: number;
   };
-  /** When a passkey setup link of the current tokens was last shown (a re-run may ask whether it was used). */
-  passkeyLinkShownAt?: number;
   /** The shell profile setup added its PATH line to, and whether setup created it (uninstall then deletes it). */
   pathLine?: { profile: string; created: boolean };
   /** The same for the line that starts the background program where no systemd user manager answers (config.md §7). */
@@ -93,6 +91,8 @@ export interface SetupState {
   joined?: true;
   /** init --no-modify-path ran: later runs leave the shell profile alone too and print the PATH line (D-126). */
   noModifyPath?: true;
+  /** The last lines of the first setup are still to come: a run was cut after the phone. `here`: the passkey is this computer's. */
+  lastLines?: { here: boolean };
   /** Completion times of the post-bootstrap steps. */
   done: {
     keychain?: number;
@@ -101,7 +101,6 @@ export interface SetupState {
     hooks?: number;
     launchd?: number;
     passkey?: number;
-    appPassword?: number;
   };
 }
 
@@ -110,6 +109,13 @@ export const emptyState = (): SetupState => ({ version: 1, done: {} });
 /** This computer has a hub: it uploaded one, or brought one back to its end. */
 export const hasHub = ({ bootstrap, router }: SetupState): boolean =>
   bootstrap !== undefined || (router?.deployedAt !== undefined && router.recovering !== true);
+
+/**
+ * This computer was set up to its end: a run of today only looks after it. One that was cut between the phone and the
+ * program, or that `uninstall` left with its hub, is not: its next run ends as a first one does.
+ */
+export const isSetUp = ({ bootstrap, done, joined }: SetupState): boolean =>
+  joined !== undefined || (bootstrap !== undefined && done.passkey !== undefined && done.launchd !== undefined);
 
 export async function loadState(fs: Fs, path: string): Promise<SetupState> {
   const text = await fs.readText(path);
@@ -121,11 +127,11 @@ export async function loadState(fs: Fs, path: string): Promise<SetupState> {
     throw new SetupError(
       "state_invalid",
       `${path} is not valid JSON.`,
-      "Fix or delete the file; deleting it makes setup start over (cloud resources are found again by name).",
+      "fix or delete the file. Without it setup starts over.",
     );
   }
   if (typeof parsed !== "object" || parsed === null || (parsed as { version?: unknown }).version !== 1) {
-    throw new SetupError("state_invalid", `${path} has an unknown format.`, "Delete the file to start over.");
+    throw new SetupError("state_invalid", `${path} has an unknown format.`, "delete the file to start over.");
   }
   const state = parsed as SetupState;
   state.done ??= {};

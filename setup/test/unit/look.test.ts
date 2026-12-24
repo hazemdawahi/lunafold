@@ -274,10 +274,18 @@ describe("report", () => {
     expect(full.cause).toBeUndefined();
   });
 
-  it("tells that a run goes on from where a service did not answer", () => {
-    expect(reported(new ApiError("router", 503, null, "The hub is busy.", true))).toEqual([
-      "  × The hub is busy.\n    Fix: run the same command again. It goes on from here.\n",
-    ]);
+  it("names the service that did not help and what it said, not the call, and tells that a run goes on from there", () => {
+    const again = "run the same command again. It goes on from here.";
+    const call = "Router GET /v1/status: the hub is busy";
+    const busy = `  × Your hub answered with 503.\n    Why: the hub is busy\n    Fix: ${again}\n`;
+    expect(reported(new ApiError("router", 503, null, call, true))).toEqual([busy]);
+    expect(reported(new ApiError("router", 503, null, call, true), true)).toEqual([`${busy}    ${call}\n`]);
+    const [silent = ""] = reported(new ApiError("cloudflare", 0, null, "GET https://api.cloudflare.com/client/v4/ips: fetch failed", true));
+    expect(silent).toBe(`  × Cloudflare did not answer.\n    Fix: look at your network, then ${again}\n`);
+    const [bare = ""] = reported(new ApiError("download", 502, null, "GET https://github.com/x: HTTP 502", true));
+    expect(bare).toBe(`  × github.com answered with 502.\n    Fix: ${again}\n`);
+    const [full = ""] = reported(Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" }));
+    expect(full).toBe(`  × This computer's disk is full.\n    Fix: make some room, then ${again}\n`);
   });
 
   it("owns up to an error of its own; where it came from stands there with --verbose", () => {

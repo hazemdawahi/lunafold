@@ -1,6 +1,7 @@
 import { ADMIN_REQUEST_ID, ADMIN_USER_CODE, SETUP_CODE } from "./mock/ids.ts";
-import { approveAndStepUp, setup, signIn } from "./auth-cases.ts";
+import { approveAndStepUp, setsUp, setup, setupButton, signIn } from "./auth-cases.ts";
 import { confirmStepUp, expect, openSignedIn, signInButton, signOut, test, unlockOf } from "./fixtures.ts";
+import { readsOnTheGround } from "./home-cases.ts";
 import { PHONE } from "./look.ts";
 
 // Passkey registration from the setup link, sign-in, sign-out, step-up and admin-token approval (auth.md §2–§5, §8).
@@ -9,43 +10,59 @@ import { PHONE } from "./look.ts";
 test.describe("setup link", () => {
   test.use({ withCredential: false });
 
-  test("registers a passkey, removes the code from the address and signs in", async ({ page, mock, authenticator }) => {
+  test("one tap makes the passkey, removes the code from the address and opens Home", async ({ page, mock, authenticator, browserName }) => {
     await mock.reset({ fresh: true });
-    await page.goto(`/setup#code=${SETUP_CODE}`);
-    await expect(page.getByRole("heading", { name: "Set up Lunafold" })).toBeVisible();
-    expect(new URL(page.url()).hash).toBe("");
-    await page.getByLabel("Passkey name").fill("Test iPhone");
-    await page.getByRole("button", { name: "Create passkey" }).click();
-    // The page leaves /setup with location.replace("/#/") once signed in.
-    await expect(page).toHaveURL(/\/#\/$/);
-    await page.waitForLoadState();
-    await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
-    expect((await authenticator.calls()).create).toBe(1);
-    const state = await mock.state();
-    expect(state.passkeys).toBe(1);
-    expect(state.setupCode.startsWith("used-")).toBe(true);
-    const log = await mock.log();
-    const options = log.find((r) => r.path === "/v1/auth/register/options");
-    expect(options?.body).toEqual({ setupCode: SETUP_CODE });
-    expect(log.some((r) => r.path === "/v1/auth/register/verify" && (r.body as { name?: string }).name === "Test iPhone")).toBe(true);
+    const [unlock, name] = browserName === "webkit" ? ["Face ID", "iPhone"] : ["your fingerprint or face", "Android phone"];
+    await setsUp(page, mock, authenticator, unlock!, name!);
   });
 
-  test("a used setup code tells the owner to make a new link", async ({ page, mock }) => {
+  // The hub gives one answer for both (auth.md §3), so the page says what holds for each.
+  for (const [what, code] of [
+    ["a used", SETUP_CODE],
+    ["an expired", `lfs_${"A".repeat(43)}`],
+  ] as const) {
+    test(`${what} setup code says so, where the new one is, and what to do when it was somebody else`, async ({ page, mock }) => {
+      await mock.reset({ fresh: true });
+      // Somebody who was faster.
+      if (code === SETUP_CODE) await mock.useCode();
+      await page.goto(`/setup#code=${code}`);
+      await setupButton(page).click();
+      const said = page.getByRole("alert");
+      await expect(said).toContainText("This code was used already, or it ran out.");
+      await expect(said).toContainText("Look at the terminal on your computer. It shows a new code, or the device that used this one.");
+      await expect(said.locator("code")).toHaveText("npx lunafold --recover");
+      // Another tap would change nothing.
+      await expect(setupButton(page)).toHaveCount(0);
+      await readsOnTheGround(page, page.locator('[data-slot="auth-screen"]'), "what a used code says");
+      expect((await mock.state()).passkeys).toBe(0);
+    });
+  }
+
+  test("a cancelled unlock can be tried again", async ({ page, mock }) => {
     await mock.reset({ fresh: true });
-    await page.goto(`/setup#code=lfs_${"A".repeat(43)}`);
-    await page.getByLabel("Passkey name").fill("Test iPhone");
-    await page.getByRole("button", { name: "Create passkey" }).click();
-    await expect(page.getByRole("status")).toContainText("expired or was already used");
-    // The command that mints a first setup code (setup's USAGE), and the page's own route for further devices.
-    await expect(page.getByRole("status")).toContainText("run npx lunafold init on your computer, or use Get a setup link under Passkeys");
-    await expect(page.getByRole("status").locator("code")).toHaveText("npx lunafold init");
-    expect((await mock.state()).passkeys).toBe(0);
+    await mock.home("setup");
+    await page.addInitScript(() => {
+      const create = navigator.credentials.create.bind(navigator.credentials);
+      let first = true;
+      navigator.credentials.create = (o) => {
+        if (!first) return create(o);
+        first = false;
+        return Promise.reject(new DOMException("no", "NotAllowedError"));
+      };
+    });
+    await page.goto(`/setup#code=${SETUP_CODE}`);
+    await setupButton(page).click();
+    await expect(page.getByRole("status")).toHaveText("Cancelled. Tap the button to try again.");
+    await setupButton(page).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("No sessions yet.");
   });
 
   test("a damaged setup link is refused before any request", async ({ page, mock }) => {
     await page.goto("/setup#code=not-a-code");
     await expect(page.getByRole("alert")).toContainText("This setup link is damaged.");
-    await expect(page.getByRole("alert")).toContainText("Run npx lunafold init on your computer");
+    await expect(page.getByRole("alert")).toContainText("Scan the code again, or open the whole link.");
+    await expect(page.getByRole("alert").locator("code")).toHaveText("npx lunafold init");
+    await expect(setupButton(page)).toHaveCount(0);
     expect((await mock.log()).filter((r) => r.path.startsWith("/v1/auth/register"))).toEqual([]);
   });
 });
@@ -87,7 +104,7 @@ test.describe(() => {
       await signIn(page, "phone");
     });
 
-    test("phone: the setup screen has a labelled field and the main button", async ({ page }) => {
+    test("phone: the setup screen has one button and nothing to fill in", async ({ page }) => {
       await setup(page, "phone");
     });
   });

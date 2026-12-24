@@ -3,8 +3,9 @@
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { nodeFs } from "../../src/io/fs.ts";
+import { ending, freeFs, heldFs, standStill } from "../../src/io/over.ts";
 import { dropTempDir, liveTempDirs, openTempDir, removeStaleTempDirs, SIGN_IN_PREFIX, staleTempDirs, TEMP_PREFIXES, withTempDir } from "../../src/lib/temp.ts";
 import { FakeFs } from "../helpers/fake-fs.ts";
 
@@ -110,4 +111,27 @@ describe("what an earlier run left", () => {
     fake.fault("lstat", goes, "EACCES");
     expect(await removeStaleTempDirs(fake, "/tmp/x", 501)).toEqual([]);
   });
+});
+
+// The last one: a run that is over stays over.
+it("after a signal the run writes no file more, but its end still finds every folder and takes it away", async () => {
+  const tmp = place();
+  const files = heldFs(fs);
+  const [first, late] = [vi.fn(), vi.fn()];
+  void files.writeFileAtomic(join(tmp, "first"), "", 0o600).then(first);
+  const made = openTempDir(files, tmp, SIGN_IN_PREFIX);
+  standStill();
+  // Its folder was already on its way, so its name is still heard.
+  const dir = await made;
+  expect(liveTempDirs()).toContain(dir);
+  void files.writeFileAtomic(join(dir, "late"), "", 0o600).then(late);
+  await vi.waitFor(() => expect(readdirSync(tmp)).toContain("first"));
+  await new Promise((r) => setTimeout(r, 100));
+  expect([first, late].map((heard) => heard.mock.calls.length)).toEqual([0, 0]);
+  expect(readdirSync(dir)).toEqual([]);
+  // The work that ends the run, and the install that a signal stops in its own way.
+  await ending(() => files.writeFileAtomic(join(tmp, "kept"), "", 0o600));
+  await freeFs(files).writeFileAtomic(join(tmp, "kept too"), "", 0o600);
+  await ending(() => dropTempDir(files, dir));
+  expect(readdirSync(tmp).sort()).toEqual(["first", "kept", "kept too"]);
 });

@@ -19,8 +19,12 @@ import { HOME, INSTALL_SH, PKG, TMP, World } from "../helpers/world.ts";
 
 const LINK = "https://dash.cloudflare.com/oauth2/fake-sign-in";
 const DEVICE_LINK = "https://dash.cloudflare.com/oauth2/device?user_code=WXYZ-1234";
-const PAGE = "Your hub runs in your own account there. Your browser opens now: sign in, then choose Allow.";
+const PAGE = "Your hub runs in your own account there. Your browser opens now: sign in or sign up, then choose Allow.";
+/** Where this computer knows the account already. */
+const PAGE_AGAIN = PAGE.replace("sign in or sign up", "sign in");
 const WAIT = ".. Waiting for Allow in your browser";
+const LOOKS = ".. Looking at your account";
+const READY = ".. Getting your hub ready";
 const R2_PAGE = `https://dash.cloudflare.com/${ACCOUNT_ID}/r2/overview`;
 const AGAIN = "run the same command again.";
 const GOES_ON = "run the same command again. It goes on from here.";
@@ -28,7 +32,6 @@ const GOES_ON = "run the same command again. It goes on from here.";
 /** A computer that adds no server: nearly all that is left of a run is its Cloudflare part. */
 const computer = (setUp: (w: World) => void = () => undefined): World => {
   const w = new World();
-  w.prompt.on(/Where should sessions continue/, "none");
   setUp(w);
   return w;
 };
@@ -38,7 +41,6 @@ const another = (w: World): World => {
   const w2 = computer();
   w2.cf = Object.assign(w.cf, { fs: w2.fs });
   w2.router = w.router;
-  w2.prompt.on(/Keep passkey/, true).on(/Which cloud machine does this deployment use/, "none");
   // It draws other names than the first one.
   for (let n = 0; n < 50; n++) w2.io().random.bytes(1);
   return w2;
@@ -60,6 +62,15 @@ const under = (w: World, title: string): string[] => {
   const length = w.out.slice(from).findIndex((l) => l.startsWith("== "));
   return w.out.slice(from, length < 0 ? undefined : from + length);
 };
+
+/** What setup says at Cloudflare before it makes the hub. */
+const atCloudflare = (w: World): string[] => {
+  const lines = under(w, "1 of 2 Cloudflare");
+  const hub = lines.findIndex((l) => l.startsWith(".. Making your hub"));
+  return lines.slice(0, hub < 0 ? undefined : hub);
+};
+/** Without a terminal nothing is made unless the command line says that it is meant. */
+const MEANT = ["--device-name", "Studio"];
 
 /** What a line says without addresses and commands, and the words that no person should have to read. */
 const plain = (line: string) => line.replace(/`[^`]*`|\S+\.(?:com|dev)\S*|Workers Paid/g, "");
@@ -88,7 +99,7 @@ afterEach(() => {
 });
 
 describe("the sign-in", () => {
-  it("opens Cloudflare's page once, in a folder of its own, asks nothing, and is over before the app password", async () => {
+  it("opens Cloudflare's page once, in a folder of its own, asks nothing, and is over before the last wait", async () => {
     const w = computer();
     let folder: { mode: number | undefined; files: string[] } | undefined;
     w.cf.onLogin = () => {
@@ -97,28 +108,20 @@ describe("the sign-in", () => {
       expect(folder.files).toEqual([home]);
     };
     let liveAtTheEnd: number | undefined;
-    w.prompt.on(/^Create an app password/, () => {
-      liveAtTheEnd = w.cf.live.size;
-      return false;
-    });
+    w.screen.onWait = (words) => {
+      if (words.startsWith("Waiting for your hub to see")) liveAtTheEnd = w.cf.live.size;
+    };
     await w.init();
     expect(folder?.mode).toBe(0o700);
-    expect(under(w, "2. Cloudflare")).toEqual([PAGE, WAIT, `${WAIT}. Page closed? Press Enter`, "ok Signed in: Owner's Account.", ".. Looking at your account"]);
+    expect(atCloudflare(w)).toEqual([PAGE, WAIT, `${WAIT}. Page closed? Press Enter`, LOOKS, "ok Signed in: Owner's Account.", READY, LOOKS]);
     expect(w.browserOpened).toEqual([LINK]);
     expect(w.cf.asked).toEqual([{ permissions: SIGN_IN_PERMISSIONS, way: "browser" }]);
     expect(SIGN_IN_PERMISSIONS as readonly string[]).not.toContain("billing:write");
     expect([w.cf.logins, w.cf.logouts, w.cf.live.size, liveAtTheEnd]).toEqual([1, 1, 0, 0]);
     expect(signInFolders(w)).toEqual([]);
     expect(w.cf.wranglerInits.every((o) => o.apiToken === null && o.home?.startsWith(FOLDER))).toBe(true);
-    // Every question of the run: none is about the account, the hub, its name, its storage or its plan.
-    expect(w.prompt.asked.map((q) => q.split(/[?(]/)[0]?.trim())).toEqual([
-      "Folder to sync",
-      "Name for this space",
-      "Where should sessions continue when you move them off this Mac",
-      "Open the link on this Mac instead",
-      "Is this you",
-      "Create an app password so a file app on your phone can open the folder over WebDAV",
-    ]);
+    // Not about the account, the hub, its name, its storage or its plan, nor about anything else.
+    expect(w.prompt.asked).toEqual([]);
     // It ended as it should, so nobody has to read about it.
     expect(w.output()).not.toMatch(/ended the Cloudflare sign-in|could not be reached/);
   });
@@ -150,7 +153,7 @@ describe("the sign-in", () => {
     const w = computer((x) => (x.prompt.interactive = false));
     w.cf.onLogin = () => new Promise((r) => setImmediate(r));
     await signIn(w);
-    expect(w.out).toEqual([PAGE, WAIT, "ok Signed in: Owner's Account."]);
+    expect(w.out).toEqual([PAGE, WAIT, LOOKS, "ok Signed in: Owner's Account."]);
   });
 
   const didNot = "The Cloudflare sign-in did not finish.";
@@ -179,7 +182,7 @@ describe("the sign-in", () => {
     };
     await w.init();
     const told = [`x ${what}`, ...(why === undefined ? [] : [`Why: ${why}`]), `Fix: ${fix}`];
-    const lines = under(w, "2. Cloudflare").filter((l) => !l.startsWith(".."));
+    const lines = atCloudflare(w).filter((l) => !l.startsWith(".."));
     expect(lines).toEqual([PAGE, ...told, ...told, "ok Signed in: Owner's Account."]);
     expect([w.cf.logins, w.cf.logouts, w.cf.live.size]).toEqual([3, 3, 0]);
     expect(new Set(folders).size).toBe(folders.length);
@@ -190,8 +193,8 @@ describe("the sign-in", () => {
     for (const interactive of [true, false]) {
       const w = computer((x) => (x.prompt.interactive = interactive));
       w.cf.loginEnds = [end];
-      expect(await stopOf(w.init())).toEqual({ code: "cloudflare_auth_failed", what, why, fix: AGAIN });
-      expect([w.cf.logins, w.cf.live.size, signInFolders(w), w.cf.calls]).toEqual([1, 0, [], []]);
+      expect(await stopOf(w.init(interactive ? [] : MEANT))).toEqual({ code: "cloudflare_auth_failed", what, why, fix: AGAIN });
+      expect([w.cf.logins, w.cf.live.size, signInFolders(w), w.cf.calls]).toEqual([1, 0, [], ["reached"]]);
     }
   });
 
@@ -207,15 +210,17 @@ describe("the sign-in", () => {
       DEVICE_LINK,
       ".. Waiting for Allow on Cloudflare's page",
     ];
-    expect(under(w, "2. Cloudflare")).toEqual([
+    expect(atCloudflare(w)).toEqual([
       "Your hub runs in your own account there.",
       ...shown,
       `x ${didNot}`,
       "Why: the link works for 5 minutes, and nobody chose Allow.",
       "Fix: press Enter for a new link.",
       ...shown,
+      LOOKS,
       "ok Signed in: Owner's Account.",
-      ".. Looking at your account",
+      READY,
+      LOOKS,
     ]);
     expect(w.cf.asked.map((a) => a.way)).toEqual(["device", "device"]);
     expect(w.browserOpened).toEqual([]);
@@ -255,21 +260,21 @@ describe("the sign-in", () => {
     w.cf.refuse("listWorkers", cfError(403, code, "Authentication error"));
     w.onTrouble = () => {
       // Nothing turns under the words while the person reads them.
-      expect(w.screen.open).toBe(0);
+      expect(w.screen.turns).toBe("");
       w.cf.granted = SIGN_IN_PERMISSIONS;
       return "enter";
     };
     await w.init(["--verbose"]);
-    expect(under(w, "2. Cloudflare").filter((l) => !l.startsWith(".."))).toEqual([
+    expect(atCloudflare(w).filter((l) => !l.startsWith(".."))).toEqual([
       PAGE,
       "ok Signed in: Owner's Account.",
       "x Cloudflare's page left out a permission that setup needs.",
       "Why: one of its boxes was not ticked.",
       "Fix: press Enter to sign in again, and keep every box ticked.",
-      PAGE,
+      PAGE_AGAIN,
       "ok Signed in: Owner's Account.",
     ]);
-    expect(w.screen.programs).toEqual([{ name: "Cloudflare", text: "permissions that were left out: workers_scripts:write, ai:write" }]);
+    expect(w.screen.programs.filter(({ name }) => name === "Cloudflare")).toEqual([{ name: "Cloudflare", text: "permissions that were left out: workers_scripts:write, ai:write" }]);
     expect([w.cf.logins, w.cf.logouts, w.cf.live.size, w.cf.workers.size]).toEqual([2, 2, 0, 1]);
   });
 
@@ -307,7 +312,7 @@ describe("the sign-in", () => {
 
     const stops = computer((x) => (x.prompt.interactive = false));
     stops.cf.refuse("listWorkers", unconfirmed);
-    expect(await stopOf(stops.init())).toEqual({
+    expect(await stopOf(stops.init(MEANT))).toEqual({
       code: "cloudflare_email_unconfirmed",
       what: "Cloudflare wants you to confirm your email first.",
       why: undefined,
@@ -370,7 +375,7 @@ describe("the sign-in", () => {
     const { accounts } = w.cf;
     let ranOut = false;
     w.screen.onWait = (words) => {
-      if (words !== "Looking at your account" || ranOut) return;
+      if (words !== READY.slice(3) || ranOut) return;
       ranOut = true;
       for (const login of w.cf.live) w.cf.ranOut.add(login);
       w.cf.accounts = [{ id: "b".repeat(32), name: "Another" }];
@@ -389,14 +394,14 @@ describe("the sign-in", () => {
     w.cf.renews = false;
     let ranOut = false;
     w.screen.onWait = (words) => {
-      if (words !== "Looking at your account" || ranOut) return;
+      if (words !== READY.slice(3) || ranOut) return;
       ranOut = true;
       for (const login of w.cf.live) w.cf.ranOut.add(login);
       // The next sign-in could open another account too; this run has begun in the first one.
       w.cf.accounts = [{ id: "b".repeat(32), name: "Another" }, ...w.cf.accounts];
     };
     await w.init();
-    expect(w.out.filter((l) => l === PAGE)).toHaveLength(2);
+    expect(w.out.filter((l) => l === PAGE || l === PAGE_AGAIN)).toEqual([PAGE, PAGE_AGAIN]);
     expect([w.cf.logins, w.cf.logouts, w.cf.live.size]).toEqual([2, 2, 0]);
     expect(w.worker().config.account_id).toBe(ACCOUNT_ID);
   });
@@ -422,7 +427,7 @@ describe("CLOUDFLARE_API_TOKEN", () => {
   it("no page, no folder, nothing to end; and it is written nowhere", async () => {
     const w = withToken();
     await w.init(["--verbose"]);
-    expect(under(w, "2. Cloudflare")).toEqual(["ok Signed in with CLOUDFLARE_API_TOKEN: Owner's Account.", ".. Looking at your account"]);
+    expect(atCloudflare(w)).toEqual(["ok Signed in with CLOUDFLARE_API_TOKEN: Owner's Account.", READY, LOOKS]);
     expect([w.cf.logins, w.cf.logouts, w.browserOpened]).toEqual([0, 0, []]);
     expect(w.fs.ops.filter((o) => o.includes("lunafold-cf-"))).toEqual([]);
     expect(w.fs.allText()).not.toContain("cfut_");
@@ -449,12 +454,13 @@ describe("CLOUDFLARE_API_TOKEN", () => {
     const w = mayNotList();
     await w.init(["--account-id", ACCOUNT_ID]);
     expect(w.out).toContain(`ok Signed in with CLOUDFLARE_API_TOKEN: ${ACCOUNT_ID}.`);
-    // The next run knows it, with the name that the record has.
+    // The next one that needs the account knows it, with the name that the record has.
     w.fs.writeSync(
       `${HOME}/.lunafold/setup-state.json`,
       JSON.stringify({ ...w.state(), cloudflare: { ...(w.state().cloudflare as object), accountName: "Owner's Account" } }),
       0o600,
     );
+    w.publish("1.3.0");
     await w.init();
     expect(w.out).toContain("ok Signed in with CLOUDFLARE_API_TOKEN: Owner's Account.");
     expect(await stopOf(mayNotList().init())).toEqual({
@@ -470,6 +476,7 @@ describe("CLOUDFLARE_API_TOKEN", () => {
     await w.init();
     w.env.CLOUDFLARE_API_TOKEN = "cfut_scoped_for_tests";
     w.cf.accounts = [{ id: "b".repeat(32), name: "Another" }];
+    w.publish("1.3.0");
     expect(await stopOf(w.init())).toEqual({
       code: "cloudflare_account_changed",
       what: "Your hub is in another Cloudflare account: Owner's Account.",
@@ -506,7 +513,6 @@ describe("the end of the sign-in", () => {
   const stops: [string, (w: World) => void][] = [
     ["a stop at the account's hub", (w) => w.cf.put("mine", { LUNAFOLD_ORIGIN: "https://mine.owner.workers.dev" })],
     ["an upload that failed", (w) => (w.cf.failDeploys = 99)],
-    ["a program that cannot be installed", (w) => w.downloads.clear()],
     ["an error of setup's own", (w) => w.cf.refuse("getBucket", new TypeError("a bug"))],
   ];
   it.each(stops)("ends it after %s, and says so", async (_what, break_) => {
@@ -516,35 +522,41 @@ describe("the end of the sign-in", () => {
     expect(w.out.at(-1)).toBe("Setup ended the Cloudflare sign-in it made.");
   });
 
+  it("a program that cannot be installed is a stop before anybody signs in", async () => {
+    const w = computer((x) => x.downloads.clear());
+    await expect(w.init()).rejects.toThrow("Lunafold's program could not be installed.");
+    expect([w.cf.logins, w.browserOpened, w.cf.calls]).toEqual([0, [], []]);
+  });
+
   /** A run that a signal ends when `when` says: its exit work runs while the run is where it is. */
   async function signalled(w: World, when: (stop: () => void) => void): Promise<void> {
     const ctx = await w.ctx();
-    let end: Promise<void> | undefined;
-    when(() => (end ??= ctx.exit?.run()));
-    await runInit(ctx).catch(() => undefined);
-    expect(end).toBeDefined();
-    await end;
+    // The run itself stays where it is, as in main.ts, where the process ends with the exit work.
+    await new Promise<void>((over, failed) => {
+      when(() => void ctx.exit?.run().then(over, failed));
+      runInit(ctx).then(() => failed(new Error("no signal came")), () => undefined);
+    });
     expect([w.cf.live.size, signInFolders(w)]).toEqual([0, []]);
   }
 
   it("a signal ends it while Cloudflare's page is open", async () => {
     const w = computer();
     w.cf.loginEnds = ["waits"];
-    let programs = 0;
+    let before: string[] | undefined;
     const stopAll = w.exec.exec.stopAll.bind(w.exec.exec);
     w.exec.exec.stopAll = async () => {
-      programs++;
+      before ??= signInFolders(w);
       return stopAll();
     };
     await signalled(w, (stop) => (w.cf.onLogin = stop));
     // The program that waits for Allow is gone before its folder is.
-    expect(programs).toBe(1);
-    expect(w.cf.calls).toEqual([]);
+    expect(before).toHaveLength(1);
+    expect(w.cf.calls).toEqual(["reached"]);
     // There was no sign-in yet that could be ended.
     expect(w.output()).not.toContain("Setup ended the Cloudflare sign-in it made.");
   });
 
-  it.each(["Looking at your account", "Making your hub"])("a signal ends it during `%s`", async (words) => {
+  it.each(["Looking at your account", "Making your hub."])("a signal ends it during `%s`", async (words) => {
     const w = computer();
     await signalled(w, (stop) => (w.screen.onWait = (said) => void (said === words && stop())));
     expect(w.out.filter((l) => l === "Setup ended the Cloudflare sign-in it made.")).toHaveLength(1);
@@ -701,7 +713,7 @@ describe("the account", () => {
     };
     const { state } = await signIn(w, [], { cloudflare: kept(SIDE.id, SIDE.name), router: hub });
     expect(w.out.filter((l) => !l.startsWith(".."))).toEqual([
-      PAGE,
+      PAGE_AGAIN,
       "x Your hub is in another Cloudflare account: Side project.",
       "Why: this sign-in cannot open it.",
       "Fix: press Enter to sign in again, with the login that can.",
@@ -743,7 +755,7 @@ describe("the hub in the account", () => {
       w.t = NOW;
       setUp(w);
     });
-  const recover = (gone: string, hubs = "the") => `${gone} is gone? \`npx lunafold --recover\` takes ${hubs} hub back. Every device then signs in again.`;
+  const recover = (gone: string, hubs = "the") => `${gone} is gone? \`npx lunafold --recover\` takes ${hubs} hub back. Every other device then has to be connected again.`;
   /** The fix of a stop at a hub, where this version can and cannot add a computer to one. */
   const joins = (word: string, gone: string) => `add this computer to it: \`npx lunafold join ${word}\`\n${recover(gone)}\nA second, separate hub: \`npx lunafold init --new\``;
   const second = (gone: string) => `set up a second, separate hub: \`npx lunafold init --new\`\n${recover(gone)}`;
@@ -766,7 +778,7 @@ describe("the hub in the account", () => {
     const after = w.cf.holds();
     after.workers.delete(w.hub);
     expect(after.workers).toEqual(before.workers);
-    expect(under(w, "Your hub").slice(0, 2)).toEqual([".. Making your hub", `ok Your hub: ${w.hubUrl}`]);
+    expect(under(w, "1 of 2 Cloudflare").slice(-2)).toEqual([".. Making your hub.", `ok Your hub: ${w.hubUrl}`]);
   });
 
   it("one that this computer does not know is a stop: who made it, when, and the ways on", async () => {
@@ -810,7 +822,7 @@ describe("the hub in the account", () => {
     const w = account((x) => foreign(x, "lunafold-k3x9a2", "dev", "Owners-MacBook-Pro", dec(12)));
     expect(await stopsAt(w)).toMatchObject({
       code: "hub_exists",
-      fix: "set up a second, separate hub: `npx lunafold init --new`\nMade on this Mac? `npx lunafold --recover` goes on with it. Every device then signs in again.",
+      fix: "set up a second, separate hub: `npx lunafold init --new`\nMade on this Mac? `npx lunafold --recover` goes on with it. Every other device then has to be connected again.",
     });
   });
 
@@ -857,7 +869,7 @@ describe("the hub in the account", () => {
     w.publish("1.2.4");
     await w.init();
     expect(w.worker().deploys).toBe(2);
-    expect(under(w, "Your hub")[0]).toBe(".. Updating your hub");
+    expect(w.out).toContain(".. Updating your hub");
     // Nobody looks at the others.
     expect(w.cf.calls.slice(calls).filter((c) => c.startsWith("listWorkers") || c.includes("k3x9a2"))).toEqual([]);
     expect(w.cf.workers.get("lunafold-k3x9a2")?.deploys).toBe(1);
@@ -940,9 +952,12 @@ describe("the hub in the account", () => {
     await theirs.init(["--worker-name", "team-hub", "--device-name", madeOn]);
     w.cf.fs = w.fs;
     const before = w.cf.holds();
-    expect(await stopOf(w.init())).toMatchObject({ code: "hub_gone" });
+    // It answers at this computer's address, and does not know this computer.
+    expect(await stopOf(w.init())).toMatchObject({ code: "hub_refuses" });
     await w.uninstall();
-    expect(await stopOf(w.init())).toMatchObject({ code: "hub_exists" });
+    expect(await stopOf(w.init())).toMatchObject({ code: "hub_refuses" });
+    await w.uninstall();
+    expect(await stopOf(w.init(["--new", "--worker-name", "team-hub"]))).toMatchObject({ code: "worker_name_taken" });
     expect(w.cf.holds()).toEqual(before);
     expect([w.state().router, w.state().bucket]).toEqual([undefined, undefined]);
   });
@@ -951,6 +966,7 @@ describe("the hub in the account", () => {
     const w = account((x) => x.prompt.on(/^Remove /, true));
     await w.init();
     const { hub, hubUrl } = w;
+    const [bucket] = w.cf.buckets.keys();
     w.cf.workers.clear();
     w.cf.buckets.clear();
     const before = w.cf.holds();
@@ -965,7 +981,7 @@ describe("the hub in the account", () => {
     expect(w.cf.holds()).toEqual(before);
     await w.uninstall();
     await w.init();
-    expect(under(w, "2. Cloudflare")).toContain("The hub that this Mac had is not in this Cloudflare account any more.");
+    expect(under(w, "1 of 2 Cloudflare")).toContain(`The hub that this Mac had is not in this Cloudflare account any more. Its storage may still be there: ${bucket}`);
     expect(w.hub).not.toBe(hub);
     expect([w.cf.workers.size, w.cf.buckets.size, w.deployment()?.bootstraps.length, w.deployment()?.passkeys.length]).toEqual([1, 1, 1, 1]);
     expect(w.keychain.get("device-token")).toBe(w.liveToken("laptop"));
@@ -992,13 +1008,16 @@ describe("the hub in the account", () => {
 
   it("something that took the name after setup had looked is not overwritten", async () => {
     const w = account(() => undefined);
-    w.prompt.on(/Where should sessions continue/, () => {
-      w.cf.put(w.hub, { SOMEBODY: "else" });
-      return "none";
-    });
+    const api = w.cf.api.bind(w.cf);
+    // The first look draws a name that is free; before the upload it is looked at once more.
+    let hub = "";
+    w.cf.api = (token) => {
+      const cf = api(token);
+      return { ...cf, workerExists: (id, name) => (name === hub ? w.cf.put(name, { SOMEBODY: "else" }) : (hub = name), cf.workerExists(id, name)) };
+    };
     const stop = await stopOf(w.init());
-    expect(stop).toMatchObject({ code: "worker_name_taken", what: `Your Cloudflare account has something else named ${w.hub}.` });
-    expect([w.cf.workers.get(w.hub)?.deploys, w.cf.deployCalls]).toEqual([1, []]);
+    expect(stop).toMatchObject({ code: "worker_name_taken", what: `Your Cloudflare account has something else named ${hub}.` });
+    expect([w.cf.workers.get(hub)?.deploys, w.cf.deployCalls]).toEqual([1, []]);
   });
 
   it("one of ours that something else replaced is not overwritten either", async () => {
@@ -1065,7 +1084,7 @@ describe("the hub in the account", () => {
   });
 
   it("--recover on this computer takes its own hub, and looks at no other", async () => {
-    const w = account((x) => x.prompt.on(/Keep passkey/, true));
+    const w = account(() => undefined);
     await w.init();
     foreign(w, "lunafold-k3x9a2", "dev", "MacBook-Pro", dec(12));
     const { hub } = w;
@@ -1097,7 +1116,7 @@ describe("the hub in the account", () => {
   });
 
   it.each<[string, (w: World) => void, number]>([
-    ["before its upload", (w) => w.downloads.clear(), 1],
+    ["before its upload", (w) => (w.cf.failDeploys = 2), 1],
     ["after its upload", (w) => (w.router.unhealthyChecks = 100_000), 2],
   ])("--recover that was cut %s leaves no hub that a plain run would take for its own", async (_when, cut, deploys) => {
     const w = account(() => undefined);
@@ -1105,11 +1124,10 @@ describe("the hub in the account", () => {
     const w2 = another(w);
     w2.t = NOW;
     cut(w2);
-    await expect(w2.init(["--recover"])).rejects.toThrow(/404|does not answer yet/);
+    await expect(w2.init(["--recover"])).rejects.toThrow(/did not take the hub|does not answer yet/);
     w2.router.unhealthyChecks = 0;
     expect(await stopOf(w2.init())).toMatchObject({ code: "hub_exists" });
     expect([w.worker().deploys, w.deployment()?.bootstraps.length]).toEqual([deploys, 1]);
-    w2.publish("1.2.3");
     await w2.init(["--recover"]);
     expect(w2.hub).toBe(w.hub);
     // Now it is this computer's, and a plain run goes on with it.
@@ -1122,11 +1140,10 @@ describe("the hub in the account", () => {
     await w.init();
     const before = structuredClone(w.worker());
     const w2 = another(w);
-    w2.downloads.clear();
-    await expect(w2.init(["--recover"])).rejects.toThrow("404");
+    w2.cf.failDeploys = 2;
+    await expect(w2.init(["--recover"])).rejects.toThrow("did not take the hub");
     const storageOf = (x: World) => (x.worker().config.r2_buckets as { bucket_name: string }[])[0]?.bucket_name;
     expect(w2.state()).toMatchObject({ router: { workerName: w.hub }, bucket: { name: storageOf(w) } });
-    w2.publish("1.2.3");
     await w2.init(["--new"]);
     expect(w2.hub).not.toBe(w.hub);
     expect(storageOf(w2)).not.toBe(storageOf(w));
@@ -1195,7 +1212,7 @@ describe("the hub in the account", () => {
         code: "hub_exists",
         what: "Your Cloudflare accounts have a hub already: dev, made on MacBook-Pro on Dec 12, in Sam.",
         why: undefined,
-        fix: `set up a second, separate hub: \`npx lunafold init --new\`\nMacBook-Pro is gone? \`npx lunafold --recover --account-id ${SAM.id}\` takes the hub back. Every device then signs in again.`,
+        fix: `set up a second, separate hub: \`npx lunafold init --new\`\nMacBook-Pro is gone? \`npx lunafold --recover --account-id ${SAM.id}\` takes the hub back. Every other device then has to be connected again.`,
       });
       expect(w.out).toContain(".. Looking at your accounts");
       // Of the others only Workers with a name that setup gives: an account can hold hundreds.
@@ -1222,8 +1239,8 @@ describe("the hub in the account", () => {
     it("--recover takes the only hub back by itself in the person's own account alone", async () => {
       const w = several([ACME, OWN], (x) => hubIn(x, OWN.id, "lunafold-k3x9a2", "dev", "MacBook-Pro"));
       await expect(w.init(["--recover"])).rejects.toThrow();
-      expect(under(w, "2. Cloudflare")).toContain("ok Signed in.");
-      expect(under(w, "2. Cloudflare")).toContain(`ok Found your hub: dev, made on MacBook-Pro on Dec 12, in ${OWN.name}.`);
+      expect(under(w, "1 of 2 Cloudflare")).toContain("ok Signed in.");
+      expect(under(w, "1 of 2 Cloudflare")).toContain(`ok Found your hub: dev, made on MacBook-Pro on Dec 12, in ${OWN.name}.`);
       expect(w.state()).toMatchObject({ cloudflare: { accountId: OWN.id }, router: { workerName: "lunafold-k3x9a2", recovering: true } });
     });
 
@@ -1316,7 +1333,9 @@ describe("the storage", () => {
       return push(...c);
     };
     await w.init();
-    expect(under(w, "2. Cloudflare").slice(5)).toEqual([
+    expect(atCloudflare(w).slice(5)).toEqual([
+      READY,
+      LOOKS,
       off,
       why,
       "Fix: turn it on in the page that just opened. Setup goes on by itself.",
@@ -1388,6 +1407,7 @@ describe("the storage", () => {
     const { bucket: _, ...rest } = w.state();
     w.fs.writeSync(`${HOME}/.lunafold/setup-state.json`, JSON.stringify(rest), 0o600);
     w.cf.tellsBucket = false;
+    w.publish("1.3.0");
     const before = w.cf.holds();
     expect(await stopOf(w.init())).toEqual({
       code: "bucket_unknown",
@@ -1402,8 +1422,8 @@ describe("the storage", () => {
     const w = computer();
     await w.init();
     const w2 = another(w);
-    w2.downloads.clear();
-    await expect(w2.init(["--new"])).rejects.toThrow("404");
+    w2.cf.failDeploys = 2;
+    await expect(w2.init(["--new"])).rejects.toThrow("did not take the hub");
     expect(w2.state().bucket).toBeDefined();
     w2.cf.tellsBucket = false;
     expect(await stopOf(w2.init(["--recover"]))).toMatchObject({ code: "bucket_unknown" });
@@ -1484,8 +1504,9 @@ describe("the address", () => {
       return "enter";
     };
     await w.init();
-    expect(under(w, "Your hub").slice(0, 10)).toEqual([
-      ".. Making your hub",
+    const lines = under(w, "1 of 2 Cloudflare");
+    expect(lines.slice(lines.indexOf(".. Making your hub.")).slice(0, 10)).toEqual([
+      ".. Making your hub.",
       ".. Waiting for your hub's address. A new one can take a few minutes.",
       `x ${w.hubUrl} does not answer yet.`,
       "Why: a new Cloudflare address can take a few minutes.",
@@ -1503,7 +1524,7 @@ describe("the address", () => {
       x.router.unhealthyChecks = 100_000;
       x.prompt.interactive = false;
     });
-    const stop = await stopOf(stops.init());
+    const stop = await stopOf(stops.init(MEANT));
     expect(stop).toEqual({
       code: "router_unreachable",
       what: `${stops.hubUrl} does not answer yet.`,
@@ -1574,10 +1595,12 @@ describe("what the hub is told", () => {
     const line = "Workers Paid bills by use. Set a limit for it:\nhttps://developers.cloudflare.com/billing/manage/spend-management/";
     expect(paid.out.at(-1)).toBe(line);
     expect(vars(paid).LUNAFOLD_PLAN).toBe("paid");
-    // The next run knows it.
+    // The next upload knows it.
+    paid.publish("1.3.0");
     await paid.init();
-    expect(paid.out.filter((l) => l === line)).toHaveLength(2);
-    expect(paid.prompt.asked.some((q) => /plan|limit/i.test(q))).toBe(false);
+    expect(paid.worker().deploys).toBe(2);
+    expect(vars(paid).LUNAFOLD_PLAN).toBe("paid");
+    expect(paid.prompt.asked).toEqual([]);
   });
 });
 
@@ -1641,7 +1664,8 @@ describe("a run that was cut", () => {
     expect(w.cf.holds()).toEqual(before);
     expect(w.cf.calls.slice(calls).filter((c) => /^(create|set)/.test(c))).toEqual([]);
     expect(w.cf.deployCalls).toHaveLength(1);
-    expect(w.out.slice(lines).filter((l) => /hub/i.test(l) && l.startsWith("ok "))).toEqual([`ok Your hub: ${w.hubUrl}`]);
+    expect(w.cf.logins).toBe(1);
+    expect(w.out.slice(lines).filter((l) => l.includes(w.hubUrl))).toHaveLength(1);
   });
 
   it("what a stop has to name is in `made` from right before it is made", async () => {
@@ -1691,7 +1715,8 @@ describe("a run that was cut", () => {
     nameless.cf.refuse("createWorkersSubdomain", cfError(400, "10001", "no"));
     await expect(runInit(unnamed)).rejects.toThrow("no");
     await unnamed.exit?.run();
-    expect([...(unnamed.made ?? [])]).toEqual(["storage"]);
+    expect([...(unnamed.made ?? [])]).toContain("storage");
+    expect([...(unnamed.made ?? [])]).not.toContain("address");
     const upload = start();
     const failed = await upload.ctx();
     upload.cf.failDeploys = 2;
@@ -1751,9 +1776,7 @@ describe("its words", () => {
       x.onTrouble = () => "enter";
     });
     await w.init(["--plan", "paid"]);
-    // The steps after the hub's address are today's.
-    const hub = under(w, "Your hub");
-    const lines = [...under(w, "2. Cloudflare"), ...hub.slice(0, hub.indexOf(`ok Your hub: ${w.hubUrl}`) + 1), w.out.at(-1) ?? ""];
+    const lines = [...under(w, "1 of 2 Cloudflare"), w.out.at(-1) ?? ""];
     expect(lines.length).toBeGreaterThan(30);
     expect(lines.map(plain).filter((l) => CODE_WORDS.test(l))).toEqual([]);
   });

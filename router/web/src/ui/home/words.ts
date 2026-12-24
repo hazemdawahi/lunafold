@@ -1,5 +1,5 @@
 import { Laptop } from "lucide-react";
-import type { SessionSummary } from "../../contract.ts";
+import type { AgentKind, Device, SessionSummary } from "../../contract.ts";
 import { relativeTime } from "../../lib/format.ts";
 import { machineOf, waitsFor, type Machine } from "../../state/machines.ts";
 import { movingTo, startingOn } from "../../state/moves.ts";
@@ -11,8 +11,18 @@ import { machineIcon } from "../shared/machineIcon.ts";
 // What Home says about a session, a machine and a request, in a few words each. A state is said only where it is not the
 // ordinary one: a machine that is there and has nothing to do says nothing.
 
-/** Under "No sessions yet.", beside the button that starts one. */
-export const FIRST_SESSION = "Start one here, or type `claude` in a folder on your computer.";
+/**
+ * What to type on this computer to start an agent that is there: each agent's command is the hub's word for it, which a
+ * test holds to the profiles. One that is signed in comes first. Null when the computer says that it has none, and ""
+ * while it has said nothing about that.
+ */
+export function agentThere(d: Pick<Device, "agents">): AgentKind | null {
+  if (d.agents.length === 0) return "";
+  return (d.agents.find((a) => a.ok) ?? d.agents.find((a) => a.cliVersion !== null))?.agent ?? null;
+}
+
+/** "a", "a or b", "a, b or c". */
+export const or = (names: readonly string[]): string => (names.length < 2 ? names.join() : `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`);
 
 const MINUTE = 60_000;
 const MONTH = 30 * 24 * 60 * MINUTE;

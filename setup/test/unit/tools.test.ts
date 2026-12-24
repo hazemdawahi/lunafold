@@ -7,13 +7,44 @@ import { ApiError, SetupError } from "../../src/errors.ts";
 import { childEnv, nodeExec } from "../../src/io/exec.ts";
 import { ending, meantForAnother } from "../../src/io/over.ts";
 import { realIo } from "../../src/io/real.ts";
-import { browser, downloader, flyctl, gh, goBuilder, icloud, launchd, lunafoldCli, ssh, UBIQUITOUS_JXA, validateSshHost } from "../../src/io/tools.ts";
+import { browser, downloader, flyctl, gh, goBuilder, icloud, launchd, look, lunafoldCli, ssh, UBIQUITOUS_JXA, validateSshHost } from "../../src/io/tools.ts";
 import type { Exec, ExecResult } from "../../src/io/types.ts";
 import { darwin } from "../../src/platform/darwin.ts";
 import { linux } from "../../src/platform/linux.ts";
 import { fakeExec } from "../helpers/fake-exec.ts";
+import { FakeFs } from "../helpers/fake-fs.ts";
 
 const DEVICE_TOKEN = "lfd_test_not_real";
+
+describe("what `lunafold first-look` says", () => {
+  const SAID = {
+    first: { complete: true, agents: [], folders: [{ path: "/dev", why: "here", projects: 1, lastProject: null }] },
+    size: { files: 1, folders: 2, bytes: 3, over: false },
+    hub: { deploymentId: "dep_1", devices: [], spaces: [] },
+  };
+  const ASKS = {
+    first: ["--cwd", "/dev/app", "--folder", "/dev"],
+    size: ["--size", "/dev", "--max-bytes", "9"],
+    hub: ["--hub"],
+  };
+  const ask = async (what: keyof typeof SAID, answer: Partial<ExecResult>) => {
+    const { exec, ran } = fakeExec(() => answer);
+    const noKey = vi.fn();
+    const its = look(exec);
+    const said = await { first: () => its.first("/b", { cwd: "/dev/app", folder: "/dev" }), size: () => its.size("/b", "/dev", 9), hub: () => its.hub("/b", noKey) }[what]();
+    expect(ran).toMatchObject([{ cmd: "/b", args: ["first-look", ...ASKS[what]], opts: { timeoutMs: expect.any(Number) } }]);
+    return { said, noKey: noKey.mock.calls.length };
+  };
+  it.each(["first", "size", "hub"] as const)("%s: an older program, a late answer and another shape say nothing", async (what) => {
+    expect(await ask(what, { stdout: JSON.stringify(SAID[what]) })).toEqual({ said: SAID[what], noKey: 0 });
+    for (const answer of [{ code: 2, stderr: "unknown command" }, { code: 1 }, { stdout: "" }, { stdout: "[]" }, { stdout: '{"later":1}' }]) {
+      expect(await ask(what, answer)).toEqual({ said: null, noKey: 0 });
+    }
+  });
+  it("a key that is not there is told from a hub that refuses it", async () => {
+    expect(await ask("hub", { code: 4 })).toEqual({ said: null, noKey: 1 });
+  });
+});
 
 describe("lunafold CLI calls", () => {
   it("keychain set reads the device token from stdin only", async () => {
@@ -22,12 +53,16 @@ describe("lunafold CLI calls", () => {
     expect(ran[0]).toMatchObject({ cmd: "/b/lunafold", args: ["keychain", "set", "device-token"], opts: { stdin: DEVICE_TOKEN } });
     expect(ran[0]?.args.join(" ")).not.toContain(DEVICE_TOKEN);
   });
-  it("failures become setup errors; doctor reports its exit status", async () => {
+  it("failures become setup errors", async () => {
     const bad = lunafoldCli(fakeExec(() => ({ code: 1, stderr: "denied" })).exec);
-    await expect(bad.keychainSetDeviceToken("/b", DEVICE_TOKEN)).rejects.toMatchObject({ code: "keychain_failed" });
+    // Over SSH a Mac keeps its Keychain locked, so the way on is at the computer itself.
+    await expect(bad.keychainSetDeviceToken("/b", DEVICE_TOKEN)).rejects.toMatchObject({
+      code: "keychain_failed",
+      message: "This computer's key could not be stored.",
+      why: "denied",
+      hint: "run the same command again in a terminal window on this computer itself.",
+    });
     await expect(bad.hooksInstall("/b")).rejects.toMatchObject({ code: "hooks_failed" });
-    expect(await bad.doctor("/b")).toBe(false);
-    expect(await lunafoldCli(fakeExec().exec).doctor("/b")).toBe(true);
   });
   it("machine status: the router's MachineStatus through the CLI, null when it cannot be read (D-339)", async () => {
     const { exec, ran } = fakeExec(() => ({ stdout: '{"provider":"own","state":"ready","deviceId":"dev_x"}\n' }));
@@ -56,7 +91,14 @@ describe("launchd", () => {
     await launchd(flaky.exec, 501, clock).bootstrap("/p.plist");
     expect(flaky.ran.map((r) => r.args)).toEqual(Array(3).fill(["bootstrap", "gui/501", "/p.plist"]));
     expect(sleeps).toEqual([1000, 2000]);
-    await expect(launchd(fakeExec(() => ({ code: 5 })).exec, 501, clock).bootstrap("/p")).rejects.toMatchObject({ code: "launchd_failed" });
+    // With nobody logged in at the Mac there is no place for it.
+    const nobody = fakeExec(() => ({ code: 125, stderr: "Bootstrap failed: 125: Domain does not support specified action\n" }));
+    await expect(launchd(nobody.exec, 501, clock).bootstrap("/p")).rejects.toMatchObject({
+      code: "launchd_failed",
+      message: "Lunafold could not be started in the background.",
+      why: "Bootstrap failed: 125: Domain does not support specified action",
+      hint: "run the same command again in a terminal window on this computer itself.",
+    });
   });
   it("bootout is skipped when not loaded and tolerated when the job is gone", async () => {
     const clock = { now: () => 0, sleep: async () => undefined };
@@ -410,24 +452,44 @@ describe("a project's own programs", () => {
 
 describe("browser", () => {
   const link = "https://hub.example/#code=abc";
+  const of = (exec: Exec, env: Record<string, string>, on = linux, fs = new FakeFs()) => browser({ exec, fs, home: "/home/sam" }, env, on);
   it("a Mac opens it with its own program, by its full path", async () => {
     const { exec, ran } = fakeExec();
-    expect(await browser(exec, {}, darwin).open(link)).toBe(true);
+    expect(await of(exec, {}, darwin).open(link)).toBe(true);
     expect(ran).toEqual([{ cmd: "/usr/bin/open", args: [link], opts: {} }]);
-    expect(await browser(fakeExec(() => ({ code: 1 })).exec, {}, darwin).open(link)).toBe(false);
+    expect(await of(fakeExec(() => ({ code: 1 })).exec, {}, darwin).open(link)).toBe(false);
   });
 
   it("Linux opens it only where there is a screen, and lets the browser go", async () => {
     const { exec, ran } = fakeExec();
-    expect(await browser(exec, { DISPLAY: "", TERM: "xterm" }, linux).open(link)).toBe(false);
+    expect(await of(exec, { DISPLAY: "", TERM: "xterm" }).open(link)).toBe(false);
     expect(ran).toEqual([]);
-    expect(await browser(exec, { DISPLAY: ":0" }, linux).open(link)).toBe(true);
-    expect(await browser(exec, { WAYLAND_DISPLAY: "wayland-0" }, linux).open(link)).toBe(true);
+    expect(await of(exec, { DISPLAY: ":0" }).open(link)).toBe(true);
+    expect(await of(exec, { WAYLAND_DISPLAY: "wayland-0" }).open(link)).toBe(true);
     expect(ran.map((r) => [r.cmd, r.args, r.opts.letGoAfterMs])).toEqual(Array(2).fill(["xdg-open", [link], 3_000]));
   });
 
+  // Every user of a computer can read the arguments of its programs, and this link makes its first user the hub's owner.
+  it("a link that is a secret stands among no program's arguments", async () => {
+    const mac = fakeExec();
+    expect(await of(mac.exec, {}, darwin).openSecret(link)).toBe(true);
+    expect(mac.ran).toEqual([{ cmd: "/usr/bin/osascript", args: ["-"], opts: { stdin: `open location "${link}"\n` } }]);
+    expect(await of(fakeExec(() => ({ code: 1 })).exec, {}, darwin).openSecret(link)).toBe(false);
+
+    const { exec, ran } = fakeExec();
+    const fs = new FakeFs();
+    expect(await of(exec, {}, linux, fs).openSecret(link)).toBe(false);
+    expect([ran, [...fs.files.keys()]]).toEqual([[], []]);
+    expect(await of(exec, { DISPLAY: ":0" }, linux, fs).openSecret(`${link}&"<>`)).toBe(true);
+    const [page = ""] = ran[0]?.args ?? [];
+    expect(ran.map((r) => [r.cmd, r.args.length])).toEqual([["xdg-open", 1]]);
+    expect(page).toMatch(/^\/home\/sam\/.*lunafold\.html$/);
+    expect(fs.files.get(page)?.mode).toBe(0o600);
+    expect(fs.text(page)).toContain(`url=${link}&#38;&#34;&#60;&#62;"`);
+  });
+
   it("the person is at this computer only when it has a screen and nobody came over SSH", () => {
-    const here = (env: Record<string, string>, on = linux) => browser(fakeExec().exec, env, on).here;
+    const here = (env: Record<string, string>, on = linux) => of(fakeExec().exec, env, on).here;
     expect([here({ DISPLAY: ":0" }), here({}), here({ DISPLAY: "localhost:10", SSH_CONNECTION: "a 1 b 22" })]).toEqual([true, false, false]);
     expect([here({}, darwin), here({ SSH_TTY: "/dev/ttys001" }, darwin)]).toEqual([true, false]);
   });

@@ -1,0 +1,8 @@
+
+  ☾ Lunafold 0.4.0
+
+  ! Claude Code is not signed in yet. Its own
+    sign-in opens here now.
+  ✓ Claude Code, signed in
+  ✓ Lunafold is set up here: ~/dev,
+    https://lunafold-07elsz.you.workers.dev

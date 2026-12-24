@@ -50,7 +50,6 @@ describe("contract DEFAULTS drive setup's limits", () => {
 
   it("setupRouterHealthWaitMs: a router that never answers is given up after the contract's wait", async () => {
     const w = new World();
-    w.prompt.on(/Where should sessions continue/, "none");
     w.router.unhealthyChecks = 1_000_000;
     const t0 = w.t;
     await expect(w.init()).rejects.toMatchObject({ code: "router_unreachable" });
@@ -60,7 +59,6 @@ describe("contract DEFAULTS drive setup's limits", () => {
 
   it("setupArchiveMaxBytes: the binary download limit", async () => {
     const w = new World();
-    w.prompt.on(/Where should sessions continue/, "none");
     await w.init();
     expect(w.downloadLimits).toEqual([99_999]);
   });
@@ -98,27 +96,30 @@ describe("contract DEFAULTS drive setup's limits", () => {
     const w = freshFlyAnswers(new World());
     w.flyctlAvailable = true;
     await w.init();
+    // An update reads the machine again, with a token of its own.
+    w.publish("1.2.4");
     await w.init();
     expect(w.flyctlTokens.map((t) => t.expiryHours)).toEqual([DEFAULTS.flyTokenExpiryHours, 3]);
   });
 
   it("cliPollIntervalMs: the passkey poll cadence", async () => {
     const w = new World();
-    w.prompt.on(/Where should sessions continue/, "none");
     const polls: number[] = [];
     const client = w.router.client.bind(w.router);
+    let scan = (): void => undefined;
+    w.router.onSetupCode = (d) => void (scan = () => void w.router.register(d, "iPhone", "Safari"));
     w.router.client = (url) => {
       const c = client(url);
       return {
         ...c,
         listPasskeys: async (t) => {
-          polls.push(w.t);
+          if (polls.push(w.t) === 2) scan();
           return c.listPasskeys(t);
         },
       };
     };
     await w.init();
-    expect(polls.length).toBeGreaterThanOrEqual(2);
+    expect(polls).toHaveLength(2);
     expect((polls[1] ?? 0) - (polls[0] ?? 0)).toBe(1234);
   });
 });

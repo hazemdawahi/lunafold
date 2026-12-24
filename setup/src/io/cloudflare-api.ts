@@ -77,6 +77,12 @@ export function cloudflareApi(fetchFn: FetchFn, token: string): CloudflareApi {
   }
 
   return {
+    async reached() {
+      await call("GET", "/ips").catch((e: unknown) => {
+        // Any answer is one.
+        if (!(e instanceof ApiError) || e.status === 0) throw e;
+      });
+    },
     async listWorkers(accountId) {
       const all: AccountWorker[] = [];
       for (let page = 1; ; page++) {

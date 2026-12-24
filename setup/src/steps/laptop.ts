@@ -28,7 +28,8 @@ import { mergeLaptopConfig } from "../lib/laptop-config.ts";
 import { tilde } from "../lib/shell-path.ts";
 import { TEMP_PREFIXES, withTempDir } from "../lib/temp.ts";
 import { platformOf } from "../platform/index.ts";
-import { need } from "./common.ts";
+import { FIRST_AGENT } from "../run/agents.ts";
+import { inPassing, need } from "./common.ts";
 
 /**
  * `work` makes `what`. It is noted (Ctx.made) before the call, so that a cut in the middle hides nothing, and not any
@@ -47,6 +48,11 @@ export async function making<T>(ctx: Ctx, what: Made, work: () => Promise<T>): P
   }
 }
 
+/** The ACP adapter in the words of a person. */
+const PART = `${FIRST_AGENT.name}'s part`;
+/** After a hint. */
+const AGAIN = "then run `npx lunafold init --adapter`.";
+
 /** The adapter's lockfile (the repository's machine/acp/): packed as assets/acp/, the checkout's in dev mode. */
 export const acpManifestDir = (ctx: Ctx): string =>
   ctx.opts.dev !== undefined ? join(ctx.opts.dev, "machine", "acp") : join(ctx.pkg.root, "assets", "acp");
@@ -64,8 +70,8 @@ export async function acpAdapter(ctx: Ctx, binaryBefore: string | undefined): Pr
   const { io, paths, state } = ctx;
   const root = join(paths.agentsDir, "claude-agent-acp");
   const staging = join(root, `.${ACP_VERSION}.partial`);
-  const without = `Sessions you start from your phone, and sessions that come back from the cloud machine, cannot run on ${platformOf(io).thisComputer} without it.`;
-  io.out.step("Claude's ACP adapter");
+  const without = `Without it, sessions that you start from your phone do not run on ${platformOf(io).thisComputer}.`;
+  io.out.step(PART);
   // The record holds while the binary this run found is the one it was kept with: a setup that keeps none may have
   // installed another and restarted the daemon with it. From now on launchd may start the binary installed above,
   // which runs this version.
@@ -79,10 +85,10 @@ export async function acpAdapter(ctx: Ctx, binaryBefore: string | undefined): Pr
   }
   await removeUnusedAdapters(ctx, root, inUse);
   try {
-    return await making(ctx, "program", () => installAdapter(ctx, root, staging, without));
+    return await making(ctx, "part", () => installAdapter(ctx, root, staging, without));
   } catch (e) {
     await io.fs.remove(staging).catch(() => undefined);
-    io.out.warn(`Claude's ACP adapter was not installed: ${(e as Error).message}\n${without} ${hint(e)}, then re-run setup: finished steps are skipped.`);
+    io.out.warn(`${PART} was not installed: ${(e as Error).message}\n${without}\n${hint(e)}, ${AGAIN}`);
     return false;
   }
 }
@@ -110,16 +116,16 @@ async function removeUnusedAdapters(ctx: Ctx, root: string, inUse: string[] | un
     const unused = (await io.fs.readdir(root)).filter((n) => isVersionName(n) && n !== ACP_VERSION && !inUse.includes(n)).sort();
     for (const name of unused) {
       if (ctx.dryRun) {
-        io.out.info(`[dry run] would remove Claude's ACP adapter ${name} from ${shown}`);
+        io.out.info(`[dry run] would remove ${PART} ${name} from ${shown}`);
         continue;
       }
       const gone = join(root, `.${name}.partial`);
       await io.fs.rename(join(root, name), gone);
       await io.fs.remove(gone);
-      io.out.info(`Removed Claude's ACP adapter ${name} from ${shown}: the daemon no longer runs it.`);
+      io.out.info(`Removed ${PART} ${name} from ${shown}: nothing here runs it any more.`);
     }
   } catch (e) {
-    io.out.warn(`An unused copy of Claude's ACP adapter in ${shown} was not removed: ${(e as Error).message}\n${hint(e)}, then re-run setup: finished steps are skipped.`);
+    io.out.warn(`An old copy of ${PART} in ${shown} was not removed: ${(e as Error).message}\n${hint(e)}, ${AGAIN}`);
   }
 }
 
@@ -139,19 +145,19 @@ async function installAdapter(ctx: Ctx, root: string, staging: string, without: 
   const lock = await read("package-lock.json");
   if (manifest === null || lock === null) {
     const fix = ctx.opts.dev !== undefined ? "Pass the root of a Lunafold checkout to --dev" : "Published packages include it; in a checkout run `npm run package-assets`";
-    io.out.warn(`${src} has no lockfile of Claude's ACP adapter, so setup does not install it. ${without}\n${fix}, then re-run setup.`);
+    io.out.warn(`${src} has no lockfile of ${PART}, so setup does not install it. ${without}\n${fix}, ${AGAIN}`);
     return false;
   }
   const key = lockfileKey(lock);
   if ((await treeKey(io.fs, dir)) === key && (await adapterProblem(io.fs, dir)) === null) {
-    io.out.info(`Claude's ACP adapter ${ACP_VERSION} is installed in ${shown}.`);
+    io.out.info(`${PART} ${ACP_VERSION} is installed in ${shown}.`);
     return true;
   }
   io.out.info(
-    `Installing Claude's ACP adapter ${ACP_VERSION} with npm into ${shown} (${ACP_SIZE}). It runs the sessions you start from your phone, and those that come back from the cloud machine, on ${platformOf(io).thisComputer} with your own Claude Code.`,
+    `Installing ${PART} ${ACP_VERSION} with npm into ${shown} (${ACP_SIZE}). It runs the sessions that you start from your phone, with your own ${FIRST_AGENT.name}.`,
   );
   if ((await io.npm.which()) === null) {
-    io.out.warn(`npm is not on your PATH, so Claude's ACP adapter is not installed. ${without}\nInstall Node.js 22.19 or later (it comes with npm), then re-run setup.`);
+    io.out.warn(`npm is not on your PATH, so ${PART} is not installed. ${without}\nInstall Node from nodejs.org, it comes with npm, ${AGAIN}`);
     return false;
   }
   if (ctx.dryRun) {
@@ -199,14 +205,14 @@ async function installAdapter(ctx: Ctx, root: string, staging: string, without: 
   await io.fs.syncTree(staging);
   if ((await io.fs.stat(dir)) !== null) await io.fs.rename(dir, old);
   await io.fs.rename(staging, dir);
-  io.out.success(`Installed Claude's ACP adapter ${ACP_VERSION} in ${shown} (npm ci from the pinned lockfile).`);
+  io.out.success(`Installed ${PART} ${ACP_VERSION} in ${shown}.`);
   // Installed: the tree it replaced stays a leftover when this fails, and the next run removes it.
   try {
     await io.fs.syncDir(root); // the new tree is in place on disk before the old one goes
     await io.fs.remove(old);
   } catch (e) {
     io.out.warn(
-      `The replaced tree of Claude's ACP adapter, ${tilde(io.sys.home, old)}, was not removed: ${(e as Error).message}\n${hint(e)}, then re-run setup: finished steps are skipped.`,
+      `The old copy of ${PART}, ${tilde(io.sys.home, old)}, was not removed: ${(e as Error).message}\n${hint(e)}, ${AGAIN}`,
     );
   }
   return true;
@@ -220,7 +226,7 @@ export async function keychain(ctx: Ctx): Promise<void> {
   delete session.laptopToken;
   state.done.keychain = io.clock.now();
   await persist(ctx);
-  io.out.success(`This computer's key is in ${platformOf(io).tokenPlace}.`);
+  inPassing(ctx, `This computer's key is in ${platformOf(io).tokenPlace}.`);
 }
 
 export async function writeConfig(ctx: Ctx): Promise<void> {
@@ -249,25 +255,25 @@ export async function writeConfig(ctx: Ctx): Promise<void> {
   const text = `${JSON.stringify(next, null, 2)}\n`;
   if (text !== raw) {
     await making(ctx, "config", () => io.fs.writeFileAtomic(paths.config, text, 0o600));
-    io.out.success(`Wrote ${paths.config}.`);
+    inPassing(ctx, `Wrote ${paths.config}.`);
   }
   state.done.config = io.clock.now();
   await persist(ctx);
 }
 
-export async function hooks(ctx: Ctx): Promise<void> {
+/** The hooks in the agent's settings. They need config.json, and do nothing until the background program runs. */
+export async function hooks(ctx: Ctx): Promise<boolean> {
   const { io, state, paths } = ctx;
   try {
     await making(ctx, "hooks", () => io.lunafold.hooksInstall(paths.bin));
   } catch (e) {
     delete state.done.hooks;
     await persist(ctx);
-    io.out.warn(`${(e as Error).message}\nSetup continues; re-run it (or \`lunafold hooks install\`) to install the hooks.`);
-    return;
+    throw e;
   }
   state.done.hooks = io.clock.now();
   await persist(ctx);
-  io.out.success("Claude Code hooks installed.");
+  return true;
 }
 
 /**
@@ -280,7 +286,7 @@ export async function launchAgent(ctx: Ctx, opts: { binaryChanged: boolean }): P
   const changed = await making(ctx, "background", () => service.install(daemonPath(paths.binDir, io.sys.env.PATH, state.folder?.path)));
   const runs = await service.running();
   if (!changed && runs && !opts.binaryChanged && state.done.launchd !== undefined) {
-    io.out.info("Lunafold runs in the background.");
+    inPassing(ctx, "Lunafold runs in the background.");
     return;
   }
   await making(ctx, "background", () => service.restart());
@@ -288,5 +294,5 @@ export async function launchAgent(ctx: Ctx, opts: { binaryChanged: boolean }): P
   // It runs the binary installed above: the other adapter versions go at the next run (acpAdapter).
   if (state.binary !== undefined) state.adapterVersionsInUse = { binary: state.binary.sha256, versions: [ACP_VERSION] };
   await persist(ctx);
-  io.out.success(`Lunafold runs in the background${(await service.startsAtLogin()) ? ", and starts when you log in" : ""}.`);
+  inPassing(ctx, `Lunafold runs in the background${(await service.startsAtLogin()) ? ", and starts when you log in" : ""}.`);
 }

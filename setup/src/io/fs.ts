@@ -1,10 +1,12 @@
 import { randomBytes } from "node:crypto";
 import type { Dirent } from "node:fs";
-import { type FileHandle, chmod, cp, lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { type FileHandle, chmod, cp, link, lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { FileStat, Fs, LinkStat } from "./types.ts";
 
 const missing = (e: unknown) => (e as NodeJS.ErrnoException).code === "ENOENT";
+/** The file beside `path` that becomes it once it is whole. A run that was killed can leave one (lib/temp.ts). */
+const beside = (path: string) => join(dirname(path), `.${basename(path)}.${randomBytes(6).toString("hex")}.tmp`);
 
 /** fsync(2) of a file or a folder. libuv's fsync is F_FULLFSYNC on macOS: through the drive's cache. */
 async function syncPath(path: string): Promise<void> {
@@ -64,16 +66,16 @@ export function nodeFs(): Fs {
       }
     },
     async writeFileAtomic(path, data, mode) {
-      const tmp = join(dirname(path), `.${basename(path)}.${randomBytes(6).toString("hex")}.tmp`);
-      const fh = await open(tmp, "wx", mode);
+      const tmp = beside(path);
       try {
-        await fh.writeFile(data);
-        await fh.chmod(mode);
-        await fh.sync();
-      } finally {
-        await fh.close();
-      }
-      try {
+        const fh = await open(tmp, "wx", mode);
+        try {
+          await fh.writeFile(data);
+          await fh.chmod(mode);
+          await fh.sync();
+        } finally {
+          await fh.close();
+        }
         await rename(tmp, path);
       } catch (e) {
         await rm(tmp, { force: true });
@@ -81,25 +83,27 @@ export function nodeFs(): Fs {
       }
     },
     async createExclusive(path, data, mode) {
+      const tmp = beside(path);
       try {
-        const fh = await open(path, "wx", mode);
-        try {
-          await fh.writeFile(data);
-        } finally {
-          await fh.close();
-        }
+        await writeFile(tmp, data, { mode, flag: "wx" });
+        await link(tmp, path);
         return true;
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code === "EEXIST") return false;
         throw e;
+      } finally {
+        await rm(tmp, { force: true });
       }
     },
     async mkdir(path, mode) {
       await mkdir(path, { recursive: true, mode });
-      await chmod(path, mode);
+      if (mode !== undefined) await chmod(path, mode);
     },
     async remove(path) {
       await rm(path, { recursive: true, force: true });
+    },
+    async removeEmpty(path) {
+      await rmdir(path).catch(() => undefined);
     },
     async stat(path): Promise<FileStat | null> {
       try {

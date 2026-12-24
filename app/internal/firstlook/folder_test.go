@@ -286,6 +286,9 @@ func TestTable(t *testing.T) {
 		{name: "one project each, not as deep", cwd: "~", there: []string{"RS ~/a/b/c/app", "RS ~/play/x"}, want: "refused ~ home, most_used ~/play/x 1 ~/play/x"},
 		{name: "two folders with two projects each", cwd: "~", there: []string{"RS ~/a/b/c/1", "RS ~/play/1", "RS ~/play/2", "RS ~/a/b/c/2", "S ~/play/1"}, want: "refused ~ home, most_used ~/play 2 ~/play/1"},
 		{name: "of the usual names the repositories count", cwd: "~", there: []string{"S ~/code/a", "S ~/code/b", "R ~/projects/x"}, want: "refused ~ home, most_used ~/code 2 ~/code/b, usual_name ~/projects 1 -"},
+		{name: "an agent was asked about private things", cwd: "~", there: []string{"R ~/dev/a", "R ~/dev/b", "S ~/Documents/Health"}, want: "refused ~ home, usual_name ~/dev 2 -, most_used ~/Documents/Health 0 ~/Documents/Health"},
+		{name: "and used in a repository before", cwd: "~", there: []string{"R ~/dev/a", "RS ~/play/x", "S ~/Mail/old", "S ~/Mail"}, want: "refused ~ home, most_used ~/play/x 1 ~/play/x, usual_name ~/dev 1 -, most_used ~/Mail 1 ~/Mail"},
+		{name: "a usual name in large letters", cwd: "~", there: []string{"R ~/Projects/a"}, want: "refused ~ home, usual_name ~/Projects 1 -"},
 		{name: "what the walk does not enter", cwd: "~/code", there: []string{"R ~/code/app", "R ~/code/app/vendor/z", "R ~/code/node_modules/y", "R ~/code/.old/x", "R /srv/repo", "L ~/code/link -> /srv/repo"}, want: "here ~/code 1 -"},
 		{name: "a usual name that is a link", cwd: "~", there: []string{"R ~/Documents/code/app", "L ~/code -> ~/Documents/code"}, want: "refused ~ home"},
 		{name: "a file has the name", cwd: "~", there: []string{"F ~/my-workspace"}, want: "refused ~ home, new ~/my-workspace-2 0 -"},
@@ -348,6 +351,54 @@ func TestTable(t *testing.T) {
 					t.Errorf("the look changed something:\n%s\nwas\n%s", after, before)
 				}
 			})
+		}
+	}
+}
+
+// The folders with all kinds of a person's things are not linked as a whole: a Linux desktop writes down how it calls its own,
+// in his language, and a cloud's program puts one into the home folder.
+func TestPersonalFolders(t *testing.T) {
+	const german = `# This file is written by xdg-user-dirs-update
+XDG_DESKTOP_DIR="$HOME/Schreibtisch"
+XDG_TEMPLATES_DIR="$HOME/"
+XDG_MUSIC_DIR=
+XDG_DOCUMENTS_DIR="$HOME/Dokumente"
+XDG_PICTURES_DIR="ROOT/mnt/Bilder"
+XDG_PROJECTS_DIR="$HOME/Projekte"
+`
+	for _, c := range []struct {
+		cwd   string
+		there []string
+		want  string
+	}{
+		{"~", []string{"RS ~/Dokumente/shop", "RS ~/Dokumente/blog"}, "refused ~ home, most_used ~/Dokumente/blog 1 ~/Dokumente/blog"},
+		{"~/Dokumente/shop", []string{"RS ~/Dokumente/shop", "RS ~/Dokumente/blog"}, "repository ~/Dokumente/shop 1 ~/Dokumente/shop, most_used ~/Dokumente/blog 1 ~/Dokumente/blog"},
+		{"~/Schreibtisch", nil, "refused ~/Schreibtisch whole"},
+		{"~/Schreibtisch/shop", nil, "here ~/Schreibtisch/shop 0 -"},
+		{"/mnt/Bilder", nil, "refused /mnt/Bilder whole"},
+		{"~", []string{"R ~/Projekte/a", "R ~/Projekte/b", "R ~/dev/x"}, "refused ~ home, usual_name ~/Projekte 2 -"},
+		{"~/Pictures", nil, "refused ~/Pictures whole"},
+		{"~", []string{"RS ~/Dropbox/app", "S ~/Dropbox/notes"}, "refused ~ home, most_used ~/Dropbox/app 1 ~/Dropbox/app, most_used ~/Dropbox/notes 0 ~/Dropbox/notes"},
+		{"~/OneDrive - Acme", nil, "refused ~/OneDrive - Acme whole"},
+		{"~/Google Drive/My Drive/a", []string{"RS ~/Google Drive/My Drive/a", "RS ~/Google Drive/My Drive/b"}, "repository ~/Google Drive/My Drive/a 1 ~/Google Drive/My Drive/a, most_used ~/Google Drive/My Drive/b 1 ~/Google Drive/My Drive/b"},
+		{"~/Synced", nil, "here ~/Synced 0 -"},
+	} {
+		for _, where := range []string{"~/.config", "/etc/sam"} {
+			w := newWorld(t, "linux")
+			// The program that keeps a person's settings may have put a link there.
+			w.file(w.path("~/dotfiles/dirs"), strings.ReplaceAll(german, "ROOT", w.root))
+			w.dir(w.path(where))
+			if err := os.Symlink(w.path("~/dotfiles/dirs"), w.path(where)+"/user-dirs.dirs"); err != nil {
+				t.Fatal(err)
+			}
+			if where != "~/.config" {
+				w.o.Environ = append(w.o.Environ, "XDG_CONFIG_HOME="+w.path(where))
+			}
+			w.make(c.there...)
+			w.o.Cwd = w.dir(w.path(c.cwd))
+			if got, want := w.answer(w.look()), c.want+", new ~/my-workspace 0 -"; got != want {
+				t.Errorf("in %s\n got %s\nwant %s", c.cwd, got, want)
+			}
 		}
 	}
 }

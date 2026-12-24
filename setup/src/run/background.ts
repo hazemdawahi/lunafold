@@ -2,8 +2,8 @@
 // of a folder. It prints nothing and asks nothing. What went wrong is told where its answer is needed, or at the end.
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Ctx } from "../context.ts";
-import { ApiError, type Service, SetupError } from "../errors.ts";
-import { never } from "../io/over.ts";
+import { ApiError, GOES_ON, plainly, SetupError } from "../errors.ts";
+import { freeFs, never } from "../io/over.ts";
 import type { CodeWait, Io, Output, Wait } from "../io/types.ts";
 import { backoffMs } from "../lib/retry.ts";
 import { cleaned } from "../ui/look.ts";
@@ -30,16 +30,12 @@ export interface Background {
   stopAll(): Promise<void>;
 }
 
-const WHO: Record<Service, string> = { cloudflare: "Cloudflare", fly: "Fly.io", router: "your hub", download: "github.com" };
-
 /** The error of a job: what did not work, why, and one way on. A step's own error says that already. */
 function told(failed: string, e: unknown): SetupError {
   if (e instanceof SetupError && e.hint !== undefined) return e;
-  const why =
-    e instanceof ApiError
-      ? `${WHO[e.service]} ${e.status === 0 ? "did not answer" : `answered with ${e.status}`}.`
-      : cleaned(e instanceof Error ? e.message : String(e)).split("\n")[0];
-  return new SetupError("background_failed", failed, "run the same command again. It goes on from here.", { why, cause: e });
+  const plain = plainly(e);
+  const why = plain?.what ?? cleaned(e instanceof Error ? e.message : String(e)).split("\n")[0];
+  return new SetupError("background_failed", failed, plain?.fix ?? GOES_ON, { why, cause: e });
 }
 
 /** What a job says goes to `--verbose` alone. */
@@ -52,6 +48,7 @@ function silent(io: Io, name: string): Output {
     fail: ({ what }) => say(what),
     clear: () => undefined,
     renew: () => undefined,
+    bare: () => undefined,
   };
   return {
     title: () => undefined,
@@ -97,13 +94,15 @@ export function background(ctx: Ctx): Background {
   /** `io` for a job. Its files stay as they are: work that was stopped still takes its folders away. */
   const ioFor = (name: string): Io => {
     const parts = Object.entries(io).map(([key, part]) => {
-      if (key === "fs" || key === "random" || key === "sys") return [key, part];
+      if (key === "fs") return [key, freeFs(io.fs)];
+      if (key === "random" || key === "sys") return [key, part];
       return [key, typeof part === "function" ? (...args: unknown[]) => held(part(...args)) : held(part)];
     });
     const asked = () => Promise.reject(new Error(`"${name}" asked a question behind the screen`));
     return {
       ...(Object.fromEntries(parts) as Io),
-      out: silent(io, name),
+      // A dry run is there to show what each step would do.
+      out: ctx.dryRun ? io.out : silent(io, name),
       prompt: { interactive: false, text: asked, secret: asked, confirm: asked, select: asked, pause: asked },
       keys: { listen: () => () => undefined, lend: (work) => work(), close: () => undefined },
     };
@@ -124,7 +123,9 @@ export function background(ctx: Ctx): Background {
         if (stopped) throw new Error("setup was stopped");
         try {
           return await work(own);
-        } catch {
+        } catch (e) {
+          // A service that did not answer was asked several times by the step itself (lib/retry.ts).
+          if (e instanceof ApiError) throw e;
           await own.io.clock.sleep(backoffMs(1));
           return work(own);
         }

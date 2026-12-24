@@ -1,4 +1,5 @@
 {
   "laptop": { "name": "Studio MacBook", "appVersion": "0.1.0", "os": "darwin", "arch": "arm64" },
-  "recover": true
+  "recover": true,
+  "passkeys": "delete"
 }

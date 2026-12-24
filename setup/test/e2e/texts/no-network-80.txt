@@ -1,0 +1,13 @@
+
+  ☾ Lunafold 0.4.0
+
+  ✓ This Mac: macOS 26.1, Apple silicon
+  ✓ Claude Code, signed in
+  ✓ Your folder: ~/dev, 12 projects. Another folder? Press f
+
+  ◔ 1 of 2  Cloudflare
+  × Cloudflare did not answer.
+    Fix: look at your network, then run the same command again. It
+    goes on from here.
+  What exists now: Lunafold's program in ~/.lunafold. To take it
+  off this computer: `npx lunafold uninstall`

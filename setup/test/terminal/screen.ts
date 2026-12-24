@@ -1,6 +1,6 @@
 // A small terminal for the tests: what setup writes becomes the rows that a person sees. It knows the escape codes that
-// setup uses and fails on any other. A long line takes several rows, and another width breaks it anew, as terminals do;
-// a window that grows shows what had left it at the top.
+// setup uses, and npx before and after it, and fails on any other. A long line takes several rows, and another width breaks
+// it anew, as terminals do; a window that grows shows what had left it at the top.
 import { EventEmitter } from "node:events";
 
 export class Screen {
@@ -82,7 +82,8 @@ export class Screen {
         this.lines.length = this.line + 1;
         // Cleared from its start on, a row does not belong to the line over it any more.
         if (this.at > 0 && this.at % this.columns === 0) this.take("\n");
-      } else if (name === "K" && n === "") line.length = Math.min(line.length, this.at);
+      } else if (name === "K" && (n === "" || n === "0")) line.length = Math.min(line.length, this.at);
+      else if (name === "G") this.at = this.rowInLine * this.columns + Number(n || 1) - 1;
       else if (name === "h" && n === "?25") this.cursor = true;
       else if (name === "l" && n === "?25") this.cursor = false;
       else throw new Error(`the test terminal does not know ${JSON.stringify(piece)}`);

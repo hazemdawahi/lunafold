@@ -28,7 +28,7 @@ sign in anywhere, run this on a computer:
 npx lunafold init --recover
 ```
 
-It asks you to sign in to Cloudflare, then signs out every machine, browser and file app. Your files stay.
+It opens Cloudflare, signs out every machine, browser and file app, and deletes all passkeys. Your files stay.
 
 ## A sync stopped
 

@@ -8,7 +8,7 @@ import { USAGE } from "../../src/args.ts";
 import { DEFAULTS } from "../../src/contract.ts";
 import { ApiError, SetupError } from "../../src/errors.ts";
 import { main, report } from "../../src/main.ts";
-import { ACP_LOCK, ACP_MANIFEST, HOME, World } from "../helpers/world.ts";
+import { ACP_LOCK, ACP_MANIFEST, HOME, INSTALL_SH, World } from "../helpers/world.ts";
 
 const temps: string[] = [];
 afterEach(() => {
@@ -25,6 +25,7 @@ function packageRoot(w: World, digests: string | null): string {
   w.fs.writeSync(join(root, "assets/router/worker.js"), "export default {};");
   w.fs.writeSync(join(root, "assets/router/web/index.html"), "<!doctype html>");
   w.fs.writeSync(join(root, "assets/router/web/_headers"), "/*\n");
+  w.fs.writeSync(join(root, "assets/deploy/install.sh"), INSTALL_SH);
   return root;
 }
 
@@ -70,13 +71,13 @@ describe("main", () => {
     const root = packageRoot(w, JSON.stringify(w.digests));
     expect(await run(["init", "--adapter"], w, root)).toEqual({
       code: 1,
-      errors: "  × Claude's ACP adapter is not installed.\n    Fix: do what the warning above says, then run `lunafold setup --adapter` again.\n",
+      errors: "  × Claude Code's part is not installed.\n    Fix: do what stands above, then run `npx lunafold init --adapter` again.\n",
     });
     w.fs.writeSync(join(root, "assets/acp/package.json"), ACP_MANIFEST);
     w.fs.writeSync(join(root, "assets/acp/package-lock.json"), ACP_LOCK);
     expect(await run(["init", "--adapter"], w, root)).toEqual({ code: 0, errors: "" });
     expect(w.npmRuns).toHaveLength(1);
-    expect(w.out.filter((l) => l.startsWith("== "))).toEqual(["== Claude's ACP adapter", "== Claude's ACP adapter"]);
+    expect(w.out.filter((l) => l.startsWith("== "))).toEqual(["== Claude Code's part", "== Claude Code's part"]);
   });
 
   it("init --dry-run with the published digests runs the whole flow and writes nothing", async () => {
@@ -100,14 +101,32 @@ describe("main", () => {
   it("a failing step exits 1 with its message", async () => {
     const w = new World();
     const root = packageRoot(w, JSON.stringify(w.digests));
-    const r = await run(["init"], w, root, () => {
-      const io = w.io();
-      return { ...io, sys: { ...io.sys, platform: "linux" } };
-    });
+    w.sys = { platform: "win32" };
+    expect(await run([], w, root)).toEqual({ code: 1, errors: "  × Lunafold does not set up Windows. Use a Mac or a Linux computer.\n" });
+  });
+
+  it("a stop on the way says what went wrong, then what is there", async () => {
+    const w = new World();
+    const root = packageRoot(w, JSON.stringify(w.digests));
+    w.folderSizes.set(w.cwd, { files: 1, folders: 1, bytes: 8e9, over: true });
+    const r = await run([], w, root);
     expect(r.code).toBe(1);
     expect(r.errors).toBe(
-      "  × `npx lunafold init` sets up a Mac laptop.\n    Fix: Run it on your Mac; a Linux machine joins as the own cloud machine (choose it during setup).\n",
+      "  × ~/notes is over 7 GB.\n    Why: Cloudflare's storage is free up to 10 GB, then it bills by the gigabyte.\n    Fix: name the folder you want: `npx lunafold init --folder <path>`\n" +
+        "  What exists now: Lunafold's program in ~/.lunafold. To take it off this computer: `npx lunafold uninstall`\n",
     );
+    expect(w.fs.files.has(`${HOME}/.lunafold/setup.lock`)).toBe(false);
+  });
+
+  it("a run without a terminal exits 2, one that nobody's phone answers exits 1", async () => {
+    const w = new World();
+    const root = packageRoot(w, JSON.stringify(w.digests));
+    w.prompt.interactive = false;
+    expect(await run([], w, root)).toEqual({ code: 2, errors: "" });
+    w.prompt.interactive = true;
+    w.router.onSetupCode = () => undefined;
+    w.router.reportedVersion = "1.2.3";
+    expect(await run([], w, root)).toEqual({ code: 1, errors: "" });
   });
 
   it("reports API errors with the re-run hint, and unexpected errors with where to tell them; --verbose shows their stack", async () => {
@@ -115,7 +134,7 @@ describe("main", () => {
     report(new ApiError("fly", 503, null, "Fly POST /v1/apps: busy", true), (s) => void lines.push(s));
     report(new SetupError("x", "Message.", "Hint."), (s) => void lines.push(s));
     report(new Error("boom"), (s) => void lines.push(s));
-    expect(lines[0]).toBe("  × Fly POST /v1/apps: busy\n    Fix: run the same command again. It goes on from here.\n");
+    expect(lines[0]).toBe("  × Fly.io answered with 503.\n    Why: busy\n    Fix: run the same command again. It goes on from here.\n");
     expect(lines[1]).toBe("  × Message.\n    Fix: Hint.\n");
     const unexpected =
       "  × Something in setup went wrong that should not have.\n    Why: boom\n    Fix: run the same command again. If it comes back, tell us: https://github.com/hazemdawahi/lunafold/issues\n";
@@ -265,7 +284,7 @@ describe("a run that is stopped", () => {
     child.kill("SIGINT");
     await wait(50);
     child.kill("SIGINT");
-    expect(await left()).toEqual({ code: 130, said: "\nInterrupted. Re-run setup to continue.\n", notes: ["signed out", "told"] });
+    expect(await left()).toEqual({ code: 130, said: "\n  Stopped. Nothing was created or changed.\n", notes: ["signed out", "told"] });
   });
 
   it("a run that comes to its own end leaves nothing behind either", async () => {

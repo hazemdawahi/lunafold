@@ -1,0 +1,11 @@
+
+  Remove Lunafold from this Mac
+  ! Setup could not remove ~/.lunafold/bin: EACCES: remove
+    '/Users/owner/.lunafold/bin'
+    Delete it by hand.
+    This Mac's key stays in the Keychain. To delete it:
+      security delete-generic-password -s lunafold -a device-token
+    To delete the cloud side too, in your Cloudflare account Sam's
+    Account (this deletes your synced files and history there):
+      CLOUDFLARE_ACCOUNT_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa npx wrangler delete --name lunafold-07elsz
+      Cloudflare dashboard → R2 → lunafold-5cjqx4 → empty it, then delete it

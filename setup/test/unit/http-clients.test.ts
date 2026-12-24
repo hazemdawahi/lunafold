@@ -307,18 +307,13 @@ describe("router client", () => {
     expect(await routerClient(fakeFetch(() => ({ status: 404, text: "" })).fetchFn, "https://r", UA).health()).toBe(false);
   });
 
-  it("passkey deletion passes force; codes and passwords are shape-checked", async () => {
+  it("codes are shape-checked", async () => {
     const f = fakeFetch((c) => {
       if (c.url.includes("/v1/setup-codes")) return { json: { code: "abc", url: "https://r/#setup=abc" } };
-      if (c.url.includes("/v1/app-passwords")) return { json: { password: "plain" } };
-      if (c.url.includes("/v1/enrollment-codes")) return { json: { code: `${TOKEN_PREFIXES.enrollmentCode}x`, expiresAt: 5 } };
-      return { status: 204, text: "" };
+      return { json: { code: `${TOKEN_PREFIXES.enrollmentCode}x`, expiresAt: 5 } };
     });
     const r = routerClient(f.fetchFn, "https://r", UA);
-    await r.deletePasskey("lfa_x", "pk_1", true);
-    expect(f.calls.at(-1)).toMatchObject({ method: "DELETE", url: "https://r/v1/passkeys/pk_1?force=1" });
     await expect(r.createSetupCode("lfa_x")).rejects.toMatchObject({ code: "invalid_response" });
-    await expect(r.createAppPassword("lfa_x", { name: "Phone" } as never)).rejects.toMatchObject({ code: "invalid_response" });
     expect(await r.createEnrollmentCode("lfa_x", {} as never)).toEqual({ code: `${TOKEN_PREFIXES.enrollmentCode}x`, expiresAt: 5 });
   });
 });

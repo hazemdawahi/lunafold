@@ -34,9 +34,13 @@ function onHashChange(): void {
   if (location.hash === readFrom) return;
   const from = current;
   const next = read();
+  const at = readFrom;
   const motion = tookBySystem() ? "none" : motionBetween(from, next);
-  // Drawn inside the call: a view transition takes the picture of the new screen when its update returns.
-  withMotion(motion, () => flushSync(() => publish(next)));
+  // Drawn inside the call: a view transition takes the picture of the new screen when its update returns. The picture of the
+  // old one comes first, and by then the owner may have gone back.
+  withMotion(motion, () => {
+    if (readFrom === at) flushSync(() => publish(next));
+  });
 }
 
 function subscribe(onChange: () => void): () => void {

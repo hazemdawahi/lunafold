@@ -10,7 +10,7 @@ import { withRetry } from "../lib/retry.ts";
 import { dropTempDir, openTempDir, SIGN_IN_PREFIX, staleTempDirs } from "../lib/temp.ts";
 import { platformOf } from "../platform/index.ts";
 import { hasHub } from "../state.ts";
-import { need, type Trouble, untilEnter, wranglerFor } from "./common.ts";
+import { during, need, type Trouble, untilEnter, wranglerFor } from "./common.ts";
 
 // ---- one sign-in --------------------------------------------------------------------------------------------------
 
@@ -36,7 +36,8 @@ async function askForAllow(ctx: Ctx): Promise<SignInEnd> {
     wait = io.out.wait("Waiting for Allow in your browser");
     if (!io.prompt.interactive) return;
     quiet = io.keys.listen((key) => {
-      if (key === "enter") open();
+      if (key !== "enter") return false;
+      open();
     });
     // Not at once: most people are on Cloudflare's page by then.
     void io.clock.sleep(DEFAULTS.setupHelpAfterMs).then(() => {
@@ -143,7 +144,7 @@ async function whoIsIn(ctx: Ctx): Promise<WranglerWhoami | Trouble> {
 async function signInOnce(ctx: Ctx): Promise<WranglerWhoami | Trouble> {
   await endSignIn(ctx);
   const end = await askForAllow(ctx);
-  if (end.end === "signed_in") return whoIsIn(ctx);
+  if (end.end === "signed_in") return during(ctx, "Looking at your account", whoIsIn(ctx));
   await endSignIn(ctx);
   if (end.end === "stopped") throw aborted();
   return troubleOf(ctx, end);
@@ -152,7 +153,10 @@ async function signInOnce(ctx: Ctx): Promise<WranglerWhoami | Trouble> {
 /** Signs in and takes the account, as often as the person presses Enter. `midway`: the run works in that account already. */
 async function signIn(ctx: Ctx, midway: boolean): Promise<void> {
   const { io } = ctx;
-  const page = io.browser.here && !ctx.dryRun ? " Your browser opens now: sign in, then choose Allow." : "";
+  // Without a network its page would not load either: the run stops here, with the words for that.
+  await withRetry(io.clock, () => io.cloudflare("").reached());
+  const sign = ctx.state.cloudflare === undefined && !ctx.opts.recover ? "sign in or sign up" : "sign in";
+  const page = io.browser.here && !ctx.dryRun ? ` Your browser opens now: ${sign}, then choose Allow.` : "";
   io.out.info(`Your hub runs in your own account there.${page}`);
   for (let who = await signInOnce(ctx); ; ) {
     const trouble = "code" in who ? who : await takeAccount(ctx, who, midway);

@@ -1,4 +1,4 @@
-import { approveAndStepUp, setup, signIn } from "./auth-cases.ts";
+import { approveAndStepUp, setsUp, setup, signIn } from "./auth-cases.ts";
 import { test } from "./fixtures.ts";
 import { LAPTOP, TABLET } from "./look.ts";
 
@@ -12,8 +12,17 @@ test.describe("before sign-in", () => {
     await signIn(page, "laptop");
   });
 
-  test("laptop: the setup screen has a labelled field and the main button", async ({ page }) => {
+  test("laptop: the setup screen has one button and nothing to fill in", async ({ page }) => {
     await setup(page, "laptop");
+  });
+
+  test.describe("on a Mac", () => {
+    test.use({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Safari/605.1.15" });
+
+    test("one tap makes the passkey on the computer itself and opens Home", async ({ page, mock, authenticator }) => {
+      await mock.reset({ fresh: true });
+      await setsUp(page, mock, authenticator, "Touch ID", "Mac");
+    });
   });
 });
 

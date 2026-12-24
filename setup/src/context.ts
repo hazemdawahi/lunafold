@@ -39,13 +39,11 @@ export interface Session {
   apiKey?: string;
   /** The owner chose his Claude plan for the server: Claude's own sign-in there, at the end of this run (D-355). */
   claudePlan?: true;
-  /** The command for a sign-in to Claude on the server that this run did not see happen: the summary names it. */
-  signInLater?: string;
   s3?: { accessKeyId: string; secretAccessKey: string };
   bootstrapToken?: { token: string; sha256: string };
   adminToken?: string;
-  /** Passkeys the owner did not re-confirm in recovery but the router refused to delete. */
-  untrustedPasskeys?: string[];
+  /** The passkey was made on this computer: there is no phone yet. */
+  connectedHere?: true;
   laptopToken?: string;
   machineToken?: string;
   enrollment?: { code: string; expiresAt: number };
@@ -114,6 +112,8 @@ export function exitWork(): ExitWork {
 export type Made =
   | "folder"
   | "program"
+  /** An agent's part (`acpAdapter`), once it is whole. */
+  | "part"
   /** The account's workers.dev name. */
   | "address"
   | "storage"

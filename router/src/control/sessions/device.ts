@@ -689,3 +689,19 @@ export function onDeviceRevoked(ss: Sessions, d: StoredDevice, at: number): void
     else ss.expire(s, at, "device_revoked", "lease_expired");
   }
 }
+
+/** A recovery that takes the deployment back (auth.md §6): no lease outlives it, and nothing that waits runs after it. */
+export function endOrders(ss: Sessions, at: number): void {
+  for (const s of ss.store.list()) {
+    if (s.lease === null && !ss.needsRunner(s) && !s.trustWait && !s.agentModeWish) continue;
+    if (s.lease?.status === "granted") ss.withdrawGrant(s, at, false);
+    else ss.expire(s, at, "device_revoked", "lease_expired");
+    if (s.request?.state === "pending") Object.assign(s.request, { state: "cancelled", updatedAt: at });
+    s.queue = [];
+    s.turnPrompts = {};
+    s.pendingContinuation = s.nextGrantReason = s.agentModeWish = null;
+    ss.endTrustWait(s, at);
+    ss.touch(s, at);
+  }
+  ss.trust.forget();
+}

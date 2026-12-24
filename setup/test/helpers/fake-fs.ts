@@ -97,9 +97,15 @@ export class FakeFs implements Fs {
     await this.writeFileAtomic(path, data, mode);
     return true;
   }
-  async mkdir(path: string, mode: number) {
+  async mkdir(path: string, mode?: number) {
     this.check("mkdir", path);
-    this.mkdirSync(path, mode);
+    if (mode !== undefined || !this.isDir(path)) this.mkdirSync(path, mode);
+  }
+  async removeEmpty(path: string) {
+    const prefix = `${path}/`;
+    if ([...this.files.keys(), ...this.dirs.keys(), ...this.links.keys()].some((k) => k.startsWith(prefix))) return;
+    this.ops.push(`rmdir ${path}`);
+    this.dirs.delete(path);
   }
   async remove(path: string) {
     this.check("remove", path);

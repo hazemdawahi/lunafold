@@ -17,8 +17,7 @@ const look = (agents: LookAgent[], complete = true): FirstLook => ({ complete, a
 
 const OPENS = "! Claude Code is not signed in yet. Its own sign-in opens here now.";
 const LATER = "! Claude Code is not signed in yet. Sign in later: `claude auth login`";
-const NONE =
-  "No coding agent here yet. Install Claude Code (https://code.claude.com/docs/en/quickstart): Lunafold finds it by itself.";
+const NONE = "Claude Code is not here yet. Install it (https://code.claude.com/docs/en/quickstart): Lunafold finds it by itself.";
 
 describe("what is said of the agents here", () => {
   it.each<[string, FirstLook | null, string[], LookAgent | null]>([

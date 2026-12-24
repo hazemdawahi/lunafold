@@ -1,3 +1,4 @@
+import { setupButton } from "./auth-cases.ts";
 import { expect, leaveApp, openSignedIn, signInButton, test } from "./fixtures.ts";
 import { ADMIN_REQUEST_ID, ADMIN_USER_CODE, S_MAIN, SETUP_CODE } from "./mock/ids.ts";
 import { aBusyButtonKeepsTheFocus, confirmIsAnAlertDialog, dialogsOpenWithoutMotion, focusBackAfterConfirmAndPasskey, longAnswersStandUnderEachOther, mainButtonLook, spinnerStandsStill, sheetKeepsTheFocus, sheetPlaysItsWayOut, sheetWaitsUnderItsQuestion, shot, SHOTS_DIR, toastsAreAnnounced, undoInAToast } from "./kit-cases.ts";
@@ -106,7 +107,7 @@ test.describe("pictures of the redone parts", () => {
         await shot(page, name("sign-in"));
 
         await page.goto(`/setup#code=${SETUP_CODE}`);
-        await expect(page.getByRole("button", { name: "Create passkey" })).toBeVisible();
+        await expect(setupButton(page)).toBeVisible();
         await shot(page, name("setup"));
 
         await mock.signIn(page.context());

@@ -264,9 +264,15 @@ describe("passkey errors", () => {
     // What else a browser says is for whoever wrote the page: the owner reads one sentence of ours.
     const theirs = Object.assign(new Error("Resident credentials or empty 'allowCredentials' lists are not supported at this time."), { name: "NotSupportedError" });
     expect(passkeyError(theirs)).toMatchObject({ message: "This browser could not use a passkey. Try again, or use another browser or device.", cause: theirs });
-    expect(guessPasskeyName("Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X)")).toBe("iPhone");
-    expect(guessPasskeyName("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)")).toBe("Mac");
-    expect(guessPasskeyName("curl/8")).toBe("Passkey");
+  });
+
+  it("a new passkey gets the name of its device", () => {
+    expect(guessPasskeyName("Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X)", true)).toBe("iPhone");
+    expect(guessPasskeyName("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", false)).toBe("Mac");
+    expect(guessPasskeyName("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", true)).toBe("iPad");
+    expect(guessPasskeyName("Mozilla/5.0 (Linux; Android 16; Pixel 9)", true)).toBe("Android phone");
+    expect(guessPasskeyName("Mozilla/5.0 (X11; Linux x86_64)", false)).toBe("Linux PC");
+    expect(guessPasskeyName("curl/8", false)).toBe("Passkey");
   });
 });
 

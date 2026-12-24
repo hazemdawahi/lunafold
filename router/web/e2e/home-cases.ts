@@ -1,9 +1,9 @@
 import type { Locator, Page } from "@playwright/test";
-import { expect, idOf, openSignedIn, unlock, unlockOf, type MockClient } from "./fixtures.ts";
+import { expect, idOf, openSignedIn, shiftOf, unlock, unlockOf, type MockClient } from "./fixtures.ts";
 import { tabKey } from "./kit-cases.ts";
 import { css, keyboardReachesAll, named, noSidewaysScroll, readable } from "./look.ts";
-import { SCENE, SECOND_COMPUTER } from "./mock/home.ts";
-import { S_DEMO, S_ELICIT, S_LAPTOP, S_LONG, S_MAIN } from "./mock/ids.ts";
+import { FIRST, SCENE, SECOND_COMPUTER } from "./mock/home.ts";
+import { S_DEMO, S_ELICIT, S_LAPTOP, S_LONG, S_MAIN, SETUP_CODE } from "./mock/ids.ts";
 
 // Home and the page of what needs the owner (src/ui/home), in cases that hold at more than one size: home.spec.ts runs
 // them at 390x844 in both phone browsers, home.laptop.spec.ts at 1440x900, 1100x800 and 820x1180.
@@ -727,4 +727,145 @@ export async function answeredOneByOne(page: Page, mock: MockClient, browserName
   await readsOnTheGround(page, main, "nothing needs you");
   await main.getByRole("link", { name: "My workspace" }).click();
   await expect(main.getByRole("heading", { level: 1 })).toHaveText("My workspace");
+}
+
+/** What a computer says of an agent: it is there and signed in, or it is missing. */
+export const agent = (kind: string, there = true) => ({ agent: kind, kind: there ? "subscription" : "none", method: null, ok: there, cliVersion: there ? "2.1.327" : null, adapterVersion: null, credentialSetAt: null, loginExpiresAt: null, warnings: [], checkedAt: Date.now() });
+
+/** The computer's program says hello, with its agents. */
+export const hello = (mock: MockClient, ...agents: ReturnType<typeof agent>[]) => mock.patchDevice("laptop", { presence: "online", lastSeenAt: Date.now(), agents });
+
+/** This tab makes the first passkey of a workspace that is just being set up, and shows Home. */
+export async function justSetUp(page: Page, mock: MockClient): Promise<void> {
+  await mock.reset({ fresh: true });
+  await mock.home("setup");
+  await page.goto(`/setup#code=${SETUP_CODE}`);
+  await page.getByRole("button", { name: /^Use ./ }).click();
+  await expect(page.locator('[data-slot="home-first"]')).toBeVisible();
+}
+
+/** The first day: the one next step, from the seconds before the computer is there to the agent that it has. */
+export async function firstDay(page: Page, mock: MockClient): Promise<void> {
+  const { main, machines } = homeParts(page);
+  const step = main.locator('[data-slot="home-first"] p');
+  const start = main.locator('[data-slot="home-first"]').getByRole("button", { name: "New session" });
+  const shift = await shiftOf(page, async () => {
+    await justSetUp(page, mock);
+    await expect(main.getByRole("heading", { level: 1 })).toHaveText("No sessions yet.");
+    await expect(step).toHaveText("MacBook Pro is connecting. That takes a few seconds.");
+    await expect(main).not.toContainText(/offline/i);
+    await expect(start).toHaveCount(0);
+    await page.waitForTimeout(400);
+    // It has said hello, and then which agents it has: the step is said once, when it can be.
+    await hello(mock);
+    await page.waitForTimeout(200);
+    await expect(step).toHaveText("MacBook Pro is connecting. That takes a few seconds.");
+    await hello(mock, agent("claude", false), agent("codex"));
+    await expect(step).toHaveText("On MacBook Pro, type codex in dev and ask something. The answer shows here.");
+    await expect(step.locator("code")).toHaveText("codex");
+    await page.waitForTimeout(400);
+  });
+  if (shift) expect(shift.sum, shift.what.join("\n")).toBeLessThan(0.02);
+  await expect(start).toBeVisible();
+  await expect(machines.locator('[data-slot="machine-row"]')).toHaveText(["MacBook Pro"]);
+  await noSidewaysScroll(page);
+  await readsOnTheGround(page, main, "the next step");
+  // No agent is there: one has to be installed first, and there is nothing to start.
+  await hello(mock, agent("claude", false));
+  await expect(step).toHaveText("On MacBook Pro, install Claude first. Then start it in dev and ask something. The answer shows here.");
+  await expect(start).toHaveCount(0);
+  await expect(page.locator('[data-slot="phone-card"]')).toHaveCount(0);
+}
+
+const REPLY = "This folder has three projects: a web shop, the notes of a trip, and the program that keeps both in sync. The shop is the largest one.";
+
+/** The owner asks in his terminal: the session opens by itself, the reply is written there, and one link stands under it. */
+export async function firstSessionOpens(page: Page, mock: MockClient): Promise<void> {
+  await justSetUp(page, mock);
+  await mock.status({ connects: ["computer", "server"] });
+  await hello(mock, agent("claude"));
+  await expect(page.locator('[data-slot="home-first"] code')).toHaveText("claude");
+  await mock.terminal();
+  await expect(page).toHaveURL(new RegExp(`#/s/${FIRST}$`));
+  const chat = page.locator('[data-slot="session-screen"]');
+  await expect(chat).toContainText("What is in this folder?");
+  const link = chat.getByRole("link", { name: "Add a server" });
+  await mock.stream(FIRST, REPLY, 250);
+  // As it is written: its beginning is there while its end is not.
+  await expect(chat).toContainText("This folder has three");
+  await expect(chat).not.toContainText("the largest one");
+  await expect(link).toHaveCount(0);
+  await expect(chat).toContainText("the largest one.");
+  await expect(link).toBeVisible();
+  await expect(link).toHaveCount(1);
+  // The other way back to Home stays: it has opened once, and does not come again.
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("My workspace");
+  await page.waitForTimeout(300);
+  await expect(page).toHaveURL(/\/#?\/?$/);
+}
+
+/** Where the first session does not open by itself, though this tab made the passkey. */
+export async function firstSessionStays(page: Page, mock: MockClient): Promise<void> {
+  // Something else is open over Home.
+  await justSetUp(page, mock);
+  await hello(mock, agent("claude"));
+  await page.locator('[data-slot="home-first"]').getByRole("button", { name: "New session" }).click();
+  const room = page.getByRole("dialog", { name: "New session" });
+  await expect(room).toBeVisible();
+  await mock.terminal();
+  await page.waitForTimeout(400);
+  await expect(room).toBeVisible();
+  expect(new URL(page.url()).hash).toBe("#/");
+  // Another screen.
+  await justSetUp(page, mock);
+  await hello(mock, agent("claude"));
+  await page.getByRole("link", { name: "Projects" }).first().click();
+  await expect(page).toHaveURL(/#\/projects$/);
+  await mock.terminal();
+  await page.waitForTimeout(400);
+  await expect(page).toHaveURL(/#\/projects$/);
+  // One of last week, which the computer brings along.
+  await justSetUp(page, mock);
+  await hello(mock, agent("claude"));
+  await mock.terminal(FIRST, Date.now() - 7 * 86_400_000);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("My workspace");
+  await page.waitForTimeout(400);
+  expect(new URL(page.url()).hash).toBe("#/");
+}
+
+/** The link under the first reply: only where the hub takes a server, and gone with the first server or a second session. */
+export async function addAServer(page: Page, mock: MockClient): Promise<void> {
+  await justSetUp(page, mock);
+  // An older hub: it says nothing about its passkeys, and nothing about what it takes.
+  await mock.status({ passkeys: null, connects: null });
+  await hello(mock, agent("claude"));
+  await mock.terminal();
+  await expect(page).toHaveURL(new RegExp(`#/s/${FIRST}$`));
+  await mock.stream(FIRST, REPLY, 5);
+  const chat = page.locator('[data-slot="session-screen"]');
+  await expect(chat).toContainText("the largest one.");
+  await expect(chat.locator(".box-state")).toHaveAttribute("data-quiet", "true");
+  const link = chat.getByRole("link", { name: "Add a server" });
+  await expect(link).toHaveCount(0);
+  await mock.status({ connects: ["computer"] });
+  await page.waitForTimeout(200);
+  await expect(link).toHaveCount(0);
+  await mock.status({ connects: ["computer", "server"] });
+  await expect(link).toBeVisible();
+  // 44 px to a thumb: it takes a tap a little over and under itself.
+  const { x, y, width, height } = (await link.boundingBox())!;
+  for (const at of [y - 4, y + height + 4]) expect(await page.evaluate(([px, py]) => document.elementFromPoint(px!, py!)?.getAttribute("data-slot"), [x + width / 2, at])).toBe("first-reply");
+  await readable(page, chat, "the link under the first reply");
+  await mock.terminal("a1c0f3d2-1b7e-4c55-9a10-6f2b8d4e0c21");
+  await expect(link).toHaveCount(0);
+  await mock.forgetSession("a1c0f3d2-1b7e-4c55-9a10-6f2b8d4e0c21");
+  await page.reload();
+  await expect(link).toBeVisible();
+  await link.click();
+  await expect(page).toHaveURL(/#\/machines\?connect=1$/);
+  await page.goBack();
+  await expect(link).toBeVisible();
+  await mock.patchMachine({ provider: "own", state: "ready" });
+  await expect(link).toHaveCount(0);
 }

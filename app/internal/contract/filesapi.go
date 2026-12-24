@@ -670,10 +670,23 @@ type DeploymentStatus struct {
 	OwnerYes *OwnerYesStatus `json:"ownerYes,omitempty"`
 	// Storage is absent from a router older than D-505, whose files are in a bucket.
 	Storage *StorageStatus `json:"storage,omitempty"`
+	// Passkeys says whether somebody can sign in with a passkey. Nil: a hub from before D-643.
+	Passkeys *PasskeysStatus `json:"passkeys,omitempty"`
 	// Connects is what can be connected now: `server`, `line` (files-api.md §14.1). Nil: a hub from before.
 	Connects []string `json:"connects,omitzero"`
 	// Adds are the new servers that are not there yet, the newest first.
 	Adds []ServerAdd `json:"adds,omitempty"`
+}
+
+// PasskeysStatus is DeploymentStatus.Passkeys; Newest is nil while there is no passkey (auth.md §3).
+type PasskeysStatus struct {
+	Newest *PasskeyNote `json:"newest"`
+}
+
+// PasskeyNote is a passkey's name, which the page that made it chose, and when it was made.
+type PasskeyNote struct {
+	Name      string `json:"name"`
+	CreatedAt int64  `json:"createdAt"`
 }
 
 // OwnerYesStatus is the owner's yes that stands: when he gave it and the modes it covers, by agent kind (auth.md §4.5).
@@ -740,6 +753,9 @@ type BootstrapRequest struct {
 	Space   *BootstrapSpace   `json:"space,omitzero"`
 	Machine *BootstrapMachine `json:"machine,omitzero"`
 	Recover *bool             `json:"recover,omitzero"`
+	// With Recover, what it does with the passkeys that exist (auth.md §6): none (it goes through only while there is
+	// none) or delete; empty: they stay.
+	Passkeys string `json:"passkeys,omitempty"`
 }
 
 // MachineEnrollment is the own-machine enrollment code of a bootstrap.

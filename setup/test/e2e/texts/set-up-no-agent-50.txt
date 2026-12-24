@@ -1,0 +1,6 @@
+
+  ☾ Lunafold 0.4.0
+
+  × A coding agent is missing.
+    Fix: install Claude Code
+    (https://code.claude.com/docs/en/quickstart).

@@ -1,0 +1,2 @@
+  × Lunafold does not set up Windows. Use a Mac
+    or a Linux computer.

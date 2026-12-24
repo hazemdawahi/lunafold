@@ -36,6 +36,9 @@ export function currentStatus(st: State): DeploymentStatus {
   st.status.sessions = sessionCounts(st);
   st.status.guards = st.guards.filter((g) => g.state === "pending");
   st.status.devices = st.devices;
+  // An older hub says nothing about its passkeys: a test takes the field away (`/__mock/status`).
+  const newest = st.passkeys.toSorted((a, b) => a.createdAt - b.createdAt).at(-1);
+  if (st.status.passkeys) st.status.passkeys = { newest: newest ? { name: newest.name, createdAt: newest.createdAt } : null };
   for (const sp of st.status.spaces) sp.headSeq = st.ns.get(sp.spaceId)?.seq ?? sp.headSeq;
   return st.status;
 }

@@ -1,0 +1,9 @@
+
+  ☾ Lunafold 0.4.0
+
+  ○ ●  Full moon: setup is done.
+  Added here: a program in the background, hooks
+  for Claude Code and one line in ~/.zprofile.
+  `npx lunafold uninstall` removes them.
+  Next: type `claude` here and ask something.
+  Your phone shows the reply.

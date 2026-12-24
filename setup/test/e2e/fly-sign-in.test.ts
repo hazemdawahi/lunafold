@@ -25,6 +25,9 @@ const UNKNOWN = "`fly auth whoami` failed, so setup cannot tell whether flyctl i
 const SIGNED_OUT = "ok Signed out of Fly (fly auth logout).";
 const PASTE_PROMPT = "Fly organization token";
 
+/** Without a terminal nothing is made unless the command line says that it is meant. */
+const MEANT = ["--device-name", "Studio"];
+
 const offered = (w: World) => w.prompt.selects.find((s) => s.question === QUESTION);
 const stayAsked = (w: World) => w.prompt.asked.filter((q) => q.startsWith("Stay signed in to Fly"));
 const fresh = (setUp: (w: World) => void = () => undefined): World => {
@@ -43,7 +46,7 @@ describe("the Fly token at a terminal", () => {
     expect(w.prompt.asked).toContain("Fly organization");
     expect(w.prompt.asked).not.toContain(PASTE_PROMPT);
     expect(stayAsked(w)).toEqual([BEFORE]);
-    expect(w.prompt.asked.indexOf(BEFORE)).toBeGreaterThan(w.prompt.asked.findIndex((q) => q.startsWith("Create an app password")));
+    expect(w.prompt.asked.at(-1)).toBe(BEFORE);
     expect(w.prompt.asked.some((q) => q.includes("Cloudflare"))).toBe(false);
     expect(w.flyctlSignedIn).toBe(true);
   });
@@ -69,8 +72,9 @@ describe("the Fly token at a terminal", () => {
       },
       1,
     );
-    await expect(w.init()).rejects.toMatchObject({ code: "aborted" });
+    await w.init();
     expect(w.flyctlSignedIn).toBe(true);
+    w.publish("1.3.0");
     w.flyctlRuns = [];
     w.prompt.asked = [];
     w.prompt.on(/^Stay signed in to Fly with the flyctl login you had before setup/, false);
@@ -109,6 +113,7 @@ describe("the Fly token at a terminal", () => {
   it("the org token lives flyTokenExpiryHours only in a run that mints the router's deploy token, else setupFlyOrgTokenHours", async () => {
     const w = fresh((x) => (x.flyctlAvailable = true));
     await w.init();
+    w.publish("1.3.0");
     await w.init();
     w.t += (DEFAULTS.flyTokenExpiryHours - 24 * 20) * 3600_000; // 20 days left: the router gets a new deploy token
     w.prompt.on(/Give the router a new Fly token/, true);
@@ -135,7 +140,7 @@ describe("the Fly token at a terminal", () => {
     expect(out[out.indexOf(URL_LINE) + 1]).toBe("ok Signed in to Fly.");
     expect(w.prompt.asked).not.toContain(PASTE_PROMPT);
     // At the end: default no, then `fly auth logout`.
-    expect(w.prompt.asked.indexOf(STAY)).toBeGreaterThan(w.prompt.asked.findIndex((q) => q.startsWith("Create an app password")));
+    expect(w.prompt.asked.at(-1)).toBe(STAY);
     expect(w.prompt.asked.some((q) => q.includes("Cloudflare"))).toBe(false);
     expect(w.prompt.asked.filter((q) => q === STAY)).toHaveLength(1);
     expect(w.output()).toContain(SIGNED_OUT);
@@ -303,13 +308,14 @@ describe("the Fly token at a terminal", () => {
     expect(w.prompt.asked).not.toContain(PASTE_PROMPT);
   });
 
-  it("each run asks for the token again, with the same flow", async () => {
+  it("each run that uploads asks for the token again, with the same flow", async () => {
     const w = fresh((x) => {
       x.flyctlAvailable = true;
       x.flyctlSignedIn = false;
     });
     await w.init();
     w.prompt.selects = [];
+    w.publish("1.3.0");
     await w.init();
     expect(offered(w)).toEqual({ question: QUESTION, labels: ["Sign in to Fly in the browser", PASTE], default: "login" });
     expect(w.flyctlRuns.filter((r) => r === "fly auth login")).toHaveLength(2);
@@ -323,7 +329,7 @@ describe("the Fly token without a terminal, and with --dry-run: as in 0.1.0", ()
       x.prompt.interactive = false;
       x.brewAvailable = true;
     });
-    await w.init();
+    await w.init(MEANT);
     expect(offered(w)).toBeUndefined();
     expect(w.out).toContain(DASHBOARD);
     expect(w.out).not.toContain(NO_BREW);
@@ -334,7 +340,7 @@ describe("the Fly token without a terminal, and with --dry-run: as in 0.1.0", ()
       x.prompt.interactive = false;
       x.flyctlAvailable = true;
     });
-    await installed.init();
+    await installed.init(MEANT);
     expect(offered(installed)).toEqual({ question: QUESTION, labels: [WITH_FLYCTL, PASTE], default: "flyctl" });
     expect(installed.flyctlRuns).toEqual(["fly tokens create org"]);
   });
@@ -345,7 +351,7 @@ describe("the Fly token without a terminal, and with --dry-run: as in 0.1.0", ()
       x.flyctlAvailable = true;
       x.flyctlSignedIn = false;
     });
-    await expect(w.init()).rejects.toThrow("fly tokens create org failed");
+    await expect(w.init(MEANT)).rejects.toThrow("fly tokens create org failed");
     expect(w.flyctlRuns).toEqual(["fly tokens create org"]);
     expect(w.prompt.asked).not.toContain(PASTE_PROMPT);
   });

@@ -13,7 +13,9 @@ import { realIo } from "./io/real.ts";
 import type { Exec, Io, IoOptions } from "./io/types.ts";
 import { parseReleaseDigests } from "./lib/release.ts";
 import { liveTempDirs } from "./lib/temp.ts";
+import { NOTHING, whatExists } from "./run/exists.ts";
 import { emptyState, loadState, type SetupState } from "./state.ts";
+import { lay, lookOf } from "./ui/look.ts";
 
 export interface MainDeps {
   /** Package root: holds package.json, assets/ and release-digests.json. */
@@ -53,13 +55,25 @@ export async function openRun(opts: Options, deps: MainDeps): Promise<Ctx> {
   const exit = exitWork();
   exit.add(() => io.keys.close());
   exit.add(() => io.exec.stopAll());
-  if (deps.installSignalHandlers) onSignals(() => exit.run(), io.exec, paths.lock, (e) => report(e, deps.write, opts.verbose));
+  let ctx: Ctx | undefined;
+  if (deps.installSignalHandlers) {
+    onSignals({
+      work: () => exit.run(),
+      exec: io.exec,
+      lockPath: paths.lock,
+      say: () => sayCut(io, ctx, deps),
+      tell(e) {
+        report(e, deps.write, opts.verbose);
+        if (ctx !== undefined) deps.write(atMargin(lastLine(ctx, "stop")));
+      },
+    });
+  }
   state = await loadState(io.fs, paths.state).catch((e: unknown) => {
     // It takes away what is there, also without a record that can be read.
     if (opts.command === "uninstall" && e instanceof SetupError) return emptyState();
     throw e;
   });
-  return {
+  ctx = {
     io,
     opts,
     pkg: { root, version, digests },
@@ -70,6 +84,33 @@ export async function openRun(opts: Options, deps: MainDeps): Promise<Ctx> {
     exit,
     made: new Set(),
   };
+  return ctx;
+}
+
+const atMargin = (text: string): string => (text === "" ? "" : `${lay(lookOf(process.stderr), text, { indent: 2 }).join("\n")}\n`);
+
+/** What stands last when a run ends before its end. `uninstall` and `init --adapter` say themselves what they did. */
+function lastLine(ctx: Ctx, after: "stop" | "cut"): string {
+  if (ctx.opts.command === "init" && !ctx.opts.adapter) return whatExists(ctx, after);
+  return after === "cut" ? "Run the same command again to go on." : "";
+}
+
+/** What a run that a signal ends says at once. No `ctx`: it had not got to its record. */
+export function sayCut(io: Pick<Io, "keys">, ctx: Ctx | undefined, { write }: Pick<MainDeps, "write">): void {
+  // The line that waits goes first: nothing is drawn over what is said now.
+  io.keys.close();
+  write(`\n${atMargin(`Stopped. ${ctx === undefined ? NOTHING : lastLine(ctx, "cut")}`)}`);
+}
+
+/** The end of a run that stopped: what went wrong and what helps, the end of all that setup started, and what is there. */
+export async function stopRun(ctx: Ctx, e: unknown, { write }: Pick<MainDeps, "write">): Promise<void> {
+  if (signalled) return never();
+  ctx.io.keys.close();
+  report(e, write, ctx.opts.verbose);
+  await closeRun(ctx);
+  // A system that setup does not know is told that, and no more.
+  if (e instanceof SetupError && e.code === "unsupported_platform") return;
+  write(atMargin(e instanceof SetupError && e.changedNothing ? "Nothing was changed." : lastLine(ctx, "stop")));
 }
 
 let signalled = false;
@@ -86,11 +127,22 @@ export async function closeRun(ctx: Ctx): Promise<void> {
   dropTempDirs();
 }
 
+interface Ends {
+  /** The exit work of the run. */
+  work: () => Promise<void>;
+  exec: Exec;
+  lockPath: string;
+  /** The words of a run that a signal ends. */
+  say: () => void;
+  /** Those of an error of our own. */
+  tell: (e: unknown) => void;
+}
+
 /**
  * Every end that no step of the run sees: Ctrl-C, a stop from outside, a closed window, nobody who reads setup's lines any
  * more, an error of our own that nothing caught. Each does the exit work, then takes away what holds secrets and our lock.
  */
-function onSignals(work: () => Promise<void>, exec: Exec, lockPath: string, tell: (e: unknown) => void): void {
+function onSignals({ work, exec, lockPath, say, tell }: Ends): void {
   const end = (wrong?: { error: unknown }): void => {
     // Where nobody waited for the work: a program behind the screen would run on without setup.
     void exec.stopAll(true);
@@ -101,8 +153,7 @@ function onSignals(work: () => Promise<void>, exec: Exec, lockPath: string, tell
     } catch {
       // no lock of ours
     }
-    if (wrong === undefined) process.stderr.write("\nInterrupted. Re-run setup to continue.\n");
-    else tell(wrong.error);
+    if (wrong !== undefined) tell(wrong.error);
     process.exit(wrong === undefined ? 130 : 1);
   };
   let first = 0;
@@ -112,6 +163,8 @@ function onSignals(work: () => Promise<void>, exec: Exec, lockPath: string, tell
     signalled = true;
     first = performance.now();
     standStill();
+    // At once: the end of a sign-in can take seconds. What is being made right now is in it too.
+    if (wrong === undefined) say();
     void ending(work).then(() => end(wrong), () => end(wrong));
   };
   const told = (signal: NodeJS.Signals): void => {

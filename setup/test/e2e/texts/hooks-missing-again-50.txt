@@ -1,0 +1,7 @@
+
+  ☾ Lunafold 0.4.0
+
+  × The hooks for Claude Code are missing.
+    Fix: run
+    `~/.lunafold/bin/lunafold hooks install`. It
+    says what is in the way.

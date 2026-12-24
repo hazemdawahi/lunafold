@@ -371,7 +371,6 @@ until the owner has seen what goes:
 | Shell line (Linux without a systemd user manager) | `~/.bashrc` for bash, `${ZDOTDIR:-~}/.zshrc` for zsh; printed for other shells and under `--no-modify-path` | D-187: `case $- in *i*) [ -x "$HOME/.lunafold/bin/lunafold" ] && "$HOME/.lunafold/bin/lunafold" daemon start --quiet >/dev/null 2>&1;; esac # lunafold daemon start (added by lunafold setup)`. Only an interactive shell runs it (bash reads `~/.bashrc` for `ssh host command`, scp and rsync too), both outputs go to `/dev/null`, and its marker is its own, not D-126's PATH marker; uninstall removes it by that marker. Nothing restarts a daemon that crashed until the next terminal opens. D-126's PATH line goes into the same file on every Linux computer: a terminal there opens no login shell. |
 | Claude Code hooks | `~/.claude/settings.json` | agents.md §4.2. |
 | Passkey registration link + QR | terminal | `https://<host>/setup#code=<setupCode>` (auth.md §3). |
-| App password (optional step 7) | terminal (shown once) | WebDAV URL `https://<host>/dav/`, username `lunafold`, suggested apps (webdav.md §11). |
 
 The unit (D-187):
 
@@ -434,9 +433,10 @@ Setup asks nothing about the Cloudflare account, the names or the hub (D-636, D-
   and `--recover` at all of theirs. Of an account that it may not look into it says nothing.
 - **A hub that this computer's record does not know:** setup stops before it makes anything. It says the workspace, the
   computer that made it (`LUNAFOLD_WORKSPACE`, `LUNAFOLD_MADE_ON`; without them the address) and the day, and the ways
-  on. `init --recover` takes the hub back: its name, address and bucket come from the Worker, every token is new, and
-  every device signs in again (auth.md §6). `init --new` makes a second, separate hub. Setup never does either by
-  itself. When Cloudflare does not say what a Worker with a name of Lunafold's is, setup stops too.
+  on. `init --recover` takes the hub back: its name, address and bucket come from the Worker, every token is new, no
+  passkey is left, and every other device has to be connected again (auth.md §6). `init --new` makes a second, separate
+  hub. Setup never does either by itself. When Cloudflare does not say what a Worker with a name of Lunafold's is, setup
+  stops too.
 - **Which hub `--recover` takes:** the one that `--worker-name` names, else the only one. When the account was a guess,
   it is the only one of all these accounts, and it lies in the one named after the sign-in's email. Else setup stops
   with the command for each: a hub in another account can be somebody else's, and a recovery signs its devices out.
@@ -447,7 +447,22 @@ Setup asks nothing about the Cloudflare account, the names or the hub (D-636, D-
 - **A hub that is gone** (its Worker was deleted, or is another one now): setup stops, and never makes a new one in its
   place while this computer still syncs with it. After an uninstall `init` says so and makes a new one.
 - **`--new` where this computer has a hub** is a stop until an uninstall. A cut run of `--new` goes on with its own.
+- **A bucket that is gone** under a hub that is there held its files: setup stops, says so, and never makes an empty one
+  in its place. The way on is an uninstall, then `init --new`.
 - **A deployment that exists** keeps its name, its address, its bucket and its plan.
+
+### The last lines
+
+Setup says "Full moon: setup is done." only when all of this is true (D-646): a passkey exists, the linked folder is
+there, an agent is here and signed in or does not say whether it is, Claude's adapter and the hooks are in place, and the
+hub shows this computer online within `setupHelloWaitMs` after the program was started. Else it says "Almost full:" with
+the first of these that is missing and its one way on, and never the word done. It exits 1 when no passkey exists, else
+0. The line below names what setup added on this computer, and that `npx lunafold uninstall` removes it; the last one
+says how the first message is sent.
+
+The record keeps that these lines are due from the moment the program in the background starts until they are said. When
+a run was cut in between, the next one says them. After that a run on this computer says in one line that Lunafold is set
+up here, or what is missing. A dry run says that nothing was changed, in place of all this.
 
 ### The linked folder
 
@@ -458,17 +473,27 @@ deployment that this computer set up, then this rule, which `lunafold first-look
    project where the owner used an agent. Of several the one with the most such projects, of equal ones the deepest.
    When there is none: the repository.
 2. **In any other folder** that may be linked: that folder.
-3. **In the home folder**, or in one that may not be linked: the folder that holds the most projects where the owner
-   used an agent; of those that hold the same projects the deepest, of others with as many the one used last. Else the
-   one of `~/dev`, `~/code`, `~/projects`, `~/src`, `~/Developer`, `~/repos`, `~/git` and `~/work` with the most
-   repositories. Else `~/my-workspace`, which setup makes when it is not there (`~/my-workspace-2` and so on, when
-   that one may not be linked).
+3. **In the home folder**, or in one that may not be linked, the first of these that is there:
+   - The folder that holds the most projects where the owner used an agent; of those that hold the same projects the
+     deepest, of others with as many the one used last. One of these projects has to be a repository, or the folder has
+     to lie in one of the next point: where an agent only answered questions, they can have been about private things.
+   - The one with the most repositories: of `~/dev`, `~/code`, `~/projects`, `~/src`, `~/Developer`, `~/repos`, `~/git`
+     and `~/work`, in large letters too, and of the folder that a Linux desktop made for projects (`XDG_PROJECTS_DIR`).
+   - The one of the first point without its last condition.
+   - `~/my-workspace`, which setup makes when it is not there (`~/my-workspace-2` and so on, when that one may not be
+     linked).
 
 A project here is a repository, or a folder outside of one where a session was started. A submodule counts with the
 repository around it, and a worktree with its own: when the two lie beside each other, the folder that holds both stands
 for the repository, since git needs both. A repository whose root is the home folder counts as none. When it is not the
-folder the owner is in, the line that names the folder also says why. The parts for this are there and tested, and
-`init` does not use them yet: it asks for the folder, and offers the one it was started in.
+folder the owner is in, the line that names the folder also says why.
+
+**Another folder** (D-642). In a terminal the key `f` takes another path, from that line on until a passkey exists: the
+program that sends files does not run before (architecture.md §3.5). When the hub is there already, setup gives its
+workspace the new folder's name (`PATCH /v1/spaces/{spaceId}`), writes the new path into `config.json` and uploads the
+hub's `LUNAFOLD_WORKSPACE` again. A folder that setup had made goes away again when it is empty. The next run after a cut
+takes `--folder` and `f` as long as no passkey was made and the program in the background has never run here. After that
+the folder stays, and both say how another folder gets a hub of its own: an uninstall, then `init --new --folder`.
 
 **Never linked**, asked of the path and of the place a link leads to (`FolderRefusal`):
 
@@ -478,7 +503,7 @@ folder the owner is in, the line that names the folder also says why. The parts 
 | `agent_settings` | a folder that is, holds or lies in the settings folder of an agent (`home` in its profile) |
 | `hidden` | a hidden folder of the home folder, `~/.lunafold` too |
 | `library` | macOS: `~/Library`, but for a folder inside iCloud Drive |
-| `whole` | `~/Documents`, `~/Desktop` and `~/Downloads` themselves; a folder inside them may be linked |
+| `whole` | a folder with a person's things of all kinds; a folder inside it may be linked. `~/Documents`, `~/Desktop`, `~/Downloads`, `~/Pictures`, `~/Music`, `~/Movies`, `~/Videos` and `~/Public`; every folder that a Linux desktop names in `${XDG_CONFIG_HOME:-~/.config}/user-dirs.dirs`, but for `XDG_PROJECTS_DIR`; and one that a cloud's program syncs, by its name in the home folder: Dropbox, OneDrive, Google Drive, My Drive (in one of these too), Nextcloud, ownCloud, Sync, MEGA, pCloudDrive, Insync, Proton Drive, Box, also with a word behind it (`OneDrive - Acme`) |
 | `temporary` | the system's temporary folders and all in them |
 | `disk` | a file system that D-190 refuses |
 | `not_yours` | a folder that this user may not read and write |
@@ -667,6 +692,7 @@ the value is the same on both plans.
 | storage | `pathMaxBytes` | 1024 | | L | all | UTF-8 bytes of a relative path |
 | storage | `segmentMaxBytes` | 255 | | L | all | UTF-8 bytes of one name |
 | storage | `deviceNameMaxChars` | 32 | | L | all | conflict-copy names |
+| storage | `displayNameMaxChars` | 64 | | L | B1, C2 | the name of a workspace, a passkey or an app password |
 | storage | `storageBudgetBytes` | 107374182400 | | S | B1 | estimated bucket bytes; above → `507 insufficient_storage` for non-laptop adds (files-api.md §3.3) |
 | storage | `storageWarnPercent` | 80 | | L | B1 | status warning `storage_over_budget` at this share of `storageBudgetBytes` |
 | storage | `appPasswordDailyUploadBytes` | 5368709120 | | L | B1, B3 | new blob bytes per app password per UTC day → `429 upload_budget_exceeded` |
@@ -934,6 +960,7 @@ the value is the same on both plans.
 | setup | `setupLookAtOnce` | 16 | | L | A3 | folders, files and agents that the first look looks at side by side |
 | setup | `setupHelpAfterMs` | 8000 | | L | C2 | while the person is at Cloudflare's page, the waiting line says from then on what Enter does |
 | setup | `setupLinkHoldMs` | 300 | | L | C2 | the link of a sign-in is shown when `wrangler login` still runs this long after it printed it: it prints the link before it knows that its port is in use |
+| setup | `setupHelloWaitMs` | 20000 | | L | C2 | after it started the program in the background, setup waits this long until the hub shows this computer online; the last line says so when it does not (§7, D-646) |
 | setup | `setupWorkersAtOnce` | 8 | | L | C2 | Workers whose settings setup reads at the same time (§7) |
 | setup | `setupUploadAttempts` | 2 | | L | C2 | uploads of the hub in one run, with the `reconnect*` backoff between them (§4) |
 | setup | `setupProgramStopMs` | 2000 | | L | C2 | a program that setup ends gets this long after SIGTERM, then SIGKILL |

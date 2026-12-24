@@ -4,7 +4,9 @@ import { HAS } from "../../src/commands.ts";
 
 describe("command line", () => {
   it("commands", () => {
-    expect(parseOptions([]).command).toBe("help");
+    // The one command that sets up a computer needs no word behind it.
+    expect(parseOptions([])).toEqual(parseOptions(["init"]));
+    expect(parseOptions(["--folder", "/x"])).toEqual(parseOptions(["init", "--folder", "/x"]));
     expect(parseOptions(["--help"]).command).toBe("help");
     expect(parseOptions(["-v"]).command).toBe("version");
     expect(parseOptions(["init"])).toEqual({
@@ -81,6 +83,7 @@ describe("command line", () => {
   it("the help names add and join only when this version has them", () => {
     expect(USAGE.includes("npx lunafold add")).toBe(HAS.add);
     expect(USAGE.includes("npx lunafold join")).toBe(HAS.join);
+    expect(USAGE.split("\n").filter((line) => line.length > 80)).toEqual([]);
   });
 
   it.each([

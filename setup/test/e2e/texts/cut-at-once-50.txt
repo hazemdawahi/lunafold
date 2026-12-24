@@ -1,0 +1,6 @@
+
+  ☾ Lunafold 0.4.0
+
+  ✓ This Mac: macOS 26.1, Apple silicon
+
+  Stopped. Nothing was created or changed.

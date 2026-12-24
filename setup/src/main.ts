@@ -3,14 +3,14 @@ import { type Options, parseOptions, USAGE } from "./args.ts";
 import type { Ctx } from "./context.ts";
 import { report } from "./errors.ts";
 import { runJoin } from "./join/main.ts";
-import { closeRun, type MainDeps, mainDeps, openRun, packageVersion } from "./open-run.ts";
+import { closeRun, type MainDeps, mainDeps, openRun, packageVersion, stopRun } from "./open-run.ts";
 import { runAdapter, runInit } from "./steps/init.ts";
 import { runUninstall } from "./steps/uninstall.ts";
 
 // The failure report lives in errors.ts, so a test can print setup's own words without loading the whole of setup.
 export { report };
 
-/** Answers the exit status: 0 done, 1 stopped, 2 a wrong command line. A signal ends the process itself, with 130. */
+/** Answers the exit status: 0 done, 1 stopped, 2 a wrong command line or no terminal. A signal ends the process itself, with 130. */
 export async function main(argv: readonly string[], given: Partial<MainDeps> = {}): Promise<number> {
   const deps = mainDeps(given);
   // Commands with options of their own.
@@ -34,13 +34,15 @@ export async function main(argv: readonly string[], given: Partial<MainDeps> = {
   let ctx: Ctx | null = null;
   try {
     ctx = await openRun(opts, deps);
-    if (opts.command === "init") await (opts.adapter ? runAdapter(ctx) : runInit(ctx));
-    else await runUninstall(ctx);
+    let status = 0;
+    if (opts.command === "uninstall") await runUninstall(ctx);
+    else if (opts.adapter) await runAdapter(ctx);
+    else status = await runInit(ctx);
     await closeRun(ctx);
-    return 0;
+    return status;
   } catch (e) {
-    if (ctx !== null) await closeRun(ctx);
-    report(e, deps.write, opts.verbose);
+    if (ctx === null) report(e, deps.write, opts.verbose);
+    else await stopRun(ctx, e, deps);
     return 1;
   }
 }

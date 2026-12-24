@@ -3,8 +3,6 @@
 import type {
   BootstrapRequest,
   BootstrapResponse,
-  CreateAppPasswordRequest,
-  CreateAppPasswordResponse,
   CreateDeviceRequest,
   CreateEnrollmentCodeRequest,
   DeploymentStatus,
@@ -20,7 +18,6 @@ import type {
   Plan,
   SetupCodeResponse,
   Space,
-  WebSession,
 } from "../contract.ts";
 
 // ---- processes and files --------------------------------------------------------------------------------------
@@ -92,12 +89,14 @@ export interface Fs {
   readBytes(path: string): Promise<Uint8Array | null>;
   /** Temp file in the same directory + rename; the file gets `mode`. */
   writeFileAtomic(path: string, data: string | Uint8Array, mode: number): Promise<void>;
-  /** Creates the file only if it does not exist (O_EXCL); false when it exists. */
+  /** Creates the file, whole from its first moment, only if it does not exist; false when it does. */
   createExclusive(path: string, data: string, mode: number): Promise<boolean>;
-  /** mkdir -p, then chmod `mode` on the last directory. */
-  mkdir(path: string, mode: number): Promise<void>;
+  /** mkdir -p, then chmod `mode` on the last directory. Without a mode: as the person's own programs make one. */
+  mkdir(path: string, mode?: number): Promise<void>;
   /** rm -rf; no error when missing. */
   remove(path: string): Promise<void>;
+  /** rmdir(2): takes an empty folder away. Anything else stays, without an error. */
+  removeEmpty(path: string): Promise<void>;
   /** Follows symlinks; null when missing. */
   stat(path: string): Promise<FileStat | null>;
   /** null when missing. */
@@ -208,6 +207,8 @@ export interface WorkerSettings {
 }
 /** Cloudflare REST calls setup needs beyond wrangler (cloudflare.md §2, §5). */
 export interface CloudflareApi {
+  /** Cloudflare answers this computer, whatever it says. An error where it does not. It needs no login. */
+  reached(): Promise<void>;
   /** Every Worker of the account, all pages (`GET /accounts/{id}/workers/workers`). */
   listWorkers(accountId: string): Promise<AccountWorker[]>;
   /**
@@ -299,9 +300,6 @@ export interface RouterClient {
   bootstrap(bootstrapToken: string, req: BootstrapRequest): Promise<BootstrapResponse>;
   createSetupCode(admin: string): Promise<SetupCodeResponse>;
   listPasskeys(admin: string): Promise<Passkey[]>;
-  deletePasskey(admin: string, passkeyId: string, force: boolean): Promise<void>;
-  listWebSessions(admin: string): Promise<WebSession[]>;
-  createAppPassword(admin: string, req: CreateAppPasswordRequest): Promise<CreateAppPasswordResponse>;
   /** `GET /v1/devices`, revoked devices included. */
   listDevices(admin: string): Promise<Device[]>;
   createDevice(admin: string, req: CreateDeviceRequest): Promise<DeviceTokenResponse>;
@@ -331,8 +329,6 @@ export interface LunafoldCli {
   keychainSetDeviceToken(bin: string, token: string): Promise<void>;
   hooksInstall(bin: string): Promise<void>;
   hooksUninstall(bin: string): Promise<void>;
-  /** `lunafold doctor`, attached to the terminal; true when it exits 0. */
-  doctor(bin: string): Promise<boolean>;
   /**
    * `lunafold machine status --json`: the machine as the router sees it, read with this Mac's device token (a run with
    * no admin token, D-339); null when the command fails or prints something else.
@@ -352,8 +348,11 @@ export interface Look {
   first(bin: string, q: { cwd: string; folder?: string }): Promise<FirstLook | null>;
   /** `first-look --size <dir> --max-bytes <n>` */
   size(bin: string, folder: string, maxBytes: number): Promise<FolderSize | null>;
-  /** `first-look --hub`: `GET /v1/status` with the token this computer keeps, for a run that no longer holds it. */
-  hub(bin: string): Promise<DeploymentStatus | null>;
+  /**
+   * `first-look --hub`: `GET /v1/status` with the token this computer keeps, for a run that no longer holds it. `noKey` is
+   * called when that token is not there or cannot be read.
+   */
+  hub(bin: string, noKey?: () => void): Promise<DeploymentStatus | null>;
 }
 
 /**
@@ -444,17 +443,23 @@ export interface Browser {
   readonly here: boolean;
   /** false: no browser took it, so the caller shows the link. */
   open(url: string): Promise<boolean>;
+  /** The same for a link that lets in whoever has it: no other user of this computer gets to read it. */
+  openSecret(url: string): Promise<boolean>;
 }
 
 /** `end`: the input is over. `interrupt`: Ctrl-C, which ends the run by its signal as well, whoever listens. */
 export type Key = "enter" | "f" | "interrupt" | "end";
 /** Keys while something runs. All others, and a pasted text, are swallowed. Without a terminal none comes. */
 export interface Keys {
-  /** The newest listener alone hears the keys, until the function it got back is called. */
-  listen(listener: (key: Key) => void): () => void;
   /**
-   * Runs `work` (a question, another program) with the terminal in its normal state, then listens again. `waits`: the
-   * waiting line stays, for a program that takes long and whose text comes through `Output.raw`.
+   * The newest listener hears a key, until the function it got back is called. One that answers `false` has no use for
+   * that key: then the listener before it hears it.
+   */
+  listen(listener: (key: Key) => void | false): () => void;
+  /**
+   * Runs `work` (a question, another program) with the terminal in its normal state, then listens again. Setup's own lines
+   * wait until then. `waits`: the waiting line stays, and lines come at once, for a program that takes long and whose text
+   * comes through `Output.raw`.
    */
   lend<T>(work: () => Promise<T>, waits?: boolean): Promise<T>;
   /** Echo on, cursor visible, nobody listens. May run twice, and from a signal. */
@@ -486,6 +491,8 @@ export interface Wait {
 export interface CodeWait extends Wait {
   /** Another link in place of the one that ended. */
   renew(link: string): void;
+  /** From now on the link itself in place of the code. */
+  bare(): void;
 }
 /**
  * Setup's screen. In a text, `words between backticks` are a command: like a link, it is never broken over two lines.
@@ -507,6 +514,7 @@ export interface Output {
    * waiting line stands back until the next line begins.
    */
   raw(text: string): void;
+  /** Without words nothing turns until it ends, whatever else is waited for: a person has something to read and to do. */
   wait(words: string): Wait;
   /**
    * `link` as a code to scan that fits the window, else the link itself, with `words` as the waiting line under it. Of
@@ -542,6 +550,8 @@ export interface SystemInfo {
   env: Readonly<Record<string, string | undefined>>;
   pid: number;
   processAlive(pid: number): boolean;
+  /** When this computer was started: a process id from before says nothing. */
+  bootedAt: number;
 }
 
 export interface IoOptions {

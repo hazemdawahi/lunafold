@@ -1,0 +1,17 @@
+
+  ☾ Lunafold 0.4.0
+
+  ◔ 1 of 1  Cloudflare
+    Your hub runs in your own account there. Your browser opens
+    now: sign in, then choose Allow.
+  ✓ Signed in: Sam's Account.
+  × Your hub is not in this Cloudflare account any more:
+    https://lunafold-07elsz.you.workers.dev
+    Fix: take it off this Mac: `npx lunafold uninstall`. Then
+    `npx lunafold init` makes a new one.
+    Setup ended the Cloudflare sign-in it made.
+  What exists now: Lunafold's program and settings in ~/.lunafold,
+  this computer's key in the Keychain, hooks for Claude Code, the
+  program in the background, a line in ~/.zprofile, and in your
+  Cloudflare account the storage lunafold-5cjqx4. To take it off
+  this computer: `npx lunafold uninstall`

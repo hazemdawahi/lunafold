@@ -1,7 +1,7 @@
 // Fakes of Cloudflare (wrangler + REST) and of the router the deployed Worker runs.
 import { createHash } from "node:crypto";
 import { SIGN_IN_PERMISSIONS } from "../../src/constants.ts";
-import type { BootstrapRequest, BootstrapResponse, Device, MachineStatus, Passkey, Space, WebSession } from "../../src/contract.ts";
+import type { BootstrapRequest, BootstrapResponse, Device, MachineStatus, Passkey, Space } from "../../src/contract.ts";
 import { ApiError, SetupError } from "../../src/errors.ts";
 import { bucketOf } from "../../src/io/cloudflare-api.ts";
 import type { CloudflareApi, RouterClient, SignInEnd, Wrangler, WranglerMode } from "../../src/io/types.ts";
@@ -32,6 +32,8 @@ export interface SecretsFileSeen {
 export class FakeCloudflare {
   /** Setup's own sign-ins that live at Cloudflare, by their credential: after a run there is none. */
   live = new Set<string>();
+  /** false: this computer has no network. */
+  online = true;
   /** Those of them that ran out: Cloudflare answers 401 until wrangler has renewed them. */
   ranOut = new Set<string>();
   /** false: wrangler gives the credential that ran out again and again. */
@@ -216,7 +218,6 @@ export class FakeCloudflare {
   }
 
   api(token: string): CloudflareApi {
-    if (token === "") throw new Error("empty token");
     const accepted = () =>
       this.wranglerInits.some((o) => o.apiToken === token) ? this.apiToken !== "refused" : this.live.has(token) && !this.ranOut.has(token);
     const r2 = () => {
@@ -231,6 +232,9 @@ export class FakeCloudflare {
     };
     const workersOf = (account: string) => this.elsewhere.get(account) ?? this.workers;
     const answers: CloudflareApi = {
+      reached: async () => {
+        if (!this.online) throw new ApiError("cloudflare", 0, null, "GET https://api.cloudflare.com/client/v4/ips: fetch failed", true);
+      },
       listWorkers: async (a) => [...workersOf(a)].map(([name, w]) => ({ name, createdAt: w.createdAt ?? null })),
       workerSettings: async (a, n) => {
         const w = workersOf(a).get(n);
@@ -303,6 +307,9 @@ export class FakeCloudflare {
         refusal.times--;
         throw refusal.error;
       }
+      // Whether Cloudflare answers at all is asked before there is a login.
+      if (name === "reached") return answer(...args);
+      if (token === "") throw new Error("empty token");
       if (!accepted()) throw cfError(401, "10000", "Authentication error");
       return answer(...args);
     };
@@ -324,12 +331,8 @@ export interface FakeDeployment {
   deploymentId: string;
   usedHashes: Set<string>;
   admins: Set<string>;
-  /** Admin tokens a recovery minted: they may also delete passkeys (auth.md §4.2, §6). */
-  recoveryAdmins: Set<string>;
   devices: FakeDevice[];
   passkeys: Passkey[];
-  webSessions: WebSession[];
-  appPasswords: { name: string }[];
   setupCodes: { code: string; expiresAt: number; used: boolean }[];
   enrollmentCodes: string[];
   spaceId: string;
@@ -347,10 +350,14 @@ export class FakeRouter {
   /** Answers given by a Worker version that still holds the previous bootstrap secret. */
   staleBootstrapAnswers = 0;
   bootstrapCalls = 0;
-  /** false: a router without the recovery-token rule, where no admin token deletes passkeys. */
-  adminMayDeletePasskeys = true;
+  /** So many first calls and recoveries are done, and their answer gets lost on the way. */
+  lostAnswers = 0;
   /** Overrides the version `GET /v1/health` reports with a credential (default: the deployed bundle's). */
   reportedVersion: string | null | undefined = undefined;
+  /** This computer's program is connected (the world says when). */
+  laptopOnline: () => boolean = () => false;
+  /** false: a hub from before `DeploymentStatus.passkeys`. */
+  tellsPasskeys = true;
   machineStops = 0;
   /** The own machine's state in `GET /v1/machine`: an installed machine comes online unless a test says otherwise. */
   ownMachineState: MachineStatus["state"] = "ready";
@@ -377,7 +384,6 @@ export class FakeRouter {
     const id = `pky_${ulid(++this.seq)}`;
     const p: Passkey = { passkeyId: id, name, createdAt: this.now(), lastUsedAt: null, backedUp: true, deviceType: "multiDevice", transports: ["internal"] };
     d.passkeys.push(p);
-    d.webSessions.push({ webSessionId: `wss_${ulid(this.seq)}`, createdAt: this.now(), lastUsedAt: this.now(), expiresAt: this.now() + 1e9, passkeyId: id, userAgent, current: false });
     return p;
   }
 
@@ -389,7 +395,8 @@ export class FakeRouter {
   }
 
   client(url: string): RouterClient {
-    const routerErr = (status: number, code: string) => new ApiError("router", status, code, `router: ${code}`, status >= 500);
+    const routerErr = (status: number, code: string, details?: Record<string, unknown>) =>
+      new ApiError("router", status, code, `router: ${code}`, status >= 500, undefined, details);
     const dep = () => {
       const found = this.workerFor(url);
       if (found === null) throw new ApiError("router", 0, null, "fetch failed", true);
@@ -403,8 +410,9 @@ export class FakeRouter {
     };
     const view = (e: FakeDevice): Device => ({
       deviceId: e.deviceId, kind: e.kind, name: e.name, primary: e.primary, createdAt: 0, lastSeenAt: null,
-      presence: "offline", appVersion: null, os: null, arch: null, agents: [], claudeCodeVersion: null, revokedAt: e.revoked ? this.now() : null,
+      presence: e.kind === "laptop" && e.primary && this.laptopOnline() ? "online" : "offline", appVersion: null, os: null, arch: null, agents: [], claudeCodeVersion: null, revokedAt: e.revoked ? this.now() : null,
     });
+    const bundleVersion = () => /\/\/ router (\S+)/.exec(dep().w.bundle ?? "")?.[1] ?? "0.0.0-dev";
     const newToken = (kind: string) => `lfd_${kind}${++this.seq}`;
     const device = (d: FakeDeployment, kind: "laptop" | "machine", name: string) => {
       const n = ++this.seq;
@@ -420,8 +428,12 @@ export class FakeRouter {
       status: async (token) => {
         const d = this.deployments.get(dep().name);
         if (d === undefined || !d.devices.some((x) => x.token === token && !x.revoked)) throw routerErr(401, "unauthorized");
+        const newest = [...d.passkeys].sort((a, b) => b.createdAt - a.createdAt)[0];
         // Only what setup reads.
-        return { deploymentId: d.deploymentId, devices: d.devices.map(view), spaces: [space(d)], machine: this.machineView() } as never;
+        return {
+          deploymentId: d.deploymentId, routerVersion: this.reportedVersion ?? bundleVersion(), devices: d.devices.map(view), spaces: [space(d)],
+          machine: this.machineView(), ...(this.tellsPasskeys ? { passkeys: { newest: newest === undefined ? null : { name: newest.name, createdAt: newest.createdAt } } } : {}),
+        } as never;
       },
       renameSpace: async (token, spaceId, name) => {
         const d = admin(token);
@@ -439,10 +451,8 @@ export class FakeRouter {
         return true;
       },
       version: async (token) => {
-        const { w } = dep();
         admin(token);
-        if (this.reportedVersion !== undefined) return this.reportedVersion;
-        return /\/\/ router (\S+)/.exec(w.bundle ?? "")?.[1] ?? "0.0.0-dev";
+        return this.reportedVersion !== undefined ? this.reportedVersion : bundleVersion();
       },
       bootstrap: async (token, req) => {
         this.bootstrapCalls++;
@@ -460,15 +470,16 @@ export class FakeRouter {
         }
         if (sha(token) !== hash) throw routerErr(401, "code_invalid");
         if (req.recover) {
-          if (d === undefined) throw routerErr(409, "invalid_state");
+          if (d === undefined) throw routerErr(409, "invalid_state", { state: "not_bootstrapped" });
           if (d.usedHashes.has(hash)) throw routerErr(401, "code_invalid");
+          if (req.passkeys === "none" && d.passkeys.length > 0) throw routerErr(409, "invalid_state", { state: "passkey_exists" });
         } else if (d !== undefined) {
           throw routerErr(409, "already_bootstrapped");
         }
         if (d === undefined) {
           d = {
-            deploymentId: `dep_${ulid(++this.seq)}`, usedHashes: new Set(), admins: new Set(), recoveryAdmins: new Set(), devices: [], passkeys: [],
-            webSessions: [], appPasswords: [], setupCodes: [], enrollmentCodes: [], spaceId: `spc_${ulid(++this.seq)}`, spaceName: req.space?.name ?? "",
+            deploymentId: `dep_${ulid(++this.seq)}`, usedHashes: new Set(), admins: new Set(), devices: [], passkeys: [],
+            setupCodes: [], enrollmentCodes: [], spaceId: `spc_${ulid(++this.seq)}`, spaceName: req.space?.name ?? "",
             spaceDavName: req.space?.name ?? "", bootstraps: [],
           };
           this.deployments.set(name, d);
@@ -476,16 +487,13 @@ export class FakeRouter {
           // auth.md §6: every credential goes; devices stay, without tokens; the primary laptop is re-tokened below.
           for (const dv of d.devices) dv.token = null;
           d.admins.clear();
-          d.recoveryAdmins.clear();
-          d.webSessions = [];
-          d.appPasswords = [];
           for (const c of d.setupCodes) c.used = true;
+          if (req.passkeys === "delete") d.passkeys = [];
         }
         d.usedHashes.add(hash);
         d.bootstraps.push(req);
         const adminToken = `lfa_${++this.seq}`;
         d.admins.add(adminToken);
-        if (req.recover) d.recoveryAdmins.add(adminToken);
         const primary = req.recover ? d.devices.find((x) => x.kind === "laptop" && x.primary && !x.revoked) : undefined;
         let laptop: { device: Device; token: string };
         if (primary !== undefined) {
@@ -500,6 +508,10 @@ export class FakeRouter {
           const c = code();
           d.enrollmentCodes.push(c);
           machine = { enrollmentCode: c, expiresAt: this.now() + 3600_000 };
+        }
+        if (this.lostAnswers > 0) {
+          this.lostAnswers--;
+          throw new ApiError("router", 0, null, "fetch failed", true);
         }
         return {
           deploymentId: d.deploymentId, laptop, admin: { token: adminToken }, machine,
@@ -516,23 +528,6 @@ export class FakeRouter {
         return { code, url: `${url}/setup#code=${code}`, expiresAt };
       },
       listPasskeys: async (token) => [...admin(token).passkeys],
-      deletePasskey: async (token, id, force) => {
-        const d = admin(token);
-        // Only the admin token a recovery minted deletes passkeys (router routes-auth.ts deletePasskey).
-        if (!this.adminMayDeletePasskeys || !d.recoveryAdmins.has(token)) throw routerErr(403, "forbidden");
-        if (!d.passkeys.some((p) => p.passkeyId === id)) throw routerErr(404, "not_found");
-        if (d.passkeys.length === 1 && !force) throw routerErr(409, "invalid_state");
-        d.passkeys = d.passkeys.filter((p) => p.passkeyId !== id);
-      },
-      listWebSessions: async (token) => [...admin(token).webSessions],
-      createAppPassword: async (token, req) => {
-        const d = admin(token);
-        d.appPasswords.push({ name: req.name });
-        return {
-          appPassword: { appPasswordId: `apw_${ulid(++this.seq)}`, name: req.name, hint: "wxyz", spaces: req.spaces, readOnly: false, createdAt: this.now(), lastUsedAt: null },
-          password: `lfp-secret${this.seq}wxyz`,
-        };
-      },
       listDevices: async (token) => admin(token).devices.map(view),
       createDevice: async (token, req) => {
         const d = admin(token);

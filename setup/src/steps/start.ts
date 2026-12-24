@@ -1,0 +1,192 @@
+// `npx lunafold`, with `init` or without (architecture.md §3.5, D-642): one run that asks nothing. This computer, then
+// Cloudflare, then the phone; the program that sends files starts last. Each step writes down what it did in
+// setup-state.json, so the next run goes on where one stopped.
+import { isDeepStrictEqual } from "node:util";
+import { initOptions, type Options } from "../args.ts";
+import { HAS } from "../commands.ts";
+import { type Ctx, persist } from "../context.ts";
+import type { FirstLook, PasskeyNote } from "../contract.ts";
+import type { Wait } from "../io/types.ts";
+import { platformOf } from "../platform/index.ts";
+import { agentLines, agentSignIn, FIRST_AGENT, withKeys } from "../run/agents.ts";
+import { background } from "../run/background.ts";
+import { firstLook, makeFolder, nameWorkspace, type Pick, pickFolder, wasSent } from "../run/folder.ts";
+import { connectPhone, nobodyScanned } from "../run/phone.ts";
+import { isSetUp } from "../state.ts";
+import { again, hubHere, olderPackage } from "./again.ts";
+import { getProgram } from "./binary.ts";
+import { bootstrapOrRecover, serverPending } from "./bootstrap.ts";
+import { storage } from "./bucket.ts";
+import { cloudflareSignIn, endLeftSignIns, endSignIn } from "./cloudflare.ts";
+import { during, inPassing } from "./common.ts";
+import { alwaysUseHttps, checkRouterVersion, deployRouter, waitForRouter } from "./deploy.ts";
+import { commandOnPath, endOfSetup, flyLogout, helloOf } from "./finish.ts";
+import { flyFirstStart, flyResources, flySecrets } from "./fly.ts";
+import { acpAdapter, hooks, keychain, launchAgent, writeConfig } from "./laptop.ts";
+import { agentCredential, machineChoice } from "./machine-choice.ts";
+import { ownMachine, serverSignIn } from "./own-machine.ts";
+import { acquireLock, checkPlatform, clearLeft } from "./preflight.ts";
+import { hubInAccount, hubOfThisComputer, routerHost } from "./router-host.ts";
+
+const COMMANDS: [string, string][] = [
+  ["npx lunafold init", "set up this computer"],
+  ...(HAS.join ? ([["npx lunafold join", "add this computer to a workspace"]] as [string, string][]) : []),
+  ...(HAS.add ? ([["npx lunafold add", "add a server"]] as [string, string][]) : []),
+  ["npx lunafold --help", "all commands"],
+];
+/** A script or an agent's shell that starts setup by accident makes nothing in an account. */
+const NO_TERMINAL = `  Setup needs a terminal: it opens your browser and shows a code
+  to scan.
+
+${COMMANDS.map(([command, what]) => `  ${command.padEnd(25)}${what}`).join("\n")}
+
+  Nothing was created or changed.`;
+
+const nothingNamed = (opts: Options): boolean => isDeepStrictEqual({ ...opts, verbose: false }, initOptions());
+
+/** Answers the exit status: 0; 1 when nobody scanned the code; 2 without a terminal. */
+export async function runInit(ctx: Ctx): Promise<number> {
+  const { io, opts, paths, state } = ctx;
+  if (!io.prompt.interactive && nothingNamed(opts)) {
+    io.out.block(NO_TERMINAL);
+    return 2;
+  }
+  checkPlatform(ctx);
+  io.out.title(ctx.pkg.version);
+  if (ctx.dryRun) io.out.warn("Dry run: every step is printed, nothing is changed or contacted.");
+  if (opts.recover) io.out.warn("This takes your hub back: every phone, browser and other device has to be connected again.");
+  await olderPackage(ctx);
+  await io.fs.mkdir(paths.dir, 0o700);
+  if (!ctx.dryRun) {
+    // The exit work gives it back, after the work behind the screen has ended.
+    ctx.exit?.add(await acquireLock(ctx));
+    await clearLeft(ctx);
+  }
+  await endLeftSignIns(ctx);
+  // Before the program is there: after an uninstall it is missing.
+  await hubOfThisComputer(ctx);
+  try {
+    if (isSetUp(state) && !opts.recover && !opts.newHub) return await again(ctx, await hubHere(ctx));
+    return await firstSetup(ctx);
+  } finally {
+    // A run that stopped offers it too (D-130).
+    await flyLogout(ctx).catch(() => undefined);
+  }
+}
+
+/** Claude's part for the sessions that the phone starts. */
+async function agentPart(ctx: Ctx, binaryBefore: string | undefined): Promise<true | "no npm"> {
+  if (await acpAdapter(ctx, binaryBefore)) return true;
+  if ((await ctx.io.npm.which()) === null) return "no npm";
+  throw new Error(`${FIRST_AGENT.name}'s part was not installed.`);
+}
+
+/** A computer that is not set up to its end: new, cut before that, or taken back with `--recover`. */
+async function firstSetup(ctx: Ctx): Promise<number> {
+  const { io, opts, session, state } = ctx;
+  const { out } = io;
+  const behind = background(ctx);
+  const binaryBefore = state.binary?.sha256;
+
+  out.success(await platformOf(io).line(io));
+  const program = getProgram(ctx, behind);
+  const partName = `${FIRST_AGENT.name}'s part`;
+  const adapter = behind
+    .start(partName, `${partName} could not be installed.`, (own) => agentPart(own, binaryBefore))
+    .result()
+    .catch(() => false as const);
+  await program;
+  const look = withKeys(await during(ctx, "Looking for your projects", firstLook(ctx)), io.sys.env);
+  const signedOut = agentLines(look, out);
+  const signedIn = signedOut !== null && (await agentSignIn(ctx, signedOut));
+
+  // A recovery asks nothing of a hub that may not know this computer any more.
+  const hub = opts.recover ? null : await hubHere(ctx);
+  let passkey = hub?.status?.passkeys?.newest ?? null;
+  const pick = await pickFolder(ctx, look, behind, passkey === null ? undefined : true);
+  const atCloudflare = hub?.needs !== "nothing" || serverPending(ctx);
+  if (atCloudflare) {
+    out.step("Cloudflare", { n: 1, of: passkey === null ? 2 : 1 });
+    await cloudflareSignIn(ctx);
+  }
+
+  /** From the sign-in to the last lines; false: nobody scanned the code. */
+  const rest = async (wait: Wait): Promise<boolean> => {
+    if (atCloudflare) {
+      const command = commandOf(look, signedIn);
+      passkey = await makeHub(ctx, pick, command === undefined ? "" : ` You can use \`${command}\` in another window.`);
+    }
+    // One that still runs here, of a setup whose record is gone, would send its folder with the new key at once.
+    if (!wasSent(state)) await (await platformOf(io).service(ctx)).remove();
+    // Stored before a code is shown: once somebody has a passkey, no run needs another token.
+    await keychain(ctx);
+    await makeFolder(ctx, pick.now());
+    await writeConfig(ctx);
+    // Also for an agent that comes later: without them a phone never sees what is said in its terminal.
+    const hooked = behind
+      .start(`the hooks for ${FIRST_AGENT.name}`, `The hooks for ${FIRST_AGENT.name} could not be installed.`, hooks)
+      .result()
+      .catch(() => false);
+
+    if ((await connectPhone(ctx, passkey)) === "nobody") return false;
+    wait.say("Finishing");
+    const folder = await pick.close();
+    // Both write config.json.
+    await hooked;
+    await makeFolder(ctx, folder);
+    // Only a name: another try would hold up the program.
+    const named = (work: Promise<void>) => work.catch((e: unknown) => inPassing(ctx, `The workspace keeps its first name: ${(e as Error).message}`));
+    await named(nameWorkspace(ctx));
+    await writeConfig(ctx);
+
+    // From here on files go to the hub.
+    state.lastLines = { here: session.connectedHere === true };
+    await persist(ctx);
+    await launchAgent(ctx, { binaryChanged: state.binary?.sha256 !== binaryBefore });
+    await commandOnPath(ctx);
+    // After `f` the hub says its new name too. A recovery has just uploaded it, and has no `f`.
+    if (atCloudflare && !opts.recover) await named(deployRouter(ctx));
+    await endSignIn(ctx);
+    await flySecrets(ctx);
+    await flyFirstStart(ctx);
+    // Its agents take this computer's home, which the hub knows from the program (D-356).
+    await ownMachine(ctx);
+    await serverSignIn(ctx);
+
+    await behind.finish();
+    const online = await helloOf(ctx);
+    const facts = { look, signedIn, adapter: await adapter, hooks: await hooked, online };
+    wait.clear();
+    if (ctx.dryRun) out.success("Dry run: nothing was changed. To set up this computer: `npx lunafold init`");
+    else await endOfSetup(ctx, facts);
+    return true;
+  };
+  // Something always says that setup goes on: a wait with words of its own stands in its place.
+  const wait = out.wait(atCloudflare ? "Getting your hub ready" : "Finishing");
+  if (await rest(wait).finally(() => wait.clear())) return 0;
+  await endSignIn(ctx);
+  nobodyScanned(ctx);
+  return 1;
+}
+
+/** What the person types to start an agent that can work now. */
+const commandOf = (look: FirstLook | null, signedIn: boolean): string | undefined =>
+  look?.agents.find((a) => a.state === "signed_in" || a.state === "unknown" || (signedIn && a.state === "signed_out"))?.command;
+
+/** The hub in the person's account, with this run's tokens; the answer as of `bootstrapOrRecover`. */
+async function makeHub(ctx: Ctx, pick: Pick, meanwhile: string): Promise<PasskeyNote | null> {
+  // Nothing is made in the account before these two have looked at it and at the folder.
+  await hubInAccount(ctx);
+  await pick.settled();
+  await storage(ctx);
+  await routerHost(ctx);
+  await machineChoice(ctx);
+  await agentCredential(ctx);
+  await flyResources(ctx);
+  await deployRouter(ctx, meanwhile);
+  await alwaysUseHttps(ctx);
+  await waitForRouter(ctx);
+  const passkey = await bootstrapOrRecover(ctx);
+  await checkRouterVersion(ctx);
+  return passkey;
+}

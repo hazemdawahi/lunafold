@@ -63,7 +63,6 @@ export function dryRunIo(real: Io): Io {
     if (what !== last) out.info(`[dry run] would ${what}`);
     last = what;
   };
-  let passkeyPolls = 0;
   // A sleep takes no time but counts, so that a wait for a time to pass ends.
   let slept = 0;
   const now = () => real.clock.now() + slept;
@@ -94,11 +93,12 @@ export function dryRunIo(real: Io): Io {
         return true;
       },
       async mkdir(path, mode) {
-        would(`create folder ${path} (mode ${mode.toString(8)})`);
+        would(`create folder ${path}${mode === undefined ? "" : ` (mode ${mode.toString(8)})`}`);
       },
       async remove(path) {
         would(`remove ${path}`);
       },
+      removeEmpty: async () => undefined,
       async mkdtemp(prefix) {
         const dir = `${prefix}DRYRUN`;
         would(`create temporary folder ${dir} (mode 700)`);
@@ -131,6 +131,7 @@ export function dryRunIo(real: Io): Io {
       },
     }),
     cloudflare: () => ({
+      reached: async () => undefined,
       listWorkers: async () => [],
       workerSettings: async () => null,
       getWorkersSubdomain: async () => "your-subdomain",
@@ -246,21 +247,7 @@ export function dryRunIo(real: Io): Io {
         };
       },
       createSetupCode: async () => ({ code: "lfs_dryrun", url: `${url}/setup#code=lfs_dryrun`, expiresAt: now() + DEFAULTS.setupCodeTtlMs }),
-      async listPasskeys() {
-        passkeyPolls++;
-        return passkeyPolls < 2
-          ? []
-          : [{ passkeyId: "pky_dryrun", name: "Your phone", createdAt: now(), lastUsedAt: null, backedUp: true, deviceType: "multiDevice" as const, transports: [] }];
-      },
-      deletePasskey: async (_a, id) => would(`delete passkey ${id}`),
-      listWebSessions: async () => [],
-      async createAppPassword(_a, r) {
-        would(`create app password "${r.name}"`);
-        return {
-          appPassword: { appPasswordId: "apw_dryrun", name: r.name, hint: "xxxx", spaces: null, readOnly: false, createdAt: now(), lastUsedAt: null },
-          password: "lfp-dry-run-placeholder",
-        };
-      },
+      listPasskeys: async () => [],
       listDevices: async () => [],
       createDevice: async (_a, r) => (would(`create machine device "${r.name}"`), { device: { deviceId: "dev_dryrunmachine" } as never, token: "lfd_dryrunmachine" }),
       rotateDeviceToken: async (_a, id) => (would(`rotate the token of device ${id}`), "lfd_dryrunmachine"),
@@ -275,7 +262,6 @@ export function dryRunIo(real: Io): Io {
       keychainSetDeviceToken: async () => would("run `lunafold keychain set device-token` (token on stdin)"),
       hooksInstall: async () => would("run `lunafold hooks install`"),
       hooksUninstall: async () => would("run `lunafold hooks uninstall`"),
-      doctor: async () => (would("run `lunafold doctor`"), true),
       machineStatus: async () => (would("run `lunafold machine status --json`"), dryRunMachine),
       agentLogin: async (_bin, host, ifNeeded) => (would(`run \`lunafold agent login claude --on ${host}${ifNeeded ? " --if-needed" : ""}\``), true),
     },
@@ -293,7 +279,7 @@ export function dryRunIo(real: Io): Io {
     go: { buildLaptopBinary: async (r) => would(`go build ./cmd/lunafold in ${r}/app`) },
     downloader: { download: async (u) => (would(`download ${u}`), new Uint8Array()) },
     prompt: dryPrompter(out),
-    browser: { here: real.browser.here, open: async (u) => (would(`open ${u}`), true) },
+    browser: { here: real.browser.here, open: async (u) => (would(`open ${u}`), true), openSecret: async (u) => (would(`open ${u}`), true) },
     clock: {
       now,
       sleep: async (ms) => {

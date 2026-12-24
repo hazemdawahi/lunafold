@@ -341,24 +341,29 @@ COULD = only if time remains. Every item names the section that defines it; test
 
 ### 6.8 C2 setup
 
-- MUST `npx lunafold@<exact version> init` steps 1–7 (PLAN; DESIGN §12) producing every output of config.md §7,
-  idempotent on re-run; npm publishing with trusted publishing and provenance (the first version by hand with 2FA,
-  D-108), `release-digests.json` from the release job (architecture.md §4.2).
+- MUST `npx lunafold@<exact version>`, with `init` or without, producing every output of config.md §7 in the order of
+  architecture.md §3.5, idempotent on re-run; npm publishing with trusted publishing and provenance (the first version
+  by hand with 2FA, D-108), `release-digests.json` from the release job (architecture.md §4.2).
 - MUST Cloudflare: bucket (not public, scoped R2 token), Worker deploy with vars and secrets from a 0700 temp file
   deleted in `finally`, invocation logs off, "Always Use HTTPS" with a custom domain (config.md §4), workers.dev URL;
   setup's own wrangler sign-in, ended on every way out; no question about the account, a name or the plan, no Worker
   touched that is not Lunafold's, and a hub that this computer does not know is never taken over (config.md §4, §7).
-- MUST Fly through providers/ `createFlyProvider`: org token, app, volume, machine, secrets, one deploy token with
-  expiry `flyTokenExpiryHours`, region, plan, adoption and image updates (machine.md §3.3); `LUNAFOLD_MACHINE_IMAGE`
-  (machine.md §1.1); no Fly token on the laptop; or own machine with an enrollment code through the packaged
+- MUST, for a deployment that has a Fly server from before (D-647), Fly through providers/ `createFlyProvider`: org
+  token, app, volume, machine, secrets, one deploy token with expiry `flyTokenExpiryHours`, region, plan, adoption and
+  image updates (machine.md §3.3); `LUNAFOLD_MACHINE_IMAGE` (machine.md §1.1); no Fly token on the laptop; or own
+  machine with an enrollment code through the packaged
   `deploy/install.sh`, over SSH or the hash-checked one-liner (machine.md §6; auth.md §3).
 - MUST bootstrap (auth.md §6; files-api.md §15); binary install checked against `release-digests.json` and, with
   `gh`, `gh attestation verify` (architecture.md §4.2); config, `lunafold keychain set device-token` from stdin
   (config.md §2), launchd agent, `lunafold hooks install`; an API key straight into machine secrets (D-25), or Claude's
   own sign-in on the server (D-355).
-- MUST passkey link and QR, fragment removed with `history.replaceState`, "Is this you?" after redemption (auth.md
-  §3); optional app password (step 7).
-- SHOULD custom domain option (D-47); uninstall path; `lunafold doctor` at the end.
+- MUST passkey link and QR, fragment removed with `history.replaceState`, one line that names the device which made the
+  passkey and how to shut it out (auth.md §3, D-643); nothing of the folder leaves this computer before that (D-642).
+- MUST ask nothing in a first setup, a run after a cut, an update and a repair; every stop says what exists now, ends
+  setup's Cloudflare sign-in and names one fix; without a terminal and without an option setup changes nothing (D-642,
+  D-645; config.md §7).
+- MUST say "Full moon: setup is done." only when that is true (config.md §7, D-646).
+- SHOULD custom domain option (D-47); uninstall path.
 - COULD pushing the image to `registry.fly.io/<app>` when GHCR is private.
 
 ### 6.9 Integration step

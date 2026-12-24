@@ -42,9 +42,16 @@ export interface MockClient {
   folderCommands(cwd: string, card: { groups: unknown[]; changes: unknown[] } | null): Promise<void>;
   /**
    * A whole workspace in place of the seed (mock/home.ts, ids `SCENE`): "busy" has something of every kind that needs
-   * the owner, three projects, two computers and two servers; in "quiet" nothing needs him; "first" has no session.
+   * the owner, three projects, two computers and two servers; in "quiet" nothing needs him; "first" has no session. "setup" is
+   * the minute in which setup ends: one computer that has not said hello, no server, no session.
    */
   home(scene?: Scene): Promise<void>;
+  /** Somebody has used the open setup code. */
+  useCode(): Promise<void>;
+  /** What another hub would say in its status, and null for a field that it does not have. */
+  status(patch: Record<string, unknown>): Promise<void>;
+  /** The owner asks something in a terminal on his computer, now or `at` that time: the session's id. */
+  terminal(sessionId?: string, at?: number): Promise<string>;
   /** The sample workspace of the public pictures (mock/picture.ts, ids `PICTURE`): three machines, each at work with an agent of its own. */
   picture(moment?: Moment): Promise<void>;
   /** A second agent is signed in on the machines that are there, and can start sessions; `false` takes it away. */
@@ -108,6 +115,9 @@ function mockClient(request: APIRequestContext, baseURL: string): MockClient {
     olderPasskey: async (name) => void (await post("older-passkey", { name })),
     folderCommands: async (cwd, card) => void (await post("folder-commands", { cwd, card })),
     home: async (scene = "busy") => void (await post("home", { scene })),
+    useCode: async () => void (await post("use-code")),
+    status: async (patch) => void (await post("status", patch)),
+    terminal: async (sessionId, at) => ((await post("terminal", { sessionId, at })) as { sessionId: string }).sessionId,
     picture: async (moment = "work") => void (await post("picture", { moment })),
     agents: async (second = true) => void (await post("agents", { second })),
     models: async (on = true) => void (await post("models", { on })),

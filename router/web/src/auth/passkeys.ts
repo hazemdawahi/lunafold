@@ -72,12 +72,14 @@ class Prefetch<T> {
   }
 }
 
-export function guessPasskeyName(ua: string = navigator.userAgent): string {
+export function guessPasskeyName(ua: string = navigator.userAgent, touch: boolean = navigator.maxTouchPoints > 1): string {
   if (/iPhone/.test(ua)) return "iPhone";
-  if (/iPad/.test(ua)) return "iPad";
+  // An iPad asks for the page of a Mac: only its touch screen tells them apart.
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && touch)) return "iPad";
   if (/Android/.test(ua)) return "Android phone";
   if (/Macintosh/.test(ua)) return "Mac";
   if (/Windows/.test(ua)) return "Windows PC";
+  if (/Linux/.test(ua)) return "Linux PC";
   return "Passkey";
 }
 

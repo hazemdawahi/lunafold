@@ -64,10 +64,10 @@ export function deviceNameFromHostname(hostname: string, fallback = "Mac"): stri
   return cleaned === "" ? fallback : cleaned;
 }
 
-/** DisplayName of a space or app password: 1–64 chars, no control characters. */
+/** DisplayName of a space or app password: up to displayNameMaxChars, no control characters. */
 export function validateDisplayName(name: string): string | null {
   if (name.trim() === "") return "must not be empty";
-  if ([...name].length > 64) return "use at most 64 characters";
+  if ([...name].length > DEFAULTS.displayNameMaxChars) return `use at most ${DEFAULTS.displayNameMaxChars} characters`;
   // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001f\u007f]/.test(name)) return "no control characters";
   return null;
