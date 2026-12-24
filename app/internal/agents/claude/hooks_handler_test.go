@@ -455,6 +455,22 @@ func TestHookIgnoresMalformedAndUnmanaged(t *testing.T) {
 	}
 }
 
+// waitAsked waits until the relay has an ask, which is watched for the terminal's answer by then.
+func (r *hookRig) waitAsked(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		r.relay.mu.Lock()
+		asked := len(r.relay.toolCall)
+		r.relay.mu.Unlock()
+		if asked > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("nothing was asked")
+		}
+	}
+}
+
 func TestHookPermissionRelay(t *testing.T) {
 	bash := map[string]any{"command": "rm -rf build"}
 	suggestions := []map[string]any{{"type": "addRules", "rules": []map[string]any{{"toolName": "Bash"}},
@@ -536,7 +552,7 @@ func TestHookPermissionRelay(t *testing.T) {
 		go func() {
 			done <- stdout(r.call(t, "PermissionRequest", map[string]any{"tool_name": "Bash", "tool_input": bash}))
 		}()
-		time.Sleep(50 * time.Millisecond)
+		r.waitAsked(t)
 		f, err := os.OpenFile(r.transcript, os.O_APPEND|os.O_WRONLY, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -575,10 +591,15 @@ func TestHookPermissionRelay(t *testing.T) {
 		go func() {
 			done <- stdout(r.call(t, "PermissionRequest", map[string]any{"tool_name": "Bash", "tool_input": bash}))
 		}()
-		time.Sleep(50 * time.Millisecond)
+		r.waitAsked(t)
 		r.call(t, "Stop", nil)
-		if out := <-done; out != "" {
-			t.Fatalf("reply %q", out)
+		select {
+		case out := <-done:
+			if out != "" {
+				t.Fatalf("reply %q", out)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the end of the turn did not end the relayed ask")
 		}
 		r.relay.mu.Lock()
 		defer r.relay.mu.Unlock()

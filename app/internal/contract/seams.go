@@ -74,7 +74,8 @@ type Storage interface {
 	// query into calls of at most BlobMissingQueryMax (Free: FreeBlobMissingQueryMax).
 	MissingBlobs(ctx context.Context, hashes []string) ([]string, error)
 	// PutBlobs uploads blobs with single PUTs or batches, UploadConcurrency at a time. It returns
-	// after every blob is stored; digest_mismatch means the source changed while reading.
+	// after every blob is stored; digest_mismatch means that the source of the blob details.sha256
+	// changed or could not be read.
 	PutBlobs(ctx context.Context, blobs []BlobSource) error
 	// GetBlob streams a blob or a range of it; whole-blob reads are verified against the hash
 	// (digest_mismatch on Close or the final Read). The caller closes the reader.
@@ -155,8 +156,9 @@ type Syncer interface {
 	// Feeds continuation.pendingPaths (handoff.md §2.1, §11 rule 8).
 	PendingPaths(ns string) []string
 	// UnsentPaths are those of PendingPaths whose latest bytes are nowhere but here: a file that changed
-	// while it was read, one that left its round, one that the watcher named since. Any of them makes a
-	// release's spaceComplete false (handoff.md §2.1 R4). Sorted.
+	// while it was read, one that left its round, one that the watcher named since, and on a Windows PC one
+	// that a program keeps from being read, with what waits for it (D-424). Any of them makes a release's
+	// spaceComplete false (handoff.md §2.1 R4). Sorted.
 	UnsentPaths(ns string) []string
 	// Unsent are the files of ns on this disk that the router does not have, or not in this version, as of the last look
 	// and less what was committed since: what is lost when the disk goes away now (power.md §11.3). What the owner left
@@ -673,12 +675,15 @@ const (
 	PowerDarkWake PowerEventKind = "dark_wake"
 	// PowerWillShutdown: the system or user is shutting down; Allow as for PowerWillSleep.
 	PowerWillShutdown PowerEventKind = "will_shutdown"
+	// PowerDisplayOff: a PC with Modern Standby turned its display off, perhaps to sleep soon:
+	// waiting uploads start at once, nothing else changes (D-429). No Allow.
+	PowerDisplayOff PowerEventKind = "display_off"
 )
 
 // PowerEvent is one power transition. Allow is nil for PowerDidWake and safe to call twice.
-// Unannounced marks a PowerDidWake that no system event announced: Linux's freeze watch found
-// that the computer did not run for FreezeDetectMs (D-186). The socket is dead after such a
-// pause, so the device closes it before it reconnects.
+// Unannounced marks a PowerDidWake that no system event announced: the freeze watch of Linux and
+// Windows found that the computer did not run for FreezeDetectMs (D-186). The socket is dead after
+// such a pause, so the device closes it before it reconnects.
 type PowerEvent struct {
 	Kind        PowerEventKind
 	At          time.Time
@@ -686,8 +691,8 @@ type PowerEvent struct {
 	Unannounced bool
 }
 
-// PowerEvents delivers power transitions (IOKit on macOS; logind and the freeze watch on Linux;
-// nothing on the machine).
+// PowerEvents delivers power transitions (IOKit on macOS; logind and the freeze watch on Linux; a
+// hidden window and the freeze watch on Windows; nothing on the machine).
 type PowerEvents interface {
 	Subscribe(fn func(PowerEvent)) (cancel func())
 }

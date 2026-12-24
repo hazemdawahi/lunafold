@@ -2,9 +2,12 @@ package claude
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -76,7 +79,7 @@ func newEnv(t *testing.T, role contract.DeviceKind, env []string) *testEnv {
 	forAgentUser(t, home)
 	clock := fakes.NewClock(testStart)
 	a, err := New(Options{Role: role, Home: home, ConfigDir: cfg, TmpRoot: filepath.Join(home, "tmp", "claude-501"),
-		Executable: "/opt/test/claude", LunafoldDir: filepath.Join(home, ".lunafold"),
+		Executable: abs("/opt/test/claude"), LunafoldDir: filepath.Join(home, ".lunafold"),
 		Environ: func() []string { return env }, Clock: clock})
 	if err != nil {
 		t.Fatal(err)
@@ -117,6 +120,78 @@ func (e *testEnv) writeTranscript(t *testing.T, sid, cwd string, lines ...string
 		t.Fatal(err)
 	}
 	return p
+}
+
+// abs is the absolute path p as this system writes one.
+func abs(p string) string {
+	if runtime.GOOS == "windows" {
+		return `C:` + filepath.FromSlash(p)
+	}
+	return p
+}
+
+// programIn is where the program name is in dir: on Windows a batch file, as npm installs its programs there.
+func programIn(dir, name string) string {
+	if runtime.GOOS == "windows" {
+		name += ".cmd"
+	}
+	return filepath.Join(dir, name)
+}
+
+// writeProgram puts a program into dir that is a shell script, or on Windows a batch file.
+func writeProgram(t *testing.T, dir, name, sh, batch string) string {
+	t.Helper()
+	body := "#!/bin/sh\n" + sh
+	if runtime.GOOS == "windows" {
+		body = "@echo off\r\n" + strings.ReplaceAll(batch, "\n", "\r\n")
+	}
+	p := programIn(dir, name)
+	if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// pathWith is a PATH of dir and the system's own programs.
+func pathWith(dir string) string {
+	if runtime.GOOS == "windows" {
+		return dir + `;` + os.Getenv("SystemRoot") + `\System32`
+	}
+	return dir + ":/usr/bin:/bin"
+}
+
+// onlyOnAServer skips a test of what only a server does, which runs Linux.
+func onlyOnAServer(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("a server runs Linux")
+	}
+}
+
+// noPathsOfWindows skips a test of the paths in Claude's own files: those of a Windows PC are not translated yet.
+func noPathsOfWindows(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the paths in Claude's files of a Windows PC are not translated yet")
+	}
+}
+
+// linksByText: a link leads where its text says, so x/../y is y also where there is no x. Elsewhere it leads nowhere then,
+// for Claude as for every program, and only the list of what a folder can run looks at y.
+const linksByText = runtime.GOOS == "windows"
+
+func symlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	err := os.Symlink(target, link)
+	if noRight := syscall.Errno(1314); runtime.GOOS == "windows" && errors.Is(err, noRight) {
+		t.Skip("this user may not make links")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func writeFile(t *testing.T, p, content string) {

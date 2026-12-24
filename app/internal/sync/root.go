@@ -11,9 +11,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -48,6 +47,7 @@ func (e *engine) ensureRoot() error {
 		// scan that follows tries them again (clearWarn with "" would drop every one of them).
 		e.dropWarn(contract.WarnUnsafePath, "")
 		fs.owner = e.s.deps.Owner
+		fs.windows = fs.windows || e.s.opts.windows
 		id, err := fs.identity()
 		if err != nil {
 			fs.Close()
@@ -191,6 +191,7 @@ func (e *engine) resetTree() {
 	e.recs, e.former = map[string]*record{}, map[string]formerRecord{}
 	clear(e.dirtyRecs)
 	clear(e.dirtyFormer)
+	clear(e.unreadRules)
 	e.deferred = map[string]applyItem{}
 	e.meta.Materialized, e.meta.Tree, e.meta.HadFiles = false, nil, false
 	e.meta.ConflictOf = nil
@@ -287,6 +288,7 @@ func (e *engine) refreshRules() {
 	e.rules.fold = e.ruleFold
 	e.upRules.reset()
 	e.downRules.reset()
+	clear(e.unreadRules) // the full scan that follows reads them again, unless their folder is ignored by now
 }
 
 // ruleFold is how the path rules (never synced, protected, settings files) compare this space's
@@ -355,13 +357,16 @@ func (v *ruleView) frame(dir string) (f *frame, excluded bool) {
 		}
 		parent = pf
 	}
-	f = v.childFrame(parent, dir, nil)
+	if f = v.childFrame(parent, dir, nil); f == nil {
+		return nil, true
+	}
 	v.frames[dir] = f
 	return f, false
 }
 
 // childFrame adds dir's rule files to parent. names, when known, lists dir's entries so absent rule
-// files are not read; else heldNames looks them up.
+// files are not read; else heldNames looks them up. It is nil for uploads while one of them cannot be
+// read (ruleData): what must stay on this device is not known then.
 func (v *ruleView) childFrame(parent *frame, dir string, names map[string]bool) *frame {
 	if names == nil {
 		names = v.e.heldNames(dir, gitignoreName, lunafoldignoreName, ".git")
@@ -370,8 +375,21 @@ func (v *ruleView) childFrame(parent *frame, dir string, names map[string]bool) 
 	changing := parent.was != nil
 	for i, name := range []string{gitignoreName, lunafoldignoreName, gitExcludeRel} {
 		first, _, _ := strings.Cut(name, "/")
-		now[i], was[i] = v.e.ruleData(joinPath(dir, name), names[first], v.own)
+		p := joinPath(dir, name)
+		var err error
+		if now[i], was[i], err = v.e.ruleData(p, names == nil || names[first], v.own); err != nil {
+			if v.e.unreadRules[dir] != p {
+				v.e.log.Warn("a rule file cannot be read; its folder waits", "path", p, "err", err)
+			}
+			v.e.unreadRules[dir] = p
+			v.e.retryLater(p)
+			return nil
+		}
 		changing = changing || !bytes.Equal(now[i], was[i])
+	}
+	if v.own && v.e.unreadRules[dir] != "" {
+		delete(v.e.unreadRules, dir)
+		v.e.notify(nil, true) // what waited there, below it too
 	}
 	f := parent.child(now[0], now[1], now[2], dir)
 	if !changing {
@@ -382,6 +400,16 @@ func (v *ruleView) childFrame(parent *frame, dir string, names map[string]bool) 
 		both.was = cmp.Or(parent.was, parent).child(was[0], was[1], was[2], dir)
 	}
 	return &both
+}
+
+// rulesUnread reports whether what stays on this device in the folder dir is not known now (childFrame).
+func (e *engine) rulesUnread(dir string) bool {
+	for d := range e.unreadRules {
+		if isUnder(dir, d) {
+			return true
+		}
+	}
+	return false
 }
 
 // nothingNew are the rules inside a folder that the rule files excluded when they last stood still.
@@ -409,20 +437,28 @@ func (v *ruleView) decideIn(f *frame, p string, isDir bool) decision {
 }
 
 // heldNames reports which of names the local folder of dir holds byte for byte. A disk that folds
-// names opens ".gitignore" for a ".GITIGNORE", which is not a rule file (state.md §10.1).
+// names opens ".gitignore" for a ".GITIGNORE", which is not a rule file (state.md §10.1). It is nil when
+// a Windows PC cannot look into the folder now: ruleData then finds out for each file (D-424).
 func (e *engine) heldNames(dir string, names ...string) map[string]bool {
 	held := map[string]bool{}
 	if e.fs == nil {
 		return held
 	}
 	fd, err := e.fs.openDir(e.localPath(dir), false)
+	if e.fs.unread(err) {
+		return nil
+	}
 	if err != nil {
 		return held
 	}
-	defer unix.Close(fd)
+	defer closeDir(fd)
 	for _, n := range names {
-		if st, err := statAt(fd, n); err == nil && st.Kind != kindNone {
-			held[n], _, _ = findName(fd, n)
+		st, err := statEntry(fd, n)
+		if err == nil && st.Kind != kindNone {
+			held[n], _, err = findName(fd, n)
+		}
+		if err != nil && e.fs.windows {
+			return nil
 		}
 	}
 	return held
@@ -430,61 +466,80 @@ func (e *engine) heldNames(dir string, names ...string) map[string]bool {
 
 // ruleData reads rule file p, which its folder has when held says so: a laptop's own copy for uploads when
 // one is kept, else the disk. was is what counts beside it for uploads: what the file said before (steady),
-// or what the owner wrote on another laptop.
-func (e *engine) ruleData(p string, held, own bool) (now, was []byte) {
-	var err error
+// or what the owner wrote on another laptop. An error means that a Windows PC cannot read the file now
+// (localFS.unread) and that it is not as it was when it was read last: what it says is not known (D-424).
+func (e *engine) ruleData(p string, held, own bool) (now, was []byte, err error) {
+	var st localStat
+	unread := false
 	r, kept := e.ownRule(p)
 	kept = kept && own && e.laptop()
 	switch {
-	case kept:
-		now = []byte(r.Data)
-	case held && e.fs != nil:
-		now, err = e.readRule(p)
-	case own && e.deferred[p].entry != nil:
+	case held && e.fs != nil && (!kept || e.fs.windows):
+		now, st, err = e.readRule(p)
+		unread = e.fs.unread(err)
+	case !kept && own && e.deferred[p].entry != nil:
 		err = errors.New("the space's version is not on this disk yet")
 	}
-	if !own {
-		return now, now
+	last := e.ruleLooks[p]
+	switch {
+	case !own && unread:
+		return last.now, last.now, nil
+	case !own:
+		return now, now, nil
+	case unread && !(st.Kind == kindFile && st.sameFile(last.st)):
+		return nil, nil, err
+	case kept && !unread:
+		now, err = []byte(r.Data), nil
 	}
-	now, was = e.steady(p, now, err)
+	now, was = e.steady(p, now, st, err)
 	if kept && r.More != "" {
 		was = []byte(r.More)
 	}
-	return now, was
+	return now, was, nil
 }
 
-// readRule reads rule file p from the disk. No file, or one that is not a regular file (git follows no
-// symlink at .gitignore), says nothing; an error means that nobody can tell what the file says.
-func (e *engine) readRule(p string) ([]byte, error) {
-	st, err := e.lstatPath(p)
+// readRule reads rule file p from the disk, and st is what it was right before. No file, or one that is not a
+// regular file (git follows no symlink at .gitignore), says nothing; an error means that nobody can tell what
+// the file says.
+func (e *engine) readRule(p string) (data []byte, st localStat, err error) {
+	st, err = e.lstatPath(p)
 	switch {
 	case baseOf(p) == baseOf(gitExcludeRel) && (err != nil || st.Kind != kindFile):
-		return e.gitExclude(strings.TrimSuffix(p, "/info/exclude")), nil
+		data, err = e.gitExclude(strings.TrimSuffix(p, "/info/exclude"))
 	case err == nil && st.Kind != kindFile:
-		return nil, nil
+	default:
+		data, err = e.fs.readFile(e.localPath(p), maxRuleBytes)
 	}
-	return e.fs.readFile(e.localPath(p), maxRuleBytes)
+	return data, st, err
 }
 
 // gitExclude is the info/exclude that git reads for g, a .git that holds no such file itself: g is the
 // .git file of a linked worktree or a submodule, whose repository may lie outside the space
-// (gitrepository-layout(5), commondir), or a symlink is on the way, which git follows here.
-func (e *engine) gitExclude(g string) []byte {
+// (gitrepository-layout(5), commondir), or a symlink is on the way, which git follows here. The error is of
+// a file that cannot be read now (localFS.unread); any other counts as none.
+func (e *engine) gitExclude(g string) ([]byte, error) {
+	var unread error
 	read := func(name ...string) []byte {
 		path, err := filepath.EvalSymlinks(filepath.Join(name...))
 		if err != nil {
 			return nil
 		}
-		f, _, err := openFileAt(unix.AT_FDCWD, path, path)
-		if err != nil {
-			return nil
+		var data []byte
+		f, _, err := openFilePath(path)
+		if err == nil {
+			defer f.Close()
+			data, err = io.ReadAll(io.LimitReader(f, maxRuleBytes))
 		}
-		defer f.Close()
-		data, _ := io.ReadAll(io.LimitReader(f, maxRuleBytes))
+		if e.fs.unread(err) {
+			unread = err
+		}
 		return data
 	}
 	dir := filepath.Join(e.fs.root, filepath.FromSlash(e.localPath(g)))
-	data, _ := e.fs.readFile(e.localPath(g), maxRuleBytes)
+	data, err := e.fs.readFile(e.localPath(g), maxRuleBytes)
+	if e.fs.unread(err) {
+		return nil, err
+	}
 	if d, ok := e.gitdir(g, data); ok {
 		dir = d
 		if common := strings.TrimSpace(string(read(dir, "commondir"))); filepath.IsAbs(common) {
@@ -493,27 +548,31 @@ func (e *engine) gitExclude(g string) []byte {
 			dir = filepath.Join(dir, common)
 		}
 	}
-	return read(dir, "info", "exclude")
+	data = read(dir, "info", "exclude")
+	return data, unread
 }
 
 // ruleLook is what the uploads read in a rule file: now since since, and was when it last stood still.
 type ruleLook struct {
 	was, now []byte
 	since    time.Time
-	synced   []byte // the version that this device synced last, as it was read here
+	synced   []byte    // the version that this device synced last, as it was read here
+	st       localStat // the file when now was read from it
 }
 
 // steady returns what counts of rule file p for uploads: data, just read, and what the file said when it last
 // stood still. A program that saves it leaves it empty, cut off or gone for a moment, so new content counts
 // alone only when a later look finds it unchanged (state.md §10.1). A file that nobody can read (err) counts
-// as last read; without a last time, nothing new leaves its folder.
-func (e *engine) steady(p string, data []byte, err error) (now, was []byte) {
+// as last read; without a last time, nothing new leaves its folder. st is the file right before that read.
+func (e *engine) steady(p string, data []byte, st localStat, err error) (now, was []byte) {
 	l, seen := e.ruleLooks[p]
 	if err != nil {
 		e.log.Warn("reading a rule file", "path", p, "err", err)
 		if data = l.now; !seen {
 			data = []byte("*")
 		}
+	} else {
+		l.st = st
 	}
 	if r := e.recs[p]; err == nil && r.remote() && !bytes.Equal(data, l.synced) && digestBytes(data).ContentID == r.ContentID {
 		l.synced = data
@@ -583,7 +642,7 @@ func (e *engine) takeRules(moved map[string]origin) {
 	for _, p := range slices.Sorted(maps.Keys(places)) { // a folder ahead of one that moved into it
 		if places[p] {
 			for rel, l := range e.onWay[at(moved, away[1], p)] {
-				l.now, l.since = before[p+rel].now, e.clock().Now()
+				l.now, l.st, l.since = before[p+rel].now, before[p+rel].st, e.clock().Now()
 				e.ruleLooks[p+rel] = l
 			}
 		}
@@ -664,7 +723,7 @@ func (e *engine) localPath(p string) string {
 func (e *engine) lstatPath(p string) (localStat, error) {
 	st, err := e.fs.lstat(e.localPath(p))
 	var nd *notDirError
-	if errors.As(err, &nd) || errors.Is(err, unix.ENOTDIR) {
+	if errors.As(err, &nd) || errors.Is(err, syscall.ENOTDIR) {
 		return localStat{}, nil
 	}
 	st.Mounted = underAny(p, e.mounts)

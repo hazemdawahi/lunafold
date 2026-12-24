@@ -14,3 +14,10 @@ func startAgent(cmd *exec.Cmd) (*running, error) {
 		}
 	}}, nil
 }
+
+// Family is for the agents of the package basic, none of which starts here (contracts/DECISIONS.md D-434).
+type Family struct{ Agent int }
+
+func (*Family) Look() {}
+
+func (*Family) End() {}

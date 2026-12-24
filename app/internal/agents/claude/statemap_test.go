@@ -18,9 +18,7 @@ import (
 func TestMemoryFoldersOfALinkedFolder(t *testing.T) {
 	e := newEnv(t, contract.DeviceLaptop, nil)
 	link := filepath.Join(e.home, "linked") // the owner linked the folder by another name than the one Claude records
-	if err := os.Symlink(e.space, link); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, e.space, link)
 	remember := func(dir string) {
 		if err := os.MkdirAll(filepath.Join(e.space, dir), 0o700); err != nil {
 			t.Fatal(err)

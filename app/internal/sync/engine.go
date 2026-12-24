@@ -15,8 +15,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
@@ -59,16 +57,22 @@ type engine struct {
 	upRules   *ruleView
 	downRules *ruleView
 	ruleLooks map[string]ruleLook // rule file → what the uploads read in it last (steady)
-	blocked   map[string]blockedLock
-	owners    map[string]*ownerLock
-	refused   map[string]refusal
-	onlyAdds  map[string]lookedAt // held rules files whose local copy takes nothing back (takeBack)
-	deferred  map[string]applyItem
-	gitWait   map[string]time.Time
-	refetch   map[string]bool // path → force (overwrite local .git file)
-	urgent    map[string]bool // space paths to scan without debounce
+	// unreadRules are the folders that wait for one of their rule files, which a Windows PC cannot read now (childFrame).
+	unreadRules map[string]string
+	blocked     map[string]blockedLock
+	owners      map[string]*ownerLock
+	refused     map[string]refusal
+	onlyAdds    map[string]lookedAt // held rules files whose local copy takes nothing back (takeBack)
+	deferred    map[string]applyItem
+	gitWait     map[string]time.Time
+	refetch     map[string]bool // path → force (overwrite local .git file)
+	urgent      map[string]bool // space paths to scan without debounce
 	// urgentLater are scanned on the next retry tick (changes waiting for index.lock, …).
 	urgentLater map[string]bool
+	// inUse are the changed files that another program keeps from being read (D-424, holdBack), and heldUp the
+	// paths whose changes wait until one of them can be read (true: a new version, which a handoff names).
+	inUse  map[string]heldFile
+	heldUp map[string]bool
 	// former are the records dropped or replaced lately (keepFormer), and dirtyFormer those to store or to delete;
 	// scans counts the full scans begun, seen the records made for another inode than the one before (record.since).
 	former      map[string]formerRecord
@@ -179,7 +183,7 @@ func newEngine(s *Syncer, ns, root string) *engine {
 		recs: map[string]*record{}, dirtyRecs: map[string]bool{}, blocked: map[string]blockedLock{},
 		owners: map[string]*ownerLock{}, refused: map[string]refusal{}, onlyAdds: map[string]lookedAt{}, deferred: map[string]applyItem{},
 		gitWait: map[string]time.Time{}, refetch: map[string]bool{}, urgent: map[string]bool{}, urgentLater: map[string]bool{},
-		noSpace: map[string]bool{}, former: map[string]formerRecord{}, dirtyFormer: map[string]bool{}, packed: map[string]packedFile{},
+		noSpace: map[string]bool{}, inUse: map[string]heldFile{}, heldUp: map[string]bool{}, unreadRules: map[string]string{}, former: map[string]formerRecord{}, dirtyFormer: map[string]bool{}, packed: map[string]packedFile{},
 		wakeCh: make(chan struct{}, 1), done: make(chan struct{}), dirty: map[string]bool{}, wentAt: map[string]time.Time{}, settledLosses: map[lossKey]bool{},
 		appliedCh: make(chan struct{}), unsent: map[string]contract.UnsentFile{}, volumes: mountsBelow}
 	e.st.warnings = map[string]contract.Warning{}
@@ -490,6 +494,11 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 		return err
 	}
 	e.noteGone() // the root was missing when the loss came
+	for i := range e.meta.Losses {
+		if explicit {
+			e.meta.Losses[i].look.next = time.Time{} // what a program held may be free by now
+		}
+	}
 	if kind == stepRescan {
 		e.tryWaitingNow()  // the owner's rescan tries what waits after a failed write at once (D-320)
 		clear(e.ruleLooks) // and takes the rule files as they are (state.md §10.1)
@@ -528,6 +537,7 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 		e.welcomeScan, e.fullDue = false, true
 	}
 	now := e.clock().Now()
+	e.lookAtHeld(now)
 	full := explicit || e.fullDue || !now.Before(e.rescanAt)
 	if full {
 		_, _ = e.takeDirty(true)
@@ -721,8 +731,16 @@ func (e *engine) nextWake() time.Time {
 	if len(e.deferred) > 0 || len(e.urgentLater) > 0 {
 		consider(e.deferAt)
 	}
-	if (len(e.urgent) > 0 || len(e.refetch) > 0) && e.rootIssue == "" {
-		consider(now)
+	if e.rootIssue == "" {
+		for _, h := range e.inUse {
+			consider(h.next)
+		}
+		if at, ok := e.lossTime(); ok {
+			consider(at)
+		}
+		if len(e.urgent) > 0 || len(e.refetch) > 0 {
+			consider(now)
+		}
 	}
 	if e.rootIssue == "missing" {
 		consider(now.Add(rootPollInterval))
@@ -1039,6 +1057,9 @@ func (e *engine) flushRest(ctx context.Context) (int64, error) {
 			names = append(names, e.localPath(p))
 		}
 	}
+	for _, p := range e.unreadPaths() {
+		names = append(names, e.localPath(p)) // a program may have let go of it by now
+	}
 	var err error
 	if len(names) > 0 || len(e.urgent) > 0 {
 		err = e.scanRound(ctx, false, names, stepFlush)
@@ -1075,12 +1096,11 @@ func (e *engine) caughtUp(ctx context.Context) bool {
 	e.mu.Lock()
 	e.marker, e.marked = name, marked
 	e.mu.Unlock()
-	fd, err := unix.Openat(e.fs.fd, name, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	remove, err := makeLock(e.fs.fd, name) // an empty file, as git's lock is
 	if err != nil {
 		return false
 	}
-	unix.Close(fd)
-	defer unix.Unlinkat(e.fs.fd, name, 0)
+	defer remove()
 	wait := time.NewTimer(markerWait)
 	defer wait.Stop()
 	select {

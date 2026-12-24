@@ -38,6 +38,9 @@ func (e *engine) takeBack(ctx context.Context, out *scanOut) error {
 			if err == nil && own {
 				now, err = e.fs.readFile(it.name, 4*maxRuleBytes)
 			}
+			if e.fs.unread(err) {
+				e.retryLater(p)
+			}
 			if err != nil || !own {
 				continue // it stays on this laptop (a secret in it)
 			}

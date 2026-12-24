@@ -6,8 +6,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
@@ -42,7 +40,7 @@ func Measure(ctx context.Context, root string, maxBytes int64) (contract.FolderS
 
 // dir counts what is in the folder open as fd: dir is its space path and dirName its name on the disk, both from the root,
 // and parent the rules of the folder above it. It takes and leaves out what engine.walk does.
-func (m *measure) dir(fd int, dir, dirName string, parent *frame) error {
+func (m *measure) dir(fd dirHandle, dir, dirName string, parent *frame) error {
 	if err := m.ctx.Err(); err != nil {
 		return err
 	}
@@ -65,19 +63,19 @@ func (m *measure) dir(fd int, dir, dirName string, parent *frame) error {
 	for _, name := range names {
 		p := joinPath(dir, nfc(name))
 		st, err := statAt(fd, name)
-		if err != nil || st.Kind == kindNone || st.Kind == kindOther || pathRule(p) != "" ||
+		if err != nil || st.Kind == kindNone || !st.Kind.syncs() || pathRule(p) != "" ||
 			m.rules.decide(f, p, st.Kind == kindDir).excluded {
 			continue
 		}
 		switch {
 		case st.Kind == kindDir:
 			m.size.Folders++
-			sub, err := unix.Openat(fd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+			sub, err := openDirAt(fd, name)
 			if err != nil {
 				continue
 			}
 			err = m.dir(sub, p, joinPath(dirName, name), f)
-			unix.Close(sub)
+			closeDir(sub)
 			if err != nil {
 				return err
 			}
@@ -127,7 +125,7 @@ func measuredFold(l *localFS) contract.RuleFold {
 
 // entryFolds reports whether the folder open as fd folds case, without the file that detectFold makes: it looks up an entry
 // that is there with the case of its ASCII letters swapped.
-func entryFolds(fd int) bool {
+func entryFolds(fd dirHandle) bool {
 	names, _ := readDirNames(fd)
 	for _, name := range names {
 		swapped := strings.Map(swapASCII, name)

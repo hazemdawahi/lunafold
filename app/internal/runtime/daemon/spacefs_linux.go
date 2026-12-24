@@ -5,6 +5,8 @@ package daemon
 import (
 	"os"
 	"path/filepath"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
 // spaceRefusal is why the linked folder at path is not synced on this computer, "" when it is
@@ -21,3 +23,6 @@ func spaceRefusal(path string) string {
 	}
 	return refusal(parseMountinfo(string(data)), real)
 }
+
+// spaceWarnings: doctor warns about places on Windows only (D-426).
+func spaceWarnings(contract.LocalSpace, func(string) string) []SpaceWarning { return nil }

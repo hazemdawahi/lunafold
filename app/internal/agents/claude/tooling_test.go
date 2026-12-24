@@ -7,17 +7,19 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/proc"
 )
 
-// fakeTools puts fake npm, node and claude scripts on PATH; npm records its arguments in npm.log.
+// fakeTools puts fake npm, node and claude scripts on PATH; npm records its arguments in npm.log. On Windows it only
+// answers what a computer asks: `root` and `ls`.
 func fakeTools(t *testing.T, root string) (binDir, npmLog string) {
 	t.Helper()
 	binDir = t.TempDir()
@@ -25,21 +27,16 @@ func fakeTools(t *testing.T, root string) (binDir, npmLog string) {
 	ls := `{"dependencies":{"typescript":{"version":"5.6.3"},"npm":{"version":"10.9.4"},"corepack":{"version":"0.30.0"},` +
 		`"lunafold":{"version":"1.0.0"},"@anthropic-ai/claude-code":{"version":"2.1.400"},"linked-tool":{"version":"0.1.0"},` +
 		`"@scope/tool":{"version":"1.2.3"}}}`
-	scripts := map[string]string{
-		"node":   "#!/bin/sh\necho v22.19.0\n",
-		"claude": "#!/bin/sh\necho '2.1.400 (Claude Code)'\n",
-		"npm": "#!/bin/sh\ncase \"$1\" in\nroot|ls) echo \"$*\" >> '" + filepath.Join(binDir, "npm-read.log") + "' ;;\nesac\n" +
-			"case \"$1\" in\nroot) echo '" + root + "' ;;\nls) echo '" + ls + "'; exit 1 ;;\n" +
-			"install) echo \"$*\" >> '" + npmLog + "'\n  env > '" + filepath.Join(binDir, "npm-env.txt") + "'\n  for last; do :; done\n  case \"$last\" in fails@*) echo 'npm ERR! 404' >&2; exit 1 ;; esac\n" +
-			"  name=\"${last%@*}\"; mkdir -p \"$npm_config_prefix/lib/node_modules/$name\"\n" +
+	writeProgram(t, binDir, "node", "echo v22.19.0\n", "echo v22.19.0\n")
+	writeProgram(t, binDir, "claude", "echo '2.1.400 (Claude Code)'\n", "echo 2.1.400 (Claude Code)\n")
+	writeProgram(t, binDir, "npm",
+		"case \"$1\" in\nroot|ls) echo \"$*\" >> '"+filepath.Join(binDir, "npm-read.log")+"' ;;\nesac\n"+
+			"case \"$1\" in\nroot) echo '"+root+"' ;;\nls) echo '"+ls+"'; exit 1 ;;\n"+
+			"install) echo \"$*\" >> '"+npmLog+"'\n  env > '"+filepath.Join(binDir, "npm-env.txt")+"'\n  for last; do :; done\n  case \"$last\" in fails@*) echo 'npm ERR! 404' >&2; exit 1 ;; esac\n"+
+			"  name=\"${last%@*}\"; mkdir -p \"$npm_config_prefix/lib/node_modules/$name\"\n"+
 			"  echo \"{\\\"version\\\":\\\"${last##*@}\\\"}\" > \"$npm_config_prefix/lib/node_modules/$name/package.json\" ;;\nesac\n",
-	}
-	for name, body := range scripts {
-		if err := os.WriteFile(filepath.Join(binDir, name), []byte(body), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("PATH", binDir+":/usr/bin:/bin")
+		">>\""+filepath.Join(binDir, "npm-read.log")+"\" echo %*\ngoto %~1\n:root\necho "+root+"\nexit /b 0\n:ls\necho "+ls+"\nexit /b 1\n")
+	t.Setenv("PATH", pathWith(binDir))
 	return binDir, npmLog
 }
 
@@ -48,12 +45,10 @@ func TestBuildManifestAndGenerate(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "@scope", "tool"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(t.TempDir(), filepath.Join(root, "linked-tool")); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, t.TempDir(), filepath.Join(root, "linked-tool"))
 	binDir, _ := fakeTools(t, root)
-	e := newEnv(t, contract.DeviceLaptop, []string{"PATH=" + binDir + ":/usr/bin:/bin"})
-	e.a.opts.Executable = filepath.Join(binDir, "claude")
+	e := newEnv(t, contract.DeviceLaptop, []string{"PATH=" + pathWith(binDir)})
+	e.a.opts.Executable = programIn(binDir, "claude")
 	m, linked, err := e.a.BuildManifest(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +58,7 @@ func TestBuildManifestAndGenerate(t *testing.T) {
 		m.ClaudeCodeVersion != "2.1.400" || m.GeneratedAt != testStart.UnixMilli() {
 		t.Fatalf("manifest = %+v, linked %v", m, linked)
 	}
-	if calls, _ := os.ReadFile(filepath.Join(binDir, "npm-read.log")); string(calls) != "root -g --no-update-notifier\nls -g --depth=0 --json --no-update-notifier\n" {
+	if calls, _ := os.ReadFile(filepath.Join(binDir, "npm-read.log")); strings.ReplaceAll(string(calls), "\r\n", "\n") != "root -g --no-update-notifier\nls -g --depth=0 --json --no-update-notifier\n" {
 		t.Fatalf("npm calls %q, want no update check", calls)
 	}
 
@@ -90,12 +85,10 @@ func TestDoctorChecks(t *testing.T) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(t.TempDir(), filepath.Join(root, "linked-tool")); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, t.TempDir(), filepath.Join(root, "linked-tool"))
 	binDir, _ := fakeTools(t, root)
-	e := newEnv(t, contract.DeviceLaptop, []string{"PATH=" + binDir + ":/usr/bin:/bin"})
-	e.a.opts.Executable = filepath.Join(binDir, "claude")
+	e := newEnv(t, contract.DeviceLaptop, []string{"PATH=" + pathWith(binDir)})
+	e.a.opts.Executable = programIn(binDir, "claude")
 	e.a.opts.AdapterPrefix = filepath.Join(e.home, "acp")
 	e.a.opts.GenerateManifest = true
 	writeFile(t, filepath.Join(e.a.opts.AdapterPrefix, "node_modules", "@agentclientprotocol", "claude-agent-acp", "package.json"),
@@ -113,9 +106,7 @@ func TestDoctorChecks(t *testing.T) {
 		!strings.Contains(byID["npm_globals_left_out"].Message, "linked-tool") {
 		t.Fatalf("checks = %+v", byID)
 	}
-	if err := os.WriteFile(filepath.Join(binDir, "node"), []byte("#!/bin/sh\necho v20.11.1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeProgram(t, binDir, "node", "echo v20.11.1\n", "echo v20.11.1\n")
 	e.a.opts.AdapterPrefix = filepath.Join(e.home, "missing")
 	for _, c := range e.a.DoctorChecks(context.Background()) {
 		if (c.ID == "node_version" || c.ID == "claude_agent_acp") && (c.OK || c.Severity != "error" || c.Fix == nil) {
@@ -129,6 +120,7 @@ func TestDoctorChecks(t *testing.T) {
 }
 
 func TestSetupToolsOnTheMachine(t *testing.T) {
+	onlyOnAServer(t)
 	binDir, npmLog := fakeTools(t, t.TempDir())
 	runnerPath := binDir + ":/usr/bin:/bin"
 	e := newEnv(t, contract.DeviceMachine, []string{"PATH=" + runnerPath, "HOME=/root", "LANG=C.UTF-8",
@@ -233,8 +225,9 @@ func TestSetupToolsOnTheMachine(t *testing.T) {
 // setupEnv is a machine adapter with a data dir and machine-setup.sh holding script.
 func setupEnv(t *testing.T, script string) *testEnv {
 	t.Helper()
+	onlyOnAServer(t)
 	binDir, _ := fakeTools(t, t.TempDir())
-	e := newEnv(t, contract.DeviceMachine, []string{"PATH=" + binDir + ":/usr/bin:/bin"})
+	e := newEnv(t, contract.DeviceMachine, []string{"PATH=" + pathWith(binDir)})
 	e.a.opts.ToolDataDir = filepath.Join(e.home, "data")
 	writeFile(t, filepath.Join(e.a.opts.LunafoldDir, "machine-setup.sh"), script)
 	return e
@@ -283,67 +276,20 @@ func TestMachineSetupLogHeaderStartsALine(t *testing.T) {
 	}
 }
 
-// The 15-min limit or the runner's stop ends machine-setup.sh's whole process group, not only its
-// shell: SIGTERM, then SIGKILL after the grace for what ignores SIGTERM.
-func TestMachineSetupStopEndsItsProcessGroup(t *testing.T) {
-	e := setupEnv(t, "sleep 300 &\necho $! > child.pid\n(trap '' TERM; exec sleep 301) &\necho $! > deaf.pid\nwait\n")
-	defer func(g time.Duration) { machineSetupKillGrace = g }(machineSetupKillGrace)
-	machineSetupKillGrace = 300 * time.Millisecond
-	ctx, stop := context.WithCancel(context.Background())
-	done := make(chan []contract.Warning, 1)
-	go func() { done <- e.a.SetupTools(ctx) }()
-	var pids []int
-	for _, f := range []string{"child.pid", "deaf.pid"} {
-		path := filepath.Join(e.a.opts.ToolDataDir, f)
-		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-			b, _ := os.ReadFile(path)
-			if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && pid > 0 {
-				pids = append(pids, pid)
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("machine-setup.sh wrote no %s", f)
-			}
-		}
-	}
-	time.Sleep(100 * time.Millisecond) // the TERM-deaf child has its trap
-	stop()
-	select {
-	case ws := <-done:
-		if len(ws) != 1 || ws[0].Code != contract.WarnMachineSetupFailed {
-			t.Fatalf("warnings %+v", ws)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("SetupTools still runs 10s after the stop")
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for _, pid := range pids {
-		for syscall.Kill(pid, 0) == nil && time.Now().Before(deadline) {
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
-	var alive []int
-	for _, pid := range pids {
-		if syscall.Kill(pid, 0) == nil {
-			alive = append(alive, pid)
-			_ = syscall.Kill(pid, syscall.SIGKILL)
-		}
-	}
-	if len(alive) > 0 {
-		t.Fatalf("processes %v the script started still ran 5s after the stop", alive)
-	}
-}
-
 // An npm that never answers, and leaves a program behind that keeps its output open, is stopped after
-// toolListTimeoutMs. The last list stays, and the next try comes after fullRescanIntervalS (agents.md §5, D-602).
+// toolListTimeoutMs with all that it started. The last list stays, and the next try comes after fullRescanIntervalS
+// (agents.md §5, D-602).
 func TestAnNpmThatNeverAnswersIsStopped(t *testing.T) {
-	old := toolListTimeout
-	toolListTimeout = 300 * time.Millisecond
+	old, limit := toolListTimeout, 300*time.Millisecond
+	if runtime.GOOS == "windows" {
+		limit = 3 * time.Second // so long can cmd.exe take to start there
+	}
+	toolListTimeout = limit
 	t.Cleanup(func() { toolListTimeout = old })
 	for _, known := range []bool{false, true} {
 		binDir, _ := fakeTools(t, t.TempDir())
-		e := newEnv(t, contract.DeviceLaptop, []string{"PATH=" + binDir + ":/usr/bin:/bin"})
-		e.a.opts.Executable = filepath.Join(binDir, "claude")
+		e := newEnv(t, contract.DeviceLaptop, []string{"PATH=" + pathWith(binDir)})
+		e.a.opts.Executable = programIn(binDir, "claude")
 		e.a.opts.GenerateManifest = true
 		ctx := context.Background()
 		var list []byte
@@ -354,30 +300,30 @@ func TestAnNpmThatNeverAnswersIsStopped(t *testing.T) {
 			if list, ok, err = e.a.Generate(ctx, ManifestPath); err != nil || !ok {
 				t.Fatalf("Generate = %v, %v", ok, err)
 			}
-			toolListTimeout = 300 * time.Millisecond
+			toolListTimeout = limit
 			e.clock.Advance(contract.FullRescanIntervalS * time.Second)
 		}
 		calls := filepath.Join(binDir, "calls.log")
-		writeFile(t, filepath.Join(binDir, "npm"), "#!/bin/sh\necho call >> '"+calls+"'\nsleep 600 &\necho $! >> '"+calls+"'\nwait\n")
-		if err := os.Chmod(filepath.Join(binDir, "npm"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		writeProgram(t, binDir, "npm", "echo call >> '"+calls+"'\nsleep 600 &\necho $! >> '"+calls+"'\nwait\n",
+			">>\""+calls+"\" echo call\nping -n 600 127.0.0.1\n")
 		start := time.Now()
 		if _, ok, err := e.a.Generate(ctx, ManifestPath); ok || !contract.IsCode(err, contract.CodeUnavailable) || !strings.Contains(err.Error(), "no answer") {
 			t.Errorf("known %v: Generate beside an npm that hangs = %v, %v", known, ok, err)
 		}
-		if took := time.Since(start); took > 10*time.Second {
+		if took := time.Since(start); took > limit+10*time.Second {
 			t.Errorf("it took %v", took)
 		}
 		got, _ := os.ReadFile(calls)
 		words := strings.Fields(string(got))
-		if len(words) != 2 {
+		if len(words) == 0 || slices.Contains(words[1:], "call") {
 			t.Fatalf("npm calls %q, want one", got)
 		}
-		pid, _ := strconv.Atoi(words[1])
-		for end := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
-			if time.Now().After(end) {
-				t.Fatal("what npm started still runs")
+		for _, w := range words[1:] { // proc.TestOutput looks at this for a Windows PC
+			pid, _ := strconv.Atoi(w)
+			for end := time.Now().Add(5 * time.Second); proc.Alive(pid); time.Sleep(10 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatal("what npm started still runs")
+				}
 			}
 		}
 		again, ok, err := e.a.Generate(ctx, ManifestPath) // soon: npm is not asked

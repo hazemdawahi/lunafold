@@ -10,8 +10,8 @@ import (
 	"strings"
 	gosync "sync"
 	"sync/atomic"
-
-	"golang.org/x/sys/unix"
+	"syscall"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -24,8 +24,20 @@ type localItem struct {
 	target   string // symlink target
 	override bool   // never-synced path uploaded under this laptop's override
 	digest   *Digest
-	unstable bool  // changed while it was hashed: looked at again after the debounce
-	unread   error // why it could not be hashed
+	unstable bool  // changed while it was read, or cannot be read: left as it is until a later scan
+	unread   error // why it could not be read
+	link     bool  // a small file that stands for a symlink on a Windows PC (windowsFile)
+	unknown  bool  // a small file that could not be asked whether it stands for one (windowsFile), or an entry that could not be looked at (walk)
+	held     bool  // another program keeps it from being read (errInUse), or from being looked at
+	edited   bool  // such a file with other content, which never replaces the link (D-425)
+}
+
+// kind is what the item is in the space.
+func (it *localItem) kind() contract.EntryKind {
+	if it.link {
+		return contract.EntrySymlink
+	}
+	return entryKindOf(it.st.Kind)
 }
 
 // denied: this user may not read it, so only a change of that makes it worth another look.
@@ -37,6 +49,7 @@ type scanOut struct {
 	full     bool
 	items    map[string]*localItem
 	excluded map[string]bool // excluded files and pruned directories
+	unseen   map[string]bool // directories left out: a rule file there cannot be read (ruleData), or nobody can look at them now
 	gone     map[string]bool // directories found missing
 	dirs     map[string]bool
 	trees    map[string]bool
@@ -51,10 +64,11 @@ type scanOut struct {
 	never    []contract.UnsentFile // what does not sync for its name or its size
 	rootSeen bool
 	rootLen  int
+	git      *gitIndexes // on a Windows PC
 }
 
 func newScanOut(full bool) *scanOut {
-	return &scanOut{full: full, items: map[string]*localItem{}, excluded: map[string]bool{}, gone: map[string]bool{},
+	return &scanOut{full: full, items: map[string]*localItem{}, excluded: map[string]bool{}, unseen: map[string]bool{}, gone: map[string]bool{},
 		dirs: map[string]bool{}, trees: map[string]bool{}, owners: map[string]string{}, moved: map[string]origin{},
 		ends: map[string]bool{}, left: map[string]bool{}, unclear: map[string]bool{}}
 }
@@ -63,10 +77,15 @@ func newScanOut(full bool) *scanOut {
 // above p, or found a directory above p missing from its listed parent, which takes its whole
 // recorded subtree with it, as a full scan sees it (dir_not_empty and a restore otherwise). An empty
 // root listing is left to the full scan, which pauses a suddenly empty root (state.md §9). A folder
-// left alone, and one above it, is covered by no scan.
+// left alone, and one above it, is covered by no scan, nor is what is in a directory it left out (unseen).
 func (o *scanOut) covers(p string) bool {
 	if o.leftAlone(p) {
 		return false
+	}
+	for q := p; len(o.unseen) > 0 && q != ""; {
+		if q = parentOf(q); o.unseen[q] {
+			return false
+		}
 	}
 	if o.full || o.dirs[parentOf(p)] {
 		return true
@@ -87,6 +106,14 @@ func (o *scanOut) covers(p string) bool {
 // leftAlone reports whether p is in, or above, a folder that the scan leaves alone.
 func (o *scanOut) leftAlone(p string) bool {
 	return underAny(p, o.alone) || slices.ContainsFunc(o.alone, func(l string) bool { return isUnder(l, p) })
+}
+
+// stays notes an entry that does not sync for its name or its size.
+func (o *scanOut) stays(p string, st localStat) {
+	if st.Kind == kindDir {
+		p, st.Size = p+"/", 0
+	}
+	o.never = append(o.never, contract.UnsentFile{Path: p, Bytes: st.Size, Held: true})
 }
 
 // excludedAt reports whether p or one of its ancestors was excluded by the rules in this scan.
@@ -172,6 +199,11 @@ func (e *engine) look(full bool, dirs []string) (*scanOut, error) {
 			}
 		}
 	}
+	if e.fs.windows && e.fs.stale() {
+		// The disk went away during the walk, and Go may take a folder it can no longer list for an
+		// empty one there (os/dir_windows.go).
+		return nil, errRootMissing
+	}
 	e.findMoved(out)
 	e.takeRules(out.moved)
 	return out, nil
@@ -238,13 +270,22 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 			e.warn(contract.WarnUnsafePath, dir, "a parent of this path is a symlink; it is not synced", map[string]any{"path": dir})
 			out.excluded[dir] = true
 			return nil
-		case isNotExist(err), errors.As(err, &nd), errors.Is(err, unix.ENOTDIR):
+		case isNotExist(err), errors.As(err, &nd), errors.Is(err, syscall.ENOTDIR):
 			out.gone[dir] = true
+			return nil
+		case dir != "" && e.fs.unread(err):
+			// Nobody can look into it now: it waits with all that is in it, as below (D-422).
+			e.notSyncable(dir, e.inUse[dir].tries >= applyTriesMax)
+			if it := out.items[dir]; it != nil {
+				it.held = true
+			}
+			e.noteHeld(dir)
+			out.unseen[dir] = true
 			return nil
 		}
 		return err
 	}
-	defer unix.Close(fd)
+	defer closeDir(fd)
 	names, err := readDirNames(fd)
 	if err != nil {
 		return err
@@ -254,10 +295,9 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 	} else {
 		out.dirs[dir] = true
 	}
-	var st unix.Stat_t
 	if dir == "" {
 		out.rootSeen, out.rootLen = true, len(names)
-	} else if unix.Fstat(fd, &st) == nil {
+	} else if st, err := statHandle(fd); err == nil {
 		it, r := out.items[dir], e.recs[dir]
 		if it != nil && it.st.Ino != st.Ino || it == nil && r.observed() && r.Local.Ino != st.Ino {
 			out.gone[dir] = true // the names are those of another folder than the one its parent listed, or the one known here
@@ -269,6 +309,11 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 		present[n] = true
 	}
 	fr := e.upRules.childFrame(parent, dir, present)
+	if fr == nil {
+		e.upRules.reset() // the folders below have the old rules in theirs
+		out.unseen[dir] = true
+		return nil
+	}
 	e.upRules.init()
 	e.upRules.frames[dir] = fr
 	for _, de := range e.normalizeNames(dir, dirName, names) {
@@ -280,26 +325,38 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 		}
 		if rule := pathRule(p); rule != "" {
 			e.warn(contract.WarnInvalidName, rel, "this name cannot be synced", map[string]any{"path": rel, "rule": rule})
-			if st, err := statAt(fd, de.name); err == nil && !e.upRules.decideIn(fr, p, st.Kind == kindDir).excluded {
-				switch st.Kind {
-				case kindFile, kindSymlink:
-					out.never = append(out.never, contract.UnsentFile{Path: p, Bytes: st.Size, Held: true})
-				case kindDir:
-					out.never = append(out.never, contract.UnsentFile{Path: p + "/", Held: true})
-				}
+			if st, err := statAt(fd, de.name); err == nil && st.Kind.syncs() && !e.upRules.decideIn(fr, p, st.Kind == kindDir).excluded {
+				out.stays(p, st)
 			}
 			continue
 		}
-		st, err := statAt(fd, de.name)
-		if err != nil && e.recs[p].observed() {
-			return err // a damaged disk, or a drive that was just pulled: nobody deleted the file
-		}
-		if err != nil || st.Kind == kindNone || st.Kind == kindOther {
+		st, err := statEntry(fd, de.name)
+		if err == nil && st.Kind == kindNone {
 			continue
 		}
-		d := e.upRules.decideIn(fr, p, st.Kind == kindDir)
+		if r := e.recs[p]; err != nil && r.observed() {
+			if !e.fs.windows {
+				return err // a damaged disk, or a drive that was just pulled: nobody deleted the file
+			}
+			st = r.Local
+		}
+		d := e.upRules.decideIn(fr, p, st.Kind == kindDir || st.Kind == kindReparse)
 		if r := e.recs[p]; r != nil && e.rules.overrideEntry(d, r.NSO) {
 			d = decision{override: true}
+		}
+		if err != nil && st.Kind != kindNone && !d.excluded {
+			// What stands there is not known now: it counts as it is recorded, and waits with all that is in it.
+			// A deleted file that a program still has open answers like that on Windows (D-422).
+			e.notSyncable(p, e.inUse[p].tries >= applyTriesMax)
+			out.items[p] = &localItem{path: p, name: rel, st: st, unstable: true, unread: err, unknown: true, held: true}
+			out.unseen[p] = true
+			continue
+		}
+		if err != nil || !st.Kind.syncs() {
+			// It stands there and cannot be synced: like an ignored path, and no delete (D-422).
+			e.notSyncable(p, !d.excluded && (e.recs[p].remote() || st.Kind == kindReparse))
+			out.excluded[p] = true
+			continue
 		}
 		if d.excluded {
 			out.excluded[p] = true
@@ -309,6 +366,13 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 				}
 			}
 			e.dropStaleTemp(fd, de.name, rel, st)
+			continue
+		}
+		if _, rule := e.fs.refuses(de.nfc); rule != "" {
+			// Some programs make such a name all the same. It would not get another device's changes.
+			e.warnName(p, rule)
+			out.excluded[p] = true
+			out.stays(p, st)
 			continue
 		}
 		it := &localItem{path: p, name: rel, st: st, override: d.override}
@@ -327,31 +391,119 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 				e.warn(contract.WarnInvalidName, p, "the file is larger than maxFileBytes and is not synced",
 					map[string]any{"path": p, "rule": "maxFileBytes"})
 				out.excluded[p] = true
-				out.never = append(out.never, contract.UnsentFile{Path: p, Bytes: st.Size, Held: true})
+				out.stays(p, st)
 				continue
 			}
 			e.clearWarn(contract.WarnInvalidName, p)
+			if e.fs.windows {
+				if out.git == nil {
+					out.git = newGitIndexes(e)
+				}
+				e.windowsFile(it, out.git)
+				e.lookAgain(it, out)
+			}
 			out.items[p] = it
 		case kindSymlink:
 			target, err := readlinkAt(fd, de.name)
-			if err != nil {
+			if isNotExist(err) {
 				continue
 			}
-			it.target = target
+			// One that cannot be read is no delete; a later scan looks again. Its folder is not scanned at
+			// once for it: a link on macOS may stay unreadable.
+			it.target, it.unread, it.unstable = target, err, err != nil
 			out.items[p] = it
 		}
 	}
 	return nil
 }
 
+// windowsFile settles what an ordinary file of a Windows PC is in the space (D-425). The disk has no
+// executable bit, and git (core.symlinks false), like this device where Windows lets its user make no
+// link, writes a symlink as a small file that holds its target. The record has the say, and git's
+// index with it for a file that is not just as another device wrote it: git on this PC may have made
+// or changed it, and its index comes last. The bit ends up in the item's stat, where every other disk
+// has it.
+func (e *engine) windowsFile(it *localItem, x *gitIndexes) {
+	r := e.recs[it.path]
+	link, same := r != nil && r.Kind == contract.EntrySymlink, r != nil && unchanged(it.st, r.Local)
+	if link && same {
+		it.link, it.target = true, r.Target
+		return
+	}
+	var mode uint32
+	if !inGit(it.path) && (!same || r.Writer == e.deviceID()) {
+		var known bool
+		if mode, known = x.mode(it.path); !known {
+			// A script or a link that git made here would go up as an ordinary file.
+			it.unstable, it.unknown, it.held = true, true, true
+			return
+		}
+	}
+	it.st.Mode = 0o644
+	if mode == gitExec || r != nil && r.Kind == contract.EntryFile && r.Exec {
+		it.st.Mode = 0o755
+	}
+	if !link && mode != gitLink {
+		return
+	}
+	if it.st.Size <= contract.PathMaxBytes {
+		data, err := e.fs.readFile(it.name, contract.PathMaxBytes)
+		if err != nil {
+			it.unstable, it.unread, it.unknown, it.held = true, err, true, e.fs.unread(err)
+			if !it.held {
+				e.notify([]string{it.name}, false)
+			}
+			return
+		}
+		if target, ok := standInTarget(data); ok && (mode == gitLink || target == r.Target) {
+			it.link, it.target = true, target
+			return
+		}
+	}
+	it.edited = link && r.Local.Kind == kindFile && mode&gitTypeMask != gitFile
+}
+
+// lookAgain has the files of a git work tree looked at again when it is its index that changed: those
+// this device uploaded before the index said that they are executable, or symlinks (D-425). A full
+// scan looks at every file anyway.
+func (e *engine) lookAgain(it *localItem, out *scanOut) {
+	g, inner, _ := gitDirOf(it.path)
+	r := e.recs[it.path]
+	if out.full || inner != "index" || r != nil && unchanged(it.st, r.Local) {
+		return
+	}
+	for p, mode := range out.git.list(g) {
+		p = joinPath(parentOf(g), p)
+		if f := e.recs[p]; f.observed() && f.Kind == contract.EntryFile && f.Writer == e.deviceID() &&
+			(mode == gitExec && !f.Exec || mode == gitLink) {
+			e.markDirty(p)
+		}
+	}
+}
+
+// ruleNotSyncable is the unsafe_path rule of an entry that stands on the disk and cannot be synced
+// (D-422).
+const ruleNotSyncable = "not_syncable"
+
+// notSyncable warns about such an entry at p when due: the space has something at p, or the entry
+// stands for files its owner may expect to sync (kindReparse). A warning no longer due goes.
+func (e *engine) notSyncable(p string, due bool) {
+	switch {
+	case due:
+		e.warn(contract.WarnUnsafePath, p, keepMessages[ruleNotSyncable], map[string]any{"path": p, "rule": ruleNotSyncable})
+	case e.unsafeRule(p) == ruleNotSyncable:
+		e.clearWarn(contract.WarnUnsafePath, p)
+	}
+}
+
 // dropStaleTemp removes a temp file (state.md §5.4) an earlier process left when it died between
 // writing and renaming it: one last modified before this syncer was made. This process's own temps
 // are newer (agent state) or exist only while a download runs, never during a scan.
-func (e *engine) dropStaleTemp(fd int, name, rel string, st localStat) {
+func (e *engine) dropStaleTemp(fd dirHandle, name, rel string, st localStat) {
 	if !strings.HasPrefix(name, tmpPrefix) || st.Kind == kindDir || st.MtimeNs >= e.s.born.UnixNano() {
 		return
 	}
-	if err := unix.Unlinkat(fd, name, 0); err != nil && !isNotExist(err) {
+	if err := removeAt(fd, name, false); err != nil && !isNotExist(err) {
 		e.log.Warn("removing a stale temp file", "path", rel, "err", err)
 	}
 }
@@ -447,13 +599,97 @@ func ownerTarget(name string, present map[string]bool) string {
 	return ""
 }
 
+// heldFile is a changed file that another program keeps from being read: how often it was looked at, and
+// when it is looked at again.
+type heldFile struct {
+	tries int
+	next  time.Time
+}
+
+// holdBack notes the files that the scan out could not read or look at because a program holds them, and
+// forgets those that it could, or that are gone. What waited for one of those (heldUp) is looked at again.
+func (e *engine) holdBack(out *scanOut) {
+	for p := range e.inUse {
+		if it := out.items[p]; out.covers(p) && (it == nil || !it.held) {
+			delete(e.inUse, p)
+			e.notSyncable(p, false) // it could not be looked at (walk)
+			for q := range e.heldUp {
+				e.urgent[q] = true
+			}
+			clear(e.heldUp)
+		}
+	}
+	for p, it := range out.items {
+		if it.held {
+			e.noteHeld(p)
+		}
+	}
+}
+
+func (e *engine) noteHeld(p string) {
+	if _, known := e.inUse[p]; !known {
+		e.inUse[p] = e.lookLater(heldFile{})
+	}
+}
+
+// lookLater is h after one more look. The pause doubles with every look, up to the full rescan interval: a
+// program may hold a file for as long as it runs, and the watcher does not say when it lets go (D-424).
+func (e *engine) lookLater(h heldFile) heldFile {
+	return heldFile{h.tries + 1, e.clock().Now().Add(e.retryWait(h.tries + 1))}
+}
+
+// waitForHeld are the known entries whose deletes wait, with the folders above them: they were renamed, and
+// under the new name, which has their file ID, a Windows PC cannot read them now, or not all of the .git
+// directory they are in, or no rule file of their folder (unreadRules). Until it can, they stay at the
+// router under the old name (D-424).
+func (e *engine) waitForHeld() map[string]bool {
+	at := map[uint64]string{} // by file ID; a folder's own entry can go up while what is in it waits
+	note := func(p string) {
+		st, err := e.lstatPath(p)
+		if r := e.recs[p]; err == nil && st.Kind != kindNone && (st.Kind == kindDir || !r.observed() || r.Local.Ino != st.Ino) {
+			at[st.Ino] = p
+		}
+	}
+	for p := range e.inUse {
+		note(p)
+		if g, _, in := gitDirOf(p); in {
+			note(g)
+		}
+	}
+	for dir := range e.unreadRules {
+		note(dir)
+	}
+	waits := map[string]bool{}
+	for p := range e.recs {
+		for a := p; a != "" && len(at) > 0; a = parentOf(a) {
+			if r := e.recs[a]; r.observed() && at[r.Local.Ino] != "" && at[r.Local.Ino] != a {
+				for ; p != ""; p = parentOf(p) {
+					waits[p] = true
+				}
+				break
+			}
+		}
+	}
+	return waits
+}
+
+// lookAtHeld has the held files whose pause is over looked at again.
+func (e *engine) lookAtHeld(now time.Time) {
+	for p, h := range e.inUse {
+		if !now.Before(h.next) {
+			e.urgent[p] = true
+			e.inUse[p] = e.lookLater(h)
+		}
+	}
+}
+
 // hashItems computes the digest of every file whose content may have changed, uploadConcurrency
 // at a time. A file that changes while it is read is looked at again after the debounce. same is
 // false when a file was gone, or another one in its place, since the scan looked.
 func (e *engine) hashItems(ctx context.Context, out *scanOut) (same bool, err error) {
 	var todo []*localItem
 	for _, it := range out.items {
-		if it.st.Kind != kindFile || it.digest != nil {
+		if it.st.Kind != kindFile || it.digest != nil || it.link || it.unknown {
 			continue
 		}
 		r := e.recs[it.path]
@@ -484,6 +720,10 @@ func (e *engine) hashItems(ctx context.Context, out *scanOut) (same bool, err er
 			if st.Ino != it.st.Ino {
 				other.Store(true)
 			}
+			if e.fs.windows {
+				st.Mode = it.st.Mode // windowsFile's: the disk has none
+			}
+			it.held = e.fs.unread(err)
 			if it.unread, it.unstable = err, err != nil; !it.unstable {
 				it.digest, it.st = &d, st
 			}
@@ -491,7 +731,7 @@ func (e *engine) hashItems(ctx context.Context, out *scanOut) (same bool, err er
 	}
 	wg.Wait()
 	for _, it := range todo {
-		if it.unstable && !it.denied() {
+		if it.unstable && !it.held && !it.denied() {
 			e.notify([]string{it.name}, false)
 		}
 	}
@@ -509,11 +749,11 @@ func (e *engine) hashFile(name string) (Digest, localStat, error) {
 	if err != nil {
 		return Digest{}, localStat{}, err
 	}
-	var after unix.Stat_t
-	if err := unix.Fstat(int(f.Fd()), &after); err != nil {
+	after, err := statHandle(dirHandle(f.Fd()))
+	if err != nil {
 		return Digest{}, localStat{}, err
 	}
-	if !toLocalStat(&after).sameFile(st) {
+	if !after.sameFile(st) {
 		return Digest{}, localStat{}, errFileChanged
 	}
 	return d, st, nil
@@ -542,7 +782,7 @@ func entryKindOf(k fileKind) contract.EntryKind {
 
 // sameContent reports whether a local item holds the content of a record's remote entry.
 func sameContent(it *localItem, r *record) bool {
-	if r == nil || entryKindOf(it.st.Kind) != r.Kind {
+	if r == nil || it.kind() != r.Kind {
 		return false
 	}
 	switch r.Kind {

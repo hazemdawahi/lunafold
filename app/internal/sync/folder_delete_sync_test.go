@@ -2,7 +2,6 @@ package sync
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -470,14 +469,14 @@ func TestSyncFolderReplacedByAFileKeepsWhatItNeverSaw(t *testing.T) {
 func TestSyncFolderDeleteTakenBackKeepsTheLocalFiles(t *testing.T) {
 	c, a, b := syncedPair(t, map[string]string{"d/a.txt": "a0", "d/sub/c.txt": "c0", "other.txt": "o"})
 	trash := filepath.Join(filepath.Dir(b.root), "trash-d")
-	if err := os.Rename(b.abs("d"), trash); err != nil {
+	if err := renameDir(b.abs("d"), trash); err != nil {
 		t.Fatal(err)
 	}
 	var once gosync.Once
 	b.st.onCommit = func(req contract.CommitRequest) error {
 		once.Do(func() {
 			c.commitAs("dev_gamma", "Gamma", c.fileChange("d/new.txt", "gamma new", contract.BaseAbsent()))
-			if err := os.Rename(trash, b.abs("d")); err != nil {
+			if err := renameDir(trash, b.abs("d")); err != nil {
 				t.Error(err)
 			}
 		})

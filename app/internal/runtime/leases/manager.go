@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/ownfile"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
 )
 
@@ -195,7 +196,7 @@ func (m *Manager) saveLocked() {
 	}
 	tmp := p + ".tmp"
 	if os.WriteFile(tmp, data, 0o600) == nil {
-		if err := os.Rename(tmp, p); err != nil {
+		if err := ownfile.Replace(tmp, p); err != nil {
 			m.cfg.Logger.Warn("leases: save failed", "err", logsafe.Err(err))
 		}
 	}

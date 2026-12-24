@@ -24,6 +24,9 @@ type Options struct {
 	NoWatcher bool
 	// Logger receives sync logs (paths and codes, never file contents or tokens); nil: SyncDeps.Logger.
 	Logger *slog.Logger
+	// windows takes the disks for a Windows PC's (localFS.windows), so that tests show its rules on
+	// every system.
+	windows bool
 }
 
 func (o Options) withDefaults() Options {

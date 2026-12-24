@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
@@ -35,7 +36,14 @@ type loss struct {
 	Gone  []string          `json:"gone,omitempty"`
 	Other map[string]uint64 `json:"other,omitempty"`
 	Noted bool              `json:"noted,omitempty"`
+	// Held is what is left of Root when a program held something there while the rest was handled, on a Windows
+	// PC (D-424): one file, or the folder that all of it is in. look is when it is looked at again.
+	Held string `json:"held,omitempty"`
+	look heldFile
 }
+
+// place is what stays as it is: the session's folder, or what is left of it.
+func (l *loss) place() string { return cmp.Or(l.Held, l.Root) }
 
 // lossKey names a lost lease.
 type lossKey struct {
@@ -214,37 +222,77 @@ func (e *engine) otherFolder(p string) uint64 {
 func (e *engine) lostRoots() []string {
 	var out []string
 	for _, l := range e.meta.Losses {
-		out = append(out, l.Root)
+		out = append(out, l.place())
 	}
 	return out
 }
 
 // lossAt reports whether p is in, or above, a folder that stays as it is.
 func (e *engine) lossAt(p string) bool {
-	return slices.ContainsFunc(e.meta.Losses, func(l loss) bool { return isUnder(p, l.Root) || isUnder(l.Root, p) })
+	return slices.ContainsFunc(e.lostRoots(), func(l string) bool { return isUnder(p, l) || isUnder(l, p) })
 }
 
-// lossDue reports whether losses wait for a pull: no agent may write any more, and it is known that other
-// devices had the sessions since.
+// lossTime is when the next loss is handled, right after a pull. It is known (ok) once no agent may write any
+// more and other devices had the sessions since.
+func (e *engine) lossTime() (at time.Time, ok bool) {
+	for i, l := range e.meta.Losses {
+		if l.Until == 0 || !l.Taken {
+			return at, false
+		}
+		if i == 0 || l.look.next.Before(at) {
+			at = l.look.next
+		}
+	}
+	return at, len(e.meta.Losses) > 0
+}
+
 func (e *engine) lossDue() bool {
-	return len(e.meta.Losses) > 0 && !slices.ContainsFunc(e.meta.Losses, func(l loss) bool { return l.Until == 0 || !l.Taken })
+	at, ok := e.lossTime()
+	return ok && !e.clock().Now().Before(at)
 }
 
 // handleLosses runs right after a pull. The new holder's versions that waited then take their place,
-// and a full scan commits what a person changed.
+// and a full scan commits what a person changed. What a program holds waits, alone.
 func (e *engine) handleLosses(ctx context.Context) error {
-	for len(e.meta.Losses) > 0 {
-		l := e.meta.Losses[0]
-		paths, err := e.handleLoss(ctx, l)
-		if err != nil {
+	handled := false
+	for i := 0; i < len(e.meta.Losses); {
+		l := &e.meta.Losses[i]
+		if e.clock().Now().Before(l.look.next) {
+			i++
+			continue
+		}
+		paths, held, err := e.handleLoss(ctx, *l)
+		if errors.Is(err, errInUse) {
+			l.look = e.lookLater(l.look)
+			i++
+			continue
+		} else if err != nil {
 			return err
 		}
-		e.meta.Losses, e.metaDirty = e.meta.Losses[1:], true
 		if len(paths) > 0 {
 			sort.Strings(paths)
-			e.warn(contract.WarnLeaseLostEdits, l.Root, "what a reply still changed after its session lease was lost was kept as conflict copies",
+			e.warn(contract.WarnLeaseLostEdits, l.place(), "what a reply still changed after its session lease was lost was kept as conflict copies",
 				map[string]any{"spaceId": e.ns, "cwd": l.Root, "paths": paths})
 		}
+		e.metaDirty = true
+		if len(held) == 0 {
+			e.meta.Losses = slices.Delete(e.meta.Losses, i, i+1)
+			handled = true
+			continue
+		}
+		l.look = e.lookLater(l.look)
+		i++
+		left := held[0]
+		for _, p := range held {
+			for !isUnder(p, left) {
+				left = parentOf(left)
+			}
+		}
+		handled = handled || len(paths) > 0 || left != l.Held || l.Other != nil
+		l.Held, l.Gone, l.Other = left, nil, nil
+	}
+	if !handled {
+		return nil
 	}
 	e.persist()
 	e.fullDue, e.deferAt = true, e.clock().Now()
@@ -259,8 +307,10 @@ func (e *engine) handleLosses(ctx context.Context) error {
 // their paths. A repository in which git wrote after the run was over is a person's as a whole: his
 // commits build on the run's, and the old files beside them would be changes that undo it. The same
 // holds for one whose .git is not in the folder, where the run's commits stay in any case. The folders
-// that a person moved keep their records here, by which the next scan names them (findMoved).
-func (e *engine) handleLoss(ctx context.Context, l loss) ([]string, error) {
+// that a person moved keep their records here, by which the next scan names them (findMoved). held are
+// the places it could not handle because a program holds something there; an errInUse says that it could
+// handle nothing yet.
+func (e *engine) handleLoss(ctx context.Context, l loss) (paths, held []string, err error) {
 	repos := map[string]bool{}
 	taken := func(g string) bool {
 		if _, ok := repos[g]; !ok {
@@ -269,27 +319,38 @@ func (e *engine) handleLoss(ctx context.Context, l loss) ([]string, error) {
 		return repos[g]
 	}
 	committed := map[string]map[string]bool{} // by .git directory: the content ids that git has in such a repository
-	pf, ex := e.upRules.frame(parentOf(l.Root))
-	if l.Root == "" {
+	place := l.place()
+	dir := place
+	if st, err := e.lstatPath(place); l.Held != "" && err == nil && st.Kind != kindDir {
+		dir = parentOf(place)
+	}
+	pf, ex := e.upRules.frame(parentOf(dir))
+	if dir == "" {
 		pf, ex = e.rootFrame(), false
 	}
-	if ex || (l.Root != "" && e.rules.decide(pf, l.Root, true).excluded) {
-		return e.undoDeletes(l, taken, committed, nil), nil
+	if ex && e.rulesUnread(parentOf(dir)) {
+		return nil, nil, errInUse
 	}
-	rules, err := e.knownRules(ctx, l.Root)
+	if ex || (dir != "" && e.rules.decide(pf, dir, true).excluded) {
+		return e.undoDeletes(l, taken, committed, nil), nil, nil
+	}
+	rules, err := e.knownRules(ctx, place)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := newScanOut(false)
 	out.peek = true
-	if err := e.walk(l.Root, e.localPath(l.Root), pf, true, out); err != nil {
-		return nil, err
+	if err := e.walk(dir, e.localPath(dir), pf, dir == place, out); err != nil {
+		return nil, nil, err
+	}
+	if out.unseen[dir] {
+		return nil, nil, errInUse
 	}
 	if _, err := e.hashItems(ctx, out); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if e.shifted() {
-		return nil, errRootMissing
+		return nil, nil, errRootMissing
 	}
 	blobs := map[string]map[string]bool{}
 	for p, it := range out.items {
@@ -305,23 +366,41 @@ func (e *engine) handleLoss(ctx context.Context, l loss) ([]string, error) {
 		}
 	}
 	places := e.takePlaces(l)
-	if st, err := e.lstatPath(l.Root); err == nil && st.Kind == kindDir && l.Root != "" { // it can be another one itself
-		out.items[l.Root] = &localItem{path: l.Root, name: e.localPath(l.Root), st: st}
+	if st, err := e.lstatPath(place); err == nil && st.Kind == kindDir && place != "" { // it can be another one itself
+		out.items[place] = &localItem{path: place, name: e.localPath(place), st: st}
 	}
 	e.findMoved(out)
-	paths := e.undoDeletes(l, taken, committed, out.moved)
+	paths = e.undoDeletes(l, taken, committed, out.moved)
 	var came []string // folders from outside of this one, where what the run moves is an ordinary move
 	for p, from := range out.moved {
 		if !isUnder(from.path, l.Root) {
 			came = append(came, p)
 		}
 	}
+	late := func(c change) bool {
+		return isUnder(c.path, place) && !(underAny(c.path, came) && c.st.MtimeNs <= l.LastAck) && e.wroteIn(l, c, places)
+	}
+	ordinary := func(p string) bool { // in .git: objects, new files, and what a person's repository has
+		g, _, _ := gitDirOf(p)
+		return gitObject(p) || !e.recs[p].remote() && e.held(p) == nil || taken(g)
+	}
+	hold := func(p string) {
+		if dir, ok := strings.CutSuffix(p, gitExcludeRel); ok { // for a rule file its folder waits: what the run let in stays here
+			p = strings.TrimSuffix(dir, "/")
+		} else if isRuleFile(p) {
+			p = parentOf(p)
+		}
+		held = append(held, p)
+	}
+	for p, it := range out.items {
+		if out.unseen[p] && isUnder(p, place) || it.held && late(change{path: p, st: it.st}) && !(inGit(p) && ordinary(p)) {
+			hold(p)
+		}
+	}
 	wrote := e.diff(out)
 	wrote = slices.DeleteFunc(wrote, func(c change) bool { // before a copy changes the time of its folder
-		if en := e.held(c.path); c.op != contract.OpPut || !isUnder(c.path, l.Root) || en != nil && en.ContentID == c.contentID() {
-			return true
-		}
-		return underAny(c.path, came) && c.st.MtimeNs <= l.LastAck || !e.wroteIn(l, c, places)
+		en := e.held(c.path)
+		return c.op != contract.OpPut || en != nil && en.ContentID == c.contentID() || !late(c)
 	})
 	for _, c := range wrote {
 		if c.conflictOf != nil {
@@ -347,13 +426,16 @@ func (e *engine) handleLoss(ctx context.Context, l loss) ([]string, error) {
 			}
 			rule, _ = e.fs.readFile(c.name, maxRuleBytes)
 		}
-		if g, _, _ := gitDirOf(c.path); inGit(c.path) {
+		if inGit(c.path) {
 			// No conflict copies inside .git (state.md §12.3): objects and new files commit normally;
 			// a file the new holder has loses as on a non-authority device.
-			if gitObject(c.path) || !e.recs[c.path].remote() && e.held(c.path) == nil || taken(g) {
+			if ordinary(c.path) {
 				continue
 			}
-			e.gitLoser(ctx, c)
+			if !e.gitLoser(ctx, c) {
+				hold(c.path)
+				continue
+			}
 			if paths = append(paths, c.path); isRuleFile(c.path) {
 				rules[c.path] = rule
 			}
@@ -364,6 +446,9 @@ func (e *engine) handleLoss(ctx context.Context, l loss) ([]string, error) {
 		}
 		if _, err := e.conflictCopyLocal(c.path); err != nil {
 			e.log.Warn("lease lost: conflict copy", "path", c.path, "err", err)
+			if errors.Is(err, errInUse) {
+				hold(c.path)
+			}
 			continue
 		}
 		if r := e.recs[c.path]; r != nil && r.remote() {
@@ -378,7 +463,7 @@ func (e *engine) handleLoss(ctx context.Context, l loss) ([]string, error) {
 			e.undoneRule(p, data)
 		}
 	}
-	return paths, nil
+	return paths, held, nil
 }
 
 // knownRules has the rule files below root that are not as this device knew them count as they were, beside what they
@@ -391,12 +476,19 @@ func (e *engine) knownRules(ctx context.Context, root string) (map[string][]byte
 		if !isRuleFile(p) || !isUnder(p, root) || !r.observed() || !r.remote() || r.Kind != contract.EntryFile {
 			continue
 		}
+		l := e.ruleLooks[p]
 		data, err := e.fs.readFile(e.localPath(p), maxRuleBytes)
+		if e.fs.unread(err) {
+			if st, err := e.lstatPath(p); err != nil || !unchanged(st, r.Local) {
+				l.st = localStat{} // what it says now is not known: its folder waits (childFrame)
+				e.ruleLooks[p] = l
+			}
+			continue
+		}
 		if err == nil && digestBytes(data).ContentID == r.ContentID {
 			continue
 		}
 		changed[p] = data
-		l := e.ruleLooks[p]
 		if own, kept := e.meta.OwnRules[p]; kept && e.laptop() {
 			l.was = []byte(own.Data)
 		} else if l.was = l.synced; digestBytes(l.synced).ContentID != r.ContentID {

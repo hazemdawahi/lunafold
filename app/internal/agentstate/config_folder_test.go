@@ -1,3 +1,5 @@
+//go:build !windows
+
 package agentstate_test
 
 import (
@@ -60,30 +62,6 @@ func TestASkillDeletedBeforeARestart(t *testing.T) {
 				t.Errorf("the state names %+v now (%v), want the number of today: %s%s", st, err, number, folder)
 			}
 		})
-	}
-}
-
-// later returns when the clock of the disk has moved on since the last pass. That clock goes in steps, of up to 10 ms on Linux, and a
-// file that is gone while its folder has no later time was lost by the disk (state.md §9). Nobody deletes a file so soon after a pass.
-func later(t *testing.T) {
-	t.Helper()
-	dir := t.TempDir()
-	d, err := lfsync.OpenConfinedDir(dir, false, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer d.Close()
-	at := func() int64 {
-		if err := os.Chtimes(dir, time.Now(), time.Now()); err != nil {
-			t.Fatal(err)
-		}
-		info, err := d.Lstat("")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return lfsync.Ctime(info)
-	}
-	for was := at(); at() == was; {
 	}
 }
 

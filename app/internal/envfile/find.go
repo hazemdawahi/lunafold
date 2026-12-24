@@ -59,8 +59,11 @@ func Find(ctx context.Context, space *os.Root, root string) (found []Found, left
 		if err != nil {
 			return nil, nil, false, err
 		}
-		rules = rulesIn(rules, dir, nfc(at))
+		rules, err = rulesIn(rules, dir, nfc(at))
 		dir.Close()
+		if err != nil {
+			return nil, nil, false, err
+		}
 		next, _, _ := strings.Cut(strings.TrimPrefix(disk[len(at):], "/"), "/")
 		if at = join(at, next); rules.LeavesOut(nfc(at)) {
 			return nil, nil, false, ErrLeftOut
@@ -90,7 +93,11 @@ func Find(ctx context.Context, space *os.Root, root string) (found []Found, left
 		}
 		entries, more := list(dir, room)
 		room, cut = room-len(entries), more
-		in := rulesIn(f.rules, dir, nfc(f.disk))
+		in, err := rulesIn(f.rules, dir, nfc(f.disk))
+		if err != nil {
+			dir.Close()
+			return nil, nil, false, err
+		}
 		for _, e := range entries {
 			at := join(f.disk, e.Name())
 			p := nfc(at)
@@ -149,12 +156,15 @@ func ProjectRoot(space *os.Root, folder string) (string, error) {
 	}
 }
 
-// rulesIn adds the rule files of the folder at p, which is open as dir, to the rules of the folder above it.
-func rulesIn(rules lfsync.FolderRules, dir *os.Root, p string) lfsync.FolderRules {
+// rulesIn adds the rule files of the folder at p, which is open as dir, to the rules of the folder above it. One that
+// cannot be read is an error: what it leaves out is not known then. A link or a folder at its name says nothing.
+func rulesIn(rules lfsync.FolderRules, dir *os.Root, p string) (_ lfsync.FolderRules, unread error) {
 	read := func(dir *os.Root, name string) []byte {
 		data, _, _, err := readFile(dir, name, contract.TrustFileMaxBytes)
-		if err != nil {
-			return nil
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if at, lerr := dir.Lstat(name); lerr != nil || at.Mode().IsRegular() {
+				unread = err
+			}
 		}
 		return data
 	}
@@ -163,7 +173,7 @@ func rulesIn(rules lfsync.FolderRules, dir *os.Root, p string) lfsync.FolderRule
 		exclude = read(info, "exclude")
 		info.Close()
 	}
-	return rules.In(p, read(dir, ".gitignore"), read(dir, ".lunafoldignore"), exclude)
+	return rules.In(p, read(dir, ".gitignore"), read(dir, ".lunafoldignore"), exclude), unread
 }
 
 // readText reads an environment file, or says why it is left out.

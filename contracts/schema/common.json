@@ -47,11 +47,11 @@
       "description": "relative, /-separated, NFC path (state.md §5); NFC and byte limits are checked by code"
     },
     "RelPathOrRoot": { "anyOf": [ { "const": "" }, { "$ref": "#/$defs/RelPath" } ] },
-    "AbsPath": { "type": "string", "pattern": "^/", "minLength": 1 },
+    "AbsPath": { "type": "string", "pattern": "^(/|[A-Za-z]:\\\\)", "minLength": 1, "description": "absolute path on the device: /… or, on Windows, C:\\… (D-420)" },
     "DeviceName": { "type": "string", "pattern": "^[A-Za-z0-9 _-]{1,32}$" },
     "DisplayName": { "type": "string", "minLength": 1, "maxLength": 64 },
     "DeviceKind": { "enum": ["laptop", "machine"] },
-    "Os": { "enum": ["darwin", "linux"] },
+    "Os": { "enum": ["darwin", "linux", "windows"], "description": "a reader shows a value it does not know as written" },
     "Arch": { "enum": ["arm64", "amd64"] },
     "EmptyObject": { "type": "object", "maxProperties": 0 },
     "ErrorCode": {

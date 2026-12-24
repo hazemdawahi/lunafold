@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/ownfile"
 )
 
 // AcpAdapterSpec is the only accepted agents.claude.acpAdapter value (config.md §1, agents.md §2.1).
@@ -31,7 +32,7 @@ var overridableKeys = []string{"fileSyncDebounceMs", "transcriptSyncDebounceMs",
 // Load reads and validates config.json. Warnings name ignored override keys.
 func Load(path string) (contract.LaptopConfig, []string, error) {
 	var cfg contract.LaptopConfig
-	data, err := os.ReadFile(path)
+	data, err := ownfile.Read(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return cfg, nil, fmt.Errorf("config: %s not found; run npx lunafold init", path)
@@ -213,7 +214,7 @@ func Save(path string, c contract.LaptopConfig) error {
 // Update loads the raw file, applies fn to the typed config and writes it back, keeping unknown
 // fields that newer writers (C2) may have added.
 func Update(path string, fn func(*contract.LaptopConfig) error) error {
-	data, err := os.ReadFile(path)
+	data, err := ownfile.Read(path)
 	if err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
@@ -284,7 +285,7 @@ func WriteFileAtomic(path string, data []byte, mode os.FileMode) error {
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := ownfile.Replace(tmp, path); err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
 	if d, err := os.Open(dir); err == nil {

@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -204,7 +203,7 @@ func child(log *slog.Logger) func(name string, args ...string) (io.ReadWriteClos
 	return func(name string, args ...string) (io.ReadWriteCloser, error) {
 		cmd := exec.Command(name, args...)
 		cmd.Dir = "/"
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		apart(cmd)
 		cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
 			k, _, _ := strings.Cut(kv, "=")
 			return strings.HasPrefix(k, "SSH_") || strings.HasSuffix(k, "DISPLAY")
@@ -228,7 +227,7 @@ func child(log *slog.Logger) func(name string, args ...string) (io.ReadWriteClos
 
 // Close kills the program with everything it started, and waits for it.
 func (p process) Close() error {
-	_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
+	endAll(p.cmd)
 	_ = p.cmd.Wait()
 	return nil
 }

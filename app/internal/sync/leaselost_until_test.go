@@ -14,11 +14,18 @@ import (
 // After a lost lease, time tells what the lost run wrote from what a person changed (state.md §8.2,
 // D-407): the run's writes after the last acknowledged renew and until its agent was gone.
 
-// tick lets the times of files move past the current time: some disks round them.
+// tick lets the times of files move past the current time: some disks round them, and a machine can set its clock back a
+// little in between.
 func tick() time.Time {
-	time.Sleep(20 * time.Millisecond)
-	now := time.Now()
-	time.Sleep(20 * time.Millisecond)
+	past := func(at time.Time) time.Time {
+		time.Sleep(20 * time.Millisecond)
+		for !time.Now().Round(0).After(at) { // the clock on the wall, which the disk goes by
+			time.Sleep(time.Millisecond)
+		}
+		return time.Now()
+	}
+	now := past(time.Now().Round(0))
+	past(now.Round(0))
 	return now
 }
 

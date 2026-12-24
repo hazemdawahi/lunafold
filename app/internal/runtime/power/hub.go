@@ -1,5 +1,6 @@
 // Package power delivers system power transitions (contract.PowerEvents): IOKit on macOS, logind
-// and the freeze watch on Linux (D-184, D-186), and Dispatch for the test-only control routes.
+// and the freeze watch on Linux (D-184, D-186), a hidden window and the freeze watch on Windows
+// (D-429), and Dispatch for the test-only control routes.
 package power
 
 import (
@@ -47,7 +48,8 @@ func (h *Hub) Subscribe(fn func(contract.PowerEvent)) (cancel func()) {
 // Dispatch delivers kind to every subscriber. For will_sleep and will_shutdown the returned
 // channel closes when every subscriber called Allow or budget passed; for other kinds at once.
 func (h *Hub) Dispatch(kind contract.PowerEventKind, budget time.Duration) <-chan struct{} {
-	return h.dispatch(kind, budget, false)
+	done, _ := h.dispatch(kind, budget, false)
+	return done
 }
 
 // DispatchUnannouncedWake delivers a did_wake that no system event announced: the freeze watch
@@ -64,7 +66,8 @@ func (h *Hub) powerState() (sleeping bool, wakes uint64) {
 	return h.sleeping, h.wakes
 }
 
-func (h *Hub) dispatch(kind contract.PowerEventKind, budget time.Duration, unannounced bool) <-chan struct{} {
+// dispatch is Dispatch; handled closes once every subscriber returned from the event.
+func (h *Hub) dispatch(kind contract.PowerEventKind, budget time.Duration, unannounced bool) (_, handled <-chan struct{}) {
 	h.mu.Lock()
 	fns := make([]func(contract.PowerEvent), 0, len(h.subs))
 	for _, fn := range h.subs {
@@ -79,13 +82,15 @@ func (h *Hub) dispatch(kind contract.PowerEventKind, budget time.Duration, unann
 	}
 	h.mu.Unlock()
 	done := make(chan struct{})
+	var handlers sync.WaitGroup
 	needAllow := kind == contract.PowerWillSleep || kind == contract.PowerWillShutdown
 	if !needAllow || len(fns) == 0 {
 		for _, fn := range fns {
-			go fn(contract.PowerEvent{Kind: kind, At: h.clock.Now(), Unannounced: unannounced})
+			ev := contract.PowerEvent{Kind: kind, At: h.clock.Now(), Unannounced: unannounced}
+			handlers.Go(func() { fn(ev) })
 		}
 		close(done)
-		return done
+		return done, closedAfter(&handlers)
 	}
 	var wg sync.WaitGroup
 	wg.Add(len(fns))
@@ -93,13 +98,9 @@ func (h *Hub) dispatch(kind contract.PowerEventKind, budget time.Duration, unann
 	for _, fn := range fns {
 		var once sync.Once
 		ev := contract.PowerEvent{Kind: kind, At: at, Allow: func() { once.Do(wg.Done) }}
-		go fn(ev)
+		handlers.Go(func() { fn(ev) })
 	}
-	allowed := make(chan struct{})
-	go func() {
-		wg.Wait()
-		close(allowed)
-	}()
+	allowed := closedAfter(&wg)
 	go func() {
 		t := h.clock.NewTimer(budget)
 		defer t.Stop()
@@ -109,5 +110,15 @@ func (h *Hub) dispatch(kind contract.PowerEventKind, budget time.Duration, unann
 		}
 		close(done)
 	}()
-	return done
+	return done, closedAfter(&handlers)
+}
+
+// closedAfter is a channel that closes once wg is done.
+func closedAfter(wg *sync.WaitGroup) <-chan struct{} {
+	ch := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(ch)
+	}()
+	return ch
 }

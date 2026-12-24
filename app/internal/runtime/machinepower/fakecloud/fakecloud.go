@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Package fakecloud is a stand-in for a provider's command line tool in tests: one program that answers as aws, gcloud,
 // az, hcloud or doctl, by the name it is called with, in the form that the real ones print. It has one server, kept in
 // $HOME/fakecloud.json, which its commands start, stop and tag, and it adds each call to $HOME/fakecloud.log. Nothing

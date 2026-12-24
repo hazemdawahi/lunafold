@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -110,11 +111,18 @@ func TestFoldAliasesFromMachineOnCaseSensitiveDisk(t *testing.T) {
 // "credentialſ.json" (long s) as "credentials.json". The alias cases need such a disk (macOS).
 func diskFolds(t *testing.T) bool {
 	t.Helper()
+	return diskOpens(t, "credential\U0000017f.json", "credentials.json")
+}
+
+// diskOpens reports whether the test's temp folder opens the file name as other. NTFS takes the two cases of a letter for
+// one, and nothing else.
+func diskOpens(t *testing.T, name, other string) bool {
+	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "credential\U0000017f.json"), nil, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := os.Lstat(filepath.Join(dir, "credentials.json"))
+	_, err := os.Lstat(filepath.Join(dir, other))
 	return err == nil
 }
 
@@ -274,7 +282,7 @@ func TestFoldFileOverFolderWithSecret(t *testing.T) {
 		check(t, c, l, ".docker", "kept_local")
 	})
 	t.Run("fold alias in a case-sensitive space", func(t *testing.T) {
-		if !diskFolds(t) {
+		if !diskOpens(t, ".docker", ".DOCKER") {
 			t.Skip("the test's temp folder does not fold names")
 		}
 		c := newCluster(t)
@@ -597,11 +605,11 @@ func TestFoldAliasFromWebOrAppPasswordHeld(t *testing.T) {
 // files are not uploaded under the folder's name when the machine deletes it; files written later
 // into a folder a machine made before the rule named it stay local as well.
 func TestFoldIgnoredFolderAliases(t *testing.T) {
-	if !diskFolds(t) {
-		t.Skip("the test's temp folder does not fold names")
-	}
 	for _, alias := range []string{"\U0000017fecrets", "Secrets"} {
 		t.Run(alias, func(t *testing.T) {
+			if !diskOpens(t, "secrets", alias) {
+				t.Skip("the test's temp folder does not fold names")
+			}
 			c := newCluster(t)
 			l := c.device("Laptop", contract.DeviceLaptop)
 			c.device("Mach", contract.DeviceMachine)
@@ -621,6 +629,9 @@ func TestFoldIgnoredFolderAliases(t *testing.T) {
 		})
 	}
 	t.Run("folder made before the rule", func(t *testing.T) {
+		if !diskOpens(t, "secrets", "Secrets") {
+			t.Skip("the test's temp folder does not fold names")
+		}
 		c := newCluster(t)
 		l := c.device("Laptop", contract.DeviceLaptop)
 		c.device("Mach", contract.DeviceMachine)
@@ -703,9 +714,6 @@ func (d *device) settle() {
 // a scan through it after a lock release or a folder delete keeps the files the laptop's own
 // ios/.gitignore ignores local, though the machine's edit of it is on the disk.
 func TestFoldOwnRulesThroughAnAliasFolder(t *testing.T) {
-	if !diskFolds(t) {
-		t.Skip("the test's temp folder does not fold names")
-	}
 	const plist, key = "plist secret", "api key file"
 	cases := []struct {
 		name, alias     string
@@ -718,6 +726,9 @@ func TestFoldOwnRulesThroughAnAliasFolder(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			if !diskOpens(t, "ios", tc.alias) {
+				t.Skip("the test's temp folder does not fold names")
+			}
 			c := newCluster(t)
 			var opts []deviceOption
 			if tc.sensitive {
@@ -1003,6 +1014,53 @@ func TestIgnoreKeyedPassOnlyWhereItCanDiffer(t *testing.T) {
 	}
 }
 
+// Another device changes the case of a folder's name alone, and here something keeps the folder: what never syncs in it,
+// or on a PC a program that stands in it. It gets the new name on this disk too, and no device sees the old one again.
+func TestFoldFolderRenamedByItsCaseAlone(t *testing.T) {
+	if !diskOpens(t, "Docs", "docs") {
+		t.Skip("the test's temp folder does not fold names")
+	}
+	for _, c := range []struct {
+		own     string // stays on this computer
+		windows bool
+		held    string // a program stands in it
+	}{
+		{"Docs/.env", false, ""},
+		{"Docs/sub/node_modules/m/index.js", false, ""},
+		{"Docs/.env", true, ""},
+		{"Docs/.env", true, "Docs"},
+		{"Docs/.env", true, "sub"},
+	} {
+		t.Run(fmt.Sprintf("%s windows=%v held=%q", c.own, c.windows, c.held), func(t *testing.T) {
+			h := holdEntries(t)
+			opts := []deviceOption{withFiles(map[string]string{"Docs/a.md": "a", "Docs/sub/b.md": "b"})}
+			if c.windows {
+				opts = append(opts, onWindowsDisk())
+			}
+			r := newRetryRig(t, contract.DeviceLaptop, opts...)
+			r.d.write(c.own, "mine")
+			r.d.rescan()
+			if c.held != "" {
+				h.stay(c.held)
+			}
+			r.c.commitAs("dev_mac", "Mac", contract.Delete("Docs", contract.BaseVersion(r.c.mustEntry("Docs").Version), true))
+			r.c.commitAs("dev_mac", "Mac", contract.Mkdir("docs", contract.BaseAbsent(), 0), r.c.fileChange("docs/a.md", "a", contract.BaseAbsent()),
+				contract.Mkdir("docs/sub", contract.BaseAbsent(), 0), r.c.fileChange("docs/sub/b.md", "b", contract.BaseAbsent()))
+			r.advance(20*time.Second, time.Second)
+			h.free()
+			r.advance(2*time.Minute, time.Second)
+			r.d.rescan()
+			if got := r.d.names(""); !slices.Equal(got, []string{"docs"}) {
+				t.Errorf("the disk has %q", got)
+			}
+			r.d.mustRead(strings.ToLower(c.own[:4])+c.own[4:], "mine")
+			if got, want := r.c.remotePaths(""), []string{"docs", "docs/a.md", "docs/sub", "docs/sub/b.md"}; !slices.Equal(got, want) {
+				t.Errorf("the hub has %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // A volume that folds names mounted at a folder of the space (here HFS+, which ignores ZWNJ, at
 // sub/) widens the path rules whatever the root's disk is: the machine's "sub/.mcp.j‌son",
 // which that volume opens as sub/.mcp.json, waits for review and is not written.
@@ -1049,10 +1107,10 @@ func TestProbeFold(t *testing.T) {
 	if os.Geteuid() == 0 {
 		return
 	}
-	if err := os.Chmod(dir, 0o555); err != nil {
+	if err := setWritable(dir, false); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chmod(dir, 0o755)
+	defer setWritable(dir, true)
 	if fold, ok := probeFold(dir); ok {
 		t.Fatalf("a folder that takes no file: probeFold = %v, %v", fold, ok)
 	}

@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package sync
 
 import (
@@ -9,10 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	gosync "sync"
+	"syscall"
 	"testing"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 func openTestRoot(t *testing.T) (*localFS, string) {
@@ -28,6 +25,18 @@ func openTestRoot(t *testing.T) (*localFS, string) {
 	}
 	t.Cleanup(func() { fs.Close() })
 	return fs, dir
+}
+
+// makeSymlink is os.Symlink; a Windows user without the right to make links skips the test.
+func makeSymlink(t testing.TB, target, link string) {
+	t.Helper()
+	err := os.Symlink(target, link)
+	if errors.Is(err, syscall.Errno(1314)) { // ERROR_PRIVILEGE_NOT_HELD
+		t.Skip("this user may not make symlinks (Developer Mode is off)")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func writeString(s string) func(io.Writer) error {
@@ -54,7 +63,7 @@ func TestLocalFSWritesAtomically(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Kind != kindFile || st.Size != 5 || !st.exec() || st.MtimeNs != mtime*1e6 {
+	if st.Kind != kindFile || st.Size != 5 || st.exec() == fs.windows || st.MtimeNs != mtime*1e6 {
 		t.Fatalf("stat %+v", st)
 	}
 	b, err := os.ReadFile(filepath.Join(fs.root, "a/b/c.txt"))
@@ -115,12 +124,8 @@ func TestLocalFSRefusesSymlinkedParents(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(outside, "victim.txt"), []byte("keep"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(fs.root, "link")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("../outside/victim.txt", filepath.Join(fs.root, "filelink")); err != nil {
-		t.Fatal(err)
-	}
+	makeSymlink(t, outside, filepath.Join(fs.root, "link"))
+	makeSymlink(t, "../outside/victim.txt", filepath.Join(fs.root, "filelink"))
 	var unsafe *unsafePathError
 	if _, err := fs.writeFile("link/victim.txt", false, 0, writeString("pwned"), nil); !errors.As(err, &unsafe) {
 		t.Fatalf("write through a symlinked parent: %v", err)
@@ -205,7 +210,7 @@ func TestLocalFSRejectsEscapingPaths(t *testing.T) {
 		check("rename from", p, fs.rename(p, "b"))
 		fd, err := fs.openDir(p, true)
 		if err == nil {
-			unix.Close(fd)
+			closeDir(fd)
 		}
 		check("openDir", p, err)
 	}
@@ -270,6 +275,7 @@ func TestLocalFSRenameRemoveAndIdentity(t *testing.T) {
 }
 
 func TestWatcherReportsChanges(t *testing.T) {
+	needWatcher(t)
 	fs, _ := openTestRoot(t)
 	if err := os.MkdirAll(filepath.Join(fs.root, "skip"), 0o755); err != nil {
 		t.Fatal(err)

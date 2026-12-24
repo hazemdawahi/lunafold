@@ -161,13 +161,10 @@ func Exec(uid, gid int, env []string, logs string) func(context.Context, Command
 		if c.Stdout != nil {
 			cmd.Stdout = c.Stdout
 		}
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		if os.Getuid() == 0 {
-			cmd.SysProcAttr.Credential = &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}
-		}
+		inOwnGroup(cmd, uid, gid)
 		grace := ProjectKillGraceMs * time.Millisecond
 		stopped := false // set while the program still ran; Run returns after it
-		cmd.Cancel = func() error { stopped = true; return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+		cmd.Cancel = func() error { stopped = true; return signalGroup(cmd.Process.Pid, syscall.SIGTERM) }
 		cmd.WaitDelay = grace
 		if err = cmd.Start(); err == nil {
 			if c.Idle > 0 {
@@ -234,15 +231,15 @@ func processorTime(group int) (sum time.Duration, known bool) {
 
 // endGroup ends what is left of a program's process group.
 func endGroup(pgid int, grace time.Duration) {
-	if syscall.Kill(-pgid, syscall.SIGTERM) != nil {
+	if signalGroup(pgid, syscall.SIGTERM) != nil {
 		return
 	}
 	for end := time.Now().Add(grace); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-		if syscall.Kill(-pgid, 0) != nil {
+		if signalGroup(pgid, 0) != nil {
 			return
 		}
 	}
-	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	_ = signalGroup(pgid, syscall.SIGKILL)
 }
 
 func pathOf(env []string) string {

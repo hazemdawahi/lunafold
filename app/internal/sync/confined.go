@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package sync
 
 import (
@@ -11,9 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -54,7 +51,7 @@ func makeConfinedDir(dir string, strict bool, owner *contract.FileOwner) error {
 	for p := filepath.Clean(dir); ; {
 		up := filepath.Dir(p)
 		if up == p {
-			return &os.PathError{Op: "mkdir", Path: dir, Err: unix.ENOENT}
+			return &os.PathError{Op: "mkdir", Path: dir, Err: syscall.ENOENT}
 		}
 		missing = append([]string{filepath.Base(p)}, missing...)
 		a, err := openRoot(up, strict)
@@ -68,7 +65,7 @@ func makeConfinedDir(dir string, strict bool, owner *contract.FileOwner) error {
 		a.private, a.owner = true, owner
 		fd, err := a.openDir(strings.Join(missing, "/"), true)
 		if err == nil {
-			unix.Close(fd)
+			closeDir(fd)
 		}
 		a.Close()
 		return err
@@ -149,31 +146,15 @@ func (d *ConfinedDir) Open(rel string) (*os.File, error) {
 // OpenRW opens the regular file rel to read and write it in place (agent-state transcript appends,
 // state.md §15.4): no component is followed and a file with other hard links is refused.
 func (d *ConfinedDir) OpenRW(rel string) (*os.File, error) {
-	if err := validRel(rel); err != nil || rel == "" {
+	if err := d.l.valid(rel); err != nil || rel == "" {
 		return nil, &unsafePathError{path: rel}
 	}
 	pfd, err := d.l.openDir(parentOf(rel), false)
 	if err != nil {
 		return nil, err
 	}
-	defer unix.Close(pfd)
-	fd, err := unix.Openat(pfd, baseOf(rel), unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
-	if err != nil {
-		if errors.Is(err, unix.ELOOP) {
-			return nil, &unsafePathError{path: rel}
-		}
-		return nil, &os.PathError{Op: "open", Path: rel, Err: err}
-	}
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
-		unix.Close(fd)
-		return nil, err
-	}
-	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 {
-		unix.Close(fd)
-		return nil, &unsafePathError{path: rel}
-	}
-	return os.NewFile(uintptr(fd), rel), nil
+	defer closeDir(pfd)
+	return openRWAt(pfd, baseOf(rel), rel)
 }
 
 // Readlink returns the target of the symlink rel.
@@ -197,19 +178,19 @@ func (d *ConfinedDir) Remove(rel string) error { return d.l.remove(rel, false) }
 // RenameOut moves rel to the absolute path to, in a directory of the caller's own; an existing
 // to is not replaced.
 func (d *ConfinedDir) RenameOut(rel, to string) error {
-	if err := validRel(rel); err != nil || rel == "" {
+	if err := d.l.valid(rel); err != nil || rel == "" {
 		return &unsafePathError{path: rel}
 	}
 	pfd, err := d.l.openDir(parentOf(rel), false)
 	if err != nil {
 		return err
 	}
-	defer unix.Close(pfd)
-	tfd, err := unix.Open(filepath.Dir(to), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	defer closeDir(pfd)
+	tfd, err := openDirPath(filepath.Dir(to))
 	if err != nil {
-		return &os.PathError{Op: "open", Path: filepath.Dir(to), Err: err}
+		return err
 	}
-	defer unix.Close(tfd)
+	defer closeDir(tfd)
 	if err := renameNoReplace(pfd, baseOf(rel), tfd, filepath.Base(to)); err != nil {
 		return &os.PathError{Op: "rename", Path: rel, Err: err}
 	}
@@ -235,7 +216,7 @@ func (i confinedInfo) Mode() fs.FileMode {
 		m |= fs.ModeDir
 	case kindSymlink:
 		m |= fs.ModeSymlink
-	case kindOther:
+	case kindOther, kindReparse:
 		m |= fs.ModeIrregular
 	}
 	return m

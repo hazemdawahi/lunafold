@@ -9,14 +9,16 @@ import (
 
 // Source is the power source Start started (handoff.md §3, D-184, D-186).
 type Source struct {
-	// Name is iokit (macOS), logind (Linux) or none: nothing announces sleep (WSL 2, no logind, a
-	// refused lock, a darwin build without cgo).
+	// Name is iokit (macOS), logind (Linux), windows or none: nothing announces sleep (WSL 2, no
+	// logind, a refused lock, a darwin build without cgo, a PC that gives no notices).
 	Name string
 	// Announces tells whether sleep is announced before it happens; hello.capabilities carries
 	// sleep_events only then.
 	Announces bool
 	// Budget is how long a will_sleep may hold the sleep (SleepBudget); zero when nothing announces.
 	Budget time.Duration
+	// Fault is why Windows gives this PC no notices, for lunafold doctor (D-429).
+	Fault string
 }
 
 // isWSL tells whether this Linux runs inside WSL: the distribution's name is set, Windows' interop

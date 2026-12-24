@@ -1,3 +1,5 @@
+//go:build !windows
+
 package envfile
 
 import (
@@ -441,6 +443,36 @@ func TestALinkIsNeverFollowed(t *testing.T) {
 	}
 	if names, _, _ := find(t, space, "shop"); !slices.Equal(names, []string{".env", "inner/.env"}) {
 		t.Errorf("found %q", names)
+	}
+}
+
+// An ignore file that cannot be read may name a file with secrets: nothing is found then. A link says nothing.
+func TestAnIgnoreFileThatCannotBeRead(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	for _, at := range []string{".lunafoldignore", "shop/.lunafoldignore", "shop/.gitignore", "shop/web/.lunafoldignore", "shop/.git/info/exclude"} {
+		space, dir := tree(t, map[string]string{"shop/web/.env.live": "KEY=1\n", "shop/.env": "A=1\n", at: "/web\n.env.live\n"})
+		if err := os.Chmod(filepath.Join(dir, at), 0); err != nil {
+			t.Fatal(err)
+		}
+		if found, _, _, err := Find(context.Background(), space, "shop"); err == nil || found != nil {
+			t.Errorf("%s: found %d files, %v", at, len(found), err)
+		}
+		for what, put := range map[string]func(name string) error{
+			"a link":   func(name string) error { return os.Symlink("..", name) },
+			"a folder": func(name string) error { return os.Mkdir(name, 0o755) },
+		} {
+			if err := os.Remove(filepath.Join(dir, at)); err != nil {
+				t.Fatal(err)
+			}
+			if err := put(filepath.Join(dir, at)); err != nil {
+				t.Fatal(err)
+			}
+			if names, _, _ := find(t, space, "shop"); !slices.Equal(names, []string{".env", "web/.env.live"}) {
+				t.Errorf("%s at %s: found %q", what, at, names)
+			}
+		}
 	}
 }
 

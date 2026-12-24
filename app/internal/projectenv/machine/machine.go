@@ -120,7 +120,7 @@ func (m Machine) Do(ctx context.Context, c Command) error {
 	if err := m.MakeRoom(ctx, c.Room, c.Dir); err != nil {
 		return err
 	}
-	done, err := m.lock(ctx, cachesLock, syscall.LOCK_SH, true)
+	done, err := m.lock(ctx, cachesLock, lockShared, true)
 	if err != nil {
 		return err
 	}
@@ -170,7 +170,7 @@ func (m Machine) emptyCaches(ctx context.Context) bool {
 	if _, err := os.Lstat(caches); err != nil {
 		return false
 	}
-	unlock, err := m.lock(ctx, cachesLock, syscall.LOCK_EX, false)
+	unlock, err := m.lock(ctx, cachesLock, lockAlone, false)
 	if err != nil {
 		return false
 	}
@@ -263,10 +263,10 @@ func (m Machine) State() (string, error) {
 
 // Lock waits until nobody else, in this process or another one on this volume, holds the name, which is a safe file name.
 func (m Machine) Lock(ctx context.Context, name string) (unlock func(), err error) {
-	return m.lock(ctx, name, syscall.LOCK_EX, true)
+	return m.lock(ctx, name, lockAlone, true)
 }
 
-// lock takes the lock of a name: alone with LOCK_EX, with others with LOCK_SH.
+// lock takes the lock of a name: alone (lockAlone), or with others (lockShared).
 func (m Machine) lock(ctx context.Context, name string, how int, wait bool) (unlock func(), err error) {
 	dir, err := m.State()
 	if err != nil {
@@ -277,7 +277,7 @@ func (m Machine) lock(ctx context.Context, name string, how int, wait bool) (unl
 		return nil, err
 	}
 	for {
-		err := syscall.Flock(int(f.Fd()), how|syscall.LOCK_NB)
+		err := flock(f, how)
 		if err == nil {
 			return func() { _ = f.Close() }, nil
 		}

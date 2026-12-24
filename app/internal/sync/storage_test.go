@@ -801,6 +801,21 @@ func TestStoragePutBlobsDigestMismatch(t *testing.T) {
 			}
 		}
 	})
+	// The caller leaves the file out by the hash and sends the rest again (uploadBlobs).
+	t.Run("source cannot be opened", func(t *testing.T) {
+		for name, others := range map[string][]contract.BlobSource{"alone": nil, "in a batch": {blobOf(good)}} {
+			s, stub := newStubStorage(t, StorageOptions{}, func(w http.ResponseWriter, r *http.Request, body []byte, n int) {
+				writeJSON(w, 201, contract.BlobPutResponse{})
+			})
+			src := blobOf(bad)
+			src.Open = func() (io.ReadCloser, error) { return nil, errors.New("another program has the file") }
+			err := s.PutBlobs(context.Background(), append(others, src))
+			var ce *contract.Error
+			if !errors.As(err, &ce) || ce.Code != contract.CodeDigestMismatch || ce.Details["sha256"] != src.SHA256 || len(stub.Waits()) != 0 {
+				t.Fatalf("%s: err = %v after %d waits", name, err, len(stub.Waits()))
+			}
+		}
+	})
 	t.Run("invalid sources", func(t *testing.T) {
 		s, stub := newStubStorage(t, StorageOptions{}, func(w http.ResponseWriter, r *http.Request, body []byte, n int) {})
 		for _, b := range []contract.BlobSource{{SHA256: "abc", Size: 1, Open: blobOf(good).Open}, {SHA256: contract.SHA256Hex(good), Size: 0, Open: blobOf(good).Open},

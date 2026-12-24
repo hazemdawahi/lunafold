@@ -4,8 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-
-	"golang.org/x/sys/unix"
+	"syscall"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -24,12 +24,22 @@ func lockDaemon(path string) (release func(), err error) {
 	if err != nil {
 		return nil, fmt.Errorf("daemon: %w", err)
 	}
-	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+	if err := flock(f); err != nil {
 		_ = f.Close()
-		if errors.Is(err, unix.EWOULDBLOCK) {
+		if errors.Is(err, syscall.EWOULDBLOCK) {
 			return nil, ErrAlreadyRunning
 		}
 		return nil, fmt.Errorf("daemon: lock %s: %w", path, err)
 	}
 	return func() { _ = f.Close() }, nil
+}
+
+// waitLock tries lock again while it is held elsewhere (EWOULDBLOCK), for at most wait (Windows,
+// D-427).
+func waitLock(lock func() error, wait time.Duration) error {
+	for end := time.Now().Add(wait); ; time.Sleep(50 * time.Millisecond) {
+		if err := lock(); !errors.Is(err, syscall.EWOULDBLOCK) || !time.Now().Before(end) {
+			return err
+		}
+	}
 }

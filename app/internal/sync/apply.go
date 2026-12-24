@@ -11,9 +11,8 @@ import (
 	"sort"
 	"strings"
 	gosync "sync"
+	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -417,12 +416,18 @@ func (e *engine) waits(it applyItem) bool {
 // at most the full rescan interval.
 func (e *engine) tryLater(it applyItem) applyItem {
 	it.tries++
+	it.next, it.need = e.clock().Now().Add(e.retryWait(it.tries)), 0
+	return it
+}
+
+// retryWait is the wait after the given number of failed tries: gitLockRetryMs doubled with every one
+// after the first, at most the full rescan interval.
+func (e *engine) retryWait(tries int) time.Duration {
 	wait := e.s.opts.FullRescanInterval
-	if shift := it.tries - 1; shift < 16 {
+	if shift := tries - 1; shift < 16 {
 		wait = min(wait, gitRetry<<shift)
 	}
-	it.next, it.need = e.clock().Now().Add(wait), 0
-	return it
+	return wait
 }
 
 // spaceHold is it after a write that found the disk full. When the disk has less room than the
@@ -492,6 +497,10 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) error {
 				e.warn(contract.WarnUnsafePath, it.path, "the remote path is not a valid namespace path; it was not materialized",
 					map[string]any{"path": it.path, "rule": rule})
 			}
+			continue
+		}
+		if at, rule := e.fs.refuses(it.path); rule != "" {
+			e.refuseName(it, at, rule)
 			continue
 		}
 		if old, ok := e.deferred[it.path]; ok {
@@ -633,6 +642,13 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
 	}
 	if slices.ContainsFunc(jobs, func(j *dlJob) bool { return e.ruleWaits(j.it) }) {
 		e.persist() // the own copies first: a crash must not make another principal's rules the laptop's own
+		jobs = slices.DeleteFunc(jobs, func(j *dlJob) bool {
+			waits := e.metaDirty && e.ruleWaits(j.it) // the save failed: a full disk
+			if waits {
+				e.deferItem(j.it)
+			}
+			return waits
+		})
 	}
 	e.runJobs(ctx, jobs)
 	if err := e.finishJobs(ctx, slices.Concat(jobs, unread)); err != nil {
@@ -667,11 +683,16 @@ func (e *engine) precheck(ctx context.Context, it applyItem) bool {
 		e.addReview(it, reviewProtected)
 		return true
 	}
+	if e.placeWaits(it) {
+		e.deferItem(it)
+		return true
+	}
 	if e.aliasParent(it.path) {
 		return true
 	}
-	if _, kept := e.meta.OwnRules[it.path]; e.ruleWaits(it) && (kept || !e.firstRule(it)) {
-		e.keepOwnRule(it)
+	if _, kept := e.meta.OwnRules[it.path]; e.ruleWaits(it) && (kept || !e.firstRule(it)) && !e.keepOwnRule(it) {
+		e.deferItem(it)
+		return true
 	}
 	return false
 }
@@ -708,6 +729,40 @@ func (e *engine) aliasParent(p string) bool {
 	}
 	e.warn(contract.WarnUnsafePath, p, keepMessages["name_collision"], map[string]any{"path": p, "rule": "name_collision"})
 	return true
+}
+
+// placeWaits reports whether this disk still gives the place of the change it, or of a folder above it, to
+// another spelling whose delete waits ("src/button.tsx" for the "src/Button.tsx" that a Mac made of it):
+// what is there goes with that delete, so the change comes after it.
+func (e *engine) placeWaits(it applyItem) bool {
+	f := e.diskFold()
+	if f == contract.FoldNone {
+		return false
+	}
+	for q, w := range e.deferred {
+		if w.op == contract.OpDelete && !isUnder(it.path, q) && isUnder(ignoreKey(it.path, f), ignoreKey(q, f)) {
+			return true
+		}
+	}
+	return false
+}
+
+// heldByAnother refuses the change it when the disk holds the entry it opens at that path, cur, under
+// a name the space keeps apart ("ios" for "ioſ"): the entry is another path's (D-113). On a Windows PC
+// that goes for every entry: a file with the same content would count as this path's too, and with the
+// next scan its missing name as a delete (D-423). Elsewhere only a folder in a folder's place is asked
+// about.
+func (e *engine) heldByAnother(it applyItem, cur localStat) bool {
+	if cur.Kind == kindNone || !(e.fs.windows || it.isDir() && cur.Kind == kindDir) || e.diskFold() == contract.FoldNone {
+		return false
+	}
+	_, _, _, collision, err := e.diskName(it.path)
+	if err != nil {
+		e.deferItem(it)
+	} else if collision {
+		e.warn(contract.WarnUnsafePath, it.path, keepMessages["name_collision"], map[string]any{"path": it.path, "rule": "name_collision"})
+	}
+	return err != nil || collision
 }
 
 // firstRule: at the initial materialization a laptop takes a rule file it does not have locally as
@@ -782,8 +837,49 @@ func (e *engine) dropStale(it applyItem) {
 // tree may have been fixed since; a path that is still unsafe is warned about again.
 func (e *engine) retryUnsafe() {
 	for _, p := range e.warnedKeys(contract.WarnUnsafePath) {
-		if _, queued := e.refetch[p]; !queued && pathRule(p) == "" {
-			e.refetch[p] = false
+		if _, queued := e.refetch[p]; queued || pathRule(p) != "" {
+			continue
+		}
+		if e.unsafeRule(p) == ruleNotSyncable {
+			e.retryNotSyncable(p)
+			continue
+		}
+		if e.unsafeRule(p) == "symlink_unsupported" && e.recs[p].observed() {
+			continue // git's small file stands for it here
+		}
+		if _, rule := e.fs.refuses(p); rule != "" {
+			// Only a newer version could change it (D-423). One the space does not have was a local
+			// entry's: the scan warns again if it is still there.
+			if !e.has(p) {
+				e.clearWarn(contract.WarnUnsafePath, p)
+			}
+			continue
+		}
+		e.refetch[p] = false
+	}
+}
+
+// has reports whether the space has an entry at p or below it, as far as this device knows.
+func (e *engine) has(p string) bool {
+	for q := range e.recs {
+		if isUnder(q, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// retryNotSyncable looks again at a local entry that could not be synced (D-422). While it stands
+// the router has nothing to give and is not asked. Once it is gone, or a file, folder or symlink
+// again, what the space has at p and below is fetched, unless the scan finds it on the disk.
+func (e *engine) retryNotSyncable(p string) {
+	if st, err := e.lstatPath(p); err != nil || st.Kind != kindNone && !st.Kind.syncs() {
+		return
+	}
+	e.clearWarn(contract.WarnUnsafePath, p)
+	for q, r := range e.recs {
+		if _, queued := e.refetch[q]; !queued && isUnder(q, p) && r.remote() && !r.observed() {
+			e.refetch[q] = false
 		}
 	}
 }
@@ -792,6 +888,10 @@ func (e *engine) unsafePath(p string, err error) bool {
 	var up *unsafePathError
 	if !errors.As(err, &up) {
 		return false
+	}
+	if up.rule != "" {
+		e.warnName(p, up.rule)
+		return true
 	}
 	e.warn(contract.WarnUnsafePath, p, "a parent of this path is a symlink locally; the change was skipped", map[string]any{"path": p})
 	return true
@@ -827,7 +927,7 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
 	}
 	// Another folder is here by now: it is not the one that was deleted.
 	other := r.Kind == contract.EntryDir && !inGit(it.path) && cur.Ino != r.Local.Ino
-	if !unchanged(cur, r.Local) || other {
+	if !e.asSynced(it.path, cur, r) || other {
 		if gitMeta(it.path) && !it.force && !e.otherRepository(it.path) {
 			return nil
 		}
@@ -836,8 +936,11 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
 		return nil
 	}
 	if e.ruleWaits(it) {
-		e.keepOwnRule(it)
-		e.persist()
+		kept := e.keepOwnRule(it)
+		if e.persist(); !kept || e.metaDirty { // as before runJobs
+			e.deferItem(it)
+			return nil
+		}
 	}
 	if e.rebasing(it.path) { // as in preload
 		if it = e.tryLater(it); it.tries < applyTriesMax {
@@ -851,6 +954,12 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
 	name := e.localPath(it.path)
 	if r.Kind == contract.EntryDir {
 		if err := e.removeDir(name); err != nil {
+			if e.fs.windows && (!holdsMore(err) || e.deleteWaitsBelow(it.path)) {
+				// A program stands in the folder, or keeps a file in it (D-424): the delete waits as a file's
+				// does. Forgotten, the folder would be a new one here and come back on every device.
+				e.deferItem(it)
+				return nil
+			}
 			// Something is in it: a part of a .git that goes in a later phase, a file that changed here, or what
 			// never syncs. The folder stays on this disk only, until one of them syncs again (diff) or is gone too.
 			e.setRec(it.path, &record{Kind: r.Kind, Local: cur, LocalName: r.LocalName})
@@ -882,10 +991,35 @@ func (e *engine) otherRepository(p string) bool {
 // try: a git that was killed leaves it behind for good.
 func (e *engine) notRemoved(it applyItem, err error) {
 	if lockHeld(err) == "" {
-		e.deferItem(it)
+		e.notMoved(it, err)
 		return
 	}
 	e.tryAgain(it, err)
+}
+
+// notMoved has it wait after the local entry in its way could not be taken out of it. For a version to
+// write, a program that holds that entry counts as a failed try (D-424); a delete waits for it.
+func (e *engine) notMoved(it applyItem, err error) {
+	if it.op != contract.OpDelete && errors.Is(err, errInUse) {
+		e.tryAgain(it, err)
+		return
+	}
+	e.deferItem(it)
+}
+
+// holdsMore reports whether err, from removeDir, says that something is in the directory that stays.
+func holdsMore(err error) bool {
+	return errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.EISDIR)
+}
+
+// deleteWaitsBelow reports whether the remote delete of an entry below directory p waits.
+func (e *engine) deleteWaitsBelow(p string) bool {
+	for q, it := range e.deferred {
+		if it.op == contract.OpDelete && q != p && isUnder(q, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // disposable names are system junk a remote directory delete may remove with the directory.
@@ -898,7 +1032,7 @@ func disposable(name string) bool {
 // first. Anything else keeps it.
 func (e *engine) removeDir(name string) error {
 	err := e.fs.remove(name, true)
-	if err == nil || !errors.Is(err, unix.ENOTEMPTY) && !errors.Is(err, unix.EEXIST) {
+	if err == nil || !errors.Is(err, syscall.ENOTEMPTY) && !errors.Is(err, syscall.EEXIST) {
 		return err
 	}
 	fd, oerr := e.fs.openDir(name, false)
@@ -906,7 +1040,7 @@ func (e *engine) removeDir(name string) error {
 		return err
 	}
 	names, rerr := readDirNames(fd)
-	unix.Close(fd)
+	closeDir(fd)
 	if rerr != nil {
 		return err
 	}
@@ -916,7 +1050,10 @@ func (e *engine) removeDir(name string) error {
 		}
 	}
 	for _, n := range names {
-		if e.fs.remove(joinPath(name, n), false) != nil {
+		if rerr := e.fs.remove(joinPath(name, n), false); rerr != nil {
+			if e.fs.windows {
+				return rerr // a program may keep it for a while (holdsMore)
+			}
 			return err
 		}
 	}
@@ -938,16 +1075,21 @@ func (e *engine) applyDir(ctx context.Context, it applyItem) error {
 		e.deferItem(it)
 		return nil
 	}
+	if e.heldByAnother(it, cur) {
+		return nil
+	}
 	if cur.Kind == kindDir && e.diskFold() != contract.FoldNone {
-		// The disk may hold the folder under a name the space keeps apart ("ios" for "ioſ"): that
-		// folder is another path's, refused like a file there (D-113).
-		if _, _, _, collision, err := e.diskName(it.path); err != nil || collision {
+		// Another device changed the case of its name alone, and what never syncs keeps the folder here: with the old
+		// name on this disk the next scan would undo that change on every device.
+		if old, local, _, _, err := e.diskName(it.path); err != nil || old != it.path && e.recs[old].left() {
+			if err == nil {
+				err = e.fs.rename(local, name)
+			}
 			if err != nil {
 				e.deferItem(it)
-			} else {
-				e.warn(contract.WarnUnsafePath, it.path, keepMessages["name_collision"], map[string]any{"path": it.path, "rule": "name_collision"})
+				return nil
 			}
-			return nil
+			e.delRec(old)
 		}
 	}
 	// The folder that was here went from this disk, and another device wrote its entry since: another one is there now.
@@ -955,7 +1097,7 @@ func (e *engine) applyDir(ctx context.Context, it applyItem) error {
 	if cur.Kind != kindDir {
 		if cur.Kind != kindNone {
 			switch {
-			case r != nil && r.observed() && unchanged(cur, r.Local):
+			case e.asSynced(it.path, cur, r):
 				if err := e.fs.removeSame(name, cur); err != nil {
 					e.notRemoved(it, err)
 					return nil
@@ -976,7 +1118,7 @@ func (e *engine) applyDir(ctx context.Context, it applyItem) error {
 			default:
 				if _, err := e.conflictCopyLocal(it.path); err != nil {
 					if !kept(err) {
-						e.deferItem(it)
+						e.notMoved(it, err)
 					}
 					return nil
 				}
@@ -1007,6 +1149,7 @@ type dlJob struct {
 	data   []byte    // content read ahead (.git refs and index, .git files)
 	rules  *ownRules // what this machine puts back into a rules file (putBack)
 	st     localStat
+	small  bool // git's small file stands for the symlink (D-425)
 	err    error
 }
 
@@ -1031,15 +1174,19 @@ func (e *engine) prepare(ctx context.Context, it applyItem) (*dlJob, error) {
 	if job.rules = e.ownRulesFor(ctx, it, name, cur); job.rules != nil {
 		return job, nil // no conflict copy: what is this machine's own comes back into the new version
 	}
-	if r != nil && r.observed() && unchanged(cur, r.Local) {
+	if e.asSynced(p, cur, r) {
 		if it.refetch && r.Version == en.Version && r.ContentID == en.ContentID {
 			return nil, nil
 		}
 		if cur.Kind == kindDir {
 			if err := e.removeDir(name); err != nil {
+				if e.deleteWaitsBelow(p) { // what is left in it goes first, as in applyDelete
+					e.deferItem(it)
+					return nil, nil
+				}
 				if _, err := e.conflictCopyLocal(p); err != nil {
 					if !kept(err) {
-						e.deferItem(it)
+						e.notMoved(it, err)
 					}
 					return nil, nil
 				}
@@ -1051,6 +1198,9 @@ func (e *engine) prepare(ctx context.Context, it applyItem) (*dlJob, error) {
 	if cur.Kind == kindNone {
 		job.expect = localStat{}
 		return job, nil
+	}
+	if e.heldByAnother(it, cur) {
+		return nil, nil
 	}
 	same, localID := e.localMatches(name, cur, en)
 	if same {
@@ -1082,12 +1232,26 @@ func (e *engine) prepare(ctx context.Context, it applyItem) (*dlJob, error) {
 	if _, err := e.conflictCopyLocal(p); err != nil {
 		if !kept(err) {
 			e.log.Warn("conflict copy before applying", "path", p, "err", err)
-			e.deferItem(it)
+			e.notMoved(it, err)
 		}
 		return nil, nil
 	}
 	job.expect = localStat{}
 	return job, nil
+}
+
+// asSynced reports whether cur, what the disk has at p, is what this device last synced there: nothing is lost when
+// another version takes its place. On Windows a write through a memory mapping moves no time (D-421), so a file is read
+// once more there. One that cannot be read counts as synced: it cannot be replaced or deleted either (D-424).
+func (e *engine) asSynced(p string, cur localStat, r *record) bool {
+	if !r.observed() || !unchanged(cur, r.Local) {
+		return false
+	}
+	if !e.fs.windows || cur.Kind != kindFile || r.Kind != contract.EntryFile || inGit(p) {
+		return true
+	}
+	d, _, err := e.hashFile(e.localPath(p))
+	return err != nil || d.ContentID == r.ContentID
 }
 
 // localMatches reports whether the local path already holds en's content; localID is the local
@@ -1102,7 +1266,11 @@ func (e *engine) localMatches(name string, cur localStat, en *contract.Entry) (b
 		if err != nil {
 			return false, ""
 		}
-		return d.ContentID == en.ContentID && cur.exec() == en.Exec, d.ContentID
+		// A Windows PC's disk has no executable bit: it cannot differ (D-425).
+		return d.ContentID == en.ContentID && (e.fs.windows || cur.exec() == en.Exec), d.ContentID
+	case cur.Kind == kindFile && en.Kind == contract.EntrySymlink && e.fs.windows:
+		b, err := e.fs.readFile(name, contract.PathMaxBytes) // git's small file for the link (windowsFile)
+		return err == nil && string(b) == en.Target, ""
 	case cur.Kind == kindDir && en.Kind == contract.EntryDir:
 		return true, ""
 	}
@@ -1181,7 +1349,7 @@ func (e *engine) preload(ctx context.Context, phase int, jobs []*dlJob) (out, un
 func (e *engine) gitdir(p string, data []byte) (string, bool) {
 	line, _, _ := strings.Cut(string(data), "\n")
 	dir, ok := strings.CutPrefix(strings.TrimSpace(line), "gitdir:")
-	if dir = strings.TrimSpace(dir); !filepath.IsAbs(dir) {
+	if dir = strings.TrimSpace(dir); !filepath.IsAbs(dir) && !strings.HasPrefix(dir, "/") { // "/Users/sam" is absolute on a PC too
 		dir = filepath.Join(e.fs.root, filepath.FromSlash(e.localPath(parentOf(p))), dir)
 	}
 	return filepath.Clean(dir), ok
@@ -1306,6 +1474,9 @@ func (e *engine) downloadGroup(ctx context.Context, group []*dlJob) {
 // downloadWriter wraps the temp file a download writes into (a variable so tests can fill the disk).
 var downloadWriter = func(w io.Writer) io.Writer { return w }
 
+// makeLink makes a symlink in the space (a variable so tests can be a user who may not).
+var makeLink = (*localFS).writeSymlink
+
 // download writes a remote file through a temp file and a rename after re-checking the local
 // path (state.md §5.4, §8.1).
 func (e *engine) download(ctx context.Context, j *dlJob) (localStat, error) {
@@ -1323,7 +1494,16 @@ func (e *engine) download(ctx context.Context, j *dlJob) (localStat, error) {
 		return nil
 	}
 	if en.Kind == contract.EntrySymlink {
-		return e.fs.writeSymlink(j.name, en.Target, check)
+		st, err := makeLink(e.fs, j.name, en.Target, check)
+		if !e.fs.windows || !errors.Is(err, syscall.EPERM) {
+			return st, err
+		}
+		// Windows lets this user make no links: as git does there, a small file holds the target (D-425).
+		j.small = true
+		return e.fs.writeFile(j.name, false, en.MtimeMs, func(w io.Writer) error {
+			_, err := io.WriteString(w, en.Target)
+			return err
+		}, check)
 	}
 	mtime := en.MtimeMs
 	if gitObject(j.it.path) {
@@ -1372,21 +1552,61 @@ var skipMessages = map[string]string{
 	"no_permission": "this device may not write here (no permission, or a read-only disk); the remote change was not materialized",
 	"blob_missing":  "a piece of this file is missing on the router; the file was not materialized",
 	"write_failed":  "writing the remote change failed again and again; it was not materialized",
+	"in_use":        "another program is using this file, so the remote change was not written; it is tried again with every full rescan. Close that program to have it now",
 	"disk_full":     "the disk is full; remote changes wait until there is room",
 	"git_locked":    "git has a lock on this file, so the remote change waits. When no git command runs here, one that was killed left the lock behind: delete ",
+
+	"symlink_unsupported": "this symlink cannot be made on Windows; it stays a symlink on your other devices",
+
+	"windows_char":       "Windows allows none of < > : \" | ? * in a name; this entry stays on your other devices",
+	"windows_reserved":   "Windows keeps this name for a device, such as CON, AUX or COM1; this entry stays on your other devices",
+	"windows_trailing":   "a name may not end in a dot or a space on Windows; this entry stays on your other devices",
+	"windows_short_name": "Windows opens another entry of this folder by this name, its short name; this entry stays on your other devices",
+}
+
+// warnName warns that a Windows PC does not sync the entry at p for its name (D-423), or for a link that
+// it cannot make (D-425).
+func (e *engine) warnName(p, rule string) {
+	e.warn(contract.WarnUnsafePath, p, skipMessages[rule], map[string]any{"path": p, "rule": rule})
+}
+
+// refuseName takes a remote change to a path that this Windows PC cannot hold, without a call on the
+// disk and without its content (D-423): the record keeps the remote version with nothing local, so
+// the missing file is never taken for a delete. at is the part of the path up to the name to blame:
+// a folder is named once, not with every file in it.
+func (e *engine) refuseName(it applyItem, at, rule string) {
+	if r := e.recs[it.path]; r != nil && r.Version >= it.seq && !it.refetch {
+		return
+	}
+	if it.entry == nil {
+		e.delRec(it.path)
+		if at == it.path {
+			e.clearWarn(contract.WarnUnsafePath, at)
+		}
+		return
+	}
+	r := &record{}
+	r.setRemote(it.entry)
+	e.setRec(it.path, r)
+	if d := e.downRules.decide(it.path, it.isDir()); !d.excluded || e.rules.overrideEntry(d, it.entry.NeverSyncOverride) {
+		e.warnName(at, rule)
+	}
 }
 
 // diskRefused reports a write the local disk refuses: for good (EILSEQ: APFS does not assign a code
-// point of the name; ENAMETOOLONG; rule disk_refused), or until the owner changes something
+// point of the name; ENAMETOOLONG; rule disk_refused. A symlink's target that means another place on
+// Windows, D-425; rule symlink_unsupported), or until the owner changes something
 // (EACCES, EPERM, EROFS: a folder this user may not write, a read-only volume; rule no_permission,
-// D-320). The remote change is not materialized, with warning unsafe_path {path, rule}, and full
-// rescans retry it.
+// D-320). What another program holds is neither (errInUse, tryAgain). The remote change is not
+// materialized, with warning unsafe_path {path, rule}, and full rescans retry it.
 func (e *engine) diskRefused(p string, err error) bool {
 	rule := ""
 	switch {
-	case errors.Is(err, unix.EILSEQ), errors.Is(err, unix.ENAMETOOLONG):
+	case errors.Is(err, syscall.EILSEQ), errors.Is(err, syscall.ENAMETOOLONG):
 		rule = "disk_refused"
-	case errors.Is(err, unix.EACCES), errors.Is(err, unix.EPERM), errors.Is(err, unix.EROFS):
+	case errors.Is(err, errLocalTarget):
+		rule = "symlink_unsupported"
+	case errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EPERM), errors.Is(err, syscall.EROFS):
 		rule = "no_permission"
 	default:
 		return false
@@ -1405,7 +1625,7 @@ func endsRound(err error) bool {
 }
 
 // noSpace reports a local write that failed because the disk (or the user's quota) is full.
-func noSpace(err error) bool { return errors.Is(err, unix.ENOSPC) || errors.Is(err, unix.EDQUOT) }
+func noSpace(err error) bool { return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) }
 
 // noSpaceError is insufficient_storage for this space; on a machine it names machineSpaceMaxPercent,
 // so the runner pauses the session with space_too_large (B1-21) instead of waiting for the stall timer.
@@ -1474,6 +1694,9 @@ func (e *engine) finishJobs(ctx context.Context, jobs []*dlJob) error {
 		case j.err == nil:
 			e.recordEntry(p, j.it.entry, j.st, j.name)
 			e.afterApply(ctx, j.it)
+			if j.small {
+				e.warnName(p, "symlink_unsupported")
+			}
 			if j.rules != nil {
 				e.putBack(j)
 			}
@@ -1523,6 +1746,9 @@ func (e *engine) fetchMissing(out *scanOut) {
 		if d := e.downRules.decide(p, false); d.excluded && !e.rules.overrideEntry(d, r.NSO) {
 			continue
 		}
+		if _, rule := e.fs.refuses(p); rule != "" {
+			continue // a Windows PC never writes that name, and warned of the folder perhaps (refuseName)
+		}
 		if _, queued := e.refetch[p]; !queued {
 			e.refetch[p] = false
 		}
@@ -1545,18 +1771,25 @@ func (e *engine) tryAgain(it applyItem, err error) {
 		rule = "blob_missing" // the router has no such chunk (404), also in a batch read
 	case lock != "":
 		rule = "git_locked"
+	case errors.Is(err, errInUse):
+		rule = "in_use"
 	}
 	e.warn(contract.WarnUnsafePath, p, skipMessages[rule]+lock, map[string]any{"path": p, "rule": rule})
 }
 
 // keepOwnRule notes a laptop's own copy of a rule file before another principal's version it
 // replaces it; uploads keep using it until `lunafold review` accepts the change (state.md §10.1).
-// The caller saves it before that version is written.
-func (e *engine) keepOwnRule(it applyItem) {
+// The caller saves it before that version is written. It is false when that file cannot be read now
+// (localFS.unread): the other version waits, since a copy that says "no rules" would govern uploads
+// until the review.
+func (e *engine) keepOwnRule(it applyItem) bool {
 	p := it.path
+	data, err := e.fs.readFile(e.localPath(p), maxRuleBytes)
+	if e.fs.unread(err) {
+		return false
+	}
 	own, ok := e.ownCopy(p)
 	if !ok {
-		data, err := e.fs.readFile(e.localPath(p), maxRuleBytes)
 		if l := e.ruleLooks[p]; len(data) == 0 { // a program is saving it, or it is a conflict copy by now
 			if data = l.now; len(data) == 0 && e.recs[p] != nil {
 				data = l.was
@@ -1572,6 +1805,7 @@ func (e *engine) keepOwnRule(it applyItem) {
 		e.meta.OwnRules = map[string]ownRule{}
 	}
 	e.meta.OwnRules[p], e.metaDirty = own, true
+	return true
 }
 
 // dropOwnRule ends the review of rule file p: what the disk holds is the laptop's own now.

@@ -12,11 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 	"unicode"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -580,7 +577,7 @@ func (f *finder) refusal(p string, found bool) contract.FolderRefusal {
 		return contract.RefusedWhole
 	case f.o.Disk(p):
 		return contract.RefusedDisk
-	case unix.Access(p, unix.R_OK|unix.W_OK|unix.X_OK) != nil, found && info.Sys().(*syscall.Stat_t).Uid != f.uid:
+	case !usable(p), found && !ownedBy(info, f.uid):
 		return contract.RefusedNotYours
 	}
 	return ""
@@ -667,5 +664,3 @@ func (f *finder) below(p string) bool { return p != f.home && within(p, f.home) 
 func within(p, dir string) bool {
 	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
 }
-
-func disk(info fs.FileInfo) uint64 { return uint64(info.Sys().(*syscall.Stat_t).Dev) }

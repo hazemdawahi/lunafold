@@ -163,24 +163,25 @@ func TestSyncLargeFiles(t *testing.T) {
 func TestSyncInvalidLocalNames(t *testing.T) {
 	c := newCluster(t)
 	a := c.device("Alpha", contract.DeviceLaptop)
-	a.write(`back\slash.txt`, "x")
+	bad, rule := badName()
+	a.write(bad, "x")
 	a.write("ok.txt", "ok")
 	a.flush()
-	c.noEntry(`back\slash.txt`)
+	c.noEntry(bad)
 	if got := c.remoteContent("ok.txt"); got != "ok" {
 		t.Fatalf("ok.txt %q", got)
 	}
 	w := a.warnings(contract.WarnInvalidName)
-	if len(w) != 1 || w[0].Details["path"] != `back\slash.txt` || w[0].Details["rule"] != "backslash" {
+	if len(w) != 1 || w[0].Details["path"] != bad || w[0].Details["rule"] != rule {
 		t.Fatalf("warnings %+v", a.report().Warnings)
 	}
 	for _, p := range a.st.committedPaths() {
-		if strings.Contains(p, `\`) {
+		if strings.Contains(p, `\`) || p == bad {
 			t.Fatalf("an invalid name was sent: %q", p)
 		}
 	}
 	// Renamed to a valid name, it syncs and the warning goes away.
-	if err := os.Rename(a.abs(`back\slash.txt`), a.abs("slash.txt")); err != nil {
+	if err := os.Rename(a.abs(bad), a.abs("slash.txt")); err != nil {
 		t.Fatal(err)
 	}
 	a.flush()

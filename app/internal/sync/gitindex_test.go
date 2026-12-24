@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -257,8 +258,12 @@ func TestGitIndexFolded(t *testing.T) {
 	}
 	defer tree.Close()
 	x := parseGitIndex(d.indexOf("p"), tree.Key)
-	_, err = os.Lstat(d.path("p/dATA/CAFE\u0301.BIN"))
-	if got, want := x.tracks(tree.Key("dATA/CAFE\u0301.BIN")), err == nil; got != want {
+	other := "dATA/CAFE\u0301.BIN"
+	if runtime.GOOS == "windows" {
+		other = "dATA/CAF\u00c9.BIN" // NTFS keeps the two forms of a letter apart
+	}
+	_, err = os.Lstat(d.path("p/" + other))
+	if got, want := x.tracks(tree.Key(other)), err == nil; got != want {
 		t.Errorf("tracked %v, the disk opens it %v", got, want)
 	}
 	if !x.tracks(tree.Key("Data/Cafe\u0301.bin")) {

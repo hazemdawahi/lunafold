@@ -150,9 +150,9 @@ type testHooks struct{ d *Daemon }
 
 func (t testHooks) Power(kind contract.PowerEventKind) error {
 	switch kind {
-	case contract.PowerWillSleep, contract.PowerWillShutdown, contract.PowerDidWake, contract.PowerDarkWake:
+	case contract.PowerWillSleep, contract.PowerWillShutdown, contract.PowerDidWake, contract.PowerDarkWake, contract.PowerDisplayOff:
 	default:
-		return contract.NewError(contract.CodeBadRequest, "event must be will_sleep, will_shutdown, did_wake or dark_wake")
+		return contract.NewError(contract.CodeBadRequest, "event must be will_sleep, will_shutdown, did_wake, dark_wake or display_off")
 	}
 	<-t.d.Hub.Dispatch(kind, t.d.sleepBudget())
 	return nil

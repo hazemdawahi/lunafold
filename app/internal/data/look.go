@@ -10,13 +10,12 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
-
-	bolt "go.etcd.io/bbolt"
-	"golang.org/x/sys/unix"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
+	bolt "go.etcd.io/bbolt"
 )
 
 // Look is what a look at a space found out.
@@ -753,7 +752,7 @@ func (v *view) manifest(ctx context.Context, s *found) (m contract.DataManifest,
 			read = append(read, stat{at, st})
 			f.Path = s.rel(at)
 			return &f
-		case errors.Is(err, fs.ErrPermission), errors.Is(err, unix.EIO):
+		case errors.Is(err, fs.ErrPermission), errors.Is(err, syscall.EIO):
 			v.look.Left[at] = "unreadable"
 		case s.kind == contract.DataPack && !contract.IsInputFolder(s.path) && ctx.Err() == nil && (err == nil || contract.IsCode(err, contract.CodeConflict)):
 			v.look.Waiting++ // it changed as it was read: one more that is not settled

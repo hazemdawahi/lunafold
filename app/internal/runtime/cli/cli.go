@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -208,7 +209,9 @@ func (e *Env) printJSON(v any) error {
 	return err
 }
 
-func (e *Env) paths() config.Paths { return config.PathsIn(e.Home + "/.lunafold") }
+func (e *Env) paths() config.Paths {
+	return config.PathsIn(filepath.FromSlash(e.Home + "/.lunafold"))
+}
 
 func (e *Env) client() *control.Client { return control.NewClient(e.paths().Socket) }
 
@@ -239,10 +242,12 @@ func (e *Env) api(ctx context.Context) (*routerapi.Client, contract.LaptopConfig
 	if err != nil {
 		return nil, cfg, err
 	}
-	if _, err := e.Secrets.Get(ctx, contract.KeychainDeviceToken); err != nil {
+	if _, err := e.Secrets.Get(ctx, contract.KeychainDeviceToken); errors.Is(err, secrets.ErrNoCredentials) {
+		return nil, cfg, err
+	} else if err != nil {
 		return nil, cfg, fmt.Errorf("%w in %s: run `lunafold keychain set device-token`", errNoToken, secrets.Where(e.Secrets))
 	}
-	ua := contract.UserAgent(e.Version, hostOS(), hostArch(), contract.DeviceLaptop)
+	ua := contract.UserAgent(e.Version, contract.HostOS(), hostArch(), contract.DeviceLaptop)
 	return &routerapi.Client{BaseURL: cfg.RouterURL, UserAgent: ua, HTTP: e.HTTPClient, Token: func(ctx context.Context) (string, error) {
 		return e.Secrets.Get(ctx, contract.KeychainDeviceToken)
 	}}, cfg, nil

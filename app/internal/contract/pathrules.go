@@ -103,15 +103,24 @@ func IsNeverSyncedFold(p string, f RuleFold) bool {
 func IsProtectedFold(p string, f RuleFold) bool { return matchFold(protected, protectedFolded, p, f) }
 
 // IsNeverSyncedHere is IsNeverSynced for a path on this computer's own disk that no space's syncer
-// checks (agent state, event redaction): on macOS, whose volumes fold names by default, it also
-// matches under FoldAPFS, so ".ENV" and "credentialſ.json" are ".env" and "credentials.json" there.
-// A path that neither folding nor the APFS key changes is matched once, and so is a path no pattern
-// matches once folded.
-func IsNeverSyncedHere(p string) bool {
-	if runtime.GOOS != "darwin" || neverSyncedLower && !foldChanges(p) {
+// checks (agent state, event redaction): on macOS and Windows, whose volumes fold names by default,
+// it also matches under FoldAPFS and FoldWide, so ".ENV" and "credentialſ.json" are ".env" and
+// "credentials.json" there. A path that neither folding nor the disk's key changes is matched once,
+// and so is a path no pattern matches once folded.
+func IsNeverSyncedHere(p string) bool { return isNeverSyncedOn(runtime.GOOS, p) }
+
+func isNeverSyncedOn(goos, p string) bool {
+	f := FoldNone
+	switch goos {
+	case "darwin":
+		f = FoldAPFS
+	case "windows":
+		f, p = FoldWide, openedByWindows(p)
+	}
+	if f == FoldNone || neverSyncedLower && !foldChanges(p, f) {
 		return neverSynced.match(p)
 	}
-	if NeedsDiskKey(p, FoldAPFS) && neverSyncedFolded.match(DiskKey(p, FoldAPFS)) {
+	if NeedsDiskKey(p, f) && neverSyncedFolded.match(DiskKey(p, f)) {
 		return true
 	}
 	m, seen := neverSyncedFolded.matchSeen(strings.ToLower(p))
@@ -120,6 +129,25 @@ func IsNeverSyncedHere(p string) bool {
 	}
 	// An exception fold(p) meets and p does not: ".env.EXAMPLE" stays never synced.
 	return neverSynced.match(p)
+}
+
+// openedByWindows is p with "/" and the names that Windows opens for those in it: a name loses the
+// dots and spaces at its end, and what follows a colon is a stream of the file, so "key.pem." and
+// "key.pem::$DATA" are "key.pem" (https://learn.microsoft.com/windows/win32/fileio/naming-a-file).
+func openedByWindows(p string) string {
+	if !strings.ContainsAny(p, `\:`) && !strings.Contains(p, "./") && !strings.Contains(p, " /") &&
+		!strings.HasSuffix(p, ".") && !strings.HasSuffix(p, " ") {
+		return p
+	}
+	segs := strings.Split(strings.ReplaceAll(p, `\`, "/"), "/")
+	for i, s := range segs {
+		s, _, _ = strings.Cut(s, ":")
+		if t := strings.TrimRight(s, ". "); t != "" {
+			s = t
+		}
+		segs[i] = s
+	}
+	return strings.Join(segs, "/")
 }
 
 // neverSyncedLower: the never-synced patterns and exceptions are their own fold and use no "?",
@@ -134,15 +162,16 @@ var neverSyncedLower = func() bool {
 	return true
 }()
 
-// foldChanges reports whether fold(p) or APFSKey(p) can differ from p; it does not allocate.
-func foldChanges(p string) bool {
+// foldChanges reports whether fold(p) or DiskKey(p, f) can differ from p, for the f of a disk; it does
+// not allocate.
+func foldChanges(p string, f RuleFold) bool {
 	for _, r := range p {
 		switch {
 		case r < utf8.RuneSelf:
 			if 'A' <= r && r <= 'Z' {
 				return true
 			}
-		case unicode.ToLower(r) != r || apfsASCII(r):
+		case unicode.ToLower(r) != r || apfsASCII(r) || f == FoldWide && wideOnly(r):
 			return true
 		}
 	}

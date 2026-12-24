@@ -454,7 +454,7 @@
         "spaces": { "type": "object", "propertyNames": { "$ref": "common.json#/$defs/SpaceId" }, "additionalProperties": { "$ref": "common.json#/$defs/AbsPath" } },
         "tmpRoot": { "$ref": "common.json#/$defs/AbsPath" },
         "claudeConfigDir": { "$ref": "common.json#/$defs/AbsPath" },
-        "uid": { "type": "integer", "minimum": 0 }
+        "uid": { "type": "integer", "minimum": 0, "description": "0 on Windows, which has none" }
       },
       "unevaluatedProperties": false
     },

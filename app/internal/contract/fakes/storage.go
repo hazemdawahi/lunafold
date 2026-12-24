@@ -255,17 +255,21 @@ func (s *Storage) PutBlobs(ctx context.Context, blobs []contract.BlobSource) err
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		// The HTTP client answers the same for a source that cannot be read as for one that changed.
+		mismatch := func(message string) error {
+			return contract.NewError(contract.CodeDigestMismatch, message).WithDetails(map[string]any{"sha256": b.SHA256})
+		}
 		r, err := b.Open()
 		if err != nil { // the file is gone since it was hashed, as when git packs an object
-			return contract.NewError(contract.CodeDigestMismatch, err.Error()).WithDetails(map[string]any{"sha256": b.SHA256})
+			return mismatch(err.Error())
 		}
 		data, err := io.ReadAll(r)
 		r.Close()
 		if err != nil {
-			return contract.NewError(contract.CodeInternal, err.Error())
+			return mismatch(err.Error())
 		}
 		if int64(len(data)) != b.Size || contract.SHA256Hex(data) != b.SHA256 {
-			return contract.NewError(contract.CodeDigestMismatch, b.SHA256).WithDetails(map[string]any{"sha256": b.SHA256})
+			return mismatch(b.SHA256)
 		}
 		s.mu.Lock()
 		s.blobs[b.SHA256] = data

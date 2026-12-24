@@ -33,12 +33,12 @@ func SpaceOf(spaces map[string]string, cwdAbs string) (spaceID, rel string, ok b
 		}
 		return cands[i].id < cands[j].id
 	})
+	const sep = string(filepath.Separator)
 	for _, c := range cands {
-		switch {
-		case cwd == c.root:
+		if cwd == c.root {
 			return c.id, "", true
-		case strings.HasPrefix(cwd, c.root+"/") || c.root == "/":
-			r := strings.TrimPrefix(strings.TrimPrefix(cwd, c.root), "/")
+		}
+		if r, in := strings.CutPrefix(cwd, strings.TrimSuffix(c.root, sep)+sep); in {
 			return c.id, norm.NFC.String(filepath.ToSlash(r)), true
 		}
 	}

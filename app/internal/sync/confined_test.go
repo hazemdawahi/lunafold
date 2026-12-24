@@ -13,10 +13,11 @@ func TestRemoveTemps(t *testing.T) {
 	root := t.TempDir()
 	at := func(p string) string { return filepath.Join(root, p) }
 	err := errors.Join(os.MkdirAll(at("shop/"+tmpPrefix+"dir"), 0o755), os.WriteFile(at("shop/.env"), nil, 0o600), os.WriteFile(at("other"), nil, 0o600),
-		os.WriteFile(at("shop/"+tmpPrefix+"file"), nil, 0o600), os.Symlink("../other", at("shop/"+tmpPrefix+"link")), os.WriteFile(at(tmpPrefix+"above"), nil, 0o600))
+		os.WriteFile(at("shop/"+tmpPrefix+"file"), nil, 0o600), os.WriteFile(at(tmpPrefix+"above"), nil, 0o600))
 	if err != nil {
 		t.Fatal(err)
 	}
+	makeSymlink(t, "../other", at("shop/"+tmpPrefix+"link"))
 	d, err := OpenConfinedDir(root, true, nil)
 	if err != nil {
 		t.Fatal(err)

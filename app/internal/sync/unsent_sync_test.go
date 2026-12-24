@@ -5,9 +5,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -82,6 +81,7 @@ func TestUnsentNamesWhatStaysHere(t *testing.T) {
 }
 
 func TestUnsentNamesWhatNeverGoesUp(t *testing.T) {
+	onlyOnAServer(t)
 	c := newCluster(t)
 	a := c.device("Box", contract.DeviceMachine)
 	a.write("notes.md", "1")
@@ -150,8 +150,8 @@ func TestUnsentKeepsAFileThatMoves(t *testing.T) {
 		out.items[p] = &localItem{path: p, st: localStat{Kind: kindFile, Size: 7}, unstable: err != nil, unread: err}
 	}
 	item("moved.bin", errFileChanged)
-	item("gone.tmp", &os.PathError{Op: "open", Err: unix.ENOENT})
-	item("disk.bin", &os.PathError{Op: "read", Err: unix.EIO})
+	item("gone.tmp", &os.PathError{Op: "open", Err: syscall.ENOENT})
+	item("disk.bin", &os.PathError{Op: "read", Err: syscall.EIO})
 	item("torn/x", nil)
 	out.torn = []string{"torn"}
 	e.noteUnsent(out, nil)

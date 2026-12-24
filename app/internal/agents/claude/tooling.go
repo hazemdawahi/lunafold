@@ -12,10 +12,10 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/proc"
 )
 
 // Tool setup (agents.md §5, SHOULD): the laptop records its npm globals in tooling/manifest.json;
@@ -152,18 +152,11 @@ var toolListTimeout = contract.ToolListTimeoutMs * time.Millisecond
 func (a *Adapter) toolOutput(ctx context.Context, name string, args ...string) (string, error) {
 	tctx, cancel := context.WithTimeout(ctx, toolListTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(tctx, name, args...)
-	cmd.Env = a.opts.Environ()
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = machineSetupKillGrace
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	err := cmd.Run()
+	out, err := proc.Output(tctx, machineSetupKillGrace, a.opts.Environ(), name, args...)
 	if tctx.Err() != nil && ctx.Err() == nil {
 		err = fmt.Errorf("no answer within %v", toolListTimeout)
 	}
-	return out.String(), err
+	return string(out), err
 }
 
 // SetupTools runs the machine's tool setup after a config sync: missing npm globals from the
@@ -299,8 +292,7 @@ func (a *Adapter) runMachineSetup(ctx context.Context) *contract.Warning {
 	a.asAgentUser(cmd)
 	// On the limit or the runner's stop the whole group gets SIGTERM, not only the shell SIGKILL, and
 	// what is left of it SIGKILL after the grace (the shell itself through WaitDelay).
-	cmd.SysProcAttr.Setpgid = true
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	ownGroup(cmd)
 	cmd.WaitDelay = machineSetupKillGrace
 	err = cmd.Run()
 	if rctx.Err() != nil && cmd.Process != nil {
@@ -312,30 +304,6 @@ func (a *Adapter) runMachineSetup(ctx context.Context) *contract.Warning {
 	return nil
 }
 
-// killGroup waits up to grace for the process group pgid, sent SIGTERM, to end, then SIGKILLs what
-// is left. Its ID cannot be reused while the group has a member.
-func killGroup(pgid int, grace time.Duration) {
-	if !groupEnds(pgid, grace) {
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
-		groupEnds(pgid, grace)
-	}
-}
-
-// groupEnds waits up to max for the process group pgid, whose first process has been waited for, to
-// end. In a server's container this process is the first one of the system, so what a group leaves
-// behind is its child and counts until it is waited for.
-func groupEnds(pgid int, max time.Duration) bool {
-	for deadline := time.Now().Add(max); ; time.Sleep(20 * time.Millisecond) {
-		_, _ = syscall.Wait4(-pgid, nil, syscall.WNOHANG, nil)
-		if syscall.Kill(-pgid, 0) != nil {
-			return true
-		}
-		if !time.Now().Before(deadline) {
-			return false
-		}
-	}
-}
-
 // endsMidLine reports whether f is not empty and does not end with a newline.
 func endsMidLine(f *os.File) bool {
 	st, err := f.Stat()
@@ -345,14 +313,6 @@ func endsMidLine(f *os.File) bool {
 	b := make([]byte, 1)
 	_, err = f.ReadAt(b, st.Size()-1)
 	return err == nil && b[0] != '\n'
-}
-
-// asAgentUser runs cmd as the agent user (luna) when the runner is root; cmd.SysProcAttr is set.
-func (a *Adapter) asAgentUser(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{}
-	if os.Getuid() == 0 {
-		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: uint32(a.opts.AgentUID), Gid: uint32(a.opts.AgentGID)}
-	}
 }
 
 func lastLine(out []byte, err error) string {

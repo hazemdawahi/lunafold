@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
-	"syscall"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -24,7 +23,7 @@ const stopWait = time.Duration(contract.SleepFlushBudgetMs)*time.Millisecond + 1
 // exitDaemonRunning is the status of `lunafold daemon` when another daemon runs (D-187): the
 // systemd unit names it in RestartPreventExitStatus=, and `lunafold daemon start` reads it as
 // "already running" (config.md §7).
-const exitDaemonRunning = 3
+const exitDaemonRunning = daemon.ExitAlreadyRunning
 
 // daemonStartWait bounds how long `lunafold daemon start` waits for the control socket.
 const daemonStartWait = 10 * time.Second
@@ -38,12 +37,20 @@ func runDaemon(ctx context.Context, e *Env, args []string) error {
 		return stopDaemon(ctx, e)
 	case len(args) == 1 && args[0] == "start", len(args) == 2 && args[0] == "start" && args[1] == "--quiet":
 		return startDaemon(ctx, e, len(args) == 2)
+	case len(args) == 1 && args[0] == "--supervise" && contract.HostOS() == contract.OSWindows:
+		// lunafoldw.exe runs this (D-427); what it starts is lunafold.exe beside it, which can print.
+		return e.daemonStatus(daemon.Supervise(ctx, daemon.SuperviseOptions{Paths: e.paths(), Env: e.Environ, Tray: hasTray,
+			Program: filepath.Join(filepath.Dir(e.Executable), "lunafold.exe")}))
 	case len(args) != 0:
 		return usageError{"unexpected arguments"}
 	}
-	err := daemon.Run(ctx, daemon.Options{Paths: e.paths(), Home: e.Home, UID: os.Getuid(), Version: e.Version, Components: e.Components,
+	return e.daemonStatus(daemon.Run(ctx, daemon.Options{Paths: e.paths(), Home: e.Home, UID: os.Getuid(), Version: e.Version, Components: e.Components,
 		Secrets: e.Secrets, HTTPClient: e.HTTPClient, StartPower: e.StartPower, TestHooks: e.getenv(control.TestHooksEnv) == "1",
-		Review: e.Review, Env: e.Environ, Doctor: daemon.DoctorProbes{Command: e.Command}})
+		Review: e.Review, Env: e.Environ, Doctor: daemon.DoctorProbes{Command: e.Command}}))
+}
+
+// daemonStatus gives a daemon (or supervisor) that found another one running its own exit status.
+func (e *Env) daemonStatus(err error) error {
 	if contract.IsCode(err, contract.CodeAlreadyExists) {
 		fmt.Fprintf(e.Stderr, "lunafold: %s\n", message(err))
 		return exitStatus(exitDaemonRunning)
@@ -138,7 +145,7 @@ func (e *Env) spawnDaemon(exited chan<- int) error {
 	defer out.Close()
 	cmd := exec.Command(e.Executable, "daemon")
 	cmd.Stdout, cmd.Stderr, cmd.Dir, cmd.Env = out, out, e.Home, e.Environ
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.SysProcAttr = detached()
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -181,6 +188,9 @@ func stopDaemon(ctx context.Context, e *Env) error {
 }
 
 func runRunner(ctx context.Context, e *Env, args []string) error {
+	if runtime.GOOS == "windows" {
+		return errors.New("a server runs Linux: lunafold runner does not run on Windows")
+	}
 	if len(args) == 1 && args[0] == "data-pipe" {
 		return runDataPipe(ctx, e)
 	}
@@ -232,13 +242,6 @@ func runRunner(ctx context.Context, e *Env, args []string) error {
 	_ = os.Unsetenv(runner.EnvMachineToken)
 	_ = os.Unsetenv(runner.EnvEnrollCode)
 	return runner.Run(ctx, runner.Options{Env: env, Version: e.Version, Components: e.Components, HTTPClient: e.HTTPClient})
-}
-
-func hostOS() contract.OS {
-	if runtime.GOOS == "darwin" {
-		return contract.OSDarwin
-	}
-	return contract.OSLinux
 }
 
 func hostArch() contract.Arch {

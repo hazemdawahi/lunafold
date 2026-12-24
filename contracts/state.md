@@ -387,7 +387,8 @@ other file.
 - A round that looks at a few paths only keeps what waits elsewhere.
 - While a file waits, the space's status is not `idle`, and a release names it (`Syncer.UnsentPaths`, handoff.md §2.1).
   So it does with a file that grew over `maxFileBytes`, and with the files of a folder whose lease is lost (§8.2). A
-  file that this user may not read waits for nothing and has no name.
+  file that this user may not read waits for nothing and has no name. On Windows it waits and is named like one that a
+  program keeps from being read, and with either goes what waits for it (§8.1).
 - **The second flush of a release** (`Syncer.FlushRest`) looks only at what the watcher named, at what waits, and at what
   went up since the folder opened, or in the last `busyFileSyncMs` when that was more than `commitMaxChanges` files:
   macOS names a file that a program holds open only when it closes it. It looks at the whole folder when the watcher
@@ -491,6 +492,16 @@ key (§10.1), as on the widest of the root's disk and those volumes (D-125). mac
 loop: one that has not answered within 50 ms (a network volume whose server is gone) counts as folding until it
 does, and one in a folder the rules of both directions ignore is not asked.
 
+When another device changes the case of a folder's name alone, the folder on a disk that folds names gets the new name
+too, also when its old name could not be deleted here: what never syncs is still in it. While a program keeps it from
+being renamed, the change waits (D-435).
+
+On Windows the space's folder always counts as one that folds names, with the wide key: Windows tells names apart by
+case folder by folder, where an administrator asked for it, and neither the volume's flag nor a look at one folder says
+whether those below it do. Agent state and event redaction match the never-synced list folded as on macOS, and under the
+names Windows opens: without the dots and spaces at a name's end and without a stream (`key.pem.` and `key.pem::$DATA`
+are `key.pem`). A space first linked on Windows has `caseInsensitive: true` (D-423).
+
 ### 5.4 Parents and safe materialization (SEC-9)
 
 - Every ancestor of a committed path must be a `dir` entry (or absent with `autoParents`): an ancestor that is a file or
@@ -502,13 +513,15 @@ does, and one in a folder the rules of both directions ignore is not asked.
   below) and only when it is a regular file with no other hard link (else it is replaced as above, with warning
   `unsafe_path`). Every parent component is
   opened without following symlinks (Linux `openat2` with `RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS`; macOS per-component
-  `openat(…, O_NOFOLLOW|O_DIRECTORY)` from an open handle of the space root); deletes and renames use `unlinkat` and
-  `renameat` on those handles. A local parent that is a symlink, or a path that would leave the space root → the change
-  is skipped and the device reports warning `unsafe_path {path}`.
+  `openat(…, O_NOFOLLOW|O_DIRECTORY)` from an open handle of the space root; Windows `NtCreateFile` with
+  `OBJ_DONT_REPARSE` from the same, D-421); deletes and renames use `unlinkat` and `renameat` on those handles (on
+  Windows by a handle opened the same way). A local parent that is a symlink (on Windows any reparse point), or a path
+  that would leave the space root → the change is skipped and the device reports warning `unsafe_path {path}`.
 - What a device changed on its disk is on disk before the device saves that it changed it (D-323). The temp file is
   forced to disk before its rename. A rename, a removal and a new folder are on disk only once their folder is, so
   before a device saves its records (the file sync's database, the agent state sync's state file) it forces every
-  folder it changed since the last save to disk (`fsync` of the directory, once per folder and save). A power cut then
+  folder it changed since the last save to disk (`fsync` of the directory, once per folder and save; on Windows
+  `FlushFileBuffers`, D-421). A power cut then
   cannot leave a record that says "this remote change is applied here" beside a folder that does not show it: the next
   scan would take the old file for a local change, a missing file for a local delete, or a file whose removal was lost
   for a new one, and commit it with a fresh base on every device. A folder the disk cannot flush does not stop the save.
@@ -517,6 +530,7 @@ does, and one in a folder the rules of both directions ignore is not asked.
   (§10.2).
 - Symlink entries are materialized as symlinks (also with an absolute target or one that climbs above the space root, as
   git does), but such targets are flagged on the web page and never followed by the syncer, the zip export or previews.
+  A Windows PC whose user may not make links gets git's stand-in (§8.1, D-425).
 - Zip downloads omit symlinks unless `symlinks=1`, which includes only relative targets that stay inside the zipped
   folder (files-api.md §9.2).
 
@@ -703,9 +717,10 @@ ends in the middle of a checkpoint (out of memory) tries again an hour later, no
 ### 8.1 Applying remote changes on a device (CR-12)
 
 Before replacing or deleting a local path, the device compares the file with its last-synced record (size, `mtimeMs`,
-inode). On a mismatch it first commits the local content as a conflict copy, then applies the remote change. It writes a
-temp file and renames it (§5.4), re-checking the record immediately before the rename. A remote delete of a locally
-changed file keeps the file and commits it again with base `{absent: true}` (the delete stays in history).
+inode; on Windows also what it holds, since a write through a memory mapping moves no time there, D-421). On a mismatch
+it first commits the local content as a conflict copy, then applies the remote change. It writes a temp file and renames
+it (§5.4), re-checking the record immediately before the rename. A remote delete of a locally changed file keeps the
+file and commits it again with base `{absent: true}` (the delete stays in history).
 A device makes no conflict copy of a local entry that its disk holds under a name the space tells apart from the path
 (a fold alias: `notes.txt` for `noteſ.txt` on APFS, `.docker` for `.DOCKER` in a case-sensitive space; rule
 `name_collision`), nor of one that stays on the device: never synced, ignored (§10.1), a Claude settings file that §10.3
@@ -762,6 +777,52 @@ A remote change whose write fails never makes a device ask the router for the sa
 - **Nothing forgotten.** A retry of waiting changes that ends early (the router away, a caller that gave up) keeps
   every change it did not get to; AppliedSeq never passes one of them.
 
+What a scan finds and cannot sync is no delete, on any system (D-422). An entry that is no file, folder or symlink, and
+one that the system would fetch from elsewhere when it is read, count like an ignored path (§10.1): the record keeps the
+remote version and forgets the local file, nothing is deleted, no remote change is written over the entry, and the
+device reports `unsafe_path {path, rule: not_syncable}`. An entry the space has nothing for is reported only when it
+stands for files elsewhere (Windows: a junction, a mounted volume, a sync program's placeholder, a symlink to a drive or
+a server). Rescans ask the router for nothing while the entry stands; once it is gone, or a file, folder or symlink
+again, the next full rescan fetches what the space has there and below. A symlink whose target cannot be read is no
+delete either; it stays as it is, without a warning. An entry that is listed and that the device then cannot look at
+counts like an ignored path when it has no record. When it has one, macOS and Linux end the scan (D-712), and on Windows
+it waits, as below.
+
+On Windows, besides:
+
+- **A name Windows refuses** is not written, nor downloaded again before its remote version changes: rules
+  `windows_char`, `windows_reserved` and `windows_trailing` (D-423). AppliedSeq moves past it, and that it is missing on
+  the disk is no delete. A folder of such a name is reported once, for all it holds. What another program made on the PC
+  under such a name is reported the same way and not uploaded.
+- **A name that opens another entry** is not written either, also when the two have the same content: the 8.3 short name
+  of an entry (rule `windows_short_name`), or a name that the disk folds onto another one (`name_collision`). Full
+  rescans try it again. A new file never takes the place of one that came there since the device looked (D-423).
+- **A file that another program holds** is tried again as after any other failure above, then reported with rule
+  `in_use`, never `no_permission`. A remote delete of it waits as one without permission does, and so does that of a
+  folder while a program has it as its current one or a delete inside it waits. What another device puts in the place of
+  an entry that waits for its delete, or beside it under the same name in other letters, waits for that delete (D-424).
+- **A file that cannot be read** is not an empty one, and not gone (D-424). A changed one is looked at again after
+  `gitLockRetryMs`, doubled up to `fullRescanIntervalS`, and `pendingPaths` names it (handoff.md §2.1). When another
+  device's version arrives for it, both versions are kept once it is free. The delete of the old name of such a file
+  waits until its new one can be read, and with it that of the folders above; and while an object of a repository cannot
+  be read, that repository's branches, index and deletes wait. A folder that cannot be listed, or that is listed and
+  cannot be looked at, waits with all that is in it, and is reported with rule `not_syncable` after five looks.
+- **An ignore file that cannot be read** (§10.1) says what it said when it was read last while its size, time and ID are
+  the same; else its folder is left out of the scan, with nothing taken for a delete, until it can be read. Another
+  writer's change to it, or to a ref that loses to the git authority (§12.3), waits until this device could keep its own
+  version, and a file that is checked for secrets (§10.3) until it could be.
+- **The executable bit** is never read from the disk. An upload keeps the record's `exec`. A file in a git work tree
+  that is new, or that this device changed or wrote last, also gets the bit and the type (file or symlink) that the
+  repository's index lists, once the index lists it; any other new file has `exec: false` (D-425). While that index
+  cannot be read, a new or changed file of the work tree waits.
+- **A symlink** where the user may not make one is written as git does it, a small file that holds the target, with rule
+  `symlink_unsupported`. The record stays a symlink and the small file is never uploaded: with other content it becomes
+  a conflict copy, unless the repository's index lists a file there now. A link's target is read with `/` for `\`; one
+  with a drive letter or a leading `\\` counts as `not_syncable`, and a remote link with such a target is not written
+  (`symlink_unsupported`, D-425).
+- **A folder that goes away while a scan walks it**, or that lists nothing, not even itself, ends the scan: nothing is
+  taken for a delete (D-421).
+
 ### 8.2 Edits after an involuntary lease loss (CR-7, D-407, D-450)
 
 Space files are not epoch-fenced. When a device loses a session lease involuntarily (expiry, self-fence, superseded)
@@ -796,7 +857,9 @@ again who had the session. One that was killed while it undid the run knows the 
 it copies none of them again, and puts back what they are copies of. One without `until` ends at the start of the new
 process, since the agent ended with the old one. One that names no session, as an older program kept it, counts as step
 4. Voluntary releases (handoff.md §2.1) commit normally before the release. A device fences every overdue lease before
-it commits space changes (modes.md §5.5).
+it commits space changes (modes.md §5.5). On Windows, what the run wrote into a file that another program holds, or that
+cannot be read, waits for the end of step 4 with that file alone, with the whole folder when it is an ignore file, and
+`pendingPaths` names it (D-424).
 
 **Folders that moved** (§4.1). In step 4, what the lost run did to folders is undone like its deletes, since the other
 device worked at the old place. A folder that it renamed or moved is back there and keeps its project. What lies at the
@@ -980,12 +1043,14 @@ the other principal's version.
 **While a rule file changes, uploads follow both versions** (D-590): the new one, and the one that last stood still. A
 program that saves the file leaves it empty or cut off for a moment, or gone until the new one is renamed into its
 place, and nobody can tell that from an edit. A path that either version excludes stays, unless it is synced already.
-The new version counts alone once a look after `fileSyncDebounceMs` finds it unchanged; one that is empty or gone,
-after `gitLockMaxWaitMs`; and at once with `lunafold sync rescan`. The first look after a start takes each file as it
-is. The rule files of a folder that moved (§4.1) go on from what they said at its old place. A rule file that cannot be
-read counts as it was last read; when it never was, or when its version of the space waits to be written here, nothing
-new in its folder is uploaded. The rule files are read again right before a batch's blobs go up and before its commit,
-so a rule saved during a long upload holds for everything not sent yet.
+The new version counts alone once a look after `fileSyncDebounceMs` finds it unchanged; one that is empty or gone, after
+`gitLockMaxWaitMs`; and at once with `lunafold sync rescan`. The first look after a start takes each file as it is. The
+rule files of a folder that moved (§4.1) go on from what they said at its old place. A rule file that cannot be read
+counts as it was last read; when it never was, or when its version of the space waits to be written here, nothing new in
+its folder is uploaded. On Windows, where a program can keep it from being read while it changes it, its last reading
+counts only while its size, time and ID are the same; else its folder waits (§8.1). The rule files are read again right
+before a batch's blobs go up and before its commit, so a rule saved during a long upload holds for everything not sent
+yet.
 
 Rule files are read as git reads them: without a byte order mark and with classes of characters such as `[[:alpha:]]`
 (gitignore(5)). A `.gitignore` or `.lunafoldignore` that is a symlink is not read; a symlink on the way to
@@ -1384,7 +1449,10 @@ without files beside its transcript:
   D-141: one modified more than 2 s before that time is ignored, the 2 s allowing for file systems that round
   modification times down); exactly one `<sid>.jsonl` may exist under `<cfg>/projects/` (another copy is moved to
   `~/.lunafold/state/displaced/<sid>-<UTC YYYYMMDDTHHMMSSZ>-<project dir>.jsonl`). Lazy files of a session this device
-  holds that arrive after its handoff are not materialized (the holder's copy wins).
+  holds that arrive after its handoff are not materialized (the holder's copy wins). A session that is here and that the
+  device could not list in this pass, since its transcript cannot be read now, is not materialized: what it holds may be
+  stored nowhere (D-424). For the same reason a local `.jsonl` of a session (a subagent's) that starts with the stored
+  one and is longer stays as it is.
 - On a machine, a local transcript whose session began in a cwd (its first recorded one) that lies in none of the
   spaces' current folders was laid out for a folder the machine has left (its space folder moved, D-337): it is not
   the session's local copy. Before this device takes the lease of a stored session, the stored transcript is

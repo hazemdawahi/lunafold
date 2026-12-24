@@ -17,6 +17,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/keeper"
+	"github.com/hazemdawahi/lunafold/app/internal/proc"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/cli"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/power"
@@ -64,7 +65,7 @@ func readSecret(prompt string) (string, error) {
 }
 
 func runCommand(ctx context.Context, name string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, name, args...).Output()
+	out, err := proc.Command(ctx, name, args...).Output()
 	return string(out), err
 }
 

@@ -2,10 +2,12 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	gosync "sync"
@@ -52,7 +54,7 @@ func (c *cluster) mustEntry(p string) contract.Entry {
 	c.t.Helper()
 	e, ok := c.entry(p)
 	if !ok {
-		c.t.Fatalf("no remote entry %q", p)
+		c.t.Fatalf("no remote entry %q, but %q", p, c.remotePaths(parentOf(p)))
 	}
 	return e
 }
@@ -347,7 +349,12 @@ type deviceConfig struct {
 	clock         contract.Clock       // SyncDeps.Clock (nil: the system clock)
 	batch         bool                 // the storage offers batch-get (fakes.BatchStorage)
 	rules         contract.RuleFiles   // SyncDeps.Rules (allowLists; nil: a version that knows none)
+	windows       bool                 // Options.windows
+	root          string               // the space's folder ("": one of the test's)
 }
+
+// onWindowsDisk gives the device the rules of a Windows PC's disk (D-423, D-425).
+func onWindowsDisk() deviceOption { return func(c *deviceConfig) { c.windows = true } }
 
 // withBatch gives the device a storage with the batch read; without it a device keeps one GetBlob
 // per file, as the plain fake does.
@@ -408,6 +415,29 @@ func withCaseSensitiveSpace() deviceOption { return func(c *deviceConfig) { c.ca
 
 type deviceOption func(*deviceConfig)
 
+// needWatcher skips a test where the file watcher is not written yet (watch_other.go).
+func needWatcher(t testing.TB) {
+	if runtime.GOOS == "windows" {
+		t.Skip("there is no file watcher for Windows yet")
+	}
+}
+
+// onlyOnAServer skips a test of what protects a server's root user: a server is never a Windows PC.
+func onlyOnAServer(t testing.TB) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a server is never a Windows PC")
+	}
+}
+
+// badName is a name that this system's disk takes and that no space can hold, and the rule it breaks:
+// Windows takes a backslash for a folder and what is in it.
+func badName() (name, rule string) {
+	if runtime.GOOS == "windows" {
+		return strings.Repeat("字", 100) + ".txt", "segmentMaxBytes"
+	}
+	return `back\slash.txt`, "backslash"
+}
+
 func withWatcher(debounce time.Duration) deviceOption {
 	return func(c *deviceConfig) { c.watcher, c.debounce = true, debounce }
 }
@@ -417,6 +447,8 @@ func withRescan(d time.Duration) deviceOption { return func(c *deviceConfig) { c
 func withOverrides(globs ...string) deviceOption {
 	return func(c *deviceConfig) { c.overrides = globs }
 }
+
+func withRoot(dir string) deviceOption { return func(c *deviceConfig) { c.root = dir } }
 
 func withFiles(files map[string]string) deviceOption {
 	return func(c *deviceConfig) { c.files = files }
@@ -458,13 +490,18 @@ func (c *cluster) device(name string, kind contract.DeviceKind, opts ...deviceOp
 	for _, o := range opts {
 		o(&cfg)
 	}
+	if cfg.watcher {
+		needWatcher(c.t)
+	}
 	id := "dev_" + strings.ToLower(name)
 	c.mu.Lock()
 	c.kinds[id] = kind
 	c.mu.Unlock()
 	d := &device{t: c.t, c: c, id: id, name: name, kind: kind, cfg: cfg, stateDir: c.t.TempDir()}
-	d.root = filepath.Join(c.t.TempDir(), name)
-	if err := os.Mkdir(d.root, 0o755); err != nil {
+	if d.root = cfg.root; d.root == "" {
+		d.root = filepath.Join(c.t.TempDir(), name)
+	}
+	if err := os.MkdirAll(d.root, 0o755); err != nil {
 		c.t.Fatal(err)
 	}
 	for p, content := range cfg.files {
@@ -516,7 +553,7 @@ func (d *device) begin() {
 			}
 			return []contract.LocalSpace{d.localSpace()}
 		}}
-	opts := Options{FileSyncDebounce: d.cfg.debounce, FullRescanInterval: d.cfg.rescan, NoWatcher: !d.cfg.watcher}
+	opts := Options{FileSyncDebounce: d.cfg.debounce, FullRescanInterval: d.cfg.rescan, NoWatcher: !d.cfg.watcher, windows: d.cfg.windows}
 	if os.Getenv("LUNAFOLD_SYNC_TEST_LOG") != "" {
 		opts.Logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug})).With("device", d.name)
 	}
@@ -545,6 +582,17 @@ func (d *device) stop() {
 func (d *device) restart() {
 	d.stop()
 	d.start()
+}
+
+// renameDir renames a folder as a person does. Windows refuses it while any program has a file in there open, a virus
+// protection too, for a moment after each write: a person tries again.
+func renameDir(from, to string) error {
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		err := os.Rename(from, to)
+		if runtime.GOOS != "windows" || !errors.Is(err, os.ErrPermission) || time.Now().After(end) {
+			return err
+		}
+	}
 }
 
 func testCtx(t testing.TB) context.Context {
@@ -599,9 +647,20 @@ func (d *device) mkdir(rel string) {
 
 func (d *device) symlink(rel, target string) {
 	d.t.Helper()
-	if err := os.Symlink(target, d.abs(rel)); err != nil {
-		d.t.Fatal(err)
+	makeSymlink(d.t, target, d.abs(rel))
+}
+
+// mustLink checks that the link rel leads to target, and reports whether it is one here: a Windows user who may make none
+// has git's small file in its place (D-425).
+func (d *device) mustLink(rel, target string) bool {
+	d.t.Helper()
+	if got, err := os.Readlink(d.abs(rel)); err != nil && runtime.GOOS == "windows" {
+		d.mustRead(rel, target)
+		return false
+	} else if err != nil || got != target {
+		d.t.Fatalf("%s: the link %s leads to %q: %v", d.name, rel, got, err)
 	}
+	return true
 }
 
 func (d *device) remove(rel string) {
@@ -695,5 +754,86 @@ func eventually(t *testing.T, timeout time.Duration, what string, cond func() bo
 			t.Fatalf("timed out waiting for %s", what)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// editRecords changes what a device that is stopped recorded: its tree and its paths.
+func (d *device) editRecords(edit func(id *treeID, recs map[string]*record)) {
+	d.t.Helper()
+	st, err := openStore(d.stateDir)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	defer st.close()
+	recs, former, meta, err := st.load(testNS)
+	if err != nil || meta.Tree == nil {
+		d.t.Fatalf("no tree is recorded: %v", err)
+	}
+	edit(meta.Tree, recs)
+	if err := st.save(testNS, recs, former, &meta); err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+// changed is when the disk last changed what is at p.
+func changed(t testing.TB, p string) int64 {
+	t.Helper()
+	d, err := openDirPath(filepath.Dir(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeDir(d)
+	st, err := statAt(d, filepath.Base(p))
+	if err != nil || st.Kind == kindNone {
+		t.Fatalf("%s: %+v, %v", p, st, err)
+	}
+	return st.CtimeNs
+}
+
+// insideDrive stands for a drive that can be mounted at the folder p of the workspace of d: swap puts the other of the two folders in that
+// place, the drive or the one that it covers, and the engine hears from list which one is there.
+type insideDrive struct {
+	d     *device
+	p     string
+	there bool
+	next  func() // runs once, right after the engine heard it
+}
+
+func newInsideDrive(d *device, p string, there bool) *insideDrive {
+	d.t.Helper()
+	d.mkdir(p)
+	if err := os.Mkdir(d.root+"."+p, 0o755); err != nil {
+		d.t.Fatal(err)
+	}
+	v := &insideDrive{d: d, p: p, there: there}
+	v.now(func(e *engine) { e.volumes = v.list })
+	return v
+}
+
+// now runs fn between two rounds of the engine.
+func (v *insideDrive) now(fn func(e *engine)) {
+	v.d.t.Helper()
+	e := v.d.s.engine(testNS)
+	if err := e.call(testCtx(v.d.t), func(context.Context) error { fn(e); return nil }); err != nil {
+		v.d.t.Fatal(err)
+	}
+}
+
+func (v *insideDrive) list(string) (out []volume) {
+	if v.there {
+		out = []volume{{dir: v.p}}
+	}
+	if next := v.next; next != nil {
+		v.next = nil
+		next()
+	}
+	return out
+}
+
+func (v *insideDrive) swap() {
+	here, other := v.d.abs(v.p), v.d.root+"."+v.p
+	v.there = !v.there
+	if err := errors.Join(renameDir(here, other+".moving"), renameDir(other, here), renameDir(other+".moving", other)); err != nil {
+		v.d.t.Error(err)
 	}
 }

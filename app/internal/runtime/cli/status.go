@@ -223,6 +223,7 @@ func (e *Env) localDoctor(ctx context.Context) []contract.DoctorCheck {
 	in.ConfigErr = err
 	if err == nil {
 		in.SpaceFS = daemon.SpaceRefusals(cfg.Spaces)
+		in.SpaceWarn = daemon.SpaceWarnings(cfg.Spaces, nil)
 		in.Adapter, in.AdapterErr = e.adapter(cfg)
 		if api, _, aerr := e.api(ctx); aerr == nil {
 			pctx, cancel := context.WithTimeout(ctx, 10*time.Second)

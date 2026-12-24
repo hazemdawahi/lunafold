@@ -21,6 +21,7 @@ var setupSpaces = []string{setupSpace}
 
 func setupTokenizer(t *testing.T, home string) *agentstate.Tokenizer {
 	t.Helper()
+	noPathsOfWindows(t)
 	tok, err := agentstate.NewTokenizer(contract.PathProfile{Home: home, Spaces: map[string]string{setupSpace: home + "/dev/app"},
 		TmpRoot: "/tmp/claude-501", ClaudeConfigDir: home + "/.claude"})
 	if err != nil {
@@ -454,6 +455,7 @@ func TestSetupFilesThatClaudeMadeAgain(t *testing.T) {
 
 // The workspace is a link, and an older Claude knew a project by the link's path.
 func TestSetupLinkedWorkspace(t *testing.T) {
+	noPathsOfWindows(t)
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -732,12 +734,7 @@ func TestSetupFileStays(t *testing.T) {
 	dots := filepath.Join(e.home, "dotfiles")
 	link := func(name string) {
 		t.Helper()
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(e.cfg, name)), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(filepath.Join(dots, filepath.Base(name)), filepath.Join(e.cfg, name)); err != nil {
-			t.Fatal(err)
-		}
+		symlink(t, filepath.Join(dots, filepath.Base(name)), filepath.Join(e.cfg, name))
 	}
 	writeFile(t, filepath.Join(dots, "settings.json"), "{}")
 	writeFile(t, filepath.Join(dots, "skills", "pdf", "SKILL.md"), "x")
@@ -776,9 +773,7 @@ func TestSetupFileStays(t *testing.T) {
 	if got := e.a.SetupFileStays(setupClaudeJSON, global); got != nil {
 		t.Errorf("a missing ~/.claude.json: %+v", got)
 	}
-	if err := os.Symlink(filepath.Join(dots, "x.json"), global); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, filepath.Join(dots, "x.json"), global)
 	if got := e.a.SetupFileStays(setupClaudeJSON, global); got == nil || got.Line != ".claude.json"+linked+"file." {
 		t.Errorf("a linked ~/.claude.json: %+v", got)
 	}

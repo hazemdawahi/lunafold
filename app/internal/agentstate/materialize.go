@@ -3,7 +3,9 @@ package agentstate
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -217,7 +219,9 @@ func (s *Sync) fileCurrent(e contract.Entry, dp string) bool {
 	return err == nil && info.Size() == rec.LocalSize && info.ModTime().UnixNano() == rec.LocalMtime
 }
 
-// materializeFile writes one stored file or symlink at dp unless the local copy already has it.
+// materializeFile writes one stored file or symlink at dp unless the local copy already has it. A local
+// copy that goes on where the stored one ends stays as it is: what this device added is stored nowhere, as
+// when a program held the file while the session left (D-424).
 func (s *Sync) materializeFile(ctx context.Context, e contract.Entry, dp string) error {
 	if s.fileCurrent(e, dp) {
 		return nil
@@ -236,7 +240,12 @@ func (s *Sync) materializeFile(ctx context.Context, e contract.Entry, dp string)
 				return err
 			}
 		}
-		if cur, err := s.devReadFile(dp); err != nil || !bytes.Equal(cur, data) {
+		cur, err := s.devReadFile(dp)
+		if err == nil && len(cur) > len(data) && bytes.HasPrefix(cur, data) && strings.HasPrefix(e.Path, "sessions/") && strings.HasSuffix(e.Path, ".jsonl") {
+			s.st.Files[e.Path] = &fileRec{DevicePath: dp, Version: e.Version, ContentID: e.ContentID, LocalSize: int64(len(data))}
+			return nil
+		}
+		if err != nil || !bytes.Equal(cur, data) {
 			if err := s.devWrite(dp, data, e.Exec); err != nil {
 				return materializeErr(dp, err)
 			}
@@ -282,7 +291,9 @@ func (s *Sync) sessionNeedsMaterialize(sid string) bool {
 
 // materializeRecent materializes stored sessions active within sessionRecentDays that this device
 // does not hold, when no local process has them open. The copy of an unsaved one stays: what the
-// device wrote there last is in no conflict branch yet (a router without room takes none).
+// device wrote there last is in no conflict branch yet (a router without room takes none). So does one
+// that is here and not in unsaved, the sessions this pass listed: it could not be read then, as when
+// another program on a Windows PC held it (D-424).
 func (s *Sync) materializeRecent(ctx context.Context, unsaved map[string]bool) error {
 	if _, ok := s.adapter.(Placer); !ok {
 		return nil
@@ -301,6 +312,9 @@ func (s *Sync) materializeRecent(ctx context.Context, unsaved map[string]bool) e
 		if s.localAhead(sid) {
 			continue // the next pass takes these lines first
 		}
+		if _, listed := unsaved[sid]; !listed && s.transcriptHere(ctx, sid) {
+			continue
+		}
 		if open, _ := s.openLocally(sid); open {
 			pending++
 			continue
@@ -316,8 +330,21 @@ func (s *Sync) materializeRecent(ctx context.Context, unsaved map[string]bool) e
 	return nil
 }
 
-// localAhead: the local transcript has lines this device would take and has not mirrored yet. An open
-// compaction does not count (takeable): cut off by a move, it never ends.
+// transcriptHere reports whether this device has a transcript of sid, readable or not.
+func (s *Sync) transcriptHere(ctx context.Context, sid string) bool {
+	if s.localTranscript(ctx, sid) != "" {
+		return true
+	}
+	r := s.st.Sessions[sid]
+	if r == nil || r.Transcript.LocalPath == "" {
+		return false
+	}
+	_, err := s.devLstat(r.Transcript.LocalPath)
+	return err == nil
+}
+
+// localAhead: the local transcript has lines this device would take and has not mirrored yet, or it is there and cannot
+// be read, so that nobody can tell (D-424). An open compaction does not count (takeable): cut off by a move, it never ends.
 func (s *Sync) localAhead(sid string) bool {
 	r := s.st.Sessions[sid]
 	if r == nil || r.Transcript.LocalPath == "" {
@@ -333,11 +360,11 @@ func (s *Sync) localAhead(sid string) bool {
 	}
 	f, err := s.devOpen(t.LocalPath)
 	if err != nil {
-		return false
+		return !errors.Is(err, fs.ErrNotExist) && !unsafePath(err)
 	}
 	defer f.Close()
 	if h, err := tailHash(f, t.LocalSize); err != nil || h != t.LocalTailHash {
-		return err == nil
+		return true
 	}
 	rest, err := io.ReadAll(io.NewSectionReader(f, t.LocalSize, info.Size()-t.LocalSize))
 	lines, _ := takeable(rest)

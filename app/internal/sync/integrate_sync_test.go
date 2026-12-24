@@ -160,7 +160,8 @@ func TestWarningsAndGuardsOnTheSeam(t *testing.T) {
 			c := newCluster(t)
 			a := c.device("Alpha", contract.DeviceLaptop, withFiles(map[string]string{"keep.txt": "k", "gone.txt": "g"}))
 			a.flush()
-			a.write(`back\slash.txt`, "x")
+			bad, _ := badName()
+			a.write(bad, "x")
 			id := strings.ToLower(contract.NewID(contract.IDPrefixConfirmation, time.Now()))
 			holdDeletes(a, id, reason)
 			a.remove("gone.txt")
@@ -179,7 +180,7 @@ func TestWarningsAndGuardsOnTheSeam(t *testing.T) {
 					invalid = append(invalid, w)
 				}
 			}
-			if len(invalid) != 1 || invalid[0].Details["path"] != `back\slash.txt` || invalid[0].Details["spaceId"] != testNS {
+			if len(invalid) != 1 || invalid[0].Details["path"] != bad || invalid[0].Details["spaceId"] != testNS {
 				t.Fatalf("warnings %+v", seam.Warnings())
 			}
 		})
@@ -191,7 +192,7 @@ func TestRootMissingGuardOnTheSeam(t *testing.T) {
 	c := newCluster(t)
 	a := c.device("Alpha", contract.DeviceLaptop, withFiles(map[string]string{"a.txt": "a"}))
 	a.flush()
-	if err := os.Rename(a.root, a.root+".moved"); err != nil {
+	if err := renameDir(a.root, a.root+".moved"); err != nil {
 		t.Fatal(err)
 	}
 	_ = a.s.Rescan(testCtx(t), testNS)
@@ -236,6 +237,13 @@ func TestNewUsesOverrides(t *testing.T) {
 	if err := s.Rescan(testCtx(t), testNS); err != nil {
 		t.Fatal(err)
 	}
+	// Explicit options still win over the overrides (tests).
+	s2, err := NewWithOptions(contract.SyncDeps{Storage: st, Router: router, Role: contract.DeviceLaptop, StateDir: t.TempDir(),
+		Overrides: contract.Overrides{FileSyncDebounceMs: &debounceMs}}, Options{FileSyncDebounce: time.Second})
+	if err != nil || s2.opts.FileSyncDebounce != time.Second || s2.opts.UploadConcurrency != contract.UploadConcurrency {
+		t.Fatalf("explicit options %+v %v", s2.opts, err)
+	}
+	needWatcher(t)
 	time.Sleep(300 * time.Millisecond) // let the watcher start
 	written := time.Now()
 	if err := os.WriteFile(filepath.Join(root, "change.txt"), []byte("x"), 0o644); err != nil {
@@ -245,12 +253,6 @@ func TestNewUsesOverrides(t *testing.T) {
 	// The default debounce (fileSyncDebounceMs = 2000) could not commit it this soon.
 	if took := time.Since(written); took >= contract.FileSyncDebounceMs*time.Millisecond*3/4 {
 		t.Fatalf("committed after %v with a 50 ms debounce", took)
-	}
-	// Explicit options still win over the overrides (tests).
-	s2, err := NewWithOptions(contract.SyncDeps{Storage: st, Router: router, Role: contract.DeviceLaptop, StateDir: t.TempDir(),
-		Overrides: contract.Overrides{FileSyncDebounceMs: &debounceMs}}, Options{FileSyncDebounce: time.Second})
-	if err != nil || s2.opts.FileSyncDebounce != time.Second || s2.opts.UploadConcurrency != contract.UploadConcurrency {
-		t.Fatalf("explicit options %+v %v", s2.opts, err)
 	}
 }
 
@@ -420,6 +422,7 @@ func TestFoldedSettingsSecretCheck(t *testing.T) {
 // security-device F1: on the machine the agent swaps the space root for a symlink to a root-only
 // directory; the runner never follows it (no upload of its files, no write into it).
 func TestMachineDoesNotFollowASymlinkedRoot(t *testing.T) {
+	onlyOnAServer(t)
 	c := newCluster(t)
 	m := c.device("Mach", contract.DeviceMachine, withFiles(map[string]string{"README.md": "hi\n"}))
 	m.flush()
@@ -430,7 +433,7 @@ func TestMachineDoesNotFollowASymlinkedRoot(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(state, "device-token"), []byte("lfd_FAKEMACHINETOKEN\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Rename(m.root, m.root+".bak"); err != nil {
+	if err := renameDir(m.root, m.root+".bak"); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(state, m.root); err != nil {
@@ -455,7 +458,7 @@ func TestMachineDoesNotFollowASymlinkedRoot(t *testing.T) {
 	if err := os.Remove(m.root); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Rename(m.root+".bak", m.root); err != nil {
+	if err := renameDir(m.root+".bak", m.root); err != nil {
 		t.Fatal(err)
 	}
 	m.rescan()
@@ -469,6 +472,7 @@ func TestMachineDoesNotFollowASymlinkedRoot(t *testing.T) {
 // security-device F1: the root (or a folder above it) pointed at a directory on root's PATH never
 // receives the space's executables.
 func TestMachineDoesNotWriteThroughASymlinkedParent(t *testing.T) {
+	onlyOnAServer(t)
 	c := newCluster(t)
 	m := c.device("Mach", contract.DeviceMachine, withFiles(map[string]string{"README.md": "hi\n"}))
 	m.flush()
@@ -478,7 +482,7 @@ func TestMachineDoesNotWriteThroughASymlinkedParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	parent := filepath.Dir(m.root)
-	if err := os.Rename(parent, parent+".bak"); err != nil {
+	if err := renameDir(parent, parent+".bak"); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(bin, parent); err != nil {
@@ -493,7 +497,7 @@ func TestMachineDoesNotWriteThroughASymlinkedParent(t *testing.T) {
 	// A laptop still reaches its root through a symlink of its own.
 	l := c.device("Laptop", contract.DeviceLaptop)
 	lparent := filepath.Dir(l.root)
-	if err := os.Rename(lparent, lparent+".real"); err != nil {
+	if err := renameDir(lparent, lparent+".real"); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(lparent+".real", lparent); err != nil {

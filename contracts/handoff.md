@@ -45,27 +45,30 @@ crashed goes along too while it has not gone on under a new agent (§11 rule 2),
 
 No turn cut: Continuation = `{needed: false, reason: <cause>, turnState: idle, turnId: null, cutAt: null, fromDeviceId: H}`.
 Budget: the sleep budget for sleep (`sleepFlushBudgetMs`, less where the system allows less: 4.5 s under logind's
-default, D-184), `sleepFlushBudgetMs` for a stop, `revokeDeadlineMs` for `lease.revoke {when: now}`, none for turn-end
+default, D-184; on Windows 1.5 s with classic sleep and 3 s with Modern Standby, D-429), `sleepFlushBudgetMs` for a stop
+(`windowsShutdownBudgetMs` when Windows signs out or shuts down), `revokeDeadlineMs` for `lease.revoke {when: now}`, none for turn-end
 and idle releases. When the budget ends before R6, H stops; the lease then expires (§4, or at the deadline of an
 announced sleep, §3) and the next holder starts from what H had committed. R6 never goes out while the agent runs: a
 release sent then would let the next holder start beside it (D-185, D-402). A budget shorter than R2 and R3 together
 cannot wait for them, and a computer that sleeps when it ends would freeze the agent mid-stop, to run on after the wake
-beside the next holder. So an agent still running at the flush deadline (2 s before the budget ends) is killed then
+beside the next holder. So an agent still running at the flush deadline (2 s before the budget ends; on Windows half the
+budget before its end where that is less, D-429) is killed then
 (SIGKILL to its process group), and R6 follows once it is gone. When the budget still ends before R2 and R3 did, H
 sends no release and the lease runs out at the router, for a sleep at its deadline (§3); H forgets the lease as after a
 release, so edits its agent makes until it is gone are committed as ordinary edits, not conflict copies.
 
 Budget split (CR-40): R2 and R3 run in parallel with the space part of R4; the session part of R4 waits for them at
-most half the budget; H sends R6 no later than 2 s before the budget ends, but not before R2 and R3 ended, with
+most half the budget; H sends R6 no later than at the flush deadline, but not before R2 and R3 ended, with
 `continuation.spaceComplete: false` when the space flush did not finish or left a file unsent. `pendingPaths` is the
 first `pendingPathsMax`, sorted, of: the paths that the cut reply came with (when H got it from another holder), the cut
 turn's touched paths not yet committed (only when no flush worked) and `Syncer.PendingPaths(space)` (the flush's
-conflict copies, lock-blocked and unsent paths). With conflict copies and lock-blocked paths alone, `spaceComplete` is
-absent. When the file sync is busy for longer than `unsentNamesWaitMs`, the names that the watcher told stand for the
-unsent paths; one that an ignore file leaves out can be among them. The new holder tells the agent about those paths
-(§11 rule 8) and treats them as possibly stale. Fencing covers session state only: space files are never epoch-fenced; a
-holder that lost its lease involuntarily turns later edits into conflict copies when another device had the session since
-(state.md §8.2).
+conflict copies, lock-blocked and unsent paths). A file that a program on a Windows PC keeps from being read is unsent
+too, and with it what waits for it (D-424). With conflict copies and lock-blocked paths alone, `spaceComplete` is
+absent; so it is with a file of which another device's version could not be written here (rule `in_use`). When the file
+sync is busy for longer than `unsentNamesWaitMs`, the names that the watcher told stand for the unsent paths; one that
+an ignore file leaves out can be among them. The new holder tells the agent about those paths (§11 rule 8) and treats
+them as possibly stale. Fencing covers session state only: space files are never epoch-fenced; a holder that lost its
+lease involuntarily turns later edits into conflict copies when another device had the session since (state.md §8.2).
 
 ### 2.2 Acquire (new holder N, grant with epoch E′, ResumeFrom R, Continuation C)
 
@@ -105,7 +108,8 @@ The session is saved and waits; the wake, or a pick of the machine, goes on with
 
 Trigger: macOS will-sleep (IOKit `kIOMessageSystemWillSleep`; A3 replies with `IOAllowPowerChange` when done or when the
 budget ends), Linux's `PrepareForSleep(true)` from logind (A3 holds a `delay` lock on `sleep` and lets it go when done or
-when the budget ends, D-184), `lunafold daemon stop`, logout or shutdown.
+when the budget ends, D-184), Windows' notice of a closed lid or of a suspend (A3 answers when done or
+when the budget ends, and Windows waits no longer than that, D-429), `lunafold daemon stop`, logout or shutdown.
 
 ```mermaid
 sequenceDiagram
@@ -139,16 +143,18 @@ sequenceDiagram
   not (D-185).
 - **Announced sleep (D-185):** the router ends the laptop's leases at `presence.sleeping` +
   `max(min(flushBudgetMs, sleepFlushBudgetMs), acpCancelWaitMs + agentExitWaitMs + 2000)` + `sleepReleaseGraceMs`
-  (15 s on Linux, 23 s on a Mac) unless a release came first, with the expiry of §4 (modes.md §5.5). Until
+  (15 s on Linux and Windows, 23 s on a Mac) unless a release came first, with the expiry of §4 (modes.md §5.5). Until
   `presence.awake` or a `hello` a renew does not move them past it; a woken laptop sends `presence.awake` before its
-  renew. A sleep that is called off ends like a wake: `PrepareForSleep(false)`, then the reconnect's `hello`. A3
+  renew. A sleep that is called off ends like a wake: `PrepareForSleep(false)`, then the reconnect's `hello`; on Windows
+  also a lid that closed on a PC that stays on (`windowsLidSuspendWaitMs`, D-429). A3
   closes its socket before it allows the sleep, so a suspend that fails at once, whose wake reconnects right away, does
   not leave the laptop offline.
 
 ## 4. The laptop vanishes: ungraceful (lease expiry)
 
 Trigger: the laptop stops talking (lid closed without a will-sleep, a system that gives no warning before sleep: WSL 2,
-Linux without logind or with the lock refused (D-186), crash, network loss, flush budget exceeded).
+Linux without logind or with the lock refused (D-186), a PC that Windows paused before its announcement left (D-429),
+crash, network loss, flush budget exceeded).
 
 ```mermaid
 sequenceDiagram

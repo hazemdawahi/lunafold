@@ -3,11 +3,8 @@ package wrapper
 import (
 	"io"
 	"os"
-	"os/signal"
 	"sync"
-	"syscall"
 
-	"github.com/creack/pty"
 	"golang.org/x/term"
 )
 
@@ -47,46 +44,5 @@ func (t *terminal) restore() {
 	if t.saved != nil {
 		_ = term.Restore(int(t.f.Fd()), t.saved)
 		t.saved = nil
-	}
-}
-
-func (t *terminal) size() *pty.Winsize {
-	if t.f == nil {
-		return nil
-	}
-	ws, err := pty.GetsizeFull(t.f)
-	if err != nil {
-		return nil
-	}
-	return ws
-}
-
-func (t *terminal) resize(p *os.File) {
-	if t.f != nil {
-		_ = pty.InheritSize(t.f, p)
-	}
-}
-
-// onResize calls fn on every SIGWINCH until stop is called.
-func (t *terminal) onResize(fn func()) (stop func()) {
-	if t.f == nil {
-		return func() {}
-	}
-	ch := make(chan os.Signal, 1)
-	signal.Notify(ch, syscall.SIGWINCH)
-	done := make(chan struct{})
-	go func() {
-		for {
-			select {
-			case <-ch:
-				fn()
-			case <-done:
-				return
-			}
-		}
-	}()
-	return func() {
-		signal.Stop(ch)
-		close(done)
 	}
 }

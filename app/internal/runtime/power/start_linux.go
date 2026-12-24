@@ -10,8 +10,6 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
-
-	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
 // Start starts the Linux power sources (D-184, D-186): the freeze watch always, and logind's delay
@@ -36,24 +34,6 @@ func Start(h *Hub, limit time.Duration, log *slog.Logger) (Source, error) {
 		return Source{Name: "none"}, nil
 	}
 	return Source{Name: "logind", Announces: true, Budget: budget}, nil
-}
-
-// startFreezeWatch reads the three clocks every freezeTick until ctx ends.
-func startFreezeWatch(ctx context.Context, h *Hub, log *slog.Logger) {
-	w := &freezeWatch{hub: h, limit: time.Duration(contract.FreezeDetectMs) * time.Millisecond, tick: freezeTick, log: log}
-	go func() {
-		t := time.NewTicker(freezeTick)
-		defer t.Stop()
-		w.step(readClocks())
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				w.step(readClocks())
-			}
-		}
-	}()
 }
 
 func readClocks() clockReading {

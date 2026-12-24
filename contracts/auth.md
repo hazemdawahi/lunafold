@@ -183,9 +183,10 @@ so a page that was loaded again offers a new one, which ends the old one.
 
 - Device tokens are created at bootstrap (laptop, machine) or by `POST /v1/devices` (admin). Shown once; the router keeps
   only hashes.
-- Laptop: device token in the macOS Keychain (config.md §2; readable by any process of the user, SEC-4). Machine:
-  `LUNAFOLD_MACHINE_TOKEN` as a Fly app secret, or in the own machine's env file (mode 0600), or obtained through
-  enrollment; the runner keeps it root-only (machine.md §1.2, SEC-8).
+- Laptop: device token in the macOS Keychain, on Linux in a file, on Windows in Credential Manager (config.md §2;
+  readable by any process of the user, SEC-4). Machine: `LUNAFOLD_MACHINE_TOKEN` as a Fly app secret, or in the own
+  machine's env file (mode 0600), or obtained through enrollment; the runner keeps it root-only (machine.md §1.2,
+  SEC-8).
 - A device token authorizes only its device id; `hello.role` must equal the device kind (`4403` otherwise).
 - **Admin tokens are short-lived and never stored at rest** (SEC-5): every admin token expires `adminTokenTtlMs` after
   it was issued, cannot open WebSockets, and is used by the CLI and setup only. Bootstrap returns one, which the setup run

@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
@@ -106,7 +104,7 @@ func (r *OwnRules) enter(d *ownDir) error {
 	fd, err := r.w.t.fs.openDir(d.name, false)
 	if err == nil {
 		names, err = readDirNames(fd)
-		unix.Close(fd)
+		closeDir(fd)
 	}
 	var up *unsafePathError
 	var nd *notDirError

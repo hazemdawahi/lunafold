@@ -71,7 +71,8 @@ type Daemon struct {
 	Node *node.Node
 	Hub  *power.Hub
 
-	netSwitch *testNet // test hooks only
+	netSwitch  *testNet // test hooks only
+	powerFault string   // why Windows gives no notices of sleep (D-429)
 
 	watch   *broadcaster
 	values  *values.Watch
@@ -168,7 +169,7 @@ func (d *Daemon) build() error {
 			d.log.Warn("power events unavailable", "error", err.Error())
 		}
 		d.log.Info("power source", "source", src.Name, "sleepEvents", src.Announces, "budgetMs", src.Budget.Milliseconds())
-		announces = src.Announces
+		announces, d.powerFault = src.Announces, src.Fault
 		if src.Announces && src.Budget > 0 && timing.SleepBudget <= 0 {
 			timing.SleepBudget = src.Budget // a stop keeps sleepFlushBudgetMs (serve)
 		}
@@ -360,7 +361,7 @@ func (d *Daemon) reloadSpaces() {
 // profile is this laptop's PathProfile (stream.md §5).
 func (d *Daemon) profile() contract.PathProfile {
 	p := contract.PathProfile{Home: d.opts.Home, Spaces: map[string]string{}, ClaudeConfigDir: config.ClaudeConfigDir(d.cfg, d.opts.Home),
-		UID: int64(d.opts.UID), TmpRoot: tmpRoot(d.env(), d.opts.UID)}
+		UID: int64(max(d.opts.UID, 0)), TmpRoot: tmpRoot(d.env(), d.opts.UID)} // Windows has no uid: os.Getuid gives -1 (D-420)
 	for _, s := range d.cfg.Spaces {
 		p.Spaces[s.SpaceID] = s.Path
 	}

@@ -14,7 +14,7 @@ nothing. This file is for an agent that changes the repository. To help a person
 
 | Path | What is in it |
 | --- | --- |
-| `app/` | Go module: `cmd/lunafold`, `cmd/fake-acp-agent`, and in `internal/` the packages `sync`, `jobs` (commands that outlive their agent, not switched on), `data` (big files, not switched on), `agentstate`, `agents/claude`, `agents/codex` (not switched on), `envfile`, `runtime` and `contract` (wire types, seams, defaults) |
+| `app/` | Go module: `cmd/lunafold`, `cmd/fake-acp-agent`, and in `internal/` the packages `sync`, `jobs` (commands that outlive their agent, not switched on), `data` (big files, not switched on), `agentstate`, `agents/claude`, `agents/codex` (not switched on), `envfile`, `runtime`, `proc` and `ownfile` (other programs and Lunafold's own files, on each system) and `contract` (wire types, seams, defaults) |
 | `router/` | The hub: Worker and Durable Object. WebDAV is in `router/src/webdav/`, the web app in `router/web/` |
 | `providers/` | Machine providers: your own server, a local one for tests, and Fly.io, which is being switched off |
 | `machine/`, `deploy/` | The server image, `compose.yaml` and the installer `install.sh` |
@@ -25,6 +25,7 @@ nothing. This file is for an agent that changes the repository. To help a person
 | `site/` | The website: plain static files, deployed as they are. `index.html` and `page.css` are its page, and `site/docs/` is generated |
 | `tools/docs/` | The script that builds the website's docs from `docs/guide/` |
 | `tools/agents/` | The programs that make the list of agents and test it in containers (`docs/integration/agents.md`). No agent of the list starts on a person's computer in a test |
+| `tools/windows/` | The script that runs the Windows tests on GitHub's machines (`.github/workflows/windows.yml`) |
 
 The code says `router` for the hub, `laptop` for a computer, `machine` for a server, `device` for either, and `space`
 for a workspace.

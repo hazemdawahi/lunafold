@@ -251,7 +251,8 @@ expected, actual}`: a runner `hello` reported a `ProviderStatus.image` other tha
 `values_not_written` (a machine cannot write an environment file that the owner allowed, values.md §6.2; details
 `{spaceId, path, reason}`), `unsafe_path` (materialization refused a path,
 state.md §5.4, or a remote change was not written on the device, state.md §8.1; details `{path, rule}`: `rule` says
-why, such as `name_collision`, `kept_local`, `disk_refused`, `no_permission`, `blob_missing`, `git_locked`, `write_failed` or the path
+why, such as `name_collision`, `kept_local`, `disk_refused`, `no_permission`, `blob_missing`, `git_locked`, `write_failed`,
+`not_syncable`, on Windows `in_use`, `symlink_unsupported` or a `windows_…` name rule (state.md §8.1), or the path
 rule an invalid remote path breaks, and is absent for a path under a symlink; one warning per space has rule
 `disk_full`, the first path that waits for room and `count`, the number of versions that wait, D-320), `gitdir_outside_space` (a `.git` file points outside the space, state.md §12), `auth_failures_high`
 (router: failed authentications above `authFailuresWarnPerWindow`), `app_password_exposed` (an app password was sent
@@ -796,6 +797,7 @@ Hardware, "diskFreeBytes"?: int, "addedBy"?: deviceId, "addedVia"?: "ssh"|"line"
 machine's seal key (values.md §3), absent for a device that has none. `addedVia` is how a new server came in (auth.md
 §3.1), and `addedBy` the computer that let it in over SSH, also after that computer was removed. A server that came by a
 line has no computer that reaches it: its sign-in opens on its own console.
+`os` is `darwin`, `linux` or, for a laptop, `windows` (D-420); a page shows a value it does not know as written.
 
 `hardware` and `diskFreeBytes` are what the device said of itself in its last `device.status` (stream.md §7.6, D-611).
 The router checks each field by itself: a wrong one, or a number over its limit, is left out and costs neither the others

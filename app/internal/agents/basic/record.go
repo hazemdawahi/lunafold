@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/ownfile"
 )
 
 // The record of a session (agent-profiles.md §6.2): sessions/<uuid>/transcript.jsonl below StateDir, one AgentRecordLine
@@ -432,7 +433,7 @@ func writeFile(path string, data []byte, owner *contract.FileOwner) error {
 			return err
 		}
 	}
-	return os.Rename(tmp, path)
+	return ownfile.Replace(tmp, path)
 }
 
 // textOf is the text of a prompt's blocks.

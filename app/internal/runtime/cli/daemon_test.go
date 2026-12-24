@@ -50,4 +50,10 @@ func TestDaemonStart(t *testing.T) {
 	if code != exitDaemonRunning || !strings.Contains(errOut, "already running") && !strings.Contains(errOut, "another lunafold daemon") {
 		t.Fatalf("a second daemon: exit %d, err %q", code, errOut)
 	}
+	// Only a Windows PC has a supervisor (D-427); launchd and systemd keep the daemon elsewhere.
+	if runtime.GOOS != "windows" {
+		if code, _, errOut = r.run(t, "", "daemon", "--supervise"); code != exitUsage || !strings.Contains(errOut, "unexpected arguments") {
+			t.Fatalf("daemon --supervise: exit %d, err %q", code, errOut)
+		}
+	}
 }

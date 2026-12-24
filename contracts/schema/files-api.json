@@ -511,7 +511,7 @@
       "properties": {
         "code": { "$ref": "auth.json#/$defs/EnrollmentCode" },
         "appVersion": { "$ref": "common.json#/$defs/Semver" },
-        "os": { "$ref": "common.json#/$defs/Os" },
+        "os": { "enum": ["darwin", "linux"], "description": "a machine is never a Windows PC (D-420)" },
         "arch": { "$ref": "common.json#/$defs/Arch" },
         "claim": { "$ref": "auth.json#/$defs/EnrollClaim" },
         "hostname": { "$ref": "common.json#/$defs/DeviceName", "description": "the server's own name, cut to a device name" }

@@ -112,10 +112,10 @@ func gitObject(p string) bool {
 // createChange makes the put or mkdir that uploads a local item.
 func (e *engine) createChange(it *localItem, base *contract.Base) (change, bool) {
 	c := change{path: it.path, name: it.name, st: it.st, base: base, override: it.override, phase: gitUploadPhase(it.path)}
-	switch it.st.Kind {
-	case kindDir:
+	switch it.kind() {
+	case contract.EntryDir:
 		c.op, c.kind = contract.OpMkdir, contract.EntryDir
-	case kindSymlink:
+	case contract.EntrySymlink:
 		c.op, c.kind, c.target = contract.OpPut, contract.EntrySymlink, it.target
 	default:
 		if it.digest == nil {
@@ -170,7 +170,7 @@ func (e *engine) diff(out *scanOut) []change {
 				rec = nil // it came into sight with its drive: the version recorded here is another file, and can be a newer one
 			}
 		}
-		kind := entryKindOf(it.st.Kind)
+		kind := it.kind()
 		if rec.left() {
 			if it.st.Kind == kindDir && it.st.Ino == rec.Local.Ino {
 				continue // with something in it that syncs the router makes it again, as that one's parent
@@ -198,6 +198,8 @@ func (e *engine) diff(out *scanOut) []change {
 				continue
 			}
 			conflicts = append(conflicts, p)
+		case it.edited:
+			conflicts = append(conflicts, p) // the edit is kept as a copy, and the link stays a link
 		case rec.Kind != kind:
 			if rec.Kind == contract.EntryDir {
 				// Its recorded subtree is gone too and is deleted with it (dir_not_empty otherwise).
@@ -260,7 +262,7 @@ func (e *engine) diff(out *scanOut) []change {
 			e.clearPathWarns(contract.WarnSettingsContainsSecret, p)
 		}
 	}
-	pruned := e.pruned(out)
+	pruned, waits := e.pruned(out), e.waitForHeld()
 	for p, rec := range e.recs {
 		inSwapped := underAny(p, swapped)
 		if !rec.observed() || out.items[p] != nil || !(out.covers(p) || inSwapped) || e.reviewHeld(p) || underAny(p, out.torn) || e.packedAway(p) {
@@ -281,6 +283,10 @@ func (e *engine) diff(out *scanOut) []change {
 		}
 		if pruned[p] {
 			e.fetchAgain(p)
+			continue
+		}
+		if waits[p] && !inSwapped {
+			e.heldUp[p] = false
 			continue
 		}
 		phase := phaseMain

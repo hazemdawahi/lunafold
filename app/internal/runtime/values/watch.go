@@ -183,7 +183,19 @@ func (w *Watch) send(ctx context.Context) error {
 	if reports != nil || err == nil {
 		w.follow(start, spaces, near, reports)
 	}
+	if err == nil && slices.ContainsFunc(reports, unread) {
+		return errUnread
+	}
 	return err
+}
+
+// errUnread has the watch look again later: another program can keep a file to itself for a while (DECISIONS.md D-424), and
+// nothing on the disk says when it lets go.
+var errUnread = errors.New("a file could not be read")
+
+// unread reports whether something of a project could not be read: an environment file, or what says which ones may go.
+func unread(r Report) bool {
+	return r.Err != nil || slices.ContainsFunc(r.Left, func(l envfile.Left) bool { return l.Why == envfile.WhyUnreadable })
 }
 
 // around are the folders where a new repository is seen: those of the spaces, and those of the projects and around them.

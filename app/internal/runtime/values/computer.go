@@ -14,12 +14,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/envfile"
+	"github.com/hazemdawahi/lunafold/app/internal/ownfile"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 )
 
@@ -499,7 +499,7 @@ func (c *Computer) read(file string) (sum string) {
 	if st, err := os.Lstat(file); err != nil || !st.Mode().IsRegular() || st.Size() > contract.ValueFileMaxBytes {
 		return ""
 	}
-	text, err := os.ReadFile(file)
+	text, err := ownfile.Read(file) // an editor may save it meanwhile
 	if err != nil {
 		return ""
 	}
@@ -543,11 +543,11 @@ func lock(ctx context.Context, file string) (release func(), err error) {
 		return nil, err
 	}
 	for {
-		err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		err := flock(f)
 		if err == nil {
 			return func() { f.Close() }, nil
 		}
-		if errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EINTR) {
+		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EINTR) {
 			select {
 			case <-time.After(contract.ValuesLockPollMs * time.Millisecond):
 				continue
@@ -676,7 +676,7 @@ func (c *Computer) seenFile() string { return filepath.Join(c.Dir, "state", "val
 
 func (c *Computer) readSeen() seen {
 	var s seen
-	data, err := os.ReadFile(c.seenFile())
+	data, err := ownfile.Read(c.seenFile())
 	if err != nil || json.Unmarshal(data, &s) != nil || s.Version != 1 {
 		return seen{Version: 1}
 	}

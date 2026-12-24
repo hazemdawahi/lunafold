@@ -80,7 +80,7 @@ func installTree(ctx context.Context, root, name, key string, timeout time.Durat
 		err = os.WriteFile(filepath.Join(staging, installMarker), []byte(key+"\n"), 0o644)
 	}
 	if err == nil {
-		syscall.Sync() // on disk before it counts as complete
+		syncDisks() // on disk before it counts as complete
 		err = os.Rename(staging, dir)
 	}
 	if err != nil {
@@ -128,7 +128,7 @@ func lockDir(ctx context.Context, root string) (unlock func(), err error) {
 		return nil, err
 	}
 	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err := flock(f)
 		if err == nil {
 			return func() { _ = f.Close() }, nil
 		}

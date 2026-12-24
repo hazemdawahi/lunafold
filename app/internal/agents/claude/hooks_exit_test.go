@@ -18,14 +18,14 @@ type liveClaude struct{ cmd *exec.Cmd }
 
 func startClaude(t *testing.T, r *hookRig) *liveClaude {
 	t.Helper()
-	c := exec.Command("/bin/sleep", "30")
+	c := sleeper()
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.Process.Kill(); _ = c.Wait() })
 	pid := strconv.Itoa(c.Process.Pid)
 	writeFile(t, filepath.Join(r.e.cfg, "sessions", pid+".json"),
-		`{"pid":`+pid+`,"sessionId":"`+testSID+`","cwd":"`+r.e.space+`","status":"idle"}`)
+		`{"pid":`+pid+`,"sessionId":"`+testSID+`","cwd":`+jsonString(r.e.space)+`,"status":"idle"}`)
 	return &liveClaude{cmd: c}
 }
 

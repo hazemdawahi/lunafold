@@ -533,6 +533,20 @@ const (
 	AgentNamesMaxBytes    = 4194304
 	CodexTrustMaxBytes    = 16777216
 	TrustParseMaxBytes    = 134217728
+
+	// Added by Windows computers (DECISIONS.md §46).
+	WindowsSuspendNoticeMs  = 2000
+	WindowsStandbyNoticeMs  = 3500
+	WindowsLidSuspendWaitMs = 10000
+	WindowsShutdownBudgetMs = 5000
+	WindowsWatchBufferBytes = 65536
+	WindowsPathWarnChars    = 260
+	WindowsReplaceRetryMs   = 10
+	WindowsReplaceWaitMs    = 2000
+	WrapperResizePollMs     = 250
+	DaemonLockRetryMs       = 2000
+	SupervisorRestartMinMs  = 1000
+	SupervisorRestartMaxMs  = 60000
 )
 
 // MachineStartRetryDelaysMs are the delays between machine start retries (config.md §9).
@@ -1079,6 +1093,19 @@ var Defaults = map[string]any{
 	"agentNamesMaxBytes":    int64(AgentNamesMaxBytes),
 	"codexTrustMaxBytes":    int64(CodexTrustMaxBytes),
 	"trustParseMaxBytes":    int64(TrustParseMaxBytes),
+
+	"windowsSuspendNoticeMs":  int64(WindowsSuspendNoticeMs),
+	"windowsStandbyNoticeMs":  int64(WindowsStandbyNoticeMs),
+	"windowsLidSuspendWaitMs": int64(WindowsLidSuspendWaitMs),
+	"windowsShutdownBudgetMs": int64(WindowsShutdownBudgetMs),
+	"windowsWatchBufferBytes": int64(WindowsWatchBufferBytes),
+	"windowsPathWarnChars":    int64(WindowsPathWarnChars),
+	"windowsReplaceRetryMs":   int64(WindowsReplaceRetryMs),
+	"windowsReplaceWaitMs":    int64(WindowsReplaceWaitMs),
+	"wrapperResizePollMs":     int64(WrapperResizePollMs),
+	"daemonLockRetryMs":       int64(DaemonLockRetryMs),
+	"supervisorRestartMinMs":  int64(SupervisorRestartMinMs),
+	"supervisorRestartMaxMs":  int64(SupervisorRestartMaxMs),
 }
 
 // FreePlanDefaults maps the config.md §9 names whose Free-plan value differs.

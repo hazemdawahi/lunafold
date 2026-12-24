@@ -7,12 +7,11 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 	"time"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -70,11 +69,14 @@ func (e *engine) gitUnlocked(g string) {
 // before the replacement, since it may move once more until then: beforeGit), and so are the older
 // entries of the stash. Any other file is put aside in .git/lunafold-conflicts/<UTC>/ (never synced),
 // with an index also what git was in the middle of.
-func (e *engine) gitLoser(ctx context.Context, c change) {
+func (e *engine) gitLoser(ctx context.Context, c change) bool {
 	_, inner, _ := gitDirOf(c.path)
 	if c.op == contract.OpPut && c.kind == contract.EntryFile && inner != "packed-refs" {
 		data, err := e.fs.readFile(c.name, 64<<20)
 		switch {
+		case e.fs.unread(err):
+			e.retryLater(c.path) // it loses once its own version can be kept
+			return false
 		case err != nil:
 		case strings.HasPrefix(inner, "refs/"), isHead(inner) && isObjectID(strings.TrimSpace(string(data))):
 			err = e.keepOwn(c.path)
@@ -87,6 +89,10 @@ func (e *engine) gitLoser(ctx context.Context, c change) {
 				err = errors.Join(err, e.keepStashes(ctx, c.path, true))
 			}
 		}
+		if errors.Is(err, errInUse) {
+			e.retryLater(c.path) // as above
+			return false
+		}
 		if err != nil {
 			e.log.Warn("keeping a losing .git file", "path", c.path, "err", err)
 		}
@@ -97,6 +103,7 @@ func (e *engine) gitLoser(ctx context.Context, c change) {
 		e.setRec(c.path, &cp)
 	}
 	e.refetch[c.path] = true
+	return true
 }
 
 // parsePackedRefs maps ref names to object ids (peeled lines skipped).
@@ -146,50 +153,154 @@ func namedObjects(inner string, data []byte) []string {
 	return nil
 }
 
+// Modes of a git index entry (https://git-scm.com/docs/index-format).
+const (
+	gitTypeMask = 0o170000
+	gitFile     = 0o100000
+	gitExec     = 0o100755
+	gitLink     = 0o120000
+	gitSub      = 0o160000 // a submodule's commit
+)
+
 // indexObjects lists the blob ids of a SHA-1 git index (versions 2–4), gitlinks left out.
 func indexObjects(data []byte) []string {
+	var ids []string
+	eachIndexEntry(data, func(_, id []byte, mode uint32) {
+		if mode&gitTypeMask != gitSub {
+			ids = append(ids, hex.EncodeToString(id))
+		}
+	})
+	return ids
+}
+
+// indexModes are the modes a git index lists, by path in the work tree.
+func indexModes(data []byte) map[string]uint32 {
+	modes := map[string]uint32{}
+	eachIndexEntry(data, func(path, _ []byte, mode uint32) {
+		if len(path) <= contract.PathMaxBytes {
+			modes[string(path)] = mode
+		}
+	})
+	return modes
+}
+
+// eachIndexEntry calls fn for the entries of a SHA-1 git index (versions 2–4), up to one that is cut
+// off. path and id are fn's only until it returns.
+func eachIndexEntry(data []byte, fn func(path, id []byte, mode uint32)) {
 	if len(data) < 12 || string(data[:4]) != "DIRC" {
-		return nil
+		return
 	}
 	version := binary.BigEndian.Uint32(data[4:8])
 	count := binary.BigEndian.Uint32(data[8:12])
 	if version < 2 || version > 4 {
-		return nil
+		return
 	}
 	const fixed = 62
-	var ids []string
+	var path []byte
 	off := 12
 	for i := uint32(0); i < count; i++ {
 		start := off
 		if off+fixed > len(data) {
-			return ids
+			return
 		}
 		mode := binary.BigEndian.Uint32(data[off+24 : off+28])
-		id := hex.EncodeToString(data[off+40 : off+60])
+		id := data[off+40 : off+60]
 		flags := binary.BigEndian.Uint16(data[off+60 : off+62])
 		off += fixed
 		if version >= 3 && flags&0x4000 != 0 {
 			off += 2
 		}
+		kept := 0 // version 4 leaves out what a path begins with like the one before
 		if version == 4 {
-			for off < len(data) && data[off]&0x80 != 0 {
-				off++
+			drop, more := 0, true
+			for ; more && off < len(data); off++ {
+				drop = drop<<7 | int(data[off]&0x7f)
+				if more = data[off]&0x80 != 0; more {
+					drop++
+				}
 			}
-			off++
+			kept = min(max(len(path)-drop, 0), len(path)) // a broken length may be any number
 		}
 		nul := bytes.IndexByte(data[min(off, len(data)):], 0)
 		if nul < 0 {
-			return ids
+			return
 		}
+		path = append(path[:kept], data[off:off+nul]...)
 		off += nul + 1
 		if version < 4 {
 			off = start + (off-start+7)/8*8
 		}
-		if mode&0o170000 != 0o160000 {
-			ids = append(ids, id)
-		}
+		fn(path, id, mode)
 	}
-	return ids
+}
+
+// gitIndexes reads what the indexes of a space's git work trees list, each once: a scan has its own.
+type gitIndexes struct {
+	e     *engine
+	trees map[string]workTree
+	modes map[string]map[string]uint32 // by .git directory
+	// held are the .git directories whose index, and the folders whose .git file, cannot be read now: what
+	// they say is not known (D-424).
+	held map[string]bool
+}
+
+// workTree is the git work tree a folder is in: its top folder and its .git directory ("" = none).
+type workTree struct{ top, git string }
+
+func newGitIndexes(e *engine) *gitIndexes {
+	return &gitIndexes{e: e, trees: map[string]workTree{}, modes: map[string]map[string]uint32{}, held: map[string]bool{}}
+}
+
+// mode is the mode the index of p's work tree lists for p, 0 when it lists none. known is false while that
+// index cannot be read.
+func (x *gitIndexes) mode(p string) (mode uint32, known bool) {
+	t := x.tree(parentOf(p))
+	if t.git == "" {
+		return 0, !x.held[t.top]
+	}
+	if t.top != "" {
+		p = strings.TrimPrefix(p, t.top+"/")
+	}
+	mode = x.list(t.git)[p]
+	return mode, !x.held[t.git]
+}
+
+// list is what the index in the .git directory g lists.
+func (x *gitIndexes) list(g string) map[string]uint32 {
+	modes, ok := x.modes[g]
+	if !ok {
+		data, err := x.e.fs.readFile(x.e.localPath(joinPath(g, "index")), 1<<30)
+		modes, x.held[g] = indexModes(data), x.e.fs.unread(err)
+		x.modes[g] = modes
+	}
+	return modes
+}
+
+func (x *gitIndexes) tree(dir string) workTree {
+	if t, ok := x.trees[dir]; ok {
+		return t
+	}
+	var t workTree
+	g := joinPath(dir, ".git")
+	switch st, _ := x.e.lstatPath(g); {
+	case st.Kind == kindDir:
+		t = workTree{dir, g}
+	case st.Kind == kindFile: // a submodule's or a linked work tree's: it names the directory
+		data, err := x.e.fs.readFile(x.e.localPath(g), maxRuleBytes)
+		if x.e.fs.unread(err) {
+			t = workTree{top: dir}
+			x.held[dir] = true
+			break
+		}
+		abs, named := x.e.gitdir(g, data)
+		if rel, err := filepath.Rel(x.e.fs.root, abs); named && err == nil && filepath.IsLocal(rel) {
+			t = workTree{dir, filepath.ToSlash(rel)}
+		}
+	case dir != "":
+		t = x.tree(parentOf(dir))
+	}
+	x.trees[dir] = t
+	return t
 }
 
 // gitHasObjects reports whether every id exists in .git directory g, loose or in a pack index.
@@ -268,7 +379,7 @@ func (e *engine) dirNames(p string) []string {
 	if err != nil {
 		return nil
 	}
-	defer unix.Close(fd)
+	defer closeDir(fd)
 	names, _ := readDirNames(fd)
 	return names
 }

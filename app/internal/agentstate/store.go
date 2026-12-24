@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/ownfile"
 )
 
 // The syncer's own state survives restarts in <StateDir>/agentstate/: state.json and one logical
@@ -212,7 +213,7 @@ func writeAtomic(path string, data []byte, mode fs.FileMode) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(tmp, path)
+		err = ownfile.Replace(tmp, path)
 	}
 	if err != nil {
 		_ = os.Remove(tmp)

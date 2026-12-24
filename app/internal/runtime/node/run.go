@@ -157,7 +157,7 @@ func (n *Node) hello(ctx context.Context) (*contract.DeviceHelloMsg, error) {
 	agents := n.Engine.AgentAuth(actx)
 	cancel()
 	caps := append([]contract.Capability{}, n.cfg.Capabilities...)
-	h := &contract.DeviceHelloMsg{InstanceID: n.instance, BootID: BootID(n.cfg.Role), Role: n.cfg.Role, AppVersion: n.cfg.Version, OS: hostOS(), Arch: hostArch(),
+	h := &contract.DeviceHelloMsg{InstanceID: n.instance, BootID: BootID(n.cfg.Role), Role: n.cfg.Role, AppVersion: n.cfg.Version, OS: contract.HostOS(), Arch: hostArch(),
 		Agents: agents, Paths: n.Profile(), PathMode: n.PathMode(), Capabilities: caps, Held: n.Leases.HeldForHello(), Heads: n.heads()}
 	if n.cfg.Setup != nil {
 		h.Setup = n.cfg.Setup()

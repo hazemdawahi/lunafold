@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/ownfile"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
 )
 
@@ -168,7 +169,7 @@ func (s *Sink) savePromptsLocked() {
 		err = os.WriteFile(p+".tmp", b, 0o600)
 	}
 	if err == nil {
-		err = os.Rename(p+".tmp", p)
+		err = ownfile.Replace(p+".tmp", p)
 	}
 	if err != nil {
 		s.cfg.Logger.Warn("saving pending prompts", "err", logsafe.Err(err))

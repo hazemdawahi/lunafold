@@ -287,12 +287,13 @@ func (s *Sync) RunOnce(ctx context.Context) error {
 		errs = append(errs, err)
 	}
 	scanFiles := now.Sub(s.lastScan) >= contract.FileSyncDebounceMs*time.Millisecond
-	unsaved := map[string]bool{} // what this device wrote there may be stored nowhere yet
+	unsaved := map[string]bool{} // by session listed: what this device wrote there may be stored nowhere yet
 	for _, ls := range locals {
 		if ctx.Err() != nil {
 			errs = append(errs, ctxError(ctx))
 			break
 		}
+		unsaved[ls.SessionID] = false
 		if _, _, ok := SpaceOf(s.tok.Profile().Spaces, ls.CwdAbs); !ok {
 			continue
 		}

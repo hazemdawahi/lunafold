@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
 )
 
@@ -110,13 +111,11 @@ type Server struct {
 	Ping time.Duration
 }
 
-// Listen creates the socket at path: parent dir 0700, a stale socket file removed, the socket
-// 0600. A live daemon on path is reported as already_exists.
+// Listen creates the socket at path: parent dir private (config.PrivateDir), a stale socket file
+// removed, the socket for this user alone (listenUnix). A live daemon on path is reported as
+// already_exists.
 func Listen(path string) (net.Listener, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
-	if err := os.Chmod(filepath.Dir(path), 0o700); err != nil {
+	if err := config.PrivateDir(filepath.Dir(path)); err != nil {
 		return nil, err
 	}
 	if c, err := net.DialTimeout("unix", path, time.Second); err == nil {
@@ -126,12 +125,8 @@ func Listen(path string) (net.Listener, error) {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	l, err := net.Listen("unix", path)
+	l, err := listenUnix(path)
 	if err != nil {
-		return nil, err
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		l.Close()
 		return nil, err
 	}
 	return &peerListener{Listener: l, uid: os.Getuid()}, nil

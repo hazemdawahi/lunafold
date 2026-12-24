@@ -18,6 +18,8 @@ var (
 	wordRE       = regexp.MustCompile(`^[a-z]+$`)
 	base64RE     = regexp.MustCompile(`^[A-Za-z0-9+/=]+$`)
 	addressRE    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
+	// pathRE is how a path starts, on a Windows PC too. A single "\" is no start of one: a password can have it.
+	pathRE = regexp.MustCompile(`^(?:/|\.\.?[/\\]|~/|[A-Za-z]:[/\\]|\\\\)`)
 	// hostRE is a host with a dot or a port. A single label without a port may be a key.
 	hostRE = regexp.MustCompile(`^(?:[a-z0-9_-]{1,63}(?:\.[a-z0-9_-]{1,63})*:[0-9]{1,5}|(?:[a-z0-9_-]{1,63}\.)+[a-z]{2,24}|localhost)$`)
 	// runRE is a run of letters and digits, or of base64, that is long enough for a part of a key.
@@ -114,7 +116,7 @@ func splitAddress(s string) (who, rest string) {
 // isSecret reports whether a value counts: a short one, a number, a path or a host never does. A name that says so makes it
 // one, but for a short word, which stands in many texts for something else. Under any other name it has to look like a key.
 func isSecret(name, v string) bool {
-	path := slices.ContainsFunc([]string{"/", "./", "../", "~/"}, func(p string) bool { return strings.HasPrefix(v, p) })
+	path := pathRE.MatchString(v)
 	if path && len(v) >= contract.ValueSecretLineMinBytes && base64RE.MatchString(v) && strings.ContainsAny(v, "+=") {
 		path = false
 	}

@@ -253,7 +253,7 @@ func New(cfg Config) (*Node, error) {
 	n := &Node{cfg: cfg, log: cfg.Logger, instance: contract.NewULID(cfg.Clock.Now()), started: cfg.Clock.Now(),
 		welcomed: make(chan struct{}), profile: cfg.Profile, pathMode: cfg.PathMode, deviceID: cfg.DeviceID, settings: defaultSettings(),
 		caps: contract.CapsFor(contract.PlanFree), owner: owner.Open(cfg.StateDir, cfg.RouterURL, cfg.OwnerCredential, cfg.Logger.With("component", "owner"))}
-	ua := contract.UserAgent(cfg.Version, hostOS(), hostArch(), cfg.Role)
+	ua := contract.UserAgent(cfg.Version, contract.HostOS(), hostArch(), cfg.Role)
 
 	wsCfg := wsclient.Config{URL: cfg.RouterURL, Token: cfg.Token, UserAgent: ua, Hello: n.hello, OnHello: func() { n.Leases.HelloSent() }, OnWelcome: n.onWelcome,
 		OnUnauthorized: cfg.OnUnauthorized, OnConnError: n.onConnError, OnReplaced: n.onReplaced, Outgoing: n.redactTitle, Clock: cfg.Clock, HTTPClient: cfg.HTTPClient,
@@ -363,13 +363,6 @@ func wrap(what string, err error) error {
 func defaultSettings() contract.Settings {
 	return contract.Settings{Mode: contract.ModeLaptop, PathMode: contract.PathModeMirror,
 		AwaitingInputMaxS: contract.AwaitingInputMaxS, TurnMaxDurationS: contract.TurnMaxDurationS}
-}
-
-func hostOS() contract.OS {
-	if runtime.GOOS == "darwin" {
-		return contract.OSDarwin
-	}
-	return contract.OSLinux
 }
 
 func hostArch() contract.Arch {

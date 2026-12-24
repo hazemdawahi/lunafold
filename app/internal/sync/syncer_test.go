@@ -3,6 +3,8 @@ package sync
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -69,7 +71,7 @@ func TestSyncTwoDevices(t *testing.T) {
 	if seq == 0 || seq != c.base.Head(testNS) {
 		t.Fatalf("Flush = %d, head %d", seq, c.base.Head(testNS))
 	}
-	if e := c.mustEntry("src/main.go"); !e.Exec || e.Kind != contract.EntryFile || e.DeviceID != "dev_alpha" {
+	if e := c.mustEntry("src/main.go"); e.Exec == (runtime.GOOS == "windows") || e.Kind != contract.EntryFile || e.DeviceID != "dev_alpha" {
 		t.Fatalf("entry %+v", e)
 	}
 	if e := c.mustEntry("link"); e.Kind != contract.EntrySymlink || e.Target != "docs/readme.md" {
@@ -85,10 +87,10 @@ func TestSyncTwoDevices(t *testing.T) {
 	}
 	b.mustRead("docs/readme.md", "hello")
 	b.mustRead("src/main.go", "package main\n")
-	if fi, err := os.Stat(b.abs("src/main.go")); err != nil || fi.Mode()&0o100 == 0 {
+	if fi, err := os.Stat(b.abs("src/main.go")); err != nil || fi.Mode()&0o100 == 0 && runtime.GOOS != "windows" {
 		t.Fatalf("exec bit lost: %v %v", fi.Mode(), err)
 	}
-	if target, err := os.Readlink(b.abs("link")); err != nil || target != "docs/readme.md" {
+	if target, err := os.Readlink(b.abs("link")); err != nil || filepath.ToSlash(target) != "docs/readme.md" {
 		t.Fatalf("symlink %q %v", target, err)
 	}
 	if fi, err := os.Stat(b.abs("empty/dir")); err != nil || !fi.IsDir() {

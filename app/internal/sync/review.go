@@ -247,9 +247,17 @@ func (e *engine) localVersion(p string, st localStat, override bool) (change, er
 	it := &localItem{path: p, name: e.localPath(p), st: st, override: override}
 	switch st.Kind {
 	case kindFile:
+		if e.fs.windows {
+			if e.windowsFile(it, newGitIndexes(e)); it.link {
+				break
+			}
+		}
 		d, hst, err := e.hashFile(it.name)
 		if err != nil {
 			return change{}, err
+		}
+		if e.fs.windows {
+			hst.Mode = it.st.Mode
 		}
 		it.digest, it.st = &d, hst
 	case kindSymlink:

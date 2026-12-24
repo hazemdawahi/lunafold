@@ -7,11 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/ownfile"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 )
 
@@ -46,7 +46,7 @@ type pins struct {
 func (c *Computer) readPins() (pins, error) {
 	none := pins{Version: 1, DeploymentID: c.DeploymentID}
 	path := filepath.Join(c.Dir, pinsFile)
-	b, err := os.ReadFile(path)
+	b, err := ownfile.Read(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return none, nil
 	}

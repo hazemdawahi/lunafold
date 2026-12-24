@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -80,18 +81,19 @@ func TestConfigWalkReportsSkippedFolders(t *testing.T) {
 }
 
 // A machine does not count a registry file from before its adapter was built: after a restart the
-// pid a killed Claude left there can be alive again (D-141). A laptop counts every file.
+// pid a killed Claude left there can be alive again (D-141). A laptop counts every file; a PC only that of a process
+// which ran when it was written (D-428).
 func TestMachineIgnoresRegistryFilesFromBeforeItsStart(t *testing.T) {
 	for _, role := range []contract.DeviceKind{contract.DeviceMachine, contract.DeviceLaptop} {
 		e := newEnv(t, role, nil)
 		pid := os.Getpid() // alive for the whole test
 		registry := filepath.Join(e.cfg, "sessions", strconv.Itoa(pid)+".json")
-		writeFile(t, registry, `{"pid":`+strconv.Itoa(pid)+`,"sessionId":"`+testSID+`","cwd":"`+e.space+`"}`)
+		writeFile(t, registry, `{"pid":`+strconv.Itoa(pid)+`,"sessionId":"`+testSID+`","cwd":`+jsonString(e.space)+`}`)
 		old := time.Now().Add(-time.Hour)
 		if err := os.Chtimes(registry, old, old); err != nil {
 			t.Fatal(err)
 		}
-		if open, _ := e.a.SessionOpen(testSID); open != (role == contract.DeviceLaptop) {
+		if open, _ := e.a.SessionOpen(testSID); open != (role == contract.DeviceLaptop && runtime.GOOS != "windows") {
 			t.Errorf("%s: a registry file from before the start: open = %v", role, open)
 		}
 		now := time.Now()

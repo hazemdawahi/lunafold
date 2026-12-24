@@ -9,8 +9,10 @@ limit used anywhere in Lunafold is defined in **§9 Defaults** and nowhere else;
 - Directory `~/.lunafold/` mode 0700; file mode 0600; UTF-8 JSON; written atomically (temp file + rename) by `npx lunafold
   init` (C2) and by `lunafold` CLI subcommands (A3). Readers ignore unknown fields; a writer that rewrites the file keeps
   the unknown fields it read (a newer version may have written them).
-- Holds **no secrets**. The device token lives in the macOS Keychain on a Mac and in `secrets/device-token` on a Linux
-  computer (§2).
+- Holds **no secrets**. The device token lives in the macOS Keychain on a Mac, in `secrets/device-token` on a Linux
+  computer and in Credential Manager on a Windows PC (§2).
+- On Windows `~` is `%USERPROFILE%`. File modes say nothing there: `~/.lunafold/` and its `run/`, `state/` and `logs/`
+  have an access list of their own that names the user and the system only, and what they hold inherits it (D-427).
 
 | Field | Type | Req | Allowed values / format | Notes |
 |---|---|---|---|---|
@@ -21,7 +23,7 @@ limit used anywhere in Lunafold is defined in **§9 Defaults** and nowhere else;
 | `deviceName` | string | yes | 1–32 chars `[A-Za-z0-9 _-]` | Used in conflict-copy names. |
 | `spaces` | array of LocalSpace | yes | 1+ entries (v1 creates one) | |
 | `spaces[].spaceId` | string | yes | `spc_<ulid>` | |
-| `spaces[].path` | string | yes | absolute path, as typed by the user (not resolved) | The device also records `realpath` at runtime. On Linux the daemon does not sync a folder whose real path is on a Windows drive (`9p`, `drvfs`), a network or FUSE file system, a virtual machine's shared folder, FAT, exFAT or NTFS; its log and `lunafold doctor` (`space_fs`) say why (D-190). It checks at its start and when this file changes; a folder that does not exist then is checked at the next start. |
+| `spaces[].path` | string | yes | absolute path, as typed by the user (not resolved) | The device also records `realpath` at runtime. On Linux the daemon does not sync a folder whose real path is on a Windows drive (`9p`, `drvfs`), a network or FUSE file system, a virtual machine's shared folder, FAT, exFAT or NTFS; its log and `lunafold doctor` (`space_fs`) say why (D-190). On Windows, where the path starts with a drive letter (`C:\Users\sam\dev`), the same goes for a network drive, a folder in WSL, FAT, exFAT, a cloud sync program's folder, a whole drive and the user's profile folder or one above it (D-426). It checks at its start and when this file changes; a folder that does not exist then is checked at the next start. |
 | `spaces[].name` | string | yes | 1–64 chars | Display name; equals the router's `Space.name`. |
 | `spaces[].neverSyncOverrides` | array of string | no | ≤ 100 gitignore patterns | Paths on the never-synced list (state.md §10.3) this laptop uploads anyway, as puts with `neverSyncOverride: true`. Changed only by `lunafold spaces allow-secret <space> <pattern>`, which lists the matching files and asks to confirm (SEC-7). Never a router setting. |
 | `agents` | object | yes | keys: agent kinds (`claude`) | |
@@ -40,11 +42,12 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | Path | Owner | Content |
 |---|---|---|
 | `run/daemon.sock` (dir `run/` 0700) | A3 | Control socket (§3). |
-| `run/daemon.lock` | A3 | Empty. `lunafold daemon` holds an exclusive `flock` on it for its whole life, taken before it touches the socket or the state; a second daemon that finds it taken exits with status 3 (§7, D-187). |
+| `run/daemon.lock` | A3 | Empty. `lunafold daemon` holds an exclusive `flock` on it for its whole life, taken before it touches the socket or the state; a second daemon that finds it taken exits with status 3 (§7, D-187). On Windows the lock is `LockFileEx`, waited for at most `daemonLockRetryMs` (D-427). |
+| `run/supervisor.lock` | A3 | Windows: the same lock, held by the one supervisor that runs (`lunafold daemon --supervise`, D-427); a second one exits with status 3. |
 | `secrets/device-token` (dir `secrets/` 0700) | A3 | Linux: the device token (§2, D-189). |
 | `secrets/data/<machine's deviceId>/` (0700) | A3 | The data pipe to that machine: its key, host key and ssh config (data.md §6.2). Not switched on: nothing makes it yet. |
 | `data/` (0700) | A1 | Big files that are not in place: kept copies, versions on their way, the trash (data.md §5.1). Not switched on. |
-| `logs/daemon.out.log` | A3 | Output of a daemon that `lunafold daemon start` started itself (§7). |
+| `logs/daemon.out.log` | A3 | Output of a daemon that `lunafold daemon start` started itself (§7); on Windows, of what the supervisor started. |
 | `state/` (0700) | A1/A2 | Local sync databases (index mirror, upload queues, tailer checkpoints). Format private to A1/A2. |
 | `state/power.json` | A3 | The servers this laptop may stop and start with a provider's own tool: ids, the tool's path, the name of its sign-in; never a credential (power.md §5.2). Nothing writes it yet. |
 | `state/power-orders.json` | A3 | The orders for servers that this laptop got in the last `powerOrderKeptMs` (0600): each id, when it came and its answer; never a key (power.md §10.2). Nothing writes it yet. |
@@ -53,7 +56,7 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `state/values.lock`, `state/seal-keys.lock` | A3 | Empty: a process holds an exclusive `flock` on the first while it reads environment files and changes `state/values.json`, and on the second while it changes `seal-keys.json` (values.md §3.3, §4.5). |
 | `seal-keys.json` | A3 | The machines' keys that this computer read over SSH: public halves, pinned by `lunafold values trust`, which setup runs too, and the ids of the machines that were removed (values.md §3.3). A pinned key counts more than one that a yes names. |
 | `logs/daemon.log` | A3 | JSON lines, rotated at `logMaxBytes`, `logFilesKept` files kept. Every part of the daemon logs here under its `component` (`router`, `leases`, `events`, `engine`, `claude`, `control`, `power`), since D-324 also the file sync (`sync`, with the space's `namespace`) and the agent state sync (`agentstate`). No file path at `info` or above (machine.md §1.8). |
-| `bin/lunafold` (0755) | C2 | The laptop binary from GitHub Releases (architecture.md §4.2); dev mode builds it from the repo. |
+| `bin/lunafold` (0755) | C2 | The laptop binary from GitHub Releases (architecture.md §4.2); dev mode builds it from the repo. On Windows `bin\lunafold.exe`, and `bin\lunafoldw.exe`, the same program without a console, which starts it at sign-in (§7, D-427). |
 | `agents/claude-agent-acp/<claudeAgentAcpVersion>/` (0755) | C2 | Claude's ACP adapter, which the daemon starts; setup installs it from the pinned lockfile (agents.md §2.1). |
 | `agents/<name>.json` | owner | An agent the owner added himself (agent-profiles.md §8; no daemon reads it yet). Never synced. |
 | `agents/codex-acp/<codexAcpVersion>/` (0755) | C2 | Codex's ACP adapter, in the same way (agents.md §8.1). Setup does not install it yet. |
@@ -90,10 +93,16 @@ set the computer up again, since a `chmod` does not undo a copy. The file is wha
 Keychain, backups and an unencrypted disk, and in WSL 2 every Windows program of the owner can read it through
 `\\wsl.localhost`.
 
+**Windows (D-427).** A Windows PC keeps the device token in Windows Credential Manager, as the generic credential
+`lunafold:device-token` of this user on this PC, through go-keyring; never in a file. It is open to all of his programs,
+as with the Keychain. Who signs in to the PC over SSH has no credentials there: a `lunafold` command says so.
+
 ## 3. Local daemon control socket
 
 - Transport: HTTP/1.1 over the Unix socket `~/.lunafold/run/daemon.sock` (0600, dir 0700). The daemon checks the peer uid
-  (`getpeereid`/`SO_PEERCRED`) equals its own uid, else closes the connection. No other auth.
+  (`getpeereid`/`SO_PEERCRED`) equals its own uid, else closes the connection. No other auth. On Windows it is a Unix
+  socket too, in a folder that only the user and the system may open, and the daemon checks that the process at the
+  other end runs as its own user (D-427).
 - JSON bodies (`Content-Type: application/json`, at most `controlBodyMaxBytes`, else `413 too_large`), errors use the
   router error body (files-api.md §3) with codes from the same catalog. Paths start with `/v1`. Readers ignore unknown
   fields.
@@ -118,7 +127,7 @@ Keychain, backups and an unencrypted disk, and in WSL 2 every Windows program of
 | `GET /v1/review` | CLI `lunafold review` | — | `ReviewList { "items": [ReviewItem] }` | Remote changes held for review on this laptop (state.md §10.1, §10.4). `ReviewItem` = `{ "namespace", "path", "kind": "protected"\|"rules", "writer": string (device id or name of the writing principal), "seq": int, "deleted": bool }`. |
 | `POST /v1/review` | CLI `lunafold review accept\|reject <namespace> <path>` | `ReviewDecision { "namespace", "path", "accept": bool }` | `204` | `accept` applies the held change; otherwise this laptop's version is committed over it. `404 not_found` when nothing is held for the path. |
 | `POST /v1/doctor` | CLI `lunafold doctor` | — | `{ "checks": [ { "id": string, "ok": bool, "severity": "info"\|"warn"\|"error", "message": string, "fix": string\|null } ] }` | See agents.md §4.6 for hook checks. `lunafold doctor` exits 1 when a check with `ok: false` has severity `error`, else 0 (setup reads the exit status). |
-| `POST /v1/test/power`, `POST /v1/test/network` | E2E tests only | `{ "event": "will_sleep"\|"will_shutdown"\|"did_wake"\|"dark_wake" }` / `{ "online": bool }` | `204` | Simulated power and network events. Served only when the daemon runs with `LUNAFOLD_TEST_HOOKS=1` (never set by setup); otherwise `404 not_found`. |
+| `POST /v1/test/power`, `POST /v1/test/network` | E2E tests only | `{ "event": "will_sleep"\|"will_shutdown"\|"did_wake"\|"dark_wake"\|"display_off" }` (`display_off`: Windows, D-429) / `{ "online": bool }` | `204` | Simulated power and network events. Served only when the daemon runs with `LUNAFOLD_TEST_HOOKS=1` (never set by setup); otherwise `404 not_found`. |
 | `POST /v1/shutdown` | CLI `lunafold daemon stop` | — | `202` | Graceful: flush, release leases (`continue` per handoff.md §3), exit 0. |
 
 Test hooks (the E2E harness only; setup never sets them): with `LUNAFOLD_TEST_HOOKS=1` the binary keeps its secrets in
@@ -368,10 +377,12 @@ until the owner has seen what goes:
 | Own machine: container `lunafold-machine`, volumes `lunafold-data`, `lunafold-home` and `lunafold-users` | owner's Linux host | machine.md §6. |
 | `~/.lunafold/config.json` | laptop | §1. |
 | ACP adapter `~/.lunafold/agents/claude-agent-acp/<claudeAgentAcpVersion>/` | laptop | agents.md §2.1 (D-111); about 80 MB. |
-| Keychain items (Mac), `~/.lunafold/secrets/device-token` (Linux) | laptop | §2. |
+| Keychain items (Mac), `~/.lunafold/secrets/device-token` (Linux), Credential Manager (Windows) | laptop | §2. |
 | launchd agent `~/Library/LaunchAgents/com.github.hazemdawahi.lunafold.plist` | laptop | Label `com.github.hazemdawahi.lunafold`; runs `lunafold daemon`; `KeepAlive` true; logs to `~/.lunafold/logs/`; `EnvironmentVariables`: `PATH` = `~/.lunafold/bin` followed by the owner's clean `PATH` at setup time ("The PATH that stays" below; the daemon finds `claude` and `node` through it), and for each agent whose profile is shown its `home.dirEnv` when the owner has it set (`CLAUDE_CONFIG_DIR`). |
 | systemd user unit `${XDG_CONFIG_HOME:-~/.config}/systemd/user/lunafold.service` (0644) | Linux computer with a systemd user manager (`systemctl --user show-environment` exits 0 within `setupUserManagerMs`; asked once more with `XDG_RUNTIME_DIR=/run/user/<uid>` when that folder is there and the variable does not name it) | D-187. The text below; then `systemctl --user daemon-reload` and `enable --now lunafold.service`, `restart` when the unit, the binary or the token changed. A daemon that runs without the unit is stopped first, since it holds the lock, and `lunafold daemon start` then waits until the new one answers. `systemctl --user reset-failed lunafold.service` comes before each `enable --now`: after five starts within two minutes systemd starts it no more until then, and `enable --now` ends with 0 all the same (systemd 255). `Restart=on-failure` (not launchd's `KeepAlive`): `lunafold daemon stop` stays stopped, and every text that says "stop" names `lunafold daemon start`. `Environment=PATH=` is quoted, every `%` doubled, and in WSL 2 the `/mnt/*` entries are left out. Each `home.dirEnv` that the launchd agent would carry gets a line of its own. |
 | Shell line (Linux without a systemd user manager) | `~/.bashrc` for bash, `${ZDOTDIR:-~}/.zshrc` for zsh; printed for other shells and under `--no-modify-path` | D-187: `case $- in *i*) [ -x "$HOME/.lunafold/bin/lunafold" ] && "$HOME/.lunafold/bin/lunafold" daemon start --quiet >/dev/null 2>&1;; esac # lunafold daemon start (added by lunafold setup)`. Only an interactive shell runs it (bash reads `~/.bashrc` for `ssh host command`, scp and rsync too), both outputs go to `/dev/null`, and its marker is its own, not D-126's PATH marker; uninstall removes it by that marker. Nothing restarts a daemon that crashed until the next terminal opens. D-126's PATH line goes into the same file on every Linux computer: a terminal there opens no login shell. |
+| `Run` value `Lunafold` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` | Windows PC | D-427: `"<absolute path>\.lunafold\bin\lunafoldw.exe" daemon --supervise`, at most 260 characters (Windows' limit). It starts the supervisor when the user signs in. |
+| Scheduled task `Lunafold-<the user's SID>` | Windows PC | D-427: the same command with no trigger, run as the user while signed in, on battery too and with no time limit. Setup runs it once for the first start. |
 | Claude Code hooks | `~/.claude/settings.json` | agents.md §4.2. |
 | Passkey registration link + QR | terminal | `https://<host>/setup#code=<setupCode>` (auth.md §3). |
 
@@ -402,8 +413,9 @@ WantedBy=default.target
 `lunafold daemon` exits with status 3 when another daemon holds `run/daemon.lock`: the unit does not restart it then.
 `lunafold daemon start [--quiet]` returns at once when the control socket answers; else it asks the service manager
 (macOS: `launchctl kickstart gui/<uid>/com.github.hazemdawahi.lunafold` when the agent's plist is installed; Linux:
-`systemctl --user start lunafold.service` when the unit is), else it starts `lunafold daemon` itself, in a session of
-its own, input from `/dev/null`, output appended to `logs/daemon.out.log`. It waits up to 10 s for the socket; a daemon
+`systemctl --user start lunafold.service` when the unit is; Windows: the scheduled task when it is registered, D-427),
+else it starts `lunafold daemon` itself, in a session of its own, input from `/dev/null`, output appended to
+`logs/daemon.out.log`. It waits up to 10 s for the socket; a daemon
 that exits with status 3 means one already runs. `--quiet` prints nothing unless the start fails. The user manager
 starts with the owner's first session and stops after the last; `loginctl enable-linger` keeps the daemon running
 without one. Setup prints that line once, when it writes the unit in a session over SSH and `loginctl show-user <uid>
@@ -593,9 +605,13 @@ the value is the same on both plans.
 | handoff | `sleepFlushBudgetMs` | 20000 | | L | A3 | DESIGN §15; the most a sleep may be held, less where the system allows less (`sleepBudgetMarginMs`), and the whole budget of a stop (D-184) |
 | handoff | `sleepBudgetMarginMs` | 500 | | L | A3 | Linux: the sleep budget is `min(sleepFlushBudgetMs, InhibitDelayMaxUSec − sleepBudgetMarginMs)`, at least 1 s: 4500 with logind's default of 5 s (D-184) |
 | handoff | `sleepReleaseGraceMs` | 3000 | | L | B1 | a laptop's leases end at `presence.sleeping` + `max(min(flushBudgetMs, sleepFlushBudgetMs), acpCancelWaitMs + agentExitWaitMs + 2000)` + this, unless `presence.awake` or a `hello` comes first (modes.md §5.5, D-185) |
-| presence | `freezeDetectMs` | 5000 | | L | A3 | Linux: a computer that did not run this long by the tick, the boot clock or the wall clock had a wake nobody announced (modes.md §2, D-186) |
+| handoff | `windowsSuspendNoticeMs` | 2000 | | P | A3 | Windows with classic sleep: how long a program has after `PBT_APMSUSPEND` ("approximately two seconds"); the sleep budget is this less `sleepBudgetMarginMs` (D-429) |
+| handoff | `windowsStandbyNoticeMs` | 3500 | | L | A3 | the same with Modern Standby, whose page says "a few seconds": a guess until it is measured on a laptop (D-429) |
+| handoff | `windowsLidSuspendWaitMs` | 10000 | | L | A3 | Windows: a lid that closed and no `PBT_APMSUSPEND` for this long afterwards means that the PC stays on, which counts as a wake; what Windows does before that notice typically takes less than seven seconds (D-429) |
+| handoff | `windowsShutdownBudgetMs` | 5000 | | L | A3 | the budget of a sign-out or shutdown on Windows, which after five seconds names the programs that hold it up (D-429) |
+| presence | `freezeDetectMs` | 5000 | | L | A3 | Linux and Windows: a computer that did not run this long by the tick, the boot clock or the wall clock had a wake nobody announced (modes.md §2, D-186) |
 | handoff | `acpCancelWaitMs` | 5000 | | L | A3 | wait for `stopReason: cancelled` |
-| handoff | `agentExitWaitMs` | 5000 | | L | A3 | then SIGKILL the process group (acp.md #1011); also the longest one piece (at most 64 KiB) of a write to the adapter's stdin may take, so a reader slower than about 13 KB/s counts as stuck (agents.md §2.3) |
+| handoff | `agentExitWaitMs` | 5000 | | L | A3 | then SIGKILL the process group (acp.md #1011); also the longest one piece (at most 64 KiB) of a write to the adapter's stdin may take, so a reader slower than about 13 KB/s counts as stuck (agents.md §2.3); on Windows also how long the output of a program that ran out of time is still waited for (D-428) |
 | handoff | `continuationDetectMs` | 5000 | | L | A3 | wait for a built-in continuation before sending Lunafold's prompt |
 | handoff | `cutTextMaxBytes` | 32768 | | L | A2, A3 | the most a continuation carries of a message that was cut and is in no file: its end (stream.md §7.3, handoff.md §11 rule 12) |
 | handoff | `resumeRetryCount` | 3 | | L | A3 | ACP `-32002` → sync, retry |
@@ -692,6 +708,10 @@ the value is the same on both plans.
 | sync | `setupTextMergeMaxBytes` | 1048576 | | L | A2 | a larger text file of the setup is merged as one value, not by lines (state.md §13.7) |
 | sync | `setupTextMergeMaxLines` | 20000 | | L | A2 | the same for one with more lines |
 | sync | `setupLastValuesMax` | 2 | | L | A2 | when nothing else of a setup file is left, a person took out at most this many values at once; more, and a program made the file again (state.md §13.7) |
+| sync | `windowsWatchBufferBytes` | 65536 | | L | A1 | Windows: the buffer of the space's one watch; when it overflows, the whole space is scanned (D-426) |
+| sync | `windowsPathWarnChars` | 260 | | P | A3 | Windows' `MAX_PATH`: doctor warns of a synced path this long on a PC that has long paths off (D-426) |
+| laptop | `windowsReplaceRetryMs` | 10 | | L | A2, A3 | Windows: the first wait before a file of Lunafold's own, or an agent's settings file, that another program holds is replaced again; doubled each time (D-433) |
+| laptop | `windowsReplaceWaitMs` | 2000 | | L | A2, A3 | no such try starts later than this; then the save fails as on every other error (D-433) |
 | storage | `maxFileBytes` | 5368709120 | | L | A1, B1, B2 | DESIGN §15 |
 | storage | `chunkMaxBytes` | 4194304 | | L | all writers, B1 | also the blob size cap |
 | storage | `singleChunkMaxBytes` | 1048576 | | L | all writers | files ≤ this are one chunk; larger files use fixed `workerChunkBytes` chunks (state.md §2.3, D-76) |
@@ -990,6 +1010,10 @@ the value is the same on both plans.
 | laptop | `controlBodyMaxBytes` | 16777216 | | L | A3 | control socket request body (§3); larger → `413 too_large` (hooks fail open) |
 | laptop | `wrapperBringBackPollMs` | 1000 | | L | A3 | after a bring-back, `lunafold claude` polls the session's lease at this interval |
 | laptop | `wrapperBringBackWaitMs` | 120000 | | L | A3 | then gives up and reports the session still on the machine; no limit while the switch waits for the cloud machine's reply to end (`switchAtTurnEnd`, D-129): the wait counts from that reply's end |
+| laptop | `wrapperResizePollMs` | 250 | | L | A3 | Windows: `lunafold claude` reads its console's size this often, since no signal tells of a change (D-428) |
+| laptop | `daemonLockRetryMs` | 2000 | | L | A3 | Windows: a daemon waits this long for `run/daemon.lock`, which Windows frees a moment after its holder ended (D-427) |
+| laptop | `supervisorRestartMinMs` | 1000 | | L | A3 | Windows: the supervisor starts a daemon or tray that crashed again after this, doubled with every crash (D-427) |
+| laptop | `supervisorRestartMaxMs` | 60000 | | L | A3 | the most it waits |
 | setup | `setupRouterHealthWaitMs` | 300000 | | L | C2 | after a deploy, setup waits this long for `GET /v1/health` |
 | setup | `setupHttpAttempts` | 5 | | L | C2 | attempts per HTTP call, with the `reconnect*` backoff between them |
 | setup | `setupHttpTimeoutMs` | 60000 | | L | C2, A3 | per HTTP request; for downloads, the longest time without data; for `lunafold add --hub` and `--code` the whole answer, with what is asked again |

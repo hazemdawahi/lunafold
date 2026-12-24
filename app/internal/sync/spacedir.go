@@ -7,8 +7,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"strings"
-	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -361,16 +359,4 @@ func renameFresh(fromfd int, from string, tofd int, to string) error {
 		return cmp.Or(serr, error(unix.EEXIST))
 	}
 	return unix.Renameat(fromfd, from, tofd, to)
-}
-
-// ConflictPath names the conflict copy of p in its folder (state.md §8).
-func ConflictPath(p, device string, at time.Time, taken func(string) bool) string {
-	return conflictPath(p, device, at, taken)
-}
-
-// IsConflictPath reports whether p has a name that ConflictPath gives a copy of orig, whose name it can have cut short.
-func IsConflictPath(p, orig string) bool {
-	stem, _ := splitExt(baseOf(orig))
-	front, _, ok := strings.Cut(baseOf(p), " (conflict from ")
-	return ok && parentOf(p) == parentOf(orig) && strings.HasPrefix(stem, front)
 }

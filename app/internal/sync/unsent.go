@@ -34,7 +34,7 @@ func (e *engine) noteUnsent(out *scanOut, changes []change) {
 	for _, f := range out.never {
 		e.unsent[f.Path] = f
 	}
-	e.looked = e.looked || out.full && len(out.alone) == 0
+	e.looked = e.looked || out.full && len(out.alone) == 0 && len(out.unseen) == 0
 }
 
 // has reports whether the router has this item as it is on the disk.

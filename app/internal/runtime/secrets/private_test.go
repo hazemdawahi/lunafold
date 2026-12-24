@@ -18,6 +18,9 @@ const privateToken = "lfd_0123456789abcdef"
 // 0700 folder and read back; refused, as leaked, when the file or its folder opens for others or
 // is a link. A missing file is "not found", as a missing Keychain item is.
 func TestPrivateFileStore(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the token is in Credential Manager, never in a file")
+	}
 	ctx := context.Background()
 	dir := filepath.Join(t.TempDir(), "secrets")
 	s := FileStore{Dir: dir, Private: true}
@@ -70,13 +73,13 @@ func TestPrivateFileStore(t *testing.T) {
 }
 
 // Linux keeps the token in ~/.lunafold/secrets, never in a keyring that may prompt or start a bus;
-// macOS keeps the Keychain.
+// macOS keeps the Keychain, and Windows its Credential Manager.
 func TestDefaultStore(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "secrets")
 	s := Default(dir)
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		if _, ok := s.(*Keychain); !ok {
-			t.Fatalf("macOS store %T", s)
+			t.Fatalf("%s store %T", runtime.GOOS, s)
 		}
 		return
 	}

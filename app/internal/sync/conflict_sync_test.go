@@ -2,6 +2,7 @@ package sync
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	gosync "sync"
 	"testing"
@@ -274,7 +275,7 @@ func TestSyncSymlinkEscapeAttempts(t *testing.T) {
 	a.symlink("escape", "../../../../etc")
 	a.flush()
 	b.apply()
-	if target, err := os.Readlink(b.abs("escape")); err != nil || target != "../../../../etc" {
+	if target, err := os.Readlink(b.abs("escape")); err != nil || filepath.ToSlash(target) != "../../../../etc" {
 		t.Fatalf("symlink %q %v", target, err)
 	}
 	if e := c.mustEntry("escape"); e.Kind != contract.EntrySymlink {

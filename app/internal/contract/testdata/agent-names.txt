@@ -35,7 +35,9 @@
 20 app/internal/runtime/runner/runner.go
 1 app/internal/runtime/runner/serve.go
 2 app/internal/runtime/runner/signin.go
-3 app/internal/runtime/wrapper/child.go
+2 app/internal/runtime/wrapper/child.go
+1 app/internal/runtime/wrapper/pty_unix.go
+1 app/internal/runtime/wrapper/pty_windows.go
 3 app/internal/runtime/wrapper/session.go
 13 app/internal/runtime/wrapper/wrapper.go
 1 app/internal/sync/conflict.go

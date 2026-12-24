@@ -186,7 +186,9 @@ func (e *engine) unpack(g string, stored map[string]string, out *scanOut) error 
 // out: the scan that takes it along; nil: the next one does.
 func (e *engine) giveFile(g, ref string, f packedFile, out *scanOut) error {
 	p := joinPath(g, ref)
-	if st, err := e.lstatPath(p); err != nil || st.Kind != kindNone {
+	if st, err := e.lstatPath(p); e.fs.unread(err) {
+		return err
+	} else if err != nil || st.Kind != kindNone {
 		return nil
 	}
 	// The time of packed-refs tells an edit after a lost lease from one before it (state.md §8.2).
@@ -379,7 +381,8 @@ func (e *engine) rebasing(p string) bool {
 	for _, d := range dirs {
 		for _, f := range []string{joinPath(d, "rebase-merge/head-name"), joinPath(d, "rebase-apply/head-name")} {
 			data, err := e.fs.readFile(e.localPath(f), maxRefBytes)
-			if r := e.recs[f]; err == nil && strings.TrimSpace(string(data)) == inner && (!r.remote() || r.Writer == e.deviceID()) {
+			mine := err == nil && strings.TrimSpace(string(data)) == inner || e.fs.unread(err) // not known: as if it were
+			if r := e.recs[f]; mine && (!r.remote() || r.Writer == e.deviceID()) {
 				return true
 			}
 		}
@@ -476,7 +479,12 @@ func (e *engine) checkedOutBy(ctx context.Context, c change, stored *contract.En
 	g, inner, _ := gitDirOf(c.path)
 	dir := parentOf(c.path)
 	moved := []string{joinPath(dir, "HEAD")}
-	if data, err := e.fs.readFile(e.localPath(moved[0]), maxRefBytes); err == nil {
+	data, err := e.fs.readFile(e.localPath(moved[0]), maxRefBytes)
+	if e.fs.unread(err) {
+		// The round is tried again: a guess could put another device's index beside this one's branch.
+		return "", contract.NewError(contract.CodeUnavailable, "sync: another program keeps "+moved[0]+" from being read")
+	}
+	if err == nil {
 		if ref, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "ref: "); ok {
 			if !strings.HasPrefix(inner, "worktrees/") {
 				g = dir
@@ -661,6 +669,9 @@ func (e *engine) gitConflict(ctx context.Context, c change, ci conflictItem) ([]
 // not say how the branch came to now, that counts as gone on.
 func (e *engine) wentOn(g, inner, old, now string, own bool) bool {
 	data, err := e.fs.readFile(e.localPath(joinPath(g, "logs/"+inner)), maxRefBytes)
+	if e.fs.unread(err) {
+		return false // the stored commit gets a branch of its own, which nobody may need
+	}
 	if err != nil || !strings.HasPrefix(inner, "refs/heads/") {
 		return own
 	}

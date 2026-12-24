@@ -1,0 +1,153 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/proc"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
+)
+
+// programEnv makes the test binary a program that a test starts: its value is a folder of the test.
+const programEnv = "LUNAFOLD_DAEMON_TEST_PROGRAM"
+
+func TestMain(m *testing.M) {
+	if dir := os.Getenv(programEnv); dir != "" {
+		if os.Args[1] == "lock" {
+			holdLock(dir)
+		}
+		supervised(dir, os.Args[1])
+	}
+	os.Exit(m.Run())
+}
+
+// supervised is `lunafold daemon` and `lunafold tray` under TestSupervise. Each crashes at its first
+// run. In their second the tray runs on, and the daemon until the test stops it.
+func supervised(dir, command string) {
+	runs := filepath.Join(dir, command)
+	f, err := os.OpenFile(runs, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("the output of", command)
+	fmt.Fprintln(f, os.Getpid())
+	_ = f.Close()
+	if len(pidsIn(runs)) == 1 {
+		os.Exit(1)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "stop")); err == nil && command == "daemon" {
+			os.Exit(0)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func pidsIn(file string) (pids []int) {
+	b, _ := os.ReadFile(file)
+	for _, s := range strings.Fields(string(b)) {
+		pid, _ := strconv.Atoi(s)
+		pids = append(pids, pid)
+	}
+	return pids
+}
+
+// D-427: the supervisor starts the daemon and the tray, starts each again after its crash, keeps
+// their output, lets no second supervisor in, and ends, with the tray, once the daemon was stopped.
+func TestSupervise(t *testing.T) {
+	dir := t.TempDir()
+	paths := config.PathsIn(filepath.Join(dir, ".lunafold"))
+	o := SuperviseOptions{Paths: paths, Program: os.Args[0], Tray: true, Env: append(os.Environ(), programEnv+"="+dir)}
+	done := make(chan error, 1)
+	go func() { done <- Supervise(context.Background(), o) }()
+	daemonRuns, trayRuns := filepath.Join(dir, "daemon"), filepath.Join(dir, "tray")
+	waitFor(t, func() bool { return len(pidsIn(daemonRuns)) == 2 && len(pidsIn(trayRuns)) == 2 })
+	if err := Supervise(context.Background(), o); !contract.IsCode(err, contract.CodeAlreadyExists) {
+		t.Fatalf("a second supervisor: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "stop"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the supervisor outlives the daemon")
+	}
+	d, tray := pidsIn(daemonRuns), pidsIn(trayRuns)
+	if len(d) != 2 || len(tray) != 2 || proc.Alive(tray[1]) {
+		t.Fatalf("daemons %v, trays %v (the last one runs: %v)", d, tray, proc.Alive(tray[1]))
+	}
+	b, err := os.ReadFile(paths.OutLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line, n := range map[string]int{"the output of daemon": 2, "the output of tray": 2,
+		"supervisor: lunafold daemon ended with status 1 and starts again in 1s": 1,
+		"supervisor: lunafold tray ended with status 1 and starts again in 1s":   1} {
+		if strings.Count(string(b), line) != n {
+			t.Fatalf("daemon.out.log has not %d times %q:\n%s", n, line, b)
+		}
+	}
+}
+
+func TestSupervisorWaitsLongerAfterEachCrash(t *testing.T) {
+	const s, m = time.Second, time.Minute
+	type run struct {
+		status int
+		lasted time.Duration
+	}
+	for _, c := range []struct {
+		name   string
+		final  []int
+		runs   []run
+		ending int // so many checks find the session ending
+		want   []time.Duration
+	}{
+		{"crash after crash", []int{0, 3}, []run{{1, s}, {1, s}, {2, s}, {-1, 0}, {1, s}, {1, s}, {1, s}, {1, s}, {0, s}}, 0,
+			[]time.Duration{s, 2 * s, 4 * s, 8 * s, 16 * s, 32 * s, m, m}},
+		{"a long run starts the count again", []int{0, 3}, []run{{1, s}, {1, s}, {1, 2 * m}, {1, s}, {0, s}}, 0,
+			[]time.Duration{s, 2 * s, s, 2 * s}},
+		{"another daemon runs", []int{0, 3}, []run{{3, s}}, 0, nil},
+		{"the tray was quit", []int{0}, []run{{3, s}, {0, m}}, 0, []time.Duration{s}},
+		{"nothing starts while the session ends", []int{0, 3}, []run{{1, s}, {0, s}}, 2, []time.Duration{s, s, s}},
+	} {
+		now := time.Unix(1_800_000_000, 0)
+		var waits []time.Duration
+		runs, ending := c.runs, c.ending
+		v := &supervisor{now: func() time.Time { return now }, say: func(string, ...any) {},
+			run: func(context.Context, string) int {
+				if len(runs) == 0 {
+					t.Fatalf("%s: one run too many", c.name)
+				}
+				r := runs[0]
+				runs, now = runs[1:], now.Add(r.lasted)
+				return r.status
+			},
+			sleep:  func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil },
+			ending: func() bool { ending--; return ending >= 0 }}
+		v.keep(context.Background(), "daemon", c.final...)
+		if len(runs) != 0 || !slices.Equal(waits, c.want) {
+			t.Errorf("%s: waited %v, want %v; %d runs left", c.name, waits, c.want, len(runs))
+		}
+	}
+	// Told to end while it waits, it starts nothing more.
+	ran := 0
+	v := &supervisor{now: time.Now, say: func(string, ...any) {}, ending: func() bool { return false },
+		run:   func(context.Context, string) int { ran++; return 1 },
+		sleep: func(context.Context, time.Duration) error { return errors.New("ended") }}
+	if v.keep(context.Background(), "daemon", 0); ran != 1 {
+		t.Fatalf("%d runs", ran)
+	}
+}

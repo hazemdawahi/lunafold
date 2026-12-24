@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/ownfile"
 )
 
 // HookEvents are the Claude Code hook events Lunafold installs (D-24, agents.md §4.1).
@@ -205,7 +206,7 @@ func stripLunafold(hooks *jvalue, keep map[string]bool) bool {
 
 // load reads the settings file; a missing or blank file is an empty object, invalid JSON is refused.
 func (h *HookInstaller) load() (*jvalue, []byte, fs.FileMode, error) {
-	data, err := os.ReadFile(h.settingsPath)
+	data, err := ownfile.Read(h.settingsPath)
 	if errors.Is(err, fs.ErrNotExist) {
 		return jobj(), nil, 0o600, nil
 	}
@@ -284,7 +285,7 @@ func (h *HookInstaller) Check(ctx context.Context) ([]contract.DoctorCheck, erro
 	}
 	install := "Run \"lunafold hooks install\"."
 	var checks []contract.DoctorCheck
-	data, err := os.ReadFile(h.settingsPath)
+	data, err := ownfile.Read(h.settingsPath)
 	var root *jvalue
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -422,7 +423,7 @@ func writeFileAtomic(path string, data []byte, mode fs.FileMode) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := ownfile.Replace(tmp, path); err != nil {
 		return err
 	}
 	ok = true

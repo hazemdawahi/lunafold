@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -104,6 +106,13 @@ func (e *engine) publish() {
 	for _, c := range e.pending {
 		pending = append(pending, c.path)
 	}
+	for _, p := range e.warnedKeys(contract.WarnUnsafePath) {
+		if e.unsafeRule(p) == "in_use" { // another device's version of it is not on this disk (D-424)
+			pending = append(pending, p)
+		}
+	}
+	unread := e.unreadPaths()
+	pending = append(pending, unread...)
 	// One warning per space while remote versions wait for room on the disk (D-320): it names the
 	// first of them and says how many wait.
 	if n := len(e.noSpace); n > 0 {
@@ -117,7 +126,7 @@ func (e *engine) publish() {
 	} else {
 		e.clearWarn(contract.WarnUnsafePath, diskFullKey)
 	}
-	up := int64(len(e.pending) + len(e.left) + len(e.busy))
+	up := int64(len(e.pending) + len(e.left) + len(e.busy) + len(unread))
 	if up == 0 {
 		up = e.putOff()
 	}
@@ -299,6 +308,14 @@ func (e *engine) warned(code contract.WarningCode, key string) bool {
 	return ok
 }
 
+// unsafeRule is the rule of the unsafe_path warning at p, "" when there is none.
+func (e *engine) unsafeRule(p string) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	rule, _ := e.st.warnings[warnKey(contract.WarnUnsafePath, p)].Details["rule"].(string)
+	return rule
+}
+
 // warnedKeys lists the keys of the warnings of code.
 func (e *engine) warnedKeys(code contract.WarningCode) []string {
 	e.mu.Lock()
@@ -330,7 +347,7 @@ func (e *engine) pendingPaths() []string {
 	out := append([]string(nil), e.st.pending...)
 	out = append(out, e.st.flushCopies...)
 	sort.Strings(out)
-	return out
+	return slices.Compact(out)
 }
 
 // unsentPaths asks the engine goroutine, which knows the rules and what went up (unsentNames). When it does not answer within
@@ -357,8 +374,25 @@ func (e *engine) unsentPaths() []string {
 	return firstPaths(out)
 }
 
+// unreadPaths are the paths that wait on a Windows PC because a program keeps something from being read (D-424): those
+// files, the ignore files whose folders wait, the new versions that wait with one of them, and what a lost run left there.
+func (e *engine) unreadPaths() []string {
+	paths := slices.AppendSeq(slices.Collect(maps.Keys(e.inUse)), maps.Values(e.unreadRules))
+	for p, named := range e.heldUp {
+		if named {
+			paths = append(paths, p)
+		}
+	}
+	for _, l := range e.meta.Losses {
+		if p := l.place(); p != "" && l.look.tries > 0 {
+			paths = append(paths, p)
+		}
+	}
+	return paths
+}
+
 // unsentNames are the files whose latest bytes are nowhere but here: they changed while a round read or sent them, they
-// never stand still, or they changed since (state.md §4.1). No name that stays on this device.
+// never stand still, they changed since, or nobody can read them now (state.md §4.1). No name that stays on this device.
 func (e *engine) unsentNames() []string {
 	if e.fs == nil {
 		return nil
@@ -375,7 +409,7 @@ func (e *engine) unsentNames() []string {
 	}
 	e.mu.Unlock()
 	sort.Strings(names)
-	var out []string
+	out := e.unreadPaths()
 	for i, name := range names {
 		if len(out) < contract.PendingPathsMax && (i == 0 || name != names[i-1]) && e.changed(name) {
 			out = append(out, nfc(name))
@@ -396,7 +430,7 @@ func (e *engine) changed(name string) bool {
 	p := nfc(name)
 	st, err := e.fs.lstat(name)
 	r := e.recs[p]
-	if err != nil || p == "" || pathRule(p) != "" || st.Kind == kindOther || st.Size > contract.MaxFileBytes && !r.remote() || e.reviewHeld(p) ||
+	if err != nil || p == "" || pathRule(p) != "" || st.Kind != kindNone && !st.Kind.syncs() || st.Size > contract.MaxFileBytes && !r.remote() || e.reviewHeld(p) ||
 		e.blockedBy(p, false) != nil || slices.ContainsFunc(e.pending, func(c change) bool { return c.path == p }) {
 		return false // the last ones wait for a lock or a guard (pendingPaths)
 	}
@@ -409,7 +443,8 @@ func (e *engine) changed(name string) bool {
 	if rf, ok := e.refused[p]; ok && rf.st == st || st.Kind == kindFile && e.settingsSecret(p, name) {
 		return false
 	}
-	return !r.observed() || !unchanged(st, r.Local) || st.exec() != r.Exec && st.Kind == kindFile
+	// The disk of a Windows PC has no executable bit (windowsFile).
+	return !r.observed() || !unchanged(st, r.Local) || st.Kind == kindFile && !e.fs.windows && st.exec() != r.Exec
 }
 
 func (s *Syncer) sortedEngines() []*engine {
@@ -472,6 +507,40 @@ func (s *Syncer) UnsentPaths(ns string) []string {
 		return e.unsentPaths()
 	}
 	return nil
+}
+
+// LongestPath is the path of ns with the most characters on this disk, as Windows counts them
+// (UTF-16): "" when ns is unknown or has no files yet, or when ctx ends before its engine answers
+// (lunafold doctor, D-426).
+func (s *Syncer) LongestPath(ctx context.Context, ns string) string {
+	e := s.engine(ns)
+	if e == nil {
+		return ""
+	}
+	found := make(chan string, 1)
+	_ = e.call(ctx, func(context.Context) error {
+		longest, most := "", 0
+		for p, r := range e.recs {
+			n := 0
+			for _, c := range p {
+				n += utf16.RuneLen(c)
+			}
+			if n > most && r.observed() {
+				longest, most = p, n
+			}
+		}
+		if longest != "" && e.fs != nil {
+			longest = filepath.Join(e.fs.root, filepath.FromSlash(e.localPath(longest)))
+		}
+		found <- longest
+		return nil
+	})
+	select {
+	case p := <-found:
+		return p
+	default:
+		return ""
+	}
 }
 
 // DownloadedBytes is the number of bytes ns has downloaded so far; with AppliedSeq it is the

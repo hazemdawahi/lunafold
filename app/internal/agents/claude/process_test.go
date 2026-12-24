@@ -2,14 +2,12 @@ package claude
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -38,7 +36,7 @@ func TestAgentEnvLaptop(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := envMap(env)
-	for k, want := range map[string]string{"CLAUDE_AGENT_ACP_PROTOCOL": "v1", "CLAUDE_CODE_EXECUTABLE": "/opt/test/claude",
+	for k, want := range map[string]string{"CLAUDE_AGENT_ACP_PROTOCOL": "v1", "CLAUDE_CODE_EXECUTABLE": abs("/opt/test/claude"),
 		"CLAUDE_CODE_RESUME_INTERRUPTED_TURN": "1", "CLAUDE_CODE_RESUME_SHOWS_CUT_OFF_CALLS": "1", "EDITOR": "vim",
 		"PATH": "/usr/bin:/bin", "CLAUDE_CODE_OAUTH_TOKEN": "fake-oauth", "LUNAFOLD_ACP": "1"} {
 		if m[k] != want {
@@ -58,7 +56,7 @@ func TestAgentEnvLaptop(t *testing.T) {
 	}
 	// a user-set config dir is passed; an explicit credential replaces the inherited one
 	cfg := filepath.Join(e.home, "claude-alt")
-	a2, err := New(Options{Role: contract.DeviceLaptop, Home: e.home, ConfigDir: cfg, Executable: "/opt/test/claude",
+	a2, err := New(Options{Role: contract.DeviceLaptop, Home: e.home, ConfigDir: cfg, Executable: abs("/opt/test/claude"),
 		Environ: func() []string { return daemon }})
 	if err != nil {
 		t.Fatal(err)
@@ -80,6 +78,7 @@ func TestAgentEnvLaptop(t *testing.T) {
 }
 
 func TestAgentEnvMachine(t *testing.T) {
+	onlyOnAServer(t)
 	daemon := []string{"PATH=/usr/bin", "HOME=/home/luna", "USER=luna", "LC_ALL=C", "TERM=xterm", "NODE_OPTIONS=--x",
 		"FOO=bar", "LUNAFOLD_RUNNER=1", "FLY_APP_NAME=x", "AWS_SECRET_ACCESS_KEY=fake", "GOOGLE_CLOUD_PROJECT=p",
 		"ANTHROPIC_AUTH_TOKEN=fake", "CLAUDE_CODE_USE_BEDROCK=1", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN=fake",
@@ -93,7 +92,7 @@ func TestAgentEnvMachine(t *testing.T) {
 	}
 	m := envMap(env)
 	want := map[string]string{"PATH": "/usr/bin:/data/npm-global/bin", "HOME": "/home/luna", "USER": "luna", "LC_ALL": "C", "TERM": "xterm",
-		"NODE_OPTIONS": "--x", "CLAUDE_AGENT_ACP_PROTOCOL": "v1", "CLAUDE_CODE_EXECUTABLE": "/opt/test/claude",
+		"NODE_OPTIONS": "--x", "CLAUDE_AGENT_ACP_PROTOCOL": "v1", "CLAUDE_CODE_EXECUTABLE": abs("/opt/test/claude"),
 		"CLAUDE_CODE_RESUME_INTERRUPTED_TURN": "1", "CLAUDE_CODE_RESUME_SHOWS_CUT_OFF_CALLS": "1",
 		"DISABLE_AUTOUPDATER": "1", "DISABLE_UPDATES": "1", "CLAUDE_CODE_TMPDIR": "/private/tmp",
 		"CLAUDE_CODE_OAUTH_TOKEN": "oauth-fake", "EXTRA": "1"}
@@ -135,81 +134,12 @@ func TestAdapterPrefix(t *testing.T) {
 	}
 }
 
-func TestSpawnWithTestCommand(t *testing.T) {
-	script := `echo "$CLAUDE_AGENT_ACP_PROTOCOL $CLAUDE_CODE_EXECUTABLE $PWD"; cat; echo to-log >&2`
-	argv, _ := json.Marshal([]string{"/bin/sh", "-c", script})
-	e := newEnv(t, contract.DeviceLaptop, []string{"PATH=/usr/bin:/bin", TestCommandEnv + "=" + string(argv)})
-	logs := filepath.Join(e.home, "logs")
-	ctx := context.Background()
-	p, err := e.a.Spawn(ctx, contract.SpawnOptions{Cwd: e.space, LogDir: logs, LogName: "agent-" + testSID + ".log"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.WriteString(p.Stdin(), "ping\n"); err != nil {
-		t.Fatal(err)
-	}
-	_ = p.Stdin().Close()
-	out, _ := io.ReadAll(p.Stdout())
-	if err := p.Wait(); err != nil {
-		t.Fatal(err)
-	}
-	if want := "v1 /opt/test/claude " + e.space + "\nping\n"; string(out) != want {
-		t.Fatalf("stdout %q, want %q", out, want)
-	}
-	logged, _ := os.ReadFile(filepath.Join(logs, "agent-"+testSID+".log"))
-	if string(logged) != "to-log\n" {
-		t.Fatalf("log %q", logged)
-	}
-	if st, _ := os.Stat(filepath.Join(logs, "agent-"+testSID+".log")); st.Mode().Perm() != 0o600 {
-		t.Fatalf("log mode %v", st.Mode())
-	}
-
-	// own process group: a group signal reaches the child's children too
-	argv, _ = json.Marshal([]string{"/bin/sh", "-c", "sleep 30 & wait"})
-	e2 := newEnv(t, contract.DeviceLaptop, []string{"PATH=/usr/bin:/bin", TestCommandEnv + "=" + string(argv)})
-	p, err = e2.a.Spawn(ctx, contract.SpawnOptions{Cwd: e2.space, LogDir: logs})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if pgid, err := syscall.Getpgid(p.Pid()); err != nil || pgid != p.Pid() {
-		t.Fatalf("pgid %d %v, pid %d", pgid, err, p.Pid())
-	}
-	done := make(chan error, 1)
-	go func() { done <- p.Wait() }()
-	if err := p.Signal(syscall.SIGTERM); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		_ = p.Kill()
-		t.Fatal("group signal did not stop the agent")
-	}
-
-	for name, opts := range map[string]contract.SpawnOptions{
-		"missing cwd": {Cwd: filepath.Join(e.home, "nope"), LogDir: logs},
-		"no log dir":  {Cwd: e.space},
-	} {
-		if _, err := e.a.Spawn(ctx, opts); !contract.IsCode(err, contract.CodeAgentStartFailed) {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
-	bad := newEnv(t, contract.DeviceLaptop, []string{TestCommandEnv + "=not-json"})
-	if _, err := bad.a.Spawn(ctx, contract.SpawnOptions{Cwd: bad.space, LogDir: logs}); !contract.IsCode(err, contract.CodeAgentStartFailed) {
-		t.Fatalf("bad test command: %v", err)
-	}
-}
-
-// fakeClaude writes an executable script answering --version and auth status.
+// fakeClaude writes a program that answers --version and auth status.
 func fakeClaude(t *testing.T, dir, version, authJSON string, exit int) string {
 	t.Helper()
-	p := filepath.Join(dir, "claude")
-	body := "#!/bin/sh\ncase \"$1\" in\n--version) echo \"" + version + " (Claude Code)\";;\nauth) printf '%s' '" +
-		authJSON + "'; exit " + strconv.Itoa(exit) + ";;\nesac\n"
-	if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return p
+	return writeProgram(t, dir, "claude", "case \"$1\" in\n--version) echo \""+version+" (Claude Code)\";;\nauth) printf '%s' '"+
+		authJSON+"'; exit "+strconv.Itoa(exit)+";;\nesac\n",
+		"if \"%~1\"==\"--version\" echo "+version+" (Claude Code)\nif not \"%~1\"==\"auth\" exit /b 0\necho "+authJSON+"\nexit /b "+strconv.Itoa(exit)+"\n")
 }
 
 func TestSpawnChecksCLIVersion(t *testing.T) {
@@ -253,56 +183,6 @@ func asError(err error, target **contract.Error) bool {
 		*target = e
 	}
 	return ok
-}
-
-// The agent has ended only once all of its process group has (agents.md §2.3): the adapter's claude can work on
-// after it. Here the adapter is a shell and its claude a loop that writes a line every 20 ms.
-func TestTheAgentEndsWithItsClaude(t *testing.T) {
-	const worker = `while :; do echo x >>"$B"; sleep 0.02; done`
-	for name, c := range map[string]struct {
-		script string
-		kill   bool
-		max    time.Duration
-	}{
-		"it ends its work first":         {`sh -c 'trap "sleep 0.5; exit 0" TERM; ` + worker + `' & c=$!; sleep 0.3; kill -TERM $c; exit 0`, false, 2 * time.Second},
-		"it does not hear that it ended": {`sh -c 'trap "" HUP; ` + worker + `' & sleep 0.3; exit 0`, false, 3500 * time.Millisecond},
-		"it ignores everything":          {`sh -c 'trap "" HUP TERM; ` + worker + `' & sleep 0.3; exit 0`, false, 6 * time.Second},
-		"the adapter is killed":          {`sh -c 'trap "" HUP; ` + worker + `' & wait`, true, 1500 * time.Millisecond},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			argv, _ := json.Marshal([]string{"/bin/sh", "-c", c.script})
-			e := newEnv(t, contract.DeviceLaptop, []string{"PATH=/usr/bin:/bin", "B=" + filepath.Join(t.TempDir(), "beacon"), TestCommandEnv + "=" + string(argv)})
-			beacon := lookupEnv(e.a.opts.Environ(), "B")
-			p, err := e.a.Spawn(context.Background(), contract.SpawnOptions{Cwd: e.space, LogDir: filepath.Join(e.home, "logs")})
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = p.Kill() })
-			for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-				if st, err := os.Stat(beacon); err == nil && st.Size() > 0 {
-					break
-				}
-				if time.Now().After(end) {
-					t.Fatal("the claude does not work")
-				}
-			}
-			start := time.Now()
-			if c.kill {
-				_ = syscall.Kill(p.Pid(), syscall.SIGKILL)
-			}
-			_ = p.Wait()
-			took := time.Since(start)
-			last, _ := os.Stat(beacon)
-			time.Sleep(200 * time.Millisecond)
-			if now, _ := os.Stat(beacon); now.Size() != last.Size() {
-				t.Fatal("the agent counts as ended and its claude works on")
-			}
-			if took > c.max+3*time.Second { // three seconds for a busy computer
-				t.Fatalf("the end took %v, want at most about %v", took, c.max)
-			}
-		})
-	}
 }
 
 func TestCompareVersions(t *testing.T) {
@@ -382,58 +262,4 @@ func warnStrings(ws []contract.WarningCode) []string {
 		out = append(out, string(w))
 	}
 	return out
-}
-
-func TestLiveSessionsAndSingleWriter(t *testing.T) {
-	e := newEnv(t, contract.DeviceLaptop, nil)
-	child := exec.Command("/bin/sleep", "30")
-	if err := child.Start(); err != nil {
-		t.Fatal(err)
-	}
-	exited := make(chan struct{})
-	go func() { _ = child.Wait(); close(exited) }()
-	t.Cleanup(func() { _ = child.Process.Kill() })
-	reg := func(pid int, sid string) {
-		writeFile(t, filepath.Join(e.cfg, "sessions", strconv.Itoa(pid)+".json"),
-			`{"pid":`+strconv.Itoa(pid)+`,"sessionId":"`+sid+`","cwd":"`+e.space+`","status":"idle"}`)
-	}
-	reg(child.Process.Pid, testSID)
-	reg(os.Getpid(), "2b6a8f0e-1c2d-4e5f-8a9b-0c1d2e3f4a5b")
-	dead := exec.Command("/bin/sh", "-c", "exit 0")
-	_ = dead.Run()
-	reg(dead.Process.Pid, testSID)
-	writeFile(t, filepath.Join(e.cfg, "sessions", "notes.json"), `{"pid":1,"sessionId":"x"}`)
-
-	open, pids := e.a.SessionOpen(testSID)
-	if !open || len(pids) != 1 || pids[0] != child.Process.Pid {
-		t.Fatalf("open %v pids %v", open, pids)
-	}
-	ctx := context.Background()
-	err := e.a.EnsureSingleWriter(ctx, testSID, "lease_lost", nil)
-	var ce *contract.Error
-	if !contract.IsCode(err, contract.CodeOpenInTerminal) || !asError(err, &ce) ||
-		ce.Details["pausedReason"] != string(contract.PausedOpenInStaleTerminal) || ce.Details["sessionId"] != testSID {
-		t.Fatalf("unwrapped TUI: %v", err)
-	}
-	w := &stopper{pid: child.Process.Pid}
-	if err := e.a.EnsureSingleWriter(ctx, testSID, "kind_switch", w); err != nil {
-		t.Fatalf("wrapped TUI: %v", err)
-	}
-	<-exited
-	if w.reason != "kind_switch" {
-		t.Fatalf("reason %q", w.reason)
-	}
-	if err := e.a.EnsureSingleWriter(ctx, "3b6a8f0e-1c2d-4e5f-8a9b-0c1d2e3f4a5b", "stale", nil); err != nil {
-		t.Fatalf("closed session: %v", err)
-	}
-}
-
-type stopper struct {
-	pid    int
-	reason string
-}
-
-func (s *stopper) StopWrapped(_ context.Context, _ string, reason string) (int, error) {
-	s.reason = reason
-	return 1, syscall.Kill(s.pid, syscall.SIGTERM)
 }

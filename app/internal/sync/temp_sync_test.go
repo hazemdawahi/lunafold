@@ -1,9 +1,13 @@
 package sync
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -13,8 +17,15 @@ import (
 // earlier process's and stays.
 func TestScanRemovesTempFilesOfAnEarlierProcess(t *testing.T) {
 	c := newCluster(t)
+	root, before := t.TempDir(), time.Now().Add(-time.Minute)
 	stale := []string{".lunafold-tmp-00000000000000aa", "sub/.lunafold-tmp-00000000000000bb"}
-	d := c.device("laptop", contract.DeviceLaptop, withFiles(map[string]string{"keep.txt": "k", stale[0]: "partial", stale[1]: "partial"}))
+	for _, p := range stale {
+		p = filepath.Join(root, p)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, []byte("partial"), 0o644), os.Chtimes(p, before, before)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := c.device("laptop", contract.DeviceLaptop, withRoot(root), withFiles(map[string]string{"keep.txt": "k"}))
 	for _, p := range stale {
 		if d.exists(p) {
 			t.Fatalf("%s left by an earlier process is still there after the first scan", p)

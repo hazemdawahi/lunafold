@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/ownfile"
 )
 
 // Folder trust at the device (agents.md §3.9, D-344 to D-346, D-348): the device lists what a session folder's own files
@@ -179,7 +180,7 @@ func (e *Engine) keepRules(digests []string) {
 		e.log.Warn("the owner's allow rules not kept", "error", err.Error())
 		return
 	}
-	_ = os.Rename(p+".tmp", p)
+	_ = ownfile.Replace(p+".tmp", p)
 }
 
 // ---- the lists of a laptop ----

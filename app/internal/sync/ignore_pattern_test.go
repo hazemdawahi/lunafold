@@ -32,9 +32,7 @@ func TestGitIgnores(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Symlink("../../.gitignore", filepath.Join(root, "other", "x", ".gitignore")); err != nil { // git follows none
-		t.Fatal(err)
-	}
+	makeSymlink(t, "../../.gitignore", filepath.Join(root, "other", "x", ".gitignore")) // git follows none
 	for rel, want := range map[string]bool{
 		"other/x/dist": false, "other/x/node_modules": true, "large/node_modules": false, "no/node_modules": false,
 		"node_modules": true, "web/node_modules": true, "kept/node_modules": false, "dist": true, "dist/sub": true,

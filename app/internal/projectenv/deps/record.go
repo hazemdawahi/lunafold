@@ -17,8 +17,6 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/hazemdawahi/lunafold/app/internal/projectenv/machine"
 	"github.com/hazemdawahi/lunafold/app/internal/projectenv/needs"
 )
@@ -181,10 +179,7 @@ func (r *record) marked(dir string) bool {
 func (j *job) renewed(at string) bool {
 	changed := func(paths ...string) (last int64) {
 		for _, p := range paths {
-			var st unix.Stat_t
-			if unix.Lstat(p, &st) == nil {
-				last = max(last, st.Ctim.Nano())
-			}
+			last = max(last, machine.Changed(p))
 		}
 		return last
 	}

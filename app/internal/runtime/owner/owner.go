@@ -16,7 +16,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -87,7 +86,7 @@ func Reset(dir string) error {
 // load reads the record and its bytes; nil when there is none. A file that another user put there is none of this
 // device's: a machine's files belong to the agent's user, its record to root (machine.md §1.3).
 func (r *Record) load() (*record, []byte, error) {
-	f, err := os.OpenFile(r.path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := openOwn(r.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil, nil
 	}
@@ -99,7 +98,7 @@ func (r *Record) load() (*record, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if sys, _ := st.Sys().(*syscall.Stat_t); sys == nil || int(sys.Uid) != euid() {
+	if !mine(st) {
 		return nil, nil, errors.New("it belongs to another user")
 	}
 	data, err := io.ReadAll(f)

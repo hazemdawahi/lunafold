@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -55,6 +56,9 @@ func TestDoctorReportsEveryProblem(t *testing.T) {
 // open is a leaked token whose fix is to revoke the device, not chmod or a new copy of the same
 // token (review R6).
 func TestDoctorNamesTheTokenFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the token is in Credential Manager, never in a file")
+	}
 	dir := filepath.Join(t.TempDir(), "secrets")
 	store := secrets.FileStore{Dir: dir, Private: true}
 	file := filepath.Join(dir, string(contract.KeychainDeviceToken))
@@ -168,7 +172,7 @@ func TestRotatingFile(t *testing.T) {
 		t.Fatal("kept more than Keep files")
 	}
 	st, _ := os.Stat(path)
-	if st.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Fatalf("log mode %v", st.Mode())
 	}
 	if _, err := r.Write([]byte("x")); !errors.Is(err, os.ErrClosed) {

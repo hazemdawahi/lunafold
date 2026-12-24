@@ -337,7 +337,12 @@ func (s *Sync) applyShared(ctx context.Context, byLP map[string]contract.StateFi
 		e, dp := changed[i], dps[i]
 		lp := e.Path
 		rec := s.st.Files[lp]
-		if info, err := s.devLstat(dp); err == nil && !copied[lp] && !sameStat(info, rec, dp) {
+		info, err := s.devLstat(dp)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && !unsafePath(err) {
+			errs = append(errs, err) // nobody can tell what is there: the next pass looks again
+			return nil
+		}
+		if err == nil && !copied[lp] && !sameStat(info, rec, dp) {
 			f := contract.StateFile{LogicalPath: lp, DevicePath: dp, Class: contract.ClassShared}
 			p, _, err := s.filePut(f, contract.BaseAbsent())
 			if err != nil {

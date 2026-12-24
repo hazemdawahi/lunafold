@@ -93,8 +93,8 @@ func (a *Adapter) inTerminal(ctx context.Context, w contract.ListedSignIn, env [
 		args = slices.Concat(a.o.Profile.ACP.Args, args)
 	}
 	cmd := a.command(ctx, realpathOr(dir), env, args)
-	cmd.SysProcAttr.Setpgid, cmd.SysProcAttr.Setsid, cmd.SysProcAttr.Setctty = false, true, true
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) } // it can leave the terminal as it was
+	leadTerminal(cmd)
+	cmd.Cancel = func() error { return signalGroup(cmd.Process.Pid, syscall.SIGTERM) } // it can leave the terminal as it was
 	tty, err := pty.StartWithAttrs(cmd, &pty.Winsize{Cols: uint16(cmp.Or(person.Cols, 80)), Rows: uint16(cmp.Or(person.Rows, 24))}, cmd.SysProcAttr)
 	if err != nil {
 		return err
@@ -110,7 +110,7 @@ func (a *Adapter) inTerminal(ctx context.Context, w contract.ListedSignIn, env [
 	}()
 	err = cmd.Wait()
 	if ctx.Err() != nil {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = signalGroup(cmd.Process.Pid, syscall.SIGKILL)
 		err = ctx.Err()
 	}
 	select {

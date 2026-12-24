@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 	"unicode"
 
@@ -32,13 +31,12 @@ func (r *Runner) run(ctx context.Context, p contract.HostProvider, a contract.Po
 	cmd := exec.CommandContext(ctx, file, args...)
 	cmd.Args[0] = tool // a program behind a link may go by the name it is called with
 	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = "/", r.environment(a), &stdout, &stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	apart(cmd)
 	cmd.WaitDelay = r.grace
 	began := time.Now()
 	err = cmd.Run()
 	if cmd.Process != nil {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // what it left behind
+		endLeft(cmd) // what it left behind
 	}
 	switch {
 	case stdout.over || stderr.over:

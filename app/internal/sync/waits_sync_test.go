@@ -22,10 +22,10 @@ func (d *device) readOnly(rel string) {
 	if os.Geteuid() == 0 {
 		d.t.Skip("root writes into a folder whatever its mode")
 	}
-	if err := os.Chmod(d.abs(rel), 0o555); err != nil {
+	if err := setWritable(d.abs(rel), false); err != nil {
 		d.t.Fatal(err)
 	}
-	d.t.Cleanup(func() { _ = os.Chmod(d.abs(rel), 0o755) })
+	d.t.Cleanup(func() { _ = setWritable(d.abs(rel), true) })
 }
 
 // countBlobReads counts the single blob reads of d, those of sha only when sha is set.
@@ -202,7 +202,7 @@ func TestSyncASkippedChangeIsTriedAgainAfterARestart(t *testing.T) {
 		t.Fatal("written into a folder without write permission")
 	}
 	b.stop()
-	if err := os.Chmod(b.abs("ro"), 0o755); err != nil {
+	if err := setWritable(b.abs("ro"), true); err != nil {
 		t.Fatal(err)
 	}
 	b.start() // the daemon starts again with the folder writable
@@ -262,7 +262,7 @@ func TestSyncReportsARemoteChangeItCannotWrite(t *testing.T) {
 	c.mustEntry("ro/new.txt")
 	c.mustEntry("ro/sub/deep.txt")
 
-	if err := os.Chmod(b.abs("ro"), 0o755); err != nil {
+	if err := setWritable(b.abs("ro"), true); err != nil {
 		t.Fatal(err)
 	}
 	b.rescan()
@@ -414,7 +414,7 @@ func TestSyncAWaitingVersionTheFeedBringsAgainHoldsThePosition(t *testing.T) {
 	r.d.s.OnHead(testNS, res1.Seq)
 	r.settle()
 	unsafeWarning(t, r.d, "ro/p.txt", "no_permission")
-	if err := os.Chmod(r.d.abs("ro"), 0o755); err != nil {
+	if err := setWritable(r.d.abs("ro"), true); err != nil {
 		t.Fatal(err)
 	}
 

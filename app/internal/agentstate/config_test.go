@@ -13,6 +13,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/agents/claude"
 	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
 func TestConfigAndSharedClasses(t *testing.T) {
@@ -297,5 +298,29 @@ func TestConfigFailsClosedOnUnparsableSettings(t *testing.T) {
 	}
 	if st := lap.s.Status(); st[0].LastError == nil {
 		t.Fatal("error not reported in status")
+	}
+}
+
+// later returns when the clock of the disk has moved on since the last pass. That clock goes in steps, of up to 10 ms on Linux, and a
+// file that is gone while its folder has no later time was lost by the disk (state.md §9). Nobody deletes a file so soon after a pass.
+func later(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	d, err := lfsync.OpenConfinedDir(dir, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	at := func() int64 {
+		if err := os.Chtimes(dir, time.Now(), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		info, err := d.Lstat("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return lfsync.Ctime(info)
+	}
+	for was := at(); at() == was; {
 	}
 }

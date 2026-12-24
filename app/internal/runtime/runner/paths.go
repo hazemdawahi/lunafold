@@ -9,7 +9,6 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
@@ -220,7 +219,7 @@ func mkdirOwned(root, dir string, lunas map[string]bool, chown func(string, int,
 				return fmt.Errorf("runner: %s is a symlink", rel)
 			}
 			// The last one can be root's: it was only on the way to another folder so far (~/dev, when ~/dev/app was the space).
-			if sys, ok := st.Sys().(*syscall.Stat_t); rel != filepath.Clean(dir) || !ok || sys.Uid != 0 {
+			if rel != filepath.Clean(dir) || !ofRoot(st) {
 				continue
 			}
 		} else if err := os.Mkdir(p, 0o755); err != nil && !errors.Is(err, os.ErrExist) {

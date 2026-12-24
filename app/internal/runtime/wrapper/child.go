@@ -3,81 +3,9 @@ package wrapper
 import (
 	"context"
 	"errors"
-	"os"
 	"os/exec"
-	"sync/atomic"
 	"syscall"
-	"time"
-
-	"github.com/creack/pty"
 )
-
-// child is one claude process on a PTY. pty.Start makes it a session leader, so its process
-// group id is its pid.
-type child struct {
-	cmd      *exec.Cmd
-	pty      *os.File
-	reported chan struct{} // closed once "started" was reported
-	done     chan struct{} // closed after Wait, the output drained and onExit ran
-	code     int
-	ending   atomic.Bool // ended by the wrapper (stop, restart, exit), not by the user
-}
-
-func startChild(o *Options, args []string, size *pty.Winsize, out func([]byte), onExit func(*child)) (*child, error) {
-	cmd := exec.Command(o.Claude, args...)
-	cmd.Dir, cmd.Env = o.Cwd, o.Env
-	f, err := pty.StartWithSize(cmd, size)
-	if err != nil {
-		return nil, err
-	}
-	c := &child{cmd: cmd, pty: f, reported: make(chan struct{}), done: make(chan struct{})}
-	drained := make(chan struct{})
-	go func() {
-		defer close(drained)
-		buf := make([]byte, 32*1024)
-		for {
-			n, err := f.Read(buf)
-			if n > 0 {
-				out(buf[:n])
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
-	go func() {
-		c.code = exitStatus(cmd.Wait())
-		// A grandchild may keep the PTY open: stop reading after a moment.
-		select {
-		case <-drained:
-		case <-time.After(time.Second):
-		}
-		_ = f.Close()
-		<-drained
-		onExit(c)
-		close(c.done)
-	}()
-	return c, nil
-}
-
-func (c *child) pid() int { return c.cmd.Process.Pid }
-
-// terminate sends SIGTERM to the process group and SIGKILL after wait (agents.md §4.5).
-func (c *child) terminate(wait time.Duration) {
-	c.ending.Store(true)
-	_ = syscall.Kill(-c.pid(), syscall.SIGTERM)
-	t := time.NewTimer(wait)
-	defer t.Stop()
-	select {
-	case <-c.done:
-		return
-	case <-t.C:
-	}
-	_ = syscall.Kill(-c.pid(), syscall.SIGKILL)
-	<-c.done
-}
-
-func (c *child) write(p []byte) { _, _ = c.pty.Write(p) }
 
 // exitStatus is the exit code to pass through; a signal gives 128+signal like a shell.
 func exitStatus(err error) int {

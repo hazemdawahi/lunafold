@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package sync
 
 import (
@@ -8,8 +6,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"golang.org/x/sys/unix"
 )
 
 // same reports whether the folder id is the one that was recorded as was in the file record (state.md §9). Every record of a
@@ -18,8 +14,7 @@ func (id treeID) same(was treeID, record string) bool {
 	if was.Volume == "" {
 		id.Volume = "" // the record says none, so the file system id has to be the recorded one
 		// or the record came back with the folder's disk, whatever number that has now.
-		var at unix.Statfs_t
-		if id.Birth != 0 && unix.Statfs(record, &at) == nil && fsid(&at) == id.Fsid {
+		if id.Birth != 0 && diskOf(record) == id.Fsid {
 			was.Fsid = id.Fsid
 		}
 	}
@@ -42,7 +37,7 @@ func (id treeID) lasting() treeID {
 func (e *engine) older() bool {
 	for p, r := range e.recs {
 		was := r.Local
-		st, err := statAt(e.fs.fd, e.localPath(p))
+		st, err := statBelow(e.fs.fd, e.localPath(p))
 		if err == nil && unchanged(st, was) && st.exec() == was.exec() {
 			if was.CtimeNs == 0 && st.CtimeNs != 0 { // from before D-712
 				r.Local.CtimeNs, r.Local.Mounted, e.dirtyRecs[p] = st.CtimeNs, underAny(p, e.mounts), true

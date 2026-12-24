@@ -1,0 +1,5 @@
+{
+  "laptop": { "name": "Office PC", "appVersion": "0.2.0", "os": "windows", "arch": "amd64" },
+  "space": { "name": "dev", "caseInsensitive": true },
+  "machine": { "provider": "none", "name": "build-box" }
+}

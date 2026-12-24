@@ -3,6 +3,7 @@ package contract
 import (
 	"bytes"
 	"encoding/json"
+	"runtime"
 )
 
 // Optional is an optional, nullable field: absent, null, or a value. Declare it with `omitzero`:
@@ -86,9 +87,21 @@ const (
 type OS string
 
 const (
-	OSDarwin OS = "darwin"
-	OSLinux  OS = "linux"
+	OSDarwin  OS = "darwin"
+	OSLinux   OS = "linux"
+	OSWindows OS = "windows"
 )
+
+// HostOS is the system this program runs on.
+func HostOS() OS {
+	switch runtime.GOOS {
+	case "darwin":
+		return OSDarwin
+	case "windows":
+		return OSWindows
+	}
+	return OSLinux
+}
 
 // Arch (common.json Arch).
 type Arch string

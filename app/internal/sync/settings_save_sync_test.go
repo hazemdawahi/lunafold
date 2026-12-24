@@ -22,7 +22,7 @@ const (
 func (d *device) startSave(rel string) (write func(part string)) {
 	d.t.Helper()
 	d.mkdir(parentOf(rel))
-	f, err := os.Create(d.abs(rel))
+	f, err := createShared(d.abs(rel))
 	if err != nil {
 		d.t.Fatal(err)
 	}

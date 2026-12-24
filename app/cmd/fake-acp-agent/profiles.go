@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/creack/pty"
@@ -123,7 +122,7 @@ func runProfile(name string, args []string) int {
 	fmt.Print(f.noise)
 	if f.forks {
 		child := exec.Command("/bin/sleep", "600")
-		child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		ownSession(child)
 		if err := child.Start(); err != nil {
 			fmt.Fprintf(os.Stderr, "fake-acp-agent: %v\n", err)
 			return 1

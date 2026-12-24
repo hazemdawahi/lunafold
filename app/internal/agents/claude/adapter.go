@@ -18,6 +18,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/proc"
 )
 
 // Kind is the agent id; its namespace is agt_claude.
@@ -70,7 +71,7 @@ type Adapter struct {
 	mu          sync.Mutex
 	spaces      []contract.LocalSpace
 	meta        map[string]*transcriptMeta // by transcript path
-	attachments map[string]contract.RegistrationAttached
+	attachments map[string]attachment
 	versionMemo map[string]string // executable@size@mtime → version
 	cwdScan     map[string]cwdScan
 	repoScan    map[string]repoScan
@@ -180,7 +181,7 @@ func New(opts Options) (*Adapter, error) {
 		global = filepath.Join(opts.ConfigDir, ".claude.json")
 	}
 	a := &Adapter{opts: opts, userSetCfg: userSet, globalConfig: global, built: time.Now(), meta: map[string]*transcriptMeta{},
-		attachments: map[string]contract.RegistrationAttached{}, versionMemo: map[string]string{},
+		attachments: map[string]attachment{}, versionMemo: map[string]string{},
 		cwdScan: map[string]cwdScan{}, repoScan: map[string]repoScan{}}
 	a.hooks = NewHookInstaller(filepath.Join(opts.ConfigDir, "settings.json"), managedSettingsPath(), opts.Clock, nil)
 	return a, nil
@@ -330,6 +331,13 @@ func (a *Adapter) TUIResumeArgv(sessionID, prompt string) []string {
 // Hooks returns the settings.json hook installer.
 func (a *Adapter) Hooks() contract.HookInstaller { return a.hooks }
 
+// attachment is the terminal that a session's hooks told of, and when: only a process that had its number by then
+// counts as that terminal (proc.AliveSince).
+type attachment struct {
+	contract.RegistrationAttached
+	told time.Time
+}
+
 // SetAttachment records (or with nil clears) the terminal attached to a session; registrations
 // carry it (stream.md §7.5).
 func (a *Adapter) SetAttachment(sessionID string, att *contract.RegistrationAttached) {
@@ -339,7 +347,7 @@ func (a *Adapter) SetAttachment(sessionID string, att *contract.RegistrationAtta
 		delete(a.attachments, sessionID)
 		return
 	}
-	a.attachments[sessionID] = *att
+	a.attachments[sessionID] = attachment{*att, time.Now()}
 }
 
 // DeviceRoots are the directories of the paths StateMap, SessionDevicePath and SharedDevicePath
@@ -355,8 +363,8 @@ func (a *Adapter) Attachment(sessionID string) *contract.RegistrationAttached {
 	a.mu.Lock()
 	att, ok := a.attachments[sessionID]
 	a.mu.Unlock()
-	if ok && (att.PID == nil || processAlive(int(*att.PID))) {
-		return &att
+	if ok && (att.PID == nil || proc.AliveSince(int(*att.PID), att.told.Add(registrySlack))) {
+		return &att.RegistrationAttached
 	}
 	if pid, ok := a.terminalPID(sessionID); ok {
 		return &contract.RegistrationAttached{Kind: "tui", PID: &pid}

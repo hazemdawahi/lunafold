@@ -13,8 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
@@ -564,13 +562,13 @@ func TestAFileThatGrewTooLargeIsNamed(t *testing.T) {
 	a.write("ckpt.bin", "small")
 	a.write("notes.md", "one")
 	a.flush()
-	if err := os.Truncate(a.abs("ckpt.bin"), contract.MaxFileBytes+1); err != nil { // sparse: it takes no room
+	if err := grow(a.abs("ckpt.bin"), contract.MaxFileBytes+1); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(a.abs("new.bin"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Truncate(a.abs("new.bin"), contract.MaxFileBytes+1); err != nil {
+	if err := grow(a.abs("new.bin"), contract.MaxFileBytes+1); err != nil {
 		t.Fatal(err)
 	}
 	a.flush()
@@ -763,7 +761,7 @@ func TestAHugeFileThatGrows(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if err := unix.Ftruncate(int(f.Fd()), contract.MaxFileBytes-1<<20); err != nil { // sparse: it takes no room
+	if err := f.Truncate(contract.MaxFileBytes - 1<<20); err != nil { // sparse: it takes no room
 		t.Fatal(err)
 	}
 	var stop atomic.Bool

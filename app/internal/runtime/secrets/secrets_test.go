@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"syscall"
 	"testing"
 
 	"github.com/zalando/go-keyring"
@@ -72,6 +74,18 @@ func TestKeychainOnlyDeviceToken(t *testing.T) {
 	}
 }
 
+// config.md §2: over SSH into a PC, Credential Manager has nothing for the user, and Lunafold says so.
+func TestNoCredentialsOverSSH(t *testing.T) {
+	ctx := context.Background()
+	k := NewKeychainWith(&fakeBackend{items: map[string]string{}, err: syscall.Errno(1312)})
+	if _, err := k.Get(ctx, contract.KeychainDeviceToken); !errors.Is(err, ErrNoCredentials) {
+		t.Fatalf("get: %v", err)
+	}
+	if err := k.Set(ctx, contract.KeychainDeviceToken, fakeToken); !errors.Is(err, ErrNoCredentials) {
+		t.Fatalf("set: %v", err)
+	}
+}
+
 func TestFileStoreModes(t *testing.T) {
 	ctx := context.Background()
 	dir := filepath.Join(t.TempDir(), "state")
@@ -84,7 +98,7 @@ func TestFileStoreModes(t *testing.T) {
 	}
 	st, _ := os.Stat(filepath.Join(dir, "device-token"))
 	dst, _ := os.Stat(dir)
-	if st.Mode().Perm() != 0o600 || dst.Mode().Perm() != 0o700 {
+	if runtime.GOOS != "windows" && (st.Mode().Perm() != 0o600 || dst.Mode().Perm() != 0o700) {
 		t.Fatalf("modes %v %v", st.Mode().Perm(), dst.Mode().Perm())
 	}
 	if v, err := s.Get(ctx, contract.KeychainDeviceToken); err != nil || v != fakeToken {

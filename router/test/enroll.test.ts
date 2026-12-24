@@ -39,6 +39,25 @@ describe("own machine enrollment", () => {
     await ok(call("GET", "/v1/status", { token }));
   });
 
+  it("hands on a Windows computer's os and paths as they come, and enrolls no Windows machine (D-420)", async () => {
+    const paths = {
+      home: "C:\\Users\\sam",
+      spaces: { [dep.space.id]: "C:\\Users\\sam\\dev" },
+      tmpRoot: "C:\\Users\\sam\\AppData\\Local\\Temp\\claude",
+      claudeConfigDir: "C:\\Users\\sam\\.claude",
+      uid: 0,
+    };
+    const pc = await device(dep.laptop.token, "laptop", { os: "windows", arch: "amd64", paths });
+    const box = await device(token, "machine");
+    expect(box.welcome.laptopPaths).toEqual(paths);
+    const listed = await ok(call("GET", "/v1/devices", { token: dep.admin.token }));
+    expect((listed.devices as Json[]).find((d) => d.deviceId === dep.laptop.device.deviceId)?.os).toBe("windows");
+    pc.peer.close();
+    box.peer.close();
+    const fresh = await ok(call("POST", "/v1/enrollment-codes", { token: dep.admin.token }, { kind: "machine", name: "box" }), 201);
+    await fails(call("POST", "/v1/enroll", {}, { code: fresh.code, ...INFO, os: "windows" }), 422, "invalid_request");
+  });
+
   it("revokes a device: its socket closes with 4401 and its token stops working", async () => {
     const { peer } = await device(token, "machine");
     await ok(call("DELETE", `/v1/devices/${machineId}`, { token: dep.admin.token }), 204);

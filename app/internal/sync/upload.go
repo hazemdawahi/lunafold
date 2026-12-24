@@ -3,6 +3,7 @@ package sync
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -41,6 +42,7 @@ func (e *engine) scanAndUpload(ctx context.Context, full bool, dirty []string, k
 		e.rootIssue = "empty"
 		return errRootMissing
 	}
+	e.holdBack(out)
 	e.noteWaiting(out, dirty)
 	if full {
 		e.fetchMissing(out)
@@ -59,6 +61,11 @@ func (e *engine) scanAndUpload(ctx context.Context, full bool, dirty []string, k
 	back := e.takeBack(ctx, out)
 	if err = e.upload(ctx, changes, kind); err == nil {
 		err = back
+	}
+	for dir := range e.unreadRules {
+		if st, err := e.lstatPath(dir); err == nil && st.Kind != kindDir {
+			delete(e.unreadRules, dir) // gone, and its files are deletes
+		}
 	}
 	if full {
 		if err == nil {
@@ -91,7 +98,7 @@ func (e *engine) noteWaiting(out *scanOut, dirty []string) {
 		}
 	}
 	for p, it := range out.items {
-		if it.unstable && !it.denied() {
+		if it.unstable && !it.held && !it.denied() { // a held one waits on its own (holdBack)
 			e.left[p] = true
 		}
 	}
@@ -249,13 +256,20 @@ func (e *engine) tooBusy(c change) bool {
 }
 
 // secretsOK looks at a file that may hold a secret before it goes up (mayLeave). Other bytes than the ones
-// that were looked at do not leave: reread looks at those that changed since.
+// that were looked at do not leave: reread looks at those that changed since. A file that a Windows PC cannot
+// read for this waits: what it holds is not known (D-424).
 func (e *engine) secretsOK(c change) bool {
 	settings := e.agentSettings(c.path)
 	if !settings && !slices.ContainsFunc(e.fileNames(c.path), func(n string) bool { return projectSecretScanner(n) != nil }) {
 		return true
 	}
-	data, _ := e.fs.readFile(c.name, 4*maxRuleBytes)
+	data, err := e.fs.readFile(c.name, 4*maxRuleBytes)
+	if e.fs.unread(err) {
+		e.left[c.path] = true
+		e.movedOn(c)
+		e.retryLater(c.path) // nobody tells when it is free
+		return false
+	}
 	if !e.mayLeave(c, data) {
 		return false
 	}
@@ -640,14 +654,29 @@ func (e *engine) commitBatch(ctx context.Context, batch []change, guard bool, ki
 
 // stillIncluded drops the puts that the rules keep here by now: a round may hash and upload for hours, and
 // the owner may have saved a rule file since its scan, or its scan may not have seen that one changed
-// (state.md §10.1).
+// (state.md §10.1). What waits for a file that another program holds is left out too, on a Windows PC: while
+// an object of a repository cannot go up, only its other objects do, as a branch must not name what the other
+// devices lack, and git may have packed into it what it deleted (D-424).
 func (e *engine) stillIncluded(batch []change) []change {
 	e.upRules.reset()
+	waits := map[string]bool{}
+	for p := range e.inUse {
+		if g, inner, _ := gitDirOf(p); strings.Contains("/"+inner, "/objects/") { // a submodule has its own
+			waits[g] = true
+		}
+	}
 	return slices.DeleteFunc(slices.Clone(batch), func(c change) bool {
-		if c.op == contract.OpDelete {
+		if g, _, _ := gitDirOf(c.path); waits[g] && (c.op == contract.OpDelete || gitMeta(c.path)) {
+			e.heldUp[c.path] = c.op != contract.OpDelete
+			return true
+		}
+		if c.op == contract.OpDelete && !e.fs.windows {
 			return false
 		}
 		d, r := e.upRules.decide(c.path, c.kind == contract.EntryDir), e.recs[c.path]
+		if c.op == contract.OpDelete {
+			return d.excluded && e.rulesUnread(parentOf(c.path)) // whether the owner keeps it here is not known now
+		}
 		return d.excluded && !(r != nil && e.rules.overrideEntry(d, r.NSO))
 	})
 }
@@ -1050,7 +1079,7 @@ func (e *engine) resolveConflict(ctx context.Context, c change, current *contrac
 		e.refetch[c.path] = false
 		return change{}, false
 	}
-	if _, err := e.conflictCopyLocal(c.path); err != nil {
+	if _, err := e.conflictCopyLocal(c.path); err != nil && !errors.Is(err, errInUse) { // held: the fetch below waits for it
 		e.log.Warn("conflict copy", "path", c.path, "err", err)
 		if !kept(err) {
 			e.retryLater(c.path)

@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/hazemdawahi/lunafold/app/internal/agents/profiles"
 	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
@@ -97,7 +96,7 @@ func (e *Env) firstLook(ctx context.Context, cwd, folder string) error {
 		SignedIn: func(p contract.AgentProfile, program string) (bool, error) {
 			cmd := exec.Command(e.Executable, "first-look", "--signed-in", p.Kind, "--program", program)
 			cmd.Env = e.Environ
-			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+			cmd.SysProcAttr = detached()
 			err := cmd.Run()
 			if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == exitSignedOut {
 				return false, nil

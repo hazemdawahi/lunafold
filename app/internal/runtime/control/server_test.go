@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -249,10 +250,11 @@ func start(t *testing.T, testHooks bool) *env {
 func TestSocketPermissionsAndSingleDaemon(t *testing.T) {
 	e := start(t, false)
 	st, err := os.Stat(e.sock)
-	if err != nil || st.Mode().Perm() != 0o600 || st.Mode()&os.ModeSocket == 0 {
+	private := runtime.GOOS != "windows" // there TestSocketInheritsTheAccessList
+	if err != nil || private && st.Mode().Perm() != 0o600 || st.Mode()&os.ModeSocket == 0 {
 		t.Fatalf("socket mode %v %v", st.Mode(), err)
 	}
-	if dir, _ := os.Stat(filepath.Dir(e.sock)); dir.Mode().Perm() != 0o700 {
+	if dir, _ := os.Stat(filepath.Dir(e.sock)); private && dir.Mode().Perm() != 0o700 {
 		t.Fatalf("dir mode %v", dir.Mode())
 	}
 	if _, err := Listen(e.sock); !contract.IsCode(err, contract.CodeAlreadyExists) {
@@ -488,7 +490,7 @@ func TestWrapperRoutes(t *testing.T) {
 	e := start(t, false)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	id, err := e.client.RegisterWrapper(ctx, contract.WrapperHello{PID: int64(os.Getpid()), Cwd: "/tmp", Argv: []string{"claude"}})
+	id, err := e.client.RegisterWrapper(ctx, contract.WrapperHello{PID: int64(os.Getpid()), Cwd: os.TempDir(), Argv: []string{"claude"}})
 	if err != nil || !strings.HasPrefix(id, contract.IDPrefixWrapper) {
 		t.Fatalf("register %q %v", id, err)
 	}
@@ -545,7 +547,7 @@ func TestWrapperRoutes(t *testing.T) {
 func TestWrapperEventsSurviveReconnect(t *testing.T) {
 	e := start(t, false)
 	ctx := context.Background()
-	id, err := e.client.RegisterWrapper(ctx, contract.WrapperHello{PID: 7, Cwd: "/tmp", Argv: []string{"claude"}})
+	id, err := e.client.RegisterWrapper(ctx, contract.WrapperHello{PID: 7, Cwd: os.TempDir(), Argv: []string{"claude"}})
 	if err != nil {
 		t.Fatal(err)
 	}

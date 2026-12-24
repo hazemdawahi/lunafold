@@ -107,7 +107,7 @@ func (p *proxy) Signal(sig os.Signal) error {
 		return contract.Errorf(contract.CodeInvalidRequest, "unsupported signal %v", sig)
 	}
 	p.family.Look()
-	if err := syscall.Kill(-p.Pid(), s); err != nil && err != syscall.ESRCH {
+	if err := signalGroup(p.Pid(), s); err != nil {
 		return contract.Errorf(contract.CodeInternal, "signal process group: %v", err)
 	}
 	return nil

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -56,13 +57,13 @@ func TestHookInstallKeepsOtherHooks(t *testing.T) {
 	path := filepath.Join(dir, "settings.json")
 	writeFile(t, path, userSettings)
 	clock := fakes.NewClock(testStart)
-	self := "/Applications/Lunafold.app/Contents/MacOS/lunafold"
+	self := abs("/Applications/Lunafold.app/Contents/MacOS/lunafold")
 	h := NewHookInstaller(path, filepath.Join(dir, "managed.json"), clock, func() (string, error) { return self, nil })
 	ctx := context.Background()
 	if err := h.Install(ctx, "relative/lunafold"); err == nil {
 		t.Fatal("relative executable accepted")
 	}
-	if err := h.Install(ctx, "/usr/bin/other"); err == nil {
+	if err := h.Install(ctx, abs("/usr/bin/other")); err == nil {
 		t.Fatal("executable not named lunafold accepted")
 	}
 	if err := h.Install(ctx, self); err != nil {
@@ -121,7 +122,7 @@ func TestHookInstallKeepsOtherHooks(t *testing.T) {
 	// re-install after the binary moved: replaced, not duplicated; backups newest 3
 	for i := 0; i < 4; i++ {
 		clock.Advance(time.Second)
-		if err := h.Install(ctx, "/usr/local/bin/lunafold"); err != nil {
+		if err := h.Install(ctx, abs("/usr/local/bin/lunafold")); err != nil {
 			t.Fatal(err)
 		}
 		clock.Advance(time.Second)
@@ -142,7 +143,7 @@ func TestHookInstallKeepsOtherHooks(t *testing.T) {
 	}
 
 	// pointing elsewhere is reported
-	h2 := NewHookInstaller(path, "", clock, func() (string, error) { return "/somewhere/else/lunafold", nil })
+	h2 := NewHookInstaller(path, "", clock, func() (string, error) { return abs("/somewhere/else/lunafold"), nil })
 	checks, _ = h2.Check(ctx)
 	if c := findCheck(checks, "claude_hooks_installed"); c == nil || c.OK {
 		t.Fatalf("moved binary not reported: %+v", checks)
@@ -178,7 +179,7 @@ func TestHookInstallKeepsOtherHooks(t *testing.T) {
 func TestHookInstallReportsAnOldMatcher(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	writeFile(t, path, `{"model":"opus","hooks":{"Notification":[{"matcher":"idle_prompt","hooks":[{"type":"command","command":"say hi"}]}]}}`)
-	self := "/usr/local/bin/lunafold"
+	self := abs("/usr/local/bin/lunafold")
 	h := NewHookInstaller(path, "", nil, func() (string, error) { return self, nil })
 	ctx := context.Background()
 	if err := h.Install(ctx, self); err != nil {
@@ -231,7 +232,7 @@ func TestHookInstallRefusesInvalidJSON(t *testing.T) {
 	writeFile(t, path, bad)
 	h := NewHookInstaller(path, "", nil, nil)
 	ctx := context.Background()
-	if err := h.Install(ctx, "/usr/local/bin/lunafold"); !contract.IsCode(err, contract.CodeInvalidState) {
+	if err := h.Install(ctx, abs("/usr/local/bin/lunafold")); !contract.IsCode(err, contract.CodeInvalidState) {
 		t.Fatalf("err %v", err)
 	}
 	if err := h.Uninstall(ctx); !contract.IsCode(err, contract.CodeInvalidState) {
@@ -245,7 +246,7 @@ func TestHookInstallRefusesInvalidJSON(t *testing.T) {
 		t.Fatalf("checks %+v", checks)
 	}
 	writeFile(t, path, `{"hooks": []}`)
-	if err := h.Install(ctx, "/usr/local/bin/lunafold"); err == nil {
+	if err := h.Install(ctx, abs("/usr/local/bin/lunafold")); err == nil {
 		t.Fatal("hooks array accepted")
 	}
 }
@@ -254,16 +255,16 @@ func TestHookInstallNewFileAndDoctor(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "cfg", "settings.json")
 	managed := filepath.Join(dir, "managed-settings.json")
-	h := NewHookInstaller(path, managed, nil, func() (string, error) { return "/usr/local/bin/lunafold", nil })
+	h := NewHookInstaller(path, managed, nil, func() (string, error) { return abs("/usr/local/bin/lunafold"), nil })
 	ctx := context.Background()
 	checks, _ := h.Check(ctx)
 	if c := findCheck(checks, "claude_hooks_installed"); c == nil || c.OK {
 		t.Fatalf("missing hooks not reported: %+v", checks)
 	}
-	if err := h.Install(ctx, "/usr/local/bin/lunafold"); err != nil {
+	if err := h.Install(ctx, abs("/usr/local/bin/lunafold")); err != nil {
 		t.Fatal(err)
 	}
-	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o600 {
+	if st, err := os.Stat(path); err != nil || runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Fatalf("new settings file: %v %v", st, err)
 	}
 	if b, _ := filepath.Glob(path + ".lunafold-backup-*"); len(b) != 0 {

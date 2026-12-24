@@ -149,8 +149,8 @@ says so.
 
 - It does not enter a folder that the file sync leaves out (state.md §10.1 to §10.3, with the rule files as they stand
   on the disk), since no machine has it; nor `.git`, a symlinked folder, or a folder with a `.git` of its own: that is
-  another project. Upper folders come first. When the project's own folder is left out, the command says so and sends
-  nothing.
+  another project. Upper folders come first. When the project's own folder is left out, or a rule file cannot be read,
+  the command says so and sends nothing.
 - It takes the regular files that are environment files (§1). A `.lunafoldignore` that names a file leaves it out. A
   `.gitignore` does not: it names these files in nearly every project.
 - It leaves out, and names with the reason: a file that git tracks (`tracked`), one above `valueFileMaxBytes`
@@ -266,7 +266,8 @@ whose time changed is looked through for a new environment file only when it lis
 - `values send` and the daemon can run at the same time: both hold a lock (`state/values.lock`) from before a file is read
   until `state/values.json` is saved.
 - What failed and can work later is tried again after a pause of one look, which doubles each time, and at once after the
-  next `welcome`; it is no notice.
+  next `welcome`; it is no notice. So is a file or a rule file that could not be read: another program can keep it to
+  itself for a while on Windows (state.md §8.1).
 
 A computer that is asleep has sent already what the machines with a pinned key need. So a yes also works at night.
 
@@ -543,8 +544,8 @@ in its projects. Each counts as the tools read it and as it stands in the file. 
 - **Of a value on several lines**, such as a private key, also each line of at least `valueSecretLineMinBytes` that is one
   run of `A-Z a-z 0-9 + / =`: an agent's own file tool puts a number before each line.
 - **Never:** a number, `true`, `false`, a host with an optional port, an IP address, a path (it starts with `/`, `./`,
-  `../` or `~/`, and is no base64 of at least `valueSecretLineMinBytes` with a `+` or a `=`), and a value that is part of
-  the path of its own file.
+  `../` or `~/`, or as on Windows with a drive such as `C:\` or `C:/`, `.\`, `..\` or `\\`, and is no base64 of at least
+  `valueSecretLineMinBytes` with a `+` or a `=`), and a value that is part of the path of its own file.
 
 Live text (stream.md §8.6) is replaced once its pieces are joined, and an end that could be the beginning of a value waits
 for the next text of its message.

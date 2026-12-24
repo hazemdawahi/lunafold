@@ -13,7 +13,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"golang.org/x/mod/semver"
@@ -30,6 +29,9 @@ func (a *Adapter) Spawn(ctx context.Context, opts contract.SpawnOptions) (contra
 	}
 	if opts.LogDir == "" {
 		return nil, a.notStarted("no log directory")
+	}
+	if !startsHere {
+		return nil, a.notStarted("not on Windows yet")
 	}
 	version, err := a.startable(ctx)
 	if err != nil {
@@ -65,11 +67,7 @@ func (a *Adapter) command(ctx context.Context, dir string, env, args []string) *
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env = dir, append(env, "PWD="+dir)             // the last value counts
 	cmd.WaitDelay = contract.AgentExitWaitMs * time.Millisecond // a child of the agent's can hold its output open
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	if a.o.Owner != nil && os.Geteuid() == 0 {
-		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: uint32(a.o.Owner.UID), Gid: uint32(a.o.Owner.GID)}
-	}
+	apart(cmd, a.o.Owner)
 	return cmd
 }
 

@@ -3,7 +3,6 @@ package claude
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"os/exec"
 	"os/user"
@@ -11,10 +10,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/proc"
 )
 
 // TestCommandEnv replaces the adapter command with a JSON argv array (tests only, agents.md §2.2).
@@ -194,7 +193,7 @@ func (a *Adapter) CLIVersion(ctx context.Context, exe string) (string, error) {
 	if ok {
 		return v, nil
 	}
-	out, err := exec.CommandContext(ctx, exe, "--version").Output()
+	out, err := proc.Command(ctx, exe, "--version").Output()
 	if err != nil {
 		return "", contract.Errorf(contract.CodeAgentStartFailed, "claude --version: %v", err)
 	}
@@ -285,63 +284,5 @@ func (a *Adapter) Spawn(ctx context.Context, opts contract.SpawnOptions) (contra
 	if err != nil {
 		return nil, contract.Errorf(contract.CodeAgentStartFailed, "agent log: %v", err)
 	}
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir, cmd.Env, cmd.Stderr = opts.Cwd, env, logf
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if uid, gid, ok := a.agentUser(); ok {
-		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}
-	}
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		logf.Close()
-		return nil, contract.Errorf(contract.CodeAgentStartFailed, "stdin: %v", err)
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		logf.Close()
-		return nil, contract.Errorf(contract.CodeAgentStartFailed, "stdout: %v", err)
-	}
-	if err := cmd.Start(); err != nil {
-		logf.Close()
-		return nil, contract.Errorf(contract.CodeAgentStartFailed, "start %s: %v", argv[0], err)
-	}
-	return &process{cmd: cmd, stdin: stdin, stdout: stdout, log: logf}, nil
+	return a.startProcess(argv, opts.Cwd, env, logf)
 }
-
-// process is a running adapter in its own process group.
-type process struct {
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stdout io.ReadCloser
-	log    *os.File
-}
-
-func (p *process) Stdin() io.WriteCloser { return p.stdin }
-func (p *process) Stdout() io.ReadCloser { return p.stdout }
-func (p *process) Pid() int              { return p.cmd.Process.Pid }
-
-// Wait returns once the whole process group is gone, since the adapter's claude can outlive it
-// (agents.md §2.3): it would work on beside the session's next agent. An adapter that ended in order
-// has told its claude to end; one that crashed has not.
-func (p *process) Wait() error {
-	err := p.cmd.Wait()
-	if pid := p.Pid(); err != nil || !groupEnds(pid, machineSetupKillGrace) {
-		_ = p.Signal(syscall.SIGTERM)
-		killGroup(pid, machineSetupKillGrace)
-	}
-	p.log.Close()
-	return err
-}
-
-func (p *process) Signal(sig os.Signal) error {
-	s, ok := sig.(syscall.Signal)
-	if !ok {
-		return contract.Errorf(contract.CodeInvalidRequest, "unsupported signal %v", sig)
-	}
-	if err := syscall.Kill(-p.cmd.Process.Pid, s); err != nil && err != syscall.ESRCH {
-		return contract.Errorf(contract.CodeInternal, "signal process group: %v", err)
-	}
-	return nil
-}
-
-func (p *process) Kill() error { return p.Signal(syscall.SIGKILL) }

@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/ownfile"
 )
 
 // createRecord is stored before session/new so a repeated session.create never makes a second
@@ -63,7 +64,7 @@ func (e *Engine) saveCreate(r createRecord) error {
 		_ = f.Sync()
 		f.Close()
 	}
-	return os.Rename(tmp, p)
+	return ownfile.Replace(tmp, p)
 }
 
 // onCreate acks session.create and creates the session in the background (stream.md §5).

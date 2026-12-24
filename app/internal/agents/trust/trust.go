@@ -4,6 +4,7 @@
 package trust
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -21,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/ownfile"
 )
 
 // Unread is the name of an item for what a list does not read, after the folder's name for a tree with too many files.
@@ -116,9 +118,8 @@ func (l *List) Real(p string) string {
 	const sep = string(filepath.Separator)
 	base, rest, link, way := "", p, p, ""
 	for links := 0; links <= 255; {
-		if filepath.IsAbs(rest) {
-			vol := filepath.VolumeName(rest)
-			base, rest = vol+sep, rest[len(vol):]
+		if vol := filepath.VolumeName(rest); vol != "" || strings.HasPrefix(rest, sep) {
+			base, rest = cmp.Or(vol, filepath.VolumeName(base))+sep, rest[len(vol):] // \dir on Windows is of the same drive
 		}
 		if rest = strings.TrimLeft(rest, sep); rest == "" {
 			return base
@@ -280,7 +281,7 @@ func (l *List) read(file string) (data []byte, whole bool, err error) {
 	default:
 		l.counted[file], l.left = true, l.left-st.Size()
 	}
-	f, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NONBLOCK, 0) // a pipe put there meanwhile does not block the open
+	f, err := ownfile.Open(file, syscall.O_NONBLOCK) // a pipe put there meanwhile does not block the open
 	if err != nil {
 		return nil, false, err
 	}

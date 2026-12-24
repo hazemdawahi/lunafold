@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "routerUrl": "https://lunafold.example.com",
+  "deploymentId": "dep_01m1kd33y8hkhye7qrcdejqwks",
+  "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+  "deviceName": "Office PC",
+  "spaces": [
+    { "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz", "path": "C:\\Users\\sam\\dev", "name": "dev" }
+  ],
+  "agents": {
+    "claude": {
+      "enabled": true,
+      "executable": "C:\\Users\\sam\\.local\\bin\\claude.exe",
+      "configDir": null,
+      "acpAdapter": "@agentclientprotocol/claude-agent-acp@0.118.1"
+    }
+  },
+  "plan": "paid"
+}

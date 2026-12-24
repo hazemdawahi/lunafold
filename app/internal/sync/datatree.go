@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
@@ -208,7 +206,7 @@ type readIndex struct {
 }
 
 // child is the entry name of folder d, open as fd.
-func (d dataDir) child(fd int, name string, st localStat) dataDir {
+func (d dataDir) child(fd dirHandle, name string, st localStat) dataDir {
 	c := d
 	c.name = joinPath(d.name, name)
 	c.nfc = c.name
@@ -237,7 +235,7 @@ func (w *dataWalk) dir(d dataDir) error {
 	fd, err := w.t.fs.openDir(d.name, false)
 	var names []string
 	if err == nil {
-		defer unix.Close(fd)
+		defer closeDir(fd)
 		names, err = readDirNames(fd)
 	}
 	if err != nil {
@@ -396,7 +394,7 @@ func (w *dataWalk) ignoredAsData(d, c dataDir) bool {
 }
 
 // file tells fn about file c of folder d, open as fd, when it is data.
-func (w *dataWalk) file(fd int, d, c dataDir, name string, st localStat) error {
+func (w *dataWalk) file(fd dirHandle, d, c dataDir, name string, st localStat) error {
 	e := DataEntry{Path: c.path(), Folder: d.folder}
 	if c.opens {
 		e.Own = c.nfc
@@ -563,7 +561,7 @@ func (w *dataWalk) noObjects(dir string) bool {
 			return false
 		}
 		names, err := readDirNames(fd)
-		unix.Close(fd)
+		closeDir(fd)
 		if err != nil || len(names) != sub.want {
 			return false
 		}

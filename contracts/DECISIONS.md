@@ -2877,6 +2877,306 @@ shadcn/ui's own parts.
   among what does not. Cost: a new code does not compile before it has a place and words; one from a newer hub shows on
   its machine with the hub's own message. Source: files-api.md §3.2, §14.1.
 
+## 46. Windows computers (2026-12-21)
+
+Inputs: the pages of Microsoft, git and Claude Code named below, read 2026-12-21 and 22, and the source of Go 1.27.5,
+golang.org/x/sys 0.51.0, creack/pty 1.1.24, fsnotify 1.10.1 and libuv. "MS" stands for
+https://learn.microsoft.com/en-us/. No Windows computer was at hand. What a compiler can show, CI checks on every push;
+what only Windows can show has its tests in files with the `windows` build tag, which run on GitHub's Windows machines
+(D-430). What those machines cannot show is named there. For that, this section and the text that cites it say what the
+Windows code has to do, not what it was seen to do, and the README, the website and the guide promise nothing of it.
+
+- **D-420 `os: windows`: the daemon runs on Windows itself, as on macOS and Linux.** Windows 11 on x64 and Arm64.
+  Windows 10 from version 1809, the oldest that Claude Code runs on, is not refused and not tested. `os` gains
+  `windows`; an absolute path of a device may start with a drive letter and a backslash (`C:\Users\sam\dev`, never
+  `C:dev`); `PathProfile.uid` is 0 there. A machine stays Linux: `POST /v1/enroll` takes no `windows`, and `lunafold
+  runner` does not start on Windows. Lunafold in WSL 2 on the same PC is another device with its own token and folder.
+  In the code, a call that only some systems have stands in a file built for those systems, and CI type-checks the whole
+  Go module and its tests for windows/amd64 and windows/arm64, with and without the tray. A part that is not written yet
+  refuses with an error and does nothing by halves. Why: Claude Code runs on Windows itself, and its users keep their
+  projects there; protocol v1 may grow by a value and by a form of path; without the check, every change for the other
+  systems would widen the gap. Cost: each system call needs a Windows twin. A router from before this change keeps and
+  hands on a PC's `os` and paths as they come; a machine from before it finds the PC's home outside `/Users/`, uses its
+  `rewrite` layout and warns `mirror_unavailable`. Source: https://code.claude.com/docs/en/setup; README.md §2;
+  router/src/control/ws.ts `deviceHello`, routes-misc.ts `enroll`; app/internal/runtime/runner/paths.go `computeLayout`;
+  Makefile `app-vet-windows`.
+- **D-421 On Windows too, a file is reached only from its folder's handle, and no link is followed.** The walk from the
+  space's folder and the checks before a replacement are the same code on every system; only the calls on a handle
+  differ. On Windows a name is opened with `NtCreateFile` relative to its folder's handle and with `OBJ_DONT_REPARSE`,
+  as Go's `os.Root` does, and every open lets other programs read, write and delete. What an entry is, its handle says
+  before anything is read of it. A symlink is a symlink; any other reparse point (a junction, a mounted volume, a sync
+  program's placeholder) is never entered or read (D-422), but a file that Windows deduplicated or compressed is a file.
+  Where these contracts say inode, it is the file ID (D-431). A file is written beside its target, flushed and renamed
+  over it with POSIX semantics where the volume has them, else plainly; a move never replaces; a delete frees the name
+  at once; and a file that takes a name which went a moment ago gets the case the space gives it, since NTFS would bring
+  back the old one ("tunneling"). Only the statuses of a missing name count as "not found", a scan during which the
+  linked folder went away infers nothing, and a folder that lists nothing, not even itself, is an error unless it is the
+  top of a volume: a disk that is pulled out must not look like one whose files were deleted. The folder flush of D-323
+  is `FlushFileBuffers` on the folder, and a folder that refuses it counts as flushed. A program that writes into a file
+  through a memory mapping moves none of its times, not even when it ends: Microsoft leaves that to the program. So a
+  file is read once more before another device's version, its delete or a folder takes its place, and one that holds
+  something else than was synced is a change made here (state.md §8.1). Why: SEC-9 needs opens that nobody can lead out
+  of the folder; a plain rename can fail while another program has the target open; the 64-bit file ID is not unique on
+  ReFS, which a Dev Drive uses. Cost: the largest piece of new code. NTFS and ReFS take the flush of a folder, but
+  Microsoft documents none: until a real power cut shows it, one may undo a rename that the record already names. A
+  program that keeps a file open and writes over a part of it can have it uploaded half written, until the next look at
+  the file. What a program writes through a mapping goes up only once something moves the file's time. One more read for
+  each file that another device replaces or deletes. Source: state.md §5.4; app/internal/sync/localfs.go;
+  https://go.dev/blog/osroot and Go's
+  src/internal/syscall/windows/at_windows.go; MS windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information,
+  openspecs/windows_protocols/ms-fsa/87f86c9b-6c2a-4803-84b7-131a74a434fa and fa8194e0-53ec-413b-8315-e8fa85396fd8,
+  windows/win32/api/fileapi/ns-fileapi-by_handle_file_information, nf-fileapi-flushfilebuffers;
+  windows/win32/api/memoryapi/nf-memoryapi-mapviewoffile, Remarks; measured on both of GitHub's Windows machines.
+- **D-422 What a scan finds and cannot sync is kept, on every system; it is no delete.** Two cases: an entry that is no
+  file, folder or symlink (a junction, a placeholder, a socket, a pipe, a device), and one that Windows would fetch from
+  elsewhere when it is read (the attribute `RECALL_ON_DATA_ACCESS`; `RECALL_ON_OPEN` shows only in a folder's listing,
+  and looking at such an entry, which fetches no content, turns it into the first). Each counts like an ignored path:
+  the record keeps the remote version and forgets the local file, nothing is deleted anywhere, no remote change is
+  written over it, and the device warns `unsafe_path {path, rule: not_syncable}`: always for an entry that stands for
+  files elsewhere (a junction, a mounted volume, a placeholder, a link to a drive: D-425), and for any other only where
+  the space has something at that path, so a dev server's socket raises no warning. While the entry stands, rescans ask
+  the router for nothing. When it is gone, or a file, folder or symlink again, the next full rescan fetches what the
+  space has there and below. A symlink whose target cannot be read (on macOS a link has permissions of its own) stays as
+  it is without a warning, and is no delete either.
+  **An entry that is listed, and that this device then cannot look at,** is neither gone nor changed: nobody knows. One
+  without a record counts like an ignored path as well. Where the record has a file or folder, macOS and Linux end the
+  scan, since only a damaged or a pulled drive answers like that there (D-712). Windows answers like that for a file
+  that was deleted while a program has it open, and for a folder that it lets nobody list. So there the record stays,
+  the entry waits with all that is in it like a file that another program holds (D-424), and the warning comes after
+  five looks.
+  **Deviation:** none in the text; the code skipped such an entry, and the delete pass then missed the path and deleted
+  it on every device. Why: on Windows an entry changes its kind without its owner deleting anything, as when a sync
+  program takes a file off the disk or a folder becomes a junction; on macOS and Linux a synced file that a named pipe
+  replaced was deleted everywhere too. Cost: a file its owner replaced by such an entry on purpose stays on his other
+  devices until he deletes it there. Source: state.md §8.1, §9; app/internal/sync/scan.go `walk`, diff.go; MS
+  windows/win32/fileio/file-attribute-constants, windows/win32/projfs/cache-state.
+- **D-423 On Windows the rules for names come before the disk: some are never written, and case tells no two apart.**
+  Before a download and before any call on the disk, a device on Windows checks every segment of a remote path for one
+  of the characters `<>:"|?*`, for the name of a device (CON, PRN, AUX, NUL, and COM or LPT with one of 1 to 9 or ¹ ² ³)
+  in any case and with any extension, and for a dot or a space at the end. Such an entry is not written: `unsafe_path
+  {path, rule}` with `windows_char`, `windows_reserved` or `windows_trailing`; a folder is named once, not with every
+  file in it. AppliedSeq moves past it, it is downloaded again only for a newer version, since the rule cannot change,
+  and its absence is no delete. What another program made on the PC under such a name stays there with the same warning
+  and is not uploaded. A call for a name that looks like an 8.3 short name asks Windows for the name of what it opened
+  and refuses an entry that has another one (`windows_short_name`), in the space and in Claude's folder alike. No call
+  is made for a name with a `\` either (`windows_char`): Windows would take it for a folder and an entry in it, and no
+  path of a space has one (state.md §5.1). The path rules and the ignore files see every folder as one that folds names,
+  with the wide key (D-114): Windows tells names apart by case folder by folder, where an administrator asked for it,
+  and neither the volume's flag nor a look at one folder says whether those below it do. Of two names that the disk
+  folds into one, the PC holds one entry and reports the other with rule `name_collision` (D-113), also when both have
+  the same content, and a new file never takes the place of one that came there since the device looked. A short name
+  and a folded name are tried again with every full rescan, as they may be free then. Agent state and event redaction
+  match the never-synced list folded, as on macOS, and as Windows opens a name: without the dots and spaces at its end
+  and without a stream. A space first linked on Windows has `caseInsensitive: true`. Why: Windows opens `a:b` as a
+  stream of `a`, `.env.` as `.env` and `GIT~1/config` as `.git/config`, and in a folder that folds, below one that does
+  not, `.VSCODE/tasks.json` is `.vscode/tasks.json`, all past the rules for that path; one file taken for two Linux
+  names that differ by case would be missing under the second at the next scan, and deleted on every device. Cost: such
+  files are missing on the PC, which warns of them, and its git reports them deleted; in a folder that tells names
+  apart, an ignore pattern also matches a name in another case. Source: state.md §5.3, §8.1; MS
+  windows/win32/fileio/naming-a-file, windows/wsl/case-sensitivity,
+  windows/win32/api/fileapi/nf-fileapi-getvolumeinformationw, nf-fileapi-getfinalpathnamebyhandlew; `core.protectNTFS`
+  in https://git-scm.com/docs/git-config.
+- **D-424 What another program holds waits; it is neither "no permission" nor nothing.** On Windows a program that opens
+  a file without sharing deletes keeps everyone from replacing or deleting it. A sharing or lock violation, and the
+  "access denied" of a name whose delete is not over, are tried again like any failed write (D-320: `gitLockRetryMs`,
+  doubled, five times), then reported with rule `in_use`, listed in a handoff's `pendingPaths` and tried once per full
+  rescan. A remote delete of such a file waits and holds AppliedSeq, as one without permission does. So does the delete
+  of a folder that a program has as its current one, which Windows keeps, and of a folder while a delete inside it
+  waits. What another device puts at the place of one that waits for its delete, or beside it under the same name in
+  other letters, waits for that delete. What counts as held is D-432; Lunafold's own files under `~/.lunafold` and
+  Claude's `settings.json` have a shorter patience of their own (D-433).
+  A file that cannot be read, whatever the reason, is not an empty one, and not gone. A changed one is looked at again
+  after `gitLockRetryMs`, doubled up to `fullRescanIntervalS`, and `pendingPaths` names it with `spaceComplete: false`,
+  since its latest bytes are only here (D-608); when another device's version of it comes meanwhile, both are kept. What
+  makes no sense without it waits with it: the delete of its old name when it was renamed or moved, with the folders
+  above that; the branches, the index and the deletes of a repository while one of its objects cannot be read; and what
+  a lost run wrote into it (state.md §8.2). A folder that cannot be listed waits with all that is in it. One that cannot
+  be opened any more when its upload starts is left for a later round, and the rest of the commit goes.
+  An ignore file says what it said when it was read last while its size, time and ID are the same. Else its folder
+  waits: nothing in it is uploaded or taken for a delete, `pendingPaths` names the ignore file, and once it can be read
+  the whole space is scanned. Another writer's change to it waits until this computer could keep its own copy (state.md
+  §10.1), and saved it; a ref that loses to the git authority until its commit could be kept; and a file that is checked
+  for secrets until it could be. The search for environment files ends with an error at an ignore file that it cannot
+  read (values.md §4.1).
+  A session's transcript that cannot be read while the device lists its sessions is not written over with the stored
+  one, and a session's `.jsonl` that goes on where the stored one ends stays as it is (state.md §13.3): its last lines
+  are stored nowhere when a program held the file as the session left. Lunafold's own lock on a ref is a file that goes
+  with its handle, so none stays when the daemon is ended. Lunafold opens the files that Claude and git save so that
+  others can delete them, move them, and replace them with a rename of POSIX semantics, as git does it. A plain rename
+  over an open file is refused, so a save by a program that renames like that, as Node does, can meet a read of
+  Lunafold's and fail.
+  Why: editors, virus scanners and the search index hold files for moments; `no_permission` would leave the file to the
+  next full rescan and name the wrong cause; a delete that was forgotten would bring the file or folder back as a new
+  one, on every device; a branch without its commit breaks the repository of whoever gets it; and an ignore file taken
+  for an empty one would upload what it names, which no later scan takes back. Cost: a move to the PC may be over before
+  such a file has arrived, and one that waits for such a delete ends at `handoffSyncStallMs`: a terminal left open in a
+  folder that was deleted elsewhere is enough. A renamed file has its old name on the other devices until it can be
+  read. On macOS and Linux, where only a missing permission keeps a file from being read, an ignore file like that
+  counts as it was read last, or keeps what is new in its folder here (state.md §10.1). Source: state.md §8.1; MS
+  windows/win32/api/fileapi/nf-fileapi-createfilew, nf-fileapi-deletefilew,
+  windows/win32/api/winbase/nf-winbase-movefileexa; https://devblogs.microsoft.com/oldnewthing/20101109-00/?p=12323;
+  https://github.com/git/git/commit/391bceae4350.
+- **D-425 Is a file executable, is it a symlink? On Windows the record and the repository answer, not the disk.** The
+  disk says nothing about the bit, so an upload keeps the record's `exec`. For a file in a git work tree that is not
+  just as another device wrote it (a new one, one this device changed or wrote last), that repository's index has the
+  say as well: mode 100755 is `exec: true`, and mode 120000 with an ordinary file on the disk is a symlink whose target
+  is the file's content, one line without its end. Git writes its index last, so a change of the index has such files
+  looked at again. The PC gives a bit and never takes one away. Any other new file has `exec: false`. A
+  link's target is read with `/` for `\`; one with a drive letter or a leading `\\` stays on the PC (D-422), and a
+  remote link with such a target is not made there (rule `symlink_unsupported`). A symlink is made where Windows lets
+  its user make one (Developer Mode). Elsewhere the device writes git's stand-in, a small file that holds the target,
+  warns with rule `symlink_unsupported`, keeps the record a symlink and never uploads the stand-in. What someone writes
+  into a stand-in becomes a conflict copy, and the link stays; only where the index lists a file at that path does the
+  file replace the link, as after a change of branch. Why: otherwise the first save of a script on the PC clears its bit
+  on every device, and a clone made there turns every link into a file; git itself keeps both facts in its index and
+  writes the same stand-in (`core.fileMode`, `core.symlinks`). Cost: a script made on the PC outside a repository needs
+  `chmod +x` elsewhere, and a bit that another device took away without telling git comes back when the PC changes the
+  file. Source: https://git-scm.com/docs/git-config, https://git-scm.com/docs/index-format; MS
+  windows/win32/api/winbase/nf-winbase-createsymboliclinkw; Go's src/os/types_windows.go `Mode`.
+- **D-426 A PC links an ordinary folder on a local disk and watches it as one.** The disk is NTFS or ReFS. The daemon
+  does not sync, and doctor (`space_fs`) says why: a network drive or `\\server\share`, a folder inside WSL
+  (`\\wsl.localhost`), FAT and exFAT, a folder that belongs to a cloud sync program (`CfGetSyncRootInfoByPath` answers
+  for it), a whole drive (`C:\`) and the user's profile folder or one above it. Where the folder really is counts: a
+  mapped drive is its share, a junction or a `subst` drive its target. Doctor only warns about a folder in one of those
+  that controlled folder access guards once its owner turned it on (Documents, Pictures, Music, Videos, Favorites) and
+  about a path of `windowsPathWarnChars` or more on a PC that has long paths off. One `ReadDirectoryChangesW` watch
+  covers the folder and all below it: when its buffer overflows the whole space is scanned, and a short name in an event
+  is turned into the long one, else its folder is scanned. Why: a cloud program's file is fetched when it is read and
+  may leave the disk at any time (D-422); FAT has no lasting file IDs and times in steps of two seconds; fsnotify cannot
+  watch a tree on Windows with one handle. Cost: whoever keeps projects in OneDrive moves them first, for example to
+  `C:\Users\<name>\dev`. Source: config.md §1; D-190; MS windows/win32/api/cfapi/nf-cfapi-cfgetsyncrootinfobypath,
+  windows/win32/api/winbase/nf-winbase-readdirectorychangesw, windows/win32/fileio/maximum-file-path-limitation,
+  defender-endpoint/controlled-folder-access-overview; https://github.com/fsnotify/fsnotify (README, "Windows").
+- **D-427 On Windows the daemon starts at sign-in without a window, and nobody needs an administrator.** The user's
+  `Run` value starts `lunafoldw.exe daemon --supervise`, the same program linked without a console. The supervisor runs
+  the daemon and the tray with no window, starts one that crashed again after `supervisorRestartMinMs`, doubled with
+  every crash up to `supervisorRestartMaxMs` and back at the minimum once it ran longer than that, but not while Windows
+  ends the session. It ends when the daemon ends with status 0 or 3. Every other start (setup, `lunafold daemon start`,
+  a `SessionStart` hook while none runs) runs a scheduled task that has no trigger. The lock of D-187 is `LockFileEx`,
+  waited for at most `daemonLockRetryMs`. The control socket is a Unix socket at the same path; only the user and the
+  system may open its folder, which is what keeps every other account out. The daemon also checks that the process at
+  the other end runs as its own user. A process whose user it cannot learn is refused, except one it may open while
+  Windows keeps the token to itself: a program that the user runs as administrator looks like that. The device token is
+  the credential `lunafold:device-token` in Windows Credential Manager, on this PC only, never in a file. Why: a program
+  stays in the job of the terminal or the Claude session that started it and ends with it, a task does not; Windows
+  frees a lock a moment after its holder ended; a Unix socket keeps one code for every system; without the exception, no
+  command from an administrator's terminal would reach the daemon. Cost: two ways to start and our own restarts; Windows
+  may delay the programs of `Run`; the credential is open to all the programs of its user, as with the Keychain, but not
+  to one he starts over SSH; the check of the process is a second look and no proof, since another account can make a
+  process of its own look like the exception. Source:
+  config.md §1 to §3, §7; MS windows/win32/setupapi/run-and-runonce-registry-keys, windows/win32/procthread/job-objects,
+  windows/win32/api/fileapi/nf-fileapi-lockfileex, windows/win32/api/wincred/nf-wincred-credwritew,
+  windows/win32/api/processthreadsapi/nf-processthreadsapi-openprocesstoken;
+  https://devblogs.microsoft.com/commandline/af_unix-comes-to-windows/.
+- **D-428 On Windows an agent lives in a job object, and `lunafold claude` in a pseudoconsole.** Windows has no process
+  group to signal. The ACP adapter is born in a job that lets no process out and ends all of them when it closes; where
+  these contracts end a process group, the job ends. SIGTERM does nothing there, so a stop cancels the turn over ACP,
+  closes stdin, waits `agentExitWaitMs` and ends the job. No program that the daemon starts gets a window. One that it
+  asks something (`claude auth status`) and that runs out of time is ended alone, with an exit status no program gives:
+  what it started runs on, and may keep its output open for `agentExitWaitMs` more. The calls that list npm's packages
+  (D-602) run in a job too and end with all that they started: npm is a batch file there, and the try of each hour would
+  leave its node behind. A pid counts as alive only when its process still runs and started before the pid was written
+  down, since Windows gives pids out again soon. `lunafold claude` runs `claude.exe` on a pseudoconsole (ConPTY): the
+  wrapper reads the size of its own console every `wrapperResizePollMs`, interrupts with Esc and then Ctrl+C typed into
+  it, and takes SIGTERM, which Go makes of a closed window, as SIGHUP elsewhere. Why: libuv, with which node starts the
+  adapter's children, puts each into a job they may leave, and a process that leaves one job leaves every job above it
+  that allows it, so a job of ours that allowed it would lose Claude's shells and tools; creack/pty has no Windows side.
+  Cost: our own `CreateProcess`, since `os/exec` takes neither a job nor a pseudoconsole; an agent that gets no signal
+  before its end; and what an agent has a service start for it (a scheduled task, the Linux side of `wsl.exe`) is in no
+  job and runs on. Source: agents.md §2.3, §4.5; MS windows/win32/procthread/job-objects, nested-jobs,
+  windows/console/createpseudoconsole; libuv's src/win/process.c; Go's src/os/exec_windows.go, src/os/signal/doc.go.
+- **D-429 Windows' notices of sleep, lid and sign-out, each with its own short budget.** The daemon registers a hidden
+  window for them. A lid that closes, unless the PC does nothing then, or `PBT_APMSUSPEND`, whichever comes first, is
+  `will_sleep` with D-184's budget: the smaller of `sleepFlushBudgetMs` and the notice less `sleepBudgetMarginMs`, where
+  the notice is `windowsSuspendNoticeMs` with classic sleep and `windowsStandbyNoticeMs` with Modern Standby. The window
+  answers such a notice once the work is done or the budget is over, since classic sleep waits for the answer. The 2 s
+  that a release keeps for its own message would leave 1.5 s nothing to flush in, so on Windows it keeps half the budget
+  where that is less. When the display goes off with Modern Standby, waiting uploads start at once and nothing else
+  changes. A resume starts dark (`PBT_APMRESUMEAUTOMATIC`); `PBT_APMRESUMESUSPEND`, the display on after a sleep notice
+  and the lid open after a lid notice are full wakes. So is a closed lid that no `PBT_APMSUSPEND` follows within
+  `windowsLidSuspendWaitMs`: the PC stays on, and a suspend that comes later is a sleep of its own. The next event goes
+  out once every part of the daemon has handled the one before, so no wake overtakes the end of a sleep that took its
+  whole budget, which is where the daemon goes offline. What Windows tells the window first about the lid and the
+  display is how they are, not that they changed. A sign-out or shutdown (`WM_QUERYENDSESSION`) is `will_shutdown` with
+  `windowsShutdownBudgetMs`; the daemon gives Windows its reason and returns from `WM_ENDSESSION` once it is done or the
+  budget is over; one that is called off ends like a wake. The same messages from an installer that wants a file which
+  the daemon has open (`ENDSESSION_CLOSEAPP`, then `WM_CLOSE`) end nothing. D-186's freeze watch runs too, for a pause
+  without a notice. The daemon asks to run at full speed on battery too, where Windows slows a program whose window
+  nobody sees. Doctor (`power`) says so when Windows gives no notices. What a notice leads to is the same on every
+  computer (handoff.md §3). Why: with Modern Standby only a program that registered is told before Windows pauses it;
+  and Modern Standby gets no further than a dark screen while somebody uses the PC over Remote Desktop, or a program
+  asks it to stay on. Cost: in 1.5 s or 3 s an agent is often killed, not stopped (D-185), and what was not sent waits
+  for the next wake or the lease's end (handoff.md §4). How long Modern Standby leaves a program after `PBT_APMSUSPEND`
+  is "a few seconds" on a page written for Windows 8, so `windowsStandbyNoticeMs` is a guess until it is measured on a
+  laptop. What comes before that notice typically takes less than seven seconds together, by another page: hence the
+  ten of `windowsLidSuspendWaitMs`, in which a PC that stays on is offline. Source: handoff.md §2.1, §3, §4; modes.md
+  §2; MS windows/win32/power/pbt-apmsuspend, pbt-apmresumeautomatic, power-setting-guids,
+  windows/win32/api/powersetting/nf-powersetting-powersettingregisternotification,
+  windows/win32/w8cookbook/desktop-activity-moderator,
+  windows-hardware/design/device-experiences/prepare-software-for-modern-standby,
+  windows/win32/shutdown/wm-queryendsession, windows/win32/rstmgr/guidelines-for-applications,
+  windows/win32/procthread/quality-of-service.
+- **D-430 The Windows part is tested on GitHub's Windows machines, on every push, as an administrator and as an ordinary
+  user.** `.github/workflows/windows.yml` runs the tests of the packages that touch the system (`sync`, `proc`,
+  `ownfile`, `agents/{claude,basic}` and `runtime/{power,daemon,control,config,secrets}`) on `windows-latest`, Windows
+  Server 2025 on x64, with Go's race detector, and on `windows-11-arm`, Windows 11 on Arm64, for which Go has none. A
+  program is built once per package and runs twice: as GitHub's own user, an administrator without UAC, and as a user of
+  the group Users that the run makes, whose password is random, never shown and gone with the machine. For that second
+  round Developer Mode, which these machines have, is switched off: such a user may make no links, as on most PCs. A
+  test that a machine cannot run is skipped with its reason, and the run lists the skipped tests of each round. A round
+  is red when a test fails, when it runs as the wrong user, when a package has no test that passed, and when a test is
+  skipped that only this round can run. A test that needs a Unix call is built for macOS and Linux only, and no list
+  names it. Tests that change the settings of a machine do so only where that script says that it is thrown away. Why:
+  Wine passed a file layer that Windows itself refuses, so only Windows counts; an administrator may make links, open
+  every process and read every file, which hides the faults that a person meets; the machines are free for a public
+  repository. Cost: one more workflow on two machines, at most an hour each.
+  **Not shown by it:** a lid, a real sleep, Modern Standby, a sign-out, a power cut, OneDrive, Windows 10, Windows 11 on
+  x64, a real stick or Dev Drive (a virtual disk stands in for both), and a window that must not appear: nobody looks at
+  the screen. The real Claude Code, node and npm, which stand-ins play, and a hook that a real terminal starts. A virus
+  scanner or the search index at work: the tests hold the files themselves, and the machines leave drive C: out of the
+  scan. A work account, a name of a user in other letters, the token over SSH. The sign-in to Claude, big files and the
+  other agents, whose tests are for macOS and Linux only. What is not written yet: the watcher, `lunafold claude`, the
+  start at sign-in and the setup. Source: https://docs.github.com/en/actions/reference/runners/github-hosted-runners;
+  https://github.com/actions/runner-images; https://go.dev/doc/articles/race_detector#Requirements.
+- **D-431 A Windows file ID of 128 bits is kept as 64.** NTFS uses the lower 64 bits, and those are the ID. When the
+  upper half is not 0 (ReFS), the ID is the first 64 bits of the SHA-256 of all 128. Why: the records, and the search for
+  folders that moved (state.md §4.1), compare one number on every system; Microsoft says that the 64-bit ID is not
+  unique on ReFS, and two folders with one ID would count as one that moved. Cost: two of a million files share an ID by
+  chance once in 37 million such disks. Source: MS windows/win32/api/fileapi/ns-fileapi-by_handle_file_information,
+  windows/win32/api/winbase/ns-winbase-file_id_info; app/internal/sync/windisk.go `fileID`.
+- **D-432 A file is held when Windows says so, and "access denied" is asked about once more.** A sharing violation, a
+  lock conflict, a mapped file, a running program and a name whose delete is not over mean `in_use`. Windows answers a
+  rename over a held file, too, with "access denied", the same as for a missing permission. So after a replace that was
+  denied, the device asks to open the entry itself for deletion, and after a move that was denied, to add to the target
+  folder: a sharing violation there, or leave to open it, means `in_use`, and only a second denial means
+  `no_permission`. A delete asks to open the entry like that from the start. Only the Windows file layer gives this
+  error. macOS and Linux keep theirs: a busy file there is another matter. Why: the two causes need another answer from
+  the owner, the one to close a program, the other to change a permission; and `no_permission` waits up to an hour,
+  where a scanner lets go after moments. Cost: one more open after a denial. Source: D-424; state.md §8.1; MS
+  windows/win32/api/fileapi/nf-fileapi-createfilew, openspecs/windows_protocols/ms-fsa.
+- **D-433 Lunafold's own files are replaced with a patience of moments.** On Windows a rename over a file under
+  `~/.lunafold` or over an agent's settings file that another program holds is tried again after
+  `windowsReplaceRetryMs`, doubled each time, and no try starts later than `windowsReplaceWaitMs`. Then the save fails
+  with its error as on every other system. The rename has POSIX semantics, since Windows refuses a plain one over every
+  open file, and Lunafold reads such files with an open that lets a rename like that replace them: its own reads are in
+  no save's way. Why: a virus scanner opens a new file right after it was written and lets go within moments; the caller
+  of a save stands waiting, so the minute that a space's file gets (D-424) is too long. Cost: a save that is denied for
+  want of a permission takes more than a second to say so. Source: app/internal/ownfile; config.md §9;
+  https://github.com/git/git/commit/391bceae4350.
+- **D-434 On Windows only Claude starts, until the other agents run in a job too.** `Spawn` of an agent of the level
+  `basic` (D-462) refuses there with `agent_start_failed`, and Codex's own adapter with `not_supported`. Asking such an
+  agent for its version works. Why: these agents start programs in process groups of their own, which Lunafold finds and
+  ends with signals (D-478). Windows has none, and an agent's program that runs on would write beside the next holder of
+  the session (D-428). Cost: until then a PC offers one agent. Source: agents.md §2.3;
+  app/internal/agents/basic/group_windows.go; app/internal/agents/codex/tree_windows.go.
+- **D-435 A folder that another device renames by the case of its letters alone is renamed here as well.** Such a rename
+  reaches a device as the delete of the old name and a new folder under the new one. On a disk that folds names both are
+  one folder, and the delete leaves it there when something that never syncs is in it (`.env`, `node_modules`). The
+  device then gives the folder the new name before it records it. Why: with the old name still on the disk, the next
+  scan took it for the owner's own change, and gave the folder its old name back on every device. Cost: none that is
+  known; a folder in a space that tells case apart keeps its own name, as before (`name_collision`). Source: state.md
+  §5.3; app/internal/sync/apply.go `applyDir`.
+
 ## 48. Jobs (2026-12-21)
 
 Inputs: the first rule of jobs.md, that a job belongs to its space and any agent may go on with it; trials with the

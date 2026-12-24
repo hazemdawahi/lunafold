@@ -344,7 +344,7 @@ func repoRoots(ctx context.Context, spaceRoot string) []string {
 			return nil
 		}
 		name := d.Name()
-		if name == ".git" || excludedDirs[name] || strings.Count(strings.TrimPrefix(p, spaceRoot), "/") > 4 {
+		if name == ".git" || excludedDirs[name] || strings.Count(strings.TrimPrefix(p, spaceRoot), string(filepath.Separator)) > 4 {
 			return fs.SkipDir
 		}
 		if _, err := os.Lstat(filepath.Join(p, ".git")); err == nil {
@@ -355,13 +355,15 @@ func repoRoots(ctx context.Context, spaceRoot string) []string {
 	return roots
 }
 
-// ProjectKey is the repository root relative to the space root, percent-encoded (RFC 3986
-// unreserved characters kept, every other byte %XX uppercase); the space root itself is "_root".
+// ProjectKey is the repository root relative to the space root, with "/" between the names on every
+// system, percent-encoded (RFC 3986 unreserved characters kept, every other byte %XX uppercase); the
+// space root itself is "_root".
 func ProjectKey(spaceRoot, repoRoot string) string {
 	rel, err := filepath.Rel(filepath.Clean(spaceRoot), filepath.Clean(repoRoot))
 	if err != nil || rel == "." {
 		return "_root"
 	}
+	rel = filepath.ToSlash(rel)
 	const hex = "0123456789ABCDEF"
 	var b strings.Builder
 	for i := 0; i < len(rel); i++ {

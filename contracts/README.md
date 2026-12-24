@@ -58,7 +58,7 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 | Pick of a mode | The agent mode the owner chose for a session, in the picker or in New session; modes.md §6.1 and agents.md call it a pick, too. |
 | Router | The Cloudflare Worker plus its one Durable Object `Control`, and the objects that hold the files (`Blobs`) of a deployment that has, or had, no bucket. |
 | Device | A laptop or the machine; has a device token (`dev_…`). |
-| Laptop / home laptop / primary laptop | A Mac running the daemon; the session's laptop that may take it back; the laptop enrolled by setup (modes.md §2). |
+| Laptop / home laptop / primary laptop | A Mac, or a PC with Linux or Windows (D-420), running the daemon; the session's laptop that may take it back; the laptop enrolled by setup (modes.md §2). |
 | Machine | The cloud machine running `lunafold runner` (Fly Machine or own Linux host). |
 | Viewer | A web page connection (`/v1/ws/view`). |
 | Space, linked folder | A synced folder root (`spc_…`); also the id of its namespace. The owner links one folder on a computer. |
@@ -139,7 +139,7 @@ Paths: architecture.md §4.1. A builder changes only its own paths and asks the 
 |---|---|---|
 | A1 sync | `app/internal/sync/` | `Storage`, `Syncer`; state.md §2–§12 device side; files-api.md §5–§9 client side |
 | A2 state + agents | `app/internal/agentstate/`, `app/internal/agents/claude/`, `app/cmd/fake-acp-agent/` | `AgentAdapter`, `AgentStateSync`, `Tokenizer`; state.md §13–§16; agents.md |
-| A3 runtime | `app/cmd/lunafold/`, `app/internal/runtime/`, `app/internal/envfile/` | `LeaseOracle`, `EventSink`; stream.md device side; modes.md §5–§6 device side; handoff.md; config.md §1–§3; machine.md §1.2–§1.8 runner side; values.md device side; the CLI commands setup calls (architecture.md §4.2) |
+| A3 runtime | `app/cmd/lunafold/`, `app/internal/runtime/`, `app/internal/proc/`, `app/internal/ownfile/`, `app/internal/envfile/` | `LeaseOracle`, `EventSink`; stream.md device side; modes.md §5–§6 device side; handoff.md; config.md §1–§3; machine.md §1.2–§1.8 runner side; values.md device side; the CLI commands setup calls (architecture.md §4.2) |
 | A3 jobs | `app/internal/jobs/` | `JobStore`; jobs.md §2 to §8, §11: the wrapper, the keeper, the store, the tools |
 | B1 router | `router/` except below | files-api.md; stream.md router side; modes.md; state.md router side; auth.md; config.md §4, §6, §8; values.md §4, §5; `FilesService` |
 | B2 web page | `router/web/` | stream.md §6 viewer side; files-api.md client side; auth.md browser side; values.md §2 in the browser |
@@ -161,7 +161,8 @@ COULD = only if time remains. Every item names the section that defines it; test
 - MUST `Storage` client with retries and stable idempotency keys (architecture.md §5.2; files-api.md §1, §3, §5, §7, §8).
 - MUST the single and fixed chunk profiles, `contentId`, CRC-32 (state.md §2.3, D-76); blob missing check and uploads
   (files-api.md §5).
-- MUST scanner and watcher (FSEvents on macOS, inotify on Linux), `fileSyncDebounceMs`, rescan every `fullRescanIntervalS`.
+- MUST scanner and watcher (FSEvents on macOS, inotify on Linux, `ReadDirectoryChangesW` on Windows, D-426),
+  `fileSyncDebounceMs`, rescan every `fullRescanIntervalS`.
 - MUST ignore rules and the never-synced list (state.md §10); path syntax, NFC, case collisions (state.md §5).
 - MUST commits with bases, conflict handling and conflict copies (state.md §4, §8); change feed and `feed_expired`
   recovery (state.md §6); atomic local writes (temp file + rename).
@@ -169,10 +170,10 @@ COULD = only if time remains. Every item names the section that defines it; test
 - MUST `.git` rules: objects before refs, refs deferred until their objects arrive, the git authority, a losing branch
   kept as a branch beside it (state.md §12, D-77, D-400); `Syncer` seam (architecture.md §5.3) incl. `Flush`,
   `WaitApplied`, `Pause`/`Resume`, `Rescan`, `Apply`, `OnLeaseLost`, built by `contract.NewSyncer(SyncDeps)`.
-- MUST safe local writes: no follow of symlinked parents (`openat2`/`O_NOFOLLOW`), temp file + rename, `unsafe_path`
-  (state.md §5.4); re-check size, mtime and inode before replacing a file, re-commit deleted-but-changed files (state.md
-  §8.1); what a lost run wrote after its lease becomes conflict copies when another device had the session since, what a
-  person changed does not (state.md §8.2).
+- MUST safe local writes: no follow of symlinked parents (`openat2`/`O_NOFOLLOW`; Windows: D-421), temp file + rename,
+  `unsafe_path` (state.md §5.4); re-check size, mtime and inode before replacing a file, re-commit deleted-but-changed
+  files (state.md §8.1); what a lost run wrote after its lease becomes conflict copies when another device had the
+  session since, what a person changed does not (state.md §8.2).
 - MUST tree identity: infer deletes only for paths seen under the current identity and never before the initial
   materialization (state.md §9); the windowed guard client side (state.md §9, D-85).
 - MUST `movedFrom` for the folders that were renamed or moved on the disk, all in one commit (state.md §4.1, D-382).
@@ -224,10 +225,10 @@ COULD = only if time remains. Every item names the section that defines it; test
 - MUST ACP client and process lifecycle (agents.md §2.3–§2.4), tested against `fakes.ACPAgent`; prompt delivery,
   cancel, permission and elicitation relay (stream.md §5, §10); auth failures inside a turn pause the session and
   re-queue the prompt (agents.md §3.6).
-- MUST macOS will-sleep/did-wake and Linux's logind `PrepareForSleep` with a delay lock (D-184) →
-  `presence.sleeping`/`presence.awake` within the sleep budget, with the split budget and no release while the agent
-  runs (handoff.md §2.1, §3; D-185); presence only after a full wake, not a dark wake; on Linux the freeze watch for a
-  wake nobody announced (modes.md §2; D-186).
+- MUST macOS will-sleep/did-wake, Linux's logind `PrepareForSleep` with a delay lock (D-184) and Windows' power notices
+  (D-429) → `presence.sleeping`/`presence.awake` within the sleep budget, with the split budget and no release while the
+  agent runs (handoff.md §2.1, §3; D-185); presence only after a full wake, not a dark wake; on Linux and Windows the
+  freeze watch for a wake nobody announced (modes.md §2; D-186).
 - MUST runner mode: env, enrollment, SIGTERM, idle exit, Claude version install, health file (machine.md §1.4–§1.8);
   runner as root and agents as `luna`, not dumpable, device token in root-only `/data/state` (machine.md §1.2, D-81);
   the `/data` layout with owners and modes recreated at every start, `/.fly` locked, npm flags

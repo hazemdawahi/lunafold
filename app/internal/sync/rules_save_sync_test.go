@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -245,6 +246,42 @@ func TestOwnCopyOfARuleFileCaughtInASave(t *testing.T) {
 	l.write("private/notes.txt", privateNotes)
 	l.flush()
 	neverUploaded(c, privateNotes)
+}
+
+// The laptop's state cannot be saved, on a full disk for example. A machine's version of a rule file waits then: with it
+// here and the laptop's own copy nowhere on the disk, the next start would take it for the owner's own edit.
+func TestRuleFileWaitsWhileTheOwnCopyCannotBeSaved(t *testing.T) {
+	for _, gone := range []bool{false, true} {
+		t.Run(fmt.Sprintf("gone=%v", gone), func(t *testing.T) {
+			r := newRetryRig(t, contract.DeviceLaptop)
+			l, c := r.d, r.c
+			c.device("Mach", contract.DeviceMachine)
+			l.write(".gitignore", "private/\n")
+			l.write("private/notes.txt", privateNotes)
+			l.flush()
+			if err := l.s.store.db.Close(); err != nil { // every save fails from here on
+				t.Fatal(err)
+			}
+			base := contract.BaseVersion(c.mustEntry(".gitignore").Version)
+			change := c.fileChange(".gitignore", "# nothing\n", base)
+			if gone {
+				change = contract.Change{Op: contract.OpDelete, Path: ".gitignore", Base: base}
+			}
+			c.commitAs("dev_mach", "Mach", change)
+			l.s.OnHead(testNS, c.base.Head(testNS))
+			r.advance(time.Minute, time.Second)
+			l.mustRead(".gitignore", "private/\n")
+			l.restart()
+			l.flush()
+			if text, there := l.read(".gitignore"); there == gone || text == "private/\n" {
+				t.Errorf("the machine's change never came: %q %v", text, there)
+			}
+			neverUploaded(c, privateNotes)
+			if got := reviewPaths(l); len(got) != 1 {
+				t.Errorf("reviews %q, want the machine's change", got)
+			}
+		})
+	}
 }
 
 // The owner goes on with a rule file that another of their laptops wrote. A save here counts like any other: until the

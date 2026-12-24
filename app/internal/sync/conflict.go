@@ -4,12 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-
-	"golang.org/x/sys/unix"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -85,6 +83,7 @@ func kept(err error) bool {
 var keepMessages = map[string]string{
 	"name_collision": "the local disk holds this path under another name, which the space keeps apart from it; the remote change was not materialized",
 	"kept_local":     "the local entry at this path, or a file in it, stays on this device (never synced, ignored, or a settings file with a secret or a typo); the remote change was not materialized",
+	ruleNotSyncable:  "what stands here on this device cannot be synced: a socket, a junction, a link to a drive, a file kept in the cloud, or something that cannot be read; your other devices keep what they have",
 }
 
 // keepRule names why the local entry at space path p must not become a conflict copy ("" = it may):
@@ -92,6 +91,7 @@ var keepMessages = map[string]string{
 //     from p's (state.md §5.3), a fold alias such as "notes.txt" for "noteſ.txt" on APFS or
 //     ".docker" for ".DOCKER" in a case-sensitive space. That entry belongs to another path:
 //     renaming it would delete that path everywhere, or take what is inside out of its rules.
+//   - not_syncable: the entry is no file, folder or symlink; it counts like an ignored one (D-422).
 //   - kept_local: the entry, or something in the folder, stays on this device (keptLocal), and a
 //     conflict-copy name would take it out of the rule that keeps it local and upload it.
 func (e *engine) keepRule(p string) (string, error) {
@@ -101,6 +101,8 @@ func (e *engine) keepRule(p string) (string, error) {
 		return "", err
 	case collision:
 		return "name_collision", nil
+	case !kind.syncs():
+		return ruleNotSyncable, nil
 	case e.keptLocal(space, local, kind):
 		return "kept_local", nil
 	}
@@ -136,12 +138,12 @@ func (e *engine) walkDisk(p string, through bool) (space, local string, kind fil
 		}
 		var exact bool
 		var names []string
-		st, err := statAt(fd, seg)
+		st, err := statEntry(fd, seg)
 		if err == nil && st.Kind != kindNone {
 			exact, names, err = findName(fd, seg)
 		}
 		if err != nil || st.Kind == kindNone {
-			unix.Close(fd)
+			closeDir(fd)
 			return "", "", kindNone, false, err
 		}
 		held := ""
@@ -175,11 +177,11 @@ func (e *engine) walkDisk(p string, through bool) (space, local string, kind fil
 			}
 			collision = true
 			if !through {
-				unix.Close(fd)
+				closeDir(fd)
 				return joinPath(space, nfc(held)), joinPath(local, held), st.Kind, true, nil
 			}
 		}
-		unix.Close(fd)
+		closeDir(fd)
 		space, local, kind = joinPath(space, nfc(held)), joinPath(local, held), st.Kind
 	}
 	return space, local, kind, collision, nil
@@ -188,12 +190,11 @@ func (e *engine) walkDisk(p string, through bool) (space, local string, kind fil
 // findName reports whether directory fd holds name byte for byte, reading its listing only up to
 // that name: a conflict copy among thousands in one folder looks its path up without reading the
 // whole folder for every segment. When the name is not there, names is the whole listing.
-func findName(fd int, name string) (exact bool, names []string, err error) {
-	dfd, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+func findName(fd dirHandle, name string) (exact bool, names []string, err error) {
+	f, err := openList(fd)
 	if err != nil {
 		return false, nil, err
 	}
-	f := os.NewFile(uintptr(dfd), "dir")
 	defer f.Close()
 	for {
 		batch, err := f.Readdirnames(256)
@@ -217,7 +218,7 @@ func findName(fd int, name string) (exact bool, names []string, err error) {
 // this laptop's override.
 func (e *engine) ownVersion(p string) (own, override bool, err error) {
 	space, local, kind, collision, err := e.diskName(p)
-	if err != nil || collision || kind == kindNone {
+	if err != nil || collision || !kind.syncs() {
 		return false, false, err
 	}
 	e.upRules.reset() // the owner may have saved a rule since the last scan
@@ -254,10 +255,13 @@ func (e *engine) keptInside(dir, local string) bool {
 	names, err := readDirNames(fd)
 	kinds := make([]fileKind, len(names))
 	for i, n := range names {
-		st, _ := statAt(fd, n)
+		st, serr := statEntry(fd, n)
+		if serr != nil {
+			err = serr // what stands there is not known, so it stays where it is
+		}
 		kinds[i] = st.Kind
 	}
-	unix.Close(fd)
+	closeDir(fd)
 	if err != nil {
 		return true
 	}
@@ -336,4 +340,16 @@ func conflictItems(err error) []conflictItem {
 	var items []conflictItem
 	decodeDetail(errDetails(err)["conflicts"], &items)
 	return items
+}
+
+// ConflictPath names the conflict copy of p in its folder (state.md §8).
+func ConflictPath(p, device string, at time.Time, taken func(string) bool) string {
+	return conflictPath(p, device, at, taken)
+}
+
+// IsConflictPath reports whether p has a name that ConflictPath gives a copy of orig, whose name it can have cut short.
+func IsConflictPath(p, orig string) bool {
+	stem, _ := splitExt(baseOf(orig))
+	front, _, ok := strings.Cut(baseOf(p), " (conflict from ")
+	return ok && parentOf(p) == parentOf(orig) && strings.HasPrefix(stem, front)
 }

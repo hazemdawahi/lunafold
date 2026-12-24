@@ -1,0 +1,172 @@
+# The Windows tests on one of GitHub's machines (.github/workflows/windows.yml, contracts/DECISIONS.md D-430).
+#   build [race]    builds one test program for each package into C:\lunafold-tests, with a copy of the sources beside it
+#   admin           makes a second account for the tests that need a stranger, and runs them as this user
+#   user            makes an ordinary user and runs the same programs as that user
+#   round <name>    what the two call: runs every program and writes its output below out\<name>
+# It adds two users and switches Developer Mode and the virus scan: only for a machine that is thrown away afterwards.
+param([Parameter(Mandatory)][ValidateSet('build', 'admin', 'user', 'round')][string]$What, [string]$Arg = '')
+$ErrorActionPreference = 'Stop'
+if ($What -ne 'round' -and -not $env:GITHUB_ACTIONS) { throw 'this changes the machine: it runs on GitHub only' }
+
+$work = 'C:\lunafold-tests'
+$packages = 'sync', 'proc', 'ownfile', 'envfile', 'agents/claude', 'agents/basic', 'runtime/power', 'runtime/daemon', 'runtime/control', 'runtime/config', 'runtime/secrets', 'runtime/values'
+$testMinutes = 20   # one test program
+$roundMinutes = 22  # all of them, side by side
+# What the other round skips has to pass in this one.
+$must = @{
+    admin = 'sync TestWindowsDiskIsPulledDuringARescan', 'sync TestWindowsLinksInDeveloperMode', 'sync TestWindowsGitChecksOutDuringScans',
+        'runtime/control TestAnotherAccountIsKeptOut', 'runtime/control TestAnotherAccountIsRefusedByItsProcess',
+        'runtime/control TestHookOfAnElevatedProgram'
+    user = 'sync TestWindowsTakesALinkOfAnotherDevice', 'sync TestWindowsGitChecksOutDuringScans'
+}
+
+function Build {
+    New-Item -ItemType Directory -Force "$work\bin", "$work\out" | Out-Null
+    foreach ($d in 'app', 'contracts') {
+        robocopy $d "$work\$d" /E /NFL /NDL /NJH /NJS | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "robocopy: $LASTEXITCODE" }
+    }
+    Copy-Item $PSCommandPath "$work\tests.ps1"
+    Set-Location app
+    $flags = @(if ($Arg -eq 'race') { '-race' })
+    $failed = @()
+    go build -o "$work\bin\test2json.exe" cmd/test2json
+    if ($LASTEXITCODE) { throw 'test2json does not build' }
+    go build -o "$work\bin\fake-acp-agent.exe" ./cmd/fake-acp-agent
+    if ($LASTEXITCODE) { $failed += 'cmd/fake-acp-agent' }
+    foreach ($p in $packages) {
+        go test @flags -c -o "$work\bin\$($p -replace '/', '-').exe" "./internal/$p"
+        if ($LASTEXITCODE) { $failed += $p }
+    }
+    if ($failed) { Write-Output "::error::does not build: $($failed -join ', ')"; exit 1 }
+}
+
+# Round runs the programs side by side, each in the folder of its package, as go test does.
+function Round([string]$name) {
+    $out = "$work\out\$name"
+    New-Item -ItemType Directory -Force $out | Out-Null
+    $groups = whoami /groups /fo csv /nh | ConvertFrom-Csv -Header Name, Type, SID, Attributes
+    $admin = $groups.SID -contains 'S-1-5-32-544'
+    "User: $([Security.Principal.WindowsIdentity]::GetCurrent().Name), an administrator: $admin, $(($groups | Where-Object SID -Like 'S-1-16-*').Name), TEMP: $env:TEMP" |
+        Set-Content "$out\about.txt"
+    whoami /groups /priv | Add-Content "$out\about.txt"
+    if ($admin -ne ($name -eq 'admin')) { throw "the round $name runs as the wrong user" }
+    $env:LUNAFOLD_TEST_THROWAWAY = '1'
+    if ($name -eq 'user') { $env:LUNAFOLD_TEST_NO_LINKS = '1' }  # AsUser took the right to make links away
+    $env:LUNAFOLD_TEST_FAKE_AGENT = "$work\bin\fake-acp-agent.exe"
+    $env:LUNAFOLD_TEST_OTHER_USER, $env:LUNAFOLD_TEST_OTHER_PASSWORD = Get-Content "$work\other.txt"
+    $packages | ForEach-Object -ThrottleLimit 4 -Parallel {
+        $file = $_ -replace '/', '-'
+        $exe = "$using:work\bin\$file.exe"
+        Set-Location "$using:work\app\internal\$_"
+        cmd /c "$exe -test.v=test2json -test.timeout=$($using:testMinutes)m > $using:out\$file.txt 2>&1"
+        Set-Content "$using:out\$file.exit" $LASTEXITCODE
+    }
+    Set-Content "$out\done" done
+}
+
+# Report turns the output of a round into the lines of go test -json, and prints what failed, what was skipped and what was
+# measured, and when Windows set its clock meanwhile, which a test that compares times can fail on. A package without one
+# passed test has failed.
+function Report([string]$name) {
+    $out = "$work\out\$name"
+    $bad = @(); $skipped = @(); $measured = @(); $good = [Collections.Generic.HashSet[string]]::new(); $passed = 0
+    foreach ($p in $packages) {
+        $file = $p -replace '/', '-'
+        if (-not (Test-Path "$out\$file.txt")) { $bad += "$p did not run"; continue }
+        $first = $passed
+        cmd /c "$work\bin\test2json.exe -p $p < $out\$file.txt > $out\$file.json"
+        $lines = [hashtable]::new([StringComparer]::Ordinal); $open = [hashtable]::new([StringComparer]::Ordinal); $before = $bad.Count
+        foreach ($line in [IO.File]::ReadLines("$out\$file.json")) {
+            $e = $line | ConvertFrom-Json
+            if (-not $e.Test) { continue }
+            switch ($e.Action) {
+                'run' { $open[$e.Test] = $true; $lines[$e.Test] = [Collections.Generic.List[string]]::new() }
+                'output' {
+                    if ($lines.Contains($e.Test)) { $lines[$e.Test].Add($e.Output.TrimEnd()) }
+                    if ($e.Output -match 'STATUS (.+)') { $measured += "$p $($Matches[1].TrimEnd())" }
+                }
+                'pass' { $open.Remove($e.Test); $passed++; [void]$good.Add("$p $($e.Test)") }
+                'skip' { $open.Remove($e.Test); $skipped += "$p $($e.Test): $(($lines[$e.Test] | Where-Object { $_ -notmatch '^\s*(===|---)' }) -join ' ')" }
+                'fail' {
+                    $open.Remove($e.Test); $bad += "$p $($e.Test)"
+                    Write-Output "::group::FAIL $p $($e.Test)"; $lines[$e.Test] | Select-Object -Last 60; Write-Output '::endgroup::'
+                }
+            }
+        }
+        foreach ($t in $open.Keys) { $bad += "$p $t did not end" }
+        $exit = if (Test-Path "$out\$file.exit") { (Get-Content "$out\$file.exit").Trim() } else { 'none' }
+        if ($exit -ne '0' -and ($open.Count -or $bad.Count -eq $before)) {
+            if ($bad.Count -eq $before) { $bad += "$p ended with $exit" }
+            Write-Output "::group::The end of $p"; Get-Content "$out\$file.txt" -Tail 80; Write-Output '::endgroup::'
+        }
+        if ($passed -eq $first) { $bad += "$p has no test that passed" }
+        # Its last line: a program can also end with 0 between two tests.
+        if ($exit -eq '0' -and -not (Select-String "$out\$file.txt" -Pattern '^\x16?PASS\s*$' -Quiet)) { $bad += "$p ended before its last test" }
+    }
+    $must[$name] | Where-Object { -not $good.Contains($_) } | ForEach-Object { $bad += "$_ has to pass here" }
+    $text = @("$name`: $passed passed, $($bad.Count) failed, $($skipped.Count) skipped") + ($bad | ForEach-Object { "FAIL $_" }) +
+        ($skipped | ForEach-Object { "SKIP $_" }) + ($measured | ForEach-Object { "MEASURED $_" }) +
+        @(Get-WinEvent -ErrorAction SilentlyContinue -FilterHashtable @{
+                LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-General'; Id = 1; StartTime = (Get-Item $out).CreationTime
+            } | ForEach-Object { "CLOCK $($_.Message -replace '\s+', ' ')" })
+    Set-Content "$out\summary.txt" $text
+    Get-Content "$out\about.txt" -TotalCount 1 -ErrorAction SilentlyContinue
+    $text
+    Add-Content $env:GITHUB_STEP_SUMMARY (@('```') + $text + '```')
+    if ($bad) { exit 1 }
+}
+
+# NewUser makes an account of the group Users that may read the tests, and gives back its password.
+function NewUser([string]$user) {
+    $password = 'aA1!' + [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(7)).Substring(0, 10)
+    net user $user $password /add | Out-Null
+    if ($LASTEXITCODE) { throw "cannot make the user $user" }
+    icacls $work /grant "${user}:(OI)(CI)RX" /Q | Out-Null
+    $password
+}
+
+# AsUser starts the round as a new user of the group Users, on a PC where such a user may make no links: Developer Mode, which
+# these machines have, is off. A scheduled task would need the right to sign in as a batch job, which that group does not have.
+function AsUser {
+    reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock /v AllowDevelopmentWithoutDevLicense /t REG_DWORD /d 0 /f | Out-Null
+    if ($LASTEXITCODE) { throw 'cannot switch Developer Mode off' }
+    $user = 'Test Person'  # a space, as in many real names
+    $password = NewUser $user
+    New-Item -ItemType Directory -Force "$work\out\user" | Out-Null
+    icacls "$work\out\user" /grant "${user}:(OI)(CI)M" /Q | Out-Null
+    $who = [pscredential]::new("$env:COMPUTERNAME\$user", (ConvertTo-SecureString $password -AsPlainText -Force))
+    try {
+        $child = Start-Process (Get-Process -Id $PID).Path -Credential $who -LoadUserProfile -WorkingDirectory $work -PassThru `
+            -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File $work\tests.ps1 round user"
+    } catch {
+        Write-Output "::error::nothing ran as an ordinary user: $_"; exit 1
+    }
+    $end = (Get-Date).AddMinutes($roundMinutes)
+    while (-not $child.HasExited -and (Get-Date) -lt $end) { Start-Sleep 2 }
+    if (-not $child.HasExited) { taskkill /T /F /PID $child.Id | Out-Null; Write-Output '::error::the round of the ordinary user did not end' }
+    if (Test-Path "$work\out\user\error.txt") { Get-Content "$work\out\user\error.txt" }
+}
+
+# OwnFolders gives this process the folders of the user it runs as: it was started with the variables of the administrator,
+# and GetFolderPath answers from these.
+function OwnFolders {
+    Get-ChildItem env: | Where-Object Name -Match '^(GITHUB|RUNNER|ACTIONS)_' | ForEach-Object { Remove-Item "env:$($_.Name)" }
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $env:USERPROFILE = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid").ProfileImagePath
+    $env:APPDATA = "$env:USERPROFILE\AppData\Roaming"
+    $env:LOCALAPPDATA = "$env:USERPROFILE\AppData\Local"
+    $env:USERNAME = [Environment]::UserName
+    $env:HOMEDRIVE = Split-Path -Qualifier $env:USERPROFILE
+    $env:HOMEPATH = Split-Path -NoQualifier $env:USERPROFILE
+    $env:TEMP = $env:TMP = "$env:LOCALAPPDATA\Temp"
+    New-Item -ItemType Directory -Force $env:TEMP | Out-Null
+}
+
+switch ($What) {
+    'build' { Build }
+    'admin' { 'Other Person', (NewUser 'Other Person') | Set-Content "$work\other.txt"; Round 'admin'; Report 'admin' }
+    'user' { AsUser; Report 'user' }
+    'round' { try { OwnFolders; Round $Arg } catch { "$_ $($_.ScriptStackTrace)" | Set-Content "$work\out\$Arg\error.txt"; exit 1 } }
+}
+exit 0  # not the exit code of the last program above

@@ -8,7 +8,6 @@ import (
 	gosync "sync"
 
 	"github.com/fsnotify/fsnotify"
-	"golang.org/x/sys/unix"
 )
 
 // watcher reports local changes below a space root. notify gets space-relative local paths, or
@@ -117,12 +116,6 @@ func (fw *fsnotifyWatcher) add(p string) error {
 		id, there = now, still
 	}
 	return nil // gone, or renamed meanwhile: the events tell
-}
-
-func dirAt(p string) (dirID, bool) {
-	var st unix.Stat_t
-	err := unix.Lstat(p, &st)
-	return dirID{uint64(st.Dev), st.Ino}, err == nil
 }
 
 // drop forgets the directory watched at p, if there is one.

@@ -11,7 +11,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"golang.org/x/text/unicode/norm"
 
@@ -239,8 +238,8 @@ func runValuesMake(e *Env, args []string) error {
 		return err
 	}
 	var owner *contract.FileOwner
-	if sys, ok := st.Sys().(*syscall.Stat_t); ok && os.Geteuid() == 0 && sys.Uid != 0 { // for the agents' user, whose folder it is
-		owner = &contract.FileOwner{UID: int(sys.Uid), GID: int(sys.Gid)}
+	if os.Geteuid() == 0 { // for the agents' user, whose folder it is
+		owner = ownerOf(st)
 	}
 	d, err := lfsync.OpenConfinedDir(dir, false, owner)
 	if err != nil {

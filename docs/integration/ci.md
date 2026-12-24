@@ -32,7 +32,7 @@ work: no `.ONESHELL`, `!=`, `$(file)` or other post-3.81 features.
 | Target | Runs | Source |
 |---|---|---|
 | `contracts` | `contracts-go` (`go vet` + `go test ./internal/contract/...`), `contracts-ts` (`npm test` in contracts/ts) | kept from the scaffold Makefile |
-| `app` | `app-fmt`: `gofmt -l .` must print nothing. `app-vet`: `go vet ./...` for `GOOS=darwin` and `GOOS=linux`, each again with `-tags 'lunafold_wire lunafold_tray'` (on a Linux host the darwin pass drops `lunafold_tray`: fyne.io/systray needs cgo on darwin, and cross-OS vet runs without cgo). `app-test`: `go test -race -count=1 ./...`, then `go test -race -count=1 -tags lunafold_wire ./cmd/lunafold/` (wire_test.go). `app-build`: `go build -tags lunafold_wire ./...` | A1 §Test commands, A2 §2, A3 §Commands |
+| `app` | `app-fmt`: `gofmt -l .` must print nothing. `app-vet`: `go vet ./...` for `GOOS=darwin` and `GOOS=linux`, each again with `-tags 'lunafold_wire lunafold_tray'` (on a Linux host the darwin pass drops `lunafold_tray`: fyne.io/systray needs cgo on darwin, and cross-OS vet runs without cgo). `app-vet-windows` (D-420): `go vet ./...` for `GOOS=windows`, on `amd64` and `arm64`, each again with the tray tag; nothing runs on Windows. `app-test`: `go test -race -count=1 ./...`, then `go test -race -count=1 -tags lunafold_wire ./cmd/lunafold/` (wire_test.go). `app-build`: `go build -tags lunafold_wire ./...` | A1 §Test commands, A2 §2, A3 §Commands |
 | `router` | `npm run typecheck && npm test` in router/ (vitest includes `test/**` and B3's `src/**`) | router-scaffold §Notes, B1, B3 |
 | `web` | in router/web: `npm run check:xlsx`, `npm run typecheck`, `npm test`, `npm run build`, `playwright install chromium webkit`, `npm run e2e` (Playwright, both projects) | B2 §Commands (same order as its `npm run check`) |
 | `providers` | `npm test` in providers/ (tsc + vitest) | C1 §Commands |
@@ -78,9 +78,11 @@ app/go.mod) is ignored.
   `permissions: contents: read` for the whole workflow; no secrets; checkout with `persist-credentials: false`.
   Concurrency group `${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}` with
   `cancel-in-progress: true`. Every job has `timeout-minutes`.
-- Jobs (each runs its Makefile target): `contracts`, `app-linux` (`make app binaries`), `app-macos` on `macos-26`
-  (`make app binaries-darwin`: FSEvents, IOKit and tray cgo code, darwin vet with the tray tag, darwin/amd64 cgo cross
-  build), `router`, `web`, `providers`, `machine` (`make machine image`), `setup`, `e2e` (with
+- Jobs (each runs its Makefile target): `contracts`, `app-linux` (`make app binaries`), `app-macos` on two
+  `macos-26-intel` machines (`make app-test` with `APP_PART`, and on one of them `app-fmt app-vet app-build
+  binaries-darwin`: FSEvents, IOKit and tray cgo code, darwin vet with the tray tag, darwin/amd64 cgo cross build;
+  `app-vet-windows` says the same on every host, so only Linux runs it), `router`, `web`, `providers`, `machine`
+  (`make machine image`), `setup`, `e2e` (with
   `LUNAFOLD_E2E_REQUIRE_SCENARIOS=1`, so the demo loop scenarios fail instead of skipping when the binaries miss a
   need; e2e/src/paths.ts reads it).
 - Caches: setup-go `cache` (default true) on `app/go.sum`; setup-node `cache: npm` on each job's lockfiles; Playwright
@@ -117,6 +119,23 @@ app/go.mod) is ignored.
 - Lint: actionlint 1.7.12 (`rhysd/actionlint@sha256:b1934ee5…9315667`, which runs its bundled shellcheck 0.11.0 on
   every `run:` script): no findings (again after the upload conditions and the chaos upload, 2026-12-18, run offline
   from the local image). Never run on GitHub.
+
+## Windows (.github/workflows/windows.yml)
+
+- Triggers, permissions and concurrency as in ci.yml; 60 minutes at most; no secrets. It stays a workflow of its own, so
+  that a red Windows test does not hide in a long run, and it needs no branch rule.
+- Two machines: `windows-latest` (Windows Server 2025 on x64, with `-race`) and `windows-11-arm` (Windows 11 on Arm64,
+  for which Go has no race detector). The first step writes down the build number, the disks, Defender, Developer Mode,
+  the sleep states and `%TEMP%`.
+- `tools/windows/tests.ps1` builds one test program for each package, runs them as the machine's administrator, then
+  switches Developer Mode off, makes an ordinary user and runs the same programs as that user (DECISIONS.md D-430). A
+  second account is there for the tests that need a stranger at the daemon's socket. Each round ends with a list of the
+  failed and of the skipped tests, with the reason of each skip, of what the tests measured, and of each time that
+  Windows set its clock meanwhile. It is red too when it runs as the wrong user, when a package has no test that
+  passed, and when a test is skipped that only this round can run. The artifact `windows-tests-<machine>` keeps the
+  output, plain and as `go test -json` gives it, for 7 days, also when a test fails.
+- What it does not show is in D-430. The tests with the build tag `!windows` are not in the lists.
+- The checkout turns `core.autocrlf` off for itself. The tests run with Git for Windows as it comes.
 
 ## Results
 

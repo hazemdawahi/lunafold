@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"unicode"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -127,7 +126,7 @@ func (f *finder) usedAt(dir string) (project, bool) {
 
 // head returns the first n bytes of a regular file, and nothing of anything else: no link is followed, and no pipe waited for.
 func head(file string, n int64) []byte {
-	r, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	r, err := os.OpenFile(file, os.O_RDONLY|plainFile, 0)
 	if err != nil {
 		return nil
 	}

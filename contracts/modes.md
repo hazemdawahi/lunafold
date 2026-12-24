@@ -40,7 +40,10 @@ place or machine changes.
 - **awake** (laptops): `false` after `presence.sleeping`, `true` after `hello` or `presence.awake`. A laptop sends
   `presence.awake` only after a full wake (display on or user activity, not a maintenance/dark wake; the detection API
   is an open question, DECISIONS.md); during a dark wake it may sync but does not claim presence (CR-36). Linux has no
-  dark wake: logind's `PrepareForSleep(false)` is a full wake (D-184). A Linux computer's freeze watch reads the
+  dark wake: logind's `PrepareForSleep(false)` is a full wake (D-184). On Windows every resume starts as a dark wake
+  (`PBT_APMRESUMEAUTOMATIC`); full wakes are `PBT_APMRESUMESUSPEND`, the display on after a sleep notice, the lid open
+  after a lid notice, and a closed lid that no suspend follows within `windowsLidSuspendWaitMs` (D-429). A Linux or
+  Windows computer's freeze watch reads the
   monotonic, boot and wall clocks every second; a tick `freezeDetectMs` late, or a boot or wall clock that ran that much
   further than the monotonic one, is a wake nobody announced (D-186): the device closes its socket, which is dead after
   such a pause, suspends its leases and reconnects at once. It cannot see a pause after which none of the three clocks

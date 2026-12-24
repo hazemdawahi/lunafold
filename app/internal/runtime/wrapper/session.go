@@ -56,7 +56,7 @@ func (s *session) run(ctx context.Context) int {
 	defer s.tty.restore()
 	stopResize := s.tty.onResize(func() {
 		if c := s.current(); c != nil {
-			s.tty.resize(c.pty)
+			c.resize(s.tty)
 		}
 	})
 	defer stopResize()

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -150,7 +151,7 @@ func TestControlSocketRoutes(t *testing.T) {
 		t.Fatalf("status %+v %v", st, err)
 	}
 	h := e.router.Hellos()[0]
-	if h.Paths.Spaces[e.spaceID] == "" || !strings.HasSuffix(h.Paths.TmpRoot, "/claude-"+strconv.Itoa(os.Getuid())) || len(h.Capabilities) != 6 ||
+	if h.Paths.Spaces[e.spaceID] == "" || filepath.Base(h.Paths.TmpRoot) != "claude-"+strconv.Itoa(os.Getuid()) || len(h.Capabilities) != 6 ||
 		!slices.Contains(h.Capabilities, contract.CapabilityAgentMode) || !slices.Contains(h.Capabilities, contract.CapabilityOwnerYes) {
 		t.Fatalf("hello %+v", h)
 	}
@@ -265,6 +266,9 @@ func TestTokenReloadOnUnauthorized(t *testing.T) {
 }
 
 func TestTmpRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("where Claude Code keeps its temporary files on Windows is not asked yet")
+	}
 	got := tmpRoot([]string{"CLAUDE_CODE_TMPDIR=/var/tmp/x/"}, 501)
 	if got != "/var/tmp/x/claude-501" {
 		t.Fatalf("custom: %s", got)
@@ -378,7 +382,7 @@ func TestConfigReloadReviewAndGuards(t *testing.T) {
 	second := contract.NewID(contract.IDPrefixSpace, time.Unix(1_800_000_100, 0))
 	time.Sleep(10 * time.Millisecond) // a new mtime
 	if err := config.Update(e.paths.ConfigFile, func(c *contract.LaptopConfig) error {
-		c.Spaces = append(c.Spaces, contract.LocalSpace{SpaceID: second, Path: "/tmp/second", Name: "second", NeverSyncOverrides: []string{".env"}})
+		c.Spaces = append(c.Spaces, contract.LocalSpace{SpaceID: second, Path: filepath.Join(os.TempDir(), "second"), Name: "second", NeverSyncOverrides: []string{".env"}})
 		return nil
 	}); err != nil {
 		t.Fatal(err)

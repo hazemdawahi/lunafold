@@ -182,7 +182,7 @@ func (d *device) repo(p string) {
 
 func (d *device) mv(from, to string) {
 	d.t.Helper()
-	if err := os.Rename(d.abs(from), d.abs(to)); err != nil {
+	if err := renameDir(d.abs(from), d.abs(to)); err != nil {
 		d.t.Fatal(err)
 	}
 }
@@ -658,7 +658,7 @@ func TestMovedBackFromOutside(t *testing.T) {
 	first := h.ids()
 	h.reset()
 	for _, p := range places {
-		if err := os.Rename(d.abs(p), filepath.Join(out, p)); err != nil {
+		if err := renameDir(d.abs(p), filepath.Join(out, p)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -670,7 +670,7 @@ func TestMovedBackFromOutside(t *testing.T) {
 	h.want(t, first, nil, map[string]string{"app": "app", "web": "web"})
 	d.mv("web", "web-z")
 	for _, p := range places {
-		if err := os.Rename(filepath.Join(out, p), d.abs(p+"-before")); err != nil {
+		if err := renameDir(filepath.Join(out, p), d.abs(p+"-before")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -685,7 +685,7 @@ func TestMovedBackFromOutside(t *testing.T) {
 	d.write("ideas/a.md", "a")
 	d.flush()
 	for _, p := range []string{"work", "ideas"} {
-		if err := os.Rename(d.abs(p), filepath.Join(out, p)); err != nil {
+		if err := renameDir(d.abs(p), filepath.Join(out, p)); err != nil {
 			t.Fatal(err)
 		}
 		d.write(p+"/b.md", "b")
@@ -696,7 +696,7 @@ func TestMovedBackFromOutside(t *testing.T) {
 	made := h.ids()
 	h.reset()
 	for _, p := range []string{"work", "ideas"} {
-		if err := os.Rename(filepath.Join(out, p), d.abs(p+"-before")); err != nil {
+		if err := renameDir(filepath.Join(out, p), d.abs(p+"-before")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1035,7 +1035,7 @@ func TestMovedThenRootEmpty(t *testing.T) {
 			t.Error(err)
 		}
 		for _, n := range d.names("") {
-			if err := os.Rename(d.abs(n), filepath.Join(away, n)); err != nil {
+			if err := renameDir(d.abs(n), filepath.Join(away, n)); err != nil {
 				t.Error(err)
 			}
 		}

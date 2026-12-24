@@ -67,7 +67,7 @@ func gitDir(space, top *os.Root, repo string) (*os.Root, error) {
 	if !ok {
 		return nil, errors.New("a .git file without a gitdir")
 	}
-	if !path.IsAbs(to) {
+	if !filepath.IsAbs(to) {
 		to = path.Join(repo, to)
 	} else {
 		// git writes the real path of a worktree's folder.
@@ -78,6 +78,7 @@ func gitDir(space, top *os.Root, repo string) (*os.Root, error) {
 		if to, err = filepath.Rel(real, to); err != nil {
 			return nil, err
 		}
+		to = filepath.ToSlash(to)
 	}
 	return openPath(space, to) // which leads nowhere outside the space
 }

@@ -77,24 +77,6 @@ func TestSameTree(t *testing.T) {
 	}
 }
 
-// editRecords changes what a device that is stopped recorded: its tree and its paths.
-func (d *device) editRecords(edit func(id *treeID, recs map[string]*record)) {
-	d.t.Helper()
-	st, err := openStore(d.stateDir)
-	if err != nil {
-		d.t.Fatal(err)
-	}
-	defer st.close()
-	recs, former, meta, err := st.load(testNS)
-	if err != nil || meta.Tree == nil {
-		d.t.Fatalf("no tree is recorded: %v", err)
-	}
-	edit(meta.Tree, recs)
-	if err := st.save(testNS, recs, former, &meta); err != nil {
-		d.t.Fatal(err)
-	}
-}
-
 // before710 makes the records what a version from before D-710 writes.
 func before710(id *treeID, recs map[string]*record) {
 	id.Volume = ""
@@ -139,7 +121,7 @@ func restartStory(t *testing.T, c *cluster, a *device, restart func()) {
 	a.setMtime("notes.txt", time.Unix(1000000000, 0)) // as a copy that keeps the times leaves it
 	a.remove("old.txt")
 	a.remove("project")
-	if err := os.Rename(older, a.abs("project")); err != nil {
+	if err := renameDir(older, a.abs("project")); err != nil {
 		t.Fatal(err)
 	}
 	restart()
@@ -389,16 +371,6 @@ func TestSyncAFolderThatWentBackAsksOnlyWhatWaits(t *testing.T) {
 	}
 }
 
-// changed is when the disk last changed what is at p.
-func changed(t testing.TB, p string) int64 {
-	t.Helper()
-	var st unix.Stat_t
-	if err := unix.Lstat(p, &st); err != nil {
-		t.Fatal(err)
-	}
-	return toLocalStat(&st).CtimeNs
-}
-
 // tick returns when the clock of the disk has moved on, so that what is done next in the folder of d has a later time than all that is
 // recorded. That clock goes in steps, of up to 10 ms on Linux: nobody changes a file so soon after Lunafold saw it.
 func (d *device) tick() {
@@ -559,7 +531,7 @@ func TestSyncACopyThatWasCut(t *testing.T) {
 		a.flush()
 		a.stop()
 		drive := a.root + ".drive"
-		if err := errors.Join(os.Rename(a.root, drive), os.Mkdir(a.root, 0o755)); err != nil {
+		if err := errors.Join(renameDir(a.root, drive), os.Mkdir(a.root, 0o755)); err != nil {
 			t.Fatal(err)
 		}
 		b.write("a-plan.txt", "the plan of today")
@@ -568,7 +540,7 @@ func TestSyncACopyThatWasCut(t *testing.T) {
 		sent := len(a.st.requests())
 		cut(a)
 		a.mustRead("a-new.txt", "made today")
-		if err := errors.Join(os.Rename(a.root, a.root+".ordinary"), os.Rename(drive, a.root)); err != nil {
+		if err := errors.Join(renameDir(a.root, a.root+".ordinary"), renameDir(drive, a.root)); err != nil {
 			t.Fatal(err)
 		}
 		a.start()
@@ -620,54 +592,6 @@ func TestSyncACopyThatWasCut(t *testing.T) {
 			t.Errorf("%d deletes sent, and %d of 30 files are here", n, len(a.names("bulk")))
 		}
 	})
-}
-
-// insideDrive stands for a drive that can be mounted at the folder p of the workspace of d: swap puts the other of the two folders in that
-// place, the drive or the one that it covers, and the engine hears from list which one is there.
-type insideDrive struct {
-	d     *device
-	p     string
-	there bool
-	next  func() // runs once, right after the engine heard it
-}
-
-func newInsideDrive(d *device, p string, there bool) *insideDrive {
-	d.t.Helper()
-	d.mkdir(p)
-	if err := os.Mkdir(d.root+"."+p, 0o755); err != nil {
-		d.t.Fatal(err)
-	}
-	v := &insideDrive{d: d, p: p, there: there}
-	v.now(func(e *engine) { e.volumes = v.list })
-	return v
-}
-
-// now runs fn between two rounds of the engine.
-func (v *insideDrive) now(fn func(e *engine)) {
-	v.d.t.Helper()
-	e := v.d.s.engine(testNS)
-	if err := e.call(testCtx(v.d.t), func(context.Context) error { fn(e); return nil }); err != nil {
-		v.d.t.Fatal(err)
-	}
-}
-
-func (v *insideDrive) list(string) (out []volume) {
-	if v.there {
-		out = []volume{{dir: v.p}}
-	}
-	if next := v.next; next != nil {
-		v.next = nil
-		next()
-	}
-	return out
-}
-
-func (v *insideDrive) swap() {
-	here, other := v.d.abs(v.p), v.d.root+"."+v.p
-	v.there = !v.there
-	if err := errors.Join(os.Rename(here, other+".moving"), os.Rename(other, here), os.Rename(other+".moving", other)); err != nil {
-		v.d.t.Error(err)
-	}
 }
 
 // A drive that is mounted inside the workspace goes and comes, while Lunafold runs and while it does not. What is on it is not deleted
@@ -908,7 +832,7 @@ func TestSyncTheDriveOfTheWorkspaceGoesDuringAScan(t *testing.T) {
 	if err := e.call(testCtx(t), func(ctx context.Context) error {
 		e.volumes = func(string) []volume { // the engine asks right before the scan
 			e.volumes = func(string) []volume { return nil }
-			if err := errors.Join(os.Rename(a.abs("sub"), drive+".sub"), os.Rename(a.root, drive), os.Mkdir(a.root, 0o755)); err != nil {
+			if err := errors.Join(renameDir(a.abs("sub"), drive+".sub"), renameDir(a.root, drive), os.Mkdir(a.root, 0o755)); err != nil {
 				t.Error(err)
 			}
 			return nil
@@ -918,7 +842,7 @@ func TestSyncTheDriveOfTheWorkspaceGoesDuringAScan(t *testing.T) {
 	}); !errors.Is(err, errRootMissing) {
 		t.Errorf("the scan that lost its drive said %v", err)
 	}
-	if err := errors.Join(os.Remove(a.root), os.Rename(drive, a.root), os.Rename(drive+".sub", a.abs("sub"))); err != nil {
+	if err := errors.Join(os.Remove(a.root), renameDir(drive, a.root), renameDir(drive+".sub", a.abs("sub"))); err != nil {
 		t.Fatal(err)
 	}
 	a.flush()

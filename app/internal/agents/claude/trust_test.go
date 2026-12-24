@@ -8,9 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
-	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/agents/trust"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -119,16 +117,6 @@ func worktree(t *testing.T, main, wt string) {
 	writeFile(t, filepath.Join(entry, "commondir"), "../..\n")
 	writeFile(t, filepath.Join(entry, "gitdir"), filepath.Join(wt, ".git")+"\n")
 	writeFile(t, filepath.Join(wt, ".git"), "gitdir: "+entry+"\n")
-}
-
-func symlink(t *testing.T, target, link string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
 }
 
 const settingsWithEverything = `{
@@ -379,6 +367,12 @@ func TestFolderTrustFindsEverySkillFolder(t *testing.T) {
 			symlink(t, filepath.Join(e.home, "other", "deep"), filepath.Join(e.space, "b"))
 			return e.space
 		},
+		"a link that names no drive": func(t *testing.T, e *testEnv) string { // \dir on Windows
+			other := filepath.Join(e.home, "other")
+			writeFile(t, filepath.Join(other, ".claude", "skills", "x", "SKILL.md"), bashSkill)
+			symlink(t, strings.TrimPrefix(other, filepath.VolumeName(other)), filepath.Join(e.space, "a"))
+			return e.space
+		},
 		"a link into the space by another name of its folder": func(t *testing.T, e *testEnv) string {
 			writeFile(t, filepath.Join(e.space, "lib", "deep", ".claude", "skills", "x", "SKILL.md"), bashSkill)
 			mkdir(t, filepath.Join(e.space, "app"))
@@ -390,6 +384,9 @@ func TestFolderTrustFindsEverySkillFolder(t *testing.T) {
 			return filepath.Join(e.space, "app")
 		},
 		"a worktree whose own folder only the list finds": func(t *testing.T, e *testEnv) string {
+			if linksByText {
+				t.Skip("Claude finds it here too")
+			}
 			wt := filepath.Join(e.home, "dev", "app-wt")
 			worktree(t, e.space, wt)
 			writeFile(t, filepath.Join(e.space, ".claude", "skills", "x", "SKILL.md"), bashSkill)
@@ -427,6 +424,7 @@ func TestFolderTrustFindsEverySkillFolder(t *testing.T) {
 // Each place that Claude Code reads can be a link. Through /proc/self/cwd it leads into the session folder, as for Claude,
 // and one that Claude alone could follow is an item with the link's name.
 func TestFolderTrustFollowsLinksAsClaudeWould(t *testing.T) {
+	onlyOnAServer(t)
 	e := newEnv(t, contract.DeviceMachine, nil)
 	app, own := filepath.Join(e.space, "app"), filepath.Join(e.space, "own")
 	places := map[string]string{ // the link, and its target in own
@@ -491,6 +489,9 @@ func TestFolderTrustGoesOnPastAGitThatIsNoRepository(t *testing.T) {
 		"a repository":              {repository, []string{"WEB"}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			if linksByText && strings.HasPrefix(name, "a link") {
+				t.Skip("the list and Claude find the same here")
+			}
 			e := newEnv(t, contract.DeviceMachine, nil)
 			repository(t, e.space)
 			writeFile(t, filepath.Join(e.space, ".claude", "settings.local.json"), `{"env": {"MAIN": "1"}}`)
@@ -527,6 +528,9 @@ func TestFolderTrustWithAGitThatClaudeMayNotFind(t *testing.T) {
 		starts bool
 		want   []string
 	}{{nil, false, nil}, {[]string{e.space}, false, []string{"Bash"}}, {[]string{web}, false, []string{"Bash"}}, {[]string{e.space, web}, true, []string{"Bash"}}} {
+		if linksByText {
+			break // Claude finds that .git too
+		}
 		trustClaude(t, e.a.GlobalConfigPath(), c.trusts...)
 		ft := folderTrustIn(t, e.a, e.space, web)
 		if got := namesOf(ft, contract.TrustApprovals); ft.AgentTrusted != c.starts || !slices.Equal(got, c.want) {
@@ -727,35 +731,6 @@ func TestFolderTrustServersAboveTheRepository(t *testing.T) {
 	}
 }
 
-// What is no regular file is never read, nor is a file larger than all that a list reads: each is one item with its name.
-func TestFolderTrustOfPipesAndLargeFiles(t *testing.T) {
-	e := newEnv(t, contract.DeviceLaptop, nil)
-	pipe := filepath.Join(e.home, "pipe")
-	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	symlink(t, pipe, filepath.Join(e.space, ".mcp.json"))
-	symlink(t, "/dev/zero", filepath.Join(e.space, ".claude", "skills", "zero", "SKILL.md"))
-	big := filepath.Join(e.space, ".claude", "skills", "big", "SKILL.md")
-	writeFile(t, big, "---\nname: big\n---\n")
-	if err := os.Truncate(big, 1<<34); err != nil { // sparse: 16 GiB with no room taken
-		t.Fatal(err)
-	}
-	done := make(chan contract.FolderTrust, 1)
-	go func() {
-		ft, _ := e.a.FolderTrust(context.Background(), e.space, e.space, "")
-		done <- ft
-	}()
-	select {
-	case ft := <-done:
-		if m, s := namesOf(ft, contract.TrustMCP), namesOf(ft, contract.TrustSkills); !slices.Equal(m, []string{".mcp.json"}) || !slices.Equal(s, []string{"big", "zero"}) {
-			t.Fatalf("servers %v, skills %v", m, s)
-		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("the listing still reads")
-	}
-}
-
 // The end of a large file and the last of many commands change the list, and so does a file past what a list reads.
 func TestFolderTrustCoversWholeFilesAndEveryCommand(t *testing.T) {
 	e := newEnv(t, contract.DeviceMachine, nil)
@@ -838,12 +813,15 @@ func TestFolderTrustLeavesOutTheOwnersOwnConfigFolder(t *testing.T) {
 	}
 	// A space folder's .claude is a project's, also when the config folder is somewhere else.
 	other, err := New(Options{Role: contract.DeviceLaptop, Home: e.home, ConfigDir: filepath.Join(e.home, "cfg"), TmpRoot: filepath.Join(e.home, "tmp"),
-		Executable: "/opt/test/claude", LunafoldDir: filepath.Join(e.home, ".lunafold"), Environ: func() []string { return nil }, Clock: e.clock})
+		Executable: abs("/opt/test/claude"), LunafoldDir: filepath.Join(e.home, ".lunafold"), Environ: func() []string { return nil }, Clock: e.clock})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if ft := folderTrust(t, other, e.home); len(namesOf(ft, contract.TrustHooks)) != 3 {
 		t.Fatalf("with CLAUDE_CONFIG_DIR elsewhere, ~/.claude is a project folder: %+v", ft.Items)
+	}
+	if linksByText {
+		return // and has no /proc
 	}
 	// A link that leads this process to the owner's folder and Claude to one of the project's own hides nothing.
 	t.Chdir("/")
@@ -990,7 +968,7 @@ func TestClaudesTrustWithAConfigDirAndOnAMachine(t *testing.T) {
 	e := newEnv(t, contract.DeviceLaptop, nil)
 	cfg := filepath.Join(e.home, "elsewhere")
 	a, err := New(Options{Role: contract.DeviceLaptop, Home: e.home, ConfigDir: cfg, TmpRoot: filepath.Join(e.home, "tmp"),
-		Executable: "/opt/test/claude", LunafoldDir: filepath.Join(e.home, ".lunafold"), Environ: func() []string { return nil }, Clock: e.clock})
+		Executable: abs("/opt/test/claude"), LunafoldDir: filepath.Join(e.home, ".lunafold"), Environ: func() []string { return nil }, Clock: e.clock})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1006,7 +984,7 @@ func TestClaudesTrustWithAConfigDirAndOnAMachine(t *testing.T) {
 	// A machine's agent user: <parent of ConfigDir>/.claude.json, as the synced copy lands there.
 	luna := filepath.Join(e.home, "luna")
 	m, err := New(Options{Role: contract.DeviceMachine, Home: e.home, ConfigDir: filepath.Join(luna, ".claude"), TmpRoot: filepath.Join(e.home, "tmp"),
-		Executable: "/opt/test/claude", LunafoldDir: filepath.Join(e.home, ".lunafold"), Environ: func() []string { return nil }, Clock: e.clock})
+		Executable: abs("/opt/test/claude"), LunafoldDir: filepath.Join(e.home, ".lunafold"), Environ: func() []string { return nil }, Clock: e.clock})
 	if err != nil {
 		t.Fatal(err)
 	}

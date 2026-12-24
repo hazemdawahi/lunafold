@@ -1,3 +1,5 @@
+//go:build !windows
+
 package sync
 
 import (
@@ -109,7 +111,7 @@ func TestMeasureIsWhatSyncs(t *testing.T) {
 			c := newCluster(t)
 			opts := []deviceOption{withFiles(tc.files)}
 			// A new workspace keeps names apart where its disk does.
-			if !diskFolds(t) {
+			if !diskOpens(t, "a", "A") {
 				c.base.SetCaseInsensitive(testNS, false)
 				opts = append(opts, withCaseSensitiveSpace())
 			}

@@ -1,10 +1,12 @@
 package daemon
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -89,6 +91,110 @@ func refusal(mounts []mount, path string) string {
 		return ""
 	}
 	return fmt.Sprintf(msg, path, m.fstype, m.point)
+}
+
+// Why a folder of a Windows PC is not synced (D-426).
+const (
+	winNetwork = "%s is on a network drive (%s). Lunafold does not sync folders there: it is not told of changes made on " +
+		"other computers. Keep the project on a disk of this PC, then link that folder"
+	winWSL = "%s is inside WSL (%s). Lunafold on Windows does not sync folders there: it is not told when a Linux program " +
+		"changes a file. Set up Lunafold in WSL and link the folder there, or keep the project on a disk of this PC"
+	winCloud = "%s belongs to %s, which fetches a file when it is read and may take it off this disk at any time. Lunafold " +
+		"does not sync folders there. Move the project out of it, for example to %s, then link that folder"
+	winDisk = "%s is on a %s disk. Lunafold does not sync folders there: such a disk keeps neither lasting file IDs nor exact " +
+		"times. Keep the project on an NTFS or ReFS disk, then link that folder"
+	winDrive = "%s is a whole drive. Lunafold syncs a folder, not a drive. Keep your projects in one, for example %s, then " +
+		"link it"
+	winProfile = "%s holds your whole user profile, with the settings and secrets of every program. Lunafold does not sync " +
+		"it. Keep your projects in a folder of their own, for example %s, then link that folder"
+)
+
+// windowsFolder is what Windows says of a linked folder.
+type windowsFolder struct {
+	path    string // as linked
+	real    string // without links, junctions and drives that stand for a share or for another folder
+	remote  bool   // on another computer, or in WSL
+	system  string // the file system of its disk, such as NTFS; "" when Windows does not say
+	cloud   string // the cloud program whose sync folder it is or is in; "" for none
+	profile string // the user's profile folder
+}
+
+// windowsRefusal is why a folder of a Windows PC is not synced, "" when it is (D-426).
+func windowsRefusal(f windowsFolder) string {
+	projects := f.profile + `\dev`
+	host, _, _ := strings.Cut(strings.TrimPrefix(f.real, `\\`), `\`)
+	switch {
+	case f.remote && (strings.EqualFold(host, "wsl.localhost") || strings.EqualFold(host, "wsl$")):
+		return fmt.Sprintf(winWSL, f.path, f.real)
+	case f.remote:
+		return fmt.Sprintf(winNetwork, f.path, f.real)
+	case f.cloud != "":
+		return fmt.Sprintf(winCloud, f.path, f.cloud, projects)
+	case f.system != "" && f.system != "NTFS" && f.system != "ReFS":
+		return fmt.Sprintf(winDisk, f.path, f.system)
+	case len(f.real) <= len(`C:\`):
+		return fmt.Sprintf(winDrive, f.path, projects)
+	case inWindowsFolder(f.profile, f.real):
+		return fmt.Sprintf(winProfile, f.path, projects)
+	}
+	return ""
+}
+
+// inWindowsFolder reports whether the path p is dir or below it; Windows folds names.
+func inWindowsFolder(p, dir string) bool {
+	return strings.HasPrefix(strings.ToLower(p)+`\`, strings.ToLower(strings.TrimRight(dir, `\`))+`\`)
+}
+
+// SpaceWarning is what `lunafold doctor` warns about a folder that is synced.
+type SpaceWarning struct{ Message, Fix string }
+
+// windowsWarnings are the warnings about a folder of a Windows PC (D-426). guarded are the folders that
+// controlled folder access guards; longest is the longest path in f, "" where long paths are on.
+func windowsWarnings(f windowsFolder, guarded []string, longest string) []SpaceWarning {
+	var out []SpaceWarning
+	for _, g := range guarded {
+		if inWindowsFolder(f.real, g) {
+			out = append(out, SpaceWarning{
+				Message: f.path + " is in " + g + ", which Windows' controlled folder access guards. While that is on, Windows may " +
+					"keep Lunafold, your agent and git from changing files there",
+				Fix: "keep your projects outside of it, for example in " + f.profile + `\dev, or allow the programs in Windows ` +
+					"Security > Virus & threat protection > Ransomware protection"})
+			break
+		}
+	}
+	if n := len(utf16.Encode([]rune(longest))); n >= contract.WindowsPathWarnChars {
+		out = append(out, SpaceWarning{
+			Message: fmt.Sprintf("%s has %d characters. Long paths are off on this PC, so many programs cannot open it", longest, n),
+			Fix: `in PowerShell as an administrator: New-ItemProperty -Path HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem ` +
+				"-Name LongPathsEnabled -Value 1 -PropertyType DWORD -Force. Then restart the PC"})
+	}
+	return out
+}
+
+// SpaceWarnings are the warnings about those of spaces that are synced, for `lunafold doctor`.
+// longest finds the longest path of a space; nil while the daemon is down.
+func SpaceWarnings(spaces []contract.LocalSpace, longest func(spaceID string) string) []SpaceWarning {
+	var out []SpaceWarning
+	for _, s := range spaces {
+		out = append(out, spaceWarnings(s, longest)...)
+	}
+	return out
+}
+
+// longestPath asks the syncer for a space's longest path. It answers between two rounds, so doctor
+// waits doctorStepTimeout at most.
+func (d *Daemon) longestPath(ctx context.Context) func(spaceID string) string {
+	s, ok := d.Node.Syncer.(interface {
+		LongestPath(ctx context.Context, ns string) string
+	})
+	if !ok {
+		return nil
+	}
+	return func(spaceID string) string {
+		ctx, cancel := context.WithTimeout(ctx, doctorStepTimeout)
+		defer cancel()
+		return s.LongestPath(ctx, spaceID)
+	}
 }
 
 // checkSpaces records which spaces are refused and logs each new refusal once. The laptop only:

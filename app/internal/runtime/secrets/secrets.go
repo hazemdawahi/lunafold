@@ -16,6 +16,7 @@ import (
 	"github.com/zalando/go-keyring"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/ownfile"
 )
 
 // Backend is the keyring API used by Keychain; tests inject a fake.
@@ -63,7 +64,7 @@ func (k *Keychain) Get(_ context.Context, a contract.KeychainAccount) (string, e
 		return "", contract.ErrSecretNotFound
 	}
 	if err != nil {
-		return "", fmt.Errorf("secrets: keychain read failed: %w", err)
+		return "", failed("read", err)
 	}
 	return v, nil
 }
@@ -76,7 +77,7 @@ func (k *Keychain) Set(_ context.Context, a contract.KeychainAccount, value stri
 		return err
 	}
 	if err := k.backend.Set(contract.KeychainService, string(a), value); err != nil {
-		return fmt.Errorf("secrets: keychain write failed: %w", err)
+		return failed("write", err)
 	}
 	return nil
 }
@@ -87,9 +88,22 @@ func (k *Keychain) Delete(_ context.Context, a contract.KeychainAccount) error {
 	}
 	err := k.backend.Delete(contract.KeychainService, string(a))
 	if err != nil && !errors.Is(err, keyring.ErrNotFound) {
-		return fmt.Errorf("secrets: keychain delete failed: %w", err)
+		return failed("delete", err)
 	}
 	return nil
+}
+
+// ErrNoCredentials: Windows gives a sign-in over the network no credentials (config.md §2, D-427).
+var ErrNoCredentials = errors.New("a sign-in over the network, such as SSH, cannot open Windows Credential Manager: run this on the PC itself")
+
+// noLogonSession is ERROR_NO_SUCH_LOGON_SESSION, Credential Manager's answer to such a sign-in.
+const noLogonSession = syscall.Errno(1312)
+
+func failed(what string, err error) error {
+	if errors.Is(err, noLogonSession) {
+		return ErrNoCredentials
+	}
+	return fmt.Errorf("secrets: keychain %s failed: %w", what, err)
 }
 
 // ValidateDeviceToken checks the lfd_ prefix and that the value is one printable line.
@@ -105,23 +119,26 @@ func ValidateDeviceToken(v string) error {
 	return nil
 }
 
-// Default is a laptop's device token store (config.md §2): the login Keychain on macOS; on Linux
-// the file device-token in dir (~/.lunafold/secrets), which only the owner may read (D-189; the
-// system keyring comes later).
+// Default is a laptop's device token store (config.md §2): the login Keychain on macOS, Credential
+// Manager on Windows (D-427); on Linux the file device-token in dir (~/.lunafold/secrets), which
+// only the owner may read (D-189; the system keyring comes later).
 func Default(dir string) contract.SecretStore {
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		return NewKeychain()
 	}
 	return FileStore{Dir: dir, Private: true}
 }
 
+// CredentialManager is where Where finds the token on a Windows PC.
+const CredentialManager = "Windows Credential Manager"
+
 // Where names the place of s's device token for messages: the file of a FileStore, else the
-// Keychain.
+// Keychain, on Windows Credential Manager.
 func Where(s contract.SecretStore) string {
 	if f, ok := s.(FileStore); ok {
 		return filepath.Join(f.Dir, string(contract.KeychainDeviceToken))
 	}
-	return "the Keychain"
+	return keychainName
 }
 
 // FileStore keeps secrets as files named after the account in a directory of mode 0700, files
@@ -143,33 +160,6 @@ type ExposedError struct {
 func (e *ExposedError) Error() string {
 	return "secrets: " + e.Path + " " + e.Why + ": treat the device token as leaked. Revoke this device in Lunafold (Devices), " +
 		"then set this computer up again; the new token is written with mode 0600"
-}
-
-// checkPrivate refuses dir and file unless each is the owner's, not a link, and opens for no one
-// else.
-func checkPrivate(dir, file string) error {
-	for _, p := range []string{dir, file} {
-		st, err := os.Lstat(p)
-		if err != nil {
-			return err
-		}
-		why := ""
-		sys, _ := st.Sys().(*syscall.Stat_t)
-		switch {
-		case st.Mode()&os.ModeSymlink != 0:
-			why = "is a symbolic link"
-		case (p == dir) != st.IsDir() || p == file && !st.Mode().IsRegular():
-			why = "is not a regular file and folder"
-		case sys == nil || int(sys.Uid) != os.Getuid():
-			why = "belongs to another user"
-		case st.Mode().Perm()&0o077 != 0:
-			why = fmt.Sprintf("can be opened by other users (mode %04o)", st.Mode().Perm())
-		}
-		if why != "" {
-			return &ExposedError{Path: p, Why: why}
-		}
-	}
-	return nil
 }
 
 func (f FileStore) path(a contract.KeychainAccount) (string, error) {
@@ -239,7 +229,7 @@ func (f FileStore) Set(_ context.Context, a contract.KeychainAccount, value stri
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("secrets: %w", err)
 	}
-	if err := os.Rename(tmp.Name(), p); err != nil {
+	if err := ownfile.Replace(tmp.Name(), p); err != nil {
 		return fmt.Errorf("secrets: %w", err)
 	}
 	return nil

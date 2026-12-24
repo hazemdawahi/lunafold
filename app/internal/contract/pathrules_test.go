@@ -212,20 +212,50 @@ func TestPathRulesFold(t *testing.T) {
 	}
 }
 
-// TestIsNeverSyncedHere: agent state on a Mac matches the list under the disk's fold too.
+// TestIsNeverSyncedHere: agent state on a Mac or a PC matches the list under the disk's fold too.
 func TestIsNeverSyncedHere(t *testing.T) {
-	darwin := runtime.GOOS == "darwin"
-	for p, want := range map[string]bool{".env": true, ".env.EXAMPLE": true, "a/.ENV": darwin,
-		"a/credential\U0000017f.json": darwin, "README.md": false} {
+	folds := runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+	for p, want := range map[string]bool{".env": true, ".env.EXAMPLE": true, "a/.ENV": folds,
+		"a/credential\U0000017f.json": folds, "README.md": false} {
 		if got := IsNeverSyncedHere(p); got != want {
 			t.Errorf("IsNeverSyncedHere(%+q) = %v on %s", p, got, runtime.GOOS)
 		}
 	}
 }
 
+// TestIsNeverSyncedOnEachSystem: the systems whose disks fold names match under that fold, and Windows
+// also what it opens for a name with a dot or a space at its end or with a stream (D-423).
+func TestIsNeverSyncedOnEachSystem(t *testing.T) {
+	const none, mac, win = 0, 1, 2
+	for _, c := range []struct {
+		path string
+		on   int // the systems besides those that match as spelled
+		all  bool
+	}{
+		{path: ".env", all: true}, {path: "a/id_rsa", all: true}, {path: ".env.EXAMPLE", all: true}, {path: ".env.", all: true},
+		{path: "a/.ENV", on: mac | win}, {path: "Credentials.JSON", on: mac | win}, {path: "a/credential\U0000017f.json", on: mac | win},
+		{path: ".e\U0000200cnv", on: win}, {path: "\U0000f029env", on: win}, // code points only a disk like FAT drops or maps
+		{path: "certs/server.pem.", on: win}, {path: "certs/server.pem ", on: win}, {path: "server.PEM . .", on: win},
+		{path: "server.pem::$DATA", on: win}, {path: "C:/Users/sam/server.pem:x", on: win},
+		{path: `C:\Users\sam\.aws\config`, on: win}, {path: `.SSH.\known_hosts`, on: win},
+		{path: ".env.example", on: none}, {path: ".env.example.", all: true}, {path: "README.md", on: none}, {path: "...", on: none},
+		{path: "docs/keys.md", on: none}, {path: `C:\dev\main.go`, on: none},
+	} {
+		for goos, bit := range map[string]int{"linux": 0, "darwin": mac, "windows": win} {
+			want := c.all || c.on&bit != 0
+			if c.path == ".env.example." && goos == "windows" {
+				want = false // it opens the example
+			}
+			if got := isNeverSyncedOn(goos, c.path); got != want {
+				t.Errorf("%s: %+q never synced: %v, want %v", goos, c.path, got, want)
+			}
+		}
+	}
+}
+
 // TestIsNeverSyncedHereMatchesBothLists: IsNeverSyncedHere skips the list as spelled when no
-// pattern matches fold(p); its answer must stay IsNeverSynced(p) || IsNeverSyncedFold(p, FoldAPFS)
-// on macOS.
+// pattern matches fold(p); its answer must stay IsNeverSynced(p) || IsNeverSyncedFold(p, f) with the
+// fold f of this system's disks.
 func TestIsNeverSyncedHereMatchesBothLists(t *testing.T) {
 	alias := strings.NewReplacer("ss", "\U000000df", "s", "\U0000017f", "k", "\U0000212a", "i", "\U00000130")
 	title := func(s string) string { // the first letter upper case
@@ -242,9 +272,9 @@ func TestIsNeverSyncedHereMatchesBothLists(t *testing.T) {
 			paths = append(paths, v, "a/"+v, "A/"+v+"/b", v+".example", v+".EXAMPLE")
 		}
 	}
-	darwin := runtime.GOOS == "darwin"
+	fold := map[string]RuleFold{"darwin": FoldAPFS, "windows": FoldWide}[runtime.GOOS]
 	for _, p := range paths {
-		want := IsNeverSynced(p) || darwin && IsNeverSyncedFold(p, FoldAPFS)
+		want := IsNeverSynced(p) || IsNeverSyncedFold(p, fold)
 		if got := IsNeverSyncedHere(p); got != want {
 			t.Errorf("IsNeverSyncedHere(%+q) = %v, want %v", p, got, want)
 		}

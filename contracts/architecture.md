@@ -72,7 +72,7 @@ flowchart LR
 
 | Boundary | Credential | Rules |
 |---|---|---|
-| Device ↔ router | device token `lfd_…` (Keychain on a Mac; `~/.lunafold/secrets/device-token`, 0600, on a Linux computer, D-189; Fly secret or `/data/state/device-token` on the machine) | TLS only; the DO stores hashes; revocation closes the socket with `4401` (auth.md §4, §11) |
+| Device ↔ router | device token `lfd_…` (Keychain on a Mac; `~/.lunafold/secrets/device-token`, 0600, on a Linux computer, D-189; Credential Manager on a Windows PC, D-427; Fly secret or `/data/state/device-token` on the machine) | TLS only; the DO stores hashes; revocation closes the socket with `4401` (auth.md §4, §11) |
 | CLI, setup ↔ router | admin token `lfa_…`, minted per command through the device-authorization flow, valid `adminTokenTtlMs`, never written to disk or Keychain | HTTP only, never WebSockets; no space-file access; step-up routes refuse it (auth.md §4, §12) |
 | Browser ↔ router | passkey sign-in → cookie `__Host-lf_session` | Origin check and `Lunafold-Request: 1` on non-GET; CSP; user content only as an attachment or sandboxed inline (auth.md §8–§9) |
 | Owner ↔ device | one passkey signature, the owner's yes, checked with a public key the device kept at its first contact | the one word of the owner that a device does not take from the router: it opens Auto mode and Bypass permissions (auth.md §4.5). Every other passkey check is the router's |
@@ -87,7 +87,7 @@ flowchart LR
 | Daemon, runner ↔ Anthropic | each device's own Claude login, made there with Claude Code (agents.md §3.10), or a server's API key | never leaves its device: not in the bucket, not through the router, not in the agent namespace (state.md §14.5) |
 | Computer → machine, through the router | the machine's own seal key; a yes that the owner's passkey signed | environment files are sealed on the computer for one machine's key; the router keeps names and sealed bytes, never a value (values.md) |
 | Agent ↔ files | the OS user | Claude runs as the device user (on the machine the runner runs as root and agents as `luna`, machine.md §1.2); Lunafold adds no sandbox beyond Claude's permission modes. Protected paths (state.md §10.4) keep web and app-password writers away from hooks, settings and git config; `CLAUDE.md` and memory stay writable, a residual prompt-injection risk |
-| CLI, hooks, wrapper ↔ daemon | Unix socket, mode 0600 in a 0700 directory | same OS user only (config.md §3) |
+| CLI, hooks, wrapper ↔ daemon | Unix socket, mode 0600 in a 0700 directory; on Windows in a folder only its user and the system may open | same OS user only (config.md §3) |
 | Laptop → own machine's runner (the data pipe, data.md §6; not switched on) | an SSH key of the laptop's own, one for each machine, which the host allows to run `lunafold runner data-pipe` and nothing else; then a proof of the transfer's secret, the machine first | big files only; `ssh` reads one config file of Lunafold's and nothing of the owner's; a machine never holds a key; each side checks every path and every piece it receives |
 
 Never stored outside its home: agent credentials and logins, Lunafold tokens (only SHA-256 hashes in the DO), passkey
@@ -226,6 +226,7 @@ step.
 | `app/internal/agentstate/` | A2 | state capture, sanitizer, tokenizer, agent-state sync |
 | `app/internal/jobs/` | A3 | the wrapper, the keeper, the store and the tools of jobs.md (not switched on) |
 | `app/internal/agents/claude/` | A2 | Claude adapter, transcript tailer, hooks, tool setup |
+| `app/internal/proc/` | A3 | how each system starts, asks about and ends other programs; A2 uses it too |
 | `app/internal/runtime/` | A3 | router client, ACP client, session runner, leases, handoff, power events, control socket, wrapper, tray, Keychain, config, the data pipe, environment values (`values/`) |
 | `app/internal/envfile/` | A3 | environment files: finding, reading and merging them (values.md §4.1, §6.2) |
 | `app/internal/agents/codex/` | A2 | Codex adapter (agents.md §8) |
@@ -352,7 +353,9 @@ backoff), the same `idempotencyKey` on every retry.
 | `Stop(ctx) error` | stop watching; pending work stays queued on disk; the spaces are unknown (`not_found`) until the next `Start`; a `Stop` cut short by `ctx` is finished by the next | |
 | `OnHead(ns string, seq int64)` | `sync.head` hint: pull now | stream.md §5 |
 | `Flush(ctx, ns string, first ...string) (seq int64, err error)` | commit every pending local change now, no debounce, changes at or under the `first` paths (the cut turn's) in the first commits; returns this device's last committed seq | handoff.md §2.1 R4–R5 (CR-7) |
-| `PendingPaths(ns string) []string` | sorted paths whose latest change is not committed at its path (lock-blocked `.git` puts, refused paths, conflict copies of the latest `Flush`); feeds `continuation.pendingPaths` | handoff.md §2.1, §11 |
+| `FlushRest(ctx, ns string) (seq int64, err error)` | the second flush of a release, once the agent is gone: what changed since the last `Flush`, where a watcher runs without a look at the whole folder | handoff.md §2.1 R4, state.md §4.1 |
+| `PendingPaths(ns string) []string` | sorted paths whose latest change is not committed at its path (lock-blocked `.git` puts, refused paths, conflict copies of the latest `Flush`, and those of `UnsentPaths`); feeds `continuation.pendingPaths` | handoff.md §2.1, §11 |
+| `UnsentPaths(ns string) []string` | those of them whose latest bytes are only on this device: files that changed since they were read, and on Windows files that another program holds (state.md §8.1); any of them makes `continuation.spaceComplete` false | handoff.md §2.1 R4, state.md §4.1 |
 | `WaitApplied(ctx, ns string, seq int64) error` | returns once the local tree reflects ≥ `seq` | handoff.md §2.2 A2 |
 | `AppliedSeq(ns string) int64` | | |
 | `DownloadedBytes(ns string) int64` | blob bytes downloaded since `Start`; growth counts as handoff progress like `AppliedSeq` | handoff.md §2.2 A2 |

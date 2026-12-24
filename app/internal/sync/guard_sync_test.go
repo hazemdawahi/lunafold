@@ -2,7 +2,6 @@ package sync
 
 import (
 	"fmt"
-	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -161,7 +160,7 @@ func TestSyncFolderDeletesSeenByTheWatcher(t *testing.T) {
 // content, so neither the rename nor a later delete within massDeleteWindowMs is held.
 func TestSyncMovesStayOutOfTheDeleteWindow(t *testing.T) {
 	c, a, _ := syncedPair(t, bulkFiles("bulk", 60))
-	if err := os.Rename(a.abs("bulk"), a.abs("moved")); err != nil {
+	if err := renameDir(a.abs("bulk"), a.abs("moved")); err != nil {
 		t.Fatal(err)
 	}
 	a.flush()
@@ -217,7 +216,7 @@ func TestSyncRootSuddenlyEmptyOrMissing(t *testing.T) {
 	// A missing root pauses everything until it is back.
 	c2, x, _ := syncedPair(t, map[string]string{"keep.txt": "k"})
 	moved := x.root + ".moved"
-	if err := os.Rename(x.root, moved); err != nil {
+	if err := renameDir(x.root, moved); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := x.s.Flush(testCtx(t), testNS); !contract.IsCode(err, contract.CodeInvalidState) {
@@ -226,7 +225,7 @@ func TestSyncRootSuddenlyEmptyOrMissing(t *testing.T) {
 	if rep := x.report(); rep.State != contract.SyncPausedRootMissing {
 		t.Fatalf("report %+v", rep)
 	}
-	if err := os.Rename(moved, x.root); err != nil {
+	if err := renameDir(moved, x.root); err != nil {
 		t.Fatal(err)
 	}
 	x.flush()
@@ -240,7 +239,7 @@ func TestSyncTreeIdentityChange(t *testing.T) {
 	c, a, _ := syncedPair(t, map[string]string{"a.txt": "a", "d/b.txt": "b", "c.txt": "c"})
 	// The folder is replaced by another one (restored from a backup, re-cloned): nothing in it is
 	// taken as a delete, it is materialized again (state.md §9, CR-1).
-	if err := os.Rename(a.root, a.root+".old"); err != nil {
+	if err := renameDir(a.root, a.root+".old"); err != nil {
 		t.Fatal(err)
 	}
 	a.mkdir("")

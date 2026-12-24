@@ -609,6 +609,18 @@ export const DEFAULTS = {
   gpuCheckBytes: 16777216,
   gpuNewServerMaxS: 3600,
   gpuTextMaxChars: 160,
+  windowsSuspendNoticeMs: 2000,
+  windowsStandbyNoticeMs: 3500,
+  windowsLidSuspendWaitMs: 10000,
+  windowsShutdownBudgetMs: 5000,
+  windowsWatchBufferBytes: 65536,
+  windowsPathWarnChars: 260,
+  windowsReplaceRetryMs: 10,
+  windowsReplaceWaitMs: 2000,
+  wrapperResizePollMs: 250,
+  daemonLockRetryMs: 2000,
+  supervisorRestartMinMs: 1000,
+  supervisorRestartMaxMs: 60000,
 } as const;
 export type DefaultName = keyof typeof DEFAULTS;
 
@@ -836,11 +848,12 @@ export type Semver = string;
 export type RelPath = string;
 /** RelPath or "" (the root). */
 export type RelPathOrRoot = string;
+/** Absolute path on the device: `/…`, or on Windows `C:\…` (D-420). */
 export type AbsPath = string;
 export type DeviceName = string;
 export type DisplayName = string;
 export type DeviceKind = "laptop" | "machine";
-export type Os = "darwin" | "linux";
+export type Os = "darwin" | "linux" | "windows";
 export type Arch = "arm64" | "amd64";
 export type EmptyObject = Record<string, never>;
 export type JsonObject = { [key: string]: unknown };
@@ -3257,7 +3270,8 @@ export interface EnrollmentCodeResponse {
 export interface EnrollRequest {
   code: EnrollmentCode;
   appVersion: Semver;
-  os: Os;
+  /** A machine is never a Windows PC (D-420). */
+  os: Exclude<Os, "windows">;
   arch: Arch;
   /** 32 random bytes of the server's own, base64url (auth.md §3.1). */
   claim?: EnrollClaim;

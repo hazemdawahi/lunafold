@@ -147,8 +147,9 @@ One adapter process per running session. Start → `initialize` → `session/new
 SIGKILL the process group (orphaned `claude` children, adapter issue #1011). The agent has ended only once its whole
 process group has: the adapter ends at once when its stdin does, and its `claude` can work on (D-402). An adapter that
 ended in order has told its `claude` to end, which gets 2 s for it. After that, or at once when the adapter crashed, the
-group gets SIGTERM, then SIGKILL after 2 s. The runner reads stdout continuously even with no viewer (adapter issue
-#1269) and keeps no line-length limit (transcript-sized lines exist). Writes to the adapter's stdin (requests,
+group gets SIGTERM, then SIGKILL after 2 s. On Windows the group is a job object that no signal reaches: it ends at once
+where this file says SIGTERM (D-428). The runner reads stdout continuously even with no viewer (adapter issue #1269)
+and keeps no line-length limit (transcript-sized lines exist). Writes to the adapter's stdin (requests,
 `session/cancel`, answers) go out one frame at a time, each in pieces of at most 64 KiB, and each piece must go through
 within `agentExitWaitMs`: when one does not (the adapter stopped reading and the pipe is full, or it reads less than 64
 KiB per `agentExitWaitMs`, about 13 KB/s at the default, although it reads), the adapter counts as crashed, so its calls
@@ -765,7 +766,8 @@ D-131).
 ### 4.5 `lunafold claude [args]` (PTY wrapper, SHOULD)
 
 - Runs `claude` with the same args in a PTY (raw mode, `SIGWINCH` forwarding, exit code passthrough), registers with
-  `POST /v1/wrapper`, follows `WrapperEvent`s (config.md §3).
+  `POST /v1/wrapper`, follows `WrapperEvent`s (config.md §3). On Windows the PTY is a pseudoconsole, the console's size
+  is read every `wrapperResizePollMs`, and Ctrl+C typed into it stands for SIGINT (D-428).
 - `--resume <id>` (or `-r <id>`): first `lease.request {local_resume}` through the daemon; when another laptop holds
   the session (`lease_held` with `holderKind: laptop`), print the elsewhere text (§4.4) naming it (`GET /v1/devices`;
   unknown: `another device`), ask nothing and exit 1. If the machine has the session (`holderKind: machine`, also with
@@ -812,7 +814,7 @@ Hooks installed, with the matchers of §4.1 and pointing at the current binary; 
 installed at the pin; Node ≥ 22.19; Keychain items present; daemon and router reachable with the Lunafold User-Agent (BIC
 check); `server_key`: a machine with another seal key than the one that this computer read over SSH, or one that the
 router called removed and lists again (warning), and each machine that gets values only because a yes names its key
-(values.md §3.3).
+(values.md §3.3); on Windows, that the daemon gets the notices of sleep (`power`, D-429).
 
 ## 5. Tool setup on the cloud machine (DESIGN §5 "tool setup")
 

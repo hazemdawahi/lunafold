@@ -484,6 +484,45 @@ func TestAHubThatIsAway(t *testing.T) {
 	d.asked(t, "one is refused", "projects", "values", "devices", "put shop/.env.a", "put shop/.env.b")
 }
 
+// Another program keeps an environment file, or a rule file that says which ones may go, from being read. Nothing on the
+// disk says when it lets go, so the computer looks again, less and less often, and sends the file then.
+func TestAFileThatCannotBeRead(t *testing.T) {
+	if os.Geteuid() <= 0 {
+		t.Skip("a mode keeps nobody from reading a file here")
+	}
+	for _, held := range []string{"shop/.env", "shop/.lunafoldignore"} {
+		t.Run(held, func(t *testing.T) {
+			h := newHub()
+			s := newServer(t, h, "dev_box")
+			h.allow("*", "*")
+			d := newDesk(t, h, "dev_mac", s)
+			d.edit(t, "shop/.lunafoldignore", ".env.test\n")
+			d.edit(t, "shop/.env", "KEY=s3cret-one\n")
+			d.ticks(t, 2)
+			d.welcome(t)
+			d.edit(t, "shop/.env", "KEY=s3cret-two\n")
+			file := filepath.Join(d.space, held)
+			if err := os.Chmod(file, 0); err != nil {
+				t.Fatal(err)
+			}
+			d.hub.calls = nil
+			d.ticks(t, tenMinutes)
+			if slices.Contains(d.hub.calls, "put shop/.env") || len(d.hub.calls) > 8*3 {
+				t.Fatalf("while it is held the hub was asked %q", d.hub.calls)
+			}
+			if err := os.Chmod(file, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			d.ticks(t, 2*tenMinutes)
+			s.ask(t)
+			s.has(t, "once it is free", "shop/.env", "KEY=s3cret-two\n")
+			d.hub.calls = nil
+			d.ticks(t, tenMinutes)
+			d.asked(t, "and then nothing more")
+		})
+	}
+}
+
 // The process ends after a copy is stored and before its record is: the next one ends with the same text on the server.
 func TestAStopInTheMiddleOfASend(t *testing.T) {
 	h := newHub()

@@ -50,7 +50,7 @@ func (w *freezeWatch) step(now clockReading) {
 		return
 	}
 	if sleeping || wakes != lastWakes {
-		// logind announced this sleep: its wake comes, or came, on its own.
+		// logind (or Windows) announced this sleep: its wake comes, or came, on its own.
 		return
 	}
 	w.log.Warn("this computer did not run and nothing announced it; reconnecting", "pausedMs", gap.Milliseconds())

@@ -167,7 +167,7 @@ func (a *Adapter) readAuth(ctx context.Context, own bool, st *contract.AgentAuth
 	if err != nil {
 		return err
 	}
-	cmd.SysProcAttr.Setsid = true // out of reach of a stop signal to Lunafold's process group and of a terminal's Ctrl-C
+	apart(cmd)
 	out, err := cmd.Output()
 	var exitErr *exec.ExitError
 	switch {
@@ -255,7 +255,7 @@ func (a *Adapter) authCmd(ctx context.Context, own bool, args ...string) (*exec.
 			cmd.Dir = "/" // the runner makes the home after its first welcome
 		}
 	}
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	askToStop(cmd)
 	cmd.WaitDelay = machineSetupKillGrace
 	return cmd, nil
 }

@@ -20,7 +20,7 @@ func (c *liveClaude) says(t *testing.T, r *hookRig, status string) {
 	t.Helper()
 	pid := strconv.FormatInt(c.pid(), 10)
 	writeFile(t, filepath.Join(r.e.cfg, "sessions", pid+".json"),
-		`{"pid":`+pid+`,"sessionId":"`+testSID+`","cwd":"`+r.e.space+`","entrypoint":"cli","status":"`+status+`"}`)
+		`{"pid":`+pid+`,"sessionId":"`+testSID+`","cwd":`+jsonString(r.e.space)+`,"entrypoint":"cli","status":"`+status+`"}`)
 }
 
 func (r *hookRig) transcriptGets(t *testing.T, line string) {
@@ -554,7 +554,7 @@ func TestTerminalsOfTheSpaces(t *testing.T) {
 		c := startClaude(t, r)
 		pid := strconv.FormatInt(c.pid(), 10)
 		writeFile(t, filepath.Join(r.e.cfg, "sessions", pid+".json"),
-			`{"pid":`+pid+`,"sessionId":"`+testSID+`","cwd":"`+cwd+`","entrypoint":"`+entrypoint+`"}`)
+			`{"pid":`+pid+`,"sessionId":"`+testSID+`","cwd":`+jsonString(cwd)+`,"entrypoint":"`+entrypoint+`"}`)
 		return c.pid()
 	}
 	want := []int64{live(r.e.space, "cli"), live(filepath.Join(r.e.space, "sub"), "cli")}

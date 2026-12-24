@@ -23,7 +23,7 @@ var aliasCases = []aliasCase{
 
 func aliasSetup(t *testing.T, tc aliasCase) (*cluster, *device) {
 	t.Helper()
-	if !diskFolds(t) {
+	if !diskOpens(t, "ios", tc.alias) {
 		t.Skip("the test's temp folder does not fold names")
 	}
 	c := newCluster(t)

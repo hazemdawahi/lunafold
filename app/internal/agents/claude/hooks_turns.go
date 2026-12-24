@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/proc"
 )
 
 // turnEndWaitMax caps the wait for the transcript after Stop, StopFailure and Interrupt
@@ -604,7 +605,7 @@ func (h *HookHandler) watchAnswer(ctx context.Context, in *hookInput, pid int64,
 			case "idle":
 				over, next = waited, contract.HolderIdle
 			}
-			if pid > 0 && !processAlive(int(pid)) { // closed or killed: nobody can answer there any more
+			if pid > 0 && !proc.Alive(int(pid)) { // closed or killed: nobody can answer there any more
 				over, next = true, contract.HolderIdle
 			}
 			if over || result != "" && addedSince(transcript, from, result) {

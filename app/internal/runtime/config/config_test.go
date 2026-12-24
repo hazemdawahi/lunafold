@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -20,7 +21,7 @@ func validConfig() contract.LaptopConfig {
 		DeploymentID: contract.NewID(contract.IDPrefixDeployment, now),
 		DeviceID:     contract.NewID(contract.IDPrefixDevice, now),
 		DeviceName:   "My Mac_1",
-		Spaces:       []contract.LocalSpace{{SpaceID: contract.NewID(contract.IDPrefixSpace, now), Path: "/Users/me/work", Name: "work"}},
+		Spaces:       []contract.LocalSpace{{SpaceID: contract.NewID(contract.IDPrefixSpace, now), Path: filepath.Join(os.TempDir(), "work"), Name: "work"}},
 		Agents:       contract.AgentsConfig{Claude: contract.ClaudeAgentConfig{Enabled: true, AcpAdapter: AcpAdapterSpec}},
 		Plan:         contract.PlanFree,
 	}
@@ -39,12 +40,12 @@ func TestSaveLoadRoundTripAndModes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 { // there TestPrivateDirsNameOnlyTheUserAndTheSystem
 		t.Fatalf("mode %v", st.Mode().Perm())
 	}
 	for _, d := range []string{p.Root, p.RunDir, p.StateDir, p.LogDir} {
 		st, err := os.Stat(d)
-		if err != nil || st.Mode().Perm() != 0o700 {
+		if err != nil || runtime.GOOS != "windows" && st.Mode().Perm() != 0o700 {
 			t.Fatalf("%s: %v %v", d, err, st.Mode().Perm())
 		}
 	}

@@ -169,7 +169,7 @@ func TestSyncAMoveUnderTheLeaseIsNotUndone(t *testing.T) {
 		t.Fatalf("%d looks, want %d", looks, contract.MovedLooksMax)
 	}
 	mac.lose("", tick(), tick())
-	if err := os.Rename(outside, mac.abs("team/bar")); err != nil {
+	if err := renameDir(outside, mac.abs("team/bar")); err != nil {
 		t.Fatal(err)
 	}
 	mac.away(false)

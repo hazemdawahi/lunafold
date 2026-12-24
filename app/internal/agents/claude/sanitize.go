@@ -293,7 +293,7 @@ func (r *redactor) sanitizeServers(m *jvalue, ptr string) *jvalue {
 func insideAny(p string, roots []string) bool {
 	p = filepath.Clean(p)
 	for _, root := range roots {
-		if p == root || strings.HasPrefix(p, root+"/") {
+		if root = filepath.Clean(root); p == root || strings.HasPrefix(p, root+string(filepath.Separator)) {
 			return true
 		}
 	}

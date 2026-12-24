@@ -7,10 +7,10 @@ import (
 	"io"
 	"slices"
 	gosync "sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/sync/errgroup"
-	"golang.org/x/sys/unix"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -161,6 +161,10 @@ func (e *engine) send(ctx context.Context, batch []change, missing map[string]bo
 	var rest []change
 	for i, c := range out {
 		switch {
+		case waits[i] && e.fs.windows && (gitObject(c.path) || e.heldNow(c.name)):
+			// What makes no sense without it waits with it (stillIncluded), and nobody tells when it is free (D-424).
+			e.noteHeld(c.path)
+			e.movedOn(c)
 		case waits[i]:
 			e.leave(c)
 		case home[i]:
@@ -170,6 +174,15 @@ func (e *engine) send(ctx context.Context, batch []change, missing map[string]bo
 		}
 	}
 	return rest, err
+}
+
+// heldNow reports whether the file name is there and cannot be opened: a program on a Windows PC keeps it to itself.
+func (e *engine) heldNow(name string) bool {
+	f, _, err := e.fs.openFile(name)
+	if err == nil {
+		f.Close()
+	}
+	return e.fs.unread(err)
 }
 
 // leave takes a file that changed out of its round: the next one looks at it again.
@@ -224,6 +237,9 @@ func (e *engine) reread(c change) (_ change, data []byte, ok bool) {
 		return c, nil, false
 	}
 	st.Mounted = c.st.Mounted
+	if e.fs.windows {
+		st.Mode = c.st.Mode // windowsFile's: the disk has none
+	}
 	c.digest, c.st = d, st
 	return c, data, true
 }
@@ -236,16 +252,16 @@ func (e *engine) readWhole(name string) ([]byte, localStat, error) {
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, contract.BlobBatchItemMaxBytes+1))
-	var after unix.Stat_t
+	var after localStat
 	if err == nil {
-		err = unix.Fstat(int(f.Fd()), &after)
+		after, err = statHandle(dirHandle(f.Fd()))
 	}
 	switch {
 	case err != nil:
 		return nil, st, err
 	case len(data) > contract.BlobBatchItemMaxBytes:
-		return nil, st, unix.EFBIG
-	case int64(len(data)) != st.Size || !toLocalStat(&after).sameFile(st):
+		return nil, st, syscall.EFBIG
+	case int64(len(data)) != st.Size || !after.sameFile(st):
 		return nil, st, errFileChanged
 	}
 	return data, st, nil

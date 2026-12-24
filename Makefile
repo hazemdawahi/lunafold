@@ -54,9 +54,9 @@ gofmt_check = files=$$($(GOFMT) -l $(1)) && \
 
 NODE_PACKAGES := contracts/ts router router/web providers setup e2e tools/docs
 
-.PHONY: test contracts contracts-go contracts-ts app app-fmt app-vet app-test app-build router web web-build demo demo-check providers \
-	machine machine-image-test machine-server-test deploy-test setup e2e chaos binaries binaries-darwin binaries-linux \
-	fake-acp-agent image docs docs-check agents agents-check agents-test
+.PHONY: test contracts contracts-go contracts-ts app app-fmt app-vet app-vet-windows app-test app-build router web \
+	web-build demo demo-check providers machine machine-image-test machine-server-test deploy-test setup e2e chaos \
+	binaries binaries-darwin binaries-linux fake-acp-agent image docs docs-check agents agents-check agents-test
 
 test: contracts app router web providers machine setup e2e
 
@@ -76,7 +76,7 @@ contracts-ts: contracts/ts/node_modules/.package-lock.json
 	cd contracts/ts && $(NPM) test
 
 # A1 sync, A2 agent state and Claude adapter, A3 runtime and CLI.
-app: app-fmt app-vet app-test app-build
+app: app-fmt app-vet app-vet-windows app-test app-build
 
 app-fmt:
 	@cd app && $(call gofmt_check,.)
@@ -88,6 +88,14 @@ DARWIN_VET_TAGS := $(if $(filter Darwin,$(HOST_OS)),$(TRAY_TAGS),$(WIRE_TAG))
 app-vet:
 	cd app && GOOS=darwin $(GO) vet ./... && GOOS=darwin $(GO) vet -tags '$(DARWIN_VET_TAGS)' ./...
 	cd app && GOOS=linux $(GO) vet ./... && GOOS=linux $(GO) vet -tags '$(TRAY_TAGS)' ./...
+
+# The code and the tests type-checked for a Windows PC (DECISIONS D-420). Nothing here runs on Windows, and the binary
+# is not built or released.
+app-vet-windows:
+	cd app && for arch in amd64 arm64; do \
+		GOOS=windows GOARCH=$$arch $(GO) vet ./... && \
+			GOOS=windows GOARCH=$$arch $(GO) vet -tags '$(TRAY_TAGS)' ./... || exit 1; \
+	done
 
 # Two rounds: the packages of the second one write gigabytes, and beside them every small save of the others waits for
 # the disk. RACE= leaves the race detector out, for a slow machine beside one that has it on.

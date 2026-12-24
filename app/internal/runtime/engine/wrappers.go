@@ -2,13 +2,12 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/proc"
 )
 
 // WrapperEvent is one SSE event for a PTY wrapper (config.md §3).
@@ -55,19 +54,13 @@ func newWrappers(e *Engine) *Wrappers {
 	return &Wrappers{e: e, byID: map[string]*wrapper{}, returns: map[string]map[int64]int{}}
 }
 
-// processAlive reports whether pid still runs (EPERM: it runs as another user).
-func processAlive(pid int64) bool {
-	err := syscall.Kill(int(pid), 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
-}
-
 // prune unregisters wrappers whose process is gone without its DELETE (killed, crashed): a dead
 // wrapper must not keep its session open in a terminal, or tui grants would go to nobody.
 func (w *Wrappers) prune() {
 	w.mu.Lock()
 	var dead []string
 	for id, wr := range w.byID {
-		if !processAlive(wr.hello.PID) {
+		if !proc.Alive(int(wr.hello.PID)) {
 			dead = append(dead, id)
 		}
 	}

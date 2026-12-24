@@ -17,6 +17,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/agents/trust"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/ownfile"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
@@ -128,7 +129,7 @@ func (a *Adapter) trustedProjects() map[string]bool {
 	if a.projectsStamp == stamp {
 		return a.projects
 	}
-	data, err := os.ReadFile(a.globalConfig)
+	data, err := ownfile.Read(a.globalConfig)
 	if err != nil {
 		return nil
 	}

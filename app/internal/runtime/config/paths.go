@@ -14,6 +14,7 @@ type Paths struct {
 	RunDir     string // run/ (0700)
 	Socket     string // run/daemon.sock
 	Lock       string // run/daemon.lock: held by the running daemon (D-187)
+	Supervisor string // run/supervisor.lock: held by the running supervisor (Windows, D-427)
 	StateDir   string // state/ (0700)
 	LogDir     string // logs/
 	LogFile    string // logs/daemon.log
@@ -29,6 +30,7 @@ func PathsIn(root string) Paths {
 		RunDir:     filepath.Join(root, "run"),
 		Socket:     filepath.Join(root, "run", "daemon.sock"),
 		Lock:       filepath.Join(root, "run", "daemon.lock"),
+		Supervisor: filepath.Join(root, "run", "supervisor.lock"),
 		StateDir:   filepath.Join(root, "state"),
 		LogDir:     filepath.Join(root, "logs"),
 		LogFile:    filepath.Join(root, "logs", "daemon.log"),
@@ -46,13 +48,10 @@ func DefaultPaths() (Paths, error) {
 	return PathsIn(filepath.Join(home, ".lunafold")), nil
 }
 
-// EnsureDirs creates the private directories with mode 0700 and tightens existing ones.
+// EnsureDirs creates the private directories (PrivateDir) and tightens existing ones.
 func (p Paths) EnsureDirs() error {
 	for _, d := range []string{p.Root, p.RunDir, p.StateDir, p.LogDir} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			return fmt.Errorf("config: %w", err)
-		}
-		if err := os.Chmod(d, 0o700); err != nil {
+		if err := PrivateDir(d); err != nil {
 			return fmt.Errorf("config: %w", err)
 		}
 	}

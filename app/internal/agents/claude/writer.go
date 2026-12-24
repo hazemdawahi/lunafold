@@ -3,18 +3,18 @@ package claude
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/ownfile"
+	"github.com/hazemdawahi/lunafold/app/internal/proc"
 )
 
 // One local writer per session (CR-5, agents.md §4.4): Claude lists its running processes in
@@ -62,7 +62,7 @@ func (a *Adapter) LiveSessions() []LiveSession {
 		if a.opts.Role == contract.DeviceMachine && info.ModTime().Before(a.built.Add(-registrySlack)) {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		data, err := ownfile.Read(filepath.Join(dir, e.Name()))
 		if err != nil {
 			continue
 		}
@@ -79,7 +79,7 @@ func (a *Adapter) LiveSessions() []LiveSession {
 		if pid == 0 {
 			pid, _ = strconv.Atoi(strings.TrimSuffix(e.Name(), ".json"))
 		}
-		if rec.SessionID != "" && processAlive(pid) {
+		if rec.SessionID != "" && pid > 0 && proc.AliveSince(pid, info.ModTime().Add(registrySlack)) {
 			out = append(out, LiveSession{PID: pid, SessionID: rec.SessionID, Cwd: rec.Cwd, Entrypoint: rec.Entrypoint})
 		}
 	}
@@ -128,7 +128,7 @@ func (a *Adapter) Terminals(spaces []contract.LocalSpace) []int64 {
 // terminalStatus is what the registry says the process pid does, in the words of `claude agents --json`: busy, waiting
 // (for its user) or idle; "" when it says nothing.
 func (a *Adapter) terminalStatus(pid int64) string {
-	data, err := os.ReadFile(filepath.Join(a.opts.ConfigDir, "sessions", strconv.FormatInt(pid, 10)+".json"))
+	data, err := ownfile.Read(filepath.Join(a.opts.ConfigDir, "sessions", strconv.FormatInt(pid, 10)+".json"))
 	if err != nil {
 		return ""
 	}
@@ -137,14 +137,6 @@ func (a *Adapter) terminalStatus(pid int64) string {
 	}
 	_ = json.Unmarshal(data, &rec)
 	return rec.Status
-}
-
-func processAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 // WrapperControl reaches wrapped TUIs (`lunafold claude`, A5).

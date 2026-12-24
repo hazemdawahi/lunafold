@@ -30,9 +30,14 @@ type retryRig struct {
 
 func newRetryRig(t *testing.T, kind contract.DeviceKind, opts ...deviceOption) *retryRig {
 	t.Helper()
-	c := newCluster(t)
+	return newRetryRigIn(t, newCluster(t), "Alpha", kind, opts...)
+}
+
+// newRetryRigIn is newRetryRig for a device of the cluster c with the given name.
+func newRetryRigIn(t *testing.T, c *cluster, name string, kind contract.DeviceKind, opts ...deviceOption) *retryRig {
+	t.Helper()
 	clk := fakes.NewClock(time.Now())
-	d := c.device("Alpha", kind, append(opts, withClock(clk))...)
+	d := c.device(name, kind, append(opts, withClock(clk))...)
 	return &retryRig{t: t, ctx: testCtx(t), c: c, clk: clk, d: d, e: d.s.engine(testNS)}
 }
 
@@ -65,6 +70,13 @@ func (r *retryRig) advance(d, step time.Duration) {
 		r.clk.Advance(step)
 		r.settle()
 	}
+}
+
+// pause lets busyFileSyncMs pass. A file that went up a moment ago and changes now would wait as a busy one: its time is
+// the disk's, which on a slow machine is ahead of the fake clock (tooBusy).
+func (r *retryRig) pause() {
+	r.t.Helper()
+	r.advance(busyFileSync, time.Second)
 }
 
 // until moves the fake clock in steps until cond holds and fails once limit passed (the limits
