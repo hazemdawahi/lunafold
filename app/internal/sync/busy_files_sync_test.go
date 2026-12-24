@@ -315,6 +315,17 @@ func TestAFileWrittenWhileItIsReadIsReadAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
+	every := 5 * time.Millisecond // or four times as long as one reading takes on this machine
+	a.onEngine(func(_ context.Context, e *engine) error {
+		for range 3 {
+			start := time.Now()
+			if _, _, err := e.readWhole("log.bin"); err != nil {
+				return err
+			}
+			every = max(every, 4*time.Since(start))
+		}
+		return nil
+	})
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
@@ -322,7 +333,7 @@ func TestAFileWrittenWhileItIsReadIsReadAgain(t *testing.T) {
 			select {
 			case <-stop:
 				return
-			case <-time.After(5 * time.Millisecond):
+			case <-time.After(every):
 				_, _ = f.WriteAt([]byte{i}, 0)
 			}
 		}

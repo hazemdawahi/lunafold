@@ -671,11 +671,12 @@ func TestSaveAFileThatDoesNotRest(t *testing.T) {
 			h := &hub{perPut: time.Second}
 			s := newSynced(t, h)
 			rests := c.rests
-			end, n := time.Now().Add(rests), 0
-			version := func() string { return strings.Repeat(fmt.Sprintf("%09d\n", n), c.lines) }
+			var n atomic.Int64 // the sync sends several requests at the same time
+			end := time.Now().Add(rests)
+			version := func() string { return strings.Repeat(fmt.Sprintf("%09d\n", n.Load()), c.lines) }
 			h.onPut = func(context.Context) error {
 				if time.Now().Before(end) {
-					n++
+					n.Add(1)
 					s.write(t, "model.bin", version())
 				}
 				return nil
