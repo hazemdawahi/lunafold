@@ -5625,6 +5625,86 @@ D-447. Inputs: the parts of section 48; the outputs of ten test runners in `app/
   for a laptop that just fell asleep must not end a job the next morning. Cost: the owner taps again; a Stop whose
   answer got lost can have worked, and the next list shows it. Source: stream.md §2, §4; modes.md §7.
 
+## 84. A picture of a server's web app, and which port has one (2026-12-24)
+
+Not switched on. The parts are two Go packages and one module of the web app that nothing calls yet: no server takes a
+picture or asks a port, no device reports its ports, no router has a route for either, and the image has no line for a
+browser. The numbers come in as arguments; config.md §9 names them when these parts are called. Measured on
+2026-12-24 for linux/arm64 in the image's base with the image's packages, under Docker's default rules, with two
+processors; for linux/amd64 only the sizes, from Debian's package lists and the downloaded file.
+
+- **D-854 Lunafold itself takes the picture, on the server where the app runs.** A phone cannot reach an app that
+  listens on a server's loopback, so it shows a picture. No agent is asked: it costs no reply, needs no permission and
+  works while the agent rests. The browser runs on that server, for one picture at a time, and ends with it: its
+  processes and its folder are gone afterwards, after a time limit too. It gets none of the runner's environment. It
+  runs neither as root nor as the user of the agents, but as a user of its own that shares no group with them and owns
+  only the folder of this one picture, so it can neither read the agents' logins nor write in a workspace. Nothing else
+  runs as that user, and every process of it ends with the picture. What a page stores stays in the browser's memory, so
+  no page can fill the disk. The browser tries its own sandbox first. Docker's default rules let no program make the
+  namespaces that needs, and the browser says so after 45 ms; then it starts without, and that user and the container
+  stand in for it. The rules of the container are not loosened for this. The page is `http://localhost:<port>/` and must
+  stay on this machine, whose other names count too, such as `shop.localhost` and `0.0.0.0`: when the page itself goes to
+  another host, that request is not sent and there is no picture. What the page loads beside itself, such as a font, a
+  script or a frame of another host, is loaded as in any browser, because without it the picture would show an app that
+  nobody has. Why: "how does it look" is answered with one tap. Cost: a script that a page loads from elsewhere runs in
+  a browser without its sandbox. If it broke out, it could read what every user of the container can read, and reach
+  what the container reaches; the app's own packages already run with more rights than that. A page that stores a lot
+  takes memory for it until its picture is done, 1.1 GB in our tests. A picture shows the first screen only, without a
+  login. Source: machine.md §1.2; Docker "Seccomp security profiles for Docker"; Chromium "Linux Sandboxing"; Chrome
+  DevTools Protocol, domains Page, Fetch and Emulation.
+- **D-855 The browser is Chrome's headless shell, fetched once and pinned.** Version 160.0.8195.19 from the public
+  bucket of Chrome for Testing, which has it for x86 and for ARM. The program holds the version and a SHA-256 of our own
+  for each: `0809928b7d89fff5fbb0f135afd93b950be8d4260631eda83f9ab7bda23e5e2b` (linux64) and
+  `ed459b696ed0f854e19facbd7f231b2282f1d707fe0c48d153e8ba4e872c846b` (linux-arm64). It is fetched at the first picture
+  into the server's data folder, checked before it is unpacked, and belongs to root, so that no agent can change it. One
+  that does not start is removed, once, and fetched again with the next picture: a file of it may be damaged.
+  The image will bring only what the browser needs from the system: nine small libraries, a font for emoji, and the one
+  file `libgbm.so.1` in a folder of its own, because its package would bring a graphics driver and a compiler that no
+  picture uses. Why: Debian's own package makes the image 214 MB larger, compressed, and these libraries 12 MB, on every
+  server, also where nobody ever takes a picture. Debian's browser fetched the same way is 97 MB to load, not 134, but
+  it needs more libraries, and exactly those of one Debian release. Cost: the first picture waits for 134 MB on ARM and
+  138 MB on x86 (10 seconds here, then 1 second for each) and 290 MB of disk; a picture takes about 130 MB of memory,
+  150 with the sandbox; without a way to the internet there is no first picture; there is one source and no second one;
+  a new version comes only with a new Lunafold; Chinese, Japanese and Korean letters show as boxes, because their font
+  alone is 57 MB. Source: Chrome for Testing, "known-good-versions-with-downloads.json"; Debian trixie,
+  `chromium-headless-shell`, `chromium-common`, `libgbm1`, `fonts-noto-cjk`; the measurements above.
+- **D-856 A port is asked whether it serves a page only where a tap has a choice.** A program that is alone in its
+  project is opened without a question. In a project with several, those that could be the page are asked one after the
+  other, the lowest port first, until one is a page or only one is left. A question is one `GET /` with a time limit.
+  The head of the answer is read, the rest passes unread, and no redirect is followed. HTML with a status of 200 to 299,
+  401 or 403 is a page, and so is a redirect to the same port. Any other answer below 500 is none, HTML with a 404 too:
+  so answers an API that is made with Express. No answer in time, an error of 500 or more, or a redirect to elsewhere
+  leave it open; that port is asked again later, a few times in all, before the next one gets its turn. A program that
+  speaks first is none and gets no request. An answer counts as long as the program listens, also when it starts anew
+  within seconds, as a dev server does at a change. When another port of the project is gone, all of them are asked
+  again, and the old answers stand until then. Never asked, and none, are ports below 1024 except 80, the ports that the
+  system gives out by itself, the usual ports of databases, queues, X11, Docker, debuggers and browsers' DevTools, and
+  programs with the name of a database, of sshd or of a tunnel, such as ssh and kubectl. Why: an app often has a second
+  port for its data, and a tap must open the page. But a database writes an error or an alarm into its log for a request
+  that it cannot read, a tunnel passes the request on to another machine, and a program that waits for one request, such
+  as a login, is done after ours. Cost: the app's own log shows a request, and a dev server builds its first page for
+  it; a login on the lowest port of a project with several is still lost; a database on an unusual port under an unusual
+  name is asked; an app that speaks only HTTPS, or uses a port of that list, such as 9000, counts as none, so a tap goes
+  there only when nothing better listens. Source: RFC 9110 §9.2.1; IANA "Service Name and Transport Protocol Port Number
+  Registry"; Redis "Security"; the npm package `finalhandler`, which answers for Express.
+- **D-857 A port belongs to every session whose folder holds it, the nearest session first, and a project is one app.**
+  Counted are the sessions on the same machine that are not archived, in the same space, whose folder is the folder that
+  the program runs in or one above it. The machine of a session that rests is the one that had it last, unless the
+  session is on a computer. A session shows first the ports to which no other session is nearer, then the rest, and in
+  each group the lower number first. The ports of one project (state.md §17) are one app, also those outside the
+  session's folder; where no project holds a program, a folder at the top of the space stands for one. A tap takes the
+  app of the session's first port and opens all ports of it, because a page may call the others. It goes to the first of
+  the session's ports in that app that is a page, else to the first that nobody knows, else to one of the app's other
+  ports in the same order, else to the first. So a session opens its own app, also while that one still builds and the
+  one of a copy beside it is ready. The ports that the system gives out by itself and those of databases are in no
+  session; the machine's page folds them away, unless the owner opened them. A program outside every space belongs to no
+  session. Why: the machine knows a program's folder and not who started it. If only the nearest session showed a port,
+  an old session in a folder below would take it away from the one that started it; without the order, a session would
+  open the app of its own copy next to it. And a page and its API often run in two folders of one repository. Cost: a
+  session in the workspace's root shows the ports of all projects on that machine, and two sessions in one folder show
+  the same ones; an app that is only an API opens as its bare answer; a program that a project runs for something else
+  is opened with its app. Source: stream.md §7; state.md §5, §17.
+
 ## 86. A new laptop: merging the setup, npm tools, what is back (2026-12-23)
 
 Inputs: this repository's code and contracts; npm's own source (its settings, and what it does with a dependency from
