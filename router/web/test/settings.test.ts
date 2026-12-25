@@ -10,11 +10,11 @@ describe("settings form (config.md §6, files-api.md §14)", () => {
   it("edits every number that is the owner's to set, and nothing that has its own route or that only a rented server had", () => {
     const keys = NUMBER_FIELDS.map((f) => f.key).sort();
     expect(keys).toEqual(
-      ["apiSpendDailyMaxUsd", "awaitingInputMaxS", "historyRetentionDays", "massDeleteMinFiles", "massDeletePercent", "sessionRecentDays", "storageBudgetBytes", "turnMaxDurationS", "webdavLockTimeoutDefaultS"].sort(),
+      ["apiSpendDailyMaxUsd", "awaitingInputMaxS", "historyRetentionDays", "massDeleteMinFiles", "massDeletePercent", "storageBudgetBytes", "turnMaxDurationS", "webdavLockTimeoutDefaultS"].sort(),
     );
     const d = draftFrom(settings);
-    // The hub still says all of these (D-410).
-    for (const gone of ["mode", "machineSize", "machineRegion", "machineDailyRunMaxS"]) expect(Object.keys(d)).not.toContain(gone);
+    // The hub still says all of these (D-410, D-877).
+    for (const gone of ["sessionRecentDays", "mode", "machineSize", "machineRegion", "machineDailyRunMaxS"]) expect(Object.keys(d)).not.toContain(gone);
   });
 
   it("an untouched form sends nothing", () => {
@@ -38,7 +38,7 @@ describe("settings form (config.md §6, files-api.md §14)", () => {
   it("0 means no limit only for the daily budget; below the minimum is refused", () => {
     expect(parseValue(field("apiSpendDailyMaxUsd"), "0")).toEqual({ value: 0 });
     expect(parseValue(field("apiSpendDailyMaxUsd"), "10001")).toEqual({ error: "Allowed: 0 (no limit) or 1–10000 USD." });
-    expect(parseValue(field("sessionRecentDays"), "0")).toEqual({ error: "Allowed: 1–365 days." });
+    expect(parseValue(field("massDeleteMinFiles"), "0")).toEqual({ error: "Allowed: 1–100000 files." });
     expect(parseValue(field("massDeletePercent"), "101")).toEqual({ error: "Allowed: 1–100%." });
     expect(allowedText(field("webdavLockTimeoutDefaultS"))).toBe("1–3600 seconds");
   });
@@ -54,9 +54,9 @@ describe("settings form (config.md §6, files-api.md §14)", () => {
 
   it("what the hub has now takes the place of the old values, but never of what the owner is typing", () => {
     const typed = { ...draftFrom(settings), historyRetentionDays: "7" };
-    const elsewhere = { ...settings, historyRetentionDays: 90, sessionRecentDays: 20, pathMode: "rewrite" as const };
+    const elsewhere = { ...settings, historyRetentionDays: 90, massDeletePercent: 20, pathMode: "rewrite" as const };
     const draft = rebased(typed, settings, elsewhere);
-    expect([draft.historyRetentionDays, draft.sessionRecentDays, draft.pathMode]).toEqual(["7", "20", "rewrite"]);
+    expect([draft.historyRetentionDays, draft.massDeletePercent, draft.pathMode]).toEqual(["7", "20", "rewrite"]);
     // Only the owner's own change is sent.
     expect(patchFrom(elsewhere, draft)).toEqual({ patch: { historyRetentionDays: 7 }, errors: {} });
   });

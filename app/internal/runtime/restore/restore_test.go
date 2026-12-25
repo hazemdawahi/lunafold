@@ -181,7 +181,7 @@ Nothing can come right now.
 2 sessions are only on MacBook-Pro, off since Monday.
 `},
 		{"the last project comes", with(func(f *Facts) { f.Last.Here = false; f.Projects.Here = 0 }), 80, `
-shop comes first, the project you used last.
+Your projects are coming.
 Projects        0 of 6     about 2 min
 Sessions        0 of 18    about 6 min
 Claude's setup  40 of 230  about 7 min
@@ -199,7 +199,7 @@ Tools           0 of 3
 			*f = Facts{Listed: true, Now: now, Last: &Project{Name: "api"}, Newer: true, Projects: Count{Here: 2, All: 6}}
 			f.Cannot = []Cannot{{What: "shop", Computer: "MacBook-Pro", OffSince: at(-2, 8, 0)}}
 		}), 80, `
-api comes first.
+Your projects are coming.
 Projects  2 of 6
 shop is only on MacBook-Pro, off since Monday.
 `},
@@ -441,7 +441,7 @@ func TestPipe(t *testing.T) {
 	}{
 		{Facts{Now: now}, ""},
 		{with(func(f *Facts) { f.Last.Here = false; f.Projects.Here, f.Setup.Here, f.Cannot = 0, 0, old }),
-			"shop comes first, the project you used last. Projects 0 of 6 · Sessions 0 of 18 · Claude's setup 0 of 230 · Tools 0 of 3 · about 17 min. 2 sessions are only on MacBook-Pro, off since Monday."},
+			"Your projects are coming. Projects 0 of 6 · Sessions 0 of 18 · Claude's setup 0 of 230 · Tools 0 of 3 · about 17 min. 2 sessions are only on MacBook-Pro, off since Monday."},
 		{with(func(f *Facts) { f.Last.Here = false; f.Projects.Here, f.Setup.Here, f.Cannot = 0, 1, old }), ""},
 		{with(func(f *Facts) { f.Setup.Here, f.Cannot = 1, old }),
 			"shop is here: 4 branches, 12 changes not committed. Projects 1 of 6 · Sessions 0 of 18 · Claude's setup 1 of 230 · Tools 0 of 3 · about 17 min."},

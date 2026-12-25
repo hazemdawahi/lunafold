@@ -78,9 +78,18 @@ type AgentSignInLine struct {
 
 // NpmPackage is one global npm package in the tooling manifest.
 type NpmPackage struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
+	Name    string     `json:"name"`
+	Version string     `json:"version"`
+	Source  ToolSource `json:"source,omitempty"`
 }
+
+// ToolSource says whether a tool came from npm's public registry (agents.md §5.1); empty: not known.
+type ToolSource string
+
+const (
+	ToolPublic ToolSource = "public"
+	ToolOther  ToolSource = "other"
+)
 
 // ToolingNode is the Node.js version in the tooling manifest.
 type ToolingNode struct {

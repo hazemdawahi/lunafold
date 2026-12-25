@@ -31,6 +31,12 @@ type cfgItem struct {
 	// hashed (or its target read, to equal target) before anything is fetched.
 	adopt  bool
 	target string
+	// On a laptop: only an equal file is taken, and what was there when the plan was made (nil: nothing).
+	only bool
+	was  fs.FileInfo
+	// What writeItem did: it wrote the file, which is now as now says.
+	wrote bool
+	now   fs.FileInfo
 	// What the step without the lock found: the local copy equals the entry (adopted, with the
 	// modification time it had then), the blobs by chunk hash, a Mach-O file, or an error.
 	adopted bool
@@ -50,11 +56,7 @@ func (s *Sync) applyConfig(ctx context.Context, first bool) error {
 	s.reportSkipped(skipped)
 	left := false
 	if len(items) > 0 {
-		s.cfgBusy, s.cfgDone = true, make(chan struct{})
-		found, more, rerrs := s.runConfig(ctx, items, first)
-		s.cfgBusy = false
-		close(s.cfgDone)
-		s.setCfgLeft(0)
+		found, more, rerrs := s.runBusy(ctx, items, first)
 		left, errs = more, append(errs, rerrs...)
 		if len(found) > 0 {
 			s.reportSkipped(sortSkipped(append(skipped, found...)))
@@ -64,10 +66,7 @@ func (s *Sync) applyConfig(ctx context.Context, first bool) error {
 		return ctxError(ctx) // the records of what was written are saved by the caller
 	}
 	if left {
-		select {
-		case s.wake <- struct{}{}:
-		default:
-		}
+		s.wakeUp()
 	}
 	for lp, rec := range s.st.Files {
 		if !configPath(lp) || rec.DevicePath == "" {
@@ -92,9 +91,32 @@ func (s *Sync) applyConfig(ctx context.Context, first bool) error {
 	return errors.Join(errs...)
 }
 
+// runBusy is runConfig as the one pass over the config class.
+func (s *Sync) runBusy(ctx context.Context, items []*cfgItem, first bool) (found []contract.SkippedItem, left bool, errs []error) {
+	s.cfgBusy, s.cfgDone = true, make(chan struct{})
+	defer func() {
+		s.cfgBusy = false
+		close(s.cfgDone)
+		s.setCfgLeft(0)
+	}()
+	return s.runConfig(ctx, items, first)
+}
+
+// wakeUp starts the next pass now.
+func (s *Sync) wakeUp() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
 // applyJoined brings only the joined files up to date while a pass runs: a rule that was taken back must not wait for
 // the end of a long one (state.md §14.6). The pass leaves a file alone whose stored entry changed since its plan.
 func (s *Sync) applyJoined(ctx context.Context) error {
+	if s.deps.Role == contract.DeviceLaptop {
+		_, err := s.sendJoined(ctx)
+		return err
+	}
 	items, _, errs := s.planConfig(s.joins)
 	for _, it := range items {
 		errs = append(errs, s.materializeConfig(ctx, it.e, it.dp))
@@ -144,7 +166,7 @@ func (s *Sync) planConfig(want func(lp string) bool) (items []*cfgItem, skipped 
 		switch {
 		case unsafePath(err):
 			continue // refused with warning unsafe_path: nothing is fetched for it
-		case err == nil && rec != nil && rec.ContentID == e.ContentID && rec.DevicePath == dp &&
+		case err == nil && rec != nil && rec.ContentID == e.ContentID && rec.DevicePath == dp && (rec.Exec == e.Exec || !inConfigTree(lp)) &&
 			(!s.joins(lp) || e.Kind != contract.EntryFile || s.configBase(lp) != nil):
 			continue // present and recorded, and what it was joined with is known (state.md §14.6; a stored link is not joined)
 		}
@@ -241,7 +263,7 @@ func (s *Sync) runConfig(ctx context.Context, items []*cfgItem, first bool) (fou
 	}
 
 	for _, it := range items {
-		if !it.adopted {
+		if !it.adopted && !it.only {
 			rest = append(rest, it)
 		}
 	}
@@ -277,6 +299,11 @@ func (s *Sync) runConfig(ctx context.Context, items []*cfgItem, first bool) (fou
 			return found, true, errs
 		}
 		for _, group := range step {
+			if s.deps.Role == contract.DeviceLaptop {
+				errs = append(errs, s.receiveGroup(ctx, group)...)
+				todo -= int64(len(group))
+				continue
+			}
 			for _, it := range group {
 				if ctx.Err() != nil {
 					return found, true, errs
@@ -341,7 +368,7 @@ func (s *Sync) recordAdopted(it *cfgItem) {
 		return
 	}
 	s.st.Files[it.e.Path] = &fileRec{DevicePath: it.dp, Version: it.e.Version, ContentID: it.e.ContentID,
-		LocalSize: info.Size(), LocalMtime: info.ModTime().UnixNano()}
+		LocalSize: info.Size(), LocalMtime: info.ModTime().UnixNano(), Exec: it.e.Exec}
 }
 
 // configGroups plans the fetch steps over items, in plan order by their first item: the small files

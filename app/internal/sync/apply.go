@@ -191,6 +191,11 @@ func (e *engine) relist(ctx context.Context, initial bool) error {
 	if initial {
 		e.showCopy(items)
 		defer e.showCopy(nil)
+		e.coming = comingOf(items)
+		defer func() { e.coming = nil }()
+		if e.laptop() {
+			e.countBack()
+		}
 	}
 	if err := e.applyItems(ctx, items); err != nil {
 		return err
@@ -572,6 +577,11 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
 			e.deferItem(it) // until the loss is handled (loss)
 			continue
 		}
+		it, wait := e.firstOwn(ctx, it)
+		if wait {
+			e.deferItem(it)
+			continue
+		}
 		if g, inner, ok := gitDirOf(it.path); ok && inner != "" {
 			l, seen := locked[g]
 			if !seen {
@@ -636,6 +646,7 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
 			jobs = append(jobs, j)
 		} else {
 			e.arrived(1)
+			e.isBack(it.path, e.recs[it.path].observed() || e.reviewHeld(it.path))
 		}
 	}
 	jobs, unread, err := e.preload(ctx, phase, jobs)
@@ -1391,22 +1402,25 @@ func (e *engine) gitdirInside(p string, data []byte) bool {
 func (e *engine) runJobs(ctx context.Context, jobs []*dlJob) {
 	sem := make(chan struct{}, e.s.opts.UploadConcurrency)
 	var wg gosync.WaitGroup
-	run := func(files int, unit func()) {
+	run := func(jobs []*dlJob, unit func()) {
 		sem <- struct{}{}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
 			unit()
-			e.arrived(files)
+			e.arrived(len(jobs))
+			for _, j := range jobs {
+				e.isBack(j.it.path, j.err == nil)
+			}
 		}()
 	}
 	groups, single := e.batchJobs(jobs)
 	for _, g := range groups {
-		run(len(g), func() { e.downloadGroup(ctx, g) })
+		run(g, func() { e.downloadGroup(ctx, g) })
 	}
 	for _, j := range single {
-		run(1, func() { j.st, j.err = e.download(ctx, j) })
+		run([]*dlJob{j}, func() { j.st, j.err = e.download(ctx, j) })
 	}
 	wg.Wait()
 }

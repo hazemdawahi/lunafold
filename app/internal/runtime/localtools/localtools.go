@@ -1,5 +1,5 @@
 // Package localtools gives a computer the npm tools that its owner's other computers have (contracts/agents.md §5.1,
-// D-872): by itself, after checks, without install scripts, and never by a question. Nothing calls it yet.
+// D-872): by itself, after checks, without install scripts, and never by a question. The daemon calls it.
 //
 //	npm, err := Find(ctx, env)
 //	mem.See(npm)
@@ -35,8 +35,8 @@ type Tool struct {
 }
 
 const (
-	SourcePublic = "public"
-	SourceOther  = "other"
+	SourcePublic = string(contract.ToolPublic)
+	SourceOther  = string(contract.ToolOther)
 )
 
 // List is the tools of one computer.
@@ -64,6 +64,9 @@ type Step struct {
 	Why  string    // one plain reason, "" for Install and Done
 	At   time.Time // when it is looked at again; zero when Plan alone decided, and for a failure, whose time Note knows
 }
+
+// Removed is the reason of a tool that the owner removed on this computer.
+const Removed = "you removed it here"
 
 // Memory is what this computer remembers of its tools, for one npm folder. The caller keeps it as JSON.
 type Memory struct {
@@ -165,7 +168,7 @@ func Plan(mine List, others []List, mem Memory, now time.Time) []Step {
 			s.Kind, s.Why = Cannot, why
 			s.Name, s.Version = clean(s.Name), clean(s.Version)
 		} else if mem.Had[name] {
-			s.Kind, s.Why = Cannot, "you removed it here"
+			s.Kind, s.Why = Cannot, Removed
 		} else if tried.Version == s.Version && tried.Next.After(now) {
 			s.Kind, s.Why, s.At = tried.Kind, tried.Why, tried.Next
 		}

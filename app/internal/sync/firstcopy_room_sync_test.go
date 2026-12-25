@@ -231,7 +231,8 @@ func TestTheNewestProjectsGoUpFirst(t *testing.T) {
 	}
 
 	r.edit("p1/a.txt", "a new line")
-	r.until("the edit", 100*time.Millisecond, 3*time.Second, func() bool { return r.c.remoteContent("p1/a.txt") == "a new line" })
+	// Two or three seconds; the word of a slow Mac's disk comes later than this clock goes.
+	r.until("the edit", 100*time.Millisecond, 20*time.Second, func() bool { return r.c.remoteContent("p1/a.txt") == "a new line" })
 	if all, now := h.sent(); all != 3 || now != 2 { // the check and the put; a commit says nothing
 		t.Fatalf("the edit took %d requests, %d of them said now", all, now)
 	}

@@ -153,6 +153,13 @@ func (c *Client) Status(ctx context.Context) (contract.DaemonStatus, error) {
 	return st, err
 }
 
+// Back is GET /v1/back.
+func (c *Client) Back(ctx context.Context) (Back, error) {
+	var b Back
+	err := c.Do(ctx, http.MethodGet, "/v1/back", nil, &b)
+	return b, err
+}
+
 // SetMode is PUT /v1/mode.
 func (c *Client) SetMode(ctx context.Context, mode contract.Mode) (contract.ModeResponse, error) {
 	var res contract.ModeResponse

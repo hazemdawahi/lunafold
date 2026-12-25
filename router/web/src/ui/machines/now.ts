@@ -4,6 +4,7 @@ import { machineOf, works, type Machine } from "../../state/machines.ts";
 import { sessionTitle } from "../../state/sessions.ts";
 import { sessionChip } from "../../state/sessionWords.ts";
 import { SESSION_CHIP, sinceWords, startingWords } from "../../state/words.ts";
+import { backWords, comesBack } from "./restore.ts";
 
 // What a machine does now, in one line. Its state is said only when it is not the normal one: a machine that is there
 // says what it works on, or that it is ready.
@@ -19,6 +20,8 @@ export interface Now {
   away: boolean;
   asleep: boolean;
   failed: boolean;
+  /** Its text is never cut: where it has no room on one line, it takes two. */
+  wraps?: boolean;
 }
 
 /** As a session's row says "Needs you" on Home and on the machine's page: one that asks, and one that stopped. */
@@ -95,6 +98,8 @@ export function nowOf(m: Machine, counted: readonly SessionSummary[], now: numbe
     case "failed":
       return { ...QUIET, text: "Did not start", failed: true };
     case "online": {
+      const back = backWords(m.device);
+      if (back && (counted.length === 0 || (comesBack(m.device) && !counted.some(waitsForOwner)))) return { ...QUIET, text: back, wraps: true };
       if (counted.length === 0) return { ...QUIET, text: "Ready" };
       const waiting = counted.filter(waitsForOwner).length;
       const making = counted.some((s) => s.state === "running");

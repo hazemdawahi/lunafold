@@ -1,8 +1,10 @@
 package daemon
 
 import (
+	"context"
 	"log/slog"
 
+	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
@@ -13,6 +15,18 @@ import (
 func (d *Daemon) makeValues(clock contract.Clock) {
 	c := &values.Computer{Dir: d.opts.Paths.Root, DeploymentID: d.cfg.DeploymentID, DeviceID: d.cfg.DeviceID, Now: clock.Now}
 	d.values = values.NewWatch(c, d.spaces, clock, slog.New(logsafe.Handler(d.log.Handler())).With("component", "values"))
+}
+
+// keepOut takes the values of the project at folder into the list that stays out of chats (contract.AgentDeps.KeepOut).
+func (d *Daemon) keepOut(ctx context.Context, folder string) {
+	for _, s := range d.spaces() {
+		if _, rel, ok := agentstate.SpaceOf(map[string]string{s.SpaceID: s.Path}, folder); ok {
+			if err := d.values.Computer.Learn(ctx, s, rel); err != nil && ctx.Err() == nil {
+				d.log.Info("the environment files of a folder were not read", "err", logsafe.Err(err))
+			}
+			return
+		}
+	}
 }
 
 // joinValues also takes the values that this computer knew at its last stop into the list that stays out of chats: the

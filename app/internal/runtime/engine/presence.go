@@ -592,6 +592,9 @@ func (e *Engine) sendDeviceStatus(ctx context.Context) {
 	if e.d.Powers != nil {
 		st.Powers = e.d.Powers()
 	}
+	if e.d.Restore != nil {
+		st.Restore = e.d.Restore()
+	}
 	sent := warningsKey(st.Warnings)
 	st.Warnings = append(st.Warnings, loginWarnings(st.Agents, e.now())...)
 	if err := e.d.Router.Send(&contract.DeviceStatusMsg{Status: st}); err == nil {

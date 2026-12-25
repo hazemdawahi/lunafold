@@ -5,7 +5,8 @@
 import { writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Binaries } from "./binaries.ts";
-import { Laptop, Runner } from "./instances.ts";
+import { Laptop, Runner, type LaptopOptions } from "./instances.ts";
+import { roomFor } from "./disk-image.ts";
 import { harnessEnv, newRunDir, port, type HarnessEnv } from "./paths.ts";
 import { newBootstrapToken, Phone, type BootstrapResult, type Device, type Space } from "./phone.ts";
 import { liveProcesses, type SpawnSpec } from "./proc.ts";
@@ -29,6 +30,8 @@ export interface StackOptions {
   slots?: { router: number; inspector: number; provider: number };
   /** Start the laptop daemon and serve the runner with these binaries. */
   binaries?: Binaries | null;
+  /** The laptop takes sessions of another computer, so its disk needs room (`roomFor`). */
+  laptopRoom?: boolean;
   /** The laptop's own binaries: a laptop of an earlier release beside this hub and runner (`releaseBinaries`). */
   laptopBinaries?: Binaries | null;
   /** The server's own binaries: one of an earlier release beside this hub and laptop. */
@@ -83,6 +86,8 @@ export class Stack {
   laptop: Laptop | null = null;
   /** The owner's other computers (addLaptop). */
   readonly moreLaptops: Laptop[] = [];
+  /** Disks inside the run's folder. They go when nothing works on them any more. */
+  readonly disks: { eject(): void }[] = [];
   runner: Runner | null = null;
   readonly viewers: Viewer[] = [];
   private failed = false;
@@ -132,7 +137,9 @@ export class Stack {
     if (first === null) throw new Error("the stack has no laptop to add one to");
     const made = (await this.phone.bearer<{ device: Device; token: string }>(this.boot.admin.token, "POST", "/v1/devices", { kind: "laptop", name })).body;
     const n = this.moreLaptops.length + 2;
-    const l = new Laptop({ ...first.o, dir: join(this.runDir, `l${n}`), logFile: join(this.logsDir, `daemon-${n}.log`), boot: { ...this.boot, laptop: made }, deviceName: name });
+    const dir = join(this.runDir, `l${n}`);
+    roomFor(this, dir);
+    const l = new Laptop({ ...first.o, dir, logFile: join(this.logsDir, `daemon-${n}.log`), boot: { ...this.boot, laptop: made }, deviceName: name });
     this.moreLaptops.push(l);
     l.writeConfig();
     await l.storeToken(made.token);
@@ -142,13 +149,16 @@ export class Stack {
 
   /**
    * A computer that Lunafold has never seen: a home folder with a signed-in stand-in `claude`, and no config, key or
-   * linked folder. `npx lunafold join` runs on it (NewComputer.join). `hostname` is what it calls itself.
+   * linked folder. `npx lunafold join` runs on it (NewComputer.join). `hostname` is what it calls itself. `more` is what
+   * else differs from the first laptop, such as its `dir`: a folder that is there already, on a disk of its own.
    */
-  newComputer(hostname: string): NewComputer {
+  newComputer(hostname: string, more: Partial<LaptopOptions> = {}): NewComputer {
     const first = this.laptop;
     if (first === null) throw new Error("the stack has no laptop that made the hub");
     const n = this.moreLaptops.length + 2;
-    const o = { ...first.o, dir: join(this.runDir, `l${n}`), logFile: join(this.logsDir, `daemon-${n}.log`), deviceName: hostname, folder: null };
+    const dir = join(this.runDir, `l${n}`);
+    if (more.dir === undefined) roomFor(this, dir);
+    const o = { ...first.o, dir, logFile: join(this.logsDir, `daemon-${n}.log`), deviceName: hostname, folder: null, ...more };
     const c = new NewComputer(o, { router: this.router, workspace: this.space.name, madeOn: LAPTOP_NAME, logFile: join(this.logsDir, `join-${n}.log`) });
     this.moreLaptops.push(c);
     return c;
@@ -174,6 +184,7 @@ export class Stack {
     const left = liveProcesses();
     for (const p of left) await attempt(async () => void (await p.stop({ graceMs: 2_000, group: true })));
     if (left.length > 0) errors.push(new Error(`processes left after teardown: ${left.map((p) => p.name).join(", ")}`));
+    for (const d of this.disks.splice(0)) await attempt(async () => d.eject());
     if (errors.length > 0) this.failed = true;
     if (!this.failed && !this.env.keep) rmSync(this.runDir, { recursive: true, force: true });
     else console.error(`[e2e] run ${this.runId} kept for inspection: ${this.runDir}`);
@@ -265,6 +276,7 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
         s.server = new StandInServer(o.ownServer, { dir: join(s.runDir, "own"), fakeCloud, stubs: s.stubs, runner: s.runner, machineId: s.machine.device.deviceId, apiPort: cloudPort });
         await s.server.open();
       }
+      if (o.laptopRoom === true) roomFor(s, join(s.runDir, "l"));
       s.laptop = new Laptop({
         dir: join(s.runDir, "l"),
         logFile: join(s.logsDir, "daemon.log"),

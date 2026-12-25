@@ -199,9 +199,14 @@ export class Sessions {
     return this.host.devices.primaryLaptop();
   }
 
-  /** The owner removed this device, or it was never known. */
-  removedDevice(id: string): boolean {
-    return this.host.devices.get(id)?.revokedAt !== null;
+  /**
+   * The device that registered the session is removed, or was never known, and `d` has it, as a computer that was set up
+   * again (D-605). A server never takes the place of a computer: it could write that computer's sessions then (D-877).
+   */
+  takesOver(d: StoredDevice, s: SessionRec): boolean {
+    if (s.registeredByDeviceId === null) return false;
+    const by = this.host.devices.get(s.registeredByDeviceId);
+    return by?.revokedAt !== null && (d.kind === "laptop" || by?.kind === "machine");
   }
 
   private deviceWhere(id: string | null): Where {
@@ -228,6 +233,7 @@ export class Sessions {
   }
 
   needsRunner(s: SessionRec): boolean {
+    if (s.waitsForPerson) return false;
     // The owner picked the laptop: it gets the session also when nothing waits, for its terminal (handoff.md §5).
     if (s.request === null && s.nextGrantReason === "bring_back") return true;
     if (s.trustWait) return false; // granted to no one until the owner trusts its folder (D-344, D-348)
@@ -376,6 +382,7 @@ export class Sessions {
   /** A person asked for the session to run (a start, a prompt, a pick, a retry): a machine the owner stopped starts for it. */
   asked(s: SessionRec, at: number): void {
     s.giveBacks = null;
+    delete s.waitsForPerson;
     if (s.staysInCloud === true) this.host.machine.askedFor(at);
     this.touch(s, at);
     this.evaluate(s, at);
@@ -976,6 +983,7 @@ export class Sessions {
     const continued = s.pendingContinuation?.needed === true;
     const active = opts.activeInstance !== undefined;
     this.endTrustWait(s, at);
+    delete s.waitsForPerson; // a terminal can take it too
     s.epoch += 1;
     const kind = opts.kind ?? "acp";
     s.lease = {

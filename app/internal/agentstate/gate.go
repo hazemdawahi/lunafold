@@ -83,6 +83,12 @@ func (s *Sync) compare(ctx context.Context, sid string, e contract.Entry) (liken
 	if err != nil {
 		return likeness{}, err
 	}
+	if sent := keepSent(mine, stored); !bytes.Equal(sent, mine) {
+		if err := s.setMirror(sid, sent); err != nil {
+			return likeness{}, contract.Errorf(contract.CodeInternal, "transcript mirror: %v", err)
+		}
+		mine, cid = sent, contract.ContentID(t.Chunks)
+	}
 	if !bytes.HasPrefix(mine, stored) {
 		// Another version of Lunafold can have written its tokens in another way: as this one writes them.
 		if stored, err = s.tok.DetokenizeFile(e.Path, stored); err == nil {

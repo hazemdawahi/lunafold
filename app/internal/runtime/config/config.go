@@ -240,7 +240,7 @@ func Update(path string, fn func(*contract.LaptopConfig) error) error {
 	if err := json.Unmarshal(typed, &known); err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
-	for _, k := range []string{"logLevel", "hooks", "overrides", "remoteSessionModes"} {
+	for _, k := range []string{"logLevel", "hooks", "overrides", "npmTools", "remoteSessionModes"} {
 		if _, ok := known[k]; !ok {
 			delete(raw, k)
 		}

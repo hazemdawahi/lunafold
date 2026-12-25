@@ -52,6 +52,9 @@ type Options struct {
 	// GenerateManifest makes the laptop generate tooling/manifest.json (agents.md §5); NewAdapter
 	// sets it on laptops.
 	GenerateManifest bool
+	// ToolSource says whether npm's public registry has this version of a global package as it is here (agents.md §5.1), ""
+	// while that is not known. nil: the list names no source.
+	ToolSource func(ctx context.Context, name, version string) contract.ToolSource
 	// ToolDataDir is the machine's data volume for tool setup and the adapter (default /data).
 	ToolDataDir string
 	// AgentHome is the agent user's home on the machine, HOME of tool setup (default /home/luna).

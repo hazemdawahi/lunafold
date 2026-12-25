@@ -891,6 +891,13 @@ describe("SessionScreen moving a session to another machine", () => {
     const onLaptop = { where: "laptop", runnerDeviceId: LAPTOP, lastHolderDeviceId: LAPTOP };
     await push({ ...onLaptop, lease: { ...detail.lease, holderDeviceId: LAPTOP, status: "granted" } });
     await waitsFor("Waiting for Studio MacBook…");
+    // A computer that joined still gets its sessions: this one comes, and nothing is to be done.
+    const { status } = app.get();
+    const joined = { state: "go_on", sessions: { here: 5, all: 18, bytes: 9 } } as const;
+    app.set({ status: { ...status!, devices: status!.devices.map((d) => (d.deviceId === LAPTOP ? { ...d, presence: "online" as const, restore: joined } : d)) } });
+    await waitsFor("Still coming to Studio MacBook. It goes on by itself.");
+    app.set({ status });
+    await waitsFor("Waiting for Studio MacBook…");
     await push({ ...onLaptop, lease: { ...detail.lease, holderDeviceId: LAPTOP, status: "revoking" } });
     expect(words(banner())).toBe("Moving to build-box");
     await push({ ...onLaptop, lease: { ...detail.lease, holderDeviceId: LAPTOP, status: "revoking" }, moveAtTurnEnd: SERVER });

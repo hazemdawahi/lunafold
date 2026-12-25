@@ -1,13 +1,15 @@
 // What a test got, against the schemas of contracts/schema. Ajv makes code, which the Workers runtime does not run, so
 // this knows the words of JSON Schema that the checked parts use, and any other word fails.
 import { expect } from "vitest";
+import agents from "../../../contracts/schema/agents.json";
 import auth from "../../../contracts/schema/auth.json";
 import common from "../../../contracts/schema/common.json";
 import filesApi from "../../../contracts/schema/files-api.json";
 import push from "../../../contracts/schema/push.json";
+import stream from "../../../contracts/schema/stream.json";
 import type { Json } from "./client.ts";
 
-const FILES: Record<string, Json> = { "auth.json": auth.$defs, "common.json": common.$defs, "files-api.json": filesApi.$defs, "push.json": push.$defs };
+const FILES: Record<string, Json> = { "agents.json": agents.$defs, "auth.json": auth.$defs, "common.json": common.$defs, "files-api.json": filesApi.$defs, "push.json": push.$defs, "stream.json": stream.$defs };
 const KNOWN = new Set([
   "$ref", "description", "const", "enum", "anyOf", "if", "then", "else", "type", "pattern", "minLength", "maxLength", "minimum", "maximum", "items", "minItems", "maxItems",
   "uniqueItems", "required", "properties", "minProperties", "additionalProperties", "unevaluatedProperties",

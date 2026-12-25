@@ -459,7 +459,9 @@
         "hardware": { "$ref": "stream.json#/$defs/Hardware" },
         "diskFreeBytes": { "type": "integer", "minimum": 0, "maximum": 1125899906842624 },
         "addedBy": { "$ref": "common.json#/$defs/DeviceId", "description": "the computer that let this server in, also after that computer was removed (auth.md §3.1); absent for any other device" },
-        "addedVia": { "$ref": "#/$defs/AddVia", "description": "how this server came in (auth.md §3.1); absent for any other device" }
+        "addedVia": { "$ref": "#/$defs/AddVia", "description": "how this server came in (auth.md §3.1); absent for any other device" },
+        "capabilities": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 64 }, "description": "of its last hello (stream.md §5), also one that the router does not know; absent from a router that does not tell" },
+        "restore": { "$ref": "stream.json#/$defs/RestoreReport", "description": "of its last device.status; absent for a computer that has everything" }
       },
       "unevaluatedProperties": false
     },

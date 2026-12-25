@@ -9,14 +9,18 @@ export interface AgentPathInfo {
   dirOk: boolean;
   /** `<sid>` for `sessions/<sid>/…`. */
   sessionId: string | null;
+  /** `<deviceId>` for `config/devices/<deviceId>…`: only that computer writes there (§13.7). */
+  deviceId?: string;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const DEVICE_ID = /^dev_[0-7][0-9a-hjkmnp-tv-z]{25}$/;
+const DEVICE_LISTS = new Set(["manifest.json", "redactions.json", "skipped.json"]);
 const SPACE_ID = /^spc_[0-7][0-9a-hjkmnp-tv-z]{25}$/;
 const SESSION_DIR_KIDS = new Set(["tool-results", "subagents", "workflows", "mcp-tasks"]);
 const SESSION_TREES = new Set(["file-history", "uploads", "scratchpad", "dev-mods"]);
 const CONFIG_FILES = new Set(["CLAUDE.md", "settings.json", "claude.json", "redactions.json", "skipped.json"]);
-const CONFIG_TREES = new Set(["rules", "skills", "commands", "agents", "output-styles", "workflows"]);
+const CONFIG_TREES = new Set(["rules", "skills", "commands", "agents", "output-styles", "workflows", "hooks"]);
 const PLUGIN_FILES = new Set(["installed_plugins.json", "known_marketplaces.json"]);
 const PLUGIN_TREES = new Set(["cache", "marketplaces"]);
 
@@ -63,6 +67,12 @@ export function classifyAgentPath(path: string): AgentPathInfo | null {
       const k = s[1]!;
       if (CONFIG_FILES.has(k)) return n === 2 ? file("config") : null;
       if (CONFIG_TREES.has(k)) return n === 2 ? dir("config") : any("config");
+      if (k === "devices") {
+        if (n === 2) return dir("config");
+        if (!DEVICE_ID.test(s[2]!)) return null;
+        if (n === 3) return { ...dir("config"), deviceId: s[2]! };
+        return n === 4 && DEVICE_LISTS.has(s[3]!) ? { ...file("config"), deviceId: s[2]! } : null;
+      }
       if (k === "plugins") {
         if (n === 2) return dir("config");
         if (PLUGIN_FILES.has(s[2]!)) return n === 3 ? file("config") : null;

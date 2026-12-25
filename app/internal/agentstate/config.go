@@ -95,7 +95,7 @@ func (s *Sync) syncSharedAndConfig(ctx context.Context, first bool) error {
 	case s.cfgBusy:
 		err = nil
 	case s.deps.Role == contract.DeviceLaptop:
-		err = s.uploadConfig(ctx, config)
+		err = s.syncSetup(ctx, config, first)
 	default:
 		err = s.applyConfig(ctx, first)
 	}
@@ -492,7 +492,10 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 		return err
 	}
 	lists, held := map[string]generated{}, s.cfgHeld
-	s.beside(ctx, func() { lists = s.generate(ctx, files) })
+	if !s.merge.quick {
+		s.beside(ctx, func() { lists = s.generate(ctx, files) })
+	}
+	s.merge.quick = false
 	if ctx.Err() != nil {
 		return ctxError(ctx)
 	}
@@ -521,8 +524,17 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 			if f.LogicalPath != redactionsLP && f.LogicalPath != skippedLP {
 				if p, err := s.generatedPut(ctx, f.LogicalPath, lists[f.LogicalPath]); err != nil {
 					errs = append(errs, err)
-				} else if p != nil {
-					puts = append(puts, *p)
+				} else {
+					if p != nil {
+						puts = append(puts, *p)
+					}
+					if l := lists[f.LogicalPath]; s.merge.union && l.ok && s.listPath(f.LogicalPath) != f.LogicalPath && (p != nil || s.st.UnionHash == "") {
+						if p, err = s.unionPut(ctx, l.data); err != nil {
+							errs = append(errs, err)
+						} else if p != nil {
+							puts = append(puts, *p)
+						}
+					}
 				}
 			}
 			continue
@@ -584,6 +596,9 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 		s.endConfig(ctx, s.st.LastSeq != seq, nil)
 		return errors.Join(errs...)
 	}
+	if err == nil {
+		s.merge.deleted = nil // every file has a record now
+	}
 	s.endConfig(ctx, len(puts) > 0 || s.st.LastSeq != seq, err)
 	return errors.Join(append(errs, err)...)
 }
@@ -639,8 +654,8 @@ func (s *Sync) commitSkipped(ctx context.Context, items []contract.SkippedItem) 
 	if err != nil {
 		return contract.Errorf(contract.CodeInternal, "skipped files: %v", err)
 	}
-	sum := contract.SHA256Hex(key)
-	if s.st.SkippedHash == sum {
+	sum, lp := contract.SHA256Hex(key), s.listPath(skippedLP)
+	if s.st.SkippedHash == sum && s.listStored(lp) {
 		return nil
 	}
 	now := s.clock.Now().UnixMilli()
@@ -650,12 +665,12 @@ func (s *Sync) commitSkipped(ctx context.Context, items []contract.SkippedItem) 
 	}
 	c := memContent(data)
 	auto := true
-	p := put{change: putContent(skippedLP, s.listBase(skippedLP), c, now), content: c,
-		done: func(*contract.Entry) { s.st.SkippedHash = sum }}
+	p := put{change: putContent(lp, s.listBase(lp), c, now), content: c,
+		done: func(*contract.Entry) { s.st.SkippedHash = sum; s.listSent(lp) }}
 	err = s.commit(ctx, []put{p}, nil, &contract.CommitOptions{AutoParents: &auto}, setupMessage)
 	switch contract.CodeOf(err) {
 	case contract.CodeInvalidAgentPath:
-		s.skippedRefused = true
+		s.skippedRefused, s.merge.noLists = lp == skippedLP, true
 		return nil
 	case contract.CodeConflict: // another laptop's list came first: the next pass sends this one over it
 		return s.pull(ctx, true)
@@ -687,6 +702,10 @@ func (s *Sync) configSkip(f contract.StateFile, info fs.FileInfo) *contract.Skip
 		reason = contract.SkipMacBinary
 	} else if size > contract.ConfigFileMaxBytes {
 		reason = contract.SkipTooLarge
+	} else if s.setupMerger() != nil {
+		if text, err := s.devReadFile(f.DevicePath); err == nil && isText(text) && s.hasKey(lp, text) {
+			reason = contract.SkipHasKey
+		}
 	}
 	if reason == "" {
 		return nil
@@ -714,11 +733,16 @@ func (s *Sync) configPut(f contract.StateFile) (*put, []contract.Redaction, *con
 	checked := info.Mode().IsRegular() && inConfigTree(lp) // the filters passed for this size and mtime
 	rec := s.st.Files[lp]
 	e, stored := s.storedAt(lp)
-	same := sameStat(info, rec, f.DevicePath) && (rec.Own == "" || rec.Version == e.Version)
+	again := stored && e.Path == lp && s.merge.again[lp] == e.Version // an old computer's old copy is stored
+	same := !again && sameStat(info, rec, f.DevicePath) && (rec.Own == "" || rec.Version == e.Version)
+	// A script gets its right to run some time after it was written: that is a change too.
+	was := rec != nil && rec.Exec
+	runs := checked && mayRun(info, was || rec == nil && stored && e.Path == lp && e.Exec)
+	chmod := checked && runs != was && stored && e.Path == lp && e.Kind == contract.EntryFile && e.Exec != runs && (rec == nil || rec.Own == "")
 	if same {
 		s.cfgHeld = s.cfgHeld || inConfigDir(lp) // a file as it was shows that the config dir was not wiped
-		if !f.Tokenize || s.rewritten[lp] {
-			rec.Checked, rec.LocalCtime = checked, lfsync.Ctime(info)
+		if !chmod && (!f.Tokenize || s.rewritten[lp]) {
+			rec.Checked, rec.LocalCtime, rec.Exec = checked, lfsync.Ctime(info), runs
 			return nil, s.st.Redact[lp], nil, nil
 		}
 		// once after a start its shared form is made again: this build may drop more from it than the last (state.md §14)
@@ -742,22 +766,32 @@ func (s *Sync) configPut(f contract.StateFile) (*put, []contract.Redaction, *con
 		if data, red, err = s.adapter.Sanitize(lp, data); err != nil {
 			return nil, nil, nil, err
 		}
+		if spec := s.mergeSpec(lp); spec != nil && spec.Text {
+			data = s.withoutKeys(data)
+		}
 		if f.Tokenize {
 			if data, err = s.tok.TokenizeFile(lp, data); err != nil {
 				return nil, nil, nil, err
+			}
+			if m := s.setupMerger(); m != nil { // beside an older computer too, and at an older router
+				var places []contract.Redaction
+				if data, places, err = m.SetupKeys(lp, data, s.spaceIDs(), s.ownValue); err != nil {
+					return nil, nil, nil, err
+				}
+				red = withPlaces(red, places)
 			}
 			if !same && !strings.HasPrefix(lp, "config/plugins/") && emptyJSON.Match(data) && !hasPermissions(data) {
 				return nil, red, nil, errNoValue
 			}
 		}
 		c = memContent(data)
-		ch = contract.PutFile(lp, nil, c.chunks, contract.CRC32Hex(c.crc), mtime, info.Mode()&0o111 != 0)
+		ch = contract.PutFile(lp, nil, c.chunks, contract.CRC32Hex(c.crc), mtime, runs || !checked && info.Mode()&0o111 != 0)
 	default:
 		return nil, nil, nil, nil
 	}
 	record := func(e *contract.Entry) {
 		nr := &fileRec{DevicePath: f.DevicePath, ContentID: ch.ContentID, LocalSize: info.Size(),
-			LocalMtime: info.ModTime().UnixNano(), LocalCtime: lfsync.Ctime(info), Checked: checked}
+			LocalMtime: info.ModTime().UnixNano(), LocalCtime: lfsync.Ctime(info), Checked: checked, Exec: runs}
 		if e != nil {
 			nr.Version = e.Version
 		}
@@ -767,20 +801,28 @@ func (s *Sync) configPut(f contract.StateFile) (*put, []contract.Redaction, *con
 	}
 	stays := rec != nil && rec.Own == ch.ContentID // this content is known to stay here
 	switch {
-	case stored && e.Path == lp && e.ContentID == ch.ContentID:
+	case stored && e.Path == lp && e.ContentID == ch.ContentID && !chmod:
 		record(&e)
+	case again, chmod && e.ContentID == ch.ContentID:
+		ch.Base = contract.BaseVersion(e.Version)
 	case stays && rec.Version == e.Version, rec != nil && rec.DevicePath != "" && rec.Own == "" && rec.ContentID == ch.ContentID,
 		same && !(e.Path == lp && s.ownConfig(e)):
 		record(nil) // written again with the same content, or unchanged and not the stored one: the rest of the record stays
 		nr := s.st.Files[lp]
 		nr.Version, nr.ContentID, nr.Own = rec.Version, rec.ContentID, rec.Own
+	case !stored && rec == nil && ch.ContentID != "" && s.merge.deleted[lp] == ch.ContentID:
+		record(nil)
+		s.stayHere(lp, "deleted on another laptop", true) // the first time that this computer meets the stored setup
 	case !stored:
 		ch.Base = contract.BaseAbsent()
 	case e.Path == lp && s.ownConfig(e):
 		ch.Base = contract.BaseVersion(e.Version)
 	default:
+		if s.merge.on && rec != nil && rec.DevicePath != "" && rec.Own == "" && !s.setupMerger().SetupPlugin(lp) {
+			note(&s.merge.clashed, lp, true)
+		}
 		record(nil)
-		s.stayHere(lp, "another laptop's version is stored", stays)
+		s.stayHere(lp, "another laptop's version is stored", stays || s.merge.on) // it is written when it is on, after a copy
 	}
 	if ch.Base == nil {
 		return nil, red, nil, nil
@@ -821,17 +863,11 @@ func (s *Sync) generatedPut(ctx context.Context, lp string, l generated) (*put, 
 	if err != nil || !l.ok {
 		return nil, err
 	}
-	var list map[string]json.RawMessage
-	if err := json.Unmarshal(data, &list); err != nil {
-		return nil, contract.Errorf(contract.CodeInternal, "%s: %v", lp, err)
-	}
-	delete(list, "generatedAt")
-	key, err := json.Marshal(list)
+	sum, err := listSum(lp, data)
 	if err != nil {
-		return nil, contract.Errorf(contract.CodeInternal, "%s: %v", lp, err)
+		return nil, err
 	}
-	sum := contract.SHA256Hex(key)
-	if s.st.ManifestHash == sum {
+	if lp = s.listPath(lp); s.st.ManifestHash == sum && s.listStored(lp) {
 		return nil, nil
 	}
 	if e, ok := s.remote[lp]; ok && isContent(e) && len(l.unsaid) > 0 {
@@ -841,7 +877,7 @@ func (s *Sync) generatedPut(ctx context.Context, lp string, l generated) (*put, 
 	}
 	c := memContent(data)
 	return &put{change: putContent(lp, s.listBase(lp), c, s.clock.Now().UnixMilli()), content: c,
-		done: func(*contract.Entry) { s.st.ManifestHash = sum }}, nil
+		done: func(*contract.Entry) { s.st.ManifestHash = sum; s.listSent(lp) }}, nil
 }
 
 // keepUnsaid is a list with the fields that say nothing of this device as the stored one has them.
@@ -892,8 +928,8 @@ func (s *Sync) redactionsPut(items []contract.Redaction) (*put, error) {
 	if err != nil {
 		return nil, contract.Errorf(contract.CodeInternal, "redactions: %v", err)
 	}
-	sum := contract.SHA256Hex(key)
-	if s.st.RedactionsHash == sum {
+	sum, lp := contract.SHA256Hex(key), s.listPath(redactionsLP)
+	if s.st.RedactionsHash == sum && s.listStored(lp) {
 		return nil, nil
 	}
 	data, err := contract.Marshal(contract.Redactions{GeneratedAt: s.clock.Now().UnixMilli(), Items: items})
@@ -901,8 +937,8 @@ func (s *Sync) redactionsPut(items []contract.Redaction) (*put, error) {
 		return nil, contract.Errorf(contract.CodeInternal, "redactions: %v", err)
 	}
 	c := memContent(data)
-	return &put{change: putContent(redactionsLP, s.listBase(redactionsLP), c, s.clock.Now().UnixMilli()), content: c,
-		done: func(*contract.Entry) { s.st.RedactionsHash = sum }}, nil
+	return &put{change: putContent(lp, s.listBase(lp), c, s.clock.Now().UnixMilli()), content: c,
+		done: func(*contract.Entry) { s.st.RedactionsHash = sum; s.listSent(lp) }}, nil
 }
 
 // materializeConfig writes one stored config entry at dp; settings.json, claude.json and the plugin

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -179,5 +180,39 @@ func TestKeptNumberSyncsOnce(t *testing.T) {
 	}
 	if again, err := MergeSettings(stored, first, stored, contract.HistoryRetentionDays); err != nil || string(again) != string(first) {
 		t.Fatalf("again %s %v", again, err)
+	}
+}
+
+// Claude Code deletes a conversation after 30 days without a number, or with one that it refuses. An administrator's counts
+// before the user's, the last file of his folder before the others.
+func TestKeepsFor(t *testing.T) {
+	for name, tc := range map[string]struct {
+		user, managed, more string
+		days                float64
+	}{
+		"nothing":             {"", "", "", 30},
+		"no number":           {`{"model":"opus"}`, "", "", 30},
+		"the user's":          {`{"cleanupPeriodDays":90}`, "", "", 90},
+		"half a day":          {`{"cleanupPeriodDays":0.5}`, "", "", 30},
+		"zero":                {`{"cleanupPeriodDays":0}`, "", "", 30},
+		"a word":              {`{"cleanupPeriodDays":"90"}`, "", "", 30},
+		"a huge one":          {`{"cleanupPeriodDays":1e30}`, "", "", keepDays},
+		"broken":              {`{"cleanupPeriodDays":`, "", "", 30},
+		"the administrator's": {`{"cleanupPeriodDays":90}`, `{"cleanupPeriodDays":7}`, "", 7},
+		"his folder's":        {`{"cleanupPeriodDays":90}`, `{"cleanupPeriodDays":7}`, `{"cleanupPeriodDays":5}`, 5},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, _, managed := keepRig(t, contract.DeviceLaptop, tc.user)
+			if tc.managed != "" {
+				writeFile(t, managed, tc.managed)
+			}
+			if tc.more != "" {
+				writeFile(t, filepath.Join(filepath.Dir(managed), "managed-settings.d", "10-days.json"), tc.more)
+			}
+			got, err := e.a.KeepsFor(context.Background())
+			if want := time.Duration(tc.days * float64(24*time.Hour)); err != nil || got != want {
+				t.Errorf("KeepsFor = %v, %v; want %v", got, err, want)
+			}
+		})
 	}
 }

@@ -37,6 +37,7 @@ import { NowLine } from "./NowLine.tsx";
 import { PowerChange } from "./PowerChange.tsx";
 import { startServer, stopServer, usePower, type PowerControl } from "./power.ts";
 import { UnlockQuestion, useQuestions } from "./questions.ts";
+import { backWords, removedWords } from "./restore.ts";
 import { startErrorWords } from "./startErrors.ts";
 import { StopSheet } from "./StopSheet.tsx";
 import { useServerValues, ValuesRow } from "./ValuesRow.tsx";
@@ -95,8 +96,10 @@ function RenameForm({ d }: { d: Device }) {
   );
 }
 
-function RemoveQuestion({ d, machines, onRemoving, onClose }: { d: Device; machines: readonly Machine[]; onRemoving(): void; onClose(): void }) {
+function RemoveQuestion({ m, d, machines, sessions, onRemoving, onClose }: { m: Machine; d: Device; machines: readonly Machine[]; sessions: readonly SessionSummary[]; onRemoving(): void; onClose(): void }) {
   const server = d.kind === "machine";
+  // As it was asked: the hub says that the sessions have gone on before this goes.
+  const [goesOnElsewhere] = useState(() => (server ? null : removedWords(m, machines, sessions)));
   // They came in through this computer, and their own sign-ins go on without it (auth.md §3.1).
   const added = machines.filter((m) => m.device?.addedBy === d.deviceId);
   return (
@@ -115,6 +118,11 @@ function RemoveQuestion({ d, machines, onRemoving, onClose }: { d: Device; machi
       }}
     >
       <p>{server ? "It is signed out at once. Its files and the sign-ins of its agents stay on it. To use it again, add it again." : "It is signed out at once. Its files stay on it, and stop syncing until you set Lunafold up on it again."}</p>
+      {goesOnElsewhere ? (
+        <p data-slot="its-sessions">
+          <Sentence text={goesOnElsewhere} />
+        </p>
+      ) : null}
       {added.map((m) => (
         <p key={m.id}>
           <RemoteText text={m.name} />, the server that it added, stays connected.
@@ -218,7 +226,9 @@ function Head({ m, counted, work, now }: { m: Machine; counted: readonly Session
   const s = m.server;
   const setUp = m.state !== "not_set_up";
   // The card of a server that is off has its own lines.
+  const back = m.state === "online" ? backWords(m.device) : null;
   const more = says ? [] : [
+    back && back !== does.text ? `${back}.` : "",
     s?.lastError ? startErrorWords(s.lastError) : "",
     m.state === "online" && s?.startedAt ? `On ${sinceWords(s.startedAt, now)}.` : "",
     s?.alwaysOn && setUp && !m.power ? "It is always on: Lunafold does not start or stop it." : "",
@@ -364,7 +374,7 @@ function Whole({ m, status, onRemoving }: { m: Machine; status: DeploymentStatus
           <RenameForm d={d} />
         </Modal>
       ) : null}
-      {open === "remove" && d ? <RemoveQuestion d={d} machines={machines} onRemoving={onRemoving} onClose={close} /> : null}
+      {open === "remove" && d ? <RemoveQuestion m={m} d={d} machines={machines} sessions={all} onRemoving={onRemoving} onClose={close} /> : null}
     </>
   );
 }

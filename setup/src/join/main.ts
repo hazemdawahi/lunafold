@@ -17,7 +17,7 @@ export async function runJoin(argv: readonly string[], deps: MainDeps): Promise<
   try {
     ctx = await openRun(args.opts, deps);
     ctx.session.goOn = SAME_AGAIN;
-    await joinRun(ctx, args);
+    if (await joinRun(ctx, args)) await showWhatComes(ctx);
     await closeRun(ctx);
     return 0;
   } catch (e) {
@@ -25,4 +25,13 @@ export async function runJoin(argv: readonly string[], deps: MainDeps): Promise<
     else await stopRun(ctx, e, deps);
     return 1;
   }
+}
+
+/**
+ * Counts what comes in front of the person, until his work is here (state.md §13.8). All of it comes without this too, so
+ * how this ends says nothing about the join.
+ */
+async function showWhatComes({ io, paths }: Ctx): Promise<void> {
+  if (!io.prompt.interactive || process.stdout.isTTY !== true) return;
+  await io.exec.run(paths.bin, ["back", "--watch"], { inherit: true }).catch(() => undefined);
 }

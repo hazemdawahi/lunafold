@@ -7,11 +7,15 @@ commit or push first.
 
 - **Your files:** everything in your linked folder, untracked files and `.git` too. If that's more than
   [your hub holds](https://lunafold-snowy.vercel.app/docs/costs.md), your newest work goes first.
-- **Your conversations:** every session in Lunafold, with Claude's memory, plans and tasks. The values in your `.env`
-  files are taken out of them first, but not short or simple ones, such as `postgres`. Another secret that your agent
-  printed can sync too.
+- **Your conversations:** every session in your linked folder, however old, with Claude's memory, plans and tasks. The
+  values in your `.env` files are taken out first, but not short or simple ones, such as `postgres`.
+- **Keys in a conversation:** another secret that your agent printed can sync too. Only in sessions that were already
+  two weeks old when you set up Lunafold, everything that looks like a key is taken out.
 - **Your settings:** `CLAUDE.md` files, skills, plugins and the rest of your Claude Code setup, without secrets. A
   change on one computer reaches all your machines.
+
+Two computers changed different settings? Both changes stay. What one replaces on the other is kept there for 30 days, and
+`lunafold back --undo` puts it back.
 
 A computer keeps the whole folder. A server gets only the projects you use there. Changes you make offline sync when
 you're back online.
@@ -21,6 +25,7 @@ you're back online.
 - **Logins** to your agents, Cloudflare and SSH. You sign in once on each machine.
 - **Secret files,** such as `.env` and `*.pem`. A machine gets a project's `.env` values [only after your
   yes](https://lunafold-snowy.vercel.app/docs/environments.md).
+- **A skill or script with a key in it.** Take the key out, and it syncs. On a new computer, `lunafold back` names it.
 - **What `.gitignore` skips,** and what each machine makes itself, such as `node_modules/`. Data folders, such as
   `data/` and `checkpoints/`, still go where you work on their project.
 - **Other changes to your settings on a server.** Text such as `CLAUDE.md` files comes back to you. Commands you allowed

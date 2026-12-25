@@ -87,9 +87,11 @@ place or machine changes.
 - **Home laptop** of a session = the laptop the owner picked for it or used it on last (its last lease there, §6), else the
   one that registered it first; for sessions created on the web page with no pick of a laptop, the **primary laptop** (the
   laptop enrolled by setup, `device.primary = true`; exactly one). A revoked home laptop is replaced by the primary
-  laptop: so recovery, which gives the laptop a new device, keeps its sessions. A deployment has as many laptops as the
+  laptop: so recovery, which gives the laptop a new device, keeps its sessions. In a session whose laptop was removed, a
+  message that waits goes on at that one by itself. A reply that was cut waits there until a person asks for it, since
+  nobody asked for it on that computer (D-877). A deployment has as many laptops as the
   owner adds (auth.md §4.7). Another laptop takes a session only when he says so (`lease.request`, §6; `run-on`, §4.1),
-  and sends its own changes to Claude's setup (state.md §13.7).
+  and shares Claude's setup with the others (state.md §13.7).
 
 ## 3. Session states
 
@@ -237,7 +239,8 @@ conversation does not last for ever: a device without it answers `error session_
 lets it go on by itself. The project of the session's folder goes up after its conversation, and can take hours. So a
 device registers in between, with `behind: true`, and the router waits on, as long as that device is there. When it
 answers the request with another error, the session is `paused(state_unavailable)` until an owner retry. When the device
-that registered the session was removed, the next one that registers it takes its place. A registration never lowers the
+that registered the session was removed, the next one that registers it takes its place, but a machine never that of a
+laptop: it could write that laptop's conversations then (D-877). A registration never lowers the
 session's `stateSync` (`metadata` < `partial` < `full`): the machine registers its materialized copy as `metadata`,
 which must not undo the laptop's `full`; a registration after which nothing is missing ends the upload request.
 

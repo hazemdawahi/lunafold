@@ -15,15 +15,15 @@ import (
 // stream.md §8.7: a session's title is often the owner's first words. The sessions of this disk, the agent's own title and a
 // terminal's session leave without this device's secrets, and the parts that sent them keep what they had.
 func TestTitlesLeaveWithoutSecrets(t *testing.T) {
-	const value = "s3cret-value-1"
-	title := "Why does " + value + " answer 401?"
-	want := "Why does " + agentstate.SecretToken(value) + " answer 401?"
+	const value, other = "s3cret-value-1", "hT7pQ2xV9mKe4Rz1" // one of this device's own, one that only its name tells
+	title := "Why does " + value + " answer 401? DB_PASSWORD=" + other
+	want := "Why does " + agentstate.SecretToken(value) + " answer 401? DB_PASSWORD=" + agentstate.SecretToken(other)
 	reg := func(id string) contract.SessionRegistration {
 		return contract.SessionRegistration{SessionID: id, Agent: "claude", SpaceID: "spc_1", Kind: contract.RunnerACP, StateSync: contract.StateSyncMetadata, UpdatedAt: 1, Title: &title}
 	}
 	var hooks contract.RouterClient
 	n, p := newNode(t, func(c *Config) {
-		c.Secrets, c.Components.Tokenizer = []string{value}, realTokenizer
+		c.Secrets, c.Components.Tokenizer, c.Components.ReplaceKeys = []string{value}, realTokenizer, agentstate.ReplaceKeysText
 		c.Components.Hooks = func(d HookDeps) (HookHandler, error) { hooks = d.Router; return nil, nil }
 	})
 	p.agent.Regs = []contract.SessionRegistration{reg("on-the-disk")}
@@ -62,8 +62,8 @@ func TestTitlesLeaveWithoutSecrets(t *testing.T) {
 		t.Errorf("titles of %v", seen)
 	}
 	raw, err := json.Marshal(p.router.Received())
-	if err != nil || strings.Contains(string(raw), value) {
-		t.Errorf("the value left this device: %v %.300s", err, raw)
+	if err != nil || strings.Contains(string(raw), value) || strings.Contains(string(raw), other) {
+		t.Errorf("a value left this device: %v %.300s", err, raw)
 	}
 	if kept, _ := state.Snapshot.Title.Get(); kept != title || !strings.Contains(title, value) {
 		t.Errorf("the sender's own title became %q", kept)

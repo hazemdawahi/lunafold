@@ -65,17 +65,8 @@ func (n *Npm) Check(ctx context.Context, s Step) Step {
 	if why := refuse(s.Tool); why != "" {
 		return end(Cannot, why, 0)
 	}
-	scope := ""
-	if strings.HasPrefix(s.Name, "@") {
-		scope, _, _ = strings.Cut(s.Name, "/")
-	}
-	_, own := n.Scopes[scope]
-	if _, all := n.Scopes[""]; own || all {
-		what := "its tools"
-		if own && scope != "" {
-			what = scope
-		}
-		return end(Cannot, "this computer takes "+what+" from another registry", 0)
+	if whose := n.elsewhere(s.Name); whose != "" {
+		return end(Cannot, "this computer takes "+whose+" from another registry", aDay())
 	}
 	if kind, _, _ := n.blocked(); kind != "" {
 		return s
@@ -139,6 +130,7 @@ type manifest struct {
 	OS, CPU                     words
 	Tarball, Integrity          string // of a record
 	rawBin, rawDirs, rawScripts json.RawMessage
+	rawDeps, rawOptional        json.RawMessage
 }
 
 // UnmarshalJSON reads the keys as npm does: by their exact letters, and of two the last one. The fields of a struct would
@@ -157,6 +149,7 @@ func (m *manifest) UnmarshalJSON(data []byte) error {
 		}
 	}
 	m.rawBin, m.rawDirs, m.rawScripts = all["bin"], all["directories"], all["scripts"]
+	m.rawDeps, m.rawOptional = all["dependencies"], all["optionalDependencies"]
 	return err
 }
 

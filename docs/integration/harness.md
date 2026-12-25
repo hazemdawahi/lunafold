@@ -23,7 +23,7 @@ The harness builds `lunafold` (`go build -tags lunafold_wire ./cmd/lunafold`; no
 
 | Variable | Default | Effect |
 |---|---|---|
-| `LUNAFOLD_E2E_PORT_BASE` | 18900 | Ports base+0 to base+29: router 0, router inspector 1, provider 2, push service 3, the stand-in for AWS 4; the unit test provider 20, a spare router 21/22 |
+| `LUNAFOLD_E2E_PORT_BASE` | 18900 | Ports base+0 to base+29: router 0, router inspector 1, provider 2, push service 3, the stand-in for AWS 4, the stand-in for npm's registry 5, the slow line 6; the unit test provider 20, a spare router 21/22 |
 | `LUNAFOLD_E2E_STATE_DIR` | `e2e/.state` | Run directories and built binaries. Keep it short: the daemon socket path must fit in 103 bytes on macOS |
 | `LUNAFOLD_E2E_BIN_DIR` | — | Use prebuilt `lunafold` and `fake-acp-agent` instead of building them |
 | `LUNAFOLD_E2E_GO_TAGS` | `lunafold_wire` | Build tags for `lunafold` |
@@ -65,6 +65,10 @@ The package is Node and TypeScript in strict mode, tested with vitest 5.1.2. Dep
 | `src/instances.ts` | The laptop (`lunafold daemon`) and the runner (`lunafold runner`, started by the provider) |
 | `src/binaries.ts`, `src/use-stack.ts` | Builds and probes the binaries, also those of an earlier release from its tag, gates the scenarios, and runs one stack per test file |
 | `src/new-computer.ts`, `src/join-program.ts` | A computer that joins: setup's own `npx lunafold join` in a process of its own (see "A computer that joins") |
+| `src/old-laptop.ts`, `src/new-laptop.ts`, `src/coming-back.ts` | What somebody has on a laptop after months, how the next one gets it, and a checker that holds every word of `lunafold back` against the disk |
+| `src/npm-stand-in.ts` | An npm of its own for a computer, and npm's public registry on 127.0.0.1. The programs find it through npm's own settings `https-proxy` and `cafile`, so they need no switch for tests |
+| `src/disk-image.ts` | On a Mac, a small disk of its own for a computer. A test that fills a disk uses one under 100 MB. Every further computer also gets one when the Mac's own disk is nearly full (`roomFor`), since Lunafold keeps 15 % free and would take no session there. The first one gets it with `laptopRoom` |
+| `src/slow-line.ts` | A TCP proxy whose connections share one speed, for `stress/new-computer-speed.test.ts` |
 | `src/stack.ts` | One run: certificates, provider, router, owner setup, laptop and runner, teardown |
 | `src/scenario.ts`, `src/wait.ts` | Named steps that say what they depend on; file trees and hashes per side; transcript comparison; polling with the last seen value in timeout errors |
 
@@ -246,7 +250,20 @@ Each step runs through `step(name, dependsOn, fn)`. A failure names the step and
 | 6 | Removed on the phone, nothing reaches it and nothing comes from it; it joins again as a new device in the same folder, and what was deleted there meanwhile is deleted nowhere and comes back | D-723, D-725; state.md §9 |
 | 7 | With the first computer off, a third one with the same host name joins by the workspace's name. A wrong number lets nobody in. It becomes `MacBook-Air 2`, and its folder goes beside the one that is there | D-721 to D-725 |
 
-Claude's setup is not written to another computer (state.md §13.7), so the test does not look for it there.
+**A new laptop gets everything back** (`test/new-computer.test.ts`). The first laptop has six projects with branches, a stash, a worktree and uncommitted work, twelve conversations of 1 to 200 days and one from the phone, Claude's setup with a key, and npm tools. All of it was on the disk before Lunafold came.
+
+| # | Step | Depends on |
+|---|---|---|
+| 1 | A server writes a project's `.git/config` last. The hub gets every session, and no key or `.env` value is in its storage | D-877, D-878; state.md §10.4 |
+| 2 | The laptop is gone. A new one with the same paths joins with one yes. `lunafold back` runs from the first moment, and each count and state that it prints is compared with the disk | D-881; state.md §13.8 |
+| 3 | `git status`, branches, stash, remotes, log and worktrees say the same in each project; the server's change waits in the review | D-879 |
+| 4 | Every session is there with its old time, and the page shows them in the same order. Two that told a key are without it | D-877, D-878 |
+| 5 | The setup is there without its key, the npm tools too; the hub has the same versions as before, and only the new laptop's own lists are new | D-874, D-880, D-881 |
+| 6 | The phone's session and one from a terminal go on there. The lost laptop is removed, and its oldest session goes on too | D-450; files-api.md §12 |
+| 7 | Another story: the first laptop stays on while a second one joins, and none of its files is written. Then it is off for a week, both are used, and both end with everything | D-870 to D-876 |
+| 8 | On a Mac: a new laptop with a disk of 90 MB keeps 15 % free, and the view says what waits | state.md §13.3 |
+
+`chaos/new-computer.test.ts` does the same while the new laptop's daemon is killed twenty times, its line is cut for a minute and the hub starts again. `LUNAFOLD_E2E_MEASURE=1` with `stress/new-computer-speed.test.ts` measures it: 1 GB and 18 sessions at 50 Mbit/s, with the hub's requests and rows.
 
 ## Needs from components
 

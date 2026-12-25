@@ -414,7 +414,8 @@ jobs:
             e2e/package-lock.json
             router/package-lock.json
             router/web/package-lock.json
-      - run: make e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json web-build
+      # A computer that joins runs setup's own code.
+      - run: make e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json setup/node_modules/.package-lock.json web-build
       - run: cd e2e && npm run test:chaos -- ${{ matrix.tests }}
       # The same harness and run directories as the e2e job's.
       - name: Upload the failed runs' logs

@@ -2,7 +2,7 @@ import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { confirmStepUp, expect, idOf, leaveApp, openSignedIn, signInButton, signOut, unlock, type MockClient } from "./fixtures.ts";
 import { settled, tabKey } from "./kit-cases.ts";
-import { css, keyboardReachesAll, named, newLook, noSidewaysScroll, readable, sheetFromTheKeyboard, SHOTS_DIR, type Size } from "./look.ts";
+import { css, keyboardReachesAll, named, newLook, noSidewaysScroll, readable, sheetFromTheKeyboard, shot, SHOTS_DIR, type Size } from "./look.ts";
 import { SECOND_COMPUTER } from "./mock/home.ts";
 
 // Machines (src/ui/machines): the list of computers and servers, a machine's page, the hub with its numbers and the
@@ -410,8 +410,8 @@ export async function noticesAtTheirPlace(page: Page, mock: MockClient): Promise
   await page.goto(`/#/machines/${SERVER}`);
   const machine = page.locator('[data-slot="machine-page"]');
   const tools = machine.locator('[data-slot="machine-agents"] [data-slot="warning"]');
-  await expect(tools).toHaveCount(7);
-  await expect(machine.locator('[data-slot="warning"]')).toHaveCount(9 + 7);
+  await expect(tools).toHaveCount(9);
+  await expect(machine.locator('[data-slot="warning"]')).toHaveCount(9 + 9);
   await noCode();
   await noSidewaysScroll(page);
   await readable(page, machine, "a machine's notices");
@@ -436,7 +436,7 @@ export async function fieldsClearOfTheEdge(page: Page, mock: MockClient, browser
   await page.getByLabel("Keep file history").fill("31");
   const bar = page.locator('[data-slot="settings-actions"]');
   await expect(bar).toBeVisible();
-  for (const label of ["Storage limit", "Advanced", "Sessions that sync", "Wait for an answer", "Longest reply on a server", "Big deletes: files", "Big deletes: share", "File app lock", "Paths on a server"]) {
+  for (const label of ["Storage limit", "Advanced", "Wait for an answer", "Longest reply on a server", "Big deletes: files", "Big deletes: share", "File app lock", "Paths on a server"]) {
     await page.keyboard.press(tabKey(browserName));
     if (label === "Advanced") continue;
     const field = page.getByLabel(label, { exact: true });
@@ -546,7 +546,7 @@ export async function settingsUnits(page: Page, mock: MockClient): Promise<void>
   const history = page.getByLabel("Keep file history");
   await expect(history).toHaveValue("30");
   const units = page.locator('[data-slot="hub-page"] [data-slot="field-unit"]');
-  await expect(units).toHaveText(["days", "GB", "days", "minutes", "minutes", "files", "%", "seconds"]);
+  await expect(units).toHaveText(["days", "GB", "minutes", "minutes", "files", "%", "seconds"]);
   // For the eye only: a screen reader hears the unit with the hint.
   await expect(units.first()).toHaveAttribute("aria-hidden", "true");
   await expect(history).toHaveAccessibleDescription(/ In days\.$/);
@@ -897,6 +897,59 @@ export async function connectSheet(page: Page, mock: MockClient, browserName: st
   await sheet.getByRole("link", { name: "Open" }).click();
   await expect(sheet).toHaveCount(0);
   await expect(page.locator('[data-slot="machine-page"] h1')).toHaveText("Mac mini");
+}
+
+/**
+ * A computer that joined gets everything back (contracts/state.md §13.8): one calm line in its row and on its page, never
+ * cut and readable in both themes, then "Everything is here", then nothing. `pictures` is a word for the pictures' names.
+ */
+export async function comingBack(page: Page, mock: MockClient, pictures: string): Promise<void> {
+  await mock.home("quiet");
+  const count = (here: number, all: number) => ({ here, all, bytes: (all - here) * 1_000_000 });
+  const says = (restore: Record<string, unknown> | null) => mock.patchDevice("laptop", { restore });
+  await says({ state: "coming", projects: count(0, 6), sessions: count(0, 18) });
+  await openSignedIn(page, mock, "/#/machines");
+  const line = machineRow(page, "Studio MacBook").locator('[data-slot="row-line"]');
+  const whole = async (at: Locator) => {
+    expect(await at.evaluate((el) => [el, ...el.querySelectorAll("*")].filter((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).overflowX !== "visible").length)).toBe(0);
+    await noSidewaysScroll(page);
+  };
+  await expect(line).toHaveText("0 of 6 projects · 0 of 18 sessions");
+  await says({ state: "coming", projects: count(124, 300), sessions: count(812, 1840), leftMs: 7_500_000 });
+  await expect(line).toHaveText("124 of 300 projects · 812 of 1,840 sessions · about 2 h");
+  await whole(line);
+  await says({ state: "go_on", projects: count(4, 6), sessions: count(12, 18), leftMs: 540_000 });
+  await expect(line).toHaveText("4 of 6 projects · 12 of 18 sessions · about 9 min");
+  await whole(line);
+  await readable(page, list(page), "machines while one comes back");
+  if (SHOTS_DIR) await shot(page, `${pictures}-back-list`);
+
+  await page.goto(`/#/machines/${COMPUTER}`);
+  const now = page.locator('[data-slot="machine-now"]');
+  await expect(now).toHaveText("4 of 6 projects · 12 of 18 sessions · about 9 min");
+  await whole(page.locator('[data-slot="machine-card"]'));
+  await readable(page, page.locator('[data-slot="machine-card"]'), "a computer while it comes back");
+  if (SHOTS_DIR) await shot(page, `${pictures}-back-page`);
+  await says({ state: "everything", projects: count(6, 6), sessions: count(18, 18) });
+  await expect(page.locator('[data-slot="machine-card"]')).toContainText("Everything is here");
+  await says(null);
+  await expect(page.locator('[data-slot="machine-card"]')).not.toContainText("Everything is here");
+}
+
+/** The question before a lost computer is removed says which sessions go on from the one that is left, and where. */
+export async function lostComputer(page: Page, mock: MockClient, pictures: string): Promise<void> {
+  await mock.home("busy");
+  await openSignedIn(page, mock, `/#/machines/${COMPUTER}`);
+  await page.getByRole("button", { name: "Remove this computer", exact: true }).click();
+  const question = page.getByRole("alertdialog", { name: "Remove Studio MacBook?" });
+  await expect(question.locator('[data-slot="its-sessions"]')).toHaveText(/^Studio MacBook's (session goes|\d+ sessions go) on from MacBook Air\. What it had not sent stays on it\.$/);
+  await readable(page, question, "the question before a computer is removed");
+  await noSidewaysScroll(page);
+  if (SHOTS_DIR) await shot(page, `${pictures}-remove`);
+  await unlock(page, () => question.getByRole("button", { name: /^Remove with / }).click());
+  await expect(page).toHaveURL(/#\/machines$/);
+  await expect(machineRow(page, "MacBook Air")).toBeVisible();
+  await expect(machineRow(page, "Studio MacBook")).toHaveCount(0);
 }
 
 const connectOf = (page: Page) => page.getByRole("dialog", { name: "Connect a machine" });

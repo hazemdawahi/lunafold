@@ -82,6 +82,11 @@ export interface SessionRec {
   /** The cut reply, with its message, until a holder dealt with it (modes.md §5.2, D-603). */
   pendingContinuation: Continuation | null;
   /**
+   * The laptop that was its place was removed while a cut reply waited for it, and no message. It goes on at its new
+   * place when a person asks for it, and never by itself. Absent for any other session.
+   */
+  waitsForPerson?: true;
+  /**
    * modes.md §5.2 (D-606): how often in a row `deviceId` gave the session back without any `session.state`, and when it did
    * last. Absent in records written before it existed (none).
    */

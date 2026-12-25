@@ -96,7 +96,7 @@ const say = (words) => { box.querySelector('.docs-hits').innerHTML = `<p class="
 function load() {
 failed = false;
 if (!box.querySelector('.docs-hits a')) say('Loading ...');
-import('/docs/search.js?v=e12bce0747').then((search) => search.start(box)).catch(() => {
+import('/docs/search.js?v=7f01f824ce').then((search) => search.start(box)).catch(() => {
 failed = true;
 say('The search did not load. Check your connection, then type on.');
 });

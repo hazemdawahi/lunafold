@@ -5,6 +5,7 @@ import {
   backToTheRow,
   cleanupFailing,
   cleanupWarning,
+  comingBack,
   COMPUTER,
   connectSheet,
   fieldsClearOfTheEdge,
@@ -14,6 +15,7 @@ import {
   HUB,
   limitsSheet,
   lineAndListAgree,
+  lostComputer,
   MACHINE_PAGES,
   MACHINES_ON_THEIR_WAY,
   machinePage,
@@ -185,21 +187,22 @@ test("settings: range checks, a save of only the changed fields with one unlock,
   await openSignedIn(page, mock, "/#/machines");
   await machineRow(page, "Your hub").getByRole("link", { name: "Your hub" }).click();
   await openAdvanced(page);
-  const recent = page.getByLabel("Sessions that sync");
-  await expect(recent).toHaveValue("14");
+  await expect(page.getByLabel("Sessions that sync")).toHaveCount(0);
+  const share = page.getByLabel("Big deletes: share");
+  await expect(share).toHaveValue("30");
   // Nothing is changed, so there is nothing to save.
   await expect(save(page)).toHaveCount(0);
-  await recent.fill("0");
-  await expect(page.getByText("Allowed: 1–365 days.")).toBeVisible();
-  await expect(recent).toHaveAttribute("aria-invalid", "true");
+  await share.fill("0");
+  await expect(page.getByText("Allowed: 1–100%.")).toBeVisible();
+  await expect(share).toHaveAttribute("aria-invalid", "true");
   await expect(save(page)).toBeDisabled();
-  await recent.fill("30");
+  await share.fill("40");
   await page.getByLabel("Wait for an answer").fill("90");
   await expect(page.locator('[data-slot="settings-actions"]')).toContainText(`Asks for ${await unlockOf(page)}.`);
   await unlock(page, () => save(page).click());
   await expect(page.getByRole("status").filter({ hasText: "Settings saved." })).toBeVisible();
   const patches = await calls(mock, "PATCH", "/v1/settings");
-  expect(patches.map((r) => [r.csrf, r.body])).toEqual([["1", { sessionRecentDays: 30, awaitingInputMaxS: 5400 }]]);
+  expect(patches.map((r) => [r.csrf, r.body])).toEqual([["1", { massDeletePercent: 40, awaitingInputMaxS: 5400 }]]);
   await expect(save(page)).toHaveCount(0);
 
   await mock.fail({ method: "PATCH", path: "/v1/settings", status: 422, code: "invalid_request", details: { field: "turnMaxDurationS" } });
@@ -217,7 +220,7 @@ test("settings: range checks, a save of only the changed fields with one unlock,
 
   await page.reload();
   await openAdvanced(page);
-  await expect(page.getByLabel("Sessions that sync")).toHaveValue("30");
+  await expect(page.getByLabel("Big deletes: share")).toHaveValue("40");
   await expect(page.getByLabel("Wait for an answer")).toHaveValue("90");
   await expect(page.getByLabel("Longest reply on a server")).toHaveValue("240");
 });
@@ -246,6 +249,14 @@ test.describe(() => {
 
   test("phone: a sheet is as high while its content comes as it is in the end", async ({ page, mock }) => {
     await sheetsKeepTheirHeight(page, mock);
+  });
+
+  test("phone: a computer that joined says how much is back, in its row and on its page, then that everything is there", async ({ page, mock }) => {
+    await comingBack(page, mock, "phone");
+  });
+
+  test("phone: the question before a lost computer is removed says which sessions go on, and where", async ({ page, mock }) => {
+    await lostComputer(page, mock, "phone");
   });
 
   test("phone: a row opens its page, and the way back gives it the focus again", async ({ page, mock }) => {

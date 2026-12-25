@@ -1,0 +1,27 @@
+{
+  "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+  "kind": "laptop",
+  "name": "New MacBook",
+  "primary": false,
+  "createdAt": 1797431000000,
+  "lastSeenAt": 1797431405000,
+  "presence": "online",
+  "appVersion": "0.2.0",
+  "os": "darwin",
+  "arch": "arm64",
+  "agents": [],
+  "claudeCodeVersion": null,
+  "revokedAt": null,
+  "capabilities": ["acp", "tui_hooks", "owner_yes", "setup_sync", "one_that_this_router_does_not_know"],
+  "restore": {
+    "state": "go_on",
+    "projects": { "here": 3, "all": 8, "bytes": 912345678 },
+    "sessions": { "here": 5, "all": 18, "bytes": 1720000000 },
+    "setup": { "here": 8300, "all": 8300, "bytes": 0 },
+    "tools": { "here": 1, "all": 4, "bytes": 0 },
+    "restBytes": 5100000000,
+    "leftMs": 540000,
+    "last": { "sessionId": "8f14e45f-ceea-467f-9a36-dedd4bea2543", "here": true },
+    "cannot": true
+  }
+}

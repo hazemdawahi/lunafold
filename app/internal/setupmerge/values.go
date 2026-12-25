@@ -216,12 +216,20 @@ func (g *merger) set(path []string, disk, stored, mine, theirs *node) *node {
 	all := identify(disk, stored, mine, theirs)
 	d, s, m, t := all[0], all[1], all[2], all[3]
 	pick := func(id string) *node { return g.one(append(path, segment(id)), d.by[id], s.by[id], m.by[id], t.by[id]) }
+	// Two of one name that both sides added are no versions of each other: both stay.
+	two := func(id string) bool {
+		return !d.has(id) && m.has(id) && t.has(id) && !equal(m.by[id], t.by[id])
+	}
 	host, h, guest := theirs, t, m
 	if theirs == nil {
 		host, h, guest, mine = mine, m, members{}, nil
 	}
 	vals := make([]*node, len(host.items))
 	for i, id := range h.ids {
+		if two(id) {
+			vals[i] = host.items[i].val
+			continue
+		}
 		vals[i] = pick(id)
 		if vals[i] != nil && equal(vals[i], host.items[i].val) {
 			vals[i] = host.items[i].val // the second of two that are the same
@@ -230,29 +238,33 @@ func (g *merger) set(path []string, disk, stored, mine, theirs *node) *node {
 	var more []item
 	added := map[string]bool{}
 	for _, id := range guest.ids {
-		if h.has(id) || added[id] {
+		if h.has(id) && !two(id) || added[id] {
 			continue
 		}
 		added[id] = true
-		if v := pick(id); v != nil {
+		v := m.by[id]
+		if !h.has(id) {
+			v = pick(id)
+		}
+		if v != nil {
 			more = append(more, item{val: v})
 		}
 	}
 	return filled(build(host, vals, more), host, mine)
 }
 
-// missing are the places of the values of disk, the base, that form lacks because a program made the file again. nil: it
-// is the old file, since one of them is still in it, or a person took out the last few and left what held them.
-func missing(disk, form *node, routine func(path []string) bool) []string {
-	var lost []string
-	old, held := false, true
+// left says what form still has of the values of disk, the base: how many of all are as they were, but for those that
+// every new file gets, and the places of the ones that it lacks. held: all that these were in is still there.
+func left(disk, form *node, routine func(path []string) bool) (kept, all int, lost []string, held bool) {
+	held = true
 	value := func(path []string, was, is, in *node) {
+		all++
 		switch {
 		case is == nil:
 			lost = append(lost, pointer(path))
 			held = held && in != nil
 		case equal(was, is) && (routine == nil || !routine(path)):
-			old = true
+			kept++
 		}
 	}
 	var walk func(path []string, was, is, in *node)
@@ -272,7 +284,14 @@ func missing(disk, form *node, routine func(path []string) bool) []string {
 		}
 	}
 	walk(nil, disk, form, nil)
-	if old || held && len(lost) <= contract.SetupLastValuesMax {
+	return kept, all, lost, held
+}
+
+// missing are the places of the values of disk, the base, that form lacks because a program made the file again. nil: it
+// is the old file, since one of them is still in it, or a person took out the last few and left what held them.
+func missing(disk, form *node, routine func(path []string) bool) []string {
+	kept, _, lost, held := left(disk, form, routine)
+	if kept > 0 || held && len(lost) <= contract.SetupLastValuesMax {
 		return nil
 	}
 	return lost
@@ -280,7 +299,8 @@ func missing(disk, form *node, routine func(path []string) bool) []string {
 
 // keeper knows what stays on this computer.
 type keeper struct {
-	own func(path []string, v any) bool
+	own, secret func(path []string, v any) bool
+	keeps       func(path []string, file, merged any) bool
 }
 
 func (k *keeper) stays(path []string, n *node) bool { return k.own != nil && k.own(path, n.any()) }
@@ -293,7 +313,7 @@ func (k *keeper) sharedForm(path []string, n, disk *node) *node {
 		for i, it := range n.items {
 			below := append(path, it.name)
 			if k.stays(below, it.val) {
-				vals[i] = disk.get(it.name)
+				vals[i] = k.open(below, disk.get(it.name))
 			} else {
 				vals[i] = k.sharedForm(below, it.val, disk.get(it.name))
 			}
@@ -310,14 +330,26 @@ func (k *keeper) sharedForm(path []string, n, disk *node) *node {
 		}
 		if disk = asSet(disk); disk != nil && len(hidden) > 0 {
 			for _, it := range disk.items {
-				if hidden[disk.rule.nameOf(it.val)] {
-					more = append(more, item{val: it.val})
+				if v := k.open(append(path, "*"), it.val); v != nil && hidden[disk.rule.nameOf(it.val)] {
+					more = append(more, item{val: v})
 				}
 			}
 		}
 		return build(n, vals, more)
 	}
 	return n
+}
+
+// open is n, a value of the base, without what counts as a secret by now.
+func (k *keeper) open(path []string, n *node) *node {
+	s := keeper{own: k.secret}
+	switch {
+	case n == nil, k.secret == nil:
+		return n
+	case len(path) > 0 && s.stays(path, n):
+		return nil
+	}
+	return s.sharedForm(path, n, nil)
 }
 
 // hidden are the names in a set that only an element that stays here has.
@@ -363,8 +395,16 @@ func (k *keeper) writeObject(path []string, file, merged *node) *node {
 	})
 }
 
+func plain(n *node) any {
+	if n == nil {
+		return nil
+	}
+	return n.any()
+}
+
 func (k *keeper) write(path []string, file, merged *node) *node {
-	if file != nil && k.stays(path, file) || merged != nil && k.stays(path, merged) {
+	if file != nil && k.stays(path, file) || merged != nil && k.stays(path, merged) ||
+		k.keeps != nil && k.keeps(path, plain(file), plain(merged)) {
 		return file
 	}
 	switch {

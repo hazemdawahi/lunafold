@@ -198,6 +198,11 @@ export const DEFAULTS = {
   sessionRecentDays: 14,
   keepSessionsDays: 3650,
   sessionLazyWarnBytes: 524288000,
+  sessionBackfillDayBytes: 4294967296,
+  sessionBackfillIdleMs: 5000,
+  sessionStepBytes: 67108864,
+  sessionStepRetryMaxMs: 300000,
+  sessionStepSkipMs: 3600000,
   uploadHoldRetryMs: 600000,
   uploadHoldSpreadMs: 60000,
   configFileMaxBytes: 16777216,
@@ -208,6 +213,20 @@ export const DEFAULTS = {
   setupTextMergeMaxBytes: 1048576,
   setupTextMergeMaxLines: 20000,
   setupLastValuesMax: 2,
+  setupHeldMs: 86400000,
+  setupDevicesMs: 3600000,
+  setupAskAgainMs: 60000,
+  setupMergeRetriesMax: 3,
+  setupOldCopyMs: 60000,
+  setupConflictShownMs: 86400000,
+  setupWritesTogether: 128,
+  restoreAskMs: 30000,
+  restoreAskWaitMs: 2000,
+  restoreSpeedMs: 30000,
+  restoreScreenMs: 1000,
+  daemonStartingMs: 5000,
+  daemonGoneMs: 30000,
+  restoredShownMs: 86400000,
   maxFileBytes: 5368709120,
   chunkMaxBytes: 4194304,
   singleChunkMaxBytes: 1048576,
@@ -917,6 +936,8 @@ export const WARNING_CODES = [
   "start_key_failed",
   "projects_too_many",
   "values_not_written",
+  "setup_held",
+  "setup_conflict",
 ] as const;
 export type WarningCode = (typeof WARNING_CODES)[number];
 
@@ -1447,7 +1468,7 @@ export interface Redactions {
   items: Redaction[];
 }
 /** Why a path of the config-class trees is not synced (state.md §13.5). */
-export type SkipReason = "cache_dir" | "git_dir" | "mac_binary" | "too_large";
+export type SkipReason = "cache_dir" | "git_dir" | "mac_binary" | "too_large" | "has_key";
 export interface SkippedItem {
   /** Logical path: the folder for `cache_dir` and for a `.git` folder. */
   path: RelPath;
@@ -1642,6 +1663,8 @@ export type AgentSignInLine =
 export interface NpmPackage {
   name: string;
   version: Semver;
+  /** Whether it came from npm's public registry (agents.md §5.1); absent: not known. */
+  source?: "public" | "other";
 }
 export interface ToolingManifest {
   generatedAt: TimestampMs;
@@ -1896,6 +1919,8 @@ export interface LaptopConfig {
   logLevel?: LogLevel;
   hooks?: HooksConfig;
   overrides?: Overrides;
+  /** False: this laptop installs no npm tool of the owner's other laptops (agents.md §5.1); default true. */
+  npmTools?: boolean;
   /**
    * Agent modes remotely started or switched sessions may use here (config.md §1); default DEFAULT_REMOTE_SESSION_MODES.
    * DEFAULT_SESSION_MODE is always taken, and a mode of NEVER_REMOTE_SESSION_MODES never (D-342), but for OWNER_YES_MODES
@@ -2195,9 +2220,19 @@ export type TurnEndReason =
 /**
  * `agent_mode`: the device applies `session.set_mode` (D-143); the router asks no other device. `owner_yes`: it checks the
  * owner's yes itself (auth.md §4.5); the router gives a mode of OWNER_YES_MODES to no other device (D-379). `power`: it
- * knows the messages of a stop and a start (power.md §10); the router sends them to no other device.
+ * knows the messages of a stop and a start (power.md §10); the router sends them to no other device. `setup_sync`: a
+ * computer merges the setup of the others, and any device reads the lists of each computer (state.md §13.7, D-875).
  */
-export type Capability = "acp" | "tui_hooks" | "wrapper" | "prompt_injection" | "sleep_events" | "agent_mode" | "owner_yes" | "power";
+export type Capability =
+  | "acp"
+  | "tui_hooks"
+  | "wrapper"
+  | "prompt_injection"
+  | "sleep_events"
+  | "agent_mode"
+  | "owner_yes"
+  | "power"
+  | "setup_sync";
 /** `hello.setup` of a machine: `running` until the runner's start-up set-up has ended (machine.md §1.5, D-133). */
 export type SetupState = "running" | "done";
 /** `sessions`, `status` or `files:<namespace>`. */
@@ -2474,6 +2509,32 @@ export interface DeviceRuntimeStatus {
   power?: PowerReport;
   /** Of a laptop: the servers that it has adopted, all of them. */
   powers?: PowerAdopted[];
+  /** Of a computer that joined, until everything was back once (state.md §13.8). */
+  restore?: RestoreReport;
+}
+/** How many are here, of how many, and the bytes still to come. */
+export interface RestoreCount {
+  here: number;
+  all: number;
+  bytes: Bytes;
+}
+export type RestoreState = "coming" | "go_on" | "work_here" | "everything";
+/** What is back on a computer that joined (stream.md §7.6); without counts until the router's lists were read. */
+export interface RestoreReport {
+  state: RestoreState;
+  projects?: RestoreCount;
+  /** Without those that run on another machine. */
+  sessions?: RestoreCount;
+  setup?: RestoreCount;
+  tools?: RestoreCount;
+  /** Subagent files still to come. */
+  restBytes?: Bytes;
+  /** Until everything is back; absent without a steady speed. */
+  leftMs?: number;
+  /** The session to go on with: the newest one that can come. `here`: what it needs to go on is here. */
+  last?: { sessionId: SessionId; here?: true };
+  /** Something stays away: `lunafold back` names it on that computer. */
+  cannot?: true;
 }
 export interface PathProfile {
   home: AbsPath;
@@ -3413,6 +3474,10 @@ export interface Device {
   addedBy?: DeviceId;
   /** How this server came in; absent for any other device. */
   addedVia?: AddVia;
+  /** Of its last hello, also one that the router does not know; absent from a router that does not tell (D-875). */
+  capabilities?: string[];
+  /** Of its last device.status (stream.md §7.6). */
+  restore?: RestoreReport;
 }
 export interface DevicesResponse {
   devices: Device[];

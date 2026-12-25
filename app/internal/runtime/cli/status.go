@@ -33,6 +33,14 @@ func runStatus(ctx context.Context, e *Env, args []string) error {
 			return e.printJSON(st)
 		}
 		printStatus(e, st)
+		if b, err := e.askBack(ctx); err == nil { // an older daemon does not know
+			if b.Facts != nil && b.Restore != nil && b.Restore.State != contract.RestoreEverything {
+				e.printBack(*b.Facts)
+			}
+			if b.Tools != "" {
+				e.printf("%s\n", b.Tools)
+			}
+		}
 		return nil
 	}
 	if _, watch := f["watch"]; watch {

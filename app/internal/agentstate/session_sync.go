@@ -21,6 +21,9 @@ func (s *Sync) syncLocalSession(ctx context.Context, ls contract.LocalSession, s
 	sid := ls.SessionID
 	r := s.session(sid)
 	r.Cwd = ls.CwdAbs
+	if err := s.noteOld(sid, ls.UpdatedAt, ls.CreatedAt); err != nil {
+		return err
+	}
 	epoch, writer := s.writerEpoch(sid)
 	if !writer && s.suspended(sid) {
 		// modes.md §5.5 (CR-21): the local lines wait for welcome.leases or an ok renew. Confirmed,
@@ -37,8 +40,11 @@ func (s *Sync) syncLocalSession(ctx context.Context, ls contract.LocalSession, s
 		return s.branchLocalChanges(ctx, sid, ls.TranscriptPath)
 	}
 	recent := s.clock.Now().Sub(time.UnixMilli(ls.UpdatedAt)) <= contract.SessionRecentDays*24*time.Hour
-	if !recent && r.StateSync == contract.StateSyncMetadata {
-		return nil // older sessions upload on demand (session.upload_request)
+	if _, held := s.leases.Held(sid); !recent && (r.StateSync == contract.StateSyncMetadata || r.Filtered && !held) {
+		if info, err := s.devLstat(ls.TranscriptPath); err == nil && info.Size() != r.Transcript.LocalSize && r.Transcript.LocalPath != "" && s.localAhead(sid) {
+			r.StateSync = contract.StateSyncMetadata // its last words, from before a long sleep
+		}
+		return nil // older sessions go up in the background, or on demand (session.upload_request)
 	}
 	scope := ""
 	if scanFiles && s.held() == nil {
@@ -104,6 +110,7 @@ func (s *Sync) uploadSession(ctx context.Context, sid string, epoch int64, scope
 	flush bool) (aside bool, err error) {
 	defer func() {
 		switch r := s.session(sid); {
+		case isOlder(ctx): // nobody waits for it
 		case aside: // the session is what is stored, and this copy is none of it
 			r.Behind = false
 		case err != nil:
@@ -188,11 +195,13 @@ func (s *Sync) sendSession(ctx context.Context, sid string, epoch int64, scope s
 			branchable[f.LogicalPath] = p.content
 		}
 	}
-	if lazyTotal > contract.SessionLazyWarnBytes {
+	if lazyTotal > contract.SessionLazyWarnBytes && !isOlder(ctx) {
 		s.warn(contract.Warning{Code: contract.WarnSessionLarge, Message: "A session's state is large.",
 			Details: map[string]any{"sessionId": sid, "bytes": lazyTotal}})
 	}
-	s.setPending(int64(len(puts)), s.pendingDn)
+	if !isOlder(ctx) {
+		s.setPending(int64(len(puts)), s.pendingDn)
+	}
 	auto := true
 	err = s.commit(ctx, puts, map[string]int64{sid: epoch}, &contract.CommitOptions{AutoParents: &auto}, "")
 	if isStale(err) && s.hasAgain(sid, epoch, err) {
@@ -224,7 +233,9 @@ func (s *Sync) sendSession(ctx context.Context, sid string, epoch int64, scope s
 	if err != nil {
 		return false, err
 	}
-	s.setPending(0, s.pendingDn)
+	if !isOlder(ctx) {
+		s.setPending(0, s.pendingDn)
+	}
 	if epoch == 0 {
 		// Only the device whose registration created the session writes before its first lease
 		// (modes.md §5.3 rule c): its copy is the basis under that lease too (awaitsPreparation).
@@ -297,6 +308,10 @@ func (s *Sync) filePut(f contract.StateFile, base *contract.Base) (*put, int64, 
 		if err != nil {
 			return nil, 0, err
 		}
+		if s.filtered(f.LogicalPath) && s.hasKeyText([]byte(f.LogicalPath+"\n"+target)) {
+			record("")(nil)
+			return nil, 0, nil
+		}
 		target = s.tok.TokenizeString(target)
 		ch := contract.PutSymlink(f.LogicalPath, base, target, info.ModTime().UnixMilli())
 		if e, ok := s.remote[f.LogicalPath]; ok && e.ContentID == ch.ContentID {
@@ -309,18 +324,14 @@ func (s *Sync) filePut(f contract.StateFile, base *contract.Base) (*put, int64, 
 		return nil, 0, nil
 	}
 	var c *content
-	if f.Tokenize || secretsOnly(f.LogicalPath) {
-		data, err := s.devReadFile(f.DevicePath)
-		if err != nil {
-			return nil, 0, err
-		}
-		logical, err := s.tok.TokenizeFile(f.LogicalPath, data)
-		if err != nil {
-			return nil, 0, err
-		}
-		c = memContent(logical)
-	} else if c, err = fileContent(func() (*os.File, error) { return s.devOpen(f.DevicePath) }); err != nil {
+	if m, ok := s.made[f.LogicalPath]; ok && m.size == info.Size() && m.mtime == mt {
+		c = m.content
+	} else if c, err = s.contentOf(context.Background(), f, info, s.filtered(f.LogicalPath)); err != nil {
 		return nil, 0, err
+	}
+	if c == nil { // it stays here, and is not read again until it changes
+		record("")(nil)
+		return nil, 0, nil
 	}
 	cid := c.contentID()
 	if e, ok := s.remote[f.LogicalPath]; ok && e.ContentID == cid {
@@ -342,12 +353,15 @@ func (s *Sync) branchLocalChanges(ctx context.Context, sid, transcript string) e
 		return nil
 	}
 	r := s.session(sid)
+	e, stored := s.remote[transcriptLP(sid)]
+	if !stored {
+		return nil // a new local session waits for its registration or lease
+	}
 	if _, err := s.updateMirror(sid, transcript); err != nil {
 		return err
 	}
-	e, stored := s.remote[transcriptLP(sid)]
-	if !stored || r.Branched == contract.ContentID(r.Transcript.Chunks) {
-		return nil // nothing stored yet: a new local session waits for its registration or lease
+	if r.Branched == contract.ContentID(r.Transcript.Chunks) {
+		return nil
 	}
 	l, err := s.compare(ctx, sid, e)
 	if err != nil {

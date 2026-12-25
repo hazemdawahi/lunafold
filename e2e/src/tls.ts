@@ -14,7 +14,10 @@ export interface Certificates {
   certPath: string;
 }
 
-/** Creates `dir` with a CA (valid 2 days) and a server certificate for localhost, 127.0.0.1 and ::1. */
+/** npm's public registry, whose stand-in on this machine shows this name (npm-stand-in.ts). */
+export const NPM_REGISTRY = "registry.npmjs.org";
+
+/** Creates `dir` with a CA (valid 2 days) and a server certificate for localhost, 127.0.0.1, ::1 and that stand-in. */
 export function makeCertificates(dir: string): Certificates {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const caKey = join(dir, "ca.key");
@@ -46,7 +49,7 @@ export function makeCertificates(dir: string): Certificates {
       "basicConstraints = critical, CA:FALSE",
       "keyUsage = critical, digitalSignature, keyEncipherment",
       "extendedKeyUsage = serverAuth",
-      "subjectAltName = DNS:localhost, IP:127.0.0.1, IP:::1",
+      `subjectAltName = DNS:localhost, IP:127.0.0.1, IP:::1, DNS:${NPM_REGISTRY}`,
       "subjectKeyIdentifier = hash",
       "authorityKeyIdentifier = keyid",
       "",

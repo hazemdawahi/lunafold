@@ -173,8 +173,10 @@ export class Devices {
       agents: d.agents,
       claudeCodeVersion: d.claudeCodeVersion as Device["claudeCodeVersion"],
       revokedAt: d.revokedAt,
+      capabilities: d.capabilities,
       ...showReport(d.report),
     };
+    if (d.revokedAt === null && d.report?.restore !== undefined) view.restore = d.report.restore;
     if (d.sealKey !== undefined) view.sealKey = d.sealKey;
     if (d.addedBy !== undefined) view.addedBy = d.addedBy as Device["deviceId"];
     if (d.addedVia !== undefined) view.addedVia = d.addedVia;

@@ -59,8 +59,33 @@ func openErr(sid string, pids []int) error {
 // errAhead refuses to replace a transcript that has lines nobody looked at yet: the next look takes them.
 var errAhead = contract.NewError(contract.CodeInvalidState, "agent state: the transcript here has new lines")
 
-// materializeSession writes the stored state of sid here.
+// lazyPath reports whether the session file lp is of the lazy set (state.md §13.2): a session goes on without it.
+func lazyPath(lp string) bool {
+	parts := strings.SplitN(lp, "/", 5)
+	if len(parts) < 4 || parts[0] != "sessions" {
+		return false
+	}
+	switch parts[2] {
+	case "uploads", "scratchpad":
+		return true
+	case "dir":
+		return parts[3] == "subagents" || parts[3] == "workflows"
+	}
+	return false
+}
+
+// materializeSession writes the stored state of sid here. On a computer the lazy set comes later (older.go).
 func (s *Sync) materializeSession(ctx context.Context, sid string) error {
+	if err := s.placeTranscript(ctx, sid); err != nil {
+		return err
+	}
+	return s.placeFiles(ctx, s.session(sid).Cwd, s.filesOf(sid, func(lp string) bool {
+		return s.deps.Role != contract.DeviceLaptop || !lazyPath(lp)
+	}))
+}
+
+// placeTranscript writes the stored conversation of sid here.
+func (s *Sync) placeTranscript(ctx context.Context, sid string) error {
 	if open, pids := s.openLocally(sid); open {
 		return openErr(sid, pids)
 	}
@@ -85,7 +110,7 @@ func (s *Sync) materializeSession(ctx context.Context, sid string) error {
 			logical = lines
 		}
 	}
-	device, err := s.tok.DetokenizeFile(lp, logical)
+	device, err := s.deviceText(sid, logical)
 	if err != nil {
 		return err
 	}
@@ -115,7 +140,7 @@ func (s *Sync) materializeSession(ctx context.Context, sid string) error {
 	if err := s.displaceCopies(sid, target); err != nil {
 		return err
 	}
-	if err := s.writeTranscript(sid, target, device); err != nil {
+	if err := s.writeTranscript(sid, target, device, s.transcriptTime(ctx, te)); err != nil {
 		return materializeErr(target, err)
 	}
 	if err := s.setMirror(sid, logical); err != nil {
@@ -126,19 +151,90 @@ func (s *Sync) materializeSession(ctx context.Context, sid string) error {
 	t.RemoteVersion, t.RemoteCID, r.whole = te.Version, te.ContentID, te.ContentID
 	r.Branched = contract.ContentID(t.Chunks)
 	r.Cwd = cwd
-	prefix := "sessions/" + sid + "/"
+	return nil
+}
+
+// deviceText is the stored conversation logical as it stands on this device. Where the own copy has what was taken out of
+// it before it went up, that copy stays as it is and gets what came since. The thinking in that was signed for the text
+// with the placeholders, so it goes.
+func (s *Sync) deviceText(sid string, logical []byte) ([]byte, error) {
+	lp, r := transcriptLP(sid), s.session(sid)
+	if r.Filtered && r.Transcript.LocalPath != "" {
+		sent, err := os.ReadFile(s.mirrorPath(sid))
+		own, oerr := s.devReadFile(r.Transcript.LocalPath)
+		if size := r.Transcript.LocalSize; err == nil && oerr == nil && len(sent) > 0 && bytes.HasPrefix(logical, sent) &&
+			int64(len(own)) >= size && bytesTailHash(own[:size]) == r.Transcript.LocalTailHash {
+			more, err := s.tok.DetokenizeFile(lp, logical[len(sent):])
+			if err != nil {
+				return nil, err
+			}
+			out := own[:size:size]
+			for line := range bytes.Lines(more) {
+				if r.Cut {
+					line = withoutThinking(line)
+				}
+				out = append(out, line...)
+			}
+			return out, nil
+		}
+	}
+	return s.tok.DetokenizeFile(lp, logical)
+}
+
+// transcriptTime is the time that the conversation e gets here (ms), its last activity; 0: now, since this device's agent
+// would delete it by that one (state.md §13.3).
+func (s *Sync) transcriptTime(ctx context.Context, e contract.Entry) int64 {
+	if s.swept(ctx, e.MtimeMs) {
+		return 0
+	}
+	return e.MtimeMs
+}
+
+// swept reports whether this device's agent deletes a conversation whose last activity was at ms.
+func (s *Sync) swept(ctx context.Context, ms int64) bool {
+	keeps := s.keepsFor(ctx)
+	return keeps > 0 && s.clock.Now().Sub(time.UnixMilli(ms)) >= keeps
+}
+
+// keepsFor is the age at which this device's agent deletes a conversation; 0: never. While nobody can tell, it is that up
+// to which every device takes one.
+func (s *Sync) keepsFor(ctx context.Context) time.Duration {
+	sw, ok := s.adapter.(contract.SessionSweeper)
+	if !ok {
+		return 0
+	}
+	keeps, err := sw.KeepsFor(ctx)
+	if err != nil {
+		return contract.SessionRecentDays * 24 * time.Hour
+	}
+	return keeps
+}
+
+// filesOf are the stored files of sid without its transcript, those that want wants.
+func (s *Sync) filesOf(sid string, want func(lp string) bool) []contract.Entry {
+	prefix, lp := "sessions/"+sid+"/", transcriptLP(sid)
+	var files []contract.Entry
+	for _, p := range sortedRemote(s.remote, func(p string) bool { return strings.HasPrefix(p, prefix) && p != lp && want(p) }) {
+		if e := s.remote[p]; e.Kind == contract.EntryFile || e.Kind == contract.EntrySymlink {
+			files = append(files, e)
+		}
+	}
+	return files
+}
+
+// placeFiles writes list, files of a session whose folder is cwd.
+func (s *Sync) placeFiles(ctx context.Context, cwd string, list []contract.Entry) error {
+	placer, ok := s.adapter.(Placer)
+	if !ok {
+		return contract.NewError(contract.CodeNotSupported, "agent state: the adapter cannot place files")
+	}
 	var files []contract.Entry
 	var dps []string
-	for _, p := range sortedRemote(s.remote, func(p string) bool { return strings.HasPrefix(p, prefix) && p != lp }) {
-		e := s.remote[p]
-		if e.Kind != contract.EntryFile && e.Kind != contract.EntrySymlink {
-			continue
+	for _, e := range list {
+		sid, rest, _ := strings.Cut(strings.TrimPrefix(e.Path, "sessions/"), "/")
+		if dp, ok := placer.SessionDevicePath(sid, cwd, rest); ok {
+			files, dps = append(files, e), append(dps, dp)
 		}
-		dp, ok := placer.SessionDevicePath(sid, cwd, strings.TrimPrefix(p, prefix))
-		if !ok {
-			continue
-		}
-		files, dps = append(files, e), append(dps, dp)
 	}
 	// the small files (tool results, file history) come in groups (state.md §13.6)
 	current := make([]bool, len(files))
@@ -156,7 +252,7 @@ func (s *Sync) materializeSession(ctx context.Context, sid string) error {
 // writeTranscript appends only the new lines when the local file is the previously materialized
 // content (state.md §15.4), else replaces it through a temp file and a rename. The file appended
 // to is opened without following symlinks and has no other hard links (§5.4).
-func (s *Sync) writeTranscript(sid, target string, device []byte) error {
+func (s *Sync) writeTranscript(sid, target string, device []byte, mtimeMs int64) error {
 	t := s.session(sid).Transcript
 	if t.LocalPath == target && t.LocalSize > 0 && int64(len(device)) > t.LocalSize {
 		if f, err := s.devOpenRW(target); err == nil {
@@ -166,6 +262,9 @@ func (s *Sync) writeTranscript(sid, target string, device []byte) error {
 				bytesTailHash(device[:t.LocalSize]) == t.LocalTailHash
 			if same {
 				_, err = f.WriteAt(device[t.LocalSize:], t.LocalSize)
+				if err == nil && mtimeMs > 0 {
+					err = lfsync.SetMtime(f, time.UnixMilli(mtimeMs))
+				}
 				if err == nil {
 					err = f.Sync()
 				}
@@ -180,7 +279,7 @@ func (s *Sync) writeTranscript(sid, target string, device []byte) error {
 	if cur, err := s.devReadFile(target); err == nil && bytes.Equal(cur, device) {
 		return nil
 	}
-	return s.devWrite(target, device, false)
+	return s.devWriteAt(target, device, false, mtimeMs)
 }
 
 // displaceCopies moves every other <sid>.jsonl to <StateDir>/displaced/ (exactly one copy stays).
@@ -212,7 +311,7 @@ func (s *Sync) displaceCopies(sid, keep string) error {
 // fileCurrent: the local copy at dp is the recorded materialization of e, untouched since.
 func (s *Sync) fileCurrent(e contract.Entry, dp string) bool {
 	rec := s.st.Files[e.Path]
-	if rec == nil || rec.ContentID != e.ContentID || rec.DevicePath != dp {
+	if rec == nil || rec.ContentID != e.ContentID || rec.DevicePath != dp || rec.Exec != e.Exec && inConfigTree(e.Path) {
 		return false
 	}
 	info, err := s.devLstat(dp)
@@ -231,7 +330,14 @@ func (s *Sync) materializeFile(ctx context.Context, e contract.Entry, dp string)
 		return err
 	}
 	if e.Kind == contract.EntrySymlink {
-		if err := s.devSymlink(dp, s.tok.DetokenizeString(string(data))); err != nil {
+		target := s.tok.DetokenizeString(string(data))
+		if s.deps.Role == contract.DeviceLaptop && strings.HasPrefix(e.Path, "sessions/") && !staysInside(e.Path, dp, target) {
+			// A server can write a session: through a link the agent here would write to any file of the owner.
+			s.logf().Warn("a link of a session leads out of its folder and is left out", "path", e.Path)
+			s.st.Files[e.Path] = &fileRec{DevicePath: dp, Version: e.Version, ContentID: e.ContentID}
+			return nil
+		}
+		if err := s.devSymlink(dp, target); err != nil {
 			return materializeErr(dp, err)
 		}
 	} else {
@@ -245,7 +351,11 @@ func (s *Sync) materializeFile(ctx context.Context, e contract.Entry, dp string)
 			s.st.Files[e.Path] = &fileRec{DevicePath: dp, Version: e.Version, ContentID: e.ContentID, LocalSize: int64(len(data))}
 			return nil
 		}
-		if err != nil || !bytes.Equal(cur, data) {
+		chmod := false
+		if info, lerr := s.devLstat(dp); lerr == nil && inConfigTree(e.Path) {
+			chmod = mayRun(info, e.Exec) != e.Exec
+		}
+		if err != nil || chmod || !bytes.Equal(cur, data) {
 			if err := s.devWrite(dp, data, e.Exec); err != nil {
 				return materializeErr(dp, err)
 			}
@@ -256,8 +366,24 @@ func (s *Sync) materializeFile(ctx context.Context, e contract.Entry, dp string)
 		return materializeErr(dp, err)
 	}
 	s.st.Files[e.Path] = &fileRec{DevicePath: dp, Version: e.Version, ContentID: e.ContentID, LocalSize: info.Size(),
-		LocalMtime: info.ModTime().UnixNano(), LocalCtime: lfsync.Ctime(info)}
+		LocalMtime: info.ModTime().UnixNano(), LocalCtime: lfsync.Ctime(info), Exec: e.Exec}
 	return nil
+}
+
+// staysInside reports whether a link to target at dp, the file lp of a session, leads to something in the folder of the
+// session that lp is in (its tool results, its earlier versions of files).
+func staysInside(lp, dp, target string) bool {
+	_, rest, _ := strings.Cut(strings.TrimPrefix(lp, "sessions/"), "/")
+	_, rel, _ := strings.Cut(rest, "/")
+	root, ok := strings.CutSuffix(dp, filepath.FromSlash(rel))
+	if !ok || target != filepath.Clean(target) { // a ".." behind a name can go up from where a link leads
+		return false
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(dp), target)
+	}
+	in, err := filepath.Rel(root, target)
+	return err == nil && filepath.IsLocal(in)
 }
 
 // materializeErr is nil for a refused device path (skipped with warning unsafe_path).
@@ -268,7 +394,7 @@ func materializeErr(dp string, err error) error {
 	return contract.Errorf(contract.CodeInternal, "materialize %s: %v", dp, err)
 }
 
-// sessionNeedsMaterialize: a stored file of sid differs from what this device last synced.
+// sessionNeedsMaterialize: a stored file of sid that this device takes with it differs from what this device last synced.
 func (s *Sync) sessionNeedsMaterialize(sid string) bool {
 	r := s.st.Sessions[sid]
 	prefix := "sessions/" + sid + "/"
@@ -282,7 +408,7 @@ func (s *Sync) sessionNeedsMaterialize(sid string) bool {
 			}
 			continue
 		}
-		if rec := s.st.Files[p]; rec == nil || rec.ContentID != e.ContentID {
+		if rec := s.st.Files[p]; (rec == nil || rec.ContentID != e.ContentID) && (s.deps.Role != contract.DeviceLaptop || !lazyPath(p)) {
 			return true
 		}
 	}

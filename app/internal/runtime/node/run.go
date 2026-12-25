@@ -156,7 +156,8 @@ func (n *Node) hello(ctx context.Context) (*contract.DeviceHelloMsg, error) {
 	actx, cancel := context.WithTimeout(ctx, helloAuthTimeout)
 	agents := n.Engine.AgentAuth(actx)
 	cancel()
-	caps := append([]contract.Capability{}, n.cfg.Capabilities...)
+	// A computer merges the setup of the others, and every device reads the lists of each (state.md §13.7, D-875).
+	caps := append(slices.Clone(n.cfg.Capabilities), contract.CapabilitySetupSync)
 	h := &contract.DeviceHelloMsg{InstanceID: n.instance, BootID: BootID(n.cfg.Role), Role: n.cfg.Role, AppVersion: n.cfg.Version, OS: contract.HostOS(), Arch: hostArch(),
 		Agents: agents, Paths: n.Profile(), PathMode: n.PathMode(), Capabilities: caps, Held: n.Leases.HeldForHello(), Heads: n.heads()}
 	if n.cfg.Setup != nil {

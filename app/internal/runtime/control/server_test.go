@@ -84,6 +84,8 @@ func (b *fakeBackend) SetMode(_ context.Context, m contract.Mode) (contract.Mode
 	return contract.ModeResponse{Mode: m, ChangedAt: 1234}, nil
 }
 
+func (b *fakeBackend) Back(context.Context) Back { return Back{Tools: "none"} }
+
 func (b *fakeBackend) Sessions(context.Context) ([]contract.SessionSummary, error) { return nil, nil }
 
 func (b *fakeBackend) Hook(_ context.Context, event string, input json.RawMessage, pid int64) (contract.HookReply, error) {

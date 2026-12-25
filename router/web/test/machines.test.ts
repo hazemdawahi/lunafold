@@ -135,6 +135,9 @@ describe("where a session is", () => {
     expect([paused("laptop_away"), paused("machine_start_failed"), paused("agent_auth_missing")]).toEqual(["Mac mini", "build-box", "build-box"]);
     // What the hub lacks is on the machine that had the session last, a server too, or where one that never ran was started.
     expect([paused("state_unavailable", { where: "laptop" }), paused("state_unavailable", { lastHolderDeviceId: null }), paused("state_unavailable", { lastHolderDeviceId: LAPTOP })]).toEqual(["build-box", "Mac mini", "Studio MacBook"]);
+    // What only a removed computer had is on no other one.
+    expect(paused("state_unavailable", { lastHolderDeviceId: "dev_removed" })).toBeUndefined();
+    expect(paused("state_unavailable", { lastHolderDeviceId: null, registeredByDeviceId: "dev_removed" })).toBeUndefined();
     // A sign-in can be a computer's too: the one that was refused is where the session ran last, whatever holds it now.
     expect([paused("agent_auth_failed"), paused("agent_auth_failed", { lastHolderDeviceId: MINI })]).toEqual(["build-box", "Mac mini"]);
   });

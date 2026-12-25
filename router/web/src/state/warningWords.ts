@@ -1,5 +1,6 @@
 import { D, type JsonObject, type Warning, type WarningCode } from "../contract.ts";
 import { formatDateTime, formatTime, nextFreeDay, relativeTime } from "../lib/format.ts";
+import { displayTokens } from "../render/tokens.ts";
 import { href } from "../ui/addresses.ts";
 import { agentName, FIRST_AGENT } from "./agents.ts";
 import { bucketRefuses } from "./hubRoom.ts";
@@ -182,6 +183,12 @@ export const WARNING_WORDS: Record<WarningCode, Say> = {
     title: `${num(d.count) === null ? "Some files" : plural(num(d.count)!, "file")} of your Claude Code setup ${num(d.count) === 1 ? "does" : "do"} not sync`,
     text: "Caches, git folders, Mac programs and very large files stay where they are.",
     detail: some(d.paths),
+  }),
+  setup_held: ({ d }) => ({ title: `Update Lunafold on ${str(d.deviceName) ?? "your other computer"}`, text: "Then your computers share one setup again." }),
+  setup_conflict: ({ d }) => ({
+    title: `${str(d.path)?.split("/").pop() ?? "Your setup"} was different on ${str(d.deviceName) ?? "another computer"}`,
+    text: `That version is used here now. The one from here is kept for ${D.setupKeptDays} days.`,
+    detail: [some(d.places), displayTokens(str(d.keptAt) ?? "")].filter(Boolean).join(" · ") || undefined,
   }),
   claude_version_skew: () => ({ title: "Claude Code has another version here than on your other machines" }),
   agent_token_expiring: ({ at, d }) => ({ title: `${agentName(agentIn(d))}'s sign-in here ends soon`, text: `${signInWords(at, agentIn(d))}.` }),

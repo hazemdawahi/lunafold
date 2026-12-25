@@ -201,6 +201,9 @@ func retractEvents(keys []string, reason string, now time.Time) ([]contract.Cano
 
 // sendEvents sends events in order, at most EventsPageMax and frameBudget bytes per call.
 func (s *Sync) sendEvents(ctx context.Context, sid string, epoch int64, evs []contract.CanonicalEventInput) error {
+	if len(evs) > 0 {
+		s.goFirst(ctx)
+	}
 	for len(evs) > 0 {
 		n, size := 0, 0
 		for n < len(evs) && n < contract.EventsPageMax {

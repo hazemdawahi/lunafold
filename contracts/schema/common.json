@@ -99,7 +99,7 @@
         "lease_lost_edits", "delete_kept", "conflict_branch", "agent_auth_failed", "protected_change_pending",
         "project_file_contains_secret", "security_event", "unsafe_path", "gitdir_outside_space", "auth_failures_high",
         "app_password_exposed", "storage_over_budget", "cleanup_failing", "start_key_failed", "projects_too_many",
-        "values_not_written"
+        "values_not_written", "setup_held", "setup_conflict"
       ]
     },
     "ErrorBody": {

@@ -60,6 +60,10 @@ type Env struct {
 	in *bufio.Reader // stdin lines, shared by every prompt of one command
 	// adminPoll, when set, replaces cliPollIntervalMs between admin-token polls (tests).
 	adminPoll time.Duration
+	// columns, when set, is the width of the terminal (tests). program is the agent's own one, where config.json names none
+	// and a command looked for it (back.go).
+	columns func() int
+	program string
 	// machineRoot, when set, is the root of the file system that `agent login` looks at in a container (tests).
 	machineRoot string
 }
@@ -81,6 +85,7 @@ func commands() map[string]command {
 		"daemon":     {"daemon [start [--quiet]|stop]", runDaemon},
 		"runner":     {"runner [health|who]", runRunner},
 		"status":     {"status [--watch] [--json]", runStatus},
+		"back":       {backUsage, runBack},
 		"mode":       {"mode [laptop|cloud]", runMode},
 		"machine":    {"machine [status|start|stop|size [small|medium|large]] [--yes] [--json]", runMachine},
 		"machines":   {"machines [--json]", runMachines},

@@ -6272,8 +6272,9 @@ Node.js and Claude Code named with each rule, as they are today.
 
 Inputs: this repository's code and contracts; npm's own source (its settings, and what it does with a dependency from
 git) and the registry's description of its records, read on 2026-12-23; npm 10.8.2, 10.9.4, 11.7.0, 11.10.0, 11.14.0
-and 12.2.3, run in an empty home against a registry on 127.0.0.1. These are rules for the next version, with their
-packages and tests. Nothing calls the packages yet, so nothing changes for anyone, and no message or route changes.
+and 12.2.3, run in an empty home against a registry on 127.0.0.1. D-870 to D-873 are the rules, D-874 to D-881
+(2026-12-24) switch them on; for those also the vendors' pages named there, and tests that showed what a second laptop
+did not get. Every change of a message or a route is an optional field or a new value.
 
 - **D-870 The setup is merged by its parts, against what this disk held.** JSON files merge by key path, `CLAUDE.md` by
   line, every other file whole. What changed here is measured against the shared form of what this disk held when the
@@ -6281,38 +6282,39 @@ packages and tests. Nothing calls the packages yet, so nothing changes for anyon
   stored version of that moment. Of two changes of one value the stored one stays, the clash is named by key or line,
   and the laptop's file is kept for `setupKeptDays`. As soon as a merge is stored, what this disk holds is the base of
   both. A JSON file in which nothing of the base is left was made again by the agent: it is filled from the base, with
-  one line and an undo, unless only the last one or two values are gone and what held them is still there. A laptop's
-  own value hides the stored one at its place and deletes nothing. Why: two laptops change different parts of the same
-  few files, and whole files lose one of the two edits (D-391). With the stored version as the base, a file that
-  changed between commit and write would read as a delete of every value that came from elsewhere, and a new
-  `~/.claude.json` as a delete of all MCP servers. With one base for both, a stored value that this disk does not hold
-  would read as a change by the others for ever, and an MCP server could not be deleted any more. With the old base
-  after the commit, what a person types before the write would lose to his own older words. An agent writes a few
-  values into a new file at once, so a new one cannot be told by being empty. The first to be stored wins because that
-  needs no clock. No question, since what is replaced is kept. Cost: the bytes of the base, twice where a value stays,
-  for five small files; an edit made offline can lose to a later one that was stored first; who takes out all of a
-  settings file at once gets it back, with the undo, and a deleted `CLAUDE.md` comes back, so a person empties the text
-  instead; a list of one or two plugins that was made again, empty, reads as one whose last plugins he removed; two
-  hook groups with one event and matcher in one file are known by their content, so one changed on two laptops can
-  stand twice, and one that is deleted beside a group that stays there is not deleted elsewhere; an MCP server that he
-  deletes in the moment between commit and write comes back when a value of his own hid a stored one in it.
-  **Deviation:** none yet. The version that merges changes state.md §13.7 in one more point: a `CLAUDE.md` that is gone
-  is no delete any more. D-390 and D-391 stay until then. Source: state.md §13.7; docs/research/claude-state.md (what
-  Claude Code writes by itself); app/internal/agentstate/config.go `configPut`.
+  one line and an undo, unless only the last one or two values are gone and what held them is still there. One that is
+  there again in an emptied config dir meets the stored one for the first time. A laptop's own value hides the stored
+  one at its place and deletes nothing. Why: two laptops change different parts of the same few files, and whole files
+  lose one of the two edits (D-391). With the stored version as the base, a file that changed between commit and write
+  would read as a delete of every value that came from elsewhere, and a new `~/.claude.json` as a delete of all MCP
+  servers. With one base for both, a stored value that this disk does not hold would read as a change by the others for
+  ever, and an MCP server could not be deleted any more. With the old base after the commit, what a person types before
+  the write would lose to his own older words. An agent writes a few values into a new file at once, so a new one cannot
+  be told by being empty. The first to be stored wins because that needs no clock. No question, since what is replaced
+  is kept. Cost: the bytes of the base, twice where a value stays, for five small files; an edit made offline can lose
+  to a later one that was stored first; who takes out all of a settings file at once gets it back, with the undo, and a
+  deleted `CLAUDE.md` comes back, so a person empties the text instead; a list of one or two plugins that was made
+  again, empty, reads as one whose last plugins he removed, and a file that was made again and holds an old value at the
+  first look as one that he edited; two hook groups with one event and matcher in one file are known by their content,
+  so one changed on two laptops can stand twice, and one that is deleted beside a group that stays there is not deleted
+  elsewhere; an MCP server that he deletes in the moment between commit and write comes back when a value of his own hid
+  a stored one in it. **Deviation:** a `CLAUDE.md` that is gone is no delete any more (D-390). Source: state.md §13.7;
+  docs/research/claude-state.md (what Claude Code writes by itself); app/internal/agentstate/config.go `configPut`.
 - **D-871 A value that only works on one laptop stays there, as a whole unit.** Keys and passwords, Lunafold's own
   hooks, paths outside the folders that have a token, and programs of one system are no part of the shared form. A hook
   group, an MCP server, the status line or one entry stays or goes as a whole, and a linked settings file or folder
-  stays whole. A key without a form of its own is known by the name, the option or the address beside it. A `false`
-  that Claude writes where a person says yes to a project stays too. Why: §14 only takes keys out, so a second laptop
-  would get a hook that starts a missing program at every reply, and writing the merged file would remove the first
-  laptop's keys. A unit without its key or its path is broken elsewhere. Claude writes that `false` before it asks, so
-  it would take away the yes of the other laptop. Cost: an MCP server from `/opt/homebrew/bin` does not reach a second
-  Mac, though it could run there, and no longer a machine, where it cannot; `npx` in place of the full path travels. An
-  MCP server with a key among its arguments stays too, where §14 sends it with `[redacted]`. One with a key of its own
-  in `env` is not deleted here when another laptop deletes it. A value with a word that nobody chose stays, although it
-  may be no key, and a yes that a person takes back in the file stays on the other laptops. A program of one system
-  that is not on the list travels and fails there. **Deviation:** state.md §14.1 and §14.2 send such units without the
-  key; that stays so until this is in use. Source: state.md §13.7, §14, §15.1; app/internal/agents/claude/sanitize.go.
+  stays whole. A key without a form of its own is known by the name, the option or the address beside it. A `false` that
+  Claude writes where a person says yes to a project stays too. Why: §14 only takes keys out, so a second laptop would
+  get a hook that starts a missing program at every reply, and writing the merged file would remove the first laptop's
+  keys. A unit without its key or its path is broken elsewhere. Claude writes that `false` before it asks, so it would
+  take away the yes of the other laptop. Cost: an MCP server from `/opt/homebrew/bin` does not reach a second Mac,
+  though it could run there, and no longer a machine, where it cannot; `npx` in place of the full path travels. An MCP
+  server with a key among its arguments stays too, where §14 sends it with `[redacted]`. One with a key of its own in
+  `env` is not deleted here when another laptop deletes it. A value with a word that nobody chose stays, although it may
+  be no key, and a yes that a person takes back in the file stays on the other laptops. A program of one system that is
+  not on the list travels and fails there. **Deviation:** state.md §14.1 and §14.2 send such units without the key, for
+  a machine; a laptop that merges leaves them out whole. Source: state.md §13.7, §14, §15.1;
+  app/internal/agents/claude/sanitize.go.
 - **D-872 A laptop installs the owner's npm tools by itself, after checks and without a package's scripts.** Only a
   tool that another of his laptops has, from npm's public registry, at its highest release, at least a day old, for
   this system, whose files say what the registry says, and which needs nothing from anywhere else. One that would add a
@@ -6340,6 +6342,106 @@ packages and tests. Nothing calls the packages yet, so nothing changes for anyon
   Cost: the total can grow while he watches, when another machine goes on working; while a new file of a project comes,
   its count stays full and only the state and the time left say so; without a steady speed there is no time left on the
   screen. **Deviation:** none. Source: state.md §13.1, §13.2, §13.8.
+- **D-874 Computers receive the setup from each other, merged.** What one laptop stored is written on the others by the
+  rules of D-870 and D-871: files merge by parts, everything else whole, and a delete goes everywhere where the file is
+  unchanged. Machines take the setup as before. The scripts in `~/.claude/hooks/` are part of it, since a hook that
+  starts a missing script fails at every reply. After the update the base is what the disk holds and the stored version
+  that the file's record names, so the first pass sends nothing; where another laptop stored a newer version over that
+  one, both meet for the first time. A settings file that is gone comes back without the rules that allow (D-906 counts
+  before D-870). A file without a record that equals one the owner deleted elsewhere is not sent again. A value of a
+  laptop's environment files stays there like a key, and `CLAUDE.md` has a placeholder in its place; a script or a skill
+  with one in it stays whole. A shorter `cleanupPeriodDays` never travels, since the agent of the other laptop would
+  delete conversations with it. Why: a second laptop had none of the skills, servers and rules of the first, and the
+  owner had to copy them by hand; D-390 let each laptop only send because whole files lose edits, which a merge by parts
+  does not. Cost: a bad edit of one laptop reaches all of them in seconds, with the copy of D-876 as the way back; a
+  skill with a key in it is not on the others, and `lunafold back` names it there; a permission that is allowed on one
+  laptop is allowed on all, as on the machines before; a permission taken back by deleting the whole settings file stays
+  back, and one who lost the file by accident allows it again. **Deviation:** ends D-391's "no laptop receives the
+  class". Source: state.md §13.7; docs/research/claude-state.md; app/internal/setupmerge;
+  https://code.claude.com/docs/en/settings; https://code.claude.com/docs/en/hooks.
+- **D-875 Receiving waits while an older computer is at work, and only then.** A laptop without the capability
+  `setup_sync` that is online, or was heard within `setupHeldMs`, holds it up, and the warning `setup_held` names it.
+  One that is off for longer holds nobody up. What it stores when it comes back is an old copy when a merging laptop
+  committed right over the same content before, or, of a file that is one unit, when its file is not newer than the
+  version before. Then this laptop's goes up again, or its delete; else both meet as for the first time. A capability
+  and not a version number, because a build from source has none. Why: a laptop from before D-874 puts whole files with
+  no look at the others, and one from before D-390 deletes what it does not have, so a merge beside it would read its
+  loss as the owner's word. An old laptop in a drawer, or one that was stolen, must not keep a new one empty. Cost: `GET
+  /v1/devices` once an hour for each laptop; until the other one is updated both only send, as today; a clock that is
+  wrong on the old laptop makes an old copy of a skill look new, and then that one is written with a copy of this
+  laptop's kept; what an old laptop added to a file beside its old copy meets this one's as at a first time. Source:
+  state.md §13.7; stream.md §5; files-api.md §12; D-390, D-391.
+- **D-876 What another computer replaces or removes is copied first.** The file as it is goes to `~/.lunafold/kept/` and
+  is on the disk before the new one takes its place. It stays `setupKeptDays`, and `lunafold back --undo` puts the
+  newest folder back. The files of a plugin get no copy: anybody can install them again. So there is no question, no
+  guard and no hold in front of a change. Why: a question in front of every tenth change is answered without reading,
+  and a guard for deletes stops the one who cleans up. A copy answers both, also for what nobody noticed for a week.
+  Cost: the bytes of what was replaced for 30 days, at most `configFileMaxBytes` for a file; what an owner changed by
+  hand inside a plugin is lost with its next version; the copies hold what the files held, so a key that the owner wrote
+  into a skill is there too, in a folder that only he can read. Source: state.md §13.7;
+  https://man7.org/linux/man-pages/man2/fsync.2.html (a rename is not on the disk before its folder is).
+- **D-877 Every session of the linked folder goes up, however old, and a computer takes them all.** One at a time, the
+  newest first, what is needed to go on before the subagent files, only while nothing else goes up
+  (`sessionBackfillIdleMs`), at most `sessionBackfillDayBytes` a day, and never from the reserve of D-805. Subagent
+  files also leave the share of the room free at which earlier versions of files give way. A laptop takes all sessions,
+  a server those of the last `sessionRecentDays`, as before. A transcript gets its stored time when it is written, and
+  one that the agent would delete by its age stays in the hub until it is opened. A session that the hub did not know
+  counts as used when its laptop says, not when it was registered. When a laptop is removed, another laptop takes the
+  place of its sessions, and never a server: it could write them then. A message that waits in one goes on there, and a
+  cut reply only when a person asks. The setting `sessionRecentDays` leaves the app: no device ever read it. Why: a
+  conversation of three weeks ago is what one looks for on a new laptop, and it was only on the old one. The own storage
+  of a hub holds 3.5 GB and a free bucket 9 GB, so the parts that somebody goes on with have to come first. With the
+  time of the download all old sessions would stand before those of today, and with the right one Claude Code deletes
+  those older than `cleanupPeriodDays`. Cost: about 4,000 of the 100,000 rows of a free day for each 2.5 GB on the own
+  storage, about 1,000 on a bucket; subagent files of many large sessions wait for ever in a full hub, without a word; a
+  laptop needs the disk for all of them. Source: state.md §2.5, §7.2, §13.3; D-805, D-806, D-808;
+  https://code.claude.com/docs/en/settings (`cleanupPeriodDays`);
+  https://developers.cloudflare.com/durable-objects/platform/pricing/; https://developers.cloudflare.com/r2/pricing/.
+- **D-878 An older session goes up without its keys.** The filter of D-812 runs over it after the tokenizer, and from
+  the first replaced value on its thinking blocks are left out. What the agent does not write as a record, such as a
+  copy from before an edit, an upload or a file of the scratchpad, stays at home when a key is in it: with a placeholder
+  it would be put back broken. The title goes through the same filter. The values of a project's environment files are
+  read before its first text goes up. A session that went through the filter once always does, so what is stored stays a
+  beginning of what comes. The laptop's own files stay as they are, and sessions that started while Lunafold was there
+  go up as before. Why: an old conversation can have printed any key, and nobody chose to share it. The maker of the
+  model signs a thinking block for all text before it, so one after a changed text is refused. Cost: all that D-812
+  names as still going up; the agent's memory and plans go up as in every session, without the values of environment
+  files alone; on another device an old session goes on without some of its thinking, and going back to a file with a
+  key in it does not work there; a value that was replaced by mistake reads as a placeholder there. **Deviation:**
+  state.md §14 said that transcripts are never redacted; that holds for the others. Source: D-812; state.md §13.3,
+  §15.1; Claude API, "Prefix checks on thinking blocks".
+- **D-879 A new computer starts with the last version that a computer wrote of a protected file.** Where a machine wrote
+  the stored version and the disk has none, the newest one in the history that no machine wrote is written, and the
+  machine's waits in the review. Computers that were removed count as computers. Why: `.git/config` is protected, and
+  servers write it (`git push -u` is enough), so a new laptop had a repository without its remotes until the owner found
+  the review. The version of the computer is one that the owner had on his disk before, so it needs no new yes. Cost:
+  one read of the history for each such file, only in a first copy; the older version can lack what the server added,
+  which is what the review shows; a history that no longer holds a computer's version leaves the file absent, as before.
+  Source: state.md §7.2, §10.4; files-api.md §8.
+- **D-880 Each computer has its own lists.** `config/devices/<deviceId>/` holds the tool list, what was skipped and what
+  was taken out, and the router takes them from that computer alone. Until every device knows `setup_sync`,
+  `tooling/manifest.json` holds the tools of all laptops together. The lists of a removed laptop stay, and a new one
+  reads in them what it cannot have back. A server leaves out a tool whose list says that it did not come from the
+  public registry: its name can belong to somebody else there. Why: with one list for all, the laptop that changed last
+  took the tools of the others off it, and a new laptop sends its empty list before it has installed anything. Cost:
+  three small files for each laptop that ever was; an older machine installs the tools of all laptops, where it had
+  those of one. A router from before this refuses the paths, and the laptop goes on with the old ones. Source: state.md
+  §13.2, §13.7; agents.md §5; D-139.
+- **D-881 What is back is shown in the terminal and on the page, and the npm tools are switched on.** A computer that
+  joined sends `restore` with its status until everything was back once: a state, four counts, what is left, and the
+  session to go on with. `lunafold back` shows the same with names, and Enter goes on with that session. `source` in the
+  tool list says whether a tool came from the public registry, by a look at the registry from the laptop that has it,
+  and with it the rules of D-872 install the tool elsewhere. `npmTools: false` in config.json switches that off. `npx
+  lunafold join` ends with that view. What cannot come has a name and a reason there: a key and a file with a key in it
+  on another laptop, an environment file, a session without its folder, a tool. The report says only that there is
+  something, so that no page says that everything is back. A view does not wait for the hub for longer than
+  `restoreAskWaitMs`. Why: who set up a laptop looks at his phone meanwhile, and one truth has to be behind both. npm
+  does not record where a global package came from. Cost: a status every few seconds while files come, and the router
+  tells pages only every `powerProgressMinMs`; what cannot come, with its reason, is in the terminal alone; a part of
+  the setup that stays for a path or a program of one system is not named; a tool from a git address whose maker also
+  published the same version to the public registry counts as public, and the other laptop gets the published one.
+  Source: state.md §13.8; stream.md §7.6; agents.md §5.1; D-872, D-873; https://docs.npmjs.com/cli/v11/commands/npm-ls;
+  https://github.com/npm/registry/blob/main/docs/responses/package-metadata.md.
 
 ## 87. The app in the browser, to try (2026-12-24)
 

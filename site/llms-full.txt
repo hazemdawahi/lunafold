@@ -308,8 +308,8 @@ node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app
 - Add a server with `node setup/dist/cli.js add user@server --dev "$PWD" --image <ref> --key`. It asks for the API key.
 - No SSH to it? Add `--own-one-liner --image <ref>` to the first command, and follow the steps it prints.
 - Scan the QR code with your phone. If setup stops, run its command again. It goes on from there.
-- Another computer? Build Lunafold there too, then run `node setup/dist/cli.js join --dev "$PWD"`. Your files and
-  conversations come along. Your Claude settings don't yet, and nobody has tried it on two real computers.
+- Another computer? Build Lunafold there too, then run `node setup/dist/cli.js join --dev "$PWD"`. Your files,
+  conversations, Claude setup and npm tools come. Sign-ins, `.env` values and Homebrew don't. Untried on real computers.
 
 ## How it works today
 
@@ -474,8 +474,8 @@ Add a computer or a server with one command, then pick it for any session.
 2. Sign in to Cloudflare. To skip this step, tap **Use this line** on your phone, and run the line that it shows.
 3. On your phone, type the number that the computer shows, and confirm with your face, fingerprint or screen lock.
 
-The other computer then has everything. [Your projects get ready](https://lunafold-snowy.vercel.app/docs/environments.md) by themselves, the one you used last
-first. An agent there uses the computer's own graphics card, without any setup.
+Then it gets everything, also when your old one is off: `lunafold back` counts what is there. [Your projects get
+ready](https://lunafold-snowy.vercel.app/docs/environments.md) by themselves, the last one first. An agent uses the computer's own graphics card as it is.
 
 ## A server
 
@@ -586,11 +586,15 @@ commit or push first.
 
 - **Your files:** everything in your linked folder, untracked files and `.git` too. If that's more than
   [your hub holds](https://lunafold-snowy.vercel.app/docs/costs.md), your newest work goes first.
-- **Your conversations:** every session in Lunafold, with Claude's memory, plans and tasks. The values in your `.env`
-  files are taken out of them first, but not short or simple ones, such as `postgres`. Another secret that your agent
-  printed can sync too.
+- **Your conversations:** every session in your linked folder, however old, with Claude's memory, plans and tasks. The
+  values in your `.env` files are taken out first, but not short or simple ones, such as `postgres`.
+- **Keys in a conversation:** another secret that your agent printed can sync too. Only in sessions that were already
+  two weeks old when you set up Lunafold, everything that looks like a key is taken out.
 - **Your settings:** `CLAUDE.md` files, skills, plugins and the rest of your Claude Code setup, without secrets. A
   change on one computer reaches all your machines.
+
+Two computers changed different settings? Both changes stay. What one replaces on the other is kept there for 30 days, and
+`lunafold back --undo` puts it back.
 
 A computer keeps the whole folder. A server gets only the projects you use there. Changes you make offline sync when
 you're back online.
@@ -600,6 +604,7 @@ you're back online.
 - **Logins** to your agents, Cloudflare and SSH. You sign in once on each machine.
 - **Secret files,** such as `.env` and `*.pem`. A machine gets a project's `.env` values [only after your
   yes](https://lunafold-snowy.vercel.app/docs/environments.md).
+- **A skill or script with a key in it.** Take the key out, and it syncs. On a new computer, `lunafold back` names it.
 - **What `.gitignore` skips,** and what each machine makes itself, such as `node_modules/`. Data folders, such as
   `data/` and `checkpoints/`, still go where you work on their project.
 - **Other changes to your settings on a server.** Text such as `CLAUDE.md` files comes back to you. Commands you allowed
@@ -1049,6 +1054,7 @@ Most days you need two commands: `lunafold claude` to start Claude, and `lunafol
 | Command | What it does |
 | --- | --- |
 | `npx lunafold join my-workspace` | Adds another computer, by your workspace's name. Your phone shows the whole line |
+| `lunafold back` | On a new computer, counts what is back. `--watch` stays, and Enter opens your last session. `--undo` puts setup files back that another computer replaced |
 | `npx lunafold add user@server` | Adds a server over SSH. Did it stop half way? Run it again, and it goes on |
 | `lunafold machines` | Lists your machines with their CPU, memory, disk, GPU and state |
 | `lunafold machine` | Your server's state, its Claude Code version and today's API cost |
@@ -1077,8 +1083,7 @@ For a script, add `--json` to `status`, `sessions`, `projects`, `doctor`, `machi
 when it works, 1 when it fails, 2 on wrong usage. `lunafold claude` passes on Claude Code's own exit code.
 
 `lunafold daemon stop`, then `lunafold daemon start`, restarts Lunafold on this computer. `lunafold hooks install` puts
-Lunafold's Claude Code hooks back, and `lunafold hooks uninstall` takes them out. Setup's own commands are on
-[Set up](https://lunafold-snowy.vercel.app/docs/setup.md).
+its Claude Code hooks back, and `lunafold hooks uninstall` takes them out. Setup's commands are on [Set up](https://lunafold-snowy.vercel.app/docs/setup.md).
 
 Two commands run on a server itself, after `docker exec -it lunafold-machine`: `lunafold runner health` checks its
 container, and `lunafold agent login claude` signs Claude in.

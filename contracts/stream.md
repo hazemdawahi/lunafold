@@ -144,7 +144,7 @@ D→R = device to router, R→D = router to device. "Id" = the message carries `
 
 | Type | Dir | Id | Fields (beyond the envelope) | Reply / semantics |
 |---|---|---|---|---|
-| `hello` | D→R | yes | `instanceId`: ULID per process start; `bootId`: string, optional (16–64 chars `[A-Za-z0-9_-]`, §4.1): the running system this process is on; `role`: `laptop`\|`machine`; `appVersion`: semver; `os`: `darwin`\|`linux`\|`windows` (D-420); `arch`: `arm64`\|`amd64`; `agents`: [AgentAuthStatus] (agents.md §3.6); `paths`: PathProfile; `pathMode`: `mirror`\|`rewrite` from machines, null from laptops; `capabilities`: [string] from {`acp`, `tui_hooks`, `wrapper`, `prompt_injection`, `sleep_events` (only from a laptop whose system announces sleep: IOKit on a Mac, logind on Linux; never in WSL 2, D-186), `agent_mode` (the device applies `session.set_mode`, D-143), `owner_yes` (the device checks the owner's yes itself, auth.md §4.5; the router gives a mode of `OWNER_YES_MODES` to no other, modes.md §6.1), `power` (it knows the messages of a stop and a start, power.md §10; a server without it stays always on)}; `held`: [{`sessionId`, `epoch`}]; `heads`: {namespace: seq}; `setup`: `running`\|`done`, from machines, optional (absent = `done`): `running` until the runner's start-up set-up has ended (machine.md §1.5); `sealKey`: string, from machines, optional: the public half of the machine's seal key (values.md §3.1) | `welcome`; `device.copied` when another computer uses this identity; `error unavailable {retryAfterMs}` while the router finds that out (modes.md §2) |
+| `hello` | D→R | yes | `instanceId`: ULID per process start; `bootId`: string, optional (16–64 chars `[A-Za-z0-9_-]`, §4.1): the running system this process is on; `role`: `laptop`\|`machine`; `appVersion`: semver; `os`: `darwin`\|`linux`\|`windows` (D-420); `arch`: `arm64`\|`amd64`; `agents`: [AgentAuthStatus] (agents.md §3.6); `paths`: PathProfile; `pathMode`: `mirror`\|`rewrite` from machines, null from laptops; `capabilities`: [string] from {`acp`, `tui_hooks`, `wrapper`, `prompt_injection`, `sleep_events` (only from a laptop whose system announces sleep: IOKit on a Mac, logind on Linux; never in WSL 2, D-186), `agent_mode` (the device applies `session.set_mode`, D-143), `owner_yes` (the device checks the owner's yes itself, auth.md §4.5; the router gives a mode of `OWNER_YES_MODES` to no other, modes.md §6.1), `power` (it knows the messages of a stop and a start, power.md §10; a server without it stays always on), `setup_sync` (a computer merges the setup of the others, and any device reads the lists of each computer, state.md §13.7)}; `held`: [{`sessionId`, `epoch`}]; `heads`: {namespace: seq}; `setup`: `running`\|`done`, from machines, optional (absent = `done`): `running` until the runner's start-up set-up has ended (machine.md §1.5); `sealKey`: string, from machines, optional: the public half of the machine's seal key (values.md §3.1) | `welcome`; `device.copied` when another computer uses this identity; `error unavailable {retryAfterMs}` while the router finds that out (modes.md §2) |
 | `device.copied` | R→D | — | `replyTo`; `deviceName`: the name of the device whose identity this is; `enrollmentCode`: `lfe_…`\|null; `expiresAt`: int\|null (null with no code) | In place of `welcome`, then close `4403` (D-403). This device is a copy of `deviceName`, which is connected and keeps the identity. It ends all it runs (modes.md §5.5). A machine exchanges the code with `POST /v1/enroll` for an identity of its own (machine.md §1.4); a laptop gets no code, stops and reports `duplicate_instance`. |
 | `welcome` | R→D | — | `replyTo`; `deviceId`; `deviceName`; `kind`; `deploymentId`; `serverTime`: int; `protocol`: 1; `routerVersion`: string; `settings`: Settings (config.md §6); `caps`: Caps (config.md §8); `spaces`: [Space] (files-api.md §6); `leases`: [Lease] held by this device; `heads`: {namespace: seq}; `laptopPaths`: PathProfile\|null (sent to machines: the primary laptop's profile for `mirror`); `owner`?: OwnerProof (auth.md §4.5; absent from an older router) | Device drops every lease not in `leases`. It checks `owner` before it handles anything the router sends next, and keeps what it holds when there is none. Each `heads` entry is handled like a `sync.head` for that namespace (a syncer that starts after the welcome takes it from the latest welcome): the device pulls a namespace whose head is beyond its applied seq, since commits made while it was away sent it no `sync.head` (state.md §6). |
 | `presence.sleeping` | D→R | yes | `reason`: `system_sleep`\|`shutdown`\|`user`; `flushBudgetMs`: int | ack. Every reason is valid from a laptop; `shutdown` (the laptop shuts down or the daemon gets SIGTERM) is handled like `system_sleep`. Router marks the laptop not awake; its sessions with work wait for it as `paused(laptop_away)` (handoff.md §3). `flushBudgetMs` also bounds a laptop's leases: they end at the sleep deadline of modes.md §5.5 (D-185). The laptop writes it before any frame of its releases, outside the in-flight limit (§8.8). |
@@ -248,7 +248,7 @@ Timestamps are integer epoch ms; ids per README §4.
 | `archived` | boolean | yes | hidden from the default list |
 | `createdAt` | integer\|null | yes | |
 | `updatedAt` | integer | yes | registry change time |
-| `lastActivityAt` | integer | yes | latest transcript or event activity |
+| `lastActivityAt` | integer | yes | latest transcript or event activity; of a session that is new to the router the `updatedAt` of its registration, so that an old one does not come before those of today (D-877) |
 | `createdFrom` | string\|null | yes | `req_…` when created from the web page |
 | `usage` | {`used`: int, `size`: int, `costUsd`: number\|null}\|null | yes | from ACP `usage_update` |
 | `agentModeId` | string\|null | yes | ACP `currentModeId` (agent permission mode, not the deployment mode). While no device runs the session, viewers get a mode of `OWNER_YES_MODES` only as the owner's pick, else the mode in which the next reply from the web runs (modes.md §6.1); `lease.granted` always has the mode the router saw last |
@@ -361,6 +361,18 @@ has adopted, at most 100 and all of them each time (power.md §10.1). The router
 `power.json`, and never cuts one: half an id is the id of another server. A report with a wrong field is dropped whole,
 of `powers` only that entry. A `device.status` without `power` keeps the last report, since a runner that has just
 started has not read its host yet, and so does one without `powers`: an empty list says that there is none.
+
+`"restore"?: RestoreReport` is what is back on a computer that joined (state.md §13.8, D-881): `{ "state":
+"coming"|"go_on"|"work_here"|"everything", "projects"?, "sessions"?, "setup"?, "tools"?: RestoreCount, "restBytes"?:
+int, "leftMs"?: int, "last"?: { "sessionId", "here"?: true }, "cannot"?: true }` with `RestoreCount` = `{ "here": int,
+"all": int, "bytes": int }`, `bytes` those still to come. The counts are absent until the computer read the router's
+lists, `leftMs` while the speed is not steady. `restBytes` are the subagent files, and `last` is the newest session that
+can come, `here` when what it needs to go on is on the disk. `cannot` says that something stays away, which `lunafold
+back` names on that computer: `everything` is then everything that can come. A computer sends the report with every
+`device.status` until everything was back once, that one included, and never again; the first computer of a router never
+does. A router keeps the last one, and one that says `everything` for `restoredShownMs`, drops a report with a wrong
+field whole, and shows it on the device (files-api.md §12). It tells pages at most every `powerProgressMinMs` when only
+a count moved, and at once when the state changed. An older router ignores the field.
 
 `Hardware` = `{ "cpus"?: int, "cpuModel"?: string, "memoryBytes"?: int, "diskBytes"?: int, "gpus"?: [ { "model": string,
 "vramBytes"?: int } ], "xcode"?: true }`. A field that is absent is not known, or there is none of it; with no field at
@@ -615,10 +627,11 @@ and no log line carries an update's content. Device reasons: `router_not_ready` 
   `diff.path` or tool input names a never-synced path (state.md §10.3), `rawInput`, `rawOutput` and
   `diff.oldText`/`diff.newText` become `"[never-synced file]"`, and `content` stays an ACP array whose text blocks read
   `[never-synced file]` (input path detection skips the prose keys `content`, `new_string`, `old_string`, `new_source`,
-  `prompt`, `description`, `text`, `body`, `message`); in every text field, substrings matching a state.md
-  §14.3 value detector become `[redacted:<detector>]`, and exact occurrences of the device's own secrets become their
+  `prompt`, `description`, `text`, `body`, `message`); in every text field, substrings matching a state.md §14.3 value
+  detector become `[redacted:<detector>]`, and exact occurrences of the device's own secrets become their
   `@@LF_SECRET:<8 hex>@@` token (state.md §15.1). Redaction runs before `contentHash` is computed. A session's title
-  leaves the device redacted in the same way (§7.5, `session.state`).
+  leaves the device redacted in the same way (§7.5, `session.state`), and what stands in it beside a secret name goes
+  too, as in an older session (state.md §13.3): it is often the first words that the owner typed.
 
 ### 8.8 Acks, ordering and backpressure
 

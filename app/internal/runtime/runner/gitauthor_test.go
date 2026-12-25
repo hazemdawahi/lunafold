@@ -24,6 +24,7 @@ func TestCommitsHaveTheOwnersName(t *testing.T) {
 	dir := t.TempDir()
 	run, home, repo := filepath.Join(dir, "run"), filepath.Join(dir, "home"), filepath.Join(dir, "repo")
 	manifest, system := filepath.Join(home, "manifest.json"), filepath.Join(dir, "gitconfig")
+	lists := filepath.Join(home, "devices")
 	writeTestFile(t, system, "[include]\n\tpath = "+filepath.Join(run, gitAuthorFile)+"\n") // the image's /etc/gitconfig
 	in := func(args ...string) (string, error) {
 		c := exec.Command(git, append([]string{"-C", repo}, args...)...)
@@ -49,7 +50,7 @@ func TestCommitsHaveTheOwnersName(t *testing.T) {
 		if err := os.Chtimes(manifest, at, at); err != nil {
 			t.Fatal(err)
 		}
-		return g.follow(manifest)
+		return g.follow(manifest, lists)
 	}
 	commit := func() string {
 		t.Helper()
@@ -62,7 +63,7 @@ func TestCommitsHaveTheOwnersName(t *testing.T) {
 		}
 		return out
 	}
-	if err := g.follow(manifest); err != nil || !strings.HasPrefix(commit(), "refused") {
+	if err := g.follow(manifest, lists); err != nil || !strings.HasPrefix(commit(), "refused") {
 		t.Errorf("without a manifest: %v", err)
 	}
 	for _, name := range []string{"Ada", `Ada "the \ first" Löve; # one`, ` spaces `, "[user] \\n"} {
@@ -90,7 +91,7 @@ func TestCommitsHaveTheOwnersName(t *testing.T) {
 	if err := follow("{ damaged"); err == nil || !strings.HasPrefix(commit(), "Of the project <ada@") {
 		t.Errorf("a damaged manifest took the author away: %v", err)
 	}
-	if err := g.follow(manifest); err != nil {
+	if err := g.follow(manifest, lists); err != nil {
 		t.Errorf("the same damaged manifest is said again: %v", err)
 	}
 	for _, none := range []string{`{}`, `{"git":{"name":"Ada\nemail = x","email":"a@b"}}`} {
@@ -101,6 +102,21 @@ func TestCommitsHaveTheOwnersName(t *testing.T) {
 			t.Errorf("%s has an author", none)
 		}
 	}
+	// The lists that each computer has of its own come before the one list: the newest that names an author. A damaged one
+	// holds up nobody.
+	for id, list := range map[string]string{"dev_a": `{"generatedAt":10,"git":{"name":"Ada","email":"ada@example.com"}}`, "dev_b": `{"generatedAt":20,"git":{"name":"Bea","email":"bea@example.com"}}`,
+		"dev_c": `{"generatedAt":30}`, "dev_d": "{ damaged"} {
+		writeTestFile(t, filepath.Join(lists, id+".json"), list)
+	}
+	if err := follow(`{"generatedAt":99,"git":{"name":"Old","email":"old@example.com"}}`); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(run, gitAuthorFile)); err != nil || !strings.Contains(string(got), `name = "Bea"`) {
+		t.Errorf("the lists of four computers name %s, %v", got, err)
+	}
+	if err := os.RemoveAll(lists); err != nil {
+		t.Fatal(err)
+	}
 	// What the agents' user can put in its place is not followed, and nothing waits for it.
 	if err := os.Remove(manifest); err != nil {
 		t.Fatal(err)
@@ -108,10 +124,10 @@ func TestCommitsHaveTheOwnersName(t *testing.T) {
 	if err := syscall.Mkfifo(manifest, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := g.follow(manifest); err == nil {
+	if err := g.follow(manifest, lists); err == nil {
 		t.Error("a pipe was read")
 	}
-	if err := (&gitAuthor{}).follow(manifest); err != nil {
+	if err := (&gitAuthor{}).follow(manifest, lists); err != nil {
 		t.Errorf("a computer: %v", err)
 	}
 }

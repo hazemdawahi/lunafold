@@ -2,6 +2,7 @@ package agentstate
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -69,6 +70,12 @@ func (s *Sync) updateMirror(sessionID, localPath string) (open bool, err error) 
 	if err != nil {
 		return false, err
 	}
+	if !r.Filtered && t.RemoteVersion == 0 { // one that went on just now can be an old one too
+		if err := s.noteOld(sessionID, st.ModTime().UnixMilli(), firstTime(io.NewSectionReader(f, 0, st.Size()))); err != nil {
+			return false, err
+		}
+	}
+	s.keepOut(context.Background(), r.Cwd)
 	size := st.Size()
 	mirror := s.mirrorPath(sessionID)
 	if ms, err := os.Stat(mirror); t.LocalPath == localPath && err == nil && ms.Size() == t.LogicalSize && size >= t.LocalSize {
@@ -84,7 +91,7 @@ func (s *Sync) updateMirror(sessionID, localPath string) (open bool, err error) 
 			if len(fresh) == 0 {
 				return open, nil
 			}
-			logical, err := s.tok.TokenizeFile(transcriptLP(sessionID), fresh)
+			logical, err := s.logical(transcriptLP(sessionID), fresh, &r.Cut)
 			if err != nil {
 				return false, err
 			}
@@ -103,13 +110,18 @@ func (s *Sync) updateMirror(sessionID, localPath string) (open bool, err error) 
 		return false, err
 	}
 	data, open = takeable(data)
-	logical, err := s.tok.TokenizeFile(transcriptLP(sessionID), data)
+	cut := false
+	logical, err := s.logical(transcriptLP(sessionID), data, &cut)
 	if err != nil {
 		return false, err
+	}
+	if before, err := os.ReadFile(mirror); err == nil {
+		logical = keepSent(logical, before)
 	}
 	if err := s.setMirror(sessionID, logical); err != nil {
 		return false, err
 	}
+	r.Cut = cut
 	t.LocalPath, t.LocalSize, t.LocalTailHash = localPath, int64(len(data)), bytesTailHash(data)
 	return open, nil
 }

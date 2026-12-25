@@ -47,6 +47,9 @@ func TestMergeJSON(t *testing.T) {
 		{"set: no base", ``, `{"allow":["a","b"]}`, `{"allow":["b","c"]}`, `{"allow":["b","c","a"]}`, ""},
 		{"named: changed here", `{"hooks":{"h":[{"on":"p","do":1}]}}`, `{"hooks":{"h":[{"on":"p","do":2}]}}`, `{"hooks":{"h":[{"on":"q"},{"on":"p","do":1}]}}`, `{"hooks":{"h":[{"on":"q"},{"on":"p","do":2}]}}`, ""},
 		{"named: two changes", `{"hooks":{"h":[{"on":"p","do":1}]}}`, `{"hooks":{"h":[{"on":"p","do":2}]}}`, `{"hooks":{"h":[{"on":"p","do":3}]}}`, `{"hooks":{"h":[{"on":"p","do":3}]}}`, "/hooks/h/p"},
+		{"named: both added one", `{"hooks":{"h":[{"on":"q"}]}}`, `{"hooks":{"h":[{"on":"q"},{"on":"p","do":2}]}}`, `{"hooks":{"h":[{"on":"p","do":3},{"on":"q"}]}}`, `{"hooks":{"h":[{"on":"p","do":3},{"on":"q"},{"on":"p","do":2}]}}`, ""},
+		{"named: both added the same", `{"hooks":{"h":[]}}`, `{"hooks":{"h":[{"on":"p","do":2}]}}`, `{"hooks":{"h":[{"do":2,"on":"p"}]}}`, `{"hooks":{"h":[{"do":2,"on":"p"}]}}`, ""},
+		{"named: no base", ``, `{"hooks":{"h":[{"on":"p","do":2}]}}`, `{"hooks":{"h":[{"on":"p","do":3}]}}`, `{"hooks":{"h":[{"on":"p","do":3},{"on":"p","do":2}]}}`, ""},
 		{"named: a name that is there twice names nothing", `{"hooks":{"h":[{"on":"p","do":1}]}}`, `{"hooks":{"h":[{"on":"p","do":1},{"on":"p","do":2}]}}`, `{"hooks":{"h":[{"on":"p","do":3}]}}`, `{"hooks":{"h":[{"on":"p","do":3},{"on":"p","do":2}]}}`, ""},
 
 		{"unit: one value", `{"servers":{"s":{"run":"a","args":[1]}}}`, `{"servers":{"s":{"run":"b","args":[1]}}}`, `{"servers":{"s":{"run":"a","args":[2]}}}`, `{"servers":{"s":{"run":"a","args":[2]}}}`, "/servers/s"},
@@ -128,6 +131,7 @@ func TestSharedLeavesOutWhatStays(t *testing.T) {
 	for _, c := range []struct{ name, file, base, want string }{
 		{"a value", `{"a":1,"line":"own x"}`, ``, `{"a":1}`},
 		{"the base has one at its place", `{"a":1,"line":"own x"}`, `{"line":"shared"}`, `{"a":1,"line":"shared"}`},
+		{"the base has one that stays by now", `{"a":1,"line":"own x"}`, `{"a":1,"line":"own x"}`, `{"a":1,"line":"own x"}`},
 		{"a value gone is a delete", `{"a":1}`, `{"a":1,"line":"shared"}`, `{"a":1}`},
 		{"an element", `{"allow":["own x","y"]}`, `{"allow":["z"]}`, `{"allow":["y"]}`},
 		{"a named element", `{"hooks":{"h":[{"on":"p","do":"own"},{"on":"q"}]}}`, `{"hooks":{"h":[{"on":"p","do":"x"}]}}`, `{"hooks":{"h":[{"on":"q"},{"on":"p","do":"x"}]}}`},
@@ -146,6 +150,33 @@ func TestSharedLeavesOutWhatStays(t *testing.T) {
 			got := must[[]byte](t)(Shared([]byte(c.file), Base{Disk: []byte(c.base)}, testSpec()))
 			if string(got) != c.want {
 				t.Errorf("got  %s\nwant %s", got, c.want)
+			}
+		})
+	}
+}
+
+// What was shared, and counts as a secret by now, goes out of the form, so that it goes out of what is stored too.
+func TestSharedLeavesOutASecretOfTheBase(t *testing.T) {
+	s := testSpec()
+	s.Secret = s.Own
+	for _, c := range []struct{ name, file, want string }{
+		{"a value", `{"a":1,"line":"own x"}`, `{"a":1}`},
+		{"all there was", `{"line":"own","servers":{"s":{"run":"own"},"t":{"run":"own"},"u":{"run":"own"}}}`, `{"servers":{}}`},
+		{"in a unit", `{"servers":{"s":{"run":"x","env":{"K":"own","L":"1"}}}}`, `{"servers":{"s":{"run":"x","env":{"L":"1"}}}}`},
+		{"an element", `{"allow":["own x","y"]}`, `{"allow":["y"]}`},
+		{"a named element", `{"hooks":{"h":[{"on":"p","do":"own"},{"on":"q"}]}}`, `{"hooks":{"h":[{"on":"q"}]}}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			base := Base{Disk: []byte(c.file), Stored: []byte(c.file)}
+			form := must[[]byte](t)(Shared([]byte(c.file), base, s))
+			if string(form) != c.want {
+				t.Errorf("the form is %s, want %s", form, c.want)
+			}
+			if merged, clashes := merge(t, base, form, base.Stored, s); !says(t, merged, []byte(c.want), s) || clashes != nil {
+				t.Errorf("stored %s, clashes %v", merged, clashes)
+			}
+			if next := must[[]byte](t)(WriteBack([]byte(c.file), form, s)); string(next) != c.file {
+				t.Errorf("the file became %s", next)
 			}
 		})
 	}
@@ -293,6 +324,34 @@ func TestRefill(t *testing.T) {
 	}
 }
 
+// A file that somebody edited still has most of what it had, and one that a program made again has not.
+func TestEdited(t *testing.T) {
+	const four = `{"schema":1,"model":"m","servers":{"s":{"run":"x"}},"allow":["y","z"]}`
+	s := testSpec()
+	s.Routine = func(path []string) bool { return path[0] == "schema" }
+	text := Spec{Text: true}
+	for _, c := range []struct {
+		name, file, base string
+		spec             Spec
+		want             bool
+	}{
+		{"as it was", four, four, s, true},
+		{"one is gone and one is new", `{"schema":1,"model":"m","servers":{"s":{"run":"x"}},"allow":["z","new"]}`, four, s, true},
+		{"half of it is there", `{"schema":1,"model":"m","allow":["z"]}`, four, s, false},
+		{"made again with one value as it was", `{"schema":1,"model":"m","servers":{"n":{"run":"n"}}}`, four, s, false},
+		{"empty", `{}`, four, s, false},
+		{"no JSON", `{"model":`, four, s, false},
+		{"there was none", four, ``, s, false},
+		{"most lines", "zero\r\none\r\ntwo\r\n", "one\ntwo\n\nthree\n", text, true},
+		{"one line of three", "one\nnew\n", "one\ntwo\nthree\n", text, false},
+		{"another text", "new\n", "one\n", text, false},
+	} {
+		if got := Edited([]byte(c.file), Base{Disk: []byte(c.base)}, c.spec); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+}
+
 func TestMergeText(t *testing.T) {
 	for _, c := range []struct {
 		name, base, mine, theirs, want string
@@ -325,8 +384,16 @@ func TestMergeText(t *testing.T) {
 	}
 	t.Run("no base", func(t *testing.T) {
 		got, clashes := merge(t, Base{}, []byte("only mine\na\nmine\nb\n"), []byte("a\ntheirs\nb\nonly theirs\n"), Spec{Text: true})
-		if string(got) != "only mine\na\ntheirs\nb\nonly theirs\n" || !reflect.DeepEqual(clashes, []Clash{{"", 3, 3}}) {
+		if string(got) != "only mine\na\ntheirs\nmine\nb\nonly theirs\n" || clashes != nil {
 			t.Errorf("got %q %v", got, clashes)
+		}
+		mine, theirs := []byte("# Mine\n\n```sh\nmake\n```\n\nbe brief\n"), []byte("# Theirs\n\n```sh\nnpm test\n```\n\nuse tabs\n")
+		got, clashes = merge(t, Base{}, mine, theirs, Spec{Text: true})
+		if string(got) != string(theirs)+string(mine) || clashes != nil {
+			t.Errorf("written apart: got %q %v", got, clashes)
+		}
+		if again, clashes := merge(t, Base{}, mine, got, Spec{Text: true}); !bytes.Equal(again, got) || clashes != nil {
+			t.Errorf("met again: got %q %v", again, clashes)
 		}
 	})
 }

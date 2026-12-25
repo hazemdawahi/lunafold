@@ -146,6 +146,7 @@
         "logLevel": { "$ref": "#/$defs/LogLevel" },
         "hooks": { "$ref": "#/$defs/HooksConfig" },
         "overrides": { "$ref": "#/$defs/Overrides" },
+        "npmTools": { "type": "boolean", "description": "false: this laptop installs no npm tool of the owner's other laptops (agents.md §5.1); default true" },
         "remoteSessionModes": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/AgentModeId" }, "description": "agent modes a remotely started or remotely switched session may use on this laptop; default [\"default\", \"acceptEdits\", \"plan\"] (config.md §1)" }
       },
       "unevaluatedProperties": false

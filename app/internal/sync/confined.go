@@ -124,11 +124,36 @@ func (d *ConfinedDir) RemoveTemps(rel string) error {
 
 // WriteFile creates or replaces rel with data; missing parents are created.
 func (d *ConfinedDir) WriteFile(rel string, data []byte, exec bool) error {
-	_, err := d.l.writeFile(rel, exec, 0, func(w io.Writer) error {
+	return d.WriteFileAt(rel, data, exec, 0)
+}
+
+// WriteFileAt is WriteFile for a file that gets the modification time mtimeMs; 0: now.
+func (d *ConfinedDir) WriteFileAt(rel string, data []byte, exec bool, mtimeMs int64) error {
+	_, err := d.l.writeFile(rel, exec, mtimeMs, func(w io.Writer) error {
 		_, err := w.Write(data)
 		return err
 	}, nil)
 	return err
+}
+
+// WriteFileOver is WriteFile over what stood there when was was read; nil: nothing. ok is false when another file stands
+// there right before the new one takes its place: it stays, and nothing is written.
+func (d *ConfinedDir) WriteFileOver(rel string, data []byte, exec bool, was fs.FileInfo) (ok bool, err error) {
+	_, err = d.l.writeFile(rel, exec, 0, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	}, func(cur localStat) error {
+		now := confinedInfo{st: cur}
+		if cur.Kind == kindNone && was == nil || cur.Kind != kindNone && was != nil && now.Mode().Type() == was.Mode().Type() &&
+			now.Size() == was.Size() && now.ModTime().Equal(was.ModTime()) {
+			return nil
+		}
+		return errLocalChanged
+	})
+	if errors.Is(err, errLocalChanged) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // WriteSymlink creates or replaces rel with a symlink to target, which is never followed.
@@ -174,6 +199,9 @@ func (d *ConfinedDir) Lstat(rel string) (fs.FileInfo, error) {
 
 // Remove deletes the file or symlink rel; a missing rel is no error.
 func (d *ConfinedDir) Remove(rel string) error { return d.l.remove(rel, false) }
+
+// RemoveDir deletes the empty folder rel; a missing one is no error, one that holds something is.
+func (d *ConfinedDir) RemoveDir(rel string) error { return d.l.remove(rel, true) }
 
 // RenameOut moves rel to the absolute path to, in a directory of the caller's own; an existing
 // to is not replaced.

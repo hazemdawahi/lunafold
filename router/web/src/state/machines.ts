@@ -164,9 +164,9 @@ export function computerOf(s: Partial<Placed>, all: readonly Machine[]): Machine
 
 /**
  * The machine with the part of a session that the hub does not have: the one that had the session last, else the one it
- * was started on (stream.md §7.5 `behind`). A server is one too.
+ * was started on (stream.md §7.5 `behind`). A server is one too. Null when that one was removed: no other one has it.
  */
-export const restOn = (s: Partial<Placed>, all: readonly Machine[]): Machine | null => byId(all, s.lastHolderDeviceId) ?? byId(all, s.registeredByDeviceId);
+export const restOn = (s: Partial<Placed>, all: readonly Machine[]): Machine | null => byId(all, s.lastHolderDeviceId ?? s.registeredByDeviceId);
 
 const ON_A_COMPUTER = new Set<string | null>(["laptop_away", "open_in_stale_terminal"]);
 

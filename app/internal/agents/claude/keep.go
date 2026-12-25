@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -18,7 +19,45 @@ const cleanupKey = "cleanupPeriodDays"
 // keepDays is as good as never, and a number that Claude Code takes.
 const keepDays = contract.KeepSessionsDays
 
-var _ contract.SessionKeeper = (*Adapter)(nil)
+var (
+	_ contract.SessionKeeper  = (*Adapter)(nil)
+	_ contract.SessionSweeper = (*Adapter)(nil)
+)
+
+// defaultKeepDays is what Claude Code takes without the setting, or with a number that it refuses (below 1).
+const defaultKeepDays = 30
+
+// KeepsFor implements contract.SessionSweeper: cleanupPeriodDays of an administrator's settings, else of the user's.
+func (a *Adapter) KeepsFor(ctx context.Context) (time.Duration, error) {
+	if err := ctxErr(ctx); err != nil {
+		return 0, err
+	}
+	days := float64(defaultKeepDays)
+	paths := []string{a.hooks.settingsPath}
+	if p := a.hooks.managedPath; p != "" {
+		more, _ := filepath.Glob(filepath.Join(filepath.Dir(p), "managed-settings.d", "*.json"))
+		paths = append(append(paths, p), more...)
+	}
+	for _, p := range paths { // the last one that names it counts
+		data, err := os.ReadFile(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return 0, contract.Errorf(contract.CodeInternal, "read %s: %v", p, err)
+		}
+		root, err := parseJSON(data)
+		if err != nil {
+			continue // Claude Code takes nothing from it either
+		}
+		if v := root.get(cleanupKey); v != nil && v.kind == 'n' {
+			if n, err := v.num.Float64(); err == nil && n >= 1 {
+				days = min(n, keepDays)
+			}
+		}
+	}
+	return time.Duration(days * float64(24*time.Hour)), nil
+}
 
 // keepMark is <LunafoldDir>/state/keep-sessions.json: what KeepSessions did here.
 type keepMark struct {

@@ -42,6 +42,8 @@ const PLACES: Record<string, Partial<Record<(typeof WARNING_CODES)[number], stri
     api_key_billing: "Claude uses an API key here",
     mirror_unavailable: "/Users/me/dev cannot have the same path here",
     tool_install_failed: "typescript could not be installed here",
+    setup_held: "Update Lunafold on Old MacBook",
+    setup_conflict: "settings.json was different on Old MacBook",
   },
   [`/#/machines/${COMPUTER}`]: { duplicate_instance: "Lunafold runs twice on Studio MacBook" },
   "/#/machines/hub": {

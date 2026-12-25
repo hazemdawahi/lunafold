@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "type": "device.status",
+  "ts": 1797431405000,
+  "status": {
+    "sync": {
+      "state": "syncing",
+      "namespaces": [],
+      "guards": []
+    },
+    "agents": [],
+    "diskFreeBytes": 120000000000,
+    "uptimeS": 86400,
+    "warnings": [],
+    "restore": {
+      "state": "ready"
+    }
+  }
+}

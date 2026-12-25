@@ -267,6 +267,9 @@ const (
 	CapabilityOwnerYes Capability = "owner_yes"
 	// CapabilityPower: the device knows the messages of a stop and a start (power.md §10); the router sends them to no other.
 	CapabilityPower Capability = "power"
+	// CapabilitySetupSync: a computer merges the setup of the others, and any device reads the lists of each computer
+	// (state.md §13.7, D-875).
+	CapabilitySetupSync Capability = "setup_sync"
 )
 
 // SetupState is hello.setup of a machine: running until the runner's start-up set-up (machine.md §1.5 step 2) has
@@ -566,6 +569,8 @@ type DeviceRuntimeStatus struct {
 	// not looked, empty for none.
 	Power  *PowerReport   `json:"power,omitempty"`
 	Powers []PowerAdopted `json:"powers,omitzero"`
+	// Restore is a computer's that joined, until everything was back once (state.md §13.8).
+	Restore *RestoreReport `json:"restore,omitempty"`
 }
 
 // PathProfile is a device's paths (stream.md §7.7, state.md §15).

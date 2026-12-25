@@ -1,6 +1,5 @@
 // Package restore says what of the owner's work is back on a computer that joined: in which order it comes, and in which
 // words the screen counts it (contracts/state.md §13.8, D-873). It has no clock and no disk: the caller gives it Facts.
-// Nothing calls it yet.
 //
 //	v := Look(facts, View{})
 //	for each new facts { next := Look(facts, v); show next.Lines(width, color), or next.Change(v) in a pipe; v = next }
@@ -24,6 +23,8 @@ type Session struct {
 	Elsewhere string
 	Left      int64 // bytes that it still needs to go on
 	LeftRest  int64 // bytes of its subagent files that are still to come
+	// Agent and Folder, its folder on this computer, are for who opens the session.
+	Agent, Folder string
 }
 
 // Piece is one download: what a session needs to go on, or its subagent files (Rest).
@@ -144,6 +145,7 @@ type View struct {
 	State State
 	Facts Facts
 	Left  time.Duration // until everything is back; 0: not known
+	Still bool          // the screen ends with these lines, so they name no key
 
 	said State // the furthest state so far, so that a pipe says each one once
 }

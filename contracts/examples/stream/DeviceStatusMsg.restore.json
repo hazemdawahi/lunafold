@@ -1,0 +1,57 @@
+{
+  "v": 1,
+  "type": "device.status",
+  "ts": 1797431405000,
+  "status": {
+    "sync": {
+      "state": "syncing",
+      "namespaces": [],
+      "guards": []
+    },
+    "agents": [],
+    "diskFreeBytes": 120000000000,
+    "uptimeS": 86400,
+    "warnings": [
+      {
+        "code": "setup_held",
+        "message": "Old MacBook has an older version of Lunafold",
+        "details": {
+          "reason": "old_computer",
+          "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+          "deviceName": "Old MacBook"
+        },
+        "deviceId": null
+      }
+    ],
+    "restore": {
+      "state": "work_here",
+      "projects": {
+        "here": 8,
+        "all": 8,
+        "bytes": 0
+      },
+      "sessions": {
+        "here": 17,
+        "all": 17,
+        "bytes": 0
+      },
+      "setup": {
+        "here": 8300,
+        "all": 8300,
+        "bytes": 0
+      },
+      "tools": {
+        "here": 3,
+        "all": 4,
+        "bytes": 0
+      },
+      "restBytes": 5100000000,
+      "leftMs": 420000,
+      "last": {
+        "sessionId": "8f14e45f-ceea-467f-9a36-dedd4bea2543",
+        "here": true
+      },
+      "cannot": true
+    }
+  }
+}

@@ -37,6 +37,7 @@ type LiveSession struct {
 	// Entrypoint is the process's CLAUDE_CODE_ENTRYPOINT: cli for a terminal, sdk-* for a process
 	// an SDK started (Lunafold's own ACP agent among them).
 	Entrypoint string
+	Version    string // Claude Code's; "" when the entry does not say
 }
 
 // LiveSessions lists the registry entries whose process is alive. On a machine a file from before
@@ -71,6 +72,7 @@ func (a *Adapter) LiveSessions() []LiveSession {
 			SessionID  string `json:"sessionId"`
 			Cwd        string `json:"cwd"`
 			Entrypoint string `json:"entrypoint"`
+			Version    string `json:"version"`
 		}
 		if json.Unmarshal(data, &rec) != nil {
 			continue
@@ -80,7 +82,7 @@ func (a *Adapter) LiveSessions() []LiveSession {
 			pid, _ = strconv.Atoi(strings.TrimSuffix(e.Name(), ".json"))
 		}
 		if rec.SessionID != "" && pid > 0 && proc.AliveSince(pid, info.ModTime().Add(registrySlack)) {
-			out = append(out, LiveSession{PID: pid, SessionID: rec.SessionID, Cwd: rec.Cwd, Entrypoint: rec.Entrypoint})
+			out = append(out, LiveSession{PID: pid, SessionID: rec.SessionID, Cwd: rec.Cwd, Entrypoint: rec.Entrypoint, Version: rec.Version})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].PID < out[j].PID })

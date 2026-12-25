@@ -7,6 +7,7 @@ import {
   backToTheRow,
   cleanupFailing,
   cleanupWarning,
+  comingBack,
   COMPUTER,
   connectSheet,
   hardware,
@@ -16,6 +17,7 @@ import {
   limitsSheet,
   lineAndListAgree,
   liveShot,
+  lostComputer,
   MACHINE_PAGES,
   MACHINES_ON_THEIR_WAY,
   machinePage,
@@ -66,6 +68,14 @@ for (const size of [TABLET, LAPTOP]) {
 
     test("a sheet is as high while its content comes as it is in the end", async ({ page, mock }) => {
       await sheetsKeepTheirHeight(page, mock);
+    });
+
+    test("a computer that joined says how much is back, in its row and on its page, then that everything is there", async ({ page, mock }) => {
+      await comingBack(page, mock, `w${size.width}`);
+    });
+
+    test("the question before a lost computer is removed says which sessions go on, and where", async ({ page, mock }) => {
+      await lostComputer(page, mock, `w${size.width}`);
     });
 
     test("a row opens its page, and the way back gives it the focus again", async ({ page, mock }) => {
@@ -338,9 +348,9 @@ async function pictures(page: Page, mock: MockClient, overlay: StatusOverlay, si
     await shot(page, name("hub"));
     await openAdvanced(page);
     await wholeShot(page, name("hub-whole"), size);
-    await page.getByLabel("Sessions that sync").fill("0");
+    await page.getByLabel("Big deletes: share").fill("0");
     await page.getByLabel("Wait for an answer").fill("90");
-    await expect(page.getByText("Allowed: 1–365 days.")).toBeVisible();
+    await expect(page.getByText("Allowed: 1–100%.")).toBeVisible();
     await shot(page, name("hub-changed"));
     await page.getByRole("button", { name: "Discard changes" }).click();
     await opening("hub-opening");

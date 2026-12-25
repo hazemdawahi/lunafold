@@ -84,12 +84,13 @@
       "required": ["name", "version"],
       "properties": {
         "name": { "type": "string", "pattern": "^(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*$" },
-        "version": { "$ref": "common.json#/$defs/Semver" }
+        "version": { "$ref": "common.json#/$defs/Semver" },
+        "source": { "enum": ["public", "other"], "description": "whether it came from npm's public registry (agents.md §5.1); absent: not known" }
       },
       "unevaluatedProperties": false
     },
     "ToolingManifest": {
-      "description": "agent namespace tooling/manifest.json (agents.md §5)",
+      "description": "agent namespace config/devices/<deviceId>/manifest.json, and tooling/manifest.json for older devices (agents.md §5)",
       "type": "object",
       "required": ["generatedAt", "claudeCodeVersion", "node", "npmGlobals"],
       "properties": {

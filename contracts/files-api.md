@@ -219,62 +219,65 @@ Codes that appear only inside events (`session.error`, `session.create_failed`) 
 refused an agent mode it does not take from the web, modes.md §6; also its `error` answer to `session.set_mode` and
 `session.permission_response`, stream.md §5), `trust_required` (a device's `session.create_failed` for a folder that
 lists something nobody trusted; the request waits for the owner, §10.3, agents.md §3.9). WebSocket-only codes: stream.md
-§11. Warning
-codes (in `device.status` and `GET /v1/status` warnings, never HTTP errors): `invalid_name` (a local name the space
-cannot hold; details `{path, rule}` with `rule` a state.md §5 rule, `maxFileBytes`, `invalid_json` for a Claude
-settings file that does not parse (state.md §10.3), or the error code the router answered), `git_locked`,
+§11. Warning codes (in `device.status` and `GET /v1/status` warnings, never HTTP errors): `invalid_name` (a local name
+the space cannot hold; details `{path, rule}` with `rule` a state.md §5 rule, `maxFileBytes`, `invalid_json` for a
+Claude settings file that does not parse (state.md §10.3), or the error code the router answered), `git_locked`,
 `settings_contains_secret`, `session_large`, `config_files_skipped` (files of the Claude setup that a device does not
-sync, state.md §13.5; details `{count, bytes, reasons, paths}`), `duplicate_instance`, `hooks_disabled`, `claude_version_skew`,
-`agent_token_expiring`, `agent_login_expiring` (an agent's own login on a machine ends within
+sync, state.md §13.5; details `{count, bytes, reasons, paths}`), `duplicate_instance`, `hooks_disabled`,
+`claude_version_skew`, `agent_token_expiring`, `agent_login_expiring` (an agent's own login on a machine ends within
 `agentLoginWarnBeforeDays`, or has ended, agents.md §3.6; details `{agent, loginExpiresAt}`), `api_key_billing`,
-`free_plan_quota`, `bic_blocked`, `multiple_credentials`,
-`mirror_unavailable`, `tool_install_failed`, `machine_setup_failed`, `trees_not_persistent` (a Fly machine could not
-mount its trees from the volume, so its next start copies them again, machine.md §1.3; details `{reason}`),
-`machine_setup_slow` (router: a runner's set-up took longer than `machineSetupTimeoutMs`, so the machine was called
-ready before it ended, modes.md §8), `lease_lost_edits` (what a reply still wrote after an
-involuntary lease loss became conflict copies, state.md §8.2; details `{spaceId, cwd, paths}`), `delete_kept` (a
-delete made on a device did not remove everything: entries that another writer added or changed, or that the device
-does not sync, were kept and the folder is back, state.md §4.1; the message names the path, up to five kept entries
-and why; details `{spaceId, path, kept, count, reason}` with `kept` at most 20 of the `count` kept paths the device
-knows and `reason` `newer` (another device wrote them after the device last received changes), `not_synced` (some
-are not on the device's disk: ignored or never synced there, waiting for review, or refused by its disk) or
-`changed` (the deleted entry itself changed on another device and is back; one warning per entry, at most 20 for one
-answer of the router, the 20th naming the rest of that answer with their `count`)), `conflict_branch` (two devices moved
-one git branch, and the losing commits are on a branch beside it, or another ref was kept under
+`free_plan_quota`, `bic_blocked`, `multiple_credentials`, `mirror_unavailable`, `tool_install_failed`,
+`machine_setup_failed`, `trees_not_persistent` (a Fly machine could not mount its trees from the volume, so its next
+start copies them again, machine.md §1.3; details `{reason}`), `machine_setup_slow` (router: a runner's set-up took
+longer than `machineSetupTimeoutMs`, so the machine was called ready before it ended, modes.md §8), `lease_lost_edits`
+(what a reply still wrote after an involuntary lease loss became conflict copies, state.md §8.2; details `{spaceId, cwd,
+paths}`), `delete_kept` (a delete made on a device did not remove everything: entries that another writer added or
+changed, or that the device does not sync, were kept and the folder is back, state.md §4.1; the message names the path,
+up to five kept entries and why; details `{spaceId, path, kept, count, reason}` with `kept` at most 20 of the `count`
+kept paths the device knows and `reason` `newer` (another device wrote them after the device last received changes),
+`not_synced` (some are not on the device's disk: ignored or never synced there, waiting for review, or refused by its
+disk) or `changed` (the deleted entry itself changed on another device and is back; one warning per entry, at most 20
+for one answer of the router, the 20th naming the rest of that answer with their `count`)), `conflict_branch` (two
+devices moved one git branch, and the losing commits are on a branch beside it, or another ref was kept under
 `refs/lunafold/conflicts/`, state.md §12; the message names both, details `{path, conflictRef}` with the full name of
-the kept ref; or a session transcript diverged into a conflict branch, handoff.md §11),
-`agent_auth_failed`, `protected_change_pending` (a protected-path change
-waits for review on a laptop, state.md §10.4), `project_file_contains_secret` (`.mcp.json`, `.git/config` or a
-similar project file holds a credential, state.md §10.3; names only, the file still syncs), `security_event` (router: a passkey, app password, admin
-token or device token was created, approved or rotated, or a start key added or removed, auth.md §11; a code for a new
-server was made, its word answered, or the server came in, auth.md §3.1; a browser got a
-push address, details `{event: "push_address_added", pushId}`, push.md §6; or details `{event: "machine_image_mismatch",
-expected, actual}`: a runner `hello` reported a `ProviderStatus.image` other than `LUNAFOLD_MACHINE_IMAGE`, config.md
-§4; or `{event: "seal_key_changed", deviceId}`: a machine came with another seal key, values.md §3.2),
-`values_not_written` (a machine cannot write an environment file that the owner allowed, values.md §6.2; details
-`{spaceId, path, reason}`), `unsafe_path` (materialization refused a path,
-state.md §5.4, or a remote change was not written on the device, state.md §8.1; details `{path, rule}`: `rule` says
-why, such as `name_collision`, `kept_local`, `disk_refused`, `no_permission`, `blob_missing`, `git_locked`, `write_failed`,
-`not_syncable`, on Windows `in_use`, `symlink_unsupported` or a `windows_…` name rule (state.md §8.1), or the path
-rule an invalid remote path breaks, and is absent for a path under a symlink; one warning per space has rule
-`disk_full`, the first path that waits for room and `count`, the number of versions that wait, D-320), `gitdir_outside_space` (a `.git` file points outside the space, state.md §12), `auth_failures_high`
-(router: failed authentications above `authFailuresWarnPerWindow`), `app_password_exposed` (an app password was sent
-over plain HTTP and revoked, webdav.md §2), `storage_over_budget` (router: bucket estimate above `storageWarnPercent`
-of `storageBudgetBytes`, details `{limitName: "storageBudgetBytes", percent}`; or the DO's own database,
-`ctx.storage.sql.databaseSize`, above 50 % and again above 80 % of 10 GB, details `{limitName: "doStorage", percent}`;
-SEC-10. Research cloudflare.md found 10 GB and 1 GB for Free on the same page, so on Free the router also warns at
-50 % and 80 % of 1 GB), `cleanup_failing` (router: the alarm's maintenance, that is the hourly prune, blob GC, the
-index checkpoints or the move to a bucket, failed 3 times in a row; details `{part: "prune"|"gc"|"checkpoints"|"move"|
-"state", failures, since, retryAt, error}` with the part that failed (`move`: state.md §2.4; `state`: the router could
-not store the maintenance's own state), the
-times of the first failure and of the next try and the error text of the last one; it goes when a run works again,
-state.md §7.4, D-336), `start_key_failed` (router: the key that starts a server with every laptop off no longer
-works; details `{deviceId, class}` with the machine and a `PowerClass`; it goes when a check passes again, when a new
-key works or when the key is removed, power.md §8.4; a page says "Your phone cannot start gpu-box by itself any more" and
-that it still starts while a computer is on; the reason stands on the server's card), `projects_too_many` (router: a space holds as many projects as the router keeps, so new ones are not listed,
-state.md §17.5; details `{spaceId, limitName}`; it goes when one is added again). A device's space sync warnings carry
-`details.spaceId` (equal warnings of two spaces stay apart); an agent-state `unsafe_path` carries `details.path`, the
-device path in tokenized form (state.md §15.1).
+the kept ref; or a session transcript diverged into a conflict branch, handoff.md §11), `agent_auth_failed`,
+`protected_change_pending` (a protected-path change waits for review on a laptop, state.md §10.4),
+`project_file_contains_secret` (`.mcp.json`, `.git/config` or a similar project file holds a credential, state.md §10.3;
+names only, the file still syncs), `security_event` (router: a passkey, app password, admin token or device token was
+created, approved or rotated, or a start key added or removed, auth.md §11; a code for a new server was made, its word
+answered, or the server came in, auth.md §3.1; a browser got a push address, details `{event: "push_address_added",
+pushId}`, push.md §6; or details `{event: "machine_image_mismatch", expected, actual}`: a runner `hello` reported a
+`ProviderStatus.image` other than `LUNAFOLD_MACHINE_IMAGE`, config.md §4; or `{event: "seal_key_changed", deviceId}`: a
+machine came with another seal key, values.md §3.2), `values_not_written` (a machine cannot write an environment file
+that the owner allowed, values.md §6.2; details `{spaceId, path, reason}`), `setup_held` (a computer does not take the
+setup of the others now, because one with an older version of Lunafold is at work, state.md §13.7; details `{reason:
+"old_computer", deviceId, deviceName}`: that one needs the update, and the rest comes by itself), `setup_conflict` (this
+computer and another one had changed the same part of the setup before they met: the version that was stored stands, and
+the file as it was here is kept for `setupKeptDays`, state.md §13.7; details `{path, deviceName, places?, keptAt?}` with
+the key paths or lines, never a value, and the folder of the kept files in tokenized form; it goes after
+`setupConflictShownMs`), `unsafe_path` (materialization refused a path, state.md §5.4, or a remote change was not
+written on the device, state.md §8.1; details `{path, rule}`: `rule` says why, such as `name_collision`, `kept_local`,
+`disk_refused`, `no_permission`, `blob_missing`, `git_locked`, `write_failed`, `not_syncable`, on Windows `in_use`,
+`symlink_unsupported` or a `windows_…` name rule (state.md §8.1), or the path rule an invalid remote path breaks, and is
+absent for a path under a symlink; one warning per space has rule `disk_full`, the first path that waits for room and
+`count`, the number of versions that wait, D-320), `gitdir_outside_space` (a `.git` file points outside the space,
+state.md §12), `auth_failures_high` (router: failed authentications above `authFailuresWarnPerWindow`),
+`app_password_exposed` (an app password was sent over plain HTTP and revoked, webdav.md §2), `storage_over_budget`
+(router: bucket estimate above `storageWarnPercent` of `storageBudgetBytes`, details `{limitName: "storageBudgetBytes",
+percent}`; or the DO's own database, `ctx.storage.sql.databaseSize`, above 50 % and again above 80 % of 10 GB, details
+`{limitName: "doStorage", percent}`; SEC-10. Research cloudflare.md found 10 GB and 1 GB for Free on the same page, so
+on Free the router also warns at 50 % and 80 % of 1 GB), `cleanup_failing` (router: the alarm's maintenance, that is the
+hourly prune, blob GC, the index checkpoints or the move to a bucket, failed 3 times in a row; details `{part:
+"prune"|"gc"|"checkpoints"|"move"| "state", failures, since, retryAt, error}` with the part that failed (`move`:
+state.md §2.4; `state`: the router could not store the maintenance's own state), the times of the first failure and of
+the next try and the error text of the last one; it goes when a run works again, state.md §7.4, D-336),
+`start_key_failed` (router: the key that starts a server with every laptop off no longer works; details `{deviceId,
+class}` with the machine and a `PowerClass`; it goes when a check passes again, when a new key works or when the key is
+removed, power.md §8.4; a page says "Your phone cannot start gpu-box by itself any more" and that it still starts while
+a computer is on; the reason stands on the server's card), `projects_too_many` (router: a space holds as many projects
+as the router keeps, so new ones are not listed, state.md §17.5; details `{spaceId, limitName}`; it goes when one is
+added again). A device's space sync warnings carry `details.spaceId` (equal warnings of two spaces stay apart); an
+agent-state `unsafe_path` carries `details.path`, the device path in tokenized form (state.md §15.1).
 
 ### 3.3 Storage and upload budgets (B1)
 
@@ -830,7 +833,8 @@ Worker answers `303` to `/#/share?error=no_service_worker` without reading the b
 `Device` = `{ "deviceId", "kind": "laptop"|"machine", "name", "primary": bool, "createdAt", "lastSeenAt": int|null,
 "presence": "online"|"sleeping"|"offline", "appVersion": string|null, "os": string|null, "arch": string|null,
 "agents": [AgentAuthStatus], "claudeCodeVersion": string|null, "revokedAt": int|null, "sealKey"?: string, "hardware"?:
-Hardware, "diskFreeBytes"?: int, "addedBy"?: deviceId, "addedVia"?: "ssh"|"line" }`; `sealKey` is the public half of a
+Hardware, "diskFreeBytes"?: int, "addedBy"?: deviceId, "addedVia"?: "ssh"|"line", "capabilities"?: [string], "restore"?:
+RestoreReport }`; `sealKey` is the public half of a
 machine's seal key (values.md §3), absent for a device that has none. `addedVia` is how a new server came in (auth.md
 §3.1), and `addedBy` the computer that let it in over SSH, also after that computer was removed; one that joins again is
 there with its new id (auth.md §4.7). A server that came by a line has no computer that reaches it: its sign-in opens on
@@ -842,6 +846,11 @@ The router checks each field by itself: a wrong one, or a number over its limit,
 nor the message; a text is cleaned and cut as there; of a list that is too long the first `hardwareGpusMax` cards stay. A
 `device.status` without hardware keeps the last one, since a device that has just started has not read it yet; one
 without free disk takes that away. A reader draws the texts as text from outside.
+
+`capabilities` are those of the device's last `hello` (stream.md §5), at most 16, also ones that the router does not
+know: other devices ask whether it has `setup_sync` (state.md §13.7). It is `[]` for a device that never connected and
+absent from an older router. `restore` is what is back on a computer that joined (stream.md §7.6). It goes with the
+report that no longer has it, one that says `everything` after `restoredShownMs`, and is absent for a removed computer.
 
 The agents and the warnings of a device are checked like that too, since every page and every device reads them. An agent
 needs a right `agent` and has the fields of AgentAuthStatus alone: a `kind` that the router does not know is `other`, a

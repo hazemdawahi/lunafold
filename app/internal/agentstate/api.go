@@ -100,6 +100,7 @@ func (s *Sync) lockCtx(ctx context.Context) error {
 
 // lockNow is lockCtx for a flush, before which this computer may not sleep: it ends the pass that has the lock.
 func (s *Sync) lockNow(ctx context.Context) error {
+	s.goFirst(ctx) // also when nobody has the lock: a request for an older session does not go on under a closed lid
 	if s.work.TryLock() {
 		return nil
 	}
@@ -346,7 +347,8 @@ func (s *Sync) keepCut(ctx context.Context, sid string, data []byte) error {
 	if spoken, err := s.spoken(lines[off:]); err != nil || !spoken {
 		return err
 	}
-	logical, err := s.tok.TokenizeFile(transcriptLP(sid), lines)
+	cut := false
+	logical, err := s.logical(transcriptLP(sid), lines, &cut)
 	if err != nil {
 		return err
 	}

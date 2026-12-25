@@ -39,10 +39,20 @@ func (s *Sync) noteID() {
 // deleted can be sent again.
 func (s *Sync) noteDeletes(c contract.ChangeRecord) {
 	setup := c.Message != nil && *c.Message == setupMessage
+	older := s.merge.older != nil && s.merge.older.DeviceID == c.DeviceID
 	if setup && c.DeviceID == s.st.LostTo {
 		s.st.LostTo, s.st.NextResend = "", 0
 	}
 	for _, it := range c.Items {
+		if configPath(it.Path) && c.DeviceID != s.id && (!setup || older) {
+			s.merge.looked = time.Time{} // an old computer is at work, or the one that held the setup up was updated
+		}
+		if it.Op == contract.OpDelete && configPath(it.Path) && s.st.Files[it.Path] != nil {
+			note(&s.merge.gone, it.Path, c.DeviceName)
+		}
+		if delete(s.st.OldPuts, it.Path); !setup && c.DeviceID != s.id && it.Entry != nil && configPath(it.Path) && s.st.Files[it.Path] != nil {
+			note(&s.st.OldPuts, it.Path, it.Entry.Version)
+		}
 		switch {
 		case it.Op != contract.OpDelete || !configPath(it.Path) || s.st.Files[it.Path] == nil:
 		case setup:
@@ -89,10 +99,12 @@ func (s *Sync) storedAt(lp string) (contract.Entry, bool) {
 
 // ownConfig reports whether the stored file or symlink e is this laptop's own: it has the content that the record says
 // this laptop had, or this laptop committed it (its id on an entry from before this state proves nothing: a laptop that
-// takes a deployment over gets the id of the one before it).
+// takes a deployment over gets the id of the one before it). An old copy that an older laptop put over this one's says
+// nothing more than this one's.
 func (s *Sync) ownConfig(e contract.Entry) bool {
 	rec := s.st.Files[e.Path]
-	return isContent(e) && (e.DeviceID == s.id && e.Version > s.st.Since || rec != nil && rec.Own == "" && rec.ContentID == e.ContentID)
+	return isContent(e) && (e.DeviceID == s.id && e.Version > s.st.Since || rec != nil && rec.Own == "" && (rec.ContentID == e.ContentID ||
+		s.merge.again[e.Path] == e.Version))
 }
 
 // stayHere turns the record just made for lp's file into one of a file that stays on this laptop. known: it stayed here
@@ -131,7 +143,9 @@ func (s *Sync) commitConfig(ctx context.Context, puts []put, stored bool) error 
 	refused := func(p put) {
 		if lp := p.change.Path; p.change.Op == contract.OpDelete {
 			delete(s.st.Files, lp) // what is stored now is not what this laptop had
-		} else if p.done(nil); !generatedPaths[lp] {
+		} else if strings.HasPrefix(lp, deviceLists) {
+			s.merge.noLists = true // the next pass sends it to its old path
+		} else if p.done(nil); !generatedPath(lp) {
 			s.stayHere(lp, string(code), false)
 		}
 	}
@@ -145,7 +159,7 @@ func (s *Sync) commitConfig(ctx context.Context, puts []put, stored bool) error 
 			p.done(&e) // committed before the refused part, or by another laptop
 		case b.Absent && !stored, stored && b.Version != nil && *b.Version == e.Version:
 			rest = append(rest, p)
-		case !stored, generatedPaths[p.change.Path]: // the next pass sends the file as a new one, the list over the stored one
+		case !stored, generatedPath(p.change.Path): // the next pass sends the file as a new one, the list over the stored one
 		default:
 			refused(p)
 		}
@@ -222,8 +236,8 @@ func (s *Sync) configDeletes(listed, skipped map[string]bool) []put {
 	del := map[string]bool{}
 	var folded map[string]bool // the listed paths in lower case
 	for lp, rec := range s.st.Files {
-		if !configPath(lp) || rec.DevicePath == "" || s.joins(lp) {
-			continue // what is missing of a joined file is joinedPut's
+		if !configPath(lp) || rec.DevicePath == "" || s.joins(lp) || generatedPath(lp) || s.mergesFile(lp) {
+			continue // what is missing of a joined file is joinedPut's, of a merged one lookAt's
 		}
 		if wiped {
 			if !listed[lp] || s.gone(lp) {
@@ -263,8 +277,9 @@ func (s *Sync) configDeletes(listed, skipped map[string]bool) []put {
 		if listed[lp] || !configPath(lp) || !isContent(e) || e.DeviceID != s.id && !s.ownConfig(e) {
 			continue
 		}
-		if _, _, never := pathSkip(lp); never || skipped[lp] {
-			del[lp] = true
+		sk := s.st.Skipped[lp]
+		if _, _, never := pathSkip(lp); never || skipped[lp] && !s.merge.on && (sk == nil || sk.Reason != contract.SkipHasKey) {
+			del[lp] = true // of a file that got a key the version before it stays
 		}
 	}
 	var out []put
@@ -336,14 +351,19 @@ func (s *Sync) sameConfigDir(dir string) bool {
 }
 
 // gone reports whether the file of the config or memory path lp is not on this disk: nothing is there, or a folder. A path that
-// cannot be looked at is not gone, and one behind a link raises no warning: nothing is skipped here.
+// cannot be looked at is not gone.
 func (s *Sync) gone(lp string) bool {
-	var info fs.FileInfo
-	err := s.inRoots(s.devRoots(), s.placeShared(lp), func(d *lfsync.ConfinedDir, rel string) (err error) {
+	info, err := s.peek(lp)
+	return errors.Is(err, fs.ErrNotExist) || err == nil && info.IsDir()
+}
+
+// peek looks at the file of the config or memory path lp. One behind a link raises no warning: nothing is skipped here.
+func (s *Sync) peek(lp string) (info fs.FileInfo, err error) {
+	err = s.inRoots(s.devRoots(), s.placeShared(lp), func(d *lfsync.ConfinedDir, rel string) (err error) {
 		info, err = d.Lstat(rel)
 		return err
 	})
-	return errors.Is(err, fs.ErrNotExist) || err == nil && info.IsDir()
+	return info, err
 }
 
 // lost reports whether the disk forgot the file of the config or memory path lp, recorded as rec, and nobody deleted it: the power was cut

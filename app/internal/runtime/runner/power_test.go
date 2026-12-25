@@ -38,7 +38,9 @@ type slowHub struct {
 }
 
 func (h *slowHub) Devices(context.Context) ([]contract.Device, error) { return nil, nil }
-func (h *slowHub) Hold() *pace.Hold                                   { return h.hold }
+
+func (h *slowHub) ListSessions(context.Context) ([]contract.SessionSummary, error) { return nil, nil }
+func (h *slowHub) Hold() *pace.Hold                                                { return h.hold }
 
 func (h *slowHub) PutBlobs(ctx context.Context, blobs []contract.BlobSource) error {
 	for _, b := range blobs {

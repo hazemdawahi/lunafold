@@ -3,6 +3,7 @@ package agentstate
 import (
 	"context"
 	"io"
+	"maps"
 	"sync"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -143,5 +144,43 @@ func readGroups(ctx context.Context, st contract.Storage, chunks []contract.Chun
 	for h := range got {
 		delete(failed, h) // read by one group, failed in another: the bytes are there
 	}
+	return got, failed
+}
+
+// readChunks reads chunks by their hashes: small ones in groups (fetchBlobs), the others with a request each, conc at a time.
+func readChunks(ctx context.Context, st contract.Storage, chunks []contract.Chunk, conc int) (map[string][]byte, map[string]error) {
+	var small, big []contract.Chunk
+	for _, c := range chunks {
+		if c.Size <= contract.BlobBatchItemMaxBytes {
+			small = append(small, c)
+		} else {
+			big = append(big, c)
+		}
+	}
+	got, failed := map[string][]byte{}, map[string]error{}
+	groups := lfsync.PlanBlobGroups(small)
+	for i := 0; i < len(groups); i += conc {
+		g, f := readGroups(ctx, st, small, groups[i:min(i+conc, len(groups))])
+		maps.Copy(got, g)
+		maps.Copy(failed, f)
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, conc)
+	for _, c := range big {
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			data, err := readChunk(ctx, st, c, c.SHA256)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				failed[c.SHA256] = err
+			} else {
+				got[c.SHA256] = data
+			}
+		})
+	}
+	wg.Wait()
 	return got, failed
 }

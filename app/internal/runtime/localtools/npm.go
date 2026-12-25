@@ -205,12 +205,15 @@ func (n *Npm) blocked() (kind Kind, why, fix string) {
 	case !mayWrite(n.Folder) || !mayWrite(binFolder(n.Folder)):
 		return Cannot, "npm's folder needs an administrator here", AdminFix
 	case !diskHasRoom(n.Folder):
-		return Wait, "the disk is nearly full", ""
+		return Wait, NoRoom, ""
 	}
 	return "", "", ""
 }
 
-var errDisk = errors.New("the disk is nearly full")
+// NoRoom is the reason of a tool that waits until diskReservePercent of the disk is free again.
+const NoRoom = "the disk is nearly full"
+
+var errDisk = errors.New(NoRoom)
 
 // Run installs the tool of a checked step, and only that. log gets npm's output without tokens.
 func (n *Npm) Run(ctx context.Context, s Step, log io.Writer) (r Result) {

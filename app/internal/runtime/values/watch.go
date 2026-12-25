@@ -49,6 +49,7 @@ func NewWatch(c *Computer, spaces func() []contract.LocalSpace, clock contract.C
 	w := &Watch{Computer: c, Spaces: spaces, Clock: clock, Logger: log, wake: make(chan struct{}, 1), flush: make(chan chan struct{}),
 		wait: lookInterval, said: map[any]bool{}, files: map[string]*watched{}, roots: map[string]*watched{}, folders: map[string]*folder{}}
 	c.ready = w.ready
+	c.readHere()
 	return w
 }
 

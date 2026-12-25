@@ -834,15 +834,16 @@ that does not parse is left alone, with a warning, and tried again at the next s
 - It is written once for each choice of the owner. Whoever sets another number afterwards keeps it.
 - Lunafold remembers what stood there (`~/.lunafold/state/keep-sessions.json`). `lunafold hooks uninstall`, which
   `uninstall` runs, puts it back when the file still says 3650.
-- The key goes to the servers with the other settings (state.md §14.1), and to no other computer: each one writes its
-  own. A file that has it already, by the owner's hand or a sync of his own, is left alone, and nothing is put back.
+- The key goes to the servers with the other settings (state.md §14.1), and to another computer only where it is longer
+  than there (state.md §13.7). A file that has it already, by the owner's hand, from another computer or by a sync of
+  his own, is left alone, and nothing is put back.
 
 ## 5. Tool setup on the cloud machine (DESIGN §5 "tool setup")
 
 | Level | What | How |
 |---|---|---|
 | MUST | Claude Code version alignment (§3.8) and the synced user config (`config` class) | runner |
-| SHOULD | `tooling/manifest.json` from the laptop: `{generatedAt, claudeCodeVersion, node: {version}, npmGlobals: [{name, version}]}` (`npm ls -g --depth=0 --json --no-update-notifier`, excluding `npm`, `corepack`, `lunafold`, `@anthropic-ai/claude-code`) | each of the laptop's calls ends after `toolListTimeoutMs`, and when one fails the last list stays (state.md §13.6); the laptop leaves out linked packages (a symlink under `npm root -g`); the origin of other globals cannot be checked (verified: `npm ls -g --json --long` on npm 10.9.4 reports no `resolved` for global packages), so the runner installs missing globals as `luna` with `npm_config_prefix=/data/npm-global npm install -g --ignore-scripts --registry=https://registry.npmjs.org/ --no-update-notifier --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc <name>@<version>` (Go: `contract.MachineNpmConfigArgs()`; npm refuses `/dev/null` for both) into `/data/npm-global` (on the agent's `PATH`, §2.2); the manifest is written through the laptop adapter's optional generator, and with several laptops the list that changed last is stored, but for what its laptop cannot say (state.md §13.7); a package that needs install scripts belongs in the owner's `machine-setup.sh` (SEC-13); failures → warning `tool_install_failed {name}`; `lunafold doctor` lists the left-out names |
+| SHOULD | the tool list of each laptop, `config/devices/<deviceId>/manifest.json` (state.md §13.7): `{generatedAt, claudeCodeVersion, node: {version}, npmGlobals: [{name, version, source?}]}` (`npm ls -g --depth=0 --json --no-update-notifier`, excluding `npm`, `corepack`, `lunafold`, `@anthropic-ai/claude-code`) | each of the laptop's calls ends after `toolListTimeoutMs`, and when one fails the last list stays (state.md §13.6); the laptop leaves out linked packages (a symlink under `npm root -g`); the origin of other globals cannot be checked (verified: `npm ls -g --json --long` on npm 10.9.4 reports no `resolved` for global packages), so the runner installs missing globals as `luna` with `npm_config_prefix=/data/npm-global npm install -g --ignore-scripts --registry=https://registry.npmjs.org/ --no-update-notifier --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc <name>@<version>` (Go: `contract.MachineNpmConfigArgs()`; npm refuses `/dev/null` for both) into `/data/npm-global` (on the agent's `PATH`, §2.2); the manifest is written through the laptop adapter's optional generator, the runner reads the lists of all laptops together and installs each tool at its highest version; it leaves out one whose `source` is `other` (§5.1), with the same warning, since by its name the registry would give what somebody else published; it reads `tooling/manifest.json` while no laptop has a list of its own; what its laptop cannot say stays as it stood in its own list (state.md §13.7); a package that needs install scripts belongs in the owner's `machine-setup.sh` (SEC-13); failures → warning `tool_install_failed {name}`; `lunafold doctor` lists the left-out names |
 | SHOULD | `tooling/machine-setup.sh` (the owner's `~/.lunafold/machine-setup.sh`) | runs once at every runner start (D-118), after the npm globals, as user `luna`, cwd `/data`, in a process group of its own, timeout 15 min (at the timeout or the runner's stop the group gets SIGTERM, then what is left of it SIGKILL after 2 s, or after 4 s when the shell itself ignores SIGTERM; a process that leaves the group, with `setsid` or `set -m`, is not stopped), log `/data/logs/machine-setup.log` (each run starts with a line `=== machine-setup.sh start <UTC time, RFC 3339> sha256:<hex of the script>`; a log over `logMaxBytes` becomes `machine-setup.log.1`, replacing the one before, when the script next starts). What it installs under `/home/luna` stays (the home folder is on a volume, machine.md §1.3); what it installs elsewhere on the root filesystem is gone at every start of a Fly machine and at every image update of an own machine (machine.md §6). So the script must be safe to run again (check before installing), and no marker skips it (older runners' `/data/state/machine-setup.<sha256>.done` files are ignored); failure → warning `machine_setup_failed`, the runner continues |
 | COULD | Python tools (`pipx`/`uv tool` lists) | same pattern |
 | MUST | git's author (D-795): `git: {name, email}` in the same manifest, from `git config --global` `user.name` and `user.email` | the computer leaves `git` out when one of them is not set, is longer than `gitAuthorMaxBytes` or is not one line of printable text. A computer without npm still sends the manifest for it. What a computer cannot say stays as another one stored it (state.md §13.7): `npmGlobals` without npm, `node` without Node, `git` without an author. When nothing is stored, `npmGlobals` is empty and `node` is version `0.0.0`. After each config sync that brought another manifest, not only at its start, the runner writes the author as root to `/run/lunafold/gitconfig` (0644), which the image's `/etc/gitconfig` includes. With several computers the manifest that changed last counts (state.md §13.7). Without `git` the file is left out and git's own message stands. The owner's or a repository's own setting on the machine still wins, by git's order of files |
@@ -857,15 +858,23 @@ when set, the runner's proxy and CA variables `HTTPS_PROXY`, `HTTP_PROXY`, `NO_P
 that does tool setup implements the optional `contract.ToolSetup`; the runner calls `SetupTools` once per start and
 adds the returned warnings to `device.status`.
 
-### 5.1 npm tools on a laptop (D-872): the rule for the next version, not in use yet
+### 5.1 npm tools on a laptop (D-872, D-881)
 
-`app/internal/runtime/localtools` holds these rules, and nothing calls it yet. A laptop gets the npm tools that the
-owner's other laptops have. It asks nothing, removes nothing and changes no tool that is here at another version.
+`app/internal/runtime/localtools` holds these rules. The daemon runs it once the owner can go on (state.md §13.8), and
+again when a list of another laptop changes or a tool that waits is due. A laptop gets the npm tools that the owner's
+other laptops have, removed ones included, since a new laptop often takes the place of one. It asks nothing, removes
+nothing and changes no tool that is here at another version. `lunafold status` says in one line what is not here and
+why. `npmTools: false` in the laptop's config.json switches all of it off (config.md §1). On a Windows PC nothing is
+installed.
 
 - **What is missing.** The lists of the other laptops are read together: of each name the highest release, a prerelease
   only when no laptop has a release. A tool that was on this laptop and is gone was removed here by its owner: it does
   not come back. An npm folder of another Node version starts anew. Never a tool: `npm`, `corepack`, `lunafold`, and a
   package that an agent profile installs (an agent comes from its maker's own installer).
+- **Where a tool came from** is in the list: `source` is `public` or `other`. npm does not say it (§5), so the laptop
+  that writes the list looks once for each version: `public` when its own npm takes the name from the public registry
+  and that registry's record of the version has the same commands and dependencies as the package on this disk, else
+  `other`. While it cannot ask, the list has no `source` for the tool, and it asks again with the next one.
 - **The checks,** in this order, before anything is installed. The first one that fails decides:
 
 | Check | Else |

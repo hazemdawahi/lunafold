@@ -397,6 +397,10 @@ type Device struct {
 	// device.
 	AddedBy  string `json:"addedBy,omitempty"`
 	AddedVia AddVia `json:"addedVia,omitempty"`
+	// Capabilities are those of its last hello, also one that the router does not know; nil from a router that does not tell.
+	Capabilities []Capability `json:"capabilities,omitzero"`
+	// Restore is what it said in its last device.status (stream.md §7.6).
+	Restore *RestoreReport `json:"restore,omitempty"`
 }
 
 // DevicesResponse is GET /v1/devices.

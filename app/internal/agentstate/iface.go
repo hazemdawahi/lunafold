@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/setupmerge"
 )
 
 // Optional adapter capabilities. contract.AgentAdapter maps local files; these let the syncer place
@@ -46,6 +47,34 @@ type ConfigMerger interface {
 	// WithoutRules is the stored text of such a file without its rules, or only without those that allow when the
 	// laptop's own copy is broken (state.md §13.7).
 	WithoutRules(logicalPath string, stored []byte, broken bool) ([]byte, error)
+}
+
+// SetupMerger is implemented by an adapter whose agent's setup goes from computer to computer (state.md §13.7). Files are
+// tokenized, with the profile of SetupProfile, and spaces are the ids of this computer's.
+type SetupMerger interface {
+	// SetupMerge is how the config file lp merges by its parts; nil: the whole file is one value. own finds a value of
+	// this computer's .env files in a text: the part with it stays here, as one with a key does.
+	SetupMerge(lp string, spaces []string, own func(string) bool) *setupmerge.Spec
+	// SetupKeys is the file lp without the places that stay here for a key or for such a value, and those places.
+	SetupKeys(lp string, file []byte, spaces []string, own func(string) bool) (rest []byte, places []contract.Redaction, err error)
+	// SetupNamed is what the place r of another computer is called for a person, and "" for one that nobody has to miss.
+	SetupNamed(r contract.Redaction) string
+	// SetupPlugin: a program of the agent wrote the whole file lp and can get it again. Its delete does not travel, and
+	// nobody hears of another version.
+	SetupPlugin(lp string) bool
+	// SetupProfile is what the paths in lp are tokenized with.
+	SetupProfile(lp string, p contract.PathProfile) contract.PathProfile
+	// SetupHere: the file lp at dp is this computer's own, a link for example, and nothing is written over it. sent: the
+	// others get it all the same.
+	SetupHere(lp, dp string) (stays, sent bool)
+	// CleanSetup is the shared form of lp without what state.md §14 takes out: form itself when there is nothing.
+	CleanSetup(lp string, form []byte, spaces []string) ([]byte, error)
+	// SetupHeld: a program that runs could write its older copy of lp over a new one.
+	SetupHeld(lp string) bool
+	// SetupWriter: the agent writes lp by itself while it runs.
+	SetupWriter(lp string) bool
+	// AllTools is one tool list with the tools of lists, each at its highest version.
+	AllTools(lists [][]byte) ([]byte, error)
 }
 
 // DeviceRooter lists the directories the adapter's device paths live under; the syncer opens paths

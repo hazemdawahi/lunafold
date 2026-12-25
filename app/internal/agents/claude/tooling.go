@@ -8,21 +8,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"golang.org/x/mod/semver"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/proc"
 )
 
-// Tool setup (agents.md §5, SHOULD): the laptop records its npm globals in tooling/manifest.json;
-// the machine installs the missing ones as luna without install scripts and runs the owner's
+// Tool setup (agents.md §5, SHOULD): each laptop records its npm globals in a list of its own (state.md §13.7);
+// the machine installs the missing ones of all as luna without install scripts and runs the owner's
 // machine-setup.sh at every start.
 
 // ManifestPath is the logical path of the tool manifest.
@@ -60,6 +64,8 @@ type NodeVersion struct {
 type NpmGlobal struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
+	// Source: whether npm's public registry has it as it is here (agents.md §5.1); empty while nobody knows.
+	Source contract.ToolSource `json:"source,omitempty"`
 }
 
 // BuildManifest lists this laptop's tools (`npm ls -g --depth=0 --json`). Linked packages (a
@@ -104,7 +110,11 @@ func (a *Adapter) BuildManifest(ctx context.Context) (ToolManifest, []string, er
 			linked = append(linked, name)
 			continue
 		}
-		m.NpmGlobals = append(m.NpmGlobals, NpmGlobal{Name: name, Version: d.Version})
+		g := NpmGlobal{Name: name, Version: d.Version}
+		if a.opts.ToolSource != nil {
+			g.Source = a.opts.ToolSource(ctx, name, d.Version)
+		}
+		m.NpmGlobals = append(m.NpmGlobals, g)
 	}
 	sort.Slice(m.NpmGlobals, func(i, j int) bool { return m.NpmGlobals[i].Name < m.NpmGlobals[j].Name })
 	sort.Strings(linked)
@@ -215,16 +225,78 @@ func (a *Adapter) toolOutput(ctx context.Context, name string, args ...string) (
 	return string(out), err
 }
 
+// toolListOf is the computer whose tool list the logical path is.
+func toolListOf(lp string) (deviceID string, ok bool) {
+	rest, ok := strings.CutPrefix(lp, "config/devices/")
+	id, name, _ := strings.Cut(rest, "/")
+	return id, ok && id != "" && name == "manifest.json"
+}
+
+// AllTools implements agentstate.SetupMerger: the tools of all lists, each at its highest version, in one list. A list
+// that is no list counts as an empty one.
+func (a *Adapter) AllTools(lists [][]byte) ([]byte, error) {
+	data, err := contract.Marshal(allTools(lists, a.now()))
+	if err != nil {
+		return nil, contract.Errorf(contract.CodeInternal, "manifest: %v", err)
+	}
+	return data, nil
+}
+
+func allTools(lists [][]byte, now int64) ToolManifest {
+	all := ToolManifest{GeneratedAt: now, NpmGlobals: []NpmGlobal{}}
+	best := map[string]NpmGlobal{}
+	var named int64 // when the list was made that names git's author: the newest one counts
+	for _, data := range lists {
+		var m ToolManifest
+		if json.Unmarshal(data, &m) != nil {
+			continue
+		}
+		if CompareVersions(m.ClaudeCodeVersion, all.ClaudeCodeVersion) > 0 {
+			all.ClaudeCodeVersion = m.ClaudeCodeVersion
+		}
+		if CompareVersions(m.Node.Version, all.Node.Version) > 0 {
+			all.Node = m.Node
+		}
+		if m.Git != nil && m.Git.Valid() && (all.Git == nil || m.GeneratedAt > named) {
+			all.Git, named = m.Git, m.GeneratedAt
+		}
+		for _, g := range m.NpmGlobals {
+			if old, ok := best[g.Name]; !ok || semver.Compare("v"+g.Version, "v"+old.Version) > 0 {
+				best[g.Name] = g
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(best)) {
+		all.NpmGlobals = append(all.NpmGlobals, best[name])
+	}
+	return all
+}
+
+// toolLists is what the machine installs: the lists of all computers together, or the one list of a hub that keeps one
+// (state.md §13.7).
+func (a *Adapter) toolLists() (m ToolManifest, ok bool) {
+	var lists [][]byte
+	dir := filepath.Join(a.opts.LunafoldDir, filepath.FromSlash(contract.ToolListsDir))
+	files, _ := os.ReadDir(dir)
+	for _, f := range files {
+		if data, err := os.ReadFile(filepath.Join(dir, f.Name())); err == nil && strings.HasSuffix(f.Name(), ".json") {
+			lists = append(lists, data)
+		}
+	}
+	if len(lists) > 0 {
+		return allTools(lists, a.now()), true
+	}
+	data, err := os.ReadFile(filepath.Join(a.opts.LunafoldDir, "tooling", "manifest.json"))
+	return m, err == nil && json.Unmarshal(data, &m) == nil
+}
+
 // SetupTools runs the machine's tool setup after a config sync: missing npm globals from the
-// manifest (warning tool_install_failed {name} per failure) and machine-setup.sh (warning
+// lists of the computers (warning tool_install_failed {name} per failure) and machine-setup.sh (warning
 // machine_setup_failed). It never fails the caller.
 func (a *Adapter) SetupTools(ctx context.Context) []contract.Warning {
 	var ws []contract.Warning
-	if data, err := os.ReadFile(filepath.Join(a.opts.LunafoldDir, "tooling", "manifest.json")); err == nil {
-		var m ToolManifest
-		if err := json.Unmarshal(data, &m); err == nil {
-			ws = append(ws, a.installGlobals(ctx, m)...)
-		}
+	if m, ok := a.toolLists(); ok {
+		ws = append(ws, a.installGlobals(ctx, m)...)
 	}
 	if w := a.runMachineSetup(ctx); w != nil {
 		ws = append(ws, *w)
@@ -269,6 +341,10 @@ func (a *Adapter) installGlobals(ctx context.Context, m ToolManifest) []contract
 	for _, g := range m.NpmGlobals {
 		if !npmNameRe.MatchString(g.Name) || !npmVersionRe.MatchString(g.Version) || excludedGlobals[g.Name] {
 			fail(g.Name, "The tool manifest names an invalid npm package.")
+			continue
+		}
+		if g.Source == contract.ToolOther { // by its name npm's registry would give what somebody else published
+			fail(g.Name, g.Name+"@"+g.Version+" did not come from npm's public registry, so it is not installed here.")
 			continue
 		}
 		if installedVersion(a.npmPrefix(), g.Name) == g.Version {

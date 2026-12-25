@@ -1,9 +1,11 @@
 package agentstate
 
 import (
+	"bytes"
 	"encoding/binary"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -11,8 +13,8 @@ import (
 // Config-class filters (state.md §13.5, D-138): in the trees of the config class a path is skipped
 // when a folder on it is a cache folder (cache_dir), a segment is .git (git_dir), the file starts
 // with a Mach-O magic (mac_binary) or it is larger than configFileMaxBytes (too_large). The laptop
-// applies them before it uploads, the machine to what is stored. The single config files are never
-// filtered.
+// applies them before it uploads, the machine to what is stored. A laptop also keeps a text with a key
+// in it (has_key). The single config files are never filtered.
 
 const skippedLP = "config/skipped.json"
 
@@ -24,7 +26,7 @@ const skippedWarnPaths = 20
 
 // configTrees are the filtered trees, each with its trailing slash.
 var configTrees = []string{"config/rules/", "config/skills/", "config/commands/", "config/agents/",
-	"config/output-styles/", "config/workflows/", "config/plugins/cache/", "config/plugins/marketplaces/"}
+	"config/output-styles/", "config/workflows/", "config/hooks/", "config/plugins/cache/", "config/plugins/marketplaces/"}
 
 // cacheDirs are the folder names of rule cache_dir.
 var cacheDirs = map[string]bool{"node_modules": true, ".venv": true, "venv": true, "__pycache__": true}
@@ -98,6 +100,9 @@ func isMachO(head []byte) bool {
 	return false
 }
 
+// isText reports whether data is a text that a person or a program wrote as one.
+func isText(data []byte) bool { return utf8.Valid(data) && bytes.IndexByte(data, 0) < 0 }
+
 // sortSkipped orders items by path and drops a path listed twice.
 func sortSkipped(items []contract.SkippedItem) []contract.SkippedItem {
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Path < items[j].Path })
@@ -108,6 +113,24 @@ func sortSkipped(items []contract.SkippedItem) []contract.SkippedItem {
 		}
 	}
 	return out
+}
+
+// leftOut names the kinds of files in reasons.
+func leftOut(reasons map[string]any) string {
+	var kinds []string
+	for _, k := range []struct {
+		reason contract.SkipReason
+		what   string
+	}{{contract.SkipHasKey, "files with a key in them"}, {contract.SkipMacBinary, "Mac programs"}, {contract.SkipGitDir, ".git folders"},
+		{contract.SkipCacheDir, "caches"}, {contract.SkipTooLarge, "files over the size limit"}} {
+		if reasons[string(k.reason)] != nil {
+			kinds = append(kinds, k.what)
+		}
+	}
+	if n := len(kinds); n > 1 {
+		kinds = []string{strings.Join(kinds[:n-1], ", ") + " and " + kinds[n-1]}
+	}
+	return strings.Join(kinds, "")
 }
 
 // reportSkipped raises warning config_files_skipped for items, or clears it when there are none.
@@ -130,6 +153,6 @@ func (s *Sync) reportSkipped(items []contract.SkippedItem) {
 		}
 	}
 	s.warn(contract.Warning{Code: contract.WarnConfigFilesSkipped,
-		Message: "Some files of the Claude setup are not synced: .git folders, caches, Mac programs and files over the size limit.",
+		Message: "Some files of the Claude setup are not synced: " + leftOut(reasons) + ".",
 		Details: map[string]any{"count": len(items), "bytes": bytes, "reasons": reasons, "paths": paths}})
 }

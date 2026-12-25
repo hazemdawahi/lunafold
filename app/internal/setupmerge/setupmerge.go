@@ -18,6 +18,7 @@ package setupmerge
 import (
 	"bytes"
 	"cmp"
+	"slices"
 )
 
 // Spec says how one file merges. A pattern is a JSON pointer in which the segment "*" stands for any key, such as
@@ -37,6 +38,12 @@ type Spec struct {
 	// below one that stays) and for each element of a set, whose last segment is "*". v is what encoding/json makes with
 	// UseNumber: map[string]any, []any, string, json.Number, bool or nil. nil: nothing stays.
 	Own func(path []string, v any) bool
+	// Secret reports, of what Own does, that no form may have the value: where the base has it, it is taken out there too, and
+	// so out of what is stored. nil: there is none.
+	Secret func(path []string, v any) bool
+	// Keeps reports that WriteBack leaves the value of the file at path as it is although the merged version has another
+	// one: nil is no value, on either side. The file's own is shared all the same. nil: nothing is kept so.
+	Keeps func(path []string, file, merged any) bool
 	// Routine reports that the agent writes a value at path into every new file by itself, so that one there does not
 	// tell an old file from a new one. nil: there is none.
 	Routine func(path []string) bool
@@ -82,7 +89,7 @@ func Shared(file []byte, base Base, s Spec) ([]byte, error) {
 		return nil, err
 	}
 	if lost != nil {
-		form = (&merger{}).merge(nil, nil, nil, disk.root, form)
+		form = (&merger{}).merge(nil, nil, nil, (&keeper{secret: s.Secret}).open(nil, disk.root), form)
 	}
 	switch {
 	case equal(form, disk.root):
@@ -113,16 +120,35 @@ func Refill(file []byte, base Base, s Spec) (filled []byte, places []string, err
 	return filled, lost, err
 }
 
+// Edited reports whether file is the one of base.Disk with a person's edits: more than half of its values, or of its
+// lines, are still there. A program that makes a file again writes only a few values into it.
+func Edited(file []byte, base Base, s Spec) bool {
+	kept, all := 0, 0
+	if s.Text {
+		is := lines(file)
+		for _, l := range filledLines(lines(base.Disk)) {
+			if all++; slices.Contains(is, l) {
+				kept++
+			}
+		}
+	} else if _, disk, form, _, err := formOf(file, base, s); err == nil {
+		k := keeper{own: s.Own, secret: s.Secret}
+		kept, all, _, _ = left(k.open(nil, disk.root), form, s.Routine)
+	}
+	return 2*kept > all
+}
+
 // formOf is a JSON file and its form without what stays here, and what it lost when a program made it again. The form of
 // a file without a text is nil.
 func formOf(file []byte, base Base, s Spec) (f, disk *doc, form *node, lost []string, err error) {
 	if f, disk, err = parse2("the file", file, "the base", base.Disk, s); err != nil {
 		return
 	}
+	k := keeper{own: s.Own, secret: s.Secret}
 	if len(bytes.TrimSpace(file)) > 0 {
-		form = (&keeper{own: s.Own}).sharedForm(nil, f.root, disk.root)
+		form = k.sharedForm(nil, f.root, disk.root)
 	}
-	lost = missing(disk.root, form, s.Routine)
+	lost = missing(k.open(nil, disk.root), form, s.Routine)
 	return
 }
 
@@ -186,10 +212,13 @@ func WriteBack(file, merged []byte, s Spec) ([]byte, error) {
 	if merged == nil {
 		return file, nil
 	}
-	k := keeper{own: s.Own}
+	k := keeper{own: s.Own, keeps: s.Keeps}
 	if len(f.root.items) == 0 && len(bytes.TrimSpace(file)) == 0 {
 		// A new file looks as the merged version does.
-		if root := k.sharedForm(nil, m.root, nil); !none(root) {
+		fresh := keeper{own: func(p []string, v any) bool {
+			return s.Own != nil && s.Own(p, v) || s.Keeps != nil && s.Keeps(p, nil, v)
+		}}
+		if root := fresh.sharedForm(nil, m.root, nil); !none(root) {
 			return write(m, root, m), nil
 		}
 		return file, nil

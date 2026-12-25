@@ -51,18 +51,17 @@ func checkText(which string, text []byte) error {
 }
 
 func mergeText(base Base, mine, theirs []byte) ([]byte, []Clash) {
-	// A text has no value that stays, so the two parts of the base are the same.
-	first := base.Disk == nil
+	// A text has no value that stays, so the two parts of the base are the same. A first meeting has an empty one.
 	switch {
 	case sameLines(mine, theirs), sameLines(mine, base.Disk):
 		return theirs, nil
-	case !first && sameLines(theirs, base.Disk), first && len(theirs) == 0:
+	case sameLines(theirs, base.Disk):
 		return mine, nil
 	case slices.ContainsFunc([][]byte{base.Disk, mine, theirs}, tooBig):
 		return theirs, []Clash{{}}
 	}
 	t := lines(theirs)
-	merged, clashes := mergeLines(lines(base.Disk), lines(mine), t, first)
+	merged, clashes := mergeLines(lines(base.Disk), lines(mine), t)
 	if slices.Equal(merged, t) {
 		return theirs, clashes
 	}
@@ -115,18 +114,21 @@ func (s *side) take(b0, b1 int) (int, bool) {
 	return b1, took
 }
 
-// mergeLines is the merge of mine and theirs. first: there is no base, and what both have takes its place.
-func mergeLines(base, mine, theirs []string, first bool) ([]string, []Clash) {
-	var inMine, inTheirs []int
-	if first {
-		for i, j := range align(mine, theirs) {
-			if j >= 0 {
-				inMine, inTheirs = append(inMine, i), append(inTheirs, j)
+// mergeLines is the merge of mine and theirs. Two texts that share no base and less than half of the shorter one were
+// written apart: they follow each other whole, since a mix of their paragraphs would say something else.
+func mergeLines(base, mine, theirs []string) ([]string, []Clash) {
+	if len(base) == 0 {
+		m, t, same := filledLines(mine), filledLines(theirs), 0
+		for _, at := range align(m, t) {
+			if at >= 0 {
+				same++
 			}
 		}
-	} else {
-		inMine, inTheirs = agree(mine, theirs, align(base, mine), align(base, theirs))
+		if 2*same < min(len(m), len(t)) {
+			return join(theirs, mine), nil
+		}
 	}
+	inMine, inTheirs := agree(mine, theirs, align(base, mine), align(base, theirs))
 	m := side{hunks: hunks(inMine, len(mine))}
 	t := side{hunks: hunks(inTheirs, len(theirs))}
 	var out []string
@@ -154,7 +156,7 @@ func mergeLines(base, mine, theirs []string, first bool) ([]string, []Clash) {
 		case !changedT:
 			out = append(out, ours...)
 		default:
-			merged, lost := mergeRegion(to-from, ours, others, first)
+			merged, lost := mergeRegion(to-from, ours, others)
 			out = append(out, merged...)
 			if lost != nil {
 				c := Clash{From: m0 + lost.From, To: m0 + lost.To}
@@ -170,12 +172,12 @@ func mergeLines(base, mine, theirs []string, first bool) ([]string, []Clash) {
 }
 
 // mergeRegion merges what both sides made of the same n lines of the base. lost names the lines of mine that are not in
-// the result, counted from its first line.
-func mergeRegion(n int, mine, theirs []string, first bool) (merged []string, lost *Clash) {
+// the result, counted from its first line. At a first meeting n is always 0, so neither text loses a line.
+func mergeRegion(n int, mine, theirs []string) (merged []string, lost *Clash) {
 	if slices.Equal(mine, theirs) {
 		return theirs, nil
 	}
-	if n == 0 && !first {
+	if n == 0 {
 		return join(theirs, mine), nil
 	}
 	from := commonHead(mine, theirs)
@@ -214,6 +216,10 @@ func within(a, b []string) bool {
 		}
 	}
 	return len(a) == 0
+}
+
+func filledLines(text []string) []string {
+	return slices.DeleteFunc(slices.Clone(text), func(line string) bool { return strings.TrimSpace(line) == "" })
 }
 
 // agree makes a line that both sides added at one place a line of the base: neither side changes it any more. So a merge

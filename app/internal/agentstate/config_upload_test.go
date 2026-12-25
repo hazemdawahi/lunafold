@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,11 +35,14 @@ const (
 // Object and the rows of its blobs, as router/test/files.test.ts measures them.
 type hubLog struct {
 	contract.Storage
+	mu                 sync.Mutex
 	requests, blobRows int
 	met                []string // the stored blobs it asked about: a row for each, the first time in days (state.md §2.2)
 	commits            []contract.CommitRequest
 	// onCommit runs before every commit; an error refuses it.
 	onCommit func(req contract.CommitRequest) error
+	// committed runs after every commit that the hub took.
+	committed func()
 }
 
 func (h *hubLog) Index(ctx context.Context, ns string, o contract.IndexOptions) (contract.IndexPage, error) {
@@ -72,7 +76,9 @@ func (h *hubLog) PutBlobs(ctx context.Context, blobs []contract.BlobSource) erro
 }
 
 func (h *hubLog) BatchGet(ctx context.Context, hashes []string, fn func(sha string, data []byte) error) ([]string, error) {
+	h.mu.Lock() // the groups of a setup that comes are read side by side
 	h.requests++
+	h.mu.Unlock()
 	return fakes.NewBatchStorage(h.Storage.(*fakes.Storage)).BatchGet(ctx, hashes, fn)
 }
 
@@ -84,7 +90,11 @@ func (h *hubLog) Commit(ctx context.Context, ns string, req contract.CommitReque
 			return contract.CommitResult{}, err
 		}
 	}
-	return h.Storage.Commit(ctx, ns, req)
+	res, err := h.Storage.Commit(ctx, ns, req)
+	if err == nil && h.committed != nil {
+		h.committed()
+	}
+	return res, err
 }
 
 // take returns the changes of the commits sent since the last take.

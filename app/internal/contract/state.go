@@ -516,6 +516,7 @@ const (
 	SkipGitDir    SkipReason = "git_dir"
 	SkipMacBinary SkipReason = "mac_binary"
 	SkipTooLarge  SkipReason = "too_large"
+	SkipHasKey    SkipReason = "has_key" // since D-880; a reader takes one that it does not know as skipped too
 )
 
 // SkippedItem is one skipped path: the folder for cache_dir and for a .git folder, else the file

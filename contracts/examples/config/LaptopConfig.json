@@ -19,5 +19,6 @@
   "plan": "free",
   "logLevel": "info",
   "hooks": { "installed": true },
-  "overrides": { "fileSyncDebounceMs": 2000, "uploadConcurrency": 4, "configDeleteWaitMs": 300000 }
+  "overrides": { "fileSyncDebounceMs": 2000, "uploadConcurrency": 4, "configDeleteWaitMs": 300000 },
+  "npmTools": false
 }

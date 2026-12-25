@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -33,7 +34,7 @@ type API interface {
 }
 
 // Computer seals the environment files of this computer's projects for the machines whose keys it knows
-// (values.md §3.3, §4). One goroutine at a time uses it; other processes on the same Dir are kept out by locks.
+// (values.md §3.3, §4). One goroutine at a time uses it, but for Learn; other processes on the same Dir are kept out by locks.
 type Computer struct {
 	API API
 	// Dir is ~/.lunafold: seal-keys.json holds the pinned keys, state/values.json what was sent or seen.
@@ -53,8 +54,23 @@ type Computer struct {
 	// refused are the machines that the last look sealed nothing for, whatever the owner said.
 	refused []MachineReport
 	// due is when a look has to come by itself, 0 for never: a project that is gone is forgotten a day later.
-	due     int64
-	secrets map[string]bool
+	due int64
+	// secrets are the values that stay out of chats. NewWatch makes it, for the goroutines that call Learn beside a look.
+	secrets *readHere
+}
+
+// readHere is what this process read of the environment files.
+type readHere struct {
+	mu       sync.Mutex
+	values   map[string]bool // and whether Secrets has them
+	projects map[contract.ValuesProject]bool
+}
+
+func (c *Computer) readHere() *readHere {
+	if c.secrets == nil {
+		c.secrets = &readHere{values: map[string]bool{}, projects: map[contract.ValuesProject]bool{}}
+	}
+	return c.secrets
 }
 
 // Report says what Send did: names of files and machines, and counts, never a value.
@@ -205,7 +221,29 @@ func (c *Computer) find(ctx context.Context, space contract.LocalSpace, folder s
 		p.Names = append(p.Names, f.Name)
 		c.keep(onDisk(space, contract.ValuesFileRef{ValuesProject: p.Project, Name: f.Name}), f.Text)
 	}
+	if own := c.readHere(); err == nil {
+		own.mu.Lock()
+		own.projects[p.Project] = true
+		own.mu.Unlock()
+	}
 	return p, err
+}
+
+// Learn takes the values of the project that folder, a path in the space, is in into the list that stays out of chats, once
+// for each project. The router lists a new project, and SendAll reads its files, only when all of it is stored: its first
+// conversation goes up long before. It asks nobody, and any goroutine may call it.
+func (c *Computer) Learn(ctx context.Context, space contract.LocalSpace, folder string) error {
+	p, err := c.find(ctx, space, folder, false)
+	own := c.readHere()
+	own.mu.Lock()
+	known := own.projects[p.Project]
+	own.mu.Unlock()
+	if err != nil || known {
+		return err
+	}
+	_, err = c.find(ctx, space, folder, true)
+	c.tell()
+	return err
 }
 
 // onDisk is where an environment file lies on this computer.
@@ -530,23 +568,26 @@ func sumOf(text []byte) string {
 }
 
 func (c *Computer) keep(file string, text []byte) {
+	own := c.readHere()
+	own.mu.Lock()
+	defer own.mu.Unlock()
 	for _, v := range envfile.SecretValues(file, text) {
-		if c.secrets == nil {
-			c.secrets = map[string]bool{}
-		}
-		if _, known := c.secrets[v]; !known {
-			c.secrets[v] = false // not told yet
+		if _, known := own.values[v]; !known {
+			own.values[v] = false // not told yet
 		}
 	}
 }
 
 func (c *Computer) tell() {
+	own := c.readHere()
+	own.mu.Lock()
+	defer own.mu.Unlock()
 	fresh := false
-	for v, told := range c.secrets {
-		c.secrets[v], fresh = true, fresh || !told
+	for v, told := range own.values {
+		own.values[v], fresh = true, fresh || !told
 	}
 	if fresh && c.Secrets != nil {
-		c.Secrets(slices.Sorted(maps.Keys(c.secrets)))
+		c.Secrets(slices.Sorted(maps.Keys(own.values)))
 	}
 }
 

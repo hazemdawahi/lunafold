@@ -10,6 +10,7 @@ file, no message and no reply got lost or came twice. GitHub runs all of them
 | The connection breaks during an upload or a download | Nobody ever sees half a file, and the transfer ends | [network](../../e2e/chaos/network.test.ts), [files](../../e2e/chaos/files.test.ts) |
 | The laptop sleeps or loses power during a reply, a sync or a move | The session goes on, and every file arrives | [power](../../e2e/chaos/power.test.ts) |
 | Lunafold itself is killed while it sends or receives a big file | The file arrives once, and whole | [files](../../e2e/chaos/files.test.ts) |
+| A new computer is killed twenty times while your work comes back, and its line is cut | It ends with everything, whole, and never says more than is there | [new computer](../../e2e/chaos/new-computer.test.ts) |
 | Two machines and a phone change, rename or delete the same file | Every version stays | [files](../../e2e/chaos/files.test.ts), [folders](../../e2e/chaos/folders.test.ts) |
 | An agent deletes more than 50 files at once | They stay until you say yes, and you can bring them back | [files](../../e2e/chaos/files.test.ts) |
 | A machine stands still, and wakes up after another one took over its session | It stops, and the session goes on at one place | [sessions](../../e2e/chaos/sessions.test.ts), [terminal](../../e2e/chaos/terminal.test.ts) |

@@ -4,7 +4,7 @@
 // and what starts the background program. No launchctl, no systemctl, no wrangler and no npm ever runs.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Laptop, type LaptopOptions } from "./instances.ts";
+import { Laptop, runOnce, type LaptopOptions } from "./instances.ts";
 import { E2E_ROOT } from "./paths.ts";
 import { ManagedProcess } from "./proc.ts";
 import type { RouterInstance } from "./router.ts";
@@ -72,8 +72,16 @@ export class NewComputer extends Laptop {
   }
 
   /** What setup installed. */
-  protected override get program(): string {
+  get lunafold(): string {
     return join(this.home, ".lunafold", "bin", "lunafold");
+  }
+
+  protected override get program(): string {
+    return this.lunafold;
+  }
+
+  override async cli(...args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
+    return runOnce(this.lunafold, args, this.env(), "", this.home);
   }
 
   get configPath(): string {
@@ -90,7 +98,7 @@ export class NewComputer extends Laptop {
         ...this.env(),
         SHELL: "/bin/zsh",
         NODE_EXTRA_CA_CERTS: this.o.caFile,
-        LUNAFOLD_E2E_JOIN: JSON.stringify({ npm: join(this.o.dir, "npm"), lunafold: this.o.binaries.lunafold, routerUrl: router.url, origin: router.origin, hostname: this.o.deviceName }),
+        LUNAFOLD_E2E_JOIN: JSON.stringify({ npm: `${this.o.dir}-npm`, lunafold: this.o.binaries.lunafold, routerUrl: router.url, origin: router.origin, hostname: this.o.deviceName }),
       },
       cwd: this.home,
       logFile,
@@ -147,7 +155,8 @@ export class NewComputer extends Laptop {
     const config = JSON.parse(readFileSync(this.configPath, "utf8")) as { routerUrl: string; spaces: { path: string }[] };
     this.spacePath = config.spaces[0]?.path ?? "";
     // A hub at Cloudflare has no port, and this one does.
-    if (config.routerUrl === this.around.router.origin) writeFileSync(this.configPath, `${JSON.stringify({ ...config, routerUrl: this.o.routerUrl }, null, 2)}\n`);
+    // A delete of Claude's setup goes out after two passes, not after five minutes, as on the first laptop.
+    if (config.routerUrl === this.around.router.origin) writeFileSync(this.configPath, `${JSON.stringify({ ...config, routerUrl: this.o.routerUrl, overrides: { configDeleteWaitMs: 4000 } }, null, 2)}\n`);
     super.launch();
   }
 

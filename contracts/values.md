@@ -560,7 +560,9 @@ Live text (stream.md §8.6) is replaced once its pieces are joined, and an end t
 for the next text of its message.
 
 The list follows the files while the device runs. An upload that began with one list ends with it. A value that was in
-the list stays there until the process ends, also when it was taken back: the conversation still holds it.
+the list stays there until the process ends, also when it was taken back: the conversation still holds it. A computer
+reads the environment files of a project before the first text of a conversation in it goes up. The router names a new
+project only once its files are stored, and its first conversation goes up long before.
 
 ### 6.8 Git on a machine
 

@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=ef80f0e67b" defer></script>
+  <script src="/docs/docs.js?v=985ead35a8" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -106,12 +106,15 @@ commit or push first.</p>
 <ul>
 <li><strong>Your files:</strong> everything in your linked folder, untracked files and <code>.git</code> too. If that&#39;s more than
 <a href="/docs/costs">your hub holds</a>, your newest work goes first.</li>
-<li><strong>Your conversations:</strong> every session in Lunafold, with Claude&#39;s memory, plans and tasks. The values in your <code>.env</code>
-files are taken out of them first, but not short or simple ones, such as <code>postgres</code>. Another secret that your agent
-printed can sync too.</li>
+<li><strong>Your conversations:</strong> every session in your linked folder, however old, with Claude&#39;s memory, plans and tasks. The
+values in your <code>.env</code> files are taken out first, but not short or simple ones, such as <code>postgres</code>.</li>
+<li><strong>Keys in a conversation:</strong> another secret that your agent printed can sync too. Only in sessions that were already
+two weeks old when you set up Lunafold, everything that looks like a key is taken out.</li>
 <li><strong>Your settings:</strong> <code>CLAUDE.md</code> files, skills, plugins and the rest of your Claude Code setup, without secrets. A
 change on one computer reaches all your machines.</li>
 </ul>
+<p>Two computers changed different settings? Both changes stay. What one replaces on the other is kept there for 30 days, and
+<code>lunafold back --undo</code> puts it back.</p>
 <p>A computer keeps the whole folder. A server gets only the projects you use there. Changes you make offline sync when
 you&#39;re back online.</p>
 <h2 id="what-stays-where-it-is">What stays where it is <a class="docs-anchor" href="#what-stays-where-it-is" aria-label="Link to this heading">#</a></h2>
@@ -119,6 +122,7 @@ you&#39;re back online.</p>
 <li><strong>Logins</strong> to your agents, Cloudflare and SSH. You sign in once on each machine.</li>
 <li><strong>Secret files,</strong> such as <code>.env</code> and <code>*.pem</code>. A machine gets a project&#39;s <code>.env</code> values <a href="/docs/environments">only after your
 yes</a>.</li>
+<li><strong>A skill or script with a key in it.</strong> Take the key out, and it syncs. On a new computer, <code>lunafold back</code> names it.</li>
 <li><strong>What <code>.gitignore</code> skips,</strong> and what each machine makes itself, such as <code>node_modules/</code>. Data folders, such as
 <code>data/</code> and <code>checkpoints/</code>, still go where you work on their project.</li>
 <li><strong>Other changes to your settings on a server.</strong> Text such as <code>CLAUDE.md</code> files comes back to you. Commands you allowed

@@ -70,6 +70,11 @@ const (
 	SessionRecentDays            = 14
 	KeepSessionsDays             = 3650
 	SessionLazyWarnBytes         = 524288000
+	SessionBackfillDayBytes      = 4294967296
+	SessionBackfillIdleMs        = 5000
+	SessionStepBytes             = 67108864
+	SessionStepRetryMaxMs        = 300000
+	SessionStepSkipMs            = 3600000
 	UploadHoldRetryMs            = 600000
 	UploadHoldSpreadMs           = 60000
 	ConfigFileMaxBytes           = 16777216
@@ -80,6 +85,20 @@ const (
 	SetupTextMergeMaxBytes       = 1048576
 	SetupTextMergeMaxLines       = 20000
 	SetupLastValuesMax           = 2
+	SetupHeldMs                  = 86400000
+	SetupDevicesMs               = 3600000
+	SetupAskAgainMs              = 60000
+	SetupMergeRetriesMax         = 3
+	SetupOldCopyMs               = 60000
+	SetupConflictShownMs         = 86400000
+	SetupWritesTogether          = 128
+	RestoreAskMs                 = 30000
+	RestoreAskWaitMs             = 2000
+	RestoreSpeedMs               = 30000
+	RestoreScreenMs              = 1000
+	DaemonStartingMs             = 5000
+	DaemonGoneMs                 = 30000
+	RestoredShownMs              = 86400000
 	MaxFileBytes                 = 5368709120
 	ChunkMaxBytes                = 4194304
 	SingleChunkMaxBytes          = 1048576
@@ -765,6 +784,11 @@ var Defaults = map[string]any{
 	"sessionRecentDays":            int64(SessionRecentDays),
 	"keepSessionsDays":             int64(KeepSessionsDays),
 	"sessionLazyWarnBytes":         int64(SessionLazyWarnBytes),
+	"sessionBackfillDayBytes":      int64(SessionBackfillDayBytes),
+	"sessionBackfillIdleMs":        int64(SessionBackfillIdleMs),
+	"sessionStepBytes":             int64(SessionStepBytes),
+	"sessionStepRetryMaxMs":        int64(SessionStepRetryMaxMs),
+	"sessionStepSkipMs":            int64(SessionStepSkipMs),
 	"configFileMaxBytes":           int64(ConfigFileMaxBytes),
 	"uploadHoldRetryMs":            int64(UploadHoldRetryMs),
 	"uploadHoldSpreadMs":           int64(UploadHoldSpreadMs),
@@ -775,6 +799,20 @@ var Defaults = map[string]any{
 	"setupTextMergeMaxBytes":       int64(SetupTextMergeMaxBytes),
 	"setupTextMergeMaxLines":       int64(SetupTextMergeMaxLines),
 	"setupLastValuesMax":           int64(SetupLastValuesMax),
+	"setupHeldMs":                  int64(SetupHeldMs),
+	"setupDevicesMs":               int64(SetupDevicesMs),
+	"setupAskAgainMs":              int64(SetupAskAgainMs),
+	"setupMergeRetriesMax":         int64(SetupMergeRetriesMax),
+	"setupOldCopyMs":               int64(SetupOldCopyMs),
+	"setupConflictShownMs":         int64(SetupConflictShownMs),
+	"setupWritesTogether":          int64(SetupWritesTogether),
+	"restoreAskMs":                 int64(RestoreAskMs),
+	"restoreAskWaitMs":             int64(RestoreAskWaitMs),
+	"restoreSpeedMs":               int64(RestoreSpeedMs),
+	"restoreScreenMs":              int64(RestoreScreenMs),
+	"daemonStartingMs":             int64(DaemonStartingMs),
+	"daemonGoneMs":                 int64(DaemonGoneMs),
+	"restoredShownMs":              int64(RestoredShownMs),
 	"maxFileBytes":                 int64(MaxFileBytes),
 	"chunkMaxBytes":                int64(ChunkMaxBytes),
 	"singleChunkMaxBytes":          int64(SingleChunkMaxBytes),

@@ -194,9 +194,9 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
   } else if (s !== null && s.request !== null) {
     throw badMessage("session.sessionId");
   }
-  s ??= newSessionRec(sessionId, at, { registeredByDeviceId: d.deviceId, createdAt: createdAt ?? null });
-  // The device that registered it is gone. This one has the session, as a computer that was set up again (D-605).
-  if (s.registeredByDeviceId !== null && ss.removedDevice(s.registeredByDeviceId)) s.registeredByDeviceId = d.deviceId;
+  // It was used when the device says, also when that was long before the hub heard of it (D-877).
+  s ??= newSessionRec(sessionId, at, { registeredByDeviceId: d.deviceId, createdAt: createdAt ?? null, lastActivityAt: Math.min(updatedAt, at) });
+  if (ss.takesOver(d, s)) s.registeredByDeviceId = d.deviceId;
   if (created) ss.put(s, d); // it runs where it started (modes.md §1)
   const newFolder = ss.projects.rehome(s, created, spaceId, cwd, startCwd, at);
   s.agent = agent;
@@ -742,9 +742,16 @@ export function onDeviceRevoked(ss: Sessions, d: StoredDevice, at: number): void
       ss.touch(s, at);
     }
     const l = s.lease;
-    if (l === null || l.holderDeviceId !== d.deviceId) continue;
-    if (l.status === "granted") ss.withdrawGrant(s, at, false);
-    else ss.expire(s, at, "device_revoked", "lease_expired");
+    if (l?.holderDeviceId === d.deviceId) {
+      if (l.status === "granted") ss.withdrawGrant(s, at, false);
+      else ss.expire(s, at, "device_revoked", "lease_expired");
+    }
+    // Its place is another computer now. A message that waits goes on there; a cut reply that nobody asked for there does not.
+    const wasPlace = d.kind === "laptop" && s.staysInCloud !== true && (s.homeLaptopId === d.deviceId || (s.homeLaptopId === null && d.primary));
+    if (wasPlace && s.lease === null && s.request === null && s.queue.length === 0 && ss.needsRunner(s)) {
+      s.waitsForPerson = true;
+      ss.touch(s, at);
+    }
   }
 }
 

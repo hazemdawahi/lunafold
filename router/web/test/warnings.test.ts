@@ -32,7 +32,7 @@ describe("the place of a warning", () => {
     const at = (kind: string, group?: string) => placed.filter((p) => p.place.at === kind && (!group || (p.place as { group?: string }).group === group)).map((p) => p.warning.code).sort();
     expect(at("needs")).toEqual(["agent_auth_failed", "app_password_exposed", "auth_failures_high", "lease_lost_edits", "multiple_credentials", "project_file_contains_secret", "protected_change_pending", "settings_contains_secret"]);
     expect(at("machine", "line")).toEqual(["duplicate_instance", "git_locked", "hooks_disabled", "invalid_name", "machine_setup_failed", "machine_setup_slow", "start_key_failed", "trees_not_persistent", "unsafe_path", "values_not_written"]);
-    expect(at("machine", "tools")).toEqual(["agent_login_expiring", "agent_token_expiring", "api_key_billing", "claude_version_skew", "config_files_skipped", "mirror_unavailable", "tool_install_failed"]);
+    expect(at("machine", "tools")).toEqual(["agent_login_expiring", "agent_token_expiring", "api_key_billing", "claude_version_skew", "config_files_skipped", "mirror_unavailable", "setup_conflict", "setup_held", "tool_install_failed"]);
     expect([at("hub"), at("folder"), at("project"), at("session"), at("settings")]).toEqual([["cleanup_failing", "free_plan_quota", "storage_over_budget"], ["delete_kept"], ["conflict_branch", "gitdir_outside_space", "projects_too_many"], ["session_large"], ["bic_blocked", "security_event"]]);
     expect(new Set(placed.map((p) => p.key)).size).toBe(placed.length);
   });

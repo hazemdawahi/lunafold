@@ -199,7 +199,7 @@ e2e: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json 
 # Chaos suite (e2e/chaos, e2e/stress, docs/chaos/REPORT.md): faults injected into the same harness's stacks (sleep,
 # network loss, frozen and killed processes, a TCP fault proxy, failed machine starts), and the storm with its fixed
 # seed. Its files run one after another for about 67 minutes, so make test leaves it out. Same ports and variables as e2e.
-chaos: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json web-build
+chaos: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json setup/node_modules/.package-lock.json web-build
 	cd e2e && $(NPM) run test:chaos
 
 # The website's docs, generated from docs/guide/ by tools/docs/build.mjs (one pinned dependency, marked).

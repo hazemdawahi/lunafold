@@ -261,6 +261,11 @@ function checkAgentRules(call: CommitCall): Set<string> {
       if (info.cls === "config" && call.p.kind === "device" && call.p.deviceKind === "machine") {
         throw new FilesError("forbidden", "machines may not write the config class (state.md §13.1)", { required: ["laptop"] });
       }
+      // state.md §13.7 (D-880): the lists of a computer are its own, also where a folder around them would go.
+      const around = (c.op === "delete" || c.op === "move") && (path === "config" || path === "config/devices");
+      if (around || (info.deviceId !== undefined && info.deviceId !== call.p.id)) {
+        throw new FilesError("forbidden", "only that computer writes its lists (state.md §13.7)", { path });
+      }
       if (info.sessionId !== null) sessions.add(info.sessionId);
     }
   }

@@ -27,6 +27,8 @@ const (
 	minSecretLen = 8
 	// minEnvSecretLen applies to credential-variable values that no detector recognizes.
 	minEnvSecretLen = 16
+	// maxPathLen is more than any system lets a path have.
+	maxPathLen = 4 << 10
 )
 
 type prefixEntry struct {
@@ -277,9 +279,16 @@ func (t *Tokenizer) replaceSecrets(s string) string {
 // TokenizeString is the state.md §15.2 tokenize: escape, then path prefixes.
 func (t *Tokenizer) TokenizeString(s string) string { return t.replacePaths(t.escape(s)) }
 
-// tokenizeSecretString also replaces secrets (the files of a session).
+// tokenizeSecretString also replaces secrets (the files of a session), but not in the path of a file or folder of a space:
+// the names of those are in the store as they are, and by its folder an agent finds a session.
 func (t *Tokenizer) tokenizeSecretString(s string) string {
-	return t.replacePaths(t.replaceSecrets(t.escape(s)))
+	s = t.escape(s)
+	if len(s) < maxPathLen && !strings.ContainsAny(s, " \t\r\n\"'`=?&;|<>$") {
+		if p := t.replacePaths(s); strings.HasPrefix(p, spaceTokenPre) {
+			return p
+		}
+	}
+	return t.replacePaths(t.replaceSecrets(s))
 }
 
 // DetokenizeString maps known tokens back to this device's configured paths and secrets; unknown
@@ -320,14 +329,15 @@ const (
 	modeSecretText                 // secretsOnly: escape and secrets, byte by byte
 )
 
-// secretsOnly reports whether a file gets secret tokens and no path tokens: a tool result, and what the agent keeps for
-// every session, its memory, plans and tasks (state.md §13.2, §15.1).
+// secretsOnly reports whether a file gets secret tokens and no path tokens: a tool result, what the agent keeps for every
+// session, its memory, plans and tasks, and the owner's own words to it (state.md §13.2, §15.1).
 func secretsOnly(logicalPath string) bool {
 	switch first, _, _ := strings.Cut(logicalPath, "/"); first {
 	case "memory", "agent-memory", "plans", "tasks":
 		return true
 	}
-	return IsToolResult(logicalPath)
+	// Of the files of the config folder itself only the agent's instructions are Markdown.
+	return path.Dir(logicalPath) == "config" && path.Ext(logicalPath) == ".md" || IsToolResult(logicalPath)
 }
 
 // IsToolResult reports whether logicalPath is under sessions/<sid>/dir/tool-results/.

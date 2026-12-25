@@ -1,5 +1,5 @@
 // `npx lunafold join` from its command line to its last line (auth.md §4.7, config.md §7).
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { parseJoin } from "../../src/contract.ts";
 import { BIN, LinuxPc, UNIT } from "../helpers/linux-pc.ts";
 import { HOME } from "../helpers/world.ts";
@@ -513,6 +513,32 @@ describe("init on a computer that joined", () => {
     expect(w.cf.deployCalls).toEqual([]);
     expect(w.keychain.get("device-token")).toBe(w.hub1.joined()[0]?.token);
     expect(w.fs.allText()).toBe(files);
+  });
+});
+
+describe("what comes to the new computer (state.md §13.8)", () => {
+  const view = { cmd: `${HOME}/.lunafold/bin/lunafold`, args: ["back", "--watch"], opts: { inherit: true } };
+  const { isTTY } = process.stdout;
+  afterEach(() => void Object.assign(process.stdout, { isTTY }));
+
+  it("is counted at the end of the join, in a terminal", async () => {
+    Object.assign(process.stdout, { isTTY: true });
+    const w = new JoinWorld();
+    expect(await w.join([LINE])).toBe(0);
+    expect(w.exec.ran).toEqual([view]);
+    // This computer is in already: nothing comes because of this run.
+    expect(await w.join([LINE])).toBe(0);
+    expect(w.exec.ran).toEqual([view]);
+  });
+  it("is not counted without a terminal, or for nobody who can press a key", async () => {
+    const piped = new JoinWorld();
+    Object.assign(process.stdout, { isTTY: false });
+    expect(await piped.join([LINE])).toBe(0);
+    Object.assign(process.stdout, { isTTY: true });
+    const script = new JoinWorld();
+    script.prompt.interactive = false;
+    expect(await script.join([LINE])).toBe(0);
+    expect([...piped.exec.ran, ...script.exec.ran]).toEqual([]);
   });
 });
 

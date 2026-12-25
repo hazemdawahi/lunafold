@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -37,12 +39,24 @@ type joinedFile struct {
 // failed holds back only them, and they count for the commits an hour as everything does (endConfig).
 func (s *Sync) sendJoined(ctx context.Context) (map[string]joinedFile, error) {
 	now, found := s.clock.Now(), map[string]joinedFile{}
-	if !s.indexed || s.id == "" && s.deps.Router != nil || now.Before(s.cfgDue) {
+	if !s.indexed || s.id == "" && s.deps.Router != nil {
+		return found, nil
+	}
+	on, err := s.setupMerges(ctx)
+	if err != nil {
+		return found, err
+	}
+	if s.setupMerger() != nil && (on || s.metAny()) {
+		if found, err = s.mergeFiles(ctx); on || err != nil {
+			return found, err
+		}
+	}
+	if now.Before(s.cfgDue) {
 		return found, nil
 	}
 	var puts []put
 	for _, lp := range slices.Sorted(maps.Keys(s.st.Files)) {
-		if !s.joins(lp) || s.st.Files[lp].DevicePath == "" {
+		if _, done := found[lp]; done || !s.joins(lp) || s.st.Files[lp].DevicePath == "" {
 			continue
 		}
 		f := joinedFile{red: s.st.Redact[lp], err: s.joinHold.err}
@@ -58,12 +72,22 @@ func (s *Sync) sendJoined(ctx context.Context) (map[string]joinedFile, error) {
 		return found, nil
 	}
 	s.tryNow() // a rule that was taken back does not wait until the router may have room again (noteRoom); joinHold paces it
-	err := s.commitConfig(ctx, puts, false)
+	err = s.commitConfig(ctx, puts, false)
 	s.joinHold.end(ctx, now, err)
 	if err == nil {
 		s.spendCommit(now)
 	}
 	return found, err
+}
+
+// metAny reports whether the merge met a file of this laptop.
+func (s *Sync) metAny() bool {
+	for _, rec := range s.st.Files {
+		if rec.Met {
+			return true
+		}
+	}
+	return false
 }
 
 // joinedPut is configPut for a joined file. One that is gone here, holds no value or is no JSON has no rules any more:
@@ -132,21 +156,44 @@ func (s *Sync) joinedPut(ctx context.Context, lp string) (*put, []contract.Redac
 	return &put{change: p, content: c, done: record}, red, err
 }
 
-// wiped reports whether the config dir is missing, is another one than this laptop's records were made in, or has none of
-// the files that they name beside the joined ones: what is gone then was not taken back.
+// wiped reports whether the config dir is missing, is another one than this laptop's records were made in, or was emptied:
+// what is gone then was not taken back. An emptied one has no file as its record has it, and either one beside the joined
+// ones is gone, or every conversation. Files that changed beside a conversation that is still there are edits, and so are
+// those beside the empty folder of one that was deleted.
 func (s *Sync) wiped() bool {
 	dir, err := s.configDir()
 	if errors.Is(err, fs.ErrNotExist) || err == nil && !s.sameConfigDir(dir) {
 		return true
 	}
-	others := false
+	known, gone, changed := false, false, false
 	for lp, rec := range s.st.Files {
-		if strings.HasPrefix(lp, "config/") && !s.joins(lp) && rec.DevicePath != "" {
-			if !s.gone(lp) {
-				return false
-			}
-			others = true
+		if !inConfigDir(lp) || strings.HasPrefix(lp, deviceLists) || rec.DevicePath == "" {
+			continue // the tool lists of the other computers are not in it
+		}
+		known = true
+		switch info, err := s.peek(lp); {
+		case errors.Is(err, fs.ErrNotExist), err == nil && info.IsDir():
+			gone = gone || !s.joins(lp)
+		case err != nil, sameStat(info, rec, rec.DevicePath):
+			return false
+		default:
+			changed = true
 		}
 	}
-	return others
+	if gone && !changed || !known {
+		return gone
+	}
+	had := false
+	for _, r := range s.st.Sessions {
+		if dp := r.Transcript.LocalPath; dp != "" {
+			if _, err := s.devLstat(dp); !errors.Is(err, fs.ErrNotExist) {
+				return false
+			}
+			if list, err := os.ReadDir(filepath.Dir(dp)); err == nil && len(list) == 0 {
+				return false
+			}
+			had = true
+		}
+	}
+	return gone || had
 }

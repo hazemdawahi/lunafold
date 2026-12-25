@@ -23,6 +23,8 @@ export function warningSamples({ spaceId, sessionId, computerId, serverId, now }
     settings_contains_secret: { path: ".claude/settings.json", keyPath: "env.KEY", spaceId },
     session_large: { sessionId, bytes: 6e8 },
     config_files_skipped: { count: 12, bytes: 9, reasons: {}, paths: ["skills/x/.git"] },
+    setup_held: { reason: "old_computer", deviceId: computerId, deviceName: "Old MacBook" },
+    setup_conflict: { path: "config/settings.json", deviceName: "Old MacBook", places: ["permissions.defaultMode"], keptAt: "@@LF_HOME@@/.lunafold/kept/claude/2026-09-30 101500 Old MacBook" },
     duplicate_instance: { deviceId: computerId },
     hooks_disabled: null,
     claude_version_skew: { agent: "claude" },

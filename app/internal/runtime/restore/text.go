@@ -23,6 +23,9 @@ func paint(style, s string, color bool) string {
 	return style + s + plain
 }
 
+// Clean is text of others as one line that is safe for a terminal.
+func Clean(s string) string { return visible(s) }
+
 // visible makes a text of somebody else safe for one line of a terminal. A control character or a mark that turns the
 // direction of the text becomes "�", so that it is seen and does nothing; white space becomes one space. What only
 // joins or varies letters is left out, which also keeps the width of an emoji known.

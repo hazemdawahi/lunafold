@@ -21,6 +21,8 @@ type Storage interface {
 	Hold() *pace.Hold
 	// Devices tells a version that a laptop wrote from one of a machine.
 	Devices(ctx context.Context) ([]contract.Device, error)
+	// ListSessions says where each stored session was at work last.
+	ListSessions(ctx context.Context) ([]contract.SessionSummary, error)
 }
 
 // Meter is a Storage that sees what gets through. The file sync and the agent state work through one Meter, so that Save

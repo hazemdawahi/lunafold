@@ -17,8 +17,8 @@ Add a computer or a server with one command, then pick it for any session.
 2. Sign in to Cloudflare. To skip this step, tap **Use this line** on your phone, and run the line that it shows.
 3. On your phone, type the number that the computer shows, and confirm with your face, fingerprint or screen lock.
 
-The other computer then has everything. [Your projects get ready](environments.md) by themselves, the one you used last
-first. An agent there uses the computer's own graphics card, without any setup.
+Then it gets everything, also when your old one is off: `lunafold back` counts what is there. [Your projects get
+ready](environments.md) by themselves, the last one first. An agent uses the computer's own graphics card as it is.
 
 ## A server
 

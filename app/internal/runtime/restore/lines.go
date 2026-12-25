@@ -21,7 +21,7 @@ func (v View) Lines(width int, color bool) []string {
 		width = defaultWidth
 	}
 	var lines []string
-	for _, l := range flow(v.headline(true), width) {
+	for _, l := range flow(v.headline(!v.Still), width) {
 		lines = append(lines, paint(bold, l, color))
 	}
 	add := func(s string) {
@@ -110,11 +110,7 @@ func (v View) headline(keys bool) []string {
 	case v.nothing():
 		return []string{"There is nothing to bring back yet."}
 	case v.State == Coming && f.Last != nil && !f.Last.Here:
-		first := name(f.Last.Name, "Your project", 40) + " comes first"
-		if !f.Newer {
-			first += ", the project you used last"
-		}
-		return []string{first + "."}
+		return []string{"Your projects are coming."}
 	case v.State == Coming && f.Session != nil && f.Newer:
 		return []string{"Your newest session that can come is next."}
 	case v.State == Coming && f.Session != nil:
@@ -131,7 +127,7 @@ func (v View) headline(keys bool) []string {
 		} else {
 			s = append(s, "Your work is here.")
 		}
-		if len(f.Failed) == 0 && (f.Rest > 0 || f.Tools.Left > 0) {
+		if len(f.Failed) == 0 && (f.Rest > 0 || !f.Tools.done()) {
 			rest := "The rest comes by itself"
 			if t := about(v.Left); t != "" {
 				rest += ", " + t

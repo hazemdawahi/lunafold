@@ -1252,6 +1252,13 @@ risk, documented in architecture.md §2: `CLAUDE.md`, `CLAUDE.local.md`, `.claud
 `memory/**` class are not protected, so content a remote writer or a prompt-injected agent puts there can steer later
 agent turns.
 
+**A protected file on a new computer (D-879).** A computer that has no file at such a path and no record of it, while a
+machine wrote the stored version, writes the newest version in the path's history that no machine wrote, and records
+it as its own. A computer that was removed since still counts as one. The machine's version then waits for review, as on
+the computer that had the file before, and accept and reject work as above. Where the history holds no such version, the
+file is absent until the owner decides, as before. A folder of a kind that a machine replaced is treated the same way.
+So `.git/config` is there, and git knows its remotes, before anybody opens the review.
+
 **A rule that is taken back does not wait (D-906).** Two protected files hold what the owner allows an agent in a
 project, at any depth: for Claude Code `.claude/settings.json` and `.claude/settings.local.json`, where it also writes
 "don't ask again" for a command, on a machine as well. The adapter of an agent names them (`RuleFiles`,
@@ -1441,7 +1448,7 @@ them.
 |---|---|---|---|---|
 | `session` | two-way | lease epoch (§13.4) | only by `DELETE`-style router commits (none in v1) | conflict branches (§13.4) |
 | `shared` | two-way | CAS | only for `memory/**` and `agent-memory/**` | conflict copies (§8) |
-| `config` | laptops → cloud → machines | laptops only (machines get `403 forbidden`), CAS | of what the laptop had itself (§13.7) | the stored version stays, the other stays on its laptop (§13.7) |
+| `config` | between laptops, and laptops → cloud → machines | laptops only (machines get `403 forbidden`), CAS; the lists of one laptop only by that one (§13.7) | of what the laptop had itself (§13.7) | merged by parts; the stored value stays, and the other is kept (§13.7) |
 | `conflicts` | write-only | none | never | — |
 | `local` | never synced | — | — | — |
 
@@ -1478,15 +1485,16 @@ of `agent-memory/**` to that folder. The device records the folder's identity (�
 | `agent-memory/**` | `<cfg>/agent-memory/**` | shared | as tool results | always |
 | `plans/**` | `<cfg>/plans/**` | shared | as tool results | always |
 | `tasks/<listId>/**` | `<cfg>/tasks/<listId>/**` | shared | as tool results | always |
-| `config/CLAUDE.md` | `<cfg>/CLAUDE.md` | config | no | always |
+| `config/CLAUDE.md` | `<cfg>/CLAUDE.md`, from a laptop with a placeholder for each key (§13.7) | config | no | always |
 | `config/settings.json` | `<cfg>/settings.json`, sanitized (§14.1) | config | yes | always |
 | `config/claude.json` | allowlisted subset of `~/.claude.json` (§14.2) | config | yes | always |
-| `config/{rules,skills,commands,agents,output-styles,workflows}/**` | same under `<cfg>`, filtered (§13.5) | config | no | always |
+| `config/{rules,skills,commands,agents,output-styles,workflows,hooks}/**` | same under `<cfg>`, filtered (§13.5); `hooks/` holds the scripts that hooks start (D-874) | config | no | always |
 | `config/plugins/installed_plugins.json`, `config/plugins/known_marketplaces.json` | same | config | yes (`installPath`, `installLocation`) | always |
 | `config/plugins/{cache,marketplaces}/**` | same, filtered (§13.5) | config | no | always |
-| `config/redactions.json` | generated (§14.4) | config | no | always |
-| `config/skipped.json` | generated (§13.5) | config | no | always |
-| `tooling/manifest.json` | generated tool record (agents.md §5) | config | no | always |
+| `config/devices/<deviceId>/manifest.json` | generated tool record of that laptop (agents.md §5); on every other device `~/.lunafold/tooling/devices/<deviceId>.json` | config | no | always |
+| `config/devices/<deviceId>/skipped.json` | generated (§13.5) | config | no | always |
+| `config/devices/<deviceId>/redactions.json` | generated (§14.4) | config | no | always |
+| `config/redactions.json`, `config/skipped.json`, `tooling/manifest.json` | the same lists where laptops from before D-880 put them (§13.7) | config | no | always |
 | `tooling/machine-setup.sh` | `~/.lunafold/machine-setup.sh` | config | no | always |
 | `history/history.jsonl` | `<cfg>/history.jsonl` filtered to the space | shared | yes | COULD |
 | `conflicts/**` | — (conflict branches) | conflicts | as source | — |
@@ -1524,16 +1532,46 @@ without files beside its transcript:
 ### 13.3 Which sessions sync (DESIGN §16 item 7)
 
 - Only sessions whose cwd is inside a space are registered (stream.md §7.5) and synced.
-- **resume set** (`stateSync: partial`): uploaded for sessions with activity within `sessionRecentDays` or `pinned`,
-  in this order: transcript, `tool-results/`, `file-history/`, `mcp-tasks/`. **lazy set** (`full`): the rest of the
-  session rows above, uploaded after the resume set when idle, with a size warning (`device.status` warning
+- **resume set** (`stateSync: partial`): uploaded at once for sessions with activity within `sessionRecentDays` or
+  `pinned`, in this order: transcript, `tool-results/`, `file-history/`, `mcp-tasks/`. **lazy set** (`full`): the rest
+  of the session rows above, uploaded after the resume set when idle, with a size warning (`device.status` warning
   `session_large`, details `{sessionId, bytes}`) when above `sessionLazyWarnBytes`.
 - `stateSync` is the device's word. Whether a conversation can go to another device is what the router's index says
   (modes.md §4, D-605).
-- Older sessions are registered as `metadata`; their state is uploaded on demand (`session.upload_request`, only while the
-  laptop is online; files-api.md §10.5). For a session that needs the machine the router sends the request before any
-  machine grant and grants only after the laptop re-registers it (modes.md §4), so the upload is never fenced.
-- Materializing on a device: sessions with activity within `sessionRecentDays` (or pinned) are materialized when no
+- **Older sessions go up too, quietly** (laptops, D-877), however old they are. One at a time: the resume set of each,
+  newest activity first, then the lazy set of each in the same order, without the size warning. Only when nothing else
+  of the agent state went up for `sessionBackfillIdleMs`; a live upload goes first at the next chunk. At most
+  `sessionBackfillDayBytes` a UTC day, counted on the disk of the laptop, so that a restart starts no new day. They are
+  uploads that can wait (§2.5): they never take the part of the room and of the day that is kept. A lazy set goes up
+  only while `100 - historyGivePercent` percent of `storageBudgetBytes` stays free after it, so that no earlier version
+  of a file gives way to it (§7.2). Resume sets that wait for room count in `waiting` (stream.md §7.6), lazy sets do
+  not.
+- **What is taken out of them** (D-878). An older session was written before anybody thought of a hub, so what the agent
+  wrote of it goes through one filter more than that of a live one, after the tokenizer (D-812): in its transcript, its
+  subagent files, its tasks and its tool results every value that has the form of a maker's key, or stands beside a
+  secret name, becomes `@@LF_SECRET:<8 hex>@@` (§15.1). Any other file of it, such as a copy from before an edit, an
+  upload or one of its scratchpad, stays on the laptop when a key is in it or in its name: with a placeholder it would
+  be put back broken. From the first such line of a transcript on, `thinking` and `redacted_thinking` blocks are left
+  out, since their signature is made for the text before. The device remembers which sessions went through it, and what
+  they get later goes through it too. The files on the laptop do not change.
+- **The last words of an older session** go up as well, also when no pass saw them being written and the laptop then
+  slept for weeks: what counts is that the transcript is another one than the one that was sent.
+- Until its turn comes, an older session is registered as `metadata`; its state is uploaded on demand
+  (`session.upload_request`, only while the laptop is online; files-api.md §10.5), through the same filter. For a
+  session that needs the machine the router sends the request before any machine grant and grants only after the laptop
+  re-registers it (modes.md §4), so the upload is never fenced.
+- **Which sessions a device takes** (D-877): a machine those with activity within `sessionRecentDays` (or pinned). A
+  laptop all of them, in the order of §13.8, while `diskReservePercent` of its disk stays free. Two kinds stay in the
+  hub until somebody opens them: one older than its agent keeps on this device (`SessionSweeper`; for Claude Code
+  `cleanupPeriodDays`, 30 days unless it is set), which the agent would delete at its next start, and one that the agent
+  or the owner deleted here before. The page shows them all the same. When the agent's whole folder was emptied or made
+  again, nobody deleted a session: each comes back.
+- A transcript that a device writes gets the time of the stored one (`mtimeMs`). It is the session's last activity: with
+  the time of the download every old session would come first on the page.
+- **Links.** On a laptop a link among the files of a session is made only when it leads to a place inside the same
+  folder of that session. A machine can write a session, and through another link the agent here would write to any
+  file.
+- Materializing on a device: these sessions are materialized when no
   other device holds their lease and before this device takes a lease (up to `resumeFrom`). Files are written via a temp
   file + rename, mode 0600 (dirs 0700), only while no local Claude process has the session open (`<cfg>/sessions/*.json`
   lists it with a live pid (an old terminal's copy is replaced once that terminal has closed); on a machine only a
@@ -1599,10 +1637,11 @@ since the device itself has the session again under a newer epoch: its files go 
 
 ### 13.5 Config-class filters (D-138, D-139)
 
-The trees of the config class, `config/{rules,skills,commands,agents,output-styles,workflows}/**` and
-`config/plugins/{cache,marketplaces}/**`, are filtered on the laptop (upload) and on the machine (materialization).
+The trees of the config class, `config/{rules,skills,commands,agents,output-styles,workflows,hooks}/**` and
+`config/plugins/{cache,marketplaces}/**`, are filtered on the laptop (upload) and on every device that writes them
+(materialization): what is said of the machine below holds for another laptop too, but a Mach-O file is no reason there.
 The single files (`config/CLAUDE.md`, `config/settings.json`, `config/claude.json`, the two plugin JSON files,
-`tooling/*`) are never filtered. A path is skipped by the first rule that matches:
+`config/devices/**`, `tooling/*`) are never filtered. A path is skipped by the first rule that matches:
 
 | Reason | Rule |
 |---|---|
@@ -1610,12 +1649,15 @@ The single files (`config/CLAUDE.md`, `config/settings.json`, `config/claude.jso
 | `git_dir` | a path segment below the tree is `.git`: the folder with everything in it, or a file or symlink of that name |
 | `mac_binary` | a regular file whose content starts with a Mach-O magic: the bytes `FE ED FA CE`, `FE ED FA CF`, `CE FA ED FE` or `CF FA ED FE`; or `CA FE BA BE` or `CA FE BA BF` followed by a big-endian 32-bit number from 1 to 44 (a universal binary; a Java class file starts with the same four bytes and has its version there, 45 or more) |
 | `too_large` | a regular file larger than `configFileMaxBytes` |
+| `has_key` | on a laptop only: a file with a value of its environment files in it (values.md §6.7), or with what has the form of a key. Below `config/plugins/` only the first counts: what anybody can install has examples in it |
 
+- **What nobody made** is no part of the listing: `.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*` and the temp file of a
+  write that was cut. A laptop removes such temp files at its start.
 - **Laptop.** The listing names a skipped folder once and does not enter it. For a regular file of the trees the
   laptop reads the first 8 bytes for `mac_binary`, then compares the size for `too_large`, before it reads or uploads
   the file; it remembers the decision while the file's size and modification time stay the same. A skipped path is
   not uploaded, and the stored entries at or below it that are the laptop's own (§13.7) or carry its `deviceId` are
-  deleted by the same pass.
+  deleted by the same pass. With `has_key` nothing is deleted: the others keep the version from before the key.
 - **Machine.** The stored namespace can hold entries from before these rules, and a session can start while the Mac
   sleeps, so the machine applies the rules to what is stored. `cache_dir`, `git_dir` and `too_large` are decided
   from the stored entry alone (its path and size): nothing is fetched. `mac_binary` is decided on the bytes it
@@ -1623,15 +1665,15 @@ The single files (`config/CLAUDE.md`, `config/settings.json`, `config/claude.jso
   (the rest is then not fetched); the decision is remembered by content id, so the blob is not fetched again. The
   machine writes no skipped entry and removes a copy it wrote earlier. A file that is both a Mach-O file and too
   large is `mac_binary` on the laptop and `too_large` on the machine.
-- **`config/skipped.json`** (`SkippedFiles`): `{ "generatedAt": int, "items": [ { "path": string, "reason":
-  "cache_dir"|"git_dir"|"mac_binary"|"too_large", "bytes"?: int } ] }`, sorted by `path`. `path` is the logical path
-  (the folder for `cache_dir` and for a `.git` folder), `bytes` the file's size, absent for folders. Names only, no
-  content. The laptop writes it with every config upload pass, also when the list is empty, and commits it only when
-  the items changed (§13.7). It has no device path: no device materializes it. A router that does not know the path yet
-  refuses it with `422 invalid_agent_path`; the laptop then leaves it out and the rest of the pass stands.
+- **`skipped.json`** (`SkippedFiles`, one for each laptop, §13.7): `{ "generatedAt": int, "items": [ { "path": string,
+  "reason": "cache_dir"|"git_dir"|"mac_binary"|"too_large"|"has_key", "bytes"?: int } ] }`, sorted by `path`. `path` is
+  the logical path (the folder for `cache_dir` and for a `.git` folder), `bytes` the file's size, absent for folders.
+  Names only, no content. The laptop writes it with every config upload pass, also when the list is empty, and commits
+  it only when the items changed (§13.7). It has no device path: no device materializes it. A router that does not know
+  the path yet refuses it with `422 invalid_agent_path`; the laptop then leaves it out and the rest of the pass stands.
 - **Warning.** While a device skips anything it reports `config_files_skipped` in `device.status`, details `{count,
-  bytes, reasons: {<reason>: int}, paths: [the first 20 logical paths]}`: on the laptop the items of
-  `config/skipped.json`, on the machine the stored entries it skipped, with a skipped folder counted once.
+  bytes, reasons: {<reason>: int}, paths: [the first 20 logical paths]}`: on the laptop the items of its own
+  `skipped.json`, on the machine the stored entries it skipped, with a skipped folder counted once.
 - **A skill that needs a skipped file** is still copied: its `SKILL.md` and scripts are there, and the agent on the
   machine lists and loads it. Only the skipped file is absent, so a step that runs or reads it fails there with the
   shell's own error. Nothing fails at sync time. A Mach-O program could never run on the Linux machine: the owner
@@ -1697,13 +1739,28 @@ The single files (`config/CLAUDE.md`, `config/settings.json`, `config/claude.jso
   too (§2.2, D-398): a second one would touch every chunk, and a touched chunk stays `gcGraceDays` after history released
   it. The two files that a machine joins (§14.6) go before all others, in a commit of their own: every
   `fileSyncDebounceMs` while other blobs go up, and with the flush of a session, too.
+- **On a laptop** (D-874) the class is merged and written by §13.7. It is fetched in the same groups, with the same
+  lock, order and limits, and nothing is adopted without a look at its content. While the class is held (§13.7) nothing
+  of it is written there.
 - **Progress.** While a config materialization runs, the namespace's `pendingDownloads` in `device.status` counts
   the files it still has to fetch (stream.md §7.6).
 
-### 13.7 The config class with several laptops (D-390 to D-397)
+### 13.7 The config class with several laptops (D-390 to D-397, D-874 to D-876)
 
-Every laptop sends its own changes to the config class, and the machines take what is stored (§13.6). No laptop
-receives the class: what another laptop stored is not written to this one's disk.
+Every laptop sends its own changes to the config class and takes those of the others, merged by the rules under "The
+merge between laptops" below. The machines take what is stored (§13.6).
+
+**While a laptop from before D-874 is at work, no laptop takes anything** (D-875). Such a laptop puts whole files and
+deletes what it does not know, so a merge beside it would come back as a delete. A laptop that merges announces the
+capability `setup_sync` in its hello (stream.md §5), and `GET /v1/devices` shows it. One without it that is not removed
+holds the others up while it is `online`, or was heard within `setupHeldMs`; one that is off for longer holds nobody up.
+A laptop looks at that at its start, every `setupDevicesMs`, and at once when it sees a commit of the class that a
+laptop made without `message: "setup"`; after a question that failed it asks again after `setupAskAgainMs`. A router
+that shows no `capabilities` is an older one: nothing is taken there. Meanwhile a laptop sends as before, reports
+`setup_held` with `{reason: "old_computer", deviceId, deviceName}`, and does by itself what waited as soon as the hold
+ends.
+
+**Until then, and for what the merge does not take:**
 
 - **A change** is a change on the laptop's own disk since its record of the path. The record holds the file's size and
   modification time, the content id of its shared form (sanitized, §14, and tokenized, §15) and the stored version
@@ -1716,17 +1773,17 @@ receives the class: what another laptop stored is not written to this one's disk
   this laptop committed it (`deviceId`). The id counts only on an entry newer than the first index that the laptop's
   state was built on: a laptop that takes a deployment over gets the id of the one before it (auth.md §6). A laptop
   never uses `{any: true}` here.
-- **What is not taken stays on its laptop.** A change over another laptop's version is not sent, since the router
-  would refuse it. When the router does refuse a change (`409 conflict`, because another laptop was a moment earlier,
-  `409 parent_not_dir`, `400 invalid_path`, `422`), the laptop commits the other changes of that commit without it.
-  After a conflict it reads the feed first, which shows the changes that lost; any other refusal it narrows down by
-  halves. In both cases it logs that, leaves its file as it is, and records it with the stored version it lost to. It
-  looks at the file again when the file or that stored entry changes, and sends it when it then can be taken. So the
-  version that reached the router first stays stored, a refused change is not sent again after that pass, and one
-  refused file holds back no other. An edit that lost to a delete of the same file is sent by the next pass, as a new
-  file. A commit that fails as a whole is tried again after `fileSyncDebounceMs`, doubled with
-  every failure, up to `fullRescanIntervalS`; after a refusal for the room or for the day, after `uploadHoldRetryMs`
-  (§2.5); one that did not reach the router (`unavailable`), by the next pass.
+- **What is not taken stays on its laptop.** While the class is held, a change over another laptop's version is not
+  sent, since the router would refuse it; else it is merged first. When the router does refuse a change (`409 conflict`,
+  because another laptop was a moment earlier, `409 parent_not_dir`, `400 invalid_path`, `422`), the laptop commits the
+  other changes of that commit without it. After a conflict it reads the feed first, which shows the changes that lost;
+  any other refusal it narrows down by halves. In both cases it logs that, leaves its file as it is, and records it with
+  the stored version it lost to. It looks at the file again when the file or that stored entry changes, and sends it
+  when it then can be taken. So the version that reached the router first stays stored, a refused change is not sent
+  again after that pass, and one refused file holds back no other. An edit that lost to a delete of the same file is
+  sent by the next pass, as a new file. A commit that fails as a whole is tried again after `fileSyncDebounceMs`,
+  doubled with every failure, up to `fullRescanIntervalS`; after a refusal for the room or for the day, after
+  `uploadHoldRetryMs` (§2.5); one that did not reach the router (`unavailable`), by the next pass.
 - **Deletes.** Skipped paths aside (§13.5), a laptop deletes a stored entry when it is its own, a record says the file
   was on this disk, and the file has been gone for `configDeleteWaitMs` from a config dir that can be read. A new
   laptop, a reinstalled one, one that joined again and one that lost its state have no record, so they delete nothing. A
@@ -1737,6 +1794,9 @@ receives the class: what another laptop stored is not written to this one's disk
     can outlive a removal of `<cfg>/*`). What is gone with it counts as evicted: it is not deleted from storage, also
     not after Claude has filled the folder again. The wait is there because removing a big folder takes a while, and a
     pass can see the middle of it. A single file that is gone counts as evicted too when the disk lost it (§9, D-712).
+  - **What goes out goes everywhere** (D-876). A delete with `message: "setup"` (below) takes the file from every laptop
+    whose own is unchanged, after a copy, and the folders that it leaves empty. A laptop that changed its file keeps it
+    and sends it again, a skill as a whole folder.
   - **Files that Claude makes again** by itself, `config/settings.json`, `config/claude.json` and the two plugin lists,
     are never deleted: a machine would lose with them what Claude keeps in its own copy. A `settings.json` or
     `claude.json` without any value in it (only empty objects and lists) counts as missing, unless the file is as its
@@ -1745,28 +1805,39 @@ receives the class: what another laptop stored is not written to this one's disk
   - **Their rules go all the same (D-906).** While one of these two is missing, Claude asks on that laptop before
     everything. When that has lasted `fileSyncDebounceMs`, the laptop sends its own stored version again without the
     rules (§14.6); the rest of it stays stored. For a file that is no JSON it leaves out only what allows, and what asks
-    or refuses stays. A wiped config dir takes nothing back, and neither does a file that the disk lost (§9).
+    or refuses stays; beside another laptop with the same setup it leaves out nothing, since a comma too many here takes
+    nothing from that one. A wiped config dir takes nothing back, and neither does a file that the disk lost (§9).
   - **No half is left.** A file of a skill is deleted only while every stored file of that skill's folder is the
     laptop's own. A file of a plugin folder is deleted only while the stored list that names it is the laptop's own and
     on its disk: `installed_plugins.json` for `cache/`, `known_marketplaces.json` for `marketplaces/`. The machines use
     those files through the stored lists.
 - **Deleted by the owner, or lost.** A laptop's commits of the class carry `message: "setup"`. A delete with that
-  message means that the owner deleted the file on that laptop. Another laptop that has the file keeps it, and does not
-  send it again while its own is unchanged. An own entry that is gone without it is lost: a laptop from before D-390
-  deletes what it does not have. The laptop sends its file again: at once, then every `configLostResendHours` while
-  the other one deletes it again, and at once when a commit with the message shows that the other one was updated. To
-  see every delete, a laptop that starts reads the feed from the seq it had applied, not from the index's. When the
-  feed no longer reaches back that far, what is gone counts as deleted by the owner.
+  message means that the owner deleted the file on that laptop. Another laptop that has the file unchanged removes it
+  (above); while the class is held it keeps it and does not send it again. An own entry that is gone without it is lost:
+  a laptop from before D-390 deletes what it does not have. The laptop sends its file again: at once, then every
+  `configLostResendHours` while the other one deletes it again, and at once when a commit with the message shows that
+  the other one was updated. To see every delete, a laptop that starts reads the feed from the seq it had applied, not
+  from the index's. When the feed no longer reaches back that far, what is gone counts as deleted by the owner.
 - **Commits an hour.** A laptop sends something of the class in at most `configCommitsPerHourMax` passes an hour. Those
   that a quiet hour did not use are saved up, for one hour. When they are used up, the class waits for the next one, a
   few minutes at most, so one file that changes at every pass cannot spend the deployment's requests of a day. The
   commit of the two files that a machine joins (§13.6) counts as a pass, and one of theirs that failed holds back only
   them, as one of the others holds back only the others.
-- **Generated lists** (`tooling/manifest.json`, `config/redactions.json`, `config/skipped.json`) describe one laptop. A
-  laptop commits its list when it differs, `generatedAt` aside, from the one it last committed, over whatever is
-  stored. With several laptops the list that changed last is stored. A field of which the laptop can say nothing, since
-  the program it comes from is not there or names nobody (agents.md §5), keeps its stored value: a laptop without npm
-  takes no tool away from the servers that are added later.
+- **Generated lists** describe one laptop, so each has its own (D-880): `config/devices/<deviceId>/manifest.json`,
+  `skipped.json` and `redactions.json`. A laptop commits its list when it differs, `generatedAt` aside, from the one it
+  last committed; one that an older laptop deleted goes up again once every `configLostResendHours`. The router takes
+  them only from the laptop with that id, else `403 forbidden`, also a delete or a move of the folders they are in. The
+  lists of a removed laptop stay: they say what a new one can have back. The tool lists of the others are written to
+  `~/.lunafold/tooling/devices/`. The two other lists have no device path: a laptop reads those of the others to say
+  what stayed there (§13.8).
+  - While a device that is not removed lacks `setup_sync`, the laptop that commits its tool list also commits
+    `tooling/manifest.json`: every tool of all laptops, each at its highest version. An older machine installs from it.
+  - Nobody writes or deletes `config/skipped.json` and `config/redactions.json` any more. An older laptop goes on with
+    them.
+  - A router from before D-880 answers `422 invalid_agent_path`. The laptop then uses the three old paths, as before.
+  - A field of which the laptop can say nothing, since the program it comes from is not there or names nobody (agents.md
+    §5), keeps the value of the list that it committed last.
+
 - **Before it sends anything** the laptop has read the stored index and knows its own `deviceId` (its first welcome).
   Until a device, laptop or machine, has read the index, it takes nothing of the shared and config classes for deleted.
 - **A computer that joined again (D-723)** is another device, here or at another hub, and its state is the one before's.
@@ -1775,17 +1846,43 @@ receives the class: what another laptop stored is not written to this one's disk
   when it stored an entry of the index.
   An index with an `asOfSeq` below the seq a device had applied belongs to another deployment, or to one that was set
   up again: the device starts over as if its state file were lost, so nothing it recorded there counts here.
+- **After a laptop from before D-874.** Once the hold ends, a file that such a laptop put over a version that this one
+  had is looked at once. When it is that laptop's old copy, this one's goes up again, and so does a delete of this
+  one's. Else both versions meet for the first time (below), and nothing counts as deleted. A file that merges is an old
+  copy when the history has the same content right before a commit with `message: "setup"`: only a laptop that merges
+  commits so, over a version that it read. A file that is one unit is one when its `mtimeMs` is not newer than that of
+  the version before.
 - **A laptop from before D-390** puts every file that differs from the stored one and deletes every stored file it does
   not have, with `{any: true}`. It undoes a newer laptop's change in storage within one of its passes. A file that both
   have keeps the older laptop's version. One that only the newer laptop has is sent again and deleted again once every
   `configLostResendHours`, until the older laptop is updated; then it stays. Nothing is lost on the newer laptop's
   disk. Two such old laptops commit over each other without end, until one of them is updated.
 
-#### The merge between laptops (D-870, D-871): the rule for the next version, not in use yet
+#### The merge between laptops (D-870, D-871, D-874)
 
-`app/internal/setupmerge` and `app/internal/agents/claude/setupspec.go` hold these rules, and nothing calls them: until
-a version does, no laptop receives the class, as above. That version keeps every sentence above that this part does not
-change.
+`app/internal/setupmerge` and `app/internal/agents/claude/setupspec.go` hold these rules.
+
+**Before anything is replaced or removed it is copied** (D-876): the file as it is on the disk goes to
+`~/.lunafold/kept/<agent>/<UTC time> <the other laptop>/<logical path>` and is on the disk before the new one is renamed
+over it. The folder is 0700, a list in it names the device paths, and it goes after `setupKeptDays`. The files of a
+plugin get no copy: anybody can install them again. So no question and no guard stands before a change from another
+laptop. `lunafold back --undo` puts the newest folder back and keeps what that replaces; the next pass sends it as a
+change of this laptop.
+
+**The first time.** A laptop without a base for a file:
+
+- After the update from a version that only sent, the base is what this disk holds and the stored version that the
+  file's record names. So nothing is sent and nothing is lost by the update. When another laptop stored a newer version
+  over that one, there is no base: this laptop never read it.
+- A new laptop, or one whose change was not taken before, has no base: both sides meet for the first time. A text gets
+  the lines of both, each side's together and theirs first; two hook groups of one event and matcher both stay; of a
+  file that is one unit the stored one is written, and this laptop's is kept. Where both have another value there is a
+  clash, as in any other merge.
+- A file of a laptop without records that equals one that the owner deleted on another laptop stays there and is not
+  sent (`GET …/deleted`, `lastEntry`). Only a commit with the message `setup` is a delete of the owner's: the laptop
+  asks `GET …/history` once for each commit that deleted a file which it has. What a laptop from before D-390 deleted
+  is lost, and goes up again.
+- A file that is gone here and whose wait of `configDeleteWaitMs` runs is not fetched back meanwhile.
 
 **What is compared.** *Mine* is the shared form of the file on this disk: tokenized (§15), with `\n` line ends, and
 without the values that stay here (below). `~/.claude.json` is tokenized with the real paths of the folders alone,
@@ -1798,10 +1895,14 @@ base for these files; the two parts are the same as long as no value stays here.
 
 **The steps.** The merged version is committed first, with the `{version}` of theirs as the base of the commit. As soon
 as it is stored, both parts of the base become mine, and after a clash a copy of the file is kept. So what a person
-types before the file is written is measured against his own words, and does not meet older ones of his as a change
-from elsewhere. Then the merged version is written, unless the file changed meanwhile: then the next pass merges again.
-After the write the first part of the base is the shared form of what the disk holds now, and the second one the stored
-version.
+types before the file is written is measured against his own words, and does not meet older ones of his as a change from
+elsewhere. Then the merged version is written, unless the file changed meanwhile: then the next pass merges again. After
+the write the first part of the base is the shared form of what the disk holds now, and the second one the stored
+version. The base names the commit before it is sent, so a laptop that stops in between knows its own version again,
+also when another laptop's came over it. The agent writes `~/.claude.json` all the time. When that file is again as it
+was before the write within `setupOldCopyMs`, a program wrote the copy that it had in its memory: that is no change, and
+the merged version is written once more, at most `setupMergeRetriesMax` times. It is not written at all while a Claude
+Code from before 2.1.259 runs here, which would put back what it read at its start.
 
 | Files | Unit |
 |---|---|
@@ -1809,7 +1910,7 @@ version.
 | `config/claude.json` | each MCP server, one value but for its `env` and `headers`, which merge by key; each key of a project that §14.2 lets through, its lists as sets |
 | `config/plugins/installed_plugins.json`, `known_marketplaces.json` | each plugin and each marketplace, one value |
 | `config/CLAUDE.md` | lines; the whole file above `setupTextMergeMaxBytes` or `setupTextMergeMaxLines` |
-| every other file of the class that a person writes | the whole file, by content id |
+| every other file of the class that a person writes | the whole file, by content id, and its right to run |
 
 Values are compared by meaning: the order of keys and of a set, spacing, `1.0` beside `1`, a carriage return before a
 line end and, in a text, a missing last line end are no change. A list that is no set, an MCP server's `args` for
@@ -1824,7 +1925,7 @@ example, is one value.
 | deleted | changed | theirs: a change wins over a delete; in a text with one clash |
 | changed | deleted | mine; in a text, theirs and one clash |
 | no base: only one side has the value | | that value |
-| no base: both have the value, and they differ | | theirs, and one clash |
+| no base: both have the value, and they differ | | theirs, and one clash; of lines, of sets and of hook groups both |
 
 - **Sets.** What one side added is added and what one side removed is removed, in theirs' order with mine at the end.
 - **What is empty.** An object or a list that lost its last value stays, empty, when the side that took it out still
@@ -1834,15 +1935,23 @@ example, is one value.
 - **Plugins.** Of an entry that both changed, the one with the later `lastUpdated` stays, without a clash. The files
   below `config/plugins/{cache,marketplaces}/` go from laptop to laptop, and their deletes do not. When both have
   another version, the stored one stays, without a clash. A marketplace folder with a `.git` of its own is not written.
+- **How long the agent keeps conversations** (`cleanupPeriodDays`) goes to another laptop only where it is longer than
+  there. With a shorter time, or with none, the agent there would delete conversations at its next start.
 - **A clash** names the file and the key path (a JSON pointer) or the lines, never a value. The laptop's whole file from
   before is kept for `setupKeptDays` in `~/.lunafold/kept/`.
 - **A file that the agent made again is no change.** A JSON file that is missing, or in which no value of the base is
   left, is filled from the base at once and deletes nothing elsewhere. One line says so, with an undo, and the file as
-  it was is kept. A value that every new file gets (a format version, a `$schema`, a project's trust) does not count as
-  left. This takes the place of what "Deletes" above says of a file without any value in it. A person can take out the
-  last values too: when at most `setupLastValuesMax` are gone, and the objects and lists that held them are still
-  there, that is a change like any other. A text that a person emptied is a change; one that is missing is filled
-  again.
+  it was is kept. The rules that allow something do not come back with it, those that ask or refuse do (D-906). A value
+  that every new file gets (a format version, a `$schema`, a project's trust) does not count as left. This takes the
+  place of what "Deletes" above says of a file without any value in it. A person can take out the last values too: when
+  at most `setupLastValuesMax` are gone, and the objects and lists that held them are still there, that is a change like
+  any other. A text that a person emptied is a change; one that is missing is filled again. An empty JSON file counts as
+  missing, and where no value is stored none is made.
+- **In a wiped config dir** (above) one of these files that is there again is a new one: it meets the stored one for the
+  first time, so nothing that it lacks counts as deleted. One that is missing is filled with its rules too. A folder
+  whose files all changed counts as wiped here when one beside the two that a machine joins (§13.6) is gone from it, or
+  every conversation. Beside a recorded conversation that is still there, or the empty folder of a project where one was
+  deleted, they are edits. So is a file that still has more than half of the values or lines of its base.
 - **A file that does not parse,** has the same key twice or is no object is not merged, not sent and not written.
 
 **Values that stay on one laptop.** They are no part of the shared form, so no other device gets them, and writing a
@@ -1852,6 +1961,7 @@ merged version leaves them in the file. What stays is a whole unit: a hook group
 | What stays | How it is known |
 |---|---|
 | what §14 takes out | keys, passwords, Lunafold's own hooks, the keys that §14.1 drops, everything of `~/.claude.json` that §14.2 does not let through, and a `[redacted]` that an older version left. A unit with a key inside a longer text stays whole |
+| a value of this laptop's environment files (values.md §6.7) | wherever it stands, also in a longer text or beside other words: its unit stays |
 | a key without a form of its own | what stands beside it says so: a name or an option that ends in a word such as token, secret, password or API key (after a looser one, such as `auth`, the value has to look like a key), an option of one program (`curl -u`), an address that is a key itself (a webhook). So does a word that nobody chose, in an address, an argument, or a value of `env` or `headers` |
 | a `false` where a person says yes | `hasTrustDialogAccepted` and the two `hasClaudeMdExternalIncludes` flags of a project. Claude writes a `false` there by itself, so only a `true` travels, and nobody hears of it |
 | a path of this laptop | after tokenizing, an absolute path outside `/bin`, `/sbin`, `/usr/bin`, `/usr/sbin`, `/etc`, `/tmp` and `/dev`; one in `~/Library/` or `~/Applications/`; `/mnt/<letter>/`; a path with a drive letter. In a permission rule of a file tool `Read(/src)` is a path in the project and travels, `Read(//opt/x)` is an absolute one |
@@ -1863,19 +1973,31 @@ merged version leaves them in the file. What stays is a whole unit: a hook group
   not written over this laptop's. When this laptop's value goes, the stored one is written. When a shared value becomes
   one that stays, that is no delete for the others. A hook group that stays hides the stored one of its event and
   matcher; Lunafold's own hide none. A unit that the others deleted stays whole when a value in it stays here.
-- **A stored value that would stay here** (an older version stored it) is not written, and its absence is no delete.
+- **A stored value that would stay here** (an older version stored it) is not written, and its absence is no delete. One
+  that is a key goes out of what is stored: the first laptop that reads it commits the file without it.
+- **A key in `CLAUDE.md`**, a value of this laptop's environment files or what has the form of a key, travels as its
+  placeholder, `@@LF_SECRET:<8 hex>@@` (§15.1). The line stays, the file here keeps the value, and a merged version is
+  written with the values that this file has. A placeholder whose value is not in this file is a text like any other.
+- **What stays is told.** `redactions.json` names each place that keeps a key at home (§14.4), and the other laptops
+  show it (§13.8).
 - **No echo.** Right after a merged version was written, the file's shared form gives nothing to send and nothing to
   write.
 
-### 13.8 What is back on a new laptop (D-873): the rule for the next version, not in use yet
+### 13.8 What is back on a new laptop (D-873, D-881)
 
-`app/internal/runtime/restore` holds these rules, and nothing calls them yet.
+`app/internal/runtime/restore` holds these rules. `lunafold back` shows them on the laptop (`--json` for programs). With
+`--watch` it stays until the owner's work is here, and in a terminal then waits for Enter, which goes on with the last
+session, or for Ctrl+C, which ends the screen alone. The page shows the counts of
+`device.status.restore` (stream.md §7.6). A laptop reports it when its state was made at a hub that already had a
+project, a session or a setup, and until everything was back once. The first laptop of a hub never does.
+`npx lunafold join` ends with `lunafold back --watch` in a terminal, and with status 0 whatever that says.
 
 - **Order.** What the newest session needs to go on comes first, then the other sessions of its project, then every
   session, newest first. The subagent files (the lazy set, §13.2) of all of them come last, in the same order. A
   session that runs or is open on another machine stays there and is only counted.
 - **What counts as here.** A project: all its files that are stored are on this disk. A session: its resume set is. The
-  setup: every stored file of the config class that this laptop takes. A tool: it is installed.
+  setup: every stored file of the config class that this laptop takes. A tool: it is installed. A protected file whose
+  newest version waits for review (§10.4) is here.
 
 | State | True when |
 |---|---|
@@ -1890,15 +2012,25 @@ merged version leaves them in the file. What stays is a whole unit: a hook group
   of, until a newer one is here. A time left is shown only while the speed is steady.
 - **Only true words.** While something cannot come, the states say "that can come". When a newer session is open on
   another machine or cannot come, the newest one that is here is called that, and not the last one.
-- **What cannot come** is no part of a count: it is one line of its own with its reason. A part of the setup that stays
-  on another laptop, such as an MCP server with a key of its own (§13.7), is told this way. What failed has one line
-  with its one fix.
+- **A session that its agent would delete here,** or that was deleted here before (§13.3), is no part of a count: the
+  page has it, and it comes when it is opened.
+- **What cannot come** is no part of a count: it is one line of its own with its reason. Told this way are a session
+  whose folder is not in the linked one any more; the environment files of the owner's other laptops, by their names
+  alone (values.md §4); a key of the setup and a file with a key in it that stay on another laptop, from its
+  `redactions.json` and `skipped.json` (§13.7), unless this laptop has something at the same place; and npm tools
+  (agents.md §5.1). Of more than two of one kind on one laptop only their number is told. What failed has one line with
+  its one fix.
+- **The hub is asked beside the screen.** The names of sessions, the other devices and their environment files come from
+  it at most every `restoreAskMs`. A view waits `restoreAskWaitMs` for that and then shows what it knows. `--watch` asks
+  the daemon every `restoreScreenMs`. It waits `daemonStartingMs` for one that just started, and `daemonGoneMs` for one
+  that is gone, as during an update.
 
 ## 14. Sanitization and redaction (config class only)
 
 Transcripts and other session files are **not redacted** (they must stay byte-exact apart from path tokens; their
-credential-like fields are enums, digests, UUIDs and an email, claude-state.md §8). The agent namespace is sensitive: the
-web page never renders raw transcript records, only canonical events.
+credential-like fields are enums, digests, UUIDs and an email, claude-state.md §8). Those of older sessions are the
+exception (§13.3, D-878). The agent namespace is sensitive: the web page never renders raw transcript records, only
+canonical events.
 
 Every config-class file is sanitized before upload; a file that does not parse is not uploaded (the stored copy stays)
 and the device reports the error. With its first pass after a start a laptop makes the files of §14.1 and §14.2 and the
@@ -1953,11 +2085,12 @@ gone from the laptop's file counts as an empty one (§14.6).
   characters or more, and with a digit or a capital letter among them. `npm_publish` and `hf_hub_download` are names, and
   a rule that forbids one keeps its word (D-923).
 
-### 14.4 `config/redactions.json`
+### 14.4 `redactions.json` (one for each laptop, §13.7)
 
 `{ "generatedAt": int, "items": [ { "file": "settings.json"|"claude.json", "keyPath": string (JSON pointer), "reason":
-"credential_var"|"secret_name"|"secret_value"|"dropped_key"|"lunafold_hook"|"url_credentials" } ] }` — names only, never values. The web
-page status shows these as "needs a secret on the cloud machine" (injecting them is COULD).
+"credential_var"|"secret_name"|"secret_value"|"dropped_key"|"lunafold_hook"|"url_credentials" } ] }` — names only, never
+values. The places that the merge keeps at home for a key (§13.7) are among them. The web page status shows these as
+"needs a secret on the cloud machine" (injecting them is COULD).
 
 ### 14.5 Never synced (enforced by every writer)
 
@@ -2020,13 +2153,15 @@ What a laptop's settings no longer allow, no machine allows. What was allowed on
 | `@@LF_AGENT_HOME:<kind>@@` | the own folder of another agent on this device (`codex`: `CODEX_HOME`, default `~/.codex`) |
 | `@@LF_TMP@@` | the Claude temp root `<tmp>/claude-<uid>` (`/private/tmp/claude-501` on the Mac; on the machine `/private/tmp/claude-1000` in mirror mode, `/tmp/claude-1000` in rewrite mode, machine.md §1.3) |
 | `@@LF_ESC@@` | a literal `@@LF_` in the data |
-| `@@LF_SECRET:<8 hex>@@` | an exact occurrence of one of the uploading device's own secrets (its device token, the agent credential in its agent environment, values of the credential variables of §14.1, values of its environment files by values.md §6.7, the key and the tokens in Codex's `auth.json`, read again when that file changes), or text with the form of a token of Claude Code's own login, whose value no device knows: `sk-ant-oat` or `sk-ant-ort`, two digits, `-` and at least 40 of `[A-Za-z0-9_-]` (D-358). `<8 hex>` = the first 8 hex digits of `sha256(value)`; in the files of a session that are tokenized, in tool results (whatever bytes they have), and in the shared files `memory/**`, `agent-memory/**`, `plans/**` and `tasks/**`; restored on download only by a device holding a value with that digest, else left as is (SEC-2) |
+| `@@LF_SECRET:<8 hex>@@` | an exact occurrence of one of the uploading device's own secrets (its device token, the agent credential in its agent environment, values of the credential variables of §14.1, values of its environment files by values.md §6.7, the key and the tokens in Codex's `auth.json`, read again when that file changes), or text with the form of a token of Claude Code's own login, whose value no device knows: `sk-ant-oat` or `sk-ant-ort`, two digits, `-` and at least 40 of `[A-Za-z0-9_-]` (D-358). `<8 hex>` = the first 8 hex digits of `sha256(value)`; in the files of a session that are tokenized, in tool results (whatever bytes they have), and in the shared files `memory/**`, `agent-memory/**`, `plans/**` and `tasks/**`; restored on download only by a device holding a value with that digest, else left as is (SEC-2). In a session that a laptop sends as an older one (§13.3, D-878) also every other value with the form of a maker's key, or beside a secret name |
 
 Each device builds its **prefix table** from its PathProfile (stream.md §7.7): every token's path as configured and its
 `realpath`, plus `/tmp/…` and `/private/tmp/…` variants on macOS for `@@LF_TMP@@`, sorted by length, longest first.
 Detokenizing uses the device's configured (first) path per token; tokens it does not know are kept verbatim. Explicit
 secrets shorter than 8 bytes are not tokenized; a credential variable's value counts as a secret only when a §14.3
-detector matches it or it is at least 16 bytes.
+detector matches it or it is at least 16 bytes. A string that is the path of a file or folder in a space keeps its
+names, also when one of them looks like a secret: they are in the store as they are, and an agent finds a session by its
+folder.
 
 ### 15.2 String transform
 

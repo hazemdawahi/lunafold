@@ -57,19 +57,24 @@ type Sync struct {
 	// does not send it again in this process.
 	skippedRefused bool
 	// id is this device's id in the last welcome, also one before a restart. The laptop's config class (state.md §13.7): cfgStays
-	// says how many files this pass found to stay here, cfgHeld whether it found one as its record has it,
-	// cfgGone since when each missing file is gone, one of the memory too (it is deleted after deleteWait), noRules since when each
-	// joined file says that it has no rules (joinedPut). The class is held back after a failed commit
-	// (cfgHold, joinHold for the joined files) and until cfgDue by the commits an hour.
+	// says how many files this pass found to stay here, cfgHeld whether it found one as its record has it, emptied that evict
+	// could not write what it noted, cfgGone since when each missing file is gone, one of the memory too (it is deleted after
+	// deleteWait), noRules since when each joined file says that it has no rules (joinedPut). The class is held back after a
+	// failed commit (cfgHold, joinHold for the joined files) and until cfgDue by the commits an hour.
 	id         string
 	cfgStays   int
 	cfgHeld    bool
+	emptied    bool
 	cfgGone    map[string]time.Time
 	noRules    map[string]time.Time
 	deleteWait time.Duration
 	cfgHold    hold
 	joinHold   hold
 	cfgDue     time.Time
+	merge      setupTurn       // config_merge.go
+	older      olderState      // older.go
+	made       map[string]made // the files that a step for an older session has ready for filePut (backfill.go)
+	keptOut    map[string]bool // the folders whose project's values are replaced (keepOut)
 	// seen are the shared-class files this process has found or written on this device's disk. A
 	// machine takes a recorded file that is missing for a delete only when it is one of them: its
 	// trees can be lost while its records stay (state.md §13.6).
@@ -169,6 +174,7 @@ func NewSync(deps contract.AgentDeps) (*Sync, error) {
 		return nil, err
 	}
 	s.applied, s.id = s.st.Applied, s.st.Device
+	s.older.spent, s.older.dayMax = s.st.Spent, contract.SessionBackfillDayBytes
 	s.noteSyncs()
 	return s, nil
 }
@@ -206,9 +212,18 @@ func (s *Sync) Start(ctx context.Context, adapter contract.AgentAdapter, tok con
 	s.started = true
 	done := make(chan struct{})
 	s.mu.Lock()
-	s.stopped = done
+	s.stopped, s.older.last = done, s.clock.Now()
 	s.mu.Unlock()
-	go s.loop(ctx, done)
+	s.older.runs = s.deps.Role == contract.DeviceLaptop
+	var loops sync.WaitGroup
+	loops.Go(func() { s.loop(ctx) })
+	if s.older.runs {
+		loops.Go(func() { s.olderLoop(ctx) })
+	}
+	go func() {
+		loops.Wait()
+		close(done)
+	}()
 	return nil
 }
 
@@ -227,8 +242,7 @@ func (s *Sync) ready() error {
 	return nil
 }
 
-func (s *Sync) loop(ctx context.Context, done chan struct{}) {
-	defer close(done)
+func (s *Sync) loop(ctx context.Context) {
 	t := s.clock.NewTicker(s.debounce)
 	defer t.Stop()
 	for {
@@ -306,6 +320,13 @@ func (s *Sync) pass(ctx context.Context, all bool) error {
 	}
 	scanFiles := all || now.Sub(s.lastScan) >= contract.FileSyncDebounceMs*time.Millisecond
 	unsaved := map[string]bool{} // by session listed: what this device wrote there may be stored nowhere yet
+	var older []contract.LocalSession
+	s.forgetWiped()
+	for _, ls := range locals { // the setup can hold a value of any of them
+		if _, _, ok := SpaceOf(s.tok.Profile().Spaces, ls.CwdAbs); ok {
+			s.keepOut(ctx, ls.CwdAbs)
+		}
+	}
 	for _, ls := range locals {
 		if ctx.Err() != nil {
 			errs = append(errs, ctxError(ctx))
@@ -319,8 +340,17 @@ func (s *Sync) pass(ctx context.Context, all bool) error {
 			errs = append(errs, err)
 			unsaved[ls.SessionID] = true
 		}
+		if s.session(ls.SessionID).Filtered && s.old(ls.UpdatedAt, 0) {
+			older = append(older, ls)
+		}
 	}
-	if !all && ctx.Err() == nil {
+	if ctx.Err() == nil {
+		slices.SortFunc(older, func(a, b contract.LocalSession) int {
+			return cmp.Or(cmp.Compare(b.UpdatedAt, a.UpdatedAt), cmp.Compare(a.SessionID, b.SessionID))
+		})
+		s.older.list, s.older.unsaved, s.older.folders = older, unsaved, nil
+	}
+	if !all && ctx.Err() == nil && !s.older.runs {
 		if err := s.materializeRecent(ctx, unsaved); err != nil {
 			errs = append(errs, err)
 		}
@@ -334,6 +364,7 @@ func (s *Sync) pass(ctx context.Context, all bool) error {
 	if err := s.save(); err != nil {
 		errs = append(errs, err)
 	}
+	s.tellBack(ctx, false)
 	switch {
 	case all && ctx.Err() != nil:
 		errs = append(errs, ctxError(ctx)) // it did not get to the end, whatever ended it: nobody may take that for saved
@@ -450,7 +481,17 @@ func (s *Sync) Status() []contract.NamespaceSyncStatus {
 	if w := s.setup.waits; w != nil {
 		c := *w
 		st.Waiting = &c
-		st.PendingUploads += w.Files
+	}
+	if w := s.older.waits; w != nil {
+		c := *w
+		if st.Waiting != nil {
+			c = *st.Waiting
+			c.Files, c.Bytes = c.Files+w.Files, c.Bytes+w.Bytes
+		}
+		st.Waiting = &c
+	}
+	if st.Waiting != nil {
+		st.PendingUploads += st.Waiting.Files
 	}
 	return []contract.NamespaceSyncStatus{st}
 }
@@ -460,7 +501,7 @@ func (s *Sync) Status() []contract.NamespaceSyncStatus {
 func (s *Sync) Warnings() []contract.Warning {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]contract.Warning(nil), s.warnings...)
+	return append(slices.Clone(s.warnings), s.setupWarnings()...)
 }
 
 // clearWarn drops the warning of code that names no session.

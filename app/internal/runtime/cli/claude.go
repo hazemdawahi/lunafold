@@ -27,6 +27,8 @@ func runClaude(ctx context.Context, e *Env, args []string) error {
 		o.DeviceID, o.DeviceName = cfg.DeviceID, cfg.DeviceName
 		if v, ok := cfg.Agents.Claude.Executable.Get(); ok {
 			o.Claude = v
+		} else {
+			o.Claude = e.program
 		}
 		router := e.terminalAPI()
 		o.BringBack = func(ctx context.Context, sid, when string) (*contract.SessionSummary, error) {

@@ -3,9 +3,10 @@ import { keepsAll } from "./hubRoom.ts";
 
 // The settings of the hub that its owner edits (config.md §6, files-api.md §14). `mode` has its own route, and
 // `newSessionModes` (D-377) and `olderWork` (D-809) are saved by themselves. What only a rented server had is not here,
-// whatever the hub still says of it: its size, its region, its hours a day (D-410).
+// whatever the hub still says of it: its size, its region, its hours a day (D-410). Nor is how old a session is that
+// goes to a server: every session is in the hub (D-877).
 
-export type NumberKey = Exclude<keyof SettingsPatch, "pathMode" | "machineRegion" | "newSessionModes" | "olderWork" | "machineDailyRunMaxS">;
+export type NumberKey = Exclude<keyof SettingsPatch, "pathMode" | "machineRegion" | "newSessionModes" | "olderWork" | "machineDailyRunMaxS" | "sessionRecentDays">;
 
 export interface NumberField {
   key: NumberKey;
@@ -47,7 +48,6 @@ export const LIMIT_FIELDS: NumberField[] = [{ key: "apiSpendDailyMaxUsd", label:
 
 /** What works by itself: an owner who changed one can see it, and set it back. */
 export const ADVANCED_FIELDS: NumberField[] = [
-  { key: "sessionRecentDays", label: "Sessions that sync", unit: "days", scale: 1, min: 1, max: 365, hint: "Sessions used this recently are kept on every machine." },
   { key: "awaitingInputMaxS", label: "Wait for an answer", unit: "minutes", scale: 60, min: 60, max: 86400, hint: "A question or a request that nobody answers is cancelled after this." },
   { key: "turnMaxDurationS", label: "Longest reply on a server", unit: "minutes", scale: 60, min: 300, max: 86400, hint: "A reply that runs longer is stopped." },
   { key: "massDeleteMinFiles", label: "Big deletes: files", unit: "files", scale: 1, min: 1, max: 100000, hint: "A delete of more files than this, and of more than the share below, waits for you on Home." },

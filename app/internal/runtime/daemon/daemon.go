@@ -71,7 +71,9 @@ type Daemon struct {
 	Node *node.Node
 	Hub  *power.Hub
 
-	servers *servers // the owner's servers that this computer can stop and start
+	servers *servers  // the owner's servers that this computer can stop and start
+	back    *comeback // what is back, on a computer that joined
+	tools   *tools
 
 	netSwitch  *testNet // test hooks only
 	powerFault string   // why Windows gives no notices of sleep (D-429)
@@ -187,6 +189,7 @@ func (d *Daemon) build() error {
 		caps = append(caps, contract.CapabilityPower)
 	}
 	d.makeValues(clock)
+	d.back, d.tools = openBack(d, clock), newTools(d, clock)
 	n, err := node.New(node.Config{Role: contract.DeviceLaptop, Version: o.Version, RouterURL: c.RouterURL, Components: o.Components,
 		DeviceID: c.DeviceID, Token: d.currentToken, OnUnauthorized: d.reloadToken, Secrets: []string{d.token},
 		StateDir: o.Paths.StateDir, AgentLogDir: filepath.Join(o.Paths.LogDir, "agents"), Executable: exe, ConfigDir: cfgDir,
@@ -195,8 +198,9 @@ func (d *Daemon) build() error {
 		RemoteModes: func() []string { return config.RemoteModes(d.modes()) },
 		OwnerModes:  func() []string { return config.OwnerModes(d.modes()) },
 		Overrides:   overrides(c), OnSettings: d.onSettings, Clock: clock, Logger: d.log,
-		OnValuesChanged: d.values.Changed, Values: engine.Values{Send: d.values.Flush},
+		OnValuesChanged: d.values.Changed, Values: engine.Values{Send: d.values.Flush}, KeepOut: d.keepOut,
 		Powers:     func() []contract.PowerAdopted { return d.servers.powers() },
+		Restore:    d.back.forRouter,
 		HTTPClient: httpClient, OwnerIdle: ownerIdle, Timing: timing, TuneWS: o.TuneWS})
 	if err != nil {
 		return err
@@ -267,6 +271,12 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	go func() { defer close(valuesDone); d.values.Run(runCtx) }()
 	serversDone := make(chan struct{})
 	go func() { d.servers.run(runCtx); close(serversDone) }()
+	// Its own context: a stop ends npm at once, beside the last sync.
+	toolsCtx, stopTools := context.WithCancel(runCtx)
+	defer stopTools()
+	backDone, toolsDone := make(chan struct{}), make(chan struct{})
+	go func() { defer close(backDone); d.back.run(runCtx) }()
+	go func() { defer close(toolsDone); d.tools.run(toolsCtx) }()
 	nodeDone := make(chan error, 1)
 	go func() { nodeDone <- d.Node.Run(runCtx) }()
 	if err := d.Node.StartSync(runCtx); err != nil {
@@ -287,6 +297,7 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 		}
 	}
 	d.log.Info("daemon stopping", "reason", reason)
+	stopTools()
 	go d.servers.endAll() // beside the last sync, which it must not hold up
 	d.Node.Engine.Sleep(contract.ContinuationShutdown, reason, d.sleepBudget())
 	cancel()
@@ -296,6 +307,8 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	<-srvDone
 	<-valuesDone
 	<-serversDone
+	<-backDone
+	<-toolsDone
 	return nil
 }
 

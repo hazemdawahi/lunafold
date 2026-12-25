@@ -142,7 +142,7 @@ func TestHelloCarriesProfileHeadsAgentsAndCapabilities(t *testing.T) {
 	if len(h.Agents) != 1 || h.Agents[0].Agent != "claude" {
 		t.Fatalf("agents %+v", h.Agents)
 	}
-	if strings.Join(capStrings(h.Capabilities), ",") != "acp,tui_hooks" {
+	if strings.Join(capStrings(h.Capabilities), ",") != "acp,tui_hooks,setup_sync" {
 		t.Fatalf("capabilities %v", h.Capabilities)
 	}
 	if got := p.router.Tokens(); len(got) != 1 || got[0] != testToken {
@@ -307,7 +307,7 @@ func TestRejectedWelcomeReconnectsWithNewProfile(t *testing.T) {
 	if len(hellos) != 2 || hellos[0].Paths.Home != "/home/luna" || hellos[1].Paths.Home != "/Users/sam" {
 		t.Fatalf("hellos %+v", hellos)
 	}
-	if *hellos[1].PathMode != contract.PathModeMirror || len(hellos[1].Capabilities) != 1 {
+	if *hellos[1].PathMode != contract.PathModeMirror || len(hellos[1].Capabilities) != 2 {
 		t.Fatalf("machine hello %+v", hellos[1])
 	}
 	if n.Tokenizer.Profile().Home != "/Users/sam" || n.Profile().TmpRoot != "/private/tmp/claude-1000" {

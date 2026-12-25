@@ -31,6 +31,8 @@ export interface LaptopOptions {
   deviceName: string;
   /** Its linked folder, below its home folder; by default one beside it. null: setup makes one (NewComputer). */
   folder?: string | null;
+  /** Folders before the stand-ins on its PATH, such as one with an npm of its own (npm-stand-in.ts). */
+  path?: string[];
 }
 
 export class Laptop {
@@ -72,7 +74,7 @@ export class Laptop {
   env(): Record<string, string> {
     return {
       HOME: this.home,
-      PATH: instancePath(this.o.stubs),
+      PATH: [...(this.o.path ?? []), instancePath(this.o.stubs)].join(":"),
       TMPDIR: this.tmpDir,
       CLAUDE_CONFIG_DIR: this.claudeConfigDir,
       CLAUDE_CODE_TMPDIR: this.tmpDir,
@@ -270,7 +272,7 @@ export class Runner {
   }
 }
 
-async function runOnce(
+export async function runOnce(
   command: string,
   args: string[],
   env: Record<string, string>,

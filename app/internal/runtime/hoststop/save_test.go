@@ -419,7 +419,10 @@ type hub struct {
 var _ Storage = (*lfsync.HTTPStorage)(nil)
 
 func (h *hub) Devices(context.Context) ([]contract.Device, error) { return nil, nil }
-func (h *hub) Hold() *pace.Hold                                   { return h.hold }
+
+func (h *hub) ListSessions(context.Context) ([]contract.SessionSummary, error) { return nil, nil }
+
+func (h *hub) Hold() *pace.Hold { return h.hold }
 
 func (h *hub) PutBlobs(ctx context.Context, blobs []contract.BlobSource) error {
 	if h.line != nil {

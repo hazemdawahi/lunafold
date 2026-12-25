@@ -64,6 +64,8 @@ type engine struct {
 	refused     map[string]refusal
 	onlyAdds    map[string]lookedAt // held rules files whose local copy takes nothing back (takeBack)
 	deferred    map[string]applyItem
+	coming      map[string]*contract.Entry // what the first copy that runs brings (restore.go)
+	noOwn       map[string]int64           // protected path → the machine's version for which no computer's was found (firstOwn)
 	gitWait     map[string]time.Time
 	refetch     map[string]bool // path → force (overwrite local .git file)
 	urgent      map[string]bool // space paths to scan without debounce
@@ -171,6 +173,7 @@ type engine struct {
 	// everything since the last Flush began.
 	unsent map[string]contract.UnsentFile
 	looked bool
+	back   backCounts // restore.go
 	// While a retry round runs (retryRound): retryCut ends it, retryWaits ends the Storage client's
 	// waits between the failed attempts of an operation in it. pulled: the running round got past
 	// its pull, which read the feed up to pulledTo.

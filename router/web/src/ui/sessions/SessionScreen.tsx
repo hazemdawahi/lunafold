@@ -7,6 +7,7 @@ import { LinkResolver, PictureResolver } from "../../render/Markdown.tsx";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { app, hubAway } from "../../state/app.ts";
 import type { ViewBlock } from "../../state/chatView.ts";
+import { comingWords } from "../../state/coming.ts";
 import { docParam, docRefOf } from "../../state/docLinks.ts";
 import { machineOf, useMachines } from "../../state/machines.ts";
 import { startingOn } from "../../state/moves.ts";
@@ -312,7 +313,9 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
   const turn = detail?.currentTurn?.turnId ?? null;
   const stopping = useStopping(sessionId, turn) && running;
   // The owner has just picked the mode, and the agent starts again in it: said at once (contracts/modes.md §6.1).
-  const elsewhere = stopping ? "Stopping…" : (making ?? (starts && session?.wantedAgentModeId ? WAIT.mode : slow ? beginWords(on) : null));
+  const elsewhere = stopping
+    ? "Stopping…"
+    : (making ?? (starts && session?.wantedAgentModeId ? WAIT.mode : slow ? ((starts && comingWords(on, sessionId)) || beginWords(on)) : null));
 
   if (phase === "not_found") return <Gone />;
 

@@ -43,6 +43,9 @@ type Components struct {
 	// RedactText replaces value-detector matches with [redacted:<detector>] (A2's
 	// agentstate.RedactText, state.md §14.3); nil: only the device's own secrets are replaced.
 	RedactText func(string) (string, bool)
+	// ReplaceKeys also takes what stands beside a secret's name out of the title of a session (A2's
+	// agentstate.ReplaceKeysText, state.md §13.3); nil: a title is like any other text.
+	ReplaceKeys func(string) (string, int)
 	// LastSyncAt is each space's lastSyncAt (ms) from A1's Report, an extra beyond the Syncer seam
 	// (decisions-device.md A1 #2); nil leaves DaemonStatus lastSyncAt null.
 	LastSyncAt func(contract.Syncer) map[string]int64
@@ -179,6 +182,8 @@ type Config struct {
 	OwnerIdle func(pids []int64) (time.Duration, bool)
 	// OnValuesChanged runs on values.changed: this device asks the router again (values.md §4.3). It must return at once.
 	OnValuesChanged func()
+	// KeepOut is contract.AgentDeps.KeepOut.
+	KeepOut func(ctx context.Context, folder string)
 	// MoreTrust is what a machine asks the owner besides the agent's own list of a session's folder, whose space is at root
 	// (values.md §5.6); nil on laptops, which never ask. It must not wait for the router.
 	MoreTrust func(ctx context.Context, root, cwd string) []contract.TrustItem
@@ -187,6 +192,8 @@ type Config struct {
 	// Power and Powers are engine.Deps.Power and Powers.
 	Power  func() *contract.PowerReport
 	Powers func() []contract.PowerAdopted
+	// Restore is engine.Deps.Restore.
+	Restore func() *contract.RestoreReport
 	// Warnings (device.status) and AgentWarnings (agent auth status) of this device; nil: none.
 	Warnings      func() []contract.Warning
 	AgentWarnings func() []contract.WarningCode
@@ -312,7 +319,7 @@ func New(cfg Config) (*Node, error) {
 	}
 	if n.Agent, err = cfg.Components.AgentSync(contract.AgentDeps{Storage: n.Storage, Router: n.WS, Clock: cfg.Clock, Leases: n.Leases,
 		Events: n.Events, Tokenizer: n.Tokenizer, Adapter: n.Adapter, Role: cfg.Role, StateDir: cfg.StateDir, Overrides: cfg.Overrides,
-		Owner: cfg.Owner, Logger: componentLog(cfg.Logger, "agentstate")}); err != nil {
+		Owner: cfg.Owner, KeepOut: cfg.KeepOut, Logger: componentLog(cfg.Logger, "agentstate")}); err != nil {
 		return nil, wrap("agent state sync", err)
 	}
 	n.Engine = engine.New(engine.Deps{Role: cfg.Role, Version: cfg.Version, DeviceID: n.DeviceID, Router: n.WS, Leases: n.Leases,
@@ -321,7 +328,7 @@ func New(cfg Config) (*Node, error) {
 		RemoteModes: cfg.RemoteModes, Covers: n.covers, YesUnknown: n.yesUnknown,
 		Settings: n.Settings, SetOnline: n.WS.SetOnline, Storage: n.Storage, HolderOf: n.holderOf,
 		Sessions: n.API.ListSessions, Session: n.API.Session, OwnerIdle: cfg.OwnerIdle, Warnings: cfg.Warnings, AgentWarnings: cfg.AgentWarnings, Timing: cfg.Timing,
-		Hints: cfg.Hints, Power: cfg.Power, Powers: cfg.Powers, Hardware: n.hardware.Load, DiskFree: func() *int64 { return hardware.FreeDisk(n.diskFolder()) }})
+		Hints: cfg.Hints, Power: cfg.Power, Powers: cfg.Powers, Restore: cfg.Restore, Hardware: n.hardware.Load, DiskFree: func() *int64 { return hardware.FreeDisk(n.diskFolder()) }})
 	n.WS.Handle(contract.TypeSettingsChanged, n.onSettingsChanged)
 	if changed := cfg.OnValuesChanged; changed != nil {
 		n.WS.Handle(contract.TypeValuesChanged, func(context.Context, contract.Message) (any, error) {

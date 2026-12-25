@@ -13,7 +13,8 @@ import (
 // Keys out of old conversations (D-812). An old conversation can have printed any key, and a device knows only its own
 // secrets. ReplaceKeys and ReplaceKeysText put the placeholder of state.md §15.1 in the place of every value that has
 // the form of a maker's key or stands beside a secret name. They run once, before the first upload, and after the
-// Tokenizer: that one escapes "@@LF_", so a placeholder made before it would arrive as text. Nothing calls them yet.
+// Tokenizer: that one escapes "@@LF_", so a placeholder made before it would arrive as text. Sync.filter calls
+// them for the older sessions of a computer.
 
 // ReplaceKeys takes the keys out of one line of a transcript (without its newline), as Tokenizer.TokenizeLine returns
 // it. n counts the new placeholders. A line without a key comes back as it is, a line that is no JSON is text, and a

@@ -36,6 +36,7 @@ limit used anywhere in Lunafold is defined in **§9 Defaults** and nowhere else;
 | `hooks.installed` | boolean | no | | Set by `lunafold hooks install`. |
 | `remoteSessionModes` | array of string | no | agent mode ids; default `DEFAULT_REMOTE_SESSION_MODES` = `["default", "acceptEdits", "plan"]` | Modes this laptop takes for sessions created or switched from the web (`session.create`, `session.set_mode`); other modes are refused with `mode_not_allowed` (modes.md §6, SEC-6). `DEFAULT_SESSION_MODE` (`default`) is always taken; a mode of `NEVER_REMOTE_SESSION_MODES` (`auto`, `bypassPermissions`, `dontAsk`) is left out, with no warning (D-342). `auto` and `bypassPermissions` need the owner's yes (auth.md §4.5): with this field absent the laptop then takes both, with a list of its own only the ones the list names, so a list without them, an empty one too, keeps them off this laptop (D-374). The daemon reads the list again at every `session.create`, `session.set_mode`, grant and prompt: one that is written while it runs counts from the next of these on and ends the picks it no longer names (modes.md §6.1). A machine takes `DEFAULT_REMOTE_SESSION_MODES`, and both with the yes. Changed only on the laptop. |
 | `overrides` | object | no | keys = defaults names from §9 marked "laptop-overridable" | Local overrides; unknown keys ignored with a warning. |
+| `npmTools` | boolean | no | default `true` | `false`: this laptop installs no npm tool of the owner's other laptops (agents.md §5.1). It is read again before each look, so a change needs no restart. |
 
 Other files in `~/.lunafold/` (all 0600 unless noted):
 
@@ -50,6 +51,10 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `logs/daemon.out.log` | A3 | Output of a daemon that `lunafold daemon start` started itself (§7); on Windows, of what the supervisor started. |
 | `state/` (0700) | A1/A2 | Local sync databases (index mirror, upload queues, tailer checkpoints). Format private to A1/A2. |
 | `state/keep-sessions.json` | A2 | That Lunafold told the agent to keep old conversations, and the number that stood there before (agents.md §4.7). |
+| `state/back.json` | A3 | How far this laptop is with getting everything back: `new`, `coming` or `done` (state.md §13.8). A laptop that had a state before this file came is `done`. |
+| `state/tools.json` | A3 | The npm tools that were on this laptop, so that one its owner removes does not come back, and the tries of those that are not here yet (agents.md §5.1). |
+| `kept/<agent>/` (0700) | A2 | The files of the setup that another laptop's version replaced or removed here, for `setupKeptDays`: a folder for each time, and an index (state.md §13.7). Never synced. |
+| `tooling/devices/<deviceId>.json` | A2 | The tool lists of the owner's other laptops (state.md §13.7). |
 | `state/power.json` | A3 | The servers this laptop may stop and start with a provider's own tool: ids, the tool's path, the name of its sign-in; never a credential (power.md §5.2). |
 | `state/power-orders.json` | A3 | The orders for servers that this laptop got in the last `powerOrderKeptMs` (0600): each id, when it came and its answer; never a key (power.md §10.2). |
 | `state/owner.json` | A3 | The owner's passkeys (public keys) that this device trusts, and his yes to Auto mode and Bypass permissions (auth.md §4.5). A machine keeps it as `/data/state/owner.json`. Read again at every `welcome`. |
@@ -116,6 +121,7 @@ as with the Keychain. Who signs in to the PC over SSH has no credentials there: 
 | `GET /v1/status` | CLI, tray | — | `DaemonStatus` (below) | Snapshot. |
 | `GET /v1/events` | tray, CLI `status --watch` | — | `text/event-stream`; events `status` (data = DaemonStatus) | Pushed on change, at most every `deviceStatusMinIntervalMs`. |
 | `PUT /v1/mode` | CLI | `{ "mode": "auto"\|"laptop"\|"cloud" }` | `ModeResponse` `{ "mode", "changedAt" }` (the router's answer, files-api.md §14) | Forwards `PUT /v1/mode` to the router with the device token. It moves no session (modes.md §1); `lunafold mode` says so in one line. |
+| `GET /v1/back` | CLI `lunafold back`, `lunafold status` | — | `{ "restore": RestoreReport\|null, "facts"?, "tools"?: string }` | What is back on a laptop that joined (state.md §13.8): the report of stream.md §7.6, the facts that `lunafold back` draws from (`app/internal/runtime/restore`, private to the binary), and one line on the npm tools that are not here. `restore` is null, without `facts`, when everything was back before this daemon started, and on a laptop that did not join. It answers within `restoreAskWaitMs` and a moment, also with the router away. |
 | `GET /v1/sessions` | CLI | — | `{ "sessions": [SessionSummary] }` (stream.md §7.1) | Router view merged with local attachment info. |
 | `POST /v1/hooks/{Event}` | `lunafold hook <Event>` | the raw hook input JSON Claude Code wrote to the hook's stdin | `HookReply` (below) | `Event` is the Claude hook event name (agents.md §4). |
 | `POST /v1/wrapper` | `lunafold claude` | `WrapperHello` (below) | `{ "wrapperId": "wrp_<ulid>" }` | Registers a PTY wrapper. With a `sessionId` (`--resume`), the daemon first asks the router for the lease (`lease.request {local_resume}`): `409 lease_held` (and `409 mode_forbids` from an older router) come back as the error body (the wrapper then offers "Switch to laptop", agents.md §4.5); `404 session_not_found` registers the wrapper anyway (a session the router does not know yet). With `stopped` (a wrapper registering again) it asks no lease. |
@@ -344,7 +350,7 @@ Stored in the DO; read with `GET /v1/settings`, changed with `PATCH /v1/settings
 |---|---|---|---|
 | `mode` | string | `laptop` | `laptop` \| `cloud`: where a new session starts that names no device; a stored `auto` reads as `laptop` (modes.md §1; changed through `PUT /v1/mode`, not PATCH) |
 | `pathMode` | string | `mirror` | `mirror` \| `rewrite` (applies at the next machine start) |
-| `sessionRecentDays` | integer | §9 | 1–365 |
+| `sessionRecentDays` | integer | §9 | 1–365; kept for older clients, no device reads it (state.md §13.3, D-877) |
 | `massDeleteMinFiles` | integer | §9 | 1–100000 |
 | `massDeletePercent` | integer | §9 | 1–100 |
 | `historyRetentionDays` | integer | §9 | 1–365; a lower value needs a confirmation (below) |
@@ -761,9 +767,14 @@ the value is the same on both plans.
 | sync | `gitLockRetryMs` | 2000 | | L | A1 | re-check `index.lock` |
 | sync | `gitLockMaxWaitMs` | 600000 | | L | A1 | then report `git_locked`; also how long the old rules of an empty or missing rule file still count (state.md §10.1) |
 | sync | `movedLooksMax` | 5 | | L | A1 | how often one scan looks at the whole space while folders in it keep moving (state.md §4.1) |
-| sync | `sessionRecentDays` | 14 | | S | A2 | DESIGN §16.7 |
+| sync | `sessionRecentDays` | 14 | | S | A2 | a session with activity within this many days goes up at once, and a server takes it; a computer sends and takes older ones too (state.md §13.3) |
 | sync | `keepSessionsDays` | 3650 | | L | A2 | how long an agent on a laptop keeps its old conversations once the owner keeps older work on the machines (agents.md §4.7): ten years, as good as never |
 | sync | `sessionLazyWarnBytes` | 524288000 | | L | A2 | warn before uploading a session's lazy set above this |
+| sync | `sessionBackfillDayBytes` | 4294967296 | | L | A2 | a computer sends at most this much of its older sessions a UTC day (state.md §13.3, D-877) |
+| sync | `sessionBackfillIdleMs` | 5000 | | L | A2 | an older session goes up only after nothing else of the agent state went up for this long (state.md §13.3) |
+| sync | `sessionStepBytes` | 67108864 | | L | A2 | how much of an older session comes or goes in one step, and how much goes up before the count of the day is on the disk (state.md §13.3) |
+| sync | `sessionStepRetryMaxMs` | 300000 | | L | A2 | the longest wait after steps of older sessions that failed one after the other |
+| sync | `sessionStepSkipMs` | 3600000 | | L | A2 | how long an older session is left alone after a step of it that failed on this computer |
 | sync | `uploadHoldRetryMs` | 600000 | | L | A1, A2 | after a refusal for room or for the day, how long before a device asks again (state.md §2.5) |
 | sync | `uploadHoldSpreadMs` | 60000 | | L | A1, A2 | after the end of a used-up day each device waits up to this much longer, so that they do not all ask in one second |
 | sync | `configFileMaxBytes` | 16777216 | | L | A2 | a file of the Claude config trees larger than this is not synced (state.md §13.5); 16 MiB is four chunks |
@@ -774,6 +785,20 @@ the value is the same on both plans.
 | sync | `setupTextMergeMaxBytes` | 1048576 | | L | A2 | a larger text file of the setup is merged as one value, not by lines (state.md §13.7) |
 | sync | `setupTextMergeMaxLines` | 20000 | | L | A2 | the same for one with more lines |
 | sync | `setupLastValuesMax` | 2 | | L | A2 | when nothing else of a setup file is left, a person took out at most this many values at once; more, and a program made the file again (state.md §13.7) |
+| sync | `setupHeldMs` | 86400000 | | L | A2 | a laptop from before D-874 that was heard within this time holds the setup of the others up (state.md §13.7, D-875) |
+| sync | `setupDevicesMs` | 3600000 | | L | A2 | how often a laptop asks which devices take the setup of each other (state.md §13.7) |
+| sync | `setupAskAgainMs` | 60000 | | L | A2 | how soon it asks again when the router could not tell yet |
+| sync | `setupMergeRetriesMax` | 3 | | L | A2 | how often a merge that lost to another laptop's commit is made again at once, and how often one program's older copy of a file is taken for no change (state.md §13.7) |
+| sync | `setupOldCopyMs` | 60000 | | L | A2 | a program that ran while a laptop wrote its file can put its older copy back: within this time that is no change (state.md §13.7) |
+| sync | `setupConflictShownMs` | 86400000 | | L | A2 | how long a laptop tells that another one's version stands in place of its own (`setup_conflict`, files-api.md §3.2) |
+| sync | `setupWritesTogether` | 128 | | L | A2 | files of the setup that a laptop writes side by side: each waits for the disk, and many together wait hardly longer than one |
+| sync | `restoreAskMs` | 30000 | | L | A3 | how often a laptop asks the router for its sessions, devices and environment files while the owner's work comes; later every `deviceStatusIdleIntervalMs` (state.md §13.8) |
+| sync | `restoreAskWaitMs` | 2000 | | L | A3 | a view waits this long for that answer, then it shows what is known |
+| sync | `restoreSpeedMs` | 30000 | | L | A3 | a time left is shown once bytes came in each half of this time |
+| sync | `restoreScreenMs` | 1000 | | L | A3 | how often `lunafold back --watch` asks the daemon |
+| sync | `daemonStartingMs` | 5000 | | L | A3 | how long it waits for a daemon that was just started, as at the end of `npx lunafold join` |
+| sync | `daemonGoneMs` | 30000 | | L | A3 | how long it waits for one that stopped, as during an update |
+| sync | `restoredShownMs` | 86400000 | | L | B1 | the router shows this long that everything is back on a laptop, which says it once (stream.md §7.6) |
 | sync | `windowsWatchBufferBytes` | 65536 | | L | A1 | Windows: the buffer of the space's one watch; when it overflows, the whole space is scanned (D-426) |
 | sync | `windowsPathWarnChars` | 260 | | P | A3 | Windows' `MAX_PATH`: doctor warns of a synced path this long on a PC that has long paths off (D-426) |
 | laptop | `windowsReplaceRetryMs` | 10 | | L | A2, A3 | Windows: the first wait before a file of Lunafold's own, or an agent's settings file, that another program holds is replaced again; doubled each time (D-433) |

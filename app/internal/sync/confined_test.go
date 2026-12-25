@@ -40,3 +40,59 @@ func TestRemoveTemps(t *testing.T) {
 		t.Errorf("a folder that is gone: %v", err)
 	}
 }
+
+// A file that is written over what was read takes no other file's place: one that changed, came or went meanwhile stays.
+func TestWriteFileOver(t *testing.T) {
+	root := t.TempDir()
+	d, err := OpenConfinedDir(root, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	at := filepath.Join(root, "a.json")
+	write := func(text string, was os.FileInfo) bool {
+		t.Helper()
+		ok, err := d.WriteFileOver("a.json", []byte(text), false, was)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	stat := func() os.FileInfo {
+		t.Helper()
+		info, err := d.Lstat("a.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	if !write("one", nil) {
+		t.Error("a new file was not written")
+	}
+	if write("two", nil) {
+		t.Error("it took the place of a file that nobody read")
+	}
+	read := stat()
+	if err := os.WriteFile(at, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if write("two", read) {
+		t.Error("it took the place of a file that changed since it was read")
+	}
+	if data, err := os.ReadFile(at); err != nil || string(data) != "mine" {
+		t.Errorf("the file has %q %v", data, err)
+	}
+	if read = stat(); !write("two", read) {
+		t.Error("a file as it was read was not replaced")
+	}
+	read = stat()
+	if err := os.Remove(at); err != nil {
+		t.Fatal(err)
+	}
+	if write("three", read) {
+		t.Error("a file that was deleted meanwhile came back")
+	}
+	if left, err := os.ReadDir(root); err != nil || len(left) != 0 {
+		t.Errorf("%v %v is left", left, err)
+	}
+}

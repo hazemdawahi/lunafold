@@ -481,7 +481,7 @@
       },
       "unevaluatedProperties": false
     },
-    "SkipReason": { "enum": ["cache_dir", "git_dir", "mac_binary", "too_large"] },
+    "SkipReason": { "enum": ["cache_dir", "git_dir", "mac_binary", "too_large", "has_key"] },
     "SkippedItem": {
       "type": "object",
       "required": ["path", "reason"],

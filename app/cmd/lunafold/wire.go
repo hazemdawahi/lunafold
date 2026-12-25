@@ -9,6 +9,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/localtools"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
@@ -28,9 +29,10 @@ func components() node.Components {
 			all := append(append([]string{}, secrets...), agentstate.CredentialEnvSecrets(os.Environ())...)
 			return agentstate.NewTokenizer(p, all...)
 		},
-		Hooks:      newHookHandler,
-		RedactText: agentstate.RedactText,
-		LastSyncAt: lastSyncAt,
+		Hooks:       newHookHandler,
+		RedactText:  agentstate.RedactText,
+		ReplaceKeys: agentstate.ReplaceKeysText,
+		LastSyncAt:  lastSyncAt,
 	}
 }
 
@@ -49,11 +51,22 @@ func lastSyncAt(s contract.Syncer) map[string]int64 {
 	return out
 }
 
+// toolSources asks each version once, however many adapters this process builds.
+var toolSources = &localtools.Sources{Env: os.Environ}
+
+// toolSource says where the packages of a laptop come from. A machine makes no list of its own.
+func toolSource(role contract.DeviceKind) func(ctx context.Context, name, version string) contract.ToolSource {
+	if role != contract.DeviceLaptop {
+		return nil
+	}
+	return toolSources.Of
+}
+
 // agentAdapter builds A2's adapter for the agent's HOME, config dir and temp root (on the machine
 // the agent user's, which the runner decides) and the machine's data volume.
 func agentAdapter(o node.AdapterOptions) (contract.AgentAdapter, error) {
 	a, err := claude.New(claude.Options{Role: o.Role, Executable: o.Executable, ConfigDir: o.ConfigDir, Home: o.Home, TmpRoot: o.TmpRoot,
-		ToolDataDir: o.DataDir, AgentHome: o.AgentHome, GenerateManifest: o.Role == contract.DeviceLaptop})
+		ToolDataDir: o.DataDir, AgentHome: o.AgentHome, GenerateManifest: o.Role == contract.DeviceLaptop, ToolSource: toolSource(o.Role)})
 	if err != nil {
 		return nil, err
 	}

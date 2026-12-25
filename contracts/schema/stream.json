@@ -91,7 +91,7 @@
     "TurnState": { "enum": ["idle", "mid_turn", "awaiting_permission", "unknown"] },
     "ContinuationReason": { "enum": ["sleep", "lease_expired", "mode_change", "bring_back", "return_to_laptop", "self_fence", "resize", "shutdown", "owner", "agent_restarted", "input_timeout", "none"] },
     "TurnEndReason": { "enum": ["end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled", "error", "interrupted", "handoff", "lease_lost", "unknown"] },
-    "Capability": { "enum": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events", "agent_mode", "owner_yes", "power"] },
+    "Capability": { "enum": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events", "agent_mode", "owner_yes", "power", "setup_sync"] },
     "Topic": { "type": "string", "pattern": "^(sessions|status|files:(spc_[0-7][0-9a-hjkmnp-tv-z]{25}|agt_[a-z][a-z0-9]{1,31}))$" },
     "SeqMap": {
       "type": "object",
@@ -427,7 +427,45 @@
         "warnings": { "type": "array", "items": { "$ref": "common.json#/$defs/Warning" } },
         "hardware": { "$ref": "#/$defs/Hardware" },
         "power": { "description": "of a server (power.md §10.1)", "$ref": "power.json#/$defs/PowerReport" },
-        "powers": { "description": "of a laptop: the servers that it has adopted, all of them (power.md §10.1)", "type": "array", "maxItems": 100, "items": { "$ref": "power.json#/$defs/PowerAdopted" } }
+        "powers": { "description": "of a laptop: the servers that it has adopted, all of them (power.md §10.1)", "type": "array", "maxItems": 100, "items": { "$ref": "power.json#/$defs/PowerAdopted" } },
+        "restore": { "description": "of a computer that joined, until everything was back once (stream.md §7.6, state.md §13.8)", "$ref": "#/$defs/RestoreReport" }
+      },
+      "unevaluatedProperties": false
+    },
+    "RestoreCount": {
+      "description": "how many are here, of how many, and the bytes still to come",
+      "type": "object",
+      "required": ["here", "all", "bytes"],
+      "properties": {
+        "here": { "type": "integer", "minimum": 0 },
+        "all": { "type": "integer", "minimum": 0 },
+        "bytes": { "type": "integer", "minimum": 0 }
+      },
+      "unevaluatedProperties": false
+    },
+    "RestoreReport": {
+      "description": "what is back on a computer that joined; without counts until the router's lists were read",
+      "type": "object",
+      "required": ["state"],
+      "properties": {
+        "state": { "enum": ["coming", "go_on", "work_here", "everything"] },
+        "projects": { "$ref": "#/$defs/RestoreCount" },
+        "sessions": { "$ref": "#/$defs/RestoreCount", "description": "without those that run on another machine" },
+        "setup": { "$ref": "#/$defs/RestoreCount" },
+        "tools": { "$ref": "#/$defs/RestoreCount" },
+        "restBytes": { "type": "integer", "minimum": 0, "description": "subagent files still to come" },
+        "leftMs": { "type": "integer", "minimum": 0, "description": "until everything is back; absent without a steady speed" },
+        "last": {
+          "description": "the session to go on with: the newest one that can come",
+          "type": "object",
+          "required": ["sessionId"],
+          "properties": {
+            "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+            "here": { "const": true, "description": "what it needs to go on is here" }
+          },
+          "unevaluatedProperties": false
+        },
+        "cannot": { "const": true, "description": "something stays away: `lunafold back` names it" }
       },
       "unevaluatedProperties": false
     },

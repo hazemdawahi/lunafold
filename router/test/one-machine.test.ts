@@ -189,6 +189,7 @@ describe("the next machine waits for the old one (D-401)", () => {
     expect((await old.waitClosed()).code).toBe(4401);
     await evictDurableObject(stub(), { webSockets: "close" });
     const { peer: next } = await laptop();
+    await prompt(sid); // its cut reply does not go on by itself on another computer (new-laptop.test.ts)
     expect(await grantedAfter(next, sid, from)).toBe(TTL);
   });
 

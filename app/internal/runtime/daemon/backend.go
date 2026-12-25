@@ -151,6 +151,8 @@ func (b *backend) SayMine(ctx context.Context, id string, saw control.Whose) err
 	return b.d.servers.confirm(ctx, id, saw)
 }
 
+func (b *backend) Back(ctx context.Context) control.Back { return b.d.back.answer(ctx) }
+
 func (b *backend) Shutdown() { b.d.Shutdown() }
 
 // testHooks simulate sleep, wake and network loss on a running daemon (LUNAFOLD_TEST_HOOKS=1).

@@ -2,11 +2,13 @@ package claude
 
 import (
 	"bytes"
+	"encoding/json"
 	"io/fs"
 	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -19,8 +21,10 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/setupmerge"
 )
 
-// What Claude's setup is made of when it goes from computer to computer (contracts/state.md §13.7, D-870, D-871). Nothing
-// calls this yet.
+// What Claude's setup is made of when it goes from computer to computer (contracts/state.md §13.7, D-870, D-871,
+// D-874): the rules that the agent state sync merges by (agentstate.SetupMerger).
+
+var _ agentstate.SetupMerger = (*Adapter)(nil)
 
 const (
 	setupSettings     = "config/settings.json"
@@ -43,15 +47,116 @@ type SetupRule struct {
 
 // SetupRuleFor is the rule of the config path lp. spaces are the ids of this computer's spaces: a project outside them
 // is none of this computer's. The Spec wants tokenized files (state.md §15).
-func SetupRuleFor(lp string, spaces []string) SetupRule {
+func SetupRuleFor(lp string, spaces []string) SetupRule { return setupRule(lp, spaces, nil) }
+
+// setupRule is SetupRuleFor where own knows the values of this computer's .env files: a text with one stays here.
+func setupRule(lp string, spaces []string, own func(string) bool) SetupRule {
 	if lp == setupMemory {
 		return SetupRule{Merge: &setupmerge.Spec{Text: true}}
 	}
 	if f := newSetupFile(lp, spaces); f != nil {
-		return SetupRule{Merge: &setupmerge.Spec{Sets: f.sets, Units: f.units, Routine: f.routine,
-			Own: func(p []string, v any) bool { return f.stays(p, v) != nil }}}
+		f.own = own
+		return SetupRule{Merge: &setupmerge.Spec{Sets: f.sets, Units: f.units, Routine: f.routine, Keeps: f.keeps,
+			Own: func(p []string, v any) bool { return f.stays(p, v) != nil }, Secret: f.secret}}
 	}
 	return SetupRule{Plugin: strings.HasPrefix(lp, setupPluginCache) || strings.HasPrefix(lp, setupClones)}
+}
+
+// SetupMerge implements agentstate.SetupMerger.
+func (a *Adapter) SetupMerge(lp string, spaces []string, own func(string) bool) *setupmerge.Spec {
+	return setupRule(lp, spaces, own).Merge
+}
+
+// SetupPlugin implements agentstate.SetupMerger.
+func (a *Adapter) SetupPlugin(lp string) bool { return SetupRuleFor(lp, nil).Plugin }
+
+// SetupProfile implements agentstate.SetupMerger.
+func (a *Adapter) SetupProfile(lp string, p contract.PathProfile) contract.PathProfile {
+	return SetupProfile(lp, p)
+}
+
+// SetupHere implements agentstate.SetupMerger.
+func (a *Adapter) SetupHere(lp, dp string) (stays, sent bool) {
+	st := a.SetupFileStays(lp, dp)
+	return st != nil, st != nil && st.Sent
+}
+
+// SetupWriter implements agentstate.SetupMerger: Claude Code writes its counters into ~/.claude.json all the time.
+func (a *Adapter) SetupWriter(lp string) bool { return lp == setupClaudeJSON }
+
+// rereadsSince is the first Claude Code that reads ~/.claude.json again before it writes it. One from before it puts back
+// what it read at its start (docs/research/claude-state.md §1.3).
+const rereadsSince = "2.1.259"
+
+// SetupHeld implements agentstate.SetupMerger.
+func (a *Adapter) SetupHeld(lp string) bool {
+	return lp == setupClaudeJSON && slices.ContainsFunc(a.LiveSessions(), func(l LiveSession) bool {
+		return l.Version != "" && CompareVersions(l.Version, rereadsSince) < 0
+	})
+}
+
+// CleanSetup implements agentstate.SetupMerger. The Spec keeps every key on its computer already: for this computer's own
+// form it is the second look, and in a stored one an older version may have left something.
+func (a *Adapter) CleanSetup(lp string, form []byte, spaces []string) ([]byte, error) {
+	if len(bytes.TrimSpace(form)) == 0 || newSetupFile(lp, nil) == nil {
+		return form, nil
+	}
+	var clean []byte
+	var err error
+	if lp == setupClaudeJSON {
+		roots := make([]string, len(spaces))
+		for i, id := range spaces {
+			roots[i] = contract.PathTokenSpace(id)
+		}
+		// a project outside this computer's spaces is another one's, and none of this look
+		if root := parseObject(form); root != nil {
+			for _, f := range root.get("projects").fields() {
+				if !insideAny(f.key, roots) {
+					roots = append(roots, f.key)
+				}
+			}
+		}
+		clean, _, err = SanitizeClaudeJSON(form, roots)
+	} else {
+		clean, _, err = a.Sanitize(lp, form)
+	}
+	if err != nil {
+		return nil, err
+	}
+	was, err := parseJSON(form)
+	if err != nil {
+		return nil, contract.Errorf(contract.CodeInvalidRequest, "%s: %v", lp, err)
+	}
+	now, err := parseJSON(clean)
+	if err != nil {
+		return nil, contract.Errorf(contract.CodeInternal, "%s: %v", lp, err)
+	}
+	if reflect.DeepEqual(filled(plainJSON(was)), filled(plainJSON(now))) {
+		return form, nil
+	}
+	return clean, nil
+}
+
+// filled is v without the objects and lists that hold nothing.
+func filled(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		out := map[string]any{}
+		for k, el := range v {
+			if el = filled(el); el != nil {
+				out[k] = el
+			}
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	case []any:
+		if len(v) == 0 {
+			return nil
+		}
+	}
+	return v
 }
 
 // SetupProfile is the profile that the config path lp is tokenized and detokenized with. In ~/.claude.json each folder
@@ -91,18 +196,75 @@ type Stay struct {
 // out: Lunafold's own hooks, and what §14.2 never lets through.
 func SetupStays(lp string, file []byte, spaces []string) ([]Stay, error) {
 	f := newSetupFile(lp, spaces)
+	var out []Stay
+	err := f.eachStay(file, func(p []string, ptr string, v any, c *cause) {
+		if c.why != "" {
+			out = append(out, Stay{Path: ptr, System: c.system, Line: f.subject(p, v) + " stays on this computer: " + c.why + "."})
+		}
+	})
+	return out, err
+}
+
+// SetupKeys implements agentstate.SetupMerger.
+func (a *Adapter) SetupKeys(lp string, file []byte, spaces []string, own func(string) bool) ([]byte, []contract.Redaction, error) {
+	if lp != setupSettings && lp != setupClaudeJSON {
+		return file, nil, nil
+	}
+	f := newSetupFile(lp, spaces)
+	f.own = own
+	r := &redactor{file: path.Base(lp)}
+	found := false
+	err := f.eachStay(file, func(p []string, ptr string, _ any, c *cause) {
+		found = found || c.key
+		if last := p[len(p)-1]; c.key && !hasKey(last) && !f.owns(last) { // a name that is a key is told to nobody
+			r.add(ptr, contract.RedactionSecretValue)
+		}
+	})
+	if err != nil || !found {
+		return file, nil, err
+	}
+	rest, err := setupmerge.Shared(file, setupmerge.Base{}, setupmerge.Spec{Sets: f.sets, Units: f.units, Own: f.secret})
+	if err != nil {
+		return nil, nil, contract.Errorf(contract.CodeInvalidRequest, "%s: %v", lp, err)
+	}
+	return rest, r.items, nil
+}
+
+// SetupNamed implements agentstate.SetupMerger.
+func (a *Adapter) SetupNamed(r contract.Redaction) string {
+	p := strings.Split(strings.TrimPrefix(r.KeyPath, "/"), "/")
+	for i := range p {
+		p[i] = strings.NewReplacer("~1", "/", "~0", "~").Replace(p[i])
+	}
+	if p[0] == "" || r.Reason == contract.RedactionLunafoldHook {
+		return ""
+	}
+	f := &setupFile{lp: "config/" + r.File}
+	if i := slices.Index(p, "mcpServers"); f.lp == setupClaudeJSON && i >= 0 && len(p) > i+2 {
+		return "The key of " + f.subject(p[:i+2], nil)
+	}
+	if p[0] == "hooks" && len(p) > 3 {
+		p = p[:3]
+	}
+	if _, err := strconv.Atoi(p[len(p)-1]); err == nil {
+		p[len(p)-1] = "*" // an entry of a list has a place, and no name
+	}
+	return f.subject(p, nil)
+}
+
+// eachStay calls each for every place of the tokenized file that stays here, in the file's order.
+func (f *setupFile) eachStay(file []byte, each func(p []string, ptr string, v any, c *cause)) error {
 	if f == nil || len(bytes.TrimSpace(file)) == 0 {
-		return nil, nil
+		return nil
 	}
 	root, err := parseJSON(file)
 	if err != nil || !root.isObj() {
-		return nil, contract.Errorf(contract.CodeInvalidRequest, "%s is not a JSON object", lp)
+		return contract.Errorf(contract.CodeInvalidRequest, "%s is not a JSON object", f.lp)
 	}
-	var out []Stay
 	add := func(p []string, ptr string, v any) (stays bool) {
 		c := f.stays(p, v)
-		if c != nil && c.why != "" {
-			out = append(out, Stay{Path: ptr, System: c.system, Line: f.subject(p, v) + " stays on this computer: " + c.why + "."})
+		if c != nil {
+			each(p, ptr, v, c)
 		}
 		return c != nil
 	}
@@ -126,7 +288,7 @@ func SetupStays(lp string, file []byte, spaces []string) ([]Stay, error) {
 		}
 	}
 	walk(nil, "", root, plainJSON(root).(map[string]any))
-	return out, nil
+	return nil
 }
 
 // SetupFileStays reports why nothing is written over the file at lp on this computer, or nil. dp is its path here. A
@@ -170,7 +332,10 @@ type setupFile struct {
 	spaces []string // the tokens of this computer's spaces
 	sets   map[string]func(any) string
 	units  map[string]func(mine, theirs any) bool
+	own    func(string) bool // a text has a value of this computer's .env files in it; nil: none is known
 }
+
+func (f *setupFile) owns(s string) bool { return f.own != nil && f.own(s) }
 
 func newSetupFile(lp string, spaces []string) *setupFile {
 	f := &setupFile{lp: lp}
@@ -182,7 +347,8 @@ func newSetupFile(lp string, spaces []string) *setupFile {
 		f.sets = map[string]func(any) string{"/hooks/*": hookGroupName,
 			"/permissions/allow": nil, "/permissions/ask": nil, "/permissions/deny": nil, "/permissions/additionalDirectories": nil,
 			"/enabledMcpjsonServers": nil, "/disabledMcpjsonServers": nil}
-		f.units = map[string]func(any, any) bool{"/statusLine": nil}
+		f.units = map[string]func(any, any) bool{"/statusLine": nil,
+			"/" + cleanupKey: func(_, _ any) bool { return false }} // the stored number, without a clash (keeps)
 	case setupClaudeJSON:
 		f.sets = map[string]func(any) string{"/projects/*/allowedTools": nil, "/projects/*/enabledMcpjsonServers": nil,
 			"/projects/*/disabledMcpjsonServers": nil, "/projects/*/mcpContextUris": nil}
@@ -250,6 +416,7 @@ type cause struct {
 var (
 	silent   = &cause{}
 	keyInIt  = cause{why: "it has a key or a password in it", key: true}
+	ownValue = cause{why: "it has a value of a .env file in it", key: true}
 	itsAKey  = &cause{why: "it looks like a key or a part of a sign-in", key: true}
 	getsKeys = &cause{why: "it gets a key", key: true}
 	forOne   = &cause{why: "it is meant for this computer only"}
@@ -267,6 +434,21 @@ func (f *setupFile) routine(p []string) bool {
 		return len(p) == 1 && p[0] == "version"
 	}
 	return f.lp == setupClaudeJSON && len(p) == 3 && slices.Contains(yesKeys, p[2])
+}
+
+// keeps: with a smaller number of days than the file's, from another computer or from a deleted key, Claude would delete
+// conversations here (setupmerge.Spec.Keeps).
+func (f *setupFile) keeps(p []string, file, merged any) bool {
+	return f.lp == setupSettings && len(p) == 1 && p[0] == cleanupKey && cleanupDays(merged) < cleanupDays(file)
+}
+
+// cleanupDays is after how many days Claude Code deletes conversations with v in its settings.
+func cleanupDays(v any) float64 {
+	n, _ := v.(json.Number)
+	if days, err := n.Float64(); err == nil && days >= 1 {
+		return days
+	}
+	return defaultKeepDays
 }
 
 // stays is why the value v at p stays here, or nil. It is asked from the top down. An object that is no whole unit
@@ -299,6 +481,9 @@ func (f *setupFile) stays(p []string, v any) *cause {
 			return forOne
 		}
 		var c causes
+		if f.owns(last) {
+			c = append(c, ownValue)
+		}
 		if commandVar.MatchString(last) {
 			c.programs(f, s)
 		}
@@ -335,6 +520,12 @@ func (f *setupFile) stays(p []string, v any) *cause {
 		c.scan(f, "", v)
 	}
 	return c.first()
+}
+
+// secret: v stays here for a key or for a value of a .env file (setupmerge.Spec.Secret).
+func (f *setupFile) secret(p []string, v any) bool {
+	c := f.stays(p, v)
+	return c != nil && c.key
 }
 
 // inSpace: the key of a project in one of this computer's spaces.
@@ -404,7 +595,7 @@ func (cs *causes) scan(f *setupFile, key string, v any) {
 			if args := stringsOf(v["args"]); len(args) > 0 {
 				words := append([]string{cmd}, args...)
 				cs.run(f, words)
-				cs.key(strings.Join(words, " "), 1)
+				cs.key(f, strings.Join(words, " "), 1)
 			} else {
 				cs.programs(f, cmd)
 			}
@@ -421,7 +612,7 @@ func (cs *causes) scan(f *setupFile, key string, v any) {
 			cs.scan(f, "", el)
 		}
 		words := stringsOf(v)
-		cs.key(strings.Join(words, " "), 1) // a flag, and its key in the next argument
+		cs.key(f, strings.Join(words, " "), 1) // a flag, and its key in the next argument
 		if slices.ContainsFunc(words, isRandom) {
 			*cs = append(*cs, keyInIt)
 		}
@@ -431,7 +622,7 @@ func (cs *causes) scan(f *setupFile, key string, v any) {
 		}
 		switch key {
 		case "prompt": // words for the model: what looks like a path there is none, nor is a short word after "password:" one
-			cs.key(v, 8)
+			cs.key(f, v, 8)
 		case "if":
 			cs.rule(f, v)
 		default:
@@ -453,11 +644,14 @@ func stringsOf(v any) []string {
 
 // text finds a key and a path of this computer in s.
 func (cs *causes) text(f *setupFile, s string) {
-	cs.key(s, 1)
+	cs.key(f, s, 1)
 	cs.paths(f, s, false, "it uses a path in ")
 }
 
-func (cs *causes) key(s string, least int) {
+func (cs *causes) key(f *setupFile, s string, least int) {
+	if f.owns(s) {
+		*cs = append(*cs, ownValue)
+	}
 	if holdsKey(s, least) {
 		*cs = append(*cs, keyInIt)
 	}
@@ -478,7 +672,7 @@ func (cs *causes) rule(f *setupFile, s string) {
 		cs.text(f, s)
 		return
 	}
-	cs.key(s, 1)
+	cs.key(f, s, 1)
 	cs.paths(f, s, true, "it uses a path in ")
 }
 

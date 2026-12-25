@@ -236,6 +236,28 @@ func TestSetupStaysOnRealShapes(t *testing.T) {
 }
 
 // Each shape's shared form has nothing that sanitize.go would take out, and nothing that stays; the file keeps all of it.
+// What stays on another computer has a name that its owner knows, and never a number.
+func TestSetupNamed(t *testing.T) {
+	a := &Adapter{}
+	for _, c := range []struct{ file, place, want string }{
+		{"settings.json", "/permissions/allow/3", "An entry of permissions.allow"},
+		{"settings.json", "/permissions/additionalDirectories/0", "An entry of permissions.additionalDirectories"},
+		{"settings.json", "/hooks/Stop/1", "Hook Stop"},
+		{"settings.json", "/hooks/Stop/1/hooks/0/command", "Hook Stop"},
+		{"settings.json", "/env/MY_TOKEN", "Variable MY_TOKEN"},
+		{"settings.json", "/apiKeyHelper", "Setting apiKeyHelper"},
+		{"claude.json", "/mcpServers/figma/env/FIGMA_KEY", "The key of MCP server figma"},
+		{"claude.json", "/projects/~1work~1shop/mcpServers/db", "MCP server db in project shop"},
+	} {
+		if got := a.SetupNamed(contract.Redaction{File: c.file, KeyPath: c.place, Reason: contract.RedactionSecretValue}); got != c.want {
+			t.Errorf("%s %s: %q, want %q", c.file, c.place, got, c.want)
+		}
+	}
+	if got := a.SetupNamed(contract.Redaction{File: "settings.json", KeyPath: "/hooks/Stop/0", Reason: contract.RedactionLunafoldHook}); got != "" {
+		t.Errorf("Lunafold's own hook is named: %q", got)
+	}
+}
+
 func TestSetupSharedFormOfRealShapes(t *testing.T) {
 	tok := setupTokenizer(t, "/Users/sam")
 	for _, s := range shapes {
@@ -530,6 +552,8 @@ func TestSetupRules(t *testing.T) {
 			`{"plugins":{"a":[{"version":"3","lastUpdated":"2026-12-03T10:00:00.000Z"}]}}`, nil},
 		{"the later marketplace", setupMarketplaces, `{"b":{"lastUpdated":"2026-12-01T10:00:00.000Z"}}`, `{"b":{"lastUpdated":"2026-12-02T10:00:00.000Z"}}`,
 			`{"b":{"lastUpdated":"2026-12-02T10:00:00.001Z"}}`, `{"b":{"lastUpdated":"2026-12-02T10:00:00.001Z"}}`, nil},
+		{"two numbers of days", setupSettings, `{"cleanupPeriodDays":30}`, `{"cleanupPeriodDays":3650}`, `{"cleanupPeriodDays":20}`,
+			`{"cleanupPeriodDays":20}`, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, clashes := merge(t, tc.lp, setupmerge.Base{Disk: []byte(tc.base), Stored: []byte(tc.base)}, []byte(tc.mine), []byte(tc.theirs))
@@ -544,6 +568,31 @@ func TestSetupRules(t *testing.T) {
 				t.Errorf("clashes %v, want %v", paths, tc.clashes)
 			}
 		})
+	}
+}
+
+// Another computer never makes Claude delete conversations earlier here (keep.go), and what this one has goes to the others.
+func TestSetupNeverKeepsShorter(t *testing.T) {
+	spec := *SetupRuleFor(setupSettings, nil).Merge
+	for _, c := range [][3]string{ // the file, the merged version, the file after it
+		{`{"cleanupPeriodDays":3650}`, `{"cleanupPeriodDays":20,"model":"opus"}`, `{"cleanupPeriodDays":3650,"model":"opus"}`},
+		{`{"cleanupPeriodDays":3650,"model":"opus"}`, `{"model":"opus"}`, `{"cleanupPeriodDays":3650,"model":"opus"}`},
+		{`{"cleanupPeriodDays":99999}`, `{"cleanupPeriodDays":3650}`, `{"cleanupPeriodDays":99999}`},
+		{`{"cleanupPeriodDays":20}`, `{"cleanupPeriodDays":3650}`, `{"cleanupPeriodDays":3650}`},
+		{`{"cleanupPeriodDays":20,"model":"opus"}`, `{"model":"opus"}`, `{"model":"opus"}`},
+		{`{"model":"opus"}`, `{"cleanupPeriodDays":20,"model":"opus"}`, `{"model":"opus"}`},
+		{`{"model":"opus"}`, `{"cleanupPeriodDays":120,"model":"opus"}`, `{"model":"opus","cleanupPeriodDays":120}`},
+		{`{"cleanupPeriodDays":"x"}`, `{"cleanupPeriodDays":29}`, `{"cleanupPeriodDays":"x"}`},
+		{``, `{"cleanupPeriodDays":20,"model":"opus"}`, `{"model":"opus"}`},
+		{``, `{"cleanupPeriodDays":120,"model":"opus"}`, `{"cleanupPeriodDays":120,"model":"opus"}`},
+	} {
+		next, err := setupmerge.WriteBack([]byte(c[0]), []byte(c[1]), spec)
+		if err != nil || !reflect.DeepEqual(mustJSON(t, next), mustJSON(t, []byte(c[2]))) {
+			t.Errorf("%s with %s became %s (%v), want %s", c[0], c[1], next, err, c[2])
+		}
+	}
+	if form := shared(t, setupSettings, []byte(`{"cleanupPeriodDays":3650}`)); string(form) != `{"cleanupPeriodDays":3650}` {
+		t.Errorf("the shared form is %s", form)
 	}
 }
 

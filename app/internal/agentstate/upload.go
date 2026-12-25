@@ -67,6 +67,9 @@ func (s *Sync) commit(ctx context.Context, puts []put, epochs map[string]int64, 
 // go. One that the router's cleanup took since is refused, and then checked and uploaded.
 func (s *Sync) commitStored(ctx context.Context, puts []put, epochs map[string]int64, opts *contract.CommitOptions,
 	message string, stored bool) error {
+	if len(puts) > 0 {
+		s.goFirst(ctx)
+	}
 	var batch []put
 	size, named := 0, map[string]bool{}
 	again := func(c contract.Chunk) bool { return named[c.SHA256] }
@@ -168,6 +171,9 @@ func (s *Sync) uploadBlobs(ctx context.Context, puts []put, trust bool) error {
 // at the latest, by the wall clock, and with this device's own part of the time after it. A refusal of what can wait
 // says nothing about the rest (hold.go).
 func (s *Sync) noteRoom(ctx context.Context, err error) {
+	if isOlder(ctx) {
+		return
+	}
 	s.answered(err)
 	if !contract.IsNoRoom(err) || canWait(ctx) {
 		return
@@ -205,7 +211,10 @@ func (s *Sync) tryNow() {
 // again: the router's cleanup may have removed chunks that nothing names yet. While the router has
 // no room it is not asked (noteRoom).
 func (s *Sync) putMissing(ctx context.Context, blobs []contract.BlobSource) error {
-	ctx = contract.WithUpload(ctx, !canWait(ctx))
+	if len(blobs) > 0 {
+		s.goFirst(ctx)
+	}
+	ctx = contract.WithUpload(ctx, !canWait(ctx) && !isOlder(ctx))
 	srcs := map[string]contract.BlobSource{}
 	var hashes []string
 	for _, b := range blobs {

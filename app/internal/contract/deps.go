@@ -75,6 +75,9 @@ type AgentDeps struct {
 	Overrides Overrides
 	// Owner as in SyncDeps, for what agent state materializes on the device.
 	Owner *FileOwner
+	// KeepOut has Tokenizer replace the values of the environment files of the project that folder, an absolute path, is in
+	// from then on (values.md §6.7). It is called before the first text of that project goes up. nil: nobody reads them here.
+	KeepOut func(ctx context.Context, folder string)
 	// Logger as in SyncDeps, for the agent state sync's log lines (codes and logical paths).
 	Logger *slog.Logger
 }

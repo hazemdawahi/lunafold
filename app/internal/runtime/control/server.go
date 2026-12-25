@@ -19,6 +19,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/restore"
 )
 
 // Backend is what the socket serves; the daemon implements it.
@@ -43,6 +44,8 @@ type Backend interface {
 	// provider names it. SayMine is the owner's yes to what he saw. Both answer once the router knows of the adoption.
 	Whose(ctx context.Context, machineID string) (Whose, error)
 	SayMine(ctx context.Context, machineID string, saw Whose) error
+	// Back is what is back on a computer that joined (state.md §13.8).
+	Back(ctx context.Context) Back
 	// Shutdown starts the graceful stop (flush, release, exit 0) and returns at once.
 	Shutdown()
 }
@@ -51,6 +54,14 @@ type Backend interface {
 type Whose struct {
 	Name  string `json:"name"`
 	Place string `json:"place"`
+}
+
+// Back is GET /v1/back. Restore and Facts are nil once everything was back before this daemon started, and on a computer
+// that did not join another one. Facts are for the lunafold of the same version: the names, and what cannot come.
+type Back struct {
+	Restore *contract.RestoreReport `json:"restore"`
+	Facts   *restore.Facts          `json:"facts,omitempty"`
+	Tools   string                  `json:"tools,omitempty"` // one line on the npm tools that are not here
 }
 
 // WrapperRegistry is the PTY wrapper registry (engine.Wrappers).
@@ -188,6 +199,7 @@ func (s *Server) Handler() http.Handler {
 	b := s.Backend
 	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, b.Status(r.Context())) })
 	mux.HandleFunc("GET /v1/events", s.statusEvents)
+	mux.HandleFunc("GET /v1/back", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, b.Back(r.Context())) })
 	mux.HandleFunc("PUT /v1/mode", func(w http.ResponseWriter, r *http.Request) {
 		var req contract.SetModeRequest
 		if !readJSON(w, r, &req) {

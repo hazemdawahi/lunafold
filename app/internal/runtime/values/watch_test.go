@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -1091,4 +1092,43 @@ func TestAPinWhileTheDaemonRuns(t *testing.T) {
 	}
 	d.ticks(t, tenMinutes)
 	d.asked(t, "later")
+}
+
+// A project's values are kept out before the hub lists the project: with the first text of it that goes up, from any folder in
+// it, beside a look that runs, and once.
+func TestLearn(t *testing.T) {
+	h := newHub()
+	d := newDesk(t, h, "dev_mac")
+	d.edit(t, "shop/.env", "KEY=s3cret-one\n")
+	d.edit(t, "client/api/.env.local", "API_TOKEN=s3cret-deep\n")
+	for _, dir := range []string{"shop/.git", "client/api/.git", "client/api/src"} {
+		if err := os.MkdirAll(filepath.Join(d.space, filepath.FromSlash(dir)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	space := contract.LocalSpace{SpaceID: spc, Path: d.space}
+	learn := func(folder string) {
+		t.Helper()
+		if err := d.w.Computer.Learn(t.Context(), space, folder); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var beside sync.WaitGroup
+	for range 4 {
+		beside.Go(func() { learn("client/api/src") })
+	}
+	d.welcome(t)
+	beside.Wait()
+	d.asked(t, "learning asks nobody, the look asks as ever", "projects", "values", "devices")
+	if !slices.Contains(d.secrets, "s3cret-deep") {
+		t.Errorf("the values of the folder's project: %q", d.secrets)
+	}
+	d.edit(t, "client/api/.env.local", "API_TOKEN=s3cret-other\n")
+	learn("client/api")
+	if slices.Contains(d.secrets, "s3cret-other") {
+		t.Error("the project was read a second time: from here on the looks see its changes")
+	}
+	if err := d.w.Computer.Learn(t.Context(), space, "gone/for/good"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a folder that is gone: %v", err)
+	}
 }

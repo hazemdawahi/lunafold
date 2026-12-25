@@ -1,0 +1,6 @@
+{
+  "generatedAt": 1797431405000,
+  "claudeCodeVersion": null,
+  "node": { "version": "22.22.1" },
+  "npmGlobals": [{ "name": "typescript", "version": "7.0.2", "source": "https://registry.npmjs.org/" }]
+}

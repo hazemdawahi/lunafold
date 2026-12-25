@@ -107,6 +107,8 @@ export const WARNING_PLACES: Record<WarningCode, Place> = {
   values_not_written: machine(),
 
   config_files_skipped: machine("tools"),
+  setup_held: machine("tools"),
+  setup_conflict: machine("tools"),
   claude_version_skew: machine("tools"),
   agent_token_expiring: machine("tools"),
   agent_login_expiring: machine("tools"),

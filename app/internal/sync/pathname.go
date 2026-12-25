@@ -189,6 +189,9 @@ func copiedFrom(p, deviceName string) string {
 // tmpPrefix marks the syncer's temp files (ignored by the built-in rules, state.md §10.2).
 const tmpPrefix = ".lunafold-tmp-"
 
+// IsTemp reports whether name is a temp file of this package: a write that was cut leaves one.
+func IsTemp(name string) bool { return strings.HasPrefix(name, tmpPrefix) }
+
 func tempName() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])

@@ -20,6 +20,7 @@ Most days you need two commands: `lunafold claude` to start Claude, and `lunafol
 | Command | What it does |
 | --- | --- |
 | `npx lunafold join my-workspace` | Adds another computer, by your workspace's name. Your phone shows the whole line |
+| `lunafold back` | On a new computer, counts what is back. `--watch` stays, and Enter opens your last session. `--undo` puts setup files back that another computer replaced |
 | `npx lunafold add user@server` | Adds a server over SSH. Did it stop half way? Run it again, and it goes on |
 | `lunafold machines` | Lists your machines with their CPU, memory, disk, GPU and state |
 | `lunafold machine` | Your server's state, its Claude Code version and today's API cost |
@@ -48,8 +49,7 @@ For a script, add `--json` to `status`, `sessions`, `projects`, `doctor`, `machi
 when it works, 1 when it fails, 2 on wrong usage. `lunafold claude` passes on Claude Code's own exit code.
 
 `lunafold daemon stop`, then `lunafold daemon start`, restarts Lunafold on this computer. `lunafold hooks install` puts
-Lunafold's Claude Code hooks back, and `lunafold hooks uninstall` takes them out. Setup's own commands are on
-[Set up](setup.md).
+its Claude Code hooks back, and `lunafold hooks uninstall` takes them out. Setup's commands are on [Set up](setup.md).
 
 Two commands run on a server itself, after `docker exec -it lunafold-machine`: `lunafold runner health` checks its
 container, and `lunafold agent login claude` signs Claude in.

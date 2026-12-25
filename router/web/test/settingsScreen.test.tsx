@@ -103,7 +103,7 @@ describe("the hub's page: a lower Keep file history", () => {
     // What works by itself is behind one tap.
     [...el.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Advanced"))!.click();
     await settle();
-    typeInto(field(el, "Sessions that sync"), "20");
+    typeInto(field(el, "Big deletes: share"), "20");
     await settle();
     button(el, "Save")!.click();
     await settle();
@@ -111,8 +111,8 @@ describe("the hub's page: a lower Keep file history", () => {
     await settle();
     expect(question()).toBeNull();
     expect(patches).toEqual([
-      { query: "", body: { sessionRecentDays: 20, historyRetentionDays: 7 } },
-      { query: "?confirmHistoryRetentionDays=7", body: { sessionRecentDays: 20, historyRetentionDays: 7 } },
+      { query: "", body: { massDeletePercent: 20, historyRetentionDays: 7 } },
+      { query: "?confirmHistoryRetentionDays=7", body: { massDeletePercent: 20, historyRetentionDays: 7 } },
     ]);
     expect(field(el, "Keep file history").value).toBe("7");
     expect(app.get().toasts.map((t) => t.text)).toContain("Settings saved.");

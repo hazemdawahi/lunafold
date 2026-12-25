@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -199,7 +200,17 @@ func (s *Sync) devReadlink(dp string) (string, error) {
 
 // devWrite creates or replaces dp with data (0600, 0700 with exec).
 func (s *Sync) devWrite(dp string, data []byte, exec bool) error {
-	return s.onDevice(dp, func(d *lfsync.ConfinedDir, rel string) error { return d.WriteFile(rel, data, exec) })
+	return s.devWriteAt(dp, data, exec, 0)
+}
+
+// mayRun reports whether the file with info may be started. A Windows disk keeps no such bit: was says how it is elsewhere.
+func mayRun(info fs.FileInfo, was bool) bool {
+	return info.Mode()&0o111 != 0 || runtime.GOOS == "windows" && was
+}
+
+// devWriteAt is devWrite for a file that gets the modification time mtimeMs; 0: now.
+func (s *Sync) devWriteAt(dp string, data []byte, exec bool, mtimeMs int64) error {
+	return s.onDevice(dp, func(d *lfsync.ConfinedDir, rel string) error { return d.WriteFileAt(rel, data, exec, mtimeMs) })
 }
 
 // devRewrite writes data over the regular file dp in place, which needs no room for a second copy: for a file that must

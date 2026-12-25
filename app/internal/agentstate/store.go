@@ -29,6 +29,11 @@ type fileRec struct {
 	// Own is set on a laptop for a config file that stays there (state.md §13.7): the content id of the
 	// laptop's own file, while Version and ContentID are those of the entry stored in its way (none: 0).
 	Own string `json:"own,omitempty"`
+	// Met: on a laptop, the merge of state.md §13.7 has met this file, so the base that is kept for it counts. A record from
+	// before D-874 has none: its base is what the disk holds and the version above.
+	Met bool `json:"met,omitempty"`
+	// Exec: a file of the setup had the right to run when both sides last agreed on it.
+	Exec bool `json:"x,omitempty"`
 }
 
 // skipRec is a config file the filters skipped (state.md §13.5): on the laptop with the size and
@@ -84,6 +89,10 @@ type sessRec struct {
 	Owes bool `json:"ow,omitempty"`
 	// Behind: the last upload of its state did not go through, so the router lacks a part of it (stream.md §7.5).
 	Behind bool `json:"bh,omitempty"`
+	// Filtered: it goes up without what looks like a key, also what it gets later (state.md §13.3, D-878). Cut: from here
+	// on its transcript has no thinking blocks, since a value before them was replaced.
+	Filtered bool `json:"fl,omitempty"`
+	Cut      bool `json:"cut,omitempty"`
 }
 
 type persisted struct {
@@ -114,8 +123,14 @@ type persisted struct {
 	// such files are sent again (ms).
 	LostTo     string `json:"lostTo,omitempty"`
 	NextResend int64  `json:"nextResend,omitempty"`
+	// OldPuts are the versions that a laptop from before D-390 put over setup files that this one has, by path (meetOld).
+	OldPuts map[string]int64 `json:"oldPuts,omitempty"`
 	// FirstSetup: the first copy of this laptop's setup is not whole in the router yet (hold.go).
 	FirstSetup bool `json:"firstSetup,omitempty"`
+	// Spent is what the older sessions took of the day (backfill.go). UnionHash is the hash of the list last committed to
+	// tooling/manifest.json for older devices (state.md §13.7).
+	Spent     spentDay `json:"spent,omitzero"`
+	UnionHash string   `json:"unionHash,omitempty"`
 }
 
 func newPersisted() *persisted {

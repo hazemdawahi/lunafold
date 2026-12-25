@@ -1218,12 +1218,16 @@ func (s *Storage) Deleted(ctx context.Context, ns string, opts contract.DeletedO
 	if err := s.fail("Deleted"); err != nil {
 		return contract.DeletedPage{}, err
 	}
+	if strings.HasSuffix(opts.Prefix, "/") {
+		return contract.DeletedPage{}, contract.Errorf(contract.CodeInvalidPath, "prefix %q", opts.Prefix)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	page := contract.DeletedPage{Items: []contract.DeletedItem{}}
 	n := s.ns(ns)
 	for _, p := range slices.Sorted(maps.Keys(n.deleted)) {
-		if strings.HasPrefix(p, opts.Prefix) && (opts.Cursor == "" || p > opts.Cursor) {
+		in := opts.Prefix == "" || p == opts.Prefix || strings.HasPrefix(p, opts.Prefix+"/")
+		if in && (opts.Cursor == "" || p > opts.Cursor) {
 			page.Items = append(page.Items, n.deleted[p])
 		}
 	}

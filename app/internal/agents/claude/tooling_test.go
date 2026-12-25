@@ -184,7 +184,8 @@ func TestSetupToolsOnTheMachine(t *testing.T) {
 	prefix := filepath.Join(e.a.opts.ToolDataDir, "npm-global")
 	writeFile(t, filepath.Join(prefix, "lib", "node_modules", "typescript", "package.json"), `{"version":"5.6.3"}`)
 	m := ToolManifest{NpmGlobals: []NpmGlobal{{Name: "typescript", Version: "5.6.3"}, {Name: "@scope/tool", Version: "1.2.3"},
-		{Name: "fails", Version: "1.0.0"}, {Name: "-rf", Version: "1.0.0"}, {Name: "evil", Version: "1.0.0 --global-style"}}}
+		{Name: "fails", Version: "1.0.0"}, {Name: "-rf", Version: "1.0.0"}, {Name: "evil", Version: "1.0.0 --global-style"},
+		{Name: "own-deploy", Version: "0.3.0", Source: contract.ToolOther}, {Name: "asked", Version: "1.0.0", Source: contract.ToolPublic}}}
 	raw, _ := json.Marshal(m)
 	writeFile(t, filepath.Join(e.a.opts.LunafoldDir, "tooling", "manifest.json"), string(raw))
 	writeFile(t, filepath.Join(e.a.opts.LunafoldDir, "machine-setup.sh"), "echo ran >> ran.txt\nenv > setup-env.txt\n")
@@ -197,13 +198,13 @@ func TestSetupToolsOnTheMachine(t *testing.T) {
 		}
 		failed = append(failed, w.Details["name"].(string))
 	}
-	if !slices.Equal(failed, []string{"fails", "-rf", "evil"}) {
+	if !slices.Equal(failed, []string{"fails", "-rf", "evil", "own-deploy"}) {
 		t.Fatalf("failed installs = %v", failed)
 	}
 	log, _ := os.ReadFile(npmLog)
 	lines := strings.Split(strings.TrimSpace(string(log)), "\n")
 	prefixArgs := "install -g --ignore-scripts --registry=https://registry.npmjs.org/ --no-update-notifier --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc "
-	if len(lines) != 2 || lines[0] != prefixArgs+"@scope/tool@1.2.3" || lines[1] != prefixArgs+"fails@1.0.0" {
+	if len(lines) != 3 || lines[0] != prefixArgs+"@scope/tool@1.2.3" || lines[1] != prefixArgs+"fails@1.0.0" || lines[2] != prefixArgs+"asked@1.0.0" {
 		t.Fatalf("npm calls = %q", lines)
 	}
 	// the agent user's environment: PATH with the npm globals, the agent's HOME, LANG and the root
@@ -333,10 +334,7 @@ func TestMachineSetupLogHeaderStartsALine(t *testing.T) {
 // toolListTimeoutMs with all that it started. The last list stays, and the next try comes after fullRescanIntervalS
 // (agents.md §5, D-602).
 func TestAnNpmThatNeverAnswersIsStopped(t *testing.T) {
-	old, limit := toolListTimeout, 300*time.Millisecond
-	if runtime.GOOS == "windows" {
-		limit = 3 * time.Second // so long can cmd.exe take to start there
-	}
+	old, limit := toolListTimeout, 3*time.Second // so long can a shell take to start on a busy machine
 	toolListTimeout = limit
 	t.Cleanup(func() { toolListTimeout = old })
 	for _, known := range []bool{false, true} {

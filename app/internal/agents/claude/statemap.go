@@ -15,7 +15,9 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/agents/trust"
+	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
 // Logical layout of the agt_claude namespace (state.md §13.2).
@@ -25,7 +27,7 @@ var sessionDirParts = map[string]string{"tool-results": contract.StateSetResume,
 	"subagents": contract.StateSetLazy, "workflows": contract.StateSetLazy}
 
 // configDirs are the config-class directories under <cfg>.
-var configDirs = []string{"rules", "skills", "commands", "agents", "output-styles", "workflows"}
+var configDirs = []string{"rules", "skills", "commands", "agents", "output-styles", "workflows", "hooks"}
 
 var configPluginFiles = []string{"installed_plugins.json", "known_marketplaces.json"}
 var configPluginDirs = []string{"cache", "marketplaces"}
@@ -184,6 +186,9 @@ func walkTree(root string, skip map[string]bool, fn func(rel, p string), skipped
 				return fs.SkipDir
 			}
 			return nil
+		}
+		if skipped != nil && agentstate.SystemJunk(d.Name()) || lfsync.IsTemp(d.Name()) {
+			return nil // the Finder writes its .DS_Store anew at every look, on each Mac another one
 		}
 		if d.Type().IsRegular() || d.Type()&fs.ModeSymlink != 0 {
 			rel, err := filepath.Rel(root, p)
@@ -521,6 +526,9 @@ func (a *Adapter) SharedDevicePath(logicalPath string, spaces []contract.LocalSp
 		dir, sub, _ := strings.Cut(rest, "/")
 		if sub == "" {
 			return "", false
+		}
+		if id, ok := toolListOf(logicalPath); ok {
+			return filepath.Join(a.opts.LunafoldDir, filepath.FromSlash(contract.ToolListsDir), id+".json"), true
 		}
 		for _, d := range configDirs {
 			if dir == d {

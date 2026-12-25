@@ -32,8 +32,8 @@ node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app
 - Add a server with `node setup/dist/cli.js add user@server --dev "$PWD" --image <ref> --key`. It asks for the API key.
 - No SSH to it? Add `--own-one-liner --image <ref>` to the first command, and follow the steps it prints.
 - Scan the QR code with your phone. If setup stops, run its command again. It goes on from there.
-- Another computer? Build Lunafold there too, then run `node setup/dist/cli.js join --dev "$PWD"`. Your files and
-  conversations come along. Your Claude settings don't yet, and nobody has tried it on two real computers.
+- Another computer? Build Lunafold there too, then run `node setup/dist/cli.js join --dev "$PWD"`. Your files,
+  conversations, Claude setup and npm tools come. Sign-ins, `.env` values and Homebrew don't. Untried on real computers.
 
 ## How it works today
 

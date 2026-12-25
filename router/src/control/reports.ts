@@ -12,6 +12,9 @@ import {
   type JsonObject,
   type PowerAdopted,
   type PowerReport,
+  type RestoreCount,
+  type RestoreReport,
+  type RestoreState,
   type SyncWaiting,
   type Warning,
   type WarningCode,
@@ -29,6 +32,9 @@ export interface Report {
   /** Of a server: its plan and what its host allows; of a laptop: the servers that it has adopted (power.md §10.1). */
   power?: PowerReport;
   powers?: PowerAdopted[];
+  /** Of a computer that joined: what is back on it, and when it first had everything (state.md §13.8). */
+  restore?: RestoreReport;
+  restoredAt?: number;
 }
 
 /** For each field its check: the value to keep, or undefined for a wrong one. A new field is one line in its table. */
@@ -118,13 +124,41 @@ function waiting(sync: unknown): SyncWaiting | undefined {
   return all;
 }
 
-const REPORT: Checks<Omit<Report, "waiting">> = { hardware, diskFreeBytes: whole(0, DEFAULTS.hardwareBytesMax), warnings, power: takePower, powers: takePowers };
+/** All of it or nothing: `v` with the fields of the table, when each that it names is right and it has those of `needs`. */
+function exact<T>(v: unknown, checks: Checks<T>, needs: readonly (keyof T & string)[]): T | undefined {
+  if (!isRecord(v)) return undefined;
+  const kept = take(v, checks);
+  const wrong = Object.keys(checks).some((name) => v[name] !== undefined && kept[name as keyof T] === undefined);
+  return wrong || needs.some((name) => kept[name] === undefined) ? undefined : (kept as T);
+}
+
+const STATES: readonly RestoreState[] = ["coming", "go_on", "work_here", "everything"];
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const COUNT: Checks<RestoreCount> = { here: count, all: count, bytes: count };
+const counted = (v: unknown) => exact(v, COUNT, ["here", "all", "bytes"]);
+type Last = NonNullable<RestoreReport["last"]>;
+const LAST: Checks<Last> = { sessionId: (v) => (typeof v === "string" && SESSION_ID.test(v) ? v : undefined), here: (v) => (v === true ? v : undefined) };
+const RESTORE: Checks<RestoreReport> = {
+  state: (v) => STATES.find((s) => s === v),
+  projects: counted,
+  sessions: counted,
+  setup: counted,
+  tools: counted,
+  restBytes: count,
+  leftMs: count,
+  last: (v) => exact(v, LAST, ["sessionId"]),
+  cannot: (v) => (v === true ? v : undefined),
+};
+const restore = (v: unknown) => exact(v, RESTORE, ["state"]);
+
+const REPORT: Checks<Omit<Report, "waiting" | "restoredAt">> = { hardware, diskFreeBytes: whole(0, DEFAULTS.hardwareBytesMax), warnings, power: takePower, powers: takePowers, restore };
 
 /**
  * What is right in a `device.status`. A wrong field is left out and costs no other one. The hardware and the power of the
- * `last` report stay while this one names none: a device that has just started has not read them yet.
+ * `last` report stay while this one names none: a device that has just started has not read them yet. A computer says once
+ * that everything is back, and it stays for `restoredShownMs`.
  */
-export function takeReport(status: Record<string, unknown>, last?: Report | null): Report {
+export function takeReport(status: Record<string, unknown>, last?: Report | null, at = 0): Report {
   const report: Report = take(status, REPORT);
   const waits = waiting(status["sync"]);
   if (waits !== undefined) report.waiting = waits;
@@ -132,6 +166,8 @@ export function takeReport(status: Record<string, unknown>, last?: Report | null
   // A wrong one replaces it all the same: the server says something else now.
   if (status["power"] === undefined && last?.power !== undefined) report.power = last.power;
   if (status["powers"] === undefined && last?.powers !== undefined) report.powers = last.powers;
+  if (status["restore"] === undefined && last?.restoredAt !== undefined && at < last.restoredAt + DEFAULTS.restoredShownMs) report.restore = last.restore;
+  if (report.restore?.state === "everything") report.restoredAt = last?.restoredAt ?? at;
   return report;
 }
 

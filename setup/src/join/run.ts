@@ -32,7 +32,8 @@ const PROGRAM = "Lunafold's program";
 /** After Ctrl-C, but while a line that works once is used up (approve.ts). */
 export const SAME_AGAIN = "Run the same command again";
 
-export async function joinRun(given: Ctx, args: JoinArgs): Promise<void> {
+/** false: this computer was in the workspace already. */
+export async function joinRun(given: Ctx, args: JoinArgs): Promise<boolean> {
   const ctx = aheadOf(given);
   const { io, paths } = ctx;
   checkPlatform(ctx);
@@ -44,9 +45,10 @@ export async function joinRun(given: Ctx, args: JoinArgs): Promise<void> {
     if (args.door === undefined) await endLeftSignIns(ctx);
     const work = background(ctx);
     const here = await standing(ctx, args);
-    if (here === "in") return;
+    if (here === "in") return false;
     const size = here === "new" ? await letThisIn(ctx, args, work) : undefined;
     await ownPart(ctx, work, size);
+    return true;
   } finally {
     await clearLeft(ctx);
     await unlock();
