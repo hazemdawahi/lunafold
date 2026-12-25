@@ -210,6 +210,29 @@ func (d *desk) asked(t *testing.T, what string, want ...string) {
 
 const tenMinutes = 10 * 60 * 1000 / contract.ValuesLookIntervalMs
 
+// Two files that come right after each other can give their folder the same time: Windows counts in 16 ms.
+func TestANewFileInTheMomentOfTheLastLook(t *testing.T) {
+	h := newHub()
+	s := newServer(t, h, "dev_box")
+	h.allow("*", "*")
+	d := newDesk(t, h, "dev_mac", s)
+	d.edit(t, "shop/.env", "KEY=s3cret-one\n")
+	d.ticks(t, 4)
+	d.welcome(t)
+	d.asked(t, "the first look", "projects", "values", "devices", "put shop/.env")
+	shop := filepath.Join(d.space, "shop")
+	before, err := os.Stat(shop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.edit(t, "shop/.env.local", "C=s3cret-c\n")
+	if err := os.Chtimes(shop, before.ModTime(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	d.ticks(t, 2)
+	d.asked(t, "a file of the same moment", "projects", "values", "devices", "put shop/.env.local")
+}
+
 // values.md §4.5: at a welcome, and when a file changed and stands still; and no request without a reason.
 func TestAComputerSendsByItself(t *testing.T) {
 	h := newHub()

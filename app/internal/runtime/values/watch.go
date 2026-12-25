@@ -255,6 +255,7 @@ func (w *Watch) follow(start time.Time, spaces []contract.LocalSpace, near map[s
 	}
 	for dir, d := range folders {
 		d.at = stampOf(dir)
+		d.young = d.at.young()
 		env, repos := entries(dir)
 		d.repos = repos
 		for _, name := range env {
@@ -275,11 +276,11 @@ func (w *Watch) follow(start time.Time, spaces []contract.LocalSpace, near map[s
 func (w *Watch) changed() (reason bool) {
 	now := w.Clock.Now()
 	for dir, d := range w.folders {
-		at := stampOf(dir)
-		if at == d.at {
+		if at := stampOf(dir); at != d.at || d.young {
+			d.at, d.young = at, at.young()
+		} else {
 			continue
 		}
-		d.at = at
 		env, repos := entries(dir)
 		for _, name := range env {
 			if p := filepath.Join(dir, name); w.files[p] == nil {
@@ -353,6 +354,9 @@ func stampIn(st fs.FileInfo) stamp {
 	return stamp{st.Mode()&fs.ModeType | 1, st.Size(), st.ModTime().UnixNano()}
 }
 
+// young reports whether the change that the stamp tells of was a moment ago, by the computer's own clock.
+func (s stamp) young() bool { return time.Since(time.Unix(0, s.time)).Abs() < 2*time.Second }
+
 // sendable: a regular file that is not empty.
 func (s stamp) sendable() bool { return s.kind == 1 && s.size > 0 }
 
@@ -392,6 +396,7 @@ func (f *watched) fresh(now time.Time, wait time.Duration) bool {
 // folder is a folder whose own time tells of something new in it.
 type folder struct {
 	at     stamp
+	young  bool // it changed right before the look: something newer can have the same time (16 ms on Windows)
 	around bool // a new repository in it is a project
 	repos  map[string]bool
 }
