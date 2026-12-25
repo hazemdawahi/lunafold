@@ -512,21 +512,55 @@ describe("a message stays with its reply (modes.md §7, D-604)", () => {
       expect((await view(h.id)).state).toBe("idle");
     });
 
-    it("it is over once the message's own copy came, or the stored conversation went on", async () => {
-      for (const way of ["copy before the end", "copy", "stored"]) {
+    it("it is over once the message's own copy came", async () => {
+      for (const way of ["copy before the end", "copy"]) {
         const { h, m } = await runs();
         if (way === "copy before the end") await copy(h, m);
         await h.end();
         expect(await where(h.id, m)).toEqual(way === "copy before the end" ? [] : ["done"]);
         await copy(h, "prm_other");
         if (way === "copy") await copy(h, m);
-        if (way === "stored") await storeConversation(h.peer, h.id, "all of it\n", await stored(h.id));
-        expect(await where(h.id, m)).toEqual(way === "stored" ? ["done"] : []);
+        expect(await where(h.id, m)).toEqual([]);
         await vanishes();
         expect((await rec(h.id)).pendingContinuation, way).toBeNull();
-        expect(await where(h.id, m), way).toEqual([]);
         await bed.connect("laptop");
       }
+    });
+
+    // D-987: a device sends the lines after it stored the conversation, and only with a lease.
+    it("it is stored, and the device is gone before it sent the lines: it gets the session once more, and sends them", async () => {
+      const { h, m, t } = await runs();
+      await h.end();
+      await storeConversation(h.peer, h.id, "all of it\n", await stored(h.id));
+      expect(await where(h.id, m)).toEqual(["done"]);
+      expect(await vanishes()).toEqual([]);
+      expect(await where(h.id, m)).toEqual(["cut"]);
+      const p = await bed.connect("laptop");
+      const { held, grant } = await take(p, h.id);
+      expect(grant.continuation).toMatchObject({ needed: true, turnState: "unknown", turnId: t, prompt: { promptId: m } });
+      await held.state("idle", { cutReply: "done" }); // it was there
+      await copy(held, m);
+      expect(await view(h.id)).toMatchObject({ state: "idle", queueLength: 0 });
+      // It dies again: there is nothing left to look for, and nobody gets it a third time.
+      expect(await vanishes()).toEqual([]);
+      expect((await rec(h.id)).pendingContinuation).toBeNull();
+      expect(await where(h.id, m)).toEqual([]);
+      const again = await bed.connect("laptop");
+      await sleep(20);
+      expect(heard(again, "lease.granted", h.id)).toEqual([]);
+    });
+
+    it("a reply that is cut after it needs no second look for a message that is stored", async () => {
+      const { h, m } = await runs("one");
+      await h.end();
+      const two = await say(h.id, "two");
+      const given = await promptOf(h.peer, h.id);
+      h.peer.send({ type: "ack", replyTo: given.id });
+      await announce(h, two);
+      await h.state("running");
+      await storeConversation(h.peer, h.id, "all of one\n", await stored(h.id));
+      await vanishes();
+      expect([await where(h.id, m), await where(h.id, two)]).toEqual([[], ["cut"]]);
     });
 
     it("a release says whether the conversation is stored", async () => {

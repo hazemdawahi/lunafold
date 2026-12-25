@@ -929,9 +929,14 @@ export class Sessions {
     }
   }
 
-  /** The messages that are done, while the stored conversation is still the one from before that, the first one first. */
+  /** The messages that are done and whose copy did not come, the first one first: the pages lack the end of that conversation. */
+  private unseen(s: SessionRec): [turnId: string, message: HeldPrompt][] {
+    return Object.entries(s.turnPrompts).filter(([, p]) => p.ended === "done");
+  }
+
+  /** Those of them that nobody may have but their device: the stored conversation is still the one from before their end. */
   unsaved(s: SessionRec): [turnId: string, message: HeldPrompt][] {
-    const done = Object.entries(s.turnPrompts).filter(([, p]) => p.ended === "done");
+    const done = this.unseen(s);
     const version = done.length === 0 ? 0 : (this.transcript(s)?.version ?? 0);
     return done.filter(([, p]) => p.version === version);
   }
@@ -978,9 +983,9 @@ export class Sessions {
    * done, but not stored, comes before it, for the next holder's look; what has no place in the cut reply goes first in the
    * queue.
    */
-  cutReply(s: SessionRec, turnId: string | null, how: Omit<Continuation, "needed" | "turnId" | "prompt">, at: number): void {
+  cutReply(s: SessionRec, turnId: string | null, how: Omit<Continuation, "needed" | "turnId" | "prompt">, at: number, done = this.unsaved(s)): void {
     const held = this.held(s, turnId);
-    const messages = [...this.unsaved(s).map(([, p]) => p), ...(held === undefined ? [] : [held])];
+    const messages = [...done.map(([, p]) => p), ...(held === undefined ? [] : [held])];
     s.turnPrompts = {};
     const cut: Continuation = this.cutReplyWaits(s) ? s.pendingContinuation! : { ...how, needed: true, turnId };
     s.pendingContinuation = cut;
@@ -1346,7 +1351,12 @@ export class Sessions {
     } else if (s.queue.some((q) => q.state === "delivering" && q.deliveredEpoch === l.epoch)) {
       this.cutReply(s, null, { ...how, turnState: "unknown" }, at);
       if (lost === "expired") this.host.notify.cut(holder, at + DEFAULTS.notifyDelayMs, at);
-    } else if (this.unsaved(s).length > 0) this.cutReply(s, null, { ...how, turnState: "unknown" }, at); // its reply ended: no alarm
+    } else {
+      // Its reply ended, so nobody is told. But only a holder sends the lines of a conversation: while the end of the last one
+      // did not all come, there is one more, which looks for the message, finds it and has nothing to do (D-987).
+      const done = this.unseen(s);
+      if (done.length > 0) this.cutReply(s, null, { ...how, turnState: "unknown" }, at, done);
+    }
     s.turnPrompts = {};
     this.endInputs(s, at);
     this.requeueDelivering(s, holder);

@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULTS, type MachinePower } from "../../contracts/ts/src/index.ts";
 import { OFF_MS, ownServer } from "../src/own-server.ts";
 import { harnessEnv } from "../src/paths.ts";
-import { messageCopies, renderMap, step } from "../src/scenario.ts";
+import { agentText, messageCopies, renderMap, step } from "../src/scenario.ts";
 import { scenarioGate } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
 import { expectContiguousSeqs, expectNoDuplicateInserts, expectPromptsRanOnce } from "./lib/network-checks.ts";
@@ -163,6 +163,32 @@ describe.skipIf(gate.binaries === null)("chaos: a server is stopped and started"
       }, 2 * STOP_MS);
     }
   }
+
+  it("the server dies in the moment after a reply: the phone still gets the end of the conversation (D-987)", async () => {
+    await calm();
+    const { phone, server } = t.parts();
+    const sid = await t.sessionThere("fake:echo first");
+    // It has stored the conversation by then, or sent its lines, or neither: each of them ends the same.
+    for (const [i, after] of [0, 3, 6, 9, 12, 15, 20, 30].entries()) {
+      const { prompt } = await phone.prompt(sid, `fake:echo the last words ${i}`);
+      await waitFor("the phone sees the reply end", async () => {
+        const events = await phone.allEvents(sid);
+        const turn = events.find((e) => e.type === "turn.started" && e.data.promptId === prompt.promptId)?.data.turnId;
+        return turn !== undefined && events.some((e) => e.type === "turn.ended" && e.data.turnId === turn) ? true : undefined;
+      }, { timeoutMs: 60_000, intervalMs: 3 });
+      await sleep(after);
+      server.crashRunner();
+      const events = await waitFor(`the conversation up to the reply ${i}, whose server died ${after} ms after it`, async (seen) => {
+        const all = await phone.allEvents(sid);
+        const there = messageCopies(renderMap(all), prompt.promptId).length > 0 && agentText(all).includes(`the last words ${i}`);
+        seen.value = all.slice(-4).map((e) => e.type);
+        return there ? all : undefined;
+      }, { timeoutMs: 30_000 });
+      expectPromptsRanOnce(events, [prompt.promptId]);
+      await t.session(sid, "the session rests", (x) => x.state === "idle" && x.queueLength === 0);
+      await t.ready();
+    }
+  });
 
   it("the laptop falls asleep with the order in its hand: nothing begins late there, and the key does it", async () => {
     await calm();

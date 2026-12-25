@@ -693,14 +693,17 @@ mode never carries over from one agent to another.
   one place at a time: the queue, a reply, or a cut reply.
   - A reply ends by itself with every `turn.ended` but `handoff` and `lease_lost`. When a person stopped it, or it ended in
     an error, its message is done: it is not sent again.
-  - After any other end the message stays with its reply until one of these comes: its copy, an `acp.update` with its
-    `promptId`, which a device sends only of a conversation that it stored (state.md §13.4); a newer
-    `sessions/<sid>/transcript.jsonl` than at the reply's end; or a release whose `resumeFrom.transcript` names one. The
-    start of the next reply keeps only the last of these messages, so there are at most two.
-  - A lease that ends before that, by an expiry or a release without a flush, makes it the message of a cut reply with
-    `turnState: unknown`: the next holder looks for it, and nothing happens when it is there (handoff.md §11 rule 2). Its
-    reply was not cut, so no notification goes out. A reply that was cut after it has the second message, which goes to
-    the head of the queue as one that was delivered before (handoff.md §11 rule 7).
+  - After any other end the message stays with its reply until its copy comes, an `acp.update` with its `promptId`, which a
+    device sends only of a conversation that it stored (state.md §13.4). Until then it counts as not stored while
+    `sessions/<sid>/transcript.jsonl` is not newer than at the reply's end. A release whose `resumeFrom.transcript` names
+    one comes after all of that. The start of the next reply keeps only the last message that is not stored, so there are
+    at most two.
+  - A lease that ends before that makes it the message of a cut reply with `turnState: unknown`: the next holder looks for
+    it, and nothing is said when it is there (handoff.md §11 rule 2). Its reply was not cut, so no notification goes out.
+    After a release that holds only for a message that is not stored. After an expiry it holds for a stored one too: only a
+    holder sends the lines of a conversation, and the last ones are still missing at the pages (D-987). A reply that was
+    cut after a message that is not stored has the second message, which goes to the head of the queue as one that was
+    delivered before (handoff.md §11 rule 7).
   - When the reply is cut, by a release or an expiry, the message goes into `pendingContinuation.prompt`, and `turnId`
     there is the reply that first began with it, or that first waited with it (`waits`): the conversation can have it
     since then (D-966). The router takes no `prompt` from a release.

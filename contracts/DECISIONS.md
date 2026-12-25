@@ -7163,3 +7163,14 @@ Inputs: two reviews of sessions with any agent, on the whole tree, with the real
   for a session that began there. It stood in the list without a title, nobody knew it as the change's, and the change
   ended each time with "did not answer". Cost: none known. Source: stream.md §5;
   app/internal/runtime/engine/create.go `holdBack`; router/src/control/sessions/device.ts `answers`.
+
+## 101. The end of a conversation (2026-12-25)
+
+- **D-987 A device that is lost right after a reply gets the session once more.** A device stores a conversation first and
+  sends its lines after that, and nobody sends them without a lease. When a lease runs out or its device is gone, and the
+  copy of the last message did not come, the session is granted once more, also when the hub has a newer conversation. The
+  holder looks for the message, finds it, has nothing to do, and sends the rest. Why: a server that was killed in that
+  moment left the session idle. The page showed the owner's message and no answer to it until the next message came.
+  Cost: the agent starts once more after such a loss, without a request to its model. After a release nothing changes: it
+  comes after the lines. A reply that was cut after the message needs no look of its own. Changes D-604. Source: modes.md
+  §7; router/src/control/sessions/sessions.ts `expire`.
