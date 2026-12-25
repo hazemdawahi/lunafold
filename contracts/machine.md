@@ -1694,7 +1694,7 @@ The line is the one of §7.2, and of `look` for `setting_up` and `not_agreed`. T
 
 The device files (§1.2), and one sentence, so that an agent uses the card without being told: "This machine has a
 graphics card that programs can use: {card}, {memory}[, CUDA {cuda} and older]. Use it for training, rendering and other
-heavy computing." The runner writes it at its start when the container has a card, and takes it away otherwise, into the
-file that an agent reads for the whole machine. That is the container's own, belongs to root and never syncs. Which file
-it is stands with each agent: for Claude Code `/etc/claude-code/CLAUDE.md`. An agent without such a file finds the card
-with `nvidia-smi`.
+heavy computing." The runner writes it at its start when the container has a card, and takes it away otherwise, in the
+file that an agent reads for the whole machine. What the image says there stays in front of it (§1.1). The file is the
+container's own, belongs to root and never syncs. Which one it is stands with each agent: for Claude Code
+`/etc/claude-code/CLAUDE.md`. An agent without such a file finds the card with `nvidia-smi`.

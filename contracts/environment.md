@@ -497,7 +497,8 @@ The agent's own program starts by its absolute path with the image's Node.
   machine. It says that this is a server and names the file above, to be read before anything is installed or started. No
   admin rights and no Docker. The agent runs commands itself, and asks only for what only the person can do, in one line;
   a tool's sign-in goes by link and code, and never a password or key in the conversation. Servers bind to `127.0.0.1`.
-  Commit here, the person pushes. What had to be installed by hand goes into `.lunafold/setup.sh`.
+  Commit here, the person pushes. What had to be installed by hand goes into `.lunafold/setup.sh`. The runner puts the
+  sentence about a graphics card behind these words, and takes only that away again (machine.md §7.12).
 - Another agent gets the same text through its own way of reading instructions. No adapter does that yet.
 
 ### 10.7 `.lunafold/setup.sh`

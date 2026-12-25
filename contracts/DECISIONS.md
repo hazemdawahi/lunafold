@@ -5515,6 +5515,9 @@ restart (power.md §12.3); Docker's pages on CDI and on `docker run`; Claude Cod
   agent that does not know of the card trains on the processor. In a message it would stand in the conversation and
   travel to other machines. Cost: an agent without such a file has to look for itself. Source:
   https://code.claude.com/docs/en/memory.
+  **Changed (2026-12-25):** the image has words of its own in that file, which say what a server is and where its
+  projects' tools stand (environment.md §10.6). The runner writes its sentence behind them and takes only that away
+  again. Before, each start on a server deleted them, or put the sentence in their place.
 - **D-977 A card that worked before gets time, and is not given up.** machine.md §7.9, §7.11. At a start the container
   keeps it for `gpuLateMaxS` while the unit looks on. After that the container goes on without it, the unit looks once
   in `gpuUnitMinGapMs`, and gives it back when it works. A card that dies while the server runs is `lost`, says so with

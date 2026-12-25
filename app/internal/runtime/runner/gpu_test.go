@@ -356,7 +356,7 @@ func TestTheAgentsAreToldAboutTheCard(t *testing.T) {
 		g.start(n)
 		return g.note()
 	}
-	writeTestFile(t, filepath.Join(g.root, "etc", "agent", "MACHINE.md"), "a card that is gone")
+	writeTestFile(t, filepath.Join(g.root, "etc", "agent", "MACHINE.md"), cardIs+"one that is gone.\n")
 	if got := begin(""); got != "" {
 		t.Errorf("without a card it says %q", got)
 	}
@@ -388,6 +388,21 @@ func TestTheAgentsAreToldAboutTheCard(t *testing.T) {
 	g.write(gpuFile("state=unavailable", "reason=start_failed"))
 	if got := g.note(); got != "" {
 		t.Errorf("a card that does not work: %q", got)
+	}
+
+	// What the image says of a server stays, with a card and without one, at each start (environment.md §10.6).
+	const image = "# This machine is a server\n\n- You have no admin rights.\n"
+	writeTestFile(t, g.notes, image)
+	for range 2 {
+		if got := begin(""); got != image {
+			t.Errorf("without a card the image's words are %q", got)
+		}
+		if got := begin(gpuFile()); got != image+"\n"+one {
+			t.Errorf("with a card the image's words are %q", got)
+		}
+		if got := begin(gpuFile("state=unavailable", "reason=start_failed")); got != image {
+			t.Errorf("without the card again the image's words are %q", got)
+		}
 	}
 }
 

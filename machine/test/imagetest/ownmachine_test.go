@@ -148,6 +148,14 @@ func TestOwnMachineInstall(t *testing.T) {
 		return inspect(t, name, "{{.State.Health.Status}}") == "healthy", nil
 	})
 	t.Logf("healthy %s after the container started", time.Since(started).Round(time.Second))
+	// What the image tells an agent of a server is still there after the runner looked for a card (machine.md §7.12).
+	note, err := os.ReadFile(filepath.Join(machineDir, "claude-note.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := mustDocker(t, "exec", name, "cat", "/etc/claude-code/CLAUDE.md"); got != string(note) {
+		t.Errorf("the note of the image says now:\n%s", got)
+	}
 
 	asked := time.Now()
 	sid := startSession(t, r, "fake:write own-machine/hello.md hello from the own machine\nfake:echo done")

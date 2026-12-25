@@ -327,23 +327,37 @@ func cards(r *contract.GPUReport) string {
 	return r.Card
 }
 
-// tell writes the sentence about the card into the agent's file for the whole machine, or takes it away; c.mu is held.
-// The container is often made with the card before the unit says ready, so a state on the way there counts too.
+// cardIs begins the sentence of machine.md §7.12.
+const cardIs = "This machine has a graphics card that programs can use: "
+
+// tell writes the sentence about the card into the agent's file for the whole machine, behind the image's own words there
+// (environment.md §10.6), or takes it away; c.mu is held. The container is often made with the card before the unit says
+// ready, so a state on the way there counts too.
 func (c *gpuCard) tell() {
 	if c.notes == "" {
 		return
 	}
-	text := ""
-	if r := c.last; r != nil && (r.State == contract.GPUReady || r.State == contract.GPUSettingUp || r.State == contract.GPURestarting) && c.has(r.Maker) {
-		text = cardSentence(r)
+	had, err := os.ReadFile(c.notes)
+	if os.IsNotExist(err) {
+		err = nil
 	}
-	var err error
-	if text == "" {
+	text, _, _ := strings.Cut(string(had), cardIs)
+	if r := c.last; r != nil && (r.State == contract.GPUReady || r.State == contract.GPUSettingUp || r.State == contract.GPURestarting) && c.has(r.Maker) {
+		if text = strings.TrimRight(text, "\n"); text != "" {
+			text += "\n\n"
+		}
+		text += cardSentence(r)
+	}
+	switch text = strings.TrimRight(text, "\n"); {
+	case err != nil || text+"\n" == string(had):
+	case text == "":
 		if err = os.Remove(c.notes); os.IsNotExist(err) {
 			err = nil
 		}
-	} else if err = os.MkdirAll(filepath.Dir(c.notes), 0o755); err == nil {
-		err = config.WriteFileAtomic(c.notes, []byte(text+"\n"), 0o644)
+	default:
+		if err = os.MkdirAll(filepath.Dir(c.notes), 0o755); err == nil {
+			err = config.WriteFileAtomic(c.notes, []byte(text+"\n"), 0o644)
+		}
 	}
 	if err != nil {
 		c.log.Warn("the agents are not told about the graphics card", "error", logsafe.Err(err))
@@ -362,5 +376,5 @@ func cardSentence(r *contract.GPUReport) string {
 	if r.Cuda != nil {
 		what += fmt.Sprintf(", CUDA %d and older", *r.Cuda)
 	}
-	return "This machine has a graphics card that programs can use: " + what + ". Use it for training, rendering and other heavy computing."
+	return cardIs + what + ". Use it for training, rendering and other heavy computing."
 }
