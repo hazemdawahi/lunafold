@@ -368,7 +368,7 @@ func room(dir string, unpacked int64) error {
 		return nil
 	}
 	if missing := 2*unpacked - free; missing > 0 {
-		return fmt.Errorf("the disk needs %s more free space", size(missing))
+		return failure{contract.ProblemDiskFull, fmt.Sprintf("the disk needs %s more free space", size(missing))}
 	}
 	return nil
 }

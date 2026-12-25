@@ -3,16 +3,32 @@
   "name": "OpenCode",
   "pickerName": "OpenCode",
   "maker": "Anomaly",
+  "about": "An open source coding agent that works with many models",
+  "page": "https://opencode.ai/",
+  "systems": ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"],
+  "models": "any",
   "order": 3,
   "level": "basic",
-  "shown": false,
+  "shown": true,
   "find": { "commands": ["opencode"], "folders": ["~/.opencode/bin"], "versionArgs": ["--version"], "minVersion": "2.6.6", "testedUpTo": "2.6.6" },
   "acp": { "args": ["acp"], "env": { "OPENCODE_DISABLE_FILEWATCHER": "1" } },
   "install": {
     "laptop": {
       "unix": "curl -fsSL https://opencode.ai/v2/install | bash",
       "windows": null,
-      "docs": "https://opencode.ai/docs"
+      "docs": "https://opencode.ai/docs",
+      "archives": {
+        "darwin-arm64": {
+          "url": "https://github.com/anomalyco/opencode/releases/download/v2.6.6/opencode-darwin-arm64.zip",
+          "sha256": "bb743972e90a818371c432e7076646b7fb2872b94c8b3ebd31717de4c636253d",
+          "entry": "opencode"
+        },
+        "darwin-x64": {
+          "url": "https://github.com/anomalyco/opencode/releases/download/v2.6.6/opencode-darwin-x64.zip",
+          "sha256": "2a428599e550cfd22b70a761c16d06b83f3e77f60ff6e136457e9bff33131caa",
+          "entry": "opencode"
+        }
+      }
     },
     "machine": {
       "version": "pinned",
@@ -31,7 +47,7 @@
     }
   },
   "signIn": {
-    "status": { "args": ["auth", "list", "--format", "json", "--standalone"], "signedIn": "json_not_empty" },
+    "status": { "args": ["models", "--standalone"], "signedIn": "lists_model" },
     "ways": [
       { "way": "own_login", "on": ["laptop"], "args": ["auth", "login", "--standalone"], "terms": "https://opencode.ai/legal/terms-of-service" },
       {

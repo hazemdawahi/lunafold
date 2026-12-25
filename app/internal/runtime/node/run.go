@@ -97,6 +97,10 @@ func (n *Node) StartSync(ctx context.Context) error {
 	if err := n.Agent.Start(actx, n.Adapter, n.Tokenizer, n.Leases, n.Events); err != nil {
 		n.log.Error("agent state sync did not start", "code", string(contract.CodeOf(err)))
 	}
+	n.syncCtx = actx
+	for _, a := range n.more {
+		n.startAgentLocked(a)
+	}
 	return nil
 }
 
@@ -139,12 +143,10 @@ func (n *Node) stopSync() {
 	if err := n.Syncer.Stop(ctx); err != nil {
 		n.log.Warn("file sync did not stop cleanly", "code", string(contract.CodeOf(err)))
 	}
-	if done := n.Agent.Stopped(); done != nil {
-		select {
-		case <-done:
-		case <-ctx.Done():
-			n.log.Warn("agent state sync did not stop in time")
-		}
+	n.syncCtx = nil
+	n.awaitStopped(ctx, n.Agent)
+	for _, a := range n.more {
+		n.stopAgent(ctx, a)
 	}
 }
 
@@ -178,8 +180,10 @@ func (n *Node) heads() contract.SeqMap {
 	for _, ns := range n.Syncer.Status() {
 		out[ns.Namespace] = ns.AppliedSeq
 	}
-	for _, ns := range n.Agent.Status() {
-		out[ns.Namespace] = ns.AppliedSeq
+	for _, a := range n.Engine.Agents() {
+		for _, ns := range a.State.Status() {
+			out[ns.Namespace] = ns.AppliedSeq
+		}
 	}
 	return out
 }
@@ -202,6 +206,7 @@ func (n *Node) onWelcome(ctx context.Context, w contract.DeviceWelcomeMsg) {
 	if n.cfg.OnSettings != nil {
 		n.cfg.OnSettings(w.Settings, w.Caps)
 	}
+	n.wantAgents(w.Settings, false)
 	n.welcOnce.Do(func() { close(n.welcomed) })
 	go n.refreshDevices(context.WithoutCancel(ctx))
 }
@@ -219,6 +224,7 @@ func (n *Node) onSettingsChanged(_ context.Context, msg contract.Message) (any, 
 	if n.cfg.OnSettings != nil {
 		n.cfg.OnSettings(m.Settings, m.Caps)
 	}
+	n.wantAgents(m.Settings, true)
 	return nil, nil
 }
 

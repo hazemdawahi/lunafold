@@ -15,7 +15,7 @@ import { NPM_REGISTRY, type Certificates } from "./tls.ts";
 interface NpmSettings {
   prefix: string;
   packages: string;
-  settings: Record<string, unknown>;
+  settings: { "https-proxy": string } & Record<string, unknown>;
 }
 
 /** npm 10.9.4 as far as Lunafold calls it. It does with a package what npm does: a plan first, then unpack, commands last. */
@@ -128,12 +128,15 @@ export class PublicRegistry {
 
 export class Npm {
   readonly binDir: string;
+  /** The one way to its registry, which opens no other address. */
+  readonly proxy: string;
   private readonly prefix: string;
   private readonly folder: string;
 
   constructor(o: NpmSettings) {
     this.prefix = o.prefix;
     this.binDir = join(o.prefix, "bin");
+    this.proxy = o.settings["https-proxy"];
     this.folder = join(o.prefix, "lib", "node_modules");
     // As Node.js puts it there: bin/npm is a link into the package.
     const program = join(this.folder, "npm", "bin", "npm-cli.js");

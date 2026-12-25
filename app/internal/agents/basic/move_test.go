@@ -3,10 +3,12 @@
 package basic_test
 
 import (
+	"context"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -145,5 +147,82 @@ func TestMoveThroughTheStorage(t *testing.T) {
 	files, _ := b.Adapter.Locate(t.Context(), sid)
 	if raw, _ := os.ReadFile(files.Transcript); string(b.Logical(sid)) != w.stored(t, sid) || strings.Contains(string(raw), "@@LF_") {
 		t.Error("the record on the device is not the stored one with its paths")
+	}
+}
+
+// asked counts the reads and the writes of a device's storage.
+type asked struct {
+	*fakes.Storage
+	n int
+}
+
+func (a *asked) Index(ctx context.Context, ns string, o contract.IndexOptions) (contract.IndexPage, error) {
+	a.n++
+	return a.Storage.Index(ctx, ns, o)
+}
+
+func (a *asked) Changes(ctx context.Context, ns string, since int64, o contract.ChangesOptions) (contract.ChangesPage, error) {
+	a.n++
+	return a.Storage.Changes(ctx, ns, since, o)
+}
+
+func (a *asked) Commit(ctx context.Context, ns string, r contract.CommitRequest) (contract.CommitResult, error) {
+	a.n++
+	return a.Storage.Commit(ctx, ns, r)
+}
+
+// agents.md §3.12: an agent without files of its own syncs its records and nothing else, and one that nobody uses asks the
+// router for nothing, however long the device is on.
+func TestRecordsAndOnlyOnNews(t *testing.T) {
+	w := &world{storage: fakes.NewStorage("router", "router", nil), events: fakes.NewEvents("router")}
+	a, b := w.side(t, "dev_a"), w.side(t, "dev_b")
+	clock := fakes.NewClock(time.Now())
+	store := &asked{Storage: w.storage.As("dev_b", "dev_b")}
+	var err error
+	b.sync, err = agentstate.NewSync(contract.AgentDeps{Storage: store, Router: fakes.NewRouter(), Leases: b.leases, Events: w.events, Clock: clock,
+		Tokenizer: b.Tokens, Adapter: b.Adapter, Role: contract.DeviceLaptop, StateDir: b.Home + "/.lunafold/state/agents/opencode"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pass := func() int {
+		t.Helper()
+		before := store.n
+		for range 3 {
+			if err := b.sync.RunOnce(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			clock.Advance((contract.FullRescanIntervalS + 1) * time.Second)
+		}
+		return store.n - before
+	}
+	if n := pass(); n != 0 {
+		t.Errorf("an agent that nobody uses made %d requests", n)
+	}
+
+	ns := contract.AgentNamespace("opencode")
+	agent := a.Start()
+	sid, _ := agent.New()
+	w.give(t, sid, nil, a)
+	agent.Say(sid, "the first prompt")
+	agent.Stop()
+	w.flush(t, sid, a)
+	if err := a.sync.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	page, err := w.storage.Index(t.Context(), ns, contract.IndexOptions{Limit: contract.PageMax})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range page.Entries {
+		if e.Path != "sessions" && !strings.HasPrefix(e.Path, "sessions/"+sid) {
+			t.Errorf("%s went to the hub", e.Path)
+		}
+	}
+	b.sync.OnHead(ns, w.storage.Head(ns))
+	if n := pass(); n == 0 || len(b.Logical(sid)) == 0 {
+		t.Errorf("after the news: %d requests, a record of %d bytes", n, len(b.Logical(sid)))
+	}
+	if n := pass(); n != 0 {
+		t.Errorf("without news it made %d requests", n)
 	}
 }

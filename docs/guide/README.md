@@ -26,6 +26,7 @@ Pick a computer, pick an AI, start.
 - [Jobs keep running](jobs.md): tests, renders, builds and AI training go on without the agent.
 - [Add your machines](machines.md): another computer, or a server, also one with a GPU.
 - [Agents](agents.md): which ones work, and what goes along when you switch.
+- [Use another agent](use-another-agent.md): add one with a tap, sign in, and start.
 - [What syncs](what-syncs.md): what every machine gets, and what stays where it is.
 - [A new machine gets ready](environments.md): your project's tools, packages and `.env` values, by themselves.
 - [Open files in a file app](file-apps.md): your folder in Finder, or in a file app on your phone.

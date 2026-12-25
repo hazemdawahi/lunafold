@@ -24,6 +24,7 @@
 - [Jobs keep running](https://lunafold-snowy.vercel.app/docs/jobs.md): Tests, renders, builds and AI training go on without the agent that started them, and the result waits for you.
 - [Add your machines](https://lunafold-snowy.vercel.app/docs/machines.md): Add a computer or a server with one command, then pick it for any session.
 - [Agents](https://lunafold-snowy.vercel.app/docs/agents.md): Switch to another agent without explaining your project again.
+- [Use another agent](https://lunafold-snowy.vercel.app/docs/use-another-agent.md): Add an agent once, and all your machines have it.
 - [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): Your work comes along to every machine: your files, uncommitted changes, settings and conversations.
 - [A new machine gets ready](https://lunafold-snowy.vercel.app/docs/environments.md): Your project's environment comes back by itself on a new machine: its tools, its packages and the values from .env.
 - [Open files in a file app](https://lunafold-snowy.vercel.app/docs/file-apps.md): Open your linked folder, such as ~/dev, in Finder or in a file app on your phone, like a network drive.

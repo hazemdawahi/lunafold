@@ -2,7 +2,6 @@ package sync
 
 import (
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -31,19 +30,17 @@ func isRuleFile(p string) bool {
 	return b == gitignoreName || b == lunafoldignoreName || strings.HasSuffix("/"+p, "/"+gitExcludeRel)
 }
 
-// forceIncluded: CLAUDE.md, CLAUDE.local.md, .claude/** and .mcp.json, at any depth (state.md §10.1
-// step 3; .claude itself counts so its subtree can be reached).
-func forceIncluded(p string) bool {
-	switch baseOf(p) {
-	case "CLAUDE.md", "CLAUDE.local.md", ".mcp.json":
-		return true
-	}
-	for _, seg := range strings.Split(p, "/") {
-		if seg == ".claude" {
-			return true
-		}
-	}
-	return false
+// gitLeavesOut reports whether git's patterns leave out p. A folder that they leave out stays open when some of its files
+// are force-included, such as .codex (forced), so the patterns are asked about it again for what lies in it.
+func gitLeavesOut(ps []pattern, p string, isDir bool) bool {
+	dir := parentOf(p)
+	return lastMatch(ps, p, isDir) > 0 || contract.HoldsForceIncluded(dir) && lastMatch(ps, dir, true) > 0
+}
+
+// forced reports whether p syncs although git ignores it: an agent's own file, or a folder on the way to one (state.md
+// §10.1 step 3). key: p is an ignoreKey.
+func forced(p string, isDir, key bool) bool {
+	return contract.IsForceIncluded(p, key) || isDir && contract.HoldsForceIncluded(p)
 }
 
 // gitDirOf returns the path of the .git directory p is in (or is), and p relative to it.
@@ -137,15 +134,6 @@ func ignoreKey(p string, f contract.RuleFold) string {
 	return strings.Join(segs, "/")
 }
 
-// forceIncludedKey is forceIncluded for an ignoreKey.
-func forceIncludedKey(k string) bool {
-	switch baseOf(k) {
-	case "claude.md", "claude.local.md", ".mcp.json":
-		return true
-	}
-	return slices.Contains(strings.Split(k, "/"), ".claude")
-}
-
 // Decision is the result of the ignore rules for one path.
 type decision struct {
 	excluded bool
@@ -229,10 +217,10 @@ func (r *rules) decideName(f *frame, p string, isDir bool) decision {
 	k, gitKeyed, lunafoldKeyed := f.keyed(p, isDir)
 	gitDir, inner, inGit := gitDirOf(p)
 	if (!inGit || p == gitDir) && !builtin {
-		spelled := lastMatch(f.git, p, isDir) > 0
-		if spelled || gitKeyed && lastMatch(f.gitKey, k, isDir) > 0 {
+		spelled := gitLeavesOut(f.git, p, isDir)
+		if spelled || (gitKeyed || contract.HoldsForceIncluded(parentOf(k))) && gitLeavesOut(f.gitKey, k, isDir) {
 			d = decision{excluded: true, reason: "gitignore"}
-			if forceIncluded(p) || !spelled && forceIncludedKey(k) {
+			if forced(p, isDir, false) || !spelled && forced(k, isDir, true) {
 				d = decision{}
 			}
 		}

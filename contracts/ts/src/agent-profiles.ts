@@ -88,18 +88,28 @@ export interface AgentProfile {
   /** Its name in a list of agents. */
   pickerName: string;
   maker: string;
+  /** One line, in Lunafold's words. */
+  about: string;
+  page: string;
+  /** Where it runs, as in the list; absent: on every system. */
+  systems?: string[];
+  /** One more line, for what a person has to know before he adds it. */
+  note?: string;
+  /** `maker`: with its maker's models alone, so its maker gets the conversation. `any`: with the one that the person chose in it. */
+  models: "maker" | "any";
   order: number;
   level: AgentLevel;
-  /** False: on no list and in no setup until nothing is left in `notProved`. */
+  /** False: on no list and in no setup until it has worked through Lunafold (§9 step 5). */
   shown: boolean;
   /** `folders`: where the maker's own installer puts the program, looked in after the PATH. */
   find: { commands: string[]; folders?: string[]; versionArgs: string[]; minVersion: Semver; testedUpTo: Semver };
   acp: { args: string[]; adapter?: NpmPin; cliEnv?: string; env?: Record<string, string>; machineEnv?: Record<string, string>; neverSet?: string[] };
   install: {
-    laptop: { unix: string; windows: string | null; docs: string };
+    /** `archives`: Lunafold's own copy on a computer, by its system in the list; a Linux computer takes that of `machine`. */
+    laptop: { unix: string; windows: string | null; docs: string; archives?: Record<string, ArchivePin> };
     machine: { version: "pinned" | "primary_laptop"; npm?: NpmPin; archives?: { amd64: ArchivePin; arm64: ArchivePin } };
   };
-  signIn: { status: { args: string[]; signedIn: "exit_0" | "json_not_empty" } | null; ways: SignInWay[]; secretEnv: string[]; refusedProviders?: string[] };
+  signIn: { status: { args: string[]; signedIn: "exit_0" | "lists_model" } | null; ways: SignInWay[]; secretEnv: string[]; refusedProviders?: string[] };
   home: { dir: string; dirEnv?: string; credentialFiles: string[] };
   /** `rules`: the text of a second file, what the agent asks before, in its own language. */
   settings?: { value: Record<string, unknown>; checkArgs?: string[]; rules?: string; laptop: DeviceSettings; machine: DeviceSettings };
@@ -152,8 +162,11 @@ export const agentProfile = (kind: AgentKind): AgentProfile | undefined => AGENT
 /** An agent's name in a sentence; a kind this release does not know is its own name. */
 export const agentName = (kind: AgentKind): string => agentProfile(kind)?.name ?? kind;
 
-/** The agents that are on: an add opens the sign-in of each on the new server, in this order (machine.md §6.7). */
-export const agentsOn = (): AgentProfile[] => AGENT_PROFILES.filter((p) => p.shown);
+/**
+ * The agents that every machine has without an Add (agent-profiles.md §1): a new server opens the sign-in of each, in this
+ * order (machine.md §6.7).
+ */
+export const agentsOn = (): AgentProfile[] => AGENT_PROFILES.filter((p) => p.shown && p.level === "full");
 
 /** Whether the owner answers what the agent asks in such a mode; an unknown value does not count. */
 export const ownerAnswers = (asks: ModeAsks): boolean => (["changes", "commands", "sandbox", "plan"] as ModeAsks[]).includes(asks);

@@ -73,8 +73,8 @@ func (s *Sync) syncSharedAndConfig(ctx context.Context, first bool) error {
 		return nil
 	}
 	files, err := s.adapter.SharedAndConfigMap(ctx, s.spaces())
-	if err != nil {
-		return err
+	if err != nil || len(files) == 0 && s.onNews() {
+		return err // an agent whose own setup stays on its device: only its records sync (agent-profiles.md §3)
 	}
 	var shared, config []contract.StateFile
 	for _, f := range files {

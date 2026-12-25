@@ -40,8 +40,10 @@ type Options struct {
 	Version string
 	// Handover makes the text of a conversation (agent-profiles.md §7).
 	Handover contract.BuildHandover
-	Clock    contract.Clock
-	Logger   *slog.Logger
+	// Note is what a server tells its agents of itself (environment.md §10.6); nil or "": nothing.
+	Note   func() string
+	Clock  contract.Clock
+	Logger *slog.Logger
 }
 
 // Adapter is the contract.AgentAdapter of one basic kind.
@@ -56,8 +58,10 @@ type Adapter struct {
 	versions  map[string]string         // of Argv's program, by its size and time
 	proved    string                    // the version whose settings were seen in force
 	signedIn  *contract.AgentAuthStatus // the last answer of AuthStatus
+	askAgain  bool                      // it is from before the last hello
 	asking    *signInCheck              // the check that runs now
 	signedOut bool                      // the last start asked for a sign-in; counts for an agent of the list
+	named     []contract.ListedMode     // the modes that an agent named here of which the list knows none
 
 	signingIn sync.Mutex // one sign-in at a time
 }
@@ -106,6 +110,46 @@ func New(o Options) (*Adapter, error) {
 // Kind is the profile's.
 func (a *Adapter) Kind() string { return a.o.Profile.Kind }
 
+// Name is the agent's name for people.
+func (a *Adapter) Name() string { return a.o.Profile.Name }
+
+// PhoneModes are the modes in which a web page may start it on this device, a session's first one first: nil for an agent
+// without modes, and none for one that starts from no page (agents.md §3.12).
+func (a *Adapter) PhoneModes() []contract.AgentModeName {
+	p := a.profile()
+	if p.WithoutModes() {
+		return nil
+	}
+	out := []contract.AgentModeName{}
+	for _, id := range p.PhoneModes(a.o.Role) {
+		if m, ok := p.Mode(id); ok {
+			out = append(out, contract.AgentModeName{ID: m.ID, Name: m.Name})
+		}
+	}
+	return out
+}
+
+// profile is the agent's, with the modes that it named here last when the list knows none: many name them only to who is
+// signed in, which the test of the list was not (agent-profiles.md §11.3).
+func (a *Adapter) profile() contract.AgentProfile {
+	p := a.o.Profile
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if p.WithoutModes() && len(a.named) > 0 {
+		l := *p.Listed
+		l.Modes = a.named
+		p = l.Profile()
+	}
+	return p
+}
+
+// names keeps the modes that the agent named at a start.
+func (a *Adapter) names(modes []contract.ListedMode) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.named = modes
+}
+
 // Capabilities are what a session has through this adapter, whatever the agent itself can do: it always resumes, it has no
 // hooks in a terminal, and it does not go on with a cut reply by itself.
 func (a *Adapter) Capabilities() contract.AgentCaps {
@@ -127,11 +171,18 @@ type signInCheck struct {
 
 // AuthStatus asks the agent, with the environment it runs in. A check can renew a sign-in: so one runs at a time, and the
 // end of ctx never cuts it short (D-357). It goes on by its own limit, agentProbeTimeoutMs, and the caller gets the last
-// answer.
+// answer. Each check starts the agent's program, so a yes holds for agentAuthCheckIntervalMs or until the next hello.
 func (a *Adapter) AuthStatus(ctx context.Context) (contract.AgentAuthStatus, error) {
 	a.mu.Lock()
 	run, last := a.asking, a.signedIn
+	if run == nil && !a.askAgain && last != nil && last.OK && a.o.Profile.SignIn.Status != nil {
+		if age := a.o.Clock.Now().UnixMilli() - last.CheckedAt; age >= 0 && age < contract.AgentAuthCheckIntervalMs {
+			a.mu.Unlock()
+			return *last, nil
+		}
+	}
 	if run == nil {
+		a.askAgain = false
 		run = &signInCheck{done: make(chan struct{})}
 		a.asking = run
 		go func() {

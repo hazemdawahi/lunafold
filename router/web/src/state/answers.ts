@@ -4,8 +4,8 @@ import { sessionsApi } from "../api/routes.ts";
 import { withStepUp } from "../auth/stepUp.ts";
 import { yesStands } from "./agentMode.ts";
 import { app, toast, whenSignedOut } from "./app.ts";
-import { takeRequest } from "./details.ts";
-import { optimistic } from "./optimistic.ts";
+import { openRequests } from "./details.ts";
+import { optimistic, patchSession } from "./optimistic.ts";
 import { createStore, useStore } from "./store.ts";
 
 // The answers to what an agent asks (stream.md §10), given on Home and in the session with the same calls.
@@ -22,6 +22,22 @@ export function needsApproveStepUp(option: AcpPermissionOption, session: Pick<Se
 export function useApproveStepUp(session: Pick<SessionSummary, "where"> | null): (option: AcpPermissionOption) => boolean {
   useStore(app, (s) => yesStands(s.status));
   return (option) => needsApproveStepUp(option, session);
+}
+
+/** Takes an answered request off the page at once; what comes back puts it there again (state/optimistic.ts). */
+export function takeRequest(sessionId: string, requestId: string): () => void {
+  const detail = openRequests.get().byId[sessionId];
+  const waiting = app.get().sessions[sessionId]?.pendingInputs ?? 0;
+  const left = Math.max(0, waiting - 1);
+  const putBack = patchSession(sessionId, left > 0 ? { pendingInputs: left } : { pendingInputs: 0, state: "running" });
+  if (detail) {
+    const without = { ...detail, permissions: detail.permissions.filter((p) => p.requestId !== requestId), elicitations: detail.elicitations.filter((e) => e.requestId !== requestId) };
+    openRequests.set((s) => ({ byId: { ...s.byId, [sessionId]: without } }));
+  }
+  return () => {
+    putBack();
+    if (detail) openRequests.set((s) => ({ byId: { ...s.byId, [sessionId]: detail } }));
+  };
 }
 
 export async function answerPermission(sessionId: string, requestId: string, option: AcpPermissionOption, session: Pick<SessionSummary, "where"> | null): Promise<void> {

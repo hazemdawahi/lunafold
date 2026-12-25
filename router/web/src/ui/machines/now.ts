@@ -3,7 +3,8 @@ import { getsReady, stoppedOnItsWay } from "../../state/adds.ts";
 import { machineOf, works, type Machine } from "../../state/machines.ts";
 import { sessionTitle } from "../../state/sessions.ts";
 import { sessionChip } from "../../state/sessionWords.ts";
-import { SESSION_CHIP, sinceWords, startingWords } from "../../state/words.ts";
+import { SESSION_CHIP, sinceWords } from "../../state/words.ts";
+import { startingWords } from "../../state/startWords.ts";
 import { backWords, comesBack } from "./restore.ts";
 
 // What a machine does now, in one line. Its state is said only when it is not the normal one: a machine that is there

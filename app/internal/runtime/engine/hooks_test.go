@@ -97,6 +97,48 @@ func TestRequestLeaseRefused(t *testing.T) {
 	}
 }
 
+// The terminal of a session that goes on with another agent hears which one, and it stays so without the router, until the
+// session is this device's again (agents.md §4.4).
+func TestTheTerminalHearsWhichAgentGoesOn(t *testing.T) {
+	h := newHarness(t, func(d *Deps) {
+		d.HolderOf = func(context.Context, string) (contract.DeviceKind, string) { return contract.DeviceMachine, "gpu-box" }
+	})
+	h.tuiLeases(3)
+	wid := h.wrapper(200, sidA)
+	ask := func() string {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), waitMax)
+		defer cancel()
+		_, err := h.e.RequestLease(ctx, sidA, contract.RunnerTUI, "tui_prompt")
+		return contract.HeldByAgent(err, "claude")
+	}
+	if got := ask(); got != "" {
+		t.Fatalf("its own session: %s", got)
+	}
+	h.adapter.setTurn(sidA, contract.TurnIdle)
+	h.mustAck(&contract.LeaseRevokeMsg{SessionID: sidA, Epoch: 3, Reason: "owner", When: "turn_end", Agent: "opencode"})
+	if ev := h.nextEvent(wid); ev.Data != any(contract.WrapperLeaseLostEvent{SessionID: sidA, Reason: string(revokeContinuation("owner")), Agent: "opencode"}) {
+		t.Fatalf("event %+v", ev)
+	}
+	h.on(contract.TypeLeaseRequest, func(contract.Message) (any, error) {
+		return nil, contract.NewError(contract.CodeUnavailable, "router not connected")
+	})
+	const goesOn = "Lunafold: you picked OpenCode for this session. To write with Claude again, pick it in the app."
+	if got := ask(); got != goesOn {
+		t.Errorf("without the router: %q", got)
+	}
+	h.on(contract.TypeLeaseRequest, func(contract.Message) (any, error) {
+		return nil, contract.NewError(contract.CodeLeaseHeld, "held").WithDetails(map[string]any{"agent": "claude", "sessionId": sidB})
+	})
+	if got := ask(); got != `Lunafold: this session goes on in another one. Exit, then run "lunafold claude --resume `+sidB+`" to continue here.` {
+		t.Errorf("with the first agent again: %q", got)
+	}
+	h.tuiLeases(7)
+	if got := ask(); got != "" || h.e.hasOther(sidA) != nil {
+		t.Errorf("back here: %q, %v", got, h.e.hasOther(sidA))
+	}
+}
+
 func testrouterLast[T contract.Message](h *harness) T {
 	var zero T
 	for _, m := range slices.Backward(h.r.Sent()) {

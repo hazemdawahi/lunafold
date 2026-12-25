@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
+import { onlyAgentWords } from "../scripts/agent-words.ts";
 import { HOST, POLICY } from "./policy.mjs";
 
 // The app once more, for the address /demo/app/ and with the browser tests' hub beside it in the page (entry.ts). Its page is
@@ -51,7 +52,7 @@ const page = (): Plugin => ({
 export default defineConfig({
   root: at(".."),
   base: "/demo/app/",
-  plugins: [standIns(), page(), react(), tailwindcss()],
+  plugins: [onlyAgentWords, standIns(), page(), react(), tailwindcss()],
   resolve: { alias: { "@": at("../src") } },
   // Where a screen shows the hub's address, it is not the website's.
   define: { "location.host": JSON.stringify(HOST), "location.origin": JSON.stringify(`https://${HOST}`) },

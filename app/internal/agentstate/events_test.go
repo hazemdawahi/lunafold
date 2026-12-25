@@ -13,6 +13,33 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
+// What another agent gets of a conversation has no secrets and nothing of files that are never synced, but all the rest,
+// however long (agent-profiles.md §7).
+func TestRedactEventsKeepsTheWhole(t *testing.T) {
+	event := func(u map[string]any) contract.CanonicalEventInput {
+		raw, err := contract.Marshal(map[string]any{"update": u, "source": "transcript"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return contract.CanonicalEventInput{EventKey: "k", Type: contract.EventACPUpdate, Data: raw}
+	}
+	fakeKey, long := "sk-ant-api03-"+strings.Repeat("FAKE", 10), strings.Repeat("words ", contract.EventPayloadMaxBytes/3)
+	evs, err := agentstate.RedactEvents([]contract.CanonicalEventInput{
+		event(map[string]any{"sessionUpdate": "agent_message_chunk", "content": text(long + fakeKey + " end")}),
+		event(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Read .env", "kind": "read", "rawInput": map[string]any{"file_path": "/w/.env"}}),
+		event(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "content": []any{map[string]any{"type": "content", "content": text("API_TOKEN=abc123")}}}),
+	})
+	if err != nil || len(evs) != 3 {
+		t.Fatalf("%d events, %v", len(evs), err)
+	}
+	if got := string(evs[0].Data); !strings.Contains(got, long) || !strings.Contains(got, " end") || strings.Contains(got, fakeKey) {
+		t.Errorf("a long message has %d bytes, with the key: %v", len(got), strings.Contains(got, fakeKey))
+	}
+	if strings.Contains(string(evs[2].Data), "abc123") {
+		t.Errorf("a file that is never synced: %s", evs[2].Data)
+	}
+}
+
 func TestEventsAreRedactedAndOffloaded(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld()
@@ -32,6 +59,8 @@ func TestEventsAreRedactedAndOffloaded(t *testing.T) {
 		reply(t, "a2", "msg_2", lap.space, 4, text("the key is "+fakeKey+" and the secret is "+ownSecret)),
 		reply(t, "a3", "msg_3", lap.space, 5, text(huge)),
 		reply(t, "a4", "msg_4", lap.space, 6, toolUse("toolu_ok", "Read", map[string]any{"file_path": lap.space + "/.env.example"})),
+		reply(t, "a5", "msg_5", lap.space, 7, toolUse("toolu_show", "Bash", map[string]any{"command": "git show HEAD:.env"})),
+		toolResult(t, "u3", "toolu_show", lap.space, "API_TOKEN=abc123", 8),
 	}
 	lap.writeTranscript(t, lines...)
 	if _, err := lap.s.FlushSession(ctx, sid, 1); err != nil {

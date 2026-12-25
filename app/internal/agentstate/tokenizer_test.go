@@ -390,9 +390,10 @@ func TestClaudeLoginFormBecomesASecretToken(t *testing.T) {
 
 func TestCredentialEnvSecrets(t *testing.T) {
 	env := []string{"CLAUDE_CODE_USE_BEDROCK=1", "AWS_REGION=us-east-1", "ANTHROPIC_API_KEY=sk-ant-api03-FAKE",
-		"AWS_SECRET_ACCESS_KEY=FAKEFAKEFAKEFAKEFAKEFAKE", "PATH=/usr/bin", "GITHUB_TOKEN=ghp_FAKE"}
+		"AWS_SECRET_ACCESS_KEY=FAKEFAKEFAKEFAKEFAKEFAKE", "PATH=/usr/bin", "GITHUB_TOKEN=ghp_FAKE",
+		"GEMINI_API_KEY=fake-gemini-key-01", "CODEX_API_KEY=short"}
 	got := CredentialEnvSecrets(env)
-	if strings.Join(got, ",") != "sk-ant-api03-FAKE,FAKEFAKEFAKEFAKEFAKEFAKE" {
+	if strings.Join(got, ",") != "sk-ant-api03-FAKE,FAKEFAKEFAKEFAKEFAKEFAKE,fake-gemini-key-01" {
 		t.Fatalf("CredentialEnvSecrets = %v", got)
 	}
 }

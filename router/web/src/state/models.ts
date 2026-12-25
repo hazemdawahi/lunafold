@@ -1,7 +1,8 @@
 import type { AgentAuthStatus, AgentKind, SessionDetail, SessionSummary } from "../contract.ts";
-import { agentName } from "./agents.ts";
-import { whenSignedOut } from "./app.ts";
+import { agentName, isReady } from "./agents.ts";
+import { app, whenSignedOut } from "./app.ts";
 import type { Machine } from "./machines.ts";
+import { applySessionsChanged } from "./sessions.ts";
 import { createStore, useStore } from "./store.ts";
 
 // The model of a session. An open session's `configOptions` name it (ACP, category "model"); the list of sessions does
@@ -92,7 +93,7 @@ type Offering = AgentAuthStatus & { models?: unknown };
 function offeredOn(m: Machine, agent: AgentKind): ModelChoice[] {
   return (m.device?.agents ?? []).flatMap((a) => {
     const { models: list } = a as Offering;
-    if (a.agent !== agent || !a.ok || !Array.isArray(list)) return [];
+    if (a.agent !== agent || !isReady(a) || !Array.isArray(list)) return [];
     return (list as Array<{ id?: unknown; name?: unknown; description?: unknown } | null>).flatMap((x) => (x && text(x.id) && text(x.name) ? [{ id: x.id, name: x.name, note: text(x.description) ? x.description : null, current: false }] : []));
   });
 }
@@ -113,6 +114,3 @@ export function startModels(agents: readonly AgentKind[], machines: readonly Mac
  * that brings the route puts the call here, and every model chip opens its list.
  */
 export const setModel: ((session: SessionSummary, modelId: string) => Promise<void>) | null = null;
-
-/** Goes on with another agent in the same session: null, and the agent a label, until the hub has a route for it. */
-export const setAgent: ((session: SessionSummary, agent: AgentKind) => Promise<void>) | null = null;

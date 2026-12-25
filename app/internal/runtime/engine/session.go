@@ -30,6 +30,7 @@ const maxPendingPaths = contract.PendingPathsMax
 // session is one ACP session held by this device under one epoch.
 type session struct {
 	e      *Engine
+	ag     Agent // the agent of the session's kind, the same for as long as the session is here
 	id     string
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -49,6 +50,8 @@ type session struct {
 	idleStop   chan struct{}
 	started    map[string]bool
 	snapshot   contract.SessionSnapshot
+	options    []contract.AcpSessionConfigOption // as the agent sent them; the snapshot has them with the names of its models
+	answered   string                            // the model of the last reply since the chosen one was chosen (models.go)
 	state      contract.HolderState
 	grantCont  *contract.Continuation
 	crashCont  *contract.Continuation // a reply whose agent crashed, until it goes on here or a prompt runs (announce)
@@ -76,6 +79,10 @@ type session struct {
 	asks  bool // the next prompt asks about the project's values (asksNext)
 	// stopped: the owner's Stop came before the cut reply went on here (cancelTurn).
 	stopped bool
+	// handing is what the next prompt brings along of the conversation that another agent had, nil when nothing; before are
+	// the sessions that had it, nil unless this lease made the session or finished its change of the agent.
+	handing *handing
+	before  []stint
 	// taking is closed once the session takes work or ends: a question its agent asks before waits for it.
 	taking     chan struct{}
 	takingOnce sync.Once
@@ -161,8 +168,23 @@ type turn struct {
 	blocks []contract.PromptContentBlock
 	since  int64
 	// opens: its message is the first one of a session that was made here. An agent writes the session's file with it, and no
-	// agent goes on with a session that has none (ready.go).
+	// agent goes on with a session that has none (ready.go). Lunafold keeps the file of a simple one, and has it before; there
+	// only the conversation of another agent, which comes along with that message, has to be in it (handing).
 	opens bool
+}
+
+// opensLocked is opens for the message that comes now; s.mu is held.
+func (s *session) opensLocked() bool {
+	return s.handing != nil || s.unprompted && !s.ag.simple()
+}
+
+// goesOnByItself reports whether the agent can have gone on with its cut reply since it started: its file has no end of it.
+func (s *session) goesOnByItself() bool {
+	if !s.ag.caps().BuiltInContinuation {
+		return false
+	}
+	ts, err := s.ag.Adapter.TurnState(s.ctx, s.id)
+	return err != nil || ts != contract.TurnIdle
 }
 
 // stopped reports whether the owner stopped t: nobody goes on with it.
@@ -186,9 +208,9 @@ type input struct {
 	offered []string
 }
 
-func (e *Engine) newSession(sid string, epoch int64, spaceID, cwdRel, cwdAbs string) *session {
+func (e *Engine) newSession(ag Agent, sid string, epoch int64, spaceID, cwdRel, cwdAbs string) *session {
 	ctx, cancel := context.WithCancel(e.runCtx())
-	return &session{e: e, id: sid, ctx: ctx, cancel: cancel, done: make(chan struct{}), taking: make(chan struct{}), epoch: epoch, spaceID: spaceID,
+	return &session{e: e, ag: ag, id: sid, ctx: ctx, cancel: cancel, done: make(chan struct{}), taking: make(chan struct{}), epoch: epoch, spaceID: spaceID,
 		cwdRel: cwdRel, cwdAbs: cwdAbs, inputs: map[string]*input{}, started: map[string]bool{}, state: contract.HolderIdle}
 }
 
@@ -272,41 +294,56 @@ func (s *session) flushed() { s.e.d.Events.SetTurnPrompt(s.id, "", "") }
 
 // ---- agent process ----
 
-func (e *Engine) spawnOptions(logID, cwd string, trusted bool) (contract.SpawnOptions, error) {
+func (e *Engine) spawnOptions(ad contract.AgentAdapter, logID, cwd string, trusted bool) (contract.SpawnOptions, error) {
 	var opts contract.SpawnOptions
 	if f := e.d.SpawnOptions; f != nil {
-		o, err := f(logID, cwd, trusted)
+		o, err := f(ad.Kind(), logID, cwd, trusted)
 		if err != nil {
 			return opts, err
 		}
 		opts = o
 	}
 	opts.Cwd = cwd
-	opts.ExtraEnv = append(opts.ExtraEnv, e.d.Adapter.ContinuationEnv()...)
+	opts.ExtraEnv = append(opts.ExtraEnv, ad.ContinuationEnv()...)
 	if opts.LogName == "" {
 		opts.LogName = "agent-" + filepath.Base(logID) + ".log"
 	}
 	return opts, nil
 }
 
-// spawnAgent starts the adapter in cwd for the session (or session.create request) id, opened for the owner's pick, and
-// sends initialize (agents.md §2.3, §2.4). h receives the agent's updates and requests, for h's session; onExit runs when
-// the process ends.
-func (e *Engine) spawnAgent(ctx context.Context, id, cwd, picked string, h *acpHandler, onExit func(*agentProc)) (*agentProc, error) {
+// spawnAgent starts ag in cwd for the session (or session.create request) id, opened for the owner's pick, and sends
+// initialize (agents.md §2.3, §2.4). h receives the agent's updates and requests, for h's session; onExit runs when the
+// process ends. An agent that does not answer in time (startLimit) is stopped with its children and started once more.
+func (e *Engine) spawnAgent(ctx context.Context, ag Agent, id, cwd, picked string, h *acpHandler, onExit func(*agentProc)) (*agentProc, error) {
+	for again := false; ; again = true {
+		ap, late, err := e.spawnOnce(ctx, ag, id, cwd, picked, h, onExit)
+		if !late {
+			return ap, err
+		}
+		e.log.Warn("the agent did not answer initialize; stopped", "agent", ag.Kind(), "sessionId", id, "again", !again)
+		if again {
+			return nil, e.notAnswering(ag, true)
+		}
+	}
+}
+
+// spawnOnce is one try of spawnAgent; late: its agent did not answer in time, and is gone.
+func (e *Engine) spawnOnce(ctx context.Context, ag Agent, id, cwd, picked string, h *acpHandler, onExit func(*agentProc)) (_ *agentProc, late bool, _ error) {
+	ad := ag.Adapter
 	started, trusted := e.now(), true
 	if s := h.s.Load(); s != nil && e.d.Ready != nil { // a cut reply goes on in a folder that nobody trusted here (noteTrust)
 		trusted = s.trusted(ctx)
 	}
-	opts, err := e.spawnOptions(id, cwd, trusted)
+	opts, err := e.spawnOptions(ad, id, cwd, trusted)
 	if err != nil {
-		return nil, contract.Errorf(contract.CodeAgentStartFailed, "agent environment: %v", err)
+		return nil, false, contract.Errorf(contract.CodeAgentStartFailed, "agent environment: %v", err)
 	}
-	proc, err := e.d.Adapter.Spawn(ctx, opts)
+	proc, err := ad.Spawn(ctx, opts)
 	if err != nil {
-		return nil, contract.Errorf(contract.CodeAgentStartFailed, "spawn: %v", err)
+		return nil, false, e.startError(ag, contract.CodeAgentStartFailed, "spawn", started, err)
 	}
 	ap := &agentProc{proc: proc, exited: make(chan struct{}), started: started, opened: picked, id: id, s: h.s.Load()}
-	ap.acp = acp.New(proc.Stdin(), proc.Stdout(), h, e.log, acp.WithWriteTimeout(e.d.Timing.AgentExitWait), acp.WithSessionMeta(e.d.Adapter.SessionMeta(picked)))
+	ap.acp = acp.New(proc.Stdin(), proc.Stdout(), h, e.log, acp.WithWriteTimeout(e.d.Timing.AgentExitWait), acp.WithSessionMeta(ad.SessionMeta(picked)))
 	e.mu.Lock()
 	e.agents[ap] = struct{}{}
 	stopped := e.stopped
@@ -322,18 +359,24 @@ func (e *Engine) spawnAgent(ctx context.Context, id, cwd, picked string, h *acpH
 	if stopped || e.leaves(id, h.s.Load()) { // what stops the agents (agentsOf) looked a moment before this one was listed
 		ap.stopping.Store(true)
 		_ = proc.Kill()
-		return nil, contract.NewError(contract.CodeNotLeaseHolder, "the session does not run here any more")
+		return nil, false, contract.NewError(contract.CodeNotLeaseHolder, "the session does not run here any more")
 	}
 	go e.endStuck(id, ap)
 	ictx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
+	ictx, done, timedOut := e.startLimit(ictx, ag)
+	defer done()
 	if _, err := ap.acp.Initialize(ictx, contract.NewAcpInitializeParams(e.d.Version)); err != nil {
 		ap.stopping.Store(true)
 		_ = ap.acp.Close()
+		if timedOut() {
+			e.killAgent(ap)
+			return nil, !e.leaves(id, h.s.Load()), e.notAnswering(ag, false)
+		}
 		_ = proc.Kill()
-		return nil, contract.Errorf(contract.CodeAgentStartFailed, "initialize: %v", err)
+		return nil, false, e.startError(ag, contract.CodeAgentStartFailed, "initialize", started, err)
 	}
-	return ap, nil
+	return ap, false, nil
 }
 
 // leaves reports whether s, or the session.create request id before there is a session, is on its way off this device.
@@ -354,9 +397,9 @@ func (s *session) startAgent(ctx context.Context) (*agentProc, error) {
 	s.mu.Lock()
 	picked := s.picked
 	s.mu.Unlock()
-	ts, err := s.e.d.Adapter.TurnState(ctx, s.id)
-	ended := err == nil && ts == contract.TurnIdle
-	ap, err := s.e.spawnAgent(ctx, s.id, s.cwdAbs, picked, h, s.onAgentExit)
+	ts, err := s.ag.Adapter.TurnState(ctx, s.id)
+	ended := err == nil && ts == contract.TurnIdle && !s.ag.interrupted(ctx, s.id)
+	ap, err := s.e.spawnAgent(ctx, s.ag, s.id, s.cwdAbs, picked, h, s.onAgentExit)
 	if err != nil {
 		return nil, err
 	}
@@ -411,9 +454,15 @@ func (s *session) resumeAgent(ctx context.Context) (*agentProc, error) {
 		s.mu.Unlock()
 	}
 	for attempt := 0; ; attempt++ {
-		res, err := ap.acp.ResumeSession(ctx, s.id, s.cwdAbs)
+		rctx, done, late := s.e.startLimit(ctx, s.ag)
+		res, err := ap.acp.ResumeSession(rctx, s.id, s.cwdAbs)
+		if err != nil && late() {
+			err = s.e.notAnswering(s.ag, false)
+		}
+		done()
 		if err == nil {
-			if err := s.ensureMode(ctx, ap, pick, s.noteModes(res), true); err != nil {
+			s.e.startWorked(s.ag.Kind())
+			if err := s.ensureMode(ctx, ap, pick, s.noteStart(res), true); err != nil {
 				drop()
 				return nil, err
 			}
@@ -427,15 +476,18 @@ func (s *session) resumeAgent(ctx context.Context) (*agentProc, error) {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			return nil, contract.Errorf(contract.CodeResumeFailed, "session/resume: %v", err)
+			if contract.IsCode(err, contract.CodeAgentCrashed) && s.ag.Kind() != s.e.first().Kind() {
+				return nil, err // it did not answer, or ended
+			}
+			return nil, s.e.startError(s.ag, contract.CodeResumeFailed, "session/resume", ap.started, err)
 		}
 		s.e.log.Info("session/resume not found; pulling again", "sessionId", s.id, "attempt", attempt+1)
 		s.mu.Lock()
 		from, last, epoch := s.resumeFrom, s.lastHolder, s.epoch
 		s.mu.Unlock()
-		if s.e.d.Agent != nil {
-			_, _ = s.e.d.Agent.Apply(ctx)
-			_ = s.e.d.Agent.PrepareSession(ctx, s.id, epoch, from, last)
+		if s.ag.State != nil {
+			_, _ = s.ag.State.Apply(ctx)
+			_ = s.ag.State.PrepareSession(ctx, s.id, epoch, from, last)
 		}
 		if err := s.e.sleep(ctx, s.e.d.Timing.ResumeRetryDelay); err != nil {
 			return nil, err
@@ -456,10 +508,10 @@ func (s *session) ensureAgent(ctx context.Context) (*agentProc, error) {
 		return ap, nil
 	}
 	s.e.stopAgents(s.e.agentsOf(s.id, nil)) // one that a failed start left stopping (D-402)
-	if s.e.d.Agent != nil {
+	if s.ag.State != nil {
 		// The last agent can have ended in the middle of a compaction: this one would find an empty
 		// conversation (state.md §15.4, D-409).
-		if err := s.e.d.Agent.PrepareSession(ctx, s.id, s.currentEpoch(), contract.ResumeFrom{}, true); err != nil {
+		if err := s.ag.State.PrepareSession(ctx, s.id, s.currentEpoch(), contract.ResumeFrom{}, true); err != nil {
 			s.e.log.Info("transcript not prepared for the next agent", "sessionId", s.id, "code", string(contract.CodeOf(err)))
 		}
 	}
@@ -608,7 +660,7 @@ func (s *session) update(u contract.AcpSessionUpdate, modeKey string) {
 	case "config_option_update":
 		var opts []contract.AcpSessionConfigOption
 		if json.Unmarshal(h.ConfigOptions, &opts) == nil {
-			s.snapshot.ConfigOptions = contract.Some(opts)
+			s.noteOptionsLocked(opts)
 			snapChanged = true
 		}
 		if mode := modeOption(h.ConfigOptions); mode != "" {

@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useCommandState } from "cmdk";
-import { Cloud, Fingerprint, Folder, Globe, House, KeyRound, MessageCircle, Server, Settings, type LucideIcon } from "lucide-react";
+import { Bot, Cloud, Fingerprint, Folder, Globe, House, KeyRound, MessageCircle, Server, Settings, type LucideIcon } from "lucide-react";
+import { AGENTS_HREF, ownedAgents } from "../../state/agents.ts";
 import { app } from "../../state/app.ts";
 import { useMachines } from "../../state/machines.ts";
 import { projectName, projectOf, useProjects } from "../../state/projects.ts";
@@ -8,7 +9,7 @@ import { sessionTitle, sortedSessions } from "../../state/sessions.ts";
 import { useStore } from "../../state/store.ts";
 import { EMPTY } from "../../state/words.ts";
 import { escapeRemote } from "../../render/remoteText.tsx";
-import { useGiveFocusBack } from "../kit.tsx";
+import { useGiveFocusBack } from "../dialogFrame.ts";
 import { href, navigate } from "../router.ts";
 import { machineIcon } from "../shared/machineIcon.ts";
 import { bestFirst, fits, rowValue, type SearchRow } from "./find.ts";
@@ -68,6 +69,7 @@ function Found({ children }: { children: ReactNode }) {
 /** Search (Cmd+K, the sidebar's button): sessions, projects, machines and pages, from what the page holds already. */
 export function SearchDialog({ onClose }: { onClose: () => void }) {
   const sessions = useStore(app, (s) => s.sessions);
+  const adds = useStore(app, (s) => ownedAgents(s.status) !== null);
   const projects = useProjects();
   const machines = useMachines();
   const [text, setText] = useState("");
@@ -84,12 +86,12 @@ export function SearchDialog({ onClose }: { onClose: () => void }) {
     const places = [
       { title: "Projects", rows: projects.map((p): Row => ({ id: p.id, name: escapeRemote(projectName(p)), to: p.href, icon: Folder })) },
       { title: "Machines", rows: machines.map((m): Row => ({ id: m.id, name: escapeRemote(m.name), to: href(["machines", m.id]), icon: machineIcon(m) })) },
-      { title: "Go to", rows: PAGES },
+      { title: "Go to", rows: adds ? [...PAGES, page("Agents", AGENTS_HREF, Bot)] : PAGES },
     ];
     // Before a letter is typed the sessions used last come first. A session's title is a longer text than the name of a
     // place: at the same spot in both the place is the better find.
     return typed ? [...places, own] : [own, ...places];
-  }, [sessions, projects, machines, typed]);
+  }, [sessions, projects, machines, adds, typed]);
   const shown = useMemo(() => (typed ? bestFirst(groups, text) : groups), [groups, typed, text]);
   const go = (to: string) => {
     onClose();

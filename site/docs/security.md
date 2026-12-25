@@ -24,7 +24,7 @@ back](https://lunafold-snowy.vercel.app/docs/recovery.md) says how to end its ac
 - Your allowed commands and hooks are copied from your computer. A command you remove there is removed on the server
   too. What you allowed on the server itself stays.
 - Each agent signs in there itself, for example with your Claude plan. Lunafold never sees, stores or copies that login.
-  An API key, if you choose one, stays in plain text in `~/.lunafold/machine.env`, and never passes through your hub.
+  An API key, if you choose one, stays in plain text on the server, and never passes through your hub.
 - The programs an agent runs there can read that login or key, and the `.env` values of the projects you approved for
   that server. So can a project's packages and its `.lunafold/setup.sh`, which run first, and the server's first user.
   So can anyone who can run Docker there: connect only a server you trust. Your claude.ai connectors stay off on it.

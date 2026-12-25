@@ -49,6 +49,8 @@ export class World {
   /** The leases that each device renews. */
   private readonly held = new Map<Peer, Reply[]>();
   private leases = (p: Peer): Reply[] => this.held.get(p) ?? [];
+  /** What each device last said of its agents: every report names them. */
+  private readonly has = new Map<Peer, Json[]>();
 
   private constructor(at: number) {
     this.clock = { t: at };
@@ -90,6 +92,7 @@ export class World {
     const peer = await connect("/v1/ws/device", { token });
     this.peers.push(peer);
     const hello = { type: "hello", role, instanceId: instanceId(), appVersion: "0.1.0", os: "linux", arch: "amd64", bootId, capabilities: ["power"], agents: [{ agent: "claude", auth: "subscription", version: "2.1.0" }], ...extra };
+    this.has.set(peer, hello.agents);
     const welcome = await peer.request(hello);
     expect(welcome.type).toBe("welcome");
     return { peer, welcome, deviceId: role === "machine" ? this.id : this.dep.laptop.device.deviceId };
@@ -103,8 +106,8 @@ export class World {
   }
 
   /** The owner's laptop, which has adopted the server unless `powers` says otherwise. */
-  async laptop(powers: Json[] = [this.adopts()], token = this.dep.laptop.token): Promise<Live> {
-    const l = await this.live(token, "laptop", boot("9"));
+  async laptop(powers: Json[] = [this.adopts()], token = this.dep.laptop.token, extra: Json = {}): Promise<Live> {
+    const l = await this.live(token, "laptop", boot("9"), extra);
     await this.says(l, { powers });
     return l;
   }
@@ -112,7 +115,9 @@ export class World {
   /** `device.status`; the router takes one in five seconds. */
   async says(d: Live, status: Json): Promise<void> {
     this.clock.t += DEFAULTS.deviceStatusMinIntervalMs;
-    d.peer.send({ type: "device.status", status: { sync: { state: "idle", namespaces: [], guards: [] }, agents: [], diskFreeBytes: 1e11, uptimeS: 1, warnings: [], ...status } });
+    const agents = status["agents"] ?? this.has.get(d.peer) ?? [];
+    this.has.set(d.peer, agents);
+    d.peer.send({ type: "device.status", status: { sync: { state: "idle", namespaces: [], guards: [] }, agents, diskFreeBytes: 1e11, uptimeS: 1, warnings: [], ...status } });
     await this.alive(d.peer);
   }
 
@@ -165,8 +170,8 @@ export class World {
   // -- sessions -------------------------------------------------------------------------------------
 
   /** The owner starts a session with a prompt on the server; the request id. */
-  async create(deviceId = this.id, prompt: string | null = "go"): Promise<string> {
-    const body = { idempotencyKey: key(++n), agent: "claude", spaceId: this.dep.space.spaceId, cwd: "", deviceId, prompt: prompt === null ? null : [{ type: "text", text: prompt }] };
+  async create(deviceId = this.id, prompt: string | null = "go", agent = "claude"): Promise<string> {
+    const body = { idempotencyKey: key(++n), agent, spaceId: this.dep.space.spaceId, cwd: "", deviceId, prompt: prompt === null ? null : [{ type: "text", text: prompt }] };
     return (await ok(this.post("/v1/sessions", body), 202)).requestId;
   }
   /** The device takes the `session.create`, and its reply runs, or `waits` for its project. */
@@ -175,15 +180,19 @@ export class World {
     d.peer.send({ type: "ack", replyTo: create.id });
     const sid = `0f500000-0000-4000-8000-${String(++n).padStart(12, "0")}`;
     const at = this.clock.t;
-    const session = { sessionId: sid, agent: "claude", spaceId: this.dep.space.spaceId, cwd: "", title: null, kind: "acp", stateSync: "full", stateBytes: null, updatedAt: at, createdAt: at, attached: null, requestId };
+    this.agents.set(sid, create.agent);
+    const session = { sessionId: sid, agent: create.agent, spaceId: this.dep.space.spaceId, cwd: "", title: null, kind: "acp", stateSync: "full", stateBytes: null, updatedAt: at, createdAt: at, attached: null, requestId };
     expect(await d.peer.request({ type: "session.register", session })).toMatchObject({ type: "ack" });
     const r = { sid, epoch: create.lease.epoch };
-    this.held.set(d.peer, [...this.leases(d.peer), r]);
+    this.holds(d, r);
     if (create.prompt !== null) await this[waits ? "waits" : "begins"](d, r, create.prompt.promptId);
     return r;
   }
+  /** From now on `d` renews this lease with each sign of life. */
+  holds = (d: Live, r: Reply): void => void this.held.set(d.peer, [...this.leases(d.peer), r]);
   reply = async (d: Live): Promise<Reply> => this.takes(d, await this.create(d.deviceId));
   private readonly turns = new Map<string, number>();
+  private readonly agents = new Map<string, string>();
   private turnOf = (sid: string): string => `${sid}:${this.turns.get(sid) ?? 0}`;
   async begins(d: Live, { sid, epoch }: Reply, promptId: string | null = null): Promise<void> {
     this.turns.set(sid, (this.turns.get(sid) ?? 0) + 1);
@@ -208,16 +217,16 @@ export class World {
   /** The device stores the conversation as it is now: with it goes the message of a reply that ended (modes.md §4, D-605). */
   private async stores(d: Live, sid: string): Promise<void> {
     const version = await withApp((app) => app.sessions.transcript(app.sessions.get(sid)!)?.version);
-    await storeConversation(d.peer, sid, `${++n}\n`, version);
+    await storeConversation(d.peer, sid, `${++n}\n`, version, this.agents.get(sid));
   }
   private async event(d: Live, sid: string, epoch: number, eventKey: string, type: string, data: Json): Promise<void> {
     const events = [{ eventKey, type, ts: this.clock.t, contentHash: await sha256Hex(JSON.stringify(data)), data }];
     expect(await d.peer.request({ type: "session.events", sessionId: sid, epoch, events })).toMatchObject({ type: "ack" });
   }
   /** The device says again what it has of a session; `behind`: also a part that the router lacks (stream.md §7.5). */
-  async registers(d: Live, sid: string, behind: boolean, stateSync = "full"): Promise<void> {
+  async registers(d: Live, sid: string, behind: boolean, stateSync = "full", more: Json = {}): Promise<void> {
     const at = this.clock.t;
-    const session = { sessionId: sid, agent: "claude", spaceId: this.dep.space.spaceId, cwd: "", title: null, kind: "acp", stateSync, stateBytes: null, updatedAt: at, createdAt: at, attached: null, ...(behind && { behind }) };
+    const session = { sessionId: sid, agent: "claude", spaceId: this.dep.space.spaceId, cwd: "", title: null, kind: "acp", stateSync, stateBytes: null, updatedAt: at, createdAt: at, attached: null, ...(behind && { behind }), ...more };
     expect(await d.peer.request({ type: "session.register", session })).toMatchObject({ type: "ack" });
   }
   /** The router had no room for that part, so the session goes nowhere (modes.md §4.1, D-811). */
@@ -225,18 +234,22 @@ export class World {
     await this.event(d, sid, epoch, `room:${++n}`, "session.error", { error: { code: "insufficient_storage", message: "the router is full", retryable: false, details: { limitName: "storageBudgetBytes" } } });
     await this.registers(d, sid, true);
   }
-  /** The server ends a session itself, as it does in the step `save`. `midTurn`: its reply was cut. */
-  async releases(d: Live, r: Reply, midTurn = false, reason = "shutdown"): Promise<void> {
+  /**
+   * The server ends a session itself, as it does in the step `save`. `midTurn`: its reply was cut. `stored`: it names the
+   * conversation as its flush left it.
+   */
+  async releases(d: Live, r: Reply, midTurn = false, reason = "shutdown", stored = false): Promise<void> {
     this.held.set(d.peer, this.leases(d.peer).filter((x) => x.sid !== r.sid));
     const continuation = { needed: midTurn, reason, turnState: midTurn ? "mid_turn" : "idle", turnId: midTurn ? this.turnOf(r.sid) : null, cutAt: this.clock.t, fromDeviceId: null };
-    const answer = await d.peer.request({ type: "lease.release", sessionId: r.sid, epoch: r.epoch, continuation, resumeFrom: { agentSeq: 0, spaceSeqs: {}, transcript: null } });
+    const transcript = stored ? await withApp((app) => app.sessions.transcript(app.sessions.get(r.sid)!)) : null;
+    const answer = await d.peer.request({ type: "lease.release", sessionId: r.sid, epoch: r.epoch, continuation, resumeFrom: { agentSeq: 0, spaceSeqs: {}, transcript } });
     expect(answer).toMatchObject({ type: "ack" });
   }
   /** The device takes the lease that the router gives it, and its agent is there again. */
   async granted(d: Live, sid: string): Promise<Json> {
     const m = await d.peer.wait((x) => x.type === "lease.granted" && x.lease.sessionId === sid, "lease.granted");
     d.peer.send({ type: "ack", replyTo: m.id });
-    this.held.set(d.peer, [...this.leases(d.peer), { sid, epoch: m.lease.epoch }]);
+    this.holds(d, { sid, epoch: m.lease.epoch });
     expect(await d.peer.request({ type: "session.state", sessionId: sid, epoch: m.lease.epoch, state: "idle" })).toMatchObject({ type: "ack" });
     return m;
   }

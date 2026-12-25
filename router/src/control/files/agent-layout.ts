@@ -1,4 +1,6 @@
 // Agent-namespace layout (state.md §13.2) and sync classes (§13.1).
+import { FIRST_AGENT } from "../settings.ts";
+
 export type SyncClass = "session" | "shared" | "config" | "conflicts";
 
 export interface AgentPathInfo {
@@ -28,10 +30,14 @@ const dir = (cls: SyncClass, sessionId: string | null = null): AgentPathInfo => 
 const file = (cls: SyncClass, sessionId: string | null = null): AgentPathInfo => ({ cls, fileOk: true, dirOk: false, sessionId });
 const any = (cls: SyncClass, sessionId: string | null = null): AgentPathInfo => ({ cls, fileOk: true, dirOk: true, sessionId });
 
-/** Classifies a logical path of `agt_claude`; null = outside the layout (`422 invalid_agent_path`). */
-export function classifyAgentPath(path: string): AgentPathInfo | null {
+/**
+ * Classifies a logical path of an agent's namespace; null = outside the layout (`422 invalid_agent_path`). Claude's has all
+ * of it. Any other agent's has its sessions' records and the copies of a conflict (agent-profiles.md §6).
+ */
+export function classifyAgentPath(ns: string, path: string): AgentPathInfo | null {
   const s = path.split("/");
   const n = s.length;
+  if (ns !== `agt_${FIRST_AGENT}` && !(s[0] === "conflicts" || (s[0] === "sessions" && (n < 3 || s[2] === "transcript.jsonl")))) return null;
   switch (s[0]) {
     case "sessions": {
       if (n === 1) return dir("session");

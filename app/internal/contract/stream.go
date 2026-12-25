@@ -129,6 +129,7 @@ const (
 	PausedInputTimeout         PausedReason = "input_timeout"
 	PausedBudgetExceeded       PausedReason = "budget_exceeded"
 	PausedTrustNeeded          PausedReason = "trust_needed"
+	PausedAgentNotAvailable    PausedReason = "agent_not_available"
 )
 
 // ErrorReason (stream.json ErrorReason, modes.md §3.2).
@@ -270,6 +271,9 @@ const (
 	// CapabilitySetupSync: a computer merges the setup of the others, and any device reads the lists of each computer
 	// (state.md §13.7, D-875).
 	CapabilitySetupSync Capability = "setup_sync"
+	// CapabilityAgents: the device runs the agents of Settings.Agents and says how each stands (agents.md §3.12); the
+	// router gives a session of an agent other than Claude to no other.
+	CapabilityAgents Capability = "agents"
 )
 
 // SetupState is hello.setup of a machine: running until the runner's start-up set-up (machine.md §1.5 step 2) has
@@ -439,6 +443,46 @@ type SessionSummary struct {
 	// ProjectID is the project of the folder the session was started in (state.md §17.4); empty from a
 	// router older than projects.
 	ProjectID string `json:"projectId,omitempty"`
+	// ConversationID is the first session of the conversation, once its agent was changed (handoff.md §13); empty: the
+	// session is a conversation of its own. Continues and ContinuedBy are the sessions before and after it: one with
+	// ContinuedBy is not the current one and gets no lease.
+	ConversationID string `json:"conversationId,omitempty"`
+	Continues      string `json:"continues,omitempty"`
+	ContinuedBy    string `json:"continuedBy,omitempty"`
+	// AgentChange is a change of the agent that waits or runs, or the last one that failed.
+	AgentChange *AgentChange `json:"agentChange,omitempty"`
+}
+
+// AgentChange is a change of a session's agent (handoff.md §13).
+type AgentChange struct {
+	Agent string `json:"agent"`
+	State string `json:"state"` // "waiting", "starting" or "failed"
+	At    int64  `json:"at"`
+	// Project, only with "starting": the new agent gets the message once the project is ready there (environment.md §10.1).
+	Project bool `json:"project,omitempty"`
+	// Error goes only with "failed": the session goes on as before.
+	Error *ErrorBody `json:"error,omitempty"`
+}
+
+// HandoverStint is one session of a conversation, for the agent that goes on with it.
+type HandoverStint struct {
+	Agent     string `json:"agent"`
+	SessionID string `json:"sessionId"`
+	// Transcript is as in ResumeFrom; nil when nothing was said.
+	Transcript *TranscriptRef `json:"transcript"`
+}
+
+// HandoverFrom is the session whose conversation a new one goes on with.
+type HandoverFrom struct {
+	HandoverStint
+	// SpaceSeqs are as in ResumeFrom: the files that the last agent left. nil: an older router names none.
+	SpaceSeqs map[string]int64 `json:"spaceSeqs,omitempty"`
+	// Cut: its last reply was cut. nil: it was not.
+	Cut *bool `json:"cut,omitempty"`
+	// PendingPaths are files of the cut reply whose latest changes this device may not have (the first PendingPathsMax).
+	PendingPaths []string `json:"pendingPaths,omitempty"`
+	// Earlier are the sessions of the same conversation before it, the first one first.
+	Earlier []HandoverStint `json:"earlier,omitempty"`
 }
 
 // Switchable reports canSwitchToLaptop (absent: false).
@@ -527,6 +571,8 @@ type SessionRegistration struct {
 	// Behind: this device has a part of the session that the router lacks, the end of its conversation or files of its
 	// project (state.md §2.5). The router asks it for that before another device gets the session (modes.md §4).
 	Behind bool `json:"behind,omitempty"`
+	// FilesOnly, only beside Behind: that part is files of the project alone, and the router has the whole conversation.
+	FilesOnly bool `json:"filesOnly,omitempty"`
 	// RequestID links a web-created session to its session.create.
 	RequestID Optional[string] `json:"requestId,omitzero"`
 	// StartCwd is the folder the session was started in, when Cwd is in a folder below it ("" is the space's root); it

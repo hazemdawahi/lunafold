@@ -15,6 +15,9 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 )
 
+// agent is the one whose terminal this is.
+const agent = "claude"
+
 // Daemon is the part of the control-socket client the wrapper uses (*control.Client).
 type Daemon interface {
 	RegisterWrapper(ctx context.Context, h contract.WrapperHello) (string, error)
@@ -243,7 +246,7 @@ func (c exitCode) Error() string { return "exit " + strconv.Itoa(int(c)) }
 func Run(ctx context.Context, o Options) int {
 	o.defaults()
 	sid := ResumeID(o.Args)
-	hello := contract.WrapperHello{PID: int64(o.PID), Cwd: o.Cwd, Argv: append([]string{"claude"}, o.Args...)}
+	hello := contract.WrapperHello{PID: int64(o.PID), Cwd: o.Cwd, Argv: append([]string{agent}, o.Args...)}
 	if sid != "" {
 		hello.SessionID = &sid
 	}
@@ -278,6 +281,10 @@ func resolveHolder(ctx context.Context, o *Options, hello contract.WrapperHello,
 		say(o.Err, "Lunafold: could not check where this session runs ("+describe(err)+"); starting claude anyway.")
 		hello.SessionID = nil
 		return o.Daemon.RegisterWrapper(ctx, hello)
+	}
+	if guard := contract.HeldByAgent(err, agent); guard != "" {
+		say(o.Err, guard)
+		return "", exitCode(1)
 	}
 	if holderOf(err) == o.DeviceID && o.DeviceID != "" {
 		say(o.Err, `Lunafold: this session is busy in Lunafold on this laptop. Wait until its reply ends, then run "lunafold claude --resume `+sid+`" again.`)

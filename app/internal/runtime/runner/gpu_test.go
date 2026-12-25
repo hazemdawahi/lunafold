@@ -1,12 +1,14 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -357,7 +359,7 @@ func TestTheAgentsAreToldAboutTheCard(t *testing.T) {
 		return g.note()
 	}
 	writeTestFile(t, filepath.Join(g.root, "etc", "agent", "MACHINE.md"), cardIs+"one that is gone.\n")
-	if got := begin(""); got != "" {
+	if got := begin(""); got != "" || g.told() != "" {
 		t.Errorf("without a card it says %q", got)
 	}
 	if got := begin(gpuFile()); got != "" {
@@ -394,10 +396,10 @@ func TestTheAgentsAreToldAboutTheCard(t *testing.T) {
 	const image = "# This machine is a server\n\n- You have no admin rights.\n"
 	writeTestFile(t, g.notes, image)
 	for range 2 {
-		if got := begin(""); got != image {
+		if got := begin(""); got != image || g.told() != strings.TrimSpace(image) {
 			t.Errorf("without a card the image's words are %q", got)
 		}
-		if got := begin(gpuFile()); got != image+"\n"+one {
+		if got := begin(gpuFile()); got != image+"\n"+one || g.told() != strings.TrimSpace(image+"\n"+one) {
 			t.Errorf("with a card the image's words are %q", got)
 		}
 		if got := begin(gpuFile("state=unavailable", "reason=start_failed")); got != image {
@@ -516,6 +518,32 @@ func TestARunnerWhoseCardHangs(t *testing.T) {
 	if g.health(t).Quiet {
 		t.Error("a runner that stops says that it is quiet")
 	}
+}
+
+// The unit makes the container again when the server is quiet: an agent's install would be cut in that (D-984).
+func TestAServerThatInstallsAnAgentIsNotQuiet(t *testing.T) {
+	g := newCardServer(t, `echo "NVIDIA L4, 23034"`+"\n")
+	cpu := map[string]string{"amd64": "x64"}[runtime.GOARCH]
+	for name, does := range map[string]string{
+		"node": "echo v24.15.0 " + runtime.GOOS + " " + cmp.Or(cpu, runtime.GOARCH), // the image has one that is new enough
+		"npm":  `cd "${0%/*}"; : > asked; while [ ! -e over ]; do sleep 0.05; done; exit 1`,
+	} {
+		writeTestFile(t, filepath.Join(g.root, name), "#!/bin/sh\n"+does+"\n")
+		if err := os.Chmod(filepath.Join(g.root, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", g.root+string(filepath.ListSeparator)+os.Getenv("PATH"))
+	g.router.SetWelcome(func(w *contract.DeviceWelcomeMsg) { w.Settings.Agents = []string{"cline"} })
+	g.run(t)
+	inTime(t, "npm to be asked", func() bool { _, err := os.Stat(filepath.Join(g.root, "asked")); return err == nil })
+	at := g.health(t).TS
+	inTime(t, "the next health file", func() bool { h := g.health(t); return h.TS > at && h.State == StateReady })
+	if g.health(t).Quiet {
+		t.Error("a server that installs an agent says that it is quiet")
+	}
+	writeTestFile(t, filepath.Join(g.root, "over"), "")
+	inTime(t, "quiet, until the next try", func() bool { return g.health(t).Quiet })
 }
 
 func TestAComputerHasNoCardToSetUp(t *testing.T) {

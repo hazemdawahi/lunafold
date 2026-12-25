@@ -17,7 +17,8 @@ var ErrNotYet = errors.New("the project is not ready yet")
 
 // ReadyRequest names the project, that of the session's folder Cwd in the space, and the session that waits for it. Trusted
 // looks at the folder once more: files can come in the wait, and nothing of the project's own runs without a yes to them. Old
-// are paths of the space whose latest changes the holder of the cut reply could not send (continuation.pendingPaths).
+// are paths of the space whose latest changes the holder of the cut reply could not send (pendingPaths of Continuation and of
+// HandoverFrom).
 type ReadyRequest struct {
 	SpaceID, Cwd, SessionID string
 	Trusted                 func(context.Context) bool
@@ -161,20 +162,29 @@ func (e *Engine) saidReady(sid string, st ReadyStep) bool {
 // gets it, so a lease that ends in the wait takes nothing along (D-789). The answer is t's agent. An error: that one does
 // not get the message here.
 func (s *session) awaitReady(t *turn, ap *agentProc, content, blocks []contract.PromptContentBlock, written func(error)) (*agentProc, error) {
+	var old []string
 	s.mu.Lock()
 	t.waits, t.blocks = true, blocks
+	if s.handing != nil {
+		old = s.handing.Old
+	}
 	s.mu.Unlock()
-	over := s.ready(s.ctx, t.id, nil, func() bool { return t.cut.Load() || t.cancelled.Load() }, func() bool {
+	began := s.e.now()
+	begins := func() bool {
 		if !s.tellWait(t, content) {
 			return false
 		}
 		written(nil) // now, for the router sends a message again that waits long for its ack
 		return true
-	})
+	}
+	if t.message == nil { // the agent is only told to go on (goOn): no message waits, as with a cut reply
+		begins = nil
+	}
+	over := s.ready(s.ctx, t.id, old, func() bool { return t.cut.Load() || t.cancelled.Load() }, begins)
 	if t.cut.Load() || s.ctx.Err() != nil {
 		return nil, errLeaving
 	}
-	if t.since != 0 {
+	if t.since != 0 || begins == nil && s.e.now().Sub(began) >= contract.ProjectReadyShowMs*time.Millisecond {
 		go s.noteTrust(s.ctx) // files can have come in the wait, and nobody was asked about them
 	}
 	if over {
@@ -229,16 +239,15 @@ func (s *session) cancelFiled(t *turn, ap *agentProc, message []contract.PromptC
 	select {
 	case <-t.done:
 	default:
-		_ = ap.acp.Cancel(s.id)
+		s.tellStop(t, ap)
 	}
 }
 
 // filed waits until the agent's file has the message, at most acpCancelWaitMs.
 func (s *session) filed(ctx context.Context, message []contract.PromptContentBlock) {
-	text := promptText(message)
 	for end := s.e.now().Add(s.e.d.Timing.AcpCancelWait); s.e.now().Before(end); {
-		users, _, _ := s.e.transcriptUsers(ctx, s.id)
-		if n := len(users); n > 0 && users[n-1].text == text || s.e.sleep(ctx, contract.ProjectReadyPollMs*time.Millisecond) != nil {
+		users, _, _ := transcriptUsers(ctx, s.ag.Adapter, s.id)
+		if n := len(users); n > 0 && s.e.isMessage(s.ag, users[n-1], message) || s.e.sleep(ctx, contract.ProjectReadyPollMs*time.Millisecond) != nil {
 			return
 		}
 	}
@@ -247,17 +256,18 @@ func (s *session) filed(ctx context.Context, message []contract.PromptContentBlo
 // leaveWords gives a new session's first message to its agent when the session leaves before that one had it, so that the
 // session has a file (opens), and cancels it there: the file ends with the agent's note that its reply was stopped, and no
 // agent goes on with the message by itself. The router has it too, and its queue alone says what becomes of it. The next holder
-// finds it in the file (alreadyRan).
+// finds it in the file (alreadyRan). A session that goes on with another agent's conversation leaves nothing: its change ends
+// with the lease, and the session before it has the message again (handoff.md §13).
 func (s *session) leaveWords(t *turn, ap *agentProc) {
 	s.mu.Lock()
-	blocks := t.blocks
+	blocks, handing := t.blocks, s.handing
 	s.mu.Unlock()
-	if !t.opens || blocks == nil {
+	if !t.opens || blocks == nil || handing != nil {
 		return
 	}
 	ctx, cancel := s.e.withTimeout(context.WithoutCancel(s.ctx), s.e.d.Timing.AcpCancelWait)
 	defer cancel()
-	if users, _, _ := s.e.transcriptUsers(ctx, s.id); len(users) > 0 {
+	if users, _, _ := transcriptUsers(ctx, s.ag.Adapter, s.id); len(users) > 0 {
 		return // it had it
 	}
 	s.tellPrompt(t, blocks)

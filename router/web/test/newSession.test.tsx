@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { flushSync } from "react-dom";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { DeploymentStatus, SessionRequest, SessionSummary } from "../src/contract.ts";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { D, type DeploymentStatus, type SessionRequest, type SessionSummary } from "../src/contract.ts";
 import { setFetch } from "../src/api/http.ts";
+import { modeLabel } from "../src/state/agentMode.ts";
 import { app, signedOut, type NewSessionAt } from "../src/state/app.ts";
 import { Attachments } from "../src/state/attach.ts";
 import { firstWordsOf, noteFirstWords } from "../src/state/firstWords.ts";
@@ -259,10 +260,10 @@ describe("the folders", () => {
 describe("a start that waits", () => {
   const machines = (): Machine[] => machinesOf(app.get().status);
   const request = (patch: Partial<SessionRequest> = {}) => ({ requestId: "req_1", state: "pending", pausedReason: null, sessionId: null, error: null, updatedAt: 1, ...patch }) as unknown as SessionRequest;
-  const show = (now: Exclude<Starting, { step: "form" }>, on = "build-box") => {
+  const show = (now: Exclude<Starting, { step: "form" }>, on = "build-box", agent = "claude") => {
     const m = machines().find((x) => x.name === on) ?? null;
     const nothing = async () => undefined;
-    render(<StartingView now={now} place={{ spaceId: NS, cwd: "shop" }} text="Fix it" along={[]} mode="default" start={{ agent: "claude", model: null, machine: m }} from={null} onLeave={() => undefined} onCancel={nothing} onStartOn={nothing} onTrust={nothing} onRead={nothing} />, root);
+    render(<StartingView now={now} place={{ spaceId: NS, cwd: "shop" }} text="Fix it" along={[]} mode="default" modeName={modeLabel("default")} start={{ agent, model: null, machine: m }} from={null} onLeave={() => undefined} onCancel={nothing} onStartOn={nothing} onTrust={nothing} onRead={nothing} />, root);
     return [words(one('[data-slot="start-wait"]')), all("button").map((b) => b.getAttribute("aria-label") ?? words(b)).filter((b) => b !== "Close" && b !== "")];
   };
 
@@ -270,10 +271,23 @@ describe("a start that waits", () => {
     know({}, at("a", "shop", 5));
     expect(show({ step: "waiting", request: null, problem: null })).toEqual(["Starting on build-box…", ["Cancel"]]);
     expect(words(one('[data-slot="start-message"]'))).toBe("Fix it");
-    expect(show({ step: "waiting", request: request({ state: "starting" as never }), problem: null })).toEqual(["Starting on build-box…", []]);
+    expect(show({ step: "waiting", request: request({ state: "starting" as never }), problem: null })).toEqual(["Starting on build-box…", ["Cancel"]]);
     expect(show({ step: "created", sessionId: "a" })).toEqual(["Starting on build-box…", []]);
     know({ machine: power({ state: "stopped" }) }, at("a", "shop", 5));
     expect(show({ step: "waiting", request: request(), problem: null })[0]).toBe("Starting build-box…");
+  });
+
+  it("says after a while that the agent has not started yet, and stays there to be taken back", async () => {
+    know({}, at("a", "shop", 5));
+    vi.useFakeTimers();
+    try {
+      const starting = { step: "waiting", request: request({ state: "starting" as never }), problem: null } as const;
+      expect(show(starting, "build-box", "goose")[0]).toBe("Starting on build-box…");
+      await vi.advanceTimersByTimeAsync(D.agentSlowMs + 100);
+      expect(show(starting, "build-box", "goose")).toEqual(["Goose has not started yet.", ["Cancel"]]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says why it is held up, in the words of a session, with the machines that could take it", () => {

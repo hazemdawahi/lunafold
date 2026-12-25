@@ -8,11 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sync/atomic"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/projectenv"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/hosthelper"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/hoststop"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
@@ -33,7 +35,7 @@ func (r *runner) newPowerStop(n *node.Node) *powerStop {
 	if n.Meter == nil {
 		return nil
 	}
-	p := &powerStop{folders: &synced{n: n, spaces: r.spaces}, tell: make(chan contract.OffState, 16)}
+	p := &powerStop{folders: &synced{n: n, spaces: r.spaces, agents: n.Engine.Agents}, tell: make(chan contract.OffState, 16)}
 	p.Stopper = hoststop.New(hoststop.Options{Folders: p.folders, Meter: n.Meter, ControlDir: r.controlDir(), Offset: n.Offset,
 		Tell: p.queue,
 		Drain: func(ctx context.Context) {
@@ -143,7 +145,7 @@ func (r *runner) watchPower(ctx context.Context) {
 // left are the programs that an agent left running. The databases that Lunafold started for a project are none of them: they
 // end with the runner, and the next session finds them again (environment.md §7).
 func (r *runner) left(n *node.Node) []contract.PowerProgram {
-	return hoststop.Programs(n.Engine.Replies(), projectenv.Databases(r.data))
+	return hoststop.Programs(n.Engine.Replies(), n.Engine.Told(), projectenv.Databases(r.data))
 }
 
 // programs looks at what an agent left running. device.status says it from here on, so that no report is older than the
@@ -193,17 +195,16 @@ func (r *runner) saveRest(budget time.Duration) {
 	r.log.Info("saved for the end of the runner", "word", string(word), "files", left.Files)
 }
 
-// synced are the folders that a stop saves: every synced one, and the agent's conversations and settings.
+// synced are the folders that a stop saves: every synced one, and each agent's conversations, with the settings of the one
+// whose settings sync.
 type synced struct {
-	n        *node.Node
-	spaces   func() []contract.LocalSpace
-	agentOff atomic.Bool // the last Flush of the agent state failed
+	n      *node.Node
+	spaces func() []contract.LocalSpace
+	agents func() []engine.Agent
+
+	mu  sync.Mutex
+	off map[string]bool // the agents' namespaces whose last Flush did not save everything
 }
-
-// agentFolder names the agent state where a person reads what is left.
-const agentFolder = "conversations and settings"
-
-func (s *synced) agentNS() string { return contract.AgentNamespace(s.n.Adapter.Kind()) }
 
 func (s *synced) List() []hoststop.Folder {
 	var out []hoststop.Folder
@@ -214,7 +215,14 @@ func (s *synced) List() []hoststop.Folder {
 			out = append(out, hoststop.Folder{Name: sp.Name, NS: sp.SpaceID})
 		}
 	}
-	return append(out, hoststop.Folder{Name: agentFolder, NS: s.agentNS()})
+	for i, a := range s.agents() {
+		what := "conversations and settings of "
+		if i > 0 { // the first agent is that of the node; the settings of the others stay on each machine (agents.md §3.12)
+			what = "conversations of "
+		}
+		out = append(out, hoststop.Folder{Name: what + contract.AgentName(a.Kind()), NS: contract.AgentNamespace(a.Kind())})
+	}
+	return out
 }
 
 // hasFiles reports whether something is in dir, or that nobody can tell.
@@ -229,23 +237,42 @@ func hasFiles(dir string) bool {
 }
 
 func (s *synced) Flush(ctx context.Context, ns string) error {
-	if ns != s.agentNS() {
+	kind, ofAgent := strings.CutPrefix(ns, contract.IDPrefixAgentNamespace)
+	if !ofAgent {
 		_, err := s.n.Syncer.Flush(ctx, ns)
 		return err
 	}
-	all, ok := s.n.Agent.(interface{ FlushAll(context.Context) error })
+	agents := s.agents()
+	i := slices.IndexFunc(agents, func(a engine.Agent) bool { return a.Kind() == kind })
+	if i < 0 { // the owner removed it just now: its sessions went back with all they had
+		s.saved(ns, true)
+		return nil
+	}
+	all, ok := agents[i].State.(interface{ FlushAll(context.Context) error })
 	if !ok {
-		s.agentOff.Store(true)
+		s.saved(ns, false)
 		return contract.NewError(contract.CodeNotSupported, "the agent state cannot be saved as a whole")
 	}
 	err := all.FlushAll(ctx)
-	s.agentOff.Store(err != nil)
+	s.saved(ns, err == nil)
 	return err
 }
 
+// saved notes whether the router has the whole state of an agent.
+func (s *synced) saved(ns string, whole bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.off == nil {
+		s.off = map[string]bool{}
+	}
+	s.off[ns] = !whole
+}
+
 func (s *synced) Pending(ns string) ([]hoststop.File, bool) {
-	if ns == s.agentNS() {
-		return nil, !s.agentOff.Load() // it names no files
+	if strings.HasPrefix(ns, contract.IDPrefixAgentNamespace) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return nil, !s.off[ns] // it names no files
 	}
 	return s.n.Syncer.Unsent(ns)
 }

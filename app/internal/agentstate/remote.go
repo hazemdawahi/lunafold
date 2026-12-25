@@ -98,6 +98,14 @@ func (s *Sync) appliedSeq() int64 {
 func (s *Sync) pull(ctx context.Context, toHead bool) error {
 	s.noteID()
 	id := s.lastWelcome().DeviceID
+	if s.onNews() && !toHead && !s.indexed && s.st.Applied == 0 && s.st.LastSeq == 0 {
+		s.mu.Lock()
+		none := s.head == 0
+		s.mu.Unlock()
+		if none {
+			return nil // nobody ever stored anything of this agent, as far as the router said: there is nothing to ask for
+		}
+	}
 	if !s.indexed || s.anothers(id, s.remote) { // the welcome can come after the index
 		if err := s.readIndex(ctx, id); err != nil {
 			return err

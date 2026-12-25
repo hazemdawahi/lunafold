@@ -1,4 +1,4 @@
-import type { AcpContentBlock } from "../contract.ts";
+import type { AcpContentBlock, AgentKind } from "../contract.ts";
 import { sameBlock, type BlockOf, type ViewBlock } from "./chatView.ts";
 import { turnEndWords } from "./chatWords.ts";
 import type { Outgoing } from "./outbox.ts";
@@ -24,7 +24,14 @@ export interface Leaving {
   o: Outgoing;
 }
 
-export type Shown = Exclude<ViewBlock, ToolBlock> | Steps | Leaving;
+/** From here on it is another agent (state/earlier.ts). */
+export interface GoesOn {
+  kind: "goes_on";
+  key: string;
+  agent: AgentKind;
+}
+
+export type Shown = Exclude<ViewBlock, ToolBlock> | Steps | Leaving | GoesOn;
 
 export interface Passage {
   key: string;
@@ -88,7 +95,7 @@ function stoppedNotes(blocks: readonly ViewBlock[]): Set<ViewBlock> {
 const sameItem = (a: Shown, b: Shown): boolean => {
   if (a === b) return true;
   if (a.kind === "steps") return b.kind === "steps" && a.key === b.key && a.tools.length === b.tools.length && a.tools.every((t, i) => t === b.tools[i]);
-  return a.kind !== "leaving" && b.kind !== "leaving" && b.kind !== "steps" && sameBlock(a, b);
+  return a.kind !== "leaving" && a.kind !== "goes_on" && b.kind !== "leaving" && b.kind !== "goes_on" && b.kind !== "steps" && sameBlock(a, b);
 };
 
 const leaving = new WeakMap<Outgoing, Passage>();
@@ -189,3 +196,18 @@ export function passagesOf(blocks: readonly ViewBlock[], before: readonly Passag
   });
   return changed ? kept : (before as Passage[]);
 }
+
+/** The notice that a machine writes in place of the text the new agent got (contracts/agent-profiles.md §7). */
+const HANDED_OVER = "Conversation handed over as text";
+/** How the message begins that tells the new agent to go on when the owner wrote none (app/internal/handover). */
+const GO_ON = "Lunafold changed the agent of this conversation";
+
+/** The line "Goose goes on from here." says both already. */
+export function withoutHandover(blocks: ViewBlock[]): ViewBlock[] {
+  const told = (b: ViewBlock) =>
+    b.kind === "notice" ? b.title === HANDED_OVER : b.kind === "user" && b.source === "continuation" && b.blocks.some((c) => c.type === "text" && c.text.startsWith(GO_ON));
+  return blocks.some(told) ? blocks.filter((b) => !told(b)) : blocks;
+}
+
+/** What stands between two sessions of a conversation: "Goose goes on from here." */
+export const goesOn = (sessionId: string, agent: AgentKind): Passage => ({ key: `${sessionId}:goes-on`, whole: true, items: [{ kind: "goes_on", key: `${sessionId}:goes-on`, agent }] });

@@ -3,8 +3,10 @@ import {
   DEFAULT_SESSION_MODE,
   DEFAULTS,
   EPHEMERAL_SESSION_UPDATES,
+  HANDOVER_START,
   TERMINAL_LIVE_UPDATES,
   type CanonicalEvent,
+  type CanonicalEventInput,
   type Continuation,
   type ErrorBody,
   type Lease,
@@ -15,8 +17,10 @@ import { FilesError, validatePath } from "../../../../contracts/ts/src/files-ser
 import { isRecord } from "../../lib/json.ts";
 import type { StoredDevice } from "../devices.ts";
 import type { OutMsg } from "../hub.ts";
-import { asksFirst, needsYes } from "../owner-yes.ts";
+import { ownerAnswers } from "../agents.ts";
+import { needsYes } from "../owner-yes.ts";
 import { parseFolderTrust } from "../trust.ts";
+import { changeDone, clockOfChange, currentOf, endChange, failChange, newOneRuns, saysNothing } from "./conversation.ts";
 import { parseEventInput } from "./events.ts";
 import { leaseView, newSessionRec, reportMode, type SessionRec } from "./model.ts";
 import type { Sessions } from "./sessions.ts";
@@ -151,13 +155,16 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
   let s = ss.get(sessionId);
   const created = s === null;
   const req = typeof requestId === "string" ? ss.get(requestId) : null;
+  // The answer to a session.create names its session for the first time. The device can have named it as one of its own a
+  // moment before, when it told of all its sessions after a lost connection: it is the request's from now on (D-986).
+  const answers = req?.request?.sessionId === null && (s === null || (s.epoch === 0 && s.registeredByDeviceId === d.deviceId));
   // D-344, D-345: what a created session started with, and on a laptop what is in a folder that the agent itself trusts
   // there, becomes the record of the folder. Any other list is one that nobody trusted, so it is not recorded (D-349).
   const started = req?.request != null && req.lease?.holderDeviceId === d.deviceId && req.spaceId === spaceId && req.cwd === cwd;
   const recorded =
     trust !== null &&
     (started || (d.kind === "laptop" && trust.agentTrusted)) &&
-    ss.trust.record(spaceId, cwd, agent, d.kind, trust.items, trust.agentTrusted ? "claude" : "start", at);
+    ss.trust.record(spaceId, cwd, agent, d.kind, trust.items, trust.agentTrusted ? "agent" : "start", at);
   if (req?.request != null && req.lease?.holderDeviceId === d.deviceId) {
     // The answer names a new session. One that ran before, or that another device registered, keeps its own mode and
     // lease: a request must not hand its mode, or its holder, to a session of another device (D-374).
@@ -176,7 +183,7 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
     s.agentModeId = req.request.agentModeId ?? DEFAULT_SESSION_MODE; // the mode session.create named (D-341)
     s.pickedModeId = needsYes(s.agentModeId) ? s.agentModeId : null; // picked in New session (D-374)
     s.pickedOn = d.kind;
-    s.laptopModeId = req.request.laptopOk === true && !asksFirst(s.agentModeId) ? s.agentModeId : null; // D-378
+    s.laptopModeId = req.request.laptopOk === true && !ownerAnswers(d, agent, s.agentModeId) ? s.agentModeId : null; // D-378
     ss.yesAnswer(s.agentModeId, d.deviceId, false);
     s.createdFrom = req.sessionId;
     const prompt = req.request.prompt;
@@ -185,7 +192,7 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
       s.queue.unshift({ ...prompt, state: "delivering", deliveredEpoch: s.epoch, deliveredAt: at });
       s.wordless = true;
     }
-    req.request.state = "created";
+    if (req.changeOver !== true) req.request.state = "created";
     req.request.sessionId = sessionId;
     req.request.updatedAt = at;
     req.lease = null;
@@ -196,10 +203,30 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
   }
   // It was used when the device says, also when that was long before the hub heard of it (D-877).
   s ??= newSessionRec(sessionId, at, { registeredByDeviceId: d.deviceId, createdAt: createdAt ?? null, lastActivityAt: Math.min(updatedAt, at) });
+  if (answers && req?.request != null) {
+    // The new session of a change of the agent (handoff.md §13). One that was given up meanwhile comes too late, and stays hidden.
+    if (req.changeOf !== undefined) {
+      s.changeOf = req.changeOf;
+      s.wordless = true;
+      // It is only told to go on, which waits for its project too, and nobody hears of that before its reply starts.
+      if (req.request.prompt === null) clockOfChange(ss, s, "project", at);
+    }
+    if (req.changeOver === true) {
+      s.changeOver = true;
+      s.createdFrom = req.sessionId;
+      req.request.sessionId = sessionId;
+      ss.touch(req, at);
+      if (s.lease !== null) {
+        s.lease.revoke = null; // the device knows it by this id now
+        ss.revoke(s, "stop", "now", at);
+      }
+    }
+  }
   if (ss.takesOver(d, s)) s.registeredByDeviceId = d.deviceId;
   if (created) ss.put(s, d); // it runs where it started (modes.md §1)
   const newFolder = ss.projects.rehome(s, created, spaceId, cwd, startCwd, at);
   s.agent = agent;
+  ss.host.files.ensureAgentNamespace(agent, at); // its first session made one
   s.spaceId = spaceId;
   s.cwd = cwd;
   s.agentTitle = title === null ? null : (title as string).slice(0, 200);
@@ -209,7 +236,11 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
   // materialized copy as metadata must not undo the laptop's upload, or the session waits for that laptop (modes.md §4).
   if (STATE_SYNC_RANK[stateSync] > STATE_SYNC_RANK[s.stateSync]) s.stateSync = stateSync;
   s.stateBytes = stateBytes as number | null;
-  if ((s.lastHolderDeviceId ?? s.registeredByDeviceId) === d.deviceId) s.behind = r["behind"] === true ? d.deviceId : null;
+  if ((s.lastHolderDeviceId ?? s.registeredByDeviceId) === d.deviceId) {
+    s.behind = r["behind"] === true ? d.deviceId : null;
+    s.filesOnly = r["filesOnly"] === true;
+    delete s.unheard;
+  }
   if (stateSync !== "metadata" && s.behind == null) {
     // The device uploaded the state (modes.md §3.2: clears state_unavailable). One that says so with nothing stored is not
     // asked again and again: the question it has stays open until its time is over (modes.md §4).
@@ -274,10 +305,18 @@ export function onState(ss: Sessions, c: Conn, m: Record<string, unknown>, at: n
     if ("title" in snap) s.agentTitle = typeof snap["title"] === "string" ? snap["title"].slice(0, 200) : null;
   }
   ss.touch(s, at);
+  if (s.changeOf !== undefined && state === "idle" && saysNothing(ss, s)) changeDone(ss, s, at);
   ss.evaluate(s, at);
 }
 
 // -- session.events / session.ephemeral -----------------------------------------------------------
+
+/** A device from before D-739 takes the text between two agents, in the new one's transcript, for the owner's words. */
+function handedOver(s: SessionRec, c: Conn, e: CanonicalEventInput): boolean {
+  if (s.continues === undefined || c.device.capabilities.includes("agents") || e.type !== "acp.update") return false;
+  const { sessionUpdate, content } = e.data.update as { sessionUpdate?: unknown; content?: { text?: unknown } };
+  return sessionUpdate === "user_message_chunk" && String(content?.text).startsWith(HANDOVER_START);
+}
 
 export function onEvents(ss: Sessions, c: Conn, m: Record<string, unknown>, at: number): { seqs: number[]; lastSeq: number } {
   const id = sid(m);
@@ -298,6 +337,10 @@ export function onEvents(ss: Sessions, c: Conn, m: Record<string, unknown>, at: 
   const seqs: number[] = [];
   const fresh: CanonicalEvent[] = [];
   for (const input of inputs) {
+    if (handedOver(s, c, input)) {
+      seqs.push(s.lastSeq); // nobody is shown it
+      continue;
+    }
     const r = ss.events.insert(s, input, c.device.deviceId, epoch, at);
     seqs.push(r.seq);
     if (r.event !== null) {
@@ -367,6 +410,12 @@ export function onLeaseRequest(ss: Sessions, c: Conn, m: Record<string, unknown>
   const d = c.device;
   const tui = reason === "tui_prompt" || reason === "tui_started";
   if (tui && d.kind !== "laptop") throw new FilesError("forbidden", "only a laptop's terminal asks for a session", { required: ["laptop"] });
+  if (s.continuedBy !== undefined || s.changing || s.changeOver === true || newOneRuns(ss, s, at)) {
+    // Another agent has the conversation, or is about to (handoff.md §13): the terminal says which.
+    const now = currentOf(ss, s);
+    const holds = now.lease?.holderDeviceId ?? ss.place(now)?.deviceId ?? d.deviceId;
+    throw new FilesError("lease_held", "another agent goes on with this conversation", { holderDeviceId: holds, holderKind: holderKind(holds), agent: s.agentChange?.agent ?? now.agent, sessionId: now.sessionId });
+  }
   const l = s.lease;
   // Its holder, or the device whose process may still run it (modes.md §5.6).
   const holder = l !== null && l.holderDeviceId !== d.deviceId ? l.holderDeviceId : ss.waitsFor(s, d.deviceId, c.instanceId, at);
@@ -470,10 +519,12 @@ export function onRelease(ss: Sessions, c: Conn, m: Record<string, unknown>, at:
   if (!nothingLeft && !stopped && ((s.holderReported && needed && !putBack) || ss.holdsMessage(s))) {
     ss.cutReply(s, turnId, needed ? how : { reason: how.reason, turnState: "mid_turn", cutAt: at, fromDeviceId: c.device.deviceId }, at);
   } else if (ss.unsaved(s).length > 0) ss.cutReply(s, null, { reason: how.reason, turnState: "unknown", cutAt: at, fromDeviceId: c.device.deviceId }, at);
-  if (s.holderReported) ss.missingFiles(s, how);
+  if (s.holderReported) ss.missingFiles(s, how, c.device.deviceId);
   s.turnPrompts = {};
   if (s.holderReported) {
     s.resumeFrom = resumeFrom;
+    if (resumeFrom.transcript == null) s.unheard = true;
+    else delete s.unheard;
     if (continuation.reason === "input_timeout") s.stickyPause = "input_timeout";
   } else {
     s.resumeFrom = maxResume(s.resumeFrom ?? ss.heads(s), ss.heads(s));
@@ -507,6 +558,7 @@ export function onCreateFailed(ss: Sessions, c: Conn, m: Record<string, unknown>
   if (s?.request == null || s.lease?.holderDeviceId !== c.device.deviceId) return;
   if (s.lease.grantMsgId !== null) ss.dropOutbox(c.device.deviceId, s.lease.grantMsgId);
   s.lease = null;
+  if (s.changeOver === true) return ss.touch(s, at); // nobody waits for it any more
   const ft = e["code"] === "trust_required" ? parseFolderTrust(e["details"]) : null;
   if (ft !== null && ft.items.length > 0) {
     // D-344: the folder's own files can run commands nobody trusted, so the request waits for the owner's tap.
@@ -630,6 +682,7 @@ export function onRefused(ss: Sessions, c: Conn, sent: OutMsg, error: { code?: u
     const s = ss.get(String(sent["sessionId"]));
     if (s === null) return;
     if (s.behind === c.device.deviceId && error.code !== "session_not_found") {
+      if (s.changing) return s.changing.to === undefined ? failChange(ss, s, "state_unavailable", at) : undefined;
       s.stickyPause = "state_unavailable"; // a part of it is only there: an owner retry asks again
       ss.touch(s, at);
       return;
@@ -758,6 +811,10 @@ export function onDeviceRevoked(ss: Sessions, d: StoredDevice, at: number): void
 /** A recovery that takes the deployment back (auth.md §6): no lease outlives it, and nothing that waits runs after it. */
 export function endOrders(ss: Sessions, at: number): void {
   for (const s of ss.store.list()) {
+    if (s.changing) {
+      s.startWaits = null; // no server starts for what waited
+      endChange(ss, s, at);
+    }
     if (s.lease === null && !ss.needsRunner(s) && !s.trustWait && !s.agentModeWish && !s.startWaits) continue;
     if (s.lease?.status === "granted") ss.withdrawGrant(s, at, false);
     else ss.expire(s, at, "device_revoked", "lease_expired");

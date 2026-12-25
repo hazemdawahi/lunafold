@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { ArrowUp, ChevronLeft, FileText, Plus, X } from "lucide-react";
-import type { AgentKind, SessionRequest, TrustCard } from "../../contract.ts";
+import { D, type AgentKind, type SessionRequest, type TrustCard } from "../../contract.ts";
 import { BYPASS } from "../../state/agentMode.ts";
 import { agentName } from "../../state/agents.ts";
 import type { Attachment } from "../../state/attach.ts";
@@ -12,12 +12,14 @@ import { sessionTitle } from "../../state/sessions.ts";
 import { canStartOn, placeName, type Place, type StartWith } from "../../state/start.ts";
 import type { Starting } from "../../state/starting.ts";
 import { trustTitle, valuesOf } from "../../state/trustCard.ts";
-import { startWaitsWords, WAIT, type Words } from "../../state/words.ts";
+import { WAIT, type Words } from "../../state/words.ts";
+import { startWaitsWords } from "../../state/startWords.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { useSlow, useSpaces } from "../hooks.ts";
 import { ActionButton } from "../kit.tsx";
 import { lessMotion, motionMs, SOFT } from "../motion.ts";
-import { AnswerButton, Answers, ASK, AskWords } from "../shared/Ask.tsx";
+import { ASK } from "../shared/Ask.tsx";
+import { AnswerButton, Answers, AskWords } from "../shared/Answers.tsx";
 import { Bar, BarField } from "../shared/Bar.tsx";
 import { OfflineLine, Sentence } from "../shared/Lines.tsx";
 import { Making } from "../shared/Making.tsx";
@@ -105,6 +107,7 @@ export function StartingView({
   text,
   along,
   mode,
+  modeName,
   start,
   from,
   onLeave,
@@ -120,7 +123,9 @@ export function StartingView({
   /** What the session begins with; nothing for one without a first message. */
   text: string;
   along: readonly Attachment[];
-  mode: string;
+  /** Null for an agent without modes. */
+  mode: string | null;
+  modeName: string | null;
   start: StartWith;
   /** Where the text stood in the form, so that it comes from there. */
   from: number | null;
@@ -139,8 +144,9 @@ export function StartingView({
   const held = now.step === "waiting" ? heldWords(request, start) : null;
   // A start that a machine holds up can go to another one with one tap.
   const others = held ? machines.filter((m) => m.id !== start.machine?.id && canStartOn(m, start.agent).can) : [];
-  // Once the hub has made the session there is nothing to take back.
-  const cancels = now.step === "waiting" && (request === null || request.state === "pending");
+  // Once the session is there, there is nothing to take back.
+  const cancels = now.step === "waiting";
+  const late = useSlow(request?.state === "starting", D.agentSlowMs);
   const agent = agentName(start.agent);
   return (
     <div data-slot="starting" inert={going} className={cn("absolute inset-0 flex flex-col", going && "lf-start-goes")}>
@@ -223,7 +229,7 @@ export function StartingView({
             ) : now.step === "waiting" || now.step === "created" ? (
               <div className="box-state">
                 <div role="status" data-slot="start-wait" className="state-line flex-1">
-                  <RemoteText className="state-words" text={waitWords(request, start.machine, along, slow)} />
+                  <RemoteText className="state-words" text={late ? `${agent} has not started yet.` : waitWords(request, start.machine, along, slow)} />
                   <span aria-hidden="true" className="state-gold absolute">
                     <Making />
                   </span>
@@ -248,9 +254,11 @@ export function StartingView({
                   <Plus className="size-[22px]" strokeWidth={1.8} />
                 </span>
                 <div className="mode-place">
-                  <span data-slot="mode-label" data-tone={mode === BYPASS ? "gold" : undefined}>
-                    <ModeWords mode={mode} />
-                  </span>
+                  {mode ? (
+                    <span data-slot="mode-label" data-tone={mode === BYPASS ? "gold" : undefined}>
+                      <ModeWords mode={mode}>{modeName}</ModeWords>
+                    </span>
+                  ) : null}
                 </div>
                 <div className="foot-end">
                   <button type="button" disabled className="send-button">

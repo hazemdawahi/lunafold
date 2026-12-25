@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { KeyRound } from "lucide-react";
 import { D, type JoinRequest } from "../../contract.ts";
 import { describeError, isApiError } from "../../api/errors.ts";
-import { joinsApi } from "../../api/routes.ts";
+import { joinsApi } from "../../api/joins.ts";
 import { isCancelled } from "../../auth/stepUp.ts";
 import { unlockName } from "../../auth/unlock.ts";
 import { relativeTime } from "../../lib/format.ts";

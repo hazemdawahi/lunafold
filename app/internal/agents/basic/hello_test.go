@@ -98,6 +98,48 @@ func TestHello(t *testing.T) {
 	}
 }
 
+// Gemini CLI lives on when its input closes, so one that a Lunafold left when it ended hard still works. The next Lunafold ends
+// it before it starts another one, and leaves a program alone that has its number by now.
+func TestAnAgentThatWasLeft(t *testing.T) {
+	d := device(t, "gemini")
+	running := basic.RunningDir(filepath.Join(d.Home, ".lunafold", "state", "agents", "gemini"))
+	notes := func() []os.DirEntry { list, _ := os.ReadDir(running); return list }
+	a := d.Start()
+	sid, _ := a.New()
+	if len(notes()) != 1 {
+		t.Fatalf("%d notes of one agent", len(notes()))
+	}
+	note, pid := filepath.Join(running, notes()[0].Name()), a.Process.Pid()
+	was, err := os.ReadFile(note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, began := range []string{"Mon Jan  1 00:00:00 2001", ""} {
+		if err := os.WriteFile(note, []byte(began), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if profiles.EndLeft(running); len(notes()) != 0 {
+			t.Errorf("a note of %q stays", began)
+		}
+		a.Say(sid, "still here?")
+	}
+	if err := os.WriteFile(note, was, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	profiles.EndLeft(running)
+	d.Until("the agent that was left has ended", func() bool { return syscall.Kill(pid, 0) == syscall.ESRCH })
+	if len(notes()) != 0 {
+		t.Error("its note stays")
+	}
+
+	b := d.Start()
+	if len(notes()) != 1 {
+		t.Error("the next one has no note")
+	}
+	b.Stop()
+	d.Until("an agent that ended has no note", func() bool { return len(notes()) == 0 })
+}
+
 // A caller that goes away ends the hello and the agent at once.
 func TestHelloStopped(t *testing.T) {
 	home := t.TempDir()

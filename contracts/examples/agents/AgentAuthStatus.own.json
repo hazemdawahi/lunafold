@@ -1,0 +1,16 @@
+{
+  "agent": "myacme",
+  "kind": "other",
+  "method": null,
+  "ok": true,
+  "cliVersion": null,
+  "adapterVersion": null,
+  "credentialSetAt": null,
+  "loginExpiresAt": null,
+  "warnings": [],
+  "checkedAt": 1797431405000,
+  "state": "ready",
+  "modes": [{ "id": "ask", "name": "Ask" }],
+  "phoneModes": ["ask"],
+  "name": "Acme Agent"
+}

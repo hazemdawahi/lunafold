@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/handover"
 	"github.com/hazemdawahi/lunafold/app/internal/ownfile"
 )
 
@@ -69,13 +70,14 @@ func (e *Engine) saveCreate(r createRecord) error {
 
 // onCreate acks session.create and creates the session in the background (stream.md §5).
 func (e *Engine) onCreate(_ context.Context, m *contract.SessionCreateMsg) (any, error) {
-	if e.d.Adapter == nil || m.Agent != e.d.Adapter.Kind() {
+	ag, ok := e.agentToStart(m.Agent)
+	if !ok {
 		go e.refuseCreate(m, contract.Errorf(contract.CodeNotSupported, "agent %q is not available on this device", m.Agent))
 		return nil, nil
 	}
-	mode, ok := e.allowedMode(m.AgentModeID)
+	mode, ok := e.allowedMode(ag, m.AgentModeID)
 	if !ok {
-		go e.refuseCreate(m, contract.NewError(contract.CodeModeNotAllowed, e.modeRefusal(mode)))
+		go e.refuseCreate(m, contract.NewError(contract.CodeModeNotAllowed, e.modeRefusal(ag, mode)))
 		return nil, nil
 	}
 	if !insideSpace(m.Cwd) {
@@ -116,18 +118,18 @@ func (e *Engine) onCreate(_ context.Context, m *contract.SessionCreateMsg) (any,
 		return nil, nil
 	}
 	e.mu.Lock()
-	e.creating[m.RequestID] = m.SpaceID
+	e.creating[m.RequestID] = creation{m.SpaceID, m.Agent}
 	e.mu.Unlock()
-	go e.runCreate(m, mode)
+	go e.runCreate(ag, m, mode)
 	return nil, nil
 }
 
 // runCreate runs create, and again when a repeat brought a newer lease just as the attempt found that
 // its own was gone.
-func (e *Engine) runCreate(m *contract.SessionCreateMsg, mode string) {
+func (e *Engine) runCreate(ag Agent, m *contract.SessionCreateMsg, mode string) {
 	for {
 		before, _ := e.d.Leases.Lease(m.RequestID)
-		e.create(m, mode)
+		e.create(ag, m, mode)
 		e.createMu.Lock()
 		l, left := e.d.Leases.Lease(m.RequestID)
 		again := left && l.Epoch > before.Epoch && !e.d.Leases.Fenced(m.RequestID)
@@ -283,6 +285,20 @@ func (e *Engine) forgetCreate(requestID string) {
 	}
 }
 
+// holdBack keeps a session that a session.create just made out of what this device says of its sessions by itself, until the
+// returned func is called. The router hears of it first as the answer to the request: a connection that comes back in
+// between has the device name all its sessions, and this one would look like one that began here (D-986).
+func (e *Engine) holdBack(sid string) (named func()) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.unnamed[sid] = true
+	return func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		delete(e.unnamed, sid)
+	}
+}
+
 // registerCreated registers the session of a session.create until the router answered: only then does the
 // router know the session and name its lease by it, and a dropped connection can take the message with it.
 // not_lease_holder: the lease is gone.
@@ -336,7 +352,7 @@ func (e *Engine) reRegister(m *contract.SessionCreateMsg, rec *createRecord, new
 // create starts the agent with session/new in mode, registers the session (re-keying the lease from
 // the request id) and delivers the prompt, all under the request's newest lease (D-405): without one it
 // starts nothing and answers nothing.
-func (e *Engine) create(m *contract.SessionCreateMsg, mode string) {
+func (e *Engine) create(ag Agent, m *contract.SessionCreateMsg, mode string) {
 	ctx := e.runCtx()
 	if _, ok := e.spaceRoot(m.SpaceID); !ok {
 		e.createFailed(m, contract.Errorf(contract.CodeCreateFailed, "space %s is not on this device", m.SpaceID))
@@ -349,13 +365,20 @@ func (e *Engine) create(m *contract.SessionCreateMsg, mode string) {
 		}
 	}
 	// Step A4 on the machine: the agent software is installed before the adapter starts (machine.md §1.7).
-	if err := e.prepare(ctx, m.SpaceID, m.Cwd); err != nil {
+	if err := e.prepare(ctx, ag, m.SpaceID, m.Cwd); err != nil {
 		e.createFailed(m, err)
 		return
 	}
 	// In a first copy a project's files come over a long time, the address of its repository last. The owner is asked about all
 	// of them, once: a yes to half of them would not cover the rest (environment.md §10.4).
-	e.catchUp(ctx, m.SpaceID, func() bool { return !e.agentTrusts(ctx, m, mode) })
+	e.catchUp(ctx, ag, m.SpaceID, func() bool { return !e.agentTrusts(ctx, ag, m, mode) })
+	// The new agent of a change starts on the files that the last one left, as after a move, on a computer too (D-980).
+	if from := m.HandoverFrom; from != nil {
+		if err := e.syncTo(ctx, ag, contract.ResumeFrom{SpaceSeqs: from.SpaceSeqs}); err != nil {
+			e.createFailed(m, err)
+			return
+		}
+	}
 	// The space's folder is read once the agent software is there (which can take minutes) and a move of the space
 	// folders is over; until the session is registered a move waits for it (D-337).
 	root, started, err := e.startIn(m.SpaceID, m.RequestID)
@@ -371,7 +394,7 @@ func (e *Engine) create(m *contract.SessionCreateMsg, mode string) {
 	}
 	// D-344: the folder's own files run in the session, so they start only with trust (agents.md §3.9). This device
 	// lists them on its own disk; with none trusted no agent starts and the router shows the owner what they are.
-	ft, err := e.d.Adapter.FolderTrust(ctx, root, cwd, mode)
+	ft, err := ag.Adapter.FolderTrust(ctx, root, cwd, mode)
 	if err != nil {
 		e.createFailed(m, err)
 		return
@@ -380,7 +403,19 @@ func (e *Engine) create(m *contract.SessionCreateMsg, mode string) {
 		e.createFailed(m, trustRequired(ft))
 		return
 	}
-	e.takeSetup(ctx)
+	e.takeSetup(ctx, ag)
+	// Another agent had the conversation: it is read before this one starts, so that a conversation that cannot be read
+	// changes nothing (handoff.md §13).
+	var stints []handover.Stint
+	if m.HandoverFrom != nil {
+		if stints, err = e.readStints(ctx, m.RequestID, stintsOf(m.HandoverFrom), func() bool {
+			_, ok := e.d.Leases.Lease(m.RequestID)
+			return ok
+		}); err != nil {
+			e.createFailed(m, handoverFailed(err))
+			return
+		}
+	}
 	if !e.leased(ctx, m.RequestID) {
 		return // the install can take minutes: the router has given the request on meanwhile
 	}
@@ -397,25 +432,37 @@ func (e *Engine) create(m *contract.SessionCreateMsg, mode string) {
 		}
 	}
 	picked := ""
-	if e.covers(mode) {
+	if e.covers(ag, mode) {
 		picked = mode
-	} else if !e.modeAllowed(mode) {
-		mode = contract.DefaultSessionMode // the owner's yes ended while the create waited
+	} else if !e.modeAllowed(ag, mode) {
+		mode, _ = e.allowedMode(ag, nil) // the owner's yes ended while the create waited
 	}
-	ap, err := e.spawnAgent(ctx, m.RequestID, cwd, picked, h, onExit)
+	ap, err := e.spawnAgent(ctx, ag, m.RequestID, cwd, picked, h, onExit)
 	if err != nil {
 		e.createFailed(m, err)
 		return
 	}
-	sid, created, err := ap.acp.NewSession(ctx, cwd)
+	nctx, done, late := e.startLimit(ctx, ag)
+	sid, created, err := ap.acp.NewSession(nctx, cwd)
+	if err != nil {
+		if late() {
+			err = e.notAnswering(ag, false)
+		} else {
+			err = e.startError(ag, contract.CodeAgentStartFailed, "session/new", ap.started, err)
+		}
+	}
+	done()
 	if err != nil {
 		go e.stopAgent(ap)
-		e.createFailed(m, contract.Errorf(contract.CodeAgentStartFailed, "session/new: %v", err))
+		e.createFailed(m, err)
 		return
 	}
+	named := e.holdBack(sid)
+	defer named()
+	e.startWorked(ag.Kind())
 	// The agent has read the folder's files now. One that came after the look above was loaded unseen, so the device looks once
 	// more (agents.md §3.9): no prompt runs on what nobody trusted.
-	ft, err = e.d.Adapter.FolderTrust(ctx, root, cwd, mode)
+	ft, err = ag.Adapter.FolderTrust(ctx, root, cwd, mode)
 	if err == nil && !e.trustStarts(ft, m.Trust) {
 		err = trustRequired(ft)
 	}
@@ -431,26 +478,43 @@ func (e *Engine) create(m *contract.SessionCreateMsg, mode string) {
 	}
 	// Always, the default mode too: with none the adapter starts in Auto, or in the mode a settings file names (D-341).
 	h.mode.Store(nil)
-	err = e.askMode(ctx, ap, sid, mode)
 	inEffect := mode
-	if named := h.mode.Load(); named != nil {
-		inEffect = *named // the mode the agent named last during the call is the one it is in
+	if mode == "" { // the agent has no modes, or names them only now: its adapter let it start in no other than one it offers
+		inEffect = currentMode(created)
+	} else {
+		err = e.askMode(ctx, ap, sid, mode)
+		if named := h.mode.Load(); named != nil {
+			inEffect = *named // the mode the agent named last during the call is the one it is in
+		}
 	}
-	if err != nil || !e.modeAllowed(inEffect) && inEffect != picked {
+	if err != nil || mode != "" && !e.modeAllowed(ag, inEffect) && inEffect != picked {
 		e.log.Warn("session/set_mode failed", "requestId", m.RequestID, "mode", mode, "inEffect", inEffect, "code", string(contract.CodeOf(err)))
 		go e.stopAgent(ap)
-		e.createFailed(m, modeNotTaken(contract.CodeCreateFailed, mode))
+		e.createFailed(m, modeNotTaken(ag, contract.CodeCreateFailed, mode))
 		return
 	}
-	bound = e.newSession(sid, 0, m.SpaceID, m.Cwd, cwd)
+	bound = e.newSession(ag, sid, 0, m.SpaceID, m.Cwd, cwd)
+	if from := m.HandoverFrom; from != nil {
+		h := &handing{Before: stintsOf(from), Cut: from.Cut != nil && *from.Cut, Old: from.PendingPaths}
+		if h.block, err = e.handOver(ag, sid, stints, h); err == nil && h.block != nil {
+			err = bound.keepHanding(h)
+		}
+		if err != nil {
+			go e.stopAgent(ap)
+			e.createFailed(m, handoverFailed(err))
+			return
+		}
+	}
 	bound.agent, bound.unprompted, bound.grantTrust = ap, true, m.Trust
-	bound.noteModes(created)
+	bound.noteStart(created)
 	// The mode of this lease: an agent that restarts under it gets it again (mode.go ensureMode).
 	bound.modeWanted = inEffect
-	if inEffect == picked { // else the agent went elsewhere by itself (a model with no Auto mode), which ends the pick
+	if inEffect == picked && picked != "" { // else the agent went elsewhere by itself (a model with no Auto mode), which ends the pick
 		bound.picked = picked
 	}
-	bound.snapshot.AgentModes = contract.Some(withCurrentMode(bound.snapshot.AgentModes, inEffect))
+	if inEffect != "" {
+		bound.snapshot.AgentModes = contract.Some(withCurrentMode(bound.snapshot.AgentModes, inEffect))
+	}
 	if !e.bindCreated(m.RequestID, bound, ap) {
 		bound.finish()
 		go e.stopAgent(ap)
@@ -468,6 +532,7 @@ func (e *Engine) create(m *contract.SessionCreateMsg, mode string) {
 		e.createFailed(m, err)
 		return
 	}
+	named()
 	bound.mu.Lock()
 	if bound.phase == phaseAcquiring {
 		bound.phase = phaseReady
@@ -492,6 +557,12 @@ func (e *Engine) create(m *contract.SessionCreateMsg, mode string) {
 		}
 		if _, err := bound.deliver(*m.Prompt, "viewer"); err != nil {
 			e.log.Warn("initial prompt not delivered", "sessionId", sid, "code", string(contract.CodeOf(err)))
+		}
+		return
+	}
+	if from := m.HandoverFrom; from != nil && len(stintsOf(from)) > 0 { // the owner wrote nothing: the agent is told to go on
+		if e.leased(ctx, sid) {
+			bound.goOn()
 		}
 		return
 	}

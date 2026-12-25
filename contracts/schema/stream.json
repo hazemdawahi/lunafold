@@ -16,6 +16,7 @@
     { "$ref": "#/$defs/SessionPermissionResponseMsg" }, { "$ref": "#/$defs/SessionElicitationResponseMsg" },
     { "$ref": "#/$defs/SessionUploadRequestMsg" }, { "$ref": "#/$defs/DeviceDrainMsg" }, { "$ref": "#/$defs/GuardResolvedMsg" },
     { "$ref": "#/$defs/LockChangedMsg" }, { "$ref": "#/$defs/ValuesChangedMsg" },
+    { "$ref": "#/$defs/AgentSignInMsg" }, { "$ref": "#/$defs/AgentSignInCancelMsg" },
     { "$ref": "#/$defs/MachinePlansMsg" }, { "$ref": "#/$defs/MachinePowerMsg" }, { "$ref": "#/$defs/MachinePowerResultMsg" },
     { "$ref": "#/$defs/MachineKeyMsg" }, { "$ref": "#/$defs/MachineKeyResultMsg" },
     { "$ref": "#/$defs/DevicePoweroffMsg" }, { "$ref": "#/$defs/DevicePoweroffStateMsg" },
@@ -80,7 +81,7 @@
     "HolderState": { "enum": ["idle", "running", "awaiting_permission"] },
     "CutReply": { "enum": ["done"], "description": "what the holder did with the cut reply it was granted (handoff.md §11 rule 5); a router takes a value it does not know as absent" },
     "TerminalAsk": { "enum": ["permission", "question", "plan"], "description": "what waits in a terminal and can be answered only there (push.md §4); a reader takes a value it does not know as permission" },
-    "PausedReason": { "enum": ["laptop_away", "machine_not_configured", "machine_start_failed", "machine_offline", "agent_auth_missing", "state_unavailable", "open_in_stale_terminal", "space_too_large", "agent_auth_failed", "input_timeout", "budget_exceeded", "trust_needed"] },
+    "PausedReason": { "enum": ["laptop_away", "machine_not_configured", "machine_start_failed", "machine_offline", "agent_auth_missing", "state_unavailable", "open_in_stale_terminal", "space_too_large", "agent_auth_failed", "input_timeout", "budget_exceeded", "trust_needed", "agent_not_available"] },
     "ErrorReason": { "enum": ["resume_failed", "session_not_found", "sync_timeout", "agent_start_failed", "agent_crashed", "install_failed", "create_failed", "internal"] },
     "Where": { "enum": ["laptop", "cloud", "none"] },
     "RunnerKind": { "enum": ["tui", "acp"] },
@@ -91,7 +92,7 @@
     "TurnState": { "enum": ["idle", "mid_turn", "awaiting_permission", "unknown"] },
     "ContinuationReason": { "enum": ["sleep", "lease_expired", "mode_change", "bring_back", "return_to_laptop", "self_fence", "resize", "shutdown", "owner", "agent_restarted", "input_timeout", "none"] },
     "TurnEndReason": { "enum": ["end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled", "error", "interrupted", "handoff", "lease_lost", "unknown"] },
-    "Capability": { "enum": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events", "agent_mode", "owner_yes", "power", "setup_sync"] },
+    "Capability": { "enum": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events", "agent_mode", "owner_yes", "power", "agents", "setup_sync"] },
     "Topic": { "type": "string", "pattern": "^(sessions|status|files:(spc_[0-7][0-9a-hjkmnp-tv-z]{25}|agt_[a-z][a-z0-9]{1,31}))$" },
     "SeqMap": {
       "type": "object",
@@ -260,7 +261,11 @@
         "canSetAgentMode": { "type": "boolean", "description": "POST /v1/sessions/{id}/agent-mode would be taken now: a device with capability agent_mode runs the session over ACP, or would run it next (files-api.md §10.9, D-143); absent means false" },
         "wantedAgentModeId": { "$ref": "config.json#/$defs/AgentModeId", "description": "the mode the owner picked that no agent runs in yet: it goes to the session's next runner before the prompt (files-api.md §10.9, D-143); in lease.granted also when agentModeId names it (§7.1); absent means none" },
         "terminalAsk": { "$ref": "#/$defs/TerminalAsk", "description": "the session waits for an answer that only its terminal takes; absent means none" },
-        "projectId": { "$ref": "common.json#/$defs/ProjectId", "description": "the project of the folder the session was started in (state.md §17.4); absent from a router older than projects" }
+        "projectId": { "$ref": "common.json#/$defs/ProjectId", "description": "the project of the folder the session was started in (state.md §17.4); absent from a router older than projects" },
+        "conversationId": { "$ref": "common.json#/$defs/SessionId", "description": "the first session of the conversation, once its agent was changed (handoff.md §13); absent: the session is a conversation of its own" },
+        "continues": { "$ref": "common.json#/$defs/SessionId", "description": "the session before this one in the conversation" },
+        "continuedBy": { "$ref": "common.json#/$defs/SessionId", "description": "the session after this one: this one is not the current one, gets no lease and stands in no list" },
+        "agentChange": { "$ref": "#/$defs/AgentChange", "description": "a change of the agent that waits or runs, or the last one that failed; absent when there is none" }
       },
       "allOf": [
         { "if": { "required": ["terminalAsk"] }, "then": { "properties": { "state": { "const": "awaiting_permission" } } } },
@@ -269,6 +274,19 @@
       ]
     },
     "SessionSummary": { "$ref": "#/$defs/SessionSummaryCore", "unevaluatedProperties": false },
+    "AgentChange": {
+      "type": "object", "required": ["agent", "state", "at"],
+      "properties": {
+        "agent": { "$ref": "common.json#/$defs/AgentKind" },
+        "state": { "enum": ["waiting", "starting", "failed"], "description": "waiting: for the running reply to end, for the owner to trust the folder, or for a server that stops, is off or starts. starting: the new agent has not answered yet. failed: this session goes on as before" },
+        "at": { "$ref": "common.json#/$defs/TimestampMs" },
+        "project": { "const": true, "description": "only with starting: the new agent gets the message once the project is ready there (environment.md §10.1)" },
+        "error": { "$ref": "common.json#/$defs/ErrorBody", "description": "only with failed" }
+      },
+      "dependentSchemas": { "project": { "properties": { "state": { "const": "starting" } } } },
+      "if": { "properties": { "state": { "const": "failed" } } }, "then": { "required": ["error"] }, "else": { "properties": { "error": false } },
+      "unevaluatedProperties": false
+    },
     "PendingPermission": {
       "type": "object",
       "required": ["requestId", "toolCall", "options", "requestedAt", "seq"],
@@ -353,10 +371,12 @@
         "stateSync": { "$ref": "#/$defs/StateSync" },
         "stateBytes": { "type": ["integer", "null"], "minimum": 0 },
         "behind": { "const": true, "description": "this device has a part of the session that the router lacks: the end of its conversation, or files of its project" },
+        "filesOnly": { "const": true, "description": "only beside behind: that part is files of the project alone, and the router has the whole conversation" },
         "requestId": { "anyOf": [ { "$ref": "common.json#/$defs/SessionRequestId" }, { "type": "null" } ] },
         "startCwd": { "$ref": "common.json#/$defs/RelPathOrRoot", "description": "the folder the session was started in, when cwd is in a folder below it; it names the session's project (state.md §17.4)" },
         "trust": { "$ref": "#/$defs/FolderTrust", "description": "agents.md §3.9: what the folder's own files can run: the list a session.create started with (an empty one too), and on a laptop the list of a folder the agent itself trusts there" }
       },
+      "dependentRequired": { "filesOnly": ["behind"] },
       "unevaluatedProperties": false
     },
     "TrustGroup": {
@@ -678,7 +698,8 @@
         "epoch": { "type": "integer", "minimum": 1 },
         "reason": { "$ref": "#/$defs/RevokeReason" },
         "when": { "enum": ["now", "turn_end"] },
-        "deadlineMs": { "type": ["integer", "null"], "minimum": 0 }
+        "deadlineMs": { "type": ["integer", "null"], "minimum": 0 },
+        "agent": { "$ref": "common.json#/$defs/AgentKind", "description": "the agent that goes on with the conversation (handoff.md §13)" }
       },
       "allOf": [
         {
@@ -774,7 +795,31 @@
         "agentModeId": { "type": ["string", "null"] },
         "lease": { "$ref": "#/$defs/Lease" },
         "prompt": { "anyOf": [ { "$ref": "#/$defs/QueuedPrompt" }, { "type": "null" } ] },
-        "trust": { "$ref": "#/$defs/TrustGrant", "description": "absent when the router holds no record for the device (agents.md §3.9)" }
+        "trust": { "$ref": "#/$defs/TrustGrant", "description": "absent when the router holds no record for the device (agents.md §3.9)" },
+        "handoverFrom": { "$ref": "#/$defs/HandoverFrom", "description": "the session goes on with the conversation of another one (handoff.md §13); absent for a new conversation" }
+      },
+      "unevaluatedProperties": false
+    },
+    "HandoverFrom": {
+      "description": "the session whose conversation the new agent goes on with, and the ones before it",
+      "type": "object", "required": ["agent", "sessionId", "transcript"],
+      "properties": {
+        "agent": { "$ref": "common.json#/$defs/AgentKind" },
+        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "transcript": { "anyOf": [ { "$ref": "#/$defs/TranscriptRef" }, { "type": "null" } ], "description": "as in ResumeFrom; null when nothing was said" },
+        "spaceSeqs": { "type": "object", "propertyNames": { "$ref": "common.json#/$defs/SpaceId" }, "additionalProperties": { "$ref": "common.json#/$defs/Seq" }, "description": "as in ResumeFrom: the files that the last agent left, for which the device waits before the new one starts; absent from an older router" },
+        "cut": { "type": "boolean", "description": "its last reply was cut; absent means false" },
+        "pendingPaths": { "type": "array", "maxItems": 100, "items": { "$ref": "common.json#/$defs/RelPath" }, "description": "only with cut true: files of that reply whose latest changes the new agent's device may not have, as in Continuation; absent: none" },
+        "earlier": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/HandoverStint" }, "description": "the sessions of the same conversation before it, the first one first; absent: none" }
+      },
+      "unevaluatedProperties": false
+    },
+    "HandoverStint": {
+      "type": "object", "required": ["agent", "sessionId", "transcript"],
+      "properties": {
+        "agent": { "$ref": "common.json#/$defs/AgentKind" },
+        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "transcript": { "anyOf": [ { "$ref": "#/$defs/TranscriptRef" }, { "type": "null" } ] }
       },
       "unevaluatedProperties": false
     },
@@ -927,6 +972,33 @@
     "ValuesChangedMsg": {
       "$ref": "#/$defs/Envelope",
       "properties": { "type": { "const": "values.changed" }, "id": false },
+      "unevaluatedProperties": false
+    },
+    "AgentSignInFor": {
+      "description": "the server that the sign-in is for; absent: the computer that gets the message (agents.md §3.12)",
+      "type": "object", "required": ["deviceId", "name"],
+      "properties": { "deviceId": { "$ref": "common.json#/$defs/DeviceId" }, "name": { "$ref": "common.json#/$defs/DisplayName" } },
+      "unevaluatedProperties": false
+    },
+    "AgentSignInMsg": {
+      "description": "router -> computer: open the agent's own sign-in there, on the owner's tap (agents.md §3.12)",
+      "$ref": "#/$defs/Envelope", "required": ["id", "agent", "methodId"],
+      "properties": {
+        "type": { "const": "agent.sign_in" },
+        "agent": { "$ref": "common.json#/$defs/AgentKind" },
+        "methodId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "forDevice": { "$ref": "#/$defs/AgentSignInFor" }
+      },
+      "unevaluatedProperties": false
+    },
+    "AgentSignInCancelMsg": {
+      "description": "router -> computer: end the sign-in that runs there for this agent; nothing happens when none does",
+      "$ref": "#/$defs/Envelope", "required": ["id", "agent"],
+      "properties": {
+        "type": { "const": "agent.sign_in_cancel" },
+        "agent": { "$ref": "common.json#/$defs/AgentKind" },
+        "forDevice": { "$ref": "#/$defs/AgentSignInFor" }
+      },
       "unevaluatedProperties": false
     },
 

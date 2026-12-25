@@ -1,9 +1,9 @@
 import { useEffect } from "react";
-import type { SessionDetail, SessionSummary } from "../../contract.ts";
-import { agentName, agentsOf } from "../../state/agents.ts";
+import type { AgentKind, SessionDetail, SessionSummary } from "../../contract.ts";
+import { agentChoice, agentName } from "../../state/agents.ts";
 import { app } from "../../state/app.ts";
 import type { Machine } from "../../state/machines.ts";
-import { agentAndModel, modelGroups, noteModel, setAgent, setModel, useModel } from "../../state/models.ts";
+import { agentAndModel, modelGroups, noteModel, setModel, useModel } from "../../state/models.ts";
 import { chosenMachine } from "../../state/moves.ts";
 import { useStore } from "../../state/store.ts";
 import { useLayout } from "../shell/layout.ts";
@@ -18,9 +18,15 @@ interface Shown {
   machines: readonly Machine[];
 }
 
+/** The agents that can go on with a session; none where the hub knows no others: the agent is a label there. */
+function useOthers(machines: readonly Machine[]): AgentKind[] {
+  const { agents, adds } = agentChoice(useStore(app, (x) => x.status), machines);
+  return adds ? agents : [];
+}
+
 function AgentField({ s, machines }: Shown) {
-  const agents = agentsOf(machines);
-  const list = setAgent && agents.length > 1 ? <AgentList s={s} agents={agents} /> : null;
+  const agents = useOthers(machines);
+  const list = agents.length > 0 ? <AgentList s={s} machines={machines} agents={agents} /> : null;
   return (
     <BarField label="Agent" value={agentName(s.agent)} slot={list ? "agent-pick" : "agent"}>
       {list}
@@ -46,9 +52,10 @@ function ModelField({ s, detail, machines, withAgent = false }: Shown & { detail
   useEffect(() => {
     if (detail) noteModel(detail);
   }, [detail]);
-  const agents = setAgent && withAgent ? agentsOf(machines) : [];
-  const opens = agents.length > 1 || (setModel !== null && modelGroups(detail).length > 0);
-  const list = opens && detail ? <ModelList s={s} detail={detail} agents={agents} /> : null;
+  const others = useOthers(machines);
+  const agents = withAgent ? others : [];
+  const opens = agents.length > 0 || (setModel !== null && modelGroups(detail).length > 0);
+  const list = opens && detail ? <ModelList s={s} detail={detail} machines={machines} agents={agents} /> : null;
   return (
     <BarField
       label={withAgent ? "Agent" : "Model"}

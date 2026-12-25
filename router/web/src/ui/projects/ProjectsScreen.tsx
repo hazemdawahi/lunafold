@@ -1,5 +1,4 @@
-import { useMemo, useRef, useState } from "react";
-import { Search, X } from "lucide-react";
+import { useMemo, useState } from "react";
 import { D, type SessionSummary, type Space } from "../../contract.ts";
 import { DOT, formatBytes, oneLine } from "../../lib/format.ts";
 import { app, openNewSession } from "../../state/app.ts";
@@ -11,7 +10,7 @@ import { usePlacedWarnings } from "../../state/warnings.ts";
 import { EMPTY } from "../../state/words.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { useNow, useSpaces } from "../hooks.ts";
-import { Button, Input } from "../kit.tsx";
+import { Button } from "../kit.tsx";
 import { href } from "../router.ts";
 import { moveWithArrows } from "../shared/arrows.ts";
 import { answerLook } from "../shared/Ask.tsx";
@@ -19,6 +18,7 @@ import { EmptyState } from "../shared/EmptyState.tsx";
 import { PANEL } from "../shared/Ground.tsx";
 import { Notices } from "../shared/Notices.tsx";
 import { Page } from "../shared/Page.tsx";
+import { SearchField } from "../shared/SearchField.tsx";
 import { ArchivedSessions } from "./ArchivedSessions.tsx";
 import { find } from "./find.ts";
 import { Fold } from "./Fold.tsx";
@@ -35,48 +35,6 @@ const DAY = 86_400_000;
 const ACTIVE_DAYS = (D as { projectActiveDays?: number }).projectActiveDays ?? 30;
 
 const count = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 0 });
-
-/** The search field: what is typed finds projects and sessions the page holds, as one types. */
-function SearchField({ value, onChange }: { value: string; onChange: (text: string) => void }) {
-  const input = useRef<HTMLInputElement>(null);
-  return (
-    <div className="relative">
-      <Search aria-hidden="true" strokeWidth={1.8} className="pointer-events-none absolute top-1/2 left-4 size-5 -translate-y-1/2 text-muted-foreground" />
-      <Input
-        ref={input}
-        type="search"
-        enterKeyHint="search"
-        aria-label="Search projects and sessions"
-        placeholder="Search projects and sessions"
-        value={value}
-        autoCapitalize="off"
-        autoComplete="off"
-        spellCheck={false}
-        onChange={(e) => onChange(e.currentTarget.value)}
-        onKeyDown={(e) => {
-          if (e.key !== "Escape" || value === "") return;
-          e.preventDefault();
-          onChange("");
-        }}
-        // Room for the button that clears it, once there is something to clear: the hint is whole at 320 px too.
-        className={cn("h-12 rounded-full bg-(--bar) pl-12 text-ellipsis sm:h-12 md:h-11 [&::-webkit-search-cancel-button]:hidden", value ? "pr-12" : "pr-4")}
-      />
-      {value ? (
-        <button
-          type="button"
-          aria-label="Clear the search"
-          onClick={() => {
-            onChange("");
-            input.current?.focus();
-          }}
-          className="absolute top-1/2 right-1 grid size-10 -translate-y-1/2 place-items-center rounded-full text-muted-foreground outline-none press hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
-        >
-          <X aria-hidden="true" className="size-[18px]" />
-        </button>
-      ) : null}
-    </div>
-  );
-}
 
 /**
  * Projects: the workspace as a tree, each project with what goes on in it, under a field that finds one by its name. The
@@ -185,7 +143,7 @@ export function ProjectsScreen() {
     <Page slot="projects-screen" title="Projects" place>
       {/* The field is there from the first moment, and keeps what is typed in it when the projects come. */}
       <div onKeyDown={moveWithArrows} className="flex min-w-0 flex-col gap-4 md:gap-5">
-        <SearchField value={typed} onChange={setTyped} />
+        <SearchField label="Search projects and sessions" value={typed}onChange={setTyped} />
         <Notices warnings={warnings} />
         <div data-rows className="min-w-0">
           <Arriving waiting={!loaded} shape={<SkeletonTree />} className="gap-6">

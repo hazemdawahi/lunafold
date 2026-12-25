@@ -3,6 +3,7 @@ import { describeError, isApiError } from "../api/errors.ts";
 import { sessionsApi } from "../api/routes.ts";
 import { isCancelled } from "../auth/stepUp.ts";
 import { idempotencyKey } from "../lib/ulid.ts";
+import { agentName } from "./agents.ts";
 import { modeChangeProblem } from "./modeProblem.ts";
 import { app, leaveRequest, toast, type AppState } from "./app.ts";
 import { createStore, type Store } from "./store.ts";
@@ -55,8 +56,8 @@ export interface StartHow {
  */
 export const { webStartReadFirstMs: READ_FIRST_MS, webStartReadEveryMs: READ_EVERY_MS, webStartReadLongMs: READ_LONG_MS, webStartReadLongAfter: LONG_AFTER } = D;
 
-/** Why a session did not start, in one line for the form. `folder` is what it was to start in. */
-export function startProblem(e: unknown, folder: string): string {
+/** Why a session did not start, in one line for the form. `folder` is what it was to start in, `agent` the agent's name. */
+export function startProblem(e: unknown, folder: string, agent?: string): string {
   if (isApiError(e, "invalid_request")) {
     switch (e.details.field) {
       case "agentModeId":
@@ -64,12 +65,12 @@ export function startProblem(e: unknown, folder: string): string {
       case "deviceId":
         return "This machine is gone. Pick another one.";
       case "agent":
-        return "This agent is not signed in on your machines any more.";
+        return `${agent ?? "This agent"} is not signed in on your machines any more.`;
     }
   }
   if (isApiError(e, "not_found", "parent_not_dir", "invalid_request")) return `“${folder}” is not a folder any more. Pick another one.`;
   if (isApiError(e, "laptop_not_present", "machine_unavailable")) return "This machine cannot take a session now. Pick another one.";
-  return `Not started. ${describeError(e)}`;
+  return `Not started. ${describeError(e, agent)}`;
 }
 
 /** The owner took the start back while its photos and files were on their way: nothing is asked of the hub. */
@@ -120,13 +121,13 @@ export class Starter {
         return this.deps.create({ idempotencyKey: start.key, ...this.body });
       });
       // Taken back before the hub had answered: what it made then is not wanted any more.
-      if (turn !== this.turn) return void (made.state === "pending" && this.deps.cancel(made.requestId).catch(() => undefined));
+      if (turn !== this.turn) return void ((made.state === "pending" || made.state === "starting") && this.deps.cancel(made.requestId).catch(() => undefined));
       if (this.left) this.deps.leave(made.requestId);
       this.take(made);
     } catch (e) {
       if (turn !== this.turn) return;
       // His own "no" to the unlock is his answer, not a failure. The key stays: the hub may have taken the start all the same.
-      this.put(isCancelled(e) ? null : startProblem(e, body.cwd || "The folder"));
+      this.put(isCancelled(e) ? null : startProblem(e, body.cwd || "The folder", agentName(body.agent)));
     }
   }
 
@@ -217,7 +218,7 @@ export class Starter {
     if (r.state === "failed") {
       // A hub that keeps a start that failed keeps it for Home (state/needs.ts). Said here, it is seen, and goes.
       if (!this.left) void this.deps.cancel(r.requestId).catch(() => undefined);
-      return this.back(`Not started. ${r.error ? describeError(r.error) : "The machine could not make the session."}`);
+      return this.back(`Not started. ${r.error ? describeError(r.error, r.agent && agentName(r.agent)) : "The machine could not make the session."}`);
     }
     // Cancelled on another screen.
     if (r.state === "cancelled") return this.back(null);
@@ -310,8 +311,8 @@ export function browserStarter(asked: SessionRequest | null = null, on: Partial<
   );
 }
 
-/** The request for a session: what the hub does not take, or the owner did not pick, is left out. */
-export function startRequest(from: { agent: AgentKind; spaceId: string; cwd: string; prompt: StartRequest["prompt"]; mode: string; deviceId?: string | null; modelId?: string | null }): StartRequest {
+/** The request for a session: what the hub does not take, or the owner did not pick, is left out. An agent without modes has none. */
+export function startRequest(from: { agent: AgentKind; spaceId: string; cwd: string; prompt: StartRequest["prompt"]; mode: string | null; deviceId?: string | null; modelId?: string | null }): StartRequest {
   const { agent, spaceId, cwd, prompt, mode, deviceId, modelId } = from;
-  return { agent, spaceId, cwd, prompt, agentModeId: mode, ...(deviceId ? { deviceId } : {}), ...(modelId ? { modelId } : {}) };
+  return { agent, spaceId, cwd, prompt, ...(mode ? { agentModeId: mode } : {}), ...(deviceId ? { deviceId } : {}), ...(modelId ? { modelId } : {}) };
 }

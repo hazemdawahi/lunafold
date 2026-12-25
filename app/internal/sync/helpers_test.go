@@ -164,6 +164,21 @@ func TestIgnoreRules(t *testing.T) {
 			t.Errorf("%s excluded: %+v", p, d)
 		}
 	}
+	// Nor the files of the other agents. Of a .codex that git ignores only two sync, on every kind of disk.
+	for _, fold := range []contract.RuleFold{contract.FoldNone, contract.FoldAPFS} {
+		for _, ignored := range []string{".codex/\nAGENTS.md\nGEMINI.md\n", ".codex\n*.md\n", ".CODEX/\n.codex/\n*.md\n"} {
+			f := (&frame{fold: fold}).child([]byte(ignored), nil, nil, "")
+			for p, want := range map[string]string{".codex": "", ".codex/config.toml": "", ".codex/hooks.json": "", "a/AGENTS.md": "", "GEMINI.md": "",
+				".codex/history.jsonl": "gitignore", ".codex/log": "gitignore", ".codex/auth.json": "never_synced"} {
+				if d := r.decide(f, p, p == ".codex" || p == ".codex/log"); d.reason != want {
+					t.Errorf("%s with %q on fold %v: %+v, want %q", p, ignored, fold, d, want)
+				}
+			}
+		}
+	}
+	if f := (&frame{fold: contract.FoldAPFS}).child([]byte(".CODEX/\n"), nil, nil, ""); r.decide(f, ".codex/log", true).reason != "gitignore" || r.decide(f, ".codex", true).excluded {
+		t.Error("a .CODEX/ that a folding disk opens as .codex")
+	}
 	// A .lunafoldignore that takes everything back in takes no temp file along: it may hold a file that never syncs.
 	for _, pattern := range []string{"!*", "!.*", "!/shop/**", "!.lunafold-tmp-*"} {
 		top := (&frame{}).child(nil, []byte(pattern+"\n"), nil, "")
@@ -225,6 +240,16 @@ func TestSecretScanners(t *testing.T) {
 	if got := fmt.Sprint(jsonSecretKeys(mcp)); got != "[/mcpServers/gh/args/1 /mcpServers/gh/env/GITHUB_TOKEN]" {
 		t.Errorf(".mcp.json keys %s", got)
 	}
+	// The other agents' settings have comments, and names of variables and files where a secret goes.
+	open := []byte("{ // mine\n\"mcp\": {\"a\": {\"environment\": {\"API_KEY\": \"{env:KEY}\", \"GH_TOKEN\": \"fake-token-value\"}},\n" +
+		"\"b\": {\"headers\": {\"Authorization\": \"Bearer {file:~/k}\", \"X-Auth\": \"$MY_TOKEN\", \"X-Token\": \"${T}\"}},},}")
+	if got := fmt.Sprint(projectSecretScanner("opencode.jsonc")(open)); got != "[/mcp/a/environment/GH_TOKEN]" {
+		t.Errorf("opencode.jsonc keys %s", got)
+	}
+	toml := []byte("model = \"x\"\n[mcp_servers.gh.env]\nGITHUB_TOKEN = \"fake-token-value\"\n")
+	if got := fmt.Sprint(projectSecretScanner(".codex/config.toml")(toml)); got != "[mcp_servers.gh.env.github_token]" {
+		t.Errorf("config.toml keys %s", got)
+	}
 	gitcfg := []byte("[core]\n\tbare = false\n[remote \"origin\"]\n\turl = https://ada:fakepass@git.invalid/x.git\n[http]\n\textraHeader = AUTHORIZATION: basic ZmFrZQ==\n[user]\n\tname = Ada\n")
 	if got := fmt.Sprint(gitConfigSecretKeys(gitcfg)); got != "[remote.origin.url http.extraheader]" {
 		t.Errorf("git config keys %s", got)
@@ -233,7 +258,8 @@ func TestSecretScanners(t *testing.T) {
 		t.Error("isClaudeSettings")
 	}
 	for p, want := range map[string]bool{"x/.mcp.json": true, ".git/config": true, "a.json": false, "app/config": false, ".git/refs/heads/config": false,
-		"x/.git/modules/lib/config": true, ".git/worktrees/w/config.worktree": true} { // a submodule's and a worktree's own
+		"x/.git/modules/lib/config": true, ".git/worktrees/w/config.worktree": true, // a submodule's and a worktree's own
+		"opencode.json": true, "a/.opencode/opencode.jsonc": true, ".gemini/settings.json": true, "gemini/settings.json": false, ".codex/config.toml": true} {
 		if got := projectSecretScanner(p) != nil; got != want {
 			t.Errorf("projectSecretScanner(%q) = %v", p, got)
 		}

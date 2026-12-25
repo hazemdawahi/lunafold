@@ -53,7 +53,9 @@ func fakeProc(t *testing.T, list ...fakeProcess) string {
 
 // A program counts when it runs as the agents' user and is above every session, or left the process session of its agent.
 // Of a program and its children only the program counts, and of a shell the name of what it runs. The databases that Lunafold
-// started for the projects do not count, one that an agent started does.
+// started for the projects do not count, one that an agent started does. What an agent started before its first message is a
+// part of it, also in a process session of its own: OpenCode has its server there, and its commands have one more. So is
+// all that a command of Lunafold's started, while that one runs.
 func TestPrograms(t *testing.T) {
 	const self = 7
 	proc := fakeProc(t,
@@ -79,6 +81,16 @@ func TestPrograms(t *testing.T) {
 		fakeProcess{pid: 201, parent: 200, uid: "1000", name: "vite", ticks: 1999, session: 201},         // from the reply before
 		fakeProcess{pid: 202, parent: 200, uid: "1000", name: "cargo", ticks: 2000, session: 202},        // a tool of this one
 		fakeProcess{pid: 203, parent: 1, uid: "1000", name: "http-server", ticks: 2100, session: 203},    // it goes on without the agent
+		fakeProcess{pid: 210, parent: self, uid: "1000", name: "opencode", ticks: 2500},                  // an agent that rests
+		fakeProcess{pid: 211, parent: 210, uid: "1000", name: "opencode", ticks: 2510, session: 211},     // its server
+		fakeProcess{pid: 212, parent: 211, uid: "1000", name: "gopls", ticks: 2900, session: 211},        // what the server needs
+		fakeProcess{pid: 213, parent: 211, uid: "1000", name: "bash", ticks: 2901, session: 213},         // what a reply left running
+		fakeProcess{pid: 214, parent: 213, uid: "1000", name: "train.py", ticks: 2902, session: 213},     //
+		fakeProcess{pid: 215, parent: 210, uid: "1000", name: "watchman", ticks: 2903, session: 215},     // started since, by the agent
+		fakeProcess{pid: 220, parent: self, uid: "1000", name: "opencode", ticks: 3000},                  // an agent without a message
+		fakeProcess{pid: 221, parent: 220, uid: "1000", name: "opencode", ticks: 3010, session: 221},     // its server
+		fakeProcess{pid: 230, parent: self, uid: "1000", name: "opencode", ticks: 3100},                  // Lunafold asks it who it is
+		fakeProcess{pid: 231, parent: 230, uid: "1000", name: "opencode", ticks: 3110, session: 231},     // its server
 		fakeProcess{pid: 300, parent: 1, uid: "1000", name: "postgres", ticks: 5000, session: 300},       // a project's database
 		fakeProcess{pid: 301, parent: 300, uid: "1000", name: "postgres", ticks: 5001, session: 301},     //
 		fakeProcess{pid: 302, parent: 1, uid: "1000", name: "redis-server", ticks: 5002, session: 302},   //
@@ -89,15 +101,17 @@ func TestPrograms(t *testing.T) {
 	)
 	own := map[int]string{300: "postgres", 302: "redis-server", 304: "postgres"}
 	replies := map[int]time.Time{200: time.Unix(1700000020, 0)}
+	told := map[int]time.Time{20: time.Unix(1700000002, 0), 200: time.Unix(1700000015, 0), 210: time.Unix(1700000026, 0), 220: {}}
 	want := "[{train.sh 1700000003000} {my (old) srv? 1700000005000} {vite 1700000019990} {http-server 1700000021000} " +
+		"{train.py 1700000029010} {watchman 1700000029030} " +
 		"{postgres 1700000050030} {caddy 1700000050040} {python3 1700000900000} {bash 1700000950000} {node 1700000960000}]"
-	if got := fmt.Sprint(programs(proc, self, replies, own)); got != want {
+	if got := fmt.Sprint(programs(proc, self, replies, told, own)); got != want {
 		t.Errorf("%s\nwant %s", got, want)
 	}
-	if got := fmt.Sprint(programs(proc, self, nil, own)); !strings.Contains(got, "cargo") {
+	if got := fmt.Sprint(programs(proc, self, nil, told, own)); !strings.Contains(got, "cargo") {
 		t.Errorf("no reply runs: %s", got)
 	}
-	if got := programs(filepath.Join(proc, "none"), self, nil, nil); got != nil {
+	if got := programs(filepath.Join(proc, "none"), self, nil, nil, nil); got != nil {
 		t.Errorf("without /proc: %v", got)
 	}
 
@@ -105,7 +119,7 @@ func TestPrograms(t *testing.T) {
 	for i := range 50 {
 		many = append(many, fakeProcess{pid: 100 + i, parent: 1, uid: "1000", name: "p" + strconv.Itoa(i), ticks: 1000 - i})
 	}
-	if got := programs(fakeProc(t, many...), self, nil, nil); len(got) != contract.PowerProgramsMax || got[0].Name != "p49" || strings.Contains(fmt.Sprint(got), "secret") {
+	if got := programs(fakeProc(t, many...), self, nil, nil, nil); len(got) != contract.PowerProgramsMax || got[0].Name != "p49" || strings.Contains(fmt.Sprint(got), "secret") {
 		t.Errorf("%d programs, first %+v", len(got), got[0])
 	}
 }

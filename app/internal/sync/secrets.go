@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
 // Secret detection of state.md §14.3, used for settings_contains_secret and
@@ -177,10 +179,46 @@ func isClaudeSettings(p string) bool {
 	return strings.Contains(b, "settings") && strings.Contains(b, ".json") && strings.HasPrefix(baseOf(parentOf(p)), ".claude")
 }
 
-// projectSecretScanner returns the scanner for files scanned for project_file_contains_secret: a git
-// configuration is also a submodule's in .git/modules and a worktree's own.
+// references are the places where an agent puts in a variable or a file: the settings hold its name, not the secret.
+var references = regexp.MustCompile(`(?i:bearer +)?(?:\{(?:env|file):[^}"]*\}|\$\{[^}"]*\}|\$[A-Z_][A-Z0-9_]*)`)
+
+// agentSecretKeys is jsonSecretKeys for the project settings of agents that read comments and references in them.
+func agentSecretKeys(data []byte) []string {
+	return jsonSecretKeys(references.ReplaceAll(contract.PlainJSON(data), nil))
+}
+
+// agentSettings are the settings files in a project that the agents' profiles name, each with the scanner of its form. Claude's
+// have a rule of their own (isClaudeSettings).
+var agentSettings = func() map[string]func([]byte) []string {
+	out := map[string]func([]byte) []string{}
+	for _, p := range contract.AgentProfiles() {
+		if p.Trust != nil {
+			for _, f := range p.Trust.Files {
+				for _, name := range f.Paths {
+					if len(f.Keys) > 0 {
+						out[name] = agentSecretKeys
+					}
+				}
+			}
+		}
+		for _, name := range p.ProjectFiles.ForceInclude {
+			if strings.HasSuffix(name, ".toml") { // lines of names and values below sections, as git's
+				out[name] = gitConfigSecretKeys
+			}
+		}
+	}
+	return out
+}()
+
+// projectSecretScanner returns the scanner for files scanned for project_file_contains_secret: the agents' settings, and a
+// git configuration, also a submodule's in .git/modules and a worktree's own.
 func projectSecretScanner(p string) func([]byte) []string {
 	b := baseOf(p)
+	for _, name := range []string{b, baseOf(parentOf(p)) + "/" + b} {
+		if scan := agentSettings[name]; scan != nil {
+			return scan
+		}
+	}
 	_, inner, _ := gitDirOf(p)
 	switch {
 	case b == ".mcp.json":

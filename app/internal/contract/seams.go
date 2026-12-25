@@ -448,6 +448,29 @@ type ToolSetup interface {
 	SetupTools(ctx context.Context) []Warning
 }
 
+// ListedModel is one row of an agent's own list of models.
+type ListedModel struct {
+	Value       string
+	Name        string
+	Description string
+}
+
+// ModelNamer is implemented by adapters that know the exact names of their agent's models (agents.md §3.13). Without it
+// a session shows the agent's own words.
+type ModelNamer interface {
+	// ModelName is the name people read, with its version ("Opus 5.6"), of a row of the agent's list, or of a model that
+	// its records name when only Value is set. What the adapter does not know keeps the agent's own word: never a guess.
+	ModelName(m ListedModel) string
+	// LastModel is the model of the session's last reply, by the agent's own records; "" when they do not say.
+	LastModel(ctx context.Context, sessionID string) string
+}
+
+// PhoneModes is implemented by adapters whose modes are not Claude's: the modes in which a web page may start a session
+// on this device (agents.md §3.12). A session that names no mode starts in the first; none: it starts from no page.
+type PhoneModes interface {
+	PhoneModes() []AgentModeName
+}
+
 // AgentSignIn is implemented by adapters whose agent signs in by itself on a machine (agents.md §3.10, D-355).
 // `lunafold agent login` and `lunafold agent logout` call it in the machine's container; laptops never do. Both methods
 // run the agent's own program as the agent user, in the adapter's Home, with the agents' environment but no

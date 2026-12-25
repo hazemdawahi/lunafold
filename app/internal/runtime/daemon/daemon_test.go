@@ -151,12 +151,12 @@ func TestControlSocketRoutes(t *testing.T) {
 	if err != nil || st.Version != "0.1.0" || st.DeviceID != "dev_01test" || len(st.Spaces) != 1 || !st.Awake {
 		t.Fatalf("status %+v %v", st, err)
 	}
-	h, caps := e.router.Hellos()[0], 8
+	h, caps := e.router.Hellos()[0], 9
 	if contract.HostOS() == contract.OSWindows {
-		caps = 7 // without `power` (D-762)
+		caps = 8 // without `power` (D-762)
 	}
-	if h.Paths.Spaces[e.spaceID] == "" || filepath.Base(h.Paths.TmpRoot) != "claude-"+strconv.Itoa(os.Getuid()) || len(h.Capabilities) != caps || slices.Contains(h.Capabilities, contract.CapabilityPower) != (caps == 8) || !slices.Contains(h.Capabilities, contract.CapabilitySetupSync) ||
-		!slices.Contains(h.Capabilities, contract.CapabilityAgentMode) || !slices.Contains(h.Capabilities, contract.CapabilityOwnerYes) {
+	if h.Paths.Spaces[e.spaceID] == "" || filepath.Base(h.Paths.TmpRoot) != "claude-"+strconv.Itoa(os.Getuid()) || len(h.Capabilities) != caps || slices.Contains(h.Capabilities, contract.CapabilityPower) != (caps == 9) || !slices.Contains(h.Capabilities, contract.CapabilitySetupSync) ||
+		!slices.Contains(h.Capabilities, contract.CapabilityAgents) || !slices.Contains(h.Capabilities, contract.CapabilityAgentMode) || !slices.Contains(h.Capabilities, contract.CapabilityOwnerYes) {
 		t.Fatalf("hello %+v", h)
 	}
 	if s, err := c.Sessions(ctx); err != nil || len(s) != 1 {

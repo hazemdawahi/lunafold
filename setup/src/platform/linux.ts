@@ -258,7 +258,7 @@ export const linux: Platform = {
   keyStays: (purged) =>
     purged
       ? []
-      : ["This computer's key stays in ~/.lunafold/secrets. `npx lunafold uninstall --purge` removes it with the rest of ~/.lunafold."],
+      : ["This computer's key stays in ~/.lunafold/secrets, with any that you gave an agent. `npx lunafold uninstall --purge` removes them with the rest of ~/.lunafold."],
 
   async watches(io, folder, folders) {
     const limit = Number.parseInt((await io.fs.readText("/proc/sys/fs/inotify/max_user_watches").catch(() => null)) ?? "", 10);

@@ -34,7 +34,7 @@ func (goKeyring) Set(service, user, password string) error {
 }
 func (goKeyring) Delete(service, user string) error { return keyring.Delete(service, user) }
 
-// Keychain stores only the device token under service "lunafold" (config.md §2).
+// Keychain stores the device token and the agents' keys under service "lunafold" (config.md §2).
 type Keychain struct {
 	backend Backend
 }
@@ -45,12 +45,23 @@ func NewKeychain() *Keychain { return &Keychain{backend: goKeyring{}} }
 // NewKeychainWith uses the given backend (tests).
 func NewKeychainWith(b Backend) *Keychain { return &Keychain{backend: b} }
 
-// ErrAccount is returned for any account other than device-token.
-var ErrAccount = errors.New("secrets: only the device-token account is kept")
+// ErrAccount is returned for any account other than device-token and those of the agents' keys.
+var ErrAccount = errors.New("secrets: only the device token and the keys of agents are kept")
 
 func checkAccount(a contract.KeychainAccount) error {
-	if a != contract.KeychainDeviceToken {
+	if a != contract.KeychainDeviceToken && !a.ForAgentKey() {
 		return fmt.Errorf("%w (got %q)", ErrAccount, a)
+	}
+	return nil
+}
+
+// checkValue refuses a value that a's account cannot hold. Which keys an agent takes, its profile says.
+func checkValue(a contract.KeychainAccount, value string) error {
+	if a == contract.KeychainDeviceToken {
+		return ValidateDeviceToken(value)
+	}
+	if value == "" || strings.ContainsFunc(value, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
+		return errors.New("secrets: a key is one word without spaces")
 	}
 	return nil
 }
@@ -73,7 +84,7 @@ func (k *Keychain) Set(_ context.Context, a contract.KeychainAccount, value stri
 	if err := checkAccount(a); err != nil {
 		return err
 	}
-	if err := ValidateDeviceToken(value); err != nil {
+	if err := checkValue(a, value); err != nil {
 		return err
 	}
 	if err := k.backend.Set(contract.KeychainService, string(a), value); err != nil {
@@ -142,7 +153,7 @@ func Where(s contract.SecretStore) string {
 }
 
 // FileStore keeps secrets as files named after the account in a directory of mode 0700, files
-// 0600: /data/state on the machine, ~/.lunafold/secrets on a Linux laptop.
+// 0600: /data/state on the machine and /data/keys for its agents' keys, ~/.lunafold/secrets on a Linux laptop.
 type FileStore struct {
 	Dir string
 	// Private refuses to read a file that another user could open, or one in such a folder, as ssh
@@ -155,9 +166,15 @@ type FileStore struct {
 type ExposedError struct {
 	Path string
 	Why  string
+	// AgentKey: only the file of an agent's key is open.
+	AgentKey bool
 }
 
 func (e *ExposedError) Error() string {
+	if e.AgentKey {
+		return "secrets: " + e.Path + " " + e.Why + ": treat this key as leaked. Delete it on its maker's page, " +
+			"then give Lunafold a new one with lunafold agent key"
+	}
 	return "secrets: " + e.Path + " " + e.Why + ": treat the device token as leaked. Revoke this device in Lunafold (Devices), " +
 		"then set this computer up again; the new token is written with mode 0600"
 }
@@ -178,6 +195,9 @@ func (f FileStore) Get(_ context.Context, a contract.KeychainAccount) (string, e
 		if err := checkPrivate(f.Dir, p); errors.Is(err, os.ErrNotExist) {
 			return "", contract.ErrSecretNotFound
 		} else if err != nil {
+			if open, ok := errors.AsType[*ExposedError](err); ok {
+				open.AgentKey = a.ForAgentKey() && open.Path == p
+			}
 			return "", err
 		}
 	}
@@ -200,7 +220,7 @@ func (f FileStore) Set(_ context.Context, a contract.KeychainAccount, value stri
 	if err != nil {
 		return err
 	}
-	if err := ValidateDeviceToken(value); err != nil {
+	if err := checkValue(a, value); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(f.Dir, 0o700); err != nil {

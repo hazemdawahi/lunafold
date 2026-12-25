@@ -449,7 +449,8 @@ describe("a message stays with its reply (modes.md §7, D-604)", () => {
     });
   }
 
-  it("the first message of a new session comes with it and is held the same way", async () => {
+  /** A new session on the computer, whose reply to its first message runs. */
+  async function firstReply() {
     const r = await ok(call("POST", "/v1/sessions", web(), { idempotencyKey: nextKey(), agent: "claude", spaceId: bed.dep.space.spaceId, cwd: "", prompt: [{ type: "text", text: "first task" }] }), 202);
     const create = await bed.laptop.next("session.create");
     bed.laptop.send({ type: "ack", replyTo: create.id });
@@ -461,6 +462,23 @@ describe("a message stays with its reply (modes.md §7, D-604)", () => {
     const held = new Held(bed, bed.laptop, id, create.lease.epoch);
     const t = await announce(held, m);
     expect(await where(id, m)).toEqual(["reply"]);
+    return { id, m, t, held };
+  }
+
+  it("the first message of a new session runs again after a refused sign-in: no holder takes it for one that ran", async () => {
+    const { id, m, t, held } = await firstReply();
+    await ends(held, t, "error", "agent_auth_failed");
+    await held.release();
+    expect(await where(id, m)).toEqual(["queue"]);
+    await ok(call("POST", `/v1/sessions/${id}/retry`, web(), {}), 202);
+    await (await take(bed.laptop, id)).held.state("idle");
+    const { prompt } = await promptOf(bed.laptop, id);
+    expect(prompt).toMatchObject({ promptId: m, content: [{ type: "text", text: "first task" }] });
+    for (const mark of ["deliveredEpoch", "deliveredAt"]) expect(prompt).not.toHaveProperty(mark);
+  });
+
+  it("the first message of a new session comes with it and is held the same way", async () => {
+    const { id, m, t } = await firstReply();
     bed.laptop.close();
     await sleep(20);
     await bed.later(TTL + 1);

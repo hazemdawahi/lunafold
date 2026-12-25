@@ -65,7 +65,7 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `bin/lunafold` (0755) | C2 | The laptop binary from GitHub Releases (architecture.md §4.2); dev mode builds it from the repo. On Windows `bin\lunafold.exe`, and `bin\lunafoldw.exe`, the same program without a console, which starts it at sign-in (§7, D-427). |
 | `agents/claude-agent-acp/<claudeAgentAcpVersion>/` (0755) | C2 | Claude's ACP adapter, which the daemon starts; setup installs it from the pinned lockfile (agents.md §2.1). |
 | `tools/wrangler/<wranglerVersion>/` (0755) | C2 | Cloudflare's tool, which only setup starts (§7, "Cloudflare's tool"). |
-| `agents/<name>.json` | owner | An agent the owner added himself (agent-profiles.md §8; no daemon reads it yet). Never synced. |
+| `agents/<name>.json` | owner | An agent the owner added himself (agent-profiles.md §8). The daemon looks for it every `agentScanMs`. Never synced; an uninstall without `--purge` keeps it. |
 | `agents/codex-acp/<codexAcpVersion>/` (0755) | C2 | Codex's ACP adapter, in the same way (agents.md §8.1). Setup does not install it yet. |
 | `setup-state.json` | C2 | Non-secret progress of `npx lunafold init` and `npx lunafold join` for idempotent re-runs (setup.md not needed: fields are private to C2). |
 | `jobs/` (0700), `runs/` (0700) | A3 | A folder for each command that Lunafold keeps; a file for each agent process (jobs.md §2). Not switched on: the daemon makes neither yet. |
@@ -78,8 +78,8 @@ Generic passwords, service `lunafold`, read and written by A3 through zalando/go
 `/usr/bin/security`. macOS trusts the application that created an item, here `/usr/bin/security`, so **any process
 of the user can read these items without a prompt** (SEC-4; verified in go-keyring v0.2.9 and `man security`). The
 laptop's same-user boundary is not a security boundary (any such process can also drive the control socket, §3).
-Therefore the Keychain holds only the laptop's device token: admin tokens live only in memory (auth.md §4) and Fly
-tokens are never stored on the laptop (machine.md §3). C2 never touches the Keychain itself: it runs
+Therefore the Keychain holds only the laptop's device token and the keys that its owner gave an added agent: admin
+tokens live only in memory (auth.md §4) and Fly tokens are never stored on the laptop (machine.md §3). C2 never touches the Keychain itself: it runs
 `lunafold keychain set device-token` with the secret on stdin (never as an argument). That command also deletes
 `state/owner.json`, on Linux too: a token that was set by hand makes the laptop trust the owner's passkeys afresh
 (auth.md §4.5, D-372). The daemon's own token rotation does not. Restricting the item to the
@@ -89,6 +89,9 @@ signature (DECISIONS.md open questions).
 | Account | Content | Written by | Read by |
 |---|---|---|---|
 | `device-token` | this laptop's device token `lfd_…` | C2 (bootstrap, through `lunafold keychain set`), A3 (rotation) | A3 daemon and CLI |
+| `agent-key-<kind>-<ENV>` | a key that the owner gave the agent `<kind>`, whose profile takes it in the variable `<ENV>` (agent-profiles.md §2.1), such as `agent-key-gemini-GEMINI_API_KEY` | A3 (`lunafold agent key` and `agent login`, on the owner's terminal) | A3: the daemon gives it to that agent alone, at its start. `lunafold agent logout <kind>` deletes it |
+
+A server keeps such keys as files of the same names in `/data/keys` (machine.md §1.2), which only root reads.
 
 **Linux (D-189).** A Linux computer (a Windows PC through WSL 2 too) keeps the device token in the file
 `~/.lunafold/secrets/device-token`, mode 0600 in a folder of mode 0700, never in a keyring: no prompt, no D-Bus session
@@ -182,7 +185,7 @@ no new question, and a `tui` grant that brings the session here restarts it.
 | Event | Data | Wrapper action |
 |---|---|---|
 | `session` | `{ "sessionId": string }` | The daemon matched the child's session (from SessionStart hook). |
-| `lease_lost` | `{ "sessionId", "holder"?: "laptop"\|"machine", "holderName": string, "reason": string }` | Show banner; if a turn is running, interrupt it (`interrupt`, below); do not kill the child. `holder`, `holderName`: the device that has the session now: the router names it as the runner, or the session's place is the cloud machine. `holder` absent and `holderName` `""`: no other device has it, so it goes on here by itself; sent only when a reply was cut (agents.md §4.4, D-454). |
+| `lease_lost` | `{ "sessionId", "holder"?: "laptop"\|"machine", "holderName": string, "reason": string, "agent"?: string }` | Show banner; if a turn is running, interrupt it (`interrupt`, below); do not kill the child. `agent`: another agent goes on with the conversation, and the banner says which (agents.md §4.4). `holder`, `holderName`: the device that has the session now: the router names it as the runner, or the session's place is the cloud machine. `holder` absent and `holderName` `""`: no other device has it, so it goes on here by itself; sent only when a reply was cut (agents.md §4.4, D-454). |
 | `restart` | `{ "sessionId", "args": [string], "prompt": string\|null }` | Terminate the child (SIGTERM, wait `agentExitWaitMs`, SIGKILL) and start `claude` with `args` (always `--permission-mode <mode> -r <id>`, agents.md §2.4), passing `prompt` as the trailing positional argument when non-null (`claude --permission-mode <mode> -r <id> "<prompt>"`, CC cli-reference). |
 | `interrupt` | `{ "sessionId" }` | Interrupt the running turn (a sleep, a pick of another device, a lost lease): type Esc. Never a signal: SIGINT ends `claude`, and its terminal has to live to get the session back (D-454). |
 | `stop` | `WrapperStopEvent { "sessionId", "reason": "kind_switch"\|"lease_lost"\|"stale"\|"return"\|"in_cloud", "holderName"?: string, "busy"?: true }` | End the child (SIGTERM to its process group, SIGKILL after `agentExitWaitMs`), print the guard text, keep the terminal; a later `restart` starts it again (CR-5, agents.md §4.4). `return`: the session comes back into this terminal and a `restart` follows, so the text is the returning one, not one that says to exit. `holderName` (`return`, `stale`): the device the text names; `""` when no other device ran the session since this terminal had it (after a sleep), and the text names none; absent: the device the last `lease_lost` named. `in_cloud` (D-129): the owner put the session on the cloud machine (modes.md §1), so the terminal asks whether to switch it to this laptop (agents.md §4.5); `busy`: the cloud machine is working on a reply. The daemon sends it to a wrapper whose `claude` runs a session this laptop holds no lease of and that `GET /v1/sessions` lists with `canSwitchToLaptop`: after each welcome, and when such a `claude` starts or is matched to its session. Until a later `stop` or `restart` the daemon registers the session as open in a wrapped terminal with `pid: null`, so a switch is granted into it (`tui`). |
@@ -364,6 +367,7 @@ Stored in the DO; read with `GET /v1/settings`, changed with `PATCH /v1/settings
 | `machineRegion` | string \| null | the Worker var `FLY_REGION`, else null | Fly region code (informational; setup sets it through `FLY_REGION`, an admin token cannot PATCH settings); null without a Fly machine |
 | `newSessionModes` | object: agent kind → agent mode id | absent | the permission mode the page starts New session on, by agent (D-377); an agent that is not named starts on its mode that asks (`default` for Claude). A PATCH changes the agents it names, and `default` removes the entry; an agent that `POST /v1/sessions` does not start is ignored, as an unknown field is. A mode of `NEVER_REMOTE_SESSION_MODES` is refused, but for `OWNER_YES_MODES` while the owner's yes covers them (auth.md §4.5); when it ends, the router removes such an entry. It fills nothing in: a session starts in the mode the page names (files-api.md §10.3) |
 | `olderWork` | string | absent (not chosen) | `machines`: what the router has no room for stays on the owner's computers, and the page does not ask about it again (D-809). Each computer, never a server, then stops its agents from deleting old conversations there (agents.md §4.7). A PATCH sets it and cannot take it back; it goes in the transaction in which the record of state.md §2.4 leaves `own` |
+| `agents` | [agent kind] | `[]` | the agents that the owner added, the first added first, at most `addedAgentsMax` (D-734). A router from before this decision leaves it out, and nothing can be added there. Claude Code is always there and never in it, and an agent of the person's own file (agent-profiles.md §8) neither. Every device with the capability `agents` installs and runs them (agents.md §3.12). Only `POST` and `DELETE /v1/agents` change it (files-api.md §12.1): a PATCH that names it is refused, since that route asks for no passkey |
 
 **Lowering `historyRetentionDays`** (D-334). With a lower value the next hourly prune deletes every log record older
 than the new value, in every namespace (state.md §7.2). The earlier versions and the deleted files of that time cannot
@@ -676,7 +680,7 @@ the value is the same on both plans.
 | handoff | `windowsLidSuspendWaitMs` | 10000 | | L | A3 | Windows: a lid that closed and no `PBT_APMSUSPEND` for this long afterwards means that the PC stays on, which counts as a wake; what Windows does before that notice typically takes less than seven seconds (D-429) |
 | handoff | `windowsShutdownBudgetMs` | 5000 | | L | A3 | the budget of a sign-out or shutdown on Windows, which after five seconds names the programs that hold it up (D-429) |
 | presence | `freezeDetectMs` | 5000 | | L | A3 | Linux and Windows: a computer that did not run this long by the tick, the boot clock or the wall clock had a wake nobody announced (modes.md §2, D-186) |
-| handoff | `acpCancelWaitMs` | 5000 | | L | A3 | wait for `stopReason: cancelled` |
+| handoff | `acpCancelWaitMs` | 5000 | | L | A3 | wait for `stopReason: cancelled`; a basic agent whose reply still runs then is ended with its process group (agents.md §3.12) |
 | handoff | `agentExitWaitMs` | 5000 | | L | A3 | then SIGKILL the process group (acp.md #1011); also the longest one piece (at most 64 KiB) of a write to the adapter's stdin may take, so a reader slower than about 13 KB/s counts as stuck (agents.md §2.3); on Windows also how long the output of a program that ran out of time is still waited for (D-428) |
 | handoff | `continuationDetectMs` | 5000 | | L | A3 | wait for a built-in continuation before sending Lunafold's prompt |
 | handoff | `cutTextMaxBytes` | 32768 | | L | A2, A3 | the most a continuation carries of a message that was cut and is in no file: its end (stream.md §7.3, handoff.md §11 rule 12) |
@@ -699,7 +703,7 @@ the value is the same on both plans.
 | machine | `claudeVersionsKept` | 3 | | L | A3 | newest Claude Code versions kept under `/data/claude`, plus the primary laptop's and the pinned one |
 | machine | `machineSpaceMaxPercent` | 40 | | L | A1, A3 | a space whose size exceeds this share of the free space of the filesystem holding the trees (the `/data` volume on Fly, D-132) is not materialized: its sessions get `paused(space_too_large)` (machine.md §1.3) |
 | machine | `flyTokenExpiryHours` | 8760 | | L | C2 | explicit expiry of the Fly token stored in the Worker (machine.md §3) |
-| machine | `logMaxBytes` | 10485760 | | L | A3 | log file rotation size (daemon and runner) |
+| machine | `logMaxBytes` | 10485760 | | L | A2, A3 | log file rotation size (daemon and runner); also what is kept of what one process of an agent at the basic level prints as errors (agent-profiles.md §6) |
 | machine | `logFilesKept` | 5 | | L | A3 | rotated files kept per log |
 | machine | `machineSpaceIdlePullIntervalMs` | 60000 | | L | A3 | a machine without a lease in a space: min gap between two pulls that a hint of that space starts (stream.md §7.6, D-612) |
 | machine | `machineIdlePullIntervalMs` | 300000 | | L | A3 | a machine without any lease: min gap between two pulls that a hint of the agent state starts (stream.md §7.6, D-612) |
@@ -838,7 +842,7 @@ the value is the same on both plans.
 | storage | `pathMaxBytes` | 1024 | | L | all | UTF-8 bytes of a relative path |
 | storage | `segmentMaxBytes` | 255 | | L | all | UTF-8 bytes of one name |
 | storage | `deviceNameMaxChars` | 32 | | L | all | conflict-copy names |
-| storage | `displayNameMaxChars` | 64 | | L | B1, C2 | the name of a workspace, a passkey or an app password |
+| storage | `displayNameMaxChars` | 64 | | L | A3, B1, C2 | the name of a workspace, a passkey or an app password; also an agent's, and those of its modes and its ways to sign in (agents.md §3.12) |
 | storage | `storageBudgetBytes` | 9000000000 | | S | B1 | the most that stored files may take, by the estimate of files-api.md §3.3; above → `507 insufficient_storage`. R2 is free up to 10 GB, so this leaves a margin (D-807) |
 | storage | `storageBudgetOldBytes` | 107374182400 | | L | B1 | that default until D-807: a stored one that no owner is known to have set counts as not chosen |
 | storage | `storageWarnPercent` | 80 | | L | B1 | status warning `storage_over_budget` at this share of `storageBudgetBytes` |
@@ -985,7 +989,7 @@ the value is the same on both plans.
 | auth | `agentTokenWarnAfterDays` | 335 | | L | B1, B2 | setup-token lasts one year |
 | auth | `agentLoginWaitMs` | 900000 | | L | A2 | an agent's own sign-in on a machine, from when its screen opens (agents.md §3.10) |
 | auth | `agentLoginWarnBeforeDays` | 10 | | L | A2 | warning `agent_login_expiring` this long before a login's latest end date (agents.md §3.6); Claude Code warns at the same distance |
-| auth | `agentAuthCheckIntervalMs` | 3600000 | | L | A2 | a machine asks `claude auth status` again after this, or when the login or `claude` changed (agents.md §3.6) |
+| auth | `agentAuthCheckIntervalMs` | 3600000 | | L | A2 | a machine asks `claude auth status` again after this, or when the login or `claude` changed (agents.md §3.6); a device asks an added agent again after it, while the last answer was yes (agents.md §3.12) |
 | auth | `agentAuthCheckTimeoutMs` | 60000 | | L | A2 | then such a check is given up, on every device; its caller never cuts it short (agents.md §3.6) |
 | add | `enrollmentCodesOpenMax` | 5 | | L | B1 | codes for new servers that one computer, or the web app, has open at once; one more ends its oldest (auth.md §3.1) |
 | add | `enrollAskIntervalMs` | 3000 | | L | B1, A3, C1 | how often a server that waits for the owner's answer asks the router, and install.sh its runner (auth.md §3.1, machine.md §6.5) |
@@ -1088,13 +1092,26 @@ the value is the same on both plans.
 | agents | `ownAgentFileMaxBytes` | 16384 | | L | A3 | the size of one such file; a larger one counts as wrong (agent-profiles.md §8) |
 | agents | `agentProbeTimeoutMs` | 30000 | | L | A2, A3 | how long a device waits for one short command of an agent's own (its version, its sign-in status, the check of the settings); then it ends the command and what it started (agent-profiles.md §2.2). `claude auth status` has a limit of its own, `agentAuthCheckTimeoutMs` |
 | agents | `agentHelloTimeoutMs` | 60000 | | L | A2, A3 | how long an agent of the list may take from its start to its answer to a first session (agent-profiles.md §11.4) |
-| agents | `agentHelloNoiseMaxBytes` | 65536 | | L | A3 | what an agent of the list may print at its hello or its sign-in that is no answer, such as a banner; past it the agent is ended (agent-profiles.md §11.4) |
+| agents | `agentHelloNoiseMaxBytes` | 65536 | | L | A3 | what an agent of the list may print at its hello or its sign-in that is no answer, such as a banner; past it the agent is ended (agent-profiles.md §11.4). Also how much of a sign-in's screen on a server a computer keeps, to find the address in it to which the maker's page comes back (agents.md §3.12) |
 | agents | `agentHelloMaxBytes` | 16777216 | | L | A3 | all that it may print then, so also a line without an end (agent-profiles.md §11.4) |
 | agents | `agentFamilyLookMs` | 500 | | L | A3 | how often a device looks meanwhile at what the agent started: what it started and left in between is not found (agent-profiles.md §11.4) |
 | agents | `agentPackageMinAgeMs` | 604800000 | | L | tools/agents | an npm package, and each one that it brings, comes into the list only when npm has had it for this long: most bad ones are found and gone by then (agent-profiles.md §11.6). Only `tools/agents/refresh.mjs` reads it |
 | agents | `agentSignInTimeoutMs` | 900000 | | L | A2 | an agent's own sign-in, from the person's tap until the agent says that it worked (agent-profiles.md §11.5); as `agentLoginWaitMs` |
+| agents | `agentSignInOpenWaitMs` | 2000 | | L | B1 | how long the router waits for a computer to say that it opened no window for a sign-in (files-api.md §12.1); a computer says so at once |
 | agents | `agentSignInLineMaxBytes` | 65536 | | L | A2, C2 | one line between the two halves of a sign-in on a machine, without its end; a longer one ends the sign-in (agents.md §3.11) |
 | agents | `agentDownloadMaxBytes` | 1073741824 | | L | A3 | an agent's download stops past this; the largest of the list was 603 MB on 2026-12-23, Muse Code for an Intel Mac (agent-profiles.md §11.2) |
+| agents | `addedAgentsMax` | 10 | | L | A3 | agents that the owner can add (`settings.agents`, D-734) |
+| agents | `deviceAgentModesMax` | 16 | | L | B1 | names of modes, and ways to sign in, that the router keeps of one agent of a device (files-api.md §12) |
+| agents | `agentStartTimeoutMs` | 60000 | | L | A2 | an added agent has this long to answer its first ACP request (agents.md §3.12) |
+| agents | `agentChangeTimeoutMs` | 300000 | | L | B1 | from the `session.create` of a change of the agent until the new agent has answered (handoff.md §13), without the waits for the folder's trust, for the old agent's files and for the project; also how long a change waits for an agent that its device still sets up |
+| agents | `agentInstallDelaysMs` | [60000, 300000, 1800000, 7200000] | | L | A3 | the pauses after a failed install of an added agent; the last one repeats (agents.md §3.12) |
+| agents | `agentSetUpWaitMs` | 300000 | | L | A3 | how long `lunafold agent login` and `agent key` wait until the daemon or the runner has the agent ready to sign in to (agents.md §3.12) |
+| agents | `agentSlowMs` | 10000 | | L | B2 | a page says that an agent has not answered yet once its start took this long (agents.md §3.12) |
+| agents | `agentLineMaxBytes` | 33554432 | | L | A2 | one line that an agent at the basic level sends, and one message that it sends in parts; past it the agent is ended. A picture makes a line of many megabytes (agent-profiles.md §6) |
+| agents | `agentErrorMaxChars` | 300 | | L | A3 | what an error says in an agent's own words (agents.md §3.12) |
+| agents | `handoverEarlierMax` | 16 | | L | B1 | earlier sessions of a conversation that a `handoverFrom` names, the newest ones (handoff.md §13) |
+| agents | `handoverReadMaxMs` | 120000 | | L | A3 | how long a prompt waits while the sessions before its own are read for a handover (agent-profiles.md §7) |
+| agents | `handoverSweepMs` | 86400000 | | L | A3 | a device looks this often whether the sessions of its handover files still exist (agent-profiles.md §7) |
 | agents | `agentUnpackedMaxBytes` | 3221225472 | | L | A3 | what an archive may hold when it is unpacked (agent-profiles.md §11.2) |
 | agents | `agentFilesMax` | 100000 | | L | A3 | files and folders an archive may hold (agent-profiles.md §11.2) |
 | agents | `handoverWholeMaxBytes` | 131072 | | L | A2 | a conversation whose text is at most this long is handed over whole, a longer one as a digest (agent-profiles.md §7) |
@@ -1137,7 +1154,7 @@ the value is the same on both plans.
 | copies | `copyChangesFilesMax` | 500 | | L | A3 | the files in it; the others are only counted (D-827) |
 | copies | `copyChangesNamesMaxBytes` | 16384 | | L | A3 | the names of files that one git command gets, half of what a command may have on Windows; more files take more commands (D-827) |
 | copies | `copyCloneMaxMs` | 60000 | | L | A3 | the most that cloning one package folder may take; past it the folder is left out. 60,000 small files took 4 to 23 s on a busy Mac on 2026-12-24 (D-829) |
-| project | `projectReadyWaitMs` | 300000 | | L | A3 | the longest that a message waits until its project is ready on a machine (environment.md §10.1) |
+| project | `projectReadyWaitMs` | 300000 | | L | A3, B1 | the longest that a message waits until its project is ready on a machine (environment.md §10.1); as long the new agent of a change needs no answer for that (handoff.md §13) |
 | project | `projectReadyShowMs` | 1000 | | L | A3 | a wait shorter than this shows no line in the chat (environment.md §10.3) |
 | project | `projectReadyPollMs` | 200 | | L | A3 | how often such a wait looks whether the session leaves or the owner pressed Stop (environment.md §10.1) |
 | project | `projectLooksMax` | 3 | | L | A3 | looks at a project's files in one wait: files that change all the time do not hold the message back (environment.md §10.2) |

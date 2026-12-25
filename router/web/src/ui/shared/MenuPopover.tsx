@@ -1,6 +1,6 @@
 import type { ReactNode, RefObject } from "react";
 import { focusIsLost } from "../focus.ts";
-import { useOpener } from "../kit.tsx";
+import { useOpener } from "../dialogFrame.ts";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 
 /** The panel of a Menu (Menu.tsx) from 768 px: at its three dots. What it is about stands beside it on the page. */

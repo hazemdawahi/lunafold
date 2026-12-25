@@ -192,6 +192,7 @@ describe("device worklist router items (modes.md §3–§7)", () => {
       input_timeout: true,
       budget_exceeded: false,
       trust_needed: false,
+      agent_not_available: false,
     };
     const patch = (p: { stickyPause?: PausedReason | null; errorReason?: string | null }) =>
       withApp((app) => {

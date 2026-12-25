@@ -106,8 +106,8 @@ func TestAgents(t *testing.T) {
 	}
 }
 
-// Which agents are in the answer: the shown ones that this computer has, in the order of the profiles. A program in the
-// project you are in, or in the folder that you named, is not the person's.
+// Which agents are in the answer: those that are on without an Add and that this computer has, in the order of the profiles. A
+// program in the project you are in, or in the folder that you named, is not the person's.
 func TestWhichAgents(t *testing.T) {
 	kinds := func(l contract.FirstLook) string {
 		var out []string
@@ -121,18 +121,18 @@ func TestWhichAgents(t *testing.T) {
 	if l := w.look(); l.Agents == nil || len(l.Agents) != 0 {
 		t.Errorf("no agent is here: %+v", l.Agents)
 	}
-	var shown, all []string
+	var on, all []string
 	for _, p := range w.o.Profiles {
 		w.standIn(p, "echo "+p.Find.TestedUpTo)
-		if all = append(all, p.Kind); p.Shown {
-			shown = append(shown, p.Kind)
+		if all = append(all, p.Kind); p.On() {
+			on = append(on, p.Kind)
 		}
 	}
-	if got := kinds(w.look()); got != strings.Join(shown, " ") {
-		t.Errorf("%s, want the shown ones: %s", got, shown)
+	if got := kinds(w.look()); got != strings.Join(on, " ") {
+		t.Errorf("%s, want those that are on: %s", got, on)
 	}
 	for i := range w.o.Profiles {
-		w.o.Profiles[i].Shown = true
+		w.o.Profiles[i].Shown, w.o.Profiles[i].Level = true, contract.AgentLevelFull
 	}
 	if got := kinds(w.look()); got != strings.Join(all, " ") {
 		t.Errorf("%s, want all: %s", got, all)
@@ -235,7 +235,7 @@ func TestAgentsHang(t *testing.T) {
 			w.make("RS ~/dev/app", "RS ~/dev/site")
 			w.o.Cwd, w.o.SignedIn = w.home, says(true, nil)
 			for i := range w.o.Profiles {
-				w.o.Profiles[i].Shown = true
+				w.o.Profiles[i].Shown, w.o.Profiles[i].Level = true, contract.AgentLevelFull
 				w.standIn(w.o.Profiles[i], "echo "+w.o.Profiles[i].Find.TestedUpTo)
 			}
 			slow := w.o.Profiles[1]

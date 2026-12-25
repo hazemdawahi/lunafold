@@ -22,7 +22,7 @@ let laptop: Peer;
 let machine: Peer;
 let k = 7000;
 const nextKey = () => key(++k);
-const FOLDERS = ["t1", "t2/sub", "t3", "t4", "t5", "t6", "t7", "t8", "t9", "t10/other/api", "t11", "t12", "t13"];
+const FOLDERS = ["t1", "t2/sub", "t3", "t4", "t5", "t6", "t7", "t8", "t9", "t10/other/api", "t11", "t12", "t13", "t14"];
 
 const item = (group: string, name: string, n: number) => ({ group, name, digest: n.toString(16).padStart(64, "0") });
 const HOOK_PRE = item("hooks", "PreToolUse", 1);
@@ -297,8 +297,12 @@ describe("a project's values (values.md §5.6, D-782, D-783)", () => {
   const on = (cwd: string) => create(cwd, machine);
   const withApp = <T>(fn: (app: App) => T): Promise<T> =>
     runInDurableObject(env.CONTROL.getByName("control"), (instance: Control) => fn((instance as unknown as { app: App }).app));
-  /** The hub starts one agent today: this turns a request that waits into one for the next agent. */
-  const forAgent = (requestId: string, agent: string) => withApp((app) => void (app.sessions.store.get(requestId)!.agent = agent));
+  /** This turns a request that waits into one for another agent, which the owner added. */
+  const forAgent = (requestId: string, agent: string) =>
+    withApp((app) => {
+      app.updateSettings({ agents: [agent] }, Date.now());
+      app.sessions.store.get(requestId)!.agent = agent;
+    });
   const giveYes = async (root: string): Promise<Json> => {
     const o = await ok(call("POST", "/v1/values/yes/options", { cookie: web.cookie }, { project: { spaceId, root }, deviceId: cloud() }));
     return ok(call("POST", "/v1/values/yes", { cookie: web.cookie }, { ceremonyId: o.ceremonyId, response: await web.auth.assert(o.optionsJSON) }), 201);
@@ -306,7 +310,7 @@ describe("a project's values (values.md §5.6, D-782, D-783)", () => {
 
   beforeAll(async () => {
     machine.close();
-    machine = (await device(dep.machine.token, "machine", { capabilities: ["acp", "agent_mode"], sealKey: KEY })).peer;
+    machine = (await device(dep.machine.token, "machine", { capabilities: ["acp", "agent_mode", "agents"], sealKey: KEY, agents: [{ agent: "claude", kind: "subscription", ok: true }, ...["codex", "goose"].map((agent) => ({ agent, kind: "subscription", ok: true, state: "ready" }))] })).peer;
   });
 
   it("has the digest that a machine makes", () => {
@@ -387,6 +391,23 @@ describe("a project's values (values.md §5.6, D-782, D-783)", () => {
     const { items } = (await received(other.requestId, machine)).trust;
     expect([items.includes(setup.digest), items.includes(HOOK_PRE.digest)], "another agent there waits no longer, and has none of the hooks").toEqual([true, false]);
     expect((await withApp((app) => app.sessions.trust.grant(spaceId, "", "claude", "machine")))!.items, "a digest names its folder, so it counts everywhere").toContain(setup.digest);
+  });
+
+  it("is one card with the packages and with an agent of the list itself, and one tap answers all three", async () => {
+    await names("t14", ["A", "B"]);
+    const [asked, setup, itself] = [values("t14"), item("setup", "npm, uv", 97), item("approvals", "Goose: goose acp", 98)];
+    const [one, claude] = [await on("t14"), await on("t14")];
+    await forAgent(one.requestId, "goose");
+    await refuse(one, [asked, setup, itself], machine);
+    await refuse(claude, [asked, setup], machine);
+    const { trust } = await request(one.requestId);
+    expect(trust.groups.map((g: Json) => [g.group, g.names]).sort()).toEqual([["approvals", [itself.name]], ["setup", ["npm, uv"]], ["values", [asked.name]]]);
+    expect(trust.values, "nobody knows a name that Goose signs in with").toEqual({ deviceId: cloud(), root: "t14", files: 1, names: 2, ready: true, signIns: [] });
+    await giveYes("t14");
+    await ok(tap(one.requestId));
+    expect((await received(one.requestId, machine)).trust.items).toEqual(expect.arrayContaining(digests(asked, setup, itself)));
+    const { items } = (await received(claude.requestId, machine)).trust;
+    expect([asked, setup, itself].map((i) => items.includes(i.digest)), "the project's part counts for Claude too, and Goose itself is no question of Claude").toEqual([true, true, false]);
   });
 
   it("is asked again after the passkey of the yes is gone, or another project came to the place; not after the owner took it back", async () => {

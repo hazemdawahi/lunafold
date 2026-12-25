@@ -130,7 +130,7 @@
       "description": "contracts/agent-profiles/<kind>.json (agent-profiles.md §2)",
       "type": "object",
       "required": [
-        "kind", "name", "pickerName", "maker", "order", "level", "shown", "find", "acp", "install", "signIn", "home", "modes", "phone",
+        "kind", "name", "pickerName", "maker", "about", "page", "models", "order", "level", "shown", "find", "acp", "install", "signIn", "home", "modes", "phone",
         "sessions", "instructions", "skills", "readsMcpJson", "projectFiles", "toolPathKeys", "cost", "sources", "notProved"
       ],
       "properties": {
@@ -138,6 +138,11 @@
         "name": { "$ref": "#/$defs/Text" },
         "pickerName": { "$ref": "#/$defs/Text" },
         "maker": { "$ref": "#/$defs/Text" },
+        "about": { "$ref": "agent-list.json#/$defs/ListedAgent/properties/about" },
+        "page": { "$ref": "#/$defs/Url", "description": "the maker's page of the agent" },
+        "systems": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "agent-list.json#/$defs/AgentSystem" }, "description": "where it runs, as in the list; absent: on every system" },
+        "note": { "type": "string", "minLength": 1, "maxLength": 80, "description": "one more line, for what a person has to know before he adds it" },
+        "models": { "enum": ["maker", "any"], "description": "maker: it works with its maker's models alone, so its maker gets the conversation; any: with the model that the person chose in it" },
         "order": { "type": "integer", "minimum": 1 },
         "level": { "enum": ["full", "basic"] },
         "shown": { "type": "boolean" },
@@ -176,7 +181,14 @@
               "properties": {
                 "unix": { "type": "string", "minLength": 1 },
                 "windows": { "type": ["string", "null"], "minLength": 1 },
-                "docs": { "$ref": "#/$defs/Url" }
+                "docs": { "$ref": "#/$defs/Url" },
+                "archives": {
+                  "type": "object",
+                  "minProperties": 1,
+                  "propertyNames": { "pattern": "^(darwin|windows)-(arm64|x64)$" },
+                  "additionalProperties": { "$ref": "#/$defs/ArchivePin" },
+                  "description": "Lunafold's own copy on a computer, by its system in the list; a Linux computer takes that of machine"
+                }
               },
               "unevaluatedProperties": false
             },
@@ -211,7 +223,7 @@
                   "required": ["args", "signedIn"],
                   "properties": {
                     "args": { "$ref": "#/$defs/Args" },
-                    "signedIn": { "enum": ["exit_0", "json_not_empty"], "description": "exit_0: exit status 0; json_not_empty: standard output is a JSON array with an entry whose id is none of refusedProviders" }
+                    "signedIn": { "enum": ["exit_0", "lists_model"], "description": "exit_0: exit status 0; lists_model: standard output has a line <provider>/<model> whose provider is none of refusedProviders" }
                   },
                   "unevaluatedProperties": false
                 },
@@ -327,7 +339,7 @@
       },
       "allOf": [
         { "if": { "properties": { "level": { "const": "basic" } } }, "then": { "required": ["trust"], "properties": { "sessions": { "properties": { "portable": { "const": false } } } } } },
-        { "if": { "properties": { "shown": { "const": true } } }, "then": { "properties": { "notProved": { "maxItems": 0 } } } }
+        { "if": { "properties": { "shown": { "const": true } } }, "then": { "properties": { "notProved": { "items": { "properties": { "field": { "enum": ["acp", "sessions", "signIn.ways", "settings.laptop"] } } } } } } }
       ],
       "unevaluatedProperties": false
     },

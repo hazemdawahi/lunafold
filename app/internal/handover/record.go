@@ -183,9 +183,12 @@ func (r *record) prompt(key, text string) {
 		r.add(&entry{kind: moved, text: "(Here Lunafold restarted the agent, in the middle of a reply.)"})
 		return
 	}
-	if strings.HasPrefix(text, handoverStart) {
+	if Starts(text) {
 		r.add(&entry{kind: moved, text: "(Here Lunafold handed the conversation over.)"})
-		_, text, _ = strings.Cut(text, "\n"+handoverEnd) // an agent can keep a prompt's blocks as one text
+		text = Behind(text)
+	}
+	if strings.TrimSpace(text) == GoOn {
+		return
 	}
 	text, report, ok := strings.Cut(text, taskReport)
 	r.message(userSaid, "", key, text)

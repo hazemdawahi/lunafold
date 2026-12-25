@@ -79,10 +79,12 @@ ARG NPM_CI="npm ci --omit=dev --no-audit --no-fund --no-update-notifier --userco
 
 # No Anthropic software in the image (DECISIONS.md D-110): only the lockfiles from which the runner installs Claude
 # Code 2.1.347 (the version paired with the adapter's SDK) and the ACP adapter onto /data at the machine's first
-# start, with the same npm ci (machine.md §1.7).
+# start, with the same npm ci (machine.md §1.7). An agent that the owner adds comes the same way: Gemini CLI by its
+# lockfile, every other one by a pin that the runner has.
 COPY machine/claude-code/package.json machine/claude-code/package-lock.json /opt/lunafold/claude-code/
 COPY machine/acp/package.json machine/acp/package-lock.json /opt/lunafold/acp/
-RUN chmod -R u=rwX,go=rX /opt/lunafold/claude-code /opt/lunafold/acp
+COPY machine/gemini/package.json machine/gemini/package-lock.json /opt/lunafold/gemini/
+RUN chmod -R u=rwX,go=rX /opt/lunafold/claude-code /opt/lunafold/acp /opt/lunafold/gemini
 
 # docx and pptxgenjs for the document skills; /usr/local/lib/node is one of Node's global folders, so require()
 # finds them from any directory without NODE_PATH (which the agent environment allowlist drops).

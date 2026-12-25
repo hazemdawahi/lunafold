@@ -162,7 +162,7 @@ func TestSessionsWhereTheSettingsAre(t *testing.T) {
 	if got, want := w.answer(w.look()), "refused ~ home, most_used ~/new 0 ~/new, new ~/my-workspace 0 -"; got != want {
 		t.Errorf("%s, want %s", got, want)
 	}
-	// Neither an agent that is not shown says where the person works, nor one that keeps no such files. A link is not followed.
+	// Neither an agent that is not on says where the person works, nor one that keeps no such files. A link is not followed.
 	none := func(why string) {
 		t.Helper()
 		if got, want := w.answer(w.look()), "refused ~ home, new ~/my-workspace 0 -"; got != want {
@@ -172,9 +172,9 @@ func TestSessionsWhereTheSettingsAre(t *testing.T) {
 	for i := range w.o.Profiles {
 		w.o.Profiles[i].Shown = false
 	}
-	none("no agent is shown")
+	none("no agent is on")
 	for i := range w.o.Profiles {
-		w.o.Profiles[i].Shown, w.o.Profiles[i].Sessions.Store = true, "database"
+		w.o.Profiles[i].Shown, w.o.Profiles[i].Level, w.o.Profiles[i].Sessions.Store = true, contract.AgentLevelFull, "database"
 	}
 	none("another store")
 	w.o.Profiles = contract.AgentProfiles()

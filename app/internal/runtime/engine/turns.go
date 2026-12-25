@@ -111,7 +111,7 @@ func (s *session) deliver(p contract.QueuedPrompt, source string) (*wsclient.Def
 	}
 	s.started[p.PromptID] = true
 	id := contract.NewID(contract.IDPrefixTurn, s.e.now())
-	t := &turn{id: id, message: &p, first: id, source: source, opens: s.unprompted, done: make(chan struct{})}
+	t := &turn{id: id, message: &p, first: id, source: source, opens: s.opensLocked(), done: make(chan struct{})}
 	s.turn = t
 	s.unprompted = false
 	s.touched = nil
@@ -142,9 +142,9 @@ func (s *session) deliver(p contract.QueuedPrompt, source string) (*wsclient.Def
 			return
 		}
 		goesOn := &contract.Continuation{Needed: true, Reason: contract.ContinuationAgentRestarted, TurnState: contract.TurnMidTurn}
-		if ts, err := s.e.d.Adapter.TurnState(s.ctx, s.id); cut && s.e.d.Ready != nil && err == nil && ts == contract.TurnIdle {
+		if cut && s.e.d.Ready != nil && !s.goesOnByItself() {
 			t.first = ""
-			s.runTurn(t, p.Content, func(err error) { d.Resolve(nil, err) }, goesOn) // no agent goes on with it by itself: it waits
+			s.runTurn(t, p.Content, func(err error) { d.Resolve(nil, err) }, goesOn) // it waits for its project
 			return
 		}
 		// CR-3: the prompt reached the transcript in an earlier epoch: announce it so the router
@@ -184,14 +184,14 @@ func (s *session) drop(t *turn) (ready bool) {
 // setup, the agent and the pictures are there.
 func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, written func(error), cont *contract.Continuation) {
 	ctx := s.ctx
-	s.e.takeSetup(ctx)
+	s.e.takeSetup(ctx, s.ag)
 	ap, err := s.ensureAgent(ctx)
 	var blocks []contract.PromptContentBlock
 	var noImage error
 	told := content // what the agent gets
 	if err == nil {
 		if cont != nil {
-			told = []contract.PromptContentBlock{contract.TextBlock(s.e.d.Adapter.ContinuationPrompt(ctx, s.id, *cont))}
+			told = []contract.PromptContentBlock{contract.TextBlock(s.ag.Adapter.ContinuationPrompt(ctx, s.id, *cont))}
 			if content == nil {
 				content = told
 			}
@@ -199,7 +199,7 @@ func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, writte
 		// Before turn.started, for a picture can take a while to come: a cut until then leaves the message in the queue.
 		blocks, noImage = s.pictures(ctx, t, told)
 		// A cut reply waited before its agent started, and a message in the middle of its reply goes on at once (deliver).
-		if s.e.d.Ready != nil && t.source != "continuation" && !s.begun(t) && noImage == nil {
+		if s.e.d.Ready != nil && (t.source != "continuation" || t.opens) && !s.begun(t) && noImage == nil {
 			ap, err = s.awaitReady(t, ap, content, blocks, written)
 		}
 	}
@@ -210,7 +210,7 @@ func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, writte
 		written(err)
 		ready := s.drop(t)
 		if ready && !t.cut.Load() && ctx.Err() == nil && !contract.IsCode(err, contract.CodeNotLeaseHolder) {
-			s.e.sessionError(ctx, s.id, s.currentEpoch(), err)
+			s.e.startFailed(ctx, s.id, s.currentEpoch(), err)
 			go s.release(contract.ContinuationNone, 0, false)
 		}
 		return // else what cut the turn, or ended the lease, ends the session
@@ -235,13 +235,20 @@ func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, writte
 	stopTimer := s.turnLimit(t, ap)
 	t.began = s.e.now()
 	ap.told.CompareAndSwap(0, t.began.UnixMilli())
-	stop, err := ap.acp.PromptNotify(ctx, s.id, blocks, func(err error) {
+	given := blocks
+	if cont == nil {
+		given = s.withHanding(blocks)
+	}
+	stop, err := ap.acp.PromptNotify(ctx, s.id, given, func(err error) {
 		written(err)
 		if stopped && err == nil {
 			go s.cancelFiled(t, ap, blocks)
 		}
 	})
 	stopTimer()
+	if err == nil || cont != nil {
+		s.handed()
+	}
 	s.endTurn(t, stop, err)
 }
 
@@ -314,6 +321,9 @@ func (s *session) tellPrompt(t *turn, content []contract.PromptContentBlock) {
 	if t.message == nil {
 		return
 	}
+	if recorded := s.e.recorded(s.ag, content); recorded != nil {
+		content = recorded
+	}
 	for _, block := range content {
 		if text := promptText([]contract.PromptContentBlock{block}); text != "" {
 			s.e.d.Events.SetTurnPrompt(s.id, t.message.PromptID, text)
@@ -340,7 +350,7 @@ func (s *session) turnLimit(t *turn, ap *agentProc) func() {
 		case <-timer.C():
 			t.timedOut.Store(true)
 			t.cancelled.Store(true)
-			_ = ap.acp.Cancel(s.id)
+			s.tellStop(t, ap)
 		}
 	}()
 	return func() { close(stop) }
@@ -418,10 +428,11 @@ func (s *session) endTurn(t *turn, stop string, err error) {
 	}
 	evs = append(evs, s.e.event(contract.TurnEndEventKey(t.id), ended))
 	_ = s.e.emit(ctx, s.id, epoch, evs...)
-	s.e.deliverHead(s.e.stateNS(), 0) // a pass of the agent state now: until the conversation is stored, the message is only here
+	s.e.deliverHead(s.ag.namespace(), 0) // a pass of the agent state now: until the conversation is stored, the message is only here
 	s.e.d.Events.DropEphemeral(s.id)
 	if ended.StopReason == contract.TurnEndEndTurn {
-		s.e.AuthWorked(t.began)
+		s.e.authWorked(s.ag.Kind(), t.began)
+		s.noteAnswer()
 	}
 	if replace {
 		go s.replaceAgent(epoch)
@@ -489,7 +500,7 @@ func (s *session) restartAgent(epoch int64, cont contract.Continuation) bool {
 	ready := s.phase == phaseReady
 	s.mu.Unlock()
 	if ready {
-		s.e.sessionError(s.ctx, s.id, epoch, err)
+		s.e.startFailed(s.ctx, s.id, epoch, err)
 	}
 	s.releaseWith(cont, 0, false)
 	return false
@@ -523,7 +534,7 @@ func (s *session) authFailed(t *turn, err error) {
 	s.mu.Unlock()
 	b := contract.NewError(contract.CodeAgentAuthFailed, asContractError(err).Message).Body()
 	_ = s.e.emit(s.ctx, s.id, epoch, s.e.event(contract.TurnEndEventKey(t.id), &contract.TurnEndedData{TurnID: t.id, StopReason: contract.TurnEndError, Error: &b}))
-	s.e.markAuthFailed(started)
+	s.e.markAuthFailed(s.ag.Kind(), started)
 	c := contract.Continuation{Needed: false, Reason: contract.ContinuationNone, TurnState: contract.TurnIdle}
 	if cont != nil {
 		c = *cont
@@ -644,7 +655,7 @@ func (s *session) answerInput(id string, answer json.RawMessage) (bool, error) {
 		_ = json.Unmarshal(answer, &a)
 		_ = json.Unmarshal(a["outcome"], &outcome)
 		_ = json.Unmarshal(a["optionId"], &chosen)
-		mode := planExitModes[chosen]
+		mode := s.ag.optionMode("", chosen)
 		s.mu.Lock()
 		taken := mode == "" || s.takesLocked(mode)
 		s.mu.Unlock()
@@ -726,6 +737,18 @@ const (
 var planExitModes = map[string]string{"exit-plan-auto": "auto", "exit-plan-bypass": "bypassPermissions",
 	planExitAcceptEdits: contract.AcceptEditsMode, planExitDefault: contract.DefaultSessionMode}
 
+// optionMode is the mode that the option id of a question about a tool call of toolKind switches to, "" for none. Another
+// agent's option of the same id is its own.
+func (a Agent) optionMode(toolKind, id string) string {
+	if _, own := a.ownModes(); own {
+		return ""
+	}
+	if id == allowWithUpdates && toolKind == "edit" {
+		return contract.AcceptEditsMode
+	}
+	return planExitModes[id]
+}
+
 // question is a permission question as the owner gets it.
 type question struct {
 	opts   []contract.AcpPermissionOption // without those that switch to a mode this device does not take from the web
@@ -752,10 +775,8 @@ func (s *session) offered(tc contract.AcpToolCallUpdate, opts []contract.AcpPerm
 			Kind     string `json:"kind"`
 		}
 		_ = json.Unmarshal(o, &head)
-		mode, exit := planExitModes[head.OptionID]
-		if head.OptionID == allowWithUpdates && call.Kind == "edit" {
-			mode = contract.AcceptEditsMode
-		}
+		mode := s.ag.optionMode(call.Kind, head.OptionID)
+		exit := mode != "" && head.OptionID != allowWithUpdates
 		if mode != "" && !s.takes(mode) {
 			if exit && gap < 0 {
 				gap = len(q.opts)
@@ -955,8 +976,29 @@ func (s *session) cancelTurn() {
 	waits := t.waits
 	s.mu.Unlock()
 	if ap != nil && !waits { // else its agent has nothing of it yet (gives)
-		_ = ap.acp.Cancel(s.id)
+		s.tellStop(t, ap)
 	}
+}
+
+// tellStop tells the agent to end the reply t. A simple one that does not end it within acpCancelWaitMs loses its process:
+// the reply ends cancelled, and a new one serves the session (endTurn). Another one gets the time that it needs, since the
+// commands that it keeps for later replies would end with it.
+func (s *session) tellStop(t *turn, ap *agentProc) {
+	_ = ap.acp.Cancel(s.id)
+	if !s.ag.simple() {
+		return
+	}
+	timer := s.e.d.Clock.NewTimer(s.e.d.Timing.AcpCancelWait)
+	go func() {
+		defer timer.Stop()
+		select {
+		case <-t.done:
+		case <-ap.exited:
+		case <-timer.C():
+			s.e.log.Warn("the agent did not end the reply that was stopped; ending it", "sessionId", s.id)
+			s.e.killAgent(ap)
+		}
+	}()
 }
 
 // ---- continuation (handoff.md §11) ----
@@ -1076,6 +1118,9 @@ func (s *session) watchForBuiltIn() (<-chan struct{}, contract.Timer) {
 }
 
 func (s *session) awaitDetect(detect <-chan struct{}, timer contract.Timer) (detected, ok bool) {
+	if !s.ag.caps().BuiltInContinuation {
+		return false, s.ctx.Err() == nil // this kind goes on with nothing by itself
+	}
 	select {
 	case <-detect:
 		return true, true
@@ -1152,7 +1197,7 @@ func (s *session) watchBuiltIn(t *turn) {
 			if t.cut.Load() {
 				return
 			}
-			if ts, err := s.e.d.Adapter.TurnState(s.ctx, s.id); err == nil && ts == contract.TurnIdle {
+			if ts, err := s.ag.Adapter.TurnState(s.ctx, s.id); err == nil && ts == contract.TurnIdle {
 				s.dropAgent() // the turn ended before its agent did: nothing to continue or replace
 				s.endTurn(t, builtInStop(t), nil)
 				return
@@ -1171,7 +1216,7 @@ func (s *session) watchBuiltIn(t *turn) {
 		if !quiet {
 			continue
 		}
-		if ts, err := s.e.d.Adapter.TurnState(s.ctx, s.id); err == nil && ts == contract.TurnIdle {
+		if ts, err := s.ag.Adapter.TurnState(s.ctx, s.id); err == nil && ts == contract.TurnIdle {
 			s.endTurn(t, builtInStop(t), nil)
 			return
 		}

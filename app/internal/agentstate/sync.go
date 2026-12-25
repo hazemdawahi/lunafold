@@ -127,6 +127,13 @@ var (
 	_ contract.NewAgentStateSync = New
 )
 
+// firstAgent is the kind that every device has and uses, so its namespace is looked at once in FullRescanIntervalS.
+const firstAgent = "claude"
+
+// onNews: the namespace of any other agent is read only when a head or a grant says that there is news in it, so an agent
+// that nobody uses costs no request (agents.md §3.12, D-743).
+func (s *Sync) onNews() bool { return s.ns != contract.AgentNamespace(firstAgent) }
+
 // New is A2's contract.NewAgentStateSync. deps.Storage, deps.StateDir and deps.Role are required;
 // Adapter, Tokenizer, Leases and Events may come later through Start.
 func New(deps contract.AgentDeps) (contract.AgentStateSync, error) {
@@ -148,7 +155,7 @@ func NewSync(deps contract.AgentDeps) (*Sync, error) {
 	if deps.Clock == nil {
 		deps.Clock = contract.SystemClock
 	}
-	kind := "claude"
+	kind := firstAgent
 	if deps.Adapter != nil {
 		kind = deps.Adapter.Kind()
 	}
@@ -300,7 +307,7 @@ func (s *Sync) pass(ctx context.Context, all bool) error {
 	var errs []error
 	now := s.clock.Now()
 	// sync.head hints drive pulls; a full pull every FullRescanIntervalS covers lost hints
-	full := now.Sub(s.lastPull) >= contract.FullRescanIntervalS*time.Second
+	full := !s.onNews() && now.Sub(s.lastPull) >= contract.FullRescanIntervalS*time.Second
 	if err := s.pull(ctx, full); err != nil {
 		errs = append(errs, err)
 		if ctx.Err() == nil {

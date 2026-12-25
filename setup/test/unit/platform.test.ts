@@ -510,7 +510,7 @@ describe("uninstall on Linux", () => {
     expect(said[0]).toBe("== Remove Lunafold from this computer");
     expect(said).toContain("ok Stopped Lunafold in the background, and removed what starts it.");
     expect(said.at(-1)).toBe(
-      "This computer's key stays in ~/.lunafold/secrets. `npx lunafold uninstall --purge` removes it with the rest of ~/.lunafold.",
+      "This computer's key stays in ~/.lunafold/secrets, with any that you gave an agent. `npx lunafold uninstall --purge` removes them with the rest of ~/.lunafold.",
     );
     expect(said.join("\n")).not.toMatch(/Keychain|launchd|this Mac/);
     await pc.uninstall(["--purge"]);

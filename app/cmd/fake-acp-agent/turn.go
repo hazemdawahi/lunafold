@@ -256,31 +256,42 @@ func afterCut(everyMs, afterMs int, step func()) {
 // end, with one work/<label>/l<nnn>.md every 100 ms. Each start, file and end is a line in the beacon, a file outside
 // every workspace: who worked when, in which mode, on what.
 func (t *turnRun) work(arg string) {
+	t.a.mu.Lock()
+	mode := t.a.sessions[t.sid].mode
+	t.a.mu.Unlock()
+	if !work(t.ctx, arg, t.sid, t.cwd, mode, func(rel, text string, write func() (string, bool, any)) {
+		t.tool("Write", map[string]any{"file_path": filepath.Join(t.cwd, filepath.FromSlash(rel)), "content": text},
+			"in_progress", func(string) (string, bool, any) { return write() })
+	}) {
+		t.say(workNeeds)
+	}
+}
+
+const workNeeds = "work needs a beacon file, a label, n, ms and afterCancelMs"
+
+// work does it for an agent of any kind, whose tool call for a file is call. false: arg is wrong.
+func work(ctx context.Context, arg, sid, cwd, mode string, call func(rel, text string, write func() (string, bool, any))) bool {
 	f := strings.Fields(arg)
 	if len(f) != 5 {
-		t.say("work needs a beacon file, a label, n, ms and afterCancelMs")
-		return
+		return false
 	}
 	n, _ := strconv.Atoi(f[2])
 	ms, _ := strconv.Atoi(f[3])
 	after, _ := strconv.Atoi(f[4])
 	run := randomID("run_")
-	t.a.mu.Lock()
-	mode := t.a.sessions[t.sid].mode
-	t.a.mu.Unlock()
 	line := func(what string, i int) {
-		b, _ := json.Marshal(map[string]any{"t": time.Now().UnixMilli(), "run": run, "pid": os.Getpid(), "sid": t.sid,
-			"cwd": t.cwd, "mode": mode, "label": f[1], "i": i, "what": what})
+		b, _ := json.Marshal(map[string]any{"t": time.Now().UnixMilli(), "run": run, "pid": os.Getpid(), "sid": sid,
+			"cwd": cwd, "mode": mode, "label": f[1], "i": i, "what": what})
 		h, err := os.OpenFile(f[0], os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		if err != nil {
-			t.check(err)
+			fmt.Fprintf(os.Stderr, "fake-acp-agent: %v\n", err)
 			return
 		}
 		_, _ = h.Write(append(b, '\n'))
 		_ = h.Close()
 	}
 	write := func(what, name string, i int) (string, bool, any) {
-		path := filepath.Join(t.cwd, "work", f[1], name)
+		path := filepath.Join(cwd, "work", f[1], name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err.Error(), true, nil
 		}
@@ -293,16 +304,16 @@ func (t *turnRun) work(arg string) {
 	line("start", 0)
 	for i := 1; i <= n; i++ {
 		name := fmt.Sprintf("t%03d.md", i)
-		t.tool("Write", map[string]any{"file_path": filepath.Join(t.cwd, "work", f[1], name), "content": f[1] + " " + name},
-			"in_progress", func(string) (string, bool, any) { return write("wrote", name, i) })
-		if !sleep(t.ctx, ms) {
+		call("work/"+f[1]+"/"+name, f[1]+" "+name, func() (string, bool, any) { return write("wrote", name, i) })
+		if !sleep(ctx, ms) {
 			late := 0
 			afterCut(100, after, func() { late++; write("late", fmt.Sprintf("l%03d.md", late), late) })
 			line("cut", i)
-			return
+			return true
 		}
 	}
 	line("done", n)
+	return true
 }
 
 func (t *turnRun) check(err error) {

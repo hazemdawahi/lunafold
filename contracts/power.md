@@ -928,7 +928,8 @@ used-up day is such a refusal, as a full router is (files-api.md §1). While the
 goes on trying for `powerOffWaitMs`. A file that goes up only after the owner did something is left at once and holds up
 nothing: a secret stands in it, its name or its size does not sync, or the server may not read it. `left` has their
 number and size, the first `powerLeftNamesMax` names as `<folder>/<path>`, and a digest over all of them: the SHA-256 of
-one line `<folder>`, NUL, `<path>`, newline for each, sorted by bytes. A folder that nobody could look through is one
+one line `<folder>`, NUL, `<path>`, newline for each, sorted by bytes. What the agents keep has a name for each agent:
+`conversations and settings of Claude Code/`, `conversations of OpenCode/`. A folder that nobody could look through is one
 file whose name ends in `/` (`demo/`), before all others in both. What is in it is not known, so a yes to it covers
 everything in it. What happens then depends on the disks:
 
@@ -972,6 +973,8 @@ keep one open for hours after its server lost its power. Besides that somebody h
 
 A session that ends takes its own programs with it. What an agent started to go on by itself (a training run, a server)
 is a program: a process of the user `luna` that outlived what started it, or that left the process session of its agent.
+What an agent started before its first message is a part of it, also in a process session of its own, such as OpenCode's
+own server. What a reply left running below that is a program.
 Of a program and its children only the program counts, and a shell has the name of what it runs. What began in a reply
 that still runs belongs to the reply. `gpg-agent`, `dirmngr` and `dbus-daemon` do not count: they start again when
 something needs them. The server reports the ones that run longest, at most `powerProgramsMax`, by their own name and
@@ -987,8 +990,9 @@ start, never their arguments: those can hold a secret.
   did not start it and cannot tell when its reply ends. The Stop asks once.
 - **Lunafold's own programs are none of them.** The databases that it started for the projects (environment.md §7) are known
   by the process ids in their files together with their names. No step ends them: they end with the runner, after the last
-  agent, and the next message of their project starts them with their data. A database that an agent started counts. An
-  install is a child of the runner, and `save` ends it.
+  agent, and the next message of their project starts them with their data. A database that an agent started counts. A
+  child of the runner that is no session's agent is a command of Lunafold's with all that it started, for as long as it
+  runs: an install, which `save` ends, or the question to an added agent who it is and whether somebody is signed in.
 
 ## 12. A start and a restart
 
@@ -1106,6 +1110,8 @@ this word a router in the wrong hands can take servers away from a laptop, and n
 "can": { "start", "stop", "restart" }, "by": [PowerWay], "asleep"?, "provider", "noPlan"?, "erases"?, "programs"?,
 "result"?: PowerError, "mayRun"?, "key": StartKeyState, "keyOffer"?, "keyError"? }`.
 
+- `waitsFor` names the sessions whose replies the stop waits for, each as the owner sees it: for a new agent that has not
+  answered yet, the session that it is to go on with (handoff.md §13).
 - `can` and `by` say what works right now: `by` lists the ways of a stop while the server is on, in `going_off` the one
   that does it, else those of a start.
   `can.stop` also holds in `not_started` and `not_stopped` without a connection, when the server may run (§12.2).

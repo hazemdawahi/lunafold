@@ -8,8 +8,7 @@ import (
 
 // NamesPrivate reports whether an ACP tool call names a file whose contents must stay on this device: one of the never-synced
 // list, by the rule by which events lose them (stream.md §8.7), or one that private knows. It looks at the title too, since
-// an agent can say there alone which command it runs, and takes "HEAD:.env" apart. An adapter that writes a record of its
-// own asks before it writes.
+// an agent can say there alone which command it runs. An adapter that writes a record of its own asks before it writes.
 func NamesPrivate(update map[string]any, private func(path string) bool) bool {
 	if namesNeverSynced(update) {
 		return true

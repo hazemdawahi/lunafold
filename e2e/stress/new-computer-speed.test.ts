@@ -96,7 +96,7 @@ describe.skipIf(gate.binaries === null)("how long a new computer takes", () => {
     mkdirSync(dir);
     if (DISK_IMAGES) s.disks.push(new DiskImage(dir, TOTAL_MB * 2 + 2_000));
     const npm = registry.npm(join(dir, "node"));
-    const next = s.newComputer("MacBook-Air.local", { dir, path: [npm.binDir], routerUrl: line.url });
+    const next = s.newComputer("MacBook-Air.local", { dir, npm, routerUrl: line.url });
     const { back } = await hub.join(next, npm, want);
     const start = next.daemon?.startedAt ?? Date.now();
     const seconds = async (at: Promise<number>) => Math.round(((await at) - start) / 100) / 10;

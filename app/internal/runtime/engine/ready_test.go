@@ -95,6 +95,8 @@ func (p *project) finished() int {
 
 // told is what the agents of a harness got: each prompt with the events that the router had by then.
 type told struct {
+	whole bool // a prompt counts with all its blocks, else with the first one
+
 	mu   sync.Mutex
 	got  []string
 	seen [][]string
@@ -180,13 +182,19 @@ func (a *told) serve(h *harness, p *fakes.Process) {
 						Prompt    []struct{ Text string }
 					}
 					_ = json.Unmarshal(m.Params, &d)
-					a.write(h, d.SessionID, d.Prompt[0].Text)
+					text, last := d.Prompt[0].Text, d.Prompt[0].Text
+					for _, more := range d.Prompt[1:] {
+						if a.whole {
+							text, last = text+"\n"+more.Text, more.Text
+						}
+					}
+					a.write(h, d.SessionID, text)
 					keys := chatOf(h, sidA)
 					a.mu.Lock()
-					a.got = append(a.got, d.Prompt[0].Text)
+					a.got = append(a.got, text)
 					a.seen = append(a.seen, keys)
 					a.mu.Unlock()
-					if strings.HasPrefix(d.Prompt[0].Text, "hold") {
+					if strings.HasPrefix(last, "hold") {
 						held = m.ID
 						return
 					}
@@ -773,7 +781,7 @@ func TestAnUntrustedProjectIsLeftAlone(t *testing.T) {
 	p := newProject()
 	var starts []bool
 	h, a := waiting(t, p, func(d *Deps) {
-		d.SpawnOptions = func(_, cwd string, trusted bool) (contract.SpawnOptions, error) {
+		d.SpawnOptions = func(_, _, cwd string, trusted bool) (contract.SpawnOptions, error) {
 			starts = append(starts, trusted)
 			return contract.SpawnOptions{Cwd: cwd}, nil
 		}

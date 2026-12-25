@@ -109,6 +109,20 @@ export class Events {
     return this.rows("SELECT data FROM ev INDEXED BY ev_key WHERE sid = ? AND key = ? AND retracted = 0 ORDER BY seq DESC LIMIT 1", sid, key)[0] ?? null;
   }
 
+  /** The conversation has the owner's message `promptId`: its copy came from there. */
+  hasMessage(sid: string, promptId: string): boolean {
+    return this.names(sid, "acp.update", promptId);
+  }
+
+  /** The agent had the message `promptId`. A reply that only waited for its project names it as `waits` (D-789). */
+  hadReply(sid: string, promptId: string): boolean {
+    return this.names(sid, "turn.started", promptId);
+  }
+
+  private names(sid: string, type: string, promptId: string): boolean {
+    return this.db.one("SELECT 1 AS x FROM ev WHERE sid = ? AND retracted = 0 AND data LIKE ? AND instr(data, ?) > 0 LIMIT 1", sid, `%"type":"${type}"%`, `"promptId":"${promptId}"`) !== null;
+  }
+
   /** When the newest event under `key` that was not taken back came, by this router's clock; 0 without one. */
   cameAt(sid: string, key: string): number {
     return this.db.one<{ at: number }>("SELECT at FROM ev INDEXED BY ev_key WHERE sid = ? AND key = ? AND retracted = 0 ORDER BY seq DESC LIMIT 1", sid, key)?.at ?? 0;
@@ -176,11 +190,11 @@ export class Events {
     return this.db.one("SELECT 1 AS x FROM ev WHERE sid = ? AND instr(data, ?) > 0 LIMIT 1", sid, sha256) !== null;
   }
 
-  /** sessionEventRetentionDays after last activity, and sessionEventsMaxBytes per session (oldest first). */
-  retain(s: SessionRec, at: number): boolean {
+  /** sessionEventRetentionDays after the last activity of its conversation, and sessionEventsMaxBytes per session (oldest first). */
+  retain(s: SessionRec, at: number, lastActivityAt = s.lastActivityAt): boolean {
     let changed = false;
     // Once: every alarm asks for every session, and each yes writes a row.
-    if (s.eventBytes > 0 && at - s.lastActivityAt > DEFAULTS.sessionEventRetentionDays * DAY_MS) {
+    if (s.eventBytes > 0 && at - lastActivityAt > DEFAULTS.sessionEventRetentionDays * DAY_MS) {
       this.db.run("DELETE FROM ev WHERE sid = ?", s.sessionId);
       s.oldestSeq = s.lastSeq + 1;
       s.eventBytes = 0;

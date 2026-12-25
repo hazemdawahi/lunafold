@@ -28,8 +28,8 @@ type session struct {
 func (f *finder) sessions(ctx context.Context) {
 	var dirs []string
 	for _, p := range f.o.Profiles {
-		// projects/<folder>/<session>.jsonl is how the one shown agent that keeps a file for each session lays them out.
-		if settings := f.settingsOf(p); p.Shown && p.Sessions.Store == "file_per_session" && len(settings) > 0 {
+		// projects/<folder>/<session>.jsonl is how the one agent that is on and keeps a file for each session lays them out.
+		if settings := f.settingsOf(p); p.On() && p.Sessions.Store == "file_per_session" && len(settings) > 0 {
 			top := filepath.Join(settings[len(settings)-1], "projects")
 			if info, err := os.Lstat(top); err != nil || !info.IsDir() {
 				continue

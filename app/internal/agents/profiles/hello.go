@@ -97,7 +97,7 @@ func ModesOf(res json.RawMessage) (modes []contract.ListedMode) {
 	current := r.Modes.CurrentModeID
 	add := func(id, name string) {
 		if id != "" {
-			modes = append(modes, contract.ListedMode{ID: id, Name: cmp.Or(name, id)})
+			modes = append(modes, contract.ListedMode{ID: id, Name: cmp.Or(contract.OneLine(name, contract.DisplayNameMaxChars), id)})
 		}
 	}
 	for _, m := range r.Modes.AvailableModes {
@@ -291,12 +291,12 @@ func (c *conn) initialize(version string, r *HelloResult) error {
 		AuthMethods     []contract.ListedSignIn
 	}
 	_ = json.Unmarshal(res, &is) // a field of another shape counts as one the agent did not send
-	r.Protocol, r.Version = is.ProtocolVersion, is.AgentInfo.Version
+	r.Protocol, r.Version = is.ProtocolVersion, contract.OneLine(is.AgentInfo.Version, contract.DisplayNameMaxChars)
 	if r.Protocol != contract.AcpProtocolVersion {
 		return fmt.Errorf("it speaks version %d of ACP, Lunafold version %d", r.Protocol, contract.AcpProtocolVersion)
 	}
 	for _, w := range is.AuthMethods {
-		w.Type, w.Name = cmp.Or(w.Type, contract.SignInAgent), cmp.Or(w.Name, w.ID)
+		w.Type, w.Name = cmp.Or(w.Type, contract.SignInAgent), cmp.Or(contract.OneLine(w.Name, contract.DisplayNameMaxChars), w.ID)
 		if w.Type == contract.SignInAgent {
 			w.Args, w.Env = nil, nil
 		}

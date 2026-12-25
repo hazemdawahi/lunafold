@@ -18,6 +18,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 	"github.com/hazemdawahi/lunafold/app/internal/pace"
 	"github.com/hazemdawahi/lunafold/app/internal/projectenv"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/fakews"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
@@ -61,9 +62,16 @@ func (h *slowHub) PutBlobs(ctx context.Context, blobs []contract.BlobSource) err
 type wholeAgent struct {
 	*fakes.AgentState
 	flushed atomic.Int64
+	refused atomic.Bool // the hub takes nothing of it
 }
 
-func (a *wholeAgent) FlushAll(context.Context) error { a.flushed.Add(1); return nil }
+func (a *wholeAgent) FlushAll(context.Context) error {
+	a.flushed.Add(1)
+	if a.refused.Load() {
+		return contract.NewError(contract.CodeForbidden, "refused")
+	}
+	return nil
+}
 
 // powerRig is a server at home with one space under the real file sync, an agent in it, and a helper on its host.
 type powerRig struct {
@@ -372,9 +380,10 @@ func TestAStopLeavesOutNoFiles(t *testing.T) {
 	sy.StatusValue = []contract.NamespaceSyncStatus{{Namespace: "spc_1", LastError: &contract.ErrorBody{
 		Code: contract.CodeInsufficientStorage, Details: map[string]any{"limitName": "machineSpaceMaxPercent"}}}}
 	dir := filepath.Join(t.TempDir(), "demo")
-	s := &synced{n: &node.Node{Syncer: sy, Adapter: fakes.NewAdapter()}, spaces: func() []contract.LocalSpace {
-		return []contract.LocalSpace{{SpaceID: "spc_1", Path: dir, Name: "demo"}}
-	}}
+	s := &synced{n: &node.Node{Syncer: sy}, agents: func() []engine.Agent { return []engine.Agent{{Adapter: fakes.NewAdapter()}} },
+		spaces: func() []contract.LocalSpace {
+			return []contract.LocalSpace{{SpaceID: "spc_1", Path: dir, Name: "demo"}}
+		}}
 	want := func(when string, folders int) {
 		t.Helper()
 		if got := s.List(); len(got) != folders+1 { // the agent state is always one
@@ -388,6 +397,39 @@ func TestAStopLeavesOutNoFiles(t *testing.T) {
 	want("an empty folder", 0)
 	writeTestFile(t, filepath.Join(dir, "result.csv"), "42")
 	want("a file, and the disk is full", 1)
+}
+
+// The conversations of every agent go up with a stop, not only those of the one that is always here, and an agent whose
+// conversations the hub refuses is named.
+func TestAStopSavesEveryAgent(t *testing.T) {
+	for _, refused := range []string{"", "claude", "opencode"} {
+		t.Run("refused="+refused, func(t *testing.T) {
+			p := newPowerRig(t)
+			states := map[string]*wholeAgent{"claude": p.agent, "opencode": {AgentState: fakes.NewAgentState()}}
+			p.opts.Components.Agents = func(node.AdapterOptions) ([]contract.AgentAdapter, error) {
+				ad := fakes.NewAdapter()
+				ad.KindValue = "opencode"
+				return []contract.AgentAdapter{ad}, nil
+			}
+			p.opts.Components.AgentSync = func(d contract.AgentDeps) (contract.AgentStateSync, error) { return states[d.Adapter.Kind()], nil }
+			word, left := contract.OffSaved, ""
+			if refused != "" {
+				states[refused].refused.Store(true)
+				word, left = contract.OffStalled, map[string]string{"claude": "conversations and settings of Claude Code/", "opencode": "conversations of OpenCode/"}[refused]
+			}
+			p.start()
+			p.order(contract.OffOrder{Step: contract.OffSave})
+			st := p.want(0, contract.OffSave, word)
+			if st.Left == nil != (left == "") || st.Left != nil && !slices.Equal(st.Left.Names, []string{left}) {
+				t.Errorf("left %+v, want %q", st.Left, left)
+			}
+			for kind, a := range states {
+				if a.flushed.Load() == 0 {
+					t.Errorf("the state of %s was not saved", kind)
+				}
+			}
+		})
+	}
 }
 
 // last is the last message of type T in ms; nil without one.

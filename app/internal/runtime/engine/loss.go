@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"os"
 	"slices"
 	"sync"
@@ -310,7 +311,7 @@ func (e *Engine) terminalTurn(sid string) (running bool, ended time.Time) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(e.runCtx()), 5*time.Second)
 	defer cancel()
-	if f, err := e.d.Adapter.Locate(ctx, sid); err == nil {
+	if f, err := e.agentOf(sid).Adapter.Locate(ctx, sid); err == nil {
 		if st, err := os.Stat(f.Transcript); err == nil {
 			ended = st.ModTime()
 		}
@@ -320,12 +321,13 @@ func (e *Engine) terminalTurn(sid string) (running bool, ended time.Time) {
 
 // turnState is what sid's transcript says of its last turn; unknown when it says nothing.
 func (e *Engine) turnState(sid string) contract.TurnState {
-	if e.d.Adapter == nil {
+	ag := e.agentOf(sid)
+	if ag.Adapter == nil {
 		return contract.TurnUnknown
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(e.runCtx()), 5*time.Second)
 	defer cancel()
-	ts, err := e.d.Adapter.TurnState(ctx, sid)
+	ts, err := ag.Adapter.TurnState(ctx, sid)
 	if err != nil {
 		return contract.TurnUnknown
 	}
@@ -386,21 +388,28 @@ func (e *Engine) behind(at place) bool {
 	return ok && at.spaceID != "" && t.Behind(at.spaceID, at.cwd)
 }
 
-// registrations are A2's registrations of this device's sessions, with what A1 says of their projects; they name the
-// folders of the terminals'.
+// registrations are A2's registrations of this device's sessions, of every agent, with what A1 says of their projects; they
+// name the folders of the terminals'. An error is one of an agent whose sessions are missing in them.
 func (e *Engine) registrations(ctx context.Context) ([]contract.SessionRegistration, error) {
-	if e.d.Agent == nil {
-		return nil, nil
+	var regs []contract.SessionRegistration
+	var err error
+	for _, a := range e.Agents() {
+		if a.State != nil {
+			of, failed := a.State.Registrations(ctx)
+			regs, err = append(regs, of...), errors.Join(err, failed)
+		}
 	}
-	regs, err := e.d.Agent.Registrations(ctx)
-	regs = slices.Clone(regs)
 	waits := map[place]bool{}
 	for i, r := range regs {
 		at := place{r.SpaceID, r.Cwd}
 		if _, asked := waits[at]; !asked {
 			waits[at] = e.behind(at)
 		}
-		regs[i].Behind = r.StateSync != contract.StateSyncMetadata && (r.Behind || waits[at]) // metadata says more
+		if r.StateSync == contract.StateSyncMetadata { // it says more
+			regs[i].Behind = false
+			continue
+		}
+		regs[i].Behind, regs[i].FilesOnly = r.Behind || waits[at], !r.Behind && waits[at]
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -409,5 +418,5 @@ func (e *Engine) registrations(ctx context.Context) ([]contract.SessionRegistrat
 			t.at = place{r.SpaceID, r.Cwd}
 		}
 	}
-	return regs, err
+	return slices.DeleteFunc(regs, func(r contract.SessionRegistration) bool { return e.unnamed[r.SessionID] }), err
 }

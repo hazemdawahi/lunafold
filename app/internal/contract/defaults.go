@@ -445,7 +445,19 @@ const (
 	AgentFamilyLookMs       = 500
 	AgentPackageMinAgeMs    = 604800000
 	AgentSignInTimeoutMs    = 900000
+	AgentSignInOpenWaitMs   = 2000
 	AgentSignInLineMaxBytes = 65536
+	AddedAgentsMax          = 10
+	DeviceAgentModesMax     = 16
+	AgentStartTimeoutMs     = 60000
+	AgentSetUpWaitMs        = 300000
+	AgentChangeTimeoutMs    = 300000
+	AgentSlowMs             = 10000
+	AgentLineMaxBytes       = 33554432
+	AgentErrorMaxChars      = 300
+	HandoverEarlierMax      = 16
+	HandoverReadMaxMs       = 120000
+	HandoverSweepMs         = 86400000
 	AgentDownloadMaxBytes   = 1073741824
 	AgentUnpackedMaxBytes   = 3221225472
 	AgentFilesMax           = 100000
@@ -702,6 +714,10 @@ var MachineStartRetryDelaysMs = []int64{5000, 15000, 45000}
 // GiveBackDelaysMs are the waits before a device that gave a session back without any session.state gets it
 // again, by how often it did; the last one repeats (config.md §9).
 var GiveBackDelaysMs = []int64{0, 0, 5000, 15000, 60000}
+
+// AgentInstallDelaysMs are the waits before a device tries a failed install of an agent again; the last one repeats
+// (config.md §9).
+var AgentInstallDelaysMs = []int64{60000, 300000, 1800000, 7200000}
 
 // PushRetryDelaysMs are the delays before the router sends a push again (config.md §9).
 var PushRetryDelaysMs = []int64{10000, 60000, 300000}
@@ -1158,7 +1174,20 @@ var Defaults = map[string]any{
 	"agentFamilyLookMs":       int64(AgentFamilyLookMs),
 	"agentPackageMinAgeMs":    int64(AgentPackageMinAgeMs),
 	"agentSignInTimeoutMs":    int64(AgentSignInTimeoutMs),
+	"agentSignInOpenWaitMs":   int64(AgentSignInOpenWaitMs),
 	"agentSignInLineMaxBytes": int64(AgentSignInLineMaxBytes),
+	"addedAgentsMax":          int64(AddedAgentsMax),
+	"deviceAgentModesMax":     int64(DeviceAgentModesMax),
+	"agentStartTimeoutMs":     int64(AgentStartTimeoutMs),
+	"agentSetUpWaitMs":        int64(AgentSetUpWaitMs),
+	"agentChangeTimeoutMs":    int64(AgentChangeTimeoutMs),
+	"agentSlowMs":             int64(AgentSlowMs),
+	"agentLineMaxBytes":       int64(AgentLineMaxBytes),
+	"agentErrorMaxChars":      int64(AgentErrorMaxChars),
+	"agentInstallDelaysMs":    AgentInstallDelaysMs,
+	"handoverEarlierMax":      int64(HandoverEarlierMax),
+	"handoverReadMaxMs":       int64(HandoverReadMaxMs),
+	"handoverSweepMs":         int64(HandoverSweepMs),
 	"agentDownloadMaxBytes":   int64(AgentDownloadMaxBytes),
 	"agentUnpackedMaxBytes":   int64(AgentUnpackedMaxBytes),
 	"agentFilesMax":           int64(AgentFilesMax),

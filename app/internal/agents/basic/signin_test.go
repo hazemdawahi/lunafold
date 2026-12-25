@@ -130,7 +130,38 @@ func TestSignInInATerminal(t *testing.T) {
 	}
 	d.Start().New()
 
-	if err := device(t, "opencode").Adapter.(*basic.Adapter).SignIn(t.Context(), "tty", basic.SignInIO{}); !contract.IsCode(err, contract.CodeNotSupported) {
-		t.Errorf("an agent with a profile: %v", err)
+	if err := device(t, "opencode").Adapter.(*basic.Adapter).SignIn(t.Context(), "tty", basic.SignInIO{}); !contract.IsCode(err, contract.CodeInvalidRequest) {
+		t.Errorf("a way that its profile does not have: %v", err)
+	}
+}
+
+// §2.1: the command of a profile or of the person's file gets the variables of the agent, and no key or token among them.
+func TestSignInByTheAgentsOwnCommand(t *testing.T) {
+	const line = `printf 'args[%s] home[%s] db[%s] aws[%s] plan[%s] mine[%s] pager[%s]\n' "$*" "$HOME" "$OPENCODE_DB" "$AWS_SECRET_ACCESS_KEY" "$CLAUDE_CODE_OAUTH_TOKEN" "$OPENAI_API_KEY" "$PAGER"; read -r x; exit "$x"`
+	secrets := withEnv("AWS_SECRET_ACCESS_KEY=aws-fake", "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-fake", "OPENAI_API_KEY=sk-fake", "PAGER=less")
+	in := true
+	status := func(o *basic.Options) {
+		o.Argv = []string{"/bin/sh", "-c", line, "sh"}
+		o.SignedIn = func(context.Context, contract.AgentProfile, []string, []string) (contract.AgentAuthStatus, error) {
+			return contract.AgentAuthStatus{OK: in, Kind: contract.AuthNone}, nil
+		}
+	}
+	d := device(t, "opencode", status, secrets)
+	a := d.Adapter.(*basic.Adapter)
+	try := func(types string) (string, error) {
+		screen := &shown{}
+		err := a.SignIn(t.Context(), basic.OwnLogin, basic.SignInIO{In: strings.NewReader(types), Out: screen})
+		return screen.String(), err
+	}
+	screen, err := try("0\n")
+	if err != nil || !strings.Contains(screen, "args[auth login --standalone] home["+d.Home+"] db["+d.Home) || !strings.Contains(screen, "aws[] plan[] mine[] pager[less]") {
+		t.Errorf("%q %v", screen, err)
+	}
+	if _, err := try("3\n"); !contract.IsCode(err, contract.CodeAgentAuthFailed) || !strings.HasSuffix(err.Error(), "did not work: exit status 3") {
+		t.Errorf("one that it refused: %v", err)
+	}
+	in = false
+	if _, err := try("0\n"); !contract.IsCode(err, contract.CodeAgentAuthFailed) || !strings.HasSuffix(err.Error(), "it still asks for one") {
+		t.Errorf("one that only says it worked: %v", err)
 	}
 }

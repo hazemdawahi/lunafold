@@ -66,7 +66,7 @@ async function printForHost(ctx: Ctx, inst: Installer, args: { image: string; ro
 
 /**
  * Whether the owner removed the server of this computer's record from the hub, where another one may have its place now.
- * Then nothing is installed on it, and the record forgets it (auth.md §6). Only `npx lunafold add` knows a server's id.
+ * Then nothing is installed on it, and the record forgets it (auth.md §6). A record of an earlier version has no id.
  */
 export function serverRemoved({ io, state }: Ctx, devices: Device[]): boolean {
   const own = state.machine?.provider === "own" ? state.own : undefined;
@@ -118,7 +118,7 @@ export async function ownMachine(ctx: Ctx): Promise<void> {
     await io.prompt.pause("Press Enter after the command has finished on the machine.");
   }
   delete session.enrollment;
-  state.own = { ...own, image, onlineAt: undefined };
+  state.own = { ...own, image, onlineAt: undefined, deviceId: undefined }; // the server has a new id: `waitOnline` learns it
   state.done.machineSecrets = io.clock.now();
   await persist(ctx);
   if (await waitOnline(ctx, replaced, enrollment.expiresAt)) await isOnline(ctx, "Own machine installed and online.");
@@ -221,7 +221,7 @@ async function waitOnline(ctx: Ctx, replaced: boolean, codeExpiresAt?: number): 
     seen = await machineView(ctx);
     const now = io.clock.now();
     if (seen?.state === "ready" && now >= counts) {
-      state.own = { ...own, onlineAt: now };
+      state.own = { ...own, onlineAt: now, ...(seen.deviceId !== null && { deviceId: seen.deviceId }) };
       await persist(ctx);
       return true;
     }

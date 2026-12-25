@@ -282,8 +282,8 @@ func (e *engine) secretsOK(c change) bool {
 }
 
 // mayLeave applies state.md §10.3 to the bytes data of c: Claude settings files that hold a secret are not
-// uploaded (settings_contains_secret), nor those that do not parse; .mcp.json and git configuration hits are
-// reported and synced.
+// uploaded (settings_contains_secret), nor those that do not parse; hits in .mcp.json, the settings of the other agents and
+// git configuration are reported and synced.
 func (e *engine) mayLeave(c change, data []byte) bool {
 	if e.agentSettings(c.path) {
 		keys, whole := settingsSecretKeys(data)

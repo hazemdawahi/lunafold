@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hazemdawahi/lunafold/app/internal/agents/manager"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/daemon"
@@ -270,7 +271,8 @@ func runDoctor(ctx context.Context, e *Env, args []string) error {
 
 // localDoctor runs the checks from disk when the daemon is down.
 func (e *Env) localDoctor(ctx context.Context) []contract.DoctorCheck {
-	in := daemon.DoctorInput{Secrets: e.Secrets, Probes: daemon.DoctorProbes{Command: e.Command}}
+	p := e.paths()
+	in := daemon.DoctorInput{Secrets: e.Secrets, Probes: daemon.DoctorProbes{Command: e.Command}, Agents: manager.OnComputer(p.Root, p.StateDir)}
 	cfg, err := e.loadConfig()
 	in.ConfigErr = err
 	if err == nil {

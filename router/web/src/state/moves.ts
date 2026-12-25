@@ -1,4 +1,4 @@
-import type { SessionSummary } from "../contract.ts";
+import type { ErrorBody, SessionSummary } from "../contract.ts";
 import { isApiError } from "../api/errors.ts";
 import { withStepUp } from "../auth/stepUp.ts";
 import { sessionsApi } from "../api/routes.ts";
@@ -131,6 +131,9 @@ export function startsWith(s: SessionSummary, machines: readonly Machine[]): Mac
 export function continueOn(s: SessionSummary, machines: readonly Machine[]): Machine | null {
   return byId(machines, s.continueOn);
 }
+
+/** The machine that alone has the newest part of a conversation, by the hub's `state_unavailable`. Remote text. */
+export const holderOf = (details: ErrorBody["details"]): string => app.get().status?.devices.find((d) => d.deviceId === details?.deviceId)?.name ?? "your other computer";
 
 /** The hub took no pick, and nothing has changed: why, where the owner can do something about it. */
 function refused(e: unknown, s: SessionSummary, to: Machine): unknown {

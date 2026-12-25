@@ -3,6 +3,7 @@ import { D } from "../../contract.ts";
 import { authApi } from "../../api/routes.ts";
 import { withOwnerYes, withStepUp } from "../../auth/stepUp.ts";
 import { AGENT_MODES, modeLabel, startMode } from "../../state/agentMode.ts";
+import { agentName, FIRST_AGENT, ownedAgents } from "../../state/agents.ts";
 import { app, refreshStatus, saveStartMode, toast } from "../../state/app.ts";
 import { useStore } from "../../state/store.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
@@ -24,6 +25,8 @@ export function NewSessionMode() {
   const settings = useStore(app, (s) => (s.stale ? undefined : s.status?.settings));
   const yes = useStore(app, (s) => s.status?.ownerYes);
   const devices = useStore(app, (s) => s.status?.devices);
+  // Another agent has modes of its own.
+  const others = useStore(app, (s) => (ownedAgents(s.status)?.length ?? 1) > 1);
   const refused = (yes?.refusedBy ?? []).flatMap((id) => devices?.find((d) => d.deviceId === id)?.name ?? []);
   const [picked, setPicked] = useState<string | null>(null);
   // "Turn off" goes with the yes: the keyboard goes on at the mode.
@@ -57,7 +60,7 @@ export function NewSessionMode() {
           <ModeRows current={mode} onPick={(next) => void pick(next)} />
         </BarField>
       </Bar>
-      <p className={QUIET_TEXT}>{AGENT_MODES.find((m) => m.id === mode)?.hint} Every new session starts in this mode.</p>
+      <p className={QUIET_TEXT}>{AGENT_MODES.find((m) => m.id === mode)?.hint} {others ? `New sessions with ${agentName(FIRST_AGENT)} start` : "Every new session starts"} in this mode.</p>
       {yes ? (
         <div data-slot="owner-yes" className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2.5">
           <p className={cn(QUIET_TEXT, "min-w-0 flex-1 basis-56 text-pretty")}>

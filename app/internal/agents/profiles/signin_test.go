@@ -10,9 +10,10 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
-// agent-profiles.md §2.1: the exit status or the JSON of the agent's own command says it, or a key when it has none.
+// agent-profiles.md §2.1: the exit status of the agent's own command or the models that it lists say it, or a key when it
+// has no such command.
 func TestSignedIn(t *testing.T) {
-	const list = `echo '[{"id":"%","connections":[{"type":"env"}]}]'`
+	const list = "echo %/a-model"
 	for _, c := range []struct {
 		name, kind, script, env string
 		want                    contract.AuthKind // none: signed out
@@ -25,13 +26,14 @@ func TestSignedIn(t *testing.T) {
 		{"another exit status", "codex", "exit 2", "", contract.AuthNone, ""},
 		{"Node.js is missing", "codex", "echo env: node: No such file >&2; exit 127", "", contract.AuthNone, "exit status 127"},
 		{"killed", "codex", "kill -9 $$", "", contract.AuthNone, "signal: killed"},
-		{"an empty list", "opencode", "echo '[]'", "", contract.AuthNone, ""},
-		{"a list", "opencode", strings.Replace(list, "%", "openai", 1), "", contract.AuthOther, ""},
-		{"a list with a key", "opencode", strings.Replace(list, "%", "openai", 1), "OPENAI_API_KEY=sk-proj-x", contract.AuthAPIKey, ""},
+		{"no model", "opencode", "exit 0", "", contract.AuthNone, ""},
+		{"a model", "opencode", strings.Replace(list, "%", "openai", 1), "", contract.AuthOther, ""},
+		{"a model of his own settings", "opencode", "printf 'my-server.lan/llama4:70b\\r\\n'", "", contract.AuthOther, ""},
+		{"a model with a key", "opencode", strings.Replace(list, "%", "openai", 1), "OPENAI_API_KEY=sk-proj-x", contract.AuthAPIKey, ""},
 		{"only a provider that is never used", "opencode", strings.Replace(list, "%", "claude-agent", 1), "", contract.AuthNone, ""},
-		{"that provider and another", "opencode", `echo '[{"id":"claude-agent"},{"id":"openai"}]'`, "", contract.AuthOther, ""},
-		{"a text", "opencode", "echo 'secret-part is signed in'", "", contract.AuthNone, "its answer is not the list that was expected"},
-		{"a list and a failure", "opencode", strings.Replace(list, "%", "openai", 1) + "; echo secret-part >&2; exit 1", "", contract.AuthNone, "exit status 1"},
+		{"that provider and another", "opencode", "echo claude-agent/opus; echo openai/a/model", "", contract.AuthOther, ""},
+		{"a text", "opencode", "echo 'No models: see https://opencode.ai/docs/models'; echo https://opencode.ai/docs/models", "", contract.AuthNone, ""},
+		{"a model and a failure", "opencode", strings.Replace(list, "%", "openai", 1) + "; echo secret-part >&2; exit 1", "", contract.AuthNone, "exit status 1"},
 		{"no command and no key", "gemini", "exit 9", "", contract.AuthNone, ""},
 		{"no command and a key", "gemini", "exit 9", "GEMINI_API_KEY=x", contract.AuthAPIKey, ""},
 		{"no command and an empty key", "gemini", "exit 9", "GEMINI_API_KEY=", contract.AuthNone, ""},
@@ -70,7 +72,7 @@ func TestSignedIn(t *testing.T) {
 // D-470: the token of a plan in a key's variable never reaches an agent, and does not count as a sign-in.
 func TestSignedInWithoutPlanTokens(t *testing.T) {
 	dir := t.TempDir()
-	standIn(t, filepath.Join(dir, "opencode"), `echo "$ANTHROPIC_API_KEY|$OPENAI_API_KEY|$OTHER" > `+filepath.Join(dir, "saw")+"; echo '[]'")
+	standIn(t, filepath.Join(dir, "opencode"), `echo "$ANTHROPIC_API_KEY|$OPENAI_API_KEY|$OTHER" > `+filepath.Join(dir, "saw"))
 	env := []string{homeIn(t, dir), "ANTHROPIC_API_KEY=sk-ant-oat01-plan", "OPENAI_API_KEY=sk-proj-x", "OTHER=kept"}
 	if _, err := SignedIn(t.Context(), shipped(t, "opencode"), []string{filepath.Join(dir, "opencode")}, env); err != nil {
 		t.Fatal(err)

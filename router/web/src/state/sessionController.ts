@@ -133,6 +133,8 @@ export class SessionController {
     if (over() || !exists) return;
     if (this.renderQueued) this.readyAtRender = true;
     else if (this.store.get().phase === "loading") this.store.set({ phase: "ready" });
+    // An earlier part of a conversation: nothing comes here any more (state/earlier.ts).
+    if (this.store.get().detail?.continuedBy) return;
     this.unsubscribe = this.deps.subscribe(this.subscription());
   }
 

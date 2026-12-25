@@ -25,6 +25,20 @@ type AgentAuthStatus struct {
 	LoginExpiresAt  *int64        `json:"loginExpiresAt"`
 	Warnings        []WarningCode `json:"warnings"`
 	CheckedAt       int64         `json:"checkedAt"`
+	// State is empty from a device without CapabilityAgents: OK then says all that is known (agents.md §3.12).
+	State AgentState `json:"state,omitempty"`
+	// Problem is why it is failed or unsupported, or why the last sign-in did not work: never words of the agent.
+	Problem AgentProblem `json:"problem,omitempty"`
+	// Modes are the modes the agent has on this device; nil while they are not known.
+	Modes []AgentModeName `json:"modes,omitempty"`
+	// PhoneModes are the modes in which a web page may start it here, a session's first one first; empty: from no page.
+	PhoneModes []string `json:"phoneModes,omitzero"`
+	// SignIn are the ways to sign in that work on this device.
+	SignIn []AgentSignInMethod `json:"signIn,omitempty"`
+	// SigningIn: a sign-in runs and waits for the person. nil: none does.
+	SigningIn *bool `json:"signingIn,omitempty"`
+	// Name is the name of an agent the person added with a file (agent-profiles.md §8); empty for any other.
+	Name string `json:"name,omitempty"`
 }
 
 // AgentSignInWay is how a person signs an agent in on a machine (agents.md §3.11): a page in the browser of his computer,
@@ -75,6 +89,56 @@ type AgentSignInLine struct {
 	OK     *bool               `json:"ok,omitzero"`     // done
 	Why    AgentSignInWhy      `json:"why,omitempty"`   // done without a login
 }
+
+// AgentState is where an agent stands on a device. A reader takes a value it does not know as AgentFailed.
+type AgentState string
+
+const (
+	AgentInstalling  AgentState = "installing"
+	AgentReady       AgentState = "ready"
+	AgentNeedsSignIn AgentState = "sign_in"
+	AgentFailed      AgentState = "failed"
+	AgentUnsupported AgentState = "unsupported"
+)
+
+// AgentProblem is why an agent cannot be used on a device (agents.md §3.12). A reader takes one it does not know as
+// ProblemOther.
+type AgentProblem string
+
+const (
+	ProblemNoBuild        AgentProblem = "no_build"
+	ProblemOutdated       AgentProblem = "outdated"
+	ProblemNodeMissing    AgentProblem = "node_missing"
+	ProblemDiskFull       AgentProblem = "disk_full"
+	ProblemDownloadFailed AgentProblem = "download_failed"
+	ProblemNoAnswer       AgentProblem = "no_answer"
+	ProblemWrongVersion   AgentProblem = "wrong_version"
+	ProblemProgramTooOld  AgentProblem = "program_too_old"
+	ProblemProgramTooNew  AgentProblem = "program_too_new"
+	ProblemNoMode         AgentProblem = "no_mode"
+	ProblemOwnFileWrong   AgentProblem = "own_file_wrong"
+	ProblemSignInFailed   AgentProblem = "sign_in_failed"
+	ProblemOther          AgentProblem = "other"
+)
+
+// AgentModeName is a mode of an agent, with the name people read.
+type AgentModeName struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// AgentSignInMethod is one way to sign in to an agent on a device; its ID is the methodId of AgentSignInMsg.
+type AgentSignInMethod struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Where is OpensHere or OpensTerminal.
+	Where string `json:"where"`
+}
+
+const (
+	OpensHere     = "here"     // the agent opens the maker's page on that computer by itself
+	OpensTerminal = "terminal" // it asks in a terminal window
+)
 
 // NpmPackage is one global npm package in the tooling manifest.
 type NpmPackage struct {

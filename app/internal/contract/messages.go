@@ -51,6 +51,8 @@ const (
 	TypeMachineKeyResult           = "machine.key_result"
 	TypeDevicePoweroff             = "device.poweroff"
 	TypeDevicePoweroffState        = "device.poweroff_state"
+	TypeAgentSignIn                = "agent.sign_in"
+	TypeAgentSignInCancel          = "agent.sign_in_cancel"
 	TypeSubscribe                  = "subscribe"
 	TypeUnsubscribe                = "unsubscribe"
 	TypeSessionSubscribe           = "session.subscribe"
@@ -163,6 +165,8 @@ var channelMessages = map[Channel]map[string]func() Message{
 		TypeMachineKeyResult:           func() Message { return new(MachineKeyResultMsg) },
 		TypeDevicePoweroff:             func() Message { return new(DevicePoweroffMsg) },
 		TypeDevicePoweroffState:        func() Message { return new(DevicePoweroffStateMsg) },
+		TypeAgentSignIn:                func() Message { return new(AgentSignInMsg) },
+		TypeAgentSignInCancel:          func() Message { return new(AgentSignInCancelMsg) },
 	},
 	ViewerChannel: {
 		TypeHello:              func() Message { return new(ViewerHelloMsg) },
@@ -398,6 +402,7 @@ type LeaseRevokeMsg struct {
 	Reason     RevokeReason `json:"reason"`
 	When       string       `json:"when"` // now, turn_end
 	DeadlineMs *int64       `json:"deadlineMs"`
+	Agent      string       `json:"agent,omitempty"` // the one that goes on with the conversation (handoff.md §13)
 }
 
 // LeaseReleaseMsg releases a lease after the flush (handoff.md §2.1).
@@ -477,6 +482,8 @@ type SessionCreateMsg struct {
 	// list of the folder's commands is covered (agents.md §3.9, D-344), else it answers session.create_failed
 	// trust_required.
 	Trust *TrustGrant `json:"trust,omitempty"`
+	// HandoverFrom: the session goes on with the conversation of another one (handoff.md §13).
+	HandoverFrom *HandoverFrom `json:"handoverFrom,omitempty"`
 }
 
 // SessionCreateFailedMsg reports a failed session.create.
@@ -625,6 +632,28 @@ type DevicePoweroffMsg struct {
 type DevicePoweroffStateMsg struct {
 	Envelope
 	State OffState `json:"state"`
+}
+
+// AgentSignInFor is the server that a sign-in is for.
+type AgentSignInFor struct {
+	DeviceID string `json:"deviceId"`
+	Name     string `json:"name"`
+}
+
+// AgentSignInMsg asks a computer to open the agent's own sign-in there, on the owner's tap (agents.md §3.12).
+type AgentSignInMsg struct {
+	Envelope
+	Agent    string `json:"agent"`
+	MethodID string `json:"methodId"`
+	// ForDevice is nil for the computer that gets the message.
+	ForDevice *AgentSignInFor `json:"forDevice,omitempty"`
+}
+
+// AgentSignInCancelMsg ends the sign-in that runs there for this agent; nothing happens when none does.
+type AgentSignInCancelMsg struct {
+	Envelope
+	Agent     string          `json:"agent"`
+	ForDevice *AgentSignInFor `json:"forDevice,omitempty"`
 }
 
 // ViewerHelloMsg opens a viewer connection.
@@ -790,6 +819,8 @@ func (*MachineKeyMsg) MsgType() string                 { return TypeMachineKey }
 func (*MachineKeyResultMsg) MsgType() string           { return TypeMachineKeyResult }
 func (*DevicePoweroffMsg) MsgType() string             { return TypeDevicePoweroff }
 func (*DevicePoweroffStateMsg) MsgType() string        { return TypeDevicePoweroffState }
+func (*AgentSignInMsg) MsgType() string                { return TypeAgentSignIn }
+func (*AgentSignInCancelMsg) MsgType() string          { return TypeAgentSignInCancel }
 func (*ViewerHelloMsg) MsgType() string                { return TypeHello }
 func (*ViewerWelcomeMsg) MsgType() string              { return TypeWelcome }
 func (*SubscribeMsg) MsgType() string                  { return TypeSubscribe }

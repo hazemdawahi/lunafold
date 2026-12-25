@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { extname, join, resolve, sep } from "node:path";
 import { OWNER_YES_MODES } from "../../src/contract.ts";
 import { addsRoutes, newServer } from "./adds.ts";
+import { addedAgents, agentOn, agentsRoutes, endChanges, type Ending } from "./agents.ts";
 import { authRoutes, COOKIE, createWebSession, reqSession } from "./auth.ts";
 import { later, stopTimers } from "./clock.ts";
 import { seedDemo } from "./demo.ts";
@@ -137,6 +138,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
       filesRoutes(state, r, ws, viewers) ??
       projectsRoutes(state, r, viewers) ??
       valuesRoutes(state, r, ws) ??
+      agentsRoutes(state, r, ws, viewers) ??
       sessionsRoutes(state, r, ws, viewers) ??
       statusRoutes(state, r, ws, viewers) ??
       joinsRoutes(state, r, ws, viewers) ??
@@ -336,6 +338,20 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
     case "/__mock/agents":
       secondAgent(state, body.second !== false);
       tellAll();
+      return reply(null);
+    case "/__mock/added-agents":
+      addedAgents(state, (body.kinds ?? []) as string[]);
+      tellAll();
+      return reply(null);
+    case "/__mock/agent-on": {
+      const d = state.devices.find((x) => x.kind === String(body.device ?? "laptop"));
+      if (!d) return send(res, { status: 404, body: { error: "no device" } }, {});
+      agentOn(d, String(body.kind), (body.patch ?? null) as never);
+      viewers.statusChanged(currentStatus(state));
+      return reply(d.agents);
+    }
+    case "/__mock/agent-changes":
+      endChanges(state, body.how as Ending);
       return reply(null);
     case "/__mock/models":
       offerModels(state, body.on !== false);

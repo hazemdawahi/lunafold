@@ -29,7 +29,9 @@ integration: docs/integration/decisions-machine.md.
   committed `package.json` and lockfile (root, 0644, in root 0755 directories), from which the runner installs them
   onto the volume from its first start on (§1.7): `/opt/lunafold/claude-code/` pins Claude Code 2.1.347 (the version
   paired with the adapter's SDK; ≥ `claudeCodeMinVersion`), `/opt/lunafold/acp/` the ACP adapter
-  `@agentclientprotocol/claude-agent-acp@0.118.1` (agents.md §2.1). `ENV DISABLE_UPDATES=1 DISABLE_AUTOUPDATER=1`.
+  `@agentclientprotocol/claude-agent-acp@0.118.1` (agents.md §2.1). `/opt/lunafold/gemini/` has the lockfile of Gemini
+  CLI, which is installed from it only where the owner adds it (agents.md §3.12).
+  `ENV DISABLE_UPDATES=1 DISABLE_AUTOUPDATER=1`.
 - `lunafold` binary at `/usr/local/bin/lunafold` (0755), a static `CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH` build of
   `app/cmd/lunafold` with `-trimpath -ldflags "-s -w -X main.version=<version>"`: build arg `LUNAFOLD_BINARY=source`
   compiles it in a `--platform=$BUILDPLATFORM` Go 1.27.5 stage (release builds, `image.yml`; flags in
@@ -55,7 +57,7 @@ integration: docs/integration/decisions-machine.md.
   No database starts by itself. They add 108 MB packed and 312 MB unpacked (measured for linux/arm64); more than 120 MB
   packed is too much.
 - `/etc/claude-code/CLAUDE.md` (root, 0644), at most 25 lines: what the agent should know of a server (environment.md §10.6).
-  Claude Code reads it as its managed instructions in every session.
+  Claude Code reads it as its managed instructions in every session. Any other agent gets it with its first message.
 - Labels: `org.opencontainers.image.source=https://github.com/hazemdawahi/lunafold`, `org.opencontainers.image.version`
   (build arg `LUNAFOLD_VERSION`), `org.opencontainers.image.revision` (`LUNAFOLD_REVISION`),
   `dev.lunafold.claude-code-version`, `dev.lunafold.acp-adapter-version` (the versions the runner installs, §1.7).
@@ -136,6 +138,10 @@ integration: docs/integration/decisions-machine.md.
 | `/data/cache/` | root 0700 | `npm/claude-code/`, `npm/acp/` root's npm caches of the agent software installs, emptied after each install that succeeded (§1.7) |
 | `/data/claude/` | root 0755 | `<version>/`: Claude Code, the pinned version and laptop versions (§1.7; the newest `claudeVersionsKept`, the laptop's and the pinned one kept); `.lock`; readable and executable by `luna` |
 | `/data/acp/` | root 0755 | `<claudeAgentAcpVersion>/`: the ACP adapter (§1.7); `.lock`; readable by `luna` |
+| `/data/agents/` | root 0755 | `<kind>/`: Lunafold's copy of an agent that the owner added, checked against its pins at each start; readable and executable by `luna`, who cannot change it (agents.md §3.12) |
+| `/data/agent-records/` | root 0711 | `<kind>/`: the records of that agent's sessions, the settings and the trust list that Lunafold gives it, and which of its processes run (agent-profiles.md §5, §6) |
+| `/data/keys/` | root 0700 | `agent-key-<kind>-<ENV>` (0600): a key that the owner gave an agent of this server (config.md §2). It is in that agent's environment alone |
+| `/data/handovers/` | root 0711 | the whole text of a conversation that another agent goes on with, when it was too long to send (agent-profiles.md §7): 0600, of the user that the agent runs as |
 | `/data/npm-global/` | luna 0755 | npm globals from the tool manifest (agents.md §5) |
 | `/data/tools/` | luna 0755 | tools of projects and the stores of their managers (environment.md §3.1) |
 | `/data/services/` | luna 0700 | the data of projects' databases (environment.md §3.1, §7). It is not in the hub: losing `/data` loses it |
@@ -167,7 +173,8 @@ integration: docs/integration/decisions-machine.md.
   another primary laptop has another home. So a start on a cloud or own machine keeps the home of the run before it
   (`agentHome` in the `health.json` it finds) while that home holds `.claude/.credentials.json` and the new one does not
   (both looked at with `lstat`, never opened), and reports `mirror_unavailable` for the home it did not take. Nothing
-  moves or copies the login.
+  moves or copies the login. It keeps that home too while an added agent (agents.md §3.12) works there: one that has
+  answered on this server and did not ask for a sign-in the last time (`manager.json`, D-985).
 - `LUNAFOLD_PROVIDER=local` (§5): rewrite locations are `$HOME` (absolute, required) and `<LUNAFOLD_DATA>/work/<davName>`,
   and the uid is the runner's own (no `luna`, no chown). The Claude temp root is `$CLAUDE_CODE_TMPDIR/claude-<uid>` when
   the runner's environment sets an absolute `CLAUDE_CODE_TMPDIR`, else `<LUNAFOLD_DATA>/tmp/claude-<uid>`; it is
@@ -235,8 +242,9 @@ integration: docs/integration/decisions-machine.md.
   `who` (§6.5) go with the leases: they are the first server's.
 - **Another hub** (D-634): `welcome.json` names the deployment that this state is of. When a code brings a token of
   another one, as after a hub that was made new under the same address, all of `/data/state` but `claim`, `who` and
-  `values/` is deleted before anything reads it, as if that volume were new. So no position in the old hub's feeds meets
-  the new hub. The folders and the agents' homes stay, and their files are compared with the index as at a first start. A
+  `values/` is deleted before anything reads it, as if that volume were new. So are `/data/agents`,
+  `/data/agent-records`, `/data/keys` and `/data/handovers`: the last owner's agents, their keys and his conversations.
+  So no position in the old hub's feeds meets the new hub. The folders and the agents' homes stay, and their files are compared with the index as at a first start. A
   runner that is at work already deletes the same, keeps the new token and ends at once; Docker starts it again.
 - `owner.json` holds the SHA-256 of `<LUNAFOLD_MACHINE_TOKEN>\n<LUNAFOLD_ENROLL_CODE>` (an unset one empty) of the start
   that made it. A start with other values deletes the file, so the machine trusts the owner's passkeys afresh (auth.md
@@ -1054,8 +1062,10 @@ lacks one of them, or that is no release, offers no line. This is its form:
 7. It waits until the hub shows the server `ready`, as setup does (D-339), and the server says so too. Then this computer
    reads the server's key, for the owner's environment values (values.md §3.3). It does so too for a server that another
    computer added and where nothing else is missing. When that fails, one line says so, with the command.
-8. The sign-in of each agent that is on (`agentsOn`, contracts/ts/src/agent-profiles.ts) and that the hub does not show
-   as signed in there (`signedIn`), one after the other: `lunafold agent login <agent> --on <address> --if-needed`. Then
+8. The sign-in of each agent that is on (`agentsOn`, contracts/ts/src/agent-profiles.ts: those that every machine has
+   without an Add, today Claude) and that the hub does not show as signed in there (`signedIn`), one after the other:
+   `lunafold agent login <agent> --on <address> --if-needed`. An agent that the owner added is set up on the new server
+   by itself, and he signs in to it from its page (agents.md §3.12). Then
    it waits until the hub knows of them, for at most `addSignInSeenMs`, so that its last line is true: the server can be
    picked. Only with `--key` the server gets an API key instead, and no sign-in opens. A `claude setup-token` token is
    refused as in §6.
@@ -1621,10 +1631,10 @@ dead has to go down too. In this order:
 
 **Quiet** means both: `docker exec <container> lunafold runner quiet` ends with 0, and nobody has a command open in the
 container (`docker container inspect`, `ExecIDs`), as the sign-in of an agent has. `runner quiet` reads `quiet` in
-`health.json`: no reply runs, no session starts, and no program of an agent is left (power.md §11.5). It ends with 1
-where that is not so, or not known. The unit asks every `gpuQuietEveryS`, for as long as it takes, and starts from the
-top when an install asks for a setup meanwhile. The runner's SIGTERM handling (§1.5) keeps a reply that begins in the
-last moment.
+`health.json`: no reply runs, no session starts, no program of an agent is left (power.md §11.5), and no added agent is
+being installed or taken away (agents.md §3.12). It ends with 1 where that is not so, or not known. The unit asks every
+`gpuQuietEveryS`, for as long as it takes, and starts from the top when an install asks for a setup meanwhile. The
+runner's SIGTERM handling (§1.5) keeps a reply that begins in the last moment.
 
 The container that is made again has the image, the ports, the volumes, the environment and the labels of the one
 before. `compose.yaml` and `host.lines` get the card's lines at the next install.
@@ -1695,6 +1705,7 @@ The line is the one of §7.2, and of `look` for `setting_up` and `not_agreed`. T
 The device files (§1.2), and one sentence, so that an agent uses the card without being told: "This machine has a
 graphics card that programs can use: {card}, {memory}[, CUDA {cuda} and older]. Use it for training, rendering and other
 heavy computing." The runner writes it at its start when the container has a card, and takes it away otherwise, in the
-file that an agent reads for the whole machine. What the image says there stays in front of it (§1.1). The file is the
-container's own, belongs to root and never syncs. Which one it is stands with each agent: for Claude Code
-`/etc/claude-code/CLAUDE.md`. An agent without such a file finds the card with `nvidia-smi`.
+file that an agent reads for the whole machine. What the image says there stays in front of it (§1.1, D-983). The file is
+the container's own, belongs to root and never syncs. Which one it is stands with each agent: for Claude Code
+`/etc/claude-code/CLAUDE.md`. An agent without such a file gets the same text with its first message (environment.md
+§10.6).

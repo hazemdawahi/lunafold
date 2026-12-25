@@ -1,5 +1,6 @@
 // Session registry records and their views (stream.md §7; modes.md §3, §5.1).
 import type {
+  AgentChange,
   Continuation,
   ErrorBody,
   GrantReason,
@@ -8,6 +9,7 @@ import type {
   PendingElicitation,
   PendingPermission,
   QueuedPrompt,
+  RelPath,
   ResumeFrom,
   RevokeReason,
   SessionDetail,
@@ -18,6 +20,7 @@ import type {
 } from "../../../../contracts/ts/src/index.ts";
 import { DEFAULT_SESSION_MODE, OWNER_YES_MODES } from "../../../../contracts/ts/src/index.ts";
 import type { Db } from "../db.ts";
+import { FIRST_AGENT } from "../settings.ts";
 
 export interface LeaseRec extends Omit<Lease, "sessionId"> {
   /** `heardAt`: the holder's ack, from which its deadline counts (modes.md §5.6). `to`: the device the owner picked. */
@@ -130,6 +133,10 @@ export interface SessionRec {
   stateBytes: number | null;
   /** The device that has a part of the session which the hub lacks, by its own word (stream.md §7.5). */
   behind?: string | null;
+  /** With `behind`: that part is files of the project alone, and the conversation is all there. */
+  filesOnly?: boolean;
+  /** Its last holder let go without a word that the conversation is stored, and has not registered the session since. */
+  unheard?: true;
   /** The server that the owner picked while it was off: it starts once the hub has all of the session (modes.md §8.1). Absent: none. */
   startWaits?: string | null;
   /** `session.upload_request` went out for the current need (modes.md §4); absent in records written before it existed. */
@@ -210,6 +217,42 @@ export interface SessionRec {
   terminalAsk?: TerminalAsk | null;
   /** push.md §1: when the running reply first started, across a move and an agent that was started again. */
   replySince?: number | null;
+  // handoff.md §13 (D-739), all absent in a session whose agent was never changed, and in records written before.
+  conversationId?: string;
+  continues?: string;
+  continuedBy?: string;
+  /** The title of the conversation that this session goes on with, until its owner gives it another one. */
+  keptTitle?: string | null;
+  agentChange?: AgentChange | null;
+  /** How far the change of `agentChange` is; null when none waits or runs. */
+  changing?: Changing | null;
+  /** The new session of a change that failed. This one runs again once that one's agent is gone. */
+  leftover?: string;
+  /** In the new session, and in its request, until its agent has answered: the old session. */
+  changeOf?: string;
+  /** The change was given up, or the start cancelled while its agent started: this record is in no list, and nothing runs it again. */
+  changeOver?: true;
+  /** The files of such a session are gone. */
+  purged?: true;
+}
+
+export interface Changing {
+  /** What becomes of a reply that runs. */
+  when: "now" | "turn_end";
+  prompt: QueuedPrompt | null;
+  /** The last reply of the old agent was cut. */
+  cut?: true;
+  /** Files of that reply that did not all go up, and the one device that has each of them as it was last (null: none). */
+  oldFiles?: { paths: RelPath[]; on: string | null };
+  /** The request of the new session, once the old agent let go. */
+  to?: string;
+  /** The time that the new agent has to answer; `until`: its end, while it runs. */
+  left: number;
+  until: number | null;
+  /** That time stands still: the new agent waits for the owner's trust or for its project. */
+  still?: true;
+  /** The new session was made anew once, since its agent had nothing yet when its lease ended. */
+  again?: true;
 }
 
 export function newSessionRec(sessionId: string, at: number, init: Partial<SessionRec>): SessionRec {
@@ -309,14 +352,14 @@ export function summaryOf(s: SessionRec, toHolder = false): SessionSummary {
   // that asks, or on the cloud machine Accept edits (D-343). So they do for a pick that would stay behind (carryModes).
   const rests = !toHolder && s.attached === null && (s.lease === null || !s.holderReported);
   const behind = rests && s.pickedOn === "machine" && d.next === "laptop";
-  const unpicked = rests && (behind || !s.pickedModeId) && (OWNER_YES_MODES as readonly (string | null)[]).includes(s.agentModeId);
+  const unpicked = s.agent === FIRST_AGENT && rests && (behind || !s.pickedModeId) && (OWNER_YES_MODES as readonly (string | null)[]).includes(s.agentModeId);
   const agentModeId = !unpicked ? s.agentModeId : d.next === "cloud" ? "acceptEdits" : DEFAULT_SESSION_MODE;
   const summary: SessionSummary = {
     sessionId: s.sessionId,
     agent: s.agent as SessionSummary["agent"],
     spaceId: s.spaceId,
     cwd: s.cwd,
-    title: s.customTitle ?? s.agentTitle,
+    title: s.customTitle ?? s.keptTitle ?? s.agentTitle,
     state: d.state,
     pausedReason: d.state === "paused" ? d.pausedReason : null,
     errorReason: (s.errorReason as SessionSummary["errorReason"]) ?? null,
@@ -351,6 +394,10 @@ export function summaryOf(s: SessionRec, toHolder = false): SessionSummary {
   if (move?.when === "turn_end" && move.reason === "bring_back") summary.switchAtTurnEnd = true;
   if (d.canSetAgentMode === true) summary.canSetAgentMode = true;
   if (d.projectId !== undefined) summary.projectId = d.projectId;
+  if (s.conversationId !== undefined) summary.conversationId = s.conversationId;
+  if (s.continues !== undefined) summary.continues = s.continues;
+  if (s.continuedBy !== undefined) summary.continuedBy = s.continuedBy;
+  if (s.agentChange) summary.agentChange = s.agentChange;
   // The picked mode shows until an agent runs in it (D-143).
   const wish = behind && s.pickedModeId ? null : (s.agentModeWish ?? null);
   // A grant names it also when the router knows the session in it: no reply ran in it yet, so the transcript names another
@@ -423,7 +470,7 @@ export class SessionStore {
   }
 
   save(s: SessionRec): void {
-    const active = s.lease !== null || s.queue.length > 0 || s.pendingContinuation?.needed === true || s.request?.state === "pending" ? 1 : 0;
+    const active = s.lease !== null || s.queue.length > 0 || s.pendingContinuation?.needed === true || s.request?.state === "pending" || s.changing ? 1 : 0;
     this.db.run(
       "INSERT INTO sess (id, active, data) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET active = excluded.active, data = excluded.data",
       s.sessionId,

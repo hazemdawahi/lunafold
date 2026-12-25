@@ -57,25 +57,26 @@ func (e *Engine) onHead(ns string, seq int64) {
 		e.deliverHead(ns, seq)
 		return
 	}
-	e.d.Hints.Head(ns, seq, ns == e.stateNS(), e.worksIn(ns), e.deliverHead)
+	e.d.Hints.Head(ns, seq, e.isState(ns), e.worksIn(ns), e.deliverHead)
 }
 
-// stateNS is the namespace of the agent's state, "" without an agent.
-func (e *Engine) stateNS() string {
-	if e.d.Adapter == nil {
-		return ""
-	}
-	return contract.AgentNamespace(e.d.Adapter.Kind())
+// isState reports whether ns is the namespace of an agent's state.
+func (e *Engine) isState(ns string) bool {
+	_, ok := e.agentOfNamespace(ns)
+	return ok
 }
 
-// worksIn reports whether a session that reads ns has its lease here or is being created: for the agent state any session.
+// worksIn reports whether a session that reads ns has its lease here or is being created: for the state of an agent any
+// session of that agent.
 func (e *Engine) worksIn(ns string) bool {
-	state := ns == e.stateNS()
+	ag, state := e.agentOfNamespace(ns)
 	e.mu.Lock()
-	creating := slices.ContainsFunc(slices.Collect(maps.Values(e.creating)), func(space string) bool { return state || space == ns })
+	creating := slices.ContainsFunc(slices.Collect(maps.Values(e.creating)), func(c creation) bool {
+		return c.space == ns || state && c.agent == ag.Kind()
+	})
 	var ids []string
 	for id, s := range e.sessions {
-		if state || s.spaceID == ns {
+		if s.spaceID == ns || state && s.ag.Kind() == ag.Kind() {
 			ids = append(ids, id)
 		}
 	}
@@ -87,9 +88,9 @@ func (e *Engine) worksIn(ns string) bool {
 }
 
 func (e *Engine) deliverHead(ns string, seq int64) {
-	if ns == e.stateNS() {
-		if e.d.Agent != nil {
-			e.d.Agent.OnHead(ns, seq)
+	if ag, ok := e.agentOfNamespace(ns); ok {
+		if ag.State != nil {
+			ag.State.OnHead(ns, seq)
 		}
 		return
 	}
@@ -141,7 +142,12 @@ func (e *Engine) onGranted(_ context.Context, m *contract.LeaseGrantedMsg) (any,
 		go e.refuseGrant(l, m, contract.Errorf(contract.CodeInvalidRequest, "the folder %q is not in its space", m.Session.Cwd))
 		return nil, nil
 	}
-	s := e.newSession(l.SessionID, l.Epoch, m.Session.SpaceID, m.Session.Cwd, cwdAbs(root, m.Session.Cwd))
+	ag, ok := e.agentToStart(m.Session.Agent)
+	if !ok {
+		go e.refuseGrant(l, m, contract.Errorf(contract.CodeNotSupported, "agent %q is not available on this device", m.Session.Agent))
+		return nil, nil
+	}
+	s := e.newSession(ag, l.SessionID, l.Epoch, m.Session.SpaceID, m.Session.Cwd, cwdAbs(root, m.Session.Cwd))
 	s.lastHolder = wasLast && lastEpoch > 0
 	if m.ResumeFrom != nil {
 		s.resumeFrom = *m.ResumeFrom
@@ -151,7 +157,7 @@ func (e *Engine) onGranted(_ context.Context, m *contract.LeaseGrantedMsg) (any,
 	if m.Session.AgentModeID != nil {
 		s.grantMode = *m.Session.AgentModeID
 	}
-	if e.covers(m.PickedModeID) { // else it goes on in a mode that needs no yes (ensureMode)
+	if e.covers(ag, m.PickedModeID) { // else it goes on in a mode that needs no yes (ensureMode)
 		s.picked, s.modeWanted = m.PickedModeID, m.PickedModeID
 	}
 	// A mode in which the agent asks first, when the owner waits for it, is set before a reply goes on: the router sends
@@ -189,7 +195,7 @@ func (e *Engine) refuseGrant(l contract.Lease, m *contract.LeaseGrantedMsg, err 
 	if m.Continuation != nil {
 		cont = *m.Continuation
 	}
-	rf := e.appliedFrom("")
+	rf := e.appliedFrom(e.agentOf(l.SessionID), "")
 	if m.ResumeFrom != nil {
 		rf = *m.ResumeFrom
 	}
@@ -220,6 +226,9 @@ func (e *Engine) onRevoke(_ context.Context, m *contract.LeaseRevokeMsg) (any, e
 		return nil, nil // CR-29: another epoch, no effect
 	}
 	e.d.Leases.MarkRevoking(l.SessionID, m.Epoch)
+	if m.Agent != "" {
+		e.goesOnWith(l.SessionID, contract.NewError(contract.CodeLeaseHeld, "another agent goes on with this conversation").WithDetails(map[string]any{"agent": m.Agent}))
+	}
 	reason := revokeContinuation(m.Reason)
 	s := e.session(l.SessionID)
 	if s == nil {
@@ -270,6 +279,7 @@ func (e *Engine) revokeBudget(m *contract.LeaseRevokeMsg) time.Duration {
 
 func (e *Engine) onRevokeCancel(_ context.Context, m *contract.LeaseRevokeCancelMsg) (any, error) {
 	e.d.Leases.ClearRevoking(m.SessionID, m.Epoch)
+	e.goesOnWith(m.SessionID, nil)
 	s := e.session(m.SessionID)
 	if s == nil || s.currentEpoch() != m.Epoch {
 		return nil, nil
@@ -317,6 +327,9 @@ func (e *Engine) OnConnError(err *contract.Error) {
 // before, so only the terminal's banner, which can wait on the router, is left for them.
 func (e *Engine) onLeaseChange(c contract.LeaseChange) {
 	switch c.Kind {
+	case contract.LeaseChangeGranted:
+		e.goesOnWith(c.SessionID, nil)
+		e.kickStatus()
 	case contract.LeaseChangeLost:
 		cut := e.replyCut(c.SessionID)
 		e.forgetTUI(c.SessionID)
@@ -409,21 +422,22 @@ func (e *Engine) onElicitationResponse(_ context.Context, m *contract.SessionEli
 }
 
 func (e *Engine) onUploadRequest(ctx context.Context, m *contract.SessionUploadRequestMsg) (any, error) {
-	if e.d.Agent == nil {
+	ag := e.agentOf(m.SessionID)
+	if ag.State == nil {
 		return nil, contract.NewError(contract.CodeNotSupported, "no agent state sync")
 	}
 	if m.Scope != "resume" && m.Scope != "full" {
 		return nil, contract.NewError(contract.CodeInvalidMessage, "scope must be resume or full")
 	}
-	if e.d.Adapter != nil {
+	if ag.Adapter != nil {
 		// An ack would let the router wait for a conversation that this device does not have (modes.md §4, D-605).
-		if _, err := e.d.Adapter.Locate(ctx, m.SessionID); contract.IsCode(err, contract.CodeNotFound) {
+		if _, err := ag.Adapter.Locate(ctx, m.SessionID); contract.IsCode(err, contract.CodeNotFound) {
 			return nil, contract.NewError(contract.CodeSessionNotFound, "this device has no conversation of the session")
 		}
 	}
 	go func() {
 		ctx := context.WithoutCancel(e.runCtx())
-		err := e.d.Agent.Upload(ctx, m.SessionID, m.Scope)
+		err := ag.State.Upload(ctx, m.SessionID, m.Scope)
 		if err == nil {
 			at := e.placeOf(m.SessionID)
 			if e.behind(at) {
@@ -443,6 +457,10 @@ func (e *Engine) onUploadRequest(ctx context.Context, m *contract.SessionUploadR
 			e.log.Warn("upload request failed", "sessionId", m.SessionID, "code", string(contract.CodeOf(err)))
 			return
 		}
+		// The registration is the answer to the request (stream.md §5), so it goes out also when it says what the last one did.
+		e.mu.Lock()
+		delete(e.regSent, m.SessionID)
+		e.mu.Unlock()
 		e.kickRegistrations()
 	}()
 	return nil, nil
@@ -498,42 +516,6 @@ func (e *Engine) waitTurns(d time.Duration) {
 			return
 		}
 	}
-}
-
-// allowedMode is the mode a web request names, DefaultSessionMode for null (D-341), and whether this device takes it
-// from the web (modeAllowed, covers).
-func (e *Engine) allowedMode(mode *string) (string, bool) {
-	m := contract.DefaultSessionMode
-	if mode != nil {
-		m = *mode
-	}
-	return m, e.modeAllowed(m) || e.covers(m)
-}
-
-// covers reports whether this device takes mode, one of OwnerYesModes, for a session that the owner picked it for: his
-// yes stands here (Deps.Covers; modes.md §6.1).
-func (e *Engine) covers(mode string) bool {
-	return slices.Contains(contract.OwnerYesModes, mode) && e.d.Covers != nil && e.d.Covers(mode)
-}
-
-// modeAllowed checks a mode from the web against this device's list, on a machine too (SEC-6, D-342): RemoteModes,
-// nil meaning DefaultRemoteSessionModes. DefaultSessionMode is always taken and a mode of NeverRemoteSessionModes
-// never: a session gets one of those only as the owner's pick (session.takes).
-func (e *Engine) modeAllowed(mode string) bool {
-	if slices.Contains(contract.NeverRemoteSessionModes, mode) {
-		return false
-	}
-	if mode == contract.DefaultSessionMode {
-		return true
-	}
-	var list []string
-	if e.d.RemoteModes != nil {
-		list = e.d.RemoteModes()
-	}
-	if list == nil {
-		list = contract.DefaultRemoteSessionModes
-	}
-	return slices.Contains(list, mode)
 }
 
 // deviceWord names this device in what the owner reads: "laptop" or "server".

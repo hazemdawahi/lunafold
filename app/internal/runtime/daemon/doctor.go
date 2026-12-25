@@ -9,6 +9,7 @@ import (
 
 	"golang.org/x/mod/semver"
 
+	"github.com/hazemdawahi/lunafold/app/internal/agents/manager"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/secrets"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
@@ -54,6 +55,8 @@ type DoctorInput struct {
 	Power string
 	// GPUs are the graphics cards of the servers, as they say it (machine.md §7.11).
 	GPUs []*contract.GPUReport
+	// Agents are the folders of the agents that the owner added.
+	Agents manager.Folders
 }
 
 // Doctor runs the checks of agents.md §4.6 plus config, Keychain, daemon and router.
@@ -111,6 +114,22 @@ func Doctor(ctx context.Context, in DoctorInput) []contract.DoctorCheck {
 		add("node", false, "error", "node "+firstField(v)+" is older than "+nodeMinVersion, "install Node.js "+nodeMinVersion+" or later")
 	} else {
 		add("node", true, "info", "node "+firstField(v), "")
+	}
+	if in.Agents.State != "" {
+		for _, a := range manager.Standings(in.Agents.State) {
+			switch {
+			case a.Problem == contract.ProblemOwnFileWrong: // below, with what is wrong
+			case a.State == contract.AgentReady || a.State == contract.AgentInstalling:
+				add("agent."+a.Kind, true, "info", a.Name+": "+a.String(), "")
+			case a.State == contract.AgentNeedsSignIn:
+				add("agent."+a.Kind, false, "warn", a.Name+" needs a sign-in", "lunafold agent login "+a.Kind)
+			default:
+				add("agent."+a.Kind, false, "warn", a.Name+": "+a.String(), "")
+			}
+		}
+		for _, p := range manager.OwnFileProblems(in.Agents) {
+			add("agent_file", false, "warn", p.File+": "+p.Err.Error(), "")
+		}
 	}
 	if in.DaemonUp {
 		add("daemon", true, "info", "the daemon is running", "")
@@ -261,7 +280,8 @@ func versionAtLeast(have, min string) bool {
 // doctor runs the checks with the daemon's own state.
 func (d *Daemon) doctor(ctx context.Context) []contract.DoctorCheck {
 	in := DoctorInput{ConfigWarn: d.warn, Secrets: d.opts.Secrets, Adapter: d.Node.Adapter, Probes: d.opts.Doctor, DaemonUp: true,
-		SpaceFS: d.refusals(), SpaceWarn: SpaceWarnings(d.spaces(), d.longestPath(ctx)), Power: d.powerFault}
+		SpaceFS: d.refusals(), SpaceWarn: SpaceWarnings(d.spaces(), d.longestPath(ctx)), Power: d.powerFault,
+		Agents: manager.OnComputer(d.opts.Paths.Root, d.opts.Paths.StateDir)}
 	if d.Node.WS.State() != contract.ConnReady {
 		pctx, cancel := context.WithTimeout(ctx, doctorStepTimeout)
 		_, err := d.Node.API.GetMode(pctx)

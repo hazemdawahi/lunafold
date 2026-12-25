@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hazemdawahi/lunafold/app/internal/agents/manager"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
@@ -80,6 +81,7 @@ type Daemon struct {
 
 	watch   *broadcaster
 	values  *values.Watch
+	agents  *manager.Manager
 	stopReq chan string
 	stopped sync.Once
 
@@ -184,7 +186,7 @@ func (d *Daemon) build() error {
 	if announces {
 		caps = append(caps, contract.CapabilitySleepEvents)
 	}
-	caps = append(caps, contract.CapabilityAgentMode, contract.CapabilityOwnerYes)
+	caps = append(caps, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityAgents)
 	if contract.HostOS() != contract.OSWindows { // D-762
 		caps = append(caps, contract.CapabilityPower)
 	}
@@ -210,6 +212,7 @@ func (d *Daemon) build() error {
 	}
 	d.Node = n
 	d.joinValues()
+	d.keepAgents(clock)
 	n.Engine.AttachPower(d.Hub)
 	d.servers = newServers(d)
 	d.watch = newBroadcaster()
@@ -282,6 +285,7 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	if err := d.Node.StartSync(runCtx); err != nil {
 		d.log.Error("sync did not start", "code", string(contract.CodeOf(err)))
 	}
+	d.agents.Start()
 	d.log.Info("daemon started", "version", d.opts.Version)
 	var reason string
 	for reason == "" {
@@ -309,6 +313,7 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	<-serversDone
 	<-backDone
 	<-toolsDone
+	d.agents.Close()
 	return nil
 }
 

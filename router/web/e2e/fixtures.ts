@@ -1,5 +1,6 @@
 import { generateKeyPairSync } from "node:crypto";
 import { test as base, expect, type APIRequestContext, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import type { Ending } from "./mock/agents.ts";
 import type { Scene } from "./mock/home.ts";
 import { TEST_CREDENTIAL_ID, TEST_USER_HANDLE } from "./mock/ids.ts";
 import type { Moment } from "./mock/picture.ts";
@@ -71,6 +72,12 @@ export interface MockClient {
   picture(moment?: Moment): Promise<void>;
   /** A second agent is signed in on the machines that are there, and can start sessions; `false` takes it away. */
   agents(second?: boolean): Promise<void>;
+  /** A hub that knows other agents (mock/agents.ts): the owner has added these, and they are ready on every machine that is on. */
+  addedAgents(kinds: string[]): Promise<void>;
+  /** What the first machine of a kind says of an agent from now on, such as `{ state: "sign_in" }`; null: nothing any more. */
+  agentOn(device: "laptop" | "machine", kind: string, patch: Record<string, unknown> | null): Promise<void>;
+  /** How a change of a session's agent ends from now on: the new one answers, fails with this code, or holds on starting. */
+  agentChanges(how: Ending): Promise<void>;
   /** A newer hub, whose agents say which models they have: a new session names the one the owner picks (mock/start.ts). */
   models(on?: boolean): Promise<void>;
   /** No machine takes a new session from now on, for this reason of the hub's, or for none; `false` ends that. */
@@ -142,6 +149,9 @@ function mockClient(request: APIRequestContext, baseURL: string): MockClient {
     terminal: async (sessionId, at) => ((await post("terminal", { sessionId, at })) as { sessionId: string }).sessionId,
     picture: async (moment = "work") => void (await post("picture", { moment })),
     agents: async (second = true) => void (await post("agents", { second })),
+    addedAgents: async (kinds) => void (await post("added-agents", { kinds })),
+    agentOn: async (device, kind, patch) => void (await post("agent-on", { device, kind, patch })),
+    agentChanges: async (how) => void (await post("agent-changes", { how })),
     models: async (on = true) => void (await post("models", { on })),
     holdStarts: async (reason = null) => void (await post("hold-starts", reason === false ? { on: false } : { reason })),
     failStarts: async (why = "npm is missing") => void (await post("fail-starts", { why })),

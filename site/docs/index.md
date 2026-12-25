@@ -26,6 +26,7 @@ Pick a computer, pick an AI, start.
 - [Jobs keep running](https://lunafold-snowy.vercel.app/docs/jobs.md): tests, renders, builds and AI training go on without the agent.
 - [Add your machines](https://lunafold-snowy.vercel.app/docs/machines.md): another computer, or a server, also one with a GPU.
 - [Agents](https://lunafold-snowy.vercel.app/docs/agents.md): which ones work, and what goes along when you switch.
+- [Use another agent](https://lunafold-snowy.vercel.app/docs/use-another-agent.md): add one with a tap, sign in, and start.
 - [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): what every machine gets, and what stays where it is.
 - [A new machine gets ready](https://lunafold-snowy.vercel.app/docs/environments.md): your project's tools, packages and `.env` values, by themselves.
 - [Open files in a file app](https://lunafold-snowy.vercel.app/docs/file-apps.md): your folder in Finder, or in a file app on your phone.

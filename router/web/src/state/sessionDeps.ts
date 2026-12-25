@@ -40,6 +40,12 @@ function take(sessionId: string): SessionController {
   return c;
 }
 
+/** One that is still in memory with its messages. */
+export function heldSession(sessionId: string): SessionController | null {
+  const c = open.get(sessionId);
+  return c?.store.get().phase === "ready" ? c : null;
+}
+
 /** The session on the screen. `closeSession` is called when the screen goes; one that could not be drawn is not kept. */
 export function openSession(sessionId: string): SessionController {
   const c = take(sessionId);

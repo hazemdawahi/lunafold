@@ -5,7 +5,7 @@ import { RemoteText } from "../../render/remoteText.tsx";
 import { answeredOne, questionAnswer, type AskedChoice, type AskedQuestion, type Picked } from "../../state/questions.ts";
 import { ActionButton, Input, Tick } from "../kit.tsx";
 import { AnswerChoice, AnswerChoices } from "../shared/AnswerChoices.tsx";
-import { AnswerButton, Answers } from "../shared/Ask.tsx";
+import { AnswerButton, Answers } from "../shared/Answers.tsx";
 import { PlainText, useDisplay } from "./content.tsx";
 import { MessageWithUrls } from "./Urls.tsx";
 import { cn } from "@/lib/utils";

@@ -33,7 +33,7 @@ type Options struct {
 	Home    string
 	Environ []string
 	Goos    string
-	// Profiles are all agents: only the shown ones are asked, but no agent's settings folder is ever linked.
+	// Profiles are all agents: only those that are on are asked, but no agent's settings folder is ever linked.
 	Profiles []contract.AgentProfile
 	// SignedIn asks the agent at program whether it is signed in. It may take longer than the look, which does not wait then.
 	SignedIn func(p contract.AgentProfile, program string) (bool, error)

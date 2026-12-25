@@ -14,7 +14,8 @@
     { "$ref": "#/$defs/SessionRequest" }, { "$ref": "#/$defs/EventsPage" }, { "$ref": "#/$defs/EventKeysPage" },
     { "$ref": "#/$defs/ResumeSessionResponse" }, { "$ref": "#/$defs/PromptRequest" }, { "$ref": "#/$defs/PromptResponse" },
     { "$ref": "#/$defs/CancelResponse" }, { "$ref": "#/$defs/SessionActionResponse" }, { "$ref": "#/$defs/BringBackRequest" }, { "$ref": "#/$defs/RunOnRequest" }, { "$ref": "#/$defs/BringBackUnchangedResponse" },
-    { "$ref": "#/$defs/SetAgentModeRequest" }, { "$ref": "#/$defs/TrustFolderRequest" },
+    { "$ref": "#/$defs/SetAgentModeRequest" }, { "$ref": "#/$defs/TrustFolderRequest" }, { "$ref": "#/$defs/ChangeAgentRequest" },
+    { "$ref": "#/$defs/AddAgentRequest" }, { "$ref": "#/$defs/AgentsResponse" }, { "$ref": "#/$defs/AgentSignInRequest" }, { "$ref": "#/$defs/AgentSignInResponse" },
     { "$ref": "#/$defs/PermissionAnswerRequest" }, { "$ref": "#/$defs/ElicitationAnswerRequest" }, { "$ref": "#/$defs/AnswerResponse" },
     { "$ref": "#/$defs/Device" }, { "$ref": "#/$defs/DevicesResponse" }, { "$ref": "#/$defs/CreateDeviceRequest" },
     { "$ref": "#/$defs/DeviceTokenResponse" }, { "$ref": "#/$defs/UpdateDeviceRequest" }, { "$ref": "#/$defs/TokenResponse" },
@@ -397,8 +398,43 @@
       "properties": { "agentModeId": { "$ref": "config.json#/$defs/AgentModeId" } },
       "unevaluatedProperties": false
     },
+    "ChangeAgentRequest": {
+      "description": "POST /v1/sessions/{id}/agent: the conversation goes on with another agent (files-api.md §10.10)",
+      "type": "object", "required": ["idempotencyKey", "agent", "when"],
+      "properties": {
+        "idempotencyKey": { "$ref": "common.json#/$defs/IdempotencyKey" },
+        "agent": { "$ref": "common.json#/$defs/AgentKind" },
+        "when": { "enum": ["turn_end", "now"], "description": "turn_end: a running reply ends first. now: it is cut, as the owner's Stop does" },
+        "prompt": { "type": "array", "minItems": 1, "items": { "$ref": "stream.json#/$defs/PromptContentBlock" }, "description": "the owner's first message to the new agent; absent: it is told to go on" }
+      },
+      "unevaluatedProperties": false
+    },
+    "AddAgentRequest": {
+      "description": "POST /v1/agents (files-api.md §12.1)",
+      "type": "object", "required": ["kind"],
+      "properties": { "kind": { "$ref": "common.json#/$defs/AgentKind" } },
+      "unevaluatedProperties": false
+    },
+    "AgentsResponse": {
+      "description": "the added agents, as in Settings.agents",
+      "type": "object", "required": ["agents"],
+      "properties": { "agents": { "type": "array", "uniqueItems": true, "items": { "$ref": "common.json#/$defs/AgentKind" } } },
+      "unevaluatedProperties": false
+    },
+    "AgentSignInRequest": {
+      "description": "POST /v1/devices/{id}/agents/{kind}/sign-in: one way of the device's AgentAuthStatus.signIn",
+      "type": "object", "required": ["methodId"],
+      "properties": { "methodId": { "type": "string", "minLength": 1, "maxLength": 64 } },
+      "unevaluatedProperties": false
+    },
+    "AgentSignInResponse": {
+      "description": "202: the computer on which the sign-in opens",
+      "type": "object", "required": ["opensOn"],
+      "properties": { "opensOn": { "$ref": "common.json#/$defs/DeviceId" } },
+      "unevaluatedProperties": false
+    },
     "SessionActionResponse": {
-      "description": "202 answer of bring-back, run-on, retry and agent-mode",
+      "description": "202 answer of bring-back, run-on, retry, agent-mode, agent and its cancel",
       "type": "object", "required": ["session"],
       "properties": {
         "session": { "$ref": "stream.json#/$defs/SessionSummary" },

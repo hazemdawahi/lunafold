@@ -1,6 +1,9 @@
 package engine
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 // AgentIn is an agent that runs in a folder. Told is when it got its first message, in Unix milliseconds (0: none yet):
 // what it started before is a part of it, and what it started since can be the project's own program.
@@ -27,4 +30,19 @@ func (e *Engine) AgentsIn(spaceID, folder string) (in []AgentIn) {
 		s.mu.Unlock()
 	}
 	return in
+}
+
+// Told has when each agent that runs here got its first message, by its process, and the zero time for one that has none.
+func (e *Engine) Told() map[int]time.Time {
+	out := map[int]time.Time{}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for ap := range e.agents {
+		var at time.Time
+		if ms := ap.told.Load(); ms != 0 {
+			at = time.UnixMilli(ms)
+		}
+		out[ap.proc.Pid()] = at
+	}
+	return out
 }

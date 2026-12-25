@@ -36,6 +36,7 @@ type rig struct {
 	command  func(ctx context.Context, name string, args ...string) (string, error)
 	runInput func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, name string, args ...string) error
 	flyAPI   string
+	stdin    string // of the commands in the container, "" for a code
 }
 
 func newRig(t *testing.T, withConfig bool) *rig {

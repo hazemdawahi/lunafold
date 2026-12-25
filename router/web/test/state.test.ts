@@ -431,7 +431,7 @@ describe("sessions list (stream.md §6)", () => {
 
   it("offers Retry only for the paused reasons an owner retry clears (modes.md §3.3), and the text says so", () => {
     const retryable = ["machine_start_failed", "input_timeout", "agent_auth_failed", "space_too_large", "state_unavailable"];
-    expect(PAUSED_REASONS).toHaveLength(12);
+    expect(PAUSED_REASONS).toHaveLength(13);
     for (const reason of PAUSED_REASONS) {
       const offered = canRetry({ state: "paused", pausedReason: reason });
       expect([reason, offered]).toEqual([reason, retryable.includes(reason)]);

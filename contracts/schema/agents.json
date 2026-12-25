@@ -24,7 +24,37 @@
         "credentialSetAt": { "type": ["integer", "null"], "minimum": 0 },
         "loginExpiresAt": { "type": ["integer", "null"], "minimum": 0, "description": "a stored login's latest expected end; null when none is known" },
         "warnings": { "type": "array", "items": { "$ref": "common.json#/$defs/WarningCode" } },
-        "checkedAt": { "$ref": "common.json#/$defs/TimestampMs" }
+        "checkedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "state": { "$ref": "#/$defs/AgentState", "description": "absent from a device without the capability agents: ok says all that is known" },
+        "problem": { "$ref": "#/$defs/AgentProblem", "description": "why it is failed or unsupported, or why the last sign-in did not work; absent when there is none" },
+        "modes": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/AgentModeName" }, "description": "the modes that the agent has on this device; absent while they are not known" },
+        "phoneModes": { "type": "array", "maxItems": 16, "uniqueItems": true, "items": { "$ref": "config.json#/$defs/AgentModeId" }, "description": "the modes in which a web page may start it here; a session starts in the first. Empty: from no page" },
+        "signIn": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/AgentSignInMethod" }, "description": "the ways to sign in that work on this device; absent when there is none" },
+        "signingIn": { "type": "boolean", "description": "a sign-in runs and waits for the person; absent means false" },
+        "name": { "$ref": "common.json#/$defs/DisplayName", "description": "the name of an agent that the person added with a file (agent-profiles.md §8); absent for any other" }
+      },
+      "allOf": [
+        { "if": { "properties": { "state": { "enum": ["installing", "sign_in", "failed", "unsupported"] } }, "required": ["state"] }, "then": { "properties": { "ok": { "const": false } } } },
+        { "if": { "properties": { "state": { "enum": ["failed", "unsupported"] } }, "required": ["state"] }, "then": { "required": ["problem"] } }
+      ],
+      "unevaluatedProperties": false
+    },
+    "AgentState": { "enum": ["installing", "ready", "sign_in", "failed", "unsupported"], "description": "agents.md §3.12; a reader takes a value it does not know as failed" },
+    "AgentProblem": {
+      "description": "a code and never words of the agent (agents.md §3.12); a reader takes one it does not know as other",
+      "enum": ["no_build", "outdated", "node_missing", "disk_full", "download_failed", "no_answer", "wrong_version", "program_too_old", "program_too_new", "no_mode", "own_file_wrong", "sign_in_failed", "other"]
+    },
+    "AgentModeName": {
+      "type": "object", "required": ["id", "name"],
+      "properties": { "id": { "$ref": "config.json#/$defs/AgentModeId" }, "name": { "$ref": "common.json#/$defs/DisplayName" } },
+      "unevaluatedProperties": false
+    },
+    "AgentSignInMethod": {
+      "type": "object", "required": ["id", "name", "where"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name": { "$ref": "common.json#/$defs/DisplayName" },
+        "where": { "enum": ["here", "terminal"], "description": "here: the agent opens the maker's page on that computer by itself. terminal: it asks in a terminal window" }
       },
       "unevaluatedProperties": false
     },

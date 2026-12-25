@@ -27,8 +27,8 @@ import (
 // for the agents, what root's unit wrote about it goes into device.status, a ready card is looked at now and then, and the
 // agents are told once that it is there. Nothing here can stop a start or hold one up.
 
-// machineFiler is an adapter whose agent reads a file for the whole machine, which never syncs. An agent without one finds
-// the card with nvidia-smi.
+// machineFiler is an adapter whose agent reads a file for the whole machine, which never syncs. An agent without one gets
+// the same text with its first message.
 type machineFiler interface{ MachineFile() string }
 
 // gpuCard is the card of this server.
@@ -362,6 +362,20 @@ func (c *gpuCard) tell() {
 	if err != nil {
 		c.log.Warn("the agents are not told about the graphics card", "error", logsafe.Err(err))
 	}
+}
+
+// told is what stands in that file, for an agent that has none: it gets it with its first message.
+func (c *gpuCard) told() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.notes == "" {
+		return ""
+	}
+	had, err := os.ReadFile(c.notes)
+	if err != nil && !os.IsNotExist(err) {
+		c.log.Warn("an agent is not told about this server", "error", logsafe.Err(err))
+	}
+	return strings.TrimSpace(string(had))
 }
 
 // cardSentence is the sentence of machine.md §7.12.

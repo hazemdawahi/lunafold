@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/handover"
 )
 
 // TranscriptNameRe matches transcript file names (state.md §13.2).
@@ -40,6 +41,7 @@ type transcriptMeta struct {
 	cwdLine       [2]int64 // offset, length of the last line with a cwd
 	customTitle   string
 	aiTitle       string
+	handed        bool // it began with a handover (agent-profiles.md §7)
 	entrypoint    string
 	// mode is the permission mode of the last prompt.
 	mode string
@@ -177,12 +179,19 @@ func (m *transcriptMeta) observe(line []byte, off int64) {
 			m.customTitle = rec.CustomTitle
 		}
 	case "ai-title":
-		if rec.AITitle != "" {
+		if rec.AITitle != "" && !m.handed {
 			m.aiTitle = rec.AITitle
 		}
 	case "user":
 		if needPrompt && !rec.IsSidechain && !rec.IsMeta && !rec.IsCompactSummary {
-			if text := promptText(rec.Message); text != "" && !isInterruptText(text) {
+			text := promptText(rec.Message)
+			if handover.Starts(text) { // another agent had the conversation before: neither its text nor a title made of it counts
+				m.handed, m.aiTitle = true, ""
+				if text = strings.TrimSpace(handover.Behind(allText(rec.Message))); text == handover.GoOn {
+					text = ""
+				}
+			}
+			if text != "" && !isInterruptText(text) {
 				m.firstPrompt = cutRunes(text, titleMaxRunes)
 			}
 		}
@@ -244,6 +253,18 @@ func (m *transcriptMeta) title() string {
 		return m.aiTitle
 	}
 	return m.firstPrompt
+}
+
+// allText is the text of all blocks of a message: a handover is one, with the owner's words in the next.
+func allText(message json.RawMessage) string {
+	m, _ := decodeMessage(message)
+	var b strings.Builder
+	for _, bl := range blocks(m.Content) {
+		if bl.Type == "text" {
+			b.WriteString(bl.Text)
+		}
+	}
+	return b.String()
 }
 
 // transcriptPaths lists <cfg>/projects/*/<uuid>.jsonl.

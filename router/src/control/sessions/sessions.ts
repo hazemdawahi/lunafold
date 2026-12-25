@@ -2,6 +2,7 @@
 import {
   DEFAULT_SESSION_MODE,
   DEFAULTS,
+  ERROR_CODES,
   type CanonicalEvent,
   type CanonicalEventInput,
   type Continuation,
@@ -26,19 +27,22 @@ import { FilesError } from "../../../../contracts/ts/src/files-service.ts";
 import { newId } from "../../lib/ids.ts";
 import { isRecord } from "../../lib/json.ts";
 import { sha256HexSync } from "../../lib/sha256.ts";
+import { agentLack, ownerAnswers, phoneModes, type AgentLack } from "../agents.ts";
 import type { Db } from "../db.ts";
 import type { Devices, StoredDevice } from "../devices.ts";
-import { AGENT_NS, type FilesEngine } from "../files/engine.ts";
+import { agentNs, type FilesEngine } from "../files/engine.ts";
 import type { Projects } from "../files/projects.ts";
 import { inSubtree } from "../files/tree.ts";
 import type { Hub, OutMsg } from "../hub.ts";
 import type { Machine } from "../machine.ts";
 import type { Notify } from "../notify/notify.ts";
 import type { Orders } from "../power/orders.ts";
-import { asksFirst, checksYes, needsYes, noteYesAnswer, yesCovers } from "../owner-yes.ts";
+import { checksYes, needsYes, noteYesAnswer, yesCovers } from "../owner-yes.ts";
+import { FIRST_AGENT } from "../settings.ts";
 import { FolderTrustRecords } from "../trust.ts";
 import { sealsNow, type Values } from "../values.ts";
 import type { Warnings } from "../warnings.ts";
+import { changeDone, changeLacks, changeRests, clockOfChange, currentOf, failChange, handoverFrom, isWord, newOne, newOneRuns, stepChange, waitsForServer } from "./conversation.ts";
 import { Events } from "./events.ts";
 import { detailOf, leaseView, messageOf, newSessionRec, reportMode, SessionStore, stripQueue, summaryOf, waitingOf, type HeldPrompt, type SessionRec } from "./model.ts";
 
@@ -66,15 +70,18 @@ export type Desired =
   | { kind: "paused"; reason: PausedReason; device?: StoredDevice }
   /** `device` gets it once `from` has uploaded what only that one has. */
   | { kind: "wait"; device: StoredDevice; from: StoredDevice };
+/** Why a device cannot have all of a session yet. */
+export type Lacks = Exclude<Desired, { kind: "device" }>;
 type Derived = NonNullable<SessionRec["derived"]>;
 
 const BUSY = new Set(["running", "awaiting_permission"]);
 const ERROR_REASONS = new Set(["resume_failed", "session_not_found", "sync_timeout", "agent_start_failed", "agent_crashed", "install_failed", "create_failed", "internal"]);
 const CLOSED_INPUTS_MAX = 500;
+/** Somebody or something ended the reply, perhaps before the agent said anything. */
+const NO_ANSWER = new Set(["cancelled", "interrupted", "handoff", "lease_lost", "error", "unknown"]);
 
 const paused = (reason: PausedReason, device?: StoredDevice): Desired => ({ kind: "paused", reason, ...(device === undefined ? {} : { device }) });
 const target = (device: StoredDevice): Desired => ({ kind: "device", device });
-const authMissing = (d: StoredDevice, agent: string) => d.agents.some((a) => a.agent === agent && a.kind === "none");
 
 const CONTINUATION_OF: Record<RevokeReason, ContinuationReason> = {
   bring_back: "bring_back",
@@ -92,12 +99,11 @@ const CONTINUATION_OF: Record<RevokeReason, ContinuationReason> = {
 const revokeEnds = ({ revoke: r }: NonNullable<SessionRec["lease"]>): number =>
   r?.when === "now" && r.heardAt !== undefined ? r.heardAt + DEFAULTS.revokeDeadlineMs : Infinity;
 
-/** The session as push knows it: a question that opened again rings no second time (stream.md §10). */
-function asNews(s: SessionRec): SessionRec {
-  const again = s.reopened ?? [];
-  if (again.length === 0) return s;
-  const news = <T extends { requestId: string }>(list: T[]) => list.filter((p) => !again.includes(p.requestId));
-  return { ...s, permissions: news(s.permissions), elicitations: news(s.elicitations) };
+/** Whether an event of the new session of a change is its agent's answer (handoff.md §13 step 5). */
+function answers(e: CanonicalEvent): boolean {
+  if (e.type === "permission.requested" || e.type === "elicitation.requested") return true;
+  if (e.type === "acp.update") return isWord(e.data.update);
+  return e.type === "turn.ended" && e.data.error == null && !NO_ANSWER.has(e.data.stopReason);
 }
 
 export class Sessions {
@@ -114,7 +120,10 @@ export class Sessions {
   /** Live ephemeral batches per session (stream.md §8.1): memory only, lost on hibernation. */
   private ring = new Map<string, { at: number; count: number; msg: OutMsg }[]>();
 
-  constructor(private readonly host: SessionsHost) {
+  /** Sessions of a change that was given up, whose files are to go (`takeGivenUp`). */
+  private givenUp = new Set<string>();
+
+  constructor(readonly host: SessionsHost) {
     this.store = new SessionStore(host.db);
     this.events = new Events(host.db);
     this.trust = new FolderTrustRecords(host.db);
@@ -126,6 +135,7 @@ export class Sessions {
     this.dirty.clear();
     this.removed.clear();
     this.waitsChanged = false;
+    this.givenUp.clear();
   }
 
   // -- lookup ---------------------------------------------------------------------------------
@@ -137,12 +147,13 @@ export class Sessions {
   /** A registered session (not a web `req_…` request); `404 session_not_found` otherwise. */
   require(id: string): SessionRec {
     const s = this.store.get(id);
-    if (s === null || s.request !== null) throw new FilesError("session_not_found", "no such session", { sessionId: id });
+    if (s === null || s.request !== null || s.changeOver === true) throw new FilesError("session_not_found", "no such session", { sessionId: id });
     return s;
   }
 
+  /** But for the new one of a change that has not answered: a person sees the old one until then (handoff.md §13). */
   sessions(): SessionRec[] {
-    return this.store.list().filter((s) => s.request === null);
+    return this.store.list().filter((s) => s.request === null && s.changeOf === undefined && s.changeOver !== true);
   }
 
   touch(s: SessionRec, at: number): void {
@@ -189,6 +200,11 @@ export class Sessions {
     return d !== null && d.revokedAt === null && this.host.hub.online(d.deviceId, d.closedAt, at);
   }
 
+  /** `online`, but a server that stops or is off is gone with its connection: no line that dropped for a moment (D-765). */
+  there(d: StoredDevice, at: number): boolean {
+    return this.online(d, at) && (d.kind === "laptop" || this.host.orders.there(d.deviceId));
+  }
+
   present(d: StoredDevice | null, at: number): boolean {
     return d !== null && d.kind === "laptop" && d.awake && this.online(d, at);
   }
@@ -224,16 +240,20 @@ export class Sessions {
   /**
    * A reply runs under the lease of now, or begins without another word of the router: a prompt that was delivered, a
    * session that is being created with one, a cut reply that its holder has and did not deal with yet (D-603). A server that
-   * stops waits for it (modes.md §8.1). Not for a message that still waits for its project: that one waits for the start.
+   * stops waits for it (modes.md §8.1). Not for a message that still waits for its project: that one waits for the start. The
+   * new agent of a change works until it has answered, also when it was only told to go on (handoff.md §13).
    */
   works(s: SessionRec): boolean {
     if (s.lease === null || s.currentTurn?.waits === true) return false;
     const begins = s.request !== null ? !s.holderReported && s.request.prompt !== null : this.cutReplyWaits(s);
-    return begins || this.busy(s) || s.currentTurn !== null || s.queue.some((q) => q.state === "delivering");
+    return begins || (s.changeOf !== undefined && s.changeOver !== true) || this.busy(s) || s.currentTurn !== null || s.queue.some((q) => q.state === "delivering");
   }
 
   needsRunner(s: SessionRec): boolean {
     if (s.waitsForPerson) return false;
+    if (s.changing || s.continuedBy !== undefined || s.changeOver === true) return false; // the new agent runs it, or is to
+    // Its agent had no message yet, so there is no conversation to go on with: the change makes another one (handoff.md §13).
+    if (s.changeOf !== undefined && s.wordless === true && s.lease === null) return false;
     // The owner picked the laptop: it gets the session also when nothing waits, for its terminal (handoff.md §5).
     if (s.request === null && s.nextGrantReason === "bring_back") return true;
     if (s.trustWait) return false; // granted to no one until the owner trusts its folder (D-344, D-348)
@@ -270,18 +290,47 @@ export class Sessions {
    * however long that takes (D-811). Then the index says whether the conversation is stored, not `stateSync` (D-605): the
    * last holder and the device that registered it may always have it.
    */
-  lacks(s: SessionRec, d: StoredDevice, at: number): Exclude<Desired, { kind: "device" }> | null {
+  lacks(s: SessionRec, d: StoredDevice, at: number): Lacks | null {
     if (s.request !== null) return null;
     const from = this.hasRest(s, d);
-    // A server that stops or is off is gone with its connection: no line that dropped for a moment (D-765).
-    const there = from !== null && this.online(from, at) && (from.kind === "laptop" || this.host.orders.there(from.deviceId));
+    const there = from !== null && this.there(from, at);
     if (s.behind != null && s.behind !== d.deviceId) return there ? { kind: "wait", device: d, from } : { kind: "paused", reason: "state_unavailable" };
     if (d.deviceId === s.lastHolderDeviceId || d.deviceId === s.registeredByDeviceId) return null;
-    const gaveUp = s.uploadRequested === true && at >= (s.uploadAskedAt ?? at) + DEFAULTS.handoffSyncStallMs;
-    const asks = there && !gaveUp;
-    if (asks && s.stateSync === "metadata") return { kind: "wait", device: d, from }; // its copy may be newer than the stored one
-    if (this.transcript(s) !== null) return null;
+    const asks = there && !this.uploadLate(s, at);
+    if (this.isStored(s, asks)) return null;
     return asks ? { kind: "wait", device: d, from } : { kind: "paused", reason: "state_unavailable" };
+  }
+
+  /** The device that was asked for the conversation did not bring it in time, or said that it has none. */
+  private uploadLate(s: SessionRec, at: number): boolean {
+    return s.uploadRequested === true && at >= (s.uploadAskedAt ?? at) + DEFAULTS.handoffSyncStallMs;
+  }
+
+  /** The conversation is stored. While the device that has it can be asked (`asks`), its copy may be a newer one. */
+  private isStored(s: SessionRec, asks: boolean): boolean {
+    return !(asks && s.stateSync === "metadata") && this.transcript(s) !== null;
+  }
+
+  /**
+   * The end of the conversation that the router lacks, for an agent that reads it there (handoff.md §13): the device that has
+   * it, also the session's own one, and whether that one can still send it. Null when all of it is there. Files of the project
+   * do not count.
+   */
+  unread(s: SessionRec, at: number): { from: StoredDevice | null; asks: boolean } | null {
+    if (s.unheard !== true && s.resumeFrom?.transcript != null && this.transcript(s) !== null) return null; // its last holder said so
+    const { devices } = this.host;
+    const end = s.behind != null && s.filesOnly !== true ? devices.get(s.behind) : null;
+    if (end !== null) return { from: end, asks: this.there(end, at) };
+    // What is stored counts when the last holder says nothing in time.
+    const holder = this.silentHolder(s);
+    const from = holder ?? this.stateOwner(s);
+    const asks = from !== null && this.there(from, at) && !this.uploadLate(s, at);
+    return this.isStored(s, asks) && !(holder !== null && asks) ? null : { from, asks };
+  }
+
+  /** The last holder of a session that let go without a word that the conversation is stored: a change of the agent asks it. */
+  private silentHolder(s: SessionRec): StoredDevice | null {
+    return s.unheard === true ? this.host.devices.get(s.lastHolderDeviceId ?? "") : null;
   }
 
   /** Only a pick of the owner, and what a pick started, puts a session somewhere (D-450). */
@@ -298,14 +347,34 @@ export class Sessions {
     if (home === null || !this.present(home, at)) return paused("laptop_away");
     const tui = s.lease?.kind === "tui" && s.lease.holderDeviceId === home.deviceId;
     if (s.attached?.deviceId === home.deviceId && !s.attached.wrapped && !tui) return paused("open_in_stale_terminal");
-    if (authMissing(home, s.agent)) return paused("agent_auth_missing", home);
+    const cannot = this.agentPause(s, home, at);
+    if (cannot !== null) return paused(cannot, home);
     return this.lacks(s, home, at) ?? target(home);
+  }
+
+  /** What `d` lacks for a session of `agent` (agents.md §3.12). `change`: it goes on with another agent's conversation. */
+  lack(d: StoredDevice, agent: string, change = false): AgentLack | null {
+    return agentLack(d, agent, agent === FIRST_AGENT ? undefined : this.host.settings().agents, change);
+  }
+
+  /** `lack` for a start: a server that is off starts first, and gets an agent that it does not have yet once it is on. */
+  lackAtStart(d: StoredDevice, agent: string, at: number, change = false): AgentLack | null {
+    const lack = this.lack(d, agent, change);
+    return lack === "installing" && d.kind === "machine" && !this.there(d, at) ? null : lack;
+  }
+
+  /** Why `d` cannot start the session's agent now; null when it can. */
+  private agentPause(s: SessionRec, d: StoredDevice, at: number): PausedReason | null {
+    const lack = this.lackAtStart(d, s.agent, at, s.changeOf !== undefined);
+    return lack === null ? null : lack === "signed_out" ? "agent_auth_missing" : "agent_not_available";
   }
 
   /** Why `d` cannot take the session if the owner picks it now (modes.md §4.1); null when it can. */
   refuses(s: SessionRec, d: StoredDevice, at: number): PausedReason | null {
     if (d.kind === "laptop") {
       if (!this.present(d, at)) return "laptop_away";
+      const cannot = s.agent === FIRST_AGENT ? null : this.agentPause(s, d, at);
+      if (cannot !== null) return cannot;
       const lacks = this.lacks(s, d, at);
       if (lacks === null) return null;
       if (lacks.kind !== "wait") return "state_unavailable";
@@ -339,9 +408,7 @@ export class Sessions {
     s.uploadRequested = false;
     if (held) this.cancelRevoke(s, at);
     else if (l !== null) {
-      // A reply counts from its prompt's delivery and its `turn.started`, before the holder reports `running`.
-      const replying = this.busy(s) || s.currentTurn !== null || s.queue.some((q) => q.state === "delivering");
-      this.revoke(s, d.kind === "laptop" ? "bring_back" : "owner", replying ? when : "now", at, d.deviceId);
+      this.revoke(s, d.kind === "laptop" ? "bring_back" : "owner", this.replying(s) ? when : "now", at, d.deviceId);
     }
     const keeps = held && s.lease?.revoke === null;
     s.nextGrantReason = d.kind === "laptop" && !keeps ? "bring_back" : null;
@@ -370,12 +437,25 @@ export class Sessions {
     const d = this.place(s);
     const power = d === null || d.deviceId !== s.startWaits ? "runs" : this.host.orders.pick(d.deviceId);
     if (d !== null && (power === "starts" || power === "no")) {
-      const lacks = this.lacks(s, d, at);
+      const lacks = s.changing ? changeLacks(this, s, d, at) : this.lacks(s, d, at);
       if (lacks?.kind === "wait" && s.lease === null) this.requestUpload(s, lacks.from, at);
       if (lacks !== null || s.lease !== null) return;
       if (power === "starts") this.host.orders.start(d.deviceId, null);
     }
     s.startWaits = null;
+    this.touch(s, at);
+  }
+
+  /** A reply counts from its prompt's delivery and its `turn.started`, before the holder reports `running`. */
+  replying(s: SessionRec): boolean {
+    return this.busy(s) || s.currentTurn !== null || s.queue.some((q) => q.state === "delivering");
+  }
+
+  /** The owner stops the reply that runs. */
+  stopReply(s: SessionRec, at: number): void {
+    const l = s.lease!;
+    this.push(l.holderDeviceId, { type: "session.cancel", sessionId: s.sessionId, epoch: l.epoch, reason: "owner" });
+    if (s.currentTurn !== null) s.currentTurn.stopped = true; // also when its holder never hears it (modes.md §5.5)
     this.touch(s, at);
   }
 
@@ -388,26 +468,33 @@ export class Sessions {
     this.evaluate(s, at);
   }
 
-  /** `picked`: whether it could take the session if the owner picked it, which also starts a machine he stopped. */
-  private machineTarget(s: SessionRec, at: number, picked = false): Desired {
+  /**
+   * Why the machine takes no session now; null when it does. `picked`: whether it could take one if the owner picked it,
+   * which also starts a machine he stopped.
+   */
+  machineAway(at: number, picked = false): PausedReason | null {
     const m = this.host.machine;
     const device = this.host.devices.machine();
-    if (!m.configured() || device === null) return paused("machine_not_configured");
+    if (!m.configured() || device === null) return "machine_not_configured";
+    // modes.md §8.1: nothing gets a server that stops, is off or starts, but the owner's pick of it.
     const power = this.host.orders.pick(device.deviceId);
-    if (power === "runs") {
-      const state = m.state(at);
-      if (state === "failed") return paused("machine_start_failed", device);
-      if (state === "offline" || (!picked && m.stoppedByOwner(at))) return paused("machine_offline");
-    } else {
-      // modes.md §8.1: a reply that runs there ends there, and nothing else gets a server that stops, is off or starts.
-      if (!picked && s.lease?.holderDeviceId === device.deviceId && this.works(s)) return target(device);
-      if (!(picked || s.startWaits === device.deviceId) || power === "no") return paused("machine_offline");
-    }
-    const lacks = this.lacks(s, device, at);
+    if (power !== "runs") return picked && power !== "no" ? null : "machine_offline";
+    const state = m.state(at);
+    if (state === "failed") return "machine_start_failed";
+    return state === "offline" || (!picked && m.stoppedByOwner(at)) ? "machine_offline" : null;
+  }
+
+  private machineTarget(s: SessionRec, at: number, picked = false): Desired {
+    const device = this.host.devices.machine();
+    const stops = device !== null && this.host.orders.pick(device.deviceId) !== "runs";
+    const away = this.machineAway(at, picked || (stops && s.startWaits === device.deviceId));
+    // A reply that runs there ends there, also while the server stops.
+    if (away === "machine_offline" && stops && !picked && s.lease?.holderDeviceId === device.deviceId && this.works(s)) return target(device);
+    if (away !== null) return away === "machine_start_failed" ? paused(away, device!) : paused(away);
+    const lacks = this.lacks(s, device!, at);
     if (lacks !== null) return lacks;
-    if (m.budgetExceeded(at)) return paused("budget_exceeded", device);
-    if (authMissing(device, s.agent)) return paused("agent_auth_missing", device);
-    return target(device);
+    const cannot = this.host.machine.budgetExceeded(at) ? "budget_exceeded" : this.agentPause(s, device!, at);
+    return cannot === null ? target(device!) : paused(cannot, device!);
   }
 
   derive(s: SessionRec, at: number): Derived {
@@ -431,6 +518,23 @@ export class Sessions {
       next,
       ...project,
     });
+    if (s.continuedBy !== undefined || s.changing) {
+      // handoff.md §13: another agent has it, or is to have it. The new one asks for the folder under the old one's name.
+      const waits = s.changing && newOne(this, s.changing.to)?.trustWait;
+      // Until its reply ends the old agent works on: the owner can stop it, and answer it.
+      const works = s.changing && s.changing.to === undefined && s.changing.cut !== true && l !== null && s.holderReported;
+      const off = s.changing && s.changing.to === undefined && l === null && s.startWaits == null && waitsForServer(this, s);
+      const now = !s.changing
+        ? out("idle")
+        : waits
+          ? out("paused", "trust_needed")
+          : works && (s.holderState === "running" || s.holderState === "awaiting_permission")
+            ? out(s.holderState)
+            : off
+              ? out("paused", "machine_offline")
+              : out("handoff");
+      return { ...now, canSwitchToLaptop: false, continueOn: null, canSetAgentMode: false };
+    }
     if (s.errorReason !== null) return out("error");
     // A pick moves it and its old place still holds it, perhaps until the reply ends there (modes.md §4.1).
     if (l !== null && (l.revoke?.reason === "bring_back" || l.revoke?.reason === "owner")) return out("handoff");
@@ -453,6 +557,7 @@ export class Sessions {
   waitForTrust(s: SessionRec, d: StoredDevice, items: TrustItem[], at: number): void {
     s.trustWait = { items, device: d.kind, deviceId: d.deviceId, at };
     if (s.request !== null) this.waitsChanged = true;
+    if (s.changeOf !== undefined) clockOfChange(this, s, "trust", at);
     this.touch(s, at);
   }
 
@@ -467,6 +572,10 @@ export class Sessions {
 
   /** What a session or request that waits for its folder shows the owner; undefined for any other. */
   trustCard(s: SessionRec): TrustCard | undefined {
+    if (s.changing) {
+      const next = newOne(this, s.changing.to);
+      return next === null ? undefined : this.trustCard(next);
+    }
     const w = s.trustWait;
     if (!w || !this.waiting(s)) return undefined;
     const card = this.trust.card(s.spaceId, s.cwd, s.agent, w.device, w.items, w.at);
@@ -528,7 +637,7 @@ export class Sessions {
     const agentModeId = s.agentModeId ?? DEFAULT_SESSION_MODE;
     const { agent, spaceId, cwd, homeLaptopId, staysInCloud } = s;
     const prompt: QueuedPrompt = { promptId: newId("prm_", at), content: s.queue.flatMap((q) => q.content), from: first.from, queuedAt: at, state: "queued" };
-    const laptopOk = asksFirst(agentModeId) || s.laptopModeId === agentModeId;
+    const laptopOk = ownerAnswers(this.place(s), agent, agentModeId) || s.laptopModeId === agentModeId;
     const again = newSessionRec(requestId, at, {
       agent,
       spaceId,
@@ -547,6 +656,7 @@ export class Sessions {
     Object.assign(s.request!, { state: "failed", error, updatedAt: at });
     this.waitsChanged = true;
     this.touch(s, at);
+    if (s.changeOf !== undefined) this.evaluate(s, at); // the change that asked for it fails (handoff.md §13)
   }
 
   /**
@@ -556,7 +666,7 @@ export class Sessions {
   private waitingRequests(at: number): SessionRequest[] {
     return this.store
       .list()
-      .filter((s) => (s.request?.state === "pending" ? this.derive(s, at).state === "paused" : s.request?.state === "failed" && this.host.notify.isOpen(`error:${s.sessionId}`)))
+      .filter((s) => s.changeOf === undefined && (s.request?.state === "pending" ? this.derive(s, at).state === "paused" : s.request?.state === "failed" && this.host.notify.isOpen(`error:${s.sessionId}`)))
       .map((s) => this.requestView(s, at));
   }
 
@@ -617,7 +727,7 @@ export class Sessions {
 
   /** The stored conversation as the index has it. */
   transcript(s: SessionRec): ResumeFrom["transcript"] {
-    const t = this.host.files.tree.get(AGENT_NS, `sessions/${s.sessionId}/transcript.jsonl`);
+    const t = this.host.files.tree.get(agentNs(s.agent), `sessions/${s.sessionId}/transcript.jsonl`);
     return t !== null && t.kind === "file" ? { version: t.version, size: t.size, contentId: t.contentId ?? "" } : null;
   }
 
@@ -626,7 +736,7 @@ export class Sessions {
     const files = this.host.files;
     const space = files.nsRow(s.spaceId);
     return {
-      agentSeq: files.nsRow(AGENT_NS)?.head_seq ?? 0,
+      agentSeq: files.nsRow(agentNs(s.agent))?.head_seq ?? 0,
       spaceSeqs: space === null ? {} : { [space.id]: space.head_seq },
       transcript: this.transcript(s),
     };
@@ -699,11 +809,15 @@ export class Sessions {
         // D-143: a reply started in the picked mode, so the transcript carries it from here on.
         if (waits === null && s.agentModeWish?.state === "applied" && s.agentModeWish.epoch === e.epoch) s.agentModeWish = null;
         this.host.notify.replyStarted(s, e);
+        if (s.changeOf !== undefined) clockOfChange(this, s, waits === null ? "runs" : "project", at);
         break;
       }
       case "turn.ended": {
-        this.host.notify.replyEnded(s, e, at);
         const turnId = String(d["turnId"] ?? "");
+        const failed = d["error"] as { code?: unknown } | null | undefined;
+        // An agent that does not even answer goes away again, and the page of the old session says why (handoff.md §13).
+        if (s.changeOver !== true && (s.changeOf === undefined || failed == null)) this.host.notify.replyEnded(s, e, at);
+        else if (failed != null) s.errorReason = typeof failed.code === "string" && Object.hasOwn(ERROR_CODES, failed.code) ? failed.code : "internal";
         const turn = s.currentTurn?.turnId === turnId ? s.currentTurn : null;
         if (turn !== null) s.currentTurn = null;
         const err = d["error"] as { code?: unknown } | null | undefined;
@@ -725,8 +839,11 @@ export class Sessions {
         }
         const noRoom = (err?.code === "insufficient_storage" && (limit === "storageBudgetBytes" || limit === "doStorage")) || details["cause"] === "platform_quota_exceeded";
         const from = this.host.devices.get(e.deviceId);
-        if (noRoom && from !== null && (s.lease === null || s.lease.revoke?.reason === "owner" || s.lease.revoke?.reason === "bring_back")) {
+        if (noRoom && from !== null && (s.changing || s.lease === null || s.lease.revoke?.reason === "owner" || s.lease.revoke?.reason === "bring_back")) {
+          if (s.changing?.to !== undefined) break; // all that the new agent reads was there before it was asked to start
           this.stay(s, from);
+          // The new agent could not read the end of the conversation.
+          if (s.changing) failChange(this, s, err?.code === "insufficient_storage" ? "insufficient_storage" : "platform_quota_exceeded", at);
           break;
         }
         const code = typeof err?.code === "string" && ERROR_REASONS.has(err.code) ? err.code : "internal";
@@ -754,6 +871,7 @@ export class Sessions {
       default:
         break;
     }
+    if (s.changeOf !== undefined && answers(e)) changeDone(this, s, at);
   }
 
   // -- a message and its reply (modes.md §7, D-604): it is in the queue, in the cut reply, or with the reply that runs -----
@@ -836,9 +954,11 @@ export class Sessions {
     const first = held === undefined ? cut?.turnId : held.first;
     if (held === undefined) s.pendingContinuation = null;
     if (s.queue.some((q) => q.promptId === message.promptId)) return;
-    // It ran before this reply: the next holder looks for it before it runs again (handoff.md §11 rule 7).
+    // It ran before this reply: the next holder looks for it before it runs again (handoff.md §11 rule 7). Else it runs as a
+    // new one, also the first message of a session, which its device had from the start (device.ts, register).
     const ran = first != null && first !== turnId && turn?.promptId === message.promptId;
-    s.queue.unshift({ ...messageOf(message), first: first ?? turnId, ...(ran ? { deliveredEpoch: epoch, deliveredAt: at } : {}) });
+    const { deliveredEpoch: _e, deliveredAt: _a, ...again } = messageOf(message);
+    s.queue.unshift({ ...again, first: first ?? turnId, ...(ran ? { deliveredEpoch: epoch, deliveredAt: at } : {}) });
   }
 
   /** The message of the reply that runs, or that was cut under this lease. `turnId`: the reply, when it is known. */
@@ -872,9 +992,11 @@ export class Sessions {
     s.queue.unshift(...messages.map((p) => ({ ...messageOf(p), deliveredEpoch: s.epoch, deliveredAt: at })));
   }
 
-  /** Files that this holder could not send are missing for whoever goes on with the cut reply, whoever's it is. */
-  missingFiles(s: SessionRec, how: Pick<Continuation, "spaceComplete" | "pendingPaths">): void {
+  /** Files that `deviceId`, the holder, could not send are missing for whoever goes on with the cut reply, whoever's it is. */
+  missingFiles(s: SessionRec, how: Pick<Continuation, "spaceComplete" | "pendingPaths">, deviceId: string): void {
     const cut = s.pendingContinuation;
+    // The owner cut it for another agent: nobody goes on with it, but that agent hears of its files.
+    if (cut === null && s.changing?.cut === true && how.pendingPaths !== undefined) s.changing.oldFiles = { paths: how.pendingPaths, on: deviceId };
     if (cut === null || how.spaceComplete !== false) return;
     const paths = new Set([...(cut.pendingPaths ?? []), ...(how.pendingPaths ?? [])]);
     cut.spaceComplete = false;
@@ -940,6 +1062,8 @@ export class Sessions {
     let total = ring.reduce((n, r) => n + r.count, 0);
     while (ring.length > 0 && (total > DEFAULTS.ephemeralBufferMaxEvents || at - ring[0]!.at > DEFAULTS.ephemeralEventTtlMs)) total -= ring.shift()!.count;
     this.ring.set(s.sessionId, ring);
+    // Some agents' words are stored only when the whole message is there: what is seen live is an answer too.
+    if (s.changeOf !== undefined && events.some((e) => isRecord(e) && isWord(e["update"]))) changeDone(this, s, at);
   }
 
   bufferedEphemeral(sid: string, at: number): OutMsg[] {
@@ -961,7 +1085,8 @@ export class Sessions {
     const ask = () => {
       const now = s.agentModeWish?.agentModeId ?? s.agentModeId ?? DEFAULT_SESSION_MODE;
       s.pickedModeId = null;
-      s.agentModeWish = { agentModeId: asksFirst(now) ? now : DEFAULT_SESSION_MODE, at, epoch: null, state: "waiting", laptopOk: true };
+      const mode = ownerAnswers(device, s.agent, now) ? now : (phoneModes(device, s.agent)?.[0] ?? DEFAULT_SESSION_MODE);
+      s.agentModeWish = { agentModeId: mode, at, epoch: null, state: "waiting", laptopOk: true };
     };
     const back = device.kind === "laptop" && prevKind === "machine";
     if (device.kind === "machine" && prevKind === "laptop") s.laptopModeId = s.agentModeId;
@@ -972,7 +1097,7 @@ export class Sessions {
     if (!back) return;
     const w = s.agentModeWish?.laptopOk === true ? s.agentModeWish : null;
     const mode = w === null ? s.agentModeId : w.agentModeId;
-    if (mode !== null && asksFirst(mode)) {
+    if (mode !== null && ownerAnswers(device, s.agent, mode)) {
       // The laptop sets it with this grant, so it needs no `session.set_mode` there; the first reply in it ends the wish.
       if (w === null) s.agentModeWish = { agentModeId: mode, at, epoch: s.epoch, state: "applied", laptopOk: true };
     } else if (mode !== (s.laptopModeId ?? null) && !yesCovers(this.host, s.agent)) ask();
@@ -1045,11 +1170,12 @@ export class Sessions {
       // D-341: always a named mode, also for a request stored before the router filled one in.
       const msg: OutMsg =
         s.request !== null
-          ? { type: "session.create", requestId: s.sessionId, agent: s.agent, spaceId: s.spaceId, cwd: s.cwd, agentModeId: s.request.agentModeId ?? DEFAULT_SESSION_MODE, lease, prompt: s.request.prompt, ...withTrust }
+          ? { type: "session.create", requestId: s.sessionId, agent: s.agent, spaceId: s.spaceId, cwd: s.cwd, agentModeId: s.request.agentModeId ?? DEFAULT_SESSION_MODE, lease, prompt: s.request.prompt, ...withTrust, ...(s.changeOf === undefined ? {} : { handoverFrom: handoverFrom(this, s) }) }
           : { type: "lease.granted", lease, reason, resumeFrom: s.resumeFrom, continuation: s.pendingContinuation, session: summaryOf(s, true), ...withTrust, ...picked };
       if (s.request !== null) {
         s.request.state = "starting";
         s.request.updatedAt = at;
+        if (s.changeOf !== undefined) clockOfChange(this, s, "runs", at);
       }
       s.lease.grantMsgId = this.host.hub.push(device.deviceId, msg);
     }
@@ -1104,6 +1230,7 @@ export class Sessions {
       reason,
       when,
       deadlineMs: when === "now" ? DEFAULTS.revokeDeadlineMs : null,
+      ...(s.changing ? { agent: s.agentChange!.agent } : {}),
     });
     if (when === "now") this.endInputs(s, at);
     this.touch(s, at);
@@ -1225,6 +1352,7 @@ export class Sessions {
     this.requeueDelivering(s, holder);
     this.dropMessages(s, holder, l.epoch, at, false);
     s.resumeFrom = null;
+    s.unheard = true;
     s.lease = null;
     s.holderReported = false;
     s.holderState = null;
@@ -1259,7 +1387,7 @@ export class Sessions {
   }
 
   /** modes.md §4: `session.upload_request {scope: resume}` to the device that has the state or the rest of it, once per need. */
-  private requestUpload(s: SessionRec, from: StoredDevice, at: number): void {
+  requestUpload(s: SessionRec, from: StoredDevice, at: number): void {
     if (s.uploadRequested === true || !this.host.hub.connected(from.deviceId)) return;
     this.host.hub.push(from.deviceId, { type: "session.upload_request", sessionId: s.sessionId, scope: "resume" });
     s.uploadRequested = true;
@@ -1269,7 +1397,8 @@ export class Sessions {
 
   /** The device that was asked is there again: what it still has to hear counts from now, else it is asked again. */
   uploadAgain(s: SessionRec, d: StoredDevice, at: number): void {
-    if (s.uploadRequested !== true || (s.behind ?? s.registeredByDeviceId ?? s.homeLaptopId) !== d.deviceId) return;
+    const holder = s.changing ? this.silentHolder(s)?.deviceId : undefined;
+    if (s.uploadRequested !== true || (s.behind ?? holder ?? s.registeredByDeviceId ?? s.homeLaptopId) !== d.deviceId) return;
     if (this.host.hub.pending(d.deviceId).some((m) => m.type === "session.upload_request" && m["sessionId"] === s.sessionId)) s.uploadAskedAt = at;
     else s.uploadRequested = false;
     this.store.save(s);
@@ -1295,9 +1424,23 @@ export class Sessions {
 
   evaluate(s: SessionRec, at: number): void {
     if (s.startWaits != null) this.startPicked(s, at);
+    if (s.continuedBy !== undefined) return;
+    if (s.changing) return stepChange(this, s, at);
+    const old = this.get(s.changeOf ?? "");
+    if (s.changeOver !== true) this.evaluateOwn(s, at);
+    else if (s.request === null && s.purged !== true && s.lease === null && s.mayStillRun == null) this.givenUp.add(s.sessionId);
+    if (old !== null && s.changeOf !== undefined) this.evaluate(old, at); // what became of the new one is the old one's next step
+  }
+
+  private evaluateOwn(s: SessionRec, at: number): void {
     if (s.request !== null && s.request.state !== "pending" && s.request.state !== "starting") return;
     const l = s.lease;
     if (l !== null && l.status === "granted") return;
+    if (l === null && s.leftover !== undefined) {
+      if (newOneRuns(this, s, at)) return;
+      delete s.leftover;
+      this.store.save(s);
+    }
     if (s.trustWait && l === null) {
       // The wait is about one device's list. When that one was removed, the next lists the folder on its own disk.
       const d = this.desired(s, at);
@@ -1403,7 +1546,7 @@ export class Sessions {
         this.requeueDelivering(s, s.lease?.holderDeviceId ?? null, true);
         this.touch(s, at);
       }
-      if (this.events.retain(s, at)) this.touch(s, at);
+      if (this.events.retain(s, at, currentOf(this, s).lastActivityAt)) this.touch(s, at);
     }
     this.evaluateAll(at);
   }
@@ -1417,7 +1560,7 @@ export class Sessions {
     if (s.errorReason !== null || s.stickyPause !== null) return true;
     const d = this.desired(s, at);
     if (d.kind !== "paused" || d.reason === "budget_exceeded") return false;
-    if (d.reason === "open_in_stale_terminal" || d.reason === "agent_auth_missing") return true;
+    if (d.reason === "open_in_stale_terminal" || d.reason === "agent_auth_missing" || d.reason === "agent_not_available") return true;
     const place = this.place(s);
     const p = d.reason === "state_unavailable" ? this.hasRest(s, place) : place;
     if (d.reason === "state_unavailable" && this.online(p, at)) return true; // it was asked: its registration says more
@@ -1434,6 +1577,11 @@ export class Sessions {
         next = Math.min(next, l.expiresAt, revokeEnds(l));
       }
       if (s.mayStillRun != null) next = Math.min(next, s.mayStillRun.until);
+      if (s.changing) {
+        next = Math.min(next, s.changing.until ?? Infinity);
+        if (!changeRests(this, s)) needsPolling = true;
+      }
+      if (s.changeOver === true && s.request === null && s.purged !== true) needsPolling = true;
       for (const q of s.queue) if (q.state === "delivering" && q.deliveredAt === undefined && q.sentAt !== undefined) next = Math.min(next, q.sentAt + DEFAULTS.promptDeliveryAckTimeoutMs);
       if (l !== null || !(this.needsRunner(s) || s.startWaits != null) || this.waitsQuietly(s, at)) continue;
       const braked = this.brakedUntil(s, this.place(s)?.deviceId);
@@ -1472,7 +1620,8 @@ export class Sessions {
         changedAny = true;
       }
       if (!changed && !this.dirty.has(id)) continue;
-      this.host.notify.session(asNews(s), d, at);
+      if (s.changeOf !== undefined || (s.changeOver === true && s.request === null)) continue; // the old session shows how the change is
+      this.host.notify.session(this.asNews(s), d, at);
       if (s.request !== null) {
         if (changed) this.waitsChanged = true;
         continue;
@@ -1493,6 +1642,35 @@ export class Sessions {
     this.waitsChanged = false;
     this.allDirty = false;
     return changedAny;
+  }
+
+  /**
+   * The session as push knows it: a question that opened again rings no second time (stream.md §10), and a folder that waits
+   * for a change of the agent waits for the new one.
+   */
+  private asNews(s: SessionRec): SessionRec {
+    const again = s.reopened ?? [];
+    const news = <T extends { requestId: string }>(list: T[]) => list.filter((p) => !again.includes(p.requestId));
+    const next = s.changing ? newOne(this, s.changing.to) : null;
+    const asks = next?.trustWait ? { agent: next.agent, trustWait: next.trustWait } : {};
+    return { ...s, permissions: news(s.permissions), elicitations: news(s.elicitations), ...asks };
+  }
+
+  /** The sessions of changes that were given up, whose agents are gone: their files are to go now. */
+  takeGivenUp(): SessionRec[] {
+    const out = [...this.givenUp].flatMap((id) => this.get(id) ?? []);
+    this.givenUp.clear();
+    return out;
+  }
+
+  /** The sessions of `agent` that work now, a change to it with them; each is the one that a person sees. */
+  usersOf(agent: string): string[] {
+    return this.sessions().filter((s) => (s.agent === agent && s.lease !== null && this.replying(s)) || (s.changing != null && s.agentChange?.agent === agent)).map((s) => s.sessionId);
+  }
+
+  /** The owner removed `agent`: what holds a session of it and does nothing lets it go. */
+  endIdle(agent: string, at: number): void {
+    for (const s of this.store.list()) if (s.agent === agent) this.revoke(s, "stop", "now", at);
   }
 
   /** First sessions.changed pages after a subscribe: all non-archived sessions (CR-27), and the requests that wait or failed. */

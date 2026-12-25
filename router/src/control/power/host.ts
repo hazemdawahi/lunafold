@@ -53,7 +53,8 @@ export function powerHost(app: App): PowerHost {
     connected: (id) => talks(app, id),
     online: (id) => talks(app, id) || app.hub.online(id, app.devices.get(id)?.closedAt ?? null, now()),
     bootId: (id) => app.devices.get(id)?.bootId ?? null,
-    busy: (id) => app.sessions.store.list().filter((s) => s.lease?.holderDeviceId === id && app.sessions.works(s)).map((s) => s.sessionId),
+    // The new agent of a change under the name of the session that a person sees until it has answered (handoff.md §13).
+    busy: (id) => app.sessions.store.list().filter((s) => s.lease?.holderDeviceId === id && app.sessions.works(s)).map((s) => s.changeOf ?? s.sessionId),
     computers: () => laptops(app).map((d) => ({ deviceId: d.deviceId, awake: d.awake && talks(app, d.deviceId), powers: d.report?.powers ?? [] })),
     // Never `hub.push`: the orders send again by themselves, and the outbox would bring an old one.
     send: (id, m) => app.devices.get(id)?.capabilities.includes(POWER) === true && app.hub.toDevice(id, { ...m, id: newId("msg_") }),

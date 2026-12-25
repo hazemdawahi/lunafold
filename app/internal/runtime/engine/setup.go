@@ -7,12 +7,12 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
-// takeSetup makes a machine take the stored setup before its agent gets a prompt or starts for a new session, so that
+// takeSetup makes a machine take the stored setup of ag before that agent gets a prompt or starts for a new session, so that
 // a permission taken back on a laptop no longer counts (state.md §14.6, D-908). It holds the caller back for at most
 // promptSetupWaitMs: Apply can sit behind the agent state's lock, which does not listen to ctx. What it could not take
 // in that time, the next pass takes.
-func (e *Engine) takeSetup(ctx context.Context) {
-	if e.d.Role != contract.DeviceMachine || e.d.Agent == nil {
+func (e *Engine) takeSetup(ctx context.Context, ag Agent) {
+	if e.d.Role != contract.DeviceMachine || ag.State == nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -21,7 +21,7 @@ func (e *Engine) takeSetup(ctx context.Context) {
 	defer timer.Stop()
 	done := make(chan error, 1)
 	go func() {
-		_, err := e.d.Agent.Apply(ctx)
+		_, err := ag.State.Apply(ctx)
 		done <- err
 	}()
 	select {

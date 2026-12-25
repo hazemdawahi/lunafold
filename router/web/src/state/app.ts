@@ -6,6 +6,7 @@ import { browserEnv, viewerUrl, ViewerClient, type ConnState } from "../api/view
 import { baseName } from "../files/paths.ts";
 import { backoffDelay } from "../lib/backoff.ts";
 import { serverClock } from "../lib/clock.ts";
+import { noteOwnAgents } from "./agents.ts";
 import type { HubProjects } from "./projects.ts";
 import { installPush, look, screenNow } from "./push.ts";
 import type { Remembered } from "./remember.ts";
@@ -204,6 +205,7 @@ export function showLastLook(last: Remembered): void {
   copied = new WeakSet(Object.values(last.sessions));
   answered = { ...NOTHING_YET };
   heardAt = last.savedAt;
+  noteOwnAgents(last.status.devices, last.status.settings?.agents);
   app.set({ status: last.status, sessions: last.sessions, sessionsLoaded: true, projects: last.projects, lastNeeds: last.needs, heardAt, stale: true });
 }
 
@@ -223,6 +225,7 @@ let statusAt = 0;
 function statusCame(status: DeploymentStatus): void {
   statusAt = Date.now();
   serverClock.sync(status.serverTime);
+  noteOwnAgents(status.devices, status.settings?.agents);
   app.set((s) => {
     // The copy is of another deployment at the same address: nothing of it holds.
     const other = s.stale && s.status !== null && s.status.deploymentId !== status.deploymentId;

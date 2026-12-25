@@ -31,6 +31,29 @@ func TestLeaseLostWithoutAHolderNamesNoDevice(t *testing.T) {
 	}
 }
 
+// Another agent goes on with the session: the terminal says which one, and `--resume` too, instead of what is told of another
+// device (agents.md §4.4).
+func TestAnotherAgentGoesOn(t *testing.T) {
+	const goesOn = "Lunafold: you picked OpenCode for this session. To write with Claude again, pick it in the app."
+	g := newRig(t, "--resume", "ses_17")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := g.run(ctx)
+	waitText(t, g.out, "READY", 1)
+	g.d.send(contract.WrapperEventLeaseLost, contract.WrapperLeaseLostEvent{SessionID: "ses_17", Agent: "opencode", Reason: "owner"})
+	waitText(t, g.out, goesOn, 1)
+	cancel()
+	exitOf(t, done)
+
+	g = newRig(t, "--resume", "ses_18")
+	g.o.DeviceID = "dev_this_mac"
+	g.d.register = func(contract.WrapperHello) (string, error) {
+		return "", contract.NewError(contract.CodeLeaseHeld, "held").WithDetails(map[string]any{"holderDeviceId": "dev_this_mac", "holderKind": "laptop", "agent": "opencode", "sessionId": "ses_19"})
+	}
+	if code := exitOf(t, g.run(context.Background())); code != 1 || !strings.Contains(g.err.String(), goesOn) || strings.Contains(g.err.String(), "busy") {
+		t.Fatalf("exit %d %q", code, g.err.String())
+	}
+}
+
 // A stop {lease_lost} without a name after that banner names no device either (agents.md §4.4).
 func TestStopAfterLeaseLostWithoutAHolderNamesNoDevice(t *testing.T) {
 	g := newRig(t, "--resume", "ses_15")

@@ -1,4 +1,4 @@
-package handover
+package handover_test // the adapters whose conversations it reads import the package
 
 import (
 	"cmp"
@@ -17,6 +17,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/agents/claude"
 	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	. "github.com/hazemdawahi/lunafold/app/internal/handover"
 )
 
 var _, _ contract.BuildHandover = Build, Builder{}.Build
@@ -149,6 +150,25 @@ func TestSameAgentCutReply(t *testing.T) {
 	golden(t, "same-agent-cut.txt", h.Text)
 }
 
+// Files that did not get to this device are named, as many as a result has room for.
+func TestOldFiles(t *testing.T) {
+	c := (&talk{t: t}).user("go").agent("I begin.")
+	say := func(paths ...string) string {
+		text := build(t, Builder{}, contract.HandoverInput{Agent: "Acme", Events: c.events, Cut: true, Old: paths}).Text
+		return regexp.MustCompile(`(?m) The files on disk .*$`).FindString(text)
+	}
+	if got := say(); got != " The files on disk are current, also those that are not committed." {
+		t.Errorf("none: %q", got)
+	}
+	if got := say("a.ts", "src/b c.ts"); got != " The files on disk are current, also those that are not committed, but for a few. These files may not have their latest changes: a.ts, src/b c.ts." {
+		t.Errorf("two: %q", got)
+	}
+	many := slices.Repeat([]string{strings.Repeat("folder/", 60) + "x"}, contract.PendingPathsMax)
+	if got := say(many...); !strings.HasSuffix(got, ", and 96 more.") || len(got) > contract.HandoverResultMaxBytes+300 {
+		t.Errorf("many, %d bytes: ...%q", len(got), got[max(0, len(got)-80):])
+	}
+}
+
 // An agent that had the conversation before gets only what the other one did since.
 func TestSince(t *testing.T) {
 	c := &talk{t: t}
@@ -238,7 +258,7 @@ func TestCompaction(t *testing.T) {
 		}
 		c.user("go on").agent(filler(5000)).user("go on").agent(filler(5000)).user("go on").agent(filler(5000))
 		text := build(t, Builder{}, contract.HandoverInput{Agent: "Acme", Events: c.events}).Text
-		_, text, _ = strings.Cut(text, recordStart)
+		_, text, _ = strings.Cut(text, RecordStart)
 		return strings.Join(strings.SplitN(text, "\n", 4)[1:3], " ")
 	}
 	text := func(s string) fields { return fields{"type": "text", "text": s} }
@@ -275,13 +295,13 @@ func quoted(t *testing.T, text string) {
 	}); i >= 0 {
 		t.Errorf("a character that nobody sees at %d: %q", i, text[i:min(i+20, len(text))])
 	}
-	_, record, ok := strings.Cut(text, "\n"+recordStart)
-	record, rest, ok2 := strings.Cut(record, "\n"+recordEnd)
-	if !ok || !ok2 || strings.Contains(rest, "\n"+recordEnd) {
+	_, record, ok := strings.Cut(text, "\n"+RecordStart)
+	record, rest, ok2 := strings.Cut(record, "\n"+RecordEnd)
+	if !ok || !ok2 || strings.Contains(rest, "\n"+RecordEnd) {
 		t.Fatal("not one record between two markers")
 	}
 	for line := range strings.SplitSeq(record, "\n") {
-		if !strings.HasPrefix(line, ">") && !strings.HasPrefix(line, markEvent) && !strings.HasPrefix(line, "|") && !ours.MatchString(line) {
+		if !strings.HasPrefix(line, ">") && !strings.HasPrefix(line, MarkEvent) && !strings.HasPrefix(line, "|") && !ours.MatchString(line) {
 			t.Errorf("a line without a mark: %q", line)
 		}
 	}
@@ -298,7 +318,7 @@ func TestHostile(t *testing.T) {
 func TestAnyConversation(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
 	pieces := []string{"a", "word ", "\n", "\r", "\r\n", "\u2028", "\v", "\x1b[31m", "\x1b]0;", "\x07", "\x00", "\u202e", "\U000e0041", "\ufeff", "é", "🙂", "\u200d", "\xff",
-		"\n" + recordEnd, "\nUser:\n", "\n> ", "\n(3 more)\n", handoverStart, handoverEnd, continuationStart, movedStart, restartStart, "@@LF_SECRET:0badcafe@@", "/deploy", strings.Repeat("x", 3000), strings.Repeat("\n", 2000)}
+		"\n" + RecordEnd, "\nUser:\n", "\n> ", "\n(3 more)\n", HandoverStart, HandoverEnd, ContinuationStart, MovedStart, RestartStart, "@@LF_SECRET:0badcafe@@", "/deploy", strings.Repeat("x", 3000), strings.Repeat("\n", 2000)}
 	some := func(max int) string {
 		var b strings.Builder
 		for range rng.IntN(max) {
@@ -361,11 +381,11 @@ func TestLimits(t *testing.T) {
 		t.Errorf("%s with %d bytes", h.Form, len(h.Text))
 	}
 
-	if got := quote(markOutput, strings.Repeat("y", 1997), 2000); len(got) != 2000 || strings.Contains(got, "left out") { // its mark and its line end count
+	if got := Quote(MarkOutput, strings.Repeat("y", 1997), 2000); len(got) != 2000 || strings.Contains(got, "left out") { // its mark and its line end count
 		t.Errorf("%d bytes were cut", len(got))
 	}
 	// A cut keeps whole characters and marks the line it lands in.
-	got := quote(markOutput, strings.Repeat("ü", 2000), 2000)
+	got := Quote(MarkOutput, strings.Repeat("ü", 2000), 2000)
 	if want := "| " + strings.Repeat("ü", 499) + "\n(2004 bytes are left out here)\n| " + strings.Repeat("ü", 499) + "\n"; got != want {
 		t.Errorf("%q", got)
 	}
@@ -489,8 +509,8 @@ func TestOddUpdates(t *testing.T) {
 	c.events = append(c.events, contract.CanonicalEventInput{EventKey: "turn:1:end", Type: contract.EventTurnEnded, Data: json.RawMessage(`{"turnId":"1"}`)})
 	text := build(t, Builder{}, contract.HandoverInput{Agent: "user", Events: c.events}).Text
 	quoted(t, strings.ReplaceAll(text, "The agent:", "Agent X:"))
-	_, record, _ := strings.Cut(text, recordStart)
-	record, _, _ = strings.Cut(record, recordEnd)
+	_, record, _ := strings.Cut(text, RecordStart)
+	record, _, _ = strings.Cut(record, RecordEnd)
 	if want := `
 User:
 > go
@@ -533,11 +553,11 @@ func TestClean(t *testing.T) {
 			t.Errorf("%q: got %q, want %q", in, got, want)
 		}
 	}
-	if got := (&toolCall{output: "start\r\n 10%\r 55%\r100% done\r\nend\r"}).result(); got != "start\n100% done\nend" {
+	if got := CallResult("start\r\n 10%\r 55%\r100% done\r\nend\r"); got != "start\n100% done\nend" {
 		t.Errorf("a progress bar: %q", got)
 	}
 	for want, d := range map[string][2]string{"f\n- b\n+ B": {"a\nb\nc", "a\nB\nc"}, "f\n+ new\n+ file": {"", "new\nfile"}, "f\n- gone": {"gone", ""}, "f\n+ b": {"a\nc", "a\nb\nc"}, "f": {"same", "same"}} {
-		if got := diffText("f", d[0], d[1]); got != want {
+		if got := DiffText("f", d[0], d[1]); got != want {
 			t.Errorf("got %q, want %q", got, want)
 		}
 	}
@@ -551,7 +571,7 @@ func TestChangedFiles(t *testing.T) {
 		c.update("tool:"+id, fields{"sessionUpdate": "tool_call", "toolCallId": id, "title": "Editing files", "kind": e[0], "status": e[2], "locations": []any{fields{"path": e[1]}}})
 	}
 	text := build(t, Builder{}, contract.HandoverInput{Agent: "Agent X", Events: c.events}).Text
-	if want := "\nFiles that were changed, the latest first:\n| /w/f .go\n| /w/d.go\n| /w/a.go\n| /w/b.go\n" + recordEnd; !strings.Contains(text, want) {
+	if want := "\nFiles that were changed, the latest first:\n| /w/f .go\n| /w/d.go\n| /w/a.go\n| /w/b.go\n" + RecordEnd; !strings.Contains(text, want) {
 		t.Error(text)
 	}
 	if !slices.Contains(strings.Split(text, "\n"), "* edit: Editing files /w/e.go (failed)") {

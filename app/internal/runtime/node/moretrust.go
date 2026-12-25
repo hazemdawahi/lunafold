@@ -47,6 +47,9 @@ func (a trustAdapter) AgentTrusts(ctx context.Context, rootAbs, cwdAbs, picked s
 	return err == nil && ft.AgentTrusted
 }
 
+// Unwrap is the agent's own adapter: the engine asks it for its modes and its name.
+func (a trustAdapter) Unwrap() contract.AgentAdapter { return a.AgentAdapter }
+
 // Terminals are those of the agent's adapter, which the engine asks for beside contract.AgentAdapter; none without it.
 func (a trustAdapter) Terminals(spaces []contract.LocalSpace) []int64 {
 	if l, ok := a.AgentAdapter.(interface {

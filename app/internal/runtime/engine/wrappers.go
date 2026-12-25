@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"sync"
 	"time"
@@ -390,20 +391,23 @@ func (w *Wrappers) interrupt(sid string) int {
 	return w.push(sid, WrapperEvent{Name: contract.WrapperEventInterrupt, Data: contract.WrapperInterruptEvent{SessionID: sid}})
 }
 
-// onLeaseLost shows the lease_lost banner in wrapped TUIs of sid (D-454): it names the other device
-// that has the session now (HolderOf). When none has, the session goes on here by itself, so the
-// terminal is told only when a reply was cut.
+// onLeaseLost shows the lease_lost banner in wrapped TUIs of sid (D-454): it names the agent that has the
+// session now, or the other device that has it (HolderOf). When none has, the session goes on here by
+// itself, so the terminal is told only when a reply was cut.
 func (w *Wrappers) onLeaseLost(sid, reason string, cut bool) {
 	if !w.attached(sid) {
 		return
 	}
 	ev := contract.WrapperLeaseLostEvent{SessionID: sid, Reason: reason}
-	if f := w.e.d.HolderOf; f != nil {
+	if e, ok := errors.AsType[*contract.Error](w.e.hasOther(sid)); ok {
+		ev.Agent, _ = e.Details["agent"].(string)
+	}
+	if f := w.e.d.HolderOf; f != nil && ev.Agent == "" {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(w.e.runCtx()), 5*time.Second)
 		ev.Holder, ev.HolderName = f(ctx, sid)
 		cancel()
 	}
-	if ev.Holder != "" || cut {
+	if ev.Holder != "" || ev.Agent != "" || cut {
 		w.push(sid, WrapperEvent{Name: contract.WrapperEventLeaseLost, Data: ev})
 	}
 }
@@ -448,7 +452,7 @@ func (w *Wrappers) stale(sid string, holder *string) {
 
 // restart starts `claude -r <id> ["<prompt>"]` in every wrapper attached to sid.
 func (w *Wrappers) restart(sid string, prompt *string) {
-	argv := w.e.d.Adapter.TUIResumeArgv(sid, "")
+	argv := w.e.agentOf(sid).Adapter.TUIResumeArgv(sid, "")
 	args := []string{}
 	if len(argv) > 1 {
 		args = append(args, argv[1:]...)

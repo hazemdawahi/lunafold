@@ -2,6 +2,7 @@ package contract
 
 import (
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"unicode"
@@ -43,6 +44,35 @@ func TestPathRulesIn(t *testing.T) {
 		if got := IsProtectedIn(c.path, true); got != c.proFolded {
 			t.Errorf("%s: IsProtectedIn(case-insensitive) = %v", c.path, got)
 		}
+	}
+}
+
+// The rules know the files of every agent with a profile, also of one that is not shown yet: a workspace can come from a
+// computer where the person runs that agent himself.
+func TestPathRulesOfAgents(t *testing.T) {
+	for _, p := range AgentProfiles() {
+		for _, pat := range p.ProjectFiles.Protect {
+			if !slices.Contains(ProtectedPatterns, pat) {
+				t.Errorf("%s: %s is not protected", p.Kind, pat)
+			}
+		}
+		for _, file := range p.Home.CredentialFiles {
+			file = "old home/" + strings.ReplaceAll(strings.TrimPrefix(file, "~/"), "*", "-wal")
+			if !IsNeverSynced(file) || !IsNeverSyncedIn(strings.ToUpper(file), true) {
+				t.Errorf("%s: %s would sync", p.Kind, file)
+			}
+		}
+	}
+	for p, want := range map[string][2]bool{ // itself, folded
+		"CLAUDE.md": {true, true}, "a/CLAUDE.local.md": {true, true}, ".mcp.json": {true, true}, "AGENTS.md": {true, true}, "app/GEMINI.md": {true, true}, "agents.md": {false, true}, ".claude": {true, true}, "a/.claude/b/c": {true, true},
+		"a/.codex/hooks.json": {true, true}, ".codex": {false, false}, ".codex/sessions/x": {false, false}, "opencode.json": {false, false},
+	} {
+		if got := [2]bool{IsForceIncluded(p, false), IsForceIncluded(strings.ToLower(p), true)}; got != want {
+			t.Errorf("IsForceIncluded(%q) = %v, want %v", p, got, want)
+		}
+	}
+	if !HoldsForceIncluded("a/.codex") || HoldsForceIncluded(".claude") || HoldsForceIncluded("") || HoldsForceIncluded("a/.codex/x") {
+		t.Error("only .codex has files that sync while the rest of it does not")
 	}
 }
 

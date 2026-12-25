@@ -76,7 +76,8 @@ export interface SetupState {
    * `onlineAt`: when the router last showed the machine online after its install or update (D-339); absent until then.
    * `signIn`: Claude's own sign-in on a server over SSH (D-355). `wanted` once the owner chose his Claude plan, and again
    * after each install or update, until setup has seen the server signed in, or on an API key that he set later; absent
-   * for a server that setup gave a credential. `deviceId`: its id in the hub, which `npx lunafold add` writes down.
+   * for a server that setup gave a credential. `deviceId`: its id in the hub, by which this computer opens the sign-ins
+   * for it (files-api.md §12.1); absent until setup saw it online.
    */
   own?: { mode: "ssh" | "oneliner"; host?: string; deviceId?: string; image?: string; onlineAt?: number; signIn?: "wanted" | "confirmed" };
   /** The credential setup gave the machine; Claude's own sign-in takes it out of the server's settings (machine.md §6). */

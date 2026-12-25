@@ -1,0 +1,6 @@
+{
+  "idempotencyKey": "change-0190f5b2c2d3",
+  "agent": "goose",
+  "when": "now",
+  "prompt": [{ "type": "text", "text": "Go on with the tests" }]
+}

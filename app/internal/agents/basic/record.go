@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/handover"
 	"github.com/hazemdawahi/lunafold/app/internal/ownfile"
 )
 
@@ -85,6 +86,12 @@ func (a *Adapter) Tail(r io.ReaderAt, size int64, cp contract.TailCheckpoint) (c
 	return a.read(r, size, cp, false)
 }
 
+// ReadRecord is the Tail of an agent of kind that need not be on this device: Lunafold writes the records of all of them the
+// same way.
+func ReadRecord(kind string) func(r io.ReaderAt, size int64, cp contract.TailCheckpoint) (contract.TailResult, error) {
+	return (&Adapter{o: Options{Profile: contract.AgentProfile{Kind: kind, Name: contract.AgentName(kind)}}}).Tail
+}
+
 // read is Tail; with elsewhere it leaves out the lines before the next start in the record. An agent session writes such
 // a line first, so what follows cp up to there was written by the one that cp is of.
 func (a *Adapter) read(r io.ReaderAt, size int64, cp contract.TailCheckpoint, elsewhere bool) (contract.TailResult, error) {
@@ -131,6 +138,13 @@ func (a *Adapter) events(l *contract.AgentRecordLine, line []byte, at *place) (o
 	switch l.Type {
 	case contract.RecordPrompt:
 		for i, block := range l.Content {
+			if text := textOf(l.Content[i : i+1]); i == 0 && handover.Starts(text) { // another agent had the conversation before
+				add(contract.SysEventKey(l.ID), map[string]any{"sessionUpdate": "notice", "severity": "info", "title": handover.Notice})
+				if text = handover.Behind(text); text == "" {
+					continue
+				}
+				block = textBlock(text)
+			}
 			add(contract.MsgEventKey(l.ID, i), map[string]any{"sessionUpdate": "user_message_chunk", "messageId": l.ID, "content": block})
 		}
 	case contract.RecordHandover:
@@ -145,7 +159,7 @@ func (a *Adapter) events(l *contract.AgentRecordLine, line []byte, at *place) (o
 		if l.Bytes != nil {
 			size = *l.Bytes
 		}
-		add(contract.SysEventKey(l.ID), map[string]any{"sessionUpdate": "notice", "severity": "info", "title": "Conversation handed over as text",
+		add(contract.SysEventKey(l.ID), map[string]any{"sessionUpdate": "notice", "severity": "info", "title": handover.Notice,
 			"description": fmt.Sprintf("%s with %s went to %s, %d KB.", what, from, a.o.Profile.Name, (size+1023)/1024)})
 	case contract.RecordUpdate:
 		switch updateKind(l.Update) {
@@ -202,7 +216,13 @@ func (f *facts) add(l *contract.AgentRecordLine) {
 	case contract.RecordPrompt:
 		f.prompt, f.mode, f.stop = l.ID, l.Mode, ""
 		if f.first == "" && l.From != fromLunafold {
-			f.first = cutRunes(textOf(l.Content), 80)
+			said := textOf(l.Content)
+			if handover.Starts(said) {
+				if said = strings.TrimSpace(handover.Behind(said)); said == handover.GoOn {
+					said = ""
+				}
+			}
+			f.first = cutRunes(said, 80)
 		}
 	case contract.RecordEnd:
 		if l.ID == f.prompt {
@@ -331,6 +351,13 @@ func (a *Adapter) TurnState(_ context.Context, sid string) (contract.TurnState, 
 	return contract.TurnIdle, nil
 }
 
+// Interrupted reports whether the last reply was stopped before its end. The record has the same end for the owner's Stop and
+// for a cut (a lost lease): only the router knows which of them it was.
+func (a *Adapter) Interrupted(_ context.Context, sid string) bool {
+	f, err := a.scan(sid)
+	return err == nil && f.stop == stopCancelled
+}
+
 // Title is the agent's title for the session, else the owner's first words.
 func (a *Adapter) Title(_ context.Context, sid string) (string, error) {
 	f, err := a.scan(sid)
@@ -382,6 +409,8 @@ type agentSession struct {
 	Known contract.TailCheckpoint `json:"known"`
 	// Moved says that it began with a handover, so the title the agent makes of its first prompt is not the session's.
 	Moved bool `json:"moved,omitempty"`
+	// Note is the digest of the server's note that it got last.
+	Note string `json:"note,omitempty"`
 }
 
 func (a *Adapter) sessionsPath() string { return filepath.Join(a.o.StateDir, "sessions.json") }

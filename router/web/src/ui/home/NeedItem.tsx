@@ -8,11 +8,11 @@ import { unlockName } from "../../auth/unlock.ts";
 import { baseName } from "../../files/paths.ts";
 import { DOT, relativeTime } from "../../lib/format.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
-import { agentName } from "../../state/agents.ts";
+import { agentName, agentNext } from "../../state/agents.ts";
 import { askedOf } from "../../state/asked.ts";
-import { answerPermission, answerQuestion, useApproveStepUp } from "../../state/answers.ts";
+import { answerPermission, answerQuestion, takeRequest, useApproveStepUp } from "../../state/answers.ts";
 import { app, openNewSession, toast } from "../../state/app.ts";
-import { takeRequest, useWordsComing } from "../../state/details.ts";
+import { useWordsComing } from "../../state/details.ts";
 import { HELD_LINE, heldWords } from "../../state/heldWords.ts";
 import { systemWords } from "../../state/joining.ts";
 import { machineOf, type Machine } from "../../state/machines.ts";
@@ -27,7 +27,7 @@ import { draftAgain, lastDraft } from "../../state/startDraft.ts";
 import { trustTitle } from "../../state/trustCard.ts";
 import { useStore } from "../../state/store.ts";
 import { warningWords } from "../../state/warningWords.ts";
-import { startWaitsWords } from "../../state/words.ts";
+import { startWaitsWords } from "../../state/startWords.ts";
 import { useSettled, useSpaces } from "../hooks.ts";
 import { AddAnswers, AddMore, AddTitle } from "../machines/AddWords.tsx";
 import { CONNECT_HREF, offersLine } from "../machines/connects.ts";
@@ -35,7 +35,8 @@ import { JoinAnswer } from "../machines/JoinCard.tsx";
 import { href, navigate } from "../router.ts";
 import { TrustAsk } from "../sessions/ValuesLine.tsx";
 import { AnswerChoice, AnswerChoices } from "../shared/AnswerChoices.tsx";
-import { AnswerButton, AnswerLink, answerLook, Answers, AskWords } from "../shared/Ask.tsx";
+import { AnswerLink, answerLook } from "../shared/Ask.tsx";
+import { AnswerButton, Answers, AskWords } from "../shared/Answers.tsx";
 import { Sentence } from "../shared/Lines.tsx";
 import { takeOffer } from "../shared/PickLists.tsx";
 import { RequestWords, useRequest } from "../shared/RequestWords.tsx";
@@ -276,7 +277,7 @@ function Question({ id, need }: { id: string; need: Of<"question"> }) {
 function Trust({ id, need, machines, coming }: { id: string; need: Of<"trust">; machines: readonly Machine[]; coming: boolean }) {
   const spaces = useSpaces();
   const { trust, session: s, request } = need;
-  const agent = s?.agent ?? request?.agent;
+  const agent = s ? agentNext(s) : request?.agent;
   const waits = " waits for you";
   const card = (asked: { words: ReactNode; answers: ReactNode } | null) => (
     <Card
@@ -399,7 +400,7 @@ function NotStarted({ id, need }: { id: string; need: Of<"not_started"> }) {
           <NewSessionIn r={r} /> did not start.
         </>
       }
-      more={r.error ? <RemoteText className={cn(TEXT, "mt-1.5 block")} text={describeError(r.error)} /> : null}
+      more={r.error ? <RemoteText className={cn(TEXT, "mt-1.5 block")} text={describeError(r.error, r.agent && agentName(r.agent))} /> : null}
     >
       <AnswerButton
         look="main"
@@ -418,7 +419,7 @@ function NotStarted({ id, need }: { id: string; need: Of<"not_started"> }) {
 /** Why a new session has not started yet, and what the owner can do about it. It starts by itself once that is done, or its machine is there. */
 function StartWaits({ id, need }: { id: string; need: Of<"start_waits"> }) {
   const { request: r, on } = need;
-  const { line, help } = startWaitsWords(r.pausedReason!, on);
+  const { line, help } = startWaitsWords(r.pausedReason!, on, r.agent);
   const answered = useAnswered();
   return (
     <Card
@@ -741,12 +742,12 @@ function useFace(need: Need, machines: readonly Machine[], now: number): Face {
     case "trust":
       return {
         slot: "need-card",
-        line: need.trust ? <RemoteText text={trustTitle(need.trust, spaces, s?.agent, machines)} /> : "A folder needs your yes",
+        line: need.trust ? <RemoteText text={trustTitle(need.trust, spaces, s ? agentNext(s) : need.request?.agent, machines)} /> : "A folder needs your yes",
         about: about ?? "A new session",
         card: (id) => <Trust id={id} need={need} machines={machines} coming={coming} />,
       };
     case "start_waits":
-      return { slot: "need-card", line: <Sentence text={startWaitsWords(need.request.pausedReason!, need.on).line.replace(/\.$/, "")} />, about: <NewSessionIn r={need.request} />, card: (id) => <StartWaits id={id} need={need} /> };
+      return { slot: "need-card", line: <Sentence text={startWaitsWords(need.request.pausedReason!, need.on, need.request.agent).line.replace(/\.$/, "")} />, about: <NewSessionIn r={need.request} />, card: (id) => <StartWaits id={id} need={need} /> };
     case "not_started":
       return {
         slot: "need-card",
@@ -755,7 +756,7 @@ function useFace(need: Need, machines: readonly Machine[], now: number): Face {
             <NewSessionIn r={need.request} /> did not start
           </>
         ),
-        about: need.request.error ? <RemoteText text={describeError(need.request.error)} /> : undefined,
+        about: need.request.error ? <RemoteText text={describeError(need.request.error, need.request.agent && agentName(need.request.agent))} /> : undefined,
         card: (id) => <NotStarted id={id} need={need} />,
       };
     case "server_asks":
@@ -763,7 +764,7 @@ function useFace(need: Need, machines: readonly Machine[], now: number): Face {
       return { slot: "need-card", line: need.kind === "server_asks" ? "A new server asks to come in" : "Adding a server stopped", about: <RemoteText text={need.add.name} />, card: (id) => <NewServer id={id} need={need} machines={machines} /> };
     case "held_delete": {
       const space = spaces.find((x) => x.spaceId === need.guard.namespace);
-      const folder = space ? <RemoteText text={space.name} /> : "Claude's files";
+      const folder = space ? <RemoteText text={space.name} /> : `${agentName(/^agt_(.+)/.exec(need.guard.namespace)?.[1])}'s files`;
       return { slot: "guard-card", line: <Named text={heldWords(need.guard)} name={need.guard.principal.name} />, about: folder, card: (id) => <Held id={id} need={need} folder={folder} now={now} /> };
     }
     case "two_versions": {

@@ -1,8 +1,8 @@
 # Try the early version
 
 Run Lunafold today from source, on your Mac and Linux computers and, if you want, one server. The other pages describe it
-as it launches. Not here yet: Windows computers, more servers, other agents, and jobs that outlast Claude. Also ports,
-Stop and Start, own copies for parallel sessions, and projects that get ready by themselves.
+as it launches. Not here yet: Windows computers, more servers, Codex, other agents on a server, and jobs that outlast
+the agent. Also ports, Stop and Start, own copies for parallel sessions, and projects that get ready by themselves.
 
 - **Your computer:** macOS 13 or later, or Linux, with Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later.
 - **Cloudflare:** a free account, without a card.

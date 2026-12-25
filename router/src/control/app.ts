@@ -34,12 +34,13 @@ import { retryAfterOf, toFilesError } from "../lib/http.ts";
 import { canonicalJson } from "../lib/json.ts";
 import { blobKey, blobStore, type BlobStore } from "../lib/store.ts";
 import { Adds } from "./adds.ts";
+import { agentRoutes } from "./agents.ts";
 import { Auth } from "./auth.ts";
 import { Db, RowQuota } from "./db.ts";
 import { Devices, type StoredDevice } from "./devices.ts";
 import { filesCall, type FilesCall } from "./files-rpc.ts";
 import { evaluateCommit, type CommitEnv, type Committed } from "./files/commit.ts";
-import { FilesEngine } from "./files/engine.ts";
+import { agentNs, FilesEngine } from "./files/engine.ts";
 import { Guards } from "./files/guards.ts";
 import type { HistoryOp, LogItem } from "./files/log.ts";
 import { Projects } from "./files/projects.ts";
@@ -63,6 +64,7 @@ import { filesRoutes } from "./routes-files.ts";
 import { joinRoutes } from "./routes-joins.ts";
 import { miscRoutes, removeDevice } from "./routes-misc.ts";
 import { sessionRoutes } from "./routes-sessions.ts";
+import type { SessionRec } from "./sessions/model.ts";
 import { Sessions, type SessionsHost } from "./sessions/sessions.ts";
 import { SettingsStore } from "./settings.ts";
 import { startKeyRoutes } from "./startkey/routes.ts";
@@ -174,7 +176,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       gone: (server, at) => removeDevice(this, server, at),
     });
     this.routes = [
-      ...miscRoutes(), ...authRoutes(), ...filesRoutes(), ...sessionRoutes(), ...pushRoutes(), ...startKeyRoutes(), ...valuesRoutes(),
+      ...miscRoutes(), ...authRoutes(), ...filesRoutes(), ...sessionRoutes(), ...agentRoutes(), ...pushRoutes(), ...startKeyRoutes(), ...valuesRoutes(),
       ...joinRoutes(), ...powerRoutes(this.orders, machineStatusOf),
     ];
     this.commitEnv = {
@@ -348,7 +350,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.hub.toDevices({ type: "settings.changed", settings: this.settings(), caps: this.caps, owner: ownerProof(this, now()) });
   }
 
-  updateSettings(patch: SettingsPatch, at: number): Settings {
+  updateSettings(patch: SettingsPatch & Pick<Settings, "agents">, at: number): Settings {
     const s = this.settingsStore.update(patch);
     if (patch.storageBudgetBytes !== undefined) this.db.setMeta("budget_held", 0);
     this.settingsChanged();
@@ -760,6 +762,22 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
 
   // -- status (files-api.md §14.1) -------------------------------------------------------------------
 
+  /** The files of a session go, from the namespace of its agent. */
+  async purgeSession(s: SessionRec, p: FilesPrincipal): Promise<void> {
+    const ns = agentNs(s.agent);
+    if (this.files.nsRow(ns) === null) return;
+    await this.purge(p, ns, [`sessions/${s.sessionId}`], `purge-session-${s.sessionId}`.slice(0, 128), `session:${s.sessionId}`, true);
+  }
+
+  /** handoff.md §13 item 6: a change of the agent failed, and its new session's agent is gone. */
+  private async purgeGivenUp(s: SessionRec, at: number): Promise<void> {
+    await this.purgeSession(s, { kind: "web_session", id: "router", name: "Lunafold" });
+    this.run(() => {
+      this.sessions.events.deleteSession(s.sessionId);
+      this.sessions.touch(Object.assign(s, { purged: true, queue: [], turnPrompts: {}, pendingContinuation: null }), at);
+    });
+  }
+
   private storageStatus(): StorageStatus {
     const { env, ownStorage } = this;
     const inOwn = this.home === "own";
@@ -785,6 +803,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     const newest = passkeys(this).at(-1);
     const counts = { total: 0, running: 0, awaitingPermission: 0, paused: 0, error: 0 };
     for (const s of this.sessions.sessions()) {
+      if (s.continuedBy !== undefined) continue; // one conversation counts once
       const d = this.sessions.derive(s, at);
       counts.total += 1;
       if (d.state === "running") counts.running += 1;
@@ -1076,6 +1095,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       }
       this.sessions.markAll();
     }
+    for (const s of this.sessions.takeGivenUp()) this.waitUntil(this.purgeGivenUp(s, at));
     if (this.projects.takeAdded()) tellValuesChanged(this, (d) => d.kind === "laptop"); // values.md §4.3
     if (this.sessions.flush(at)) this.statusDirty = true;
     // A step that no page shows is no news.

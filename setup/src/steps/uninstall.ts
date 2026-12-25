@@ -32,6 +32,17 @@ async function takeAway({ io }: Ctx, path: string): Promise<boolean> {
   }
 }
 
+/** All of `~/.lunafold/agents` but the files of the agents that the owner added himself (agent-profiles.md §8). */
+async function takeAgents(ctx: Ctx): Promise<boolean> {
+  const { io, paths } = ctx;
+  const all = await io.fs.readdir(paths.agentsDir);
+  const ours = all.filter((name) => !name.endsWith(".json"));
+  if (ours.length === all.length) return takeAway(ctx, paths.agentsDir);
+  let took = false;
+  for (const name of ours) took = (await takeAway(ctx, join(paths.agentsDir, name))) || took;
+  return took;
+}
+
 async function purge(ctx: Ctx): Promise<boolean> {
   const { io, paths } = ctx;
   const all = await io.fs.readdir(paths.dir);
@@ -111,7 +122,7 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   // Only the program can ask the hub. A computer that joined names none of it.
   const keys = damaged || state.joined !== undefined ? [] : await atProviders(ctx);
   const program = await takeAway(ctx, paths.binDir);
-  const part = await takeAway(ctx, paths.agentsDir);
+  const part = await takeAgents(ctx);
   const tool = await takeAway(ctx, paths.toolsDir);
   took ||= program || part || tool;
   const programStays = (await io.fs.stat(paths.binDir)) !== null;
@@ -168,6 +179,7 @@ function serverSide({ state }: Ctx): string[] {
     `  your server is ${state.own?.host ?? "the one you added"}; where docker says "permission denied" there, put sudo in front of it`,
     "  on the Linux machine, sign out of Claude there:",
     `    docker exec ${OWN_CONTAINER_NAME} lunafold agent logout claude`,
+    "  a sign-in or a key of another agent ends at its maker",
     "  then stop and remove the container:",
     "    docker compose --project-directory ~/.lunafold -f ~/.lunafold/compose.yaml down",
     `    (installed without compose: docker stop -t 30 ${OWN_CONTAINER_NAME} && docker rm ${OWN_CONTAINER_NAME})`,

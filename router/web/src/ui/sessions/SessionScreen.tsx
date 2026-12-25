@@ -5,6 +5,7 @@ import { baseName, extOf } from "../../files/paths.ts";
 import { preloadColours } from "../../render/colours.tsx";
 import { LinkResolver, PictureResolver } from "../../render/Markdown.tsx";
 import { RemoteText } from "../../render/remoteText.tsx";
+import { agentNext } from "../../state/agents.ts";
 import { app, hubAway } from "../../state/app.ts";
 import type { ViewBlock } from "../../state/chatView.ts";
 import { comingWords } from "../../state/coming.ts";
@@ -13,8 +14,8 @@ import { machineOf, useMachines } from "../../state/machines.ts";
 import { startingOn } from "../../state/moves.ts";
 import { asItRuns, nowOf, planOf, sessionNow, type NowWords } from "../../state/openSession.ts";
 import { arrange, boxOf, dropOutgoing, useOutgoing } from "../../state/outbox.ts";
-import { leavingPassage, passagesOf, type Passage as PassageData } from "../../state/passages.ts";
-import { isTurnRunning, useStopping } from "../../state/sessionActions.ts";
+import { goesOn, leavingPassage, passagesOf, withoutHandover, type Passage as PassageData } from "../../state/passages.ts";
+import { askAgent, isTurnRunning, useAskedAgent, useStopping } from "../../state/sessionActions.ts";
 import { closeSession, openSession } from "../../state/sessionDeps.ts";
 import { useStore } from "../../state/store.ts";
 import { usePlacedWarnings } from "../../state/warnings.ts";
@@ -30,12 +31,13 @@ import { SkeletonChat } from "../shared/Skeletons.tsx";
 import { part } from "../shell/part.tsx";
 import { failures } from "../shell/ScreenBoundary.tsx";
 import { useDropTarget } from "./Attach.tsx";
-import { BoxBanner } from "./BoxBanner.tsx";
+import { BoxBanner, QUIET } from "./BoxBanner.tsx";
 import { ElicitationCard, PermissionCard, preloadCards, TrustQuestion } from "./cards.tsx";
 import { Passage, speaksIn } from "./ChatBlock.tsx";
 import { ChatScroll, type ChatScrollControl } from "./ChatScroll.tsx";
 import { Composer } from "./Composer.tsx";
 import { Here, type HereValue } from "./context.ts";
+import { useEarlier, useFollow } from "./earlierParts.tsx";
 import { QueueRows } from "./Queue.tsx";
 import { SessionHeader } from "./SessionHeader.tsx";
 import { StepDetails } from "./Steps.tsx";
@@ -50,6 +52,8 @@ import "./session.css";
 const FirstReply = part(() => import("./FirstReply.tsx"), (m) => m.FirstReply, () => null);
 const Gone = part(() => import("./Gone.tsx"), (m) => m.Gone, () => null);
 const Notices = part(() => import("../shared/Notices.tsx"), (m) => m.Notices, () => null);
+const ChangeAgentSheet = part(() => import("../shell/parts/agents.ts"), (m) => m.ChangeAgentSheet, () => null);
+const ChangeBanner = part(() => import("../shell/parts/agents.ts"), (m) => m.ChangeBanner, () => null);
 
 /** The pictures an agent can show from its own files, by their name. */
 const PICTURE = new Set(["avif", "bmp", "gif", "jpeg", "jpg", "png", "svg", "webp"]);
@@ -228,7 +232,9 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
   // Where every prompt stands: in the conversation, or over the box.
   const out = useOutgoing(sessionId);
   const { shownAs, attachments } = boxOf(sessionId);
-  const starts = session !== null && startingOn(session, machines) !== null;
+  // What goes on with another agent has a line of its own (ChangeBanner.tsx), and what is sent now waits for that one.
+  const changing = session?.agentChange !== undefined && session.agentChange.state !== "failed";
+  const starts = session !== null && !changing && startingOn(session, machines) !== null;
   const placed = arrange(out, blocks, detail, shownAs, starts);
   useEffect(() => {
     for (const o of placed.done) dropOutgoing(sessionId, o.key);
@@ -251,18 +257,31 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
     () => new Set([...(detail?.permissions ?? []).map((p) => p.toolCall?.toolCallId ?? ""), ...(detail?.elicitations ?? []).map((q) => q.toolCallId ?? "")]),
     [detail?.permissions, detail?.elicitations],
   );
-  const before = useRef<PassageData[]>([]);
+  const saidBefore = useRef<PassageData[]>([]);
   const back = placed.back.join(" ");
   const said = useMemo(() => {
     const keys = new Map<string, string>();
     for (const b of blocks) if (b.kind === "user" && b.promptId && shownAs.has(b.promptId)) keys.set(b.key, shownAs.get(b.promptId)!);
     const waits = back.split(" ");
-    return (before.current = passagesOf((told ? blocks.slice(0, -1) : blocks).filter((b) => !waits.includes(b.key)), before.current, { asking, keys }));
+    const own = (told ? blocks.slice(0, -1) : blocks).filter((b) => !waits.includes(b.key));
+    return (saidBefore.current = passagesOf(withoutHandover(own), saidBefore.current, { asking, keys }));
     // `arrange` has noted the names of the prompts that have just got their record.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [blocks, told, back, asking, shownAs, placed.done.length]);
   const passages = placed.chat.length > 0 ? [...said, ...placed.chat.map(leavingPassage)] : said;
   const fresh = useNew(passages, ready);
+
+  // The whole conversation is one page: over the first message here stands what the agent before this one had.
+  const before = useEarlier(session?.continues ?? null, machines);
+  const goesOnHere = useMemo(() => (session?.continues ? goesOn(sessionId, session.agent) : null), [sessionId, session?.continues, session?.agent]);
+  // Its own first message is here: older ones are the earlier agent's.
+  const began = goesOnHere !== null && ready && view.older === "start";
+  const older = began ? before.older : view.older;
+  const loadOlder = (calm?: () => Promise<void>) => void (began ? before.load(calm) : controller.loadOlder(calm));
+  useFollow(sessionId, detail);
+
+  const asked = useAskedAgent(sessionId);
+  useEffect(() => () => askAgent(sessionId, null), [sessionId]);
 
   // The device's word when it refused a mode change (files-api.md §10.9): the picker points to it.
   const refusal = useMemo(() => {
@@ -333,11 +352,26 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
               waits={goes?.state === "awaiting_permission"}
               label="Conversation"
               control={control}
-              onOlder={view.older === "more" ? () => void controller.loadOlder(control.current?.calm) : null}
-              before={<Older older={view.older} show={blocks.length > 0} onLoad={() => void controller.loadOlder()} problem={ready && !unloaded ? view.error : null} onDismiss={() => controller.clearError()} />}
-              passages={passages.map((p, i) => (
-                <Passage key={p.key} p={p} who={speaksIn(passages, i, session?.agent)} working={running && i === said.length - 1} comes={fresh.has(p.key)} />
-              ))}
+              onOlder={older === "more" ? () => loadOlder(control.current?.calm) : null}
+              fill={began && before.fills}
+              before={
+                <Older
+                  older={older}
+                  show={blocks.length > 0}
+                  onLoad={() => loadOlder()}
+                  problem={ready && !unloaded ? (view.error ?? (began ? before.error : null)) : null}
+                  onDismiss={() => {
+                    controller.clearError();
+                    before.clearError();
+                  }}
+                />
+              }
+              passages={[
+                ...(began ? [...before.passages, <Passage key={goesOnHere.key} p={goesOnHere} who={null} working={false} comes={false} />] : []),
+                ...passages.map((p, i) => (
+                  <Passage key={p.key} p={p} who={speaksIn(passages, i, session?.agent)} working={running && i === said.length - 1} comes={fresh.has(p.key)} />
+                )),
+              ]}
               after={
                 <>
                   {!ready && blocks.length === 0 ? (
@@ -347,12 +381,12 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
                     </div>
                   ) : null}
                   {unloaded ? <NotLoaded why={view.error} onAgain={() => void controller.again()} /> : null}
-                  {ready && !unloaded && blocks.length === 0 && placed.chat.length === 0 && !trust ? <NoMessages /> : null}
+                  {ready && !unloaded && blocks.length === 0 && placed.chat.length === 0 && !trust && goesOnHere === null ? <NoMessages /> : null}
                   {/* Until the newest page is in, the page cannot tell which open requests it holds. */}
                   {detail && ready ? <PendingInputs detail={detail} blocks={blocks} loaded={controller.loadedRequestIds()} /> : null}
                   {trust ? (
                     <div className="py-2">
-                      <TrustQuestion sessionId={sessionId} card={trust} agent={session?.agent} />
+                      <TrustQuestion sessionId={sessionId} card={trust} agent={session ? agentNext(session) : undefined} />
                     </div>
                   ) : null}
                   {ready && session?.state === "idle" && !running && blocks.some((b) => b.kind === "assistant" && !b.live) ? <FirstReply /> : null}
@@ -377,7 +411,8 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
             <>
               <StateLine working={working} agent={session?.agent} words={elsewhere} now={nowOf(working, blocks, detail)} plan={running ? planOf(blocks) : null} on={on?.name ?? null} />
               {/* At once with the box, from what the list knows. The trust of a folder has a card, which comes with the messages. */}
-              {session && !trust && (ready || session.pausedReason !== "trust_needed") ? <BoxBanner s={session} machines={machines} /> : null}
+              {session?.agentChange ? <ChangeBanner s={session} machines={machines} look={QUIET} /> : null}
+              {session && !changing && !trust && (ready || session.pausedReason !== "trust_needed") ? <BoxBanner s={session} machines={machines} /> : null}
               {session?.attached && !session.attached.wrapped && !running ? (
                 <p className="box-note">
                   Open in a terminal on <RemoteText text={on?.name ?? "your computer"} />. What you send waits until that terminal closes.
@@ -390,6 +425,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
           }
         />
       </div>
+      {asked && session ? <ChangeAgentSheet s={session} agent={asked} machines={machines} onClose={() => askAgent(sessionId, null)} /> : null}
       {over ? (
         <div className="drop">
           <span>Drop it to send it along</span>

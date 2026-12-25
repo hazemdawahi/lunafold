@@ -11,13 +11,15 @@ import { FilesError, validatePath } from "../../../contracts/ts/src/files-servic
 import { sha256Hex } from "../lib/crypto.ts";
 import { newId } from "../lib/ids.ts";
 import { canonicalJson, isRecord, utf8Bytes } from "../lib/json.ts";
+import { lacks, ownerAnswers, phoneModes, startsIn } from "./agents.ts";
 import type { StoredDevice } from "./devices.ts";
-import { AGENT_NS } from "./files/engine.ts";
 import { bodyOf, forbid, idemKey, invalid, isDevice, optBool, pageLimit, queryBool, queryInt, reply, requireStepUp, route, steppedUp, type Req, type Route } from "./http.ts";
 import { idemLookup, idemStore } from "./idem.ts";
-import { asksFirst, checksYes, modeAllowed, needsYes, yesCovers } from "./owner-yes.ts";
+import { checksYes, needsYes, yesCovers } from "./owner-yes.ts";
+import { cannotGoOn, changeLacks, conversationOf, currentOf, endChange, givenOf, giveUp, newOne, startChange, unsent } from "./sessions/conversation.ts";
 import { newSessionRec, summaryOf, type SessionRec } from "./sessions/model.ts";
 import type { Sessions } from "./sessions/sessions.ts";
+import { FIRST_AGENT, isAdded } from "./settings.ts";
 
 const BLOB_URI = /^lunafold-blob:[0-9a-f]{64}$/;
 /**
@@ -30,10 +32,10 @@ const SETUP_PROMPT = /^\/(?:plugins?|marketplace|config|settings|auto-mode-setup
 /**
  * auth.md §4.4: whether the request passed what a laptop asks for `mode`. A mode that approves by itself is a standing
  * allow, so it needs what an allow answer needs there: the step-up of that age, or the owner's yes (D-378). A mode in
- * which the agent asks first grants nothing.
+ * which the agent asks first grants nothing: Claude's are known, those of another agent are the ones that `d` says.
  */
-function passesLaptop(req: Req, agent: string, mode: string): boolean {
-  return asksFirst(mode) || yesCovers(req.app, agent) || steppedUp(req, DEFAULTS.stepUpApproveMaxAgeMs);
+function passesLaptop(req: Req, d: StoredDevice | null, agent: string, mode: string): boolean {
+  return ownerAnswers(d, agent, mode) || yesCovers(req.app, agent) || steppedUp(req, DEFAULTS.stepUpApproveMaxAgeMs);
 }
 /** modes.md §3.3: the pauses an owner retry clears; every other pause clears on its own. */
 const RETRYABLE = new Set<PausedReason>(["machine_start_failed", "input_timeout", "agent_auth_failed", "space_too_large", "state_unavailable"]);
@@ -47,6 +49,20 @@ function load(req: Req): SessionRec {
   s.derived = sessionsOf(req).derive(s, req.at);
   return s;
 }
+
+/** The session to give something to do: only the one that a person sees takes a message, a pick or a mode (handoff.md §13). */
+function loadCurrent(req: Req): SessionRec {
+  const s = load(req);
+  onlyCurrent(req, s);
+  return s;
+}
+
+function onlyCurrent(req: Req, s: SessionRec): void {
+  if (s.continuedBy !== undefined) throw new FilesError("invalid_state", "another agent goes on with this conversation", { state: "not_current", sessionId: currentOf(sessionsOf(req), s).sessionId });
+  if (s.changeOf !== undefined) throw changes();
+}
+
+const changes = () => new FilesError("invalid_state", "the agent of the conversation is being changed", { state: "agent_change" });
 
 function from(req: Req): QueuedPrompt["from"] {
   const p = req.principal!;
@@ -132,8 +148,11 @@ function patch(req: Req) {
   const archived = optBool(b, "archived");
   const pinned = optBool(b, "pinned");
   if (archived !== undefined && archived !== s.archived) {
-    s.archived = archived;
-    if (archived) s.startWaits = null; // no server starts for one that he put away
+    for (const x of conversationOf(sessionsOf(req), s)) {
+      x.archived = archived;
+      if (archived) x.startWaits = null; // no server starts for one that he put away
+      sessionsOf(req).touch(x, req.at);
+    }
     req.app.projects.touch(s, req.at);
   }
   if (pinned !== undefined) s.pinned = pinned;
@@ -145,14 +164,13 @@ async function remove(req: Req) {
   if (!queryBool(req.query, "purge")) throw new FilesError("method_not_allowed", "sessions are deleted only with purge=1", { allow: ["GET", "PATCH"] });
   requireStepUp(req);
   const s = load(req);
-  if (s.lease !== null) throw new FilesError("invalid_state", "the session holds a lease; wait until it is idle", { state: s.derived?.state ?? "idle" });
-  const id = s.sessionId;
-  if (req.app.files.nsRow(AGENT_NS) !== null) {
-    await req.app.purge({ kind: "web_session", id: req.principal!.id, name: req.principal!.name }, AGENT_NS, [`sessions/${id}`], `purge-session-${id}`.slice(0, 128), `session:${id}`, true);
-  }
+  const all = conversationOf(sessionsOf(req), s); // what a person sees as one session goes as one
+  const held = all.find((x) => x.lease !== null || x.changing);
+  if (held !== undefined) throw new FilesError("invalid_state", "the session holds a lease; wait until it is idle", { state: held.changing ? "agent_change" : (held.derived?.state ?? "idle") });
+  for (const x of all) await req.app.purgeSession(x, { kind: "web_session", id: req.principal!.id, name: req.principal!.name });
   req.app.projects.touch(s, req.at);
-  sessionsOf(req).remove(id);
-  req.app.warnings.security("session_purged", { sessionId: id }, req.at);
+  for (const x of all) sessionsOf(req).remove(x.sessionId);
+  req.app.warnings.security("session_purged", { sessionId: s.sessionId }, req.at);
   req.app.statusChanged();
   return reply(204);
 }
@@ -172,6 +190,8 @@ function deviceOf(req: Req): StoredDevice {
 function able(req: Req, s: SessionRec, d: StoredDevice | null): StoredDevice {
   const reason = d === null ? "laptop_away" : sessionsOf(req).refuses(s, d, req.at);
   if (d !== null && reason === null) return d;
+  const lack = d === null || s.agent === FIRST_AGENT ? null : sessionsOf(req).lack(d, s.agent);
+  if (lack !== null && (reason === "agent_not_available" || reason === "agent_auth_missing")) throw lacks(d!, lack);
   if (d?.kind === "laptop" && reason === "state_unavailable") throw new FilesError("state_unavailable", "only another device has all of this session", { deviceId: s.behind ?? s.registeredByDeviceId });
   if (d?.kind !== "machine") throw new FilesError("laptop_not_present", "the laptop is not present");
   throw new FilesError("machine_unavailable", "the machine cannot take the session now", { deviceId: d.deviceId, reason });
@@ -196,7 +216,8 @@ async function create(req: Req) {
   const b = bodyOf(req);
   const ss = sessionsOf(req);
   const agent = b["agent"];
-  if (agent !== "claude") throw invalid("agent", "enum");
+  if (typeof agent !== "string") throw invalid("agent", "type");
+  if (!isAdded(agent, req.app.settings().agents)) throw invalid("agent", "unknown");
   const spaceId = b["spaceId"];
   const space = typeof spaceId === "string" ? req.app.files.nsRow(spaceId) : null;
   if (space === null || space.kind !== "space") throw invalid("spaceId", "unknown");
@@ -207,25 +228,32 @@ async function create(req: Req) {
   const content = b["prompt"] === null || b["prompt"] === undefined ? null : parsePromptContent(b["prompt"], "prompt");
   const asked = b["agentModeId"];
   if (asked !== undefined && (typeof asked !== "string" || asked.length < 1 || asked.length > 64)) throw invalid("agentModeId", "format");
-  // D-341: a session always starts in a named mode, the one that asks when the request names none.
-  const agentModeId = (asked as string | undefined) ?? DEFAULT_SESSION_MODE;
   guardSetup(req, content);
   return idempotent(req, "POST /v1/sessions", b, () => {
-    if (!modeAllowed(req.app, agent, agentModeId)) throw invalid("agentModeId", "not_allowed");
     const at = req.at;
     const requestId = newId("req_", at);
     const prompt: QueuedPrompt | null = content === null ? null : { promptId: newId("prm_", at), content, from: from(req), queuedAt: at, state: "queued" };
-    const laptopOk = passesLaptop(req, agent, agentModeId);
     const s = newSessionRec(requestId, at, {
-      agent: "claude",
+      agent,
       spaceId: space.id,
       cwd,
       homeLaptopId: req.app.devices.primaryLaptop()?.deviceId ?? null,
       // modes.md §1 (D-451): a request that names no device, as an older page's, starts where the stored mode says.
       staysInCloud: req.app.settings().mode === "cloud",
-      request: { requestId, state: "pending", prompt, agentModeId, laptopOk, error: null, sessionId: null, createdAt: at, updatedAt: at },
+      request: { requestId, state: "pending", prompt, agentModeId: null, laptopOk: false, error: null, sessionId: null, createdAt: at, updatedAt: at },
     });
-    if (b["deviceId"] !== undefined) ss.put(s, able(req, s, deviceOf(req)));
+    const picked = b["deviceId"] === undefined ? null : deviceOf(req);
+    const known = picked ?? ss.place(s);
+    // D-341: a session always starts in a named mode: the one that asks, or the first that its device names, when the request names none.
+    const agentModeId = (asked as string | undefined) ?? phoneModes(known, agent)?.[0] ?? DEFAULT_SESSION_MODE;
+    if (agent === FIRST_AGENT && !startsIn(req.app, known, agent, agentModeId)) throw invalid("agentModeId", "not_allowed");
+    if (picked !== null) ss.put(s, able(req, s, picked));
+    // D-735: nothing is stored for a device that cannot start the agent. One that never connected yet has not said.
+    const lack = agent === FIRST_AGENT || known === null || (picked === null && known.instanceId === null) ? null : ss.lackAtStart(known, agent, at);
+    if (lack !== null) throw lacks(known!, lack);
+    if (!startsIn(req.app, known, agent, agentModeId)) throw invalid("agentModeId", "not_allowed");
+    const laptopOk = passesLaptop(req, known, agent, agentModeId);
+    Object.assign(s.request!, { agentModeId, laptopOk });
     // D-378: nothing is asked for a session of the cloud machine. A laptop asks also while it is away: it runs it later.
     if (!laptopOk && s.staysInCloud !== true) requireStepUp(req, DEFAULTS.stepUpApproveMaxAgeMs);
     // D-379: a mode that rests on the owner's yes starts only on a device that checks the yes itself. One that never
@@ -240,7 +268,7 @@ async function create(req: Req) {
 
 function loadRequest(req: Req): SessionRec {
   const s = sessionsOf(req).get(req.params["requestId"]!);
-  if (s === null || s.request === null) throw new FilesError("not_found", "no such session request");
+  if (s === null || s.request === null || s.changeOf !== undefined) throw new FilesError("not_found", "no such session request");
   return s;
 }
 
@@ -252,9 +280,9 @@ function cancelRequest(req: Req) {
   const ss = sessionsOf(req);
   const s = loadRequest(req);
   const r = s.request!;
-  // The owner closes one that failed: it leaves his list.
-  if (r.state !== "pending" && r.state !== "failed") throw new FilesError("invalid_state", "only a pending or failed request can be cancelled", { state: r.state });
-  r.state = "cancelled";
+  if (r.state === "created" || r.state === "cancelled") throw new FilesError("invalid_state", "there is nothing to cancel any more", { state: r.state });
+  if (r.state === "starting") giveUp(ss, s, req.at); // a device starts the agent right now
+  r.state = "cancelled"; // also of one that failed: the owner closes it, and it leaves his list
   r.updatedAt = req.at;
   ss.waitsChanged = true;
   ss.endTrustWait(s, req.at);
@@ -291,7 +319,7 @@ function trustRequest(req: Req) {
 
 function trustSession(req: Req) {
   const s = load(req);
-  trustFolder(req, s);
+  trustFolder(req, newOne(sessionsOf(req), s.changing?.to) ?? s); // the folder is asked for the agent that is to start
   s.derived = sessionsOf(req).derive(s, req.at);
   return reply(202, { session: summaryOf(s) });
 }
@@ -317,7 +345,7 @@ function eventKeys(req: Req) {
 
 function resume(req: Req) {
   const ss = sessionsOf(req);
-  const s = load(req);
+  const s = loadCurrent(req);
   s.pinned = true;
   let uploadRequested = false;
   if (s.stateSync === "metadata") {
@@ -352,6 +380,8 @@ async function prompt(req: Req) {
   const content = parsePromptContent(b["content"]);
   guardSetup(req, content);
   return idempotent(req, `POST /v1/sessions/${s.sessionId}/prompt`, b, () => {
+    onlyCurrent(req, s); // in here: a message sent twice gets its first answer, also when the agent was changed since
+    if (!s.changing && !isAdded(s.agent, req.app.settings().agents)) throw new FilesError("agent_not_available", "the agent was removed", { deviceId: ss.place(s)?.deviceId ?? null, reason: "not_added" });
     if (attachedBlocks(req, s, req.at)) throw new FilesError("open_in_terminal", "the session is open in a terminal on the laptop");
     const moved = req.app.projects.moved(s, req.at);
     if (moved !== null) throw new FilesError("folder_moved", "the session's folder was renamed or moved", moved);
@@ -359,6 +389,7 @@ async function prompt(req: Req) {
     const entry: QueuedPrompt = { promptId: newId("prm_", req.at), content, from: from(req), queuedAt: req.at, state: "queued" };
     s.queue.push(entry);
     if (s.stickyPause === "input_timeout") s.stickyPause = null;
+    if (s.agentChange?.state === "failed") s.agentChange = null; // he goes on with this one
     ss.endTrustWait(s, req.at); // the runner lists the folder again: it may have changed since (D-348)
     s.lastActivityAt = Math.max(s.lastActivityAt, req.at);
     ss.asked(s, req.at);
@@ -371,7 +402,8 @@ function deleteQueued(req: Req) {
   const s = load(req);
   const i = s.queue.findIndex((q) => q.promptId === req.params["promptId"]);
   if (i < 0) throw new FilesError("not_found", "no such queued prompt");
-  if (s.queue[i]!.state === "delivering") throw new FilesError("invalid_state", "the prompt is being delivered", { state: "delivering" });
+  const given = givenOf(sessionsOf(req), s) === req.params["promptId"]; // the new agent of a change has it already (handoff.md §13)
+  if (given || s.queue[i]!.state === "delivering") throw new FilesError("invalid_state", "the prompt is being delivered", { state: "delivering" });
   s.queue.splice(i, 1);
   sessionsOf(req).touch(s, req.at);
   return reply(204);
@@ -391,10 +423,14 @@ function cancel(req: Req) {
   }
   if (l === null || !(waits || ss.busy(s))) return reply(202, { sent: waits });
   if (l.kind === "tui" && s.attached !== null && !s.attached.wrapped) throw new FilesError("open_in_terminal", "the turn runs in an unwrapped terminal");
-  ss.push(l.holderDeviceId, { type: "session.cancel", sessionId: s.sessionId, epoch: l.epoch, reason: "owner" });
-  if (s.currentTurn !== null) s.currentTurn.stopped = true; // also when its holder never hears it (modes.md §5.5)
-  ss.touch(s, req.at);
+  ss.stopReply(s, req.at);
   return reply(202, { sent: true });
+}
+
+function whenOf(req: Req, absent: "now" | "turn_end"): "now" | "turn_end" {
+  const { when = absent } = bodyOf(req);
+  if (when !== "now" && when !== "turn_end") throw invalid("when", "enum");
+  return when;
 }
 
 /**
@@ -403,19 +439,22 @@ function cancel(req: Req) {
  */
 function pick(req: Req, pickOf: (s: SessionRec) => StoredDevice | null, absent: "now" | "turn_end") {
   const ss = sessionsOf(req);
-  const s = load(req);
-  const { when = absent } = bodyOf(req);
-  if (when !== "now" && when !== "turn_end") throw invalid("when", "enum");
+  const s = loadCurrent(req);
+  const when = whenOf(req, absent);
   const d = pickOf(s);
+  // Once the new agent was asked to start, the change ends before anything moves; until then it starts on `d`.
+  if (s.changing?.to !== undefined) throw changes();
   // state.md §17.4: on another device its agent would start in an empty folder. Where it is, it can stay.
   const isThere = d?.deviceId === (s.lease?.holderDeviceId ?? ss.place(s)?.deviceId);
   const moved = isThere ? null : req.app.projects.moved(s, req.at);
   if (moved !== null) throw new FilesError("folder_moved", "the session's folder was renamed or moved", moved);
   const to = able(req, s, d);
-  const lacks = ss.lacks(s, to, req.at) !== null;
+  const why = s.changing ? cannotGoOn(ss, s, s.agentChange!.agent, to, req.at, true) : null;
+  if (why !== null) throw why;
+  const waits = (s.changing ? changeLacks(ss, s, to, req.at) : ss.lacks(s, to, req.at)) !== null;
   // What still has to go up would be refused, and the session would end on neither device (D-811). No server starts for that.
-  if (!isThere && (s.lease !== null || lacks)) req.app.checkDeviceUpload(req.at, true);
-  const later = startFor(req, to, lacks);
+  if (!isThere && (s.lease !== null || waits)) req.app.checkDeviceUpload(req.at, true);
+  const later = startFor(req, to, waits);
   if (!ss.pick(s, to, when, req.at, later)) return reply(200, { changed: false });
   s.derived = ss.derive(s, req.at);
   return reply(202, { session: summaryOf(s) });
@@ -435,9 +474,57 @@ function bringBack(req: Req) {
   }, "now");
 }
 
-function retry(req: Req) {
+// -- another agent goes on (files-api.md §10.10, D-739) -------------------------------------------------------
+
+function changeAgent(req: Req) {
   const ss = sessionsOf(req);
   const s = load(req);
+  const b = bodyOf(req);
+  const { agent } = b;
+  if (typeof agent !== "string" || !/^[a-z][a-z0-9]{1,31}$/.test(agent)) throw invalid("agent", "format");
+  const when = whenOf(req, "turn_end");
+  const content = b["prompt"] === null || b["prompt"] === undefined ? null : parsePromptContent(b["prompt"], "prompt");
+  guardSetup(req, content);
+  return idempotent(req, `POST /v1/sessions/${s.sessionId}/agent`, b, () => {
+    const { at } = req;
+    onlyCurrent(req, s);
+    if (s.changing) throw changes();
+    if (agent === s.agent) return { status: 200, body: { changed: false } };
+    const place = ss.place(s);
+    const why = cannotGoOn(ss, s, agent, place, at, true);
+    if (why !== null) throw why;
+    // A terminal that Lunafold did not start goes on in it, whoever holds the session.
+    const a = s.attached;
+    if (a !== null && !a.wrapped && a.deviceId === place!.deviceId) throw new FilesError("open_in_terminal", "the session is open in a terminal on the laptop");
+    const moved = req.app.projects.moved(s, at);
+    if (moved !== null) throw new FilesError("folder_moved", "the session's folder was renamed or moved", moved);
+    // The new agent reads the conversation in the router. Its holder brings the end of it along; else somebody is asked for that.
+    const waits = s.lease === null ? changeLacks(ss, s, place!, at) : null;
+    const rest = s.lease === null ? unsent(ss, s, place!, at) : null;
+    if (waits?.kind === "paused") throw new FilesError("state_unavailable", "only another device has the end of this session's conversation", { deviceId: rest?.from?.deviceId ?? null });
+    if (s.lease !== null || rest !== null) req.app.checkDeviceUpload(at, true); // it would be refused, and the change would fail
+    const later = startFor(req, place!, waits !== null);
+    const prompt: QueuedPrompt | null = content === null ? null : { promptId: newId("prm_", at), content, from: from(req), queuedAt: at, state: "queued" };
+    startChange(ss, s, agent, when, prompt, at, later);
+    s.derived = ss.derive(s, at);
+    return { status: 202, body: { session: summaryOf(s) } };
+  });
+}
+
+/** The owner gives the change up, or read why it failed: the old agent goes on. */
+function cancelChange(req: Req) {
+  const ss = sessionsOf(req);
+  const s = loadCurrent(req);
+  if (!s.agentChange) throw new FilesError("invalid_state", "no change of the agent waits or runs", { state: s.derived!.state });
+  s.agentChange = null;
+  endChange(ss, s, req.at);
+  s.derived = ss.derive(s, req.at);
+  return reply(202, { session: summaryOf(s) });
+}
+
+function retry(req: Req) {
+  const ss = sessionsOf(req);
+  const s = loadCurrent(req);
   const { state, pausedReason } = ss.derive(s, req.at);
   const eligible = state === "error" || (state === "paused" && pausedReason !== null && RETRYABLE.has(pausedReason));
   if (!eligible) throw new FilesError("invalid_state", "only an errored session or one paused for a retryable reason can be retried", { state });
@@ -463,10 +550,11 @@ function retry(req: Req) {
  */
 function setAgentMode(req: Req) {
   const ss = sessionsOf(req);
-  const s = load(req);
+  const s = loadCurrent(req);
+  const at = req.app.devices.get(s.lease?.holderDeviceId ?? "") ?? ss.place(s);
   const mode = bodyOf(req)["agentModeId"];
   if (typeof mode !== "string" || mode.length < 1 || mode.length > 64) throw invalid("agentModeId", "format");
-  if (!modeAllowed(req.app, s.agent, mode)) throw invalid("agentModeId", "not_allowed");
+  if (!startsIn(req.app, at, s.agent, mode)) throw invalid("agentModeId", "not_allowed");
   // The modes the session's agent last offered; a device's own list (remoteSessionModes on a laptop) is checked there. An
   // agent that was not opened for a mode of the owner's yes does not list it: the next one is (modes.md §6.1).
   const offered = isRecord(s.agentModes) && Array.isArray(s.agentModes["availableModes"]) ? s.agentModes["availableModes"].filter(isRecord).map((m) => m["id"]) : [];
@@ -477,14 +565,14 @@ function setAgentMode(req: Req) {
   if (needsYes(mode) && !checksYes(runner)) throw invalid("agentModeId", "device_outdated");
   // The wish can outlive `runner` (the session moves before a reply starts in the mode): it goes to a laptop only
   // when this request passed what a laptop asks for the mode.
-  const laptopOk = passesLaptop(req, s.agent, mode);
+  const laptopOk = passesLaptop(req, runner, s.agent, mode);
   if (runner.kind === "laptop" && !laptopOk) requireStepUp(req, DEFAULTS.stepUpApproveMaxAgeMs);
   s.agentModeWish = { agentModeId: mode, at: req.at, epoch: null, state: "waiting", laptopOk };
   // D-376: Plan ends no pick, whoever goes there: its question then offers the way back into the picked mode.
   s.pickedModeId = needsYes(mode) ? mode : mode === "plan" && s.pickedModeId === s.agentModeId ? s.pickedModeId : null;
   s.planned = mode === "plan" && s.pickedModeId !== null; // until he leads out of it: his answer (answerPermission) or his next pick
   if (needsYes(mode)) s.pickedOn = runner.kind;
-  if (laptopOk && !asksFirst(mode)) s.laptopModeId = mode;
+  if (laptopOk && !ownerAnswers(runner, s.agent, mode)) s.laptopModeId = mode;
   ss.touch(s, req.at);
   ss.evaluate(s, req.at);
   s.derived = ss.derive(s, req.at);
@@ -609,6 +697,8 @@ export function sessionRoutes(): Route[] {
     route("POST", "/v1/sessions/{id}/bring-back", [...owner, "laptop"], bringBack),
     route("POST", "/v1/sessions/{id}/run-on", [...owner], runOn),
     route("POST", "/v1/sessions/{id}/retry", [...owner], retry),
+    route("POST", "/v1/sessions/{id}/agent", [...owner], changeAgent),
+    route("POST", "/v1/sessions/{id}/agent/cancel", [...owner], cancelChange),
     route("POST", "/v1/sessions/{id}/agent-mode", [...owner], setAgentMode),
     route("POST", "/v1/sessions/{id}/permissions/{requestId}", [...owner], answerPermission),
     route("POST", "/v1/sessions/{id}/elicitations/{requestId}", [...owner], answerElicitation),

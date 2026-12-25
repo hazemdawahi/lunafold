@@ -154,7 +154,7 @@ export class Held {
   turnId = "";
 
   constructor(
-    readonly bed: PushBed,
+    readonly bed: Pick<PushBed, "clock" | "web">,
     readonly peer: Peer,
     readonly id: string,
     readonly epoch: number,
@@ -213,9 +213,9 @@ export class Held {
   }
 
   /** `transcript`: the stored conversation, as its flush left it. */
-  async release(continuation: Json = {}, transcript: Json | null = null): Promise<void> {
+  async release(continuation: Json = {}, transcript: Json | null = null, spaceSeqs: Json = {}): Promise<void> {
     const c = { needed: false, reason: "none", turnState: "idle", turnId: null, cutAt: null, fromDeviceId: null, ...continuation };
-    expect((await this.peer.request({ type: "lease.release", sessionId: this.id, epoch: this.epoch, continuation: c, resumeFrom: { agentSeq: 0, spaceSeqs: {}, transcript } })).type).toBe("ack");
+    expect((await this.peer.request({ type: "lease.release", sessionId: this.id, epoch: this.epoch, continuation: c, resumeFrom: { agentSeq: 0, spaceSeqs, transcript } })).type).toBe("ack");
   }
 
   view(): Promise<Json> {
@@ -323,7 +323,8 @@ export class PushBed {
     const at = this.clock.t;
     const attached = o.attached ?? null;
     const session = { sessionId: id, agent: o.agent ?? "claude", spaceId: this.dep.space.spaceId, cwd: o.cwd ?? "clients/shop", title: null, kind: attached === null ? "acp" : "tui", stateSync: "full", stateBytes: null, updatedAt: at, createdAt: at, attached, ...(o.requestId === undefined ? {} : { requestId: o.requestId }) };
-    await storeConversation(peer, id);
+    await inApp((app) => app.files.ensureAgentNamespace(session.agent, at)); // its first session made it
+    await storeConversation(peer, id, undefined, undefined, session.agent);
     expect((await peer.request({ type: "session.register", session })).type).toBe("ack");
   }
 

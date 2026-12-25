@@ -411,3 +411,83 @@ switches internally (stops its ACP agent for S before the TUI starts).
 | `session/resume` | holder on `-32002` | at most `resumeRetryCount` |
 | continuation | next holder, with its message | dealt with once (§11 rule 5) |
 | `device.drain` | router after reconnect | device keeps one drain in progress |
+| `agent.sign_in`, `agent.sign_in_cancel` | router outbox after reconnect | one sign-in for an agent and a device at a time |
+| a change of the agent (§13) | page | `idempotencyKey`; one change at a time |
+
+## 13. Another agent goes on (D-739, D-740)
+
+A session belongs to one agent for ever: its id, its files and its namespace are that agent's. A change of the agent
+makes a new session of the other one, tied to the old one by `conversationId`, `continues` and `continuedBy` (stream.md
+§7.1). A person sees one session.
+
+**Exactly one session of a conversation is current**: the one without `continuedBy`. Only the router knows and changes
+which one it is. Only the current one gets a lease, but for the grant of step 3.
+
+1. The owner picks the agent (files-api.md §10.10). The router notes `agentChange` (`waiting`) on the old session. A
+   reply that runs ends first, or is cut. While it runs the old session stays `running` or `awaiting_permission`, and
+   its owner can stop it and answer it as always. A message that waits for its project (environment.md §10.1) is no
+   reply: nobody stops it, it comes back at once, and the new agent gets it, also when the old agent's file has its
+   words as those of a stopped reply (D-966, D-981).
+2. The old session's holder releases it as in §2.1 (`lease.revoke` with the new `agent` for the words of a terminal). The
+   reason is `stop` when the new agent starts on the same device: nothing moves, so the project's files need not go up.
+   It is the reason of the move when the owner also picked another device. A reply that was cut is no continuation: the
+   new agent hears of it (`handoverFrom.cut`), and of its files that did not get to the other device
+   (`handoverFrom.pendingPaths`, §11 rule 8). **The new agent reads the conversation in the router, so its end has to
+   be there first.** What its last holder did not bring up is asked for (`session.upload_request`), also from a device
+   whose lease ended without a word: that one gets `handoffSyncStallMs` to answer, and then what is stored counts. A
+   part that is files of the project alone (`filesOnly`, stream.md §7.5) holds up only an agent on another device, which
+   needs all of the session (modes.md §4).
+3. The router sends `session.create` to the device of the session's place, with `handoverFrom`: the old session, and in
+   `earlier` those before it, at most `handoverEarlierMax`, the newest ones (`agentChange` is `starting`). With it goes
+   the owner's message to the new agent, or without one the first of his messages that waits, also one that came back
+   with a cut reply. That one stays in the old session's queue until the new agent has answered. The router sends it only
+   once no process of an agent of this conversation may still run (modes.md §5.6), also not one of a change that was
+   given up: two agents never work in the folder at once. The folder's trust is asked for the new agent as for any first
+   session (agents.md §3.9). Its card stands on the old session, whose `trust` route answers it. **On a server that
+   stops, is off or starts the change waits** (modes.md §8.1), as long as that takes. It waits too while the agent is
+   being set up on the device (`installing`), at most `agentChangeTimeoutMs`.
+4. The device reads those records from their agents' namespaces, up to the versions named, and makes the text of
+   agent-profiles.md §7. It goes as the first block of the first prompt, with the owner's message behind it. Without a
+   message (`prompt: null`) the device tells the agent to go on. **The new agent starts on the files that the old one
+   left**, on a computer as on a server: `handoverFrom.spaceSeqs` names them as a grant does, and the device waits for
+   them before its agent starts, with the same end (§2.2 A2, D-980).
+5. **The new agent has answered** with the first of these events of the new session: an `acp.update` of its own (a
+   message, a thought or a tool call, also in a live `session.ephemeral`, since a basic agent's message is recorded once
+   it is whole), a `permission.requested`, an `elicitation.requested`, or a `turn.ended` of a reply that ended by itself
+   and without an error. One that was cut before any of these (`cancelled`, `interrupted`, `handoff`, `lease_lost`) is
+   no answer, and neither is a `turn.started`: an agent that is signed out, or an account that is empty, gets that far.
+   Where nothing was said before and no message waits, the new agent has nothing to answer: its first `session.state`
+   `idle` is enough.
+   In one step the router then sets `continues` and `continuedBy`, ends `agentChange`, and moves the old session's queue
+   behind the running reply, without the message that the new agent has. Title, pin, archive and project go along, and a
+   cut reply of the old agent is over.
+6. **Until then the old session keeps its place, its files, its queue and its cut reply.** When the change fails, the
+   router removes the new session, and the old one goes on as it was, with `agentChange` `failed` and the error, in
+   words of the router. It fails with a `session.create_failed`, a `session.error`, a `turn.ended` with an error, a lease
+   that comes back before the first answer, the owner's cancel, a device that leaves or is removed (also while the folder
+   waits for trust), or `agentChangeTimeoutMs` after the `session.create`. Time that the owner needs to trust the folder
+   does not count, nor the time in which the device gets the project ready (`agentChange.project`), at most
+   `projectReadyWaitMs`. Until the new agent's session is registered, the time begins again with each `device.status`
+   whose `appliedSeq` for the space is below the one in `handoverFrom.spaceSeqs`: the old agent's files are still on
+   their way, and the device itself ends a wait in which nothing comes. It fails with `insufficient_storage` or `platform_quota_exceeded` when the router has no room or
+   no day left for the end of the conversation, and with `state_unavailable` when only a device that is away has it.
+7. **A new agent that could not begin is started once more.** Its session said nothing, so nobody can go on with it: the
+   router removes it and makes another one, with the same message. It does so after each stop of the server in the middle
+   of a change, with the whole time again. When the lease came back before the agent had its first message, as in a wait
+   for the project that ended, it does so once.
+
+A Stop of the server waits for the new agent as for a reply (modes.md §8.1). A message that the owner sends during a
+change waits in the old session's queue. A question, a mode and a place of the old session are not carried over: the new
+agent asks for itself.
+
+Going back to an agent that had the conversation before is a change like any other: a new session, with the whole
+conversation as text. Nothing changes the agent by itself.
+
+Every handover begins with the same words (`HANDOVER_START`, agent-profiles.md §7), so no reader takes it for the owner's
+message. A device from before this section does: when a conversation came back to Claude, such a computer can run it and
+sends what it finds in the transcript. The router drops a `user_message_chunk` that begins so, in a session with
+`continues`, from a device without the capability `agents`.
+
+An agent whose sessions are basic (agent-profiles.md §3) moves to another device only between replies. A move `now`, a
+stop and a closing lid cut its reply as the owner's Stop does, and the record says so. After a crash and after a power
+cut its reply goes on as any other does (§11): nobody had stopped it.

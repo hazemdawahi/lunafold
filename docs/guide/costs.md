@@ -28,7 +28,7 @@ We checked these prices in December 2026. The one for R2 starts in January 2027.
 
 An agent uses your own plan, or an API key that its maker bills by use, on a server too. Lunafold adds nothing to that.
 
-On a server with an API key, sessions pause after $25 of use in a day by default, as Claude Code reports it. A running
+On a server with an API key, sessions pause after $25 of use in a day by default, as your agents report it. A running
 reply ends first. The sessions continue at midnight UTC, or when you raise the limit. It's called **API spend**, on
 **Machines** under **Daily limits**, and 0 means no limit.
 

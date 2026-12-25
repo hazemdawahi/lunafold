@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/handover"
 )
 
 func keysOf(evs []contract.CanonicalEventInput) []string {
@@ -79,6 +80,44 @@ func TestTailAppendKeepsKeysAndOrdinals(t *testing.T) {
 		if all.Events[i].EventKey != joined[i].EventKey || all.Events[i].ContentHash != joined[i].ContentHash {
 			t.Fatalf("event %d differs: %s vs %s", i, all.Events[i].EventKey, joined[i].EventKey)
 		}
+	}
+}
+
+// agent-profiles.md §7: what another agent's conversation says before the first prompt is never the owner's words, nor what
+// the session is called after.
+func TestTailAfterAHandover(t *testing.T) {
+	cwd := "/Users/sam/dev/app"
+	h, err := handover.Build(contract.HandoverInput{Agent: "OpenCode", Events: []contract.CanonicalEventInput{
+		{EventKey: "msg:p0:0", Type: contract.EventACPUpdate, Data: json.RawMessage(`{"update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"the old words"},"messageId":"p0"},"source":"transcript"}`)}}})
+	if err != nil || !handover.Starts(h.Text) || handover.Behind(h.Text) != "" {
+		t.Fatalf("a handover: %v %q", err, h.Text)
+	}
+	aiTitle := `{"type":"ai-title","aiTitle":"The old words","sessionId":"s"}` + "\n"
+	ownTitle := `{"type":"custom-title","customTitle":"My name for it","sessionId":"s"}` + "\n"
+	for name, content := range map[string]any{
+		"blocks": []any{textBlk(h.Text), textBlk("my prompt")},
+		"text":   h.Text + "my prompt",
+	} {
+		first := line(t, map[string]any{"type": "user", "uuid": "u1", "sessionId": testSID, "timestamp": ts(0), "cwd": cwd,
+			"message": map[string]any{"role": "user", "content": content}})
+		one := tail(t, first, contract.TailCheckpoint{})
+		if got := keysOf(one.Events); strings.Join(got, " ") != "sys:u1 msg:u1:1" && (name != "text" || strings.Join(got, " ") != "sys:u1 msg:u1:0") {
+			t.Fatalf("%s: keys %v", name, got)
+		}
+		if u := update(t, one.Events[0]); u["sessionUpdate"] != "notice" || u["title"] != handover.Notice {
+			t.Errorf("%s: the handover is shown as %v", name, u)
+		}
+		if said, _ := json.Marshal(update(t, one.Events[1])["content"]); string(said) != `{"text":"my prompt","type":"text"}` {
+			t.Errorf("%s: the prompt is shown as %s", name, said)
+		}
+		two := tail(t, first+aiTitle+ownTitle, one.Checkpoint) // the next read still knows how it began
+		if len(two.Events) != 1 || update(t, two.Events[0])["title"] != "My name for it" {
+			t.Errorf("%s: titles %v", name, two.Events)
+		}
+	}
+	plain := tail(t, userPrompt(t, "u1", cwd, "hi", 0)+aiTitle, contract.TailCheckpoint{})
+	if len(plain.Events) != 2 || update(t, plain.Events[1])["title"] != "The old words" {
+		t.Errorf("a session of its own: %v", plain.Events)
 	}
 }
 

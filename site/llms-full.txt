@@ -101,6 +101,7 @@ Pick a computer, pick an AI, start.
 - [Jobs keep running](https://lunafold-snowy.vercel.app/docs/jobs.md): tests, renders, builds and AI training go on without the agent.
 - [Add your machines](https://lunafold-snowy.vercel.app/docs/machines.md): another computer, or a server, also one with a GPU.
 - [Agents](https://lunafold-snowy.vercel.app/docs/agents.md): which ones work, and what goes along when you switch.
+- [Use another agent](https://lunafold-snowy.vercel.app/docs/use-another-agent.md): add one with a tap, sign in, and start.
 - [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): what every machine gets, and what stays where it is.
 - [A new machine gets ready](https://lunafold-snowy.vercel.app/docs/environments.md): your project's tools, packages and `.env` values, by themselves.
 - [Open files in a file app](https://lunafold-snowy.vercel.app/docs/file-apps.md): your folder in Finder, or in a file app on your phone.
@@ -277,8 +278,8 @@ Five ways to use more than one machine, each in a few steps.
 Address: https://lunafold-snowy.vercel.app/docs/early-version.md
 
 Run Lunafold today from source, on your Mac and Linux computers and, if you want, one server. The other pages describe it
-as it launches. Not here yet: Windows computers, more servers, other agents, and jobs that outlast Claude. Also ports,
-Stop and Start, own copies for parallel sessions, and projects that get ready by themselves.
+as it launches. Not here yet: Windows computers, more servers, Codex, other agents on a server, and jobs that outlast
+the agent. Also ports, Stop and Start, own copies for parallel sessions, and projects that get ready by themselves.
 
 - **Your computer:** macOS 13 or later, or Linux, with Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later.
 - **Cloudflare:** a free account, without a card.
@@ -564,14 +565,66 @@ Lunafold never sees or copies a login.
 - Gemini CLI isn't in this table: since June 18, 2026, Google keeps it only for companies and API keys.
 - Start a session in Lunafold if you want to move it. One that you typed as plain `codex`, `opencode` or `agy` stays on
   that computer.
-- Another agent works too if it speaks the [Agent Client Protocol](https://agentclientprotocol.com). You add it with
-  one small file on your computer. It runs only there.
+- About 30 more are one tap away, such as Goose and Cline: [Use another agent](https://lunafold-snowy.vercel.app/docs/use-another-agent.md). They move between
+  two replies, too.
 - These names belong to their makers. Lunafold is an independent project.
 
 ## Next
 
-- [Sessions](https://lunafold-snowy.vercel.app/docs/sessions.md): start one, and change its machine or its agent.
+- [Use another agent](https://lunafold-snowy.vercel.app/docs/use-another-agent.md): add one, sign in, and start.
 - [Jobs keep running](https://lunafold-snowy.vercel.app/docs/jobs.md): what keeps running when an agent stops.
+
+---
+
+# Use another agent
+
+Address: https://lunafold-snowy.vercel.app/docs/use-another-agent.md
+
+Add an agent once, and all your machines have it. Start a session with it, or let it go on with one that you have.
+
+## Add it
+
+1. In the web app, open **Settings**, then **Agents**. Search for yours, such as OpenCode, Goose or Cline.
+2. Tap **Add**, and confirm with your face, fingerprint or screen lock. Lunafold installs it on each of your machines.
+3. Tap **Sign in** next to a machine. The maker's own sign-in opens on your computer.
+
+That's all: no file to edit and no command to type. A machine that is off gets the agent when it's on again.
+
+For a server, the sign-in opens on the computer you added it from. Did you add it with a line from your phone? Then the
+app shows you a line to paste on the server.
+
+## Work with it
+
+- **Start a session:** choose **New session**, and pick it next to **Agent**.
+- **Go on with a session:** tap the agent at the top, and pick another one. It gets
+  [your files and the conversation](https://lunafold-snowy.vercel.app/docs/agents.md#what-goes-along).
+- **Change the machine:** tap the machine, as always. Most agents move between two replies, not in the middle of one.
+
+## Add one that isn't in the list
+
+It has to speak the [Agent Client Protocol](https://agentclientprotocol.com). Save a file with its command on your
+computer, such as `~/.lunafold/agents/acme.json`:
+
+```json
+{
+  "name": "Acme Agent",
+  "command": ["acme", "acp"],
+  "modesThatAsk": ["ask"]
+}
+```
+
+`modesThatAsk` names the modes in which it asks you before a change. It runs on that computer only.
+
+## Details
+
+- An agent is a program. It can read your files and the sign-ins of your other agents, like every program that you run.
+- Many of them load files from your project without asking. So Lunafold asks you once per project, before their first start.
+- To remove an agent, open its page in **Agents**. You can still read its sessions, and its own settings stay.
+
+## Next
+
+- [Agents](https://lunafold-snowy.vercel.app/docs/agents.md): how the big ones differ, and what goes along when you switch.
+- [Sessions](https://lunafold-snowy.vercel.app/docs/sessions.md): start one, and follow it from your phone.
 
 ---
 
@@ -648,8 +701,8 @@ then your tools, each project's packages and its `.env` values. The project you 
 
 1. Start a session there, or [move one there](https://lunafold-snowy.vercel.app/docs/sessions.md#change-the-machine), and ask for what you want.
 2. The first time, your phone asks once: may this project get the values from your `.env` files there? It asks about
-   the packages too, unless Claude Code already trusts that folder on your computer. Confirm with your face,
-   fingerprint or screen lock.
+   the packages too, unless your agent is Claude and already trusts that folder on your computer. Confirm with your
+   face, fingerprint or screen lock.
 3. Lunafold installs the tools and packages and starts the databases. The session shows it in one line. Then your
    message goes to your agent.
 
@@ -815,7 +868,7 @@ back](https://lunafold-snowy.vercel.app/docs/recovery.md) says how to end its ac
 - Your allowed commands and hooks are copied from your computer. A command you remove there is removed on the server
   too. What you allowed on the server itself stays.
 - Each agent signs in there itself, for example with your Claude plan. Lunafold never sees, stores or copies that login.
-  An API key, if you choose one, stays in plain text in `~/.lunafold/machine.env`, and never passes through your hub.
+  An API key, if you choose one, stays in plain text on the server, and never passes through your hub.
 - The programs an agent runs there can read that login or key, and the `.env` values of the projects you approved for
   that server. So can a project's packages and its `.lunafold/setup.sh`, which run first, and the server's first user.
   So can anyone who can run Docker there: connect only a server you trust. Your claude.ai connectors stay off on it.
@@ -884,7 +937,7 @@ We checked these prices in December 2026. The one for R2 starts in January 2027.
 
 An agent uses your own plan, or an API key that its maker bills by use, on a server too. Lunafold adds nothing to that.
 
-On a server with an API key, sessions pause after $25 of use in a day by default, as Claude Code reports it. A running
+On a server with an API key, sessions pause after $25 of use in a day by default, as your agents report it. A running
 reply ends first. The sessions continue at midnight UTC, or when you raise the limit. It's called **API spend**, on
 **Machines** under **Daily limits**, and 0 means no limit.
 
@@ -916,7 +969,7 @@ It's asleep, it crashed or it lost its network. Its sessions wait, and your othe
   they're next to the session.
 - If it's gone for good, remove it in the web app. What was only there is lost, such as a server's database.
 - A lost server? On claude.ai, under **Settings**, **Account**, **Where you're logged in**, log out its **Claude Code**
-  entry. Not there? Delete it under **Settings**, **Claude Code**. Delete its API key, if any, in Anthropic's Console.
+  entry. Not there? Delete it under **Settings**, **Claude Code**. End its API keys and other sign-ins at their makers.
 
 ## Your laptop is lost or stolen
 
@@ -985,7 +1038,7 @@ The web app says why, with the names of your machine and your folder. Fix the ca
 | "MacBook Air is asleep. This session waits." | Wake it: the session goes on by itself. Or tap **Continue on** your server |
 | "gpu-box is offline." | Check your server, as below |
 | "gpu-box is off. This session waits." | Tap **Start** on the server's page, or write a message and tap **Start and send** |
-| "Claude is not signed in on gpu-box." or "Claude's sign-in on gpu-box was refused." | For a server, run `lunafold agent login claude --on user@host` on your computer. On a computer, run `claude` there |
+| "Claude is not signed in on gpu-box." or "Claude's sign-in on gpu-box was refused." | For a server, run `lunafold agent login claude --on user@host` on your computer. On a computer, run `claude` there. Other agents: **Sign in** under **Agents** |
 | "Anthropic refused the API key on gpu-box." | Run `lunafold agent auth set --ssh user@host --now` on your computer, and paste a new key |
 | "Today's limit on servers is used up." | Wait until midnight UTC, or raise **API spend** on **Machines**, under **Daily limits** |
 | "The folder is too big for gpu-box's disk." | Free up disk space on the server: your folder may use at most 40% of what's free |
@@ -1061,10 +1114,10 @@ Most days you need two commands: `lunafold claude` to start Claude, and `lunafol
 | `lunafold stop <name>`, `lunafold start <name>` | Saves everything and powers a server off, or starts it again. A computer may ask you once if that's your server |
 | `lunafold ssh <name>` | Opens a terminal on a machine, in your project's folder |
 | `lunafold ports` | Lists a server's listening ports. `lunafold ports open 3000` opens one at `localhost:3000` |
-| `lunafold agent login claude --on user@host` | Signs Claude in on your server with your Claude plan, for the first time or again. You finish it on Claude's page |
+| `lunafold agent list` | Your agents on this computer, and what each one still needs |
+| `lunafold agent login claude --on user@host` | Signs an agent in on your server, here Claude with your plan, for the first time or again. You finish it on its maker's page |
 | `lunafold agent auth set --ssh user@host --now` | Asks for an Anthropic API key for your server, and restarts its container. Without `--now`, the key counts from the next update |
-| `lunafold devices` | Your machines, with their ids and whether each is online |
-| `lunafold devices revoke <deviceId>` | Ends a machine's access. It prints a link: approve it there |
+| `lunafold devices`, `lunafold devices revoke <deviceId>` | Your machines, with their ids and whether each is online. `revoke` ends a machine's access: approve it at the link it prints |
 
 ## Sync
 

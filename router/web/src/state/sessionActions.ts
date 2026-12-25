@@ -1,4 +1,4 @@
-import type { SessionSummary } from "../contract.ts";
+import type { AgentKind, SessionSummary } from "../contract.ts";
 import { sessionsApi } from "../api/routes.ts";
 import { withStepUp } from "../auth/stepUp.ts";
 import { app, dismissToast, toast, whenSignedOut } from "./app.ts";
@@ -82,3 +82,15 @@ export async function purgeSession(s: SessionSummary): Promise<void> {
   await withStepUp(() => sessionsApi.purge(s.sessionId), { reason: "Delete a session for good" });
   app.set((st) => ({ sessions: applySessionsChanged(st.sessions, [], [s.sessionId]) }));
 }
+
+/** The agent that the owner has just tapped in the list of an open session. Its page asks how it should go on, before anything changes. */
+const asked = createStore<{ bySession: Readonly<Record<string, AgentKind>> }>({ bySession: {} });
+whenSignedOut(() => asked.set({ bySession: {} }));
+
+/** Null: he is done with it. */
+export function askAgent(sessionId: string, agent: AgentKind | null): void {
+  const { [sessionId]: _, ...others } = asked.get().bySession;
+  asked.set({ bySession: agent === null ? others : { ...others, [sessionId]: agent } });
+}
+
+export const useAskedAgent = (sessionId: string): AgentKind | null => useStore(asked, (s) => s.bySession)[sessionId] ?? null;

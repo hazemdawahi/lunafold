@@ -69,10 +69,10 @@ function FileAppsComing() {
   );
 }
 
-/** A page of Settings: the passkeys, the browsers, the file apps. */
-export function SettingsListWaiting({ title }: { title: "Passkeys" | "Signed-in browsers" | "File apps" }) {
+/** A page of Settings: the passkeys, the browsers, the file apps, the agents and one of them. */
+export function SettingsListWaiting({ title, back = "#/settings" }: { title: string; back?: string }) {
   return (
-    <Page slot="screen-waiting" title={title} backHref="#/settings" className={PARTS}>
+    <Page slot="screen-waiting" title={title} backHref={back} className={PARTS}>
       {title === "Passkeys" ? <PasskeysLead /> : null}
       {title === "File apps" ? <FileAppsComing /> : <SkeletonRack rows={2} dated />}
     </Page>

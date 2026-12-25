@@ -44,8 +44,11 @@ func (a *Adapter) Spawn(ctx context.Context, opts contract.SpawnOptions) (contra
 	if err := os.MkdirAll(opts.LogDir, 0o700); err != nil {
 		return nil, a.notStarted("its log: %v", err)
 	}
-	name := cmp.Or(opts.LogName, "agent-"+contract.NewULID(a.o.Clock.Now())+".log")
-	log, err := os.OpenFile(filepath.Join(opts.LogDir, filepath.Base(name)), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	path := filepath.Join(opts.LogDir, filepath.Base(cmp.Or(opts.LogName, "agent-"+contract.NewULID(a.o.Clock.Now())+".log")))
+	if st, err := os.Lstat(path); err == nil && st.Size() > contract.LogMaxBytes { // of the starts before, which took their part each
+		_ = os.Remove(path)
+	}
+	log, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, a.notStarted("its log: %v", err)
 	}
@@ -57,13 +60,19 @@ func (a *Adapter) Spawn(ctx context.Context, opts contract.SpawnOptions) (contra
 	return p, nil
 }
 
+// RunningDir has a note of each process of an agent that runs, in the state folder of its adapter (profiles.EndLeft).
+func RunningDir(state string) string { return filepath.Join(state, "running") }
+
 func (a *Adapter) notStarted(why string, args ...any) *contract.Error {
 	return contract.Errorf(contract.CodeAgentStartFailed, "%s does not start: "+why, append([]any{a.o.Profile.Name}, args...)...)
 }
 
 // command is a run of the agent's own program, in a process group of its own and never as root.
 func (a *Adapter) command(ctx context.Context, dir string, env, args []string) *exec.Cmd {
-	argv := slices.Concat(a.o.Argv, args)
+	return a.run(ctx, dir, env, slices.Concat(a.o.Argv, args))
+}
+
+func (a *Adapter) run(ctx context.Context, dir string, env, argv []string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env = dir, append(env, "PWD="+dir)             // the last value counts
 	cmd.WaitDelay = contract.AgentExitWaitMs * time.Millisecond // a child of the agent's can hold its output open

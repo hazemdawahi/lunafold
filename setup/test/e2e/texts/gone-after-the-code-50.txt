@@ -7,6 +7,9 @@
     This Mac's key stays in the Keychain. To
     delete it:
       security delete-generic-password -s lunafold -a device-token
+    Any key that you gave an agent is there too:
+    in Keychain Access, delete the other entries
+    named lunafold.
     To delete the cloud side too, in your
     Cloudflare account Sam's Account (this
     deletes your synced files and history

@@ -1302,6 +1302,10 @@ func TestAnUploadRequestWithoutAConversation(t *testing.T) {
 		t.Fatalf("answer %v", err)
 	}
 	h.adapter.setTranscript(t, sidA, userEvent(t, "u1", "hello"))
-	h.mustAck(ask)
-	h.waitFor("the upload", func([]contract.Message) bool { return len(h.agentCalls("Upload")) == 1 })
+	h.agent.Regs = []contract.SessionRegistration{{SessionID: sidA, Agent: "claude", SpaceID: spaceID, Cwd: "proj", Kind: contract.RunnerTUI, StateSync: contract.StateSyncFull}}
+	for n := 1; n <= 2; n++ { // the router waits for the registration, also when it is the one that it has
+		h.mustAck(ask)
+		h.waitFor("the upload", func([]contract.Message) bool { return len(h.agentCalls("Upload")) == n })
+		h.waitFor("the registration", func([]contract.Message) bool { return len(h.registrationsOf(sidA)) == n })
+	}
 }

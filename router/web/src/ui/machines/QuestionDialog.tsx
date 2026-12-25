@@ -2,7 +2,8 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { AlertDialog as AlertDialogPrimitive } from "radix-ui";
 import { StepUpCancelled } from "../../auth/stepUp.ts";
 import { focusIsLost, optionTabInside } from "../focus.ts";
-import { Button, focusBack, FRAME, useOpener } from "../kit.tsx";
+import { Button } from "../kit.tsx";
+import { focusBack, FRAME, useOpener } from "../dialogFrame.ts";
 import { UnlockButton } from "../shared/UnlockButton.tsx";
 import { AlertDialog, AlertDialogDescription, AlertDialogOverlay, AlertDialogPortal, AlertDialogTitle } from "@/components/ui/alert-dialog";
 
@@ -75,11 +76,11 @@ export function Question({
  * tap. What it does cannot be undone, so it runs after the hub has the proof, and never when the question was closed
  * before that.
  */
-export function UnlockQuestion({ verb, reason, run, ...question }: Omit<Parameters<typeof Question>[0], "action"> & { /** "Remove" gives "Remove with Face ID". */ verb: string; /** For the sheet that asks when the browser shows no prompt from here. */ reason: string; run: () => Promise<unknown> }) {
+export function UnlockQuestion({ verb, reason, run, onError, ...question }: Omit<Parameters<typeof Question>[0], "action"> & { /** "Remove" gives "Remove with Face ID". */ verb: string; /** For the sheet that asks when the browser shows no prompt from here. */ reason: string; run: () => Promise<unknown>; onError?: (e: unknown) => void }) {
   const open = useRef(true);
   useEffect(() => {
     open.current = true;
     return () => void (open.current = false);
   }, []);
-  return <Question {...question} action={<UnlockButton variant="danger" verb={verb} reason={reason} run={() => (open.current ? run() : Promise.reject(new StepUpCancelled()))} />} />;
+  return <Question {...question} action={<UnlockButton variant="danger" verb={verb} reason={reason} onError={onError} run={() => (open.current ? run() : Promise.reject(new StepUpCancelled()))} />} />;
 }

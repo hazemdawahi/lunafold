@@ -165,6 +165,40 @@ func TestHandoverOnlyWhereItIsNeeded(t *testing.T) {
 	}
 }
 
+// environment.md §10.6: an agent hears once on what server it is, in front of the person's message, and again when that says
+// something else. The person's conversation does not have it.
+func TestAnAgentHearsWhereItRuns(t *testing.T) {
+	for kind, forgets := range map[string]bool{"opencode": false, "plain": true} { // forgets: a new process begins a new session of its own
+		t.Run(kind, func(t *testing.T) {
+			note := "This machine is a server."
+			d := device(t, kind, func(o *basic.Options) { o.Note = func() string { return note } })
+			one := d.Start()
+			sid, _ := one.New()
+			one.Say(sid, "the first prompt")
+			one.Say(sid, "the second prompt")
+			one.Stop()
+			if got, _ := heard(t, d); !slices.Equal(got, []string{note + "\nthe first prompt", "the second prompt"}) {
+				t.Errorf("it got %.400q", got)
+			}
+			two := d.Start()
+			two.Resume(sid)
+			two.Say(sid, "the third prompt")
+			if _, last := heard(t, d); strings.HasPrefix(last, note) != forgets || !strings.HasSuffix(last, "the third prompt") {
+				t.Errorf("in a new process it got %.400q", last)
+			}
+			note = "This machine is a server with a graphics card."
+			two.Say(sid, "the fourth prompt")
+			if _, last := heard(t, d); last != note+"\nthe fourth prompt" {
+				t.Errorf("of the card it got %.400q", last)
+			}
+			two.Stop()
+			if strings.Contains(string(d.Logical(sid)), "This machine") {
+				t.Error("the conversation has the server's words")
+			}
+		})
+	}
+}
+
 // §6.1 step 2: a load goes on when what the user said last in the replay is this session's last prompt, whatever the agent
 // itself wrote in the user's place. Else it is another conversation.
 func TestLoad(t *testing.T) {
@@ -231,6 +265,30 @@ func TestSpoiltSession(t *testing.T) {
 	b.Resume(sid)
 	b.Say(sid, "three")
 	if got, last := heard(t, d); len(got) != 1 || !strings.HasPrefix(last, "HANDOVER from Gemini CLI, since false, cut true") || !strings.HasSuffix(last, "\nthree") {
+		t.Errorf("after that the agent got %.400q", got)
+	}
+}
+
+// §6.1: a reply that ends without a word is a failed one, and what went with its prompt goes with the next one too.
+func TestReplyWithoutAWord(t *testing.T) {
+	a, b := device(t, "opencode"), device(t, "opencode")
+	one := a.Start()
+	sid, _ := one.New()
+	one.Say(sid, "Fix the cart")
+	one.Stop()
+	a.MoveTo(b, sid)
+	two := b.Start()
+	two.Resume(sid)
+	_, err := two.Prompt(t.Context(), sid, []contract.AcpContentBlock{contract.TextBlock("fake:title")})
+	if rpcCode(err) != contract.ACPInternalError || !strings.Contains(err.Error(), "OpenCode ended its reply without a word.") {
+		t.Fatalf("a reply without a word: %v", err)
+	}
+	lines := record(t, b, sid)
+	if end := lines[len(lines)-1]; end.Type != contract.RecordEnd || end.StopReason != string(contract.TurnEndError) {
+		t.Errorf("the record ends with %+v", end)
+	}
+	two.Say(sid, "Go on")
+	if got, last := heard(t, b); len(got) != 2 || !strings.HasPrefix(last, "HANDOVER from OpenCode") || !strings.HasSuffix(last, "\nGo on") {
 		t.Errorf("after that the agent got %.400q", got)
 	}
 }
@@ -768,7 +826,7 @@ func TestRecordOfOddMoments(t *testing.T) {
 	a, b := device(t, "opencode"), device(t, "opencode")
 	one := a.Start()
 	sid, _ := one.New()
-	one.Say(sid, "Fix the cart", "fake:late the build is done")
+	one.Say(sid, "Fix the cart", "fake:echo It is fixed.", "fake:late the build is done")
 	a.Until("what the agent says after its reply", func() bool {
 		us := one.Updates()
 		c, _ := us[len(us)-1].Fields["content"].(map[string]any)
@@ -846,4 +904,26 @@ func TestBadAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	deaf.Until("what the agent started is gone too", func() bool { return syscall.Kill(pid, 0) == syscall.ESRCH })
+}
+
+// An agent that sends more at once than Lunafold holds is ended with its reason, and what it prints as errors fills no disk
+// (agent-profiles.md §6).
+func TestAnAgentThatSendsTooMuch(t *testing.T) {
+	d := device(t, "plain", func(o *basic.Options) {
+		o.Argv, o.Profile.ACP.Args = []string{"/bin/sh", "-c", `head -c 12000000 /dev/zero >&2; read -r first; head -c 40000000 /dev/zero | tr '\0' x; exec sleep 600`}, nil
+	})
+	p, err := d.Adapter.Spawn(t.Context(), contract.SpawnOptions{Cwd: d.Cwd, LogDir: d.Home, LogName: "loud.log"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		_, _ = io.WriteString(p.Stdin(), `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`+"\n")
+	}()
+	said, _ := io.ReadAll(p.Stdout()) // until the agent is gone
+	if _ = p.Wait(); !strings.Contains(string(said), "sent more than 32 MB at once, so Lunafold ended it.") {
+		t.Errorf("its client read %.200q", said)
+	}
+	if st, err := os.Stat(filepath.Join(d.Home, "loud.log")); err != nil || st.Size() < contract.LogMaxBytes || st.Size() > contract.LogMaxBytes+100 {
+		t.Errorf("the log: %v, %v", st, err)
+	}
 }

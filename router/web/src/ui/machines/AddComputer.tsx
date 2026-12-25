@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { D, type JoinDoorResponse } from "../../contract.ts";
-import { joinsApi } from "../../api/routes.ts";
+import { joinsApi } from "../../api/joins.ts";
 import { stepUpFresh } from "../../auth/stepUp.ts";
 import { unlockName } from "../../auth/unlock.ts";
 import { serverClock } from "../../lib/clock.ts";

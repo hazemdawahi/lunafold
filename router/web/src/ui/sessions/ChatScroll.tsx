@@ -89,6 +89,7 @@ export function ChatScroll({
   waits,
   control,
   onOlder,
+  fill,
   label,
   before,
   after,
@@ -104,6 +105,8 @@ export function ChatScroll({
   control: { current: ChatScrollControl | null };
   /** Asks for older messages, when there are any. */
   onOlder: (() => void) | null;
+  /** They come by themselves while the page is not full: one that is shorter than its room cannot be scrolled up. */
+  fill: boolean;
   label: string;
   before?: ReactNode;
   after?: ReactNode;
@@ -378,6 +381,10 @@ export function ChatScroll({
 
   // Whatever React has just drawn: before it is painted, the place is the one it was.
   useLayoutEffect(restore);
+  useEffect(() => {
+    const el = scroller.current!;
+    if (fill && el.clientHeight > 0 && el.scrollHeight <= el.clientHeight + 1) older.current?.();
+  });
 
   useEffect(() => {
     const el = scroller.current!;

@@ -140,8 +140,9 @@ near a phone reads its lock screen.
 | `tag` | the first 32 characters of base64url(SHA-256(the session's id, or the ring's key without one)): a newer ring of a session takes the place of the older one, where the system does that |
 
 Names are cut at `pushNameMaxChars`, without control, bidi and zero-width characters. `<Agent>` is the
-`pickerName` of its profile (agent-profiles.md §2), else the kind with a capital letter. `<time>` is `1 h 25 min`, `2 h`
-or `7 min`.
+`pickerName` of its profile (agent-profiles.md §2) or of its row in the list (§11 there), such as `GitHub Copilot`, else
+the kind with a capital letter: at most four words of letters and digits. An agent of a person's own file goes by its
+kind, never by the name in that file. `<time>` is `1 h 25 min`, `2 h` or `7 min`.
 
 | Kind | `body` |
 |---|---|

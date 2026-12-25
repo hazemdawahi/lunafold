@@ -1,6 +1,7 @@
 // What a push says (push.md §5): one of a few fixed sentences with an agent's name and a time, and a title with a
 // project and a machine. Nothing that an agent, a file or a command says gets in here. contracts/schema/push.json
 // lists the same sentences, so another one is a change of the contract.
+import { listedAgent } from "../../../../contracts/ts/src/agent-list.ts";
 import { AGENT_PROFILES } from "../../../../contracts/ts/src/agent-profiles.ts";
 import { DEFAULTS } from "../../../../contracts/ts/src/index.ts";
 import type { Named } from "../files/projects.ts";
@@ -36,9 +37,11 @@ const BEFORE = new Map<unknown, string>([
 /** Control, bidi and zero-width characters: they could make a name read as something else. */
 const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
 
-function agentName(kind = ""): string {
+/** The name of an agent for a person: one that nobody here knows goes by its kind. */
+export function agentName(kind = ""): string {
   const plain = kind.replace(/[^a-z0-9]/g, "");
-  return AGENTS.get(kind) ?? (plain.length > 1 ? plain[0]!.toUpperCase() + plain.slice(1) : "Agent");
+  const listed = listedAgent(kind);
+  return AGENTS.get(kind) ?? listed?.pickerName ?? listed?.name ?? (plain.length > 1 ? plain[0]!.toUpperCase() + plain.slice(1) : "Agent");
 }
 
 /** `7 min`, `2 h`, `1 h 25 min`. */

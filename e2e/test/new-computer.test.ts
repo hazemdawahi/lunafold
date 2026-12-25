@@ -97,7 +97,7 @@ describe.skipIf(gate.binaries === null)("a new laptop, and the old one is gone",
     mkdirSync(dir);
     roomFor(s, dir);
     npm = registry.npm(join(dir, "node"));
-    next = s.newComputer(HOSTNAME, { dir, path: [npm.binDir] });
+    next = s.newComputer(HOSTNAME, { dir, npm });
 
     const back = await step("the new one joins, and everything comes", "D-874, D-877, D-879, D-881", async () => {
       const { back } = await hub.join(next, npm, want);
@@ -243,7 +243,7 @@ describe.skipIf(gate.binaries === null)("another laptop, and the old one stays",
     mkdirSync(dir);
     roomFor(s, dir);
     const npm = registry.npm(join(dir, "node"));
-    const next = s.newComputer(HOSTNAME, { dir, path: [npm.binDir] });
+    const next = s.newComputer(HOSTNAME, { dir, npm });
     await step("the other laptop has everything", "D-874, D-877", async () => {
       const { back } = await hub.join(next, npm, want);
       await back.everything(240_000);

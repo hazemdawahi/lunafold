@@ -30,6 +30,8 @@ export interface Outgoing {
   waits: boolean;
   /** The last block of the chat when it was sent: its own record comes after it. */
   after: string | null;
+  /** The session it went to before another agent went on, whose answer never came: the hub may have it there. */
+  first?: string | undefined;
 }
 
 export interface Draft {
@@ -43,7 +45,9 @@ export interface SessionBox {
   /** By prompt id, the key a prompt was first shown under. */
   shownAs: Map<string, string>;
   /** What "Start and send" may have sent while the box still has it: the same goes out again under the same key. */
-  tried?: { key: string; of: string; content: PromptContentBlock[] } | undefined;
+  tried?: ({ key: string; of: string; content: PromptContentBlock[] } & Pick<Outgoing, "first">) | undefined;
+  /** The session with which another agent goes on, once the page went there. */
+  next?: string;
 }
 
 const boxes = new Map<string, SessionBox>();
@@ -92,6 +96,21 @@ export function editOutgoing(sessionId: string, o: Outgoing): void {
   giveBack(sessionId, o.text);
 }
 
+/** Another agent goes on in a session of its own (handoff.md §13): what is typed goes along, and what did not leave. */
+export function carryBox(from: string, to: string): void {
+  const b = boxes.get(from);
+  if (!b) return;
+  const { text, out } = b.store.get();
+  const failed = out.filter((o) => o.state === "failed").map((o) => ({ ...o, first: o.first ?? from }));
+  b.attachments.moveTo(boxOf(to).attachments);
+  boxOf(to).store.set((s) => ({ out: [...s.out, ...failed] }));
+  if (b.tried) boxOf(to).tried = { ...b.tried, first: b.tried.first ?? from };
+  b.tried = undefined;
+  b.next = to;
+  giveBack(to, text);
+  b.store.set({ text: "", out: out.filter((o) => o.state !== "failed") });
+}
+
 export type Sendable = Pick<SessionSummary, "sessionId" | "state" | "spaceId" | "cwd" | "lease" | "stateSync">;
 
 /** What stands in a box: its words, and which photos and files. */
@@ -113,6 +132,7 @@ export function send(session: Sendable, text: string, { after = null, waits = fa
     at: Date.now(),
     waits,
     after,
+    first: tried?.first,
   };
   b.store.set((s) => ({ text: "", out: [...s.out, o] }));
   return deliver(session, o);
@@ -131,12 +151,23 @@ async function deliver(session: Sendable, o: Outgoing): Promise<void> {
     // Only its computer has this session's own state: the hub asks for it first (files-api.md §10.4).
     if (session.lease === null && session.stateSync === "metadata") await sessionsApi.resume(id);
     // Only a prompt that changes plugins or Claude's settings needs the passkey (files-api.md §10.6).
-    const res = await withStepUp(() => sessionsApi.prompt(id, o.key, content), { reason: "Change Claude's plugins or settings", precheck: false });
+    const res = await withStepUp(() => sessionsApi.prompt(o.first ?? id, o.key, content), { reason: "Change Claude's plugins or settings", precheck: false });
+    if (o.first !== undefined) return dropOutgoing(id, o.key); // the hub had it since then, and shows it itself
     boxOf(id).shownAs.set(res.prompt.promptId, o.key);
     change(id, o.key, { state: "sent", promptId: res.prompt.promptId });
   } catch (e) {
+    const next = isApiError(e, "invalid_state") && e.details.state === "not_current" ? e.details.sessionId : null;
+    if (typeof next === "string") {
+      // Another agent has just gone on: it is for that one, under the same key.
+      const now = { ...(boxOf(id).store.get().out.find((x) => x.key === o.key) ?? o), first: undefined };
+      boxOf(id).store.set((s) => ({ out: s.out.filter((x) => x.key !== o.key) }));
+      boxOf(next).store.set((s) => ({ out: [...s.out, now] }));
+      return deliver({ ...session, sessionId: next, stateSync: "full" }, now);
+    }
     if (isCancelled(e)) editOutgoing(id, o);
     else change(id, o.key, { state: "failed", problem: describeError(e) });
+    const goesOn = boxOf(id).next;
+    if (goesOn !== undefined) carryBox(id, goesOn); // the page left this one while it was on its way
   }
 }
 

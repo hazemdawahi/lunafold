@@ -235,7 +235,7 @@ A **step-up** is a passkey assertion with user verification on the same web sess
 web actions need `now − stepUpAt ≤ stepUpMaxAgeMs`, else `403 step_up_required`: adding a passkey with an existing
 session, deleting a passkey, revoking another web session, creating an app password, minting a setup code, changing
 settings (for `newSessionModes` alone see below; `olderWork` alone needs none, D-809), deleting a device, starting an own machine (power.md §14; also by a
-pick of one that is off, modes.md §8.1; not where the start only takes back a stop, which costs nothing), making a start
+pick of one that is off, or by a change of the agent there, modes.md §8.1; not where the start only takes back a stop, which costs nothing), making a start
 key (power.md §8.6) or removing one (power.md §8.5), making a line for a new server and saying yes to its word (§3.1),
 making a line for a new computer (§4.7), confirming a mass-delete guard, purging (files-api.md §8.9), writing protected
 paths (state.md §10.4), approving an admin-token request, sending a prompt that changes plugins or Claude's own settings
@@ -251,6 +251,20 @@ no step-up; a mode the router does not know counts as one that approves by itsel
 app password, admin token and device token created, approved or rotated, raises status warning `security_event` (shown
 on the web page). Trusting a folder, a prompt, an answer, a mode and the owner's yes raise none: the folder's record,
 the session and the settings show them.
+
+**The modes of an added agent** (D-735) have the agent's own names. One of its `phoneModes` asks before every change
+when its profile or the list says so (`asks` is `changes` or `plan`, agent-profiles.md §5, §11.3), and so does each mode
+that a person's own file names (§8 there). Where nothing but its name is known, only the first of `phoneModes` counts as
+one that asks: it is the mode that a session starts in, and the owner answers it with the project's one yes. Any other
+mode needs the step-up as above. A change of the agent asks for none, unless it starts a machine, so the session begins
+in the first of `phoneModes` when the owner's own default would need one.
+
+Adding an agent (`POST /v1/agents`), removing one and opening a sign-in (`POST /v1/devices/{id}/agents/{kind}/sign-in`,
+files-api.md §12.1) need `now − stepUpAt ≤ stepUpMaxAgeMs`: each makes a program run on the owner's machines. A router
+that someone took over needs no tap for them. It can add any agent of the list that ships with the device's own version,
+and no other program: the kind is a name in that list, and its address, its pins and its command are on the device. It
+can start a session of that agent in a mode of `phoneModes`, which the device checks by its own list, and it can open a
+maker's sign-in page on the computer, where the owner still signs in himself. It learns no key and no token by it.
 
 A mode asked for a session on the cloud machine needs no step-up, and it does not follow the session to a laptop unless
 the request had one of that age: the router ends such a wish, or starts the session in `default`, when it grants the

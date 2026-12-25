@@ -12,7 +12,7 @@ import { Sentence } from "../shared/Lines.tsx";
 import { cn } from "@/lib/utils";
 
 const PILL = "h-auto min-h-10 shrink-0 rounded-full px-4 text-[15px] md:min-h-9 md:text-sm";
-const QUIET = cn(buttonClass({ variant: "secondary", size: "default" }), PILL);
+export const QUIET = cn(buttonClass({ variant: "secondary", size: "default" }), PILL);
 const MAIN = cn(buttonClass({ variant: "default", size: "default" }), PILL);
 
 /**

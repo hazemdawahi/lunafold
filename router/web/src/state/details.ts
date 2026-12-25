@@ -1,9 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import type { SessionDetail } from "../contract.ts";
 import { sessionsApi } from "../api/routes.ts";
 import { app, whenSignedOut } from "./app.ts";
-import { models, noteModel } from "./models.ts";
-import { patchSession } from "./optimistic.ts";
+import { noteModel } from "./models.ts";
 import { createStore, useStore } from "./store.ts";
 
 // What a session that is not open asks for: its requests are only in its detail, so Home asks for the details of the
@@ -84,54 +83,4 @@ export function useOpenRequests(ids: readonly string[]): Readonly<Record<string,
     return () => cancelAnimationFrame(frame);
   }, [key, changed]);
   return byId;
-}
-
-/** The sessions that were asked for their model alone, each once: the one used last in a project says it for the next. */
-const modelAsked = new Map<string, Promise<void>>();
-whenSignedOut(() => modelAsked.clear());
-
-function askModel(id: string): Promise<void> {
-  const before = modelAsked.get(id);
-  if (before) return before;
-  // One that did not come is asked for again the next time a page wants it.
-  const now = sessionsApi.get(id).then(noteModel, () => void modelAsked.delete(id));
-  modelAsked.set(id, now);
-  return now;
-}
-
-/**
- * Asks for the model of a session that this browser has never seen, so that New session names the exact one. True while
- * the answer is on its way; without one the page says what it knows.
- */
-export function useModelComing(id: string | undefined): boolean {
-  const seen = useStore(models, (s) => s.seen);
-  const [answered, setAnswered] = useState<string | null>(null);
-  const wanted = id !== undefined && !seen[id] && answered !== id ? id : null;
-  useEffect(() => {
-    if (wanted === null) return;
-    let here = true;
-    void askModel(wanted).then(() => {
-      if (here) setAnswered(wanted);
-    });
-    return () => {
-      here = false;
-    };
-  }, [wanted]);
-  return wanted !== null;
-}
-
-/** Takes an answered request off the page at once; what comes back puts it there again (state/optimistic.ts). */
-export function takeRequest(sessionId: string, requestId: string): () => void {
-  const detail = openRequests.get().byId[sessionId];
-  const waiting = app.get().sessions[sessionId]?.pendingInputs ?? 0;
-  const left = Math.max(0, waiting - 1);
-  const putBack = patchSession(sessionId, left > 0 ? { pendingInputs: left } : { pendingInputs: 0, state: "running" });
-  if (detail) {
-    const without = { ...detail, permissions: detail.permissions.filter((p) => p.requestId !== requestId), elicitations: detail.elicitations.filter((e) => e.requestId !== requestId) };
-    openRequests.set((s) => ({ byId: { ...s.byId, [sessionId]: without } }));
-  }
-  return () => {
-    putBack();
-    if (detail) openRequests.set((s) => ({ byId: { ...s.byId, [sessionId]: detail } }));
-  };
 }

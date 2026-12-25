@@ -1,0 +1,16 @@
+{
+  "agent": "cline",
+  "kind": "none",
+  "method": null,
+  "ok": false,
+  "cliVersion": "3.0.77",
+  "adapterVersion": null,
+  "credentialSetAt": null,
+  "loginExpiresAt": null,
+  "warnings": [],
+  "checkedAt": 1797431405000,
+  "state": "sign_in",
+  "problem": "sign_in_failed",
+  "signIn": [{ "id": "cline", "name": "Sign in with Cline", "where": "here" }],
+  "signingIn": true
+}

@@ -54,15 +54,15 @@ func newWorld(t *testing.T, goos string) *world {
 	return w
 }
 
-// sessionAgent is the shown agent whose session files are read.
+// sessionAgent is the agent that is on and whose session files are read.
 func sessionAgent(t *testing.T) contract.AgentProfile {
 	t.Helper()
 	for _, p := range contract.AgentProfiles() {
-		if p.Shown && p.Sessions.Store == "file_per_session" {
+		if p.On() && p.Sessions.Store == "file_per_session" {
 			return p
 		}
 	}
-	t.Fatal("no shown agent keeps a file for each session")
+	t.Fatal("no agent that is on keeps a file for each session")
 	return contract.AgentProfile{}
 }
 

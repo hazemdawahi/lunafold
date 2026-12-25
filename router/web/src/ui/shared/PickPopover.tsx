@@ -1,7 +1,7 @@
 import type { ReactNode, RefObject } from "react";
 import { byFinger } from "../device.ts";
 import { focusIsLost } from "../focus.ts";
-import { useOpener } from "../kit.tsx";
+import { useOpener } from "../dialogFrame.ts";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 

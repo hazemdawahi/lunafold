@@ -654,6 +654,11 @@ describe("the panel that asks", () => {
     expect(put(held({ reason: "mass_change", changeCount: 640 }))).toBe("640 files changed at once on Studio MacBook.");
     expect(answers()).toEqual(["Keep the changes", "Put the files back"]);
     expect(card().textContent).not.toMatch(/delete/i);
+    // The files of an agent have its name.
+    for (const [namespace, whose] of [["agt_claude", "Claude's files"], ["agt_goose", "Goose's files"]] as const) {
+      put(held({ namespace }));
+      expect(card().textContent).toContain(whose);
+    }
     expect(put(held({ reason: "recent_other_writer", changeCount: 3 }))).toBe("Files that another machine had just changed were written over on Studio MacBook.");
     expect(put(held({ reason: "a_new_one" as never }))).toBe("A large change on Studio MacBook waits for you.");
     // Not taken: the question is back, with one line.
@@ -715,6 +720,20 @@ describe("the panel that asks", () => {
     expect([...card().querySelectorAll("button")].map((b) => b.textContent)).toEqual([expect.stringMatching(/^Trust with /), "Open the question"]);
   });
 
+  it("asks about the agent that would start there: that of a new session, and the one that a session changes to", () => {
+    const trust: TrustCard = { spaceId: NS, cwd: "docs", listedAt: 7, groups: [{ group: "approvals", count: 1, names: ["Goose: goose acp"] }], changes: [] };
+    const changes = waits({ permissions: [], pendingInputs: 0, state: "paused", pausedReason: "trust_needed", agentChange: { agent: "goose", state: "waiting", at: 1 } });
+    hub([changes]);
+    const start: Need = { key: "request:r", at: 1, kind: "trust", session: null, request: { requestId: "r", agent: "goose" } as never, trust };
+    const change: Need = { key: "session:s", at: 2, kind: "trust", session: changes, request: null, trust };
+    for (const needs of [[start, change], [change, start]]) {
+      panel(needs);
+      expect(card().querySelector("h3")!.textContent).toBe("Trust docs for Goose?");
+      expect(card().textContent).toContain("Goose can read and change this project.");
+      expect(root!.textContent!.match(/Trust docs for \w+\?/g), "the open card, and the line of the other").toEqual(["Trust docs for Goose?", "Trust docs for Goose?"]);
+    }
+  });
+
   it("says why a new session did not start, until its owner has closed it or starts the next one", async () => {
     const failed = { requestId: "req_9", state: "failed", updatedAt: 1, error: { code: "create_failed", message: "npm is missing", retryable: false, details: {} } } as unknown as SessionRequest;
     let answer = () => apiError(503, "unavailable");
@@ -768,6 +787,11 @@ describe("the panel that asks", () => {
     expect(card().querySelector("h3")!.textContent).toBe("Claude is not signed in on the server.");
     expect(card().querySelector("code")!.textContent).toBe("lunafold agent login claude --on user@server");
     expect(answers()).toEqual(["Do not start it"]);
+    const goose = { ...signIn, agent: "goose" };
+    panel([need(goose), { ...need({ ...goose, requestId: "req_8" }), key: "request:req_8" }]);
+    expect(root!.textContent!.match(/[A-Z]\w+ is not signed in on the server/g), "the open card, and the line of the other").toEqual(["Goose is not signed in on the server", "Goose is not signed in on the server"]);
+    expect(card().textContent).toContain("Sign in to Goose there.");
+    panel([need(signIn)]);
     button("Do not start it")!.click();
     expect(app.get().requests).toEqual([]);
     await settle();

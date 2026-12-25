@@ -25,16 +25,22 @@ import (
 // machine.md §1.3, D-356: `init` can install a server before the laptop's daemon says hello. Its agents then live in
 // /home/luna, the owner signs Claude in there, and the laptop's home is known only later. The home that holds the
 // login stays the home at the next start, also once the welcome names the laptop's, with mirror_unavailable for that
-// one. Without a login the agents move, and a home with a login of its own is never left out.
+// one. Without a login the agents move, and a home with a login of its own is never left out. An agent that the owner
+// added keeps its home too, once it works there (D-985).
 func TestAHomeThatHoldsALoginStays(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		logins []string
+		added  string // what manager.json says of an added agent
 		want   string
 	}{
-		{"signed in", []string{"/home/luna"}, "/home/luna"},
-		{"not signed in", nil, "/Users/sam"},
-		{"signed in in both", []string{"/home/luna", "/Users/sam"}, "/Users/sam"},
+		{"signed in", []string{"/home/luna"}, "", "/home/luna"},
+		{"not signed in", nil, "", "/Users/sam"},
+		{"signed in in both", []string{"/home/luna", "/Users/sam"}, "", "/Users/sam"},
+		{"another agent works there", nil, `"state":"ready","checkedAt":1`, "/home/luna"},
+		{"another agent works there, and Claude in both", []string{"/home/luna", "/Users/sam"}, `"state":"failed","checkedAt":1`, "/home/luna"},
+		{"nobody is signed in to the other agent", nil, `"state":"sign_in","checkedAt":1`, "/Users/sam"},
+		{"the other agent never answered", nil, `"state":"failed"`, "/Users/sam"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			g := newRig(t, func(e *Env) { e.PathMode, e.Provider = nil, "own" })
@@ -49,6 +55,9 @@ func TestAHomeThatHoldsALoginStays(t *testing.T) {
 			<-done
 			for _, home := range c.logins {
 				writeTestFile(t, filepath.Join(g.root, home, ".claude", ".credentials.json"), "{}")
+			}
+			if c.added != "" { // of a kind that this version does not know, so nothing is started or installed for it
+				writeTestFile(t, filepath.Join(g.data, "state", "agents", "manager.json"), `{"agents":[{"kind":"acme",`+c.added+`}]}`)
 			}
 			g.router.SetWelcome(func(w *contract.DeviceWelcomeMsg) {
 				w.Settings.PathMode = contract.PathModeMirror

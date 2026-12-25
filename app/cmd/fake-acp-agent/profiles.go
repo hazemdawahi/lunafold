@@ -246,7 +246,15 @@ func (o *other) open(id string) (*chat, bool) {
 func (o *other) save(c *chat) {
 	raw, _ := json.Marshal(c)
 	_ = os.MkdirAll(filepath.Dir(o.path(c.ID)), 0o700)
-	if err := os.WriteFile(o.path(c.ID), raw, 0o600); err != nil {
+	next := o.path(c.ID) + ".new" // whole or not at all: a test reads it while the agent works
+	err := os.WriteFile(next, raw, 0o600)
+	if err == nil {
+		err = os.Rename(next, o.path(c.ID))
+	}
+	if err != nil { // on Windows nobody can take the place of a file that is being read
+		err = os.WriteFile(o.path(c.ID), raw, 0o600)
+	}
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "fake-acp-agent: %v\n", err)
 	}
 }
@@ -546,6 +554,13 @@ func (t *otherTurn) run(cmd string) bool {
 		t.write("agent_message_chunk", arg+"="+os.Getenv(arg))
 	case "write", "read", "permission":
 		t.tool(name, first, rest)
+	case "work":
+		if !work(t.ctx, arg, t.s.id, t.s.cwd, t.s.mode, func(rel, text string, write func() (string, bool, any)) {
+			_, _, _ = write()
+			t.tool("write", rel, text)
+		}) {
+			t.write("agent_message_chunk", workNeeds)
+		}
 	case "elicit":
 		res, _ := t.a.request(t.ctx, "elicitation/create", map[string]any{"sessionId": t.s.id, "mode": "form", "message": "fake elicitation", "requestedSchema": json.RawMessage(arg)})
 		t.write("agent_message_chunk", "elicitation: "+string(res))

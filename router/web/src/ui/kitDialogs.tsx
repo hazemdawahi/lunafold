@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { X } from "lucide-react";
 import { AlertDialog as AlertDialogPrimitive, Dialog as DialogPrimitive } from "radix-ui";
 import { optionTabInside } from "./focus.ts";
-import { Button, FRAME, ModalClose, useGiveFocusBack, type DialogChoice } from "./kit.tsx";
+import { Button, ModalClose, type DialogChoice } from "./kit.tsx";
+import { FRAME, useGiveFocusBack } from "./dialogFrame.ts";
 import { LEAVE_MAX_MS, lessMotion } from "./motion.ts";
 import { useSheetDrag } from "./sheetDrag.ts";
 import { AlertDialog, AlertDialogDescription, AlertDialogOverlay, AlertDialogPortal, AlertDialogTitle } from "@/components/ui/alert-dialog";

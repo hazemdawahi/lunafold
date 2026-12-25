@@ -17,9 +17,10 @@ import { afterAll, describe, expect, it } from "vitest";
 import { DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { Downloads } from "../src/downloads.ts";
 import { HttpError } from "../src/http.ts";
+import { idle, OTHER, OtherAgent } from "../src/other-agent.ts";
 import { ownServer } from "../src/own-server.ts";
 import { harnessEnv } from "../src/paths.ts";
-import type { CanonicalEvent, Phone, TrustCard } from "../src/phone.ts";
+import type { CanonicalEvent, Phone, SessionSummary, TrustCard } from "../src/phone.ts";
 import { ManagedProcess } from "../src/proc.ts";
 import { eventsOf, findTranscript, localTree, step } from "../src/scenario.ts";
 import { startStack } from "../src/stack.ts";
@@ -392,5 +393,38 @@ describe.skipIf(gate.binaries === null)("a server that the owner stops while it 
         await waitFor(`the agent's shell says ${word}`, () => (file(id).includes(`node ${process.versions.node} says ${word}`) ? true : undefined), { timeoutMs: SYNC_MS });
       }
     });
+  }, 600_000);
+
+  it("goes on with another agent, which does the first message that waited for Claude", async () => {
+    const { s, phone, laptop, machineId, root } = t.parts();
+    const { trusted, waiting } = through(phone);
+    await t.ready();
+    const other = new OtherAgent(s);
+    await other.add(machineId);
+    mkdirSync(join(laptop.spacePath, "other"), { recursive: true });
+    for (const [path, text] of Object.entries({ ".gitignore": "node_modules/\n", ...downloads!.project("other-pack", "other-one") })) writeFileSync(join(laptop.spacePath, "other", path), text);
+    await waitFor("the project on the server", () => existsSync(join(root, "other", "package-lock.json")) || undefined, { timeoutMs: SYNC_MS });
+    downloads!.hold();
+    const first = await trusted((await phone.createSession(s.space.spaceId, `${other.work("first", 3, 100)}\nfake:echo first words`, "other", undefined, machineId)).requestId);
+    await waiting(first, "fake:work");
+    await phone.prompt(first, `${other.work("second", 3, 100)}\nfake:echo second words`);
+    await phone.stepUp();
+    expect((await phone.changeAgent(first, OTHER, { when: "now" })).status).toBe(202);
+
+    // Until its first reply the old session is the one of the conversation; its message waits there too, and a new folder's card can come.
+    const next = await waitFor("the other agent goes on", async (seen) => {
+      const ss = (await phone.session(first)) as SessionSummary & { trust?: TrustCard };
+      seen.value = ss;
+      if (ss.agentChange?.state === "failed") throw new Error(`the change failed: ${JSON.stringify(ss.agentChange)}`);
+      if (ss.agentChange?.state === "starting") downloads!.letGo();
+      if (ss.pausedReason === "trust_needed" && ss.trust !== undefined) await phone.trustSession(first, ss.trust);
+      return ss.continuedBy;
+    }, { timeoutMs: READY_MS });
+    await idle(s, next, machineId, READY_MS);
+    // Claude's file has the first message as one of a stopped reply (D-966): what it began there is not done.
+    expect(other.workedAlone().filter((r) => r.sid !== first).map((r) => `${r.label} ${r.what}`), "the work of each message, once").toEqual(["first done", "second done"]);
+    const replies = (await phone.allEvents(next)).filter((e) => e.type === "turn.started" && typeof e.data.promptId === "string");
+    expect(new Set(replies.map((e) => e.data.promptId)).size).toBe(2);
+    expect(replies).toHaveLength(2);
   }, 600_000);
 });

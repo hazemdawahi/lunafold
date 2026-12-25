@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"os"
 
+	"github.com/hazemdawahi/lunafold/app/internal/agents/basic"
 	"github.com/hazemdawahi/lunafold/app/internal/agents/claude"
 	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/localtools"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
@@ -32,8 +34,34 @@ func components() node.Components {
 		Hooks:       newHookHandler,
 		RedactText:  agentstate.RedactText,
 		ReplaceKeys: agentstate.ReplaceKeysText,
+		Handovers:   handovers,
 		LastSyncAt:  lastSyncAt,
 	}
+}
+
+// handovers reads the conversation of any agent for another one. This device's secrets stay out of it: the tokenizer that
+// puts its paths in knows none, so their marks stay.
+func handovers(profile func() contract.PathProfile) engine.Handovers {
+	return engine.Handovers{Tail: readTranscript, Redact: agentstate.RedactEvents,
+		Paths: func(name string, data []byte) ([]byte, error) {
+			t, err := agentstate.NewTokenizer(profile())
+			if err != nil {
+				return nil, err
+			}
+			return t.DetokenizeFile(name, data)
+		}}
+}
+
+// readTranscript is how the stored transcripts of an agent of kind are read; the agent need not be on this device. nil for
+// one that keeps its own and that this version does not start.
+func readTranscript(kind string) engine.ReadTranscript {
+	if read := (map[string]engine.ReadTranscript{claude.Kind: claude.TailTranscript})[kind]; read != nil {
+		return read
+	}
+	if p, ok := contract.AgentProfileOf(kind); ok && p.Level != contract.AgentLevelBasic {
+		return nil
+	}
+	return basic.ReadRecord(kind)
 }
 
 // lastSyncAt reads A1's Report for the DaemonStatus spaces (decisions-device.md A1 #2).
@@ -86,10 +114,10 @@ func newHookHandler(d node.HookDeps) (node.HookHandler, error) {
 }
 
 // hookDeps passes the runtime's hook deps on to A2's handler.
-func hookDeps(d node.HookDeps) (claude.HookDeps, error) {
+func hookDeps(d node.HookDeps) (none claude.HookDeps, _ error) {
 	ad, ok := d.Adapter.(*claude.Adapter)
 	if !ok {
-		return claude.HookDeps{}, contract.NewError(contract.CodeInvalidState, "hooks need the Claude adapter")
+		return none, contract.NewError(contract.CodeInvalidState, "hooks need their own agent's adapter")
 	}
 	return claude.HookDeps{Adapter: ad, Leases: d.Leases, Oracle: d.Oracle, Events: d.Events,
 		Permissions: d.Permissions, Router: d.Router, Registration: d.Registration, Profile: d.Profile, DeviceName: d.DeviceName,

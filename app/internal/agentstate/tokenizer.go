@@ -167,12 +167,13 @@ func IsCredentialVar(name string) bool {
 
 // CredentialEnvSecrets returns the values of credential variables in env (KEY=value pairs) that look
 // like secrets: a detector matches or the value is at least 16 bytes long (flags such as
-// CLAUDE_CODE_USE_BEDROCK=1 and regions are not secrets).
+// CLAUDE_CODE_USE_BEDROCK=1 and regions are not secrets). A key of any agent is one in the sessions of all of them: each
+// can print what is in the environment of its commands.
 func CredentialEnvSecrets(env []string) []string {
 	var out []string
 	for _, kv := range env {
 		k, v, ok := strings.Cut(kv, "=")
-		if !ok || !IsCredentialVar(k) {
+		if !ok || !IsCredentialVar(k) && !contract.HoldsAgentCredential(k) {
 			continue
 		}
 		if DetectSecret(v) != "" || len(v) >= minEnvSecretLen {

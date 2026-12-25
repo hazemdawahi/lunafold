@@ -4,7 +4,10 @@ import * as nodeHub from "../demo/hub.ts";
 import { PICTURE } from "../e2e/mock/picture.ts";
 import { hashContent } from "../e2e/mock/util.ts";
 import { setFetch } from "../src/api/http.ts";
-import { addsApi, authApi, filesApi, joinsApi, projectsApi, pushApi, sessionsApi, statusApi, valuesApi } from "../src/api/routes.ts";
+import { agentsApi } from "../src/api/agents.ts";
+import { addsApi, authApi, filesApi, projectsApi, pushApi, sessionsApi, statusApi } from "../src/api/routes.ts";
+import { valuesApi } from "../src/api/values.ts";
+import { joinsApi } from "../src/api/joins.ts";
 import { load, stop } from "./helpers/demo.ts";
 
 // The hub in the demo's page (demo/hub.ts): the browser tests' hub with stand-ins for what it takes from Node.
@@ -102,6 +105,11 @@ async function everyRoute(hub: Hub): Promise<Record<string, string>> {
 
   const project = { spaceId, root: "demo" };
   Object.assign(state.devices.find((d) => d.deviceId === box)!, { sealKey: "k".repeat(43) });
+  await call("agents.add", () => agentsApi.add("goose"));
+  await call("agents.signIn", () => agentsApi.signIn(mac, "goose", "browser"));
+  await call("agents.cancelSignIn", () => agentsApi.cancelSignIn(mac, "goose"));
+  await call("agents.remove", () => agentsApi.remove("goose"));
+
   await call("values.view", valuesApi.view);
   await call("values.yesOptions", () => valuesApi.yesOptions({ project, deviceId: box }));
   await call("values.giveYes", () => valuesApi.giveYes("none", {} as never));
@@ -159,6 +167,9 @@ async function everyRoute(hub: Hub): Promise<Record<string, string>> {
   await call("sessions.setAgentMode", () => sessionsApi.setAgentMode(PICTURE.train, "plan"));
   await call("sessions.cancel", () => sessionsApi.cancel(PICTURE.data));
   await call("sessions.runOn", () => sessionsApi.runOn(id, box, "now"));
+  for (const d of state.devices) d.agents = [...d.agents, { agent: "goose", ok: true, state: "ready" } as never];
+  await call("sessions.changeAgent", () => sessionsApi.changeAgent(PICTURE.train, { idempotencyKey: "six", agent: "goose", when: "turn_end" }));
+  await call("sessions.cancelAgent", () => sessionsApi.cancelAgent(PICTURE.train));
   await call("sessions.retry", () => sessionsApi.retry(id));
   await call("sessions.resume", () => sessionsApi.resume(id));
   const asked = await call("sessions.create", () => sessionsApi.create({ idempotencyKey: "five", agent: "codex", spaceId, cwd: "demo", deviceId: box, modelId: "gpt-6.2-sol", prompt: [{ type: "text", text: "Hello" }] } as never));
@@ -181,7 +192,7 @@ describe("the hub in the page", () => {
     const nodes = await everyRoute(nodeHub);
     const ours = await everyRoute(page);
     expect(ours).toEqual(nodes);
-    const apis = { auth: authApi, joins: joinsApi, adds: addsApi, values: valuesApi, status: statusApi, push: pushApi, sessions: sessionsApi, projects: projectsApi, files: filesApi };
+    const apis = { auth: authApi, agents: agentsApi, joins: joinsApi, adds: addsApi, values: valuesApi, status: statusApi, push: pushApi, sessions: sessionsApi, projects: projectsApi, files: filesApi };
     // Addresses only, which the page asks for itself.
     const urls = ["files.fileUrl", "files.zipUrl", "files.blobUrl"];
     const all = Object.entries(apis).flatMap(([api, calls]) => Object.keys(calls).map((fn) => `${api}.${fn}`));

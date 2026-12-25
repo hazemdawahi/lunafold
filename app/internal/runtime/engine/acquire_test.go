@@ -523,7 +523,7 @@ func TestResumeGoesOnInTheSessionsLastMode(t *testing.T) {
 		want  string
 	}{{true, "acceptEdits", "acceptEdits"}, {true, "auto", "default"}, {true, "", "default"}, {false, "acceptEdits", "default"}} {
 		h := newHarness(t)
-		s := h.e.newSession(sidA, 2, spaceID, "", h.root)
+		s := h.e.newSession(h.e.first(), sidA, 2, spaceID, "", h.root)
 		s.lastHolder, s.grantMode = tc.last, tc.known
 		if got := s.fallbackMode(context.Background()); got != tc.want {
 			t.Errorf("%+v: %s", tc, got)

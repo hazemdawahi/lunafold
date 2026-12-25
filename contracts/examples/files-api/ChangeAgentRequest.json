@@ -1,0 +1,5 @@
+{
+  "idempotencyKey": "change-0190f5b1c2d3",
+  "agent": "opencode",
+  "when": "turn_end"
+}

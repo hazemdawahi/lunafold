@@ -58,6 +58,7 @@ type session struct {
 	since, cut bool                           // of the handover: it had what came before; the last reply was cut
 	has        bool                           // the agent answered with all of it, so its own session can be resumed
 	moved      bool                           // the agent's own session began with a handover
+	noted      string                         // the digest of the server's note that it got last
 	at         contract.TailCheckpoint        // of the record, when it was last kept
 
 	begun   bool            // the record has the line of this start
@@ -65,6 +66,7 @@ type session struct {
 	prompt  string          // the last prompt's id
 	made    int             // the ids made of it
 	running bool            // its reply runs
+	said    bool            // it said or did something in it
 	cause   string          // why the agent waits, as a notice said; "" once the reply goes on
 
 	talk        *words // the message that still comes, or the one just before
@@ -72,6 +74,7 @@ type session struct {
 	calls       map[string]*call
 	compactions map[string]*words
 	failed      bool // a line was lost, and the log says so
+	tooMuch     bool // a message got longer than Lunafold holds, so the agent has to end
 }
 
 // words is a message or a summary of the agent's: its own id, the one it leaves with, and what the record lacks of it.
@@ -124,12 +127,8 @@ func (s *session) opened(res json.RawMessage) *rpcError {
 		}
 	}
 	s.modes = nil
-	p := s.a.o.Profile
-	if p.WithoutModes() { // or it names them only to who is signed in, which the test of the list was not
-		l := *p.Listed
-		l.Modes = profiles.ModesOf(res)
-		p = l.Profile()
-	}
+	s.a.names(profiles.ModesOf(res))
+	p := s.a.profile()
 	for _, m := range p.Modes {
 		if slices.Contains(offers, m.ID) {
 			s.modes = append(s.modes, m)
@@ -272,7 +271,7 @@ func (s *session) save() {
 			return err
 		}
 		s.at = res.Checkpoint
-		return s.a.keep(s.id, &agentSession{Agent: s.agent, Known: s.at, Moved: s.moved})
+		return s.a.keep(s.id, &agentSession{Agent: s.agent, Known: s.at, Moved: s.moved, Note: s.noted})
 	}()
 	if err != nil {
 		s.lost("the agent's own session was not kept", err)
@@ -318,8 +317,9 @@ func (s *session) replayedIts(cp contract.TailCheckpoint) bool {
 
 // ---- prompts ----
 
-// compose makes the agent's prompt of the client's blocks, and records it: the handover first when the agent has not got
-// the conversation, then the line that keeps a prompt from being one of the agent's own commands (agent-profiles.md §6.3).
+// compose makes the agent's prompt of the client's blocks, and records it: the server's note first, once, then the handover
+// when the agent has not got the conversation, then the line that keeps a prompt from being one of the agent's own commands
+// (agent-profiles.md §6.3).
 func (s *session) compose(blocks []json.RawMessage) ([]json.RawMessage, *rpcError) {
 	if s.running {
 		return nil, failure(contract.ACPInvalidParams, "a reply runs")
@@ -350,7 +350,7 @@ func (s *session) compose(blocks []json.RawMessage) ([]json.RawMessage, *rpcErro
 		before, err = s.handOver()
 	}
 	if err == nil {
-		s.prompt, s.made = uuid.NewV4().String(), 0
+		s.prompt, s.made, s.said = uuid.NewV4().String(), 0, false
 		s.used[s.prompt] = true
 		line := contract.AgentRecordLine{Type: contract.RecordPrompt, ID: s.prompt, Mode: s.mode, From: fromOwner}
 		if s.a.wrote(s.id, text) {
@@ -365,11 +365,36 @@ func (s *session) compose(blocks []json.RawMessage) ([]json.RawMessage, *rpcErro
 		return nil, failure(contract.ACPInternalError, "Lunafold could not record the prompt: %s", cause(err))
 	}
 	s.running = true
+	before = append(s.machineNote(), before...)
 	s.save()
 	if contract.ReadsAsCommand(text) {
 		before = append(before, textBlock(contract.BasicPromptLine))
 	}
 	return append(before, plain...), nil
+}
+
+// machineNote returns the block that tells the agent on what server it is, once for each session of the agent's own, and again
+// when it says something else. The record is the person's conversation, so it does not have it.
+func (s *session) machineNote() []json.RawMessage {
+	if s.a.o.Note == nil {
+		return nil
+	}
+	text := s.a.o.Note()
+	digest := contract.SHA256Hex([]byte(text))[:16]
+	if text == "" || digest == s.noted {
+		return nil
+	}
+	s.noted = digest
+	// An agent that nobody tested for it can make its title of these words.
+	s.moved = s.moved || s.a.o.Profile.Listed != nil || s.a.o.Profile.Own != nil
+	return []json.RawMessage{forAgent(text)}
+}
+
+// forAgent is a text block that says that it is for the agent: OpenCode then keeps it apart from the owner's words and out
+// of the title that it makes of them.
+func forAgent(text string) json.RawMessage {
+	block, _ := contract.Marshal(map[string]any{"type": "text", "text": text, "annotations": map[string]any{"audience": []string{"assistant"}}})
+	return block
 }
 
 // wrote reports whether text is the continuation prompt Lunafold made for the session, once.
@@ -394,12 +419,14 @@ func (s *session) begin() error {
 	return err
 }
 
+// HandoverDir has the files of the sessions whose text is a digest, <session id>.md.
+func (a *Adapter) HandoverDir() string { return filepath.Join(a.o.StateDir, "handovers") }
+
 // handOver returns the block that brings the agent what it has not got of the conversation, and records that it went. The
 // whole of a long one is in a file that the text names. It is not sent as a resource_link: OpenCode and Gemini CLI put a
-// linked file whole into the prompt, which is what a digest is there to avoid. The block says that it is for the agent:
-// OpenCode then keeps it apart from the owner's words and out of the title that it makes of them.
+// linked file whole into the prompt, which is what a digest is there to avoid.
 func (s *session) handOver() ([]json.RawMessage, error) {
-	file := filepath.Join(s.a.o.StateDir, "handovers", s.id+".md")
+	file := filepath.Join(s.a.HandoverDir(), s.id+".md")
 	h, err := s.a.o.Handover(contract.HandoverInput{SessionID: s.id, Agent: s.a.o.Profile.Name, Events: s.missing, Since: s.since, Cut: s.cut, File: file})
 	if err != nil || h.Text == "" { // nobody said anything yet
 		return nil, err
@@ -411,10 +438,9 @@ func (s *session) handOver() ([]json.RawMessage, error) {
 			return nil, err
 		}
 	}
-	block, _ := contract.Marshal(map[string]any{"type": "text", "text": h.Text, "annotations": map[string]any{"audience": []string{"assistant"}}})
 	size, id := int64(len(h.Text)), uuid.NewV4().String()
 	s.used[id] = true
-	return []json.RawMessage{block}, s.a.write(s.id,
+	return []json.RawMessage{forAgent(h.Text)}, s.a.write(s.id,
 		contract.AgentRecordLine{Type: contract.RecordHandover, ID: id, Agent: s.a.Kind(), Form: h.Form, Bytes: &size})
 }
 
@@ -427,11 +453,12 @@ func (s *session) took() {
 	}
 }
 
-// end records how the reply ended.
-func (s *session) end(stop string) {
+// end records how the reply ended. silent: by itself, with nothing said and nothing done, which is no answer.
+func (s *session) end(stop string) (silent bool) {
 	s.flush()
 	s.talk = nil
-	if !slices.Contains([]string{"end_turn", "max_tokens", "max_turn_requests", "refusal", stopCancelled}, stop) {
+	silent = stop == "end_turn" && !s.said
+	if silent || !slices.Contains([]string{"end_turn", "max_tokens", "max_turn_requests", "refusal", stopCancelled}, stop) {
 		stop = stopError
 	}
 	if stop != stopCancelled && stop != stopError {
@@ -442,6 +469,7 @@ func (s *session) end(stop string) {
 		s.lost("the end of a reply was not recorded", err)
 	}
 	s.save()
+	return silent
 }
 
 // ---- updates ----
@@ -463,6 +491,11 @@ func (s *session) take(u map[string]json.RawMessage) map[string]json.RawMessage 
 			s.replay.WriteString(b.Text)
 		}
 		return nil
+	}
+	switch kind {
+	case "usage_update", "available_commands_update", "config_option_update", "user_message_chunk":
+	default: // a bare "something changed" says nothing
+		s.said = s.said || kind != "session_info_update" || str(u["title"]) != ""
 	}
 	switch kind {
 	case "agent_message_chunk", "agent_thought_chunk":
@@ -493,14 +526,17 @@ func (s *session) take(u map[string]json.RawMessage) map[string]json.RawMessage 
 	case "compaction_update", "compaction_summary_chunk":
 		s.compaction(kind, u)
 	case "current_mode_update":
-		s.mode = str(u["currentModeId"])
+		if s.mode = str(u["currentModeId"]); s.mode == s.asked { // the client set it, and records it itself (agents.md §2.4)
+			return nil
+		}
 	case "config_option_update": // the client follows the mode only
 		var options []option
 		_ = json.Unmarshal(u["configOptions"], &options)
 		was := s.mode
-		if s.note(options); s.mode == was {
+		if s.note(options); s.mode == was || s.mode == s.asked {
 			return nil
 		}
+		s.said = true
 		return map[string]json.RawMessage{"sessionUpdate": quote("current_mode_update"), "currentModeId": quote(s.mode)}
 	case "usage_update":
 	default: // a copy of the prompt, which the record has; the agent's own commands (§6.3); what nobody asked for
@@ -523,11 +559,20 @@ func (s *session) chunk(kind string, u map[string]json.RawMessage) {
 	u["messageId"] = quote(s.talk.id)
 	var b struct{ Type, Text string }
 	if _ = json.Unmarshal(u["content"], &b); b.Type == "text" {
-		s.talk.text.WriteString(b.Text)
+		s.add(s.talk, b.Text)
 		return
 	}
 	s.flush()
 	s.record(s.talk.id, u)
+}
+
+// add joins a part to its message, unless that gets longer than one line may be.
+func (s *session) add(w *words, text string) {
+	if w.text.Len()+len(text) > contract.AgentLineMaxBytes {
+		s.tooMuch = true
+		return
+	}
+	w.text.WriteString(text)
 }
 
 // tool takes in what the agent says of a tool call. One that ended goes to the record with its result.
@@ -664,7 +709,7 @@ func (s *session) compaction(kind string, u map[string]json.RawMessage) {
 	var b struct{ Text string }
 	var summary []json.RawMessage
 	if kind == "compaction_summary_chunk" && json.Unmarshal(u["content"], &b) == nil {
-		c.text.WriteString(b.Text)
+		s.add(c, b.Text)
 	} else if json.Unmarshal(u["summary"], &summary) == nil && len(summary) > 0 {
 		c.text.Reset()
 		c.text.WriteString(textOf(summary))
@@ -687,6 +732,7 @@ func (s *session) compaction(kind string, u map[string]json.RawMessage) {
 // asks makes a question of the agent ready for the client: with Lunafold's ids, and what came before it in the record,
 // since an answer can take hours.
 func (s *session) asks(params map[string]json.RawMessage) {
+	s.said = true
 	params["sessionId"] = quote(s.id)
 	var tc map[string]json.RawMessage
 	if json.Unmarshal(params["toolCall"], &tc) == nil && tc != nil {

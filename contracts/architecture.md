@@ -285,8 +285,9 @@ step.
 - `lunafold first-look` (C2 ↔ A3, D-640) tells setup what this computer knows before there is a hub. It is internal, so
   the help does not list it. It prints one JSON document and exits 0; a wrong command line is exit 2, anything else
   exit 1 with nothing on stdout. It writes nothing and needs no config, no token and no hub, but for `--hub`:
-  - `--cwd <dir> [--folder <dir>]` → `FirstLook` (schema config.json): the agents on this computer, each with its
-    sign-in, and the folders that setup may link, best first (config.md §7, "The linked folder"); with `--folder` only
+  - `--cwd <dir> [--folder <dir>]` → `FirstLook` (schema config.json): the agents on this computer that work without an
+    Add (agent-profiles.md §1), each with its sign-in, and the folders that setup may link, best first (config.md §7,
+    "The linked folder"); with `--folder` only
     that one. It ends within `setupLookMs`: an agent that hangs is `unknown`, and `complete: false` says that not
     everything was seen, that agent too. The check of its sign-in is not cut short, since it can renew the sign-in: it
     runs in a process of its own and ends by itself or after `agentProbeTimeoutMs` (agent-profiles.md §2.2). A disk that

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/handover"
 )
 
 // The transcript tailer (agents.md §3.3): complete lines of the logical transcript → canonical events.
@@ -26,6 +27,7 @@ type tailState struct {
 	Order    []string       `json:"q,omitempty"`
 	Boundary string         `json:"b,omitempty"`
 	LastTS   int64          `json:"t,omitempty"`
+	Handed   bool           `json:"h,omitempty"` // it began with a handover, of which the agent makes its title
 }
 
 func (s *tailState) next(id string) int {
@@ -215,7 +217,7 @@ func lineEvents(line []byte, st *tailState) ([]contract.CanonicalEventInput, err
 		if rec.Type == "custom-title" {
 			title = rec.CustomTitle
 		}
-		if title != "" {
+		if title != "" && !(st.Handed && rec.Type == "ai-title") {
 			e.add(contract.TitleEventKey(line), sessionInfoUpdate{SessionUpdate: "session_info_update", Title: title})
 		}
 	case "permission-mode": // not "mode": that record says normal or coordinator, which is no permission mode
@@ -273,9 +275,16 @@ func userEvents(e *emitter, rec *record) {
 	for _, b := range bs {
 		switch b.Type {
 		case "text":
-			e.add(contract.MsgEventKey(rec.UUID, n), chunkUpdate{SessionUpdate: "user_message_chunk",
-				Content: textBlock{Type: "text", Text: b.Text}, MessageID: rec.UUID})
-			n++
+			if n == 0 && handover.Starts(b.Text) { // another agent had the conversation before (agent-profiles.md §7)
+				e.st.Handed = true
+				e.add(contract.SysEventKey(rec.UUID), noticeUpdate{SessionUpdate: "notice", Severity: "info", Title: handover.Notice})
+				b.Text = handover.Behind(b.Text)
+			}
+			if n > 0 || b.Text != "" {
+				e.add(contract.MsgEventKey(rec.UUID, n), chunkUpdate{SessionUpdate: "user_message_chunk",
+					Content: textBlock{Type: "text", Text: b.Text}, MessageID: rec.UUID})
+			}
+			n++ // a handover counts too, as in the prompt that the engine sent
 		case "image":
 			img, ok := imageOf(b)
 			if ok {

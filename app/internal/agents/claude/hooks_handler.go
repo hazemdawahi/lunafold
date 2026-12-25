@@ -475,9 +475,12 @@ func holderOf(err error) string {
 	return ""
 }
 
-// heldGuard is the guard of a lease_held refusal: the cloud machine's (holderKind machine), else
+// heldGuard is the guard of a lease_held refusal: another agent's, the cloud machine's (holderKind machine), else
 // the elsewhere text naming the holder.
 func (h *HookHandler) heldGuard(err error, holder, sessionID string) string {
+	if guard := contract.HeldByAgent(err, Kind); guard != "" {
+		return guard
+	}
 	var e *contract.Error
 	if errors.As(err, &e) && e.Details != nil && e.Details["holderKind"] == string(contract.DeviceMachine) {
 		return GuardCloud(sessionID)

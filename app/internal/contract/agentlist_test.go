@@ -122,6 +122,9 @@ func TestListedAgent(t *testing.T) {
 	if m, _ := p.Mode("write"); m.Asks.Owner() {
 		t.Error("a mode counts as one that asks, and nobody saw it")
 	}
+	if p.Modes[0].Name != "Ask me" || p.Modes[1].Name != "Write" {
+		t.Errorf("the names are %v", p.Modes)
+	}
 	a.Modes = a.Modes[3:]
 	if p := a.Profile(); len(p.PhoneModes(DeviceLaptop)) != 0 || p.WithoutModes() {
 		t.Error("an agent whose every mode asks nobody can start")

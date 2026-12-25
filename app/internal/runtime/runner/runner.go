@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/hazemdawahi/lunafold/app/internal/agents/manager"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
@@ -80,6 +81,7 @@ type runner struct {
 	n        *node.Node
 	tok      *tokens
 	versions *claudeVersions
+	agents   *manager.Manager
 	values   *values.Machine
 	projects *projects
 	author   gitAuthor
@@ -252,6 +254,14 @@ func forgetHub(dir string) error {
 			}
 		}
 	}
+	// The agents that the last owner added, their keys and their records, which are beside the state (agents.go), and the
+	// conversations that one of them got from another.
+	of := manager.OnMachine(filepath.Dir(dir))
+	for _, gone := range []string{keysDir(filepath.Dir(dir)), of.Records, of.Copies, filepath.Join(filepath.Dir(dir), "handovers")} {
+		if err := os.RemoveAll(gone); err != nil {
+			return fmt.Errorf("runner: %w", err)
+		}
+	}
 	if err := os.Remove(filepath.Join(dir, "welcome.json")); err != nil {
 		return fmt.Errorf("runner: %w", err)
 	}
@@ -367,6 +377,8 @@ func (r *runner) makeDataDirs() error {
 	}
 	dirs := []dir{{r.data, 0o755, 0, 0}, {r.stateDir(), 0o700, 0, 0}, {filepath.Join(r.stateDir(), "values"), 0o700, 0, 0}, {filepath.Join(r.data, "cache"), 0o700, 0, 0},
 		{filepath.Join(r.data, "cache", "npm"), 0o700, 0, 0}, {filepath.Join(r.data, "claude"), 0o755, 0, 0},
+		{filepath.Join(r.data, "agents"), 0o755, 0, 0}, {filepath.Join(r.data, "agent-records"), 0o711, 0, 0}, {keysDir(r.data), 0o700, 0, 0},
+		{filepath.Join(r.data, "handovers"), 0o711, 0, 0},
 		{filepath.Join(r.data, "acp"), 0o755, 0, 0}, {filepath.Join(r.data, "logs"), 0o700, 0, 0},
 		{filepath.Join(r.data, "logs", "agents"), 0o700, 0, 0}, {filepath.Join(r.data, "npm-global"), 0o755, LunaUID, LunaGID}}
 	if r.env.Provider == "fly" {
@@ -510,7 +522,7 @@ func (r *runner) build(ctx context.Context, tok *tokens) error {
 		SealKey: r.values.PublicKey, OnValuesChanged: r.values.Changed, MoreTrust: r.moreTrust, Ready: r.projects.ready(),
 		OnSettings:  func(contract.Settings, contract.Caps) { r.values.OwnerChanged() }, // the owner's passkeys are in by then
 		AgentLogDir: filepath.Join(r.data, "logs", "agents"), Profile: l.Profile, PathMode: &mode, ConfigDir: l.Profile.ClaudeConfigDir,
-		DataDir: r.data, Capabilities: []contract.Capability{contract.CapabilityACP, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityPower},
+		DataDir: r.data, Capabilities: []contract.Capability{contract.CapabilityACP, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityPower, contract.CapabilityAgents},
 		Power: r.report.Load, GPU: r.gpu.said.Load, Setup: r.setupState, Spaces: r.spaces, Spawn: r.spawn,
 		Values:  engine.Values{Ready: r.values.Ready, Missing: r.values.Missing},
 		Prepare: r.versions.Prepare, AcceptWelcome: func(w contract.DeviceWelcomeMsg) bool { return r.acceptWelcome(n, w) },
@@ -525,6 +537,7 @@ func (r *runner) build(ctx context.Context, tok *tokens) error {
 	r.mu.Unlock()
 	r.projects.resume()            // a stop that the last node was told of ended with it
 	r.keepSecret(r.values.Given()) // before it uploads anything
+	r.keepAgents(n, l.Profile.Home)
 	return nil
 }
 
@@ -549,11 +562,14 @@ func (r *runner) probe() (connected bool, leases int, agentHome string) {
 	return n.WS.State() == contract.ConnReady || r.asks.Load(), n.Leases.Count(), r.layoutNow().Profile.Home
 }
 
-// quiet reports whether nothing of an agent is under way here (machine.md §7.9): no session at work, and no program that an
-// agent left running.
+// quiet reports whether nothing of an agent is under way here (machine.md §7.9): no session at work, no program that an
+// agent left running, and no agent that is being installed. A sign-in is a command in the container, which the unit sees.
 func (r *runner) quiet() bool {
 	n := r.node()
-	return n.Engine.Quiet() && len(r.programs(n)) == 0
+	r.mu.Lock()
+	agents := r.agents
+	r.mu.Unlock()
+	return n.Engine.Quiet() && len(r.programs(n)) == 0 && (agents == nil || !agents.Busy())
 }
 
 // spaceTooLarge reports a space A1 does not materialize because it exceeds machineSpaceMaxPercent

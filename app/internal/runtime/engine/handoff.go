@@ -49,7 +49,7 @@ func (s *session) acquire(from contract.ResumeFrom, cont *contract.Continuation)
 			s.releaseWithFrom(granted, &from)
 			return
 		}
-		e.sessionError(ctx, s.id, epoch, err)
+		e.startFailed(ctx, s.id, epoch, err)
 		// A holder that never reported state releases with what it was granted (modes.md §5.2 item 8).
 		s.releaseWithFrom(granted, &from)
 	}
@@ -59,11 +59,11 @@ func (s *session) acquire(from contract.ResumeFrom, cont *contract.Continuation)
 			return
 		}
 	}
-	if err := e.syncTo(ctx, from); err != nil {
+	if err := e.syncTo(ctx, s.ag, from); err != nil {
 		fail(err)
 		return
 	}
-	e.catchUp(ctx, s.spaceID, nil)
+	e.catchUp(ctx, s.ag, s.spaceID, nil)
 	// One local writer (CR-5): a wrapped terminal with the session open ends its child first, and an agent
 	// that an earlier epoch left stopping here is gone before the session's files are touched (D-402).
 	e.wrappers.stopChildren(s.id, "kind_switch", nil)
@@ -74,13 +74,13 @@ func (s *session) acquire(from contract.ResumeFrom, cont *contract.Continuation)
 	s.mu.Lock()
 	epoch, last := s.epoch, s.lastHolder
 	s.mu.Unlock()
-	if e.d.Agent != nil {
-		if err := e.d.Agent.PrepareSession(ctx, s.id, epoch, from, last); err != nil {
+	if s.ag.State != nil {
+		if err := s.ag.State.PrepareSession(ctx, s.id, epoch, from, last); err != nil {
 			fail(err)
 			return
 		}
 	}
-	if err := e.prepare(ctx, s.spaceID, s.cwdRel); err != nil {
+	if err := e.prepare(ctx, s.ag, s.spaceID, s.cwdRel); err != nil {
 		fail(err)
 		return
 	}
@@ -126,6 +126,10 @@ func (s *session) acquire(from contract.ResumeFrom, cont *contract.Continuation)
 		}
 		return
 	}
+	if err := s.findHanding(ctx); err != nil {
+		fail(err)
+		return
+	}
 	if _, err := s.resumeAgent(ctx); err != nil {
 		fail(err)
 		return
@@ -158,14 +162,14 @@ func (s *session) acquire(from contract.ResumeFrom, cont *contract.Continuation)
 	s.continueAfter(granted)
 }
 
-// syncTo is A2: pull until the agent namespace and every space reached from, failing with
+// syncTo is A2 for a session of ag: pull until its agent namespace and every space reached from, failing with
 // sync_timeout after handoffSyncStallMs without progress.
-func (e *Engine) syncTo(ctx context.Context, from contract.ResumeFrom) error {
+func (e *Engine) syncTo(ctx context.Context, ag Agent, from contract.ResumeFrom) error {
 	stall := e.d.Timing.HandoffSyncStall
-	if e.d.Agent != nil && from.AgentSeq > 0 {
+	if ag.State != nil && from.AgentSeq > 0 {
 		last, lastProgress := int64(-1), e.now()
 		for {
-			seq, err := e.d.Agent.Apply(ctx)
+			seq, err := ag.State.Apply(ctx)
 			if err != nil && ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -190,14 +194,14 @@ func (e *Engine) syncTo(ctx context.Context, from contract.ResumeFrom) error {
 	return nil
 }
 
-// catchUp lets go what the gate holds back of the space ns and of the agent state, and waits until both are as new as the
+// catchUp lets go what the gate holds back of the space ns and of the state of ag, and waits until both are as new as the
 // router said last: a session never starts on what waits (stream.md §7.6). It fails nothing: after handoffSyncStallMs the
 // session starts with what is there. Where whole says so by then, only a wait without any progress ends at that time.
-func (e *Engine) catchUp(ctx context.Context, ns string, whole func() bool) {
+func (e *Engine) catchUp(ctx context.Context, ag Agent, ns string, whole func() bool) {
 	if e.d.Hints == nil {
 		return
 	}
-	newest := contract.ResumeFrom{AgentSeq: e.d.Hints.Release(e.stateNS()), SpaceSeqs: map[string]int64{ns: e.d.Hints.Release(ns)}}
+	newest := contract.ResumeFrom{AgentSeq: e.d.Hints.Release(ag.namespace()), SpaceSeqs: map[string]int64{ns: e.d.Hints.Release(ns)}}
 	wait, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() {
@@ -205,7 +209,7 @@ func (e *Engine) catchUp(ctx context.Context, ns string, whole func() bool) {
 			cancel()
 		}
 	}()
-	if err := e.syncTo(wait, newest); err != nil && ctx.Err() == nil {
+	if err := e.syncTo(wait, ag, newest); err != nil && ctx.Err() == nil {
 		e.log.Warn("a session starts before the newest files are here", "spaceId", ns, "code", string(contract.CodeOf(err)))
 	}
 }
@@ -362,13 +366,14 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 	}
 	s.mu.Unlock()
 	// A turn that is cut while its turn.started is on its way says only at its end whether the router knows of it. One that
-	// nobody heard of is none to go on with: the router still has its message in the queue. Nor is one that the owner stopped.
+	// nobody heard of is none to go on with: the router still has its message in the queue. Nor is one that the owner stopped,
+	// or one of an agent whose conversation moves between replies alone (simple).
 	begun := func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		return cutTurn && t.begun
 	}
-	stopped := cutTurn && t.stopped()
+	stopped := cutTurn && (t.stopped() || s.ag.simple())
 	neverReady := wasAcquiring && ap == nil && len(e.agentsOf(s.id, s)) == 0 // an agent starts only after PrepareSession
 	s.takesWork()                                                            // a question waiting for the start ends
 	me := e.deviceID()
@@ -453,9 +458,9 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 	// agent of this lease ran, so the copy here has nothing new and can be an old one (§2.1 R5).
 	var flush contract.FlushResult
 	var flushErr error
-	if e.d.Agent != nil && !neverReady {
+	if s.ag.State != nil && !neverReady {
 		ctx, cancel := withDeadline(flushDeadline)
-		flush, flushErr = e.d.Agent.FlushSession(ctx, s.id, epoch)
+		flush, flushErr = s.ag.State.FlushSession(ctx, s.id, epoch)
 		if flushErr == nil {
 			s.flushed()
 			// The flush uploaded the resume set. The router learns the new stateSync before the
@@ -473,7 +478,7 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 	// R5.
 	rf := contract.ResumeFrom{AgentSeq: flush.AgentSeq, SpaceSeqs: map[string]int64{}, Transcript: flush.Transcript}
 	if flushErr != nil || flush.AgentSeq == 0 {
-		rf.AgentSeq = e.agentApplied()
+		rf.AgentSeq = agentApplied(s.ag)
 	}
 	e.nameSpace(&rf, &cont, spaceID, space, touched)
 	refused := []error{flushErr, space.err}
@@ -673,14 +678,13 @@ func pendingPathsOf(paths []string) []string {
 	return out
 }
 
-// agentApplied is the applied seq of the agent namespace (R5 fallback).
-func (e *Engine) agentApplied() int64 {
-	if e.d.Agent == nil || e.d.Adapter == nil {
+// agentApplied is the applied seq of the namespace of ag (R5 fallback).
+func agentApplied(ag Agent) int64 {
+	if ag.State == nil || ag.Adapter == nil {
 		return 0
 	}
-	ns := contract.AgentNamespace(e.d.Adapter.Kind())
-	for _, st := range e.d.Agent.Status() {
-		if st.Namespace == ns {
+	for _, st := range ag.State.Status() {
+		if st.Namespace == ag.namespace() {
 			return st.AppliedSeq
 		}
 	}
@@ -835,12 +839,12 @@ func (s *session) doReleaseFenced() {
 	if c != nil {
 		cont = *c
 	}
-	rf := s.e.appliedFrom(s.spaceID)
+	rf := s.e.appliedFrom(s.ag, s.spaceID)
 	s.e.nameUnsent(&cont, s.spaceID, true)
-	if s.e.agentsGone(s.id, nil, time.Time{}) && s.e.d.Agent != nil {
+	if s.e.agentsGone(s.id, nil, time.Time{}) && s.ag.State != nil {
 		// What the agent said since the last answer of the router goes up first: the next holder gets the
 		// session the moment the release is there, and refuses it from this device then.
-		flush, err := s.e.d.Agent.FlushSession(context.WithoutCancel(s.e.runCtx()), s.id, epoch)
+		flush, err := s.ag.State.FlushSession(context.WithoutCancel(s.e.runCtx()), s.id, epoch)
 		if err != nil {
 			s.e.log.Warn("session flush failed", "sessionId", s.id, "code", string(contract.CodeOf(err)))
 		} else {
@@ -856,9 +860,9 @@ func (s *session) doReleaseFenced() {
 	s.finish()
 }
 
-// appliedFrom builds a ResumeFrom from what this device applied (no new commits).
-func (e *Engine) appliedFrom(spaceID string) contract.ResumeFrom {
-	rf := contract.ResumeFrom{AgentSeq: e.agentApplied(), SpaceSeqs: map[string]int64{}}
+// appliedFrom builds a ResumeFrom of a session of ag from what this device applied (no new commits).
+func (e *Engine) appliedFrom(ag Agent, spaceID string) contract.ResumeFrom {
+	rf := contract.ResumeFrom{AgentSeq: agentApplied(ag), SpaceSeqs: map[string]int64{}}
 	if spaceID != "" && e.d.Syncer != nil {
 		rf.SpaceSeqs[spaceID] = e.d.Syncer.AppliedSeq(spaceID)
 	}
@@ -884,12 +888,13 @@ func (e *Engine) releaseBare(l contract.Lease, cont contract.Continuation, reaso
 	bg := context.WithoutCancel(e.runCtx())
 	flushes := e.flushSpace(flushFor(bg, reason, at.cwd), flushEnd, l.SessionID, l.Epoch, at.spaceID, nil, nil)
 	valuesSent := e.sendValues(flushEnd)
-	rf := e.appliedFrom("")
+	ag := e.agentOf(l.SessionID)
+	rf := e.appliedFrom(ag, "")
 	var flushErr error
-	if e.d.Agent != nil {
+	if ag.State != nil {
 		ctx, cancel := e.withDeadline(bg, flushEnd)
 		var flush contract.FlushResult
-		flush, flushErr = e.d.Agent.FlushSession(ctx, l.SessionID, l.Epoch)
+		flush, flushErr = ag.State.FlushSession(ctx, l.SessionID, l.Epoch)
 		if flushErr != nil {
 			e.log.Warn("session flush failed", "sessionId", l.SessionID, "code", string(contract.CodeOf(flushErr)))
 		} else {

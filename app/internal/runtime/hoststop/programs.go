@@ -30,17 +30,19 @@ type process struct {
 
 // Programs are what an agent on this server started to go on by itself. It takes some milliseconds, and finds nothing on
 // a computer without /proc. replies has the begin of each reply that runs, by the process of its agent: what the agent
-// began in it belongs to the reply. own are Lunafold's own programs, the name of each by its process: the databases of the
-// projects, which end with it and start again when they are needed.
-func Programs(replies map[int]time.Time, own map[int]string) []contract.PowerProgram {
-	return programs(procRoot(), os.Getpid(), replies, own)
+// began in it belongs to the reply. told has when each agent got its first message, by its process, and the zero time for
+// one that has none: what it started before is a part of it, such as OpenCode's own server. Any other child of this process
+// is a command of Lunafold's, as when it asks an agent who it is, with all that it started. own are Lunafold's own
+// programs, the name of each by its process: the databases of the projects, which end with it and start again when they
+// are needed.
+func Programs(replies, told map[int]time.Time, own map[int]string) []contract.PowerProgram {
+	return programs(procRoot(), os.Getpid(), replies, told, own)
 }
 
 // programs lists what runs as the agents' user and goes on by itself (power.md §11.5), the one that runs longest first, at
-// most powerProgramsMax. proc is /proc. The agents of the sessions are children of this process, self. replies has the
-// begin of each reply that runs, by the process of its agent, and own the names of Lunafold's own programs. No file with
-// arguments is read: they can hold a key.
-func programs(proc string, self int, replies map[int]time.Time, own map[int]string) []contract.PowerProgram {
+// most powerProgramsMax. proc is /proc. The agents of the sessions are children of this process, self. replies, told and
+// own are those of Programs. No file with arguments is read: they can hold a key.
+func programs(proc string, self int, replies, told map[int]time.Time, own map[int]string) []contract.PowerProgram {
 	entries, _ := os.ReadDir(proc)
 	all, oldest := map[int]process{}, map[int]int{} // oldest: the first child that is left, by its parent
 	for _, e := range entries {
@@ -56,10 +58,15 @@ func programs(proc string, self int, replies map[int]time.Time, own map[int]stri
 		}
 	}
 	boot := bootSeconds(proc)
+	start := func(pid int) int64 { return boot*1000 + all[pid].ticks*10 }
+	part := func(agent, pid int) bool {
+		first, known := told[agent]
+		return !known || first.IsZero() || start(pid) < first.UnixMilli()
+	}
 	var found []contract.PowerProgram
 	for pid, p := range all {
-		since := boot*1000 + p.ticks*10
-		agent, apart := above(all, self, pid)
+		since := start(pid)
+		agent, apart := above(all, self, pid, part)
 		if !apart || slices.Contains(helpers, p.name) || own[pid] == p.name {
 			continue
 		}
@@ -79,8 +86,8 @@ func programs(proc string, self int, replies map[int]time.Time, own map[int]stri
 
 // above returns the agent that pid is below, 0 for none, and whether pid is a program of its own. That is the topmost
 // process of the agents' user which either outlived what started it, so that no agent is above it, or left the process
-// session of its agent. Of a program with children only the program itself counts.
-func above(all map[int]process, self, pid int) (agent int, apart bool) {
+// session of its agent and those of the agent's parts. Of a program with children only the program itself counts.
+func above(all map[int]process, self, pid int, part func(agent, pid int) bool) (agent int, apart bool) {
 	var way []int // from pid up
 	at := pid
 	for _, ok := all[at]; ok && len(way) < len(all); _, ok = all[at] {
@@ -90,7 +97,11 @@ func above(all map[int]process, self, pid int) (agent int, apart bool) {
 	if at == self {
 		agent = way[len(way)-1]
 	}
-	own := func(pid int) bool { return all[pid].agent && (agent == 0 || all[pid].session != all[agent].session) }
+	inner := map[int]bool{} // the process sessions of the agent
+	for _, p := range way {
+		inner[all[p].session] = inner[all[p].session] || agent != 0 && (p == agent || part(agent, p))
+	}
+	own := func(pid int) bool { return all[pid].agent && !inner[all[pid].session] }
 	return agent, own(pid) && !slices.ContainsFunc(way[1:], own)
 }
 

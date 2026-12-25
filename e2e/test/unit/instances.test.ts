@@ -42,6 +42,9 @@ describe("device instances", () => {
       LUNAFOLD_TEST_CA_FILE: caFile,
       LUNAFOLD_TEST_IDLE_PULL_MS: "1000",
       LUNAFOLD_E2E_RUNNER_START: "1",
+      HTTPS_PROXY: "http://127.0.0.1:9",
+      HTTP_PROXY: "http://127.0.0.1:9",
+      NO_PROXY: "127.0.0.1,localhost",
     });
     expect(r.spaceRoot("Demo")).toBe(join(r.data, "work", "Demo"));
   });
@@ -60,7 +63,7 @@ describe("device instances", () => {
     const l = new Laptop({ dir: join(run.dir, "l"), logFile: join(run.dir, "daemon.log"), binaries, stubs, routerUrl, caFile, boot, deviceName: "e2e-laptop" });
     const env = l.env();
     expect(Object.keys(env).sort()).toEqual(
-      ["CLAUDE_CODE_TMPDIR", "CLAUDE_CONFIG_DIR", "HOME", "LUNAFOLD_ACP_AGENT_COMMAND", "LUNAFOLD_TEST_CA_FILE", "LUNAFOLD_TEST_HOOKS", "LUNAFOLD_TEST_SECRETS_DIR", "PATH", "TMPDIR"].sort(),
+      ["CLAUDE_CODE_TMPDIR", "CLAUDE_CONFIG_DIR", "HOME", "HTTPS_PROXY", "HTTP_PROXY", "LUNAFOLD_ACP_AGENT_COMMAND", "LUNAFOLD_TEST_CA_FILE", "LUNAFOLD_TEST_HOOKS", "LUNAFOLD_TEST_SECRETS_DIR", "NO_PROXY", "PATH", "TMPDIR"].sort(),
     );
     for (const k of ["HOME", "CLAUDE_CODE_TMPDIR", "CLAUDE_CONFIG_DIR", "LUNAFOLD_TEST_SECRETS_DIR", "TMPDIR"] as const) expect(env[k]?.startsWith(`${run.dir}/`)).toBe(true);
     expect(l.socketPath).toBe(join(l.home, ".lunafold", "run", "daemon.sock"));

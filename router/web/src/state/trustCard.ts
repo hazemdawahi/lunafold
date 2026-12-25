@@ -1,5 +1,5 @@
 import { D, type AgentKind, type Space, type TrustCard, type TrustCardValues, type TrustGroup } from "../contract.ts";
-import { agentName, FIRST_AGENT } from "./agents.ts";
+import { agentName, FIRST_AGENT, isOwnAgent } from "./agents.ts";
 
 // The words of the folder trust question (files-api.md §10.3, D-344): what a folder's own files can run that nobody
 // trusted yet, by group with counts and names, and only the news where the folder was trusted before. A server also asks
@@ -92,6 +92,18 @@ function setupWords(names: string): string {
 }
 
 /**
+ * Of most agents nobody knows which files of a project make them run something, so the one item is the agent itself, named
+ * "Goose: goose acp" (agent-profiles.md §11.3). `runs` is what the file of the owner's own agent starts.
+ */
+function agentItself(groups: TrustCard["groups"], agent: AgentKind): { runs: string } | null {
+  const [name = "", ...more] = groups.length === 1 && groups[0]!.group === "approvals" ? groups[0]!.names : [];
+  const [called = "", ...command] = name.split(": ");
+  if (agent === FIRST_AGENT || !name || more.length > 0) return null;
+  if (isOwnAgent(agent)) return { runs: ` It runs ${command.join(": ")}.` };
+  return called.includes(agentName(agent)) ? { runs: "" } : null;
+}
+
+/**
  * "It installs its packages (npm, uv). It can run commands: 2 hooks (PreToolUse, PostToolUse), 1 skill (deploy).", or
  * "New: 1 hook (SessionStart)." Empty when the folder's files run nothing and only its values are asked for. `folder` is its
  * name, where "It" could be another thing.
@@ -101,7 +113,10 @@ export function trustText(all: Pick<TrustCard, "groups" | "changes" | "values">,
   const card = { groups: all.groups.filter(own), changes: all.changes.filter(own) };
   const setup = all.groups.find((g) => g.group === "setup")?.names.join(", ");
   const said = setup ? [`${folder} ${setupWords(setup)}.`] : [];
-  if (card.changes.length > 0) {
+  const itself = agentItself(card.groups, agent);
+  if (itself) {
+    said.push(`${agentName(agent)} can read and change ${folder === "It" ? "this project" : folder}.${itself.runs}`);
+  } else if (card.changes.length > 0) {
     const [added, other] = [changed(card, "added"), changed(card, "changed")];
     said.push(...[added && `New: ${added}.`, other && `Changed: ${other}.`].filter(Boolean));
   } else if (card.groups.length > 0) {

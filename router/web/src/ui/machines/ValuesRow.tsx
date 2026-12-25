@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { D, type SessionSummary } from "../../contract.ts";
 import type { ValuesView } from "../../../../../contracts/ts/src/values.ts";
 import { isApiError } from "../../api/errors.ts";
-import { valuesApi } from "../../api/routes.ts";
+import { valuesApi } from "../../api/values.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
 import { toast } from "../../state/app.ts";
 import { machineOf, useMachines, type Machine } from "../../state/machines.ts";

@@ -12,6 +12,8 @@ export interface StartDraft {
   place: Place | null;
   text: string;
   mode?: string;
+  /** What he picked for the other agents, by agent. */
+  otherModes?: Readonly<Record<string, string>>;
   files: Attachments;
 }
 

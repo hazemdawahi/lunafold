@@ -9,9 +9,15 @@ export type SessionMap = Readonly<Record<string, SessionSummary>>;
 /** Applies a `sessions.changed` message (stream.md §6): live updates always win. */
 export function applySessionsChanged(map: SessionMap, sessions: SessionSummary[], removed: string[]): SessionMap {
   const next: Record<string, SessionSummary> = { ...map };
-  for (const s of sessions) if (s && typeof s.sessionId === "string") next[s.sessionId] = s;
+  for (const s of sessions) if (s && typeof s.sessionId === "string") put(next, s);
   for (const id of removed) delete next[id];
   return next;
+}
+
+/** A session that another agent goes on with is an earlier part of that one: it stands in no list (handoff.md §13). */
+function put(map: Record<string, SessionSummary>, s: SessionSummary): void {
+  if (s.continuedBy) delete map[s.sessionId];
+  else map[s.sessionId] = s;
 }
 
 /**
@@ -44,7 +50,7 @@ export function mergeSessionsPage(map: SessionMap, sessions: SessionSummary[]): 
   const next: Record<string, SessionSummary> = { ...map };
   for (const s of sessions) {
     const cur = next[s.sessionId];
-    if (!cur || cur.updatedAt <= s.updatedAt) next[s.sessionId] = s;
+    if (!cur || cur.updatedAt <= s.updatedAt) put(next, s);
   }
   return next;
 }
@@ -76,6 +82,7 @@ const ENDS_PAUSE: Record<PausedReason, "machine" | "owner"> = {
   laptop_away: "machine",
   machine_offline: "machine",
   open_in_stale_terminal: "machine",
+  agent_not_available: "machine",
   trust_needed: "owner",
   machine_not_configured: "owner",
   machine_start_failed: "owner",

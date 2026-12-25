@@ -1,4 +1,4 @@
-import type { AgentAuthStatus, AuthKind } from "../../contract.ts";
+import type { AgentAuthStatus, AgentState, AuthKind } from "../../contract.ts";
 import { agentName } from "../../state/agents.ts";
 
 // How an agent is signed in on a machine, as the machine reports it (contracts/agents.md §3.6).
@@ -15,6 +15,8 @@ const HOW: Record<AuthKind, (agent: string) => string> = {
   none: () => "Not signed in",
 };
 
+const STATES: Record<Exclude<AgentState, "ready" | "sign_in">, string> = { installing: "Being installed", failed: "It did not start", unsupported: "It does not run here" };
+
 export interface AgentWords {
   name: string;
   /** Remote text in part: the agent's name. */
@@ -26,6 +28,9 @@ export interface AgentWords {
 /** `locale` is for the tests; the page uses the browser's. */
 export function agentWords(a: AgentAuthStatus, now: number, locale?: string): AgentWords {
   const name = agentName(a.agent);
+  // A machine that says how an agent stands says it before anything else (agents.md §3.12).
+  if (a.state && a.state !== "ready" && a.state !== "sign_in") return { name, line: STATES[a.state], out: false };
+  if (a.state === "ready" && (!a.ok || a.kind === "none")) return { name, line: "Ready", out: false };
   if (!a.ok || a.kind === "none") return { name, line: a.warnings.includes("agent_auth_failed") ? "Its sign-in was refused" : "Not signed in", out: true };
   const how = (HOW[a.kind] ?? HOW.other)(name);
   const ends = a.loginExpiresAt;

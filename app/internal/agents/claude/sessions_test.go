@@ -2,6 +2,8 @@ package claude
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,7 +11,35 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/handover"
 )
+
+// A session that began with another agent's conversation is called after the owner's words behind it, and after no title that
+// Claude made of all of it. The words that Lunafold wrote for the owner are none.
+func TestTheTitleAfterAHandover(t *testing.T) {
+	e := newEnv(t, contract.DeviceLaptop, nil)
+	h, err := handover.Build(contract.HandoverInput{Agent: "OpenCode", Events: []contract.CanonicalEventInput{
+		{EventKey: "msg:p0:0", Type: contract.EventACPUpdate, Data: json.RawMessage(`{"update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"the old words"},"messageId":"p0"},"source":"transcript"}`)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, tc := range []struct{ said, title, want string }{
+		{"make it blue", `{"type":"ai-title","aiTitle":"The old words"}`, "make it blue"},
+		{handover.GoOn, `{"type":"ai-title","aiTitle":"The old words"}`, "and larger"},
+		{"make it blue", `{"type":"custom-title","customTitle":"Mine"}`, "Mine"},
+	} {
+		sid := fmt.Sprintf("%d%s", i+1, testSID[1:])
+		e.writeTranscript(t, sid, e.space, userPrompt(t, "u1", e.space, h.Text+tc.said, 1), userPrompt(t, "u2", e.space, "and larger", 2), tc.title+"\n")
+		if got, err := e.a.Title(t.Context(), sid); err != nil || got != tc.want {
+			t.Errorf("after %.20q and %s it is called %q, %v", tc.said, tc.title, got, err)
+		}
+		e.writeTranscript(t, sid, e.space, line(t, map[string]any{"type": "user", "uuid": "u1", "sessionId": sid, "timestamp": ts(1), "cwd": e.space,
+			"message": map[string]any{"role": "user", "content": []any{textBlk(h.Text), textBlk(tc.said)}}}), userPrompt(t, "u2", e.space, "and larger", 2), tc.title+"\n")
+		if got, err := e.a.Title(t.Context(), sid); err != nil || got != tc.want {
+			t.Errorf("in blocks, after %.20q and %s it is called %q, %v", tc.said, tc.title, got, err)
+		}
+	}
+}
 
 func TestListLocateAndTitles(t *testing.T) {
 	e := newEnv(t, contract.DeviceLaptop, nil)

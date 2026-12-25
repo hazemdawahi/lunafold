@@ -47,7 +47,8 @@
         "machineSize": { "$ref": "machine.json#/$defs/SizeId" },
         "machineRegion": { "type": ["string", "null"] },
         "newSessionModes": { "$ref": "#/$defs/NewSessionModes", "description": "absent when no agent has one" },
-        "olderWork": { "$ref": "#/$defs/OlderWork", "description": "absent until the owner chose" }
+        "olderWork": { "$ref": "#/$defs/OlderWork", "description": "absent until the owner chose" },
+        "agents": { "type": "array", "uniqueItems": true, "maxItems": 10, "items": { "$ref": "common.json#/$defs/AgentKind" }, "description": "the agents that the owner added, the first added first; Claude Code is always there and never in it. Absent: none. Only POST and DELETE /v1/agents change it (files-api.md §12.1)" }
       },
       "unevaluatedProperties": false
     },
@@ -281,7 +282,8 @@
           "description": "The kind of the other device that has the session now, named by holderName; absent (holderName empty) when none has: a reply was cut, and the session goes on in this terminal by itself (D-454)"
         },
         "holderName": { "type": "string" },
-        "reason": { "type": "string" }
+        "reason": { "type": "string" },
+        "agent": { "$ref": "common.json#/$defs/AgentKind", "description": "the agent that goes on with the conversation (handoff.md §13)" }
       },
       "unevaluatedProperties": false
     },
@@ -385,7 +387,7 @@
       "description": "`lunafold first-look`: what this computer knows before a hub is there (architecture.md §4.2)",
       "properties": {
         "complete": { "type": "boolean", "description": "false: the time was over, and what was not seen by then is not in the answer" },
-        "agents": { "type": "array", "items": { "$ref": "#/$defs/LookAgent" }, "description": "every agent that is here, in the order of the profiles" },
+        "agents": { "type": "array", "items": { "$ref": "#/$defs/LookAgent" }, "description": "every agent that is here and works without an Add (agent-profiles.md §1), in the order of the profiles" },
         "folders": { "type": "array", "items": { "$ref": "#/$defs/LookFolder" }, "description": "best first, each once; empty only when the folder that was named may not be linked" },
         "refused": { "$ref": "#/$defs/RefusedFolder", "description": "the folder that was named, or else the one the person is in, when it may not be linked" }
       },

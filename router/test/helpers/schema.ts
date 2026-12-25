@@ -11,8 +11,8 @@ import type { Json } from "./client.ts";
 
 const FILES: Record<string, Json> = { "agents.json": agents.$defs, "auth.json": auth.$defs, "common.json": common.$defs, "files-api.json": filesApi.$defs, "push.json": push.$defs, "stream.json": stream.$defs };
 const KNOWN = new Set([
-  "$ref", "description", "const", "enum", "anyOf", "if", "then", "else", "type", "pattern", "minLength", "maxLength", "minimum", "maximum", "items", "minItems", "maxItems",
-  "uniqueItems", "required", "properties", "minProperties", "additionalProperties", "unevaluatedProperties",
+  "$ref", "description", "const", "enum", "anyOf", "allOf", "if", "then", "else", "type", "pattern", "minLength", "maxLength", "minimum", "maximum", "items", "minItems", "maxItems",
+  "uniqueItems", "required", "properties", "propertyNames", "minProperties", "additionalProperties", "unevaluatedProperties",
 ]);
 
 /** What of `v` does not fit; a `$ref` without a file is in `file`. */
@@ -31,6 +31,7 @@ function problems(v: Json, s: Json, at: string, file: string): string[] {
   if (s.const !== undefined && v !== s.const) bad(`is not ${s.const}`);
   if (s.enum !== undefined && !s.enum.includes(v)) bad("is not in the list");
   if (s.anyOf !== undefined && !s.anyOf.some((one: Json) => problems(v, one, at, file).length === 0)) bad("fits none of the forms");
+  for (const one of s.allOf ?? []) out.push(...problems(v, one, at, file));
   if (s.if !== undefined) out.push(...problems(v, (problems(v, s.if, at, file).length === 0 ? s.then : s.else) ?? true, at, file));
   if (typeof v === "string") {
     if (s.pattern !== undefined && !new RegExp(s.pattern, "u").test(v)) bad("does not match");
@@ -46,6 +47,7 @@ function problems(v: Json, s: Json, at: string, file: string): string[] {
     for (const k of s.required ?? []) if (!(k in v)) bad(`has no ${k}`);
     if (Object.keys(v).length < (s.minProperties ?? 0)) bad("is empty");
     for (const [k, x] of Object.entries(v)) {
+      if (s.propertyNames !== undefined) out.push(...problems(k as unknown as Json, s.propertyNames, `${at} "${k}"`, file));
       if (s.properties?.[k] !== undefined) out.push(...problems(x, s.properties[k], `${at}.${k}`, file));
       else if (s.unevaluatedProperties === false || s.additionalProperties === false) bad(`has ${k}`);
       else if (typeof s.additionalProperties === "object") out.push(...problems(x, s.additionalProperties, `${at}.${k}`, file));

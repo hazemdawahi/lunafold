@@ -22,6 +22,9 @@ func Hello(ctx context.Context, o Options) (HelloResult, error) {
 	return a.hello(ctx)
 }
 
+// Hello is Hello for an adapter that is there already: it knows the agent's modes and its sign-in from then on.
+func (a *Adapter) Hello(ctx context.Context) (HelloResult, error) { return a.hello(ctx) }
+
 func (a *Adapter) hello(ctx context.Context) (HelloResult, error) {
 	o, err := a.connection(ctx)
 	if err != nil {
@@ -38,6 +41,9 @@ func (a *Adapter) hello(ctx context.Context) (HelloResult, error) {
 		return r, a.notStarted(otherVersion, l.OtherVersion(r.Version), l.Version)
 	}
 	a.wantsSignIn(r.NeedsSignIn)
+	if r.Opened {
+		a.names(r.Modes)
+	}
 	return r, nil
 }
 
@@ -49,9 +55,16 @@ func (a *Adapter) connection(ctx context.Context) (profiles.HelloOptions, error)
 
 const otherVersion = "it says that it is version %s, and Lunafold installed version %s"
 
+// SignedOut reports whether the last start of the agent asked for a sign-in.
+func (a *Adapter) SignedOut() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.signedOut
+}
+
 // wantsSignIn notes whether the last start of an agent asked for a sign-in: one of the list has no other way to say it.
 func (a *Adapter) wantsSignIn(yes bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.signedOut = yes
+	a.signedOut, a.askAgain = yes, true
 }

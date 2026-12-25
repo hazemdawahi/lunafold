@@ -11,7 +11,6 @@ import type {
   TurnEndedData,
   TurnStartedData,
 } from "../contract.ts";
-import { modeLabel } from "./agentMode.ts";
 import { TaskList } from "./tasks.ts";
 import type { LiveState, RenderItem } from "./timeline.ts";
 
@@ -45,7 +44,7 @@ export type ViewBlock =
   /** `making`: a server is getting the project ready, and the session waits for it (contracts/environment.md §10.3). */
   | { kind: "notice"; key: string; ts: number; severity: string; title: string; description: string; making?: boolean }
   | { kind: "compaction"; key: string; ts: number; summary: string | null }
-  | { kind: "info"; key: string; ts: number; text: string };
+  | { kind: "info"; key: string; ts: number; mode: string };
 
 export type BlockOf<K extends ViewBlock["kind"]> = Extract<ViewBlock, { kind: K }>;
 
@@ -327,7 +326,7 @@ function fromRecords(records: readonly RenderItem[], names: ReadonlyMap<string, 
             break;
           }
           case "current_mode_update":
-            out.push({ kind: "info", key: e.eventKey, ts: e.ts, text: `Mode: ${modeLabel(String(u.currentModeId ?? "")) ?? ""}` });
+            if (u.currentModeId) out.push({ kind: "info", key: e.eventKey, ts: e.ts, mode: String(u.currentModeId) });
             break;
           default:
             break; // the title is in the top bar; usage_update and unknown variants render as nothing

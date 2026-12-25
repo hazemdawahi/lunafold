@@ -1102,7 +1102,10 @@ held paths stay as they are locally.
 1. Built-in defaults (§10.2).
 2. `.gitignore` files at every level of the space plus `.git/info/exclude`, with git semantics (not the user's global
    `core.excludesFile`).
-3. Force-includes, re-included even if gitignored: `CLAUDE.md`, `CLAUDE.local.md`, `.claude/**`, `.mcp.json`.
+3. Force-includes, re-included even if gitignored: the agents' own files in a project, `projectFiles.forceInclude` of
+   every profile (agent-profiles.md §2). Today: `CLAUDE.md`, `CLAUDE.local.md`, `.claude/**`, `.mcp.json`, `AGENTS.md`,
+   `AGENTS.override.md`, `.codex/config.toml`, `.codex/hooks.json` and `GEMINI.md`. Of an ignored folder such as `.codex`
+   nothing else comes along.
 4. `.lunafoldignore` files at any level, gitignore syntax; may exclude anything or re-include with `!` (git rule: a file
    cannot be re-included when a parent directory is excluded). No line takes a device's temp file (`.lunafold-tmp-*`,
    §5.4) back in: it may hold a file that never syncs.
@@ -1166,8 +1169,13 @@ workspace holds a Claude config folder, D-358), `service-account*.json`; `.dev.v
 `*.tfvars`, `*.tfstate`, `*.tfstate.backup`, `.terraform/`, `.kube/`, `kubeconfig*`, `*.ppk`, `*.p8`,
 `*.mobileprovision`, `.pgpass`, `.my.cnf`, `.yarnrc.yml`, `.cargo/credentials*`, `.gem/credentials`, `.htpasswd`,
 `.vercel/`, `.netlify/`, `firebase-adminsdk*.json`, `local.settings.json`, `secrets.yml`, `secrets.yaml`,
-`secrets.json` (SEC-2); `.git/hooks/` (SEC-1). Patterns use gitignore syntax and
-match at any depth. In a namespace with `caseInsensitive: true` the list compares fold(path) (§5.3) with the folded
+`secrets.json` (SEC-2); `.git/hooks/` (SEC-1); and the agents' own sign-ins, `home.credentialFiles` of every profile,
+since a workspace can hold such a folder: `.claude/.credentials.json`, `.codex/auth.json`,
+`.local/share/opencode/opencode.db*`, `.local/share/opencode/auth.json`, `.gemini/oauth_creds.json`,
+`.gemini/gemini-credentials.json`, `.gemini/mcp-oauth-tokens.json`, `.gemini/a2a-oauth-tokens.json`. The lists of this
+section and of §10.4 are `examples/state/PathRules.json`: the router reads that file, and Go builds them from the
+profiles. An older router or device keeps the list of its own release, and takes a refusal by the other's as the
+`never_synced_path` below. Patterns use gitignore syntax and match at any depth. In a namespace with `caseInsensitive: true` the list compares fold(path) (§5.3) with the folded
 patterns and exceptions (Go `contract.IsNeverSyncedIn`, TS `isNeverSyncedIn`), so `.ENV` is never synced there; agent
 namespaces apply the list too, with no override (§4.2 step 2). The router rejects commits to these paths (`422 never_synced_path`) unless the change is a laptop
 `put` with `neverSyncOverride: true` (the laptop matched its own `LocalSpace.neverSyncOverrides`, SEC-7) or a device
@@ -1193,10 +1201,13 @@ holds cannot be told: a program is saving it (empty at first, then cut off) or i
 `fileSyncDebounceMs` it is named in a warning `invalid_name {path, rule: "invalid_json"}`. Only the bytes that were
 checked go up. A file that waits here is no pending upload.
 
-`.mcp.json` and the git configuration (`config` and `config.worktree` in a `.git` folder, those of its submodules and
-worktrees too) are scanned for §14.3, plus URL userinfo, `Authorization`/`extraHeader` values and secret-named query
-parameters: a hit → warning `project_file_contains_secret {path, keyPath}` (names only, no rewrite; the file still
-syncs). In all these files a JWT counts like the other value prefixes of §14.3, so also in the middle of a command.
+`.mcp.json`, the other agents' settings files that their profiles name (`opencode.json`, `opencode.jsonc`,
+`.gemini/settings.json`, `.codex/config.toml`) and the git configuration (`config` and `config.worktree` in a `.git`
+folder, those of its submodules and worktrees too) are scanned for §14.3, plus URL userinfo,
+`Authorization`/`extraHeader` values and secret-named query parameters: a hit → warning
+`project_file_contains_secret {path, keyPath}` (names only, no rewrite; the file still syncs). A place where an agent
+puts in a variable or a file (`{env:NAME}`, `{file:path}`, `$NAME`, `${NAME}`) is no secret. In all these files a JWT
+counts like the other value prefixes of §14.3, so also in the middle of a command.
 
 Environment files (`.env`, `.env.*` but the three exceptions, `.dev.vars`) stay on this list. They reach a machine only
 sealed for it, outside the file sync, after a yes of the owner (values.md).
@@ -1210,8 +1221,10 @@ runs: `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `REBASE_HEAD`, `AUTO_MERGE`, `MERGE_MOD
 `COMMIT_EDITMSG` (so `.git/config`, `.git/info/**` and the to-do list of a rebase, which can name programs, are protected;
 `.git/hooks/` is never synced at all, §10.3);
 `.claude/**` except `.claude/agent-memory/**` (project subagent memory, claude-state.md §1.5; nothing else under
-`.claude/` is exempt, so a skill or agent named `memory` stays protected, sec-router F1); `.mcp.json`; `.envrc`; `.vscode/**`; `.idea/**`; `.devcontainer/**`;
-`.husky/**`. The router applies the check to commits, restores and WebDAV writes (§4.2 step 2; every entry of a
+`.claude/` is exempt, so a skill or agent named `memory` stays protected, sec-router F1); `.mcp.json`; the other agents'
+own files in a project, `projectFiles.protect` of every profile: `.codex/**`, `.agents/**`, `.opencode/**`,
+`opencode.json`, `opencode.jsonc`, `.gemini/**`; `.envrc`; `.vscode/**`; `.idea/**`; `.devcontainer/**`; `.husky/**`. The
+router applies the check to commits, restores and WebDAV writes (§4.2 step 2; every entry of a
 recursive change; case-insensitively in a space with `caseInsensitive: true`):
 
 | Principal | Changes to protected paths |
@@ -2153,7 +2166,7 @@ What a laptop's settings no longer allow, no machine allows. What was allowed on
 | `@@LF_AGENT_HOME:<kind>@@` | the own folder of another agent on this device (`codex`: `CODEX_HOME`, default `~/.codex`) |
 | `@@LF_TMP@@` | the Claude temp root `<tmp>/claude-<uid>` (`/private/tmp/claude-501` on the Mac; on the machine `/private/tmp/claude-1000` in mirror mode, `/tmp/claude-1000` in rewrite mode, machine.md §1.3) |
 | `@@LF_ESC@@` | a literal `@@LF_` in the data |
-| `@@LF_SECRET:<8 hex>@@` | an exact occurrence of one of the uploading device's own secrets (its device token, the agent credential in its agent environment, values of the credential variables of §14.1, values of its environment files by values.md §6.7, the key and the tokens in Codex's `auth.json`, read again when that file changes), or text with the form of a token of Claude Code's own login, whose value no device knows: `sk-ant-oat` or `sk-ant-ort`, two digits, `-` and at least 40 of `[A-Za-z0-9_-]` (D-358). `<8 hex>` = the first 8 hex digits of `sha256(value)`; in the files of a session that are tokenized, in tool results (whatever bytes they have), and in the shared files `memory/**`, `agent-memory/**`, `plans/**` and `tasks/**`; restored on download only by a device holding a value with that digest, else left as is (SEC-2). In a session that a laptop sends as an older one (§13.3, D-878) also every other value with the form of a maker's key, or beside a secret name |
+| `@@LF_SECRET:<8 hex>@@` | an exact occurrence of one of the uploading device's own secrets (its device token, the agent credential in its agent environment, values of the credential variables of §14.1 and of `signIn.secretEnv` of every agent's profile, the keys that the owner gave its added agents (agents.md §3.12), values of its environment files by values.md §6.7, the key and the tokens in Codex's `auth.json`, read again when that file changes), or text with the form of a token of Claude Code's own login, whose value no device knows: `sk-ant-oat` or `sk-ant-ort`, two digits, `-` and at least 40 of `[A-Za-z0-9_-]` (D-358). `<8 hex>` = the first 8 hex digits of `sha256(value)`; in the files of a session that are tokenized, in tool results (whatever bytes they have), and in the shared files `memory/**`, `agent-memory/**`, `plans/**` and `tasks/**`; restored on download only by a device holding a value with that digest, else left as is (SEC-2). In a session that a laptop sends as an older one (§13.3, D-878) also every other value with the form of a maker's key, or beside a secret name |
 
 Each device builds its **prefix table** from its PathProfile (stream.md §7.7): every token's path as configured and its
 `realpath`, plus `/tmp/…` and `/private/tmp/…` variants on macOS for `@@LF_TMP@@`, sorted by length, longest first.

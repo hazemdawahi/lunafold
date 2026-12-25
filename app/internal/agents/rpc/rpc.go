@@ -6,7 +6,9 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
+	"math"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -33,14 +35,28 @@ type Error struct {
 
 // Read calls take with each line of r, which has no limit: a picture makes one of many megabytes. One that is no message has
 // only its Line.
-func Read(r io.Reader, take func(Message)) {
+func Read(r io.Reader, take func(Message)) { _ = ReadUpTo(r, math.MaxInt, take) }
+
+// ErrTooLong ends ReadUpTo.
+var ErrTooLong = errors.New("a line is too long")
+
+// ReadUpTo is Read for lines of at most so many bytes. A longer one is ErrTooLong, and nothing is read after it.
+func ReadUpTo(r io.Reader, most int, take func(Message)) error {
 	for br := bufio.NewReaderSize(r, 64<<10); ; {
-		line, err := br.ReadBytes('\n')
+		var line []byte
+		err := bufio.ErrBufferFull
+		for err == bufio.ErrBufferFull {
+			var part []byte
+			part, err = br.ReadSlice('\n')
+			if line = append(line, part...); len(line) > most {
+				return ErrTooLong
+			}
+		}
 		if len(bytes.TrimSpace(line)) > 0 {
 			take(parse(line))
 		}
 		if err != nil {
-			return
+			return nil
 		}
 	}
 }

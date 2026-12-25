@@ -1,9 +1,11 @@
 package basic
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"strconv"
@@ -34,8 +36,9 @@ type proxy struct {
 	last           int64
 	waiting        map[int64]func(json.RawMessage, *rpcError) // the answers the agent owes
 	gone           bool
-	version        string // the agent's
-	resumes, loads bool   // what it can do
+	ended          *rpcError // why Lunafold ended the agent itself
+	version        string    // the agent's
+	resumes, loads bool      // what it can do
 	takesImages    bool
 	s              *session
 
@@ -64,7 +67,7 @@ func (a *Adapter) startProxy(cmd *exec.Cmd, log *os.File, checked string) (*prox
 	p.in, p.inW = io.Pipe()
 	p.out, p.outW = io.Pipe()
 	agent, stdout := io.Pipe()
-	cmd.Stdout, cmd.Stderr = stdout, log
+	cmd.Stdout, cmd.Stderr = stdout, &errorLog{file: log, left: contract.LogMaxBytes}
 	var err error
 	if p.stdin, err = cmd.StdinPipe(); err != nil {
 		return nil, err
@@ -73,10 +76,17 @@ func (a *Adapter) startProxy(cmd *exec.Cmd, log *os.File, checked string) (*prox
 		return nil, err
 	}
 	p.family = &profiles.Family{Agent: cmd.Process.Pid}
+	gone := p.family.Note(RunningDir(a.o.StateDir))
 	read := make(chan struct{})
-	go func() { p.frames(agent, p.fromAgent); close(read) }()
 	go func() {
-		p.frames(p.in, p.fromClient)
+		if err := p.frames(agent, contract.AgentLineMaxBytes, p.fromAgent); err != nil {
+			p.tooMuch()
+			_ = agent.CloseWithError(err)
+		}
+		close(read)
+	}()
+	go func() {
+		_ = p.frames(p.in, math.MaxInt, p.fromClient)
 		p.family.Look()
 		_ = p.stdin.Close()
 	}()
@@ -85,6 +95,7 @@ func (a *Adapter) startProxy(cmd *exec.Cmd, log *os.File, checked string) (*prox
 		_ = stdout.Close()
 		<-read
 		p.family.End()
+		gone()
 		p.end()
 		close(p.done)
 	}()
@@ -117,7 +128,7 @@ func (p *proxy) Signal(sig os.Signal) error {
 func (p *proxy) end() {
 	p.mu.Lock()
 	p.gone = true
-	waiting := p.waiting
+	waiting, why := p.waiting, cmp.Or(p.ended, errGone)
 	p.waiting = map[int64]func(json.RawMessage, *rpcError){}
 	if p.s != nil {
 		p.s.flush()
@@ -125,18 +136,46 @@ func (p *proxy) end() {
 	}
 	p.mu.Unlock()
 	for _, then := range waiting {
-		then(nil, errGone)
+		then(nil, why)
 	}
 	_ = p.outW.Close()
 	_ = p.in.Close()
 	_ = p.log.Close()
 }
 
+// tooMuch ends an agent that sends more at once than Lunafold holds in its memory, which all sessions share.
+func (p *proxy) tooMuch() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.ended != nil {
+		return
+	}
+	p.ended = failure(contract.ACPInternalError, "%s sent more than %d MB at once, so Lunafold ended it.", p.a.o.Profile.Name, contract.AgentLineMaxBytes>>20)
+	p.a.o.Logger.Warn("ended an agent that sent too much at once", "agent", p.a.Kind(), "limit", contract.AgentLineMaxBytes)
+	_ = p.Kill()
+}
+
+// errorLog takes what one process of an agent prints as errors, up to contract.LogMaxBytes.
+type errorLog struct {
+	file *os.File
+	left int
+}
+
+func (l *errorLog) Write(b []byte) (int, error) {
+	if n := min(len(b), l.left); n > 0 {
+		_, _ = l.file.Write(b[:n]) // a log that cannot be written stops no agent
+		if l.left -= n; l.left == 0 {
+			_, _ = l.file.WriteString("\n=== the rest is left out\n")
+		}
+	}
+	return len(b), nil
+}
+
 // ---- frames ----
 
-// frames calls fn with each JSON-RPC message of r.
-func (p *proxy) frames(r io.Reader, fn func(message)) {
-	rpc.Read(r, func(m message) {
+// frames calls fn with each JSON-RPC message of r, of at most so many bytes.
+func (p *proxy) frames(r io.Reader, most int, fn func(message)) error {
+	return rpc.ReadUpTo(r, most, func(m message) {
 		if m.Method == "" && m.ID == nil {
 			p.a.o.Logger.Warn("dropped a line that is no JSON-RPC frame", "agent", p.a.Kind(), "bytes", len(m.Line))
 			return
@@ -176,13 +215,13 @@ func (p *proxy) reply(id json.RawMessage, res any, err *rpcError) {
 func (p *proxy) call(method string, params any, then func(json.RawMessage, *rpcError)) {
 	raw, _ := contract.Marshal(params)
 	p.mu.Lock()
-	gone := p.gone
+	gone, why := p.gone, cmp.Or(p.ended, errGone)
 	p.last++
 	id := p.last
 	p.waiting[id] = then
 	p.mu.Unlock()
 	if gone {
-		then(nil, errGone)
+		then(nil, why)
 		return
 	}
 	p.toAgent(message{ID: strconv.AppendInt(nil, id, 10), Method: method, Params: raw})
@@ -225,8 +264,10 @@ func (p *proxy) update(m message) {
 	}
 	p.mu.Lock()
 	var u map[string]json.RawMessage
+	tooMuch := false
 	if p.s != nil && p.s.agent == n.SessionID {
 		u = p.s.take(n.Update)
+		tooMuch = p.s.tooMuch
 	}
 	if u != nil {
 		m.Params, _ = contract.Marshal(map[string]any{"sessionId": p.s.id, "update": u})
@@ -234,6 +275,9 @@ func (p *proxy) update(m message) {
 	p.mu.Unlock()
 	if u != nil {
 		p.toClient(m)
+	}
+	if tooMuch {
+		p.tooMuch()
 	}
 }
 
@@ -313,7 +357,7 @@ func (p *proxy) initialized(res json.RawMessage) *rpcError {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	can := r.AgentCapabilities
-	p.version = cutRunes(r.AgentInfo.Version, 64)
+	p.version = contract.OneLine(r.AgentInfo.Version, contract.DisplayNameMaxChars)
 	p.resumes, p.loads, p.takesImages = !contract.RawIsNull(can.SessionCapabilities.Resume), can.LoadSession, can.PromptCapabilities.Image
 	return nil
 }
@@ -437,7 +481,7 @@ func (p *proxy) goOn(s *session, kept agentSession) *rpcError {
 	if failed == nil {
 		p.mu.Lock()
 		s.missing, s.since, s.has = news, true, len(news) == 0
-		s.at, s.moved = kept.Known, kept.Moved
+		s.at, s.moved, s.noted = kept.Known, kept.Moved, kept.Note
 		p.mu.Unlock()
 	}
 	return failed
@@ -485,7 +529,9 @@ func (p *proxy) prompt(id json.RawMessage, s *session, blocks []json.RawMessage)
 		if over {
 			s.drop()
 		}
-		s.end(r.StopReason)
+		if s.end(r.StopReason) { // Cline does so when its model refuses
+			err = failure(contract.ACPInternalError, "%s ended its reply without a word.", p.a.o.Profile.Name)
+		}
 		p.mu.Unlock()
 		if over { // the next prompt starts the agent again, with a new session of its own
 			_ = p.Signal(syscall.SIGTERM)
@@ -509,14 +555,19 @@ func (p *proxy) setMode(id json.RawMessage, s *session, mode string) {
 func (p *proxy) change(s *session, mode string, then func(*rpcError)) {
 	p.mu.Lock()
 	s.asked = mode
-	option := s.option
+	option, was := s.option, s.mode
 	p.mu.Unlock()
 	done := func(_ json.RawMessage, err *rpcError) {
 		p.mu.Lock()
 		if s.asked = ""; err == nil {
 			s.inMode(mode)
 		}
+		went := err != nil && s.mode == mode && mode != was
 		p.mu.Unlock()
+		if went { // it said so, and refuses all the same: the client has to know where it is
+			u, _ := contract.Marshal(map[string]any{"sessionId": s.id, "update": map[string]string{"sessionUpdate": "current_mode_update", "currentModeId": mode}})
+			p.toClient(message{Method: "session/update", Params: u})
+		}
 		then(err)
 	}
 	p.call("session/set_mode", map[string]string{"sessionId": s.agent, "modeId": mode}, func(res json.RawMessage, err *rpcError) {

@@ -40,7 +40,18 @@ func toolCallIDOf(tc contract.AcpToolCallUpdate) string {
 // (handoff.md §10).
 func (e *Engine) RequestLease(ctx context.Context, sid string, kind contract.RunnerKind, reason string) (contract.Lease, error) {
 	at := e.d.Leases.Now()
-	res, err := contract.CallResult[contract.LeaseRequestResult](ctx, e.d.Router, &contract.LeaseRequestMsg{SessionID: sid, Kind: kind, Reason: reason})
+	known := e.hasOther(sid)
+	ask, cancel := ctx, context.CancelFunc(func() {})
+	if end, ok := ctx.Deadline(); ok && known != nil { // the answer is here when the router gives none
+		ask, cancel = context.WithTimeout(ctx, time.Until(end)*3/4)
+	}
+	res, err := contract.CallResult[contract.LeaseRequestResult](ask, e.d.Router, &contract.LeaseRequestMsg{SessionID: sid, Kind: kind, Reason: reason})
+	if contract.HeldByAgent(err, "") != "" {
+		e.goesOnWith(sid, err)
+	} else if err != nil && known != nil && (ask.Err() != nil || contract.IsCode(err, contract.CodeUnavailable)) {
+		err = known
+	}
+	cancel()
 	if err != nil {
 		return contract.Lease{}, err
 	}
@@ -69,6 +80,23 @@ func (e *Engine) RequestLease(ctx context.Context, sid string, kind contract.Run
 	}
 	e.kickStatus()
 	return l, nil
+}
+
+// goesOnWith keeps why no terminal of sid gets it any more; nil: it is back.
+func (e *Engine) goesOnWith(sid string, why error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if why == nil {
+		delete(e.handedOver, sid)
+		return
+	}
+	e.handedOver[sid] = why
+}
+
+func (e *Engine) hasOther(sid string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.handedOver[sid]
 }
 
 // ReleaseLease implements contract.LeaseRequester: an idle terminal gives its lease back.
@@ -462,7 +490,8 @@ func (e *Engine) onTUIGrant(m *contract.LeaseGrantedMsg, lastHolder bool) {
 			noTerminal()
 			return
 		}
-		if err := e.syncTo(ctx, from); err != nil {
+		ag := e.agentOf(l.SessionID)
+		if err := e.syncTo(ctx, ag, from); err != nil {
 			fail(err)
 			return
 		}
@@ -470,8 +499,8 @@ func (e *Engine) onTUIGrant(m *contract.LeaseGrantedMsg, lastHolder bool) {
 		holder := heldMeanwhile(m, me)
 		e.wrappers.stopChildren(l.SessionID, "return", holder)
 		e.stopAgents(e.agentsOf(l.SessionID, nil)) // one that an earlier epoch left stopping (D-402)
-		if e.d.Agent != nil {
-			if err := e.d.Agent.PrepareSession(ctx, l.SessionID, l.Epoch, from, lastHolder); err != nil {
+		if ag.State != nil {
+			if err := ag.State.PrepareSession(ctx, l.SessionID, l.Epoch, from, lastHolder); err != nil {
 				e.wrappers.stale(l.SessionID, holder) // no restart follows after all
 				fail(err)
 				return
@@ -544,7 +573,7 @@ func (e *Engine) terminalPrompt(ctx context.Context, l contract.Lease, c contrac
 	if missing {
 		text = terminalText(c.Prompt.Content, c.PendingPaths)
 	} else {
-		text = e.d.Adapter.ContinuationPrompt(ctx, l.SessionID, c)
+		text = e.agentOf(l.SessionID).Adapter.ContinuationPrompt(ctx, l.SessionID, c)
 	}
 	if c.Prompt != nil {
 		e.d.Events.SetTurnPrompt(l.SessionID, c.Prompt.PromptID, text)

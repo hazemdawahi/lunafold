@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hazemdawahi/lunafold/app/internal/agents/manager"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 )
@@ -136,17 +137,20 @@ func computeLayout(mode contract.PathMode, laptop *contract.PathProfile, spaces 
 	return l
 }
 
-// keepHome keeps the agents' home of the run before this one while it holds the agent's login and the home of l does
-// not (machine.md §1.3, D-356): nothing moves or copies a login, so a home that moved away from it would sign the
-// agent out. The local runner has one home only.
+// keepHome keeps the agents' home of the run before this one while Claude's login is there and not in the home of l, or
+// while an added agent works there (machine.md §1.3, D-356, D-985): nothing moves or copies a login, so a home that moved
+// away from it would sign the agent out. The local runner has one home only.
 func (r *runner) keepHome(l layout) layout {
 	last, home := r.lastHome, l.Profile.Home
-	if r.env.Provider == "local" || last == "" || last == home || !r.holdsLogin(last) || r.holdsLogin(home) {
+	if r.env.Provider == "local" || last == "" || last == home {
+		return l
+	}
+	if claude := r.holdsLogin(last) && !r.holdsLogin(home); !claude && !manager.SignedIn(manager.OnMachine(r.data)) {
 		return l
 	}
 	l.Profile.Home, l.Profile.ClaudeConfigDir = last, filepath.Join(last, ".claude")
 	l.Warnings = append(l.Warnings, contract.Warning{Code: contract.WarnMirrorUnavailable,
-		Message: "the agents keep the home they had on this machine, because Claude is signed in there", Details: map[string]any{"path": home}})
+		Message: "the agents keep the home they had on this machine, because one of them is signed in there", Details: map[string]any{"path": home}})
 	return l
 }
 

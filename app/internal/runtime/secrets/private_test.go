@@ -49,6 +49,13 @@ func TestPrivateFileStore(t *testing.T) {
 	if err := os.Chmod(file, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	key := contract.AgentKeyAccount("opencode", "OPENAI_API_KEY")
+	if err := errors.Join(s.Set(ctx, key, "sk-fake"), os.Chmod(filepath.Join(dir, string(key)), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := s.Get(ctx, key); err == nil || v != "" || !strings.HasSuffix(err.Error(), "then give Lunafold a new one with lunafold agent key") {
+		t.Fatalf("an agent's key that others can read: %q, %v", v, err)
+	}
 	if err := os.Chmod(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}

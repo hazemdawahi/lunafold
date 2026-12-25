@@ -302,6 +302,25 @@ func TestACutWhileTheOldHubsStateGoes(t *testing.T) {
 	}
 }
 
+// The agents that the last owner added go with his hub: their copies, what they wrote down, and above all his keys.
+func TestTheOldHubsAgentsGo(t *testing.T) {
+	data := t.TempDir()
+	state := filepath.Join(data, "state")
+	ofTheOldHub(t, state, "dep_old")
+	if err := KeyStore(Env{Data: data}).Set(t.Context(), contract.AgentKeyAccount("gemini", "GEMINI_API_KEY"), "FAKE-key-of-the-last-owner"); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"agents/gemini/1/bin", "agent-records/gemini/trust.json", "handovers/ses_1.md", "claude/2/claude"} {
+		writeTestFile(t, filepath.Join(data, f), "old")
+	}
+	if err := forgetHub(state); err != nil {
+		t.Fatal(err)
+	}
+	if got := namesIn(t, data); !slices.Equal(got, []string{"claude", "state"}) {
+		t.Fatalf("left %q", got)
+	}
+}
+
 // A copied server is a server of its own to the hub: its claim is another than the first one's.
 func TestACopiedServerHasAClaimOfItsOwn(t *testing.T) {
 	g := newRig(t, nil)

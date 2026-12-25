@@ -8,6 +8,7 @@ import type {
   BlobsMissingResponse,
   BringBackUnchangedResponse,
   CancelResponse,
+  ChangeAgentRequest,
   CommitRequest,
   CommitResult,
   ConflictsPage,
@@ -29,9 +30,6 @@ import type {
   GuardRejectResponse,
   GuardsResponse,
   HistoryPage,
-  JoinDoorResponse,
-  JoinRequest,
-  JoinYesOptionsRequest,
   Lock,
   LocksResponse,
   LoginOptionsRequest,
@@ -74,7 +72,6 @@ import type {
   WebSessionsResponse,
   AuthenticationResponseJSON,
 } from "../contract.ts";
-import type { ValuesAgainRequest, ValuesView, ValuesYes, ValuesYesOptionsRequest, ValuesYesOptionsResponse } from "../../../../contracts/ts/src/values.ts";
 import { http, send, seg, url, type Query } from "./http.ts";
 
 const ns = (n: string) => `/v1/ns/${seg(n)}`;
@@ -109,17 +106,6 @@ export const authApi = {
   denyAdminToken: (id: string) => http.post<AdminTokenRequest>(`/v1/admin-token-requests/${seg(id)}/deny`, {}),
 };
 
-const join = (id: string) => `/v1/join-requests/${seg(id)}`;
-
-// A new computer joins (auth.md §4.7, files-api.md §12)
-export const joinsApi = {
-  /** The line for a computer without the Cloudflare sign-in: shown this once, and it needs a step-up. */
-  openDoor: () => http.post<JoinDoorResponse>("/v1/join-doors", {}),
-  yesOptions: (id: string, number: string) => http.post<LoginOptionsResponse>(`${join(id)}/yes/options`, { number } satisfies JoinYesOptionsRequest),
-  yes: (id: string, ceremonyId: string, response: AuthenticationResponseJSON) => http.post<JoinRequest>(`${join(id)}/yes`, { ceremonyId, response }),
-  deny: (id: string) => http.post<void>(`${join(id)}/deny`, {}),
-};
-
 // Status, mode, settings, machine, devices (files-api.md §12–§14)
 export const statusApi = {
   status: () => http.get<DeploymentStatus>("/v1/status"),
@@ -145,16 +131,6 @@ export const addsApi = {
   /** A yes needs a step-up; a no grants nothing. */
   answer: (id: string, yes: boolean) => http.post<void>(`/v1/adds/${seg(id)}/answer`, { yes } satisfies AnswerAddRequest),
   remove: (id: string) => http.del<void>(`/v1/adds/${seg(id)}`),
-};
-
-// The values of a project's environment files (values.md §4.3): names, copies and the owner's yeses, never a value.
-export const valuesApi = {
-  view: () => http.get<ValuesView>("/v1/values", undefined, { retries: 0 }),
-  yesOptions: (req: ValuesYesOptionsRequest) => http.post<ValuesYesOptionsResponse>("/v1/values/yes/options", req),
-  giveYes: (ceremonyId: string, response: AuthenticationResponseJSON) => http.post<ValuesYes>("/v1/values/yes", { ceremonyId, response }),
-  takeBack: (yesId: string) => http.del<void>(`/v1/values/yes/${seg(yesId)}`),
-  /** The machine writes the computer's values over its own ones (values.md §6.6). */
-  again: (req: ValuesAgainRequest) => http.post<void>("/v1/values/again", req),
 };
 
 // Push notifications (push.md §7)
@@ -190,6 +166,9 @@ export const sessionsApi = {
   /** Moves a session to the machine the owner picks (files-api.md §10.7): `turn_end` lets a running reply finish first. */
   runOn: (id: string, deviceId: string, when: NonNullable<RunOnRequest["when"]>) =>
     http.post<SessionActionResponse | BringBackUnchangedResponse>(`${sess(id)}/run-on`, { deviceId, when } satisfies RunOnRequest),
+  /** Another agent goes on with the conversation (files-api.md §10.10): `turn_end` lets a running reply finish first. */
+  changeAgent: (id: string, req: ChangeAgentRequest) => http.post<SessionActionResponse | BringBackUnchangedResponse>(`${sess(id)}/agent`, req, { retries: 3 }),
+  cancelAgent: (id: string) => http.post<SessionActionResponse>(`${sess(id)}/agent/cancel`, {}),
   retry: (id: string) => http.post<SessionActionResponse>(`${sess(id)}/retry`, {}),
   /**
    * Changes the agent's permission mode of an open session (files-api.md §10.9, D-143): offered while the session's

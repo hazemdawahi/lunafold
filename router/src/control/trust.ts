@@ -8,7 +8,7 @@ import { isRecord } from "../lib/json.ts";
 import { sha256HexSync } from "../lib/sha256.ts";
 import type { Db } from "./db.ts";
 
-export type TrustSource = "tap" | "claude" | "start";
+export type TrustSource = "tap" | "agent" | "start";
 /** The kind of device whose list a record is: a laptop takes only what a laptop listed, a machine both (D-349). */
 export type ListedBy = "laptop" | "machine";
 

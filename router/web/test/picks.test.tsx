@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import type { DeploymentStatus, Device, SessionDetail } from "../src/contract.ts";
 import { ApiError } from "../src/api/errors.ts";
 import { setFetch } from "../src/api/http.ts";
+import { useAskedAgent } from "../src/state/sessionActions.ts";
 import { app, signedOut } from "../src/state/app.ts";
 import { machinesOf } from "../src/state/machines.ts";
 import { models } from "../src/state/models.ts";
@@ -12,7 +13,8 @@ import { nextPicksOf } from "../src/state/start.ts";
 import { useStore } from "../src/state/store.ts";
 import { BarField } from "../src/ui/shared/Bar.tsx";
 import { Choices } from "../src/ui/shared/Choices.tsx";
-import { AgentList, MachineList, ModelList, PickRow, preloadPicks, StartMachines, StartModels } from "../src/ui/shared/Pick.tsx";
+import { AgentList, MachineList, ModelList, preloadPicks, StartMachines, StartModels } from "../src/ui/shared/Pick.tsx";
+import { PickRow } from "../src/ui/shared/PickRow.tsx";
 import { SessionBar } from "../src/ui/shared/SessionBar.tsx";
 import { apiError, json } from "./helpers/fakeRouter.ts";
 import { byId, device, LAPTOP, NS, power, SERVER, serverDevice, session, status } from "./helpers/hub.ts";
@@ -20,8 +22,8 @@ import { render } from "./helpers/render.ts";
 import { flush } from "./helpers/timers.ts";
 
 // What the bar of a session and of the next one opens (src/ui/shared/PickLists.tsx, StartLists.tsx): the machines, the
-// agents that work here, and the models by agent. The hub of this file can change the model and the agent; the page's
-// own calls for it come with the hub's routes (src/state/models.ts).
+// agents, and the models by agent. The hub of this file can change the model; the page's own call for it comes with the
+// hub's route (src/state/models.ts).
 
 const hub = vi.hoisted(() => ({ calls: [] as unknown[][], refuses: null as Error | null }));
 vi.mock("../src/state/models.ts", async (original) => {
@@ -32,7 +34,6 @@ vi.mock("../src/state/models.ts", async (original) => {
   return {
     ...(await original<typeof import("../src/state/models.ts")>()),
     setModel: (s: { sessionId: string }, id: string) => call("model", s.sessionId, id),
-    setAgent: (s: { sessionId: string }, agent: string) => call("agent", s.sessionId, agent),
   };
 });
 
@@ -78,37 +79,48 @@ const noteOf = (row: Element) => {
 const chosen = (el: Element) => el.querySelector('[data-slot="chosen"]') !== null;
 
 describe("the agents", () => {
-  it("are the ones that work here, one tap each, with a gold check at the one in use", async () => {
+  /** What the session's page asks about next. */
+  const Asked = () => <output>{useAskedAgent("a")}</output>;
+  const asked = () => root.querySelector("output")!.textContent;
+
+  it("are one tap each, with a gold check at the one in use; a tap on another asks how it goes on and changes nothing yet", async () => {
     app.set({ sessions: byId(open()) });
-    render(<AgentList s={open()} agents={["claude", "codex"]} />, root);
+    render(
+      <>
+        <AgentList s={open()} machines={[]} agents={["claude", "codex"]} />
+        <Asked />
+      </>,
+      root,
+    );
     const rows = all('[data-slot="agent-option"]');
     expect(rows.map((r) => [words(r), r.getAttribute("aria-pressed"), chosen(r)])).toEqual([["Claude", "true", true], ["Codex", "false", false]]);
-    rows[1]!.click();
-    // At once, before the hub has answered.
-    expect(app.get().sessions.a!.agent).toBe("codex");
-    await flush();
-    expect(hub.calls).toEqual([["agent", "a", "codex"]]);
     // The one in use has nothing to change.
     rows[0]!.click();
     await flush();
-    expect(hub.calls).toHaveLength(1);
-  });
-
-  it("are put back when the hub refuses, with one line", async () => {
-    app.set({ sessions: byId(open()) });
-    hub.refuses = new ApiError(409, { code: "conflict", message: "not now" });
-    render(<AgentList s={open()} agents={["claude", "codex"]} />, root);
-    all('[data-slot="agent-option"]')[1]!.click();
+    expect(asked()).toBe("");
+    rows[1]!.click();
     await flush();
-    expect(app.get().sessions.a!.agent).toBe("claude");
-    expect(app.get().toasts.map((t) => t.text)).toEqual([expect.stringMatching(/^The agent did not change\. /)]);
+    expect(asked()).toBe("codex");
+    expect([app.get().sessions.a!.agent, hub.calls]).toEqual(["claude", []]);
   });
 
-  it("make a list only where there are two; one agent is a quiet label, never a row for one that is not there", () => {
+  it("say what one that is not ready needs on the session's machine, and lead to all others", () => {
+    const agents = [{ agent: "claude", ok: true, state: "ready" }, { agent: "goose", ok: false, state: "sign_in" }, { agent: "cline", ok: false, state: "installing" }] as never;
+    const machines = machinesOf(status({ devices: [device({ presence: "online" }), serverDevice({ presence: "online", agents })] }));
+    render(<AgentList s={open()} machines={machines} agents={["claude", "cline", "goose", "kilo"]} />, root);
+    expect(all('[data-slot="agent-option"]').map(words)).toEqual(["Claude", "ClineBeing installed on build-box", "GooseSign in on build-box first", "KiloBeing installed on build-box"]);
+    expect([words(all('[data-slot="add-agent"]')[0]!), all('[data-slot="add-agent"]')[0]!.getAttribute("href")]).toEqual(["Add an agent", "#/settings/agents"]);
+  });
+
+  it("make a list on a hub that knows of others; on an older one the agent is a quiet label", () => {
     const agent = () => root.querySelector('[data-chip="agent"], [data-pick="agent-pick"]')!;
+    app.set({ status: status() });
     render(<SessionBar s={open()} detail={open()} machines={machinesWith("claude")} />, root);
     expect([agent().tagName, words(agent())]).toEqual(["DIV", "AgentClaude"]);
     render(<SessionBar s={open()} detail={open()} machines={machinesWith("claude", "codex")} />, root);
+    expect([agent().tagName, words(agent())]).toEqual(["DIV", "AgentClaude"]);
+    app.set({ status: status({ settings: { ...status().settings, agents: [] } }) });
+    render(<SessionBar s={open()} detail={open()} machines={machinesWith("claude")} />, root);
     expect([agent().tagName, agent().getAttribute("aria-label")]).toEqual(["BUTTON", "Agent: Claude"]);
   });
 });
@@ -116,7 +128,14 @@ describe("the agents", () => {
 describe("the models", () => {
   it("stand by agent: the session's own with a check, and one line to go on with another agent", async () => {
     app.set({ sessions: byId(open()) });
-    render(<ModelList s={open()} detail={open()} agents={["claude", "codex"]} />, root);
+    const Asked = () => <output>{useAskedAgent("a")}</output>;
+    render(
+      <>
+        <ModelList s={open()} detail={open()} agents={["claude", "codex"]} />
+        <Asked />
+      </>,
+      root,
+    );
     expect(all('[role="group"]').map((g) => [words(g.querySelector("p")!), [...g.querySelectorAll("button")].map((b) => [words(b), b.getAttribute("aria-pressed")])])).toEqual([
       ["Claude", [["Opus 5.6For hard work", "false"], ["Sonnet 5.6", "true"]]],
       ["Codex", [["Go on with Codex", "false"]]],
@@ -125,7 +144,9 @@ describe("the models", () => {
     expect(models.get().seen.a).toBe("Opus 5.6");
     all('[data-slot="agent-option"]')[0]!.click();
     await flush();
-    expect(hub.calls).toEqual([["model", "a", "opus"], ["agent", "a", "codex"]]);
+    // The other agent is asked about first (ChangeAgentSheet.tsx).
+    expect(hub.calls).toEqual([["model", "a", "opus"]]);
+    expect(root.querySelector("output")!.textContent).toBe("codex");
   });
 
   it("have no name of the agent over them while there is one, and their notes in one way: all beside the names, or all under them", () => {
@@ -472,6 +493,7 @@ describe("the bar", () => {
   });
 
   it("of a session has agent, machine and model, one tap each, in this order", () => {
+    app.set({ status: status({ settings: { ...status().settings, agents: ["codex"] } }) });
     render(<SessionBar s={open()} detail={open()} machines={machinesWith("claude", "codex")} />, root);
     expect(root.querySelector('[role="group"]')!.getAttribute("aria-label")).toBe("This session runs with");
     expect(all("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Agent: Claude", "Machine: build-box", "Model: Sonnet 5.6"]);

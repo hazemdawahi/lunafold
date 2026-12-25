@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=0d62d5b91e" defer></script>
+  <script src="/docs/docs.js?v=4fa28e054b" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -76,6 +76,7 @@
       <li><a href="/docs/jobs">Jobs keep running</a></li>
       <li><a href="/docs/machines">Add your machines</a></li>
       <li><a href="/docs/agents">Agents</a></li>
+      <li><a href="/docs/use-another-agent">Use another agent</a></li>
       <li><a href="/docs/what-syncs">What syncs</a></li>
       <li><a href="/docs/environments">A new machine gets ready</a></li>
       <li><a href="/docs/file-apps">Open files in a file app</a></li>
@@ -127,7 +128,7 @@ asks you once per server, because its container then runs with fewer of Docker&#
 <li>Your allowed commands and hooks are copied from your computer. A command you remove there is removed on the server
 too. What you allowed on the server itself stays.</li>
 <li>Each agent signs in there itself, for example with your Claude plan. Lunafold never sees, stores or copies that login.
-An API key, if you choose one, stays in plain text in <code>~/.lunafold/machine.env</code>, and never passes through your hub.</li>
+An API key, if you choose one, stays in plain text on the server, and never passes through your hub.</li>
 <li>The programs an agent runs there can read that login or key, and the <code>.env</code> values of the projects you approved for
 that server. So can a project&#39;s packages and its <code>.lunafold/setup.sh</code>, which run first, and the server&#39;s first user.
 So can anyone who can run Docker there: connect only a server you trust. Your claude.ai connectors stay off on it.</li>

@@ -19,12 +19,15 @@ import (
 // runAgentLogin is `lunafold agent login claude` (agents.md §3.10, D-355). In a server's container it opens Claude's own
 // sign-in there; on a computer it does so on an own server, over SSH.
 func runAgentLogin(ctx context.Context, e *Env, args []string) error {
-	f, pos, err := flags(args, "on", "dir", "as")
+	f, pos, err := flags(args, "on", "dir", "as", "with")
 	if err != nil {
 		return err
 	}
-	if len(pos) != 1 || pos[0] != "claude" {
-		return usageError{"expected: agent login claude"}
+	if len(pos) != 1 {
+		return usageError{"expected: agent login <agent>"}
+	}
+	if pos[0] != firstAgent {
+		return runLoginOfAgent(ctx, e, f, pos[0])
 	}
 	_, ifNeeded := f["if-needed"]
 	if e.getenv(runner.EnvProvider) != "" {
@@ -45,8 +48,11 @@ func runAgentLogin(ctx context.Context, e *Env, args []string) error {
 	return e.loginOn(ctx, f["on"], f["dir"], ifNeeded)
 }
 
-// runAgentLogout is `lunafold agent logout claude`, in a server's container only.
+// runAgentLogout is `lunafold agent logout claude`, in a server's container only, or `agent logout` of another agent.
 func runAgentLogout(ctx context.Context, e *Env, args []string) error {
+	if len(args) > 0 && args[0] != firstAgent {
+		return runLogoutOfAgent(ctx, e, args)
+	}
 	if len(args) != 1 || args[0] != "claude" {
 		return usageError{"expected: agent logout claude"}
 	}
@@ -265,6 +271,8 @@ func (e *Env) ssh(ctx context.Context, tty bool, dest, cmd string, stdin io.Read
 	// The path stands in quotes there: one that could end them is not taken.
 	if socket := e.getenv(envSSHSocket); filepath.IsAbs(socket) && !strings.ContainsAny(socket, "\"\\\n") {
 		args = append(args, "-o", `ControlPath="`+strings.ReplaceAll(socket, "%", "%%")+`"`, "-o", "ControlMaster=no")
+	} else if e.master != "" {
+		args = append(args, "-o", "ControlPath="+e.master, "-o", "ControlMaster=auto", "-o", "ControlPersist=no")
 	}
 	args = append(args, "--", dest, cmd)
 	err := e.RunInput(ctx, stdin, stdout, e.Stderr, "ssh", args...)

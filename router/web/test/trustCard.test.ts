@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import listFile from "../../../contracts/agent-list.json";
 import type { AgentKind, Space, TrustCard, TrustCardValues } from "../src/contract.ts";
+import { agentName } from "../src/state/agents.ts";
 import { trustText, trustTitle, valuesOf, valuesText } from "../src/state/trustCard.ts";
 
 // The folder trust question's words (files-api.md §10.3, D-344): counts and names per group, the cut with "...", and
@@ -130,5 +132,29 @@ describe("trust question", () => {
   it("names the agent that would run them", () => {
     expect(trustTitle(card(), spaces, "codex")).toBe("Trust projects/app for Codex?");
     expect(trustText(card({ groups: [{ group: "skills", count: 1, names: ["deploy"] }] }), "codex")).toBe("It lets Codex act without asking you: 1 skill (deploy).");
+  });
+
+  it("asks about the agent itself where nobody knows what a project makes it run", () => {
+    const of = (name: string) => card({ groups: [{ group: "approvals", count: 1, names: [name] }] });
+    for (const a of listFile.agents) expect(trustText(of(`${a.name}: ${a.kind} acp`), a.kind)).toBe(`${agentName(a.kind)} can read and change this project.`);
+    expect(trustText(of("Goose: goose acp"), "goose", "shop")).toBe("Goose can read and change shop.");
+    // One of his own file: what it starts is his to look at.
+    expect(trustText(of("Tester: /opt/tester/run acp"), "mytester")).toMatch(/ can read and change this project\. It runs \/opt\/tester\/run acp\.$/);
+    // An agent whose files are known has items of its own.
+    expect(trustText(of("permission.bash"), "opencode")).toBe("It lets OpenCode act without asking you: 1 tool approval (permission.bash).");
+  });
+
+  it("has the values, the packages and the agent itself on one card, for an agent of the list too", () => {
+    const groups = [
+      { group: "approvals", count: 1, names: ["Goose: goose acp"] },
+      { group: "values", count: 1, names: ["6 values in 1 file"] },
+      { group: "setup", count: 1, names: ["npm, uv"] },
+    ] as unknown as TrustCard["groups"];
+    const values: TrustCardValues = { deviceId: "dev_1", root: "shop", files: 1, names: 6, ready: true, signIns: [] };
+    const all = card({ groups, values });
+    expect(trustText(all, "goose", "shop")).toBe("shop installs its packages (npm, uv). Goose can read and change shop.");
+    expect(trustText(all, "goose")).toBe("It installs its packages (npm, uv). Goose can read and change this project.");
+    const { before, count, after } = valuesText(values, "shop", "gpu-box", "goose");
+    expect(`${before} ${count} ${after}`).toBe("shop gets the 6 values from its .env file. Everything that runs on gpu-box can read them.");
   });
 });

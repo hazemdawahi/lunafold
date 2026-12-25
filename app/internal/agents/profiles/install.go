@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -27,72 +29,129 @@ const installMarker = ".lunafold-install"
 // whose SHA-256 is checked before it is unpacked, or an npm package by its committed lockfile, a folder in lockfiles; no
 // install script runs. A complete copy of the same pin is kept, and one of another pin stays until the new one is complete.
 // Installs of one agent wait for each other, also those of two runners on one volume; ctx ends the wait and the install.
+// Before a copy is replaced, this waits for whoever holds it (HoldListed).
 func Install(ctx context.Context, p contract.AgentProfile, dir, lockfiles string) ([]string, error) {
-	argv, err := install(ctx, p, dir, lockfiles)
+	return installed(ctx, p.Name, func() ([]string, error) {
+		return install(ctx, p, dir, contract.AgentSystem("linux", runtime.GOARCH), pinSource{paths: os.Getenv("PATH"), lockfiles: os.DirFS(lockfiles)})
+	})
+}
+
+// computerLocks are the lockfiles of the image, for Lunafold's own copy on a computer (a test keeps them equal).
+//
+//go:embed locks
+var computerLocks embed.FS
+
+// InstallPinned is Install on a computer: the archive for its system, or the lockfile that this program holds. Node.js and
+// npm are looked for only in the folders of the PATH that count.
+func (s *Scanner) InstallPinned(ctx context.Context, p contract.AgentProfile, dir, system string) ([]string, error) {
+	return installed(ctx, p.Name, func() ([]string, error) {
+		lockfiles, err := fs.Sub(computerLocks, "locks")
+		if err != nil {
+			return nil, err
+		}
+		return install(ctx, p, dir, system, pinSource{paths: s.safePath(), lockfiles: lockfiles, checkNode: true})
+	})
+}
+
+func installed(ctx context.Context, name string, install func() ([]string, error)) ([]string, error) {
+	argv, err := install()
 	if err != nil {
-		return nil, installError(ctx, p.Name, err)
+		return nil, installError(ctx, name, err)
 	}
 	return argv, nil
 }
 
+// failure is an install that failed for a reason the person can act on.
+type failure struct {
+	problem contract.AgentProblem
+	why     string
+}
+
+func (f failure) Error() string { return f.why }
+
+// installError says why an install failed. Its detail "problem" is the same as a code (agents.md §3.12).
 func installError(ctx context.Context, name string, err error) error {
+	problem := contract.ProblemDownloadFailed
+	var known failure
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		err = errors.New("it took too long")
 	case ctx.Err() != nil:
 		err = errors.New("it was stopped")
 	case errors.Is(err, errDiskFull):
-		err = errors.New("the disk is full")
+		err, problem = errors.New("the disk is full"), contract.ProblemDiskFull
+	case errors.As(err, &known):
+		problem = known.problem
 	}
-	return contract.Errorf(contract.CodeInstallFailed, "%s could not be installed: %v", name, cause(err))
+	return contract.Errorf(contract.CodeInstallFailed, "%s could not be installed: %v", name, cause(err)).WithDetails(map[string]any{"problem": string(problem)})
 }
 
-func install(ctx context.Context, p contract.AgentProfile, dir, lockfiles string) ([]string, error) {
-	var key, entry string
+// pinSource is where the parts of a pinned copy come from that the profile does not hold.
+type pinSource struct {
+	paths     string // where Node.js and npm are
+	lockfiles fs.FS
+	checkNode bool // the image has the right Node.js, a computer may have any
+}
+
+func install(ctx context.Context, p contract.AgentProfile, dir, system string, from pinSource) ([]string, error) {
+	var key, entry, node string
 	var fill func(tree string) error
 	switch pins := p.Install.Machine; {
 	case pins.Version != "pinned":
-		return nil, errors.New("its own adapter installs it")
+		return nil, failure{contract.ProblemOther, "its own adapter installs it"}
 	case pins.Archives != nil:
-		pin, ok := map[string]contract.ProfileArchivePin{"amd64": pins.Archives.AMD64, "arm64": pins.Archives.ARM64}[runtime.GOARCH]
+		pin, ok := p.Install.Laptop.Archives[system]
 		if !ok {
-			return nil, errors.New("there is none for the processor " + runtime.GOARCH)
+			pin, ok = map[string]contract.ProfileArchivePin{"linux-x64": pins.Archives.AMD64, "linux-arm64": pins.Archives.ARM64}[system]
+		}
+		if !ok {
+			return nil, failure{contract.ProblemNoBuild, "there is none for " + system}
 		}
 		key, entry = "archive sha256:"+pin.SHA256, pin.Entry
-		fill = func(tree string) error {
-			return fetch(ctx, download{url: pin.URL, sha256: pin.SHA256, entry: pin.Entry, limits: agentLimits()}, tree)
-		}
+		d := download{url: pin.URL, sha256: pin.SHA256, entry: pin.Entry, windows: strings.HasPrefix(system, "windows-"), limits: agentLimits()}
+		fill = func(tree string) error { return fetch(ctx, d, tree) }
 	case pins.Npm != nil && pins.Npm.Lockfile != "":
-		from := filepath.Join(lockfiles, path.Base(pins.Npm.Lockfile))
-		lockfile, err := os.ReadFile(filepath.Join(from, "package-lock.json"))
+		at := path.Base(pins.Npm.Lockfile)
+		lockfile, err := fs.ReadFile(from.lockfiles, path.Join(at, "package-lock.json"))
 		if err != nil {
-			return nil, fmt.Errorf("its lockfile: %w", cause(err))
+			return nil, failure{contract.ProblemOther, fmt.Sprintf("its lockfile: %v", cause(err))}
 		}
-		pkg, err := os.ReadFile(filepath.Join(from, "package.json"))
+		pkg, err := fs.ReadFile(from.lockfiles, path.Join(at, "package.json"))
 		if err != nil {
-			return nil, fmt.Errorf("its package.json: %w", cause(err))
+			return nil, failure{contract.ProblemOther, fmt.Sprintf("its package.json: %v", cause(err))}
+		}
+		if node, err = programIn(from.paths, "node"); err != nil {
+			return nil, failure{contract.ProblemNodeMissing, "there is no Node.js"}
+		}
+		if from.checkNode {
+			lock, err := readNpmLock(lockfile)
+			if err != nil {
+				return nil, err
+			}
+			found, err := nodeFor(ctx, from.paths, &contract.ListedNode{Min: lock.packages[path.Join("node_modules", pins.Npm.Package)].needsNode()})
+			if err != nil {
+				return nil, err
+			}
+			node = found.path
 		}
 		sum := sha256.Sum256(lockfile)
 		key, entry = "lockfile sha256:"+hex.EncodeToString(sum[:]), path.Join("node_modules", pins.Npm.Package, pins.Npm.Entry)
 		fill = func(tree string) error {
-			return npmCI(ctx, os.Getenv("PATH"), pkg, lockfile, tree, "--omit=optional")
+			return npmCI(ctx, from.paths, pkg, lockfile, tree, "--omit=optional")
 		}
 	default:
-		return nil, errors.New("nothing is pinned")
+		return nil, failure{contract.ProblemOther, "nothing is pinned"}
 	}
 	tree := filepath.Join(dir, p.Kind)
-	argv := []string{filepath.Join(tree, entry)}
+	argv := []string{filepath.Join(tree, filepath.FromSlash(entry))}
 	if path.Ext(entry) == ".js" {
-		node, err := exec.LookPath("node")
-		if err != nil {
-			return nil, errors.New("there is no Node.js")
-		}
 		argv = []string{node, argv[0]}
 	}
 	return argv, keepOrReplace(ctx, tree, key+"\n", entry, fill)
 }
 
-// keepOrReplace makes tree the complete copy for key. It is built beside it and takes its name last.
+// keepOrReplace makes tree the complete copy for key. It is built beside it and takes its name last. Who holds the old one
+// keeps it until then.
 func keepOrReplace(ctx context.Context, tree, key, entry string, fill func(tree string) error) error {
 	dir, name := filepath.Split(tree)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -115,6 +174,11 @@ func keepOrReplace(ctx context.Context, tree, key, entry string, fill func(tree 
 	if complete(tree, key) && hasFile(tree, entry) == nil {
 		return nil
 	}
+	free, err := lockAs(ctx, useFile(dir, name), false) // no download for a copy that cannot be replaced yet
+	if err != nil {
+		return err
+	}
+	free() // sessions start from the old copy during the download
 	defer os.RemoveAll(next)
 	if err := os.Mkdir(next, 0o755); err != nil {
 		return err
@@ -134,6 +198,10 @@ func keepOrReplace(ctx context.Context, tree, key, entry string, fill func(tree 
 	if err := toDisk(filepath.Join(next, entry)); err != nil { // before it counts as complete
 		return err
 	}
+	if free, err = lockAs(ctx, useFile(dir, name), false); err != nil {
+		return err
+	}
+	defer free()
 	if err := rename(ctx, tree, old); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}

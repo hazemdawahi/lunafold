@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowUp, Square } from "lucide-react";
 import type { SessionDetail, SessionSummary } from "../../contract.ts";
-import { modeLabel, shownModeId } from "../../state/agentMode.ts";
-import { agentName, FIRST_AGENT } from "../../state/agents.ts";
+import { modeLabel, modesOf, shownModeId } from "../../state/agentMode.ts";
+import { agentName, agentNext, FIRST_AGENT } from "../../state/agents.ts";
 import { app } from "../../state/app.ts";
 import type { Machine } from "../../state/machines.ts";
 import { boxOf, send, setDraft, useDraft } from "../../state/outbox.ts";
@@ -29,7 +29,7 @@ import { cn } from "@/lib/utils";
 type ModeProps = Parameters<(typeof import("./ModePicker.tsx"))["ModePicker"]>[0];
 /** The mode's own word in the place of its picker, which is a download of its own. */
 function ModeWaiting({ session }: ModeProps) {
-  const label = modeLabel(shownModeId(session));
+  const label = modeLabel(shownModeId(session), modesOf(session));
   return label ? <span className="flex h-11 items-center px-10 type-quiet font-medium text-muted-foreground">{label}</span> : null;
 }
 export const ModePicker = part<typeof import("./ModePicker.tsx"), ModeProps>(() => import("./ModePicker.tsx"), (m) => m.ModePicker, ModeWaiting);
@@ -107,7 +107,10 @@ export function Composer({
   const attached = useStore(attachments.store, (s) => s.list);
   const area = useRef<HTMLTextAreaElement>(null);
   const { box, ground } = useGroundMotion();
-  const suggest = useSuggest({ text, onText: (words) => setDraft(sessionId, words), field: area, place: session, commands: detail?.availableCommands ?? undefined });
+  // While another agent comes, the box names that one, and offers no command of the one that goes.
+  const agent = session ? agentNext(session) : FIRST_AGENT;
+  const commands = session && agent !== session.agent ? undefined : (detail?.availableCommands ?? undefined);
+  const suggest = useSuggest({ text, onText: (words) => setDraft(sessionId, words), field: area, place: session, commands });
   useWordsHeight(area, text);
 
   const lost = attached.some((a) => a.state === "failed");
@@ -164,7 +167,7 @@ export function Composer({
           ref={area}
           rows={1}
           value={text}
-          placeholder={`Message ${agentName(session?.agent ?? FIRST_AGENT)}`}
+          placeholder={`Message ${agentName(agent)}`}
           aria-label="Message"
           {...suggest.props}
           onChange={(e) => {

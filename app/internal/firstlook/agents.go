@@ -9,7 +9,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
-// askAgents asks every shown agent that is on this computer, each for itself: one that hangs holds up no other, and is there
+// askAgents asks every agent that is on (AgentProfile.On) and here, each for itself: one that hangs holds up no other, and is there
 // as unknown. all is false when it is not known for some agent whether it is here. spaces are the folders whose programs are
 // not the person's.
 func askAgents(look, answer context.Context, o Options, spaces []string) (out []contract.LookAgent, all bool) {
@@ -17,14 +17,14 @@ func askAgents(look, answer context.Context, o Options, spaces []string) (out []
 		i     int
 		agent *contract.LookAgent
 	}
-	var shown []int
+	var on []int
 	for i, p := range o.Profiles {
-		if p.Shown {
-			shown = append(shown, i)
+		if p.On() {
+			on = append(on, i)
 		}
 	}
 	found := make([]*contract.LookAgent, len(o.Profiles))
-	all = each(answer, shown, func(i int) asked { return asked{i, askAgent(look, o, o.Profiles[i], spaces)} },
+	all = each(answer, on, func(i int) asked { return asked{i, askAgent(look, o, o.Profiles[i], spaces)} },
 		func(a asked) { found[a.i] = a.agent })
 	out = []contract.LookAgent{}
 	for _, a := range found {

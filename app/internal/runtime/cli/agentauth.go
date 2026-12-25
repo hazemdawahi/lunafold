@@ -41,8 +41,16 @@ func runAgent(ctx context.Context, e *Env, args []string) error {
 		return runAgentLogin(ctx, e, args[1:])
 	case len(args) > 0 && args[0] == "logout":
 		return runAgentLogout(ctx, e, args[1:])
+	case len(args) > 0 && args[0] == "key":
+		return runAgentKey(ctx, e, args[1:])
+	case len(args) > 0 && args[0] == "list":
+		return runAgentList(ctx, e, args[1:])
+	case len(args) > 0 && (args[0] == "add" || args[0] == "remove"):
+		return runAgentChange(e, args[0], args[1:])
+	case len(args) > 0 && args[0] == "port":
+		return runAgentPort(ctx, e, args[1:])
 	case len(args) < 2 || args[0] != "auth" || args[1] != "set":
-		return usageError{"expected: agent login, agent logout or agent auth set"}
+		return usageError{"expected: agent list, login, logout, key, add, remove or auth set"}
 	}
 	f, pos, err := flags(args[2:], "app", "machine", "ssh", "dir")
 	if err != nil {

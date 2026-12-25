@@ -14,7 +14,7 @@ import (
 const (
 	// handoverStart begins every handover, and handoverEnd is its last line. By them a later handover of the same
 	// conversation knows an earlier one.
-	handoverStart = "Lunafold, the program that runs you here, hands you "
+	handoverStart = contract.HandoverStart
 	handoverEnd   = "The next message to you:\n"
 	// continuationStart begins the prompt that goes on with a cut reply, movedStart the one of the versions before D-454,
 	// and restartStart that of a reply that was cut for another agent process, as after a pick of a mode (handoff.md §11).
@@ -35,6 +35,22 @@ const (
 - You may not have the tools that it names. The shells, running commands and permissions of that session are not yours. A command that was started there may still run, so look before you start it again.
 `
 )
+
+// GoOn is the next message when the owner changed the agent and wrote none.
+const GoOn = "Lunafold changed the agent of this conversation, and you go on with it now. Look at the current state of the files, then continue the task from where it was left. If it was already finished, say so briefly."
+
+// Notice is the title of the notice that stands in a conversation in place of a handover's text.
+const Notice = "Conversation handed over as text"
+
+// Starts reports whether text, a block of a prompt, begins with a handover: words of Lunafold, never of the user.
+func Starts(text string) bool { return strings.HasPrefix(text, handoverStart) }
+
+// Behind is what a text that Starts says after the handover. An agent can keep a prompt's blocks as one text, and then these
+// are the user's words.
+func Behind(text string) string {
+	_, rest, _ := strings.Cut(text, "\n"+handoverEnd)
+	return rest
+}
 
 // Stint is the part of a conversation that one agent had.
 type Stint struct {
@@ -101,7 +117,7 @@ func (b Builder) text(in contract.HandoverInput, who string, v view, r *record) 
 	} else {
 		t.WriteString(handoverStart + "a conversation that the user had with " + who + " in this folder. You go on with it from here.")
 	}
-	t.WriteString(" The files on disk are current, also those that are not committed.\n\n")
+	t.WriteString(" The files on disk are current, also those that are not committed" + oldFiles(in.Old) + ".\n\n")
 	if v.short {
 		parts := "what the user said, and its latest part"
 		if v.summary >= 0 {
@@ -122,6 +138,23 @@ func (b Builder) text(in contract.HandoverInput, who string, v view, r *record) 
 	}
 	t.WriteString("\n" + handoverEnd)
 	return t.String()
+}
+
+// oldFiles ends the sentence about the files on disk with those that may be old, as many as a result has room for.
+func oldFiles(paths []string) string {
+	if len(paths) == 0 {
+		return ""
+	}
+	var some []string
+	for i, size := 0, 0; i < len(paths); i++ {
+		p := oneLine(paths[i])
+		if size += len(p); size > contract.HandoverResultMaxBytes {
+			some = append(some, fmt.Sprintf("and %d more", len(paths)-i))
+			break
+		}
+		some = append(some, p)
+	}
+	return ", but for a few." + strings.TrimSuffix(contract.OldFilesText(some), ".")
 }
 
 // view is what of a record a text shows.

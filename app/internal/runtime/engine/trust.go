@@ -25,7 +25,7 @@ func (s *session) folderTrust(ctx context.Context) (contract.FolderTrust, error)
 	s.mu.Lock()
 	picked := s.picked
 	s.mu.Unlock()
-	return s.e.d.Adapter.FolderTrust(ctx, root, s.cwdAbs, picked)
+	return s.ag.Adapter.FolderTrust(ctx, root, s.cwdAbs, picked)
 }
 
 // trusted reports whether an agent of the session may start on the folder's files as they are now.
@@ -44,15 +44,15 @@ func (e *Engine) trustStarts(ft contract.FolderTrust, grant *contract.TrustGrant
 	return e.agentTrustCounts(ft, grant) || len(e.untrusted(ft, grant)) == 0
 }
 
-// agentTrusts reports whether the agent itself trusts the folder of a new session, whatever else this device asks its owner.
-func (e *Engine) agentTrusts(ctx context.Context, m *contract.SessionCreateMsg, mode string) bool {
+// agentTrusts reports whether ag itself trusts the folder of a new session, whatever else this device asks its owner.
+func (e *Engine) agentTrusts(ctx context.Context, ag Agent, m *contract.SessionCreateMsg, mode string) bool {
 	root, ok := e.spaceRoot(m.SpaceID)
-	if a, adds := e.d.Adapter.(interface {
+	if a, adds := ag.Adapter.(interface {
 		AgentTrusts(ctx context.Context, rootAbs, cwdAbs, picked string) bool
 	}); adds {
 		return ok && a.AgentTrusts(ctx, root, cwdAbs(root, m.Cwd), mode)
 	}
-	ft, err := e.d.Adapter.FolderTrust(ctx, root, cwdAbs(root, m.Cwd), mode)
+	ft, err := ag.Adapter.FolderTrust(ctx, root, cwdAbs(root, m.Cwd), mode)
 	return ok && err == nil && ft.AgentTrusted
 }
 
@@ -210,28 +210,29 @@ func (e *Engine) keepRules(digests []string) {
 
 // ---- the lists of a laptop ----
 
-// folder is a session folder of a space.
-type folder struct{ spaceID, cwd string }
+// folder is a session folder of a space, for one kind of agent: each has its own list and its own trust.
+type folder struct{ agent, spaceID, cwd string }
 
 // readLists lists the folders of regs that the agent itself trusts on this laptop (D-345): with the lists on its
 // registrations (attachLists) the router's record follows what the owner changes there, and a server asks only about
 // what a server or the web changed. It takes at most trustListMaxPercent of the time, and is false when it is not due yet.
 func (e *Engine) readLists(ctx context.Context, regs []contract.SessionRegistration) bool {
 	e.mu.Lock()
-	due := e.d.Role == contract.DeviceLaptop && e.d.Adapter != nil && !e.now().Before(e.listsDue)
+	due := e.d.Role == contract.DeviceLaptop && !e.now().Before(e.listsDue)
 	e.mu.Unlock()
 	if !due {
 		return false
 	}
 	start, lists := time.Now(), map[folder]*contract.FolderTrust{}
 	for _, r := range regs {
-		k := folder{r.SpaceID, r.Cwd}
+		k := folder{r.Agent, r.SpaceID, r.Cwd}
 		root, ok := e.spaceRoot(k.spaceID)
-		if _, read := lists[k]; read || !ok {
+		ad, here := e.AdapterOf(r.Agent)
+		if _, read := lists[k]; read || !ok || !here {
 			continue
 		}
 		lists[k] = nil
-		if ft, err := e.d.Adapter.FolderTrust(ctx, root, cwdAbs(root, k.cwd), ""); err == nil && ft.AgentTrusted {
+		if ft, err := ad.FolderTrust(ctx, root, cwdAbs(root, k.cwd), ""); err == nil && ft.AgentTrusted {
 			lists[k] = &ft
 		}
 	}
@@ -249,7 +250,7 @@ func (e *Engine) attachLists(regs []contract.SessionRegistration) []contract.Ses
 	regs = slices.Clone(regs)
 	newest := map[folder]int{}
 	for i, r := range regs {
-		k := folder{r.SpaceID, r.Cwd}
+		k := folder{r.Agent, r.SpaceID, r.Cwd}
 		if j, ok := newest[k]; lists[k] != nil && (!ok || r.UpdatedAt > regs[j].UpdatedAt) {
 			newest[k] = i
 		}

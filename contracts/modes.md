@@ -131,6 +131,7 @@ Each is also cleared by a pick of another device (§4.1).
 | `input_timeout` | a permission or elicitation stayed unanswered `awaitingInputMaxS` (§11) | owner retry or a new prompt |
 | `budget_exceeded` | `machineDailyRunMaxS` or `apiSpendDailyMaxUsd` reached for the UTC day (§11) | next UTC day, or the owner raises the limit |
 | `trust_needed` | the device that would run it started no agent, or ended it before its first message, since the folder lists something of its own that nobody trusted (agents.md §3.9): a session request (`trust_required`, D-344), or a session with a prompt waiting (`session.trust_needed`, D-348). It is granted to no one meanwhile | the owner's tap with a step-up (files-api.md §10.3), or a record that covers the list; a new prompt, or another device that is to run it, as after a pick: that one lists the folder on its own disk; the request's cancel. An owner retry does not clear it |
+| `agent_not_available` | the device that is to run it cannot start the session's agent: it is still being set up there, its setup failed, it has no build for that system, the owner removed it, or the device is too old to run it (no capability `agents`) (agents.md §3.12) | that device reports the agent as `ready`, or the owner picks another device |
 
 | ErrorReason | When | Set by |
 |---|---|---|
@@ -231,6 +232,10 @@ conversation of the session. A `lease.request` of another laptop meets it like a
 that stops, is off or starts is `online` here only while it is connected (D-765): `wsCloseGraceMs` is for a line that
 dropped.
 
+**Another agent that starts on the device that ran the session last** reads the conversation in the router, so it needs
+the end of it there, and no more (handoff.md §13): files of the project that only this device has (`filesOnly`, stream.md
+§7.5) are where it starts. An agent that starts on another device needs all of the session, as above.
+
 `wait` grants nobody and keeps the session in `handoff`: the router grants the session only after the device that was
 asked has registered it again, without `behind` and with a `stateSync` other than `metadata` (its upload is done), so
 that upload is never fenced by another lease (§5.3 (c)), and the next device starts with all of it. The wait for a
@@ -249,6 +254,7 @@ which must not undo the laptop's `full`; a registration after which nothing is m
 | Cause | Holder busy (`running`/`awaiting_permission`) | Holder idle | Then |
 |---|---|---|---|
 | the owner picks another device (§4.1) | revoke as asked, `when: turn_end` or `now`; reason `bring_back` to a laptop, `owner` to the machine | revoke `now` | the picked device runs it |
+| the owner picks another agent (handoff.md §13) | revoke as asked, `when: turn_end` or `now`; reason `stop`, since nothing moves, or that of a pick of another device which still waits | revoke `now` | the new agent's session starts at the place of this one |
 | laptop going to sleep | the laptop releases on its own (handoff.md §3) | same | it waits, and goes on there after the wake |
 | machine stop or resize by the owner | `device.drain` (§8) | same | it waits there until the machine is started; after a resize it goes on there |
 | a limit is reached (§11) | revoke `when: turn_end`, reason `stop` | revoke `now` | it waits there |
@@ -791,7 +797,12 @@ session that runs a reply there is not asked again: it keeps its lease until the
 - **A message that only waits for its project** (`waits`, §7) is none. The stop does not wait for it: the router revokes
   that lease at once (`stop`, `now`), also when the wait shows only after the Stop. The message is back in the queue, and the
   session waits like any other there.
-- **A pick is his Start.** The router checks the unlock and the start first and changes nothing when one is refused, so a
+- **A change of the agent** (handoff.md §13) waits like the session: `paused(machine_offline)` until the machine is there
+  again, however long that takes. A new agent that runs there and has not answered yet is a reply that runs there. The
+  stop waits for it, and names the session that the owner sees. When `now` cuts it, or the machine goes off by itself,
+  another one starts after the next start.
+- **A pick is his Start,** and so is a change of the agent there. The router checks the unlock and the start first and
+  changes nothing when one is refused, so a
   session never moves to a machine that stays off. An admin's token needs no unlock (auth.md §4.4). A new session without
   a `deviceId` waits and starts nothing.
 - **The start waits for what has to come first** (D-763). While another device than the machine has to send something of

@@ -576,6 +576,7 @@ export function sessionsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, v
     return ok({ session: summary(s) }, 202);
   }
   if (sub === "prompt" && r.method === "POST") {
+    if (s.continuedBy) fail(409, "invalid_state", { state: "not_current", sessionId: s.continuedBy });
     const key = String(body.idempotencyKey ?? "");
     const raw = JSON.stringify(body);
     const seen = st.prompts.get(`${s.sessionId}:${key}`);
@@ -765,6 +766,8 @@ export function serverIsBack(st: State, viewers: Viewers): void {
   if (powerAway(st)) return;
   for (const s of st.sessions.values()) {
     if (s.state !== "paused" || s.pausedReason !== "machine_offline" || s.lastHolderDeviceId !== st.status.machine.deviceId) continue;
+    // Its change of the agent goes on (agents.ts), and the messages with that.
+    if (s.agentChange && s.agentChange.state !== "failed") continue;
     changed(st, viewers, s, { state: "idle", pausedReason: null });
     if (s.queue.length > 0) nextPrompt(st, viewers, s);
   }

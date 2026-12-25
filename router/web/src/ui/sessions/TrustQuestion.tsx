@@ -1,10 +1,12 @@
 import type { AgentKind, TrustCard } from "../../contract.ts";
 import { sessionsApi } from "../../api/routes.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
+import { agentName, FIRST_AGENT } from "../../state/agents.ts";
 import { useMachines } from "../../state/machines.ts";
 import { trustTitle, valuesOf } from "../../state/trustCard.ts";
 import { useSpaces } from "../hooks.ts";
-import { Answers, ASK, AskWords } from "../shared/Ask.tsx";
+import { ASK } from "../shared/Ask.tsx";
+import { Answers, AskWords } from "../shared/Answers.tsx";
 import { TrustAsk } from "./ValuesLine.tsx";
 import { cn } from "@/lib/utils";
 
@@ -20,7 +22,7 @@ export function TrustQuestion({ sessionId, card, agent }: { sessionId: string; c
       <TrustAsk card={card} agent={agent} trust={(listedAt) => sessionsApi.trustSession(sessionId, listedAt)} reload={() => undefined}>
         {({ words, answers }) => (
           <>
-            <AskWords quiet={valuesOf(card) ? null : "Your prompt waits for you"} title={<RemoteText text={trustTitle(card, spaces, agent, machines)} />}>
+            <AskWords quiet={valuesOf(card) ? null : agent && agent !== FIRST_AGENT ? <RemoteText text={`${agentName(agent)} waits for you`} /> : "Your prompt waits for you"} title={<RemoteText text={trustTitle(card, spaces, agent, machines)} />}>
               {words}
             </AskWords>
             <Answers className="mt-4">{answers}</Answers>

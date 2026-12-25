@@ -17,15 +17,16 @@ import (
 // epoch: it ran when the conversation has it after the last reply that began before this lease. cut reports whether its
 // reply did not end there (a continuation is needed). An error: the session leaves, and nothing is known.
 func (s *session) alreadyRan(p contract.QueuedPrompt) (ran, cut bool, err error) {
-	ts, err := s.e.d.Adapter.TurnState(s.ctx, s.id)
-	if err == nil && (ts == contract.TurnMidTurn || ts == contract.TurnAwaitingPermission) {
+	ts, err := s.ag.Adapter.TurnState(s.ctx, s.id)
+	if err == nil && (ts == contract.TurnMidTurn || ts == contract.TurnAwaitingPermission) && !s.ag.simple() {
 		// The queue waits for a cut reply, and its prompts are delivered only between turns: a cut turn in the
 		// transcript is this prompt's, unless it is one from before the last reply that the router knows of. This
-		// prompt waited for its project then (awaitReady), and its agent never had it.
+		// prompt waited for its project then (awaitReady), and its agent never had it. Not for a simple agent: nothing goes
+		// on with its cut reply by itself, which stays without an end in the record.
 		waited := false
 		own, stays := s.look()
 		err := s.e.askAgain(s.ctx, s.id, stays, func(error) bool { return true }, func() error {
-			users, old, _, err := s.e.messages(s.ctx, s.id, "", own)
+			users, old, _, err := s.e.messages(s.ctx, s.ag, s.id, "", own)
 			waited = old > 0 && old == len(users)
 			return err
 		})
@@ -83,24 +84,27 @@ func (e *Engine) askAgain(ctx context.Context, sid string, stays func() bool, ag
 
 // lookFor is one search of findMessage; an error says that this one could not tell.
 func (e *Engine) lookFor(ctx context.Context, sid string, p contract.QueuedPrompt, from string, own []string) (found, cut bool, err error) {
-	users, old, interrupted, err := e.messages(ctx, sid, from, own)
+	ag := e.agentOf(sid)
+	users, old, interrupted, err := e.messages(ctx, ag, sid, from, own)
 	if err != nil {
 		return false, false, err
 	}
 	for _, u := range slices.Backward(users[old:]) {
-		if u.holds(p.Content) {
-			ts, err := e.d.Adapter.TurnState(ctx, sid)
+		if e.isMessage(ag, u, p.Content) {
+			ts, err := ag.Adapter.TurnState(ctx, sid)
 			return true, err != nil || ts != contract.TurnIdle || interrupted, nil
 		}
 	}
 	return false, false, nil
 }
 
-// messages are the messages of the conversation that is here, none when there is none or when the router does not say what it
-// knows of the session. The first old of them were there before the start of the reply from ("": before the last start before
-// this lease); own are the replies that began under it. interrupted: transcriptUsers.
-func (e *Engine) messages(ctx context.Context, sid, from string, own []string) (users []userRecord, old int, interrupted bool, err error) {
-	users, interrupted, err = e.transcriptUsers(ctx, sid)
+// messages are the messages of the conversation of ag that is here, none when there is none or when the router does not say
+// what it knows of the session. The first old of them were there before the start of the reply from ("": before the last start
+// before this lease); own are the replies that began under it. interrupted: transcriptUsers, and what a simple agent's record
+// says in its place.
+func (e *Engine) messages(ctx context.Context, ag Agent, sid, from string, own []string) (users []userRecord, old int, interrupted bool, err error) {
+	users, interrupted, err = transcriptUsers(ctx, ag.Adapter, sid)
+	interrupted = interrupted || ag.interrupted(ctx, sid)
 	if errors.Is(err, fs.ErrNotExist) || contract.IsCode(err, contract.CodeNotFound) || contract.IsCode(err, contract.CodeSessionNotFound) {
 		return nil, 0, false, nil
 	}
@@ -132,6 +136,41 @@ func (e *Engine) messages(ctx context.Context, sid, from string, own []string) (
 		}
 	}
 	return users, 0, interrupted, nil
+}
+
+// isMessage reports whether u, of a session of ag, is the message content (holds), for a simple agent also as its record
+// has it.
+func (e *Engine) isMessage(ag Agent, u userRecord, content []contract.PromptContentBlock) bool {
+	recorded := e.recorded(ag, content)
+	return u.holds(content) || recorded != nil && u.holds(recorded)
+}
+
+// recordedImage stands for a picture in the record of a simple agent (agent-profiles.md §6.2).
+const recordedImage = "[image]"
+
+// recorded is a message as the record that Lunafold keeps for a simple agent has it: without its secrets, and with a word
+// in the place of each picture. nil for an agent with a transcript of its own, which has the message as it was sent.
+func (e *Engine) recorded(ag Agent, content []contract.PromptContentBlock) []contract.PromptContentBlock {
+	if !ag.simple() {
+		return nil
+	}
+	out := make([]contract.PromptContentBlock, 0, len(content))
+	for _, b := range content {
+		text := promptText([]contract.PromptContentBlock{b})
+		if text == "" {
+			var block struct {
+				Type string `json:"type"`
+			}
+			if json.Unmarshal(b, &block) != nil || block.Type != "image" {
+				continue
+			}
+			text = recordedImage
+		} else if e.d.RedactText != nil {
+			text = e.d.RedactText(text)
+		}
+		out = append(out, contract.TextBlock(text))
+	}
+	return out
 }
 
 // sentAgain is the message content as an agent gets it a second time: with the sentence that asks for a look first, which
@@ -188,11 +227,11 @@ func (u userRecord) follows(known map[string]contract.EventKeyInfo, start int64)
 	return false
 }
 
-// transcriptUsers maps the local transcript of sid through the adapter and returns its user prompt records in file
+// transcriptUsers maps the local transcript of sid through its adapter and returns its user prompt records in file
 // order. interrupted: its last words are the agent's note that its reply was stopped, which the turn state counts as an
 // end, and which is there after every cut (agents.md §3.3).
-func (e *Engine) transcriptUsers(ctx context.Context, sid string) (out []userRecord, interrupted bool, err error) {
-	files, err := e.d.Adapter.Locate(ctx, sid)
+func transcriptUsers(ctx context.Context, ad contract.AgentAdapter, sid string) (out []userRecord, interrupted bool, err error) {
+	files, err := ad.Locate(ctx, sid)
 	if err != nil {
 		return nil, false, err
 	}
@@ -205,7 +244,7 @@ func (e *Engine) transcriptUsers(ctx context.Context, sid string) (out []userRec
 	if err != nil {
 		return nil, false, err
 	}
-	res, err := e.d.Adapter.Tail(f, st.Size(), contract.TailCheckpoint{})
+	res, err := ad.Tail(f, st.Size(), contract.TailCheckpoint{})
 	if err != nil {
 		return nil, false, err
 	}

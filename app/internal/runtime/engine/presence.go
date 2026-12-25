@@ -256,14 +256,16 @@ func (e *Engine) registrationLoop(ctx context.Context) {
 
 // syncRegistrations sends session.register for sessions whose registration changed.
 func (e *Engine) syncRegistrations(ctx context.Context) {
-	if e.d.Agent == nil || e.d.Router.State() != contract.ConnReady {
+	if e.d.Router.State() != contract.ConnReady {
 		return
 	}
 	e.regPass.Lock()
 	defer e.regPass.Unlock()
 	regs, err := e.registrations(ctx)
-	if err != nil {
+	if err != nil { // those of the other agents go out all the same
 		e.log.Info("registrations unavailable", "code", string(contract.CodeOf(err)))
+	}
+	if len(regs) == 0 {
 		return
 	}
 	send := func() {
@@ -285,13 +287,9 @@ func (e *Engine) registerSession(ctx context.Context, sid string) { e.registerAg
 
 // registerAgain is registerSession, without again only when the registration changed.
 func (e *Engine) registerAgain(ctx context.Context, sid string, again bool) {
-	if e.d.Agent == nil {
-		return
-	}
 	regs, err := e.registrations(ctx)
 	if err != nil {
 		e.log.Info("registrations unavailable", "sessionId", sid, "code", string(contract.CodeOf(err)))
-		return
 	}
 	for _, r := range e.attachLists(regs) {
 		if r.SessionID == sid {
@@ -367,6 +365,7 @@ func (e *Engine) statusLoop(ctx context.Context) {
 			}
 		}
 		e.sendDeviceStatus(ctx)
+		go e.sweepHandovers(ctx)
 	}
 }
 
@@ -422,57 +421,79 @@ func warningsKey(ws []contract.Warning) string {
 	return strings.Join(keys, "\n")
 }
 
-// markAuthFailed reports the agent's auth as failed after an agent that started at started (zero: unknown) could not
-// sign in. One from before the credential changed says nothing about the new one: then only the status goes out, and
-// its ok lets the router run the prompt again with a new agent.
-func (e *Engine) markAuthFailed(started time.Time) {
+// markAuthFailed reports the auth of the agent of kind as failed after one that started at started (zero: unknown) could
+// not sign in. One from before the credential changed says nothing about the new one: then only the status goes out, and
+// its ok lets the router run the prompt again with a new agent. It reports whether the state is failed now.
+func (e *Engine) markAuthFailed(kind string, started time.Time) bool {
 	failed := e.now()
 	e.mu.Lock()
-	old := !started.IsZero() && started.Before(e.authSince)
+	old := !started.IsZero() && started.Before(e.authSince[kind])
 	e.mu.Unlock()
 	if old {
 		e.kickStatus()
-		return
+		return false
 	}
-	var st contract.AgentAuthStatus
-	if e.d.Adapter != nil {
+	st := contract.AgentAuthStatus{Agent: kind}
+	if ad, ok := e.AdapterOf(kind); ok {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(e.runCtx()), 30*time.Second)
-		st, _ = e.d.Adapter.AuthStatus(ctx)
+		st, _ = ad.AuthStatus(ctx)
 		cancel()
-		st.Agent = e.d.Adapter.Kind()
+		st.Agent = kind
 	}
 	st.OK = false
+	if kind != e.first().Kind() {
+		st.State = contract.AgentNeedsSignIn
+	}
 	st.Warnings = append(st.Warnings, contract.WarnAgentAuthFailed)
 	st.CheckedAt = failed.UnixMilli() // the answer above came later: a reply can have begun since (AuthWorked)
 	e.mu.Lock()
-	e.authFail = &st
+	e.authFail[kind] = &st
+	delete(e.outAtStart, kind)
 	e.mu.Unlock()
 	e.kickStatus()
+	return true
 }
 
-// AgentAuth returns the agent's auth status (hello.agents, device.status).
+// AgentAuth returns the auth status of every agent (hello.agents, device.status); one that gives no answer is left out.
 func (e *Engine) AgentAuth(ctx context.Context) []contract.AgentAuthStatus {
-	e.mu.Lock()
-	failed := e.authFail
-	e.mu.Unlock()
-	if failed != nil {
-		return []contract.AgentAuthStatus{e.withAgentWarnings(*failed)}
+	out := []contract.AgentAuthStatus{}
+	for _, a := range e.Agents() {
+		if a.Adapter == nil {
+			continue
+		}
+		e.mu.Lock()
+		failed := e.authFail[a.Kind()]
+		// A start found nobody signed in, and the agent said the same: it is asked again, since he can sign in without Lunafold.
+		again := failed != nil && failed.Kind == contract.AuthNone && e.outAtStart[a.Kind()]
+		e.mu.Unlock()
+		if failed != nil && !again {
+			out = append(out, e.withAgentWarnings(*failed))
+			continue
+		}
+		st, err := a.Adapter.AuthStatus(ctx)
+		if again {
+			if err != nil || !st.OK {
+				out = append(out, e.withAgentWarnings(*failed))
+				continue
+			}
+			e.ClearAuthFailureOf(a.Kind())
+		}
+		if err != nil {
+			continue
+		}
+		if st.Agent == "" {
+			st.Agent = a.Kind()
+		}
+		out = append(out, e.withAgentWarnings(st))
 	}
-	if e.d.Adapter == nil {
-		return []contract.AgentAuthStatus{}
+	if e.d.AgentStates != nil {
+		out = e.d.AgentStates(out)
 	}
-	st, err := e.d.Adapter.AuthStatus(ctx)
-	if err != nil {
-		return []contract.AgentAuthStatus{}
-	}
-	if st.Agent == "" {
-		st.Agent = e.d.Adapter.Kind()
-	}
-	return []contract.AgentAuthStatus{e.withAgentWarnings(st)}
+	return out
 }
 
 func (e *Engine) withAgentWarnings(st contract.AgentAuthStatus) contract.AgentAuthStatus {
-	if e.d.AgentWarnings == nil {
+	if e.d.AgentWarnings == nil || st.Agent != e.first().Kind() {
 		return st
 	}
 	ws := append([]contract.WarningCode{}, st.Warnings...)
@@ -494,8 +515,10 @@ func (e *Engine) deviceWarnings() []contract.Warning {
 	if e.d.Syncer != nil {
 		out = append(out, e.d.Syncer.Warnings()...)
 	}
-	if e.d.Agent != nil {
-		out = append(out, e.d.Agent.Warnings()...)
+	for _, a := range e.Agents() {
+		if a.State != nil {
+			out = append(out, a.State.Warnings()...)
+		}
 	}
 	return out
 }
@@ -513,12 +536,8 @@ func loginWarnings(agents []contract.AgentAuthStatus, now time.Time) []contract.
 		if at.Before(now) {
 			end = "ended on " + at.Format("Jan 2, 2006")
 		}
-		name := a.Agent
-		if p, ok := contract.AgentProfileOf(a.Agent); ok {
-			name = p.PickerName
-		}
 		out = append(out, contract.Warning{Code: contract.WarnAgentLoginExpiring,
-			Message: name + "'s sign-in on this server " + end + ". Sign in again from your computer: lunafold agent login " + a.Agent + " --on <server>",
+			Message: contract.PickedName(a.Agent) + "'s sign-in on this server " + end + ". Sign in again from your computer: lunafold agent login " + a.Agent + " --on <server>",
 			Details: map[string]any{"agent": a.Agent, "loginExpiresAt": *a.LoginExpiresAt}})
 	}
 	return out
@@ -533,18 +552,22 @@ func (e *Engine) Guards() []contract.LocalGuard {
 	return out
 }
 
-// MarkAuthFailed reports the agent's auth as failed (a terminal turn failed authenticating, CR-18).
-func (e *Engine) MarkAuthFailed() { e.markAuthFailed(time.Time{}) }
+// MarkAuthFailed reports the auth of the terminals' agent as failed (a terminal turn failed authenticating, CR-18).
+func (e *Engine) MarkAuthFailed() { e.markAuthFailed(e.first().Kind(), time.Time{}) }
 
-// AuthWorked ends the state of a failed sign-in after a reply that began since then (began) and ended by itself. The owner
-// signed in again, which nothing else tells on a computer (agents.md §3.6). A reply from before says nothing, and neither
+// AuthWorked is authWorked for a reply in a terminal.
+func (e *Engine) AuthWorked(began time.Time) { e.authWorked(e.first().Kind(), began) }
+
+// authWorked ends the state of a failed sign-in of the agent of kind after a reply that began since then (began) and
+// ended by itself. The owner signed in again, which nothing else tells on a computer (agents.md §3.6). A reply from before says nothing, and neither
 // does one without a prompt of ours (zero): what ran before, or what the agent went on with by itself, where a refusal
 // ends the transcript's turn like an answer.
-func (e *Engine) AuthWorked(began time.Time) {
+func (e *Engine) authWorked(kind string, began time.Time) {
 	e.mu.Lock()
-	over := e.authFail != nil && began.UnixMilli() > e.authFail.CheckedAt
+	failed := e.authFail[kind]
+	over := failed != nil && began.UnixMilli() > failed.CheckedAt
 	if over {
-		e.authFail = nil
+		delete(e.authFail, kind)
 	}
 	e.mu.Unlock()
 	if over {
@@ -552,10 +575,15 @@ func (e *Engine) AuthWorked(began time.Time) {
 	}
 }
 
-// ClearAuthFailure is called when the credential changed: the agent signed in on this machine (agents.md §3.10).
-func (e *Engine) ClearAuthFailure() {
+// ClearAuthFailure is called when the credential of the terminals' agent changed: it signed in on this machine
+// (agents.md §3.10).
+func (e *Engine) ClearAuthFailure() { e.ClearAuthFailureOf(e.first().Kind()) }
+
+// ClearAuthFailureOf is ClearAuthFailure for the agent of kind.
+func (e *Engine) ClearAuthFailureOf(kind string) {
 	e.mu.Lock()
-	e.authFail, e.authSince = nil, e.now()
+	delete(e.authFail, kind)
+	e.authSince[kind] = e.now()
 	e.mu.Unlock()
 }
 
@@ -613,8 +641,10 @@ func (e *Engine) syncStatus() contract.DeviceSyncStatus {
 	if e.d.Syncer != nil {
 		out.Namespaces = append(out.Namespaces, e.d.Syncer.Status()...)
 	}
-	if e.d.Agent != nil {
-		out.Namespaces = append(out.Namespaces, e.d.Agent.Status()...)
+	for _, a := range e.Agents() {
+		if a.State != nil {
+			out.Namespaces = append(out.Namespaces, a.State.Status()...)
+		}
 	}
 	for _, ns := range out.Namespaces {
 		if ns.LastError != nil {

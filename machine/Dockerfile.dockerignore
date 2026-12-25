@@ -10,6 +10,8 @@
 !machine/acp/package-lock.json
 !machine/claude-code/package.json
 !machine/claude-code/package-lock.json
+!machine/gemini/package.json
+!machine/gemini/package-lock.json
 !machine/npm-globals/package.json
 !machine/npm-globals/package-lock.json
 !machine/dist

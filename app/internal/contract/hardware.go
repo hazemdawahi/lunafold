@@ -55,14 +55,17 @@ const (
 	GPURestartOwner = "owner"
 )
 
-// HardwareText makes a name fit for Hardware, and for a terminal: a character that does not show, a line break too, is a
-// blank, blanks are joined, and it ends after HardwareTextMaxChars.
-func HardwareText(s string) string {
+// HardwareText makes a name fit for Hardware.
+func HardwareText(s string) string { return OneLine(s, HardwareTextMaxChars) }
+
+// OneLine makes the words of a strange program fit for one line, also of a terminal: a character that does not show, a line
+// break too, is a blank, blanks are joined, and it ends after most characters.
+func OneLine(s string, most int) string {
 	s = strings.Join(strings.FieldsFunc(s, func(c rune) bool {
 		return c == utf8.RuneError || unicode.IsSpace(c) || unicode.In(c, unicode.Cc, unicode.Cf, unicode.Cs, unicode.Zl, unicode.Zp)
 	}), " ")
-	if r := []rune(s); len(r) > HardwareTextMaxChars {
-		s = strings.TrimSpace(string(r[:HardwareTextMaxChars]))
+	if r := []rune(s); len(r) > most {
+		s = strings.TrimSpace(string(r[:most]))
 	}
 	return s
 }

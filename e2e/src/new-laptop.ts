@@ -153,7 +153,7 @@ export async function withPast(s: Stack, registry: PublicRegistry): Promise<{ ol
   makeProjects(old.home, old.spacePath);
   makeSetup(old);
   const sessions = makeSessions(old.claudeConfigDir, old.spacePath);
-  old.o.path = [npm.binDir];
+  old.o.npm = npm;
   await old.start();
   return { old, npm, sessions };
 }

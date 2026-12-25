@@ -1,7 +1,7 @@
 import { useMemo } from "react";
-import type { AgentKind } from "../contract.ts";
+import type { AgentKind, AgentState } from "../contract.ts";
 import type { Route } from "../ui/addresses.ts";
-import { agentName, agentsOf, FIRST_AGENT } from "./agents.ts";
+import { agentName, agentsOf, FIRST_AGENT, isOwnAgent, isReady } from "./agents.ts";
 import { app, whenSignedOut, type NewSessionAt } from "./app.ts";
 import { machineOf, useMachines, type Machine } from "./machines.ts";
 import { models, startModels, type ModelChoice } from "./models.ts";
@@ -47,6 +47,8 @@ export interface StartWith {
   machine: Machine | null;
   /** The machine it would be, while that one cannot take a session. Nothing is picked in its place. */
   away?: Machine;
+  /** The agent of the last session here. */
+  last?: AgentKind;
 }
 
 export interface StartInput {
@@ -60,16 +62,58 @@ export interface StartInput {
   usual?: StartPicks;
 }
 
-/** Whether an agent can work on a machine: it is signed in there, or the machine has not said which agents it has. */
-export function worksOn(agent: AgentKind, m: Machine): boolean {
+/** How an agent stands on a machine: its own word (agents.md §3.12), or `update` for a Lunafold that knows only the first one. */
+export type Standing = AgentState | "update";
+
+export function standingOf(agent: AgentKind, m: Machine): Standing {
   const said = m.device?.agents ?? [];
-  return said.length === 0 || said.some((a) => a.agent === agent && a.ok);
+  const a = said.find((x) => x.agent === agent);
+  if (a) return isReady(a) ? "ready" : (a.state ?? "sign_in");
+  // The file of an own agent is on its own computer alone.
+  if (isOwnAgent(agent)) return "unsupported";
+  // A machine that has not said which agents it has is taken at its best.
+  if (said.length === 0) return "ready";
+  if (agent === FIRST_AGENT) return "sign_in";
+  return said.some((x) => x.state) ? "installing" : "update";
 }
+
+/** Whether an agent can work on a machine. */
+export const worksOn = (agent: AgentKind, m: Machine): boolean => standingOf(agent, m) === "ready";
+
+/** A machine installs nothing while it is off or away: an agent that it lacks comes once it is back. */
+export const waitsFor = (m: Pick<Machine, "state">): boolean => m.state !== "online" && m.state !== "starting";
+
+/** Why an agent cannot start on a machine: `there` is "there", or "on build-box". Remote text. */
+export function standingWords(agent: AgentKind, m: Machine, there = "there"): string {
+  const name = agentName(agent);
+  switch (standingOf(agent, m)) {
+    case "update":
+      return `Update ${m.name} first.`;
+    case "installing":
+      return waitsFor(m) ? `${name} waits for ${m.name}.` : `${name} is being installed ${there}.`;
+    case "sign_in":
+      return `${name} is not signed in ${there}.`;
+    case "unsupported":
+      return `${name} does not run ${there}.`;
+    default:
+      return `${name} did not start ${there}.`;
+  }
+}
+
+/** A server that is off, or on its way, gets an agent that it lacks once it is on: a session waits for both (files-api.md §10.3). */
+export const installsFirst = (agent: AgentKind, m: Machine): boolean => m.state !== "online" && canTake(m) && standingOf(agent, m) === "installing";
 
 /** Whether a session with this agent can start there, and why not where its state does not say it. */
 export function canStartOn(m: Machine, agent: AgentKind): { can: boolean; why: string | null } {
   if (!canTake(m)) return { can: false, why: null };
-  return worksOn(agent, m) ? { can: true, why: null } : { can: false, why: `${agentName(agent)} is not signed in there.` };
+  const can = worksOn(agent, m) || installsFirst(agent, m);
+  return { can, why: can ? null : standingWords(agent, m) };
+}
+
+/** What a server that is off does before the session begins there; null for a machine that is on. Remote text. */
+export function startsFirst(agent: AgentKind, m: Machine): string | null {
+  if (m.state !== "off" || !canStartOn(m, agent).can) return null;
+  return `It starts first${installsFirst(agent, m) ? ` and installs ${agentName(agent)}` : ""}.`;
 }
 
 /**
@@ -104,7 +148,7 @@ export function startsWith(at: Partial<NewSessionAt> | null, { sessions, project
   const known = same.find((s) => seen[s.sessionId]);
   const model = modelFor(pick.modelId, known ? seen[known.sessionId]! : null, startModels([agent], machines, machine)[0]?.models ?? []);
   const asks = pick.modelId === undefined && same[0] && known !== same[0] ? { asks: same[0].sessionId } : {};
-  return { agent, ...model, ...asks, machine, ...(away ? { away } : {}) };
+  return { agent, ...model, ...asks, machine, ...(away ? { away } : {}), ...(before[0] ? { last: before[0].agent } : {}) };
 }
 
 /** Under this key stand the picks of no project in particular: what he set for all that have had no session. */
@@ -174,7 +218,7 @@ export function useStartWith(at: Partial<NewSessionAt> | null): StartWith {
     const start = startsWith({ spaceId, cwd }, input);
     // The agent used last may be gone from every machine: the first one that works takes its place.
     const works = agentsOf(machines);
-    return machines.length === 0 || works.includes(start.agent) ? start : startsWith({ spaceId, cwd }, { ...input, picked: { ...picked, agent: works[0] } });
+    return machines.length === 0 || start.machine !== null || works.includes(start.agent) ? start : startsWith({ spaceId, cwd }, { ...input, picked: { ...picked, agent: works[0] } });
   }, [spaceId, cwd, sessions, projects, machines, seen, picked, usual]);
 }
 

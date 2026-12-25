@@ -1,13 +1,13 @@
 import { useId, type RefObject } from "react";
 import type { AgentKind } from "../../contract.ts";
-import { agentName } from "../../state/agents.ts";
+import { agentHref, agentName, FIRST_AGENT } from "../../state/agents.ts";
 import { app } from "../../state/app.ts";
 import type { Attachments } from "../../state/attach.ts";
 import { useMachines, type Machine } from "../../state/machines.ts";
 import { canTake } from "../../state/moves.ts";
 import { nearLimit } from "../../state/prompt.ts";
 import { useProjects } from "../../state/projects.ts";
-import { canStartOn, pickNext, placeName, useStartWith, type Place, type StartWith } from "../../state/start.ts";
+import { canStartOn, installsFirst, pickNext, placeName, standingOf, standingWords, useStartWith, type Place, type Standing, type StartWith } from "../../state/start.ts";
 import { useStore } from "../../state/store.ts";
 import { ASK_TO_BUILD, awayWords, EMPTY, WAIT } from "../../state/words.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
@@ -23,7 +23,7 @@ import { AttachButton, AttachChips, pasteFiles } from "./Attach.tsx";
 import { ProjectList } from "./FolderPicker.tsx";
 import { FOOT, FORM, HINT, LINE, PAGE, UNDER, UNDER_LINE, WORDS } from "./NewSessionWaiting.tsx";
 import { SizeLine, useWordsHeight } from "./promptField.tsx";
-import { StartMode } from "./StartMode.tsx";
+import { StartMode, type StartModeState } from "./StartMode.tsx";
 import { useSuggest } from "./useSuggest.tsx";
 import { cn } from "@/lib/utils";
 
@@ -33,9 +33,14 @@ import { cn } from "@/lib/utils";
 
 /** A line in the panel, at the edge of the words. */
 const NOTE = "px-3.5 type-quiet text-pretty text-muted-foreground";
+/** The one thing to do about it, in its line. */
+const LINK = "relative rounded-sm font-semibold whitespace-nowrap text-foreground underline decoration-current/40 underline-offset-[3px] outline-none after:absolute after:-inset-x-2 after:-inset-y-3 hover:decoration-current focus-visible:ring-[3px] focus-visible:ring-ring/60";
 
 /** "Studio MacBook is asleep.", or why the agent cannot work on one that is there. */
-const awayLine = (m: Machine, agent: AgentKind): string => (canStartOn(m, agent).why ? `${agentName(agent)} is not signed in on ${m.name}.` : `${m.name} ${awayWords(m.state)}.`);
+const awayLine = (m: Machine, agent: AgentKind): string => (canStartOn(m, agent).why ? standingWords(agent, m, `on ${m.name}`) : `${m.name} ${awayWords(m.state)}.`);
+
+/** The one thing that helps an agent that cannot start on a machine that is there: on its own page. */
+const HELPS: Partial<Record<Standing, string>> = { sign_in: "Sign in", failed: "See why" };
 
 /**
  * What the owner should know about the machine before he starts, in one line. When the one he used last is away nothing
@@ -48,10 +53,22 @@ function MachineNote({ at, start }: { at: Place; start: StartWith }) {
   if (!start.machine) {
     const there = machines.filter((m) => canStartOn(m, start.agent).can);
     const away = start.away ? awayLine(start.away, start.agent) : "";
+    const lacks = start.away && canStartOn(start.away, start.agent).why !== null ? standingOf(start.agent, start.away) : null;
+    const helps = lacks && start.agent !== FIRST_AGENT ? HELPS[lacks] : undefined;
+    // An agent that is not ready where it is wanted is no reason to wake another machine.
+    const next = there.length > 0 ? "Pick where this one runs." : lacks && start.agent !== FIRST_AGENT ? "" : "No other machine is on. Wake one, and the session can start.";
     return (
       <div data-slot="machine-note" className="flex flex-col gap-2.5 pt-3.5">
         <p className={NOTE}>
-          <Sentence text={[away, there.length > 0 ? "Pick where this one runs." : "No other machine is on. Wake one, and the session can start."].filter(Boolean).join(" ")} />
+          <Sentence text={[away, next].filter(Boolean).join(" ")} />
+          {helps ? (
+            <>
+              {" "}
+              <a href={agentHref(start.agent)} className={LINK}>
+                {helps}
+              </a>
+            </>
+          ) : null}
         </p>
         {there.length > 0 ? (
           <div role="group" aria-label="Machines that are on" className="flex flex-wrap gap-2 px-3">
@@ -73,10 +90,13 @@ function MachineNote({ at, start }: { at: Place; start: StartWith }) {
   }
   const { state, name } = start.machine;
   if (state === "online") return null;
-  const waits = canTake(start.machine) ? "It starts first, which takes a minute." : "The session waits for it.";
+  // What it lacks comes once it is on.
+  const gets = installsFirst(start.agent, start.machine) ? agentName(start.agent) : null;
+  const waits = !canTake(start.machine) ? "The session waits for it." : gets ? `It starts first and installs ${gets}, which takes a few minutes.` : "It starts first, which takes a minute.";
+  const comes = gets ? `It installs ${gets}, then the session begins.` : "The session begins when it is ready.";
   return (
     <p data-slot="machine-note" className={cn(NOTE, "pt-3")}>
-      <Sentence text={state === "starting" ? `${name} is starting. The session begins when it is ready.` : `${awayLine(start.machine, start.agent)} ${waits}`} />
+      <Sentence text={state === "starting" ? `${name} is starting. ${comes}` : `${awayLine(start.machine, start.agent)} ${waits}`} />
     </p>
   );
 }
@@ -84,25 +104,23 @@ function MachineNote({ at, start }: { at: Place; start: StartWith }) {
 export function StartForm({
   place,
   text,
-  mode,
+  modes,
   files,
   problem,
   field,
   onPlace,
   onText,
-  onMode,
   onStart,
 }: {
   place: Place | null;
   text: string;
-  mode: string;
+  modes: StartModeState;
   files: Attachments;
   /** Why it did not start, in one line. */
   problem: string | null;
   field: RefObject<HTMLTextAreaElement | null>;
   onPlace: (p: Place) => void;
   onText: (text: string) => void;
-  onMode: (mode: string) => void;
   onStart: () => void;
 }) {
   const id = useId();
@@ -182,7 +200,7 @@ export function StartForm({
         ) : null}
         <div className={FOOT}>
           <AttachButton to={files} />
-          <StartMode mode={mode} onPick={onMode} />
+          <StartMode of={modes} />
           <Button type="submit" disabled={!ready} className="ml-auto shrink-0">
             Start
           </Button>

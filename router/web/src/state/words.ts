@@ -1,6 +1,6 @@
-import type { AgentKind, ErrorReason, MachineStatus, PausedReason } from "../contract.ts";
+import type { AgentKind, ErrorReason, PausedReason } from "../contract.ts";
 import { relativeTime } from "../lib/format.ts";
-import { agentName, FIRST_AGENT } from "./agents.ts";
+import { agentName, FIRST_AGENT, isRemoved, removedWords } from "./agents.ts";
 import type { Machine } from "./machines.ts";
 
 // The words of the app, in one place: no screen writes its own sentence about a session, a machine, a wait, an empty
@@ -58,10 +58,12 @@ interface Named {
   Refused: string;
   /** The session's agent. Remote text. */
   agent: string;
+  /** Whether that is one that he removed. */
+  removed: boolean;
 }
 
 /** A machine as its words need it: how its agents sign in, where the hub has said so. */
-type At = Pick<Machine, "name" | "kind" | "state"> & Partial<Pick<Machine, "device" | "server">>;
+export type At = Pick<Machine, "name" | "kind" | "state"> & Partial<Pick<Machine, "device" | "server">>;
 
 /** The command that gives a server a new API key (machine.md §3.1); null for a machine whose Claude uses none. */
 function newKeyCommand(at: At | null, agent: AgentKind): string | null {
@@ -98,6 +100,7 @@ const PAUSED: Record<PausedReason, (n: Named) => Words> = {
   machine_offline: (n) => ({ line: `${n.Server} ${n.isAway}. This session waits.` }),
   open_in_stale_terminal: (n) => ({ line: `Open in a terminal on ${n.computer}. Close that terminal to go on here.` }),
   trust_needed: (n) => ({ line: `This folder needs your yes. ${n.agent} waits for it.` }),
+  agent_not_available: (n) => ({ line: n.removed ? removedWords(n.agent) : `${n.agent} can't start on ${n.server} yet. This session waits.` }),
   budget_exceeded: () => ({ line: "Today's limit on servers is used up.", help: "It starts again at midnight UTC." }),
   agent_auth_missing: (n) => ({ line: `${n.agent} is not signed in on ${n.server}.`, help: `${n.signIn}.` }),
   agent_auth_failed: (n) => ({ line: `${n.Refused}.`, help: `${n.signIn}, then retry.` }),
@@ -126,16 +129,8 @@ export function pausedWords(reason: string | null, at: At | null = null, agent: 
     signIn: signInWords(at, agent),
     Refused: refusedWords(at, agent),
     agent: agentName(agent),
+    removed: isRemoved(agent),
   });
-}
-
-/** Reasons whose help holds for a new session too. The others say to retry, which only a session has. */
-const HELPS_A_START: readonly string[] = ["budget_exceeded", "agent_auth_missing"] satisfies PausedReason[];
-
-/** Why a new session has not started yet, with the name of the machine it is to start on, where that is known. */
-export function startWaitsWords(reason: string, at: At | null = null, agent: AgentKind = FIRST_AGENT): Words {
-  const { line, help } = pausedWords(reason, at, agent);
-  return { line, ...(help && HELPS_A_START.includes(reason) ? { help } : {}) };
 }
 
 interface Failed {
@@ -226,31 +221,6 @@ export function sinceWords(at: number, now: number, locale?: string): string {
   const [then, today] = [new Date(at), new Date(now)];
   const text = then.toDateString() === today.toDateString() ? then.toLocaleTimeString(locale, { timeStyle: "short" }) : then.toLocaleDateString(locale, { month: "short", day: "numeric" });
   return `since ${text}`;
-}
-
-/**
- * What a server on its way up says. The hub tries a start that failed again by itself: the server is still "starting" then,
- * and `retry` says when (contracts/modes.md §8).
- */
-export function startingWords(s: Pick<MachineStatus, "retry" | "settingUp"> | null, now: number): string {
-  if (s?.retry) return `Did not start. ${s.retry.nextAt <= now ? "Trying again now" : `Tries again ${relativeTime(s.retry.nextAt, now)}`}`;
-  return s?.settingUp ? "Still setting up" : "Starting";
-}
-
-/** Why a server cannot be used yet, and the one command that helps. Setting it up again signs everything else out. */
-export function notSetUpWords(provider: string): Words {
-  const cost = "Every other machine, browser and app password is then signed out.";
-  switch (provider) {
-    case "none":
-      return { line: "No server is set up. Sessions wait while your computer sleeps." };
-    case "own":
-      return {
-        line: "Your server has not connected yet. Run the command that setup printed on it.",
-        help: `When its code is used or too old, run \`npx lunafold init --recover\` on your computer for a new one. ${cost}`,
-      };
-    default:
-      return { line: "This server cannot connect: it has no key.", help: `Run \`npx lunafold init --recover\` on your computer to give it one. ${cost}` };
-  }
 }
 
 // What an agent asks

@@ -1,0 +1,42 @@
+{
+  "v": 1,
+  "type": "session.create",
+  "id": "r-000065",
+  "ts": 1797431405000,
+  "requestId": "req_01m9zm488gs150jxbyqapkvfe0",
+  "agent": "goose",
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "cwd": "lunafold",
+  "agentModeId": "approve",
+  "lease": {
+    "sessionId": "req_01m9zm488gs150jxbyqapkvfe0",
+    "holderDeviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+    "epoch": 1,
+    "kind": "acp",
+    "status": "granted",
+    "grantedAt": 1797431405000,
+    "expiresAt": 1797431465000
+  },
+  "prompt": {
+    "promptId": "prm_01m9zm4d4rancj3y4msgagehn7",
+    "content": [{ "type": "text", "text": "Go on with the tests" }],
+    "from": { "kind": "web_session", "id": "wss_01m840t5e8v7egcs3fjs3mmhp5" },
+    "queuedAt": 1797431404000,
+    "state": "delivering"
+  },
+  "handoverFrom": {
+    "agent": "opencode",
+    "sessionId": "0b7d1c52-6a43-4f0e-8d19-2f5e7a90c3b4",
+    "transcript": { "version": 12, "size": 48213, "contentId": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" },
+    "spaceSeqs": { "spc_01m4ct3ve8hmpcbsmmqz5y9jyz": 4182 },
+    "cut": true,
+    "pendingPaths": ["src/cart.ts"],
+    "earlier": [
+      {
+        "agent": "claude",
+        "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73",
+        "transcript": { "version": 31, "size": 482113, "contentId": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae" }
+      }
+    ]
+  }
+}

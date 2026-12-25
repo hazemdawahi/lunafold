@@ -12,7 +12,7 @@ It's asleep, it crashed or it lost its network. Its sessions wait, and your othe
   they're next to the session.
 - If it's gone for good, remove it in the web app. What was only there is lost, such as a server's database.
 - A lost server? On claude.ai, under **Settings**, **Account**, **Where you're logged in**, log out its **Claude Code**
-  entry. Not there? Delete it under **Settings**, **Claude Code**. Delete its API key, if any, in Anthropic's Console.
+  entry. Not there? Delete it under **Settings**, **Claude Code**. End its API keys and other sign-ins at their makers.
 
 ## Your laptop is lost or stolen
 

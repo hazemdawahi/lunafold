@@ -254,7 +254,7 @@ function checkAgentRules(call: CommitCall): Set<string> {
   for (const c of call.req.changes) {
     const paths = c.op === "move" || c.op === "copy" ? [c.from, c.to] : [c.path];
     for (const path of paths) {
-      const info = classifyAgentPath(path);
+      const info = classifyAgentPath(call.ns, path);
       if (info === null) throw new FilesError("invalid_agent_path", "the path is outside the agent layout", { path });
       if (c.op === "put" && !info.fileOk) throw new FilesError("invalid_agent_path", "files are not allowed here", { path });
       if (c.op === "mkdir" && !info.dirOk) throw new FilesError("invalid_agent_path", "directories are not allowed here", { path });

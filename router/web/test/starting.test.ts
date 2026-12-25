@@ -428,6 +428,8 @@ describe("the words and the request", () => {
     expect(no("laptop_not_present")).toBe("This machine cannot take a session now. Pick another one.");
     expect(no("machine_unavailable")).toBe("This machine cannot take a session now. Pick another one.");
     expect(startProblem(gone(), "shop")).toMatch(/^Not started\. /);
+    // The page knows which agent he picked.
+    expect(startProblem(new ApiError(422, { code: "invalid_request", details: { field: "agent" } } as never), "shop", "Goose")).toBe("Goose is not signed in on your machines any more.");
   });
 
   it("leave out what the hub does not take or the owner did not pick", () => {

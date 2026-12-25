@@ -1,5 +1,6 @@
 import { ASK_FIRST_AGENT_MODES, DEFAULT_SESSION_MODE, OWNER_YES_MODES, SESSION_MODE_NAMES, type AgentKind, type DeploymentStatus, type SessionDetail, type SessionSummary, type Settings } from "../contract.ts";
 import { FIRST_AGENT } from "./agents.ts";
+import type { Machine } from "./machines.ts";
 
 // The agent's permission mode of an open session (files-api.md §10.9, D-143). The mode is the agent's (ACP
 // `currentModeId`, stream.md §7.1), not the deployment mode. The page offers the five of modes.md §6.1 (D-370). Two of
@@ -45,10 +46,26 @@ export function startMode(settings: Pick<Settings, "newSessionModes"> | null | u
   return AGENT_MODES.find((m) => m.id === id)?.id ?? DEFAULT_SESSION_MODE;
 }
 
+/**
+ * The modes in which a new session of an agent can start from here, the first one first: those above for the first agent,
+ * and of any other what its machine says (agents.md §3.12). None for an agent without modes: there is nothing to choose.
+ */
+export function startModes(agent: AgentKind, on: Pick<Machine, "device"> | null): readonly AgentMode[] {
+  if (agent === FIRST_AGENT) return AGENT_MODES;
+  const a = on?.device?.agents.find((x) => x.agent === agent);
+  return (a?.phoneModes ?? []).map((id) => ({ id, label: a?.modes?.find((m) => m.id === id)?.name ?? id, hint: "" }));
+}
+
+/** The modes of an open session's agent by their names, for their words: another agent's are its own. Remote text. */
+export function modesOf(s: WithModes): readonly AgentMode[] {
+  if (s.agent === FIRST_AGENT) return AGENT_MODES;
+  return (s.agentModes?.availableModes ?? []).map((m) => ({ id: m.id, label: m.name, hint: m.description ?? "" }));
+}
+
 /** The mode's name; a mode this page does not know shows as its id. */
-export function modeLabel(id: string | null | undefined): string | null {
+export function modeLabel(id: string | null | undefined, modes: readonly AgentMode[] = AGENT_MODES): string | null {
   if (!id) return null;
-  return AGENT_MODES.find((m) => m.id === id)?.label ?? id;
+  return modes.find((m) => m.id === id)?.label ?? id;
 }
 
 /** The mode the agent runs in: the router's `agentModeId`, else what the runner last reported. */
@@ -69,9 +86,14 @@ export function canSetAgentMode(s: SessionSummary | null): boolean {
 
 /**
  * The modes to offer: all but those the runner says the agent does not have. The two that need the owner's yes always
- * are: an agent that was not opened for one does not list it (modes.md §6.1).
+ * are: an agent that was not opened for one does not list it (modes.md §6.1). Of another agent, those in which its
+ * machine (`on`) lets a page put it.
  */
-export function offeredModes(s: Partial<Pick<SessionDetail, "agentModes">> | null): AgentMode[] {
+export function offeredModes(s: (Partial<Pick<SessionDetail, "agentModes">> & { agent?: AgentKind }) | null, on: Pick<Machine, "device"> | null = null): readonly AgentMode[] {
+  if (s?.agent && s.agent !== FIRST_AGENT) {
+    const from = startModes(s.agent, on);
+    return modesOf(s as WithModes).filter((m) => from.some((x) => x.id === m.id));
+  }
   const available = s?.agentModes?.availableModes?.map((m) => m.id) ?? [];
   return AGENT_MODES.filter((m) => available.length === 0 || available.includes(m.id) || needsYes(m.id));
 }

@@ -1,6 +1,6 @@
-import { agentName, agentsOf } from "../../state/agents.ts";
+import { agentChoice, agentName, agentsOf } from "../../state/agents.ts";
 import { app, type NewSessionAt } from "../../state/app.ts";
-import { useModelComing } from "../../state/details.ts";
+import { useModelComing } from "../../state/modelComing.ts";
 import { useMachines } from "../../state/machines.ts";
 import { startModels } from "../../state/models.ts";
 import { useStartWith } from "../../state/start.ts";
@@ -19,13 +19,15 @@ import { StartAgents, StartMachines, StartModels } from "./Pick.tsx";
 export function StartFields({ at }: { at: Partial<NewSessionAt> | null }) {
   const start = useStartWith(at);
   const machines = useMachines();
-  const waiting = useStore(app, (s) => s.status === null);
+  const status = useStore(app, (s) => s.status);
+  const waiting = status === null;
   const agents = agentsOf(machines);
+  const choice = agentChoice(status, machines);
   const coming = useModelComing(waiting ? undefined : start.asks);
   return (
     <>
       <BarField label="Agent" value={agentName(start.agent)} waiting={waiting} slot="choose-agent">
-        {agents.length > 1 ? <StartAgents at={at} /> : null}
+        {choice.adds || choice.agents.length > 1 ? <StartAgents at={at} /> : null}
       </BarField>
       <BarField label="Machine" value={start.machine?.name ?? null} none={machines.length > 0 ? "Pick one" : "None yet"} waiting={waiting} slot="choose-machine">
         {machines.length > 1 || (machines.length > 0 && !start.machine) ? <StartMachines at={at} /> : null}

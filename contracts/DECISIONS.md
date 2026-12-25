@@ -3450,9 +3450,9 @@ agents, which nothing starts yet; the engine, the agent state and the router fol
   can have sent the file, so what the person reads must be all that it does: Go's usual JSON reader takes the last of
   two `command` fields, and `opencode acp` with the mode `build` asks nothing without D-469's rules. Cost: Lunafold takes
   the person's word that a mode asks, a name in another alphabet is refused, and an agent without modes cannot be added
-  yet. Uninstall keeps the file and removes only what setup installed beside it; until setup does so, it still removes
-  all of `~/.lunafold/agents/` (D-111). Source: the ACP Registry; agent-profiles.md §8; app/internal/contract
-  `OwnAgent`; run.
+  yet. Uninstall keeps the file and removes only what setup and the daemon installed beside it; `--purge` removes the file
+  too. Source: the ACP Registry; agent-profiles.md §8; app/internal/contract `OwnAgent`; setup/src/steps/uninstall.ts
+  `takeAgents`; run.
 - **D-468 A basic agent's folder trust is a table that fails closed, and without an item the project's settings are
   off.** The profile names the project files that can make the agent run something, the keys that become items, and the
   keys that run nothing and send nothing. A key in neither list is an item too, and so is a file that the agent may read
@@ -5212,6 +5212,95 @@ list is data, types and tests. Nothing shows it, installs from it or runs an age
   https://docs.devin.ai/cli/reference/permissions; https://kilo.ai/docs/code-with-ai/agents/using-agents;
   https://geminicli.com/docs/reference/policy-engine/.
 
+## 74. Any agent, on every machine (2026-12-24)
+
+The owner picks an agent, Lunafold sets it up on every machine, he signs in, and that is it. A conversation can go on
+with another agent. The rules are in agents.md §3.12 and §3.13, handoff.md §13 and files-api.md §10.10 and §12.1.
+
+- **D-734 The added agents are one list in the settings, and every device sets up all of them.** `settings.agents`, at
+  most `addedAgentsMax`, changed only by two routes with a fresh passkey tap. Devices read it from `welcome` and
+  `settings.changed`, so no message was added for it. Claude is always there and never in the list: only an agent at the
+  full level is on every machine without an Add (`AgentProfile.On`), and only for such a one setup opens a sign-in. What
+  the app says of an agent, where its sign-in lies and which files make it run something are data of its profile, and
+  the lists of files that never sync come from there. Why: a session can move to any machine only when its agent is
+  there; and an agent is a program that runs on all of them, which a stolen web session must not be able to add. Cost:
+  disk space on a machine that never uses the agent, and a machine where it has no build says so. Source: config.md §6,
+  stream.md §5, auth.md §4.4, agent-profiles.md §1, §11.2, state.md §10.3.
+- **D-735 A device gets another agent's session only when it said that it can.** The capability `agents`, then the state
+  `ready` in its own report. The router asks both before it stores anything, and answers `agent_not_available` or
+  `agent_not_signed_in`; a server that is off is started first. A mode of the agent needs the step-up of a laptop unless
+  the profile or the list knows that it asks before every change, or it is the first one that the device names: that one
+  stands behind the project's one yes. Why: devices of different ages work beside each other, and an older one would
+  start Claude for any kind; and a mode's name proves nothing about what it asks. Cost: after an update of the router
+  alone nothing new works until the devices are updated too, and a harmless mode that nobody tried asks for the tap.
+  Source: contracts/README.md §2, stream.md §5, files-api.md §10.3, auth.md §4.4.
+- **D-736 A sign-in opens on a computer, also the one for a server.** The page asks with a passkey tap, and the
+  computer opens the maker's page or a terminal window. For a server that is the computer that added it, which reaches it
+  over SSH. Nothing that the owner types or pastes goes through the router. Why: most ways to sign in end at an address
+  of the computer itself or ask for a code in a terminal, and a key on its way through a web page would be one more place
+  to lose it. OpenCode needs one only while it lists no model that it can use: with a model of the person's own settings
+  its list of logins is empty, and the page asked for a sign-in that nobody needs (run). Cost: a server that was added
+  with a line from the phone has no such computer, so the page shows a line for the server's own console. A model that is
+  named and does not answer shows only in a reply. Source: agents.md §3.10, §3.12, agent-profiles.md §2.1, §11.5, auth.md
+  §3.1; https://agentclientprotocol.com/protocol/v1/authentication; https://opencode.ai/docs/providers; run.
+- **D-737 What is wrong with an agent travels as a code.** `problem` is one of a closed list, and the page has a sentence
+  for each. A failed setup is tried again after growing pauses, and at once after the owner's tap; one that is signed out
+  is asked again after the same pauses. An agent that does not answer within `agentStartTimeoutMs` has failed, in a
+  session after a second try. Why: an agent's own error text can hold a path, an address or a key,
+  and it is in the maker's words. Cost: a rare failure reads "other", and its text is only in the device's own log.
+  Source: agents.md §3.12, stream.md §7.6.
+- **D-738 A copy lives beside the agent's owner, and a person's own file wins over nothing.** On a computer
+  `~/.lunafold/agents/list/<kind>`, on a server `/data/agents/<kind>`, owned by root. An agent with a profile runs from
+  the program that is there when its version fits. The kind of an own file starts with `my`, the file itself is the yes,
+  and it shows on its computer alone. A device writes down each process that it starts for such an agent, and ends what
+  an earlier run left before it starts one. Why: an agent must not be able to change another one's program, an uninstall
+  has to find every copy, a file that somebody sent must not take the name of a known agent, and some agents live on
+  when their input closes, so after a crash two would work in one folder. Cost: two copies where the person's own version
+  does not fit; and a program that an agent put into a session of its own can still run on. Source: agent-profiles.md
+  §2.2, §6.1, §8, §11.2, agents.md §3.12.
+- **D-739 A change of the agent makes a new session, and a person sees one.** `conversationId`, `continues` and
+  `continuedBy` tie them. Exactly one is current, and only the router says which. Every handover begins with the same
+  words, `HANDOVER_START`, and the router drops such a message from a device without `agents`. A terminal that still has
+  the old session hears which agent goes on. The new agent reads the conversation in the router, so the end of it goes up
+  first, and a router without room for that says so before anything changes. The project stays where it is: a change
+  sends none of its files, and a device says apart what of the two is missing (`filesOnly`). The files of a cut reply that
+  did not get to the new agent's device are named to it (`handoverFrom.pendingPaths`), as to any agent that goes on. On a
+  server that is off the change is the owner's Start. Why: a session's id, files and namespace belong to one agent, and
+  no agent can read another's; so the new one gets the conversation as text. Cost: a handover fills part of the new agent's
+  context, and going back to an agent before is a new session too, with the whole text again. A change on a computer
+  that has the whole conversation on its disk still waits for the router to have it. A reader from before this
+  decision shows two sessions. Source: agent-profiles.md §7, handoff.md §13, state.md §13, agents.md §4.4, modes.md §8.1.
+- **D-740 The old session is given up only when the new agent has answered.** An answer is a first message, thought, tool
+  call or question of it, or a reply that ended well. `turn.started` is not one, and a basic agent's reply that ends
+  without a word is a failed one, in every session (Cline 3.0.77 ends it so when its model refuses). Until then the old
+  session keeps its place, its queue and its cut reply, and any failure gives it back as it was, with the reason. A
+  message that waits, also with a cut reply or for its project, is the new agent's first one when the owner writes none.
+  A change runs at most `agentChangeTimeoutMs`, without the time in which the folder waits for the owner's trust or the
+  device gets the project ready. A server that stops, is off or starts holds a change up and does not end it: a new agent
+  that was cut there is started once more. No agent of the conversation starts while another one of it may still run, also
+  not after a change that was given up. Why: a signed-out agent and an empty account start a turn and then fail, and the
+  owner would be left with a session that cannot answer; two agents in one folder write over each other; and who stops
+  his server in the middle of a change wants both. Cost: the first seconds of a change show a session that waits, and a
+  message sent then goes to the agent that answers at the end; an agent that has a reason to say nothing reads as one that
+  could not answer; and a stop waits for a new agent that says nothing, unless the owner says now. Source: handoff.md §13,
+  agent-profiles.md §6.1, modes.md §8.1, environment.md §10.1;
+  https://agentclientprotocol.com/protocol/v1/prompt-turn.
+- **D-741 A session of a basic agent moves between replies, never inside one.** "Now" and a closing lid cut the reply, as
+  the owner's Stop does, and the conversation says so. After a crash or a power cut the reply goes on once, as any other
+  does: nobody had stopped it. A basic agent that does not end a stopped reply within `acpCancelWaitMs` is ended. Why:
+  only Claude's records and adapter let a cut reply go on somewhere else without doing a step twice. Cost: the owner
+  sends one more message after such a move. Source: agent-profiles.md §3, §6.4, handoff.md §2.1, §11.
+- **D-742 A model has its exact name and version, and the device writes it.** "Opus 5.6", "Default (Opus 5.6)". The name
+  comes from the model's id, without what a gateway or a date adds to it, or from the agent's own list, also the one in
+  the answer to a start. An id in an unknown form keeps its own word. Why: "Default" and
+  "Opus" say nothing about what answers, and names in a page would be old with the next model. Cost: "Default" stands
+  alone until an agent has named its model. Source: agents.md §3.13, the public package
+  `@agentclientprotocol/claude-agent-acp` 0.118.1 (`dist/session-model.js`).
+- **D-743 An added agent that nobody uses costs no request.** Claude's namespace is still read once in
+  `fullRescanIntervalS`; the others only when a head or a grant says that there is news. Why: that look is 24 requests a
+  day for each agent and device, and the owner's free plan has a daily quota. Cost: a hint that got lost is made up for
+  at the next connection or grant, not within the hour. Source: agents.md §3.12, stream.md §5, config.md §9.
+
 ## 75. Codex: its sign-in on a server, its setup there, what a key costs (2026-12-24)
 
 Inputs: runs of the published packages `@openai/codex` 0.171.0, 0.178.0, 0.179.0 and 0.180.0 and
@@ -5352,8 +5441,9 @@ part does is in power.md §10 to §14, §6.4 and §8.6, modes.md §8.1, and mach
   erase a disk nobody named, or that a group would replace the server, ends the stop too: the start key cannot see it.
   Why: the owner agreed to a stop, not to the loss of
   an hour of work. Cost: a reply that runs all night keeps the server on all night, unless the owner says now; of a log
-  that never rests the last whole version counts; a process that an agent keeps in a process session of its own counts
-  as a program, so a stop can ask once too often; a server without a connection cannot be stopped from Lunafold when it
+  that never rests the last whole version counts; a process that an agent starts in a reply and keeps in a process
+  session of its own counts as a program, so a stop can ask once too often; a server without a connection cannot be
+  stopped from Lunafold when it
   can hold work; and Docker's folder of a server with `comesBack` survives a stop anyway, so the question for exactly
   these files is a second wall that is rarely needed. Source: power.md §1.5, §10.3, §11.3 to §11.5;
   [instance store](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instance-store-lifetime.html);
@@ -6888,3 +6978,67 @@ Inputs: two reviews of a project that is made ready by itself, on the whole tree
   starts early as before and says what it waits for. Cost: on a slow line the owner waits for the question as long as
   for the copy, and the page only says that the session starts there. Source: stream.md §7.6; environment.md §10.4;
   app/internal/runtime/engine/create.go, handoff.go `catchUp`, trust.go `agentTrusts`.
+
+## 100. Any agent, where it meets a move, a stop and a server (2026-12-25)
+
+Inputs: two reviews of sessions with any agent, on the whole tree, with the real hub, daemon and runner.
+
+- **D-980 A new agent starts on the files that the last one left.** `handoverFrom.spaceSeqs` of a `session.create`
+  names the newest file versions of the old agent's last release, as a grant's `resumeFrom` does. The device waits for
+  them before it starts the new agent, on a computer too, and ends as a move does: after `handoffSyncStallMs` without
+  progress the change fails with `sync_timeout`. The time of the change begins again with each `device.status` that says
+  the files are still on their way. Why: another agent and another machine picked together started the new agent on the
+  computer while the server's last files were still coming. It worked on old files, and what it wrote ended in a
+  conflict copy. Cost: such a change takes as long as the move alone. Source: handoff.md §2.2 A2, §13; stream.md §7.6;
+  app/internal/runtime/engine/create.go; router/src/control/sessions/conversation.ts `handoverFrom`, `filesCome`.
+- **D-981 A message that only waited for its project goes to the next agent.** That holds also when the old agent's
+  file has its words, as those of a stopped reply (D-966). A message counts as had when a reply began for it: a
+  `turn.started` names it in `promptId`. The page shows the message once, where an agent got it. Why: after a change of
+  the agent the first message of a session was gone. The router took the words in the old file for a message that had
+  run. Cost: the new agent can read the words twice, first as those of a stopped reply. A message whose reply was cut,
+  and whose agent then could not sign in, is not sent again. Source: handoff.md §13; environment.md §10.1;
+  router/src/control/sessions/conversation.ts `onlyWaited`; router/web/src/state/earlier.ts.
+- **D-982 A sign-in opens on the one computer that can reach the server, or the page says how to do it.** For a server
+  that is the computer in `addedBy`. A server of `init` has none: there it is the main computer, whose setup writes down
+  the server's id once it is online, at an update too. No other computer is asked. The router waits
+  `agentSignInOpenWaitMs` for that computer's word, and a refusal is `409 invalid_state {state: "no_window"}`. The page
+  then says that no window opens there. Under the button it shows the command for a server as for a computer. Nobody can
+  sign in on a server that is not there: the page says so, and the route answers `machine_unavailable`. Why: with the
+  computer that added the server away, the main one was asked, which refused in its own log alone. The page said "Look
+  at your MacBook." for 15 seconds, and hid the command that works. The same went for each server of `init`, and for
+  a computer whose background program has no screen, as on Linux and Windows. Cost: a tap takes up to 2 seconds more
+  where the computer is slow to answer; a window that fails later than that is not told. Changes D-736. Source:
+  files-api.md §12.1; stream.md §7.6; app/internal/runtime/daemon/agents.go `ServerOf`;
+  router/src/control/agents.ts `openerOf`; setup/src/steps/own-machine.ts `waitOnline`.
+- **D-983 Every agent of a server is told the same.** The text is the image's note (environment.md §10.6) with the
+  sentence about a graphics card behind it (machine.md §7.12). Claude reads it from its file for the whole machine. Any
+  other agent gets it with the first message of each session of its own there, as a block that is marked for the agent,
+  and again when it changed. The runner changes only its own sentence in that file. Why: "The agent knows." stood in
+  every conversation, and only Claude was told: the others did not know that a new database is empty, that nobody can
+  answer a prompt, or that there is a card. Claude lost its note too. The runner took the whole file for the card's
+  sentence, so it removed it on each server without a card. ACP has no field for such words, and an agent's own way to
+  read them is known for few. Cost: some 400 tokens in each such session; an agent of the list gives its session no title
+  on a server, so the owner's first words stand there. Codex gets it once its adapter is switched on. Source:
+  environment.md §10.6; app/internal/runtime/runner/gpu.go `tell`; app/internal/agents/basic/session.go `machineNote`.
+- **D-984 A server's container is not made again while an added agent is installed there.** `runner quiet` counts the
+  install, the first question to an agent and its removal, and an agent that is about to have one of them. An agent that
+  waits for its next try after an error does not count, so no broken agent keeps the card away. A sign-in needs nothing
+  here: it is a command that is open in the container, and the unit waits for that already. Why: an agent brings some
+  hundred megabytes, and the unit cut the download in the middle. It then began again from the start. Cost: on a new
+  server the sessions get the card when its agents are installed. Source: machine.md §7.9;
+  app/internal/agents/manager/manager.go `Busy`; app/internal/runtime/runner/runner.go `quiet`.
+- **D-985 A server keeps the home in which an added agent works.** D-356 holds for each agent. The runner asks no
+  agent's files for it: `manager.json` says which added agents have answered on this server without asking for a sign-in
+  the last time. Why: with another primary laptop the agents' home moved to that one's path at the next start, unless
+  Claude was signed in, and every other agent was signed out then. Where an agent of the list keeps its sign-in is known
+  for few. Cost: the home stays also for an agent that needs no sign-in or has a key from Lunafold; it is then not the
+  laptop's, which the path tokens handle (D-356). Source: machine.md §1.3; app/internal/agents/manager/manager.go
+  `SignedIn`; app/internal/runtime/runner/paths.go `keepHome`.
+- **D-986 The router hears of a new session first by the answer to its request.** Until the router took the answer to a
+  `session.create`, the device leaves the new session out of the registrations that it sends by itself. The router takes
+  the answer also for a session that it heard of before, when nobody has used it and it came from the same device: from
+  then on it is the request's, and hidden while a change of agent is not done. Why: when the connection to the hub was
+  gone for some seconds while a new agent started, the device named all its sessions first. The router took the new one
+  for a session that began there. It stood in the list without a title, nobody knew it as the change's, and the change
+  ended each time with "did not answer". Cost: none known. Source: stream.md §5;
+  app/internal/runtime/engine/create.go `holdBack`; router/src/control/sessions/device.ts `answers`.

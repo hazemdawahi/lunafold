@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { byFinger } from "../device.ts";
 import { focusIsLost } from "../focus.ts";
-import { focusBack, useOpener } from "../kit.tsx";
+import { focusBack, useOpener } from "../dialogFrame.ts";
 import { LEAVE_MAX_MS, lessMotion } from "../motion.ts";
 import { useLayout } from "../shell/layout.ts";
 import { useColumnLeft } from "./columnLeft.ts";

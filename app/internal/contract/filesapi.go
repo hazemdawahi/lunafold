@@ -304,6 +304,37 @@ type SetAgentModeRequest struct {
 	AgentModeID string `json:"agentModeId"`
 }
 
+// ChangeAgentRequest is the body of POST /v1/sessions/{id}/agent: the conversation goes on with another agent
+// (files-api.md §10.10); the answer is a SessionActionResponse.
+type ChangeAgentRequest struct {
+	IdempotencyKey string `json:"idempotencyKey"`
+	Agent          string `json:"agent"`
+	// When is "turn_end" (a running reply ends first) or "now" (it is cut, as the owner's Stop does).
+	When string `json:"when"`
+	// Prompt is the owner's first message to the new agent; without one it is told to go on.
+	Prompt []PromptContentBlock `json:"prompt,omitempty"`
+}
+
+// AddAgentRequest is the body of POST /v1/agents (files-api.md §12.1).
+type AddAgentRequest struct {
+	Kind string `json:"kind"`
+}
+
+// AgentsResponse has the added agents, as in Settings.Agents.
+type AgentsResponse struct {
+	Agents []string `json:"agents"`
+}
+
+// AgentSignInRequest is the body of POST /v1/devices/{id}/agents/{kind}/sign-in: one of AgentAuthStatus.SignIn.
+type AgentSignInRequest struct {
+	MethodID string `json:"methodId"`
+}
+
+// AgentSignInResponse names the computer on which the sign-in opens.
+type AgentSignInResponse struct {
+	OpensOn string `json:"opensOn"`
+}
+
 // AskFirstAgentModes are the agent modes in which the agent asks before every change. A change to
 // any other mode of a session a laptop runs needs a web step-up (auth.md §4.4).
 var AskFirstAgentModes = []string{"default", "plan"}

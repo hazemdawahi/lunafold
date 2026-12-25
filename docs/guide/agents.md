@@ -42,11 +42,11 @@ Lunafold never sees or copies a login.
 - Gemini CLI isn't in this table: since June 18, 2026, Google keeps it only for companies and API keys.
 - Start a session in Lunafold if you want to move it. One that you typed as plain `codex`, `opencode` or `agy` stays on
   that computer.
-- Another agent works too if it speaks the [Agent Client Protocol](https://agentclientprotocol.com). You add it with
-  one small file on your computer. It runs only there.
+- About 30 more are one tap away, such as Goose and Cline: [Use another agent](use-another-agent.md). They move between
+  two replies, too.
 - These names belong to their makers. Lunafold is an independent project.
 
 ## Next
 
-- [Sessions](sessions.md): start one, and change its machine or its agent.
+- [Use another agent](use-another-agent.md): add one, sign in, and start.
 - [Jobs keep running](jobs.md): what keeps running when an agent stops.

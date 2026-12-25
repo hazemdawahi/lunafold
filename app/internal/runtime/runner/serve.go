@@ -33,6 +33,7 @@ func (r *runner) serve(ctx context.Context) error {
 		cancel()
 		loops.Wait() // no health write after Run returns
 		r.bg.Wait()
+		r.agents.Close()
 	}()
 	r.health.set(StateStarting)
 	loops.Add(1)
@@ -76,6 +77,7 @@ func (r *runner) serve(ctx context.Context) error {
 		return r.stop(stopNode, nodeDone, "shutdown")
 	}
 	r.setupDone.Store(true)
+	r.agents.Start()
 	r.health.set(StateReady)
 	r.log.Info("runner ready")
 	// A stop signal ends the announcing, and so does this function's return (before the loops are waited for).

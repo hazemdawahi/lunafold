@@ -10,9 +10,17 @@ import type { Binaries } from "./binaries.ts";
 import { ControlClient, type DaemonStatus } from "./control.ts";
 import { MAX_SOCKET_PATH } from "./paths.ts";
 import type { BootstrapResult } from "./phone.ts";
+import type { Npm } from "./npm-stand-in.ts";
 import { ManagedProcess, type SpawnSpec } from "./proc.ts";
 import { instancePath, type Stubs } from "./stubs.ts";
 import { waitFor } from "./wait.ts";
+
+/**
+ * No device of a run downloads anything: every address but this computer's own goes through a proxy that is not there, so
+ * a download fails at once, and no published agent can get here and start. `NO_PROXY` is for npm: Go asks no proxy for this
+ * computer's own address, and npm would, for the package server of a test too.
+ */
+const NO_DOWNLOADS = { HTTPS_PROXY: "http://127.0.0.1:9", HTTP_PROXY: "http://127.0.0.1:9", NO_PROXY: "127.0.0.1,localhost" };
 
 /** What the laptop's stand-in login holds. */
 export const LAPTOP_LOGIN = "login-of-the-e2e-laptop";
@@ -31,8 +39,8 @@ export interface LaptopOptions {
   deviceName: string;
   /** Its linked folder, below its home folder; by default one beside it. null: setup makes one (NewComputer). */
   folder?: string | null;
-  /** Folders before the stand-ins on its PATH, such as one with an npm of its own (npm-stand-in.ts). */
-  path?: string[];
+  /** An npm of its own, before the stand-ins on its PATH. Its downloads go through the proxy of that npm's registry. */
+  npm?: Npm;
 }
 
 export class Laptop {
@@ -72,9 +80,12 @@ export class Laptop {
 
   /** The daemon's whole environment: nothing from the harness's own environment leaks in. */
   env(): Record<string, string> {
+    const { npm } = this.o;
     return {
+      ...NO_DOWNLOADS,
+      ...(npm && { HTTPS_PROXY: npm.proxy, HTTP_PROXY: npm.proxy }),
       HOME: this.home,
-      PATH: [...(this.o.path ?? []), instancePath(this.o.stubs)].join(":"),
+      PATH: [...(npm ? [npm.binDir] : []), instancePath(this.o.stubs)].join(":"),
       TMPDIR: this.tmpDir,
       CLAUDE_CONFIG_DIR: this.claudeConfigDir,
       CLAUDE_CODE_TMPDIR: this.tmpDir,
@@ -242,6 +253,7 @@ export class Runner {
   /** machine.md §1.4 for a local process (start n of the provider). */
   spec(start: number): SpawnSpec {
     const env: Record<string, string> = {
+      ...NO_DOWNLOADS,
       HOME: this.home,
       PATH: instancePath(this.o.stubs),
       TMPDIR: this.tmpDir,

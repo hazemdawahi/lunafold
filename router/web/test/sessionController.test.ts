@@ -122,6 +122,12 @@ describe("SessionController", () => {
     expect(h.ctrl.store.get().subscribed).toBe(true);
   });
 
+  it("reads a session that another agent goes on with, and never asks for more of it", async () => {
+    const h = harness({ detail: { ...detail, continuedBy: "ses_next" } as SessionDetail, pages: [page(chunks(1, 2), false)] });
+    await h.ctrl.start();
+    expect([h.subscribes, h.ctrl.store.get().phase, texts(h)]).toEqual([[], "ready", ["text 1", "text 2"]]);
+  });
+
   it("is loaded in the very step that shows the messages, never a frame before them", async () => {
     const frames: Array<() => void> = [];
     const h = harness({ pages: [page(chunks(1, 2), false)], schedule: (fn) => void frames.push(fn) });

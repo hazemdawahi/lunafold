@@ -27,10 +27,10 @@ Most days you need two commands: `lunafold claude` to start Claude, and `lunafol
 | `lunafold stop <name>`, `lunafold start <name>` | Saves everything and powers a server off, or starts it again. A computer may ask you once if that's your server |
 | `lunafold ssh <name>` | Opens a terminal on a machine, in your project's folder |
 | `lunafold ports` | Lists a server's listening ports. `lunafold ports open 3000` opens one at `localhost:3000` |
-| `lunafold agent login claude --on user@host` | Signs Claude in on your server with your Claude plan, for the first time or again. You finish it on Claude's page |
+| `lunafold agent list` | Your agents on this computer, and what each one still needs |
+| `lunafold agent login claude --on user@host` | Signs an agent in on your server, here Claude with your plan, for the first time or again. You finish it on its maker's page |
 | `lunafold agent auth set --ssh user@host --now` | Asks for an Anthropic API key for your server, and restarts its container. Without `--now`, the key counts from the next update |
-| `lunafold devices` | Your machines, with their ids and whether each is online |
-| `lunafold devices revoke <deviceId>` | Ends a machine's access. It prints a link: approve it there |
+| `lunafold devices`, `lunafold devices revoke <deviceId>` | Your machines, with their ids and whether each is online. `revoke` ends a machine's access: approve it at the link it prints |
 
 ## Sync
 

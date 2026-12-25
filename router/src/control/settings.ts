@@ -1,5 +1,5 @@
 // Deployment settings (config.md §6), stored in the DO and changed with PATCH /v1/settings.
-import { DEFAULT_SESSION_MODE, DEFAULTS, type Settings, type SettingsPatch } from "../../../contracts/ts/src/index.ts";
+import { DEFAULT_SESSION_MODE, DEFAULTS, type AgentKind, type Settings, type SettingsPatch } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import { isRecord } from "../lib/json.ts";
 import type { Db } from "./db.ts";
@@ -20,6 +20,7 @@ export function defaultSettings(region: string | null): Settings {
     apiSpendDailyMaxUsd: DEFAULTS.apiSpendDailyMaxUsd,
     machineSize: "small",
     machineRegion: region,
+    agents: [],
   };
 }
 
@@ -37,14 +38,21 @@ const INT_RULES: Record<string, IntRule> = {
   apiSpendDailyMaxUsd: { min: 1, max: 10000, zeroAllowed: true },
 };
 
+/** The one agent that is always there, and that every device runs, whatever its age. */
+export const FIRST_AGENT = "claude";
+/** An agent of the person's own file (agent-profiles.md §8): it is there where a device says so, and in no list. */
+export const isOwn = (kind: AgentKind): boolean => kind.startsWith("my");
+/** Whether sessions of `kind` run at all, as far as the settings say. */
+export const isAdded = (kind: AgentKind, added: readonly AgentKind[] | undefined): boolean => kind === FIRST_AGENT || isOwn(kind) || added?.includes(kind) === true;
+
 const invalid = (field: string, reason: string) => new FilesError("invalid_request", `invalid setting ${field}: ${reason}`, { field, reason });
 
-/** Validates a SettingsPatch; unknown fields are ignored (files-api.md §1), `mode`/`machineSize` are refused. */
-export function parseSettingsPatch(body: unknown): SettingsPatch {
+/** Validates a SettingsPatch; unknown fields are ignored (files-api.md §1), those with a route of their own are refused. */
+export function parseSettingsPatch(body: unknown, startable: (agent: string) => boolean): SettingsPatch {
   if (!isRecord(body)) throw invalid("body", "not_an_object");
   const patch: Record<string, unknown> = {};
   for (const [field, value] of Object.entries(body)) {
-    if (field === "mode" || field === "machineSize") throw invalid(field, "not_patchable");
+    if (field === "mode" || field === "machineSize" || field === "agents") throw invalid(field, "not_patchable");
     if (field === "pathMode") {
       if (value !== "mirror" && value !== "rewrite") throw invalid(field, "enum");
       patch[field] = value;
@@ -56,11 +64,11 @@ export function parseSettingsPatch(body: unknown): SettingsPatch {
       patch[field] = value;
     } else if (field === "newSessionModes") {
       if (!isRecord(value)) throw invalid(field, "type");
-      // The one agent that POST /v1/sessions starts. Any other is an unknown field, so these settings, which every
-      // welcome carries and no step-up guards, stay small.
-      const mode = value["claude"];
-      if (mode !== undefined && (typeof mode !== "string" || mode.length < 1 || mode.length > 64)) throw invalid(field, "format");
-      patch[field] = mode === undefined ? {} : { claude: mode };
+      // An agent that `startable` does not name is an unknown field, so these settings, which every welcome carries and no
+      // step-up guards, stay small.
+      const modes = Object.entries(value).filter(([agent]) => startable(agent));
+      if (modes.some(([, mode]) => typeof mode !== "string" || mode.length < 1 || mode.length > 64)) throw invalid(field, "format");
+      patch[field] = Object.fromEntries(modes);
     } else if (field in INT_RULES) {
       const rule = INT_RULES[field]!;
       if (typeof value !== "number" || !Number.isSafeInteger(value)) throw invalid(field, "integer");
@@ -102,8 +110,8 @@ export class SettingsStore {
     this.get();
     const current = this.cached!;
     const next = { ...current, ...patch };
-    // config.md §6: a patch changes the agents it names, and one that starts in the mode that asks needs no entry.
-    const modes = Object.entries({ ...current.newSessionModes, ...patch.newSessionModes }).filter(([, mode]) => mode !== DEFAULT_SESSION_MODE);
+    // config.md §6: a patch changes the agents it names, and Claude needs no entry to start in the mode that asks.
+    const modes = Object.entries({ ...current.newSessionModes, ...patch.newSessionModes }).filter(([agent, mode]) => (agent !== FIRST_AGENT || mode !== DEFAULT_SESSION_MODE) && isAdded(agent, next.agents));
     if (modes.length > 0) next.newSessionModes = Object.fromEntries(modes);
     else delete next.newSessionModes;
     if (patch.storageBudgetBytes !== undefined) this.db.setMeta(BUDGET_SET, true);

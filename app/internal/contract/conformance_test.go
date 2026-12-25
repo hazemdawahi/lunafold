@@ -181,6 +181,8 @@ var registry = map[string]func() any{
 	"stream/MachineKeyResultMsg":           ctor[MachineKeyResultMsg](),
 	"stream/DevicePoweroffMsg":             ctor[DevicePoweroffMsg](),
 	"stream/DevicePoweroffStateMsg":        ctor[DevicePoweroffStateMsg](),
+	"stream/AgentSignInMsg":                ctor[AgentSignInMsg](),
+	"stream/AgentSignInCancelMsg":          ctor[AgentSignInCancelMsg](),
 	"stream/ViewerHelloMsg":                ctor[ViewerHelloMsg](),
 	"stream/ViewerWelcomeMsg":              ctor[ViewerWelcomeMsg](),
 	"stream/SubscribeMsg":                  ctor[SubscribeMsg](),
@@ -245,6 +247,11 @@ var registry = map[string]func() any{
 	"files-api/RunOnRequest":                ctor[RunOnRequest](),
 	"files-api/BringBackUnchangedResponse":  ctor[BringBackUnchangedResponse](),
 	"files-api/SetAgentModeRequest":         ctor[SetAgentModeRequest](),
+	"files-api/ChangeAgentRequest":          ctor[ChangeAgentRequest](),
+	"files-api/AddAgentRequest":             ctor[AddAgentRequest](),
+	"files-api/AgentsResponse":              ctor[AgentsResponse](),
+	"files-api/AgentSignInRequest":          ctor[AgentSignInRequest](),
+	"files-api/AgentSignInResponse":         ctor[AgentSignInResponse](),
 	"files-api/TrustFolderRequest":          ctor[TrustFolderRequest](),
 	"files-api/PermissionAnswerRequest":     ctor[PermissionAnswerRequest](),
 	"files-api/ElicitationAnswerRequest":    ctor[ElicitationAnswerRequest](),
@@ -1403,8 +1410,10 @@ func TestSessionModesAsk(t *testing.T) {
 			t.Errorf("index.ts %s: %s, Go %v", name, m, want)
 		}
 	}
-	if m := regexp.MustCompile(`(?m)^export const DEFAULT_SESSION_MODE = "([^"]*)";`).FindSubmatch(raw); m == nil || string(m[1]) != DefaultSessionMode {
-		t.Errorf("index.ts DEFAULT_SESSION_MODE: %s, Go %q", m, DefaultSessionMode)
+	for name, want := range map[string]string{"DEFAULT_SESSION_MODE": DefaultSessionMode, "HANDOVER_START": HandoverStart} {
+		if m := regexp.MustCompile(`(?m)^export const ` + name + ` = "([^"]*)";`).FindSubmatch(raw); m == nil || string(m[1]) != want {
+			t.Errorf("index.ts %s: %s, Go %q", name, m, want)
+		}
 	}
 }
 

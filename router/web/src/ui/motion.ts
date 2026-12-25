@@ -24,7 +24,7 @@ export function depthOf(r: Route): number {
     case "machines":
       return b ? 1 : 0;
     case "settings":
-      return b ? 2 : 1;
+      return Math.min(r.parts.length, 3);
     case "files":
       return 2 + levels(r.query.get("path"));
     case "deleted":

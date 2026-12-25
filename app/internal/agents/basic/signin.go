@@ -26,18 +26,45 @@ type SignInIO struct {
 	Cols, Rows int
 }
 
-// SignIn signs in to an agent of the list, by one of the ways that the list has for it (agent-profiles.md §11.5). It runs
-// only on the person's tap: authenticate goes to the agent once for a way of the type agent, never for one in a terminal, and
-// never by itself. It takes at most agentSignInTimeoutMs. It worked when the agent says so and a session opens afterwards.
-// What the agent prints goes to the person alone.
+// OwnLogin is the id of an agent's own sign-in command as a way to sign in. The ways of the list have the agent's own ids.
+const OwnLogin = "own_login"
+
+// wayIn is the way to sign in with that id, and the program that it runs in a terminal.
+func (a *Adapter) wayIn(id string) (w contract.ListedSignIn, argv []string, ok bool) {
+	p := a.o.Profile
+	switch {
+	case p.Listed != nil:
+		i := slices.IndexFunc(p.Listed.SignIn, func(w contract.ListedSignIn) bool { return w.ID == id })
+		if i < 0 || !profiles.UsableSignIn(p.Listed.SignIn[i]) {
+			return w, nil, false
+		}
+		w, argv = p.Listed.SignIn[i], a.o.Argv
+		if w.Type == contract.SignInTerminal {
+			argv = slices.Concat(argv, p.ACP.Args)
+		}
+		return w, slices.Concat(argv, w.Args), true
+	case id != OwnLogin:
+	case p.Own != nil:
+		return w, p.Own.Login, len(p.Own.Login) > 0
+	default:
+		for _, own := range p.SignIn.Ways {
+			if own.Way == OwnLogin && slices.Contains(own.On, a.o.Role) {
+				return w, slices.Concat(a.o.Argv, own.Args), true
+			}
+		}
+	}
+	return w, nil, false
+}
+
+// SignIn signs in to the agent by one of its ways: one that the list has for it (agent-profiles.md §11.5), or OwnLogin, the
+// command of its profile or of the person's file (§2.1, §10). It runs only on the person's tap: authenticate goes to the
+// agent once for a way of the type agent, never for one in a terminal, and never by itself. It takes at most
+// agentSignInTimeoutMs. It worked when the agent says so, and afterwards its own status does or a session opens. What the
+// agent prints goes to the person alone, and it gets no key or token.
 func (a *Adapter) SignIn(ctx context.Context, methodID string, person SignInIO) error {
 	name := a.o.Profile.Name
-	if a.o.Profile.Listed == nil {
-		return contract.Errorf(contract.CodeNotSupported, "%s is not signed in to through ACP", name)
-	}
-	ways := a.o.Profile.Listed.SignIn
-	i := slices.IndexFunc(ways, func(w contract.ListedSignIn) bool { return w.ID == methodID })
-	if i < 0 || !profiles.UsableSignIn(ways[i]) {
+	way, argv, ok := a.wayIn(methodID)
+	if !ok {
 		return contract.Errorf(contract.CodeInvalidRequest, "%s has no way to sign in called %q", name, methodID)
 	}
 	if !a.signingIn.TryLock() {
@@ -51,25 +78,40 @@ func (a *Adapter) SignIn(ctx context.Context, methodID string, person SignInIO) 
 	if err != nil {
 		return err
 	}
-	if ways[i].Type == contract.SignInAgent {
+	o.Env = slices.DeleteFunc(o.Env, func(kv string) bool {
+		k, v, _ := strings.Cut(kv, "=")
+		return contract.NamesSecret(k) || contract.HoldsAgentCredential(k) || a.o.Text(v) != v
+	})
+	if way.Type == contract.SignInAgent {
 		o.Log = person.Out
 		err = profiles.Authenticate(ctx, o, methodID)
 	} else {
-		err = a.inTerminal(ctx, ways[i], o.Env, person)
+		err = a.inTerminal(ctx, argv, way.Env, o.Env, person)
 	}
 	if err != nil {
 		return contract.Errorf(contract.CodeAgentAuthFailed, "the sign-in to %s did not work: %v", name, err)
 	}
-	if r, err := a.hello(ctx); err != nil {
-		return err
-	} else if !r.Opened {
-		return contract.Errorf(contract.CodeAgentAuthFailed, "the sign-in to %s did not work: it still asks for one", name)
+	in := false
+	if a.o.Profile.SignIn.Status != nil {
+		a.mu.Lock()
+		a.askAgain = true
+		a.mu.Unlock()
+		var st contract.AgentAuthStatus
+		st, err = a.AuthStatus(ctx)
+		in = st.OK
+	} else {
+		var r HelloResult
+		r, err = a.hello(ctx)
+		in = r.Opened
 	}
-	return nil
+	if err == nil && !in {
+		err = contract.Errorf(contract.CodeAgentAuthFailed, "the sign-in to %s did not work: it still asks for one", name)
+	}
+	return err
 }
 
-// inTerminal runs the agent's own program in a terminal, as the way says, until it ends.
-func (a *Adapter) inTerminal(ctx context.Context, w contract.ListedSignIn, env []string, person SignInIO) error {
+// inTerminal runs argv, a program of the agent's, in a terminal until it ends, with the variables more on top of env.
+func (a *Adapter) inTerminal(ctx context.Context, argv []string, more map[string]string, env []string, person SignInIO) error {
 	ctx, cancel := context.WithTimeout(ctx, contract.AgentSignInTimeoutMs*time.Millisecond)
 	defer cancel()
 	dir, err := os.MkdirTemp("", "lunafold-sign-in-")
@@ -85,14 +127,10 @@ func (a *Adapter) inTerminal(ctx context.Context, w contract.ListedSignIn, env [
 	if !slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "TERM=") && kv != "TERM=dumb" }) {
 		env = append(env, "TERM=xterm-256color")
 	}
-	for name, value := range w.Env {
+	for name, value := range more {
 		env = append(env, name+"="+value)
 	}
-	args := w.Args
-	if w.Type == contract.SignInTerminal {
-		args = slices.Concat(a.o.Profile.ACP.Args, args)
-	}
-	cmd := a.command(ctx, realpathOr(dir), env, args)
+	cmd := a.run(ctx, realpathOr(dir), env, argv)
 	leadTerminal(cmd)
 	cmd.Cancel = func() error { return signalGroup(cmd.Process.Pid, syscall.SIGTERM) } // it can leave the terminal as it was
 	tty, err := pty.StartWithAttrs(cmd, &pty.Winsize{Cols: uint16(cmp.Or(person.Cols, 80)), Rows: uint16(cmp.Or(person.Rows, 24))}, cmd.SysProcAttr)

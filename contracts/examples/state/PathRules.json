@@ -6,10 +6,15 @@
     ".dev.vars", ".envrc", "*.tfvars", "*.tfstate", "*.tfstate.backup", ".terraform/", ".kube/", "kubeconfig*",
     "*.ppk", "*.p8", "*.mobileprovision", ".pgpass", ".my.cnf", ".yarnrc.yml", ".cargo/credentials*",
     ".gem/credentials", ".htpasswd", ".vercel/", ".netlify/", "firebase-adminsdk*.json", "local.settings.json",
-    "secrets.yml", "secrets.yaml", "secrets.json", ".git/hooks/"
+    "secrets.yml", "secrets.yaml", "secrets.json", ".git/hooks/",
+    ".claude/.credentials.json", ".codex/auth.json", ".local/share/opencode/opencode.db*", ".local/share/opencode/auth.json",
+    ".gemini/oauth_creds.json", ".gemini/gemini-credentials.json", ".gemini/mcp-oauth-tokens.json", ".gemini/a2a-oauth-tokens.json"
   ],
   "neverSyncedExceptions": [".env.example", ".env.sample", ".env.template"],
-  "protected": [".git/**", ".claude/**", ".mcp.json", ".envrc", ".vscode/**", ".idea/**", ".devcontainer/**", ".husky/**"],
+  "protected": [
+    ".git/**", ".envrc", ".vscode/**", ".idea/**", ".devcontainer/**", ".husky/**",
+    ".claude/**", ".mcp.json", ".codex/**", ".agents/**", ".opencode/**", "opencode.json", "opencode.jsonc", ".gemini/**"
+  ],
   "protectedExceptions": [
     ".git/objects/**", ".git/refs/**", ".git/packed-refs", ".git/HEAD", ".git/index", ".git/logs/**",
     ".git/ORIG_HEAD", ".git/FETCH_HEAD", ".git/MERGE_HEAD", ".git/CHERRY_PICK_HEAD", ".git/REVERT_HEAD",

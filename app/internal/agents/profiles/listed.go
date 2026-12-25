@@ -29,11 +29,9 @@ import (
 // one of another pin stays until the new one is complete. Before a copy is replaced, this waits for whoever holds it
 // (HoldListed).
 func (s *Scanner) InstallListed(ctx context.Context, a contract.ListedAgent, dir, system string) (argv []string, err error) {
-	argv, err = installListed(ctx, s.safePath(), a, dir, system, agentlist.Lockfile)
-	if err != nil {
-		return nil, installError(ctx, a.Name, err)
-	}
-	return argv, nil
+	return installed(ctx, a.Name, func() ([]string, error) {
+		return installListed(ctx, s.safePath(), a, dir, system, agentlist.Lockfile)
+	})
 }
 
 func installListed(ctx context.Context, paths string, a contract.ListedAgent, dir, system string, lockfileOf func(kind string) ([]byte, error)) ([]string, error) {
@@ -74,29 +72,20 @@ func installListed(ctx context.Context, paths string, a contract.ListedAgent, di
 	} else {
 		pin, ok := a.Archives[system]
 		if !ok {
-			return nil, errors.New("there is none for " + system)
+			return nil, failure{contract.ProblemNoBuild, "there is none for " + system}
 		}
 		key, entry = "archive sha256:"+pin.SHA256, pin.Entry
 		d := download{url: pin.URL, sha256: pin.SHA256, entry: pin.Entry, links: true, windows: strings.HasPrefix(system, "windows-"), limits: agentLimits()}
 		fill = func(next string) error { return fetch(ctx, d, next) }
 	}
-	free := func() {}
-	defer func() { free() }()
-	err := keepOrReplace(ctx, tree, key+"\n", entry, func(next string) (err error) {
-		if free, err = lockAs(ctx, useFile(dir, a.Kind), false); err != nil {
-			free = func() {}
-			return err
-		}
-		return fill(next)
-	})
-	if err != nil {
+	if err := keepOrReplace(ctx, tree, key+"\n", entry, fill); err != nil {
 		return nil, err
 	}
 	return append(argv, filepath.Join(tree, filepath.FromSlash(entry))), nil
 }
 
-// HoldListed keeps the copy of kind at dir as it is until release: InstallListed does not replace it and RemoveListed does
-// not take it away. Whoever starts an agent of the list holds its copy from before the start to after the end. The end of
+// HoldListed keeps the copy of kind at dir as it is until release: no install replaces it and RemoveListed does
+// not take it away. Whoever starts an agent from its copy holds it from before the start to after the end. The end of
 // this process releases it too.
 func HoldListed(ctx context.Context, dir, kind string) (release func(), err error) {
 	if !listedKind.MatchString(kind) {
@@ -108,6 +97,9 @@ func HoldListed(ctx context.Context, dir, kind string) (release func(), err erro
 			return release, nil
 		}
 		release()
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, contract.NewError(contract.CodeInstallFailed, contract.AgentName(kind)+" is not installed.")
 	}
 	return nil, contract.Errorf(contract.CodeInstallFailed, "%s is not installed: %v", contract.AgentName(kind), cause(err))
 }
@@ -176,6 +168,17 @@ type npmLockEntry struct {
 	Dependencies, OptionalDependencies map[string]string
 	OS, CPU, Libc                      []string
 	InBundle                           bool
+	Engines                            json.RawMessage // {"node": ">=20"}, but a list in some old packages
+}
+
+// needsNode is the oldest Node.js that a package says it runs on, "0" when it says nothing.
+func (e npmLockEntry) needsNode() string {
+	var engines struct{ Node string }
+	_ = json.Unmarshal(e.Engines, &engines)
+	if min := strings.TrimPrefix(engines.Node, ">="); semver.IsValid("v" + min) {
+		return min
+	}
+	return "0"
 }
 
 func readNpmLock(file []byte) (l npmLock, err error) {
@@ -244,7 +247,7 @@ func programIn(paths, name string) (string, error) {
 			return file, nil
 		}
 	}
-	return "", errors.New("there is no " + name)
+	return "", failure{contract.ProblemNodeMissing, "there is no " + name}
 }
 
 // nodeFor finds the Node.js that runs a package, and refuses one that is too old or too new for it.
@@ -258,7 +261,7 @@ func nodeFor(ctx context.Context, paths string, need *contract.ListedNode) (node
 	}
 	file, err := programIn(paths, "node")
 	if err != nil {
-		return nodeJS{}, fmt.Errorf("it needs %s, and there is none", wants)
+		return nodeJS{}, failure{contract.ProblemNodeMissing, fmt.Sprintf("it needs %s, and there is none", wants)}
 	}
 	ctx, cancel := context.WithTimeout(ctx, contract.AgentProbeTimeoutMs*time.Millisecond)
 	defer cancel()
@@ -269,10 +272,10 @@ func nodeFor(ctx context.Context, paths string, need *contract.ListedNode) (node
 	out, err := cmd.Output()
 	is := strings.Fields(string(out))
 	if err != nil || len(is) != 3 || !semver.IsValid(is[0]) {
-		return nodeJS{}, fmt.Errorf("it needs %s, and this one does not say its version", wants)
+		return nodeJS{}, failure{contract.ProblemNodeMissing, fmt.Sprintf("it needs %s, and this one does not say its version", wants)}
 	}
 	if need != nil && (semver.Compare(is[0], "v"+need.Min) < 0 || need.Before != "" && semver.Compare(is[0], "v"+need.Before) >= 0) {
-		return nodeJS{}, fmt.Errorf("it needs %s, and this one is %s", wants, is[0][1:])
+		return nodeJS{}, failure{contract.ProblemNodeMissing, fmt.Sprintf("it needs %s, and this one is %s", wants, is[0][1:])}
 	}
 	return nodeJS{file, is[1], is[2]}, nil
 }

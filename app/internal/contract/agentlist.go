@@ -210,7 +210,11 @@ func (a ListedAgent) Profile() AgentProfile {
 	for _, turn := range [][]ModeAsks{{ModeAsksChanges}, {""}, {ModeAsksCommands, ModeAsksSandbox, ModeAsksPlan}} { // one that is known to ask first
 		for _, m := range a.Modes {
 			if slices.Contains(turn, m.Asks) && m.offered() {
-				p.Modes = append(p.Modes, ProfileMode{ID: m.ID, Name: m.Name, Asks: m.Asks})
+				name := m.Name
+				if m.Asks == ModeAsksChanges && len(p.Modes) == 0 { // the agent's own word for it, "approve", reads as its opposite
+					name = SessionModeName(DefaultSessionMode)
+				}
+				p.Modes = append(p.Modes, ProfileMode{ID: m.ID, Name: name, Asks: m.Asks})
 				ids = append(ids, m.ID)
 			}
 		}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/handover"
 )
 
 // newAdapter is an adapter of p that never starts its agent.
@@ -311,6 +313,102 @@ func TestQuestionBeforeItsCall(t *testing.T) {
 	}
 }
 
+// §6.1: which reply that ended by itself had no answer in it.
+func TestSilentReply(t *testing.T) {
+	p, _ := contract.AgentProfileOf("opencode")
+	const asks = `{"toolCall":{"toolCallId":"c","title":"ls","rawInput":{"command":"ls"}}}`
+	for what, c := range map[string]struct {
+		update string
+		silent bool
+	}{
+		"nothing":                     {"", true},
+		"only that something changed": {`{"sessionUpdate":"session_info_update","updatedAt":"2026-12-25T00:38:09.754Z"}`, true}, // Cline, whose model refused
+		"only numbers":                {`{"sessionUpdate":"usage_update","used":1,"size":2}`, true},
+		"only options":                {`{"sessionUpdate":"config_option_update","configOptions":[]}`, true},
+		"a word":                      {fmt.Sprintf(chunk, "m", "Done."), false},
+		"a thought":                   {fmt.Sprintf(thought, "m", "Hm."), false},
+		"a step":                      {`{"sessionUpdate":"tool_call","toolCallId":"c","title":"ls","status":"pending"}`, false},
+		"a title":                     {`{"sessionUpdate":"session_info_update","title":"Cart totals"}`, false},
+		"another mode":                {`{"sessionUpdate":"current_mode_update","currentModeId":"plan"}`, false},
+		"a question that he refused":  {asks, false},
+	} {
+		s := inReply(t, p)
+		switch {
+		case c.update == asks:
+			s.asks(fields(t, asks))
+		case c.update != "":
+			s.take(fields(t, c.update))
+		}
+		if got := s.end("end_turn"); got != c.silent {
+			t.Errorf("%s: silent %v", what, got)
+		}
+	}
+	if inReply(t, p).end(stopCancelled) {
+		t.Error("a reply that he stopped is a silent one")
+	}
+}
+
+// agents.md §2.4: the client records a mode that it set itself, so only another one is news to it, and one that the agent
+// went to although it then refused the change.
+func TestReportOfASetMode(t *testing.T) {
+	p, _ := contract.AgentProfileOf("opencode")
+	const (
+		mode    = `{"sessionUpdate":"current_mode_update","currentModeId":"%s"}`
+		options = `{"sessionUpdate":"config_option_update","configOptions":[{"id":"mode","category":"mode","currentValue":"%s"}]}`
+	)
+	for what, c := range map[string]struct {
+		says    string
+		refuses bool
+		told    []string
+	}{
+		"nothing":                       {"", false, nil},
+		"the mode":                      {fmt.Sprintf(mode, "plan"), false, nil},
+		"the mode, by its options":      {fmt.Sprintf(options, "plan"), false, nil},
+		"another mode":                  {fmt.Sprintf(mode, "auto"), false, []string{"auto"}},
+		"nothing, and refuses":          {"", true, nil},
+		"the mode, and refuses":         {fmt.Sprintf(mode, "plan"), true, []string{"plan"}},
+		"the mode by options, and that": {fmt.Sprintf(options, "plan"), true, []string{"plan"}},
+	} {
+		out, client := io.Pipe()
+		x := &proxy{stdin: nopCloser{io.Discard}, outW: client, waiting: map[int64]func(json.RawMessage, *rpcError){}, s: inReply(t, p)}
+		x.s.agent = "ses_1"
+		told := make(chan []string)
+		go func() {
+			var modes []string
+			for d := json.NewDecoder(out); ; {
+				var m struct {
+					Params struct {
+						Update struct{ CurrentModeID string }
+					}
+				}
+				if d.Decode(&m) != nil {
+					told <- modes
+					return
+				}
+				modes = append(modes, m.Params.Update.CurrentModeID)
+			}
+		}()
+		var failed *rpcError
+		x.change(x.s, "plan", func(err *rpcError) { failed = err })
+		if c.says != "" {
+			x.fromAgent(message{Method: "session/update", Params: json.RawMessage(`{"sessionId":"ses_1","update":` + c.says + `}`)})
+		}
+		answer := message{ID: json.RawMessage("1"), Result: json.RawMessage(`{}`)}
+		if c.refuses {
+			answer = message{ID: answer.ID, Error: failure(contract.ACPInternalError, "no")}
+		}
+		x.fromAgent(answer)
+		_ = client.Close()
+		if got := <-told; !slices.Equal(got, c.told) || (failed != nil) != c.refuses {
+			t.Errorf("%s: told %q, error %v", what, got, failed)
+		}
+	}
+}
+
+type nopCloser struct{ io.Writer }
+
+func (nopCloser) Close() error { return nil }
+
 // An agent that speaks before the first prompt: the record still begins with its start.
 func TestAgentSpeaksFirst(t *testing.T) {
 	p, _ := contract.AgentProfileOf("opencode")
@@ -323,6 +421,21 @@ func TestAgentSpeaksFirst(t *testing.T) {
 	const start = `{"type":"session"`
 	if len(list) != 1 || list[0].CwdAbs != "/w/app" || !bytes.HasPrefix(raw, []byte(start)) || bytes.Count(raw, []byte(start)) != 1 || !slices.Equal(recorded(t, s), []string{"agent_message_chunk m Welcome"}) {
 		t.Errorf("listed %+v, recorded %s", list, raw)
+	}
+}
+
+// A message in many parts is as long as one line may be at most: the part that is too much is left out, and the agent ends.
+func TestAMessageThatNeverEnds(t *testing.T) {
+	p, _ := contract.AgentProfileOf("opencode")
+	s := inReply(t, p)
+	part := strings.Repeat("x", contract.AgentLineMaxBytes/4)
+	for i := range 5 {
+		if s.take(fields(t, fmt.Sprintf(chunk, "m", part))); s.tooMuch != (i == 4) {
+			t.Fatalf("after part %d: %v", i+1, s.tooMuch)
+		}
+	}
+	if got := s.talk.text.Len(); got != contract.AgentLineMaxBytes {
+		t.Errorf("it holds %d bytes", got)
 	}
 }
 
@@ -341,6 +454,48 @@ func TestPromptBehindAHandover(t *testing.T) {
 	want := []json.RawMessage{json.RawMessage(`{"annotations":{"audience":["assistant"]},"text":"` + testSession + ` so far: [redacted:anthropic_key]","type":"text"}`), textBlock(contract.BasicPromptLine), textBlock("/go")}
 	if !slices.EqualFunc(got, want, func(a, b json.RawMessage) bool { return bytes.Equal(a, b) }) {
 		t.Errorf("the agent got %s", got)
+	}
+}
+
+// agent-profiles.md §7: a first prompt that the engine sent with a handover shows a notice and the user's words, and these
+// words alone name the session.
+func TestRecordAfterAHandover(t *testing.T) {
+	p, _ := contract.AgentProfileOf("opencode")
+	h, err := handover.Build(contract.HandoverInput{Agent: "Claude", Events: []contract.CanonicalEventInput{
+		{EventKey: "msg:p0:0", Type: contract.EventACPUpdate, Data: json.RawMessage(`{"update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"the old words"},"messageId":"p0"},"source":"transcript"}`)}}})
+	if err != nil || h.Text == "" {
+		t.Fatal(err)
+	}
+	a := newAdapter(t, p)
+	for want, blocks := range map[string][]json.RawMessage{
+		"sys:p msg:p:1": {textBlock(h.Text), textBlock("my prompt")},
+		"sys:p msg:p:0": {textBlock(h.Text + "my prompt")},
+	} {
+		line := contract.AgentRecordLine{Type: contract.RecordPrompt, ID: "p", Content: blocks}
+		raw, err := json.Marshal(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		events, err := a.events(&line, raw, &place{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var keys []string
+		for _, ev := range events {
+			keys = append(keys, ev.EventKey)
+			if strings.Contains(string(ev.Data), "the old words") {
+				t.Errorf("the user said %s", ev.Data)
+			}
+		}
+		if strings.Join(keys, " ") != want || !strings.Contains(string(events[0].Data), handover.Notice) || !strings.Contains(string(events[1].Data), `"my prompt"`) {
+			t.Errorf("want %s, got %v", want, keys)
+		}
+		f := facts{}
+		f.add(&contract.AgentRecordLine{Type: contract.RecordPrompt, ID: "o", Content: []json.RawMessage{textBlock(h.Text), textBlock(handover.GoOn)}})
+		f.add(&line)
+		if f.first != "my prompt" {
+			t.Errorf("the session is called %q", f.first)
+		}
 	}
 }
 
@@ -459,6 +614,27 @@ func TestOtherRules(t *testing.T) {
 	}
 	if got := otherRules(settings, []byte("not JSON")); got != "every agent" {
 		t.Errorf("no JSON: %q", got)
+	}
+}
+
+// environment.md §10.6: an agent of the list can make its title of the server's words in front of the first message, so its
+// title is not the session's there. OpenCode keeps such a block out of it.
+func TestATitleOfTheServersWords(t *testing.T) {
+	for kind, shown := range map[string]bool{"opencode": true, "goose": false} {
+		p, _ := contract.AgentProfileOf("opencode")
+		if kind != p.Kind {
+			p.Kind, p.Listed = kind, &contract.ListedAgent{}
+		}
+		s := inReply(t, p)
+		s.a.o.Note = func() string { return "This machine is a server." }
+		s.running = false
+		if got, err := s.compose([]json.RawMessage{textBlock("go")}); err != nil || len(got) != 2 {
+			t.Fatalf("%s got %s: %v", kind, got, err)
+		}
+		s.take(fields(t, `{"sessionUpdate":"session_info_update","title":"A server"}`))
+		if got := recorded(t, s); slices.ContainsFunc(got, func(u string) bool { return strings.HasPrefix(u, "session_info_update") }) != shown {
+			t.Errorf("%s: the record has %q", kind, got)
+		}
 	}
 }
 

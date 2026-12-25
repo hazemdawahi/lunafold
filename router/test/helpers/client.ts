@@ -231,7 +231,7 @@ export async function device(token: string, role: "laptop" | "machine", extra: R
 }
 
 /** A device stores the conversation of a session, as its sync does (state.md §13.3): a first one, or over `version`. */
-export async function storeConversation(p: Peer, sessionId: string, text = "{}\n", version?: number): Promise<void> {
+export async function storeConversation(p: Peer, sessionId: string, text = "{}\n", version?: number, agent = "claude"): Promise<void> {
   const bytes = new TextEncoder().encode(text);
   const sha256 = await sha256Hex(bytes);
   await (await call("PUT", `/v1/blobs/${sha256}`, p.who, bytes, { "Content-Type": "application/octet-stream" })).text();
@@ -240,7 +240,7 @@ export async function storeConversation(p: Peer, sessionId: string, text = "{}\n
   const change = { op: "put", path, base: version === undefined ? { absent: true } : { version }, kind: "file", mtimeMs: 1, size: bytes.byteLength, chunks, crc32: crc32Hex(crc32(bytes)), exec: false, contentId: await contentIdOf(chunks) };
   const epoch = Number(((await (await call("GET", `/v1/sessions/${sessionId}`, p.who)).json()) as Json).epoch ?? 0);
   conversations += 1;
-  const res = await call("POST", "/v1/ns/agt_claude/commit", p.who, { idempotencyKey: `conversation${String(conversations).padStart(12, "0")}`, changes: [change], epochs: { [sessionId]: epoch }, options: { autoParents: true } });
+  const res = await call("POST", `/v1/ns/agt_${agent}/commit`, p.who, { idempotencyKey: `conversation${String(conversations).padStart(12, "0")}`, changes: [change], epochs: { [sessionId]: epoch }, options: { autoParents: true } });
   if (res.status !== 200 && res.status !== 409) throw new Error(`the conversation was not stored: ${res.status} ${await res.text()}`);
   await res.text(); // 409: it is stored already, or another device has the session
 }

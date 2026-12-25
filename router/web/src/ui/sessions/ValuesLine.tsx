@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import type { AgentKind, TrustCard, TrustCardValues } from "../../contract.ts";
 import type { ValuesFile } from "../../../../../contracts/ts/src/values.ts";
 import { isApiError } from "../../api/errors.ts";
-import { valuesApi } from "../../api/routes.ts";
+import { valuesApi } from "../../api/values.ts";
 import { withStepUp } from "../../auth/stepUp.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { useMachines } from "../../state/machines.ts";

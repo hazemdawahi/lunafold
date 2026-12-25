@@ -1,12 +1,14 @@
 import type { AgentKind } from "../../contract.ts";
-import { agentName, agentsOf } from "../../state/agents.ts";
-import type { NewSessionAt } from "../../state/app.ts";
+import { agentChoice, agentHref, agentName, agentsOf } from "../../state/agents.ts";
+import { app, type NewSessionAt } from "../../state/app.ts";
 import { useMachines } from "../../state/machines.ts";
 import { startModels } from "../../state/models.ts";
 import { useProjects } from "../../state/projects.ts";
-import { canStartOn, DEFAULT_MODEL, pickNext, useStartWith } from "../../state/start.ts";
+import { canStartOn, DEFAULT_MODEL, pickNext, startsFirst, useStartWith, worksOn } from "../../state/start.ts";
+import { useStore } from "../../state/store.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
-import { PickRow } from "./Pick.tsx";
+import { navigate } from "../router.ts";
+import { PickRow } from "./PickRow.tsx";
 import { AgentOptions, MachineOptions, ModelOptions, noteBeside } from "./PickLists.tsx";
 
 // What the next session in a folder can start with (Choices.tsx): the same lists as an open session has, and a tap is a
@@ -17,11 +19,18 @@ type At = { at: Partial<NewSessionAt> | null };
 export function StartAgents({ at }: At) {
   const start = useStartWith(at);
   const projects = useProjects();
+  const machines = useMachines();
+  const { agents, adds } = agentChoice(useStore(app, (s) => s.status), machines);
+  // The one used last here stands first.
+  const listed = agents.toSorted((a, b) => Number(b === start.last) - Number(a === start.last));
   const pick = (agent: AgentKind) => {
+    if (agent === start.agent) return;
+    // One that is ready nowhere can only be made ready: its page has what it needs.
+    if (!machines.some((m) => worksOn(agent, m) || canStartOn(m, agent).can)) return navigate(agentHref(agent));
     // Another agent has other models.
-    if (agent !== start.agent) pickNext(at, projects, { agent, modelId: null });
+    pickNext(at, projects, { agent, modelId: null });
   };
-  return <AgentOptions agents={agentsOf(useMachines())} current={start.agent} onPick={pick} />;
+  return <AgentOptions agents={listed} current={start.agent} on={start.machine ?? start.away ?? null} adds={adds} onPick={pick} />;
 }
 
 /** Every machine: one tap where it can start there; asleep, off or offline is said, and so is an agent that is missing. */
@@ -32,7 +41,7 @@ export function StartMachines({ at }: At) {
     <MachineOptions
       options={useMachines().map((m) => {
         const { can, why } = canStartOn(m, start.agent);
-        return { m, current: m.id === start.machine?.id, pick: can ? () => pickNext(at, projects, { deviceId: m.id }) : null, line: can && m.state === "off" ? "It starts first." : why };
+        return { m, current: m.id === start.machine?.id, pick: can ? () => pickNext(at, projects, { deviceId: m.id }) : null, line: startsFirst(start.agent, m) ?? why };
       })}
     />
   );

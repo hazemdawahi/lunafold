@@ -88,7 +88,7 @@ An adapter also has these three, when its agent needs them (Go: `contract.CutRep
     that keeps no such record, which may have restarted the daemon with it) drops the record, and no version goes until
     setup restarts the daemon. Each run removes the leftovers (`.<name>.partial`) of interrupted runs and failed
     removals, then the version folders the record does not name, each renamed to `.<version>.partial` first. Uninstall
-    removes `~/.lunafold/agents/`.
+    removes all of `~/.lunafold/agents/` but the owner's own files (agent-profiles.md §8).
   - Machine: the image carries only the lockfile (`/opt/lunafold/acp/`, D-110); the runner installs it from its first
     start on into `<LUNAFOLD_DATA>/acp/0.118.1/`, under the volume's install lock (machine.md §1.7). Every npm on the
     machine gets the same proxy and CA variables from the runner's environment, those set (Go:
@@ -654,6 +654,103 @@ higher `v`.
 - **No line holds** a token, a name of an account, or text of the agent's: that can hold both. It is in no log and no
   error either.
 
+### 3.12 Agents that the owner added (D-734 to D-738)
+
+The owner adds an agent once, and every device with the capability `agents` sets it up. Claude is always there and stays
+as sections 2 and 3 say. An agent's profile, copy, modes and sign-in are in agent-profiles.md; this section says what a
+device does with `settings.agents`, and what it reports.
+
+- **Which agents a device has:** Claude, the kinds of `settings.agents` (in `welcome` and `settings.changed`), and those
+  of the person's own files on this device (agent-profiles.md §8). The file is the person's yes: its kind starts with
+  `my`, so it never takes the place of another, and it shows on its own computer alone.
+- **Setting one up.** In the background, one at a time: the copy (agent-profiles.md §11.2), then a first start whose
+  answer to `initialize` has to come within `agentStartTimeoutMs`. Sessions and the other agents go on meanwhile. After
+  a failure the device tries again after the pauses of `agentInstallDelaysMs`, and at once when `settings.changed` comes
+  after the owner's tap on Add. An agent with a profile runs from the program that the computer has when its version
+  fits, else from Lunafold's own copy. A server that is being stopped (power.md §11) begins none. On Windows every agent
+  but Claude is `unsupported` with `no_build` (D-434), and nothing is downloaded for it.
+- **Where the copies are.** On a computer in `~/.lunafold/agents/list/<kind>`: never synced, and gone with the
+  uninstall. On a server in `/data/agents/<kind>`, owned by root, so that no agent can change another's program.
+  Claude's copies stay where they are.
+- **At every start** the copy is checked against its pins, and nothing changes it until the agent has ended. Its first
+  answer and the start of its session have to come within `agentStartTimeoutMs` each. One that says nothing is stopped
+  and started once more. After that its session has the error `agent_crashed`, with a sentence that says so. A page says
+  after `agentSlowMs` that the agent has not started yet, and its Cancel ends the start (files-api.md §10.3).
+- **What an error says** is Lunafold's sentence, or one line of the agent's own words: at most `agentErrorMaxChars`,
+  without a key, a control character or an escape code.
+- **A stop** asks the agent as §2.3 says. A basic agent that does not end the reply within `acpCancelWaitMs` is ended
+  with its process group: its next reply starts it again. Claude stays, since its background commands live in its process.
+- **What it leaves behind.** The end of an agent is the end of its process group. The device also writes down each
+  process that it started for a basic agent, and ends the ones of an earlier run before it starts any (agent-profiles.md
+  §6.1). A program that an agent's command put into a session of its own is in no such list and can run on, also after
+  the agent was removed. On a server one Unix user for each agent would close this; every agent runs as `luna` today.
+- **A removed agent** is stopped, its copy is deleted and nothing is asked of the router for it. Its own settings and
+  sign-in stay on the device, and its conversations in the workspace.
+- **The status** is one `AgentAuthStatus` per agent: Claude first, then the added ones, then those of own files, since
+  the router keeps the first `deviceAgentsMax`. A reader looks at `state` before `ok`:
+
+| `state` | It means |
+|---|---|
+| `installing` | the device sets it up, or waits for its turn |
+| `ready` | a session can start |
+| `sign_in` | set up, and the owner has to sign in: `signIn` has the ways |
+| `failed` | setting it up or starting it failed, and is tried again: `problem` says why |
+| `unsupported` | it cannot run on this device: `problem` says why. Nothing is tried again before a new version of Lunafold |
+
+- **`problem` is a code** and never a text of the agent, which could hold a key or a path: `no_build` (none for this
+  system), `outdated` (this Lunafold does not know the agent), `node_missing`, `disk_full`, `download_failed`,
+  `no_answer` (nothing within `agentStartTimeoutMs`), `wrong_version` (it says that it is another one than the pins),
+  `program_too_old` and `program_too_new` (the person's own program), `no_mode` (no mode that a page may start),
+  `own_file_wrong`, `sign_in_failed`, `other`. The page has one sentence for each.
+- **Modes.** `modes` are those that the agent named, `phoneModes` those in which a page may start it, the first one
+  first (agent-profiles.md §5, §11.3). The device checks a mode from a page against its own list, whatever the router
+  let through. Go: `contract.PhoneModes`; without it, the lists of modes.md §6 count, which are Claude's.
+- **Signing in.** Each entry of `signIn` is a way that works here. Its `id` is the agent's own for an agent of the list,
+  else `own_login` for the agent's own command, or the name of the variable that takes a key. Claude's status on a
+  server has `own_login`, too.
+  - `here` runs with no terminal, and the maker's page opens in the browser of this computer. `terminal` opens a window
+    with `lunafold agent login <kind>`. For a server the window opens on the computer that added it, with
+    `--on <server>`. A server that a line brought in has no such computer: a page shows the line for its own console,
+    `docker exec -it lunafold-machine lunafold agent login <kind>`.
+  - The command waits at most `agentSetUpWaitMs` while the device still sets the agent up. Then it runs the agent's own
+    sign-in in a terminal, as the user that the agent runs as, with no key or token of this device. While it runs, at
+    most `agentSignInTimeoutMs`, `signingIn` is true. Of a maker's sign-in Lunafold reads no token and no code. A key
+    that the owner gives an agent is asked for in the same window and stays on that device (agent-profiles.md §2.1).
+  - **The way back to a server's agent.** Many makers send the browser back to `http://localhost:<port>`. When such an
+    address stands in the output of a sign-in with `--on`, the computer opens this one port, on 127.0.0.1 and ::1 alone,
+    and leads each connection to the agent over the sign-in's own SSH connection. It ends with the sign-in.
+  - Afterwards the device asks the agent. An agent that is signed out is asked again after the pauses of
+    `agentInstallDelaysMs`, so that a sign-in without Lunafold is seen, too; one that said yes, after
+    `agentAuthCheckIntervalMs`. An agent that answers ACP's `-32000` at `session/new` or at a resume is signed out: its
+    `state` becomes `sign_in`.
+  - With `kind: none` the router starts nothing (`agent_not_signed_in`). With another `kind` the agent holds a sign-in
+    and only a reply was refused (§3.6): then a new session and an owner's retry run it again, as with Claude. He may
+    have signed in without Lunafold, and only a reply that works can tell.
+- **State.** Each agent has its own namespace `agt_<kind>` and its own local state folder. The hourly look at a
+  namespace (state.md) is Claude's alone: of another agent the heads in `welcome`, `sync.head` and the grant say when
+  there is news. An added agent that nobody uses costs no request.
+- **Keys.** An agent's process gets no other agent's credential and no address of Lunafold's. The keys of all added
+  agents are secrets of the device from its start on: it replaces them in all that it sends, whichever agent wrote them.
+
+A session whose agent its device cannot start waits with `agent_not_available` (modes.md §3.2). It can be read all the
+time.
+
+### 3.13 Model names (D-742)
+
+A person sees the exact model with its version, in the model's own name: "Opus 5.6", never "opus" or "Default" alone.
+
+- The device writes the names, in the config option of the category `model`, before the option goes into the snapshot. A
+  page shows them as they are and knows no model.
+- Go: an adapter that knows its maker's ids implements `contract.ModelNamer`. `ModelName` names an entry of the
+  agent's list, and `LastModel` is the model of the session's last reply. Without it, the agent's own words are shown.
+- **Claude.** `claude-opus-5-6` is "Opus 5.6". A date at the end, `[1m]` and what a gateway adds in front or behind are
+  left out: `us.anthropic.claude-opus-5-6-v1:0` is "Opus 5.6" as well, and `claude-sonnet-5-6@20261001` "Sonnet 5.6".
+  An id in another form keeps its own word: nothing is guessed.
+- **The entry `default`** reads "Default (Opus 5.6)": from the last reply while it is the chosen entry, else from the
+  entry's description, which names the model it stands for; "Default" when neither says it.
+- The newest word counts: a list with another choice after the last reply, or a reply in another model than the choice.
+  The list in the answer to the start of a session counts like one that comes later.
+
 ## 4. TUI integration (plain `claude` in a laptop terminal)
 
 ### 4.1 Hooks
@@ -730,6 +827,11 @@ D-131).
   - returning, when no other device ran the session since this terminal had it (after a sleep; the wrapper's `stop`
     carries `holderName: ""`, D-123): `Lunafold: continuing this session here.`
   - stale, in that case: `Lunafold: this terminal no longer runs this session. Exit, then run "lunafold claude --resume <id>".`
+  - another agent has the conversation (`lease_held` and `lease.revoke` name it in `agent`, handoff.md §13; instead of every
+    other text, in the hooks' guard, at `--resume` and in the banner): `Lunafold: you picked <agent> for this session. To
+    write with Claude again, pick it in the app.` It says no more, since the change can still fail. When that is Claude again: `Lunafold: this session goes on in another one. Exit,
+    then run "lunafold claude --resume <that id>" to continue here.` The device remembers it while it runs, so it also stands
+    without a network.
   - cloud mode (`mode_forbids`, only from a router older than D-451): `Lunafold is in cloud mode, so sessions run on the
     cloud machine. Use the web page, or run "lunafold mode laptop".`
   - on the cloud machine (the hooks' guard when `lease_held` names `holderKind: "machine"`, which includes a session whose
@@ -821,7 +923,10 @@ installed at the pin; Node ≥ 22.19; Keychain items present; daemon and router 
 check); `server_key`: a machine with another seal key than the one that this computer read over SSH, or one that the
 router called removed and lists again (warning), and each machine that gets values only because a yes names its key
 (values.md §3.3); `gpu`: the line of each server's graphics card (machine.md §7.11), a warning with the states
-`restart` and `unavailable`; on Windows, that the daemon gets the notices of sleep (`power`, D-429).
+`restart` and `unavailable`; on Windows, that the daemon gets the notices of sleep (`power`, D-429). For each added agent
+`agent.<kind>` says where it stands (§3.12): fine when it is ready or being set up, else a warning, with the command
+when it needs a sign-in. `agent_file` is a file in `~/.lunafold/agents` that Lunafold cannot take, with the reason
+(warning, agent-profiles.md §8).
 
 ### 4.7 Old conversations stay on a computer (D-809)
 
@@ -969,7 +1074,8 @@ ACP client against it; A2's binary may reuse it and adds the transcripts.
   `signed-out`. Each has its own modes, ids and updates, keeps its chats in `<home>/.fake-agent/`, and has no hooks and
   no continuation. `gemini` writes its context and its tools' answers into its chat as messages of the user. `plain` asks
   for a permission before it announces the call, and then says only how the call ended. They run the `fake:` commands of
-  a prompt's last text block, so a handover in front is read and not run, and know `fake:notice <title>` and `fake:retry
+  a prompt's last text block, so a handover in front is read and not run. `fake:work` writes to the same file as
+  Claude's, so a test sees when two agents work at once. They also know `fake:notice <title>` and `fake:retry
   <error>` (a request failed, and it tries again; without an error: the next try began). They answer `--version` and
   `debug agents --standalone`. `FAKE_ACP_VERSION`, `FAKE_ACP_MODEL`, `FAKE_ACP_IGNORES_SETTINGS=1` and
   `FAKE_ACP_READS_PROJECT=1` change what they say.

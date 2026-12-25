@@ -138,6 +138,10 @@ class Fixture {
         const res = await p.web("POST", `/v1/machines/${str(args, "deviceId")}/restart`, {}, [409]);
         return { status: res.status, body: res.body };
       }
+      case "addAgent":
+        return { agents: await p.addAgent(str(args, "kind")) };
+      case "removeAgent":
+        return { agents: await p.removeAgent(str(args, "kind")) };
       case "createSession":
         return p.createSession(this.boot.space.spaceId, str(args, "prompt"), args.cwd === undefined ? "" : str(args, "cwd"), undefined,
           args.deviceId === undefined ? undefined : str(args, "deviceId"));

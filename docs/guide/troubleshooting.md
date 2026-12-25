@@ -16,7 +16,7 @@ The web app says why, with the names of your machine and your folder. Fix the ca
 | "MacBook Air is asleep. This session waits." | Wake it: the session goes on by itself. Or tap **Continue on** your server |
 | "gpu-box is offline." | Check your server, as below |
 | "gpu-box is off. This session waits." | Tap **Start** on the server's page, or write a message and tap **Start and send** |
-| "Claude is not signed in on gpu-box." or "Claude's sign-in on gpu-box was refused." | For a server, run `lunafold agent login claude --on user@host` on your computer. On a computer, run `claude` there |
+| "Claude is not signed in on gpu-box." or "Claude's sign-in on gpu-box was refused." | For a server, run `lunafold agent login claude --on user@host` on your computer. On a computer, run `claude` there. Other agents: **Sign in** under **Agents** |
 | "Anthropic refused the API key on gpu-box." | Run `lunafold agent auth set --ssh user@host --now` on your computer, and paste a new key |
 | "Today's limit on servers is used up." | Wait until midnight UTC, or raise **API spend** on **Machines**, under **Daily limits** |
 | "The folder is too big for gpu-box's disk." | Free up disk space on the server: your folder may use at most 40% of what's free |

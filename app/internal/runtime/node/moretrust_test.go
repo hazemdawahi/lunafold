@@ -113,6 +113,15 @@ func TestTheNodeChecksAYesToValues(t *testing.T) {
 	}
 }
 
+// The engine reads an agent's modes and its name from its own adapter, which the one with the machine's items hides.
+func TestTheAgentsOwnAdapterIsThere(t *testing.T) {
+	fake := fakes.NewAdapter()
+	a := withMoreTrust(fake, func(context.Context, string, string) []contract.TrustItem { return nil })
+	if w, ok := a.(interface{ Unwrap() contract.AgentAdapter }); !ok || w.Unwrap() != contract.AgentAdapter(fake) {
+		t.Error("the agent's own adapter is out of reach")
+	}
+}
+
 // An error of the agent's adapter stays one, and nobody is asked for more then.
 func TestAFolderThatCannotBeListed(t *testing.T) {
 	fail := errors.New("not a folder")

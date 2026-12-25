@@ -82,7 +82,7 @@ describe.skipIf(gate.binaries === null)("a new computer under faults", () => {
     mkdirSync(dir);
     roomFor(s, dir);
     const npm = registry.npm(join(dir, "node"));
-    const next = s.newComputer("MacBook-Air.local", { dir, path: [npm.binDir], routerUrl: line.httpsUrl() });
+    const next = s.newComputer("MacBook-Air.local", { dir, npm, routerUrl: line.httpsUrl() });
     const { back } = await hub.join(next, npm, want);
     const complete = (): boolean => {
       const now = here(next, npm, want);

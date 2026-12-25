@@ -1,6 +1,7 @@
 import { List, Pencil, Shield, ShieldCheck, Zap, type LucideIcon } from "lucide-react";
 import { AGENT_MODES, BYPASS, modeLabel, type AgentMode } from "../../state/agentMode.ts";
-import { PickRow } from "../shared/Pick.tsx";
+import { RemoteText } from "../../render/remoteText.tsx";
+import { PickRow } from "../shared/PickRow.tsx";
 
 // How the permission modes look, wherever one is shown or picked: a mark for each, and gold for Bypass permissions, in
 // which nothing asks. The prompt box, New session and Settings have them from here.
@@ -24,7 +25,7 @@ export function ModeWords({ mode, said, children = modeLabel(mode) }: { mode: st
     <span className="mode-words">
       <ModeMark mode={mode} />
       {said ? <span className="sr-only">{said}</span> : null}
-      <span>{children}</span>
+      <span>{children ? <RemoteText text={children} /> : null}</span>
     </span>
   );
 }
@@ -36,9 +37,9 @@ export function ModeRows({ modes = AGENT_MODES, current, startsIn, onPick }: { m
       key={m.id}
       slot="mode-option"
       mark={<ModeMark mode={m.id} className={m.id === BYPASS ? "size-[22px] shrink-0 text-(--gold-line)" : "size-[22px] shrink-0 opacity-75"} />}
-      title={m.label}
+      title={<RemoteText text={m.label} />}
       note={m.id === startsIn ? "Default" : undefined}
-      line={m.hint}
+      line={m.hint ? <RemoteText text={m.hint} /> : null}
       current={m.id === current}
       onPick={() => onPick(m.id)}
     />

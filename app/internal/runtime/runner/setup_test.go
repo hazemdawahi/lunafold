@@ -87,13 +87,14 @@ func TestDataLayoutIsResetAtStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	for rel, want := range map[string]os.FileMode{".": 0o755, "state": 0o700, "state/values": 0o700, "cache": 0o700, "cache/npm": 0o700, "claude": 0o755,
-		"acp": 0o755, "logs": 0o700, "logs/agents": 0o700, "npm-global": 0o755} {
+		"acp": 0o755, "logs": 0o700, "logs/agents": 0o700, "npm-global": 0o755,
+		"agents": 0o755, "agent-records": 0o711, "keys": 0o700, "handovers": 0o711} {
 		if st, err := os.Lstat(filepath.Join(data, rel)); err != nil || !st.IsDir() || st.Mode().Perm() != want {
 			t.Errorf("%s: %v %v", rel, st, err)
 		}
 	}
 	want := []chownCall{{data, 0, 0}}
-	for _, rel := range []string{"state", "state/values", "cache", "cache/npm", "claude", "acp", "logs", "logs/agents"} {
+	for _, rel := range []string{"state", "state/values", "cache", "cache/npm", "claude", "agents", "agent-records", "keys", "handovers", "acp", "logs", "logs/agents"} {
 		want = append(want, chownCall{filepath.Join(data, rel), 0, 0})
 	}
 	want = append(want, chownCall{filepath.Join(data, "npm-global"), LunaUID, LunaGID})

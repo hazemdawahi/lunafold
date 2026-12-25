@@ -75,6 +75,7 @@ export const darwin: Platform = {
   keyStays: () => [
     "This Mac's key stays in the Keychain. To delete it:",
     `  security delete-generic-password -s ${KEYCHAIN.service} -a ${KEYCHAIN.deviceTokenAccount}`,
+    `Any key that you gave an agent is there too: in Keychain Access, delete the other entries named ${KEYCHAIN.service}.`,
   ],
 
   async watches() {

@@ -85,6 +85,7 @@
         "idempotency_expired", "upload_budget_exceeded", "start_key_unavailable", "start_key_refused", "folder_moved",
         "resume_failed", "sync_timeout", "agent_start_failed", "agent_crashed", "install_failed", "create_failed",
         "agent_auth_missing", "agent_auth_failed", "mode_not_allowed", "trust_required",
+        "agent_not_available", "agent_not_signed_in", "agent_install_failed",
         "invalid_message", "not_lease_holder", "replay_too_large", "unknown_request"
       ]
     },

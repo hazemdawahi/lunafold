@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=0d62d5b91e" defer></script>
+  <script src="/docs/docs.js?v=4fa28e054b" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -76,6 +76,7 @@
       <li><a href="/docs/jobs">Jobs keep running</a></li>
       <li><a href="/docs/machines">Add your machines</a></li>
       <li><a href="/docs/agents">Agents</a></li>
+      <li><a href="/docs/use-another-agent">Use another agent</a></li>
       <li><a href="/docs/what-syncs">What syncs</a></li>
       <li><a href="/docs/environments">A new machine gets ready</a></li>
       <li><a href="/docs/file-apps">Open files in a file app</a></li>
@@ -134,10 +135,10 @@
 <tr><td><code>lunafold stop &lt;name&gt;</code>, <code>lunafold start &lt;name&gt;</code></td><td>Saves everything and powers a server off, or starts it again. A computer may ask you once if that&#39;s your server</td></tr>
 <tr><td><code>lunafold ssh &lt;name&gt;</code></td><td>Opens a terminal on a machine, in your project&#39;s folder</td></tr>
 <tr><td><code>lunafold ports</code></td><td>Lists a server&#39;s listening ports. <code>lunafold ports open 3000</code> opens one at <code>localhost:3000</code></td></tr>
-<tr><td><code class="docs-wrap">lunafold agent login claude <span>--on</span> user@host</code></td><td>Signs Claude in on your server with your Claude plan, for the first time or again. You finish it on Claude&#39;s page</td></tr>
+<tr><td><code>lunafold agent list</code></td><td>Your agents on this computer, and what each one still needs</td></tr>
+<tr><td><code class="docs-wrap">lunafold agent login claude <span>--on</span> user@host</code></td><td>Signs an agent in on your server, here Claude with your plan, for the first time or again. You finish it on its maker&#39;s page</td></tr>
 <tr><td><code class="docs-wrap">lunafold agent auth set <span>--ssh</span> user@host <span>--now</span></code></td><td>Asks for an Anthropic API key for your server, and restarts its container. Without <code>--now</code>, the key counts from the next update</td></tr>
-<tr><td><code>lunafold devices</code></td><td>Your machines, with their ids and whether each is online</td></tr>
-<tr><td><code class="docs-wrap">lunafold devices revoke &lt;deviceId&gt;</code></td><td>Ends a machine&#39;s access. It prints a link: approve it there</td></tr>
+<tr><td><code>lunafold devices</code>, <code class="docs-wrap">lunafold devices revoke &lt;deviceId&gt;</code></td><td>Your machines, with their ids and whether each is online. <code>revoke</code> ends a machine&#39;s access: approve it at the link it prints</td></tr>
 </tbody>
 </table>
 </div>

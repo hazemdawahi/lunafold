@@ -1,10 +1,13 @@
+import { useEffect } from "react";
 import { Moon, Plus, Power, Unplug, type LucideIcon } from "lucide-react";
 import type { AgentKind, SessionDetail, SessionSummary } from "../../contract.ts";
-import { agentName } from "../../state/agents.ts";
+import { askAgent } from "../../state/sessionActions.ts";
+import { agentName, AGENTS_HREF } from "../../state/agents.ts";
 import type { Machine, MachineStateName } from "../../state/machines.ts";
-import { modelGroups, models, setAgent, setModel, type ModelGroup } from "../../state/models.ts";
+import { modelGroups, models, setModel, type ModelGroup } from "../../state/models.ts";
 import { chosenMachine, moveTo, offersFor, startsFor, type MoveOffer } from "../../state/moves.ts";
-import { optimistic, patchSession } from "../../state/optimistic.ts";
+import { optimistic } from "../../state/optimistic.ts";
+import { standingNote } from "../../state/agentStates.ts";
 import { usePlacedWarnings } from "../../state/warnings.ts";
 import { warningLine, warningWords } from "../../state/warningWords.ts";
 import { machineChip } from "../../state/words.ts";
@@ -13,7 +16,7 @@ import { useNow } from "../hooks.ts";
 import { CONNECT_HREF, connectWords, useConnects } from "../machines/connects.ts";
 import { Sentence } from "./Lines.tsx";
 import { machineIcon } from "./machineIcon.ts";
-import { PickRow } from "./Pick.tsx";
+import { PickRow } from "./PickRow.tsx";
 import { PickGroup, PickMore } from "./PickParts.tsx";
 import { useUnlock } from "./useUnlock.ts";
 import { cn } from "@/lib/utils";
@@ -72,13 +75,26 @@ export function MachineOptions({ options }: { options: readonly MachineOption[] 
   );
 }
 
-/** The agents that work here, one tap each. */
-export function AgentOptions({ agents, current, onPick }: { agents: readonly AgentKind[]; current: AgentKind; onPick: (agent: AgentKind) => void }) {
+/** The way to every other agent, under those that the owner has. */
+function AddAgent() {
+  // What the next tap shows, here or on another agent, is one download.
+  useEffect(() => void import("../shell/parts/agents.ts").catch(() => undefined), []);
+  return (
+    <PickMore icon={Plus} href={AGENTS_HREF} slot="add-agent">
+      Add an agent
+    </PickMore>
+  );
+}
+
+/** The agents, one tap each. One that is not ready on the machine (`on`) says what it needs there. `adds`: others can be added. */
+export function AgentOptions({ agents, current, on, adds, onPick }: { agents: readonly AgentKind[]; current: AgentKind; on: Machine | null; adds: boolean; onPick: (agent: AgentKind) => void }) {
   return (
     <>
-      {agents.map((a) => (
-        <PickRow key={a} slot="agent-option" title={<RemoteText text={agentName(a)} />} current={a === current} onPick={() => onPick(a)} />
-      ))}
+      {agents.map((a) => {
+        const note = on && standingNote(a, on);
+        return <PickRow key={a} slot="agent-option" title={<RemoteText text={agentName(a)} />} line={note ? <Sentence text={note} /> : null} current={a === current} onPick={() => onPick(a)} />;
+      })}
+      {adds ? <AddAgent /> : null}
     </>
   );
 }
@@ -96,11 +112,15 @@ export const noteBeside = (groups: readonly ModelGroup[]): boolean => groups.eve
  * The models by agent, one tap each: a model picks its agent too. An agent that has not said which models it has is one
  * line, which goes on with it. With one agent its name over the list would say nothing new.
  */
-export function ModelOptions({ groups, current, onPick }: { groups: readonly ModelGroup[]; current: AgentKind; onPick: (agent: AgentKind, model: { id: string; name: string } | null) => void }) {
+export function ModelOptions({ groups, current, on = null, onPick }: { groups: readonly ModelGroup[]; current: AgentKind; on?: Machine | null; onPick: (agent: AgentKind, model: { id: string; name: string } | null) => void }) {
   const beside = noteBeside(groups);
+  const needs = (agent: AgentKind) => {
+    const note = on && standingNote(agent, on);
+    return note ? <Sentence text={note} /> : null;
+  };
   const rows = (g: ModelGroup) =>
     g.models.length === 0 ? (
-      <PickRow slot="agent-option" title={g.agent === current ? "In use now" : `Go on with ${escapeRemote(g.name)}`} current={g.agent === current} onPick={() => onPick(g.agent, null)} />
+      <PickRow slot="agent-option" title={g.agent === current ? "In use now" : `Go on with ${escapeRemote(g.name)}`} line={needs(g.agent)} current={g.agent === current} onPick={() => onPick(g.agent, null)} />
     ) : (
       g.models.map((m) => {
         const note = m.note ? <RemoteText text={m.note} /> : null;
@@ -160,40 +180,43 @@ export function MachineList({ s, machines }: { s: SessionSummary; machines: read
   );
 }
 
-/** Goes on with another agent in the same session: at once on the page, and back when the hub refuses. */
-function goOnWith(s: SessionSummary, agent: AgentKind): void {
-  if (agent === s.agent || !setAgent) return;
-  const change = setAgent;
-  void optimistic(
-    () => patchSession(s.sessionId, { agent }),
-    () => change(s, agent),
-    "The agent did not change.",
-  );
+interface AgentsShown {
+  s: SessionSummary;
+  machines: readonly Machine[];
+  /** The agents to go on with (state/agents.ts `agentChoice`). */
+  agents: readonly AgentKind[];
 }
 
-export function AgentList({ s, agents }: { s: SessionSummary; agents: readonly AgentKind[] }) {
-  return <AgentOptions agents={agents} current={s.agent} onPick={(a) => goOnWith(s, a)} />;
+/** A tap on another agent changes nothing yet: the session's page asks how it goes on (state/sessionActions.ts). */
+const goOnWith = (s: SessionSummary, agent: AgentKind): void => (agent === s.agent ? undefined : askAgent(s.sessionId, agent));
+
+export function AgentList({ s, machines, agents }: AgentsShown) {
+  return <AgentOptions agents={agents} current={s.agent} on={chosenMachine(s, machines)} adds onPick={(a) => goOnWith(s, a)} />;
 }
 
-export function ModelList({ s, detail, agents = [] }: { s: SessionSummary; detail: SessionDetail; agents?: readonly AgentKind[] }) {
+export function ModelList({ s, detail, machines = [], agents = [] }: Pick<AgentsShown, "s"> & Partial<AgentsShown> & { detail: SessionDetail }) {
   return (
-    <ModelOptions
-      groups={modelGroups(detail, agents)}
-      current={s.agent}
-      onPick={(agent, model) => {
-        if (!model) return goOnWith(s, agent);
-        if (!setModel || modelGroups(detail).some((g) => g.models.some((m) => m.current && m.id === model.id))) return;
-        const change = setModel;
-        const before = models.get().seen;
-        void optimistic(
-          () => {
-            models.set({ seen: { ...before, [s.sessionId]: model.name } });
-            return () => models.set({ seen: before });
-          },
-          () => change(s, model.id),
-          "The model did not change.",
-        );
-      }}
-    />
+    <>
+      <ModelOptions
+        groups={modelGroups(detail, agents)}
+        current={s.agent}
+        on={chosenMachine(s, machines)}
+        onPick={(agent, model) => {
+          if (!model) return goOnWith(s, agent);
+          if (!setModel || modelGroups(detail).some((g) => g.models.some((m) => m.current && m.id === model.id))) return;
+          const change = setModel;
+          const before = models.get().seen;
+          void optimistic(
+            () => {
+              models.set({ seen: { ...before, [s.sessionId]: model.name } });
+              return () => models.set({ seen: before });
+            },
+            () => change(s, model.id),
+            "The model did not change.",
+          );
+        }}
+      />
+      {agents.length > 0 ? <AddAgent /> : null}
+    </>
   );
 }

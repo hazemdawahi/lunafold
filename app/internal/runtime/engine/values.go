@@ -18,9 +18,9 @@ type Values struct {
 	Send func(ctx context.Context)
 }
 
-// prepare is step A4 (handoff.md §2.2): the agent's software, then the values of the session's project.
-func (e *Engine) prepare(ctx context.Context, spaceID, cwd string) error {
-	if e.d.Prepare != nil {
+// prepare is step A4 (handoff.md §2.2) for a session of ag: the agent's software, then the values of the session's project.
+func (e *Engine) prepare(ctx context.Context, ag Agent, spaceID, cwd string) error {
+	if e.d.Prepare != nil && ag.Kind() == e.first().Kind() {
 		if err := e.d.Prepare(ctx); err != nil {
 			return err
 		}

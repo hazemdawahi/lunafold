@@ -71,6 +71,22 @@ export interface SessionSummary {
   canSetAgentMode?: boolean;
   /** stream.md §7.1 (D-143): the picked mode no agent runs in yet. */
   wantedAgentModeId?: string;
+  agent: string;
+  /** stream.md §7.1 (D-739): the sessions of the agents before and after this one in the same conversation. */
+  continues?: string;
+  continuedBy?: string;
+  /** Another agent is asked to go on (handoff.md §13). */
+  agentChange?: { agent: string; state: "waiting" | "starting" | "failed"; error?: { code: string; message: string } };
+}
+
+/** What a device says about one of its agents (agents.md §3.12). */
+export interface AgentStatus {
+  agent: string;
+  ok: boolean;
+  state?: "installing" | "ready" | "sign_in" | "failed" | "unsupported";
+  problem?: string;
+  phoneModes?: string[];
+  signIn?: { id: string; name: string; where: "here" | "terminal" }[];
 }
 
 export interface SessionRequest {
@@ -334,14 +350,42 @@ export class Phone {
     await this.web("POST", `/v1/machines/${deviceId}/start-key`, {}, [202]);
   }
 
+  /** POST and DELETE /v1/agents (files-api.md §12.1), with the passkey: the agents that the owner added, after it. */
+  async addAgent(kind: string): Promise<string[]> {
+    await this.stepUp();
+    return (await this.web<{ agents: string[] }>("POST", "/v1/agents", { kind })).body.agents;
+  }
+
+  async removeAgent(kind: string): Promise<string[]> {
+    await this.stepUp();
+    return (await this.web<{ agents: string[] }>("DELETE", `/v1/agents/${kind}`)).body.agents;
+  }
+
+  /** What a device says about an agent, as the hub shows it; undefined while it says nothing. */
+  async agentOn(deviceId: string, kind: string): Promise<AgentStatus | undefined> {
+    const device = (await this.devices()).find((d) => d.deviceId === deviceId) as (Device & { agents: AgentStatus[] }) | undefined;
+    return device?.agents.find((a) => a.agent === kind);
+  }
+
+  /** Another agent goes on with the conversation (POST /v1/sessions/{id}/agent, files-api.md §10.10). */
+  async changeAgent(sessionId: string, agent: string, o: { when?: "turn_end" | "now"; prompt?: string; key?: string } = {}, accept?: number[]): Promise<JsonResponse<{ session?: SessionSummary; changed?: boolean; error?: { code: string; details?: Record<string, unknown> } }>> {
+    const prompt = o.prompt === undefined ? undefined : [{ type: "text", text: o.prompt }];
+    return this.web("POST", `/v1/sessions/${encodeURIComponent(sessionId)}/agent`, { idempotencyKey: o.key ?? idempotencyKey(), agent, when: o.when ?? "turn_end", prompt }, accept);
+  }
+
+  /** The owner takes the change back before the new agent has answered: the session is as before. */
+  async cancelAgentChange(sessionId: string): Promise<SessionSummary> {
+    return (await this.web<{ session: SessionSummary }>("POST", `/v1/sessions/${encodeURIComponent(sessionId)}/agent/cancel`, {}, [202])).body.session;
+  }
+
   /**
    * POST /v1/sessions (files-api.md §10.3) with a text prompt, in the mode that asks when none is named; `deviceId` picks
    * the device it starts on (D-452).
    */
-  async createSession(spaceId: string, prompt: string | null, cwd = "", agentModeId?: string, deviceId?: string): Promise<SessionRequest> {
+  async createSession(spaceId: string, prompt: string | null, cwd = "", agentModeId?: string, deviceId?: string, agent = "claude"): Promise<SessionRequest> {
     const res = await this.web<SessionRequest>("POST", "/v1/sessions", {
       idempotencyKey: idempotencyKey(),
-      agent: "claude",
+      agent,
       spaceId,
       cwd,
       prompt: prompt === null ? null : [{ type: "text", text: prompt }],

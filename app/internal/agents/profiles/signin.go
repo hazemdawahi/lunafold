@@ -9,6 +9,7 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -17,10 +18,10 @@ import (
 )
 
 // SignedIn asks an agent whether it is signed in on this device (agent-profiles.md §2.1). argv is its program and env what
-// the agent itself would get, with HOME: root's runner asks as the owner of that folder. The exit status or the JSON of its
-// status command answers, never its text, which can show a part of a key: no error here repeats it. An agent without that
-// command is signed in when env holds a key for one of its ways. One the person added and one of the list cannot be asked:
-// they count as signed in until they refuse a start.
+// the agent itself would get, with HOME: root's runner asks as the owner of that folder. The exit status of its status
+// command answers, or the models that it lists, never another text, which can show a part of a key: no error here repeats
+// it. An agent without that command is signed in when env holds a key for one of its ways. One the person added and one of
+// the list cannot be asked: they count as signed in until they refuse a start.
 func SignedIn(ctx context.Context, p contract.AgentProfile, argv, env []string) (contract.AgentAuthStatus, error) {
 	st := contract.AgentAuthStatus{Agent: p.Kind, Kind: contract.AuthNone, Warnings: []contract.WarningCode{}, CheckedAt: time.Now().UnixMilli()}
 	env, key := usableKeys(p, env)
@@ -71,6 +72,9 @@ func Authenticate(ctx context.Context, o HelloOptions, methodID string) error {
 	return err
 }
 
+// modelLine is one that an agent can use, on a line of its own: <provider>/<model>.
+var modelLine = regexp.MustCompile(`(?m)^([\w.@-]+)/\S+\r?$`)
+
 func askStatus(ctx context.Context, how string, refused, argv, env []string) (bool, error) {
 	switch how {
 	case "exit_0":
@@ -80,20 +84,13 @@ func askStatus(ctx context.Context, how string, refused, argv, env []string) (bo
 			return false, nil
 		}
 		return err == nil, err
-	case "json_not_empty":
+	case "lists_model":
 		var out bytes.Buffer
 		if err := run(ctx, argv, env, &out); err != nil {
 			return false, err
 		}
-		type entry struct {
-			ID string `json:"id"`
-		}
-		var entries []entry
-		if json.Unmarshal(out.Bytes(), &entries) != nil {
-			return false, errors.New("its answer is not the list that was expected")
-		}
-		// A sign-in with nothing but a provider that Lunafold never uses is none.
-		return slices.ContainsFunc(entries, func(e entry) bool { return !slices.Contains(refused, e.ID) }), nil
+		// A model of a provider that Lunafold never uses is none.
+		return slices.ContainsFunc(modelLine.FindAllStringSubmatch(out.String(), -1), func(m []string) bool { return !slices.Contains(refused, m[1]) }), nil
 	}
 	return false, errors.New("this version cannot read its answer")
 }

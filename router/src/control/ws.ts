@@ -12,6 +12,7 @@ import { takeKeyResult, takeOffState, takeResult } from "./power/checks.ts";
 import { isOwnServer, sendPlans } from "./power/host.ts";
 import { mintEnrollmentCode } from "./routes-auth.ts";
 import { sameAgents, sameReport, takeAgents, takeReport, type Report } from "./reports.ts";
+import { filesCome } from "./sessions/conversation.ts";
 import {
   badMessage,
   onAck,
@@ -197,7 +198,7 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
       return;
     }
     case "error": {
-      const sent = typeof m["replyTo"] === "string" ? app.run(() => app.hub.acked(d.deviceId, m["replyTo"] as string)) : null;
+      const sent = typeof m["replyTo"] === "string" ? app.run(() => app.hub.acked(d.deviceId, m["replyTo"] as string, m)) : null;
       if (sent !== null) app.run(() => onRefused(ss, c, sent, m, at));
       return;
     }
@@ -278,7 +279,7 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
     case "session.events":
       return ack(app, ws, needId(id), app.run(() => onEvents(ss, c, m, at)));
     case "session.ephemeral":
-      onEphemeral(ss, c, m, at);
+      app.run(() => onEphemeral(ss, c, m, at));
       return;
     case "session.create_failed":
       app.run(() => onCreateFailed(ss, c, m, at));
@@ -471,6 +472,7 @@ function deviceStatus(app: App, d: StoredDevice, status: unknown, at: number): v
     sendPlans(app, d.kind === "machine" ? undefined : d.deviceId);
     if (d.kind === "laptop") app.orders.computerAwake(d.deviceId);
   }
+  filesCome(app.sessions, d, status["sync"], at);
   app.sessions.evaluateAll(at);
   app.lookAround(at);
   if (!same || !sameAgents(agents, d.agents)) app.statusChanged();

@@ -1,0 +1,20 @@
+{
+  "agent": "goose",
+  "kind": "other",
+  "method": null,
+  "ok": true,
+  "cliVersion": "1.64.0",
+  "adapterVersion": null,
+  "credentialSetAt": null,
+  "loginExpiresAt": null,
+  "warnings": [],
+  "checkedAt": 1797431405000,
+  "state": "ready",
+  "modes": [
+    { "id": "auto", "name": "auto" },
+    { "id": "approve", "name": "approve" },
+    { "id": "smart_approve", "name": "smart_approve" }
+  ],
+  "phoneModes": ["approve", "smart_approve"],
+  "signIn": [{ "id": "configure", "name": "Choose a model and enter its key", "where": "terminal" }]
+}

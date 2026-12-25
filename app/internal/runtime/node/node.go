@@ -33,11 +33,15 @@ type Components struct {
 	Storage   func(StorageOptions) (contract.Storage, error)
 	Syncer    contract.NewSyncer
 	AgentSync contract.NewAgentStateSync
-	Adapter   contract.NewAgentAdapter
-	// AgentAdapter builds the adapter with this device's agent paths; it wins over Adapter. The
+	// Adapter builds the adapter of the agent that is always here, and whose sessions the terminals of a laptop have.
+	Adapter contract.NewAgentAdapter
+	// AgentAdapter builds the same adapter with this device's agent paths; it wins over Adapter. The
 	// machine needs it: its agents run with the agent user's HOME, not the runner's.
 	AgentAdapter func(AdapterOptions) (contract.AgentAdapter, error)
-	Tokenizer    func(profile contract.PathProfile, secrets ...string) (contract.Tokenizer, error)
+	// Agents builds the adapters of the other agents that this device has at its start; nil: none. Later ones come and go
+	// with Node.AddAgent and Node.RemoveAgent.
+	Agents    func(AdapterOptions) ([]contract.AgentAdapter, error)
+	Tokenizer func(profile contract.PathProfile, secrets ...string) (contract.Tokenizer, error)
 	// Hooks builds the TUI hook handler (laptop only); nil leaves hooks unanswered (fail-open).
 	Hooks func(HookDeps) (HookHandler, error)
 	// RedactText replaces value-detector matches with [redacted:<detector>] (A2's
@@ -46,6 +50,9 @@ type Components struct {
 	// ReplaceKeys also takes what stands beside a secret's name out of the title of a session (A2's
 	// agentstate.ReplaceKeysText, state.md §13.3); nil: a title is like any other text.
 	ReplaceKeys func(string) (string, int)
+	// Handovers reads the conversations of other agents for a session that goes on with one (handoff.md §13), with this
+	// device's paths of the moment; the node adds the folder and its owner. nil: such a session does not start here.
+	Handovers func(profile func() contract.PathProfile) engine.Handovers
 	// LastSyncAt is each space's lastSyncAt (ms) from A1's Report, an extra beyond the Syncer seam
 	// (decisions-device.md A1 #2); nil leaves DaemonStatus lastSyncAt null.
 	LastSyncAt func(contract.Syncer) map[string]int64
@@ -253,6 +260,12 @@ type Node struct {
 	// syncMu orders StartSync, RestartSync and stopSync; syncRoots are the space roots A1 last started with.
 	syncMu    sync.Mutex
 	syncRoots map[string]string
+	// more are the agents beside Adapter; syncCtx is that of the agents' state syncs, nil while they do not run. Both are
+	// guarded by syncMu.
+	more    []*moreAgent
+	syncCtx context.Context
+
+	keeper atomic.Pointer[AgentKeeper]
 }
 
 // New builds the stack in dependency order; nothing runs until Run.
@@ -297,9 +310,10 @@ func New(cfg Config) (*Node, error) {
 		n.Meter = hoststop.NewMeter(s)
 		n.Storage = n.Meter
 	}
+	paths := AdapterOptions{Role: cfg.Role, Executable: cfg.Executable, ConfigDir: cfg.ConfigDir, Home: cfg.Profile.Home,
+		TmpRoot: cfg.Profile.TmpRoot, DataDir: cfg.DataDir, AgentHome: cfg.AgentHome}
 	if mk := cfg.Components.AgentAdapter; mk != nil {
-		n.Adapter, err = mk(AdapterOptions{Role: cfg.Role, Executable: cfg.Executable, ConfigDir: cfg.ConfigDir, Home: cfg.Profile.Home,
-			TmpRoot: cfg.Profile.TmpRoot, DataDir: cfg.DataDir, AgentHome: cfg.AgentHome})
+		n.Adapter, err = mk(paths)
 	} else {
 		n.Adapter, err = cfg.Components.Adapter(cfg.Role, cfg.Executable, cfg.ConfigDir)
 	}
@@ -319,9 +333,7 @@ func New(cfg Config) (*Node, error) {
 		Rules: rules, Logger: componentLog(cfg.Logger, "sync")}); err != nil {
 		return nil, wrap("syncer", err)
 	}
-	if n.Agent, err = cfg.Components.AgentSync(contract.AgentDeps{Storage: n.Storage, Router: n.WS, Clock: cfg.Clock, Leases: n.Leases,
-		Events: n.Events, Tokenizer: n.Tokenizer, Adapter: n.Adapter, Role: cfg.Role, StateDir: cfg.StateDir, Overrides: cfg.Overrides,
-		Owner: cfg.Owner, KeepOut: cfg.KeepOut, Logger: componentLog(cfg.Logger, "agentstate")}); err != nil {
+	if n.Agent, err = cfg.Components.AgentSync(n.agentDeps(n.Adapter, cfg.StateDir)); err != nil {
 		return nil, wrap("agent state sync", err)
 	}
 	n.Engine = engine.New(engine.Deps{Role: cfg.Role, Version: cfg.Version, DeviceID: n.DeviceID, Router: n.WS, Leases: n.Leases,
@@ -329,9 +341,11 @@ func New(cfg Config) (*Node, error) {
 		StateDir: cfg.StateDir, Spaces: cfg.Spaces, SpawnOptions: n.spawnOptions, Prepare: cfg.Prepare, Values: cfg.Values, Ready: cfg.Ready, SpaceCheck: cfg.SpaceCheck,
 		RemoteModes: cfg.RemoteModes, Covers: n.covers, YesUnknown: n.yesUnknown,
 		Settings: n.Settings, SetOnline: n.WS.SetOnline, Storage: n.Storage, HolderOf: n.holderOf,
-		Sessions: n.API.ListSessions, Session: n.API.Session, OwnerIdle: cfg.OwnerIdle, Warnings: cfg.Warnings, AgentWarnings: cfg.AgentWarnings, Timing: cfg.Timing,
-		Hints: cfg.Hints, Power: cfg.Power, Powers: cfg.Powers, Restore: cfg.Restore, GPU: cfg.GPU, Hardware: n.hardware.Load, DiskFree: func() *int64 { return hardware.FreeDisk(n.diskFolder()) }})
+		Sessions: n.API.ListSessions, Session: n.API.Session, OwnerIdle: cfg.OwnerIdle, Warnings: cfg.Warnings, AgentWarnings: cfg.AgentWarnings, AgentStates: n.agentStates, Timing: cfg.Timing,
+		RedactText: n.redactText, Handovers: n.handovers(), Hints: cfg.Hints, Power: cfg.Power, Powers: cfg.Powers, Restore: cfg.Restore, GPU: cfg.GPU, Hardware: n.hardware.Load, DiskFree: func() *int64 { return hardware.FreeDisk(n.diskFolder()) }})
 	n.WS.Handle(contract.TypeSettingsChanged, n.onSettingsChanged)
+	n.WS.Handle(contract.TypeAgentSignIn, n.onAgentSignIn)
+	n.WS.Handle(contract.TypeAgentSignInCancel, n.onAgentSignInCancel)
 	if changed := cfg.OnValuesChanged; changed != nil {
 		n.WS.Handle(contract.TypeValuesChanged, func(context.Context, contract.Message) (any, error) {
 			changed()
@@ -352,6 +366,17 @@ func New(cfg Config) (*Node, error) {
 			Wrapped: n.Engine.Wrappers().IsChild, Returning: n.Engine.Wrappers().Returning, Waiting: n.Engine.Wrappers().Waiting,
 			Closed: n.Engine.TerminalExited, OnAuthFailed: n.onTUIAuthFailed, OnReply: n.Engine.AuthWorked, Clock: cfg.Clock}); err != nil {
 			return nil, wrap("hook handler", err)
+		}
+	}
+	if mk := cfg.Components.Agents; mk != nil {
+		more, err := mk(paths)
+		if err != nil {
+			return nil, wrap("agent adapters", err)
+		}
+		for _, ad := range more {
+			if err := n.AddAgent(ad); err != nil {
+				return nil, wrap("agent "+ad.Kind(), err)
+			}
 		}
 	}
 	return n, nil
@@ -438,12 +463,16 @@ func (n *Node) laptopSpaces() []contract.LocalSpace {
 	return n.cfg.Spaces()
 }
 
-// spawnOptions are the engine's agent spawn options (agents.md §2.2).
-func (n *Node) spawnOptions(sessionID, cwd string, trusted bool) (contract.SpawnOptions, error) {
-	opts := contract.SpawnOptions{Cwd: cwd, Untrusted: !trusted, LogDir: n.cfg.AgentLogDir, Executable: n.cfg.Executable, ConfigDir: n.cfg.ConfigDir,
+// spawnOptions are the engine's agent spawn options (agents.md §2.2). The program, the config folder and the credential of
+// the config are those of Adapter: no other agent gets them.
+func (n *Node) spawnOptions(agent, sessionID, cwd string, trusted bool) (opts contract.SpawnOptions, err error) {
+	opts = contract.SpawnOptions{Cwd: cwd, Untrusted: !trusted, LogDir: n.cfg.AgentLogDir, Executable: n.cfg.Executable, ConfigDir: n.cfg.ConfigDir,
 		LogName: "agent-" + filepath.Base(sessionID) + ".log"}
 	if n.cfg.Spawn != nil {
-		return n.cfg.Spawn(opts)
+		opts, err = n.cfg.Spawn(opts)
 	}
-	return opts, nil
+	if agent != n.Adapter.Kind() {
+		opts.Executable, opts.ConfigDir, opts.Credential = "", "", nil
+	}
+	return opts, err
 }

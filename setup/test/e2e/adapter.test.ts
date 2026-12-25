@@ -355,6 +355,21 @@ describe("Claude's ACP adapter", () => {
     await w.uninstall(["--purge"]);
     expect(w.fs.isDir(`${HOME}/.lunafold`)).toBe(false);
   });
+
+  it("uninstall keeps the files of the agents that the owner added himself (D-467)", async () => {
+    const w = new World();
+    await w.init();
+    const agents = `${HOME}/.lunafold/agents`;
+    w.fs.writeSync(`${agents}/acme.json`, "{}");
+    w.fs.writeSync(`${agents}/list/goose/1.12.0/goose`, "goose");
+    w.prompt.on(/^Remove /, true);
+    await w.uninstall();
+    expect([...w.fs.files.keys()].filter((f) => f.startsWith(agents))).toEqual([`${agents}/acme.json`]);
+    await w.uninstall();
+    expect(w.output()).toContain("There was nothing of Lunafold to remove on this Mac.");
+    await w.uninstall(["--purge"]);
+    expect(w.fs.isDir(`${HOME}/.lunafold`)).toBe(false);
+  });
 });
 
 describe("init --adapter (lunafold setup --adapter, doctor's fix)", () => {

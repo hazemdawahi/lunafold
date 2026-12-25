@@ -5,6 +5,7 @@
 // writers send exactly the fields declared here. ACP payloads follow the vendored ACP schema
 // (contracts/schema/vendor/acp-schema-v1.39.0.json); the Acp* types below cover only the fields
 // Lunafold reads and pass every other field through.
+import pathRules from "../../examples/state/PathRules.json" with { type: "json" };
 
 // ---------------------------------------------------------------------------------------------
 // Versions, names and wire constants
@@ -487,7 +488,20 @@ export const DEFAULTS = {
   agentFamilyLookMs: 500,
   agentPackageMinAgeMs: 604800000,
   agentSignInTimeoutMs: 900000,
+  agentSignInOpenWaitMs: 2000,
   agentSignInLineMaxBytes: 65536,
+  addedAgentsMax: 10,
+  deviceAgentModesMax: 16,
+  agentStartTimeoutMs: 60000,
+  agentSetUpWaitMs: 300000,
+  agentChangeTimeoutMs: 300000,
+  agentInstallDelaysMs: [60000, 300000, 1800000, 7200000],
+  agentSlowMs: 10000,
+  agentLineMaxBytes: 33554432,
+  agentErrorMaxChars: 300,
+  handoverEarlierMax: 16,
+  handoverReadMaxMs: 120000,
+  handoverSweepMs: 86400000,
   agentDownloadMaxBytes: 1073741824,
   agentUnpackedMaxBytes: 3221225472,
   agentFilesMax: 100000,
@@ -904,6 +918,9 @@ export const ERROR_CODES = {
   agent_auth_failed: { status: null, retryable: false },
   mode_not_allowed: { status: null, retryable: false },
   trust_required: { status: null, retryable: false },
+  agent_not_available: { status: 409, retryable: false },
+  agent_not_signed_in: { status: 409, retryable: false },
+  agent_install_failed: { status: null, retryable: false },
   invalid_message: { status: null, retryable: false },
   not_lease_holder: { status: null, retryable: false },
   replay_too_large: { status: null, retryable: false },
@@ -1427,25 +1444,7 @@ export interface PathRules {
   protected: string[];
   protectedExceptions: string[];
 }
-export const PATH_RULES: PathRules = {
-  neverSynced: [
-    ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.keystore", "*.jks",
-    "id_rsa*", "id_ed25519*", "id_ecdsa*", "id_dsa*", ".npmrc", ".pypirc", ".netrc", ".git-credentials",
-    ".aws/", ".ssh/", ".gnupg/", ".docker/config.json", "credentials.json", ".credentials.json", "service-account*.json",
-    ".dev.vars", ".envrc", "*.tfvars", "*.tfstate", "*.tfstate.backup", ".terraform/", ".kube/", "kubeconfig*",
-    "*.ppk", "*.p8", "*.mobileprovision", ".pgpass", ".my.cnf", ".yarnrc.yml", ".cargo/credentials*",
-    ".gem/credentials", ".htpasswd", ".vercel/", ".netlify/", "firebase-adminsdk*.json", "local.settings.json",
-    "secrets.yml", "secrets.yaml", "secrets.json", ".git/hooks/",
-  ],
-  neverSyncedExceptions: [".env.example", ".env.sample", ".env.template"],
-  protected: [".git/**", ".claude/**", ".mcp.json", ".envrc", ".vscode/**", ".idea/**", ".devcontainer/**", ".husky/**"],
-  protectedExceptions: [
-    ".git/objects/**", ".git/refs/**", ".git/packed-refs", ".git/HEAD", ".git/index", ".git/logs/**",
-    ".git/ORIG_HEAD", ".git/FETCH_HEAD", ".git/MERGE_HEAD", ".git/CHERRY_PICK_HEAD", ".git/REVERT_HEAD",
-    ".git/REBASE_HEAD", ".git/AUTO_MERGE", ".git/MERGE_MODE", ".git/MERGE_MSG", ".git/SQUASH_MSG", ".git/COMMIT_EDITMSG",
-    ".claude/agent-memory/**",
-  ],
-};
+export const PATH_RULES: PathRules = pathRules;
 
 const segmentMatch = (pattern: string, segment: string): boolean =>
   new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\?]/g, "\\$&").replaceAll("*", "[^/]*")}$`).test(segment);
@@ -1657,6 +1656,49 @@ export interface AgentAuthStatus {
   loginExpiresAt: TimestampMs | null;
   warnings: WarningCode[];
   checkedAt: TimestampMs;
+  /** Absent from a device without the capability `agents`: `ok` then says all that is known (agents.md §3.12). */
+  state?: AgentState;
+  /** Why it is `failed` or `unsupported`, or why the last sign-in did not work. A code, never words of the agent. */
+  problem?: AgentProblem;
+  /** The modes the agent has on this device; absent while they are not known. */
+  modes?: AgentModeName[];
+  /** The modes in which a web page may start it here; a session starts in the first. Empty: from no page. */
+  phoneModes?: string[];
+  /** The ways to sign in that work on this device; absent when there is none. */
+  signIn?: AgentSignInMethod[];
+  /** A sign-in runs and waits for the person; absent means false. */
+  signingIn?: boolean;
+  /** The name of an agent the person added with a file (agent-profiles.md §8); absent for any other. Remote text. */
+  name?: string;
+}
+/** A reader takes a value it does not know as `failed`. */
+export type AgentState = "installing" | "ready" | "sign_in" | "failed" | "unsupported";
+/** Why an agent cannot be used on a device (agents.md §3.12); a reader takes one it does not know as `other`. */
+export const AGENT_PROBLEMS = [
+  "no_build",
+  "outdated",
+  "node_missing",
+  "disk_full",
+  "download_failed",
+  "no_answer",
+  "wrong_version",
+  "program_too_old",
+  "program_too_new",
+  "no_mode",
+  "own_file_wrong",
+  "sign_in_failed",
+  "other",
+] as const;
+export type AgentProblem = (typeof AGENT_PROBLEMS)[number];
+export interface AgentModeName {
+  id: string;
+  name: string;
+}
+export interface AgentSignInMethod {
+  id: string;
+  name: string;
+  /** `here`: the agent opens the maker's page on that computer by itself. `terminal`: it asks in a terminal window. */
+  where: "here" | "terminal";
 }
 export type AgentSignInWay = "browser" | "code";
 /** Why a sign-in ended without a login (agents.md §3.11). A reader takes a word it does not know as `failed`. */
@@ -1857,9 +1899,11 @@ export interface Settings {
   newSessionModes?: Record<AgentKind, string>;
   /** `machines`: what the router has no room for stays on the owner's computers (config.md §6). Absent until he chose. */
   olderWork?: "machines";
+  /** The agents the owner added, the first added first (files-api.md §12.1). Claude Code is always there and never in it. */
+  agents?: AgentKind[];
 }
-/** `PATCH /v1/settings`; `mode` has its own route and `machineSize` changes through resize. */
-export type SettingsPatch = Partial<Omit<Settings, "mode" | "machineSize">>;
+/** `PATCH /v1/settings`; `mode` and `agents` have their own routes and `machineSize` changes through resize. */
+export type SettingsPatch = Partial<Omit<Settings, "mode" | "machineSize" | "agents">>;
 export interface Caps {
   plan: Plan;
   webdavPutMaxBytes: number;
@@ -2019,6 +2063,8 @@ export interface WrapperLeaseLostEvent {
   holder?: DeviceKind;
   holderName: string;
   reason: string;
+  /** The agent that goes on with the conversation (handoff.md §13). */
+  agent?: AgentKind;
 }
 export interface WrapperRestartEvent {
   sessionId: SessionId;
@@ -2186,7 +2232,8 @@ export type PausedReason =
   | "agent_auth_failed"
   | "input_timeout"
   | "budget_exceeded"
-  | "trust_needed";
+  | "trust_needed"
+  | "agent_not_available";
 export type ErrorReason =
   | "resume_failed"
   | "session_not_found"
@@ -2243,6 +2290,7 @@ export type Capability =
   | "agent_mode"
   | "owner_yes"
   | "power"
+  | "agents"
   | "setup_sync";
 /** `hello.setup` of a machine: `running` until the runner's start-up set-up has ended (machine.md §1.5, D-133). */
 export type SetupState = "running" | "done";
@@ -2373,6 +2421,27 @@ export interface SessionSummary {
   terminalAsk?: TerminalAsk;
   /** The project of the folder the session was started in (state.md §17.4); absent from a router older than projects. */
   projectId?: ProjectId;
+  /** The first session of the conversation, once its agent was changed (handoff.md §13); absent: a conversation of its own. */
+  conversationId?: SessionId;
+  /** The session before this one in the conversation. */
+  continues?: SessionId;
+  /** The session after this one: this one is not the current one, gets no lease and stands in no list. */
+  continuedBy?: SessionId;
+  /** A change of the agent that waits or runs, or the last one that failed (handoff.md §13). */
+  agentChange?: AgentChange;
+}
+export interface AgentChange {
+  agent: AgentKind;
+  /**
+   * `waiting`: for the running reply to end, or for the owner to trust the folder. `starting`: the new agent has not
+   * answered yet. `failed`: this session goes on as before.
+   */
+  state: "waiting" | "starting" | "failed";
+  at: TimestampMs;
+  /** Only with `starting`: the new agent gets the message once the project is ready there (environment.md §10.1). */
+  project?: true;
+  /** Only with `failed`. */
+  error?: ErrorBody;
 }
 export interface PendingPermission {
   requestId: PermissionRequestId;
@@ -2432,6 +2501,8 @@ export interface SessionRegistration {
   stateBytes: Bytes | null;
   /** This device has a part of the session that the router lacks (state.md §2.5, modes.md §4). */
   behind?: true;
+  /** Only beside `behind`: that part is files of the project alone, and the router has the whole conversation. */
+  filesOnly?: true;
   requestId?: SessionRequestId | null;
   /** The folder the session was started in, when `cwd` is in a folder below it (state.md §17.4). */
   startCwd?: RelPathOrRoot;
@@ -2703,6 +2774,8 @@ export type LeaseRevokeMsg = Acked<"lease.revoke"> & {
   when: "now" | "turn_end";
   /** Null when `when` is `turn_end`. */
   deadlineMs: number | null;
+  /** The agent that goes on with the conversation (handoff.md §13). */
+  agent?: AgentKind;
 };
 export type LeaseReleaseMsg = Acked<"lease.release"> & {
   sessionId: SessionId;
@@ -2750,7 +2823,28 @@ export type SessionCreateMsg = Acked<"session.create"> & {
   prompt: QueuedPrompt | null;
   /** What the router's records hold for this device; absent with none. The device starts only when it covers its list (D-344). */
   trust?: TrustGrant;
+  /** The session goes on with the conversation of another one (handoff.md §13); absent for a new conversation. */
+  handoverFrom?: HandoverFrom;
 };
+/** Begins every handover (agent-profiles.md §7): what starts with it in a transcript is not the owner's. */
+export const HANDOVER_START = "Lunafold, the program that runs you here, hands you ";
+/** One session of a conversation, for the agent that goes on with it. */
+export interface HandoverStint {
+  agent: AgentKind;
+  sessionId: SessionId;
+  /** As in ResumeFrom; null when nothing was said. */
+  transcript: TranscriptRef | null;
+}
+export interface HandoverFrom extends HandoverStint {
+  /** As in ResumeFrom: the files that the last agent left. The device waits for them before the new one starts. */
+  spaceSeqs?: SeqMap;
+  /** Its last reply was cut; absent means false. */
+  cut?: boolean;
+  /** Files of the cut reply whose latest changes the new agent's device may not have (at most `pendingPathsMax`); absent: none. */
+  pendingPaths?: RelPath[];
+  /** The sessions of the same conversation before it, the first one first; absent: none. */
+  earlier?: HandoverStint[];
+}
 export type SessionCreateFailedMsg = Acked<"session.create_failed"> & { requestId: SessionRequestId; error: ErrorBody };
 /**
  * Holder → router: the agent of a granted session was not started, since its folder lists commands that the grant's
@@ -2789,6 +2883,15 @@ export type GuardResolvedMsg = Acked<"guard.resolved"> & {
 export type LockChangedMsg = Unacked<"lock.changed"> & { namespace: NamespaceId; path: RelPathOrRoot; lock: Lock | null };
 /** Something about environment values changed for this device: ask again (values.md §4.3). */
 export type ValuesChangedMsg = Unacked<"values.changed">;
+/** The server a sign-in is for; absent: the computer that gets the message (agents.md §3.12). */
+export interface AgentSignInFor {
+  deviceId: DeviceId;
+  name: string;
+}
+/** Router → computer: open the agent's own sign-in there, on the owner's tap. */
+export type AgentSignInMsg = Acked<"agent.sign_in"> & { agent: AgentKind; methodId: string; forDevice?: AgentSignInFor };
+/** Router → computer: end the sign-in that runs there for this agent; nothing happens when none does. */
+export type AgentSignInCancelMsg = Acked<"agent.sign_in_cancel"> & { agent: AgentKind; forDevice?: AgentSignInFor };
 /** `removed`: machines in this laptop's `powers` that the owner removed (power.md §13). */
 export type MachinePlansMsg = Unacked<"machine.plans"> & { servers: PowerServer[]; removed?: DeviceId[] };
 export type MachinePowerMsg = Acked<"machine.power"> & { order: PowerOrder };
@@ -2926,6 +3029,8 @@ export const MESSAGE_TYPES = {
   GuardResolvedMsg: "guard.resolved",
   LockChangedMsg: "lock.changed",
   ValuesChangedMsg: "values.changed",
+  AgentSignInMsg: "agent.sign_in",
+  AgentSignInCancelMsg: "agent.sign_in_cancel",
   MachinePlansMsg: "machine.plans",
   MachinePowerMsg: "machine.power",
   MachinePowerResultMsg: "machine.power_result",
@@ -2998,6 +3103,8 @@ export type RouterToDeviceMsg =
   | GuardResolvedMsg
   | LockChangedMsg
   | ValuesChangedMsg
+  | AgentSignInMsg
+  | AgentSignInCancelMsg
   | MachinePlansMsg
   | MachinePowerMsg
   | MachineKeyMsg
@@ -3462,6 +3569,31 @@ export interface BringBackUnchangedResponse {
 /** `POST /v1/sessions/{id}/agent-mode` body (files-api.md §10.9, D-143); the answer is a SessionActionResponse. */
 export interface SetAgentModeRequest {
   agentModeId: string;
+}
+/** `POST /v1/sessions/{id}/agent` body: the conversation goes on with another agent (files-api.md §10.10). */
+export interface ChangeAgentRequest {
+  idempotencyKey: IdempotencyKey;
+  agent: AgentKind;
+  /** `turn_end`: a running reply ends first. `now`: it is cut, as the owner's Stop does. */
+  when: "turn_end" | "now";
+  /** The owner's first message to the new agent; absent: it is told to go on. */
+  prompt?: PromptContentBlock[];
+}
+/** `POST /v1/agents` body (files-api.md §12.1). */
+export interface AddAgentRequest {
+  kind: AgentKind;
+}
+/** The added agents, as in `Settings.agents`. */
+export interface AgentsResponse {
+  agents: AgentKind[];
+}
+/** `POST /v1/devices/{id}/agents/{kind}/sign-in` body: one way of the device's `AgentAuthStatus.signIn`. */
+export interface AgentSignInRequest {
+  methodId: string;
+}
+export interface AgentSignInResponse {
+  /** The computer on which the sign-in opens. */
+  opensOn: DeviceId;
 }
 /**
  * Agent modes in which the agent asks before every change. Any other mode for a session a laptop runs needs a web step-up

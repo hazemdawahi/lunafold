@@ -4,7 +4,7 @@ import { withStepUp } from "../auth/stepUp.ts";
 import { D } from "../contract.ts";
 import { idempotencyKey } from "../lib/ulid.ts";
 import { Attachments } from "./attach.ts";
-import { boxOf, inBox, type Outgoing, type Sendable } from "./outbox.ts";
+import { boxOf, inBox, send, type Outgoing, type Sendable } from "./outbox.ts";
 
 export interface StartOf {
   /** Asks for the owner's yes, right after his tap. */
@@ -26,6 +26,8 @@ export async function startThenSend(session: Sendable, { unlock, start }: StartO
   const [{ text }, of] = [b.store.get(), inBox(b)];
   // A session that waits with its messages has nothing more to send.
   if (text.trim() === "" && b.attachments.list.length === 0) return start();
+  // The hub may have it for the agent before this one: `send` asks there first.
+  if (b.tried?.of === of && b.tried.first !== undefined) return start().then(() => send(session, text, { after, waits: true }));
   if (b.tried?.of !== of) b.tried = { key: idempotencyKey(), of, content: await b.attachments.finish(text, spaceId ? { spaceId, dir: session.cwd } : null) };
   const { key, content } = b.tried;
   const outlives = new TextEncoder().encode(JSON.stringify(content)).length < D.leaveSendMaxBytes;

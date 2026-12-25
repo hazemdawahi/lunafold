@@ -824,6 +824,28 @@ func TestProgramsThatEndLate(t *testing.T) {
 	}
 }
 
+// An agent of another kind counts its work in the same beacon, so a test can see that two never work at the same time.
+func TestWorkOfAnotherAgent(t *testing.T) {
+	e := newEnv(t)
+	c := e.start(t, "FAKE_ACP_PROFILE=opencode")
+	sid := c.newSession(e.cwd)
+	beacon := filepath.Join(e.home, "beats.log")
+	c.prompt(sid, "fake:work "+beacon+" three 2 1 0")
+	var seen []string
+	for _, b := range records(t, beacon) {
+		if b["sid"] != sid || b["cwd"] != e.cwd || b["mode"] != "build" {
+			t.Fatalf("beacon line %v", b)
+		}
+		seen = append(seen, b["what"].(string))
+	}
+	if want := []string{"start", "wrote", "wrote", "done"}; !slices.Equal(seen, want) {
+		t.Errorf("the beacon tells %v, want %v", seen, want)
+	}
+	if text, _ := os.ReadFile(filepath.Join(e.cwd, "work", "three", "t002.md")); string(text) != "three t002.md" {
+		t.Errorf("the second file holds %q", text)
+	}
+}
+
 func TestHangStopsResponding(t *testing.T) {
 	e := newEnv(t)
 	c := e.start(t)

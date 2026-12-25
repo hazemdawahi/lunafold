@@ -236,7 +236,8 @@ getent passwd node >/dev/null && echo "node: present" || echo "node: absent"
 echo "keys of Debian: $(find /etc/ssl -name '*snakeoil*' | wc -l)"
 stat -c 'stat: %n %U %G %a' /home/luna /work /Users /private/tmp /data /data/state /data/logs /data/cache /data/claude \
   /data/acp /data/npm-global /data/tools /data/services /opt/lunafold /opt/lunafold/venv /opt/lunafold/empty.npmrc /opt/lunafold/claude-code \
-  /opt/lunafold/claude-code/package-lock.json /opt/lunafold/acp /opt/lunafold/acp/package-lock.json /etc/claude-code \
+  /opt/lunafold/claude-code/package-lock.json /opt/lunafold/acp /opt/lunafold/acp/package-lock.json \
+  /opt/lunafold/gemini /opt/lunafold/gemini/package.json /opt/lunafold/gemini/package-lock.json /etc/claude-code \
   /etc/claude-code/managed-settings.json /etc/claude-code/CLAUDE.md /etc/gitconfig /etc/lunafold /etc/lunafold/gitignore /usr/local/bin/lunafold /opt/lunafold/host /opt/lunafold/host/*
 `)
 	if err != nil {
@@ -268,6 +269,9 @@ stat -c 'stat: %n %U %G %a' /home/luna /work /Users /private/tmp /data /data/sta
 		"stat: /opt/lunafold/claude-code/package-lock.json root root 644",
 		"stat: /opt/lunafold/acp root root 755",
 		"stat: /opt/lunafold/acp/package-lock.json root root 644",
+		"stat: /opt/lunafold/gemini root root 755",
+		"stat: /opt/lunafold/gemini/package.json root root 644",
+		"stat: /opt/lunafold/gemini/package-lock.json root root 644",
 		"stat: /etc/claude-code root root 755",
 		"stat: /etc/claude-code/managed-settings.json root root 644",
 		"stat: /etc/claude-code/CLAUDE.md root root 644",

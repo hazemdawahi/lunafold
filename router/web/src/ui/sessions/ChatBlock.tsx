@@ -2,6 +2,7 @@ import { memo, useContext, useMemo, useState, type ReactNode } from "react";
 import { Brain, Check, ChevronRight, CircleCheck, CircleDashed, CirclePlay, CircleStop, FileText, ListChecks, Scissors, SlidersHorizontal, TriangleAlert, type LucideIcon } from "lucide-react";
 import type { AcpContentBlock, AgentKind } from "../../contract.ts";
 import { baseName } from "../../files/paths.ts";
+import { modeLabel, modesOf } from "../../state/agentMode.ts";
 import { agentName } from "../../state/agents.ts";
 import { Attachments, type Attachment } from "../../state/attach.ts";
 import { LinkResolver, Markdown } from "../../render/Markdown.tsx";
@@ -313,11 +314,24 @@ export function ChatBlock({ b, working = false }: { b: Shown; working?: boolean 
     case "turn_start":
       return <Line icon={CirclePlay}>Going on</Line>;
     case "turn_end": {
-      const words = turnEndWords(b.data, session?.wantedAgentModeId);
-      return words ? <Line icon={b.data.error ? TriangleAlert : CircleStop}>{words}</Line> : null;
+      const words = turnEndWords(b.data, session?.wantedAgentModeId, session?.agent);
+      return words ? (
+        <Line icon={b.data.error ? TriangleAlert : CircleStop}>
+          <RemoteText text={words} />
+        </Line>
+      ) : null;
     }
     case "handoff":
       return <Move data={b.data} />;
+    case "goes_on":
+      return (
+        <Line slot="goes-on" icon={CirclePlay}>
+          <b>
+            <RemoteText text={agentName(b.agent)} />
+          </b>{" "}
+          goes on from here.
+        </Line>
+      );
     case "error":
       // While it stops the session the prompt box says it, as an alert (BoxBanner.tsx).
       return (
@@ -350,7 +364,7 @@ export function ChatBlock({ b, working = false }: { b: Shown; working?: boolean 
     case "info":
       return (
         <Line icon={SlidersHorizontal}>
-          <RemoteText text={show(b.text)} />
+          <RemoteText text={`Mode: ${modeLabel(b.mode, session ? modesOf(session) : undefined)}`} />
         </Line>
       );
     default:
@@ -358,8 +372,8 @@ export function ChatBlock({ b, working = false }: { b: Shown; working?: boolean 
   }
 }
 
-/** Whose a passage is. A prompt of Lunafold's own is nobody's: its line says who wrote it. */
-const speaker = ([first]: readonly Shown[]): "you" | "agent" | null => (first?.kind === "leaving" ? "you" : first?.kind !== "user" ? "agent" : first.source === "continuation" ? null : "you");
+/** Whose a passage is. A prompt of Lunafold's own is nobody's: its line says who wrote it. So is the line where another agent goes on. */
+const speaker = ([first]: readonly Shown[]): "you" | "agent" | null => (first?.kind === "goes_on" ? null : first?.kind === "leaving" ? "you" : first?.kind !== "user" ? "agent" : first.source === "continuation" ? null : "you");
 
 /** Who speaks from this passage on, as the box and the side say it to the eye; null while it is who spoke before. */
 export function speaksIn(passages: readonly PassageData[], i: number, agent: AgentKind | null | undefined): string | null {

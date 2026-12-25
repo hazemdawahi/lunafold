@@ -4,9 +4,10 @@ import { D, type SessionDetail, type SessionSummary } from "../../contract.ts";
 import { sessionsApi } from "../../api/routes.ts";
 import { withOwnerYes, withStepUp } from "../../auth/stepUp.ts";
 import { unlockName } from "../../auth/unlock.ts";
-import { BYPASS, canSetAgentMode, currentModeId, modeLabel, modeNeedsStepUp, needsYes, offeredModes, shownModeId, startMode, yesStands } from "../../state/agentMode.ts";
+import { BYPASS, canSetAgentMode, currentModeId, modeLabel, modeNeedsStepUp, modesOf, needsYes, offeredModes, shownModeId, startMode, yesStands } from "../../state/agentMode.ts";
 import { modeChangeProblem } from "../../state/modeProblem.ts";
-import { agentName } from "../../state/agents.ts";
+import { agentName, FIRST_AGENT } from "../../state/agents.ts";
+import { machineOf, useMachines } from "../../state/machines.ts";
 import { escapeRemote } from "../../render/remoteText.tsx";
 import { app, toast } from "../../state/app.ts";
 import { isTurnRunning } from "../../state/sessionActions.ts";
@@ -49,6 +50,11 @@ export function ModePicker({ session, refusal = null }: { session: Session; refu
   const yes = useStore(app, (s) => yesStands(s.status, session.agent));
   const startsIn = useStore(app, (s) => startMode(s.status?.settings));
   const wide = useLayout() !== "phone";
+  /** The yes for all devices and the default for new sessions are the first agent's; another's modes are its own. */
+  const first = session.agent === FIRST_AGENT;
+  const machine = machineOf(session, useMachines());
+  const offered = offeredModes(session, machine);
+  const modeName = (id: string | null) => modeLabel(id, modesOf(session));
   const current = currentModeId(session);
   const wanted = session.wantedAgentModeId ?? null;
   const [pending, setPending] = useState<Pending | null>(null);
@@ -86,19 +92,23 @@ export function ModePicker({ session, refusal = null }: { session: Session; refu
       // next agent gets the mode there.
       if (!pending.held || s.state === "handoff") return;
       const when = applies(s, pending.mode);
-      toast(when ? `${modeLabel(pending.mode)} ${when}.` : "The mode has not changed yet. The session's machine may be busy or away.");
+      toast(when ? `${escapeRemote(modeLabel(pending.mode, modesOf(s)) ?? "")} ${when}.` : "The mode has not changed yet. The session's machine may be busy or away.");
     }, needsYes(pending.mode) ? D.modeKeptWaitMs : D.modeChangeWaitMs);
     return () => window.clearTimeout(t);
   }, [pending]);
 
   const shown = shownModeId(session);
-  const label = modeLabel(shown);
+  // Another agent's mode that it has not named is no word for anybody: one without modes shows none.
+  const label = first || modesOf(session).some((m) => m.id === shown) ? modeName(shown) : null;
   // Also while the owner has picked another mode and the machine that holds the session has not left Bypass permissions yet.
   const bypass = shown === BYPASS || (current === BYPASS && session.lease !== null);
-  if (!canSetAgentMode(session)) {
+  // A list of one mode is no choice, but for a session that is in another one.
+  if (!canSetAgentMode(session) || offered.length === 0 || (offered.length === 1 && offered[0]!.id === shown)) {
     return label ? (
       <span data-slot="mode-label" data-tone={bypass ? "gold" : undefined} title="Permission mode of this session">
-        <ModeWords mode={shown} said="Mode: " />
+        <ModeWords mode={shown} said="Mode: ">
+          {label}
+        </ModeWords>
       </span>
     ) : null;
   }
@@ -112,15 +122,15 @@ export function ModePicker({ session, refusal = null }: { session: Session; refu
       return withStepUp(() => sessionsApi.setAgentMode(session.sessionId, mode), {
         reason: "Change the mode of a session on your computer",
         maxAgeMs: D.stepUpApproveMaxAgeMs,
-        precheck: modeNeedsStepUp(mode, session, yesStands(app.get().status, session.agent)),
+        precheck: first && modeNeedsStepUp(mode, session, yesStands(app.get().status, session.agent)), // of another agent's modes the hub knows more
       });
     };
     try {
-      const res = await withOwnerYes(mode, send);
+      const res = await (first ? withOwnerYes(mode, send) : send());
       if (n !== picks.current) return;
       const held = res.session.lease !== null;
       // No device holds the session: the router keeps the pick and the next one takes it before the prompt.
-      if (!held && res.session.agentModeId !== mode) toast(`${modeLabel(mode) ?? mode} applies with the next message.`);
+      if (!held && res.session.agentModeId !== mode) toast(`${escapeRemote(modeName(mode) ?? mode)} applies with the next message.`);
       setPending({ mode, since: res.session.updatedAt, held, refusalBefore: refusal?.key ?? null });
     } catch (e) {
       if (n !== picks.current) return;
@@ -137,7 +147,7 @@ export function ModePicker({ session, refusal = null }: { session: Session; refu
   const note = !waits ? null : when ? `${label ?? wanted} ${when}.` : `Waiting for the session's machine to switch to ${label ?? wanted}.`;
   const unlock = unlockName();
   const name = busy
-    ? `Mode: changing to ${modeLabel(pending.mode) ?? pending.mode}. Change mode`
+    ? `Mode: changing to ${modeName(pending.mode) ?? pending.mode}. Change mode`
     : `Mode: ${label ?? "not set"}${waits ? `, ${when ?? "not applied yet"}` : ""}. Change mode`;
 
   return (
@@ -161,15 +171,15 @@ export function ModePicker({ session, refusal = null }: { session: Session; refu
         )
       }
     >
-      <ModeRows modes={offeredModes(session)} current={pending?.mode ?? shown} startsIn={startsIn} onPick={(mode) => void choose(mode)} />
+      <ModeRows modes={offered} current={pending?.mode ?? shown} startsIn={first ? startsIn : undefined} onPick={(mode) => void choose(mode)} />
       {note ? (
         <p data-slot="mode-note" className="px-3 pt-2 type-quiet font-medium text-pretty">
           {note}
         </p>
       ) : null}
       <p className="px-3 pt-2 pb-1.5 type-label leading-[18px] text-pretty text-muted-foreground">
-        {yes ? null : `Auto mode and Bypass permissions ask for ${unlock} the first time. After that, each is one tap on any machine. `}
-        {modeNeedsStepUp("acceptEdits", session, yes) ? `On your computer, Accept edits asks for ${unlock} too. ` : null}
+        {yes || !first ? null : `Auto mode and Bypass permissions ask for ${unlock} the first time. After that, each is one tap on any machine. `}
+        {first && modeNeedsStepUp("acceptEdits", session, yes) ? `On your computer, Accept edits asks for ${unlock} too. ` : null}
         {agentName(session.agent)} can still ask you a question of its own.
       </p>
     </PickList>

@@ -1,5 +1,6 @@
 import { formatTime, nextFreeDay } from "../lib/format.ts";
 import { ERROR_CODES, type ErrorBody, type ErrorCode, type JsonObject } from "../contract.ts";
+import { removedWords } from "../state/agents.ts";
 
 /** A router error (files-api.md §3) or a local failure mapped to the closest code. */
 export class ApiError extends Error {
@@ -83,9 +84,9 @@ function fallbackCode(status: number): ErrorCode {
 
 /**
  * An error in the words of the app (state/words.ts has the names of things); a code this page does not know shows the
- * hub's own message, never the code.
+ * hub's own message, never the code. `agent` is the name of the agent it is about, where somebody knows it.
  */
-export function describeError(e: unknown): string {
+export function describeError(e: unknown, agent = "This agent"): string {
   if (!(e instanceof ApiError) && !(e instanceof Error) && e && typeof e === "object" && typeof (e as { code?: unknown }).code === "string") {
     // A bare ErrorBody (machine lastError, turn error, session.error data).
     e = new ApiError(0, e as ErrorBody);
@@ -152,6 +153,12 @@ export function describeError(e: unknown): string {
       return `“${String(d.blockingPath ?? "")}” is a file, not a folder.`;
     case "mass_delete_guard":
       return "Held until you decide on Home: this would delete or change many files.";
+    case "agent_not_available":
+      return d.reason === "not_added" ? removedWords(agent) : `${agent} cannot start there now.`;
+    case "agent_not_signed_in":
+      return `${agent} is not signed in there.`;
+    case "agent_install_failed":
+      return `${agent} could not be installed there.`;
     case "internal":
       return "Something went wrong at your hub. Try again in a moment.";
     default:

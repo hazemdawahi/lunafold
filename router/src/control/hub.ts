@@ -46,6 +46,9 @@ const PRIORITY: Record<string, number> = {
 };
 
 export class Hub {
+  /** Who waits for a device's answer, by the message's id. */
+  private readonly waits = new Map<string, (error: Record<string, unknown> | null) => void>();
+
   constructor(
     private readonly ctx: DurableObjectState,
     private readonly db: Db,
@@ -213,12 +216,26 @@ export class Hub {
     return id;
   }
 
-  /** Removes an acked message and returns it. */
-  acked(deviceId: string, id: string): OutMsg | null {
+  /** Removes a message that the device answered, with `error` where it refused it, and returns it. */
+  acked(deviceId: string, id: string, error: Record<string, unknown> | null = null): OutMsg | null {
     const row = this.db.one<{ msg: string }>("SELECT msg FROM outbox WHERE device = ? AND id = ?", deviceId, id);
     if (row === null) return null;
     this.db.run("DELETE FROM outbox WHERE device = ? AND id = ?", deviceId, id);
+    this.waits.get(id)?.(error);
     return JSON.parse(row.msg) as OutMsg;
+  }
+
+  /** The error with which the device refuses a message within `ms`; null when it took it or says nothing. */
+  refusal(id: string, ms: number): Promise<Record<string, unknown> | null> {
+    return new Promise((done) => {
+      const end = (error: Record<string, unknown> | null): void => {
+        clearTimeout(late);
+        this.waits.delete(id);
+        done(error);
+      };
+      const late = setTimeout(end, ms, null);
+      this.waits.set(id, end);
+    });
   }
 
   drop(deviceId: string, id: string): void {

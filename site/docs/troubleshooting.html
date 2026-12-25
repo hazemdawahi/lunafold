@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=0d62d5b91e" defer></script>
+  <script src="/docs/docs.js?v=4fa28e054b" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -76,6 +76,7 @@
       <li><a href="/docs/jobs">Jobs keep running</a></li>
       <li><a href="/docs/machines">Add your machines</a></li>
       <li><a href="/docs/agents">Agents</a></li>
+      <li><a href="/docs/use-another-agent">Use another agent</a></li>
       <li><a href="/docs/what-syncs">What syncs</a></li>
       <li><a href="/docs/environments">A new machine gets ready</a></li>
       <li><a href="/docs/file-apps">Open files in a file app</a></li>
@@ -115,7 +116,7 @@ Open a new terminal, or use <code>~/.lunafold/bin/lunafold</code>.</p>
 <tr><td>&quot;MacBook Air is asleep. This session waits.&quot;</td><td>Wake it: the session goes on by itself. Or tap <strong>Continue on</strong> your server</td></tr>
 <tr><td>&quot;gpu-box is offline.&quot;</td><td>Check your server, as below</td></tr>
 <tr><td>&quot;gpu-box is off. This session waits.&quot;</td><td>Tap <strong>Start</strong> on the server&#39;s page, or write a message and tap <strong>Start and send</strong></td></tr>
-<tr><td>&quot;Claude is not signed in on gpu-box.&quot; or &quot;Claude&#39;s sign-in on gpu-box was refused.&quot;</td><td>For a server, run <code class="docs-wrap">lunafold agent login claude <span>--on</span> user@host</code> on your computer. On a computer, run <code>claude</code> there</td></tr>
+<tr><td>&quot;Claude is not signed in on gpu-box.&quot; or &quot;Claude&#39;s sign-in on gpu-box was refused.&quot;</td><td>For a server, run <code class="docs-wrap">lunafold agent login claude <span>--on</span> user@host</code> on your computer. On a computer, run <code>claude</code> there. Other agents: <strong>Sign in</strong> under <strong>Agents</strong></td></tr>
 <tr><td>&quot;Anthropic refused the API key on gpu-box.&quot;</td><td>Run <code class="docs-wrap">lunafold agent auth set <span>--ssh</span> user@host <span>--now</span></code> on your computer, and paste a new key</td></tr>
 <tr><td>&quot;Today&#39;s limit on servers is used up.&quot;</td><td>Wait until midnight UTC, or raise <strong>API spend</strong> on <strong>Machines</strong>, under <strong>Daily limits</strong></td></tr>
 <tr><td>&quot;The folder is too big for gpu-box&#39;s disk.&quot;</td><td>Free up disk space on the server: your folder may use at most 40% of what&#39;s free</td></tr>

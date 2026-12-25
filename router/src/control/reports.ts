@@ -1,9 +1,13 @@
 // What a device says of itself, as the hub keeps and shows it (files-api.md §12, D-611): its report in `device.status`,
 // and its agents in `hello` and `device.status`. Nothing here stores anything: the caller keeps both on the device's record.
 import {
+  AGENT_PROBLEMS,
   DEFAULTS,
   WARNING_CODES,
   type AgentAuthStatus,
+  type AgentModeName,
+  type AgentSignInMethod,
+  type AgentState,
   type AuthKind,
   type Bytes,
   type Device,
@@ -168,14 +172,14 @@ function exact<T>(v: unknown, checks: Checks<T>, needs: readonly (keyof T & stri
   return wrong || needs.some((name) => kept[name] === undefined) ? undefined : (kept as T);
 }
 
-const STATES: readonly RestoreState[] = ["coming", "go_on", "work_here", "everything"];
+const RESTORE_STATES: readonly RestoreState[] = ["coming", "go_on", "work_here", "everything"];
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const COUNT: Checks<RestoreCount> = { here: count, all: count, bytes: count };
 const counted = (v: unknown) => exact(v, COUNT, ["here", "all", "bytes"]);
 type Last = NonNullable<RestoreReport["last"]>;
 const LAST: Checks<Last> = { sessionId: (v) => (typeof v === "string" && SESSION_ID.test(v) ? v : undefined), here: (v) => (v === true ? v : undefined) };
 const RESTORE: Checks<RestoreReport> = {
-  state: (v) => STATES.find((s) => s === v),
+  state: (v) => RESTORE_STATES.find((s) => s === v),
   projects: counted,
   sessions: counted,
   setup: counted,
@@ -235,7 +239,40 @@ const version = (v: unknown) => {
   return said !== undefined && SEMVER.test(said) ? said : null;
 };
 
-/** The agents of a `hello` or a `device.status`, each with every field of AgentAuthStatus and no other. */
+/** An id of a mode or of a way to sign in: it goes back to the device as it came. */
+const id = (v: unknown) => (typeof v === "string" && v.length <= 64 && text(v) === v ? v : undefined);
+const WAY: Checks<AgentSignInMethod> = { id, name: text, where: (v) => (v === "here" || v === "terminal" ? v : undefined) };
+const MODE: Checks<AgentModeName> = { id, name: text };
+/** The right entries of a list, each id once. */
+function named<T extends { id: string }>(v: unknown, checks: Checks<T>): T[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const right = v.filter(isRecord).map((x) => take(x, checks)).filter((x): x is T => Object.keys(x).length === Object.keys(checks).length);
+  return right.filter((x, i) => right.findIndex((y) => y.id === x.id) === i).slice(0, DEFAULTS.deviceAgentModesMax);
+}
+
+const AGENT_STATES: readonly AgentState[] = ["installing", "ready", "sign_in", "failed", "unsupported"];
+/** What a device with the capability `agents` says besides (agents.md §3.12); nothing for any other. */
+function setUp(a: Record<string, unknown>): Partial<AgentAuthStatus> {
+  if (typeof a["state"] !== "string") return {};
+  const state = AGENT_STATES.find((s) => s === a["state"]) ?? "failed";
+  const wrong = state === "failed" || state === "unsupported" || typeof a["problem"] === "string";
+  const modes = named(a["modes"], MODE);
+  const phone = Array.isArray(a["phoneModes"]) ? a["phoneModes"] : undefined;
+  const signIn = named(a["signIn"], WAY);
+  const name = text(a["name"]);
+  return {
+    state,
+    ...(state !== "ready" && { ok: false }), // an agent that cannot start is not "ok" for a page that reads only that
+    ...(wrong && { problem: AGENT_PROBLEMS.find((p) => p === a["problem"]) ?? "other" }),
+    ...(modes !== undefined && { modes }),
+    ...(modes !== undefined && phone !== undefined && { phoneModes: [...new Set(phone)].filter((m): m is string => modes.some((mode) => mode.id === m)) }),
+    ...(signIn !== undefined && signIn.length > 0 && { signIn }),
+    ...(a["signingIn"] === true && { signingIn: true }),
+    ...(name !== undefined && { name }),
+  };
+}
+
+/** The agents of a `hello` or a `device.status`, each with every field of AgentAuthStatus that the device knows, and no other. */
 export function takeAgents(said: unknown): AgentAuthStatus[] {
   const agents = (Array.isArray(said) ? said : []).filter(isRecord).filter((a) => typeof a["agent"] === "string" && /^[a-z][a-z0-9]{1,31}$/.test(a["agent"]));
   return agents.slice(0, DEFAULTS.deviceAgentsMax).map((a) => ({
@@ -249,6 +286,7 @@ export function takeAgents(said: unknown): AgentAuthStatus[] {
     loginExpiresAt: time(a["loginExpiresAt"]),
     warnings: WARNING_CODES.filter((code) => Array.isArray(a["warnings"]) && a["warnings"].includes(code)), // a page has no words for another one
     checkedAt: time(a["checkedAt"]) ?? 0,
+    ...setUp(a),
   }));
 }
 

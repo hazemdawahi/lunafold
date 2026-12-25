@@ -6,7 +6,7 @@ import { app, signedOut } from "../src/state/app.ts";
 import { machinesOf } from "../src/state/machines.ts";
 import { canTake, moveTo, offersFor } from "../src/state/moves.ts";
 import { projectsOf } from "../src/state/projects.ts";
-import { canStartOn, DEFAULT_MODEL, forgetNext, nextPicksOf, pickNext, placeName, projectHere, startPlace, startsWith, type StartPicks } from "../src/state/start.ts";
+import { canStartOn, DEFAULT_MODEL, forgetNext, nextPicksOf, pickNext, placeName, projectHere, startPlace, startsFirst, startsWith, type StartPicks } from "../src/state/start.ts";
 import { parseHash } from "../src/ui/router.ts";
 import { apiError, json } from "./helpers/fakeRouter.ts";
 import { byId, device, LAPTOP, NS, power, SERVER, serverDevice, session, status } from "./helpers/hub.ts";
@@ -76,6 +76,21 @@ describe("the machine of the next session", () => {
     ]);
     expect(start(all)).toEqual([null, "build-box"]);
     expect(start(all, { agent: "codex" })).toEqual(["build-box", null]);
+  });
+
+  it("can be a server that is off and has never had the agent: it starts, installs it, and the session begins", () => {
+    const goose = (state: string) => ({ agent: "goose", ok: state === "ready", state, warnings: [] });
+    const server = (state: string, ...agents: object[]) => machines({ agents: [goose("ready")] as never }, { agents: agents as never, ...(state === "ready" ? {} : { presence: "offline" as const }) }, { state: state as never })[1]!;
+    const on = (...args: Parameters<typeof server>) => canStartOn(server(...args), "goose");
+    expect(on("stopped", signedIn("claude"), goose("installing"))).toEqual({ can: true, why: null });
+    // Also while it is on its way: nothing is being installed there yet.
+    expect(on("starting", signedIn("claude"), goose("installing"))).toEqual({ can: true, why: null });
+    // Its row says that it lacks the agent.
+    const first = (...args: Parameters<typeof server>) => startsFirst("goose", server(...args));
+    expect([first("stopped", signedIn("claude"), goose("installing")), first("stopped", goose("ready")), first("ready", goose("ready")), first("stopped", goose("sign_in"))]).toEqual(["It starts first and installs Goose.", "It starts first.", null, null]);
+    expect(on("ready", signedIn("claude"), goose("installing"))).toEqual({ can: false, why: "Goose is being installed there." });
+    // What only the owner can do stays in the way, on or off.
+    expect(on("stopped", signedIn("claude"), goose("sign_in"))).toEqual({ can: false, why: "Goose is not signed in there." });
   });
 
   it("does not start or move to a server that has never connected: the hub has no name for it yet", () => {

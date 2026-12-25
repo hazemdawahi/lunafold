@@ -3,6 +3,7 @@ package contract
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -67,8 +68,14 @@ func TestAgentProfiles(t *testing.T) {
 			if p.Order != int64(i+1) {
 				t.Errorf("order %d at place %d", p.Order, i+1)
 			}
-			if p.Shown && len(p.NotProved) > 0 {
-				t.Error("shown with something not proved")
+			// Only what a real account or another system can show may still be open. What it may do without its owner never is.
+			for _, g := range p.NotProved {
+				if p.Shown && !slices.Contains([]string{"acp", "sessions", "signIn.ways", "settings.laptop"}, g.Field) {
+					t.Errorf("shown with %s not proved", g.Field)
+				}
+			}
+			if p.On() != (p.Kind == "claude") {
+				t.Errorf("on without an Add: %v", p.On())
 			}
 			if semver.Compare("v"+p.Find.MinVersion, "v"+p.Find.TestedUpTo) > 0 {
 				t.Errorf("minVersion %s, testedUpTo %s", p.Find.MinVersion, p.Find.TestedUpTo)
@@ -151,6 +158,13 @@ func checkPins(t *testing.T, p AgentProfile) {
 			t.Errorf("%s %s: the profile has %s %s, %s has %s %s", field, pin.Package, pin.Version, pin.Integrity, pin.Lockfile, got.Version, got.Integrity)
 		}
 	}
+	var pinned []string // one with archives runs where it has one, any other where Node.js does
+	if p.Install.Machine.Archives != nil {
+		pinned = append(slices.Sorted(maps.Keys(p.Install.Laptop.Archives)), "linux-arm64", "linux-x64")
+	}
+	if !slices.Equal(p.Systems, pinned) {
+		t.Errorf("it says that it runs on %v, and its archives are for %v", p.Systems, pinned)
+	}
 	for _, on := range []DeviceKind{DeviceLaptop, DeviceMachine} {
 		d, text, ok := p.SettingsFor(on)
 		if ok != (p.Settings != nil) || (ok && !json.Valid(text)) {
@@ -192,7 +206,8 @@ func checkFiles(t *testing.T, p AgentProfile) {
 
 // D-460: every value names a public source, or is on the list of what is not proved.
 func checkSources(t *testing.T, p AgentProfile, raw map[string]any) {
-	own := []string{"kind", "order", "level", "shown", "phone", "sources", "notProved"} // Lunafold's own choices
+	// Lunafold's own choices and words
+	own := []string{"kind", "order", "level", "shown", "phone", "about", "page", "systems", "note", "models", "sources", "notProved"}
 	covers := func(field, at string) bool { return at == field || strings.HasPrefix(at, field+".") }
 	var walk func(v any, at string)
 	walk = func(v any, at string) {

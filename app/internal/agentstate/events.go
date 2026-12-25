@@ -228,6 +228,22 @@ type eventPrep struct {
 	never   map[string]bool
 	order   []string
 	secrets SecretRedactor
+	whole   bool // no event is cut to the most that a message may have
+}
+
+// RedactEvents are evs, a whole transcript's, as the router gets them (stream.md §8.7): without secrets, pictures and what
+// tools said of files that are never synced. But each is whole, however long: they become the text of a handover.
+func RedactEvents(evs []contract.CanonicalEventInput) ([]contract.CanonicalEventInput, error) {
+	p := &eventPrep{never: map[string]bool{}, whole: true}
+	out := make([]contract.CanonicalEventInput, 0, len(evs))
+	for _, ev := range evs {
+		o, err := p.prepare(ev)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, o.ev)
+	}
+	return out, nil
 }
 
 // prepare redacts one event, offloads its images and, when the data is still above
@@ -280,7 +296,7 @@ func (p *eventPrep) prepare(ev contract.CanonicalEventInput) (outEvent, error) {
 			return outEvent{}, contract.Errorf(contract.CodeInternal, "event %s: %v", ev.EventKey, err)
 		}
 	}
-	if len(raw) > contract.EventPayloadMaxBytes {
+	if len(raw) > contract.EventPayloadMaxBytes && !p.whole {
 		var full contract.BlobSource
 		var err error
 		if raw, full, err = truncateData(data, raw); err != nil {
@@ -333,7 +349,7 @@ func inputNamesNeverSynced(v any, key string) bool {
 			return false
 		}
 		for _, w := range strings.FieldsFunc(x, func(r rune) bool {
-			return unicode.IsSpace(r) || strings.ContainsRune("\"'`;|&<>(){}=,", r)
+			return unicode.IsSpace(r) || strings.ContainsRune("\"'`;|&<>(){}=,:", r) // git show HEAD:.env
 		}) {
 			if neverSyncedPath(w) {
 				return true

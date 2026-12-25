@@ -1,4 +1,5 @@
 import type { SessionSummary } from "../contract.ts";
+import { agentNext } from "./agents.ts";
 import { machineOf, waitsFor, type Machine } from "./machines.ts";
 import { continueOn, movingTo, startingOn, startsFor } from "./moves.ts";
 import { startHelp } from "./powerState.ts";
@@ -66,7 +67,7 @@ export function sessionWords(s: SessionSummary, machines: readonly Machine[], no
   }
   if (s.state === "paused") {
     const at = waitsFor(s, machines);
-    const { line, help } = pausedWords(s.pausedReason, at, s.agent);
+    const { line, help } = pausedWords(s.pausedReason, at, agentNext(s));
     const next = continueOn(s, machines);
     const power = next && startsFor(next) ? `${next.name} is off and starts first.` : s.pausedReason === "machine_offline" && at?.power ? startHelp(at.power) : null;
     const button: SessionButton | null = next

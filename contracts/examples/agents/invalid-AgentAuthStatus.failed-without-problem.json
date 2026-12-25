@@ -1,0 +1,13 @@
+{
+  "agent": "goose",
+  "kind": "none",
+  "method": null,
+  "ok": false,
+  "cliVersion": null,
+  "adapterVersion": null,
+  "credentialSetAt": null,
+  "loginExpiresAt": null,
+  "warnings": [],
+  "checkedAt": 1797431405000,
+  "state": "failed"
+}

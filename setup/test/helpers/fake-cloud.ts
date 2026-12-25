@@ -625,9 +625,15 @@ export class FakeRouter {
   machineView(): MachineStatus {
     this.machineReads++;
     const power = this.ownPower.length > 1 ? this.ownPower.shift() : this.ownPower[0];
+    const hub = [...this.deployments.values()].at(-1);
+    let server = hub?.devices.find((x) => x.kind === "machine" && !x.revoked);
+    // Its program has come with the code that setup gave it.
+    if (hub !== undefined && hub.enrollmentCodes.length > 0 && server === undefined && this.ownMachineState !== "not_configured") {
+      hub.devices.push((server = { deviceId: "dev_ownmachine", kind: "machine", name: "Own machine", primary: false, token: "lfd_ownmachine", revoked: false }));
+    }
     return {
       ...(power && { power: { state: power, since: 1, can: { start: false, stop: false, restart: false }, by: [], provider: "home", key: "none" } }),
-      provider: "own", state: this.ownMachineState, size: null, region: null, deviceId: this.ownMachineState === "not_configured" ? null : "dev_ownmachine",
+      provider: "own", state: this.ownMachineState, size: null, region: null, deviceId: server?.deviceId ?? null,
       image: null, claudeCodeVersion: null, startedAt: null, lastError: null, retry: null, alwaysOn: true,
     };
   }

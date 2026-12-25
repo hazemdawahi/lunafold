@@ -376,9 +376,18 @@ space's own folder is a project only when it is a repository. A project for whic
   leaves in the wait, the holder gives its agent the message, and `session/cancel` as soon as the file holds it. The
   file then ends with the agent's note that its reply was stopped, and no agent goes on with the message by itself: the
   owner can still take it out of the queue, change it or stop it (D-966). The next holder finds it in the file, waits
-  for the project as with any message, and then asks its agent to go on (handoff.md §11 rule 7). Where nobody could do
+  for the project as with any message, and then asks its agent to go on (handoff.md §11 rule 7). When another agent goes
+  on instead, the message goes to that one like any that waits (handoff.md §13, D-981). Where nobody could do
   that (the agent or the machine ended), the session ends with `session_not_found`, and "Try again" starts another one
   with the same words (files-api.md §10.7).
+- **A basic agent** (agent-profiles.md §3) is no such case: its record is Lunafold's own and is there from the start. Its
+  agent hears nothing of a message that is stopped or leaves in the wait. The one exception is the first message of a
+  change of the agent that the owner stops: the conversation comes along with it, so the agent gets both, and then
+  `session/cancel`.
+- **The new session of a change of the agent** (handoff.md §13) leaves nothing in that case. Its agent hears nothing, and
+  the router starts another one with the same message once there is a device for it. When the change has no message, the
+  device waits for the project before it tells the agent to go on, and sends no `turn.started` until then. The time that
+  a new agent has to answer stands still in both waits.
 - **A stop of the server** (power.md §11) does not wait for a message that only waits for its project. The router takes the
   lease back at once (`lease.revoke`, `stop`, `now`), and the message goes to an agent after the next start. A cut reply
   that waits is one that runs there: the stop waits until it went on and ended (modes.md §8.1).
@@ -499,7 +508,10 @@ The agent's own program starts by its absolute path with the image's Node.
   a tool's sign-in goes by link and code, and never a password or key in the conversation. Servers bind to `127.0.0.1`.
   Commit here, the person pushes. What had to be installed by hand goes into `.lunafold/setup.sh`. The runner puts the
   sentence about a graphics card behind these words, and takes only that away again (machine.md §7.12).
-- Another agent gets the same text through its own way of reading instructions. No adapter does that yet.
+- **Any other agent** gets the text of that file with its first message on the server: one block in front of the owner's
+  words, marked as meant for the agent (D-983). It gets it once for each session of its own, and again when the text
+  changed, as with a new card. The conversation has none of it: the page does not show it, and a handover does not take
+  it along. An agent of the list, or a person's own, could make its title of these words, so its title does not count.
 
 ### 10.7 `.lunafold/setup.sh`
 

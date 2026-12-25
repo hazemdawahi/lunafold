@@ -102,7 +102,7 @@ export function setNumbers(routerRoot: string, numbers: Record<string, number>):
 }
 
 /**
- * Copies router/src with the sources it imports by relative path (contracts/ts/src with contracts/agent-profiles,
+ * Copies router/src with the sources it imports by relative path (contracts/ts/src with the agents' files,
  * providers/src) and their tsconfig.json files into `<dir>/src`, keeping the repository layout, plus the built web page
  * (or an empty assets directory). Returns the copied router root and assets directory.
  */
@@ -116,8 +116,10 @@ export function snapshotRouter(dir: string, source?: string): { routerRoot: stri
     cpSync(join(from, pkg, "src"), join(snap, pkg, "src"), { recursive: true });
     cpSync(join(from, pkg, "tsconfig.json"), join(snap, pkg, "tsconfig.json"));
   }
-  // The agents' profiles, which contracts/ts/src/agent-profiles.ts imports.
-  if (existsSync(join(from, "contracts/agent-profiles"))) cpSync(join(from, "contracts/agent-profiles"), join(snap, "contracts/agent-profiles"), { recursive: true });
+  // The agents' profiles, the list of agents and the path rules, which contracts/ts/src imports; an older source has not all.
+  for (const data of ["agent-profiles", "agent-list.json", "examples/state/PathRules.json"]) {
+    if (existsSync(join(from, "contracts", data))) cpSync(join(from, "contracts", data), join(snap, "contracts", data), { recursive: true });
+  }
   const routerRoot = join(snap, "router");
   symlinkSync(join(ROUTER_DIR, "node_modules"), join(routerRoot, "node_modules"), "dir");
   const assetsDir = join(dir, "assets");

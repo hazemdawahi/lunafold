@@ -1,0 +1,9 @@
+{
+  "name": "lunafold-machine-gemini",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Gemini CLI as a machine installs it from this lockfile (contracts/agent-profiles/gemini.json): npm ci --omit=optional --ignore-scripts",
+  "dependencies": {
+    "@google/gemini-cli": "0.74.1"
+  }
+}

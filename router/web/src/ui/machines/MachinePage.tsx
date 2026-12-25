@@ -3,6 +3,7 @@ import { D, type DeploymentStatus, type Device, type SessionSummary } from "../.
 import { statusApi } from "../../api/routes.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
 import { useAdds } from "../../state/adds.ts";
+import { agentHref, FIRST_AGENT } from "../../state/agents.ts";
 import { app, refreshStatus, toast } from "../../state/app.ts";
 import { machineOf, SERVER_ID, useMachines, type Machine } from "../../state/machines.ts";
 import { optimistic } from "../../state/optimistic.ts";
@@ -11,7 +12,8 @@ import type { PowerButton } from "../../state/serverPower.ts";
 import { sessionTitle, sortedSessions } from "../../state/sessions.ts";
 import { useStore } from "../../state/store.ts";
 import { usePlacedWarnings } from "../../state/warnings.ts";
-import { notSetUpWords, signInWords, sinceWords } from "../../state/words.ts";
+import { signInWords, sinceWords } from "../../state/words.ts";
+import { notSetUpWords } from "../../state/startWords.ts";
 import { SOON, useJoined } from "../home/motion.tsx";
 import { COVER, ROW } from "../home/Tree.tsx";
 import { goesOn, nowWords } from "../home/words.ts";
@@ -25,7 +27,7 @@ import { Sentence, SlowLine } from "../shared/Lines.tsx";
 import { Loaded } from "../shared/Loaded.tsx";
 import { machineIcon } from "../shared/machineIcon.ts";
 import { Notices } from "../shared/Notices.tsx";
-import { Page } from "../shared/Page.tsx";
+import { LINK, Page } from "../shared/Page.tsx";
 import { Disc, QUIET_TEXT, Rows, UnderRows, useRowPage, WordButton } from "../shared/Rack.tsx";
 import { Section } from "../shared/Section.tsx";
 import { agentWords } from "./agentWords.ts";
@@ -347,7 +349,16 @@ function Whole({ m, status, onRemoving }: { m: Machine; status: DeploymentStatus
                     {a.cliVersion ? <RemoteText className={QUIET_TEXT} text={a.cliVersion} /> : null}
                     <span className="w-full type-quiet text-muted-foreground">
                       <Sentence text={`${words.line}.`} className={words.out ? "text-destructive" : undefined} />
-                      {words.out ? <Sentence text={` ${signInWords(m, a.agent)}.`} /> : null}
+                      {a.state && a.state !== "ready" && a.agent !== FIRST_AGENT ? (
+                        <>
+                          {" "}
+                          <a href={agentHref(a.agent)} className={LINK}>
+                            {a.state === "sign_in" ? "Sign in" : "See more"}
+                          </a>
+                        </>
+                      ) : words.out ? (
+                        <Sentence text={` ${signInWords(m, a.agent)}.`} />
+                      ) : null}
                     </span>
                   </div>
                 ))}

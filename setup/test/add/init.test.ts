@@ -80,7 +80,26 @@ it("--recover --own-host is the owner's word, also for another server than the o
   anotherOne(w);
   await w.init(["--recover", "--own-host", "sam@new-box"]);
   expect(w.sshScripts.map((s) => s.host)).toEqual(["sam@new-box"]);
-  expect((record(w).own as { deviceId?: string }).deviceId).toBeUndefined();
+  expect((record(w).own as { deviceId?: string }).deviceId, "the one that is there now").toBe("dev_second");
+});
+
+// By that id this computer opens the server's sign-ins (files-api.md §12.1), and knows that the owner removed it.
+it("init writes down which server it installed, and an update does it for a record of an earlier version", async () => {
+  const w = new World();
+  await w.init(["--machine", "own", "--own-host", SERVER]);
+  const own = () => (w.state() as { own?: { deviceId?: string } }).own;
+  expect(own()).toMatchObject({ host: SERVER, deviceId: "dev_ownmachine" });
+  const { deviceId: _, ...older } = own()!;
+  w.fs.writeSync(STATE, JSON.stringify({ ...w.state(), own: older }), 0o600);
+  w.publish("1.2.4");
+  await w.init();
+  expect(own()?.deviceId).toBe("dev_ownmachine");
+  for (const d of w.deployment()?.devices ?? []) if (d.kind === "machine") d.revoked = true;
+  w.router.ownMachineState = "not_configured";
+  w.sshScripts.length = 0;
+  w.publish("1.2.5");
+  await w.init();
+  expect([w.sshScripts, own()]).toEqual([[], undefined]);
 });
 
 it("init updates no server that the owner removed", async () => {

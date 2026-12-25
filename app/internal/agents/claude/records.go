@@ -39,6 +39,7 @@ type record struct {
 type apiMessage struct {
 	ID         string          `json:"id"`
 	Role       string          `json:"role"`
+	Model      string          `json:"model"`
 	Content    json.RawMessage `json:"content"`
 	StopReason *string         `json:"stop_reason"`
 }

@@ -6,7 +6,9 @@ import {
 } from "@simplewebauthn/browser";
 import { D, type AuthenticationResponseJSON, type JoinRequest, type LoginOptionsResponse, type MeResponse, type OwnerYesStatement, type PublicKeyCredentialRequestOptionsJSON, type RegisterOptionsResponse, type RegisterVerifyResponse, type RegistrationResponseJSON } from "../contract.ts";
 import { parseValuesYes, type ValuesProject, type ValuesYesStatement } from "../../../../contracts/ts/src/values.ts";
-import { authApi, joinsApi, valuesApi } from "../api/routes.ts";
+import { authApi } from "../api/routes.ts";
+import { valuesApi } from "../api/values.ts";
+import { joinsApi } from "../api/joins.ts";
 import { oldSignInEnded } from "../state/signOut.ts";
 
 export { unlockName } from "./unlock.ts";

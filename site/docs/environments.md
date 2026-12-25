@@ -14,8 +14,8 @@ then your tools, each project's packages and its `.env` values. The project you 
 
 1. Start a session there, or [move one there](https://lunafold-snowy.vercel.app/docs/sessions.md#change-the-machine), and ask for what you want.
 2. The first time, your phone asks once: may this project get the values from your `.env` files there? It asks about
-   the packages too, unless Claude Code already trusts that folder on your computer. Confirm with your face,
-   fingerprint or screen lock.
+   the packages too, unless your agent is Claude and already trusts that folder on your computer. Confirm with your
+   face, fingerprint or screen lock.
 3. Lunafold installs the tools and packages and starts the databases. The session shows it in one line. Then your
    message goes to your agent.
 

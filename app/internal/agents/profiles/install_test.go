@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -211,7 +212,7 @@ func TestInstallArchive(t *testing.T) {
 	if got := names(t, filepath.Join(dir, "opencode")); !slices.Equal(got, []string{installMarker, "agent"}) {
 		t.Errorf("the new copy holds %v", got)
 	}
-	if got := names(t, dir); !slices.Equal(got, []string{".opencode.lock", "opencode"}) {
+	if got := names(t, dir); !slices.Equal(got, []string{".opencode.lock", ".opencode.use", "opencode"}) {
 		t.Errorf("the folder holds %v", got)
 	}
 }
@@ -237,7 +238,7 @@ func TestInstallArchiveRefused(t *testing.T) {
 				t.Errorf("argv %v", argv)
 			}
 			failed(t, err, c.why)
-			if got := names(t, dir); !slices.Equal(got, []string{".opencode.lock"}) {
+			if got := names(t, dir); !slices.Equal(got, []string{".opencode.lock", ".opencode.use"}) {
 				t.Errorf("it left %v", got)
 			}
 		})
@@ -340,6 +341,72 @@ echo x > "$2/node_modules/@google/gemini-cli/bundle/gemini.js"`
 	standIn(t, filepath.Join(bin, "npm"), npm)
 	if _, err := Install(t.Context(), p, dir, lockfiles); err != nil {
 		t.Error(err)
+	}
+}
+
+// A computer without the agent gets Lunafold's own copy: the archive for its system, or the package by the image's lockfile
+// with a Node.js that is new enough. What went wrong is a code beside the sentence.
+func TestInstallPinned(t *testing.T) {
+	problem := func(err error) any {
+		var e *contract.Error
+		if !errors.As(err, &e) {
+			return nil
+		}
+		return e.Details["problem"]
+	}
+	bin, dir := t.TempDir(), t.TempDir()
+	s := NewScanner(bin, noSpaces, contract.SystemClock)
+	p, _ := pinned(t, archive(t, "agent"), "agent")
+	mac, _ := pinned(t, archive(t, "agent", "for-a-mac"), "agent")
+	p.Install.Laptop.Archives = map[string]contract.ProfileArchivePin{"darwin-arm64": mac.Install.Machine.Archives.ARM64}
+	for system, holds := range map[string][]string{
+		"linux-x64":    {installMarker, "agent"},
+		"darwin-arm64": {installMarker, "agent", "for-a-mac"},
+	} {
+		argv, err := s.InstallPinned(t.Context(), p, dir, system)
+		if err != nil || !slices.Equal(argv, []string{filepath.Join(dir, p.Kind, "agent")}) {
+			t.Fatalf("%s: %v %v", system, argv, err)
+		}
+		if got := names(t, filepath.Join(dir, p.Kind)); !slices.Equal(got, holds) {
+			t.Errorf("%s: the copy holds %v", system, got)
+		}
+	}
+	_, err := s.InstallPinned(t.Context(), p, dir, "windows-x64")
+	if failed(t, err, "there is none for windows-x64"); problem(err) != "no_build" {
+		t.Errorf("the problem is %v", problem(err))
+	}
+
+	npm := shipped(t, "gemini")
+	_, err = s.InstallPinned(t.Context(), npm, dir, "darwin-arm64")
+	if failed(t, err, "there is no Node.js"); problem(err) != "node_missing" {
+		t.Errorf("the problem is %v", problem(err))
+	}
+	standIn(t, filepath.Join(bin, "node"), "echo v18.20.0 darwin arm64")
+	_, err = s.InstallPinned(t.Context(), npm, dir, "darwin-arm64")
+	if failed(t, err, "it needs Node.js 20 or later, and this one is 18.20.0"); problem(err) != "node_missing" {
+		t.Errorf("the problem is %v", problem(err))
+	}
+	standIn(t, filepath.Join(bin, "node"), "echo v22.19.0 darwin arm64")
+	standIn(t, filepath.Join(bin, "npm"), "echo 'npm error code ENOTFOUND'; exit 1")
+	_, err = s.InstallPinned(t.Context(), npm, dir, "darwin-arm64")
+	if failed(t, err, "npm failed with ENOTFOUND"); problem(err) != "download_failed" {
+		t.Errorf("the problem is %v", problem(err))
+	}
+	standIn(t, filepath.Join(bin, "npm"), "echo 'npm error code ENOSPC'; exit 1")
+	_, err = s.InstallPinned(t.Context(), npm, dir, "darwin-arm64")
+	if failed(t, err, "the disk is full"); problem(err) != "disk_full" {
+		t.Errorf("the problem is %v", problem(err))
+	}
+}
+
+// The lockfiles that a computer installs from are the image's.
+func TestComputerLocks(t *testing.T) {
+	for _, name := range []string{"package.json", "package-lock.json"} {
+		own, err := computerLocks.ReadFile("locks/gemini/" + name)
+		image, err2 := os.ReadFile("../../../../machine/gemini/" + name)
+		if err != nil || err2 != nil || !bytes.Equal(own, image) {
+			t.Errorf("%s: %v %v; copy machine/gemini/ to app/internal/agents/profiles/locks/gemini/", name, err, err2)
+		}
 	}
 }
 

@@ -1,6 +1,9 @@
 package contract
 
-import "strconv"
+import (
+	"regexp"
+	"strconv"
+)
 
 // Types of contracts/schema/config.json (config.md).
 
@@ -40,11 +43,24 @@ const (
 	LogError LogLevel = "error"
 )
 
-// KeychainAccount is a Keychain account under service "lunafold" (config.md §2). Only the
-// device token is stored: admin tokens stay in memory and Fly tokens are never kept (SEC-4).
+// KeychainAccount is a Keychain account under service "lunafold" (config.md §2). Only the device token and the keys that the
+// owner gave for an agent are stored: admin tokens stay in memory and Fly tokens are never kept (SEC-4).
 type KeychainAccount string
 
 const KeychainDeviceToken KeychainAccount = "device-token"
+
+const agentKeyAccount = "agent-key-"
+
+// AgentKeyAccount keeps the key of one agent for one of its variables (agent-profiles.md §2.1), such as
+// agent-key-opencode-OPENAI_API_KEY.
+func AgentKeyAccount(kind, env string) KeychainAccount {
+	return KeychainAccount(agentKeyAccount + kind + "-" + env)
+}
+
+// ForAgentKey reports whether a is an AgentKeyAccount.
+func (a KeychainAccount) ForAgentKey() bool { return agentKeyForm.MatchString(string(a)) }
+
+var agentKeyForm = regexp.MustCompile(`^` + agentKeyAccount + `[a-z][a-z0-9]{1,31}-[A-Z][A-Z0-9_]{0,63}$`)
 
 // Settings are the owner settings (config.md §6). Never-synced overrides are laptop-local
 // (LocalSpace.NeverSyncOverrides), never a deployment setting.
@@ -68,6 +84,9 @@ type Settings struct {
 	NewSessionModes map[string]string `json:"newSessionModes,omitempty"`
 	// OlderWork is empty until the owner chose.
 	OlderWork OlderWork `json:"olderWork,omitempty"`
+	// Agents are the kinds the owner added, the first added first (files-api.md §12.1). Claude is always there and never in it.
+	// An empty list says that he has none; a hub from before the list sends nothing.
+	Agents []string `json:"agents,omitzero"`
 }
 
 // SettingsPatch is PATCH /v1/settings (mode changes go through PUT /v1/mode).
@@ -343,6 +362,7 @@ type WrapperLeaseLostEvent struct {
 	Holder     DeviceKind `json:"holder,omitempty"`
 	HolderName string     `json:"holderName"`
 	Reason     string     `json:"reason"`
+	Agent      string     `json:"agent,omitempty"` // the one that goes on with the conversation (handoff.md §13)
 }
 
 // WrapperRestartEvent is the "restart" event data.

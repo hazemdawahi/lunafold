@@ -1,6 +1,7 @@
 package wrapper
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -272,7 +273,7 @@ func (s *session) follow(ctx context.Context) {
 }
 
 func (s *session) reregister(ctx context.Context) {
-	hello := contract.WrapperHello{PID: int64(s.o.PID), Cwd: s.o.Cwd, Argv: append([]string{"claude"}, s.o.Args...)}
+	hello := contract.WrapperHello{PID: int64(s.o.PID), Cwd: s.o.Cwd, Argv: append([]string{agent}, s.o.Args...)}
 	s.mu.Lock()
 	if s.stopped != "" && s.sid != "" {
 		// A stop ended claude: the terminal still has the session open, and the new daemon restarts it
@@ -320,7 +321,7 @@ func (s *session) handle(ctx context.Context, name contract.WrapperEventName, da
 			s.mu.Lock()
 			s.holder = &holder
 			s.mu.Unlock()
-			s.banner(leaseLostText(holder))
+			s.banner(cmp.Or(contract.GoesOnWith(agent, ev.Agent, ""), leaseLostText(holder)))
 		}
 	case contract.WrapperEventInterrupt:
 		if c := s.current(); c != nil {

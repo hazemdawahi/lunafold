@@ -5,6 +5,7 @@ package profiles
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -89,6 +90,40 @@ func (f *Family) End() {
 			_ = syscall.Kill(pid, syscall.SIGKILL)
 		}
 		gone()
+	}
+}
+
+// Note writes down in dir that the agent runs. gone takes the note away once it and all that it started have ended: one that
+// is still there was left by a Lunafold that ended hard (EndLeft).
+func (f *Family) Note(dir string) (gone func()) {
+	f.Look()
+	f.mu.Lock()
+	began := f.began[f.Agent]
+	f.mu.Unlock()
+	note := filepath.Join(dir, strconv.Itoa(f.Agent))
+	if began == "" || os.MkdirAll(dir, 0o700) != nil || os.WriteFile(note, []byte(began), 0o600) != nil {
+		return func() {}
+	}
+	return func() { _ = os.Remove(note) }
+}
+
+// EndLeft ends the agents that have a note in dir, with all that they started. Some live on after their input closed, and two
+// agents never work on one conversation. Nothing of this process may run there yet.
+func EndLeft(dir string) {
+	notes, _ := os.ReadDir(dir) // none: nothing was left
+	for _, n := range notes {
+		note := filepath.Join(dir, n.Name())
+		began, _ := os.ReadFile(note)
+		if pid, err := strconv.Atoi(n.Name()); err == nil && pid > 1 {
+			f := &Family{Agent: pid}
+			f.Look()
+			if at := f.began[pid]; at != "" && at == string(began) { // else the number belongs to another program now
+				_ = syscall.Kill(-pid, syscall.SIGKILL)
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+				f.End()
+			}
+		}
+		_ = os.Remove(note)
 	}
 }
 

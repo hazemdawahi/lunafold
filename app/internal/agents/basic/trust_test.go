@@ -278,7 +278,7 @@ func TestPlainJSON(t *testing.T) {
 		`{"a": "open`:                          `{"a": "open`,
 		`{} // end`:                            `{} `,
 	} {
-		if got := string(plainJSON([]byte(in))); got != want {
+		if got := string(contract.PlainJSON([]byte(in))); got != want {
 			t.Errorf("%q became %q, not %q", in, got, want)
 		}
 	}

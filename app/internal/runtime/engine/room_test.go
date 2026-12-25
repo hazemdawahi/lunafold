@@ -135,8 +135,9 @@ func TestAMoveAtAFullHubSaysSo(t *testing.T) {
 	}
 }
 
-// registeredBefore checks that the router heard of sidA's registration, with behind, before the release of its lease.
-func (h *harness) registeredBefore(t *testing.T, behind bool) {
+// registeredBefore checks that the router heard of sidA's registration, with behind and filesOnly, before the release of
+// its lease.
+func (h *harness) registeredBefore(t *testing.T, behind, filesOnly bool) {
 	t.Helper()
 	last, gone := -1, -1
 	for i, m := range h.r.Sent() {
@@ -144,7 +145,7 @@ func (h *harness) registeredBefore(t *testing.T, behind bool) {
 		case *contract.SessionRegisterMsg:
 			if m.Session.SessionID == sidA && gone < 0 {
 				last = i
-				if m.Session.Behind != behind {
+				if m.Session.Behind != behind || m.Session.FilesOnly != filesOnly {
 					last = -1
 				}
 			}
@@ -153,7 +154,7 @@ func (h *harness) registeredBefore(t *testing.T, behind bool) {
 		}
 	}
 	if last < 0 || gone < 0 {
-		t.Fatalf("no registration with behind %v before the release: %s", behind, h.summary())
+		t.Fatalf("no registration with behind %v, files only %v before the release: %s", behind, filesOnly, h.summary())
 	}
 }
 
@@ -172,7 +173,7 @@ func TestARestOnAFullHubSaysWhatIsOnlyHere(t *testing.T) {
 	sy.behind.Store(&proj)
 	h.ready(sidA, 6)
 	h.advanceUntil("the release at rest", time.Second, 2*time.Minute, func() bool { return len(h.releases(sidA)) == 1 })
-	h.registeredBefore(t, true)
+	h.registeredBefore(t, true, true)
 	if sy.folder.Load() != nil || sy.all.Load() {
 		t.Fatalf("a session at rest sent a project that waits: %v", sy.folder.Load())
 	}
@@ -204,7 +205,7 @@ func TestWhatIsOnlyHereIsSaidWhenTheTimeIsOver(t *testing.T) {
 	budget := int64(10_000)
 	h.mustAck(&contract.LeaseRevokeMsg{SessionID: sidA, Epoch: 6, Reason: contract.RevokeOwner, When: "now", DeadlineMs: &budget})
 	h.advanceUntil("the release", 100*time.Millisecond, 10*time.Second, func() bool { return len(h.releases(sidA)) == 1 })
-	h.registeredBefore(t, true)
+	h.registeredBefore(t, true, false)
 }
 
 // A `lunafold claude` session that the owner moves takes its project along like any other, and says when it cannot.
@@ -238,7 +239,7 @@ func TestAMoveOfATerminalSessionTakesItsFolder(t *testing.T) {
 			if refused == nil && (len(errs) != 0 || c.SpaceComplete != nil) || refused != nil && (len(errs) != 1 || c.SpaceComplete == nil) {
 				t.Fatalf("%d session.error, the release %+v", len(errs), c)
 			}
-			h.registeredBefore(t, refused != nil)
+			h.registeredBefore(t, refused != nil, refused != nil)
 		})
 	}
 }

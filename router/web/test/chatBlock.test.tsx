@@ -56,6 +56,31 @@ const RESUME =
 const turnEnd = (stopReason: string): BlockOf<"turn_end"> => ({ kind: "turn_end", key: "turn:t1:end", ts: 1, data: { turnId: "t1", stopReason, error: null } as unknown as TurnEndedData });
 const moved = (e: CanonicalEvent): BlockOf<"handoff"> => ({ kind: "handoff", key: e.eventKey, ts: e.ts, data: e.data as HandoffData });
 
+it("says in one line that another agent goes on, whose name is only text", () => {
+  expect(show({ kind: "goes_on", key: "b:goes-on", agent: "goose" }).querySelector('[data-slot="goes-on"]')!.textContent).toBe("Goose goes on from here.");
+  expect(speaksIn([{ key: "x", whole: true, items: [{ kind: "goes_on", key: "x", agent: "goose" }] }], 0, "goose")).toBeNull();
+});
+
+it("names the agent that could not answer, and never blames the hub for it", () => {
+  const failed = (code: string, agent = "goose"): string => {
+    const b = turnEnd("error");
+    return show({ ...b, data: { ...b.data, error: { code, message: "x", retryable: true } } as TurnEndedData }, session({ agent })).textContent!;
+  };
+  expect(["internal", "unavailable"].map((code) => failed(code))).toEqual(Array(2).fill("Goose could not answer. Look at its account, or go on with another agent."));
+  expect(failed("unavailable", "claude")).toMatch(/^Claude could not answer\. /);
+  expect(failed("agent_crashed")).toBe("Goose crashed in the middle of its reply.");
+});
+
+it("names a mode as the box under the conversation does, never by another agent's id", () => {
+  const line = (mode: string, s: SessionSummary) => {
+    const t = new Timeline();
+    t.add([acp(1, "mode:1", { sessionUpdate: "current_mode_update", currentModeId: mode })]);
+    return show(buildChat(t.items(), null)[0] as BlockOf<"info">, s).textContent;
+  };
+  expect(line("approve", session({ agent: "goose", agentModes: { currentModeId: "approve", availableModes: [{ id: "approve", name: "Ask me" }] } }))).toBe("Mode: Ask me");
+  expect(line("acceptEdits", session())).toBe("Mode: Accept edits");
+});
+
 describe("ChatBlock for a move", () => {
   it("shows Lunafold's continuation prompt as a closed note that opens to the full text, not as the owner's message", () => {
     const el = show({ kind: "user", key: "turn:t2:start", ts: 1, blocks: [{ type: "text", text: RESUME }], source: "continuation", truncated: false });

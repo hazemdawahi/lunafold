@@ -78,8 +78,11 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `POST /v1/sessions/{id}/cancel`, `/bring-back`, `/run-on`, `/retry` | owner; bring-back also the session's home laptop device (auth.md §4.3) | 10.7 |
 | `POST /v1/sessions/{id}/permissions/{requestId}`, `/elicitations/{requestId}` | owner (an `allow_*` answer for a session on a laptop: web step-up within `stepUpApproveMaxAgeMs`, or the owner's yes) | 10.8 |
 | `POST /v1/sessions/{id}/agent-mode` | owner (a mode that approves by itself, for a session a laptop runs: web step-up within `stepUpApproveMaxAgeMs`, or the owner's yes) | 10.9 |
+| `POST /v1/sessions/{id}/agent`, `POST /v1/sessions/{id}/agent/cancel` | owner | 10.10 |
 | `POST /share-target` | none | 11.4 |
 | `GET /v1/devices`, `POST /v1/devices`, `PATCH /v1/devices/{id}`, `DELETE /v1/devices/{id}`, `POST /v1/devices/{id}/rotate-token` | GET owner, device; POST admin; rotate: that device, or admin for a machine device (never web); PATCH owner; DELETE owner (web: step-up) | 12 |
+| `POST /v1/agents`, `DELETE /v1/agents/{kind}` | web (step-up) | 12.1 |
+| `POST /v1/devices/{id}/agents/{kind}/sign-in`, `POST /v1/devices/{id}/agents/{kind}/sign-in/cancel` | web (sign-in: step-up; cancel: none) | 12.1 |
 | `POST /v1/enrollment-codes` | admin; for a new server also laptop and web (step-up) (auth.md §3.1) | 12 |
 | `POST /v1/enroll` | code | 12 |
 | `POST /v1/adds/{id}/answer`, `DELETE /v1/adds/{id}` | answer: web (a yes: step-up); DELETE owner | 12 |
@@ -155,7 +158,7 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 | `method_not_allowed` | 405 | no | | `{allow: [string]}` |
 | `conflict` | 409 | no | CAS base mismatch, or a file/dir kind clash | `{conflicts: [{path, expected: Base, current: Entry\|null, authorityDeviceId?}]}`; `authorityDeviceId` for a device's change inside `.git`, objects apart: the repository's git authority (state.md §12), or the device that asks when the repository has none |
 | `stale_epoch` | 409 | no | fencing (modes.md §5.3) | `{sessionId, currentEpoch, holderDeviceId}` |
-| `lease_held` | 409 | yes | another device holds the lease, or may still run the session (modes.md §5.6) | `{holderDeviceId, holderKind}` |
+| `lease_held` | 409 | yes | another device holds the lease, or may still run the session (modes.md §5.6), or another agent has the conversation (handoff.md §13) | `{holderDeviceId, holderKind, agent?, sessionId?}`: the last two name that agent and the session that goes on |
 | `mode_forbids` | 409 | no | only from a router older than D-451: the mode does not allow it | `{mode}` |
 | `mass_delete_guard` | 409 | no | commit stored for confirmation (state.md §9) | GuardConfirmation |
 | `case_conflict` | 409 | no | case-insensitive name collision (state.md §5.3) | `{path, existingPath}` |
@@ -180,6 +183,8 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 | `machine_busy` | 409 | yes | resize/stop without `force` while turns run; idle-exit refused; stop of an own machine without `endPrograms` while programs of an agent run there (its replies are waited for) | `{sessions: [sessionId]}`, or `{programs: [PowerProgram]}` |
 | `would_erase` | 409 | no | a stop erases the machine's local disks, or may, and carries no `eraseOK` (power.md §11.2) | `{erases: "yes"\|"unknown"}` |
 | `machine_lease_conflict` | 409 | yes | someone else holds the Fly machine lease | — |
+| `agent_not_available` | 409 | yes | the device cannot start that agent now (agents.md §3.12); nothing changed | `{deviceId, reason: "not_added"\|"device_outdated"\|AgentState}` |
+| `agent_not_signed_in` | 409 | yes | the agent has no sign-in on that device; nothing changed | `{deviceId}` |
 | `feed_expired` | 410 | no | `since` older than the retained log | `{oldestSeq}` |
 | `events_purged` | 410 | no | events older than `sessionEventRetentionDays` | `{oldestSeq}` |
 | `expired` | 410 | no | guard confirmation, session request or a new server's code expired | — |
@@ -214,7 +219,8 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 | `insufficient_storage` | 507 | no | DO storage full (`SQLITE_FULL`), or the limit of §3.3 for this upload is reached: then `limitName` is `storageBudgetBytes` or `doStorage`. Any other `limitName` is about a device's own disk | `{limitName?}` |
 
 Codes that appear only inside events (`session.error`, `session.create_failed`) and statuses: `resume_failed`,
-`sync_timeout`, `agent_start_failed`, `agent_crashed`, `install_failed`, `create_failed`, `agent_auth_missing`,
+`sync_timeout`, `agent_start_failed`, `agent_crashed`, `install_failed`, `agent_install_failed` (an added agent could
+not be set up on the device, agents.md §3.12), `create_failed`, `agent_auth_missing`,
 `agent_auth_failed` (the agent rejected its credential during a turn, modes.md §3.2), `mode_not_allowed` (a device
 refused an agent mode it does not take from the web, modes.md §6; also its `error` answer to `session.set_mode` and
 `session.permission_response`, stream.md §5), `trust_required` (a device's `session.create_failed` for a folder that
@@ -609,7 +615,7 @@ agent's title.
 
 ### 10.3 New session
 
-- `POST /v1/sessions` `{ "idempotencyKey", "agent": "claude", "spaceId", "cwd": string (relative, `""` = space root,
+- `POST /v1/sessions` `{ "idempotencyKey", "agent": kind, "spaceId", "cwd": string (relative, `""` = space root,
   must be an existing directory), "prompt": [ContentBlock] | null, "agentModeId"?: string, "deviceId"?: string }`, idem →
   `202 SessionRequest`. A folder that the router does not have yet, such as that of a project that waits (state.md §2.5),
   is `422 invalid_request {field: "cwd", reason: "not_a_directory"}`: until it is there, a session starts on its computer.
@@ -618,6 +624,14 @@ agent's title.
   or revoked device is `422 invalid_request {field: "deviceId", reason: "unknown"}`. An own machine that is off starts
   with it (modes.md §8.1; web: step-up). Without it the session starts where the stored mode says and waits there with a
   `pausedReason` while that device is away; that starts no machine.
+- `agent` (D-735): `claude`, one of `settings.agents`, or a kind that the picked device reports by itself, of the
+  person's own file. Another one is `422 invalid_request {field: "agent", reason: "unknown"}`. A device that says that it
+  cannot start the agent now is refused, and nothing is stored: `409 agent_not_available`, `409 agent_not_signed_in`. A
+  laptop that is away is refused as above, before its agents are looked at. A server that is off is not refused for an
+  agent that it has not set up yet: the request waits (`pending`) until the server is on and has the agent.
+- The mode of an agent other than Claude is one of the `phoneModes` that its device reports (agents.md §3.12), and
+  `not_allowed` else. When none is named, the device starts it in the first of them. The lists of the next two points
+  are Claude's. Which of its modes need the step-up on a laptop is in auth.md §4.4.
 - An absent `agentModeId` is `DEFAULT_SESSION_MODE` (`default`: the agent asks before it edits a file or runs a
   command), which the router stores and sends with `session.create` (D-341). `422 invalid_request {field:
   "agentModeId", reason}`: `format` (not a string of 1–64 characters), `not_allowed` for a mode of
@@ -667,11 +681,14 @@ agent's title.
   this one and every other request and session whose list is trusted now; each device checks its own list against the
   record before any agent starts. No warning follows: the owner knows what he tapped. On a list with an item of group
   `values` this tap alone means "Start without them": only the yes of values.md §5.2, given before it, sends any.
-- `GET /v1/session-requests/{requestId}` → `SessionRequest`; `DELETE` (only while `pending`, a request that waits for
-  trust or for its device too, or `failed`) → `200` with `cancelled`; otherwise `409 invalid_state`. A page lists every
-  request that waits (`sessions.changed.requests`, stream.md §6), so that the owner can cancel it (D-453). A `failed`
-  request rings (push.md §1) and stays in that list until its owner has closed it this way: the sheet that asked for it
-  can be closed long before it fails.
+- `GET /v1/session-requests/{requestId}` → `SessionRequest`; `DELETE` (while `pending`, a request that waits for trust or
+  for its device too, while `starting`, or `failed`) → `200` with `cancelled`; otherwise `409 invalid_state`. A page
+  lists every request that waits (`sessions.changed.requests`, stream.md §6), so that the owner can cancel it (D-453). A
+  `failed` request rings (push.md §1) and stays in that list until its owner has closed it this way: the sheet that
+  asked for it can be closed long before it fails.
+- A request cancelled while `starting` sends its device `lease.revoke` with the request's id, and the device ends the
+  start. A session that it registers all the same is shown nowhere, and what it stored in the hub goes (as after a
+  change that was given up, handoff.md §13).
 
 ### 10.4 Events and event keys
 
@@ -705,7 +722,8 @@ state_unavailable` when it is offline). No agent starts until a prompt arrives (
   session (D-350). The adapter or Claude Code runs those itself, with no question, and they change what later runs
   unasked on that device: a plugin's code, the owner's settings (such as the mode of his next terminals), the rules of
   Auto mode's second model, MCP servers taken over from another tool.
-- `DELETE /v1/sessions/{id}/queue/{promptId}` → `204`; `409 invalid_state` while `delivering`; `404 not_found`.
+- `DELETE /v1/sessions/{id}/queue/{promptId}` → `204`; `409 invalid_state` while `delivering`, also for the message that
+  the new agent of a change was given (§10.10); `404 not_found`.
 
 ### 10.7 Cancel, pick the device, retry
 
@@ -745,7 +763,8 @@ picks the agent's permission mode (ACP `session/set_mode`), not the deployment m
 - **Right**: owner, as for answering a permission request. A mode other than `ASK_FIRST_AGENT_MODES` (`default`,
   `plan`: the agent asks before every change) for a session a laptop runs, or would run, needs a web step-up within
   `stepUpApproveMaxAgeMs` (`403 step_up_required`, auth.md §4.4), or the owner's yes for that agent (D-378). A mode the
-  router does not know counts as one that approves by itself. The router keeps with the wish whether the request passed
+  router does not know counts as one that approves by itself; which modes of an added agent ask first is said there,
+  too. The router keeps with the wish whether the request passed
   that check (a mode in which the agent asks first, a step-up of that age, the owner's yes, or an admin token): a wish
   that did not is never sent to a laptop (below).
 - **With a holder**: the router sends `session.set_mode` (stream.md §5). The holder's canonical
@@ -771,6 +790,40 @@ picks the agent's permission mode (ACP `session/set_mode`), not the deployment m
 - A later request replaces an earlier wish. The holder applies the changes in the order the router sent them, so two
   picks in a row end in the second.
 - The route is not idempotent by key: sending the same mode again applies it again, with no other effect.
+
+### 10.10 Another agent goes on (D-739)
+
+`POST /v1/sessions/{id}/agent` `{ "idempotencyKey", "agent": kind, "when": "turn_end"|"now", "prompt"?: [ContentBlock] }`
+→ `202 { "session": SessionSummary }`, the old session with its `agentChange`. The conversation goes on with the other
+agent, at the place where the session is (modes.md §1). What happens then is handoff.md §13.
+
+- `when` counts only while a reply runs: `turn_end` lets it end first, `now` cuts it as `POST /cancel` does.
+- `prompt` is the owner's first message to the new agent. Without it the agent gets the first of his messages that waits,
+  and is told to go on when there is none. From then on that message cannot be taken out of the queue any more (§10.6:
+  `409 invalid_state {state: "delivering"}`).
+- The agent the session has already: `200 { "changed": false }`.
+- **On a server that is off it is his Start**, as a pick of it is (§10.7): with the unlock (`403 step_up_required`), and
+  `409 machine_unavailable` when nobody can start it now, or while it stops. The change waits until the server is there,
+  and the session shows `paused` with `machine_offline`.
+- **Its conversation has to go up first** when a device holds its lease or has a part that the router lacks. While the
+  router refuses even that (§3.3), the change answers as that upload would, `507 insufficient_storage` or `503
+  platform_quota_exceeded`, and nothing changes.
+- It starts in the owner's `newSessionModes` of that agent when the agent asks him in that mode (auth.md §4.4) or his yes
+  covers it, else in the first of the `phoneModes` that its device reports. No step-up is asked, so none can be passed
+  over: a mode that approves by itself is picked afterwards (§10.9).
+- `run-on` works while the change waits, and the new agent then starts there. Once it starts, `run-on` is `409
+  invalid_state {state: "agent_change"}` until it has answered.
+- The folder's trust for the new agent is asked on the old session: its `trust` card, its `pausedReason` and its `trust`
+  route (§10.3).
+- Refused, and nothing changed: `409 agent_not_available {deviceId, reason}` with `reason` `not_added`,
+  `device_outdated` (no capability `agents`), or the agent's `state` there; `409 agent_not_signed_in {deviceId}`;
+  `409 open_in_terminal`; `409 state_unavailable {deviceId}`: the conversation is only on a computer that is away; `409
+  laptop_not_present` and `409 machine_unavailable`, as for `run-on`; `409 invalid_state {state}` with `state`
+  `agent_change` while a change waits or runs, or `not_current` for a session that has a `continuedBy`.
+- `POST /v1/sessions/{id}/agent/cancel` `{}` → `202 { "session" }`: the old session is as before. `409 invalid_state`
+  when no change waits or runs: the new agent has answered.
+- A prompt, a pick of a device or a mode for a session that is not the current one: `409 invalid_state {state:
+  "not_current", sessionId}`, which names the current one.
 
 ## 11. Web uploads, editing, open in app
 
@@ -862,7 +915,10 @@ state its `line`, as text from outside. "Restart now" stands there with the stat
 
 The agents and the warnings of a device are checked like that too, since every page and every device reads them. An agent
 needs a right `agent` and has the fields of AgentAuthStatus alone: a `kind` that the router does not know is `other`, a
-wrong text or time is null, and of its `warnings` the codes of §3.2 stay; at most `deviceAgentsMax` agents stay. A warning
+wrong text or time is null, and of its `warnings` the codes of §3.2 stay; at most `deviceAgentsMax` agents stay. Its
+`state` is one of agents.md §3.12, or the agent has none and counts as before; a `problem` that the router does not know
+is `other`; `name` and the names in `modes` and `signIn` are cleaned and cut as a text of the hardware, and each list
+keeps its first `deviceAgentModesMax` right entries; a `phoneModes` entry that is not in `modes` is left out. A warning
 needs a code in the form of §3.2, also one that the router does not know. Its `details` hold texts, numbers, yes or no,
 and lists and records of those; what goes deeper is left out. The warnings of a device have `deviceWarningsMaxBytes`
 together: one that does not fit loses the lists and records of its details, and is left out where that is not enough.
@@ -912,6 +968,24 @@ CPUs, then `this computer`, and then the ends of long names. `--json` prints `{ 
 "kind", "state": "online"|"starting"|"stopping"|"off"|"asleep"|"offline"|"failed", "thisComputer": bool, "sessions":
 int, "hardware"?: Hardware, "diskFreeBytes"?: int, "gpu"?: GpuReport } ] }` in the same order.
 
+### 12.1 Agents (D-734, D-736)
+
+What a device does with an added agent, and what it says about it, is in agents.md §3.12.
+
+| Route | Request | Response |
+|---|---|---|
+| `POST /v1/agents` | `{ "kind" }` (web; step-up) | `200 { "agents": [kind] }`, the list with it. Every connected device gets `settings.changed`. For a kind that is in the list already nothing in it changes, but the devices hear of it again: one whose install failed tries again at once. `422 invalid_request {field: "kind", reason: "unknown"}` for one that cannot be added; `413 too_large {limitName: "addedAgentsMax"}` |
+| `DELETE /v1/agents/{kind}` | — (web; step-up) | `200 { "agents": [kind] }`, also when it was not in it. `409 invalid_state {state: "in_use", sessions: [sessionId]}` while a reply of one of its sessions runs or a change to it does. Its sessions stay and can be read; a prompt to one is `409 agent_not_available {reason: "not_added"}` |
+| `POST /v1/devices/{id}/agents/{kind}/sign-in` | `{ "methodId" }`, one of the device's `signIn` (web; step-up) | `202 { "opensOn": deviceId }`: the computer on which the sign-in opens. For a server that is the computer that added it (`addedBy`), and no other one: only that one knows how to reach it. For a server without `addedBy`, which `init` set up, it is the main computer (D-982). `409 laptop_not_present` when that computer is away, or the server came by a line; `409 machine_unavailable` while the server itself is not there; `409 invalid_state {state: "no_window", deviceId}` when that computer says within `agentSignInOpenWaitMs` that it opened nothing: it has no screen, or does not know the server; `409 agent_not_available` when the agent is not set up there; `422 invalid_request {field: "methodId", reason: "unknown"}`; `404 not_found` |
+| `POST /v1/devices/{id}/agents/{kind}/sign-in/cancel` | `{}` (web) | `204`, also when no sign-in runs |
+
+**Which kinds can be added:** those of a profile that is switched on (`shown`, agent-profiles.md §1), but `claude`, which
+is always there, and those of `agent-list.json` that have a system in `systems`. The router has that list from its own
+release. A device from an older release that does not know a kind says `unsupported` with `outdated`.
+
+A step-up here is one within `stepUpMaxAgeMs` (auth.md §4.4): an added agent is a program that runs on every machine of
+the owner.
+
 ## 13. Machine
 
 `MachineStatus` = `{ "provider": "fly"|"own"|"local"|"none", "state": MachineState (modes.md §8), "size": SizeOption|null,
@@ -959,16 +1033,16 @@ Fly machine through the provider; the runner's SIGTERM handling turns running tu
 ## 14. Settings, mode, status, health
 
 - `GET /v1/settings` → `Settings` (config.md §6). `PATCH /v1/settings` (partial) → `Settings`; invalid values →
-  `422 invalid_request {field}`; `mode` and `machineSize` are not patchable here.
+  `422 invalid_request {field}`; `mode`, `machineSize` and `agents` (§12.1) are not patchable here.
 - A PATCH that lowers `historyRetentionDays` while a space holds history older than the new value changes nothing and
   answers `422 invalid_request` with `details` `{ "field": "historyRetentionDays", "reason": "confirmation_required",
   "from", "to", "cutoffAt", "versions", "deletedPaths", "oldestAt" }`, until it is sent again as
   `PATCH /v1/settings?confirmHistoryRetentionDays=<to>` (config.md §6, D-334).
 - A PATCH of `newSessionModes` alone raises no `security_event` and needs no step-up for a mode in which the agent asks
-  first (`ASK_FIRST_AGENT_MODES`) or while the owner's yes covers the agent; any other mode needs one within
-  `stepUpApproveMaxAgeMs` (D-377): the owner's later sessions start in it, also after the page that set it is signed
-  out. A mode of `NEVER_REMOTE_SESSION_MODES` that no yes of the owner covers there answers `422 {field:
-  "newSessionModes", reason: "not_allowed"}`.
+  first (`ASK_FIRST_AGENT_MODES`, and the modes of an added agent in which it asks him, auth.md §4.4) or while the
+  owner's yes covers the agent; any other mode needs one within `stepUpApproveMaxAgeMs` (D-377): the owner's later
+  sessions start in it, also after the page that set it is signed out. A mode of `NEVER_REMOTE_SESSION_MODES` that no
+  yes of the owner covers there answers `422 {field: "newSessionModes", reason: "not_allowed"}`.
 - A PATCH of `olderWork` alone needs no step-up and raises no `security_event` (D-809): it costs nothing, deletes nothing
   and sends nothing anywhere. With any other field beside it the rules of that field hold.
 - `GET /v1/mode` → `{ "mode", "changedAt" }`. `PUT /v1/mode` `{ "mode": "auto"|"laptop"|"cloud" }` → `{ "mode",
@@ -1114,6 +1188,12 @@ Error bodies are `common.json` `ErrorResponse`; `{}` bodies are `common.json` `E
 | `POST /v1/sessions/{id}/run-on` | `RunOnRequest` | `202` `SessionActionResponse`; `200` `BringBackUnchangedResponse` |
 | `POST /v1/sessions/{id}/retry` | `{}` | `202` `SessionActionResponse` |
 | `POST /v1/sessions/{id}/agent-mode` | `SetAgentModeRequest` | `202` `SessionActionResponse` |
+| `POST /v1/sessions/{id}/agent` | `ChangeAgentRequest` | `202` `SessionActionResponse`; `200` `BringBackUnchangedResponse` |
+| `POST /v1/sessions/{id}/agent/cancel` | `{}` | `202` `SessionActionResponse` |
+| `POST /v1/agents` | `AddAgentRequest` | `AgentsResponse` |
+| `DELETE /v1/agents/{kind}` | — | `AgentsResponse` |
+| `POST /v1/devices/{id}/agents/{kind}/sign-in` | `AgentSignInRequest` | `202` `AgentSignInResponse` |
+| `POST /v1/devices/{id}/agents/{kind}/sign-in/cancel` | `{}` | — |
 | `POST /v1/sessions/{id}/permissions/{requestId}` | `PermissionAnswerRequest` | `AnswerResponse` |
 | `POST /v1/sessions/{id}/elicitations/{requestId}` | `ElicitationAnswerRequest` | `AnswerResponse` |
 | `GET /v1/devices` | — | `DevicesResponse` |

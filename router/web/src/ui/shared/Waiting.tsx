@@ -6,4 +6,3 @@
 export { HubWaiting, MachinesWaiting, MachineWaiting } from "../machines/waiting.tsx";
 export { SettingsListWaiting, SettingsWaiting } from "../more/waiting.tsx";
 export { DocWaiting, EditorWaiting, FileWaiting, FolderWaiting, ProjectsWaiting, ProjectWaiting, ShareWaiting } from "../projects/waiting.tsx";
-export { SessionWaiting } from "../sessions/waiting.tsx";

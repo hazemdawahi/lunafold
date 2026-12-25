@@ -32,6 +32,7 @@ type Timing struct {
 	StatusEvery        time.Duration
 	OwnerCheck         time.Duration
 	R6Margin           time.Duration
+	AgentStart         time.Duration
 }
 
 func (t *Timing) defaults() {
@@ -54,6 +55,7 @@ func (t *Timing) defaults() {
 	set(&t.StatusEvery, 60_000)
 	set(&t.OwnerCheck, contract.OwnerCheckIntervalMs)
 	set(&t.R6Margin, 2000)
+	set(&t.AgentStart, contract.AgentStartTimeoutMs)
 	if t.ResumeRetries <= 0 {
 		t.ResumeRetries = contract.ResumeRetryCount
 	}
@@ -69,18 +71,21 @@ type Deps struct {
 	Leases   *leases.Manager
 	Events   *events.Sink
 	Syncer   contract.Syncer
-	Agent    contract.AgentStateSync
-	Adapter  contract.AgentAdapter
-	Clock    contract.Clock
-	Logger   *slog.Logger
+	// Adapter and Agent are the adapter and the state sync of the agent that is always here, and whose sessions the
+	// terminals of this device have; others come and go (AddAgent, RemoveAgent).
+	Agent   contract.AgentStateSync
+	Adapter contract.AgentAdapter
+	Clock   contract.Clock
+	Logger  *slog.Logger
 	// StateDir keeps engine state (session.create request ids).
 	StateDir string
 	// Spaces returns this device's spaces with local root paths.
 	Spaces func() []contract.LocalSpace
-	// SpawnOptions returns the spawn options of a session's agent in cwd (env, credential,
+	// SpawnOptions returns the spawn options of a session's agent, of the kind agent, in cwd (env, credential,
 	// executable, HOME/CLAUDE_CONFIG_DIR/CLAUDE_CODE_TMPDIR).
-	SpawnOptions func(sessionID, cwd string, trusted bool) (contract.SpawnOptions, error)
-	// Prepare runs step A4 on the machine (Claude Code version, credential); nil on laptops.
+	SpawnOptions func(agent, sessionID, cwd string, trusted bool) (contract.SpawnOptions, error)
+	// Prepare runs step A4 on the machine for the agent of Adapter (Claude Code version, credential); nil on laptops.
+	// The adapter of any other agent has its software ready before it is added.
 	Prepare func(ctx context.Context) error
 	// Values are the steps of a session for its project's environment values.
 	Values Values
@@ -135,9 +140,14 @@ type Deps struct {
 	Session func(ctx context.Context, sessionID string) (contract.SessionDetail, error)
 	// Warnings are this device's own warnings for device.status (mirror_unavailable, …); nil: none.
 	Warnings func() []contract.Warning
-	// AgentWarnings are added to the agent's auth status (claude_version_skew); nil: none.
+	// AgentWarnings are added to the auth status of the agent of Adapter (claude_version_skew); nil: none.
 	AgentWarnings func() []contract.WarningCode
-	Timing        Timing
+	// AgentStates completes the statuses of all agents with where each stands (agents.md §3.12); nil: they stay as they are.
+	AgentStates func([]contract.AgentAuthStatus) []contract.AgentAuthStatus
+	// RedactText takes the secrets out of a text (an agent's own words in an error); nil: it stays as it is.
+	RedactText func(string) string
+	Handovers  Handovers
+	Timing     Timing
 }
 
 // Hints holds back hints that other devices' commits send (runner.Quiet, D-612). Head calls deliver now or later; Release
@@ -160,8 +170,9 @@ type Engine struct {
 
 	mu       sync.Mutex
 	sessions map[string]*session
+	kinds    []Agent                               // the agents of this device, that of Deps first (AddAgent)
 	newer    map[string]*contract.SessionCreateMsg // the last repeat for one of creating; under createMu
-	creating map[string]string                     // the space of each session.create that is being created, by request id
+	creating map[string]creation                   // each session.create that is being created, by request id
 	// agents are the agent processes that run: one counts until it has ended, also while it is being
 	// stopped (D-402).
 	agents map[*agentProc]struct{}
@@ -175,28 +186,39 @@ type Engine struct {
 	ctx       context.Context
 	awake     bool
 	draining  bool
-	resting   bool // EndSessions
-	authFail  *contract.AgentAuthStatus
-	authSince time.Time       // when the credential last changed (ClearAuthFailure)
-	answered  map[string]bool // permission/elicitation request ids already answered
-	wrappers  *Wrappers
-	statusFns []func()
-	startedAt time.Time
-	regPass   sync.Mutex // one syncRegistrations at a time: the word of an older one never comes last
-	kickReg   chan struct{}
-	kickStat  chan struct{}
-	kickOwn   chan struct{}
-	ownerHere bool // the last presence.owner the router has
-	lastStat  time.Time
-	sentWarn  string // warningsKey of the last device.status sent
-	sentAuth  string // and its signInKey
-	sentWaits bool   // and whether something waited (SyncWaiting)
-	regSent   map[string]string
-	tuiClosed map[string]int64      // the epoch whose terminal lease terminalClosed gave back last, by session
-	hookIns   map[string]*hookInput // terminal permission prompts relayed to viewers
+	resting   bool                                 // EndSessions
+	authFail  map[string]*contract.AgentAuthStatus // by kind: an agent that could not sign in
+	authSince map[string]time.Time                 // by kind: when the credential last changed (ClearAuthFailure)
+	// outAtStart are the kinds in authFail that a start found signed out, and no reply (startWorked).
+	outAtStart map[string]bool
+	retired    map[string]bool // the kinds that leave (ReleaseAgent): nothing of them starts any more
+	answered   map[string]bool // permission/elicitation request ids already answered
+	wrappers   *Wrappers
+	statusFns  []func()
+	startedAt  time.Time
+	regPass    sync.Mutex // one syncRegistrations at a time: the word of an older one never comes last
+	kickReg    chan struct{}
+	kickStat   chan struct{}
+	kickOwn    chan struct{}
+	ownerHere  bool // the last presence.owner the router has
+	lastStat   time.Time
+	sweptAt    time.Time // the last sweepHandovers
+	sentWarn   string    // warningsKey of the last device.status sent
+	sentAuth   string    // and its signInKey
+	sentWaits  bool      // and whether something waited (SyncWaiting)
+	regSent    map[string]string
+	tuiClosed  map[string]int64      // the epoch whose terminal lease terminalClosed gave back last, by session
+	hookIns    map[string]*hookInput // terminal permission prompts relayed to viewers
 
 	// starting are the session.create requests that read their folder and have not registered yet (startIn).
 	starting map[string]*createStart
+
+	// handedOver are the sessions that go on with another agent, each with the refusal that says which: a terminal of such a
+	// session hears it without the router too (agents.md §4.4).
+	handedOver map[string]error
+
+	// unnamed are the sessions of a session.create that the router has not heard of yet, by id (holdBack).
+	unnamed map[string]bool
 
 	// ownRules are the digests of allow rules the owner's answers wrote (trust.go); nil until first read.
 	ownRules []string
@@ -206,6 +228,9 @@ type Engine struct {
 	// readySaid is what each session said last of its project's wait (ready.go).
 	readySaid map[string]ReadyStep
 }
+
+// creation is a session.create that is being created: the space and the kind of agent of its session.
+type creation struct{ space, agent string }
 
 // New wires the router handlers; call Run to start the loops.
 func New(d Deps) *Engine {
@@ -219,8 +244,9 @@ func New(d Deps) *Engine {
 	if d.Settings == nil {
 		d.Settings = func() contract.Settings { return contract.Settings{} }
 	}
-	e := &Engine{d: d, log: d.Logger, sessions: map[string]*session{}, creating: map[string]string{}, newer: map[string]*contract.SessionCreateMsg{}, ctx: context.Background(), awake: true,
-		agents: map[*agentProc]struct{}{}, terminals: map[string]*terminal{}, lossTold: map[string]int64{},
+	e := &Engine{d: d, log: d.Logger, sessions: map[string]*session{}, creating: map[string]creation{}, newer: map[string]*contract.SessionCreateMsg{}, ctx: context.Background(), awake: true,
+		kinds: []Agent{{Adapter: d.Adapter, State: d.Agent}}, authFail: map[string]*contract.AgentAuthStatus{}, authSince: map[string]time.Time{}, outAtStart: map[string]bool{}, retired: map[string]bool{},
+		agents: map[*agentProc]struct{}{}, terminals: map[string]*terminal{}, handedOver: map[string]error{}, unnamed: map[string]bool{}, lossTold: map[string]int64{},
 		answered: map[string]bool{}, startedAt: d.Clock.Now(), kickReg: make(chan struct{}, 1), kickStat: make(chan struct{}, 1),
 		kickOwn: make(chan struct{}, 1), regSent: map[string]string{}, tuiClosed: map[string]int64{}, hookIns: map[string]*hookInput{}}
 	e.wrappers = newWrappers(e)
@@ -344,9 +370,11 @@ func (e *Engine) emit(ctx context.Context, sid string, epoch int64, evs ...contr
 	_, err := e.d.Events.Canonical(ctx, sid, epoch, evs)
 	if err != nil {
 		e.log.Warn("events not sent", "sessionId", sid, "code", string(contract.CodeOf(err)))
-		if contract.IsCode(err, contract.CodeStaleEpoch) && e.d.Agent != nil {
+		if contract.IsCode(err, contract.CodeStaleEpoch) {
 			if cur, ok := currentEpoch(err); ok {
-				_ = e.d.Agent.OnStaleEpoch(ctx, sid, cur)
+				if st := e.agentOf(sid).State; st != nil {
+					_ = st.OnStaleEpoch(ctx, sid, cur)
+				}
 			}
 		}
 	}

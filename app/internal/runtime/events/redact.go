@@ -3,6 +3,7 @@ package events
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -133,7 +134,7 @@ func (r *Redactor) namesNeverSynced(m map[string]json.RawMessage) bool {
 	}
 	var input map[string]any
 	if json.Unmarshal(m["rawInput"], &input) == nil {
-		for _, k := range []string{"file_path", "filePath", "path", "notebook_path"} {
+		for _, k := range pathKeys() {
 			if s, ok := input[k].(string); ok && r.NeverSynced(s) {
 				return true
 			}
@@ -141,6 +142,17 @@ func (r *Redactor) namesNeverSynced(m map[string]json.RawMessage) bool {
 	}
 	return false
 }
+
+// pathKeys are the keys of a tool's input that hold a path, of every agent with a profile, and one that agents without a
+// profile use.
+var pathKeys = sync.OnceValue(func() []string {
+	keys := []string{"filePath"}
+	for _, p := range contract.AgentProfiles() {
+		keys = append(keys, p.ToolPathKeys...)
+	}
+	slices.Sort(keys)
+	return slices.Compact(keys)
+})
 
 // redactData applies tool-call and text redaction to canonical event data.
 func (s *Sink) redactData(t contract.EventType, data json.RawMessage) (json.RawMessage, bool) {

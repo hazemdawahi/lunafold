@@ -16,7 +16,9 @@ import (
 // state.md §10.3 (never synced) and §10.4 (protected). contracts/examples/state/PathRules.json holds
 // the same lists; both conformance tests compare them.
 var (
-	NeverSyncedPatterns = []string{
+	// Behind the lists stands what the profiles of the agents name, the owner's sign-ins and an agent's files in a project: a
+	// workspace can hold such a folder.
+	NeverSyncedPatterns = append([]string{
 		".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.keystore", "*.jks",
 		"id_rsa*", "id_ed25519*", "id_ecdsa*", "id_dsa*", ".npmrc", ".pypirc", ".netrc", ".git-credentials",
 		".aws/", ".ssh/", ".gnupg/", ".docker/config.json", "credentials.json", ".credentials.json", "service-account*.json",
@@ -24,18 +26,33 @@ var (
 		"*.ppk", "*.p8", "*.mobileprovision", ".pgpass", ".my.cnf", ".yarnrc.yml", ".cargo/credentials*",
 		".gem/credentials", ".htpasswd", ".vercel/", ".netlify/", "firebase-adminsdk*.json", "local.settings.json",
 		"secrets.yml", "secrets.yaml", "secrets.json", ".git/hooks/",
-	}
+	}, ofAgents(func(p AgentProfile) []string { return p.Home.CredentialFiles })...)
 	NeverSyncedExceptions = []string{".env.example", ".env.sample", ".env.template"}
-	ProtectedPatterns     = []string{
-		".git/**", ".claude/**", ".mcp.json", ".envrc", ".vscode/**", ".idea/**", ".devcontainer/**", ".husky/**",
-	}
+	ProtectedPatterns     = append([]string{
+		".git/**", ".envrc", ".vscode/**", ".idea/**", ".devcontainer/**", ".husky/**",
+	}, ofAgents(func(p AgentProfile) []string { return p.ProjectFiles.Protect })...)
 	ProtectedExceptions = []string{
 		".git/objects/**", ".git/refs/**", ".git/packed-refs", ".git/HEAD", ".git/index", ".git/logs/**",
 		".git/ORIG_HEAD", ".git/FETCH_HEAD", ".git/MERGE_HEAD", ".git/CHERRY_PICK_HEAD", ".git/REVERT_HEAD",
 		".git/REBASE_HEAD", ".git/AUTO_MERGE", ".git/MERGE_MODE", ".git/MERGE_MSG", ".git/SQUASH_MSG", ".git/COMMIT_EDITMSG",
 		".claude/agent-memory/**",
 	}
+	// forceIncludedPatterns are the agents' own files in a project, which sync even when git ignores them (state.md §10.1
+	// step 3), of every profile. Only devices need them, so PathRules.json does not have them.
+	forceIncludedPatterns = ofAgents(func(p AgentProfile) []string { return p.ProjectFiles.ForceInclude })
 )
+
+// ofAgents is what every profile names there, each once, in a home folder relative to it.
+func ofAgents(names func(AgentProfile) []string) (all []string) {
+	for _, p := range AgentProfiles() {
+		for _, name := range names(p) {
+			if name = strings.TrimPrefix(name, "~/"); !slices.Contains(all, name) {
+				all = append(all, name)
+			}
+		}
+	}
+	return all
+}
 
 // PathRules is the shape of examples/state/PathRules.json (state.json PathRules).
 type PathRules struct {
@@ -50,7 +67,27 @@ var (
 	neverSyncedFolded = compileRules(NeverSyncedPatterns, NeverSyncedExceptions, true)
 	protected         = compileRules(ProtectedPatterns, ProtectedExceptions, false)
 	protectedFolded   = compileRules(ProtectedPatterns, ProtectedExceptions, true)
+	forced            = compileRules(forceIncludedPatterns, nil, false)
+	forcedFolded      = compileRules(forceIncludedPatterns, nil, true)
 )
+
+// IsForceIncluded reports whether a space path is an agent's own file in a project, or in a folder of one (state.md §10.1
+// step 3), as spelled; with folded, p is a folded path or a disk key.
+func IsForceIncluded(p string, folded bool) bool {
+	if folded {
+		return forcedFolded.match(p)
+	}
+	return forced.match(p)
+}
+
+// HoldsForceIncluded reports whether files of the folder p can be force-included while the folder itself is not: ".codex",
+// of which only two files are.
+func HoldsForceIncluded(p string) bool {
+	name := strings.ToLower(path.Base(p))
+	return slices.ContainsFunc(forcedFolded.patterns, func(pat []string) bool {
+		return len(pat) > 1 && pat[1] != "**" && pat[0] == name
+	})
+}
 
 // IsNeverSynced reports whether a space path is on the never-synced list (state.md §10.3), as spelled.
 func IsNeverSynced(p string) bool { return neverSynced.match(p) }

@@ -60,6 +60,11 @@ type AgentProfile struct {
 	Name         string              `json:"name"`
 	PickerName   string              `json:"pickerName"`
 	Maker        string              `json:"maker"`
+	About        string              `json:"about"`             // one line, in Lunafold's words
+	Page         string              `json:"page"`              // the maker's
+	Systems      []string            `json:"systems,omitempty"` // where it runs; none: on every system
+	Note         string              `json:"note,omitempty"`
+	Models       string              `json:"models"` // whose: "maker", or "any" that the person chose in it
 	Order        int64               `json:"order"`
 	Level        AgentLevel          `json:"level"`
 	Shown        bool                `json:"shown"`
@@ -121,11 +126,13 @@ type ProfileInstall struct {
 	Machine ProfileMachineInstall `json:"machine"`
 }
 
-// ProfileLaptopInstall is the maker's own install command per system and its page.
+// ProfileLaptopInstall is the maker's own install command per system and its page. Archives are Lunafold's own copy on a
+// computer, by AgentSystem; a Linux computer takes that of a machine.
 type ProfileLaptopInstall struct {
-	Unix    string  `json:"unix"`
-	Windows *string `json:"windows"`
-	Docs    string  `json:"docs"`
+	Unix     string                       `json:"unix"`
+	Windows  *string                      `json:"windows"`
+	Docs     string                       `json:"docs"`
+	Archives map[string]ProfileArchivePin `json:"archives,omitempty"`
 }
 
 // ProfileMachineInstall is the pinned copy a machine installs: one of Npm and Archives.
@@ -156,7 +163,7 @@ type ProfileSignIn struct {
 	RefusedProviders []string              `json:"refusedProviders,omitempty"`
 }
 
-// ProfileStatusCommand is the agent's own status command. SignedIn is "exit_0" or "json_not_empty".
+// ProfileStatusCommand is the agent's own status command. SignedIn is "exit_0" or "lists_model".
 type ProfileStatusCommand struct {
 	Args     []string `json:"args"`
 	SignedIn string   `json:"signedIn"`
@@ -357,6 +364,44 @@ func AgentName(kind string) string {
 	}
 	return kind
 }
+
+// HeldByAgent is what a terminal of the agent own says when err, a lease_held, names the agent that has its conversation now
+// (agents.md §4.4), "" for any other error.
+func HeldByAgent(err error, own string) string {
+	e, ok := errors.AsType[*Error](err)
+	if !ok || e.Code != CodeLeaseHeld {
+		return ""
+	}
+	agent, _ := e.Details["agent"].(string)
+	next, _ := e.Details["sessionId"].(string)
+	return GoesOnWith(own, agent, next)
+}
+
+// GoesOnWith is that text for agent, "" without one. next is the session that goes on, when the router said it.
+func GoesOnWith(own, agent, next string) string {
+	switch {
+	case agent == "":
+		return ""
+	case agent == own && next != "" && !strings.HasPrefix(next, IDPrefixSessionRequest):
+		return fmt.Sprintf(`Lunafold: this session goes on in another one. Exit, then run "lunafold %s --resume %s" to continue here.`, own, next)
+	}
+	return fmt.Sprintf("Lunafold: you picked %s for this session. To write with %s again, pick it in the app.", PickedName(agent), PickedName(own))
+}
+
+// PickedName is an agent's name as the app's lists show it; a kind this release does not know is its own name.
+func PickedName(kind string) string {
+	if p, ok := AgentProfileOf(kind); ok {
+		return p.PickerName
+	}
+	if a, ok := ListedAgentOf(kind); ok {
+		return a.Profile().PickerName
+	}
+	return kind
+}
+
+// On reports an agent that works without an Add, so setup looks for it (agent-profiles.md §1): a shipped one that every
+// machine has, and one of the person's own file.
+func (p AgentProfile) On() bool { return p.Shown && (p.Level == AgentLevelFull || p.Own != nil) }
 
 // Mode returns the profile's mode id; ok is false for a mode the profile does not list, which is never offered.
 func (p AgentProfile) Mode(id string) (m ProfileMode, ok bool) {
@@ -639,6 +684,9 @@ type AgentRecordLine struct {
 	Bytes        *int64            `json:"bytes,omitempty"`
 }
 
+// HandoverStart begins every handover (agent-profiles.md §7): what starts with it in a transcript is not the owner's.
+const HandoverStart = "Lunafold, the program that runs you here, hands you "
+
 // HandoverForm is how much of a conversation a handover holds (agent-profiles.md §7).
 type HandoverForm string
 
@@ -664,6 +712,9 @@ type HandoverInput struct {
 	Since bool
 	// Cut is set when the last reply was cut off.
 	Cut bool
+	// Old are files of the space whose latest changes this device may not have: the holder of the cut reply could not send
+	// them (OldFilesText).
+	Old []string
 	// File is where the caller will write Handover.Whole; "" leaves the pointer to it out.
 	File string
 }

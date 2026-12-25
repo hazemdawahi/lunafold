@@ -360,6 +360,23 @@ func TestNeverSyncedToolCallRedaction(t *testing.T) {
 	}
 }
 
+// Every agent names a file in its own key of a tool's input, and a call without a location is known by it.
+func TestNeverSyncedKeysOfEveryAgent(t *testing.T) {
+	red := NewRedactor("/Users/me", []contract.LocalSpace{{SpaceID: "spc_1", Path: "/Users/me/work"}})
+	keys := []string{"filePath"}
+	for _, p := range contract.AgentProfiles() {
+		keys = append(keys, p.ToolPathKeys...)
+	}
+	for _, k := range keys {
+		for p, want := range map[string]bool{"/Users/me/work/.env": true, "/Users/me/work/main.go": false} {
+			raw, _ := json.Marshal(map[string]any{k: p})
+			if got := red.namesNeverSynced(map[string]json.RawMessage{"rawInput": raw}); got != want {
+				t.Errorf("%s %s: %v", k, p, got)
+			}
+		}
+	}
+}
+
 // Ephemeral frames stay within wsMessageMaxBytes: a batch is cut by size (the rest goes next
 // tick, n without gaps) and an update too large for any frame is dropped. Text redaction (SEC-2)
 // applies to ephemeral copies too.

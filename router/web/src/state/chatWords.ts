@@ -1,5 +1,6 @@
-import type { AcpPermissionOption, ElicitationResolvedData, HandoffData, PermissionResolvedData, ResolvedBy, TurnEndedData } from "../contract.ts";
+import type { AcpPermissionOption, AgentKind, ElicitationResolvedData, HandoffData, PermissionResolvedData, ResolvedBy, TurnEndedData } from "../contract.ts";
 import { describeError } from "../api/errors.ts";
+import { agentName, FIRST_AGENT } from "./agents.ts";
 import type { Machine } from "./machines.ts";
 
 // The small lines between the messages of a session: how a reply ended, where the session went, what was answered.
@@ -18,10 +19,14 @@ const STOPPED: Record<string, string> = {
 };
 
 /**
- * How a reply ended; null for one that simply ended. `wanted` is the mode the owner picked and no agent runs in yet: until
- * the next agent has the session the chat cannot tell a move from a reply that was cut for that pick (modes.md §6.1).
+ * How a reply of `agent` ended; null for one that simply ended. `wanted` is the mode the owner picked and no agent runs in
+ * yet: until the next agent has the session the chat cannot tell a move from a reply that was cut for that pick (modes.md
+ * §6.1). Remote text: an agent of the owner's own file has a name of his.
  */
-export function turnEndWords(data: Pick<TurnEndedData, "stopReason" | "error">, wanted?: string | null): string | null {
+export function turnEndWords(data: Pick<TurnEndedData, "stopReason" | "error">, wanted?: string | null, agent: AgentKind = FIRST_AGENT): string | null {
+  // These two are what the agent said, or its service. The hub's own words for them would blame the hub.
+  if (data.error?.code === "internal" || data.error?.code === "unavailable") return `${agentName(agent)} could not answer. Look at its account, or go on with another agent.`;
+  if (data.error?.code === "agent_crashed") return `${agentName(agent)} crashed in the middle of its reply.`;
   const words = data.stopReason === "handoff" && wanted ? "Stopped to change the mode" : (STOPPED[data.stopReason] ?? "The reply ended.");
   const why = data.error ? describeError(data.error) : "";
   return [words, why].filter(Boolean).join(" ") || null;

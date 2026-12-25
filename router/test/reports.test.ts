@@ -8,6 +8,7 @@ import gpuRestart from "../../contracts/examples/stream/DeviceStatusMsg.gpu-rest
 import server from "../../contracts/examples/stream/DeviceStatusMsg.hardware.json";
 import agents from "../../contracts/schema/agents.json";
 import common from "../../contracts/schema/common.json";
+import config from "../../contracts/schema/config.json";
 import filesApi from "../../contracts/schema/files-api.json";
 import stream from "../../contracts/schema/stream.json";
 import { DEFAULTS, WARNING_CODES, type AgentAuthStatus, type GpuReport } from "../../contracts/ts/src/index.ts";
@@ -20,8 +21,8 @@ const MAX = DEFAULTS.hardwareBytesMax;
 
 // -- the contract's schema -----------------------------------------------------------------------------------
 
-const FILES: Json = { "agents.json": agents, "common.json": common, "files-api.json": filesApi, "stream.json": stream };
-const KNOWN = new Set(["$ref", "anyOf", "enum", "description", "type", "const", "pattern", "minLength", "maxLength", "minimum", "maximum", "items", "minItems", "maxItems", "required", "properties", "minProperties", "unevaluatedProperties", "if", "then", "else"]);
+const FILES: Json = { "agents.json": agents, "common.json": common, "config.json": config, "files-api.json": filesApi, "stream.json": stream };
+const KNOWN = new Set(["$ref", "anyOf", "enum", "description", "type", "const", "pattern", "minLength", "maxLength", "minimum", "maximum", "items", "minItems", "maxItems", "required", "properties", "minProperties", "unevaluatedProperties", "uniqueItems", "allOf", "if", "then", "else"]);
 
 /** What of `v` does not fit `s`, a part of the schema `file`; only the words that the parts used here have, and any other word fails. */
 function problems(v: Json, s: Json, at: string, file = "files-api.json"): string[] {
@@ -50,6 +51,8 @@ function problems(v: Json, s: Json, at: string, file = "files-api.json"): string
     }
   }
   if (s.if !== undefined) out.push(...problems(v, (problems(v, s.if, at, file).length === 0 ? s.then : s.else) ?? {}, at, file));
+  if (s.uniqueItems && new Set(v.map((x: Json) => JSON.stringify(x))).size < v.length) out.push(`${at}: has one twice`);
+  for (const one of s.allOf ?? []) out.push(...problems(v, one, at, file));
   return out;
 }
 
@@ -265,6 +268,23 @@ describe("takeAgents", () => {
     }
     expect(kept([{ ...good, ok: "true", cliVersion: "2.1", more: 1, warnings: [null, "constructor", "from_a_newer_device", "api_key_billing", "api_key_billing"] }])).toEqual([{ ...good, ok: false, cliVersion: null, warnings: ["api_key_billing"] }]);
     expect(kept([{ agent: "claude" }])).toEqual([{ agent: "claude", ...none }]);
+  });
+
+  it("says how an added agent stands: what is right of it, in the words of the contract", () => {
+    const full = {
+      ...good, agent: "goose", state: "ready", modes: [{ id: "ask", name: "Ask" }, { id: "all", name: "All" }], phoneModes: ["ask"],
+      signIn: [{ id: "web", name: "Browser", where: "here" }], signingIn: true, name: "Goose",
+    };
+    expect(kept([full])).toEqual([full]);
+    const { modes: _m, phoneModes: _p, signIn: _s, signingIn: _i, name: _n, ...bare } = full;
+    for (const state of ["installing", "sign_in"]) expect(kept([{ ...bare, state }])).toEqual([{ ...bare, state, ok: false }]);
+    for (const state of ["failed", "unsupported"]) expect(kept([{ ...bare, state, problem: "sk-a-key" }])).toEqual([{ ...bare, state, ok: false, problem: "other" }]);
+    expect(kept([{ ...bare, state: "from_later", problem: "no_answer" }])).toEqual([{ ...bare, state: "failed", ok: false, problem: "no_answer" }]);
+    const messy = { ...bare, modes: [...full.modes, full.modes[0], { id: "x" }, 5, { id: "y".repeat(65), name: "Y" }], phoneModes: ["ask", "ask", "gone", 5], signIn: [{ id: "a", name: "A", where: "anywhere" }], signingIn: "yes", name: "\u202e" };
+    expect(kept([messy])).toEqual([{ ...bare, modes: full.modes, phoneModes: ["ask"] }]);
+    const [many] = kept([{ ...bare, modes: Array.from({ length: 500 }, (_, i) => ({ id: `m${i}`, name: "处".repeat(500) })) }]);
+    expect(many!.modes).toHaveLength(DEFAULTS.deviceAgentModesMax);
+    expect(kept([{ ...good, modes: full.modes, signingIn: true }]), "a device from before says none of it").toEqual([good]);
   });
 
   it("a flood of them, and what is nested without an end, leaves a small list", () => {

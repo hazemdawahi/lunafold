@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
+import { modeLabel } from "../../state/agentMode.ts";
 import { app, type NewSessionAt } from "../../state/app.ts";
 import { Attachments } from "../../state/attach.ts";
 import { noteFirstWords, STARTING } from "../../state/firstWords.ts";
@@ -104,8 +105,10 @@ export function NewSession({ at, next = false, onNext, onClose }: { at: NewSessi
   if (fresh && !usual && proposed) setUsual(proposed);
   const place = picked ?? proposed;
   const [text, setText] = useState(was?.text ?? "");
-  const [mode, setMode] = useStartMode(was?.mode);
   const start = useStartWith(place);
+  const modes = useStartMode(start, was);
+  const { mode, kept } = modes;
+  const [firstMode, otherModes] = [kept.mode, kept.otherModes];
   const { confirm } = useUnlock("Start this session", start.machine !== null && startsFor(start.machine));
   const field = useRef<HTMLTextAreaElement>(null);
   const [from, setFrom] = useState<number | null>(null);
@@ -114,8 +117,8 @@ export function NewSession({ at, next = false, onNext, onClose }: { at: NewSessi
 
   const something = text.trim() !== "" || along.length > 0;
   useEffect(() => {
-    keepDraft(something || picked ? { place: at.spaceId ? null : picked, text, mode, files } : null);
-  }, [something, text, picked, mode, files, at.spaceId]);
+    keepDraft(something || picked ? { place: at.spaceId ? null : picked, text, mode: firstMode, otherModes, files } : null);
+  }, [something, text, picked, firstMode, otherModes, files, at.spaceId]);
   const waitsAs = "request" in now && now.request ? now.request.requestId : null;
   useEffect(() => {
     if (waitsAs && sent.current) keepFor(waitsAs, sent.current);
@@ -124,11 +127,11 @@ export function NewSession({ at, next = false, onNext, onClose }: { at: NewSessi
   const onStart = () => {
     if (!place || now.step !== "form") return;
     setFrom(field.current?.getBoundingClientRect().top ?? null);
-    sent.current = { place, text, mode, files };
+    sent.current = { place, text, ...kept, files };
     noteFirstWords(STARTING, text);
     const body = startRequest({ agent: start.agent, ...place, prompt: text.trim() ? textPrompt(text) : null, mode, deviceId: start.machine && canTake(start.machine) ? start.machine.id : null, modelId: start.modelId });
     void starter.start(body, {
-      run: (send) => startIn(mode, start.machine, confirm, send),
+      run: (send) => startIn(start.agent, mode, start.machine, confirm, send),
       prompt: along.length > 0 ? { of: along.map((a) => a.id).join(), make: () => files.finish(text, { spaceId: place.spaceId, dir: place.cwd }) } : undefined,
     });
   };
@@ -233,13 +236,12 @@ export function NewSession({ at, next = false, onNext, onClose }: { at: NewSessi
                 <StartForm
                   place={place}
                   text={text}
-                  mode={mode}
+                  modes={modes}
                   files={files}
                   problem={now.step === "form" ? now.problem : null}
                   field={field}
                   onPlace={setPicked}
                   onText={setText}
-                  onMode={setMode}
                   onStart={onStart}
                 />
               </div>
@@ -263,6 +265,7 @@ export function NewSession({ at, next = false, onNext, onClose }: { at: NewSessi
               text={text.trim()}
               along={along}
               mode={mode}
+              modeName={modeLabel(mode, modes.modes)}
               start={start}
               from={from}
               onLeave={leave}

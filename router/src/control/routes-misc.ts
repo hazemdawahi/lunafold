@@ -4,15 +4,16 @@ import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import { DAY_MS } from "../lib/clock.ts";
 import { newServerRequest } from "./adds.ts";
 import { DEVICE_NAME, bodyOf, forbid, invalid, isAdmin, isDevice, isWeb, notFound, optBool, optStr, queryInt, reply, requireStepUp, route, str, type Req, type Route } from "./http.ts";
+import { ownerAnswers, startsIn } from "./agents.ts";
 import type { App } from "./app.ts";
 import type { StoredDevice } from "./devices.ts";
-import { asksFirst, modeAllowed, yesCovers } from "./owner-yes.ts";
+import { asksFirst, yesCovers } from "./owner-yes.ts";
 import { forgetServer, machineStatusOf, ownServers, sendPlans } from "./power/host.ts";
 import { startServer, stopServer } from "./power/routes.ts";
 import { withoutWords } from "./power/view.ts";
 import { currentSession, endCodesOf, findCode, mintEnrollmentCode } from "./routes-auth.ts";
 import { onDeviceRevoked } from "./sessions/device.ts";
-import { parseSettingsPatch } from "./settings.ts";
+import { isAdded, isOwn, parseSettingsPatch } from "./settings.ts";
 import { tellValuesChanged } from "./values.ts";
 import { duplicateKey } from "./ws.ts";
 
@@ -267,7 +268,9 @@ function confirmHistoryLoss(req: Req, patch: SettingsPatch): void {
 
 function patchSettings(req: Req) {
   // bodyOf: malformed JSON or a wrong Content-Type is refused (400/415) instead of being read as an empty patch.
-  const patch = parseSettingsPatch(bodyOf(req));
+  const { agents } = req.app.settings();
+  const own = req.app.devices.active().flatMap((d) => d.agents.map((a) => a.agent)).filter(isOwn);
+  const patch = parseSettingsPatch(bodyOf(req), (agent) => own.includes(agent) || (!isOwn(agent) && isAdded(agent, agents)));
   const fields = Object.keys(patch);
   // D-377: the mode the New session form starts on needs no passkey by itself and is no news while the agent asks first
   // in it, or the owner's yes stands. Another one is where his later sessions would start, also after the page that set
@@ -277,8 +280,8 @@ function patchSettings(req: Req) {
   const formOnly = fields.length > 0 && (others.length === 0 || others.join() === "newSessionModes");
   const modes = Object.entries(patch.newSessionModes ?? {});
   if (!formOnly) requireStepUp(req);
-  for (const [agent, mode] of modes) if (!modeAllowed(req.app, agent, mode)) throw invalid("newSessionModes", "not_allowed");
-  if (formOnly && !modes.every(([agent, mode]) => asksFirst(mode) || yesCovers(req.app, agent))) requireStepUp(req, DEFAULTS.stepUpApproveMaxAgeMs);
+  for (const [agent, mode] of modes) if (!startsIn(req.app, null, agent, mode)) throw invalid("newSessionModes", "not_allowed");
+  if (formOnly && !modes.every(([agent, mode]) => req.app.devices.active().some((d) => ownerAnswers(d, agent, mode)) || asksFirst(mode) || yesCovers(req.app, agent))) requireStepUp(req, DEFAULTS.stepUpApproveMaxAgeMs);
   confirmHistoryLoss(req, patch);
   const settings = req.app.updateSettings(patch, req.at);
   if (!formOnly) req.app.warnings.security("settings_changed", { fields }, req.at);

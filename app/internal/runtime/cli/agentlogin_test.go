@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -176,7 +177,7 @@ func (r *rig) inContainer(t *testing.T, credential []string, args ...string) (in
 	if err := os.WriteFile(filepath.Join(data, "state", "health.json"), health, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	e, out, errOut := r.env("fake-code\n", args...)
+	e, out, errOut := r.env(cmp.Or(r.stdin, "fake-code\n"), args...)
 	e.Environ = append([]string{"LUNAFOLD_ROUTER_URL=https://r.example", "LUNAFOLD_PROVIDER=own", "LUNAFOLD_IDLE_EXIT=0", "LUNAFOLD_DATA=" + data,
 		`LUNAFOLD_ACP_AGENT_COMMAND=["/bin/fake-acp-agent"]`}, credential...)
 	e.Components.AgentAdapter = func(node.AdapterOptions) (contract.AgentAdapter, error) { return r.adapter, nil }

@@ -8,7 +8,8 @@ import { Locks } from "./locks.ts";
 import { Props } from "./props.ts";
 import { cmpCodePoints, inSubtree, joinPath, parentOf, Tree } from "./tree.ts";
 
-export const AGENT_NS = "agt_claude";
+/** The namespace of an agent's sessions and state (state.md §13.2); it is there once a session of the agent registered. */
+export const agentNs = (kind: string): string => `agt_${kind}`;
 const NS_ID = /^(spc_[0-7][0-9a-hjkmnp-tv-z]{25}|agt_[a-z][a-z0-9]{1,31})$/;
 const DAV_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/;
 
@@ -106,7 +107,7 @@ export class FilesEngine {
       input.caseInsensitive ? 1 : 0,
       at,
     );
-    this.ensureAgentNamespace(at);
+    this.ensureAgentNamespace("claude", at);
     return spaceView(this.nsRow(id)!);
   }
 
@@ -122,10 +123,13 @@ export class FilesEngine {
     return spaceView(this.nsRow(id)!);
   }
 
-  ensureAgentNamespace(at: number): void {
+  /** A kind that makes no id of a namespace, which only an old or a wrong device reports, gets none: its sessions store nothing. */
+  ensureAgentNamespace(kind: string, at: number): void {
+    const id = agentNs(kind);
+    if (!NS_ID.test(id) || this.nsRow(id) !== null) return;
     this.db.run(
       "INSERT INTO ns (id, kind, name, dav_name, case_insensitive, created_at) VALUES (?, 'agent', NULL, NULL, 0, ?) ON CONFLICT (id) DO NOTHING",
-      AGENT_NS,
+      id,
       at,
     );
   }
