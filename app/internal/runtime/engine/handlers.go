@@ -460,6 +460,7 @@ func (e *Engine) onUploadRequest(ctx context.Context, m *contract.SessionUploadR
 		// The registration is the answer to the request (stream.md §5), so it goes out also when it says what the last one did.
 		e.mu.Lock()
 		delete(e.regSent, m.SessionID)
+		e.regForgot++
 		e.mu.Unlock()
 		e.kickRegistrations()
 	}()

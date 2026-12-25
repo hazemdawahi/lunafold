@@ -209,6 +209,7 @@ type Engine struct {
 	sentAuth   string    // and its signInKey
 	sentWaits  bool      // and whether something waited (SyncWaiting)
 	regSent    map[string]string
+	regForgot  int                   // counts what was taken out of regSent
 	tuiClosed  map[string]int64      // the epoch whose terminal lease terminalClosed gave back last, by session
 	hookIns    map[string]*hookInput // terminal permission prompts relayed to viewers
 

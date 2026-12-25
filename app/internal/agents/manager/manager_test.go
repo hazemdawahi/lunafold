@@ -390,9 +390,10 @@ func TestCutInstall(t *testing.T) {
 		d.Want([]string{"goose"}, false)
 		settle()
 		d.Manager.Close() // in the middle
-		d.set(func() { d.install = func(context.Context, string) error { return nil } })
+		d.set(func() { d.install = func(context.Context, string) error { time.Sleep(time.Second); return nil } })
 		d.start(t)
 		d.stands(t, "goose", contract.AgentInstalling, "")
+		time.Sleep(time.Second)
 		settle()
 		d.stands(t, "goose", contract.AgentReady, "")
 	})

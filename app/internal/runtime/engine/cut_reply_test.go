@@ -1309,3 +1309,24 @@ func TestAnUploadRequestWithoutAConversation(t *testing.T) {
 		h.waitFor("the registration", func([]contract.Message) bool { return len(h.registrationsOf(sidA)) == n })
 	}
 }
+
+// The router can ask again while the registration that answers its first request is on its way: the answer to that one does
+// not stand for the second, which gets a registration of its own (stream.md §5).
+func TestAnUploadRequestDuringTheRegistration(t *testing.T) {
+	h := newHarness(t)
+	h.adapter.setTranscript(t, sidA, userEvent(t, "u1", "hello"))
+	h.agent.Regs = []contract.SessionRegistration{{SessionID: sidA, Agent: "claude", SpaceID: spaceID, Cwd: "proj", Kind: contract.RunnerTUI, StateSync: contract.StateSyncFull}}
+	acks := make(chan struct{})
+	h.on(contract.TypeSessionRegister, func(contract.Message) (any, error) {
+		<-acks
+		return contract.SessionRegisterResult{SessionID: sidA}, nil
+	})
+	forgot := func() int { h.e.mu.Lock(); defer h.e.mu.Unlock(); return h.e.regForgot }
+	ask := &contract.SessionUploadRequestMsg{SessionID: sidA, Scope: "resume"}
+	h.mustAck(ask)
+	h.waitFor("the registration", func([]contract.Message) bool { return len(h.registrationsOf(sidA)) == 1 })
+	h.mustAck(ask)
+	h.waitFor("the second request's upload", func([]contract.Message) bool { return forgot() == 2 })
+	close(acks)
+	h.waitFor("the second registration", func([]contract.Message) bool { return len(h.registrationsOf(sidA)) == 2 })
+}

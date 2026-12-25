@@ -307,6 +307,7 @@ func (e *Engine) forgetTerminalReports() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	maps.DeleteFunc(e.regSent, func(_, key string) bool { return strings.HasPrefix(key, terminalReport) })
+	e.regForgot++
 }
 
 // sendRegistration sends one session.register unless the same registration was acked before; with again, one that names
@@ -319,7 +320,7 @@ func (e *Engine) sendRegistration(ctx context.Context, r contract.SessionRegistr
 		key = terminalReport + key
 	}
 	e.mu.Lock()
-	same := e.regSent[r.SessionID] == key
+	same, forgot := e.regSent[r.SessionID] == key, e.regForgot
 	e.mu.Unlock()
 	if same && !(again && r.Attached != nil) {
 		return
@@ -330,7 +331,9 @@ func (e *Engine) sendRegistration(ctx context.Context, r contract.SessionRegistr
 		return
 	}
 	e.mu.Lock()
-	e.regSent[r.SessionID] = key
+	if e.regForgot == forgot { // else the router asked again while this one was on its way, and waits for one more
+		e.regSent[r.SessionID] = key
+	}
 	e.mu.Unlock()
 	if res.Created {
 		e.d.Leases.SetRegistrar(r.SessionID)

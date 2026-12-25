@@ -596,22 +596,30 @@ func TestSmallWritesAreGathered(t *testing.T) {
 func TestFullMessagesGoAtOnce(t *testing.T) {
 	c, got := gathering(t, 1000)
 	const full = 40
-	best := time.Hour
-	for range 5 { // on a busy computer one try can be slow
-		start := time.Now()
-		go func() { _, _ = c.Write(make([]byte, full*contract.TunnelMessageMaxBytes)) }()
-		for i := range full {
-			if n := <-got; n != contract.TunnelMessageMaxBytes {
-				t.Fatalf("message %d has %d bytes", i, n)
-			}
+	start := time.Now()
+	go func() { _, _ = c.Write(make([]byte, full*contract.TunnelMessageMaxBytes)) }()
+	for i := range full {
+		if n := <-got; n != contract.TunnelMessageMaxBytes {
+			t.Fatalf("message %d has %d bytes", i, n)
 		}
-		best = min(best, time.Since(start))
 	}
-	if fastest := (full - 1) * time.Second / contract.TunnelMessagesPerSecondMax; best < fastest {
-		t.Errorf("%d messages in %s: more than the router takes", full, best)
+	if took, fastest := time.Since(start), (full-1)*time.Second/contract.TunnelMessagesPerSecondMax; took < fastest {
+		t.Errorf("%d messages in %s: more than the router takes", full, took)
 	}
-	if gaps := (full - 1) * ms(contract.TunnelMessageGapMs); best >= gaps {
-		t.Errorf("%d full messages took %s, as long as small ones", full, best)
+
+	// The wait alone: how fast this computer sends ten megabytes says nothing about it.
+	ctx, end := context.WithCancel(context.Background())
+	defer end()
+	waits := newConn(ctx, contract.SystemClock)
+	waits.buf = make([]byte, contract.TunnelMessageMaxBytes)
+	best := time.Hour
+	for range 20 { // on a busy computer a timer can be late
+		last := time.Now()
+		waits.gather(last)
+		best = min(best, time.Since(last))
+	}
+	if best >= ms(contract.TunnelMessageGapMs) {
+		t.Errorf("a full message waited %s, as long as a small one", best)
 	}
 }
 
