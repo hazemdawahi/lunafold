@@ -7,9 +7,11 @@ package portproc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"maps"
+	"os"
 	"slices"
 	"sync"
 	"time"
@@ -121,9 +123,10 @@ func (h *Ports) tellLocked() {
 	h.sayLocked("list", h.list)
 }
 
-// sayLocked tells the process something, if one runs. One that is stuck ends, and the next one gets the last list.
+// sayLocked tells the process something, if one runs. One that is stuck ends, and the next one gets the last list. Any other
+// error says that it is gone already: Run hears that by itself, and that it was not this program that ended it.
 func (h *Ports) sayLocked(method string, value any) {
-	if h.peer != nil && h.peer.send(frame{Method: method}, value) != nil {
+	if h.peer != nil && errors.Is(h.peer.send(frame{Method: method}, value), os.ErrDeadlineExceeded) {
 		h.end()
 	}
 }

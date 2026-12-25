@@ -205,6 +205,25 @@ func TestAKillFreesThePort(t *testing.T) {
 	}
 }
 
+// fails is the input of a process that takes nothing more.
+type fails struct{ with error }
+
+func (f fails) Write([]byte) (int, error) { return 0, f.with }
+
+// The router's list can come in the moment in which somebody kills the process. It does not count as ended by the daemon then, or
+// the forwards would take the port again that he wants. One that is stuck is ended.
+func TestAListForAProcessThatIsGone(t *testing.T) {
+	for with, want := range map[error]bool{syscall.EPIPE: false, os.ErrClosed: false, io.ErrClosedPipe: false, os.ErrDeadlineExceeded: true} {
+		ended := false
+		h := New(Config{})
+		h.peer, h.end = newPeer(nil, fails{&os.PathError{Op: "write", Path: "|1", Err: with}}), func() { ended = true }
+		h.Set(contract.ForwardsChangedMsg{Forwards: []contract.Forward{{ForwardID: "fwd_1"}}})
+		if ended != want {
+			t.Errorf("%v: ended by the daemon: %v", with, ended)
+		}
+	}
+}
+
 // A process that fails by itself comes back with the same ports: nobody wanted them.
 func TestACrashKeepsThePorts(t *testing.T) {
 	b := newBench(t)
