@@ -33,7 +33,7 @@ func (s *Store) Place(ctx context.Context, sets ...contract.DataSet) error {
 	return s.take(ctx, steps...)
 }
 
-// Move renames the copy at from: set is the version at its new path.
+// Move renames the copy at from: set is the version at its new path. Once that one is here, nothing is left to follow.
 func (s *Store) Move(ctx context.Context, set contract.DataSet, from string) error {
 	return s.take(ctx, contract.DataStep{Op: contract.DataStepMove, Set: set, From: from})
 }
@@ -70,6 +70,9 @@ func (s *Store) take(ctx context.Context, steps ...contract.DataStep) (err error
 	s.resume(ctx)
 	var first []contract.DataStep
 	for _, st := range steps {
+		if h := s.here(st.Set.SpaceID, st.Set.Path); st.Op == contract.DataStepMove && h != nil && h.Version == st.Set.Version {
+			return nil // it was followed before, and what is at the old path came there later (D-988)
+		}
 		if s.overtaken(st) || !s.sourceHere(st) {
 			return contract.NewError(contract.CodeConflict, "this device has another version")
 		}

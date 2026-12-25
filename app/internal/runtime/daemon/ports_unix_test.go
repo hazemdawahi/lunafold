@@ -77,9 +77,9 @@ func TestForwardedPort(t *testing.T) {
 		_, _ = r.Body.Read(make([]byte, 4096))
 		_, _ = io.WriteString(w, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello")
 	})}
-	streams := make(chan net.Conn, 4)
-	go func() { _ = machine.Serve(connections{streams}) }()
-	t.Cleanup(func() { close(streams); _ = machine.Close() })
+	streams, over := make(chan net.Conn, 4), make(chan struct{}) // a tunnel can come while the test ends
+	go func() { _ = machine.Serve(connections{streams, over}) }()
+	t.Cleanup(func() { close(over); _ = machine.Close() })
 	e.router.Handle("GET /v1/ws/tunnel", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("peer") != "dev_m" || r.Header.Get("Authorization") != "Bearer "+testToken {
 			t.Errorf("upgrade for %s", r.URL.Query())
@@ -150,14 +150,19 @@ func TestForwardedPort(t *testing.T) {
 	waitFor(t, func() bool { return !listens() })
 }
 
-// connections is a listener that gives the connections of a channel.
-type connections struct{ c chan net.Conn }
+// connections is a listener that gives the connections of a channel until it is over.
+type connections struct {
+	c    chan net.Conn
+	over chan struct{}
+}
 
 func (l connections) Accept() (net.Conn, error) {
-	if c, ok := <-l.c; ok {
+	select {
+	case c := <-l.c:
 		return c, nil
+	case <-l.over:
+		return nil, net.ErrClosed
 	}
-	return nil, net.ErrClosed
 }
 func (l connections) Close() error   { return nil }
 func (l connections) Addr() net.Addr { return &net.TCPAddr{} }

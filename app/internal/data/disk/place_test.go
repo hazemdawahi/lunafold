@@ -805,6 +805,29 @@ func TestARenameTakesNoRoom(t *testing.T) {
 	}
 }
 
+// The router repeats a move until this device says that it followed. The last of these words can come after a newer version has
+// come to the old path, with the same bytes: that one stays (D-988).
+func TestAMoveIsFollowedOnce(t *testing.T) {
+	eachMode(t, func(t *testing.T, by keeping) {
+		src := newDevice(t, "lap-a", laptop, 0)
+		src.write("old.txt", []byte("the same bytes"))
+		v := src.settle("old.txt", 1)
+		d := newDevice(t, "mac-b", machine, by)
+		d.get(src, v)
+		moved := v
+		moved.Path, moved.Version = "new.txt", 2
+		must(t, d.s.Move(ctx, moved, "old.txt"))
+		d.get(src, src.settle("old.txt", 3))
+		must(t, d.s.Move(ctx, moved, "old.txt"))
+		if d.read("old.txt") != "the same bytes" || d.read("new.txt") != "the same bytes" {
+			t.Errorf("the space has %v", d.tree())
+		}
+		if h, ok := d.rec.Here(spaceID, "old.txt"); !ok || h.Version != 3 {
+			t.Errorf("the record of the old path: %+v", h)
+		}
+	})
+}
+
 // A pack can name files that another pack has here. That one's manifest is read once for all of them.
 func TestAPackInPlaceOfAnother(t *testing.T) {
 	src := newDevice(t, "lap-a", laptop, 0)

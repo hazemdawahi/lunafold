@@ -7295,3 +7295,12 @@ Inputs: two reviews of sessions with any agent, on the whole tree, with the real
   Cost: the agent starts once more after such a loss, without a request to its model. After a release nothing changes: it
   comes after the lines. A reply that was cut after the message needs no look of its own. Changes D-604. Source: modes.md
   §7; router/src/control/sessions/sessions.ts `expire`.
+
+## 102. A move that is told twice (2026-12-25)
+
+- **D-988 A device follows a move of a big file once.** When the version is at its new path already, a `data.changed` with
+  `from` renames nothing. The device says `data.hold`, as after each move, and what is at the old path goes only by a
+  word of its own. Why: the router repeats a move while a program uses the copy. The last of these words could come
+  after the move was done and a new version, with the same bytes, had come to the old path. The device then took that one
+  away, and the router went on believing that it was there. Cost: none known. Source: data-moves.md §3.6;
+  app/internal/data/disk/place.go `take`.

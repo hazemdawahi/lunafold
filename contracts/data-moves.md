@@ -171,7 +171,8 @@ need no bytes. `from` is where the copy is on this device when the data set was 
 meanwhile.
 
 - With `deletedAt` the copy goes to the trash (data.md §5.4), and the device says `drop`.
-- With `from` the copy is renamed, and the device says `data.hold`.
+- With `from` the copy is renamed, and the device says `data.hold`. When the version is at its new path already, the word
+  came twice or late. Nothing is renamed then: what is at `from` can be a newer version with the same bytes (D-988).
 - A copy in use waits, and the device tries again with the waits of §5.4. When it is lost on the way, the next
   connection's `data.hold` shows the old version, and the router sends it again.
 
