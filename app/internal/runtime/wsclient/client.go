@@ -426,8 +426,10 @@ func (c *Client) sleep(ctx context.Context, d time.Duration, wakeable bool) erro
 	return nil
 }
 
-// deviceURL maps the router origin to the WebSocket endpoint.
-func deviceURL(origin string) string {
+func deviceURL(origin string) string { return URL(origin, contract.DeviceWSPath) }
+
+// URL maps the router origin to its WebSocket endpoint at path.
+func URL(origin, path string) string {
 	u := strings.TrimRight(origin, "/")
 	switch {
 	case strings.HasPrefix(u, "https://"):
@@ -435,7 +437,7 @@ func deviceURL(origin string) string {
 	case strings.HasPrefix(u, "http://"):
 		u = "ws://" + strings.TrimPrefix(u, "http://")
 	}
-	return u + contract.DeviceWSPath
+	return u + path
 }
 
 func asError(err error) *contract.Error {

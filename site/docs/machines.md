@@ -52,7 +52,7 @@ Your phone then asks you to compare one word, so that only your server gets in.
 
 ## Open an app that runs on a server
 
-Run `lunafold ports open 3000`, and the app opens at `localhost:3000`, for you only. The internet can't reach it.
+Run `lunafold ports open 3000`, and the app opens at `localhost:3000` on your computer. The internet can't reach it.
 
 ## Next
 

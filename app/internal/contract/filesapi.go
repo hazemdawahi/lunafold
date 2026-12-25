@@ -677,6 +677,54 @@ type MachineResizeRequest struct {
 	Force *bool  `json:"force,omitzero"`
 }
 
+// ForwardState is the state of a forward (stream.md §12.1); a reader treats an unknown value as ForwardWaiting.
+type ForwardState string
+
+const (
+	// ForwardWaiting: a device is away, or nothing listens on the port; nobody keeps a tunnel for it.
+	ForwardWaiting ForwardState = "waiting"
+	// ForwardOpening: the program listens, and the laptop has not said yet that it does.
+	ForwardOpening ForwardState = "opening"
+	// ForwardOpen: the laptop listens on LocalPort.
+	ForwardOpen ForwardState = "open"
+)
+
+// Forward is a port of a machine that the owner opened on a laptop (stream.md §7.8).
+type Forward struct {
+	ForwardID string `json:"forwardId"`
+	MachineID string `json:"machineId"`
+	Port      int    `json:"port"`
+	// DeviceID is the laptop that listens; LocalPort the port there, nil until it listened once.
+	DeviceID  string       `json:"deviceId"`
+	LocalPort *int         `json:"localPort"`
+	State     ForwardState `json:"state"`
+	CreatedAt int64        `json:"createdAt"`
+}
+
+// MachinePorts are one machine's listening ports; Ports is nil while it is not online or does not say.
+type MachinePorts struct {
+	DeviceID string          `json:"deviceId"`
+	Name     string          `json:"name"`
+	Online   bool            `json:"online"`
+	Ports    []ListeningPort `json:"ports"`
+}
+
+// PortsStatus is GET /v1/ports (router and control socket) and DeploymentStatus.Ports (files-api.md §13.1). PausedUntil
+// is set while the Free plan's day has no room for forwarding (stream.md §12.5).
+type PortsStatus struct {
+	Machines    []MachinePorts `json:"machines"`
+	Forwards    []Forward      `json:"forwards"`
+	PausedUntil *int64         `json:"pausedUntil"`
+}
+
+// CreateForwardRequest is POST /v1/forwards. MachineID empty: the deployment's machine; DeviceID is the laptop that
+// listens, which a laptop leaves out (files-api.md §13.1).
+type CreateForwardRequest struct {
+	Port      int    `json:"port"`
+	MachineID string `json:"machineId,omitempty"`
+	DeviceID  string `json:"deviceId,omitempty"`
+}
+
 // ModeResponse is GET and PUT /v1/mode (router and control socket).
 type ModeResponse struct {
 	Mode      Mode  `json:"mode"`
@@ -738,6 +786,8 @@ type DeploymentStatus struct {
 	Adds []ServerAdd `json:"adds,omitempty"`
 	// Joins are the computers that ask to join, the newest first (auth.md §4.7).
 	Joins []JoinRequest `json:"joins,omitempty"`
+	// Ports is nil from an older router.
+	Ports *PortsStatus `json:"ports,omitzero"`
 }
 
 // PasskeysStatus is DeploymentStatus.Passkeys; Newest is nil while there is no passkey (auth.md §3).

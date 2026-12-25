@@ -39,6 +39,11 @@ type Backend interface {
 	Rescan(ctx context.Context, spaceID *string) error
 	// RejectGuard rejects a guard held for this laptop's own commit (`lunafold sync reject`).
 	RejectGuard(ctx context.Context, confirmationID string) (contract.GuardConfirmation, error)
+	// Ports is the router's list of listening ports and forwards; OpenPort opens a port of the machine on this laptop and
+	// ClosePort ends that (not_found when it is not open).
+	Ports(ctx context.Context) (contract.PortsStatus, error)
+	OpenPort(ctx context.Context, port int) (contract.Forward, error)
+	ClosePort(ctx context.Context, port int) error
 	Doctor(ctx context.Context) ([]contract.DoctorCheck, error)
 	// Whose adopts a server when this computer can show that it is the owner's (power.md §13), and else says how its
 	// provider names it. SayMine is the owner's yes to what he saw. Both answer once the router knows of the adoption.
@@ -298,6 +303,32 @@ func (s *Server) Handler() http.Handler {
 		var req Whose
 		if readJSON(w, r, &req) {
 			noContent(w, b.SayMine(r.Context(), r.PathValue("id"), req))
+		}
+	})
+	mux.HandleFunc("GET /v1/ports", func(w http.ResponseWriter, r *http.Request) {
+		st, err := b.Ports(r.Context())
+		reply(w, http.StatusOK, st, err)
+	})
+	port := func(w http.ResponseWriter, r *http.Request) (int, bool) {
+		var req contract.PortRequest
+		if !readJSON(w, r, &req) {
+			return 0, false
+		}
+		if req.Port < 1 || req.Port > 65535 {
+			writeError(w, contract.NewError(contract.CodeBadRequest, "port must be a number from 1 to 65535"))
+			return 0, false
+		}
+		return req.Port, true
+	}
+	mux.HandleFunc("POST /v1/ports/open", func(w http.ResponseWriter, r *http.Request) {
+		if p, ok := port(w, r); ok {
+			fw, err := b.OpenPort(r.Context(), p)
+			reply(w, http.StatusOK, fw, err)
+		}
+	})
+	mux.HandleFunc("POST /v1/ports/close", func(w http.ResponseWriter, r *http.Request) {
+		if p, ok := port(w, r); ok {
+			noContent(w, b.ClosePort(r.Context(), p))
 		}
 	})
 	mux.HandleFunc("POST /v1/doctor", func(w http.ResponseWriter, r *http.Request) {

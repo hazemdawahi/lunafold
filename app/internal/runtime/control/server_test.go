@@ -152,6 +152,46 @@ func TestSyncRejectRoute(t *testing.T) {
 	}
 }
 
+func (b *fakeBackend) Ports(context.Context) (contract.PortsStatus, error) {
+	return contract.PortsStatus{Machines: []contract.MachinePorts{{DeviceID: "dev_m", Name: "build-box", Online: true}}, Forwards: []contract.Forward{}}, nil
+}
+
+func (b *fakeBackend) OpenPort(_ context.Context, port int) (contract.Forward, error) {
+	return contract.Forward{ForwardID: "fwd_1", Port: port, LocalPort: &port, State: contract.ForwardOpen}, nil
+}
+
+func (b *fakeBackend) ClosePort(_ context.Context, port int) error {
+	if port != 3000 {
+		return contract.Errorf(contract.CodeNotFound, "port %d is not open", port)
+	}
+	return nil
+}
+
+// config.md §3: the ports routes and the client of `lunafold ports`; only a real port number reaches the daemon.
+func TestPortsRoutes(t *testing.T) {
+	c, ctx := start(t, false).client, context.Background()
+	if st, err := c.Ports(ctx); err != nil || len(st.Machines) != 1 || st.Machines[0].Ports != nil || st.Forwards == nil {
+		t.Fatalf("ports %+v %v", st, err)
+	}
+	if f, err := c.OpenPort(ctx, 3000); err != nil || f.Port != 3000 || f.LocalPort == nil || *f.LocalPort != 3000 {
+		t.Fatalf("open %+v %v", f, err)
+	}
+	if err := c.ClosePort(ctx, 3000); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if err := c.ClosePort(ctx, 3001); !contract.IsCode(err, contract.CodeNotFound) {
+		t.Fatalf("close a port that is not open: %v", err)
+	}
+	for _, port := range []int{0, -1, 65536} {
+		if _, err := c.OpenPort(ctx, port); !contract.IsCode(err, contract.CodeBadRequest) {
+			t.Errorf("open %d: %v", port, err)
+		}
+		if err := c.ClosePort(ctx, port); !contract.IsCode(err, contract.CodeBadRequest) {
+			t.Errorf("close %d: %v", port, err)
+		}
+	}
+}
+
 // auth.md §4.1: a body over controlBodyMaxBytes is refused with 413 too_large naming the limit.
 func TestBodyLimit(t *testing.T) {
 	h := (&Server{Backend: &fakeBackend{watchers: map[int]func(){}, wr: newRegistry()}}).Handler()

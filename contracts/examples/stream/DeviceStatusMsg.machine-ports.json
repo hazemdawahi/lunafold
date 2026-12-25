@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "type": "device.status",
+  "ts": 1797431405000,
+  "status": {
+    "sync": { "state": "idle", "namespaces": [], "guards": [] },
+    "agents": [],
+    "diskFreeBytes": null,
+    "uptimeS": 3600,
+    "warnings": [],
+    "ports": [
+      { "port": 3000, "program": "node", "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz", "cwd": "my-app/web" },
+      { "port": 8000, "program": "python3.13", "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz", "cwd": "" },
+      { "port": 5432, "program": null, "spaceId": null, "cwd": null }
+    ]
+  }
+}

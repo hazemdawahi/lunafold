@@ -5,6 +5,7 @@ package fakews
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -302,6 +303,20 @@ func asError(err error) *contract.Error {
 		return ce
 	}
 	return contract.NewError(contract.CodeInternal, err.Error())
+}
+
+// AcceptTunnel takes an upgrade of GET /v1/ws/tunnel, says that the other side is there and returns the byte stream to it,
+// which the test plays (stream.md §12.2).
+func AcceptTunnel(w http.ResponseWriter, req *http.Request) (net.Conn, error) {
+	c, err := websocket.Accept(w, req, &websocket.AcceptOptions{Subprotocols: []string{contract.TunnelSubprotocol}})
+	if err != nil {
+		return nil, err
+	}
+	c.SetReadLimit(contract.TunnelMessageMaxBytes)
+	if err := c.Write(req.Context(), websocket.MessageText, []byte(contract.TunnelReady)); err != nil {
+		return nil, err
+	}
+	return websocket.NetConn(context.Background(), c, websocket.MessageBinary), nil
 }
 
 // OfType returns the received messages of one type.

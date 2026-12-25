@@ -1,4 +1,5 @@
-import type { DeviceId, DeviceName, RelPathOrRoot, SessionSummary, SpaceId, TimestampMs } from "../../contract.ts";
+import type * as wire from "../../contract.ts";
+import type { DeviceId, DeviceName, Forward, Port, SessionSummary, TimestampMs } from "../../contract.ts";
 import { projectAt, type ProjectView } from "../../state/projects.ts";
 
 // A server's web apps (contracts/DECISIONS.md D-854 to D-857): which ports belong to a session, which of them are one app,
@@ -6,50 +7,21 @@ import { projectAt, type ProjectView } from "../../state/projects.ts";
 //
 // The name of a machine or a computer is text from outside: draw the words here as remote text.
 
-export type Port = number;
+// The types are the contract's (`GET /v1/ports`), with the two fields that no hub sends yet.
 
-/** A port that a program of the agents' user listens on. All but `port` are labels. */
-export interface ListeningPort {
-  port: Port;
-  /** Name of the program's file: `node`. */
-  program: string | null;
-  /** The space and the folder in it that the program runs in; both null outside every space. */
-  spaceId: SpaceId | null;
-  cwd: RelPathOrRoot | null;
+export interface ListeningPort extends wire.ListeningPort {
   /** Whether it serves a page (D-856); absent while nobody knows. */
   page?: boolean;
 }
 
-export type ForwardState = "waiting" | "opening" | "open";
-
-/** A port of a machine that the owner opened on a computer. */
-export interface Forward {
-  forwardId: string;
-  machineId: DeviceId;
-  port: Port;
-  /** The computer that listens. */
-  deviceId: DeviceId;
-  /** The port on that computer; null until it listened once. */
-  localPort: Port | null;
-  state: ForwardState;
-  createdAt: TimestampMs;
-}
-
-export interface MachinePorts {
-  deviceId: DeviceId;
-  name: DeviceName;
-  online: boolean;
-  /** Null while the machine is not online or does not say. */
+export interface MachinePorts extends wire.MachinePorts {
   ports: ListeningPort[] | null;
   /** What its version can do: `ports`, `picture`. Absent when the hub does not say. */
   can?: readonly string[];
 }
 
-export interface PortsStatus {
+export interface PortsStatus extends wire.PortsStatus {
   machines: MachinePorts[];
-  forwards: Forward[];
-  /** Forwarding stops until then: the free day is used up. */
-  pausedUntil: TimestampMs | null;
 }
 
 // Whose port it is.

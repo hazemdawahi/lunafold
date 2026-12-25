@@ -20,6 +20,7 @@
     { "$ref": "#/$defs/MachinePlansMsg" }, { "$ref": "#/$defs/MachinePowerMsg" }, { "$ref": "#/$defs/MachinePowerResultMsg" },
     { "$ref": "#/$defs/MachineKeyMsg" }, { "$ref": "#/$defs/MachineKeyResultMsg" },
     { "$ref": "#/$defs/DevicePoweroffMsg" }, { "$ref": "#/$defs/DevicePoweroffStateMsg" },
+    { "$ref": "#/$defs/ForwardsChangedMsg" }, { "$ref": "#/$defs/ForwardListeningMsg" },
     { "$ref": "#/$defs/ViewerHelloMsg" }, { "$ref": "#/$defs/ViewerWelcomeMsg" }, { "$ref": "#/$defs/SubscribeMsg" },
     { "$ref": "#/$defs/UnsubscribeMsg" }, { "$ref": "#/$defs/SessionSubscribeMsg" }, { "$ref": "#/$defs/SessionUnsubscribeMsg" },
     { "$ref": "#/$defs/ViewerScreenMsg" },
@@ -92,7 +93,7 @@
     "TurnState": { "enum": ["idle", "mid_turn", "awaiting_permission", "unknown"] },
     "ContinuationReason": { "enum": ["sleep", "lease_expired", "mode_change", "bring_back", "return_to_laptop", "self_fence", "resize", "shutdown", "owner", "agent_restarted", "input_timeout", "none"] },
     "TurnEndReason": { "enum": ["end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled", "error", "interrupted", "handoff", "lease_lost", "unknown"] },
-    "Capability": { "enum": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events", "agent_mode", "owner_yes", "power", "agents", "setup_sync"] },
+    "Capability": { "enum": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events", "agent_mode", "owner_yes", "power", "agents", "setup_sync", "ports", "forwards"] },
     "Topic": { "type": "string", "pattern": "^(sessions|status|files:(spc_[0-7][0-9a-hjkmnp-tv-z]{25}|agt_[a-z][a-z0-9]{1,31}))$" },
     "SeqMap": {
       "type": "object",
@@ -449,7 +450,11 @@
         "gpu": { "description": "of a server with a GPU; absent while nobody knows", "$ref": "#/$defs/GpuReport" },
         "power": { "description": "of a server (power.md §10.1)", "$ref": "power.json#/$defs/PowerReport" },
         "powers": { "description": "of a laptop: the servers that it has adopted, all of them (power.md §10.1)", "type": "array", "maxItems": 100, "items": { "$ref": "power.json#/$defs/PowerAdopted" } },
-        "restore": { "description": "of a computer that joined, until everything was back once (stream.md §7.6, state.md §13.8)", "$ref": "#/$defs/RestoreReport" }
+        "restore": { "description": "of a computer that joined, until everything was back once (stream.md §7.6, state.md §13.8)", "$ref": "#/$defs/RestoreReport" },
+        "ports": {
+          "type": "array", "items": { "$ref": "#/$defs/ListeningPort" },
+          "description": "from a machine with capability ports: what listens there now, at most portsListMax; absent while the runner has not read it yet (machine.md §1.9)"
+        }
       },
       "unevaluatedProperties": false
     },
@@ -532,6 +537,21 @@
         "gpus": { "type": "array", "minItems": 1, "maxItems": 16, "items": { "$ref": "#/$defs/HardwareGpu" } },
         "xcode": { "const": true }
       },
+      "unevaluatedProperties": false
+    },
+    "ListeningPort": {
+      "description": "a port that a program of the agents' user listens on and a forward can reach (stream.md §7.8); program, spaceId and cwd are labels",
+      "type": "object",
+      "required": ["port", "program", "spaceId", "cwd"],
+      "properties": {
+        "port": { "$ref": "common.json#/$defs/Port" },
+        "program": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9._+-]{1,32}$" },
+        "spaceId": { "anyOf": [ { "$ref": "common.json#/$defs/SpaceId" }, { "type": "null" } ] },
+        "cwd": { "anyOf": [ { "$ref": "common.json#/$defs/RelPathOrRoot" }, { "type": "null" } ] }
+      },
+      "if": { "properties": { "spaceId": { "type": "null" } }, "required": ["spaceId"] },
+      "then": { "properties": { "cwd": { "type": "null" } } },
+      "else": { "properties": { "cwd": { "type": "string" } } },
       "unevaluatedProperties": false
     },
     "PathProfile": {
@@ -998,6 +1018,26 @@
         "type": { "const": "agent.sign_in_cancel" },
         "agent": { "$ref": "common.json#/$defs/AgentKind" },
         "forDevice": { "$ref": "#/$defs/AgentSignInFor" }
+      },
+      "unevaluatedProperties": false
+    },
+    "ForwardsChangedMsg": {
+      "description": "stream.md §12.1: every forward that names this device; it replaces the device's list",
+      "$ref": "#/$defs/Envelope", "required": ["forwards", "pausedUntil"],
+      "properties": {
+        "type": { "const": "forwards.changed" }, "id": false,
+        "forwards": { "type": "array", "items": { "$ref": "files-api.json#/$defs/Forward" } },
+        "pausedUntil": { "type": ["integer", "null"], "minimum": 0 }
+      },
+      "unevaluatedProperties": false
+    },
+    "ForwardListeningMsg": {
+      "description": "stream.md §12.4: the forward's laptop listens on localPort for it",
+      "$ref": "#/$defs/Envelope", "required": ["id", "forwardId", "localPort"],
+      "properties": {
+        "type": { "const": "forward.listening" },
+        "forwardId": { "$ref": "common.json#/$defs/ForwardId" },
+        "localPort": { "$ref": "common.json#/$defs/Port" }
       },
       "unevaluatedProperties": false
     },

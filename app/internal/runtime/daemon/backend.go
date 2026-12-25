@@ -139,6 +139,31 @@ func (b *backend) RejectGuard(ctx context.Context, confirmationID string) (contr
 	return b.d.Node.API.RejectGuard(ctx, confirmationID)
 }
 
+func (b *backend) Ports(ctx context.Context) (contract.PortsStatus, error) {
+	st, err := b.d.Node.API.Ports(ctx)
+	return st, olderRouter(err)
+}
+
+func (b *backend) OpenPort(ctx context.Context, port int) (contract.Forward, error) {
+	if contract.HostOS() == contract.OSWindows { // D-529
+		return contract.Forward{}, contract.NewError(contract.CodeNotSupported, "a Windows PC cannot open a port of a server: use a Mac or Linux computer")
+	}
+	fw, err := b.d.ports.Open(ctx, port)
+	return fw, olderRouter(err)
+}
+
+// olderRouter names what a 404 of these routes means: a router from before them (files-api.md §13.1).
+func olderRouter(err error) error {
+	if contract.IsCode(err, contract.CodeNotFound) {
+		return contract.NewError(contract.CodeNotSupported, "Your hub needs an update before it can open ports.")
+	}
+	return err
+}
+
+func (b *backend) ClosePort(ctx context.Context, port int) error {
+	return b.d.ports.Close(ctx, port)
+}
+
 func (b *backend) Doctor(ctx context.Context) ([]contract.DoctorCheck, error) {
 	return b.d.doctor(ctx), nil
 }

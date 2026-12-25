@@ -274,6 +274,10 @@ const (
 	// CapabilityAgents: the device runs the agents of Settings.Agents and says how each stands (agents.md §3.12); the
 	// router gives a session of an agent other than Claude to no other.
 	CapabilityAgents Capability = "agents"
+	// CapabilityPorts: a machine that reports its listening ports and answers forwarded connections; CapabilityForwards:
+	// a laptop that listens for forwards (stream.md §12).
+	CapabilityPorts    Capability = "ports"
+	CapabilityForwards Capability = "forwards"
 )
 
 // SetupState is hello.setup of a machine: running until the runner's start-up set-up (machine.md §1.5 step 2) has
@@ -618,6 +622,19 @@ type DeviceRuntimeStatus struct {
 	Powers []PowerAdopted `json:"powers,omitzero"`
 	// Restore is a computer's that joined, until everything was back once (state.md §13.8).
 	Restore *RestoreReport `json:"restore,omitempty"`
+	// Ports come from a machine with CapabilityPorts: nil (absent) while the runner has not read them yet, empty when
+	// nothing listens (machine.md §1.9).
+	Ports []ListeningPort `json:"ports,omitzero"`
+}
+
+// ListeningPort is a port that a program of the agents' user listens on and a forward can reach (stream.md §7.8). All
+// but Port are labels: Program is the name of the program's file; SpaceID and Cwd are the folder it runs in, both nil
+// outside every space.
+type ListeningPort struct {
+	Port    int     `json:"port"`
+	Program *string `json:"program"`
+	SpaceID *string `json:"spaceId"`
+	Cwd     *string `json:"cwd"`
 }
 
 // PathProfile is a device's paths (stream.md §7.7, state.md §15).

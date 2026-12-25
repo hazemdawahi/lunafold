@@ -139,6 +139,9 @@ as with the Keychain. Who signs in to the PC over SSH has no credentials there: 
 | `POST /v1/review` | CLI `lunafold review accept\|reject <namespace> <path>` | `ReviewDecision { "namespace", "path", "accept": bool }` | `204` | `accept` applies the held change; otherwise this laptop's version is committed over it. `404 not_found` when nothing is held for the path. |
 | `GET /v1/servers/{id}/whose` | CLI `lunafold start\|stop <name>` | — | `{ "name": string, "place": string }`: the name that the server has at its provider (its id where it has none) and where it is; both empty when this laptop has adopted it | Adopts the server when this laptop can show that it is the owner's (power.md §13), else the command asks with these two. `404 not_found`: no server of that id has a plan. `501 not_supported`: a Windows PC (D-762). A PowerError comes as `422 invalid_request` with it in `details` |
 | `POST /v1/servers/{id}/whose` | the same | `{ "name": string, "place": string }`, the two that the owner saw and said yes to | `204` once the router has the report with it | The owner's yes on this laptop. A server that has another name or place by now is class `not_adopted`. Errors as above |
+| `GET /v1/ports` | CLI `lunafold ports` | none | `PortsStatus` (stream.md §7.8) | The router's `GET /v1/ports`, asked with the device token. `501 not_supported` when the router has no such route yet. |
+| `POST /v1/ports/open` | CLI `lunafold ports open <port>` | `PortRequest { "port": 1–65535 }` | `Forward` (stream.md §7.8) | Creates the forward for this laptop (`POST /v1/forwards`) and answers once the laptop listens for it, at the latest after `ackTimeoutMs`; at once when its state is `waiting` (while forwarding is paused it listens as ever). The one that exists is answered the same way, after it moved to the machine's own port number if that is free here by now. `501 not_supported` when the router has no such route yet. |
+| `POST /v1/ports/close` | CLI `lunafold ports close <port>` | `PortRequest` | `204` | Ends this laptop's forward to that port (`DELETE /v1/forwards/{id}`). `404 not_found` when there is none. |
 | `POST /v1/doctor` | CLI `lunafold doctor` | — | `{ "checks": [ { "id": string, "ok": bool, "severity": "info"\|"warn"\|"error", "message": string, "fix": string\|null } ] }` | See agents.md §4.6 for hook checks. `lunafold doctor` exits 1 when a check with `ok: false` has severity `error`, else 0 (setup reads the exit status). |
 | `POST /v1/test/power`, `POST /v1/test/network` | E2E tests only | `{ "event": "will_sleep"\|"will_shutdown"\|"did_wake"\|"dark_wake"\|"display_off" }` (`display_off`: Windows, D-429) / `{ "online": bool }` | `204` | Simulated power and network events. Served only when the daemon runs with `LUNAFOLD_TEST_HOOKS=1` (never set by setup); otherwise `404 not_found`. |
 | `POST /v1/shutdown` | CLI `lunafold daemon stop` | — | `202` | Graceful: flush, release leases (`continue` per handoff.md §3), exit 0. |
@@ -1227,6 +1230,36 @@ the value is the same on both plans.
 | laptop | `daemonLockRetryMs` | 2000 | | L | A3 | Windows: a daemon waits this long for `run/daemon.lock`, which Windows frees a moment after its holder ended (D-427) |
 | laptop | `supervisorRestartMinMs` | 1000 | | L | A3 | Windows: the supervisor starts a daemon or tray that crashed again after this, doubled with every crash (D-427) |
 | laptop | `supervisorRestartMaxMs` | 60000 | | L | A3 | the most it waits |
+| ports | `portScanIntervalMs` | 3000 | | L | A3 | the runner reads its listening sockets at this interval; a port counts once two reads in a row show it (machine.md §1.9) |
+| ports | `portGoneAfterMs` | 10000 | | L | A3 | a port that no read showed for this long is gone: a dev server that restarts stays listed |
+| ports | `portsListMax` | 64 | | L | A3, B1 | ports in one `device.status`: those of a program in a space first, then the lowest numbers; a forwarded one is never cut |
+| ports | `portReportsMax` | 6 | | L | A3 | changes of a forwarded port, or of a program in a space on a port below `portSystemFirst`, that send a `device.status` ahead of the regular one, per `portReportWindowMs`; later ones wait for room or for it |
+| ports | `portReportWindowMs` | 300000 | | L | A3 | |
+| ports | `portSystemFirst` | 32768 | | L | A3 | where Linux begins to give out ports to programs that ask for any: a change there sends no status early, and `lunafold ports` names such a port in its last line |
+| ports | `portLabelTimeoutMs` | 5000 | | L | A3 | one run of the helper that names the programs (machine.md §1.9) |
+| ports | `portLabelTries` | 3 | | L | A3 | how often the helper is asked about one socket: its program can end before the helper looked |
+| ports | `portLabelAnswerMaxBytes` | 1048576 | | L | A3 | longest answer of the helper, far more than an honest one takes; longer → no names |
+| ports | `forwardsMax` | 32 | | L | B1 | forwards per deployment; more → `413 too_large` |
+| ports | `forwardIdleCloseHours` | 24 | | L | A3 | a laptop deletes a forward of its own that carried no connection for this long |
+| ports | `forwardFirstBytesWaitMs` | 50 | | L | A3 | a new local connection waits this long for its program's first bytes before it asks the machine, so a refused request costs no message; without a limit once the port answered a request as a web server does (stream.md §12.4) |
+| ports | `forwardRequestHeadMaxBytes` | 65536 | | L | A3 | longest request head the laptop reads to check it; longer → `431` and closed |
+| ports | `forwardAnswerLingerMs` | 1000 | | L | A3 | after an answer of its own the laptop reads on this long before it closes: closed with unread bytes the answer would be lost |
+| ports | `forwardAcceptRetryMs` | 100 | | L | A3 | a listener that cannot take a connection, as without a free file descriptor, tries again after this |
+| ports | `forwardPortCheckMs` | 2000 | | L | A3 | macOS: a laptop looks at this interval whether a program of its own took the port (stream.md §12.4) |
+| ports | `portProcessStopMs` | 2000 | | L | A3 | the daemon waits this long for the process that holds the forwarded ports to take a message, or to end; after that it ends it (stream.md §12.4) |
+| ports | `forwardDaySharePercent` | 60 | | L | B1 | forwarding stops until 00:00 UTC once the router's requests of the day, all kinds together, reach this share of `doRequestsPerDay` (stream.md §12.5); no effect on Paid |
+| ports | `dayCountSaveMs` | 300000 | | L | B1 | Free: the router saves the count of the tunnels' messages, which is in their sockets' attachments, with the first one this long after the last save, at most 288 rows a day, and when such a socket closed; the most that a restart of the router loses of it |
+| ports | `tunnelStreamsMax` | 256 | | L | A3 | connections at a time in one tunnel, idle ones included; more wait |
+| ports | `tunnelStreamBufferBytes` | 524288 | | L | A3 | bytes of one connection on their way or not read yet, each way: about 5.5 MB/s at a round trip of 70 ms |
+| ports | `tunnelBufferBytes` | 33554432 | | L | A3, B1 | the same for all connections of a tunnel together, each way; more waits in the router for a side that does not read → close `4429` |
+| ports | `tunnelPieceBytes` | 65536 | | L | A3 | longest piece of one connection that goes out before another one gets its turn |
+| ports | `tunnelGoneCheckMs` | 15000 | | L | A3 | a laptop looks this often whether a program that closed its side is still there for the answer (stream.md §12.2) |
+| ports | `tunnelMessageMaxBytes` | 262144 | | L | A3, B1 | one binary message of a tunnel; larger → close `1009` |
+| ports | `tunnelGatherMs` | 1 | | L | A3 | an end sends what it has this long after the first byte |
+| ports | `tunnelMessageGapMs` | 10 | | L | A3 | least time between two messages of one end, unless the message is full: a page load of 3 s takes 40 to 50 % fewer messages and 0.1 to 0.2 s longer, at a round trip of 70 ms |
+| ports | `tunnelMessagesPerSecondMax` | 400 | | L | B1 | from one end, measured over 10 s; more → close `4429` |
+| ports | `tunnelPingIntervalMs` | 20000 | | L | A3 | WebSocket protocol ping of each end; the runtime answers it, it wakes and costs nothing |
+| ports | `tunnelDialTimeoutMs` | 5000 | | L | A3 | the machine's connect to the program, and a laptop's wait for its tunnel |
 | setup | `setupRouterHealthWaitMs` | 300000 | | L | C2 | after a deploy, setup waits this long for `GET /v1/health` |
 | setup | `setupHttpAttempts` | 5 | | L | C2 | attempts per HTTP call, with the `reconnect*` backoff between them |
 | setup | `setupHttpTimeoutMs` | 60000 | | L | C2, A3 | per HTTP request; for downloads, npm's of Cloudflare's tool too (§7), the longest time without data; for `lunafold add --hub` and `--code` the whole answer, with what is asked again |

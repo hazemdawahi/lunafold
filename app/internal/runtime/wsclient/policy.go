@@ -1,6 +1,7 @@
 package wsclient
 
 import (
+	"math/rand/v2"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -30,6 +31,11 @@ type decision struct {
 type timing struct {
 	base, max time.Duration
 	rnd       func(n int64) int64
+}
+
+// Backoff is the wait before the next try after attempt tries that failed, for the device's other sockets.
+func Backoff(attempt int) time.Duration {
+	return timing{base: ms(contract.ReconnectBaseMs), max: ms(contract.ReconnectMaxMs), rnd: rand.Int64N}.backoff(attempt)
 }
 
 // backoff is full jitter: random(0, min(max, base × reconnectFactor^attempt)).

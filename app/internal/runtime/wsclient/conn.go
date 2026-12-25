@@ -111,26 +111,30 @@ func (c *Client) connectOnce(ctx context.Context) result {
 	return cn.serve(hello)
 }
 
-func (c *Client) upgradeFailure(resp *http.Response, err error) result {
+// UpgradeError is why the router took no WebSocket: the error of its answer, or unavailable without one.
+func UpgradeError(resp *http.Response, err error) *contract.Error {
 	if resp == nil {
-		e := contract.NewError(contract.CodeUnavailable, "router unreachable: "+err.Error())
-		c.setLastError(e)
-		return result{code: -1, err: e}
+		return contract.NewError(contract.CodeUnavailable, "router unreachable: "+err.Error())
 	}
-	var e *contract.Error
 	if resp.Body != nil {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		var er contract.ErrorResponse
 		if json.Unmarshal(data, &er) == nil && er.Error.Code != "" {
-			e = contract.ErrorFromBody(er.Error, resp.StatusCode)
+			return contract.ErrorFromBody(er.Error, resp.StatusCode)
 		}
 	}
-	if e == nil {
-		e = contract.Errorf(contract.CodeUnavailable, "upgrade failed with status %d", resp.StatusCode)
-		e.Status = resp.StatusCode
-	}
+	e := contract.Errorf(contract.CodeUnavailable, "upgrade failed with status %d", resp.StatusCode)
+	e.Status = resp.StatusCode
+	return e
+}
+
+func (c *Client) upgradeFailure(resp *http.Response, err error) result {
+	e := UpgradeError(resp, err)
 	c.setLastError(e)
 	res := result{code: -1, err: e}
+	if resp == nil {
+		return res
+	}
 	switch resp.StatusCode {
 	case http.StatusUnauthorized:
 		res.stop = StopUnauthorized

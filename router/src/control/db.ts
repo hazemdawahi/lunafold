@@ -132,6 +132,8 @@ const mapSqlError = (err: unknown): unknown => (err instanceof FilesError ? err 
 
 /** Rows and requests between two saves of their count, which is a row itself. */
 const SAVE_EVERY = 100;
+/** Messages of a socket that are one request (files-api.md §3.3). */
+const MESSAGES_A_REQUEST = 20;
 
 /**
  * What the hub used of the Free plan's UTC day (config.md §9 `doRowsWrittenPerDay`, `doRequestsPerDay`), saved in `meta`
@@ -141,25 +143,29 @@ export class RowQuota {
   private day = "";
   private used = 0;
   private requests = 0;
+  private messages = 0;
   private unsaved = 0;
   /** The count as it was saved when the object woke up, until it saves one itself. */
-  private woken: { used: number; requests: number } | null = null;
+  private woken: { used: number; requests: number; messages: number } | null = null;
 
+  /** `forwarded`: the tunnels' messages of the day, which have a count of their own (daycount.ts). */
   constructor(
     private readonly db: Db,
     private readonly limit: number | null,
     private readonly requestLimit: number = FREE_PLAN_DEFAULTS.doRequestsPerDay,
+    private readonly forwarded: (at: number) => number = () => 0,
   ) {}
 
   private load(at: number): void {
     const day = utcDay(at);
     if (day === this.day) return;
-    const saved = this.db.getMeta<{ day: string; used: number; requests?: number }>("rows_written");
+    const saved = this.db.getMeta<{ day: string; used: number; requests?: number; messages?: number }>("rows_written");
     const today = saved?.day === day ? saved : null;
     this.day = day;
     this.used = today?.used ?? 0;
     this.requests = today?.requests ?? 0;
-    this.woken = { used: this.used, requests: this.requests };
+    this.messages = today?.messages ?? 0;
+    this.woken = { used: this.used, requests: this.requests, messages: this.messages };
     this.unsaved = Math.random() * SAVE_EVERY; // see record
   }
 
@@ -182,17 +188,18 @@ export class RowQuota {
   }
 
   /**
-   * Adds the rows that the DB wrote, and requests. `Control` sleeps after ten quiet seconds and forgets what it has not
-   * saved: with one person at work, nearly all. So its first save comes at a random point, and what is added right then
-   * counts for a hundred. That makes up for what was forgotten: over a day the count is right.
+   * Adds the rows that the DB wrote, requests, and messages of sockets. `Control` sleeps after ten quiet seconds and
+   * forgets what it has not saved: with one person at work, nearly all. So its first save comes at a random point, and what
+   * is added right then counts for a hundred. That makes up for what was forgotten: over a day the count is right.
    */
-  record(at: number, requests = 0): void {
+  record(at: number, requests = 0, messages = 0): void {
     const rows = this.db.takeRowsWritten();
-    const n = rows + requests;
+    const n = rows + requests + messages / MESSAGES_A_REQUEST;
     if (this.limit === null || n === 0) return;
     this.load(at);
     this.used += rows;
     this.requests += requests;
+    this.messages += messages;
     this.unsaved += n;
     if (this.unsaved < SAVE_EVERY) return;
     this.unsaved = 0;
@@ -200,11 +207,18 @@ export class RowQuota {
       const times = Math.max(1, SAVE_EVERY / n);
       this.used = this.woken.used + Math.round(rows * times);
       this.requests = this.woken.requests + requests * times;
+      this.messages = this.woken.messages + messages * times;
       this.woken = null;
     }
     this.used += 1; // this save
-    this.db.note(() => this.db.setMeta("rows_written", { day: this.day, used: this.used, requests: Math.ceil(this.requests) }));
+    this.db.note(() => this.db.setMeta("rows_written", { day: this.day, used: this.used, requests: Math.ceil(this.requests), messages: Math.ceil(this.messages) }));
     this.db.takeRowsWritten();
+  }
+
+  /** The requests of the day with each message as one, but the tunnels' (stream.md §12.5). */
+  entries(at: number): number {
+    this.load(at);
+    return this.requests + this.messages;
   }
 
   /** How much of the day is used, in percent, and of which quota: the one that ends first (0 on Paid). */
@@ -212,7 +226,8 @@ export class RowQuota {
     if (this.limit === null) return { percent: 0, quota: "doRowsWrittenPerDay" };
     this.load(at);
     const rows = Math.floor((this.used * 100) / this.limit);
-    const requests = Math.floor((this.requests * 100) / this.requestLimit);
+    const all = this.requests + (this.messages + this.forwarded(at)) / MESSAGES_A_REQUEST;
+    const requests = Math.floor((all * 100) / this.requestLimit);
     return requests > rows ? { percent: requests, quota: "doRequestsPerDay" } : { percent: rows, quota: "doRowsWrittenPerDay" };
   }
 

@@ -626,6 +626,9 @@ func (e *Engine) sendDeviceStatus(ctx context.Context) {
 	if e.d.GPU != nil {
 		st.GPU = e.d.GPU()
 	}
+	if e.d.Ports != nil {
+		st.Ports = e.d.Ports()
+	}
 	sent := warningsKey(st.Warnings)
 	st.Warnings = append(st.Warnings, loginWarnings(st.Agents, e.now())...)
 	if err := e.d.Router.Send(&contract.DeviceStatusMsg{Status: st}); err == nil {

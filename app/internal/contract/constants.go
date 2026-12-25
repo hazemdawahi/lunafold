@@ -35,6 +35,11 @@ const (
 	BlobURIScheme = "lunafold-blob:"
 	// RouterWriterID is the writer id of router-made entries and events.
 	RouterWriterID = "router"
+	// TunnelWSPath takes ?peer=<deviceId>. TunnelReady is the one text message on it: both sides are there, send
+	// (stream.md §12.2).
+	TunnelWSPath      = "/v1/ws/tunnel"
+	TunnelSubprotocol = "lunafold.tunnel.v1"
+	TunnelReady       = `{"v":1,"type":"tunnel.ready"}`
 )
 
 // UserAgent returns `lunafold/<version> (<os>/<arch>; <laptop|machine>) +https://github.com/hazemdawahi/lunafold`.
@@ -76,6 +81,7 @@ const (
 	IDPrefixValuesYes          = "yes_"
 	IDPrefixServerAdd          = "add_"
 	IDPrefixJoinRequest        = "jrq_"
+	IDPrefixForward            = "fwd_"
 	// IDPrefixAgentNamespace is followed by the agent kind, not a ULID: agt_claude.
 	IDPrefixAgentNamespace = "agt_"
 )

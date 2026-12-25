@@ -18,8 +18,10 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/ports"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/secrets"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/tunnel"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/wsclient"
 )
@@ -52,6 +54,10 @@ type Options struct {
 	// Defaults: mount(2) with MS_BIND and umount(2) on Linux, errors.ErrUnsupported elsewhere.
 	Mount   func(src, dst string) error
 	Unmount func(dst string) error
+	// Executable is this program, which names the programs that listen on ports as the agents' user (`runner
+	// port-labels`); empty: they stay without names. ReadSockets reads the listening sockets (default: ports.Config.Read's).
+	Executable  string
+	ReadSockets func() ([]ports.Socket, error)
 	// StopBudget defaults to machineStopTimeoutS − 5 s; HealthEvery to runnerHealthIntervalMs;
 	// IdleCheck to 1 s.
 	StopBudget  time.Duration
@@ -86,6 +92,8 @@ type runner struct {
 	projects *projects
 	author   gitAuthor
 	health   *healthFile
+	watcher  *ports.Watcher
+	tunnels  *tunnel.Tunnels
 	rebuild  chan struct{}
 	bg       sync.WaitGroup // tool setup, environment values
 	tools    sync.Once
@@ -192,6 +200,7 @@ func Run(ctx context.Context, o Options) error {
 	defer r.projects.Stop()
 	r.health = &healthFile{path: r.healthPath(), version: o.Version, clock: r.clock, probe: r.probe, quiet: r.quiet}
 	r.gpu = r.newCard()
+	r.newPorts()
 	if err := r.build(ctx, tok); err != nil {
 		return err
 	}
@@ -522,8 +531,8 @@ func (r *runner) build(ctx context.Context, tok *tokens) error {
 		SealKey: r.values.PublicKey, OnValuesChanged: r.values.Changed, MoreTrust: r.moreTrust, Ready: r.projects.ready(),
 		OnSettings:  func(contract.Settings, contract.Caps) { r.values.OwnerChanged() }, // the owner's passkeys are in by then
 		AgentLogDir: filepath.Join(r.data, "logs", "agents"), Profile: l.Profile, PathMode: &mode, ConfigDir: l.Profile.ClaudeConfigDir,
-		DataDir: r.data, Capabilities: []contract.Capability{contract.CapabilityACP, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityPower, contract.CapabilityAgents},
-		Power: r.report.Load, GPU: r.gpu.said.Load, Setup: r.setupState, Spaces: r.spaces, Spawn: r.spawn,
+		DataDir: r.data, Capabilities: []contract.Capability{contract.CapabilityACP, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityPower, contract.CapabilityAgents, contract.CapabilityPorts},
+		Power: r.report.Load, GPU: r.gpu.said.Load, Setup: r.setupState, Ports: r.watcher.List, Spaces: r.spaces, Spawn: r.spawn,
 		Values:  engine.Values{Ready: r.values.Ready, Missing: r.values.Missing},
 		Prepare: r.versions.Prepare, AcceptWelcome: func(w contract.DeviceWelcomeMsg) bool { return r.acceptWelcome(n, w) },
 		SpaceCheck: func(id string) error { r.waitMove(); return spaceTooLarge(n, id) }, Warnings: r.warnings, AgentWarnings: r.agentWarnings,
@@ -532,6 +541,7 @@ func (r *runner) build(ctx context.Context, tok *tokens) error {
 		return err
 	}
 	power := r.newPowerStop(n)
+	n.OnForwards(func(m contract.ForwardsChangedMsg) { r.watcher.Set(m); r.tunnels.Set(m) }, r.tunnels.Drop)
 	r.mu.Lock()
 	r.n, r.cur, r.built, r.power = n, n, agentPathsOf(l.Profile), power
 	r.mu.Unlock()

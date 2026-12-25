@@ -8,7 +8,7 @@ C1 (machine secrets). Routes and bodies are in files-api.md §15; limits are con
 
 | Kind | Credential | Where accepted | Stored by the router as |
 |---|---|---|---|
-| `laptop`, `machine` (devices) | device token `lfd_…` in `Authorization: Bearer` | `/v1/*`, `/v1/ws/device` | SHA-256 hex of the full token string |
+| `laptop`, `machine` (devices) | device token `lfd_…` in `Authorization: Bearer` | `/v1/*`, `/v1/ws/device`, `/v1/ws/tunnel` | SHA-256 hex of the full token string |
 | `admin` | admin token `lfa_…` in `Authorization: Bearer`, short-lived and never stored at rest (§4) | `/v1/*` (not WebSockets) | SHA-256 hex, with `expiresAt` and the issuing laptop |
 | `web` (owner in a browser) | web session cookie `__Host-lf_session` | `/v1/*` (except device-only routes), `/v1/ws/view` | SHA-256 hex of the cookie value |
 | `app_password` | HTTP Basic, password `lfp-…` | `/dav/*` only | SHA-256 hex of the normalized password |
@@ -233,7 +233,8 @@ device may bring back the sessions whose home laptop it is (SEC-5); it needs no 
 A **step-up** is a passkey assertion with user verification on the same web session: the page runs sign-in with
 `LoginOptionsRequest {stepUp: true}` and the router records `WebSession.stepUpAt` instead of creating a session. These
 web actions need `now − stepUpAt ≤ stepUpMaxAgeMs`, else `403 step_up_required`: adding a passkey with an existing
-session, deleting a passkey, revoking another web session, creating an app password, minting a setup code, changing
+session, deleting a passkey, revoking another web session, creating an app password, minting a setup code, opening a
+port on a computer (files-api.md §13.1, D-529), changing
 settings (for `newSessionModes` alone see below; `olderWork` alone needs none, D-809), deleting a device, starting an own machine (power.md §14; also by a
 pick of one that is off, or by a change of the agent there, modes.md §8.1; not where the start only takes back a stop, which costs nothing), making a start
 key (power.md §8.6) or removing one (power.md §8.5), making a line for a new server and saying yes to its word (§3.1),
@@ -249,8 +250,8 @@ everything it covers. None of these needs a step-up while the owner's yes covers
 mode in which the agent asks before every change (`ASK_FIRST_AGENT_MODES`: `default`, `plan`) grants nothing and needs
 no step-up; a mode the router does not know counts as one that approves by itself. Every such action, and every passkey,
 app password, admin token and device token created, approved or rotated, raises status warning `security_event` (shown
-on the web page). Trusting a folder, a prompt, an answer, a mode and the owner's yes raise none: the folder's record,
-the session and the settings show them.
+on the web page). Trusting a folder, a prompt, an answer, a mode, an opened port and the owner's yes raise none: the
+folder's record, the session, the list of ports and the settings show them.
 
 **The modes of an added agent** (D-735) have the agent's own names. One of its `phoneModes` asks before every change
 when its profile or the list says so (`asks` is `changes` or `plan`, agent-profiles.md §5, §11.3), and so does each mode
@@ -515,7 +516,8 @@ lunafold init` on the computer that made the deployment updates it.
   device's tokens stay: they open nothing and go on answering `revoked`, D-546), forgets every start key, which whoever
   had the router may have had (power.md §8.2), deletes every outstanding enrollment code with its add (§3.1), door and
   join request (§4.7), setup code and open WebAuthn ceremony (sec-router F6), the push key and every push address
-  (push.md §6) and every yes for environment values (values.md §5.3), mints a new admin token (in memory) and a new
+  (push.md §6), every forward (stream.md §12) and every yes for environment values (values.md §5.3), closes every
+  socket, mints a new admin token (in memory) and a new
   laptop token, and returns them. Setup re-tokens the machine: Fly: `GET /v1/devices`, the unrevoked `machine` device, `POST /v1/devices/{id}/rotate-token` with the admin token, the result as the Fly secret
   `LUNAFOLD_MACHINE_TOKEN` (`POST /v1/devices {kind: "machine"}` only when no machine device exists; while one exists
   it answers `409 already_exists`); own machine: a new enrollment code and one-liner, but only for a server that the
@@ -643,7 +645,7 @@ lunafold init` on the computer that made the deployment updates it.
 
 | Secret | Rotate | Revoke | Effect |
 |---|---|---|---|
-| Device token | `POST /v1/devices/{id}/rotate-token` by that device, or by an admin token for a machine device (never a web session, SEC-3): a pending token; the daemon stores it in the Keychain, then reconnects; the runner rotates its own token once after enrollment or first start and keeps it only in `/data/state` (SHOULD, SEC-8); an admin rotation of a machine token is setup's recovery path (§6), which writes the Fly secret; the laptop CLI does not rotate machine tokens in v1 | `DELETE /v1/devices/{id}` (deletes its locks too, CR-25); the router keeps the hashes of its tokens, so that they go on answering `401 {reason: "revoked"}` (D-546) | the old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; `security_event`; revoked → socket closed `4401` |
+| Device token | `POST /v1/devices/{id}/rotate-token` by that device, or by an admin token for a machine device (never a web session, SEC-3): a pending token; the daemon stores it in the Keychain, then reconnects; the runner rotates its own token once after enrollment or first start and keeps it only in `/data/state` (SHOULD, SEC-8); an admin rotation of a machine token is setup's recovery path (§6), which writes the Fly secret; the laptop CLI does not rotate machine tokens in v1 | `DELETE /v1/devices/{id}` (deletes its locks too, CR-25); the router keeps the hashes of its tokens, so that they go on answering `401 {reason: "revoked"}` (D-546) | the old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; `security_event`; revoked → its socket and its tunnels closed `4401`, every forward that names it deleted (stream.md §12) |
 | Admin token | `POST /v1/admin/rotate-token` (SHOULD; same expiry) | expiry (`adminTokenTtlMs`), revoking its laptop device, recovery (§6) | immediate |
 | Web session | idle and absolute expiry (§5) | logout, `DELETE /v1/web-sessions/{id}` (step-up for other sessions), passkey deletion | immediate |
 | Door and proof of a new computer (§4.7) | a newer one | used once, `joinDoorTtlMs`; a door also after `joinDoorMaxTries` wrong codes; recovery (§6) | immediate |
@@ -699,7 +701,9 @@ lunafold init` on the computer that made the deployment updates it.
 | Start key of a machine: state, never the key; remove | state only | no | yes (remove: step-up) | yes | no |
 | Machine: start, stop, resize | an own machine that it has adopted: start and stop, `POST /v1/machines/{id}/…` (power.md §14) | no | yes (start of an own machine: step-up) | yes | no |
 | Own machine: restart (power.md §12.3) | no | no | yes | yes | no |
-| Status, settings, devices, machine: read | yes | yes | yes | yes | no |
+| Ports: open a forward (files-api.md §13.1) | on itself | no | yes, on any laptop (step-up) | no | no |
+| Ports: close a forward | its own | no | yes | yes | no |
+| Status, settings, devices, machine, ports and forwards: read | yes | yes | yes | yes | no |
 | Whether a passkey exists, with the name and time of the newest (in the status) | yes | yes | yes | yes | no |
 | Guard: confirm | no | no | yes | yes | no |
 | Guard: reject | the writing device | the writing device | yes | yes | no |
@@ -710,6 +714,7 @@ lunafold init` on the computer that made the deployment updates it.
 | Environment values: take a yes back; ask for the computer's values again (values.md §6.6) | no | no | yes | yes | no |
 | Environment values: forget a project's files (values.md §4.6) | yes | no | yes | yes | no |
 | `/v1/ws/device` | yes | yes | no | no | no |
+| `/v1/ws/tunnel` | yes, to a device it shares a forward with | the same | no | no | no |
 | `/v1/ws/view` | no | no | yes | no | no |
 
 Device socket messages (stream.md §5) are checked against the sender: `presence.*` from both kinds (`shutdown` reason

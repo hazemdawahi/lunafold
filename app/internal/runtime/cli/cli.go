@@ -96,6 +96,7 @@ func commands() map[string]command {
 		"at-home":    {atHomeUsage, runAtHome},
 		"sessions":   {"sessions [--json]", runSessions},
 		"projects":   {"projects [--all] [--json]", runProjects},
+		"ports":      {"ports [--json] | ports open|close <port>", runPorts},
 		"hooks":      {"hooks install|uninstall", runHooks},
 		"hook":       {"hook <Event>", runHook},
 		"doctor":     {"doctor [--json]", runDoctor},
@@ -204,7 +205,7 @@ func message(err error) string {
 
 func (e *Env) usage(cmds map[string]command) {
 	fmt.Fprintln(e.Stderr, "usage: lunafold <command>")
-	for _, name := range []string{"daemon", "runner", "status", "mode", "machine", "machines", "stop", "start", "sessions", "projects", "hooks", "hook", "doctor", "keychain", "agent",
+	for _, name := range []string{"daemon", "runner", "status", "mode", "machine", "machines", "stop", "start", "sessions", "projects", "ports", "hooks", "hook", "doctor", "keychain", "agent",
 		"review", "spaces", "bring-back", "claude", "tray", "sync", "devices", "setup", "add", "version"} {
 		fmt.Fprintf(e.Stderr, "  lunafold %s\n", cmds[name].usage)
 	}

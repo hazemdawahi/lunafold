@@ -18,6 +18,9 @@ export const ACP_SCHEMA_VERSION = "1.39.0";
 /** Path of the vendored ACP schema, relative to contracts/schema/ and to SCHEMA_BASE. */
 export const ACP_SCHEMA_FILE = "vendor/acp-schema-v1.39.0.json";
 export const WS_SUBPROTOCOL = "lunafold.v1";
+/** `GET /v1/ws/tunnel` (stream.md §12.2), and the one text message on it: both sides are there, send. */
+export const TUNNEL_SUBPROTOCOL = "lunafold.tunnel.v1";
+export const TUNNEL_READY = '{"v":1,"type":"tunnel.ready"}';
 export const SESSION_COOKIE = "__Host-lf_session";
 /** Cookie-authenticated mutating requests must carry `Lunafold-Request: 1` (auth.md). */
 export const REQUEST_HEADER = "Lunafold-Request";
@@ -77,6 +80,7 @@ export const ID_PREFIXES = {
   dataTransfer: "dtr_",
   serverAdd: "add_",
   joinRequest: "jrq_",
+  forward: "fwd_",
 } as const;
 
 /** Path tokens written into synced agent state instead of machine-specific absolute paths. */
@@ -713,6 +717,36 @@ export const DEFAULTS = {
   daemonLockRetryMs: 2000,
   supervisorRestartMinMs: 1000,
   supervisorRestartMaxMs: 60000,
+  portScanIntervalMs: 3000,
+  portGoneAfterMs: 10000,
+  portsListMax: 64,
+  portReportsMax: 6,
+  portReportWindowMs: 300000,
+  portSystemFirst: 32768,
+  portLabelTimeoutMs: 5000,
+  portLabelTries: 3,
+  portLabelAnswerMaxBytes: 1048576,
+  forwardsMax: 32,
+  forwardIdleCloseHours: 24,
+  forwardFirstBytesWaitMs: 50,
+  forwardRequestHeadMaxBytes: 65536,
+  forwardAnswerLingerMs: 1000,
+  forwardAcceptRetryMs: 100,
+  forwardPortCheckMs: 2000,
+  portProcessStopMs: 2000,
+  forwardDaySharePercent: 60,
+  dayCountSaveMs: 300000,
+  tunnelStreamsMax: 256,
+  tunnelStreamBufferBytes: 524288,
+  tunnelBufferBytes: 33554432,
+  tunnelPieceBytes: 65536,
+  tunnelGoneCheckMs: 15000,
+  tunnelMessageMaxBytes: 262144,
+  tunnelGatherMs: 1,
+  tunnelMessageGapMs: 10,
+  tunnelMessagesPerSecondMax: 400,
+  tunnelPingIntervalMs: 20000,
+  tunnelDialTimeoutMs: 5000,
 } as const;
 export type DefaultName = keyof typeof DEFAULTS;
 
@@ -993,6 +1027,9 @@ export type SessionRequestId = string;
 export type WrapperId = string;
 export type CeremonyId = string;
 export type AddId = string;
+export type ForwardId = string;
+/** 1–65535 */
+export type Port = number;
 /** `spc_<ulid>` or `agt_<agent kind>`. */
 export type NamespaceId = string;
 export type AgentKind = string;
@@ -2105,6 +2142,10 @@ export interface SpaceScopeRequest {
 export interface GuardRejectRequest {
   confirmationId: ConfirmationId;
 }
+/** Control `POST /v1/ports/open` (answered with Forward) and `POST /v1/ports/close` (config.md §3). */
+export interface PortRequest {
+  port: Port;
+}
 export interface DoctorCheck {
   id: string;
   ok: boolean;
@@ -2280,6 +2321,8 @@ export type TurnEndReason =
  * owner's yes itself (auth.md §4.5); the router gives a mode of OWNER_YES_MODES to no other device (D-379). `power`: it
  * knows the messages of a stop and a start (power.md §10); the router sends them to no other device. `setup_sync`: a
  * computer merges the setup of the others, and any device reads the lists of each computer (state.md §13.7, D-875).
+ * `ports`: a machine reports its listening ports and answers forwarded connections; `forwards`: a laptop opens them
+ * (stream.md §12).
  */
 export type Capability =
   | "acp"
@@ -2291,7 +2334,9 @@ export type Capability =
   | "owner_yes"
   | "power"
   | "agents"
-  | "setup_sync";
+  | "setup_sync"
+  | "ports"
+  | "forwards";
 /** `hello.setup` of a machine: `running` until the runner's start-up set-up has ended (machine.md §1.5, D-133). */
 export type SetupState = "running" | "done";
 /** `sessions`, `status` or `files:<namespace>`. */
@@ -2616,6 +2661,8 @@ export interface DeviceRuntimeStatus {
   powers?: PowerAdopted[];
   /** Of a computer that joined, until everything was back once (state.md §13.8). */
   restore?: RestoreReport;
+  /** From a machine with capability `ports`; absent while the runner has not read them yet (machine.md §1.9). */
+  ports?: ListeningPort[];
 }
 /** How many are here, of how many, and the bytes still to come. */
 export interface RestoreCount {
@@ -2640,6 +2687,15 @@ export interface RestoreReport {
   last?: { sessionId: SessionId; here?: true };
   /** Something stays away: `lunafold back` names it on that computer. */
   cannot?: true;
+}
+/** A port that a program of the agents' user listens on (stream.md §7.8). All but `port` are labels. */
+export interface ListeningPort {
+  port: Port;
+  /** Name of the program's file: `node`. */
+  program: string | null;
+  /** The space and the folder in it that the program runs in; both null outside every space. */
+  spaceId: SpaceId | null;
+  cwd: RelPathOrRoot | null;
 }
 export interface PathProfile {
   home: AbsPath;
@@ -2900,6 +2956,10 @@ export type MachineKeyMsg = Acked<"machine.key"> & { order: KeyOrder };
 export type MachineKeyResultMsg = Acked<"machine.key_result"> & { result: KeyOrderResult };
 export type DevicePoweroffMsg = Acked<"device.poweroff"> & { order: OffOrder };
 export type DevicePoweroffStateMsg = Acked<"device.poweroff_state"> & { state: OffState };
+/** Every forward that names this device; it replaces the device's list (stream.md §12.1). */
+export type ForwardsChangedMsg = Unacked<"forwards.changed"> & { forwards: Forward[]; pausedUntil: TimestampMs | null };
+/** The forward's laptop listens on `localPort` for it (stream.md §12.4). */
+export type ForwardListeningMsg = Acked<"forward.listening"> & { forwardId: ForwardId; localPort: Port };
 
 export type ViewerHelloMsg = Acked<"hello"> & { appVersion: Semver; topics?: Topic[] };
 export type ViewerWelcomeMsg = Unacked<"welcome"> & {
@@ -3038,6 +3098,8 @@ export const MESSAGE_TYPES = {
   MachineKeyResultMsg: "machine.key_result",
   DevicePoweroffMsg: "device.poweroff",
   DevicePoweroffStateMsg: "device.poweroff_state",
+  ForwardsChangedMsg: "forwards.changed",
+  ForwardListeningMsg: "forward.listening",
   ViewerHelloMsg: "hello",
   ViewerWelcomeMsg: "welcome",
   SubscribeMsg: "subscribe",
@@ -3078,7 +3140,8 @@ export type DeviceToRouterMsg =
   | SessionTrustNeededMsg
   | MachinePowerResultMsg
   | MachineKeyResultMsg
-  | DevicePoweroffStateMsg;
+  | DevicePoweroffStateMsg
+  | ForwardListeningMsg;
 /** Router → device frames on `/v1/ws/device`. */
 export type RouterToDeviceMsg =
   | PongMsg
@@ -3108,7 +3171,8 @@ export type RouterToDeviceMsg =
   | MachinePlansMsg
   | MachinePowerMsg
   | MachineKeyMsg
-  | DevicePoweroffMsg;
+  | DevicePoweroffMsg
+  | ForwardsChangedMsg;
 /** Viewer → router frames on `/v1/ws/view`. */
 export type ViewerToRouterMsg = PingMsg | ViewerHelloMsg | SubscribeMsg | UnsubscribeMsg | SessionSubscribeMsg | SessionUnsubscribeMsg | ViewerScreenMsg;
 /** Router → viewer frames on `/v1/ws/view`. */
@@ -3804,6 +3868,40 @@ export interface MachineResizeRequest {
   size: SizeId;
   force?: boolean;
 }
+/** stream.md §12.1; a reader treats an unknown value as `waiting`. */
+export type ForwardState = "waiting" | "opening" | "open";
+/** A port of a machine that the owner opened on a laptop (stream.md §7.8). */
+export interface Forward {
+  forwardId: ForwardId;
+  machineId: DeviceId;
+  port: Port;
+  /** The laptop that listens. */
+  deviceId: DeviceId;
+  /** The port on that laptop, `http://localhost:<localPort>`; null until it listened once. */
+  localPort: Port | null;
+  state: ForwardState;
+  createdAt: TimestampMs;
+}
+export interface MachinePorts {
+  deviceId: DeviceId;
+  name: DeviceName;
+  online: boolean;
+  /** Null while the machine is not online or does not say. */
+  ports: ListeningPort[] | null;
+}
+export interface PortsStatus {
+  machines: MachinePorts[];
+  forwards: Forward[];
+  /** Free plan: forwarding stops until then (stream.md §12.5). */
+  pausedUntil: TimestampMs | null;
+}
+export interface CreateForwardRequest {
+  port: Port;
+  /** Absent: the deployment's machine. */
+  machineId?: DeviceId;
+  /** The laptop that listens; a laptop names itself or none (files-api.md §13.1). */
+  deviceId?: DeviceId;
+}
 export interface ModeResponse {
   mode: Mode;
   changedAt: TimestampMs;
@@ -3854,6 +3952,8 @@ export interface DeploymentStatus {
   adds?: ServerAdd[];
   /** Computers that ask to join, the newest first; absent when there is none (auth.md §4.7). */
   joins?: JoinRequest[];
+  /** Absent from an older router (files-api.md §13.1). */
+  ports?: PortsStatus;
 }
 /** The newest passkey, or null while there is none (auth.md §3). */
 export interface PasskeysStatus {

@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "type": "forwards.changed",
+  "ts": 1797431405000,
+  "forwards": [
+    {
+      "forwardId": "fwd_01m6q3w0c8d5kxv2zj7r4t9ynb",
+      "machineId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+      "port": 3000,
+      "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "localPort": null,
+      "state": "opening",
+      "createdAt": 1797431404000
+    }
+  ],
+  "pausedUntil": null
+}

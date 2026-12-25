@@ -92,5 +92,10 @@
       "deviceId": null
     }
   ],
-  "passkeys": { "newest": { "name": "iPhone", "createdAt": 1797331465000 } }
+  "passkeys": { "newest": { "name": "iPhone", "createdAt": 1797331465000 } },
+  "ports": {
+    "machines": [{ "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d", "name": "cloud", "online": false, "ports": null }],
+    "forwards": [],
+    "pausedUntil": null
+  }
 }

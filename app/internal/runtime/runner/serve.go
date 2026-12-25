@@ -46,6 +46,13 @@ func (r *runner) serve(ctx context.Context) error {
 		defer loops.Done()
 		r.gpu.watch(runCtx)
 	}()
+	for _, run := range []func(context.Context) error{r.watcher.Run, r.tunnels.Run} {
+		loops.Add(1)
+		go func() {
+			defer loops.Done()
+			_ = run(runCtx)
+		}()
+	}
 	stopNode, nodeDone := r.startNode(runCtx)
 	for welcomed := false; !welcomed; {
 		select {

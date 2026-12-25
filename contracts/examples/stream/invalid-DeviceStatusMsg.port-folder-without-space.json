@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "type": "device.status",
+  "ts": 1797431405000,
+  "status": {
+    "sync": { "state": "idle", "namespaces": [], "guards": [] },
+    "agents": [],
+    "diskFreeBytes": null,
+    "uptimeS": 3600,
+    "warnings": [],
+    "ports": [{ "port": 3000, "program": "node", "spaceId": null, "cwd": "my-app/web" }]
+  }
+}

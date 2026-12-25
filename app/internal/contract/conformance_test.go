@@ -136,6 +136,7 @@ var registry = map[string]func() any{
 	"config/LocalSessionsResponse":    ctor[LocalSessionsResponse](),
 	"config/FirstLook":                ctor[FirstLook](),
 	"config/FolderSize":               ctor[FolderSize](),
+	"config/PortRequest":              ctor[PortRequest](),
 
 	"stream/PingMsg":                       ctor[PingMsg](),
 	"stream/PongMsg":                       ctor[PongMsg](),
@@ -183,6 +184,8 @@ var registry = map[string]func() any{
 	"stream/DevicePoweroffStateMsg":        ctor[DevicePoweroffStateMsg](),
 	"stream/AgentSignInMsg":                ctor[AgentSignInMsg](),
 	"stream/AgentSignInCancelMsg":          ctor[AgentSignInCancelMsg](),
+	"stream/ForwardsChangedMsg":            ctor[ForwardsChangedMsg](),
+	"stream/ForwardListeningMsg":           ctor[ForwardListeningMsg](),
 	"stream/ViewerHelloMsg":                ctor[ViewerHelloMsg](),
 	"stream/ViewerWelcomeMsg":              ctor[ViewerWelcomeMsg](),
 	"stream/SubscribeMsg":                  ctor[SubscribeMsg](),
@@ -270,6 +273,9 @@ var registry = map[string]func() any{
 	"files-api/MachineSizesResponse":        ctor[MachineSizesResponse](),
 	"files-api/MachineStopRequest":          ctor[MachineStopRequest](),
 	"files-api/MachineResizeRequest":        ctor[MachineResizeRequest](),
+	"files-api/PortsStatus":                 ctor[PortsStatus](),
+	"files-api/Forward":                     ctor[Forward](),
+	"files-api/CreateForwardRequest":        ctor[CreateForwardRequest](),
 	"files-api/ModeResponse":                ctor[ModeResponse](),
 	"files-api/SetModeRequest":              ctor[SetModeRequest](),
 	"files-api/DeploymentStatus":            ctor[DeploymentStatus](),
@@ -1549,6 +1555,19 @@ func TestJoinExample(t *testing.T) {
 	signed := sha256.Sum256(append(b64(yes.AuthenticatorData), clientHash[:]...))
 	if !ecdsa.VerifyASN1(key.(*ecdsa.PublicKey), signed[:], b64(yes.Signature)) {
 		t.Fatal("the signature does not verify")
+	}
+}
+
+// D-521: both ends and the router name the tunnel alike, and its ready message is the same bytes.
+func TestTunnelNamesMatch(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(contractsDir, "ts", "src", "index.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{`export const TUNNEL_SUBPROTOCOL = "` + TunnelSubprotocol + `";`, `export const TUNNEL_READY = '` + TunnelReady + `';`} {
+		if !bytes.Contains(raw, []byte("\n"+line+"\n")) {
+			t.Errorf("index.ts has no line %s", line)
+		}
 	}
 }
 

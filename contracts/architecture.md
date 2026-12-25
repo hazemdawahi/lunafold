@@ -78,6 +78,7 @@ flowchart LR
 | Owner ↔ device | one passkey signature, the owner's yes, checked with a public key the device kept at its first contact | the one word of the owner that a device does not take from the router: it opens Auto mode and Bypass permissions (auth.md §4.5). Every other passkey check is the router's |
 | WebDAV app ↔ router | app password `lfp-…` (HTTP Basic) | per-space scope, optional read-only, revocable, failures rate-limited (auth.md §7, §10) |
 | Router ↔ bucket | R2 binding (or S3 keys as Worker secrets) | devices and browsers never get bucket credentials; every byte passes the Worker |
+| Laptop programs ↔ a machine's port, through the router | the two device tokens, and a forward the owner opened | the laptop listens on loopback only; the machine connects to loopback only, to a program of the agents' user; the router joins the two sockets and reads nothing in them; neither end opens a port to a network (stream.md §12) |
 | Router ↔ Fly | app-scoped deploy token `FLY_API_TOKEN` with expiry `flyTokenExpiryHours` (attenuation SHOULD, machine.md §3.1) | status, start, stop, resize only; setup's org token is never stored (machine.md §3.1) |
 | Router → push services | a P-256 key pair the DO makes for itself (RFC 8292) | only the hosts of `PUSH_HOSTS`; the text is encrypted for one browser and says a fixed sentence, the project and the machine (push.md §5, §6); the service sees the browser's address, the time, the size, which pushes belong together (`Topic`), how urgent one is and how long it may wait (`Urgency`, `TTL`: so roughly its kind), and the router's zone (`CF-Worker`, D-360) |
 | Laptop ↔ Fly | a one-hour deploy token the owner pastes or the CLI mints with the owner's `fly` login, used once and never stored | only to write the agent credential and machine token into Fly secrets (auth.md §11, machine.md §3.1) |
@@ -204,6 +205,29 @@ the request, the number, the owner's yes, checked here → the device's token in
 steps. With a line it never opens Cloudflare and never loads or starts wrangler. Before the yes it writes nothing of the
 workspace, and the file sync sends nothing from the folder before its first download is through (state.md §9).
 
+### 3.6 Forwarded ports
+
+```mermaid
+sequenceDiagram
+  participant P as Browser on the laptop
+  participant L as Laptop daemon
+  participant W as DO Control
+  participant R as Runner
+  participant S as Dev server (agents' user)
+  R-)W: device.status {ports}
+  L->>W: POST /v1/forwards {port}
+  W-)L: forwards.changed
+  W-)R: forwards.changed
+  L->>W: GET /v1/ws/tunnel
+  R->>W: GET /v1/ws/tunnel
+  P->>L: http://localhost:3000
+  L-)R: CONNECT localhost:3000, through the DO
+  R->>S: 127.0.0.1:3000
+```
+
+The runner reports what listens on the machine (machine.md §1.9), the owner opens a port, and from then on the laptop's
+port follows the program (stream.md §12).
+
 ## 4. Repo layout and ownership
 
 ### 4.1 Directories
@@ -229,7 +253,7 @@ step.
 | `app/internal/jobs/` | A3 | the wrapper, the keeper, the store and the tools of jobs.md (not switched on) |
 | `app/internal/agents/claude/` | A2 | Claude adapter, transcript tailer, hooks, tool setup |
 | `app/internal/proc/` | A3 | how each system starts, asks about and ends other programs; A2 uses it too |
-| `app/internal/runtime/` | A3 | router client, ACP client, session runner, leases, handoff, power events, control socket, wrapper, tray, Keychain, config, the data pipe, environment values (`values/`) |
+| `app/internal/runtime/` | A3 | router client, ACP client, session runner, leases, handoff, power events, control socket, wrapper, tray, Keychain, config, the data pipe, environment values (`values/`), listening ports (`ports/`), the port tunnel (`tunnel/`), forwards (`forwards/`) and the process that holds them on a computer (`portproc/`) |
 | `app/internal/envfile/` | A3 | environment files: finding, reading and merging them (values.md §4.1, §6.2) |
 | `app/internal/agents/codex/` | A2 | Codex adapter (agents.md §8) |
 | `router/` (except below) | B1 | Worker, DO, `wrangler.json`, router tests |
@@ -466,6 +490,7 @@ types; D-74) and these, each with semantics, concurrency and errors in doc comme
 | `AgentProcess` (`Stdin`, `Stdout`, `Pid`, `Wait`, `Signal`, `Kill`): what `AgentAdapter.Spawn` returns | A2 | A3 |
 | `AgentSignIn` (`SignIn`, `SignOut`), optional: an adapter whose agent signs in by itself on a machine (agents.md §3.10) | A2 | A3 |
 | `CutReplier` (`CutReply`), `SessionGuard` (`WhileClosed`), `TranscriptChecker` (`CheckTranscript`): what an adapter also has when its agent needs it (agents.md §1), found by a type assertion; each in a file of its own | A2 | A2, A3 |
+| `PortTunnel` (`Connect`) and `PortConn`: a laptop's connections to a machine's ports, stream.md §12.2 | A3 | A3 |
 | `PowerEvents` (`will_sleep`, `did_wake`, `will_shutdown`) | A3 | A3 |
 | `SecretStore` (Keychain accounts, config.md §2) | A3 | A1, A3 |
 | `Clock` (`Now`, timers, tickers; `contract.SystemClock` is the real one) | — | all |

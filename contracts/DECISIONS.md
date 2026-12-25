@@ -4039,6 +4039,126 @@ seen here: a real server at any provider, and a computer that really wakes.
   and 257, "Inhibitor Locks", systemd.unit; EC2 "eventual consistency"; Go `time`, "Monotonic Clocks"; Azure "States
   and billing".
 
+## 54. Forwarded ports (2026-12-21)
+
+Inputs: Cloudflare's pages on Durable Objects (pricing, limits, lifecycle, WebSockets) and on Workers limits, read
+2026-12-21; RFC 9113 (HTTP/2) and RFC 6265 (cookies); W3C Fetch Metadata Request Headers; Chrome's page on Local Network
+Access; MDN "State Partitioning"; the manual pages proc_pid_fd(5) and ptrace(2); Go 1.27.5 `net/http` and `net`. Numbers
+marked "measured" are of 2026-12-21: a prototype of the tunnel with a round trip of 70 ms, Vite 8.4.4, Chromium 160 and
+WebKit 27.2, macOS 27.0, and the machine image.
+
+- **D-520 A forward is one port of one machine that the owner opened on one laptop.** `http://localhost:3000` there
+  reaches port 3000 of the machine; any TCP protocol passes. Nothing opens by itself, and a machine, with its agents,
+  cannot open one. Why: a dev server then works as in local work, at `/`, with its hot reload, its cookies, curl and a
+  database client. Cost: a phone lists ports but opens none, since a browser elsewhere needs a host name of its own for
+  each app; an app at `localhost` shares its cookies with every other local app, because cookies ignore the port (RFC
+  6265 §8.5); every account of that laptop reaches the port, as with every local server; and an agent that may run
+  commands on the laptop can open one there, as it can start a server there. Source: files-api.md §13.1; stream.md §7.8,
+  §12.
+- **D-521 The path is the router: two sockets, joined in the one `Control` object.** Each end opens `GET /v1/ws/tunnel`
+  with its own device token. No SSH, no listener on a network, no published container port. Why: it works for every
+  machine and laptop with the outbound connection they already have. One object: awake all day it takes 11,059 GB-s of
+  the 13,000 the Free plan gives a day, whatever is forwarded; a second one would pass that. Sockets of their own: bulk
+  bytes must not hold up a lease renewal. A tunnel lives no longer than the device connections of its two ends, so a
+  revocation, a rotated token, a sleep and a replaced process end it without a rule of their own. Cost: forwarded bytes
+  pass the owner's Worker in clear, as every file does, and count in its day (D-528); a lost device connection ends open
+  connections too. Source: stream.md §12.2; architecture.md §2;
+  https://developers.cloudflare.com/durable-objects/platform/pricing/.
+- **D-522 The tunnel carries HTTP/2, one `CONNECT` for each TCP connection.** Both ends are Go's standard library
+  (`http.Transport.NewClientConn`, `http.Server`). Why: streams, credit, half close, resets and limits come from RFC 9113
+  and a tested implementation, not from a frame format of our own; a program that stops reading holds up its own stream
+  only. Messages are gathered, as Cloudflare advises. Measured: a page of 213 requests took 317 to 389 messages instead
+  of 645, and 2.9 to 3.0 s instead of 2.8; its reload 138 to 191 instead of 476; a hot update 5 or 6; an idle Vite tab 3
+  to 5 a minute; 200 MB 2,400 to 5,700, half of them credit, at 5.3 to 5.6 MB/s. 256 connections at a time, because a
+  browser and a program that calls `fetch` in a loop keep idle ones for reuse. With 64 places more waited until somebody's
+  keep-alive ended: 100 calls at once took 3.5 s instead of 0.2 (measured). An idle one costs no memory, so the bytes have
+  a bound of their own, `tunnelBufferBytes`.
+  Cost: the router reads nothing in a tunnel, so the machine alone checks the port (D-526); for a side that does not read
+  it holds at most that much, 32 MiB each way, and ends a tunnel above it, so an end that ignores the credit cannot fill
+  its memory; Go's server ends a stream only as a whole, so a program of the machine that closes its side first gets
+  nothing more from the laptop; a router that opens streams itself would need another channel. Source: stream.md §12.2;
+  config.md §9; https://developers.cloudflare.com/durable-objects/best-practices/websockets/ "Batch messages to reduce
+  overhead".
+- **D-523 The laptop's port follows the program.** The laptop listens only while the machine reports the port. Why: a
+  dev server that stopped then looks as it does in local work, and a page that polls for it costs nothing; Vite's page
+  asks every second, which through a dead forward is two messages a second for as long as the tab is open.
+  `portGoneAfterMs` keeps the port of a server that restarts, and `wsCloseGraceMs` that of a device that connects again,
+  also after a restart of the router, when sessions wait for nobody. Cost: a program that comes back later than that is
+  reachable some seconds after it listens. Source: stream.md §12.1; machine.md §1.9; vite `dist/client/client.mjs`
+  (`waitForSuccessfulPingInternal`).
+- **D-524 A forward takes no port from a program of the laptop.** It takes the next free one without a question, and the
+  answer names it; opened again once its own number is free, it moves there. Why: the same project on both devices uses
+  the same port. Measured on macOS: beside a local server on `0.0.0.0` or `::` a bind of `127.0.0.1` succeeds and takes
+  its connections, because Go and Node set `SO_REUSEADDR`; and such a server that starts after the forward starts with no
+  error and never gets one. A bind of the unspecified address finds both cases, so the laptop tries it before it listens
+  and every `forwardPortCheckMs` after, and a forward that moves ends its connections, or a browser would send the
+  program's requests through them. The listeners, their connections and the tunnels are in a process of their own, because
+  `kill -9 $(lsof -ti:3000)` and `npx kill-port 3000` are how people and agents free a port. In the daemon that ended sync
+  and cut the reply of every session of the computer, and a second later the forward had the port again (measured). Nobody
+  can tell which port such a kill was for, so all forwards take other numbers after it. Cost: a program that starts after
+  the forward and wants the same number of `127.0.0.1`, or on Linux of any address, finds it in use, as beside every local
+  server; an app that has its own address written down, as the return address of a sign-in, needs that port free; and one
+  more process from the first forward on, of 24 MB at rest and 70 MB after large downloads. Source: stream.md §12.4; Go
+  `src/net/sockopt_bsd.go`;
+  https://www.npmjs.com/package/kill-port.
+- **D-525 The laptop checks each request of a connection, and no clock lets one pass.** `Host` must be a local
+  name, `Origin` too, and a page of another site may only link to the app. Why: a forwarded app gets the trust of
+  `localhost`, and dev servers skip their own checks for that name. Without the `Host` check any web page reaches the
+  app through DNS rebinding. Measured: Chromium sends no `Sec-Fetch-Site` with a WebSocket, which Chrome's Local Network
+  Access does not cover either, so `Origin` is checked beside it; and it decides first, because `127.0.0.1` and
+  `localhost` are two sites to a browser (measured). The first request does not speak for the rest: Chromium 160 and
+  WebKit 27.2 send the form that a page of another site posts as its next page through the connection that the app's own
+  page opened (measured). So the laptop follows the length of each request and reads its head's fields itself: Go's own
+  parser refuses heads that a browser sends, and what it refuses would pass unread. Cost: a page of another site can
+  neither call a forwarded API nor post a form to it, which some sign-ins do; and in a program that speaks TLS itself the
+  laptop reads nothing, so there the browser's look at the certificate and the program's own checks are all there is, as
+  in local work. Source: stream.md §12.4; https://www.w3.org/TR/fetch-metadata/;
+  https://developer.chrome.com/blog/local-network-access;
+  https://developer.mozilla.org/en-US/docs/Web/Privacy/Guides/State_Partitioning.
+- **D-526 The machine's own read of its sockets decides; names are labels.** A stream reaches `127.0.0.1` or `::1`, a
+  literal, on a port that at that moment belongs to a program of the agents' user. Program and folder come from a helper
+  that runs as that user and decide nothing. Why: the host, the provider's metadata address, other containers and root's
+  own sockets are out of reach by construction, and `/proc/net/tcp` names the owner of a socket without any capability.
+  Reading another user's `/proc/<pid>/fd`, `cwd` or `exe` needs `CAP_SYS_PTRACE`, which would open the runner's memory to
+  root's tools; measured in the image: root is refused, the agents' user is not. Cost: a program that listens on one
+  other address only is not listed, and a wrong label can mislead a reader. Source: machine.md §1.2, §1.9; stream.md
+  §12.3; proc_pid_fd(5), ptrace(2).
+- **D-527 The list of ports travels in `device.status`.** An optional field, no message of its own; a change of a
+  forwarded port or of an app in a space sends the status early, at most `portReportsMax` times per `portReportWindowMs`,
+  and the router takes one with a changed list however soon it comes. Why: the router keeps the status with one row write
+  and shows it as it comes, and the pages already follow it. A server that crashes in a loop all day costs at most 1,728
+  messages. Measured: beside other test runs, whose ports came and went, all six were used up and a stopped app kept its
+  port on the laptop for more than 40 s; so ports from `portSystemFirst` on and outside the spaces wait for the regular
+  status. And a status that the router dropped, because another came less than `deviceStatusMinIntervalMs` before, was not
+  sent again: a new port stayed unseen until the next regular one. Cost: a change past those six waits until the window
+  has room, up to five minutes, and what waits for the regular status as long on an idle machine
+  (`deviceStatusIdleIntervalMs`). Source: stream.md §5, §7.6; machine.md §1.9.
+- **D-528 The router counts all its requests of the free day, and forwarding stops first.** At `forwardDaySharePercent`
+  of `doRequestsPerDay` it pauses until 00:00 UTC, and 40,000 requests stay for sync and sessions. The devices then ask
+  for nothing; a laptop answers a browser itself. Why: past a daily limit "further operations on your Durable Objects
+  may fail", so a dev server could stop the owner's sync. A limit on forwarded messages alone would not see what the
+  rest of the day used. There is one count of the day, that of D-504, which stays right although the object forgets its
+  memory after 10 quiet seconds. A tunnel's messages are too many for its way of saving: their count lives in the
+  sockets' attachments, which survive that and write no row, and goes into a row every `dayCountSaveMs` and when a
+  tunnel ends. For the pause every message counts as one, since Cloudflare gives the 20 to 1 ratio for billing and does
+  not say how the free day counts; the warning and the uploads take twenty as one, as D-504 has it. Once reached, the
+  pause holds for the day. Cost: a restart of the router loses the messages since the last save; and if the free day
+  counts 20 to 1 as well, forwarding stops far earlier than it must. Source: stream.md §12.5; files-api.md §3.3;
+  https://developers.cloudflare.com/durable-objects/platform/pricing/;
+  https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/.
+- **D-529 A laptop opens for itself, the web page for any present laptop with a step-up; versions of different ages go on
+  side by side.** The owner closes any forward, a laptop its own; a revoked device and a recovery end theirs at once. Why:
+  whoever holds a web session can have an agent of the machine listen on any port, and programs of a laptop call fixed
+  ports of `localhost` by themselves and trust what answers, as an agent does that has an MCP server of a desktop app at
+  `http://127.0.0.1:3845/mcp`. So a stolen session alone must not put a program of the machine there. Closing one harms
+  nobody. The device asks for nothing new of an older router: capabilities `ports` and `forwards` say who takes part, `501
+  not_supported` names what is missing, and the CLI says that the hub needs an update. A Windows PC does not take part,
+  since the look at its own programs' ports (D-524) is written for macOS and Linux: it says no `forwards`, `lunafold
+  ports` lists the ports there, and `lunafold ports open` refuses with one sentence. Cost: a port from the web page takes
+  a passkey, once for all that are opened within `stepUpMaxAgeMs`; on a Windows PC the owner sees the ports and opens
+  none. Source: auth.md §4.4, §11, §12; files-api.md §13.1;
+  https://developers.figma.com/docs/figma-mcp-server/local-server-installation.
+
 ## 55. A server's GPU (2026-12-21)
 
 Inputs: the pages of NVIDIA, Ubuntu, Docker and AMD named below; Ubuntu's package archive for 22.04, 24.04 and 26.04,
@@ -6256,11 +6376,12 @@ D-447. Inputs: the parts of section 48; the outputs of ten test runners in `app/
 
 ## 84. A picture of a server's web app, and which port has one (2026-12-24)
 
-Not switched on. The parts are two Go packages and one module of the web app that nothing calls yet: no server takes a
-picture or asks a port, no device reports its ports, no router has a route for either, and the image has no line for a
-browser. The numbers come in as arguments; config.md §9 names them when these parts are called. Measured on
-2026-12-24 for linux/arm64 in the image's base with the image's packages, under Docker's default rules, with two
-processors; for linux/amd64 only the sizes, from Debian's package lists and the downloaded file.
+Not switched on. The parts are two Go packages and one module of the web app: no server takes a picture or asks a port,
+no router has a route for either, no page shows a port, and the image has no line for a browser. Servers report their
+ports since section 54, and `lunafold ports` folds away those that D-856 never asks; nothing else calls these parts
+yet. The numbers come in as arguments; config.md §9 names them when these parts are called. Measured on 2026-12-24 for
+linux/arm64 in the image's base with the image's packages, under Docker's default rules, with two processors; for
+linux/amd64 only the sizes, from Debian's package lists and the downloaded file.
 
 - **D-854 Lunafold itself takes the picture, on the server where the app runs.** A phone cannot reach an app that
   listens on a server's loopback, so it shows a picture. No agent is asked: it costs no reply, needs no permission and

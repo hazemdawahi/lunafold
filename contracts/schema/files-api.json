@@ -22,6 +22,7 @@
     { "$ref": "#/$defs/CreateEnrollmentCodeRequest" }, { "$ref": "#/$defs/EnrollmentCodeResponse" }, { "$ref": "#/$defs/EnrollRequest" },
     { "$ref": "#/$defs/EnrollResponse" }, { "$ref": "#/$defs/MachineStatus" }, { "$ref": "#/$defs/MachineSizesResponse" },
     { "$ref": "#/$defs/MachineStopRequest" }, { "$ref": "#/$defs/MachineResizeRequest" }, { "$ref": "#/$defs/ModeResponse" },
+    { "$ref": "#/$defs/PortsStatus" }, { "$ref": "#/$defs/Forward" }, { "$ref": "#/$defs/CreateForwardRequest" },
     { "$ref": "#/$defs/SetModeRequest" }, { "$ref": "#/$defs/DeploymentStatus" }, { "$ref": "#/$defs/HealthResponse" },
     { "$ref": "#/$defs/BootstrapRequest" }, { "$ref": "#/$defs/BootstrapResponse" }, { "$ref": "#/$defs/SetupCodeResponse" },
     { "$ref": "#/$defs/AdminTokenResponse" }, { "$ref": "#/$defs/RegisterOptionsRequest" }, { "$ref": "#/$defs/RegisterOptionsResponse" },
@@ -801,6 +802,58 @@
       "unevaluatedProperties": false
     },
 
+    "ForwardState": { "enum": ["waiting", "opening", "open"], "description": "stream.md §12.1; a reader treats an unknown value as waiting" },
+    "Forward": {
+      "description": "a port of a machine that the owner opened on a laptop (stream.md §7.8)",
+      "type": "object",
+      "required": ["forwardId", "machineId", "port", "deviceId", "localPort", "state", "createdAt"],
+      "properties": {
+        "forwardId": { "$ref": "common.json#/$defs/ForwardId" },
+        "machineId": { "$ref": "common.json#/$defs/DeviceId" },
+        "port": { "$ref": "common.json#/$defs/Port" },
+        "deviceId": { "$ref": "common.json#/$defs/DeviceId", "description": "the laptop that listens" },
+        "localPort": { "anyOf": [ { "$ref": "common.json#/$defs/Port" }, { "type": "null" } ], "description": "the port on that laptop; null until it listened once" },
+        "state": { "$ref": "#/$defs/ForwardState" },
+        "createdAt": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "if": { "properties": { "state": { "const": "open" } }, "required": ["state"] },
+      "then": { "properties": { "localPort": { "type": "integer" } } },
+      "unevaluatedProperties": false
+    },
+    "MachinePorts": {
+      "type": "object",
+      "required": ["deviceId", "name", "online", "ports"],
+      "properties": {
+        "deviceId": { "$ref": "common.json#/$defs/DeviceId" },
+        "name": { "$ref": "common.json#/$defs/DeviceName" },
+        "online": { "type": "boolean" },
+        "ports": {
+          "anyOf": [ { "type": "array", "items": { "$ref": "stream.json#/$defs/ListeningPort" } }, { "type": "null" } ],
+          "description": "null while the machine is not online or does not say"
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "PortsStatus": {
+      "type": "object",
+      "required": ["machines", "forwards", "pausedUntil"],
+      "properties": {
+        "machines": { "type": "array", "items": { "$ref": "#/$defs/MachinePorts" } },
+        "forwards": { "type": "array", "items": { "$ref": "#/$defs/Forward" } },
+        "pausedUntil": { "type": ["integer", "null"], "minimum": 0, "description": "Free plan: forwarding stops until then (stream.md §12.5)" }
+      },
+      "unevaluatedProperties": false
+    },
+    "CreateForwardRequest": {
+      "type": "object", "required": ["port"],
+      "properties": {
+        "port": { "$ref": "common.json#/$defs/Port" },
+        "machineId": { "$ref": "common.json#/$defs/DeviceId", "description": "absent: the deployment's machine" },
+        "deviceId": { "$ref": "common.json#/$defs/DeviceId", "description": "the laptop that listens; a laptop names itself or none (files-api.md §13.1)" }
+      },
+      "unevaluatedProperties": false
+    },
+
     "ModeResponse": {
       "type": "object", "required": ["mode", "changedAt"],
       "properties": { "mode": { "$ref": "config.json#/$defs/Mode" }, "changedAt": { "$ref": "common.json#/$defs/TimestampMs" } },
@@ -856,7 +909,8 @@
         "passkeys": { "$ref": "#/$defs/PasskeysStatus" },
         "connects": { "type": "array", "items": { "type": "string" }, "description": "what can be connected now: `computer`, `server`, `line`; a reader skips a word it does not know (files-api.md §14.1)" },
         "adds": { "type": "array", "items": { "$ref": "#/$defs/ServerAdd" }, "description": "new servers that are not there yet, the newest first; absent when there is none" },
-        "joins": { "type": "array", "items": { "$ref": "#/$defs/JoinRequest" }, "description": "computers that ask to join, the newest first; absent when there is none" }
+        "joins": { "type": "array", "items": { "$ref": "#/$defs/JoinRequest" }, "description": "computers that ask to join, the newest first; absent when there is none" },
+        "ports": { "$ref": "#/$defs/PortsStatus", "description": "absent from an older router (files-api.md §13.1)" }
       },
       "unevaluatedProperties": false
     },

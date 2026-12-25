@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -264,6 +265,51 @@ func TestSyncerAndAgentState(t *testing.T) {
 	a.FlushResults["s1"] = contract.FlushResult{AgentSeq: 9}
 	if r, _ := a.FlushSession(context.Background(), "s1", 2); r.AgentSeq != 9 || a.Calls()[0].Epoch != 2 {
 		t.Errorf("flush %+v %+v", r, a.Calls())
+	}
+}
+
+func TestPortTunnel(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	tun := NewPortTunnel(func(_ string, _ int, conn net.Conn) error {
+		_, err := io.Copy(conn, conn)
+		return err
+	})
+	open := func(ctx context.Context) (net.Conn, chan error) {
+		here, err := net.Dial("tcp", ln.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		there, err := ln.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- tun.Connect(ctx, "dev_m", 3000, there.(*net.TCPConn)) }()
+		return here, done
+	}
+	here, done := open(context.Background())
+	defer here.Close()
+	here.Write([]byte("ping"))
+	here.(*net.TCPConn).CloseWrite()
+	if got, err := io.ReadAll(here); err != nil || string(got) != "ping" {
+		t.Errorf("echo %q %v", got, err)
+	}
+	if err := <-done; err != nil || tun.Connects() != 1 {
+		t.Errorf("connect %v, %d connections", err, tun.Connects())
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	here, done = open(ctx)
+	defer here.Close()
+	cancel()
+	if _, err := io.ReadAll(here); err == nil {
+		t.Error("the end of ctx did not reset the connection")
+	}
+	if <-done == nil {
+		t.Error("connect gave no error after a reset")
 	}
 }
 

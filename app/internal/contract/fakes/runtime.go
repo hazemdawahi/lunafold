@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -543,6 +545,42 @@ func (r *Router) OnState(fn func(contract.ConnState)) func() {
 		delete(r.watchers, id)
 	}
 }
+
+// ---------------------------------------------------------------------------------------------
+// PortTunnel
+// ---------------------------------------------------------------------------------------------
+
+// PortTunnel is a contract.PortTunnel without a tunnel: program plays the machine's program on every
+// connection, and Connects counts those that asked for the machine.
+type PortTunnel struct {
+	program  func(machineID string, port int, conn net.Conn) error
+	connects atomic.Int64
+}
+
+var _ contract.PortTunnel = (*PortTunnel)(nil)
+
+// NewPortTunnel returns a tunnel to program; an error it returns resets the connection.
+func NewPortTunnel(program func(machineID string, port int, conn net.Conn) error) *PortTunnel {
+	return &PortTunnel{program: program}
+}
+
+// Connect runs the program on conn and closes it.
+func (p *PortTunnel) Connect(ctx context.Context, machineID string, port int, conn contract.PortConn) error {
+	p.connects.Add(1)
+	reset := func() {
+		_ = conn.SetLinger(0)
+		_ = conn.Close()
+	}
+	defer context.AfterFunc(ctx, reset)()
+	if err := p.program(machineID, port, conn); err != nil {
+		reset()
+		return err
+	}
+	return conn.Close()
+}
+
+// Connects returns how many times Connect was called.
+func (p *PortTunnel) Connects() int { return int(p.connects.Load()) }
 
 // ---------------------------------------------------------------------------------------------
 // PowerEvents

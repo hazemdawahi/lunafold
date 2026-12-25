@@ -203,6 +203,8 @@ type Config struct {
 	Restore func() *contract.RestoreReport
 	// GPU is engine.Deps.GPU.
 	GPU func() *contract.GPUReport
+	// Ports are the machine's listening ports for device.status; nil on laptops.
+	Ports func() []contract.ListeningPort
 	// Warnings (device.status) and AgentWarnings (agent auth status) of this device; nil: none.
 	Warnings      func() []contract.Warning
 	AgentWarnings func() []contract.WarningCode
@@ -342,7 +344,7 @@ func New(cfg Config) (*Node, error) {
 		RemoteModes: cfg.RemoteModes, Covers: n.covers, YesUnknown: n.yesUnknown,
 		Settings: n.Settings, SetOnline: n.WS.SetOnline, Storage: n.Storage, HolderOf: n.holderOf,
 		Sessions: n.API.ListSessions, Session: n.API.Session, OwnerIdle: cfg.OwnerIdle, Warnings: cfg.Warnings, AgentWarnings: cfg.AgentWarnings, AgentStates: n.agentStates, Timing: cfg.Timing,
-		RedactText: n.redactText, Handovers: n.handovers(), Hints: cfg.Hints, Power: cfg.Power, Powers: cfg.Powers, Restore: cfg.Restore, GPU: cfg.GPU, Hardware: n.hardware.Load, DiskFree: func() *int64 { return hardware.FreeDisk(n.diskFolder()) }})
+		RedactText: n.redactText, Handovers: n.handovers(), Hints: cfg.Hints, Power: cfg.Power, Powers: cfg.Powers, Restore: cfg.Restore, GPU: cfg.GPU, Ports: cfg.Ports, Hardware: n.hardware.Load, DiskFree: func() *int64 { return hardware.FreeDisk(n.diskFolder()) }})
 	n.WS.Handle(contract.TypeSettingsChanged, n.onSettingsChanged)
 	n.WS.Handle(contract.TypeAgentSignIn, n.onAgentSignIn)
 	n.WS.Handle(contract.TypeAgentSignInCancel, n.onAgentSignInCancel)
@@ -380,6 +382,22 @@ func New(cfg Config) (*Node, error) {
 		}
 	}
 	return n, nil
+}
+
+// OnForwards passes the router's lists of forwards to set, and calls drop whenever the connection to the router ends: the
+// tunnels end with it (stream.md §12).
+func (n *Node) OnForwards(set func(contract.ForwardsChangedMsg), drop func()) {
+	n.WS.Handle(contract.TypeForwardsChanged, func(_ context.Context, msg contract.Message) (any, error) {
+		if m, ok := msg.(*contract.ForwardsChangedMsg); ok {
+			set(*m)
+		}
+		return nil, nil
+	})
+	n.WS.OnState(func(s contract.ConnState) {
+		if s != contract.ConnReady {
+			drop()
+		}
+	})
 }
 
 func checkComponents(cfg Config) error {

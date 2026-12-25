@@ -72,6 +72,8 @@ export function removeDevice(app: App, d: StoredDevice, at: number): void {
     app.values.deviceRemoved(d.deviceId);
     tellValuesChanged(app, (o) => o.kind === "laptop"); // values.md §4.3
     app.hub.closeDevice(d.deviceId, 4401, "unauthorized");
+    app.tunnels.closeDevice(d.deviceId, 4401, "unauthorized");
+    app.forwards.dropDevice(d.deviceId);
     app.hub.clearOutbox(d.deviceId);
     onDeviceRevoked(app.sessions, d, at);
     app.files.dropPrincipalState("device", d.deviceId);
@@ -152,6 +154,7 @@ function enroll(req: Req) {
       // It moved to the computer that enrolls: the one that had it loses its connection with its token, or its sign of
       // life would make this one a copy (modes.md §2).
       app.hub.closeDevice(device.deviceId, 4401, "unauthorized");
+      app.tunnels.closeDevice(device.deviceId, 4401, "unauthorized");
     }
     const token = app.adds.newToken(device.deviceId, at);
     sendPlans(app);

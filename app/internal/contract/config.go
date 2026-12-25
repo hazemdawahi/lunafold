@@ -411,6 +411,12 @@ type GuardRejectRequest struct {
 	ConfirmationID string `json:"confirmationId"`
 }
 
+// PortRequest is POST /v1/ports/open (answered with Forward) and POST /v1/ports/close on the control socket: a port of
+// the machine (config.md §3).
+type PortRequest struct {
+	Port int `json:"port"`
+}
+
 // DoctorCheck is one `lunafold doctor` result.
 type DoctorCheck struct {
 	ID       string  `json:"id"`

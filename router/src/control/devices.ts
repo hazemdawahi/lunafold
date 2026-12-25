@@ -26,6 +26,8 @@ export interface StoredDevice {
   sleepDeadline?: number | null;
   /** Socket closed at (wsCloseGraceMs keeps the device online for a while). */
   closedAt: number | null;
+  /** When the router noticed that a restart of its own had ended the connection; absent after the next hello (forwards.ts). */
+  lostAt?: number;
   /** The whole last `device.status`, until version 0.1.3; the next one takes it away. */
   runtime?: null;
   /** What is right in its reports so far (reports.ts); absent before the first one. */

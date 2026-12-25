@@ -200,6 +200,25 @@ func (c *Client) RejectGuard(ctx context.Context, confirmationID string) (contra
 	return res.Guard, err
 }
 
+// Ports is GET /v1/ports.
+func (c *Client) Ports(ctx context.Context) (contract.PortsStatus, error) {
+	var res contract.PortsStatus
+	err := c.Do(ctx, http.MethodGet, "/v1/ports", nil, &res)
+	return res, err
+}
+
+// OpenPort is POST /v1/ports/open.
+func (c *Client) OpenPort(ctx context.Context, port int) (contract.Forward, error) {
+	var res contract.Forward
+	err := c.Do(ctx, http.MethodPost, "/v1/ports/open", contract.PortRequest{Port: port}, &res)
+	return res, err
+}
+
+// ClosePort is POST /v1/ports/close.
+func (c *Client) ClosePort(ctx context.Context, port int) error {
+	return c.Do(ctx, http.MethodPost, "/v1/ports/close", contract.PortRequest{Port: port}, nil)
+}
+
 // Doctor is POST /v1/doctor.
 func (c *Client) Doctor(ctx context.Context) ([]contract.DoctorCheck, error) {
 	var res contract.DoctorResponse

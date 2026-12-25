@@ -1,7 +1,7 @@
 // Device and viewer WebSockets on the DO (stream.md §1–§6, §11), with the hibernation API.
-import { DEFAULTS, PROTOCOL_VERSION, WS_SUBPROTOCOL, type Continuation } from "../../../contracts/ts/src/index.ts";
+import { DEFAULTS, PROTOCOL_VERSION, TUNNEL_SUBPROTOCOL, WS_SUBPROTOCOL, type Continuation } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
-import { applySecurityHeaders, errorBodyOf, toFilesError } from "../lib/http.ts";
+import { errorBodyOf, errorResponse, toFilesError } from "../lib/http.ts";
 import { canonicalJson, isRecord, utf8Bytes } from "../lib/json.ts";
 import type { App } from "./app.ts";
 import { sessionExpiresAt } from "./auth.ts";
@@ -11,7 +11,7 @@ import { ownerProof } from "./owner-yes.ts";
 import { takeKeyResult, takeOffState, takeResult } from "./power/checks.ts";
 import { isOwnServer, sendPlans } from "./power/host.ts";
 import { mintEnrollmentCode } from "./routes-auth.ts";
-import { sameAgents, sameReport, takeAgents, takeReport, type Report } from "./reports.ts";
+import { portsMoved, sameAgents, sameReport, takeAgents, takePort, takeReport, type Report } from "./reports.ts";
 import { filesCome } from "./sessions/conversation.ts";
 import {
   badMessage,
@@ -40,15 +40,8 @@ const TYPE = /^[a-z][a-z_]*(\.[a-z][a-z_]*)*$/;
 const MSG_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const INSTANCE = /^[0-9A-Za-z]{26}$/;
 const BOOT_ID = /^[A-Za-z0-9_-]{16,64}$/;
-const RATE_WINDOW_MS = 10_000;
+export const RATE_WINDOW_MS = 10_000;
 const RATE_MAX = 50 * 10;
-
-function httpError(err: unknown): Response {
-  const e = toFilesError(err);
-  const headers = new Headers({ "Content-Type": "application/json" });
-  applySecurityHeaders(headers);
-  return new Response(JSON.stringify({ error: e.toBody() }), { status: e.status, headers });
-}
 
 function authInputOf(request: Request): AuthInput {
   const h = request.headers;
@@ -63,22 +56,29 @@ function authInputOf(request: Request): AuthInput {
   };
 }
 
-/** `GET /v1/ws/device` and `GET /v1/ws/view`: every check happens before the upgrade (stream.md §1). */
+/** `GET /v1/ws/device`, `/v1/ws/view` and `/v1/ws/tunnel`: every check happens before the upgrade (stream.md §1, §12.2). */
 export async function upgrade(app: App, request: Request, at: number): Promise<Response> {
   try {
-    const path = new URL(request.url).pathname;
+    const { pathname: path, searchParams } = new URL(request.url);
     const viewer = path === "/v1/ws/view";
-    if (!viewer && path !== "/v1/ws/device") throw new FilesError("not_found");
+    const tunnel = path === "/v1/ws/tunnel";
+    if (!viewer && !tunnel && path !== "/v1/ws/device") throw new FilesError("not_found");
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") throw new FilesError("upgrade_required", "this endpoint needs a WebSocket upgrade");
+    const protocol = tunnel ? TUNNEL_SUBPROTOCOL : WS_SUBPROTOCOL;
     const protocols = (request.headers.get("Sec-WebSocket-Protocol") ?? "").split(",").map((p) => p.trim());
-    if (!protocols.includes(WS_SUBPROTOCOL)) throw new FilesError("unsupported_version", `subprotocol ${WS_SUBPROTOCOL} is required`);
+    if (!protocols.includes(protocol)) throw new FilesError("unsupported_version", `subprotocol ${protocol} is required`);
     const input = authInputOf(request);
     if (viewer && input.origin !== app.origin) throw new FilesError("origin_mismatch", "the Origin header must be the deployment origin");
     const { principal } = await app.auth.resolve(input, at, true);
     let info: SocketInfo;
     const base = { instanceId: null, welcomed: false, openedAt: at, lastMsgAt: at, invalid: 0, topics: [], sessions: [], rateStart: at, rateCount: 0, rateStrikes: 0, statusAt: 0 };
-    // auth.md §12: /v1/ws/device is for device tokens, /v1/ws/view for web sessions; other valid credentials → 403.
+    // auth.md §12: /v1/ws/device and /v1/ws/tunnel are for device tokens, /v1/ws/view for web sessions; other valid credentials → 403.
     if (principal === null) throw new FilesError("unauthorized", "credentials are required", { reason: "missing" });
+    if (tunnel) {
+      const pair = new WebSocketPair();
+      app.tunnels.accept(pair[1], principal, searchParams.get("peer") ?? "", at);
+      return new Response(null, { status: 101, webSocket: pair[0], headers: { "Sec-WebSocket-Protocol": TUNNEL_SUBPROTOCOL } });
+    }
     if (viewer) {
       if (principal.kind !== "web_session") throw new FilesError("forbidden", "a web session is required", { required: ["web"] });
       const open = app.hub.viewerSockets().sort((a, b) => (app.hub.info(a)?.openedAt ?? 0) - (app.hub.info(b)?.openedAt ?? 0));
@@ -93,7 +93,7 @@ export async function upgrade(app: App, request: Request, at: number): Promise<R
     app.hub.accept(server, info);
     return new Response(null, { status: 101, webSocket: client, headers: { "Sec-WebSocket-Protocol": WS_SUBPROTOCOL } });
   } catch (err) {
-    return httpError(err);
+    return errorResponse(err);
   }
 }
 
@@ -251,7 +251,9 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
       return ack(app, ws, needId(id));
     }
     case "device.status":
-      if (at - info.statusAt < DEFAULTS.deviceStatusMinIntervalMs) return;
+      // A change of the ports counts however soon it comes: a slow network brings statuses together, the server knows only
+      // that it said them, and its next one can be minutes away.
+      if (at - info.statusAt < DEFAULTS.deviceStatusMinIntervalMs && !portsMoved(m["status"], d.report)) return;
       info.statusAt = at;
       app.hub.setInfo(ws, info);
       app.run(() => deviceStatus(app, d, m["status"], at));
@@ -300,6 +302,13 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
       }
       return ack(app, ws, msgId);
     }
+    case "forward.listening": {
+      const { forwardId } = m;
+      if (typeof forwardId !== "string") throw badMessage("forwardId");
+      const localPort = takePort(m["localPort"]) ?? wrong("localPort");
+      app.run(() => app.forwards.listening(d.deviceId, forwardId, localPort, info.openedAt));
+      return ack(app, ws, needId(id));
+    }
     default:
       if (id !== null) ack(app, ws, id);
   }
@@ -330,6 +339,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
   const seenAt = other === null ? 0 : app.hub.lastSeen(other);
   if (at - seenAt < DEFAULTS.duplicateCheckMs && !sameSystem(d.bootId, bootId)) return secondSystem(app, ws, d, instanceId, seenAt, id, at);
   for (const o of older) app.hub.close(o, 4409, "replaced");
+  app.tunnels.closeDevice(d.deviceId, 1001, "going_away");
   const { sealKey } = d;
   const welcome = app.run(() => {
     d.appVersion = typeof m["appVersion"] === "string" ? m["appVersion"].slice(0, 64) : d.appVersion;
@@ -353,6 +363,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
     d.ownerActive = false;
     d.sleepDeadline = null;
     d.closedAt = null;
+    delete d.lostAt;
     d.lastSeenAt = at;
     // Another system, whose first connection went silent, has started again, as after a power cut. Nothing runs twice there.
     if (at - seenAt <= DEFAULTS.offlineAfterMs && sameSystem(d.bootId, bootId)) duplicateWarning(app, d, `two ${d.kind} processes use the token of ${d.name}`, at);
@@ -389,6 +400,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
     } satisfies OutMsg;
   });
   app.hub.send(ws, welcome);
+  app.forwards.welcomed(d.deviceId);
   for (const msg of app.hub.pending(d.deviceId)) app.hub.send(ws, msg);
   if (d.sealKey !== sealKey) tellValuesChanged(app, (o) => o.kind === "laptop"); // values.md §4.3
   // Before the sessions: a server that is there again is on.
@@ -610,6 +622,7 @@ export function onClose(app: App, ws: WebSocket, at: number): void {
   if (info === null || info.deviceId === null || !info.welcomed) return;
   const others = app.hub.deviceSockets(info.deviceId).filter((o) => o !== ws && app.hub.info(o)?.welcomed === true);
   if (others.length > 0) return;
+  app.tunnels.closeDevice(info.deviceId, 1001, "going_away");
   const d = app.devices.get(info.deviceId);
   if (d === null) return;
   // The platform can give up a connection hours after the device fell silent (stream.md §3), also one that a newer

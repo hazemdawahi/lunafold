@@ -141,6 +141,26 @@ func (c *Client) GetAdminTokenRequest(ctx context.Context, id string) (contract.
 	return out, err
 }
 
+// Ports is GET /v1/ports: what listens on the machines, and every forward.
+func (c *Client) Ports(ctx context.Context) (contract.PortsStatus, error) {
+	var out contract.PortsStatus
+	_, err := c.Do(ctx, Request{Method: http.MethodGet, Path: "/v1/ports", Retry: true}, &out)
+	return out, err
+}
+
+// CreateForward is POST /v1/forwards; the router answers with the forward that exists when there is one.
+func (c *Client) CreateForward(ctx context.Context, req contract.CreateForwardRequest) (contract.Forward, error) {
+	var out contract.Forward
+	_, err := c.Do(ctx, Request{Method: http.MethodPost, Path: "/v1/forwards", Body: req, Retry: true}, &out)
+	return out, err
+}
+
+// DeleteForward is DELETE /v1/forwards/{id}.
+func (c *Client) DeleteForward(ctx context.Context, forwardID string) error {
+	_, err := c.Do(ctx, Request{Method: http.MethodDelete, Path: "/v1/forwards/" + url.PathEscape(forwardID)}, nil)
+	return err
+}
+
 // Machine is GET /v1/machine.
 func (c *Client) Machine(ctx context.Context) (contract.MachineStatus, error) {
 	var out contract.MachineStatus

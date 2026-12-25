@@ -16,6 +16,7 @@ import {
   type Hardware,
   type HardwareGpu,
   type JsonObject,
+  type ListeningPort,
   type PowerAdopted,
   type PowerReport,
   type RestoreCount,
@@ -25,6 +26,7 @@ import {
   type Warning,
   type WarningCode,
 } from "../../../contracts/ts/src/index.ts";
+import { validatePath } from "../../../contracts/ts/src/files-service.ts";
 import { canonicalJson, isRecord, utf8Bytes } from "../lib/json.ts";
 import { takePower, takePowers } from "./power/checks.ts";
 
@@ -43,6 +45,8 @@ export interface Report {
   restoredAt?: number;
   /** Of a server with a graphics card: how far its setup is (machine.md §7.11). */
   gpu?: GpuReport;
+  /** Of a server: what its programs listen on (stream.md §7.8); absent when it does not say. */
+  ports?: ListeningPort[];
 }
 
 /** For each field its check: the value to keep, or undefined for a wrong one. A new field is one line in its table. */
@@ -120,6 +124,29 @@ export function takeGpu(v: unknown): GpuReport | undefined {
   return restart === undefined ? undefined : { ...report, restart };
 }
 
+export const PORT_MAX = 65535;
+export const takePort = whole(1, PORT_MAX);
+const program = like(/^[A-Za-z0-9._+-]+$/, 32);
+const spaceId = like(/^spc_[0-7][0-9a-hjkmnp-tv-z]{25}$/, 30);
+function folder(v: unknown): string | undefined {
+  try {
+    validatePath(v as string, true);
+    return v as string;
+  } catch {
+    return undefined;
+  }
+}
+/** Labels decide nothing (D-526): a port with a wrong one is listed without it. */
+function ports(v: unknown): ListeningPort[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  return v.slice(0, DEFAULTS.portsListMax).filter(isRecord).flatMap((p) => {
+    const port = takePort(p["port"]);
+    if (port === undefined) return [];
+    const [space, cwd] = [spaceId(p["spaceId"]), folder(p["cwd"])];
+    return [{ port, program: program(p["program"]) ?? null, ...(space !== undefined && cwd !== undefined ? { spaceId: space, cwd } : { spaceId: null, cwd: null }) }];
+  });
+}
+
 /** A warning's code, also one that a newer version has. No name that every object has (`constructor`) looks like one. */
 const isCode = (v: unknown): v is WarningCode => typeof v === "string" && /^[a-z]+(_[a-z0-9]+)+$/.test(v);
 
@@ -191,13 +218,17 @@ const RESTORE: Checks<RestoreReport> = {
 };
 const restore = (v: unknown) => exact(v, RESTORE, ["state"]);
 
-const REPORT: Checks<Omit<Report, "waiting" | "restoredAt">> = { hardware, diskFreeBytes: whole(0, DEFAULTS.hardwareBytesMax), warnings, power: takePower, powers: takePowers, gpu: takeGpu, restore };
+/** Whether a `device.status` says something else of its server's ports than the last one. */
+export const portsMoved = (status: unknown, last: Report | null | undefined): boolean =>
+  isRecord(status) && canonicalJson(ports(status["ports"]) ?? null) !== canonicalJson(last?.ports ?? null);
+
+const REPORT: Checks<Omit<Report, "waiting" | "restoredAt">> = { hardware, diskFreeBytes: whole(0, DEFAULTS.hardwareBytesMax), warnings, power: takePower, powers: takePowers, gpu: takeGpu, restore, ports };
 
 /**
  * What is right in a `device.status`. A wrong field is left out and costs no other one. The hardware and the power of the
  * `last` report stay while this one names none: a device that has just started has not read them yet. A graphics card's
- * setup does not: a report without it says that nobody knows it now. A computer says once that everything is back, and it
- * stays for `restoredShownMs`.
+ * setup and the ports do not: a report without them says that nobody knows them now. A computer says once that everything
+ * is back, and it stays for `restoredShownMs`.
  */
 export function takeReport(status: Record<string, unknown>, last?: Report | null, at = 0): Report {
   const report: Report = take(status, REPORT);

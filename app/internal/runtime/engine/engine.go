@@ -138,6 +138,8 @@ type Deps struct {
 	// Session reads one of them, an archived one too (GET /v1/sessions/{id}): settleLosses reads who had
 	// a lost session since; nil: only a new lease of the session says it.
 	Session func(ctx context.Context, sessionID string) (contract.SessionDetail, error)
+	// Ports are a machine's listening ports for device.status; nil on laptops.
+	Ports func() []contract.ListeningPort
 	// Warnings are this device's own warnings for device.status (mirror_unavailable, …); nil: none.
 	Warnings func() []contract.Warning
 	// AgentWarnings are added to the auth status of the agent of Adapter (claude_version_skew); nil: none.

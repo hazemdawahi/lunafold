@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/portproc"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/power"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/secrets"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
@@ -37,6 +39,8 @@ type Options struct {
 	Home    string
 	UID     int
 	Version string
+	// Executable is this program, which holds the forwarded ports in a process of its own; "" keeps them inside (tests).
+	Executable string
 	// Components are A1/A2's constructors (cmd/lunafold wire.go).
 	Components node.Components
 	// Secrets is the login Keychain (tests: fakes.Secrets).
@@ -75,6 +79,9 @@ type Daemon struct {
 	servers *servers  // the owner's servers that this computer can stop and start
 	back    *comeback // what is back, on a computer that joined
 	tools   *tools
+
+	ports *portproc.Ports // the forwarded ports
+	logs  io.Writer       // the file of log, nil: a test's
 
 	netSwitch  *testNet // test hooks only
 	powerFault string   // why Windows gives no notices of sleep (D-429)
@@ -118,15 +125,16 @@ func Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return err
 	}
+	var logs io.Writer
 	if opts.Logger == nil {
 		lf, err := OpenLog(opts.Paths.LogFile)
 		if err != nil {
 			return err
 		}
 		defer lf.Close()
-		opts.Logger = slog.New(slog.NewJSONHandler(lf, &slog.HandlerOptions{Level: Level(cfg.LogLevel)}))
+		logs, opts.Logger = lf, slog.New(slog.NewJSONHandler(lf, &slog.HandlerOptions{Level: Level(cfg.LogLevel)}))
 	}
-	d := &Daemon{opts: opts, cfg: cfg, warn: warns, log: opts.Logger, stopReq: make(chan string, 1)}
+	d := &Daemon{opts: opts, cfg: cfg, warn: warns, log: opts.Logger, logs: logs, stopReq: make(chan string, 1)}
 	for _, w := range warns {
 		d.log.Warn("config warning", "warning", w)
 	}
@@ -187,8 +195,8 @@ func (d *Daemon) build() error {
 		caps = append(caps, contract.CapabilitySleepEvents)
 	}
 	caps = append(caps, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityAgents)
-	if contract.HostOS() != contract.OSWindows { // D-762
-		caps = append(caps, contract.CapabilityPower)
+	if contract.HostOS() != contract.OSWindows { // D-762, D-529
+		caps = append(caps, contract.CapabilityPower, contract.CapabilityForwards)
 	}
 	d.makeValues(clock)
 	d.back, d.tools = openBack(d, clock), newTools(d, clock)
@@ -213,6 +221,17 @@ func (d *Daemon) build() error {
 	d.Node = n
 	d.joinValues()
 	d.keepAgents(clock)
+	start := portproc.Command(o.Executable, d.logs)
+	if o.Executable == "" {
+		start = portproc.Inside(portproc.ServeOptions{HTTPClient: httpClient, Clock: clock, Logger: d.log})
+	}
+	d.ports = portproc.New(portproc.Config{Start: start, RouterURL: c.RouterURL, UserAgent: n.API.UserAgent, LogLevel: Level(c.LogLevel),
+		Token: d.currentToken, API: n.API, Clock: clock, Logger: d.log.With("component", "ports"),
+		Listening: func(ctx context.Context, m *contract.ForwardListeningMsg) error {
+			_, err := n.WS.Call(ctx, m)
+			return err
+		}})
+	n.OnForwards(d.ports.Set, d.ports.Drop)
 	n.Engine.AttachPower(d.Hub)
 	d.servers = newServers(d)
 	d.watch = newBroadcaster()
@@ -282,6 +301,8 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	go func() { defer close(toolsDone); d.tools.run(toolsCtx) }()
 	nodeDone := make(chan error, 1)
 	go func() { nodeDone <- d.Node.Run(runCtx) }()
+	var ports sync.WaitGroup
+	ports.Go(func() { _ = d.ports.Run(runCtx) })
 	if err := d.Node.StartSync(runCtx); err != nil {
 		d.log.Error("sync did not start", "code", string(contract.CodeOf(err)))
 	}
@@ -298,6 +319,7 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 			// socket so `lunafold status` shows why, until stopped.
 			d.log.Error("router connection stopped", "error", errString(err))
 			nodeDone = nil
+			d.ports.Set(contract.ForwardsChangedMsg{}) // no list comes any more: give the ports back
 		}
 	}
 	d.log.Info("daemon stopping", "reason", reason)
@@ -308,6 +330,7 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	if nodeDone != nil {
 		<-nodeDone
 	}
+	ports.Wait()
 	<-srvDone
 	<-valuesDone
 	<-serversDone

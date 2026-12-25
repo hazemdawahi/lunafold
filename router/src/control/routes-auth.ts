@@ -257,6 +257,7 @@ async function recoverDeployment(req: Req, hash: string, used: string[], laptopI
     app.notify.wipe();
     app.values.dropYeses(null);
     app.joins.wipe(at);
+    app.forwards.clear();
     if (laptop === null) laptop = app.devices.create("laptop", laptopInfo.name, at, { ...laptopInfo, primary: true });
     // The new computer gets the old one's identity, whose process may still run a reply: a `bootId` that is no one's
     // makes its sessions wait for that, also when the old one never named its system (modes.md §2).

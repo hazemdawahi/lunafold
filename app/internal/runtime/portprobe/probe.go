@@ -1,4 +1,5 @@
-// Package portprobe finds out which port of a project serves its web page (D-856). Nothing calls it yet.
+// Package portprobe finds out which port of a project serves its web page (D-856). Nothing calls it yet, but
+// `lunafold ports` takes Skip.
 package portprobe
 
 import (

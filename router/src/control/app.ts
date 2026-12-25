@@ -36,6 +36,7 @@ import { blobKey, blobStore, type BlobStore } from "../lib/store.ts";
 import { Adds } from "./adds.ts";
 import { agentRoutes } from "./agents.ts";
 import { Auth } from "./auth.ts";
+import { DayCount } from "./daycount.ts";
 import { Db, RowQuota } from "./db.ts";
 import { Devices, type StoredDevice } from "./devices.ts";
 import { filesCall, type FilesCall } from "./files-rpc.ts";
@@ -45,6 +46,7 @@ import { Guards } from "./files/guards.ts";
 import type { HistoryOp, LogItem } from "./files/log.ts";
 import { Projects } from "./files/projects.ts";
 import { inSubtree } from "./files/tree.ts";
+import { Forwards, portRoutes } from "./forwards.ts";
 import { checkAllowed, matchRoute, type Req, type Route } from "./http.ts";
 import { Hub } from "./hub.ts";
 import { idemLookup, idemStore } from "./idem.ts";
@@ -69,6 +71,7 @@ import { Sessions, type SessionsHost } from "./sessions/sessions.ts";
 import { SettingsStore } from "./settings.ts";
 import { startKeyRoutes } from "./startkey/routes.ts";
 import { StartKeys } from "./startkey/startkeys.ts";
+import { Tunnels } from "./tunnel.ts";
 import type { ApiCall, ApiReply, BlobWrite, FromWorker, Principal, Result, Uploader } from "./types.ts";
 import { foldersChanged, tellValuesChanged, Values, valuesRoutes } from "./values.ts";
 import { Warnings } from "./warnings.ts";
@@ -100,6 +103,10 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   readonly projects: Projects;
   readonly guards: Guards;
   readonly hub: Hub;
+  readonly tunnels: Tunnels;
+  readonly forwards: Forwards;
+  /** The requests of the free day (stream.md §12.5). */
+  readonly day: DayCount;
   readonly machine: Machine;
   readonly sessions: Sessions;
   readonly values: Values;
@@ -119,8 +126,9 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   /** What a pick of each server did when the sessions were looked at last (`Orders.pick`). */
   private picks: string | null = null;
   private homeRead: Home | null = null;
-  /** Requests as Cloudflare counts them, since the last flush. */
+  /** Requests since the last flush, and messages of sockets but the tunnels'. */
   private requests = 0;
+  private messages = 0;
   private alarmAt: number | null = null;
   /** The alarm waits for the cleanup now (`cleanUp`). */
   private cleaning = false;
@@ -154,10 +162,15 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       (p) => this.waitUntil(p),
     );
     this.hub = new Hub(ctx, this.db, now);
+    this.tunnels = new Tunnels(ctx, this);
+    this.forwards = new Forwards(this);
     this.machine = new Machine(this);
     this.sessions = new Sessions(this);
     this.values = new Values(this.db);
-    this.quota = new RowQuota(this.db, this.plan === "free" ? FREE_PLAN_DEFAULTS.doRowsWrittenPerDay : null);
+    const free = this.plan === "free";
+    this.quota = new RowQuota(this.db, free ? FREE_PLAN_DEFAULTS.doRowsWrittenPerDay : null, undefined, (at) => this.day.forwarded(at));
+    const share = Math.floor((FREE_PLAN_DEFAULTS.doRequestsPerDay * DEFAULTS.forwardDaySharePercent) / 100);
+    this.day = new DayCount(this.db, free ? share : null, this.tunnels, (at) => this.quota.entries(at) + this.requests + this.messages);
     this.maintenance = new Maintenance(this);
     this.notify = new Notify(this);
     this.startKeys = new StartKeys(this);
@@ -177,7 +190,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     });
     this.routes = [
       ...miscRoutes(), ...authRoutes(), ...filesRoutes(), ...sessionRoutes(), ...agentRoutes(), ...pushRoutes(), ...startKeyRoutes(), ...valuesRoutes(),
-      ...joinRoutes(), ...powerRoutes(this.orders, machineStatusOf),
+      ...joinRoutes(), ...powerRoutes(this.orders, machineStatusOf), ...portRoutes(),
     ];
     this.commitEnv = {
       engine: this.files,
@@ -316,6 +329,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.files.locks.reset();
     this.notify.reset();
     this.projects.reset();
+    this.forwards.reset();
   }
 
   statusChanged(): void {
@@ -843,6 +857,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       storage: this.storageStatus(),
       connects: [...this.joins.connects(), ...this.adds.connects(at)],
       ...(adds.length === 0 ? {} : { adds }),
+      ports: this.forwards.status(at),
     };
   }
 
@@ -963,7 +978,13 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
 
   async wsMessage(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
     const at = now();
-    this.requests += 1 / 20; // twenty messages are one request
+    const tunnel = this.tunnels.info(socket);
+    if (tunnel !== null) {
+      // Thousands of these make up one download, and they change nothing that the end of an entry looks at.
+      if (this.tunnels.onMessage(socket, tunnel, data, at)) await this.afterEntry(at);
+      return;
+    }
+    this.messages += 1;
     ws.onMessage(this, socket, data, at);
     await this.afterEntry(at);
   }
@@ -975,7 +996,9 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     } catch {
       // already closed
     }
-    ws.onClose(this, socket, at);
+    const tunnel = this.tunnels.info(socket);
+    if (tunnel !== null) this.tunnels.onClose(socket, tunnel, at);
+    else ws.onClose(this, socket, at);
     await this.afterEntry(at);
   }
 
@@ -1083,6 +1106,8 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   }
 
   private flush(at: number): void {
+    // First, because what follows writes rows and can fail: at its share of the free day forwarding stops, whatever else does.
+    if (this.day.pausedUntil(at) !== null) this.tunnels.closeAll(4429, "rate_limited");
     this.followPower(at);
     const lists = this.projects.takeChanged();
     if (lists.length > 0) {
@@ -1101,6 +1126,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     // A step that no page shows is no news.
     if (this.powerDirty && this.hub.hasViewers("status") && JSON.stringify(this.machine.view(at).power) !== this.powerShown) this.statusDirty = true;
     this.powerDirty = false;
+    if (this.forwards.push(at)) this.statusDirty = true;
     if (this.statusDirty) {
       this.statusDirty = false;
       if (this.hub.hasViewers("status")) {
@@ -1109,9 +1135,10 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
         this.hub.toViewers("status", { type: "status.changed", status });
       }
     }
-    const requests = this.requests + takeCalls();
-    this.requests = 0;
-    this.quota.record(at, requests);
+    this.day.save(at);
+    const [requests, messages] = [this.requests + takeCalls(), this.messages];
+    this.requests = this.messages = 0;
+    this.quota.record(at, requests, messages);
   }
 
   async afterEntry(at: number): Promise<void> {
@@ -1122,7 +1149,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       this.resetCaches();
     }
     for (const ns of this.projects.takeWaiting()) this.waitUntil(this.readGitFiles(ns));
-    const deadlines = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at, this.cleaning), this.notify.nextDeadline(), this.startKeys.nextDeadline(), this.orders.nextDeadline(), this.joins.nextDeadline(), this.adds.nextChangeAt(at)];
+    const deadlines = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at, this.cleaning), this.notify.nextDeadline(), this.startKeys.nextDeadline(), this.orders.nextDeadline(), this.joins.nextDeadline(), this.adds.nextChangeAt(at), this.forwards.nextDeadline(at)];
     const times = deadlines.filter((t): t is number => t !== null);
     if (times.length === 0) return;
     const next = Math.max(Math.min(...times), at + 100);

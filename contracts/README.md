@@ -88,6 +88,8 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 | Conflict copy / conflict branch | A file saved next to the original when bases disagree / session files from a stale device (state.md §8, §13.4). |
 | Guard | A stored mass-delete commit waiting for the owner (`cnf_…`, state.md §9). |
 | Lock | Advisory, editing or WebDAV lock record (`lck_…`, state.md §11). |
+| Forward | One port of a machine that the owner opened on one laptop, at `localhost` there (`fwd_…`, stream.md §12). |
+| Tunnel | The two sockets, one of the laptop and one of the machine, that carry the forwards between them (stream.md §12.2). |
 | App password | A per-app WebDAV password (`apw_…` record, secret `lfp-…`, auth.md §7). |
 | Path token, PathProfile | `@@LF_…@@` placeholders for device paths; a device's paths (state.md §15, stream.md §7.7). |
 | Path mode | `mirror` or `rewrite`: how the machine lays out paths (machine.md §1.3). |
@@ -118,6 +120,7 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 | `lck_` | lock | `psh_` | push address |
 | `dtr_` | data transfer | `prj_` | project |
 | `yes_` | yes for environment values | `add_` | add of a new server |
+| `fwd_` | forward | | |
 
   Not ULIDs: agent namespaces `agt_<agent>` (`agt_claude`); session ids are the agent's own (Claude: UUID), for a basic
   agent a UUID of Lunafold's (agent-profiles.md §6.1); WebDAV lock tokens `urn:uuid:<uuid>`; secrets use the formats of
@@ -243,6 +246,8 @@ COULD = only if time remains. Every item names the section that defines it; test
   §4).
 - MUST environment values: a machine's key, finding, sealing, asking, writing, making and taking out (values.md §2 to
   §7).
+- SHOULD forwarded ports: the runner's list of listening ports and its end of the tunnel (machine.md §1.9, stream.md
+  §12.2–§12.3); the laptop's listeners, their request check and `lunafold ports` (stream.md §12.4, files-api.md §13.1).
 - SHOULD `lunafold claude` PTY wrapper (agents.md §4.5); tray (build-tagged) with status; token rotation.
 - MUST stopping and starting an own machine (power.md §10 to §14): `runner facts` and `runner helper`, the
   provider's own tool on a laptop, Wake-on-LAN, making a start key (power.md §1, §5–§8.1).
@@ -287,6 +292,8 @@ COULD = only if time remains. Every item names the section that defines it; test
 - MUST the order of a stop, a start and a restart, their routes, and what a session does meanwhile (power.md §10 to
   §14, modes.md §8.1).
 - SHOULD the start key of a server at AWS or Azure: sealed, checked every day, its four routes (power.md §8.2–§8.6).
+- SHOULD forwarded ports: the records, states and routes (files-api.md §13.1, stream.md §12.1), the tunnel's two sockets
+  (stream.md §12.2) and the count of the free day (stream.md §12.5).
 - COULD `image` prompt blocks with `lunafold-blob:` URIs (modes.md §7).
 
 ### 6.5 B2 web page

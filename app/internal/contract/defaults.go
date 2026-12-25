@@ -706,6 +706,37 @@ const (
 	CopyChangesFilesMax      = 500
 	CopyChangesNamesMaxBytes = 16384
 	CopyCloneMaxMs           = 60000
+	// Added by forwarded ports (DECISIONS.md §54).
+	PortScanIntervalMs         = 3000
+	PortGoneAfterMs            = 10000
+	PortsListMax               = 64
+	PortReportsMax             = 6
+	PortReportWindowMs         = 300000
+	PortSystemFirst            = 32768
+	PortLabelTimeoutMs         = 5000
+	PortLabelTries             = 3
+	PortLabelAnswerMaxBytes    = 1048576
+	ForwardsMax                = 32
+	ForwardIdleCloseHours      = 24
+	ForwardFirstBytesWaitMs    = 50
+	ForwardRequestHeadMaxBytes = 65536
+	ForwardAnswerLingerMs      = 1000
+	ForwardAcceptRetryMs       = 100
+	ForwardPortCheckMs         = 2000
+	PortProcessStopMs          = 2000
+	ForwardDaySharePercent     = 60
+	DayCountSaveMs             = 300000
+	TunnelStreamsMax           = 256
+	TunnelStreamBufferBytes    = 524288
+	TunnelBufferBytes          = 33554432
+	TunnelPieceBytes           = 65536
+	TunnelGoneCheckMs          = 15000
+	TunnelMessageMaxBytes      = 262144
+	TunnelGatherMs             = 1
+	TunnelMessageGapMs         = 10
+	TunnelMessagesPerSecondMax = 400
+	TunnelPingIntervalMs       = 20000
+	TunnelDialTimeoutMs        = 5000
 )
 
 // MachineStartRetryDelaysMs are the delays between machine start retries (config.md §9).
@@ -1426,6 +1457,37 @@ var Defaults = map[string]any{
 	"copyChangesFilesMax":      int64(CopyChangesFilesMax),
 	"copyChangesNamesMaxBytes": int64(CopyChangesNamesMaxBytes),
 	"copyCloneMaxMs":           int64(CopyCloneMaxMs),
+
+	"portScanIntervalMs":         int64(PortScanIntervalMs),
+	"portGoneAfterMs":            int64(PortGoneAfterMs),
+	"portsListMax":               int64(PortsListMax),
+	"portReportsMax":             int64(PortReportsMax),
+	"portReportWindowMs":         int64(PortReportWindowMs),
+	"portSystemFirst":            int64(PortSystemFirst),
+	"portLabelTimeoutMs":         int64(PortLabelTimeoutMs),
+	"portLabelTries":             int64(PortLabelTries),
+	"portLabelAnswerMaxBytes":    int64(PortLabelAnswerMaxBytes),
+	"forwardsMax":                int64(ForwardsMax),
+	"forwardIdleCloseHours":      int64(ForwardIdleCloseHours),
+	"forwardFirstBytesWaitMs":    int64(ForwardFirstBytesWaitMs),
+	"forwardRequestHeadMaxBytes": int64(ForwardRequestHeadMaxBytes),
+	"forwardAnswerLingerMs":      int64(ForwardAnswerLingerMs),
+	"forwardAcceptRetryMs":       int64(ForwardAcceptRetryMs),
+	"forwardPortCheckMs":         int64(ForwardPortCheckMs),
+	"portProcessStopMs":          int64(PortProcessStopMs),
+	"forwardDaySharePercent":     int64(ForwardDaySharePercent),
+	"dayCountSaveMs":             int64(DayCountSaveMs),
+	"tunnelStreamsMax":           int64(TunnelStreamsMax),
+	"tunnelStreamBufferBytes":    int64(TunnelStreamBufferBytes),
+	"tunnelBufferBytes":          int64(TunnelBufferBytes),
+	"tunnelPieceBytes":           int64(TunnelPieceBytes),
+	"tunnelGoneCheckMs":          int64(TunnelGoneCheckMs),
+	"tunnelMessageMaxBytes":      int64(TunnelMessageMaxBytes),
+	"tunnelGatherMs":             int64(TunnelGatherMs),
+	"tunnelMessageGapMs":         int64(TunnelMessageGapMs),
+	"tunnelMessagesPerSecondMax": int64(TunnelMessagesPerSecondMax),
+	"tunnelPingIntervalMs":       int64(TunnelPingIntervalMs),
+	"tunnelDialTimeoutMs":        int64(TunnelDialTimeoutMs),
 }
 
 // FreePlanDefaults maps the config.md §9 names whose Free-plan value differs.

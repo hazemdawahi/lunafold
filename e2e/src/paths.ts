@@ -50,6 +50,9 @@ export const PORTS = {
   cloud: 4,
   npm: 5,
   line: 6,
+  // Web apps of the server. A forward to one listens on the next port, since everything runs on this computer.
+  app: 10,
+  secondApp: 12,
   testProvider: 20,
   testRouter: 21,
   testRouterInspector: 22,

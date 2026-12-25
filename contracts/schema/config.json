@@ -11,7 +11,8 @@
     { "$ref": "#/$defs/FlushRequest" },
     { "$ref": "#/$defs/FlushResponse" }, { "$ref": "#/$defs/SpaceScopeRequest" }, { "$ref": "#/$defs/DoctorResponse" },
     { "$ref": "#/$defs/LocalSessionsResponse" }, { "$ref": "#/$defs/GuardRejectRequest" },
-    { "$ref": "#/$defs/FirstLook" }, { "$ref": "#/$defs/FolderSize" }
+    { "$ref": "#/$defs/FirstLook" }, { "$ref": "#/$defs/FolderSize" },
+    { "$ref": "#/$defs/PortRequest" }
   ],
   "$defs": {
     "Mode": { "enum": ["auto", "laptop", "cloud"] },
@@ -324,6 +325,12 @@
     "GuardRejectRequest": {
       "type": "object", "required": ["confirmationId"],
       "properties": { "confirmationId": { "$ref": "common.json#/$defs/ConfirmationId" } },
+      "unevaluatedProperties": false
+    },
+    "PortRequest": {
+      "description": "control socket POST /v1/ports/open and /v1/ports/close: a port of the machine (config.md §3)",
+      "type": "object", "required": ["port"],
+      "properties": { "port": { "$ref": "common.json#/$defs/Port" } },
       "unevaluatedProperties": false
     },
     "DoctorCheck": {

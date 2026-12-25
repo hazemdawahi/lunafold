@@ -14,6 +14,8 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/daemon"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/portproc"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/ports"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/runner"
 )
 
@@ -41,10 +43,12 @@ func runDaemon(ctx context.Context, e *Env, args []string) error {
 		// lunafoldw.exe runs this (D-427); what it starts is lunafold.exe beside it, which can print.
 		return e.daemonStatus(daemon.Supervise(ctx, daemon.SuperviseOptions{Paths: e.paths(), Env: e.Environ, Tray: hasTray,
 			Program: filepath.Join(filepath.Dir(e.Executable), "lunafold.exe")}))
+	case len(args) == 1 && args[0] == "ports": // the daemon starts this for the forwarded ports (D-524)
+		return portproc.Serve(ctx, e.Stdin, e.Stdout, portproc.ServeOptions{HTTPClient: e.HTTPClient})
 	case len(args) != 0:
 		return usageError{"unexpected arguments"}
 	}
-	return e.daemonStatus(daemon.Run(ctx, daemon.Options{Paths: e.paths(), Home: e.Home, UID: os.Getuid(), Version: e.Version, Components: e.Components,
+	return e.daemonStatus(daemon.Run(ctx, daemon.Options{Paths: e.paths(), Home: e.Home, UID: os.Getuid(), Version: e.Version, Executable: e.Executable, Components: e.Components,
 		Secrets: e.Secrets, HTTPClient: e.HTTPClient, StartPower: e.StartPower, TestHooks: e.getenv(control.TestHooksEnv) == "1",
 		Review: e.Review, Env: e.Environ, Doctor: daemon.DoctorProbes{Command: e.Command}}))
 }
@@ -235,6 +239,9 @@ func runRunner(ctx context.Context, e *Env, args []string) error {
 	if len(args) == 1 && args[0] == "seal-key" {
 		return runRunnerSealKey(e)
 	}
+	if len(args) == 1 && args[0] == "port-labels" { // the runner starts it as the agents' user (machine.md §1.9)
+		return ports.LabelsMain(e.Stdin, e.Stdout)
+	}
 	if len(args) != 0 {
 		return usageError{"unexpected arguments"}
 	}
@@ -249,7 +256,7 @@ func runRunner(ctx context.Context, e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	return runner.Run(ctx, runner.Options{Env: env, Version: e.Version, Components: e.Components, HTTPClient: e.HTTPClient, Project: project})
+	return runner.Run(ctx, runner.Options{Env: env, Version: e.Version, Components: e.Components, HTTPClient: e.HTTPClient, Executable: e.Executable, Project: project})
 }
 
 func hostArch() contract.Arch {

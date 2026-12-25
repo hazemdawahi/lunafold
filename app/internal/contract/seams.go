@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"strconv"
 	"time"
@@ -627,7 +628,7 @@ type Tokenizer interface {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Runtime seams inside A3 (router client, power events, Keychain, clock)
+// Runtime seams inside A3 (router client, port tunnel, power events, Keychain, clock)
 // ---------------------------------------------------------------------------------------------
 
 // ConnState is the router connection state.
@@ -685,6 +686,23 @@ func CallResult[R any](ctx context.Context, c RouterClient, msg Message) (R, err
 		return r, NewError(CodeInvalidMessage, msg.MsgType()+": "+err.Error())
 	}
 	return r, nil
+}
+
+// PortConn is a connection that a program of this laptop made to a forwarded port: a *net.TCPConn, or
+// one that checks its first bytes as they are read (stream.md §12.4).
+type PortConn interface {
+	net.Conn
+	// SetLinger(0) makes Close a reset.
+	SetLinger(sec int) error
+}
+
+// PortTunnel carries such connections to the laptop's machines (stream.md §12.2).
+type PortTunnel interface {
+	// Connect joins conn to port on machineID and returns when the connection is over, with conn
+	// closed: by a FIN after the machine's program closed its side, else by a reset. It waits
+	// TunnelDialTimeoutMs for a tunnel (else unavailable) and for a free stream as long as it takes;
+	// forbidden and not_found are the machine's 403 and 502. The end of ctx resets the connection.
+	Connect(ctx context.Context, machineID string, port int, conn PortConn) error
 }
 
 // PowerEventKind is a system power transition.

@@ -368,6 +368,30 @@ lock and emptied after each install that succeeded) and never a secret. Each ins
   bodies, prompt text, tokens or file paths at `info` (paths only at `debug`). `/data/logs` is root-owned 0700, and
   `machine-setup.log` never syncs.
 
+### 1.9 Listening ports
+
+The runner reports what listens on the machine and answers forwarded connections to it (stream.md §7.6, §12.3). It
+announces capability `ports`. For this it listens on nothing itself, and the container publishes no port (§6).
+
+- **What it reads** (D-526): every `portScanIntervalMs`, `/proc/net/tcp` and `/proc/net/tcp6`, the sockets in state
+  `0A` (listening) with their address, uid and inode. A port is listed when the socket that takes a connection to
+  `127.0.0.1` or `::1` on it (one on that address, on `0.0.0.0` or on `::`) belongs to the user agents run as (`luna`,
+  §1.2; under the local provider the runner's own user, and there Lunafold's own program is left out). So a program of
+  root is neither listed nor reached, and neither is one that listens on another address only.
+- **Steady**: a port is listed once two reads in a row show it, and stays until none showed it for `portGoneAfterMs`.
+- **Labels**: the program's name and folder. Root in the container may not read them (it has no `CAP_SYS_PTRACE`, and
+  does not get it), so when a new socket appears the runner starts `lunafold runner port-labels` as the agents' user, for
+  at most `portLabelTimeoutMs`. The helper finds the process that holds the socket in `/proc/<pid>/fd` and prints the
+  name of its program file and its folder; it is asked at most `portLabelTries` times about one socket. Any program of
+  that user can tamper with it, so its output is checked against stream.md §7.8 and decides nothing: a folder counts only
+  inside a space of this machine, the one with the longest root.
+- **Reporting**: `ports` in `device.status`, at most `portsListMax`: those with a folder first, then the lowest numbers;
+  a cut never takes one that is forwarded. The status goes out ahead of the regular one when the last one does not show a
+  change of a forwarded port, or of a program in a space on a port below `portSystemFirst`: at most `portReportsMax` times
+  per `portReportWindowMs`, which bounds what a server that crashes in a loop costs. Every other change waits for the
+  regular one: tests and tools open ports without end and would use up what an app needs.
+- Without `/proc` (the local provider on a Mac, tests only) the runner reads the same from `lsof`.
+
 ## 2. MachineProvider (TypeScript, `providers/`)
 
 Used by the router (status, start, stop, resize, sizes) and by setup (every Fly call, §3.3). Every method is async and

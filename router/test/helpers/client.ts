@@ -3,6 +3,7 @@
 import { env, exports } from "cloudflare:workers";
 import { expect } from "vitest";
 import { contentIdOf, crc32, crc32Hex, sha256Hex } from "../../../contracts/ts/src/files-service.ts";
+import { TUNNEL_SUBPROTOCOL } from "../../../contracts/ts/src/index.ts";
 import { SoftAuthenticator } from "./authenticator.ts";
 
 export const ORIGIN = env.LUNAFOLD_ORIGIN;
@@ -148,6 +149,7 @@ export class Peer {
     readonly ws: WebSocket,
     readonly who: Who = {},
   ) {
+    ws.binaryType = "arraybuffer";
     ws.addEventListener("message", (e) => {
       this.messages.push(typeof e.data === "string" ? JSON.parse(e.data) : e.data);
     });
@@ -214,11 +216,29 @@ export async function upgrade(path: string, who: Who, protocol = "lunafold.v1"):
   return exports.default.fetch(new Request(ORIGIN + path, { headers: h }));
 }
 
-export async function connect(path: "/v1/ws/device" | "/v1/ws/view", who: Who): Promise<Peer> {
-  const res = await upgrade(path, who);
+export async function connect(path: "/v1/ws/device" | "/v1/ws/view" | `/v1/ws/tunnel?peer=${string}`, who: Who, protocol?: string): Promise<Peer> {
+  const res = await upgrade(path, who, protocol);
   if (res.status !== 101 || res.webSocket === null) throw new Error(`upgrade failed: ${res.status} ${await res.text()}`);
   res.webSocket.accept();
   return new Peer(res.webSocket, who);
+}
+
+/** One side of a tunnel (stream.md §12.2), before `tunnel.ready`. Its binary messages are ArrayBuffers. */
+export const tunnel = (token: string, peer: string): Promise<Peer> => connect(`/v1/ws/tunnel?peer=${peer}`, { token }, TUNNEL_SUBPROTOCOL);
+
+/** A machine's `device.status` with these listening ports (stream.md §7.6, §7.8). */
+export function portReport(ports: unknown): Record<string, unknown> & { type: string } {
+  return { type: "device.status", status: { sync: { state: "idle", namespaces: [], guards: [] }, agents: [], diskFreeBytes: null, uptimeS: 1, warnings: [], ports } };
+}
+
+export const node = (port: number) => ({ port, program: "node", spaceId: null, cwd: null });
+
+/** Takes every message of a type the router has sent so far: the answered probe proves that none is still on its way. */
+export async function received(peer: Peer, type: string): Promise<Json[]> {
+  await peer.request({ type: "test.probe" });
+  const all = peer.messages.splice(0);
+  peer.messages.push(...all.filter((m) => m.type !== type));
+  return all.filter((m) => m.type === type);
 }
 
 /** A device socket after hello/welcome. */

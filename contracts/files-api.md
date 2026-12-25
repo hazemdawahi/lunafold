@@ -97,6 +97,7 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `GET /v1/machine`, `GET /v1/machine/sizes`, `POST /v1/machine/start`, `/stop`, `/resize` | GET owner, device; POST owner (start of an own machine: web step-up) | 13 |
 | `POST /v1/machines/{id}/stop`, `/start` | owner, or a laptop that has adopted the server (start: web step-up) | 13, power.md §14 |
 | `POST /v1/machines/{id}/restart`, `/start-key` | owner (start-key: web step-up) | 13, power.md §14 |
+| `GET /v1/ports`, `POST /v1/forwards`, `DELETE /v1/forwards/{id}` | GET owner, device; POST laptop, web; DELETE owner, the forward's laptop | 13.1 |
 | `POST /v1/bootstrap` | bootstrap | 15 |
 | `POST /v1/setup-codes` | web (step-up); admin only while no passkey exists | 15 |
 | `POST /v1/admin/rotate-token` | admin (the new token keeps the old expiry) | 15 |
@@ -110,7 +111,7 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `GET /v1/web-sessions`, `DELETE /v1/web-sessions/{id}` | GET owner; DELETE web (step-up unless the current session) | 15 |
 | `GET /v1/app-passwords`, `POST /v1/app-passwords`, `DELETE /v1/app-passwords/{id}` | owner (web POST: step-up) | 15 |
 | `GET /v1/push`, `PATCH /v1/push`, `POST /v1/push/addresses`, `DELETE /v1/push/addresses/{pushId}`, `POST /v1/push/test` | web (no step-up) | push.md §7 |
-| `GET /v1/ws/device`, `GET /v1/ws/view` | device / web | stream.md §1 |
+| `GET /v1/ws/device`, `GET /v1/ws/view`, `GET /v1/ws/tunnel` | device / web / device | stream.md §1, §12.2 |
 
 ## 3. Errors
 
@@ -175,7 +176,7 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 | `folder_moved` | 409 | no | the session's folder was renamed or moved, so its agent would start in an empty folder (state.md §17.4) | `{projectId, from, to}`: the session's project, and the former and present root of the folder that moved, which is the project's or that of a folder in it |
 | `queue_full` | 409 | no | `promptQueueMax` reached | `{limit}` |
 | `start_key_unavailable` | 409 | no | the router cannot seal a start key: `LUNAFOLD_START_KEY_SECRET` is not set (power.md §8.2) | none |
-| `laptop_not_present` | 409 | yes | a pick of a laptop (`bring-back`, `run-on`, a new session's `deviceId`) needs it present | — |
+| `laptop_not_present` | 409 | yes | a pick of a laptop (`bring-back`, `run-on`, a new session's `deviceId`), or a forward from the web page, needs it present | — |
 | `machine_unavailable` | 409 | yes | a pick of the machine (`run-on`, a new session's `deviceId`) that it cannot take now; nothing changed | `{deviceId, reason: PausedReason}` |
 | `state_unavailable` | 409 | yes | the conversation is not stored: it is only on an offline device, or on another one than the picked one (modes.md §4). Or a part of the session is only on an offline device (`behind`, stream.md §7.5) | `{deviceId}` (that device) |
 | `machine_not_configured` | 409 | no | no provider set up | — |
@@ -1030,6 +1031,36 @@ Setup, which cannot wait for turns during an update, sends `stop` without `force
 Fly machine through the provider; the runner's SIGTERM handling turns running turns into continuations (machine.md
 §1.5).
 
+### 13.1 Ports and forwards
+
+What a machine's programs listen on, and the ports the owner opened on a laptop (stream.md §7.8, §12).
+
+| Route | Request | Response |
+|---|---|---|
+| `GET /v1/ports` | none | `PortsStatus` |
+| `POST /v1/forwards` | `{ "port": 1–65535, "machineId"?, "deviceId"? }` | `201 Forward`, or `200` with the one that exists for the same laptop, machine and port; `403 forbidden` (a laptop that names another `deviceId`), `404 not_found` (unknown or revoked device), `403 step_up_required` (the web page), `409 machine_not_configured`, `409 laptop_not_present`, `413 too_large` (`forwardsMax`), `422 invalid_request {field: "port"}`, `501 not_supported {capability: "ports"\|"forwards"}` (the machine or the laptop runs a version without it, or the laptop is a Windows PC) |
+| `DELETE /v1/forwards/{id}` | none | `204`; `404 not_found`; `403 forbidden` for another laptop's |
+
+- **Which devices**: `machineId` absent is the deployment's machine. A laptop opens forwards for itself only. From the
+  web page `deviceId` names the laptop that listens; absent, it is the primary laptop when that is present, else the
+  present one seen last, of those with capability `forwards`. The page then opens `http://localhost:<localPort>` in the
+  browser of that laptop once the forward is `open`.
+- A forward to a port that nothing listens on yet is stored too: it is `waiting`, and opens when a program listens. While
+  forwarding is paused (stream.md §12.5) the routes work as ever; `pausedUntil` says when the port answers.
+- **Right** (D-529): a laptop needs nothing more for its own forwards, the web page a step-up (auth.md §4.4). An agent on
+  the machine decides what listens there, and programs of a computer call fixed ports of `localhost` by themselves and
+  trust what answers: a page that somebody else took over must not put a program of the machine in their way. Closing one
+  needs none.
+- Older versions: a router without these routes answers `404 not_found`; the CLI then says that the hub needs an update.
+
+`lunafold ports [--json]` prints each machine with its listening ports, their program and folder, and beside each one the
+address on this laptop or the command that opens it. Ports of programs outside the linked folder, of databases, and from
+`portSystemFirst` on, which the system gives out, come in one line at the end, unless they are open on this laptop.
+`lunafold ports open <port>` prints the address, and says so when it is another port than the machine's, when nothing
+listens there yet, and until when forwarding is paused. A port that waits and is taken on this laptop now gets no address
+yet, only the words that `lunafold ports` shows it then. `lunafold ports close <port>` ends it. They go through the daemon
+(config.md §3), whose list and listeners they are.
+
 ## 14. Settings, mode, status, health
 
 - `GET /v1/settings` → `Settings` (config.md §6). `PATCH /v1/settings` (partial) → `Settings`; invalid values →
@@ -1056,8 +1087,8 @@ Fly machine through the provider; the runner's SIGTERM handling turns running tu
 [ { "namespace", "headSeq", "trackedFiles", "totalBytes" } ] }, "guards": [GuardConfirmation] (pending),
 "sessions": { "total", "running", "awaitingPermission", "paused", "error" }, "warnings": [Warning], "ownerYes"?: { "at":
 int, "modes": { <agent kind>: [mode id] }, "refusedBy"?: [deviceId] }, "passkeys"?: { "newest": { "name", "createdAt" } |
-null }, "connects"?: [string], "adds"?: [ServerAdd], "joins"?: [JoinRequest] }`.
-Pushed to viewers as `status.changed`.
+null }, "connects"?: [string], "adds"?: [ServerAdd], "joins"?: [JoinRequest], "ports"?: PortsStatus (§13.1; absent from
+an older router) }`. Pushed to viewers as `status.changed`.
 `ownerYes` is there while the owner's yes stands (auth.md §4.5); `refusedBy` names the devices that answered
 `mode_not_allowed` to one of its modes since it was given and took none after: there the two modes are not on.
 
@@ -1217,6 +1248,8 @@ Error bodies are `common.json` `ErrorResponse`; `{}` bodies are `common.json` `E
 | `POST /v1/machine/stop`, `/resize` | `MachineStopRequest`, `MachineResizeRequest` | `MachineStatus` |
 | `POST /v1/machines/{id}/stop`, `/restart` | `power.json` `PowerStopRequest` | `MachineStatus` |
 | `POST /v1/machines/{id}/start`, `/start-key` | `{}` | `MachineStatus` |
+| `GET /v1/ports` | none | `PortsStatus` |
+| `POST /v1/forwards` | `CreateForwardRequest` | `Forward` |
 | `POST /v1/bootstrap` | `BootstrapRequest` | `BootstrapResponse` |
 | `POST /v1/setup-codes` | `{}` | `SetupCodeResponse` |
 | `POST /v1/admin/rotate-token` | `{}` | `AdminTokenResponse` |

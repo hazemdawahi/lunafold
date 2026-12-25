@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Forward } from "../src/contract.ts";
 import type { ProjectView } from "../src/state/projects.ts";
 import {
   addressOf,
@@ -12,7 +13,6 @@ import {
   portsOfMachine,
   what,
   type App,
-  type Forward,
   type Here,
   type ListeningPort,
   type MachinePorts,

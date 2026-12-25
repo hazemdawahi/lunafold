@@ -13,10 +13,12 @@ cursors, fork, rewind, quota). Timers and limits are names from config.md §9. E
 |---|---|---|---|
 | `GET /v1/ws/device` (Upgrade: websocket) | laptop daemon, cloud runner | `Authorization: Bearer lfd_…` device token (auth.md §4) | `Sec-WebSocket-Protocol: lunafold.v1` |
 | `GET /v1/ws/view` (Upgrade: websocket) | web page | `__Host-lf_session` cookie (auth.md §5) **and** `Origin` equal to `LUNAFOLD_ORIGIN` | `lunafold.v1` |
+| `GET /v1/ws/tunnel?peer=<deviceId>` (Upgrade: websocket) | laptop daemon, cloud runner, for forwarded ports (§12) | device token, as `/v1/ws/device` | `lunafold.tunnel.v1` |
 
-- The Worker routes both paths to `env.CONTROL.getByName("control").fetch(request)` before any framework or
+- The Worker routes these paths to `env.CONTROL.getByName("control").fetch(request)` before any framework or
   header-changing middleware; the DO accepts with `ctx.acceptWebSocket(server, tags)` (hibernation API). Tags:
-  `kind:laptop` \| `kind:machine` \| `kind:view`, and `device:<deviceId>` or `wss:<webSessionId>`.
+  `kind:laptop` \| `kind:machine` \| `kind:view`, and `device:<deviceId>` or `wss:<webSessionId>`. A tunnel's socket is
+  not its device's connection: it has the tags of §12.2 and none of these.
 - Upgrade failures are plain HTTP responses with the error body of files-api.md §3: `400 unsupported_version` (missing or
   unknown subprotocol), `401 unauthorized`, `403 origin_mismatch`, `426 upgrade_required` (not a WebSocket request),
   `429 rate_limited`.
@@ -28,8 +30,8 @@ cursors, fork, rewind, quota). Timers and limits are names from config.md §9. E
 
 ## 2. Envelope
 
-Every frame is one UTF-8 JSON text frame (binary frames → close `4000`). Fields of the envelope sit at the top level
-next to the type-specific fields.
+Every frame is one UTF-8 JSON text frame (binary frames → close `4000`; the tunnel's messages are §12.2). Fields of the
+envelope sit at the top level next to the type-specific fields.
 
 | Field | Type | Req | Format / values | Meaning |
 |---|---|---|---|---|
@@ -118,7 +120,7 @@ with `4000`.
 | Code | Name | Sent when | Client action |
 |---|---|---|---|
 | 1000 | normal | clean close | reconnect only if still needed |
-| 1001 | going_away | deploy, DO reset, runtime update | reconnect after `random(0, reconnectBaseMs)` |
+| 1001 | going_away | deploy, DO reset, runtime update; on a tunnel also reason `peer_gone` (§12.2) | reconnect after `random(0, reconnectBaseMs)` |
 | 1009 | too_big | platform: frame > 32 MiB | fix sender; reconnect with backoff |
 | 1011 | internal | unexpected router error | backoff |
 | 4000 | invalid_message | protocol violation (binary frame, messages before `welcome`) | backoff; report a bug |
@@ -144,13 +146,13 @@ D→R = device to router, R→D = router to device. "Id" = the message carries `
 
 | Type | Dir | Id | Fields (beyond the envelope) | Reply / semantics |
 |---|---|---|---|---|
-| `hello` | D→R | yes | `instanceId`: ULID per process start; `bootId`: string, optional (16–64 chars `[A-Za-z0-9_-]`, §4.1): the running system this process is on; `role`: `laptop`\|`machine`; `appVersion`: semver; `os`: `darwin`\|`linux`\|`windows` (D-420); `arch`: `arm64`\|`amd64`; `agents`: [AgentAuthStatus] (agents.md §3.6); `paths`: PathProfile; `pathMode`: `mirror`\|`rewrite` from machines, null from laptops; `capabilities`: [string] from {`acp`, `tui_hooks`, `wrapper`, `prompt_injection`, `sleep_events` (only from a laptop whose system announces sleep: IOKit on a Mac, logind on Linux; never in WSL 2, D-186), `agent_mode` (the device applies `session.set_mode`, D-143), `owner_yes` (the device checks the owner's yes itself, auth.md §4.5; the router gives a mode of `OWNER_YES_MODES` to no other, modes.md §6.1), `power` (it knows the messages of a stop and a start, power.md §10; a server without it stays always on), `agents` (the device runs the agents of `settings.agents` and says how each stands, agents.md §3.12; the router gives a session of an agent other than Claude to no other), `setup_sync` (a computer merges the setup of the others, and any device reads the lists of each computer, state.md §13.7)}; `held`: [{`sessionId`, `epoch`}]; `heads`: {namespace: seq}; `setup`: `running`\|`done`, from machines, optional (absent = `done`): `running` until the runner's start-up set-up has ended (machine.md §1.5); `sealKey`: string, from machines, optional: the public half of the machine's seal key (values.md §3.1) | `welcome`; `device.copied` when another computer uses this identity; `error unavailable {retryAfterMs}` while the router finds that out (modes.md §2) |
+| `hello` | D→R | yes | `instanceId`: ULID per process start; `bootId`: string, optional (16–64 chars `[A-Za-z0-9_-]`, §4.1): the running system this process is on; `role`: `laptop`\|`machine`; `appVersion`: semver; `os`: `darwin`\|`linux`\|`windows` (D-420); `arch`: `arm64`\|`amd64`; `agents`: [AgentAuthStatus] (agents.md §3.6); `paths`: PathProfile; `pathMode`: `mirror`\|`rewrite` from machines, null from laptops; `capabilities`: [string] from {`acp`, `tui_hooks`, `wrapper`, `prompt_injection`, `sleep_events` (only from a laptop whose system announces sleep: IOKit on a Mac, logind on Linux; never in WSL 2, D-186), `agent_mode` (the device applies `session.set_mode`, D-143), `owner_yes` (the device checks the owner's yes itself, auth.md §4.5; the router gives a mode of `OWNER_YES_MODES` to no other, modes.md §6.1), `power` (it knows the messages of a stop and a start, power.md §10; a server without it stays always on), `agents` (the device runs the agents of `settings.agents` and says how each stands, agents.md §3.12; the router gives a session of an agent other than Claude to no other), `setup_sync` (a computer merges the setup of the others, and any device reads the lists of each computer, state.md §13.7), `ports` (a machine that reports its listening ports and answers forwarded connections, §12), `forwards` (a laptop that listens for forwards, §12; never on Windows, D-529)}; `held`: [{`sessionId`, `epoch`}]; `heads`: {namespace: seq}; `setup`: `running`\|`done`, from machines, optional (absent = `done`): `running` until the runner's start-up set-up has ended (machine.md §1.5); `sealKey`: string, from machines, optional: the public half of the machine's seal key (values.md §3.1) | `welcome`; `device.copied` when another computer uses this identity; `error unavailable {retryAfterMs}` while the router finds that out (modes.md §2) |
 | `device.copied` | R→D | — | `replyTo`; `deviceName`: the name of the device whose identity this is; `enrollmentCode`: `lfe_…`\|null; `expiresAt`: int\|null (null with no code) | In place of `welcome`, then close `4403` (D-403). This device is a copy of `deviceName`, which is connected and keeps the identity. It ends all it runs (modes.md §5.5). A machine exchanges the code with `POST /v1/enroll` for an identity of its own (machine.md §1.4); a laptop gets no code, stops and reports `duplicate_instance`. |
 | `welcome` | R→D | — | `replyTo`; `deviceId`; `deviceName`; `kind`; `deploymentId`; `serverTime`: int; `protocol`: 1; `routerVersion`: string; `settings`: Settings (config.md §6); `caps`: Caps (config.md §8); `spaces`: [Space] (files-api.md §6); `leases`: [Lease] held by this device; `heads`: {namespace: seq}; `laptopPaths`: PathProfile\|null (sent to machines: the primary laptop's profile for `mirror`); `owner`?: OwnerProof (auth.md §4.5; absent from an older router) | Device drops every lease not in `leases`. It checks `owner` before it handles anything the router sends next, and keeps what it holds when there is none. Each `heads` entry is handled like a `sync.head` for that namespace (a syncer that starts after the welcome takes it from the latest welcome): the device pulls a namespace whose head is beyond its applied seq, since commits made while it was away sent it no `sync.head` (state.md §6). |
 | `presence.sleeping` | D→R | yes | `reason`: `system_sleep`\|`shutdown`\|`user`; `flushBudgetMs`: int | ack. Every reason is valid from a laptop; `shutdown` (the laptop shuts down or the daemon gets SIGTERM) is handled like `system_sleep`. Router marks the laptop not awake; its sessions with work wait for it as `paused(laptop_away)` (handoff.md §3). `flushBudgetMs` also bounds a laptop's leases: they end at the sleep deadline of modes.md §5.5 (D-185). The laptop writes it before any frame of its releases, outside the in-flight limit (§8.8). |
 | `presence.awake` | D→R | yes | — | ack. From a laptop: awake again. From a machine: its start-up set-up has ended; the router marks the machine ready (modes.md §8). A machine sends it again until it is acked. |
 | `presence.owner` | D→R | yes | `active`: bool | ack. From laptops only: whether somebody used the computer within `notifyTouchedMs` (push.md §4). Sent while a session is open in a terminal there, when it changes, and after a `welcome` when `true`. It moves no session: only push notifications read it. |
-| `device.status` | D→R | no | `status`: DeviceRuntimeStatus (§7.6) | Stored; what is right in it is shown in `status.changed` (files-api.md §12). At most one per `deviceStatusMinIntervalMs`. For a machine without a lease one per `deviceStatusIdleIntervalMs` will do (§7.6). |
+| `device.status` | D→R | no | `status`: DeviceRuntimeStatus (§7.6) | Stored; what is right in it is shown in `status.changed` (files-api.md §12). At most one per `deviceStatusMinIntervalMs`, but one that lists other `ports` than the last is taken however soon it comes. For a machine without a lease one per `deviceStatusIdleIntervalMs` will do (§7.6). |
 | `settings.changed` | R→D | no | `settings`: Settings; `caps`: Caps; `owner`?: OwnerProof, as in `welcome` | A setting changed; the files went to another storage, or began to (state.md §2.4); a passkey was added or deleted; the owner's yes was given or ended (auth.md §4.5). The device checks `owner` before it handles the next message, so a `session.set_mode` that follows a new yes finds it. |
 | `sync.head` | R→D | no | `namespace`; `seq`: int | A commit landed; pull `changes?since=` (state.md §6); a machine without work may wait (§7.6). Also sent to viewers subscribed to `files:<namespace>` as `files.changed`. |
 | `lease.request` | D→R | yes | `sessionId`; `kind`: `tui`\|`acp`; `reason`: `tui_prompt`\|`tui_started`\|`local_new`\|`local_resume` | ack `result: {lease: Lease}`, or `error` `lease_held` (details `{holderDeviceId, holderKind}`; also when no device holds the session and its place is the other kind of device, naming that one, modes.md §1, and while another process may still run the session, §5.6 there; while another agent has the conversation, or is about to, also `agent` and `sessionId`: that agent and the session that goes on, handoff.md §13), `session_not_found`; from an older router also `mode_forbids` (details `{mode}`). modes.md §6. |
@@ -179,6 +181,8 @@ D→R = device to router, R→D = router to device. "Id" = the message carries `
 | `values.changed` | R→D | no | none | Something about environment values changed for this device: it asks again (values.md §4.3). |
 | `agent.sign_in` | R→D | yes | `agent`, `methodId`, `forDevice`?: {`deviceId`, `name`} | The owner tapped Sign in for this agent (files-api.md §12.1). The device starts that way of signing in: the maker's page opens here, or a terminal window with the command that signs in. With `forDevice` the window signs in on that server. A device that opened nothing answers with `error`, at once. How a sign-in that opened stands is in the `agents` of the device that it is for (`signingIn`, `problem`), never in an answer. |
 | `agent.sign_in_cancel` | R→D | yes | `agent`, `forDevice`?: as above | The owner gave up: the device ends the sign-in that it started. Nothing to end is no error. |
+| `forwards.changed` | R→D | no | `forwards`: [Forward] (§7.8), every forward that names this device; `pausedUntil`: int\|null (§12.5) | Sent after every `welcome` and whenever the list changes, only to a laptop with capability `forwards` or a machine with `ports`. It replaces the device's list: a forward that is not in it is gone, and its connections end. |
+| `forward.listening` | D→R | yes | `forwardId`; `localPort`: int | ack. From the forward's laptop: it listens on `localPort` for this forward, sent for each forward that is `opening`, when the port changes, and when a list names another `localPort` than it listens on (§12.4), one at a time for a forward. Counts until this connection ends. `error not_found`: the forward is gone. |
 | `machine.plans` | R→D | no | `servers`: [PowerServer] (at most 100); `removed`?: [deviceId] | To a laptop: all servers with a plan, and the machines among its `powers` that the owner removed. After its `hello` and on a change; the last one counts (power.md §10.1, §13). |
 | `machine.power` | R→D | yes | `order`: PowerOrder | A laptop reads, starts or stops one server. Acked when the order is noted, before it runs (power.md §10.2). |
 | `machine.power_result` | D→R | yes | `result`: PowerOrderResult | ack. Its end. One from another laptop than the one that was asked changes nothing. |
@@ -404,6 +408,10 @@ as not known. So a `device.status` without `gpu` takes the last one away. `resta
 characters; `card`, `reason` and `driver` have the patterns of the schema. `at` is since when it is so. A reader takes a
 state that it does not know as `unavailable`.
 
+`"ports"?: [ListeningPort]` comes from a machine with capability `ports`: what listens there now, at most `portsListMax`
+(§7.8, machine.md §1.9). It is absent while the runner has not read it yet, and as with `gpu` such a report takes the
+last list away. The router lists a port with a wrong label without that label.
+
 A text has 1 to `hardwareTextMaxChars` characters (Unicode code points), none of them a control or format character or a
 line break (categories Cc, Cf, Cs, Zl, Zp): the device puts a blank for each, joins blanks and cuts the rest. A number
 over its limit is left out, since some network disks report more than there is.
@@ -441,6 +449,28 @@ here, the commands of its sessions that run on the device or ended there lately,
 root has no uid (`…\Temp\claude`) and `uid` is 0 (D-420). The router keeps the one of a laptop's newest `hello`. From
 the primary laptop's `home` and `spaces` it tells a new computer where the folder goes, below its home folder (auth.md
 §4.7).
+
+### 7.8 Ports and forwards
+
+`ListeningPort` = `{ "port": 1–65535, "program": string|null, "spaceId": string|null, "cwd": string|null }`: a port of a
+machine that a program of the agents' user listens on and a forward can reach. `program` is the name of the program's
+file (`node`, `python3.13`), 1 to 32 characters of `[A-Za-z0-9._+-]` (a longer name is cut), null when unknown.
+`spaceId` and `cwd` are the space and the folder in it that the program runs in, as in SessionSummary; both null outside
+every space. So a page finds the ports of a session by its folder. All three are labels: nothing is decided by them.
+
+| `Forward` field | Type | Notes |
+|---|---|---|
+| `forwardId` | string | `fwd_<ulid>` |
+| `machineId`, `port` | string, 1–65535 | the machine and its port |
+| `deviceId` | string | the laptop that listens; one forward per (laptop, machine, port) |
+| `localPort` | 1–65535\|null | the port on that laptop, `http://localhost:<localPort>`; null until it listened once |
+| `state` | `waiting`\|`opening`\|`open` | §12.1; a reader treats an unknown value as `waiting` |
+| `createdAt` | int | |
+
+`PortsStatus` = `{ "machines": [ { "deviceId", "name": string, "online": bool, "ports": [ListeningPort]|null } ],
+"forwards": [Forward], "pausedUntil": int|null }`: every machine of the deployment, with `ports: null` while it is not
+online (modes.md §2) or does not say (a runner without capability `ports`, or one that has not read them yet), every
+forward, and the time until which forwarding is paused (§12.5).
 
 ## 8. Session events
 
@@ -708,3 +738,142 @@ Codes in `error` frames, in addition to files-api.md §3:
 | `too_large` | no | frame over `wsMessageMaxBytes` or `data` over `eventPayloadMaxBytes` |
 | `rate_limited` | yes | with `retryAfterMs` |
 | `unknown_request` | no | `replyTo`/`requestId`/`promptId` unknown |
+
+## 12. Forwarded ports
+
+A **forward** lets the programs of one laptop reach one TCP port of one machine at `localhost`: a dev server with its
+hot reload, an API, a database. The owner opens it (`POST /v1/forwards`, files-api.md §13.1). Nothing is forwarded by
+itself, no device opens a port to a network for it, and the bytes pass the router as every file does (architecture.md
+§2, D-520, D-521).
+
+### 12.1 States
+
+The router works out each forward's `state` whenever a device connects, leaves, sleeps, wakes, reports or listens, and
+sends the devices concerned their list (`forwards.changed`, §5).
+
+| State | Means | What the devices do |
+|---|---|---|
+| `waiting` | the laptop is not present or the machine is not online (modes.md §2; one that stops, is off or starts only while it is connected, D-765), or the machine's last report does not list the port | the laptop listens on nothing for it and ends its connections |
+| `opening` | both are there and the program listens; the laptop has not said yet that it does | both keep a tunnel to each other; the laptop listens and sends `forward.listening` |
+| `open` | the laptop listens on `localPort` | the same |
+
+So the laptop's port follows the program (D-523): when a dev server stops, `localhost` refuses connections as if the
+server had run there, a page that polls for it costs the router nothing, and when it listens again the port is back with
+no command. A device that loses its connection for less than `wsCloseGraceMs` closes no port: what connects meanwhile
+waits for the tunnel (§12.4). When it was the router that restarted, which ends every connection and tells nobody, that
+time begins when the router notices. A forward stays until it is deleted: by the owner or its laptop, after
+`forwardIdleCloseHours` without a connection (§12.4), or with the revocation of either device (auth.md §11).
+
+### 12.2 The tunnel
+
+Two devices that share a forward which is not `waiting` keep **one tunnel**: each opens `GET /v1/ws/tunnel?peer=<the
+other device>` and the DO joins the two sockets. All forwards between the two use it.
+
+- **Refused** before the upgrade, in this order: `426 upgrade_required`; `400 unsupported_version` (subprotocol); `401
+  unauthorized`; `403 forbidden` (no device token, or no forward between the caller and `peer`); `409 invalid_state`
+  (the caller's `/v1/ws/device` connection is not welcomed); `503 platform_quota_exceeded` (paused, §12.5).
+- **Ready**: a side sends nothing until it gets the text message `{"v":1,"type":"tunnel.ready"}`. The router sends it to
+  both once both are there, however long that takes. From then on every message is binary, and the router passes it on
+  unchanged.
+- **What the messages carry** (D-522): one HTTP/2 connection (RFC 9113) with prior knowledge and no TLS of its own, a
+  byte stream cut into messages at any place. The laptop is the client and the machine the server, so only a laptop
+  opens streams. Each TCP connection is one `CONNECT` request (RFC 9113 §8.5) with `:authority` `localhost:<port>`.
+  `200`: connected; `DATA` carries the bytes, `END_STREAM` a FIN, `RST_STREAM` a reset. After a FIN of the laptop's
+  program the other direction goes on, and the laptop looks every `tunnelGoneCheckMs` whether that program is still
+  there: a browser closes a tab's connection with a FIN too, and some servers hold such a one for ever. When it is gone the
+  laptop resets the stream. A FIN of the machine's program ends the connection at once, on the laptop too. `403`: the
+  laptop has no forward to that port. `502`: no program of the agents' user answers there. The machine takes
+  `tunnelStreamsMax` streams at a time, and more wait. Each end holds at most `tunnelStreamBufferBytes` of a stream that
+  its program has not read, and `tunnelBufferBytes` of all of them: a program that stops reading holds up its own
+  connection only.
+- **Few messages**: each one is an incoming message of the DO, so an end gathers what it writes. A message goes out
+  `tunnelGatherMs` after its first byte and not sooner than `tunnelMessageGapMs` after the last one, or as soon as it
+  holds `tunnelMessageMaxBytes`. An end sends at most `tunnelMessagesPerSecondMax`, full messages included.
+- **Close codes** beside §4.3's: `1000` (the last forward between the two was deleted), `1001 peer_gone` (the other side
+  left), `1001 going_away` (this device's own connection ended, or the `hello` of a newer one replaced it), `1009` (over
+  `tunnelMessageMaxBytes`), `4000` (a text message, or a binary one before `tunnel.ready`), `4401` (revoked), `4409` (a
+  newer socket of the same side), `4429` (over `tunnelMessagesPerSecondMax`; more than `tunnelBufferBytes` wait in the
+  router for a side that does not read; or paused).
+- **Life**: when one side ends, the router closes the other, and all streams end. A device's tunnels end with its
+  `/v1/ws/device` connection, on both ends of it, so none outlives a rotated token, a sleep or a replaced process. While
+  a forward needs the tunnel a device connects again, at once after a changed list, else with the backoff of §4.3. A
+  refusal stops that: `403`, `409` and every other `4xx` but `429` until the next `forwards.changed`, `429` for its
+  `retryAfterMs`, `503` until its `resetAt`, and then the backoff goes on where it was, so that a device with a wrong
+  clock never asks in a loop.
+- Each end sends a WebSocket ping every `tunnelPingIntervalMs`, and closes a tunnel on which it got nothing, no message
+  and no pong, for `offlineAfterMs`. The runtime answers pings without waking the DO.
+- Tags: `kind:tunnel`, `tdev:<deviceId>`, `tun:<laptop's id>.<machine's id>`.
+
+### 12.3 The machine's end
+
+A `CONNECT` is answered with `200` only when all of this holds:
+
+1. The machine's list has a forward of the tunnel's `peer` to that port, and the host is `localhost`.
+2. A fresh read of the listening sockets (machine.md §1.9) shows that a connection to `127.0.0.1:<port>` or
+   `[::1]:<port>` reaches a program of the agents' user, and the runner's connect to that literal address succeeds
+   within `tunnelDialTimeoutMs`. It never looks a name up and never connects to another address.
+
+When a forward leaves the list, its streams end at once. Logs, on both ends and in the router, carry ids, ports, byte
+counts and times, never the bytes, a path or a header.
+
+### 12.4 The laptop's end
+
+- **Where it listens**: `127.0.0.1` and, where the system has it, `::1`. Never another address, and no option for one.
+- **Which port** (D-524): the forward's `localPort`, else its `port`, else the next higher one that is free. A port is
+  free when both binds succeed and no other program listens on it on every address. macOS lets the binds succeed beside
+  such a program and then gives them its connections, so there the laptop also tries a bind of the unspecified addresses
+  and gives it back at once. A program that starts later and listens on every address wins on macOS as well: the system
+  lets it start and hides it behind the forward, so the laptop looks every `forwardPortCheckMs`, ends the forward's
+  connections, moves it to the next free port and sends `forward.listening` again. The connections end because a browser
+  keeps idle ones for each address and would send that program's requests through them. Any other later program is told
+  that the port is in use, as beside every local server. The owner who makes room and runs `lunafold ports open` again
+  gets the machine's own number: the forward moves back, and its connections end.
+- **A process of its own** (D-524): with the first forward the daemon starts `lunafold daemon ports`, which has the
+  listeners, their connections and the tunnels, and ends with the daemon. Whoever kills what has a port, to use the port
+  himself, so ends forwarded connections only, never sync or a session. The forwards then take other numbers than before,
+  each until `lunafold ports open` asks for it again. After an end that nobody caused they take the same ones. The two
+  talk over the process's standard input and output, and the device token goes to it that way too, never as an argument
+  or in the environment.
+- **Each request is checked** (D-525). The first bytes of a connection decide, whenever they come. While they can be the
+  start of an HTTP/1 request the laptop holds them, from the end of the first line on, until the head is complete, at most
+  `forwardRequestHeadMaxBytes`; anything else passes at once, and so does all that follows it. Half a line goes on: no
+  server answers one, and some protocols begin with a word and wait for its echo (JDWP). The body of a request passes by
+  its `Content-Length`, and the bytes after it are held and checked like the first ones, because a browser sends the form
+  that a page of another site posts through a connection that the app's own page opened. After a request whose body comes
+  in chunks, or that asks for another protocol than WebSocket, the rest of the connection passes: no browser sends one
+  over HTTP/1.1. The laptop refuses with `403` and one line of text when:
+  - the `Host` is not `localhost`, a name under `.localhost`, `127.0.0.1` or `[::1]`, with any port: a page whose own
+    name was pointed at this computer;
+  - an `Origin` has another host than these, `null` included: a request or a WebSocket of a page on another site;
+  - it has no `Origin` and `Sec-Fetch-Site` is `cross-site`, unless it is a `GET` with `Sec-Fetch-Mode: navigate` and
+    `Sec-Fetch-Dest: document`: a link may open the app, but no page may embed or call it.
+
+  A request without a `Host` passes, since every browser sends one, and so does the TLS of a program that speaks it
+  itself: there the browser compares the certificate with the name.
+- **The machine is asked late**: only once the first bytes passed, or after `forwardFirstBytesWaitMs` without any or with
+  half a line only, for a protocol whose server speaks first. So a refused request costs no message. Once the port's
+  program answered a request as a web server does, a connection there waits for its first bytes without a limit: browsers
+  open some that they never use. What the machine sends is never held.
+- **Without its router** a laptop keeps its last list and its listeners. A connection that finds no tunnel waits
+  `tunnelDialTimeoutMs` for one and is then closed.
+- **Idle**: a laptop deletes a forward of its own that had no connection for `forwardIdleCloseHours`, so that a
+  forgotten one does not hold the port.
+
+### 12.5 The free day
+
+On the Free plan the router counts its requests of the UTC day (files-api.md §3.3), and those that forwarding takes with
+them. Here every message of a socket is one request. Cloudflare bills incoming messages 20 to 1 and does not say whether
+the free day counts them so: the warning `free_plan_quota` takes twenty as one, and forwarding gives way first. Pings and
+heartbeats that the runtime answers are not counted. The messages of a tunnel are counted in its sockets' attachments, so
+that the count survives hibernation. They move to the saved count when the tunnel ends and at the latest every
+`dayCountSaveMs`, because a restart of the router loses the attachments; a pause is saved at once. When the day reaches
+`forwardDaySharePercent` of `doRequestsPerDay`, forwarding is **paused** until 00:00 UTC, and sync and sessions keep the
+rest (D-528):
+
+- the router closes every tunnel with `4429`, refuses new ones, and sends `forwards.changed` and `status.changed` with
+  `pausedUntil`;
+- no device asks for a tunnel before `pausedUntil`. A laptop listens as before, answers an HTTP request itself with
+  `503`, `Retry-After` and one line that says why and until when, and closes other connections;
+- at `pausedUntil` the devices go on by themselves.
+
+The Paid plan has no such limit.

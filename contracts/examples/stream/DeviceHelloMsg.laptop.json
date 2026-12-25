@@ -31,7 +31,7 @@
     "uid": 501
   },
   "pathMode": null,
-  "capabilities": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events", "agent_mode", "owner_yes", "setup_sync"],
+  "capabilities": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events", "agent_mode", "owner_yes", "setup_sync", "forwards"],
   "held": [{ "sessionId": "0b9d6c1e-2f3a-4b5c-8d7e-6f5a4b3c2d1e", "epoch": 2 }],
   "heads": { "spc_01m4ct3ve8hmpcbsmmqz5y9jyz": 43, "agt_claude": 118 }
 }

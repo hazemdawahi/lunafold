@@ -53,6 +53,8 @@ const (
 	TypeDevicePoweroffState        = "device.poweroff_state"
 	TypeAgentSignIn                = "agent.sign_in"
 	TypeAgentSignInCancel          = "agent.sign_in_cancel"
+	TypeForwardsChanged            = "forwards.changed"
+	TypeForwardListening           = "forward.listening"
 	TypeSubscribe                  = "subscribe"
 	TypeUnsubscribe                = "unsubscribe"
 	TypeSessionSubscribe           = "session.subscribe"
@@ -167,6 +169,8 @@ var channelMessages = map[Channel]map[string]func() Message{
 		TypeDevicePoweroffState:        func() Message { return new(DevicePoweroffStateMsg) },
 		TypeAgentSignIn:                func() Message { return new(AgentSignInMsg) },
 		TypeAgentSignInCancel:          func() Message { return new(AgentSignInCancelMsg) },
+		TypeForwardsChanged:            func() Message { return new(ForwardsChangedMsg) },
+		TypeForwardListening:           func() Message { return new(ForwardListeningMsg) },
 	},
 	ViewerChannel: {
 		TypeHello:              func() Message { return new(ViewerHelloMsg) },
@@ -656,6 +660,21 @@ type AgentSignInCancelMsg struct {
 	ForDevice *AgentSignInFor `json:"forDevice,omitempty"`
 }
 
+// ForwardsChangedMsg is every forward that names this device; it replaces the device's list, so a forward that is not in
+// it is gone. Until PausedUntil (Free plan) no device asks for a tunnel (stream.md §12.1, §12.5).
+type ForwardsChangedMsg struct {
+	Header
+	Forwards    []Forward `json:"forwards"`
+	PausedUntil *int64    `json:"pausedUntil"`
+}
+
+// ForwardListeningMsg says that the forward's laptop listens on LocalPort for it (stream.md §12.4).
+type ForwardListeningMsg struct {
+	Envelope
+	ForwardID string `json:"forwardId"`
+	LocalPort int    `json:"localPort"`
+}
+
 // ViewerHelloMsg opens a viewer connection.
 type ViewerHelloMsg struct {
 	Envelope
@@ -821,6 +840,8 @@ func (*DevicePoweroffMsg) MsgType() string             { return TypeDevicePowero
 func (*DevicePoweroffStateMsg) MsgType() string        { return TypeDevicePoweroffState }
 func (*AgentSignInMsg) MsgType() string                { return TypeAgentSignIn }
 func (*AgentSignInCancelMsg) MsgType() string          { return TypeAgentSignInCancel }
+func (*ForwardsChangedMsg) MsgType() string            { return TypeForwardsChanged }
+func (*ForwardListeningMsg) MsgType() string           { return TypeForwardListening }
 func (*ViewerHelloMsg) MsgType() string                { return TypeHello }
 func (*ViewerWelcomeMsg) MsgType() string              { return TypeWelcome }
 func (*SubscribeMsg) MsgType() string                  { return TypeSubscribe }

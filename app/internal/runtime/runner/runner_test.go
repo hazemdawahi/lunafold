@@ -16,6 +16,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/fakews"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/ports"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/wsclient"
 )
 
@@ -50,6 +51,7 @@ func newRig(t *testing.T, edit func(*Env)) *rig {
 		InstallClaude:      func(context.Context, string, string) error { return os.ErrPermission },
 		InstallLocked:      func(_ context.Context, pkg, prefix string) error { return fakeLockedInstall(pkg, prefix) },
 		ManifestDir:        manifests,
+		ReadSockets:        func() ([]ports.Socket, error) { return nil, nil }, // never what runs on the developer's computer
 		InstallRetry:       []time.Duration{10 * time.Millisecond},
 		StopBudget:         2 * time.Second, HealthEvery: 20 * time.Millisecond, IdleCheck: 10 * time.Millisecond,
 		Components: node.Components{
@@ -122,7 +124,7 @@ func TestRunnerServesAndStopsOnSIGTERM(t *testing.T) {
 	}
 	h := g.router.Hellos()[0]
 	if h.Role != contract.DeviceMachine || h.PathMode == nil || *h.PathMode != contract.PathModeRewrite ||
-		!slices.Equal(h.Capabilities, []contract.Capability{contract.CapabilityACP, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityPower, contract.CapabilityAgents, contract.CapabilitySetupSync}) ||
+		!slices.Equal(h.Capabilities, []contract.Capability{contract.CapabilityACP, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityPower, contract.CapabilityAgents, contract.CapabilityPorts, contract.CapabilitySetupSync}) ||
 		h.Paths.Home != g.opts.Env.Home {
 		t.Fatalf("hello %+v", h)
 	}
