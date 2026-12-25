@@ -327,7 +327,7 @@ async function ask(ctx: Ctx, at: Approval, now: Drawn): Promise<JoinOpenResponse
     if (e.state === "disk_too_small") {
       throw new SetupError(
         "disk_too_small",
-        `Your workspace does not fit on this disk: ${DEFAULTS.joinDiskFreePercent} % of it must stay free.`,
+        "Your workspace does not fit on this disk. Lunafold leaves some of it free for your system.",
         // Not with the line in it: the code still works, and an error is what people show around.
         "free some room, or name a folder on another disk: run the same command with `--folder <path>`",
       );

@@ -34,14 +34,14 @@ func TestMain(m *testing.M) {
 	}
 	geteuid = func() int { return 501 }
 	realDisk = disk
-	disk = func(string) (free, whole uint64) { return uint64(diskFree.Load()), 1000 }
+	disk = func(string) (free, whole int64) { return diskFree.Load(), 1000 }
 	os.Exit(m.Run())
 }
 
-// diskFree is what is free of a disk of 1000 blocks.
+// diskFree is what is free of a disk of 1000 bytes.
 var (
 	diskFree atomic.Int64
-	realDisk func(string) (free, whole uint64)
+	realDisk func(string) (free, whole int64)
 )
 
 func init() { diskFree.Store(500) }

@@ -112,7 +112,7 @@ func TestABadDownloadLeavesNothing(t *testing.T) {
 			machinetest.Entry{Name: name + "/l/x", Content: "x"}), "leaves its folder"},
 		"link by a name": {archive(machinetest.Entry{Name: name + "/l", Link: "bin/../../x"}), "leaves its folder"},
 		"no room": {func(w *machinetest.World) {
-			w.Machine.Free = func(string) (int64, int64, error) { return 15.5e9, 100e9, nil }
+			w.Machine.Free = func(string) (int64, int64, error) { return 11e9, 100e9, nil }
 		}, "not enough room"},
 		"no tar": {func(w *machinetest.World) { w.Program("tar", "cat > /dev/null; echo tar: broken; exit 2") }, "tar: broken"},
 	} {

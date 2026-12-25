@@ -143,9 +143,9 @@ func TestTwoFileSystemsOnOneDisk(t *testing.T) {
 		d := newDevice(t, "mac-b", machine, 0)
 		d.s.o.Disk = func(dir string) (int64, int64, error) {
 			if strings.HasPrefix(dir, other) {
-				return reserve(total) + room + c.moreFree, total + c.moreTotal, nil
+				return contract.DiskReserve(total) + room + c.moreFree, total + c.moreTotal, nil
 			}
-			return reserve(total) + room, total, nil
+			return contract.DiskReserve(total) + room, total, nil
 		}
 		must(t, comes(d, "a.bin", room*2/3))
 		moves(d)
@@ -161,7 +161,7 @@ func TestTwoFileSystemsOnOneDisk(t *testing.T) {
 	old.Version, old.DeletedAt = 2, &at
 	must(t, d.s.Place(ctx, old))
 	d.s.o.Disk = func(string) (int64, int64, error) {
-		return reserve(total) + room - int64(len(d.kept()))*8*mib, total, nil
+		return contract.DiskReserve(total) + room - int64(len(d.kept()))*8*mib, total, nil
 	}
 	moves(d)
 	if err := comes(d, "new.pt", room-mib); err != nil || len(d.bin()) != 0 {
@@ -227,7 +227,7 @@ func TestAManifestFillsNoDisk(t *testing.T) {
 		return n, nil
 	}))
 	d := newDevice(t, "lap-b", laptop, 0)
-	free := reserve(2<<40) + 12*mib
+	free := contract.DiskReserve(2<<40) + 12*mib
 	d.s.o.Disk = func(string) (int64, int64, error) { free -= mib; return free, 2 << 40, nil }
 	k, err := d.s.Sink(ctx, contract.DataTransfer{Set: set})
 	must(t, err)

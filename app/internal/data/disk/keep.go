@@ -212,7 +212,7 @@ func (s *Store) affords(f *folder, size int64) (bool, error) {
 		return f.by == byLink, nil
 	}
 	free, total, err := s.disk(f.path)
-	return free-reserve(total) >= size, err
+	return free-contract.DiskReserve(total) >= size, err
 }
 
 // have reports whether the data folder holds the bytes of file. A clone never changes, but a link does when a program writes
@@ -327,7 +327,7 @@ type guarded struct {
 func (g *guarded) Write(p []byte) (int, error) {
 	if g.left -= int64(len(p)); g.left < 0 {
 		free, total, err := g.s.disk(g.s.manifests)
-		if err == nil && free < reserve(total) {
+		if err == nil && free < contract.DiskReserve(total) {
 			err = noRoom()
 		}
 		if err != nil {

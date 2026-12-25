@@ -69,11 +69,14 @@ async function nearest(fs: Fs, path: string): Promise<string> {
   return there;
 }
 
+/** What stays free of a disk (auth.md §4.7): a share, but no more than `diskReserveMaxBytes` of a big one. */
+const reserve = (total: number): number => Math.min((total * DEFAULTS.joinDiskFreePercent) / 100, DEFAULTS.diskReserveMaxBytes);
+
 /** What the disk of the folder can take, less what stays free on it; undefined: it does not say. */
 export async function roomBytes(ctx: Ctx): Promise<number | undefined> {
   const { io, opts } = ctx;
   const disk = await io.fs.space(await nearest(io.fs, opts.folder === undefined ? io.sys.home : absolute(ctx, opts.folder)));
-  return disk === null ? undefined : Math.max(0, Math.floor(disk.free - (disk.total * DEFAULTS.joinDiskFreePercent) / 100));
+  return disk === null ? undefined : Math.max(0, Math.floor(disk.free - reserve(disk.total)));
 }
 
 export interface Taken {

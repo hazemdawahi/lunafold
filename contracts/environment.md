@@ -160,8 +160,8 @@ project's files have arrived.
 - **An install or a `setup.sh` that only waits** is ended: on Linux, when its group writes nothing and uses less than `projectIdleCpuMs`
   of a processor for `projectIdleMs`. The server that it asks took its connection and says nothing, so no other unit of
   the same manager begins in this call.
-- **Room:** a step is refused when what it may need would leave less than `diskReservePercent` of a disk free, and it is
-  ended when the disk falls to that while it runs. The words have the numbers. When room lacks, the managers' caches are
+- **Room:** a step is refused when what it may need would take a disk's reserve (data.md §5.5), and it is ended when the
+  disk falls to that while it runs. The words have the numbers. When room lacks, the managers' caches are
   emptied first, unless an install works with them now; not Go's, whose packages are used from there. What needs no room
   works on a full disk too: a question to a program (`Machine.Ask`), a database that has its data, and the end of the
   services.

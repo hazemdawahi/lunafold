@@ -6822,9 +6822,10 @@ Inputs: the review of the three pieces after they were put together, with a run 
   `endCodesOf`, `recoverDeployment`, adds.ts `passkeyGone`; setup/src/steps/own-machine.ts `serverRemoved`;
   app/internal/runtime/values/computer.go `sendFile`; app/internal/runtime/cli/values_trust.go.
 
-## 98. What a real server taught (2026-12-24)
+## 98. What real machines taught (2026-12-24)
 
-Inputs: a rented server with 2 GB of memory, added over the internet, with a restart and two power cuts in its work.
+Inputs: a rented server with 2 GB of memory, added over the internet, with a restart and two power cuts in its work; a
+laptop of 1 TB with 42 GB free.
 
 - **D-941 What git only writes down asks nobody.** `COMMIT_EDITMSG`, `MERGE_MSG`, `SQUASH_MSG`, `MERGE_MODE`,
   `AUTO_MERGE`, `CHERRY_PICK_HEAD`, `REVERT_HEAD` and `REBASE_HEAD` of a `.git` folder are no protected files. Why:
@@ -6845,6 +6846,14 @@ Inputs: a rented server with 2 GB of memory, added over the internet, with a res
   had not reached the disk yet. Seconds after 40 new files and a commit there were 41 of them, and the empty copies
   went to every machine, with a warning that names them as changes of two machines. Cost: a file that somebody emptied
   while the device forgot its records is full again; its text and its versions are all there. Source: state.md §9.
+- **D-944 A disk keeps a share free, and never more than 10 GB.** Extends D-491: what stays free of a disk is
+  `diskReservePercent` of it, at most `diskReserveMaxBytes`, for all that Lunafold brings there: data, older sessions,
+  the tools of a project, npm tools and the workspace on a new computer. Why: a share says nothing about a big disk. A
+  laptop of 1 TB with 42 GB free had to keep 139 GB, so it took no session of a server by itself and no npm tool, and
+  `npx lunafold join` said that the workspace does not fit. A full disk stops the agent, git and the system, and 10 GB
+  are far from that on every system. Of the number of files a share stays, as before. Cost: on a disk of more than
+  71 GB data goes further down than before; another program can fill the last 10 GB faster than 150. Source: data.md
+  §5.5; app/internal/contract/disk.go.
 
 ## 99. A project's setup, where it meets a move, a stop and the owner's yes (2026-12-24)
 

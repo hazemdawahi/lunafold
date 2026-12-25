@@ -381,7 +381,7 @@ for it, in one of two ways:
   `joinRequestTtlMs` after it was made. Without a passkey there is nobody to say yes: `409 invalid_state {state:
   "no_passkey"}`.
 - **The disk.** The computer sends what its disk can take, `roomBytes`: what is free, less `joinDiskFreePercent` of the
-  disk. When the space is bigger, the answer is `409 invalid_state {state: "disk_too_small"}`, without the size.
+  disk and at most `diskReserveMaxBytes`. When the space is bigger, the answer is `409 invalid_state {state: "disk_too_small"}`, without the size.
 - **Only a `201` uses up** a door or a proof: after every other answer the same one counts again while it lives.
 - **An answer that was lost.** The same door or proof with the same two hashes is the same computer: while its request
   asks it gets that one again, and nothing opens or counts twice. The same holds for `again`.

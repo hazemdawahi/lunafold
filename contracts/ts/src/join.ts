@@ -53,7 +53,7 @@ export interface CreateJoinRequest {
   claimSha256: Sha256;
   /** SHA-256 of `joinNumberText(claim, number)`: it says nothing of the number to whoever has not seen the claim. */
   numberSha256: Sha256;
-  /** What the disk can take, less what stays free (`joinDiskFreePercent`); absent when the computer cannot tell. */
+  /** What the disk can take, less what stays free (`joinDiskFreePercent`, `diskReserveMaxBytes`); absent when the computer cannot tell. */
   roomBytes?: Bytes;
   door?: JoinDoorCode;
   accountProof?: JoinProof;

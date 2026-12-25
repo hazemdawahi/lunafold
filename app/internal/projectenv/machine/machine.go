@@ -86,11 +86,10 @@ type NoRoom struct {
 func (e *NoRoom) Error() string {
 	gb := func(n int64) float64 { return float64(n) / 1e9 }
 	if e.Need > 0 {
-		return fmt.Sprintf("not enough room: this needs about %.1f GB, the disk has %.1f GB free, and %.1f GB (%d%%) stay free",
-			gb(e.Need), gb(e.Free), gb(e.Keep), contract.DiskReservePercent)
+		return fmt.Sprintf("not enough room: this needs about %.1f GB, the disk has %.1f GB free, and %.1f GB stay free",
+			gb(e.Need), gb(e.Free), gb(e.Keep))
 	}
-	return fmt.Sprintf("not enough room: the disk has %.1f GB free, and %.1f GB (%d%%) stay free",
-		gb(e.Free), gb(e.Keep), contract.DiskReservePercent)
+	return fmt.Sprintf("not enough room: the disk has %.1f GB free, and %.1f GB stay free", gb(e.Free), gb(e.Keep))
 }
 
 // Room refuses with a *NoRoom when need bytes more on the disks of Data and dir would touch the reserve of one of them.
@@ -100,7 +99,7 @@ func (m Machine) Room(need int64, dir string) error {
 		if err != nil {
 			return err
 		}
-		if keep := total / 100 * contract.DiskReservePercent; free-need < keep {
+		if keep := contract.DiskReserve(total); free-need < keep {
 			return &NoRoom{Dir: d, Free: free, Need: need, Keep: keep}
 		}
 	}

@@ -67,7 +67,7 @@ The package is Node and TypeScript in strict mode, tested with vitest 5.1.2. Dep
 | `src/new-computer.ts`, `src/join-program.ts` | A computer that joins: setup's own `npx lunafold join` in a process of its own (see "A computer that joins") |
 | `src/old-laptop.ts`, `src/new-laptop.ts`, `src/coming-back.ts` | What somebody has on a laptop after months, how the next one gets it, and a checker that holds every word of `lunafold back` against the disk |
 | `src/npm-stand-in.ts` | An npm of its own for a computer, and npm's public registry on 127.0.0.1. The programs find it through npm's own settings `https-proxy` and `cafile`, so they need no switch for tests |
-| `src/disk-image.ts` | On a Mac, a small disk of its own for a computer. A test that fills a disk uses one under 100 MB. Every further computer also gets one when the Mac's own disk is nearly full (`roomFor`), since Lunafold keeps 15 % free and would take no session there. The first one gets it with `laptopRoom` |
+| `src/disk-image.ts` | On a Mac, a small disk of its own for a computer. A test that fills a disk uses one under 100 MB. Every further computer also gets one when the Mac's own disk is nearly full (`roomFor`), since Lunafold keeps 10 GB of a big disk free and would take no session there. The first one gets it with `laptopRoom` |
 | `src/slow-line.ts` | A TCP proxy whose connections share one speed, for `stress/new-computer-speed.test.ts` |
 | `src/stack.ts` | One run: certificates, provider, router, owner setup, laptop and runner, teardown |
 | `src/scenario.ts`, `src/wait.ts` | Named steps that say what they depend on; file trees and hashes per side; transcript comparison; polling with the last seen value in timeout errors |
@@ -117,7 +117,7 @@ The harness writes `config.json` as setup would (config.md §1, executable = the
 - the Cloudflare account and wrangler: one account with one hub; `putSecrets` is `putSecret` of the running hub. `cloudflareCalls` has every call, so a test can say that there was none;
 - launchd, systemd and `lunafold daemon start` and `stop`: the harness starts the installed program itself, with the laptop's environment. The real calls would act on the owner's own Lunafold, whose launchd label is the same;
 - the release download, `npm ci` of Claude's adapter, `gh` and the browser;
-- the free room of the disk, since a disk with less than 15 % free takes no workspace;
+- the free room of the disk, since a disk that is nearly full takes no workspace;
 - questions: each one fails the join, because it asks none.
 
 Setup writes the hub's address without a port into `config.json`; the harness adds the port before the program starts. The file has a type check of its own (`tsconfig.setup.json`), because setup's code is written with other compiler settings.

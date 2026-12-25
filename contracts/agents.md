@@ -902,8 +902,8 @@ installed.
   settings hold a stricter `before` or `min-release-age`, the stricter one counts. When they hold `min-release-age`,
   the command has `--min-release-age=<days>`, the higher of the two, in place of `--before`: npm 11.10 to at least
   11.14 stops when it gets both. Never as root or with `sudo`, one tool at a time and by one daemon at a time, in a
-  process group that a stop ends, at most `npmInstallTimeoutMs`, and only while `diskReservePercent` of the disk stays
-  free. It gets no credential and no `LUNAFOLD_*` variable.
+  process group that a stop ends, at most `npmInstallTimeoutMs`, and only while the disk's reserve (data.md §5.5)
+  stays free. It gets no credential and no `LUNAFOLD_*` variable.
 - **Which npm.** The first one on the owner's `PATH`. A folder counts only when it is an absolute path that others
   cannot change: not one that everyone may write, not one in a folder where everyone may put another in its place, no
   project's `node_modules/.bin`.

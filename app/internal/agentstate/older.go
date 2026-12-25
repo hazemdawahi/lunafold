@@ -186,7 +186,7 @@ func (s *Sync) bring(ctx context.Context) (did bool, err error) {
 		bytes *= 2 // the conversation and its mirror
 	}
 	if free, whole, derr := diskRoom(s.tok.Profile().Home); derr == nil {
-		full := free-bytes < whole/100*contract.DiskReservePercent
+		full := free-bytes < contract.DiskReserve(whole)
 		if err := s.lockOlder(ctx); err != nil {
 			return false, err
 		}

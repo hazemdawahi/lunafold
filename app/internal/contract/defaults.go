@@ -496,15 +496,16 @@ const (
 	HostPieceDockerTimeoutS = 120
 	HostPiecesMax           = 100
 	// Added by big files (DECISIONS.md §51).
-	DataMinBytes       = 67108864
-	DataPackMinFiles   = 1000
-	DataSettleMs       = 120000
-	DataBatchBytes     = 67108864
-	DataBatchPieces    = 4096
-	DataShortLivedMs   = 86400000
-	DiskReservePercent = 15
-	DataPipeOpenMs     = 15000
-	DataPipeIdleMs     = 60000
+	DataMinBytes        = 67108864
+	DataPackMinFiles    = 1000
+	DataSettleMs        = 120000
+	DataBatchBytes      = 67108864
+	DataBatchPieces     = 4096
+	DataShortLivedMs    = 86400000
+	DiskReservePercent  = 15
+	DiskReserveMaxBytes = 10737418240
+	DataPipeOpenMs      = 15000
+	DataPipeIdleMs      = 60000
 	// Until the other side of a data pipe has proven itself.
 	DataPipeFirstFrameMaxBytes = 1024
 	DataPipeUnprovenMax        = 4
@@ -1212,6 +1213,7 @@ var Defaults = map[string]any{
 	"dataBatchPieces":         int64(DataBatchPieces),
 	"dataShortLivedMs":        int64(DataShortLivedMs),
 	"diskReservePercent":      int64(DiskReservePercent),
+	"diskReserveMaxBytes":     int64(DiskReserveMaxBytes),
 	"dataPipeOpenMs":          int64(DataPipeOpenMs),
 	"dataPipeIdleMs":          int64(DataPipeIdleMs),
 

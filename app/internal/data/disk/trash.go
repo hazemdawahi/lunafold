@@ -383,7 +383,7 @@ func (s *Store) cleanFolder(ctx context.Context, f *folder, b *bin, w *want) err
 			machines += g
 		}
 	}
-	below := reserve(total) - free
+	below := contract.DiskReserve(total) - free
 	lack := need - spare
 	if lack > machines {
 		lack = 0 // it would not be enough
@@ -426,7 +426,7 @@ func (s *Store) cleanFolder(ctx context.Context, f *folder, b *bin, w *want) err
 // a program that writes over such a file would fill it.
 func (s *Store) unkeep(ctx context.Context, f *folder, b *bin) error {
 	free, total, err := s.disk(f.path)
-	room := free - reserve(total)
+	room := free - contract.DiskReserve(total)
 	if err != nil || f.by != byClone || b.biggest <= room {
 		return err
 	}

@@ -587,7 +587,7 @@ func TestOlderSessionsLeaveRoomOnTheDisk(t *testing.T) {
 	if b := mini.s.Restore(); len(b.Failed) != 1 || b.Failed[0].What != "1 session" || len(b.Sessions) != 1 || b.Sessions[0].Here || b.Sessions[0].Left <= 0 {
 		t.Errorf("Restore = %+v", b)
 	}
-	agentstate.ShowDisk(t, 50<<20, 100<<20)
+	agentstate.ShowDisk(t, 42<<30, 1000<<30) // a big disk that is nearly full: 10 GB stay free, and no share of it
 	mini.sync(t)
 	if b := mini.s.Restore(); len(b.Failed) != 0 || !b.Sessions[0].Here {
 		t.Errorf("Restore = %+v", b)

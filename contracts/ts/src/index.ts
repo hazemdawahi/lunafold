@@ -276,6 +276,7 @@ export const DEFAULTS = {
   dataBatchPieces: 4096,
   dataShortLivedMs: 86400000,
   diskReservePercent: 15,
+  diskReserveMaxBytes: 10737418240,
   dataPipeOpenMs: 15000,
   dataPipeIdleMs: 60000,
   dataPipeFirstFrameMaxBytes: 1024,

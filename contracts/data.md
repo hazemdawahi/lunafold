@@ -317,9 +317,11 @@ the start, with the same result.
 
 ### 5.5 Room
 
-- **Lunafold never writes data that would leave less than `diskReservePercent` of a disk free.** One ledger for each
-  disk serves every space on it: room = free bytes − bytes promised − the reserve. Where the number of files of a disk
-  is fixed (ext4), the same share of it stays free.
+- **Lunafold never writes data that would take a disk's reserve:** `diskReservePercent` of the disk, and at most
+  `diskReserveMaxBytes`. Whatever Lunafold brings to a disk leaves it free, not only data: older sessions, the tools of
+  a project, npm tools, the workspace on a new computer. One ledger for each disk serves every space on it: room = free
+  bytes − bytes promised − the reserve. Where the number of files of a disk is fixed (ext4), `diskReservePercent` of
+  them stays free.
 - Two file systems are one disk when they have the same size and the same free bytes, give or take a batch
   (`dataBatchBytes`). So it is on an own machine, where `/Users` is a volume and `/work` in the container's own file
   system (machine.md §1.3), and on a Mac with two volumes in one APFS container.

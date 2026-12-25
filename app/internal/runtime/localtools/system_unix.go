@@ -29,19 +29,19 @@ func mayWrite(dir string) bool {
 	}
 }
 
-// disk is the free and the whole space of the disk of dir, in blocks.
-var disk = func(dir string) (free, whole uint64) {
+// disk is the free and the whole space of the disk of dir, in bytes.
+var disk = func(dir string) (free, whole int64) {
 	var fs unix.Statfs_t
 	for unix.Statfs(dir, &fs) != nil && dir != filepath.Dir(dir) {
 		dir = filepath.Dir(dir)
 	}
-	return uint64(fs.Bavail), uint64(fs.Blocks)
+	return int64(fs.Bavail) * int64(fs.Bsize), int64(fs.Blocks) * int64(fs.Bsize)
 }
 
-// diskHasRoom reports whether more than diskReservePercent of the disk of dir is free.
+// diskHasRoom reports whether more than the reserve of the disk of dir is free (data.md §5.5).
 func diskHasRoom(dir string) bool {
 	free, whole := disk(dir)
-	return free > whole/100*contract.DiskReservePercent
+	return free > contract.DiskReserve(whole)
 }
 
 var errBusy = errors.New("another npm of Lunafold is at work")

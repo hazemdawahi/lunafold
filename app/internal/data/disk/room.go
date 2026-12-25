@@ -32,7 +32,7 @@ func (s *Store) Room(spaceID string) (r Room, err error) {
 	if r.Free, r.Total, err = s.disk(sp.f.path); err != nil {
 		return r, err
 	}
-	r.Reserve = reserve(r.Total)
+	r.Reserve = contract.DiskReserve(r.Total)
 	spare, err := s.spare(sp.f, "")
 	if err != nil {
 		return r, err
@@ -76,10 +76,8 @@ func (s *Store) oneDisk(f *folder, path string) bool {
 	return err == nil && oerr == nil && total == size && max(free-other, other-free) < contract.DataBatchBytes
 }
 
-func reserve(total int64) int64 { return total / 100 * contract.DiskReservePercent }
-
-// names is how many more files may be made on the disk of dir. One whose number of files is fixed (ext4) keeps the reserve of
-// them too: without any left, git, the agent and the system stop like on a full disk.
+// names is how many more files may be made on the disk of dir. One whose number of files is fixed (ext4) keeps a
+// share of them too: without any left, git, the agent and the system stop like on a full disk.
 func (s *Store) names(dir string) (int64, error) {
 	free, total, err := inodes(dir)
 	if s.inodes != nil {
@@ -88,7 +86,7 @@ func (s *Store) names(dir string) (int64, error) {
 	if err != nil || total <= 0 {
 		return math.MaxInt64, err
 	}
-	return free - reserve(total), nil
+	return free - total/100*contract.DiskReservePercent, nil
 }
 
 // canHold refuses a version that is bigger than the whole disk, or has more files than the disk can have, before its manifest is
@@ -122,7 +120,7 @@ func (s *Store) spare(f *folder, key string) (int64, error) {
 			left[row.Folder] += row.Left
 		}
 	}
-	spare := free - reserve(total)
+	spare := free - contract.DiskReserve(total)
 	for path, n := range left {
 		if s.oneDisk(f, path) {
 			spare -= n
@@ -157,7 +155,7 @@ func (s *Store) promise(ctx context.Context, f *folder, key string, need int64) 
 func (s *Store) stillFits(ctx context.Context, f *folder, left int64) error {
 	fits := func() (bool, error) {
 		free, total, err := s.disk(f.path)
-		if left <= 0 || err != nil || free-reserve(total) < left {
+		if left <= 0 || err != nil || free-contract.DiskReserve(total) < left {
 			return left <= 0, err
 		}
 		names, err := s.names(f.path)

@@ -83,7 +83,7 @@ const stops = stopping([
   { is: "the proof is refused twice", argv: ["my-workspace"], set: fails("POST /v1/join-requests", no(401, "code_invalid")) },
   { is: "three computers ask already", argv: [LINE], set: fails("POST /v1/join-requests", no(429, "rate_limited")) },
   { is: "no passkey yet", argv: [LINE], set: (w) => void (w.hub1.passkeys = false) },
-  { is: "the disk is too small", argv: ["my-workspace"], set: (w) => void (w.fs.disk = { total: 100e9, free: 16e9 }) },
+  { is: "the disk is too small", argv: ["my-workspace"], set: (w) => void (w.fs.disk = { total: 40e9, free: 7e9 }) },
   { is: "the yes ended too soon", argv: [LINE], set: fails("POST /v1/join-requests/{id}/device", no(410, "expired")) },
   { is: "--folder has files", argv: [LINE, "--folder", "~/work"], set: (w) => w.fs.writeSync(`${HOME}/work/a`, "x") },
   { is: "--folder is the home folder", argv: [LINE, "--folder", "~"] },

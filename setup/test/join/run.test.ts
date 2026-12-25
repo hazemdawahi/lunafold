@@ -1,6 +1,6 @@
 // `npx lunafold join` from its command line to its last line (auth.md §4.7, config.md §7).
 import { afterEach, describe, expect, it } from "vitest";
-import { parseJoin } from "../../src/contract.ts";
+import { DEFAULTS, parseJoin } from "../../src/contract.ts";
 import { BIN, LinuxPc, UNIT } from "../helpers/linux-pc.ts";
 import { HOME } from "../helpers/world.ts";
 import { laptopConfigValidator } from "../helpers/schema.ts";
@@ -368,7 +368,7 @@ describe("the folder", () => {
 
   it("does not fit: the hub hears how much room there is, and no request stays open", async () => {
     const w = new JoinWorld();
-    w.fs.disk = { total: 100e9, free: 16e9 };
+    w.fs.disk = { total: 40e9, free: 7e9 };
     expect(await w.join([LINE])).toBe(1);
     expect(w.said).toContain("does not fit on this disk");
     expect(w.hub1.calls[0]?.body).toMatchObject({ roomBytes: 1e9 });
@@ -376,6 +376,13 @@ describe("the folder", () => {
     w.fs.disk = null;
     expect(await w.join([LINE])).toBe(0);
     expect(w.hub1.calls[1]?.body).not.toHaveProperty("roomBytes");
+  });
+
+  it("fits on a big disk that is nearly full: 10 GB stay free there, and no share of it", async () => {
+    const w = new JoinWorld();
+    w.fs.disk = { total: 1e12, free: 42e9 };
+    expect(await w.join([LINE])).toBe(0);
+    expect(w.hub1.calls[0]?.body).toMatchObject({ roomBytes: 42e9 - DEFAULTS.diskReserveMaxBytes });
   });
 });
 

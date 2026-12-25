@@ -1561,7 +1561,7 @@ without files beside its transcript:
   session that needs the machine the router sends the request before any machine grant and grants only after the laptop
   re-registers it (modes.md §4), so the upload is never fenced.
 - **Which sessions a device takes** (D-877): a machine those with activity within `sessionRecentDays` (or pinned). A
-  laptop all of them, in the order of §13.8, while `diskReservePercent` of its disk stays free. Two kinds stay in the
+  laptop all of them, in the order of §13.8, while its disk's reserve (data.md §5.5) stays free. Two kinds stay in the
   hub until somebody opens them: one older than its agent keeps on this device (`SessionSweeper`; for Claude Code
   `cleanupPeriodDays`, 30 days unless it is set), which the agent would delete at its next start, and one that the agent
   or the owner deleted here before. The page shows them all the same. When the agent's whole folder was emptied or made

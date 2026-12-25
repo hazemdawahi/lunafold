@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, rmSync, statfsSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { DEFAULTS } from "../../contracts/ts/src/index.ts";
 
 export const DISK_IMAGES = process.platform === "darwin";
 
@@ -54,9 +55,9 @@ export class DiskImage {
 
 /**
  * A disk of its own for a computer at `dir`, where this one's is nearly full: Lunafold keeps a part of a disk free
- * (diskReservePercent), so it would take no session there. Nothing where there is room.
+ * (data.md §5.5), so it would take no session there. Nothing where there is room.
  */
 export function roomFor(s: { disks: { eject(): void }[] }, dir: string): void {
   const { total, free } = space(dirname(dir));
-  if (DISK_IMAGES && free < total * 0.25) s.disks.push(new DiskImage(dir, 2_000));
+  if (DISK_IMAGES && free < Math.min(total * 0.25, 2 * DEFAULTS.diskReserveMaxBytes)) s.disks.push(new DiskImage(dir, 2_000));
 }

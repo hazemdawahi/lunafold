@@ -281,8 +281,8 @@ $ npx lunafold join my-workspace
     Looking for your hub
     Asking your hub
     Asking your hub
-  × Your workspace does not fit on this disk: 15 % of it must stay
-    free.
+  × Your workspace does not fit on this disk. Lunafold leaves some
+    of it free for your system.
     Fix: free some room, or name a folder on another disk: run the
     same command with `--folder <path>`
     Setup ended the Cloudflare sign-in it made.

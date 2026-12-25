@@ -852,7 +852,8 @@ the value is the same on both plans.
 | data | `dataBatchBytes` | 67108864 | | L | A1, A3 | pieces of a data set asked for in one go, and forced to disk before they count; two file systems of one size whose free bytes differ by less are one disk (data.md §5.3, §5.5, §6.6) |
 | data | `dataBatchPieces` | 4096 | | L | A1, A3 | and at most this many pieces in one go: small files (data.md §6.6) |
 | data | `dataShortLivedMs` | 86400000 | | L | A1 | a day, for what is short-lived: of the versions of a path that lived less than this, only the newest waits in the trash, and one look at the clock ages the trash by no more (data.md §5.6); a file that never settles holds a dataset back this long (§2.4); a version that brought nothing for this long loses the room promised to it (§5.5) |
-| data | `diskReservePercent` | 15 | | L | A1 | writing data never leaves less than this share of a disk free, nor of the files it can have where their number is fixed; the trash gives way below it (data.md §5.5, §5.6) |
+| data | `diskReservePercent` | 15 | | L | A1 | writing data never leaves less than this share of a disk free, but for `diskReserveMaxBytes`, nor of the files it can have where their number is fixed; the trash gives way below it (data.md §5.5, §5.6) |
+| data | `diskReserveMaxBytes` | 10737418240 | | L | A1, A2, A3, C2 | the most that Lunafold ever leaves free of a disk, however big that is: 15 % of 1 TB would be 150 GB (data.md §5.5, D-944) |
 | data | `dataPipeOpenMs` | 15000 | | L | A3 | from starting ssh to the machine's right proof; past it the data pipe is down (data.md §6.6) |
 | data | `dataPipeIdleMs` | 60000 | | L | A3 | either side closes a data pipe after this long without a transfer, and a receiver one on which no byte of what it asked for comes (data.md §6.6) |
 | data | `dataPipeFirstFrameMaxBytes` | 1024 | | L | A3 | the longest frame that a side of the data pipe reads before the other side has proven itself (data.md §6.5) |
@@ -1023,7 +1024,7 @@ the value is the same on both plans.
 | join | `joinNumberDigits` | 3 | | L | B1, B2, C2 | a guess is right once in 1000, and each needs the owner's passkey |
 | join | `joinNumbersMax` | 3 | | L | B1, C2 | numbers for one request, each after a wrong one or a time that ran out |
 | join | `joinPollMs` | 2000 | | L | C2 | how often the new computer asks how its request stands |
-| join | `joinDiskFreePercent` | 15 | | L | C2 | of the new computer's disk stays free after the folder is there |
+| join | `joinDiskFreePercent` | 15 | | L | C2 | of the new computer's disk stays free after the folder is there, at most `diskReserveMaxBytes` |
 | limits | `awaitingInputMaxS` | 3600 | | S | B1, A3 | then `paused(input_timeout)` (modes.md §11) |
 | limits | `turnMaxDurationS` | 14400 | | S | A3 | cloud turns only |
 | limits | `machineDailyRunMaxS` | 43200 | | S | B1 | then `paused(budget_exceeded)` |
@@ -1170,7 +1171,7 @@ the value is the same on both plans.
 | project | `projectIdleMs` | 180000 | | L | A3 | an install that does nothing for this long is ended (environment.md §3) |
 | project | `projectIdleCpuMs` | 50 | | L | A3 | processor time in `projectIdleMs` that still counts as nothing (environment.md §3) |
 | project | `projectRoomCheckMs` | 1000 | | L | A3 | how often the free room is looked at while a program runs (environment.md §3) |
-| project | `projectToolRoomBytes` | 1073741824 | | L | A3 | room that a tool may need beside the reserve, `diskReservePercent` (environment.md §3) |
+| project | `projectToolRoomBytes` | 1073741824 | | L | A3 | room that a tool may need beside the reserve of the disk (data.md §5.5, environment.md §3) |
 | project | `projectPackagesRoomBytes` | 1073741824 | | L | A3 | the same for packages (environment.md §3) |
 | project | `projectServiceRoomBytes` | 268435456 | | L | A3 | the same for a new database (environment.md §3) |
 | project | `projectArchiveMaxBytes` | 536870912 | | L | A3 | the largest archive of a tool (environment.md §4) |
