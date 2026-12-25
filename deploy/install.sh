@@ -1879,10 +1879,17 @@ lf_piece_root() {
     file=$1
     shift
     rm -f "$home/out" "$home/status"
-    # shellcheck disable=SC2016 # for the inner sh
-    timeout -k 10 "$hostPieceTimeoutS" sh -c \
+    # A session of its own, so that all of it can be ended: the timeout of busybox makes no group.
+    own=''
+    if command -v setsid > /dev/null 2>&1; then own=setsid; fi
+    # shellcheck disable=SC2016,SC2086 # for the inner sh; own is empty or one word
+    $own timeout -k 10 "$hostPieceTimeoutS" sh -c \
       '{ sh "$@"; echo "$?" > "$0/status"; } | head -c '"$((hostPieceOutputMaxBytes + 1))"' > "$0/out"' \
-      "$home" "$home/pieces/$file" "$@" < /dev/null 2> /dev/null
+      "$home" "$home/pieces/$file" "$@" < /dev/null 2> /dev/null &
+    group=$!
+    wait "$group" 2> /dev/null || : # a shell can say there how it ended
+    # timeout's last word reaches only the sh above. What ignored the first one would run on, as root: its group ends here.
+    kill -KILL "-$group" 2> /dev/null || :
     if [ "$(cat "$home/status" 2> /dev/null)" = 0 ] && [ "$(($(wc -c < "$home/out")))" -le "$hostPieceOutputMaxBytes" ]; then
       while IFS= read -r line || [ -n "$line" ]; do printf '| %s\n' "$line"; done < "$home/out"
       rm -f "$home/out" "$home/status"

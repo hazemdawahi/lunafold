@@ -518,6 +518,10 @@ func TestPiecesThatFail(t *testing.T) {
 				if s.read("container/image") != image+"\n" {
 					t.Error("the container does not run")
 				}
+				// One that ignores the end of its time would run on for ever, as root. pgrep says 1 when it finds none.
+				if out, err := exec.Command("pgrep", "-f", s.at("var/lib/lunafold/lunafold-machine/pieces/10-bad.sh")).Output(); err == nil {
+					t.Errorf("still runs: %s", out)
+				}
 			})
 		}
 	}
@@ -770,7 +774,8 @@ func TestPiecesCutOffAnywhere(t *testing.T) {
 		s.facts(t, pieceHomeFacts("off"), "wakes:enp5s0")
 		s.write(t, "image/facts-armed", s.read("image/facts"), 0o644)
 		s.write(t, "link/99-default.link", pieceDefaultLink, 0o644)
-		for name, file := range map[string]string{"timeout": "timeout", "mv": "step", "mkdir": "step", "rm": "step", "rmdir": "step", "chmod": "step", "cat": "step"} {
+		// setsid too stays in the group: what ends the install ends its pieces with it.
+		for name, file := range map[string]string{"timeout": "timeout", "setsid": "timeout", "mv": "step", "mkdir": "step", "rm": "step", "rmdir": "step", "chmod": "step", "cat": "step"} {
 			b, err := os.ReadFile("testdata/pieces/" + file)
 			if err != nil {
 				t.Fatal(err)

@@ -1195,7 +1195,8 @@ sh FILE remove --name N                          at an uninstall, in the opposit
 
 - **A piece never ends an install.** One that fails, runs longer than `hostPieceTimeoutS`, or writes more than
   `hostPieceOutputMaxBytes` is ended, its lines of this run are left out, one line on standard error names it, and the
-  install goes on. Each piece must stand being run again after it was cut off at any place.
+  install goes on. Each piece must stand being run again after it was cut off at any place. What ran longer is ended
+  with everything that it started, also when it ignores the first word: it would run on as root.
 - **Root** is the user who runs install.sh, or `sudo` in the way that install.sh found for Docker (`-n`, or at a
   terminal). A user who may use Docker by himself gets one silent try with `sudo -n`. install.sh never asks for a
   password for the pieces alone. Without root no piece runs, one line says what the server goes without, and
