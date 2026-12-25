@@ -104,7 +104,9 @@ func TestTellRest(t *testing.T) {
 	// What waits for room is told too, and that it waits no more. Without news no status holds up the stop.
 	for _, w := range []*contract.SyncWaiting{{Bytes: 5, Files: 1, For: contract.WaitForRoom}, nil} {
 		sy.status.Store(&contract.NamespaceSyncStatus{Namespace: spaceID, Waiting: w})
-		h.clk.Advance(time.Minute)
+		// Longer than two statuses keep apart, and less than the minute after which the loop sends one of its own: TellRest
+		// would wait for the next time then, and nobody moves the clock any more.
+		h.clk.Advance(10 * time.Second)
 		h.e.TellRest(t.Context())
 		st := testrouter.OfType[*contract.DeviceStatusMsg](h.r)
 		if ns := st[len(st)-1].Status.Sync.Namespaces; len(ns) == 0 || ns[0].Waiting != w {
