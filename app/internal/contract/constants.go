@@ -82,6 +82,7 @@ const (
 	IDPrefixServerAdd          = "add_"
 	IDPrefixJoinRequest        = "jrq_"
 	IDPrefixForward            = "fwd_"
+	IDPrefixCopy               = "cpy_"
 	// IDPrefixAgentNamespace is followed by the agent kind, not a ULID: agt_claude.
 	IDPrefixAgentNamespace = "agt_"
 )

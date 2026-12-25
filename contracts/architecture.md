@@ -256,6 +256,7 @@ step.
 | `app/internal/runtime/` | A3 | router client, ACP client, session runner, leases, handoff, power events, control socket, wrapper, tray, Keychain, config, the data pipe, environment values (`values/`), listening ports (`ports/`), the port tunnel (`tunnel/`), forwards (`forwards/`) and the process that holds them on a computer (`portproc/`) |
 | `app/internal/envfile/` | A3 | environment files: finding, reading and merging them (values.md §4.1, §6.2) |
 | `app/internal/agents/codex/` | A2 | Codex adapter (agents.md §8) |
+| `app/internal/copies/` | A3 | own copies of a project: making, checking, merging, undoing, keeping (copies.md) |
 | `router/` (except below) | B1 | Worker, DO, `wrangler.json`, router tests |
 | `router/src/webdav/` | B3 | WebDAV endpoint |
 | `router/web/` | B2 | web page (own `package.json`; build output becomes Worker assets) |
@@ -504,7 +505,10 @@ types; D-74) and these, each with semantics, concurrency and errors in doc comme
 | `DataRecords` (`InTree`, `Here`, `Held`, `Stat`, `Begin`, `End`, `Steps`): the copies of this device and Lunafold's own changes of them | A1 (`data`) | A1 (`data/disk`) |
 | `DataUse`: what processes hold below a folder | A3 (`data/inuse`) | A1 (`data`, `data/disk`) |
 
-`app/internal/contract/fakes` has a fake of every seam except `ACPClient`/`ACPHandler`; A3 tests its ACP client against
+`Copies` (own copies of a project, copies.md §14) stands in `app/internal/contract/copies.go`, with its shapes and
+`CopiesDeps`: A3 implements and uses it. It has no fake: its tests run the real git in temporary folders.
+
+`app/internal/contract/fakes` has a fake of every other seam except `ACPClient`/`ACPHandler`; A3 tests its ACP client against
 `fakes.ACPAgent`, an in-process ACP v1 agent on a `fakes.Process` that runs the agents.md §6 `fake:` commands without
 transcripts (IM-9), and end to end against A2's `app/cmd/fake-acp-agent`. The storage fake enforces the commit order of
 state.md §4.2 (`As`, `SetSessionLease`, `Guards`, `ResolveGuard`).

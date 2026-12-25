@@ -61,6 +61,7 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `state/values.json` | A3 | What this computer last sent or saw of environment files: places, versions, hashes and the machines' public keys, never a value, and the projects that were ever sent (values.md §4.4). The daemon and `lunafold values send` write it, one at a time. Losing it only makes the computer look again. |
 | `state/values.lock`, `state/seal-keys.lock` | A3 | Empty: a process holds an exclusive `flock` on the first while it reads environment files and changes `state/values.json`, and on the second while it changes `seal-keys.json` (values.md §3.3, §4.5). |
 | `seal-keys.json` | A3 | The machines' keys that this computer read over SSH: public halves, pinned by `lunafold values trust`, which setup runs too, and the ids of the machines that were removed (values.md §3.3). A pinned key counts more than one that a yes names. |
+| `state/copies/` (0700) | A3 | Own copies (copies.md): `<copyId>.json` for each copy, with what an operation was about to change (copies.md §11); `<copyId>.log`, the output of its newest check; the scripts the owner approved; the hook that holds a branch (copies.md §8), in `hooks/`; lock files. Format private to `app/internal/copies/`. Losing it loses no work: each copy stays a git worktree on its branch, whose lock names the copy. |
 | `logs/daemon.log` | A3 | JSON lines, rotated at `logMaxBytes`, `logFilesKept` files kept. Every part of the daemon logs here under its `component` (`router`, `leases`, `events`, `engine`, `claude`, `control`, `power`), since D-324 also the file sync (`sync`, with the space's `namespace`) and the agent state sync (`agentstate`). No file path at `info` or above (machine.md §1.8). |
 | `bin/lunafold` (0755) | C2 | The laptop binary from GitHub Releases (architecture.md §4.2); dev mode builds it from the repo. On Windows `bin\lunafold.exe`, and `bin\lunafoldw.exe`, the same program without a console, which starts it at sign-in (§7, D-427). |
 | `agents/claude-agent-acp/<claudeAgentAcpVersion>/` (0755) | C2 | Claude's ACP adapter, which the daemon starts; setup installs it from the pinned lockfile (agents.md §2.1). |
@@ -1223,6 +1224,16 @@ the value is the same on both plans.
 | project | `projectSetuptools` | 82.0.0 | | P | A3 | the setuptools in a `.venv` up to Python 3.11 is older than this (environment.md §5) |
 | project | `projectPipenv` | 2024.4.1 | | P | A3 | pipenv (environment.md §4) |
 | project | `gitAuthorMaxBytes` | 256 | | L | A2, A3 | a longer name or address of git's author is left out (agents.md §5) |
+| copies | `copyGitMinVersion` | 2.38.0 | | L | A3 | the git that own copies need: `git merge-tree --write-tree` came with it (copies.md §4) |
+| copies | `copyNameMaxChars` | 40 | | L | A3 | a copy's name, in its folder and its branch (copies.md §2) |
+| copies | `copyIncludeFileMaxBytes` | 1048576 | | L | A3 | the largest value file, such as `.env`, that a new copy gets without a `.worktreeinclude` (copies.md §3) |
+| copies | `copyCommitFileMaxBytes` | 104857600 | | L | A3 | a larger untracked file is not committed: GitHub does not take it (copies.md §5) |
+| copies | `copyPortBase` | 20000 | | L | A3 | the first port of the first block (copies.md §2): above the usual ports of dev servers, below those that macOS and Linux give out by themselves |
+| copies | `copyPortBlockSize` | 10 | | L | A3 | ports of one copy, and of one running check |
+| copies | `copyScriptTimeoutMs` | 3600000 | | L | A3 | the longest run of a project's `check.sh` or `copy.sh` (copies.md §6) |
+| copies | `copyMergeRoundsMax` | 3 | | L | A3 | checks in one merge while the target goes on (copies.md §8) |
+| copies | `copySavedDays` | 30 | | L | A3 | how long a copy that went can come back (copies.md §10), as `historyRetentionDays` |
+| copies | `copyLogLinesShown` | 40 | | L | A3 | last lines of a failed check that `lunafold copies` prints (copies.md §13) |
 | laptop | `controlBodyMaxBytes` | 16777216 | | L | A3 | control socket request body (§3); larger → `413 too_large` (hooks fail open) |
 | laptop | `wrapperBringBackPollMs` | 1000 | | L | A3 | after a bring-back, `lunafold claude` polls the session's lease at this interval |
 | laptop | `wrapperBringBackWaitMs` | 120000 | | L | A3 | then gives up and reports the session still on the machine; no limit while the switch waits for the cloud machine's reply to end (`switchAtTurnEnd`, D-129): the wait counts from that reply's end |

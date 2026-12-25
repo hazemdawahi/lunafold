@@ -1,0 +1,24 @@
+{
+  "copyId": "cpy_01m9zm5ae87f8rhydrab96h9j4",
+  "project": "/Users/sam/Projects/shop",
+  "path": "/Users/sam/Projects/shop.copies/fix-login-96h9j4",
+  "title": "Fix login",
+  "name": "fix-login",
+  "branch": "lunafold/fix-login",
+  "target": "main",
+  "base": "1405df66cbe219b0bf6355bc3d60361a8376b6b4",
+  "state": "waiting",
+  "portBase": 20000,
+  "uncommitted": 0,
+  "lacks": [],
+  "leftOut": [],
+  "check": {
+    "commit": "306a967f976ebd7de25d9e0aa1cf499e8b6d4928",
+    "scripts": "8c5967fd8486f34493710cc39b240aad46536cf4ee421ffd0479e6542db03e36",
+    "result": "passed",
+    "startedAt": 1797435000000,
+    "endedAt": 1797435134000
+  },
+  "createdAt": 1797431405000,
+  "updatedAt": 1797435135000
+}

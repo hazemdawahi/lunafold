@@ -737,6 +737,17 @@ const (
 	TunnelMessagesPerSecondMax = 400
 	TunnelPingIntervalMs       = 20000
 	TunnelDialTimeoutMs        = 5000
+	// Added by own copies (copies.md, DECISIONS.md §57).
+	CopyGitMinVersion       = "2.38.0"
+	CopyNameMaxChars        = 40
+	CopyIncludeFileMaxBytes = 1048576
+	CopyCommitFileMaxBytes  = 104857600
+	CopyPortBase            = 20000
+	CopyPortBlockSize       = 10
+	CopyScriptTimeoutMs     = 3600000
+	CopyMergeRoundsMax      = 3
+	CopySavedDays           = 30
+	CopyLogLinesShown       = 40
 )
 
 // MachineStartRetryDelaysMs are the delays between machine start retries (config.md §9).
@@ -1488,6 +1499,17 @@ var Defaults = map[string]any{
 	"tunnelMessagesPerSecondMax": int64(TunnelMessagesPerSecondMax),
 	"tunnelPingIntervalMs":       int64(TunnelPingIntervalMs),
 	"tunnelDialTimeoutMs":        int64(TunnelDialTimeoutMs),
+
+	"copyGitMinVersion":       CopyGitMinVersion,
+	"copyNameMaxChars":        int64(CopyNameMaxChars),
+	"copyIncludeFileMaxBytes": int64(CopyIncludeFileMaxBytes),
+	"copyCommitFileMaxBytes":  int64(CopyCommitFileMaxBytes),
+	"copyPortBase":            int64(CopyPortBase),
+	"copyPortBlockSize":       int64(CopyPortBlockSize),
+	"copyScriptTimeoutMs":     int64(CopyScriptTimeoutMs),
+	"copyMergeRoundsMax":      int64(CopyMergeRoundsMax),
+	"copySavedDays":           int64(CopySavedDays),
+	"copyLogLinesShown":       int64(CopyLogLinesShown),
 }
 
 // FreePlanDefaults maps the config.md §9 names whose Free-plan value differs.

@@ -1,0 +1,26 @@
+{
+  "checks": [".lunafold/**"],
+  "tests": [
+    "test/**", "tests/**", "__tests__/**", "__snapshots__/**", "spec/**", "specs/**", "e2e/**", "cypress/**", "testdata/**",
+    "*_test.*", "*.test.*", "*_spec.*", "*.spec.*", "test_*.py", "*test.java", "*tests.java", "*test.kt", "*tests.cs",
+    "*tests.swift"
+  ],
+  "testSettings": [
+    "jest.config.*", "jest.setup.*", "vite.config.*", "vitest.config.*", "vitest.setup.*", "vitest.workspace.*", "playwright.config.*",
+    "cypress.config.*", "karma.conf.*", ".mocharc*", ".nycrc*", "conftest.py", "pytest.ini", "setup.cfg", "tox.ini", "noxfile.py",
+    ".coveragerc", "phpunit.xml*", ".rspec"
+  ],
+  "build": [
+    ".github/**", ".gitlab/**", ".gitlab-ci.yml", ".circleci/**", ".buildkite/**", ".woodpecker/**", ".woodpecker.y*ml", ".travis.yml",
+    ".drone.yml", "appveyor.yml", "azure-pipelines*", "bitbucket-pipelines.yml", "cloudbuild.y*ml", "jenkinsfile*",
+    "dockerfile*", "*.dockerfile", "containerfile*", "compose*.y*ml", "docker-compose*", "docker-bake.*",
+    "makefile", "gnumakefile", "*.mk", "justfile", "taskfile.y*ml", "rakefile", "cmakelists.txt", "*.cmake", "meson.build",
+    "*.bazel", "*.bzl", "build.gradle*", "settings.gradle*", "gradlew*", "gradle/wrapper/**", "pom.xml", "mvnw*", ".mvn/**",
+    "build.sbt", "build.rs", "build.zig", "setup.py"
+  ],
+  "runs": [
+    ".cursor/**", ".zed/**", "*.code-workspace", ".devcontainer.json",
+    ".githooks/**", ".gitconfig", ".pre-commit-config.y*ml", "lefthook.y*ml", ".lefthook.y*ml",
+    ".yarn/**", ".yarnrc*", ".pnpmfile.cjs", ".cargo/config", ".cargo/config.toml", ".mise/**", ".mise.toml", "mise.toml"
+  ]
+}

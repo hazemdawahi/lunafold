@@ -1,0 +1,46 @@
+{
+  "copies": [
+    {
+      "copyId": "cpy_01m9zm8zm88depcmyz5acw80b5",
+      "project": "/Users/sam/Projects/shop",
+      "path": "/Users/sam/Projects/shop.copies/dark-mode-cw80b5",
+      "title": "Dark mode",
+      "name": "dark-mode",
+      "branch": "lunafold/dark-mode",
+      "target": "main",
+      "base": "1405df66cbe219b0bf6355bc3d60361a8376b6b4",
+      "state": "checking",
+      "portBase": 20010,
+      "uncommitted": 0,
+      "lacks": [],
+      "leftOut": [],
+      "work": { "commits": 1, "files": 0 },
+      "check": {
+        "commit": "306a967f976ebd7de25d9e0aa1cf499e8b6d4928",
+        "scripts": "8c5967fd8486f34493710cc39b240aad46536cf4ee421ffd0479e6542db03e36",
+        "result": "running",
+        "startedAt": 1797435000000
+      },
+      "createdAt": 1797431525000,
+      "updatedAt": 1797435000000
+    },
+    {
+      "copyId": "cpy_01m9zmat78ptzjv8md01g1m710",
+      "project": "/Users/sam/Projects/shop",
+      "path": "/Users/sam/Projects/shop.copies/copy-g1m710",
+      "title": "ログインを直す",
+      "name": "copy",
+      "branch": "lunafold/copy",
+      "target": "main",
+      "base": "1405df66cbe219b0bf6355bc3d60361a8376b6b4",
+      "state": "saved",
+      "portBase": 20020,
+      "uncommitted": 0,
+      "lacks": [],
+      "leftOut": [],
+      "savedUntil": 1800027136000,
+      "createdAt": 1797431585000,
+      "updatedAt": 1797435136000
+    }
+  ]
+}

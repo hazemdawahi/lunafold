@@ -1,0 +1,18 @@
+{
+  "copyId": "cpy_01m9zm7518mj2q4gsbtjhgtp3z",
+  "project": "/Users/sam/Projects/shop",
+  "path": "/Users/sam/Projects/shop.copies/fix-login-2-hgtp3z",
+  "title": "Fix login",
+  "name": "fix-login-2",
+  "branch": "lunafold/fix-login-2",
+  "target": "main",
+  "base": "1405df66cbe219b0bf6355bc3d60361a8376b6b4",
+  "state": "conflicts",
+  "portBase": 20010,
+  "uncommitted": 0,
+  "lacks": [],
+  "leftOut": [],
+  "conflicts": { "commit": "0e8a3ad980ec179856012b7eecf4327e99cd44cd", "paths": ["app.py", "lib.py"] },
+  "createdAt": 1797431465000,
+  "updatedAt": 1797435065000
+}

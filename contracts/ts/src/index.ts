@@ -7,6 +7,8 @@
 // Lunafold reads and pass every other field through.
 import pathRules from "../../examples/state/PathRules.json" with { type: "json" };
 
+export * from "./copies.ts";
+
 // ---------------------------------------------------------------------------------------------
 // Versions, names and wire constants
 // ---------------------------------------------------------------------------------------------
@@ -747,6 +749,16 @@ export const DEFAULTS = {
   tunnelMessagesPerSecondMax: 400,
   tunnelPingIntervalMs: 20000,
   tunnelDialTimeoutMs: 5000,
+  copyGitMinVersion: "2.38.0",
+  copyNameMaxChars: 40,
+  copyIncludeFileMaxBytes: 1048576,
+  copyCommitFileMaxBytes: 104857600,
+  copyPortBase: 20000,
+  copyPortBlockSize: 10,
+  copyScriptTimeoutMs: 3600000,
+  copyMergeRoundsMax: 3,
+  copySavedDays: 30,
+  copyLogLinesShown: 40,
 } as const;
 export type DefaultName = keyof typeof DEFAULTS;
 

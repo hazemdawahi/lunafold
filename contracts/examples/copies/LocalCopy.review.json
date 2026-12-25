@@ -1,0 +1,32 @@
+{
+  "copyId": "cpy_01m9zm5ae87f8rhydrab96h9j4",
+  "project": "/Users/sam/Projects/shop",
+  "path": "/Users/sam/Projects/shop.copies/fix-login-96h9j4",
+  "title": "Fix login",
+  "name": "fix-login",
+  "branch": "lunafold/fix-login",
+  "target": "main",
+  "base": "1405df66cbe219b0bf6355bc3d60361a8376b6b4",
+  "state": "review",
+  "portBase": 20000,
+  "uncommitted": 3,
+  "lacks": ["node_modules"],
+  "leftOut": ["data/users.sqlite"],
+  "check": {
+    "commit": "306a967f976ebd7de25d9e0aa1cf499e8b6d4928",
+    "scripts": "8c5967fd8486f34493710cc39b240aad46536cf4ee421ffd0479e6542db03e36",
+    "result": "passed",
+    "startedAt": 1797435000000,
+    "endedAt": 1797435134000
+  },
+  "review": {
+    "id": "c97ace4c8fef2cee8fa0f3c9f52aab18dbd4f42438afe362ffb8f75ce4c04b84",
+    "reasons": [
+      { "reason": "tests_changed", "paths": ["tests/login.test.ts"] },
+      { "reason": "build_changed", "paths": [".github/workflows/ci.yml", "package.json"] },
+      { "reason": "left_out", "paths": ["data/users.sqlite"] }
+    ]
+  },
+  "createdAt": 1797431405000,
+  "updatedAt": 1797435134000
+}

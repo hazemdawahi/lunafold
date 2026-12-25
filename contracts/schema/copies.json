@@ -1,0 +1,186 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.lunafold.invalid/v1/copies.json",
+  "title": "Lunafold own copies on one device: a copy, its check, its merge, what waits for the owner (copies.md)",
+  "anyOf": [
+    { "$ref": "#/$defs/LocalCopy" }, { "$ref": "#/$defs/CopyList" }, { "$ref": "#/$defs/CopyReviewRules" }
+  ],
+  "$defs": {
+    "GitCommit": { "type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$", "description": "a full object id, SHA-1 or SHA-256" },
+    "GitBranch": { "type": "string", "minLength": 1, "pattern": "^(?!refs/heads/)[^\\s~^:?*\\[\\\\]+$", "description": "without refs/heads/" },
+    "GitPath": { "type": "string", "minLength": 1, "description": "a path as git names it, relative to the top folder; a folder ends with /" },
+    "GitPaths": { "type": "array", "items": { "$ref": "#/$defs/GitPath" } },
+    "CopyState": {
+      "enum": ["making", "working", "conflicts", "checking", "check_failed", "review", "ready", "waiting", "merged", "kept", "saved"]
+    },
+    "CopyRefusal": {
+      "description": "details.reason of an invalid_state error (copies.md §4, §14)",
+      "enum": [
+        "no_git", "git_too_old", "no_repository", "no_commit", "no_branch", "submodules", "no_place", "disk_full",
+        "in_progress", "other_branch", "folder_gone", "nothing_new", "no_check", "busy",
+        "not_merged", "undo_conflicts", "undo_waits"
+      ]
+    },
+    "CopyReason": {
+      "description": "why a copy waits for the owner (copies.md §7)",
+      "enum": ["check_new", "no_copy_script", "checks_changed", "tests_changed", "build_changed", "runs_code", "key", "left_out"]
+    },
+    "LocalCopy": {
+      "description": "one own copy on this device (copies.md §14)",
+      "type": "object",
+      "required": ["copyId", "project", "path", "title", "name", "branch", "target", "base", "state", "portBase", "uncommitted", "lacks", "leftOut", "createdAt", "updatedAt"],
+      "properties": {
+        "copyId": { "$ref": "common.json#/$defs/CopyId" },
+        "project": { "$ref": "common.json#/$defs/AbsPath" },
+        "path": { "$ref": "common.json#/$defs/AbsPath" },
+        "title": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1, "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+        "branch": { "$ref": "#/$defs/GitBranch" },
+        "target": { "$ref": "#/$defs/GitBranch" },
+        "base": { "$ref": "#/$defs/GitCommit" },
+        "state": { "$ref": "#/$defs/CopyState" },
+        "portBase": { "type": "integer", "minimum": 1024, "maximum": 65535 },
+        "uncommitted": { "$ref": "common.json#/$defs/Count" },
+        "lacks": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+        "leftOut": { "$ref": "#/$defs/GitPaths" },
+        "work": { "$ref": "#/$defs/CopyWork" },
+        "conflicts": { "$ref": "#/$defs/CopyConflicts" },
+        "check": { "$ref": "#/$defs/CopyCheck" },
+        "review": { "$ref": "#/$defs/CopyReview" },
+        "waiting": { "$ref": "#/$defs/CopyWait" },
+        "merge": { "$ref": "#/$defs/CopyMerge" },
+        "savedUntil": { "$ref": "common.json#/$defs/TimestampMs" },
+        "createdAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "updatedAt": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "allOf": [
+        { "if": { "properties": { "state": { "const": "conflicts" } } }, "then": { "required": ["conflicts"] }, "else": { "properties": { "conflicts": false } } },
+        { "if": { "properties": { "state": { "const": "waiting" } } }, "then": { "required": ["waiting", "check"] }, "else": { "properties": { "waiting": false } } },
+        { "if": { "properties": { "state": { "const": "review" } } }, "then": { "required": ["review"] } },
+        { "if": { "properties": { "state": { "enum": ["checking", "check_failed", "ready"] } } }, "then": { "required": ["check"] } },
+        { "if": { "properties": { "state": { "enum": ["kept", "saved"] } } }, "then": { "required": ["savedUntil"], "properties": { "work": false } } }
+      ],
+      "unevaluatedProperties": false
+    },
+    "CopyWork": {
+      "type": "object",
+      "required": ["commits", "files"],
+      "properties": {
+        "commits": { "$ref": "common.json#/$defs/Count" },
+        "files": { "$ref": "common.json#/$defs/Count" }
+      },
+      "unevaluatedProperties": false
+    },
+    "CopyConflicts": {
+      "description": "merge commit into the copy to go on; paths can be empty (copies.md §5)",
+      "type": "object",
+      "required": ["commit", "paths"],
+      "properties": {
+        "commit": { "$ref": "#/$defs/GitCommit" },
+        "paths": { "$ref": "#/$defs/GitPaths" }
+      },
+      "unevaluatedProperties": false
+    },
+    "CopyCheck": {
+      "description": "the newest run of the project's check (copies.md §6)",
+      "type": "object",
+      "required": ["commit", "scripts", "result", "startedAt"],
+      "properties": {
+        "commit": { "$ref": "#/$defs/GitCommit" },
+        "scripts": { "$ref": "common.json#/$defs/Sha256" },
+        "result": { "enum": ["running", "passed", "failed"] },
+        "failure": { "enum": ["exit", "timeout", "prepare", "changed_files"] },
+        "exitCode": { "type": "integer" },
+        "paths": { "$ref": "#/$defs/GitPaths" },
+        "startedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "endedAt": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "allOf": [
+        { "if": { "properties": { "result": { "const": "failed" } } }, "then": { "required": ["failure"] }, "else": { "properties": { "failure": false, "exitCode": false, "paths": false } } },
+        { "if": { "properties": { "result": { "const": "running" } } }, "then": { "properties": { "endedAt": false } }, "else": { "required": ["endedAt"] } }
+      ],
+      "unevaluatedProperties": false
+    },
+    "CopyReview": {
+      "description": "what waits for the owner (copies.md §7); id is what the answer carries",
+      "type": "object",
+      "required": ["id", "reasons"],
+      "properties": {
+        "id": { "$ref": "common.json#/$defs/Sha256" },
+        "reasons": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/CopyReviewItem" } },
+        "texts": {
+          "description": "the scripts of check_new, by path",
+          "type": "object",
+          "propertyNames": { "enum": [".lunafold/check.sh", ".lunafold/copy.sh"] },
+          "additionalProperties": { "type": "string" }
+        },
+        "approvedAt": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "unevaluatedProperties": false
+    },
+    "CopyReviewItem": {
+      "type": "object",
+      "required": ["reason", "paths"],
+      "properties": {
+        "reason": { "$ref": "#/$defs/CopyReason" },
+        "paths": { "$ref": "#/$defs/GitPaths" }
+      },
+      "unevaluatedProperties": false
+    },
+    "CopyWait": {
+      "description": "what keeps a checked copy from its target (copies.md §8)",
+      "type": "object",
+      "required": ["reason", "paths"],
+      "properties": {
+        "reason": { "enum": ["files", "busy", "target_moves"] },
+        "paths": { "$ref": "#/$defs/GitPaths" }
+      },
+      "unevaluatedProperties": false
+    },
+    "CopyMerge": {
+      "description": "Lunafold's newest merge of the copy (copies.md §8)",
+      "type": "object",
+      "required": ["commit", "into", "at"],
+      "properties": {
+        "commit": { "$ref": "#/$defs/GitCommit" },
+        "into": { "$ref": "#/$defs/GitCommit" },
+        "at": { "$ref": "common.json#/$defs/TimestampMs" },
+        "undone": { "$ref": "#/$defs/CopyUndo" }
+      },
+      "unevaluatedProperties": false
+    },
+    "CopyUndo": {
+      "description": "the commit that took a merge back (copies.md §9)",
+      "type": "object",
+      "required": ["commit", "onto", "at"],
+      "properties": {
+        "commit": { "$ref": "#/$defs/GitCommit" },
+        "onto": { "$ref": "#/$defs/GitCommit" },
+        "at": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "unevaluatedProperties": false
+    },
+    "CopyList": {
+      "description": "lunafold copies list --json (copies.md §13)",
+      "type": "object",
+      "required": ["copies"],
+      "properties": {
+        "copies": { "type": "array", "items": { "$ref": "#/$defs/LocalCopy" } }
+      },
+      "unevaluatedProperties": false
+    },
+    "CopyReviewRules": {
+      "description": "the files whose change waits for the owner (copies.md §7), gitignore-style, compared folded, matching at any depth; examples/copies/CopyReviewRules.json is normative and equals the Go constant",
+      "type": "object",
+      "required": ["checks", "tests", "testSettings", "build", "runs"],
+      "properties": {
+        "checks": { "$ref": "state.json#/$defs/PathPatternList" },
+        "tests": { "$ref": "state.json#/$defs/PathPatternList" },
+        "testSettings": { "$ref": "state.json#/$defs/PathPatternList" },
+        "build": { "$ref": "state.json#/$defs/PathPatternList" },
+        "runs": { "$ref": "state.json#/$defs/PathPatternList" }
+      },
+      "unevaluatedProperties": false
+    }
+  }
+}

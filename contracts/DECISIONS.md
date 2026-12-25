@@ -4401,6 +4401,127 @@ and the hub cannot read them.
   is larger is data, not settings. Cost: a larger file is left out and named. Source: config.md §9; README.md §2;
   values.md §9.
 
+## 57. Own copies of a project, on one device (2026-12-21)
+
+Inputs: git itself, tried on 2026-12-21 with 2.34.1, 2.38.0, 2.39.5, 2.43.0, 2.47.3 and 2.54.0 on Linux and macOS (about
+120 facts, a merge killed at 390 random moments, Git LFS 3.4.1); git's pages git-merge-tree, git-worktree, git-merge and
+gitrepository-layout (git-scm.com/docs); the pages on worktrees of Claude Code (code.claude.com/docs/en/worktrees.md),
+Codex (learn.chatgpt.com/docs/environments/git-worktrees) and Conductor (conductor.build/docs/reference/files-to-copy).
+This is the engine and a command. No session, no part of the router and no page uses it yet (copies.md).
+
+- **D-550 A copy is a locked git worktree beside the project, in a folder that leaves itself out.** At
+  `<project>.copies/<name>-<6 characters>` in the project's parent folder, on `lunafold/<name>`, from the last commit
+  of the branch that the project's folder is on. The copies folder holds a `.gitignore` with `*`. Why: a worktree
+  shares the project's history, settings and stored files, and git itself keeps one branch from being used twice.
+  Beside the project the folders above are the same, so version files and instructions there count; in
+  `.claude/worktrees/` the file sync would take build output along, and other tools clean up. The lock stops `git
+  worktree prune`. With the `.gitignore` neither a repository around it nor the file sync of today takes anything of
+  it, and no file of the project changes. Not a hidden folder: below one, Express 5 answers 404 to `res.sendFile` with
+  a full path, so a check would fail for no fault of the work. The entry in `.git/worktrees` is made first, without
+  files and alone in its repository: a git that lists the worktrees dies over a half made one (of 738 calls at the same
+  moment 11 failed, and with this rule none of 750). A name whose branch is on a remote is not taken again, or the next
+  work would land in the pull request of the first. Cost: a visible folder for each project; a path one level deeper,
+  so a project that reaches a neighbour as `../lib` does not find it from a copy; the copies folder itself goes up,
+  empty. Source: copies.md §2; git-worktree; expressjs.com/en/guide/migrating-5.html (`res.sendFile`); state.md §10.1.
+- **D-551 Own copies need git 2.38, a commit, a branch and no submodules.** Else the project gets none, with a reason
+  that a program can read. Why: git 2.34.1 has no `merge-tree --write-tree`, and it moves a branch under a running
+  rebase, whose end then fails; 2.38.0 does both right, and everything else used here worked in it. A commit made in a
+  copy's submodule lies in the copy's own part of `.git` alone and goes with it, and git's page advises against
+  several checkouts of a project with submodules. Cost: on Ubuntu 22.04 with its own git (2.34.1), and in projects
+  with submodules, sessions still work one at a time. Source: copies.md §4; git-merge-tree; git-worktree "BUGS".
+- **D-552 A copy gets the files that git does not carry, and says what it lacks.** With a `.worktreeinclude` what it
+  names, as Claude Code, Codex and Conductor read it; without one the small files of the never-synced list, such as
+  `.env`; in both cases the agents' instruction files and the project's scripts that git does not track. The record
+  counts the files not committed in the project's folder and names missing folders such as `node_modules`. The disk is
+  looked at first, with the room that Lunafold leaves free on every disk. Why: a project without its `.env` does not
+  start, and to ask for each copy would be a question that Lunafold can answer; the files stay on the device, beside
+  where they were. Conductor copies `.env*` by default for the same reason. Not Terraform's state: two copies of one
+  state part. A checkout that fills the disk stops the owner's own work. Cost: until a project has a `copy.sh`, its
+  copies use the same database as its folder; packages are installed again in each, and nobody counts their size
+  before. Source: copies.md §3; state.md §10.3; data.md §5.5.
+- **D-553 Lunafold commits a copy and merges its target in, without a session and without a half merge.** What is not
+  committed becomes a commit, except secrets by name, files above 100 MiB and repositories inside the copy, which are
+  named, and what a command wrote into a new `node_modules` or the like. `git merge-tree` computes the merge without
+  touching a file; when it does not fit, nothing changed and the files are named. The copy's work counts from the newest
+  commit of the target that it took in, which its record keeps. A git that only adds objects or reads a list runs once
+  more when it fails. Why: an agent whose sandbox keeps `.git` read-only, as Codex's does, needs no commit of its own; a
+  `git merge` in the copy can stop half way over a hook, a signature or a conflict. A commit goes to every machine and to
+  GitHub, so a secret must never get into one. Counted from the commit that both sides have, a file that the owner took
+  out with `git commit --amend` or `git reset` came back with the copy. A `git gc` at the same moment ends a git that
+  writes objects. Cost: Lunafold's commits are not signed, so a remote that asks for signatures refuses them; a conflict
+  is solved by `git merge` in the copy and the same call again; the commits that the owner took off the target stay in
+  the history of the copy's branch. Source: copies.md §5, §12; git-merge-tree "EXIT STATUS";
+  learn.chatgpt.com/docs/agent-approvals-security.md "Protected paths in writable roots"; docs.github.com "About large
+  files on GitHub".
+- **D-554 The check runs on exactly the commit that is merged, in a checkout of its own.** The project's
+  `.lunafold/check.sh`, in the text of the target and never the copy's, runs in a folder at that commit that is a
+  repository by itself: with the project's objects (`objects/info/alternates`), a list of its branches and tags, and its
+  settings, but not its stash. `.lunafold/copy.sh` gives it packages and a database of its own; it has `CI=1` and ports
+  of its own; no file that git tracks may change; a text runs only after the owner saw it once. Why: a check in the
+  copy sees ignored leftovers and work that is not in the commit, and the session would have to wait for it; a session
+  must not judge itself; Playwright's own example uses a server that runs already when `CI` is not set, and that can
+  be another copy's. A worktree for each check would leave entries in the project's `.git`, which syncs. With a `.git`
+  that shared the project's (`commondir`), a script's `git stash`, tag, setting or lock file reached the owner's own
+  repository. Cost: each check starts from nothing; a project says once, in two scripts, how it is prepared and checked;
+  a script cannot leave a tag in the project. Source: copies.md §6; gitrepository-layout (`objects/info/alternates`,
+  `commondir`); playwright.dev/docs/test-webserver.
+- **D-555 A checked copy merges by itself; changes to what judges it or runs by itself wait for the owner.** Tests and
+  their settings, build and CI files, the fields of a `package.json` or `pyproject.toml` that run something, files that
+  tools run by themselves, `.lunafold/` and the programs that its scripts name, something shaped like a key (D-828),
+  also in an older commit of the copy, files that no commit holds, a project without `copy.sh`, a new text of the
+  scripts. The review holds the new texts themselves, and the answer names exactly what was shown. A failed, missing or
+  conflicting check merges nothing, whoever asks. `lunafold copies` asks at a terminal only, and has no flag for a yes.
+  Why: asking for every merge teaches to say yes without looking; a check says nothing about a change that weakens the
+  check. A new test does not wait, since work that comes with its tests is the usual case. A script can have changed
+  between the look at its file and the yes, so the text that is shown is the one that will run. The one who runs the
+  command is often the agent whose work it is. Cost: patterns by file name miss a project's own places for tests, and a
+  Java or C++ project waits for each change of its build file. They are no wall: a session that hides something on
+  purpose finds a way past names and shapes. Source: copies.md §7, §13; state.md §10.4, §14.3; D-828.
+- **D-556 One merge commit, put on as a fast-forward, past files that nobody changed.** In the folder that has the
+  branch checked out, by `git merge --ff-only` with every setting that could change it overridden; when no folder has
+  it, by a `git fetch` from the repository itself, which refuses a branch in use. It waits only for the files it
+  changes, and names them. From its last look until the branch has moved Lunafold holds the folder: the `index.lock` is
+  its own, its git works on a second index, and a `reference-transaction` hook of its own lets that git move the target
+  and no other branch. After it the branch must be at that commit. Never a push. Why: git refuses as a whole and keeps
+  other work; without the flags it replaces an ignored file, or stashes an edited one and can leave conflict marks in it;
+  with `branch.main.mergeOptions = -s ours` it makes another commit that drops the work, even under `--ff-only`. Three
+  things it does without a word, so Lunafold looks first: it writes a file again that somebody deleted, it deletes what
+  is staged where a file becomes a folder, and in a sparse checkout it writes over files that it does not track. It
+  lets go of its lock before it moves the branch: in a test with a person who switches, stages and commits at that moment,
+  7 of 16 runs ended with the merge on another branch or half in his commit, and none since Lunafold holds the folder.
+  `git update-ref` would leave a checked out folder behind, or break a rebase. Cost: a merge can wait for a file that
+  somebody keeps edited; one merge commit per task in the history; the owner's own git says for that moment that the
+  index is locked, and after a Lunafold that was killed then it says so until the next call. Source: copies.md §8;
+  git-merge; git-fetch; git-read-tree "Two Tree Merge"; githooks (`reference-transaction`).
+- **D-557 Undo is a commit, and the copy keeps its work.** The target gets a commit without what the merge brought, also
+  under newer commits. Then the copy's branch takes in the target from before the undo, and the undo without its
+  changes. Why: a branch that goes back loses newer commits and parts from a remote and from other machines that have
+  the merge. After a revert git still counts the work as merged: the next merge from the target deletes it from the
+  copy, and merging the copy again brings nothing. The same after a `git revert -m 1` by hand, which the copy's next
+  update finds by the words that git writes into it. Cost: two commits in the history instead of none; an undo whose
+  lines were changed since is refused; a revert by hand with other words is not found. Source: copies.md §9; git's howto
+  "revert-a-faulty-merge" (kernel.org).
+- **D-558 Nothing of a copy goes unsaved, and nothing asks first.** Its commits, also those that only its reflog
+  names, get refs under `refs/lunafold/saved/<copyId>/`; what is not committed becomes a commit; ignored files move
+  aside, except folders that a command makes again. A folder that is closed to its owner is opened first: git only warns
+  of it and ends with 0. Nothing is deleted before all of it has its place, and what fails before leaves the copy as it
+  was. For 30 days Restore brings the copy back at its place; when its branch was made again meanwhile and went another
+  way, on the next free name. Why: bringing back is better than a question, and `git worktree remove` counts neither
+  ignored files nor commits on no branch. Cost: a large ignored file stays on the disk 30 days
+  longer; the list of folders that are not kept is by name; what the copy's own database held goes with it, and so does
+  what a program still writes into the folder while it goes. Source: copies.md §10; git-worktree;
+  code.claude.com/docs/en/worktrees.md "Clean up worktrees".
+- **D-559 A merge that was cut is taken back file by file.** What a merge, an update or an undo is about to change is
+  written down first, with what was so before: files that somebody deleted, or had staged already as the merge has them.
+  The git that changes a folder holds Lunafold's lock too, in a session of its own, and is never told to stop. If it died
+  all the same, each file that holds the new content, is gone or was half written gets the old one back; a file with any
+  other content stays, and so does what was so before. An `index.lock` goes only when Lunafold's words are in it, other
+  lock files when they are from that time. Why: of 390 merges killed at random moments most left the folder half way, some
+  with a file cut in its writing and some with a lock that stops every later merge, and the file sync would carry that to
+  every machine; git leaves the same after a plain SIGTERM. Afterwards nobody can tell a file that git was about to write
+  from one that somebody had deleted. Cost: a file is written before and after each change of a folder; the age of the
+  other locks decides whether they were git's. Source: copies.md §11.
+
 ## 59. Codex: its files, its process, its trust (2026-12-21)
 
 Inputs: the published packages `@openai/codex` 0.171.0, 0.178.0 and 0.179.0 and `@agentclientprotocol/codex-acp` 2.16.1,

@@ -111,7 +111,7 @@ APP_TIMEOUT ?= 25m
 # watcher never sleeps, so a test program does not. It would print a line every 24 days. It goes with Go 1.27.6.
 APP_TEST := env GODEBUG=schedtrace=2147483647 $(GO) test $(RACE) -count=1 -timeout $(APP_TIMEOUT)
 APP_DISK := /internal/data$$|/internal/data/|/internal/runtime/datapipe$$
-APP_PROJECTS := /internal/(gitwork|cowcopy|projectenv)($$|/)
+APP_PROJECTS := /internal/(copies|gitwork|cowcopy|projectenv)($$|/)
 
 app-test:
 ifeq ($(APP_PART),files)

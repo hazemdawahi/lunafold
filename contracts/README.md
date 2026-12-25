@@ -28,6 +28,7 @@ Go/TypeScript types. Scope comes from the owner's plan, which is private; decisi
 | environment.md | a project's environment on a machine: what it needs, its tools, packages and databases, when they are made ready, what the chat, the card and the agent are told | A3, A2, C1 |
 | agents.md | `AgentAdapter`, the Claude adapter, TUI hooks and wrapper, tool setup, fake ACP agent, the Codex adapter | A2, A3 |
 | config.md | laptop config, Keychain, control socket, Worker config, machine env, settings, setup outputs, caps, **all defaults** | all |
+| copies.md | own copies: several sessions on one project, the check, the merge, undo, what is kept (not switched on) | A3 |
 | DECISIONS.md | decisions `D-n`, deviations from DESIGN and PLAN, open questions | all |
 
 Each file starts with who implements it and its sources. Every timer, threshold and limit is a name from config.md §9;
@@ -96,6 +97,7 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 | Data, data set, pack | A big file that moves as pieces instead of through the router's index; what has a version and moves as one; the small files of one data folder as one data set (data.md §1). |
 | Manifest | The text that lists a data set's files and their pieces; its id names the version (data.md §3). |
 | Data pipe | The straight path between a laptop and an own machine, over SSH with a key that can do nothing else (data.md §6). |
+| Own copy, target | A git worktree that Lunafold makes for one session, on a branch of its own (`cpy_…`) / the branch it merges into (copies.md §1). |
 | Resume set / lazy set | Session files needed to resume / the rest (state.md §13.3). |
 | Host, HostFacts | The Linux server an own machine's container runs on; what is known about it (power.md §1). |
 | Power plan | What a laptop has to know to stop and start one own machine: which server it is, and what a stop does there (`PowerPlan`, power.md §4). |
@@ -120,7 +122,7 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 | `lck_` | lock | `psh_` | push address |
 | `dtr_` | data transfer | `prj_` | project |
 | `yes_` | yes for environment values | `add_` | add of a new server |
-| `fwd_` | forward | | |
+| `fwd_` | forward | `cpy_` | own copy of a project |
 
   Not ULIDs: agent namespaces `agt_<agent>` (`agt_claude`); session ids are the agent's own (Claude: UUID), for a basic
   agent a UUID of Lunafold's (agent-profiles.md §6.1); WebDAV lock tokens `urn:uuid:<uuid>`; secrets use the formats of
@@ -144,7 +146,7 @@ Paths: architecture.md §4.1. A builder changes only its own paths and asks the 
 |---|---|---|
 | A1 sync | `app/internal/sync/` | `Storage`, `Syncer`; state.md §2–§12 device side; files-api.md §5–§9 client side |
 | A2 state + agents | `app/internal/agentstate/`, `app/internal/agents/claude/`, `app/cmd/fake-acp-agent/` | `AgentAdapter`, `AgentStateSync`, `Tokenizer`; state.md §13–§16; agents.md |
-| A3 runtime | `app/cmd/lunafold/`, `app/internal/runtime/`, `app/internal/proc/`, `app/internal/ownfile/`, `app/internal/envfile/` | `LeaseOracle`, `EventSink`; stream.md device side; modes.md §5–§6 device side; handoff.md; config.md §1–§3; machine.md §1.2–§1.8 runner side; values.md device side; the CLI commands setup calls (architecture.md §4.2) |
+| A3 runtime | `app/cmd/lunafold/`, `app/internal/runtime/`, `app/internal/proc/`, `app/internal/ownfile/`, `app/internal/copies/`, `app/internal/envfile/` | `LeaseOracle`, `EventSink`, `Copies`; stream.md device side; modes.md §5–§6 device side; handoff.md; config.md §1–§3; machine.md §1.2–§1.8 runner side; values.md device side; the CLI commands setup calls (architecture.md §4.2); copies.md |
 | A3 jobs | `app/internal/jobs/` | `JobStore`; jobs.md §2 to §8, §11: the wrapper, the keeper, the store, the tools |
 | B1 router | `router/` except below | files-api.md; stream.md router side; modes.md; state.md router side; auth.md; config.md §4, §6, §8; values.md §4, §5; `FilesService` |
 | B2 web page | `router/web/` | stream.md §6 viewer side; files-api.md client side; auth.md browser side; values.md §2 in the browser |
@@ -242,6 +244,8 @@ COULD = only if time remains. Every item names the section that defines it; test
 - MUST jobs, not switched on: the wrapper and the keeper (jobs.md §3, §4, §8); the store, the tools and `lunafold jobs`
   (jobs.md §5 to §7, §9, §11).
 - MUST `LeaseOracle` and `EventSink` (architecture.md §5.6–§5.7); wiring of all seams (architecture.md §5.1).
+- MUST own copies on one device: the engine behind `Copies` and the command `lunafold copies`, tested with the real git
+  (copies.md).
 - MUST `presence.owner` while a session is open in a terminal: how long the computer and that terminal were idle (push.md
   §4).
 - MUST environment values: a machine's key, finding, sealing, asking, writing, making and taking out (values.md §2 to

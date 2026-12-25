@@ -75,7 +75,7 @@ func TestTestSecretsDir(t *testing.T) {
 // directory is refused for it too, and the daemon still needs the directory.
 func TestRunnerNeedsNoTestSecretsDir(t *testing.T) {
 	if !secretFreeCommand([]string{"runner"}) || !secretFreeCommand([]string{"runner", "health"}) || !secretFreeCommand([]string{"agent", "login", "claude"}) ||
-		!secretFreeCommand([]string{"jobs", "read", "npm test"}) || !secretFreeCommand([]string{"mcp"}) || !secretFreeCommand([]string{"at-home", "192.168.1.2/24", "02:00:00:00:00:01"}) ||
+		!secretFreeCommand([]string{"jobs", "read", "npm test"}) || !secretFreeCommand([]string{"copies", "merge", "fix-login"}) || !secretFreeCommand([]string{"mcp"}) || !secretFreeCommand([]string{"at-home", "192.168.1.2/24", "02:00:00:00:00:01"}) ||
 		secretFreeCommand([]string{"daemon"}) || secretFreeCommand([]string{"keychain", "set", "device-token"}) || secretFreeCommand(nil) {
 		t.Fatal("secretFreeCommand")
 	}
