@@ -517,3 +517,24 @@ func TestProgram(t *testing.T) {
 		}
 	}
 }
+
+// On a slow computer the shell hears that its second process ended before it waits for it. The sh of a Mac says so in a line of its
+// own, which has no place in what a check says.
+func TestTheShellSaysNothingItself(t *testing.T) {
+	slow := strings.Replace(watched, "\nwait $!", "\nsleep 0.3\nwait $!", 1)
+	if slow == watched {
+		t.Fatal("it does not wait for its second process")
+	}
+	alive, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	defer alive.Close()
+	cmd := exec.Command("/bin/sh", "-c", slow, "sh", "sh", "-c", "echo out; echo err >&2; exit 7")
+	cmd.ExtraFiles, cmd.SysProcAttr = []*os.File{alive}, &syscall.SysProcAttr{Setsid: true}
+	out, err := cmd.CombinedOutput()
+	if code := cmd.ProcessState.ExitCode(); string(out) != "out\nerr\n" || code != 7 {
+		t.Errorf("it said %q and ended with %d, %v", out, code, err)
+	}
+}

@@ -414,8 +414,9 @@ const watched = `{ read -r x <&3; kill -KILL 0; } >/dev/null 2>&1 &
 exec 3<&-
 "$@"
 code=$?
-kill $! 2>/dev/null
-wait $! 2>/dev/null
+exec 2>/dev/null
+kill $!
+wait $!
 exit $code`
 
 // runScript runs the text of one script in dir, with the variables of the copy or of its check, and adds the output to the

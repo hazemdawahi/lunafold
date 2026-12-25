@@ -67,6 +67,9 @@ func newRig(t *testing.T) *rig {
 	r.write("shop/b.txt", "b1\n")
 	r.write("shop/.gitignore", ".env\nnode_modules/\n*.db\n")
 	r.git(r.dir, "init", "-q", "-b", "main", ".")
+	for _, tidies := range []string{"maintenance.autoDetach", "gc.autoDetach"} { // git tidies up while its command runs, not while a test copies the folder
+		r.git(r.dir, "config", tidies, "false")
+	}
 	r.commit(r.dir, "one")
 	r.e = r.engine()
 	return r

@@ -347,9 +347,12 @@ func TestWhoseServerItIs(t *testing.T) {
 	e.plan = mine
 	e.servers(e.plan)
 	wait(t, func() bool { a, err := c.Whose(ctx, mine.MachineID); return err == nil && a == at })
-	if err := c.SayMine(ctx, e.plan.MachineID, at); err != nil || !e.told() {
-		t.Fatalf("a yes: %v, the hub knows: %v", err, e.told())
+	said := time.Now()
+	err := c.SayMine(ctx, e.plan.MachineID, at)
+	if took := time.Since(said); err != nil || !e.told() && took < contract.PowerTellMs*time.Millisecond { // it holds nobody up for longer
+		t.Fatalf("a yes: %v after %s, the hub knows: %v", err, took, e.told())
 	}
+	wait(t, e.told)
 	if at, err := c.Whose(ctx, e.plan.MachineID); err != nil || at != (control.Whose{}) {
 		t.Fatalf("whose after the yes: %+v %v", at, err)
 	}
