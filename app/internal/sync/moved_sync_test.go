@@ -1390,6 +1390,91 @@ func TestMovedLeavesItsPlaceToAnother(t *testing.T) {
 	}
 }
 
+// While the router is away a project moves into a new one, or to the place of a new one that never went up, and another
+// takes its old place. New projects go up after everything else: a move that waited for one was told too late, and the
+// project that came to the old place was taken for the one that had left it (D-994).
+func TestMovedIntoANewOneAndAnotherTakesItsPlace(t *testing.T) {
+	cases := []struct {
+		name  string
+		steps func(d *device, look func())
+		moves []string
+		now   map[string]string
+	}{
+		{"into a new repository", func(d *device, look func()) {
+			d.mv("app", "aside")
+			d.mv("web", "app")
+			look()
+			d.repo("mono")
+			d.mv("aside", "mono/app")
+		}, []string{"app <- web", "mono/app <- app"}, map[string]string{"mono": "", "mono/app": "app", "app": "web", "all/one": "all/one", "all/two": "all/two"}},
+		{"with two new folders around it", func(d *device, look func()) {
+			d.repo("mono")
+			d.mkdir("mono/packages")
+			d.mv("app", "mono/packages/app")
+			look()
+			d.mv("web", "app")
+		}, []string{"app <- web", "mono/packages/app <- app"}, map[string]string{"mono": "", "mono/packages/app": "app", "app": "web", "all/one": "all/one", "all/two": "all/two"}},
+		{"a folder of projects", func(d *device, look func()) {
+			d.repo("mono")
+			d.mv("all", "mono/all")
+			d.mv("web", "all")
+			look()
+		}, []string{"all <- web", "mono/all <- all"}, map[string]string{"mono": "", "mono/all/one": "all/one", "mono/all/two": "all/two", "all": "web", "app": "app"}},
+		{"a folder without git", func(d *device, look func()) {
+			d.repo("mono")
+			d.mv("notes", "mono/notes")
+			look()
+			d.mv("web", "notes")
+		}, []string{"mono/notes <- notes", "notes <- web"}, map[string]string{"mono": "", "notes": "web", "app": "app", "all/one": "all/one", "all/two": "all/two"}},
+		{"to the place of a new one that never went up", func(d *device, look func()) {
+			d.repo("fresh")
+			look()
+			d.remove("fresh")
+			d.mv("app", "fresh")
+			d.mv("web", "app")
+		}, []string{"app <- web", "fresh <- app"}, map[string]string{"fresh": "app", "app": "web", "all/one": "all/one", "all/two": "all/two"}},
+		{"and out of it again", func(d *device, look func()) {
+			d.repo("mono")
+			d.mv("app", "mono/app")
+			d.mv("web", "app")
+			look()
+			d.mv("mono/app", "last")
+			look()
+			d.repo("mono/app")
+		}, []string{"app <- web", "last <- app"}, map[string]string{"mono": "", "mono/app": "", "last": "app", "app": "web", "all/one": "all/one", "all/two": "all/two"}},
+	}
+	for _, tc := range cases {
+		for _, again := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, restarts %v", tc.name, again), func(t *testing.T) {
+				d := newCluster(t).device("Mac", contract.DeviceLaptop)
+				h := newHub(d)
+				for _, p := range []string{"app", "web", "all/one", "all/two"} {
+					d.repo(p)
+				}
+				d.write("notes/today.md", "a folder without git")
+				d.flush()
+				first := h.ids()
+				h.reset()
+				d.away(true)
+				look := func() {
+					t.Helper()
+					if _, err := d.s.Flush(testCtx(t), testNS); err == nil {
+						t.Fatal("the flush went through without the router")
+					}
+					if again {
+						d.restart()
+					}
+				}
+				tc.steps(d, look)
+				look()
+				d.away(false)
+				d.flush()
+				h.want(t, first, tc.moves, tc.now)
+			})
+		}
+	}
+}
+
 // The entry at the new place changes between the scan and the commit: the move is sent again over the new version.
 func TestMovedOntoAChangedEntry(t *testing.T) {
 	c := newCluster(t)

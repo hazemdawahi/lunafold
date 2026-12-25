@@ -96,13 +96,14 @@ type firstUnit struct {
 
 // projects finds the project around a path, and remembers for one round where a .git is.
 type projects struct {
-	first map[string]bool // those whose first copy is not whole in the router
-	has   func(dir string) bool
-	git   map[string]bool
+	first  map[string]bool // those whose first copy is not whole in the router
+	inside map[string]bool // those in the folder of one of them that the router has (spaceMeta.Inside)
+	has    func(dir string) bool
+	git    map[string]bool
 }
 
 func (e *engine) projects() projects {
-	return projects{e.meta.First, func(dir string) bool {
+	return projects{e.meta.First, e.meta.Inside, func(dir string) bool {
 		g := joinPath(dir, ".git")
 		if e.recs[g].remote() || e.fs == nil {
 			return e.recs[g].remote()
@@ -122,14 +123,14 @@ func (p projects) repository(dir string) bool {
 }
 
 // of is the project of path q. One whose first copy is not whole yet keeps its paths when a folder around it becomes a
-// repository meanwhile.
+// repository meanwhile, and so does one that the router has and that moved into such a one.
 func (p projects) of(q string, isDir bool) string {
 	u := p.around(q, isDir)
 	if !isDir {
 		q = parentOf(q)
 	}
 	for ; len(q) > len(u); q = parentOf(q) {
-		if _, first := p.first[q]; first {
+		if _, first := p.first[q]; first || p.inside[q] {
 			return q
 		}
 	}
@@ -191,21 +192,47 @@ func (e *engine) routerHas(u string) bool {
 // takeFirst takes the first copies out of the changes that a scan found, into firsts: sendFirst sends them. What the scan
 // looked at is taken anew.
 func (e *engine) takeFirst(out *scanOut, changes []change) []change {
+	if e.meta.Inside == nil {
+		e.meta.Inside = map[string]bool{}
+	}
+	in := e.projects()
+	was := projects{maps.Clone(in.first), maps.Clone(in.inside), in.has, in.git} // before this look
+	news, still := e.noteInside(in, was, out)
 	maps.DeleteFunc(e.firsts, func(_ waitKey, c waitChange) bool {
 		it := out.items[c.path]
 		return out.covers(c.path) && (it == nil || !it.unstable)
 	})
-	in := e.projects()
-	waits := make([]bool, len(changes))
-	n := 0
+	ahead := map[string]bool{} // the folders around what does not wait: they go with it, bare
+	goAhead := func(p string) {
+		for d := parentOf(p); d != "" && !ahead[d]; d = parentOf(d) {
+			ahead[d] = true
+		}
+	}
+	for _, p := range news { // also when no file of it changed: they say where it is now
+		goAhead(p)
+	}
+	waits, units, n := make([]bool, len(changes)), make([]string, len(changes)), 0
 	for i, c := range changes {
 		if c.op == contract.OpDelete {
 			continue
 		}
-		u := in.of(c.path, c.kind == contract.EntryDir)
-		if e.isFirst(in, out, c, u) {
-			e.wait(c, u)
-			waits[i], n = true, n+1
+		units[i] = in.of(c.path, c.kind == contract.EntryDir)
+		if waits[i] = e.isFirst(was, still, out, c, units[i]); waits[i] {
+			units[i] = in.of(c.path, c.kind == contract.EntryDir) // by now it can have one of its own
+		} else {
+			goAhead(c.path)
+		}
+	}
+	for i, c := range changes {
+		if waits[i] = waits[i] && !ahead[c.path]; waits[i] {
+			e.wait(c, units[i])
+			n++
+		}
+	}
+	for p := range e.meta.Inside {
+		if !e.firstAround(p) {
+			delete(e.meta.Inside, p)
+			e.metaDirty = true
 		}
 	}
 	if out.full && e.meta.Fresh {
@@ -232,6 +259,7 @@ func (e *engine) takeFirst(out *scanOut, changes []change) []change {
 		}
 		return "", false
 	}
+	var with map[string]string // the folders with such a file in them → its project; made once, when it is needed
 	var held []string
 	for i, c := range changes {
 		if c.op != contract.OpDelete {
@@ -247,13 +275,20 @@ func (e *engine) takeFirst(out *scanOut, changes []change) []change {
 				unit, ok = u, true
 			}
 		}
-		for p := range e.recs {
-			if ok || !c.recursive {
-				break
+		if !ok && c.recursive {
+			if with == nil {
+				with = map[string]string{}
+				for p := range e.recs {
+					u, goes := goesWith(p)
+					for d := parentOf(p); goes && d != ""; d = parentOf(d) {
+						if _, known := with[d]; known {
+							break
+						}
+						with[d] = u
+					}
+				}
 			}
-			if isUnder(p, c.path) {
-				unit, ok = goesWith(p)
-			}
+			unit, ok = with[c.path]
 		}
 		if ok {
 			e.wait(c, unit)
@@ -281,23 +316,113 @@ func (e *engine) takeFirst(out *scanOut, changes []change) []change {
 	return rest
 }
 
-// isFirst reports whether the put or folder c belongs to the first copy of its project u, and notes a new project. A
-// folder that moved on this disk is a change to the project it was.
-func (e *engine) isFirst(in projects, out *scanOut, c change, u string) bool {
-	if _, first := e.meta.First[u]; first {
-		return true
+// noteInside keeps a project that the router has out of a first copy that waits: one that moved into a new project, also with
+// a folder around it (Inside), and one that moved to the place of a new project of which the router has nothing. So all
+// folders that moved are told in one commit (nameMoved): another one can be at the old place by now, and told first it would
+// count as the one that moved. So it does at the place of a first copy that has begun, where a move waits as long as nothing
+// else happened at its old place. A part of a repository without a .git is no project: it goes with the one that it is in
+// now. was are the projects before this look, news the places of those that moved in it, and still the folders that waited
+// before it, wherever that was, though the old place that out.moved names for them is one from before.
+func (e *engine) noteInside(in, was projects, out *scanOut) (news []string, still map[string]bool) {
+	to := map[string]string{} // the old place of each folder that moved → its new one
+	for p, from := range out.moved {
+		to[from.path] = p
 	}
-	if c.since() != 0 {
-		return false
+	for p := range was.inside {
+		d, r, alone := p, e.recs[p], out.moved[p].path == ""
+		for d != "" && to[d] == "" {
+			d = parentOf(d)
+		}
+		if d == "" && !(out.covers(p) && alone && r == nil) || d != "" && alone && r.observed() && e.seenAt(out, p).Ino == r.Local.Ino {
+			continue // it is where it was: what moved from around it is another folder, that was there before
+		}
+		delete(e.meta.Inside, p)
+		e.metaDirty = true
+		if d != "" && out.items[to[d]+p[len(d):]] != nil {
+			news = append(news, to[d]+p[len(d):])
+		}
 	}
-	for d := c.path; d != ""; d = parentOf(d) {
-		if from := out.moved[d].path; from != "" {
-			if _, first := e.meta.First[in.of(from, true)]; !first {
-				return false
+	for _, p := range news {
+		e.meta.Inside[p] = true
+	}
+	if len(out.moved) == 0 {
+		return nil, nil
+	}
+	holds := map[string]bool{} // the folders with a .git in them
+	for p := range out.items {
+		if baseOf(p) == ".git" {
+			for p = parentOf(p); p != "" && !holds[p]; p = parentOf(p) {
+				holds[p] = true
 			}
 		}
 	}
-	if !e.meta.Fresh && e.routerHas(u) {
+	waited, units := map[uint64]bool{}, map[string]bool{} // the folders that wait by their inode, and their projects: none after a restart
+	for _, c := range e.firsts {
+		units[c.unit] = true
+		if c.op == contract.OpMkdir {
+			waited[c.st.Ino] = true
+		}
+	}
+	still = map[string]bool{}
+	for p, from := range out.moved {
+		if _, first := was.first[was.of(from.path, true)]; first {
+			continue
+		}
+		if r := e.recs[from.path]; r == nil || r.Version != from.version { // the router heard of that place since
+			u := was.of(p, true)
+			_, here := was.first[u]
+			still[p] = waited[out.items[p].st.Ino] || here && !units[u]
+		}
+		if still[p] || !holds[p] && e.inRepository(out, from.path) {
+			continue
+		}
+		news = append(news, p)
+		e.meta.Inside[p], e.metaDirty = true, true // for as long as a first copy is around it (firstAround)
+		if in.around(p, true) != p {
+			continue
+		}
+		left := e.seenAt(out, from.path).Kind == kindNone
+		for d := parentOf(from.path); d != "" && left; d = parentOf(d) {
+			left = to[d] == "" // else the folder around the old place takes the name along
+		}
+		if begun, first := e.meta.First[p]; first && (!begun || !left) {
+			delete(e.meta.First, p)
+		}
+	}
+	return news, still
+}
+
+// firstAround reports whether a first copy that is not whole is around p.
+func (e *engine) firstAround(p string) bool {
+	for p != "" {
+		p = parentOf(p)
+		if _, first := e.meta.First[p]; first {
+			return true
+		}
+	}
+	return false
+}
+
+// isFirst reports whether the put or folder c belongs to the first copy of its project u, and notes a new project. A
+// folder that moved on this disk is a change to the project it was, and so is what moved with it.
+func (e *engine) isFirst(was projects, still map[string]bool, out *scanOut, c change, u string) bool {
+	if _, first := e.meta.First[u]; first {
+		return true
+	}
+	moved := false // u moved here with a first copy, whatever the router has at this place
+	for d := c.path; d != ""; d = parentOf(d) {
+		if from := out.moved[d].path; from != "" {
+			old := was.of(from+c.path[len(d):], c.kind == contract.EntryDir)
+			if _, first := was.first[old]; !first && (!still[d] || was.inside[old]) {
+				return false
+			}
+			if len(old) > len(from) && isUnder(old, from) && e.meta.Inside[u] {
+				u = d + old[len(from):] // it came along in a folder that the router has, and stays a project of its own
+			}
+			moved = moved || isUnder(u, d)
+		}
+	}
+	if !moved && (c.since() != 0 || !e.meta.Fresh && e.routerHas(u)) {
 		return false
 	}
 	if e.meta.First == nil {
@@ -324,10 +449,16 @@ func (e *engine) settleFirst() {
 		left[in.of(c.path, c.kind == contract.EntryDir)] = true
 	}
 	for u := range e.meta.First {
+		for d := u; d != "" && !left[u]; d = parentOf(d) { // it moved, and the router has it at its old place until that is told
+			_, left[u] = e.firsts[waitKey{d, true}]
+		}
 		if !left[u] {
 			delete(e.meta.First, u)
 			delete(e.told, u)
 			e.metaDirty = true
+			if e.firstAround(u) && e.routerHas(u) { // one of its own in a folder without a .git that still waits
+				e.meta.Inside[u] = true
+			}
 		}
 	}
 }

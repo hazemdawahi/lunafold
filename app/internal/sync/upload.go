@@ -159,6 +159,9 @@ func (e *engine) upload(ctx context.Context, changes []change, kind stepKind) er
 	e.movePuts = putIDs(ready)
 	defer func() { e.movePuts = nil }()
 	groups := e.plan(ready, guard)
+	if e.metaDirty && namesMove(ready) {
+		e.persist() // a new project whose bare folder goes up now is still one after a kill (noteInside)
+	}
 	for i, g := range groups {
 		if err := e.commitBatch(ctx, g.changes, g.guard, kind); err != nil {
 			for _, rest := range groups[i+1:] {

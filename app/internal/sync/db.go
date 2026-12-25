@@ -128,6 +128,9 @@ type spaceMeta struct {
 	// it belongs to first copies, whatever the router has of those projects.
 	First map[string]bool `json:"first,omitzero"`
 	Fresh bool            `json:"fresh,omitempty"`
+	// Inside are the projects that the router has in the folder of one of First: they moved there or went up before it, and
+	// nothing of them waits (D-994).
+	Inside map[string]bool `json:"inside,omitempty"`
 }
 
 // store is the local sync database: one bbolt file in the state directory (config.md §1

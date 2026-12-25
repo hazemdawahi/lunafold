@@ -240,7 +240,12 @@ linked folder. This is a unit for sending only: the router's list of projects (�
 
 **The router has a project** once a round of this device left nothing of it waiting. The device keeps that on its disk,
 so a first copy that was cut goes on as one. A device from before this section takes every project that it has a record
-of as there. A folder that moved on this disk (`movedFrom`, §4.1) is a change to the project it was.
+of as there. A folder that moved on this disk (`movedFrom`, §4.1) is a change to the project it was. That holds in the
+folder of a new project too (D-994): a folder with a `.git` in it, or one that was in no repository, goes up at once, with
+the folders above it bare, and what changes in it later does not wait either, also when a folder around it moves on or
+becomes a repository. A part of a repository goes with the project that it is in now. A new project that waits and moves,
+alone or with a folder around it, is still a new one. A move to the place of a first copy that was cut waits with it,
+until another folder is at the old place or a folder around that place moves.
 
 **A round** sends first what cannot wait, in the order of §12 and §9 as ever. Then come the first copies, project by
 project, each in that same order: one that was begun before the others, then the one used last (the newest `mtimeMs` of

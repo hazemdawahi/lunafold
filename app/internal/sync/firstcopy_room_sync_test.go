@@ -746,6 +746,391 @@ func TestAProjectMadeAgainWhileItsFirstCopyWaits(t *testing.T) {
 	}
 }
 
+// A project that the router has moves into a new one for which there is no room, and another one takes its old place. The
+// router hears of both at once, so both keep their ids. What changes in it later goes up as well, also after a restart, and
+// nothing else of the new one does: no part of a repository that moved there either (state.md §2.5, D-994).
+func TestAProjectMovesIntoOneThatWaits(t *testing.T) {
+	r, h := newFullRig(t, 20*gb, func(d *device) {})
+	router := newHub(r.d)
+	r.d.write("keep.txt", "the space is never empty")
+	r.d.project("api", gb/2, 3)
+	r.d.project("web", gb/2, 4)
+	r.d.project("shop", gb/2, 5)
+	r.d.write("shop/lib/one.txt", "a part of shop")
+	r.e.notify([]string{"keep.txt", "api", "web", "shop"}, false)
+	r.until("the projects", 100*time.Millisecond, 10*time.Second, func() bool {
+		return r.committed("api/.git/HEAD") && r.committed("web/.git/HEAD") && r.committed("shop/.git/HEAD") && r.allUp()
+	})
+	first := router.ids()
+	router.reset()
+	h.change(func() { h.budget = h.used + gb/4 }) // edits have room, first copies have none
+	r.d.project("mono", gb, 0)
+	r.d.mv("api", "mono/api")
+	r.d.mv("web", "api")
+	r.d.mv("shop/lib", "mono/lib")
+	r.e.notify([]string{"mono", "api", "web", "shop"}, false)
+	r.until("both moves", time.Second, time.Minute, func() bool { return r.committed("mono/api/.git/HEAD") && !r.committed("web") })
+	router.want(t, first, []string{"api <- web", "mono/api <- api"}, map[string]string{"mono/api": "api", "api": "web", "shop": "shop"})
+	waits := func(when string) {
+		t.Helper()
+		r.advance(time.Minute, time.Second)
+		for _, p := range []string{"mono/a.txt", "mono/.git", "mono/lib"} {
+			if r.committed(p) {
+				t.Fatalf("%s: %s is in the router, and the rest of its project waits", when, p)
+			}
+		}
+		if w := r.d.waiting(); w == nil || w.For != contract.WaitForRoom || w.Files != 5 {
+			t.Fatalf("%s: what waits: %+v", when, w)
+		}
+		if !r.committed("shop/lib/one.txt") {
+			t.Fatalf("%s: the only stored version of a file that waits went", when)
+		}
+		if r.d.s.Behind(testNS, "mono/api") || !r.d.s.Behind(testNS, "mono") {
+			t.Fatalf("%s: a session in mono/api is behind %v, one in mono %v", when, r.d.s.Behind(testNS, "mono/api"), r.d.s.Behind(testNS, "mono"))
+		}
+		r.d.quiet()
+	}
+	waits("after the moves")
+	r.edit("mono/api/a.txt", "edited while mono waits")
+	r.edit("mono/api/new.txt", "made while mono waits")
+	r.until("the edits", 100*time.Millisecond, 5*time.Second, func() bool {
+		return r.committed("mono/api/new.txt") && r.c.remoteContent("mono/api/a.txt") == "edited while mono waits"
+	})
+	waits("after the edits")
+	r.d.restart()
+	r.e = r.d.s.engine(testNS)
+	r.edit("mono/api/a.txt", "edited after a restart")
+	r.until("the edit after a restart", 100*time.Millisecond, 5*time.Second, func() bool {
+		return r.c.remoteContent("mono/api/a.txt") == "edited after a restart"
+	})
+	waits("after a restart")
+	h.change(func() { h.budget = 20 * gb })
+	r.until("the rest", 10*time.Second, 11*time.Minute, r.allUp)
+	r.d.there([]string{"mono", "api", "shop"}, "mono", "api", "shop")
+	r.c.noEntry("shop/lib")
+	router.want(t, first, []string{"mono/lib <- shop/lib"}, map[string]string{"mono/api": "api", "api": "web", "shop": "shop", "mono": ""})
+}
+
+// What waits for room moves on, alone, with a folder around it or with a project in it that the router has. However often the
+// computer looks, it is still new: nothing of it goes as something that cannot wait, which would end in an error for all
+// projects. And the one that the router has keeps its id, and its edits go up (state.md §2.5, D-994).
+func TestWhatWaitsMovesOn(t *testing.T) {
+	cases := []struct {
+		name  string
+		steps func(d *device, look func())
+		cut   bool   // the first copy of the project begun was cut before
+		known string // where api is then, which the router has
+		waits []string
+		moves []string
+		now   map[string]string
+	}{
+		{"a first copy that was cut", func(d *device, look func()) { d.mv("begun", "renamed") }, true, "api", []string{"renamed"},
+			[]string{"renamed <- begun"}, map[string]string{"renamed": "", "api": "api", "web": "web", "shop": "shop"}},
+		{"a first copy that was cut, and two others move up", func(d *device, look func()) {
+			d.mv("begun", "renamed")
+			d.mv("web", "begun")
+			d.mv("shop", "web")
+		}, true, "api", []string{"renamed"}, []string{"begun <- web", "renamed <- begun stale", "web <- shop"},
+			map[string]string{"renamed": "", "api": "api", "begun": "web", "web": "shop"}},
+		{"with a project in it", func(d *device, look func()) {
+			d.repo("mono")
+			d.mv("api", "mono/api")
+			look()
+			d.mv("mono", "suite")
+		}, false, "suite/api", []string{"suite"}, []string{"mono/api <- api", "suite <- mono"},
+			map[string]string{"suite": "", "suite/api": "api", "web": "web", "shop": "shop"}},
+		{"with a project in it, and another one takes its place", func(d *device, look func()) {
+			d.repo("mono")
+			d.mv("api", "mono/api")
+			look()
+			d.mv("mono", "suite")
+			d.mv("web", "mono")
+		}, false, "suite/api", []string{"suite"}, []string{"mono <- web", "mono/api <- api", "suite <- mono"},
+			map[string]string{"suite": "", "suite/api": "api", "mono": "web", "shop": "shop"}},
+		{"only a folder in it", func(d *device, look func()) {
+			d.repo("mono")
+			d.mkdir("mono/packages")
+			d.mv("api", "mono/packages/api")
+			look()
+			d.mv("mono/packages", "mono/pkgs")
+		}, false, "mono/pkgs/api", []string{"mono"}, []string{"mono/packages/api <- api", "mono/pkgs <- mono/packages"},
+			map[string]string{"mono": "", "mono/pkgs/api": "api", "web": "web", "shop": "shop"}},
+		{"a folder without git", func(d *device, look func()) {
+			d.write("jobs/big.bin", text("jobs", 2*gb))
+			d.mv("api", "jobs/api")
+			look()
+			d.mv("jobs", "tasks")
+		}, false, "tasks/api", []string{"tasks"}, []string{"jobs/api <- api", "tasks <- jobs"},
+			map[string]string{"tasks/api": "api", "web": "web", "shop": "shop"}},
+		{"a folder that becomes a repository", func(d *device, look func()) {
+			d.write("jobs/big.bin", text("jobs", 2*gb))
+			d.mv("api", "jobs/api")
+			look()
+			d.repo("jobs")
+			look()
+			d.remove("jobs/.git")
+			look()
+			d.repo("jobs")
+		}, false, "jobs/api", []string{"jobs"}, []string{"jobs/api <- api"},
+			map[string]string{"jobs": "", "jobs/api": "api", "web": "web", "shop": "shop"}},
+		{"with the folder around it", func(d *device, look func()) {
+			d.repo("work/mono")
+			look()
+			d.mv("work", "desk")
+		}, false, "api", []string{"desk/mono"}, []string{"desk <- work"},
+			map[string]string{"desk/mono": "", "api": "api", "web": "web", "shop": "shop"}},
+		{"a project moves out of it, and a new one is at its place", func(d *device, look func()) {
+			d.repo("mono")
+			d.mv("api", "mono/api")
+			look()
+			d.mv("mono/api", "last")
+			d.repo("mono/api")
+			d.write("mono/api/big.bin", text("mono/api", 2*gb))
+		}, false, "last", []string{"mono", "mono/api"}, []string{"last <- mono/api", "mono/api <- api"},
+			map[string]string{"mono": "", "mono/api": "", "last": "api", "web": "web", "shop": "shop"}},
+		{"a first copy that was cut, to the place of the project that took its own", func(d *device, look func()) {
+			d.mv("begun", "renamed")
+			look()
+			d.mv("api", "begun")
+			look()
+			d.mv("renamed", "api")
+		}, true, "begun", []string{"api"}, []string{"api <- begun stale", "begun <- api"},
+			map[string]string{"api": "", "begun": "api", "web": "web", "shop": "shop"}},
+		{"a first copy that was cut, there and back with a project in it", func(d *device, look func()) {
+			d.mv("api", "begun/api")
+			look()
+			d.mv("begun", "renamed")
+			look()
+			d.mv("renamed", "begun")
+		}, true, "begun/api", []string{"begun"}, []string{"begun <- renamed", "begun/api <- api", "renamed <- begun"},
+			map[string]string{"begun": "", "begun/api": "api", "web": "web", "shop": "shop"}},
+		{"a project takes its place, and leaves one that moves too", func(d *device, look func()) {
+			d.mv("web", "api/web")
+			d.mv("begun", "renamed")
+			look()
+			d.mv("api/web", "begun")
+			d.mv("api", "last")
+		}, true, "last", []string{"renamed"}, []string{"api/web <- web", "begun <- api/web", "last <- api", "renamed <- begun stale"},
+			map[string]string{"renamed": "", "last": "api", "begun": "web", "shop": "shop"}},
+		{"a folder around it whose bare folder is up", func(d *device, look func()) {
+			d.write("jobs/big.bin", text("jobs", 2*gb))
+			d.repo("jobs/mono")
+			d.write("jobs/mono/big.bin", text("jobs/mono", 2*gb))
+			d.mv("api", "jobs/mono/api")
+			look()
+			d.mv("jobs/mono/api", "jobs/api")
+			look()
+			d.mv("jobs", "tasks")
+		}, false, "tasks/api", []string{"tasks", "tasks/mono"}, []string{"jobs/api <- jobs/mono/api", "jobs/mono/api <- api", "tasks <- jobs", "tasks/mono <- jobs/mono"},
+			map[string]string{"tasks/api": "api", "tasks/mono": "", "web": "web", "shop": "shop"}},
+		{"one of two takes the place of the other", func(d *device, look func()) {
+			d.repo("mono")
+			d.repo("mono/part")
+			d.mv("api", "mono/part/api")
+			look()
+			d.mv("mono", "last")
+			d.mv("last/part", "mono")
+		}, false, "mono/api", []string{"mono", "last"}, []string{"last <- mono stale", "mono <- mono/part", "mono/part/api <- api"},
+			map[string]string{"mono": "", "mono/api": "api", "last": "", "web": "web", "shop": "shop"}},
+		{"in a folder that the router has, which moves into another new one", func(d *device, look func()) {
+			d.mv("api", "work/api")
+			d.repo("work/two")
+			d.write("work/two/big.bin", text("work/two", 2*gb))
+			look()
+			d.repo("mono")
+			d.mv("work", "mono/work")
+		}, false, "mono/work/api", []string{"mono", "mono/work/two"}, []string{"mono/work <- work", "work/api <- api"},
+			map[string]string{"mono": "", "mono/work/api": "api", "mono/work/two": "", "web": "web", "shop": "shop"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r, h := newFullRig(t, 20*gb, func(d *device) {})
+			router := newHub(r.d)
+			r.d.write("keep.txt", "the space is never empty")
+			r.d.write("work/notes.txt", "a folder without git that the router has")
+			for i, p := range []string{"api", "web", "shop"} {
+				r.d.project(p, gb/2, 3+i)
+			}
+			look := func() {
+				t.Helper()
+				paths, err := filepath.Glob(r.d.abs("*"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for i, p := range paths {
+					paths[i] = filepath.Base(p)
+				}
+				r.e.notify(append(paths, "begun", "mono", "jobs", "work", "mono/packages", "mono/api"), false)
+				r.advance(20*time.Second, time.Second)
+			}
+			look()
+			first := router.ids()
+			router.reset()
+			if tc.cut {
+				halfCopy(t, r, h)
+				r.d.write("begun/big.bin", text("begun", 2*gb))
+			}
+			h.change(func() { h.budget = h.used + gb/4 }) // edits have room, first copies have none
+			r.advance(20*time.Second, time.Second)
+			tc.steps(r.d, func() {
+				for _, p := range []string{"mono", "work/mono"} {
+					if r.d.exists(p) {
+						r.d.write(p+"/big.bin", text(p, 2*gb))
+					}
+				}
+				look()
+			})
+			look()
+			for i := range 3 {
+				edit := fmt.Sprint("edit ", i)
+				r.edit(tc.known+"/a.txt", edit)
+				for _, p := range tc.waits {
+					r.edit(p+"/note.txt", edit)
+				}
+				r.advance(20*time.Second, time.Second)
+				if st := r.d.s.Status()[0]; st.LastError != nil || st.Waiting == nil {
+					t.Fatalf("look %d: what waits: %+v, an error: %+v", i, st.Waiting, st.LastError)
+				}
+				if !r.committed(tc.known+"/a.txt") || r.c.remoteContent(tc.known+"/a.txt") != edit || r.d.s.Behind(testNS, tc.known) {
+					t.Fatalf("look %d: an edit of a project that the router has waits", i)
+				}
+				if now := router.ids(); now[tc.known] != first["api"] {
+					t.Fatalf("look %d: that project is another one in the router: %v, was %v", i, now, first)
+				}
+				for _, p := range tc.waits {
+					if r.committed(p+"/big.bin") || r.committed(p+"/note.txt") || !r.d.s.Behind(testNS, p) {
+						t.Fatalf("look %d: a part of %s is up, or nothing says that it waits", i, p)
+					}
+				}
+			}
+			r.d.quiet()
+			h.change(func() { h.budget = 40 * gb })
+			r.until("the rest", 10*time.Second, 11*time.Minute, r.allUp)
+			r.d.there(append(tc.waits, tc.known), append(tc.waits, tc.known)...)
+			router.want(t, first, tc.moves, tc.now)
+		})
+	}
+}
+
+// A small new project goes up in a folder without git that waits for room. From then on it is one that the router has: its
+// edits go up and it keeps its id, also when that folder moves there and back.
+func TestASmallProjectInAFolderThatWaits(t *testing.T) {
+	r, h := newFullRig(t, 20*gb, func(d *device) {})
+	router := newHub(r.d)
+	r.d.write("keep.txt", "the space is never empty")
+	r.e.notify([]string{"keep.txt"}, false)
+	r.until("the first file", 100*time.Millisecond, 10*time.Second, func() bool { return r.committed("keep.txt") && r.allUp() })
+	h.change(func() { h.budget = h.used + gb })
+	r.d.write("jobs/big.bin", text("jobs", 4*gb))
+	r.d.repo("jobs/small")
+	r.e.notify([]string{"jobs"}, false)
+	r.until("the small project", time.Second, 11*time.Minute, func() bool { return r.committed("jobs/small/README.md") })
+	r.advance(20*time.Second, time.Second)
+	id, at := router.ids()["jobs/small"], "jobs"
+	for _, to := range []string{"tasks", "jobs", "tasks"} {
+		r.d.mv(at, to)
+		r.e.notify([]string{at, to}, false)
+		r.advance(20*time.Second, time.Second)
+		at = to
+		r.edit(at+"/small/README.md", "edited in "+at)
+		r.edit(at+"/small/new.md", "new in "+at)
+		r.advance(20*time.Second, time.Second)
+		if !r.committed(at+"/small/new.md") || r.c.remoteContent(at+"/small/README.md") != "edited in "+at || r.d.s.Behind(testNS, at+"/small") {
+			t.Fatalf("in %s an edit of the small project waits", at)
+		}
+		if now := router.ids(); id == 0 || now[at+"/small"] != id {
+			t.Fatalf("in %s it is another one in the router: %v, was %d", at, now, id)
+		}
+		if r.committed(at+"/big.bin") || !r.d.s.Behind(testNS, at) {
+			t.Fatalf("in %s the large file is up, or nothing says that it waits", at)
+		}
+		r.d.quiet()
+	}
+}
+
+// The same, and the device is killed when the commit with the bare folder of the new project went through. After it the
+// new project is still one that waits, though the router has its folder.
+func TestAKillAfterAMoveIntoOneThatWaits(t *testing.T) {
+	r, h := newFullRig(t, 20*gb, func(d *device) {})
+	router := newHub(r.d)
+	r.d.write("keep.txt", "the space is never empty")
+	r.d.project("api", gb/2, 3)
+	r.e.notify([]string{"keep.txt", "api"}, false)
+	r.until("the project", 100*time.Millisecond, 10*time.Second, func() bool { return r.committed("api/.git/HEAD") && r.allUp() })
+	first := router.ids()
+	router.reset()
+	h.change(func() { h.budget = h.used + gb/4 })
+	saved, commits := filepath.Join(t.TempDir(), "sync.db"), 0
+	r.d.st.onCommit = func(contract.CommitRequest) error {
+		if commits++; commits > 1 {
+			return routerDown()
+		}
+		data, err := os.ReadFile(filepath.Join(r.d.stateDir, "sync.db"))
+		if err == nil {
+			err = os.WriteFile(saved, data, 0o600)
+		}
+		if err != nil {
+			t.Error(err)
+		}
+		return nil
+	}
+	r.d.project("mono", gb, 0)
+	r.d.mv("api", "mono/api")
+	r.e.notify([]string{"mono", "api"}, false)
+	r.until("the kill", 100*time.Millisecond, 10*time.Second, func() bool { return commits > 1 })
+	r.d.stop()
+	if err := os.Rename(saved, filepath.Join(r.d.stateDir, "sync.db")); err != nil {
+		t.Fatal(err)
+	}
+	r.d.st.onCommit = nil
+	r.d.start()
+	r.e = r.d.s.engine(testNS)
+	r.until("the project at its new place", time.Second, time.Minute, func() bool { return r.committed("mono/api/.git/HEAD") && !r.committed("api") })
+	r.advance(time.Minute, time.Second)
+	if w := r.d.waiting(); w == nil || w.Files != 4 || r.committed("mono/a.txt") || r.committed("mono/.git") {
+		t.Fatalf("the new project does not wait as a whole: %+v", w)
+	}
+	r.d.quiet()
+	h.change(func() { h.budget = 20 * gb })
+	r.until("the rest", 10*time.Second, 11*time.Minute, r.allUp)
+	r.d.there([]string{"mono"}, "mono")
+	router.want(t, first, []string{"mono/api <- api"}, map[string]string{"mono/api": "api", "mono": ""})
+}
+
+// A project waits at the place of a first copy that was cut (TestAProjectTakesThePlaceOfAFirstCopyThatWaits). Another one
+// takes its old place: then both moves are told at once, and nobody takes the one for the other.
+func TestAMoveThatWaitsGoesBeforeItsPlaceIsTaken(t *testing.T) {
+	r, h := newFullRig(t, 20*gb, func(d *device) {})
+	router := newHub(r.d)
+	r.d.write("keep.txt", "the space is never empty")
+	r.d.project("old", gb/2, 3)
+	r.d.project("other", gb/2, 4)
+	r.e.notify([]string{"keep.txt", "old", "other"}, false)
+	r.until("the older projects", 100*time.Millisecond, 10*time.Second, func() bool {
+		return r.committed("old/.git/HEAD") && r.committed("other/.git/HEAD") && r.allUp()
+	})
+	first := router.ids()
+	router.reset()
+	halfCopy(t, r, h)
+	r.d.remove("begun")
+	r.d.mv("old", "begun")
+	r.d.write("begun/new.bin", text("new", gb))
+	r.e.notify([]string{"begun", "old"}, false)
+	r.advance(5*time.Minute, 5*time.Second)
+	if !r.committed("old/.git/HEAD") || r.d.waiting() == nil {
+		t.Fatal("the project is not at its old place in the router, or nothing waits")
+	}
+	r.d.mv("other", "old")
+	r.e.notify([]string{"old", "other"}, false)
+	r.advance(5*time.Minute, 5*time.Second)
+	h.change(func() { h.budget = 20 * gb })
+	r.until("both projects at their new places", 10*time.Second, 11*time.Minute, func() bool {
+		return r.committed("begun/new.bin") && r.committed("old/.git/HEAD") && !r.committed("other") && r.allUp()
+	})
+	r.d.there([]string{"begun", "old"}, "begun", "old")
+	router.want(t, first, []string{"begun <- old", "old <- other"}, map[string]string{"begun": "old", "old": "other"})
+}
+
 // Two computers have the same folder. What one of them brought does not wait on the other one, nothing is there twice, and
 // the rest arrives on both.
 func TestTwoComputersWithTheSameFolder(t *testing.T) {

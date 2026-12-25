@@ -2545,6 +2545,27 @@ is kept under a project's id must not be lost, so these rules have to hold for g
   deleted and made again at once can get the inode of the old one, and counts as the same one, as before. A move can be
   told one scan later. A WebDAV lock on the folder alone (depth 0) still lets a repository in it go ahead, which gets
   the id of the deleted one then. Source: state.md §4.1, §8.1, §9.
+- **D-994 A project that the router has never waits for a new one that it moves into.** Its move is told at once, with
+  the bare folders above it, and so is every later change in it, while the new project around it waits for its turn or
+  for room (state.md §2.5). The same holds at the place of a new project of which nothing went up yet. Where the first
+  copy of the project at the new place was cut, the move waits with it as before, but only until another folder is at
+  the old place. The device keeps the names of such projects on its disk, and saves them before the commit with the bare
+  folder, so that the new project is still a new one after a kill. The names go along when a folder around them moves
+  on, and so does the name of a small new project that went up in a folder that still waits. A look asks what each
+  project was before it: a new one that waits and moves is still new, also when it moves again and when the router has
+  its bare folder or half of it. Else it would go up as something that cannot wait, and on a full router that ends in an
+  error for every project. A project at the place of a cut first copy is told at once, too, when a folder around its own
+  old place moves in the same look, which would take its name along. Why: new projects go up after everything else
+  (D-806), so the move into one went after the move of another project to the old place. The router reads a `movedFrom`
+  against the place that it names, found another folder there, and took the project for the wrong one: the name and the
+  sessions of the project that had moved were gone. The random test of D-382 found it at one seed. And on a full router
+  the edits of a known project would have waited for as long as the new one around it. Not taken: to hold back whatever
+  comes to the old place, since a third project would then wait for room as well, and a session in it could go to
+  another machine without its files. Cost: the other machines see the folder of a new project with only that project in
+  it until the rest is up. A folder of a repository without a `.git` still waits with the new project. The first copy of
+  a project that was cut and then moved, while another took its place, can still lose its name. And a project that is
+  made at the place of one that moved away, both in one look, counts as the one before, so it does not wait. Source:
+  state.md §2.5, §4.1, §17.2.
 
 ## 43. Claude's setup with several computers (2026-12-21)
 

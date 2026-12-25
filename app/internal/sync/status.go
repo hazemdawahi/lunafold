@@ -24,6 +24,7 @@ type statusData struct {
 	lastErr     *contract.ErrorBody
 	waiting     *contract.SyncWaiting
 	behind      map[string]bool // the projects of which something waits here (Behind); never changed in place
+	inside      map[string]bool // those in the folder of one of them that do not wait (spaceMeta.Inside), as behind
 	warnings    map[string]contract.Warning
 	guards      []contract.LocalGuard
 	reviews     []ReviewItem
@@ -155,7 +156,8 @@ func (e *engine) publish() {
 	stuck := e.stuckNames()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.st.guards, e.st.reviews, e.st.pending, e.st.behind, e.st.unsent = guards, reviews, pending, behind, stuck
+	e.st.guards, e.st.reviews, e.st.pending, e.st.unsent = guards, reviews, pending, stuck
+	e.st.behind, e.st.inside = behind, maps.Clone(e.meta.Inside)
 	e.st.whole = e.looked && len(e.urgent) == 0
 	e.st.pendingUp, e.st.pendingDown, e.st.waiting = up+int64(len(e.firsts)), max(pendingDown, e.st.toCome), waiting
 	if full := len(e.noSpace) > 0; full != e.st.noSpace {
@@ -535,12 +537,12 @@ func (s *Syncer) Behind(ns, rel string) bool {
 		return false
 	}
 	e.mu.Lock()
-	behind := e.st.behind
+	behind, inside := e.st.behind, e.st.inside
 	e.mu.Unlock()
 	if len(behind) == 0 {
 		return false
 	}
-	in := projects{behind, func(dir string) bool {
+	in := projects{behind, inside, func(dir string) bool {
 		_, err := os.Lstat(filepath.Join(e.root, filepath.FromSlash(dir), ".git"))
 		return err == nil
 	}, map[string]bool{}}
