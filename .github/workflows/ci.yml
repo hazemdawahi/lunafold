@@ -306,8 +306,12 @@ jobs:
         include:
           - part: terminal
             tests: test/tui-return.test.ts test/two-computers.test.ts
+          - part: server
+            tests: test/power.test.ts test/project-ready.test.ts test/values-first-start.test.ts test/values.test.ts
           - part: rest
-            tests: --exclude test/tui-return.test.ts --exclude test/two-computers.test.ts
+            tests: >-
+              --exclude test/tui-return.test.ts --exclude test/two-computers.test.ts
+              --exclude test/power.test.ts --exclude test/project-ready.test.ts --exclude test/values-first-start.test.ts --exclude test/values.test.ts
     env:
       # The demo loop scenarios fail instead of skipping when the binaries miss a need (e2e/src/paths.ts).
       LUNAFOLD_E2E_REQUIRE_SCENARIOS: "1"
