@@ -366,12 +366,12 @@ export class StandInServer {
     await sleep(this.downMs);
     if (this.hangs) return;
     this.powered = false;
+    this.note("off"); // `on` says so from here on, and the hub can know it before the last file is written
     await this.down();
     await this.change((c) => {
       c.state = this.words.off;
       if (c.fails.start?.stderr === STILL_STOPPING) delete c.fails.start;
     });
-    this.note("off");
   }
 
   private async goUp(): Promise<void> {
