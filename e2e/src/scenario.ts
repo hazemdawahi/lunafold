@@ -43,14 +43,25 @@ const IGNORED = [/^\.DS_Store$/, /^\._/, /^\.lunafold-tmp-/, /~$/, /\.sw[po]$/];
 export function localTree(root: string): Map<string, string> {
   const out = new Map<string, string>();
   if (!existsSync(root)) return out;
+  /** Undefined for what was renamed or deleted since its folder was read, such as a lock of git. */
+  const there = <T>(look: () => T): T | undefined => {
+    try {
+      return look();
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw e;
+    }
+  };
   const walk = (dir: string): void => {
-    for (const name of readdirSync(dir).sort()) {
+    for (const name of there(() => readdirSync(dir).sort()) ?? []) {
       if (IGNORED.some((re) => re.test(name))) continue;
       const full = join(dir, name);
-      const st = statSync(full, { throwIfNoEntry: false });
-      if (st === undefined) continue; // renamed or deleted since the folder was read, such as a lock of git
-      if (st.isDirectory()) walk(full);
-      else if (st.isFile()) out.set(relative(root, full).split("\\").join("/"), sha256(readFileSync(full)));
+      const st = there(() => statSync(full));
+      if (st?.isDirectory()) walk(full);
+      else if (st?.isFile()) {
+        const bytes = there(() => readFileSync(full));
+        if (bytes !== undefined) out.set(relative(root, full).split("\\").join("/"), sha256(bytes));
+      }
     }
   };
   walk(root);

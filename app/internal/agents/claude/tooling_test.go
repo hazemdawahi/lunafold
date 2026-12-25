@@ -86,6 +86,9 @@ func TestBuildManifestAndGenerate(t *testing.T) {
 
 // git's own words for the name and the address come through as they are, also on a computer without npm; half an author is none.
 func TestTheManifestNamesGitsAuthor(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a folder with git and without npm is made with a link here, and git for Windows starts from its own folder only")
+	}
 	git, err := exec.LookPath("git")
 	if err != nil {
 		t.Skip("no git here")
