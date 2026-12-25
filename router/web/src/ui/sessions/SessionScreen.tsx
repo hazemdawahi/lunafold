@@ -297,6 +297,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
       preloadColours();
       preloadCards();
       StepDetails.preload();
+      FirstReply.preload();
     }, 300);
     return () => clearTimeout(t);
   }, [ready]);

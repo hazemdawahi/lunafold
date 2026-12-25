@@ -35,6 +35,7 @@ addEventListener("load", () => {
     import("../src/ui/sessions/ModePicker.tsx"),
     import("../src/ui/sessions/SessionActions.tsx"),
     import("../src/ui/sessions/StepDetails.tsx"),
+    import("../src/ui/sessions/FirstReply.tsx"),
     import("../src/ui/sessions/Suggest.tsx"),
     import("../src/ui/shell/parts/doc.ts"),
   ]);

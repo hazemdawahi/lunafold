@@ -119,7 +119,7 @@ test("a visitor who turns the network off has all of it", async ({ page, context
   page.on("requestfailed", (r) => missed.push(r.url()));
   const app = await open(page);
   // What the page still loads by itself: the app's other screens, and a part for each first tap.
-  const parts = ["chat", "openCards", "newSession", "projects", "machines", "files", "more", "ModePicker", "QuestionDialog", "SessionActions", "StepDetails", "Suggest", "doc"];
+  const parts = ["chat", "openCards", "newSession", "projects", "machines", "files", "more", "ModePicker", "QuestionDialog", "SessionActions", "StepDetails", "FirstReply", "Suggest", "doc"];
   await expect.poll(() => [...parts.filter((part) => !came.some((url) => url.includes(`/${part}-`))), ...onTheWay]).toEqual([]);
   await context.setOffline(true);
   await openSession(app);
