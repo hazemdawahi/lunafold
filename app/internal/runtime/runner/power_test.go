@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -339,7 +340,12 @@ func TestAStopTellsWhatStays(t *testing.T) {
 				p.hub.SetRoom(&plenty, &plenty)
 			}
 			if st := p.want(0, contract.OffSave, contract.OffSaved); (st.Left != nil) != stays {
-				t.Fatalf("saved with %+v left", st.Left)
+				var said []string
+				for _, m := range p.router.Received() {
+					b, _ := json.Marshal(m)
+					said = append(said, fmt.Sprintf("%T %.400s", m, b))
+				}
+				t.Fatalf("saved with %+v left, the hub misses %v; the server said\n%s", st.Left, p.missing(3), strings.Join(said, "\n"))
 			}
 			said := p.router.Received()
 			said = said[:slices.IndexFunc(said, func(m contract.Message) bool {
@@ -354,6 +360,31 @@ func TestAStopTellsWhatStays(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A space that was too large for this disk is left out of a save: nothing of it is here. While the disk is full the status
+// of one that is here says the same.
+func TestAStopLeavesOutNoFiles(t *testing.T) {
+	sy := fakes.NewSyncer()
+	sy.StatusValue = []contract.NamespaceSyncStatus{{Namespace: "spc_1", LastError: &contract.ErrorBody{
+		Code: contract.CodeInsufficientStorage, Details: map[string]any{"limitName": "machineSpaceMaxPercent"}}}}
+	dir := filepath.Join(t.TempDir(), "demo")
+	s := &synced{n: &node.Node{Syncer: sy, Adapter: fakes.NewAdapter()}, spaces: func() []contract.LocalSpace {
+		return []contract.LocalSpace{{SpaceID: "spc_1", Path: dir, Name: "demo"}}
+	}}
+	want := func(when string, folders int) {
+		t.Helper()
+		if got := s.List(); len(got) != folders+1 { // the agent state is always one
+			t.Errorf("%s: %v", when, got)
+		}
+	}
+	want("nothing is here", 0)
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want("an empty folder", 0)
+	writeTestFile(t, filepath.Join(dir, "result.csv"), "42")
+	want("a file, and the disk is full", 1)
 }
 
 // last is the last message of type T in ms; nil without one.

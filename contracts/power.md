@@ -929,8 +929,9 @@ everything in it. What happens then depends on the disks:
   with the files. Only a new Stop whose `loseLeft` is exactly this digest goes on without them. One file more is another
   digest, and asks again. The card and the command say when the router has no room for them.
 
-What the owner left out of the sync (sync.md) is not counted. On a server whose disks a stop erases, `eraseOK` says yes
-to that.
+What the owner left out of the sync (sync.md) is not counted. Nor is a space that never came to this server, since it is
+too large for its disk (machine.md §1.3). One of which files are there is saved like every other, also while the disk is
+full. On a server whose disks a stop erases, `eraseOK` says yes to that.
 
 **Right before `saved` the server says what only its disk has** (D-765), since nobody can ask it once it is off. It
 registers every session whose `behind` changed (stream.md §7.5): one of which a part stayed goes to no other device

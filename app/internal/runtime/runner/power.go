@@ -2,6 +2,10 @@ package runner
 
 import (
 	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"sync/atomic"
@@ -191,12 +195,24 @@ func (s *synced) agentNS() string { return contract.AgentNamespace(s.n.Adapter.K
 func (s *synced) List() []hoststop.Folder {
 	var out []hoststop.Folder
 	for _, sp := range s.spaces() {
-		// Nothing of a space that is too large for this disk was ever here, and no agent worked in it.
-		if spaceTooLarge(s.n, sp.SpaceID) == nil || len(s.n.Syncer.PendingPaths(sp.SpaceID)) > 0 {
+		// Nothing of a space that is too large for this disk was ever here, and no agent worked in it. Of one that is here
+		// the status says the same while the disk is full.
+		if spaceTooLarge(s.n, sp.SpaceID) == nil || len(s.n.Syncer.PendingPaths(sp.SpaceID)) > 0 || hasFiles(sp.Path) {
 			out = append(out, hoststop.Folder{Name: sp.Name, NS: sp.SpaceID})
 		}
 	}
 	return append(out, hoststop.Folder{Name: agentFolder, NS: s.agentNS()})
+}
+
+// hasFiles reports whether something is in dir, or that nobody can tell.
+func hasFiles(dir string) bool {
+	f, err := os.Open(dir)
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	defer f.Close()
+	_, err = f.Readdirnames(1)
+	return !errors.Is(err, io.EOF)
 }
 
 func (s *synced) Flush(ctx context.Context, ns string) error {
