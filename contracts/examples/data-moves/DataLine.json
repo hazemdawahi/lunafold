@@ -1,0 +1,16 @@
+{
+  "path": "train/data",
+  "size": 40000000000,
+  "on": [
+    "dev_01m2h6rpe8nq3q1hhw4qwhkr9d"
+  ],
+  "coming": [
+    {
+      "to": "dev_01m3f0e8y8fyaaajtar921sh8d",
+      "state": "moving",
+      "left": 35705032704,
+      "secondsLeft": 1500,
+      "device": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d"
+    }
+  ]
+}

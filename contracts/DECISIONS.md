@@ -5468,6 +5468,85 @@ part does is in power.md §10 to §14, §6.4 and §8.6, modes.md §8.1, and mach
   line was too slow, or that only its owner lets go, is in the stop's `left` and makes no session `behind`. Extends D-612,
   D-755, D-811. Source: stream.md §3, §7.5, §7.6; modes.md §4.
 
+## 78. Big files between devices (2026-12-24)
+
+Inputs: data.md and its decisions (§51); the code that is there since then (`app/internal/data/`,
+`app/internal/runtime/datapipe/`); the guard of state.md §9; the outbound rules of the providers' own pages. Nothing of
+this is switched on: data-moves.md says what the change that does it has to add.
+
+- **D-768 The router keeps who has which version, and a device's word mends it.** The router has the record of each data
+  set and a list of holders; it sees no byte, no manifest and no name inside a pack. A device says each change until an
+  answer comes, and once a connection the number and a digest of all that it holds, with the version and the
+  `manifestId` of each. When they differ from the router's list, it sends the list in pages, and the router takes it as
+  the truth. The table of data.md §4.2 and longer stories are one file, `examples/data-moves/DataStories.json`, that the
+  router and the stand-in in Go both run. Where the table is not enough, data-moves.md §4.4 has the rules: a copy that
+  the router does not know is said again and keeps its number, and a delete that counted only because nobody else was
+  known to have a copy takes none from a device that turns up with one. A device that finished a transfer that the
+  router no longer knows hears `not_found` and says all that it holds. A laptop's delete that takes many files from
+  other devices waits for the owner, with the limits that ordinary files have (state.md §9), counted against all files
+  of the workspace; when nobody else has a copy, nothing waits. The records are a few pages and one row for each message
+  since the pages were written. Why: a message can be lost on every side, the router's storage can go back to an older
+  state, and a list that is wrong sends forty gigabytes twice, names a holder that has nothing, or takes the only copy.
+  A number alone does not see the last two, since a number can be given twice. A plain yes to a word that the router
+  could not use left a version out of the list, and an older one replaced it. With the digest a connection costs one
+  short message when all is well. One file of stories, because two programs that read one table by themselves differ
+  sooner or later. Pages, because a row for each data set and copy read more than the free plan's day has with 2,000 big
+  files and a hub that wakes for every word. Cost: a router that starts anew reads all records of a workspace, also when
+  it needs one. A pack that lost as many files as it got is not seen as a loss: the device says only how many files it
+  has. Source: data.md §4.2, §4.3; state.md §9; app/internal/contract/fakes/data.go;
+  https://developers.cloudflare.com/durable-objects/platform/pricing/ (rows read and written).
+- **D-769 One function without a memory decides who gets what.** A computer wants every big file of its workspaces, a
+  server those of a project once a session was started there or picked for it, and whoever is asked for gets it. What
+  the owner waits for goes first, then the newest. A path is straight or there is none: a file that no device with a key
+  can bring stays where it is, and the page says where. No card, no warning and no question comes from any of it. A
+  version on its way is not ended by a newer one, since a file that is written faster than the line is would never
+  arrive. A server never gets back by itself what it deleted. Why: the same facts then give the same plan, after a
+  restart of the router too, and each rule is a line of a table test. Cost: it reads all records of a workspace for each
+  plan. Two computers, two servers, and a server that was added by the pasted line only have no way between them yet.
+  Source: DECISIONS.md D-485; data.md §5.2, §6; modes.md §4.1;
+  https://git-annex.branchable.com/preferred_content/standard_groups/ (a client wants what is in its working tree).
+- **D-770 A transfer's secret is only in memory, and a transfer ends by silence.** The router makes a secret for each
+  transfer, tells the machine first and the laptop after the machine's answer, and keeps a row without the secret, once
+  it ran for `dataSaveAfterMs`. A restart of the router ends nothing. When a device needs the secret again, there is a
+  new transfer, and what arrived is kept (data.md §5.3). Each device names the transfers it knows in its report, so one
+  that nobody runs is seen without a timer. A receiver says every `dataProgressMs` that it works, also while it reads
+  its own disk, and one that says nothing for `dataStandstillMs` has ended it. A device takes no transfer with a side
+  that it does not know. Why: a secret in a table is in every backup of it, and it opens nothing after the transfer
+  anyway. The machine first, because the laptop calls and would be refused by one that knows nothing. A side that it
+  knows, because the id of the other side names a folder on the laptop with a key and settings of ssh.
+  Silence, because a receiver may read forty gigabytes of its disk before it asks for a piece: a limit for bytes that do
+  not move would be wrong on a slow disk or useless on a fast one. Cost: one small message every 30 s for each transfer,
+  and a transfer in its first seconds is told anew when the router stops.
+  Source: data.md §6.5, §6.6; app/internal/runtime/datapipe/laptop.go `Run`; stream.md §4.
+- **D-771 Results come home at the pace of the work, and nothing costs by surprise.** While something works in a project
+  on a server, the newest file and the pack of each results folder come once a day, all of it when the work ends, and
+  what is smaller than `dataMinBytes` at once. Nothing that nobody asked for leaves a server after
+  `dataAutoOutboundMonthlyBytes` in a month, unless a laptop reaches it in its own network, nor goes over a network that
+  the computer's system calls expensive. What comes by itself fills a device to `machineSpaceMaxPercent` of its room;
+  only what somebody asked for, and on a server the data of a session that runs there, goes down to the reserve. Only
+  the owner's ask passes these limits: a server that asks for a file gets it sooner and no more, and only from its own
+  projects. The own network is told by the subnets of the computer's cards, never by an address that is private, and a
+  byte counts even where nobody can say whether a provider does. Why: a checkpoint of 10 GB that is written again every
+  half hour is 480 GB a day. Small results are the logs that one wants to watch, and a pack that changes all the time
+  would be the newest result for ever, so no checkpoint came. An agent on a server can ask for anything, and the bill is
+  the owner's. A server behind a VPN has a private address too, and its provider bills for it. Cost: the last checkpoint
+  of a running training can be a day old on the computer; the page can ask for it. The router does not know every
+  provider's free allowance, so one number stands for all. Source: data.md §5.5;
+  https://docs.digitalocean.com/products/droplets/details/pricing/ (outbound transfer past the allowance is billed for
+  each GiB); https://developer.apple.com/documentation/network/nwpath/isexpensive.
+- **D-772 A dataset appears whole, and a stopped database is one switch.** The data sets of an input folder come
+  together the first time and are placed as one, and the page shows such a folder as one line. The folder of a database
+  that is stopped, below a data folder that git ignores, travels as any other data: `dataStoppedDatabasesTravel` is
+  `true`, and one function tells such a folder by the names in it. Why: a program that finds half a dataset trains on
+  the half. A database that runs has its files open, so they wait; a stopped one is a consistent copy, and whoever puts
+  it into the project's data folder most likely wants it there. It is one place, so that another answer changes one
+  line. Cost: a dataset waits for its last file, and when it does not fit, none of it comes. A database that is started
+  on both sides makes two versions, and the second one stays as a conflict copy. Source: data.md §2.1, §2.4, §5.4;
+  https://www.postgresql.org/docs/current/storage-file-layout.html;
+  https://www.postgresql.org/docs/current/backup-file.html (a file copy is good only of a server that is shut down);
+  https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/ (`appendonlydir`; `dump.rdb` is renamed
+  into place).
+
 ## 79. Environment values, switched on (2026-12-23)
 
 Inputs: section 56; the code of the yes to modes (app/internal/runtime/owner); the order in which the engine prepares,

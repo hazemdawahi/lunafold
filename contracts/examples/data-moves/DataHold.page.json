@@ -1,0 +1,14 @@
+{
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "count": 2,
+  "digest": "0641f855775c2375d15293557d70474b1c5dce263cf580362a15de280ece2942",
+  "held": [
+    {
+      "path": "train/data/train.bin",
+      "version": 1,
+      "manifestId": "7e9437349427180262300a5b7ca7578cb970b57fd7e9603b92549382b0640683"
+    }
+  ],
+  "after": "train/data",
+  "last": true
+}

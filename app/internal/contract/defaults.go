@@ -488,6 +488,27 @@ const (
 	// Until the other side of a data pipe has proven itself.
 	DataPipeFirstFrameMaxBytes = 1024
 	DataPipeUnprovenMax        = 4
+	// Added by big files between devices (DECISIONS.md §78).
+	DataSayMax                   = 100
+	DataAnswerMs                 = 10000
+	DataProgressMs               = 30000
+	DataStandstillMs             = 600000
+	DataLookAfterEventMs         = 120000
+	DataLookEveryMs              = 3600000
+	DataRetryMs                  = 60000
+	DataRetryMaxMs               = 3600000
+	DataResendMinMs              = 86400000
+	DataAutoOutboundMonthlyBytes = 107374182400
+	DataSpeedWindowMs            = 300000
+	DataViewMax                  = 1000
+	DataVersionMax               = 1000000000
+	DataPageMaxChars             = 600000
+	DataLogMaxRows               = 100
+	DataDeletedMax               = 10000
+	DataMovedToMax               = 10
+	DataSaveAfterMs              = 5000
+	DataOutSaveBytes             = 4294967296
+	DataEndedMax                 = 200
 
 	// Added by projects (DECISIONS.md §42).
 	MovedLooksMax         = 5
@@ -1078,6 +1099,27 @@ var Defaults = map[string]any{
 
 	"dataPipeFirstFrameMaxBytes": int64(DataPipeFirstFrameMaxBytes),
 	"dataPipeUnprovenMax":        int64(DataPipeUnprovenMax),
+
+	"dataSayMax":                   int64(DataSayMax),
+	"dataAnswerMs":                 int64(DataAnswerMs),
+	"dataProgressMs":               int64(DataProgressMs),
+	"dataStandstillMs":             int64(DataStandstillMs),
+	"dataLookAfterEventMs":         int64(DataLookAfterEventMs),
+	"dataLookEveryMs":              int64(DataLookEveryMs),
+	"dataRetryMs":                  int64(DataRetryMs),
+	"dataRetryMaxMs":               int64(DataRetryMaxMs),
+	"dataResendMinMs":              int64(DataResendMinMs),
+	"dataAutoOutboundMonthlyBytes": int64(DataAutoOutboundMonthlyBytes),
+	"dataSpeedWindowMs":            int64(DataSpeedWindowMs),
+	"dataViewMax":                  int64(DataViewMax),
+	"dataVersionMax":               int64(DataVersionMax),
+	"dataPageMaxChars":             int64(DataPageMaxChars),
+	"dataLogMaxRows":               int64(DataLogMaxRows),
+	"dataDeletedMax":               int64(DataDeletedMax),
+	"dataMovedToMax":               int64(DataMovedToMax),
+	"dataSaveAfterMs":              int64(DataSaveAfterMs),
+	"dataOutSaveBytes":             int64(DataOutSaveBytes),
+	"dataEndedMax":                 int64(DataEndedMax),
 
 	"movedLooksMax":            int64(MovedLooksMax),
 	"projectsPerSpaceMax":      int64(ProjectsPerSpaceMax),

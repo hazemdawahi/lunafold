@@ -1,0 +1,252 @@
+{
+  "stories": [
+    {
+      "name": "put: there is none",
+      "steps": [
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"gpu": 1}}}}
+      ]
+    },
+    {
+      "name": "put: it is deleted",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "mac", "op": "delete", "path": "a", "base": 1, "answer": {"path": "a", "version": 2}, "records": {"a": {"version": 2, "origin": "mac", "home": "mac", "goneIn": 2, "deleted": true, "held": {}}}},
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m2", "answer": {"path": "a", "version": 3}, "records": {"a": {"version": 3, "manifest": "m2", "origin": "gpu", "home": "gpu", "goneIn": 3, "held": {"gpu": 3}}}}
+      ]
+    },
+    {
+      "name": "put: the same version, so this device holds it too",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"gpu": 1, "mac": 1}}}}
+      ]
+    },
+    {
+      "name": "put: on the current version",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"gpu": 1, "mac": 1}}}},
+        {"by": "gpu", "op": "put", "path": "a", "base": 1, "manifest": "m2", "answer": {"path": "a", "version": 2}, "records": {"a": {"version": 2, "manifest": "m2", "origin": "mac", "home": "gpu", "goneIn": 1, "held": {"gpu": 2, "mac": 1}}}}
+      ]
+    },
+    {
+      "name": "put: on an older version",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"gpu": 1, "mac": 1}}}},
+        {"by": "gpu", "op": "put", "path": "a", "base": 1, "manifest": "m2", "answer": {"path": "a", "version": 2}, "records": {"a": {"version": 2, "manifest": "m2", "origin": "mac", "home": "gpu", "goneIn": 1, "held": {"gpu": 2, "mac": 1}}}},
+        {"by": "mac", "op": "put", "path": "a", "base": 1, "manifest": "m3", "answer": {"path": "a", "version": 2, "says": "conflict"}, "records": {}}
+      ]
+    },
+    {
+      "name": "put: beside a version that it did not know",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m2", "answer": {"path": "a", "version": 1, "says": "conflict"}, "records": {}}
+      ]
+    },
+    {
+      "name": "delete: a laptop, on the current version",
+      "steps": [
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"gpu": 1}}}},
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"gpu": 1, "mac": 1}}}},
+        {"by": "mac", "op": "delete", "path": "a", "base": 1, "answer": {"path": "a", "version": 2}, "records": {"a": {"version": 2, "origin": "gpu", "home": "mac", "goneIn": 2, "deleted": true, "held": {"gpu": 1}}}}
+      ]
+    },
+    {
+      "name": "delete: a laptop, on an older version",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"gpu": 1, "mac": 1}}}},
+        {"by": "gpu", "op": "put", "path": "a", "base": 1, "manifest": "m2", "answer": {"path": "a", "version": 2}, "records": {"a": {"version": 2, "manifest": "m2", "origin": "mac", "home": "gpu", "goneIn": 1, "held": {"gpu": 2, "mac": 1}}}},
+        {"by": "mac", "op": "delete", "path": "a", "base": 1, "answer": {"path": "a", "version": 2}, "records": {"a": {"version": 2, "manifest": "m2", "origin": "mac", "home": "gpu", "goneIn": 1, "held": {"gpu": 2}}}}
+      ]
+    },
+    {
+      "name": "delete: a machine, also of a file that it made",
+      "steps": [
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"gpu": 1}}}},
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"gpu": 1, "mac": 1}}}},
+        {"by": "gpu", "op": "delete", "path": "a", "base": 1, "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"mac": 1}}}}
+      ]
+    },
+    {
+      "name": "delete: a machine that has the only copy",
+      "steps": [
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"gpu": 1}}}},
+        {"by": "gpu", "op": "delete", "path": "a", "base": 1, "answer": {"path": "a", "version": 2}, "records": {"a": {"version": 2, "origin": "gpu", "home": "gpu", "goneIn": 2, "deleted": true, "held": {}}}}
+      ]
+    },
+    {
+      "name": "delete: of nothing",
+      "steps": [
+        {"by": "gpu", "op": "delete", "path": "a", "base": 0, "answer": {"says": "not_found"}, "records": {}}
+      ]
+    },
+    {
+      "name": "delete: a second time",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "mac", "op": "delete", "path": "a", "base": 1, "answer": {"path": "a", "version": 2}, "records": {"a": {"version": 2, "origin": "mac", "home": "mac", "goneIn": 2, "deleted": true, "held": {}}}},
+        {"by": "mac", "op": "delete", "path": "a", "base": 1, "answer": {"path": "a", "version": 2}, "records": {}}
+      ]
+    },
+    {
+      "name": "move: a laptop",
+      "steps": [
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"gpu": 1}}}},
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"gpu": 1, "mac": 1}}}},
+        {"by": "mac", "op": "move", "path": "b", "from": "a", "base": 1, "manifest": "m1", "answer": {"path": "b", "version": 2}, "records": {"a": {"version": 2, "origin": "gpu", "home": "mac", "goneIn": 2, "deleted": true, "held": {}}, "b": {"version": 2, "manifest": "m1", "origin": "gpu", "home": "mac", "goneIn": 2, "held": {"gpu": 1, "mac": 2}}}}
+      ]
+    },
+    {
+      "name": "move: the origin",
+      "steps": [
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"gpu": 1}}}},
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"gpu": 1, "mac": 1}}}},
+        {"by": "gpu", "op": "move", "path": "b", "from": "a", "base": 1, "manifest": "m1", "answer": {"path": "b", "version": 2}, "records": {"a": {"version": 2, "origin": "gpu", "home": "gpu", "goneIn": 2, "deleted": true, "held": {}}, "b": {"version": 2, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 2, "held": {"gpu": 2, "mac": 1}}}}
+      ]
+    },
+    {
+      "name": "move: another machine",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"gpu": 1, "mac": 1}}}},
+        {"by": "gpu", "op": "move", "path": "b", "from": "a", "base": 1, "manifest": "m1", "answer": {"path": "b", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}, "b": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"gpu": 1}}}}
+      ]
+    },
+    {
+      "name": "move: of an older version",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"gpu": 1, "mac": 1}}}},
+        {"by": "gpu", "op": "put", "path": "a", "base": 1, "manifest": "m2", "answer": {"path": "a", "version": 2}, "records": {"a": {"version": 2, "manifest": "m2", "origin": "mac", "home": "gpu", "goneIn": 1, "held": {"gpu": 2, "mac": 1}}}},
+        {"by": "mac", "op": "move", "path": "b", "from": "a", "base": 1, "manifest": "m1", "answer": {"path": "b", "version": 1}, "records": {"a": {"version": 2, "manifest": "m2", "origin": "mac", "home": "gpu", "goneIn": 1, "held": {"gpu": 2}}, "b": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}}
+      ]
+    },
+    {
+      "name": "move: to a path that is taken",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "box", "op": "put", "path": "b", "base": 0, "manifest": "m2", "answer": {"path": "b", "version": 1}, "records": {"b": {"version": 1, "manifest": "m2", "origin": "box", "home": "box", "goneIn": 1, "held": {"box": 1}}}},
+        {"by": "mac", "op": "move", "path": "b", "from": "a", "base": 1, "manifest": "m1", "answer": {"path": "b", "version": 1, "says": "conflict"}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {}}}}
+      ]
+    },
+    {
+      "name": "move: to a path that was deleted",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "b", "base": 0, "manifest": "m2", "answer": {"path": "b", "version": 1}, "records": {"b": {"version": 1, "manifest": "m2", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "mac", "op": "delete", "path": "b", "base": 1, "answer": {"path": "b", "version": 2}, "records": {"b": {"version": 2, "origin": "mac", "home": "mac", "goneIn": 2, "deleted": true, "held": {}}}},
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "mac", "op": "move", "path": "b", "from": "a", "base": 1, "manifest": "m1", "answer": {"path": "b", "version": 3}, "records": {"a": {"version": 2, "origin": "mac", "home": "mac", "goneIn": 2, "deleted": true, "held": {}}, "b": {"version": 3, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 3, "held": {"mac": 3}}}}
+      ]
+    },
+    {
+      "name": "drop: the record stays",
+      "steps": [
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"gpu": 1}}}},
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"gpu": 1, "mac": 1}}}},
+        {"by": "mac", "op": "drop", "path": "a", "base": 1, "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"gpu": 1}}}}
+      ]
+    },
+    {
+      "name": "an answer is lost: the same change again changes nothing, and what is newer goes on top",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {}},
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m2", "answer": {"path": "a", "version": 1, "says": "conflict"}, "records": {}},
+        {"by": "mac", "op": "put", "path": "a", "base": 1, "manifest": "m2", "answer": {"path": "a", "version": 2}, "records": {"a": {"version": 2, "manifest": "m2", "origin": "mac", "home": "mac", "goneIn": 2, "held": {"mac": 2}}}},
+        {"by": "mac", "op": "put", "path": "a", "base": 1, "manifest": "m2", "answer": {"path": "a", "version": 2}, "records": {}}
+      ]
+    },
+    {
+      "name": "a delete whose answer is lost, said again",
+      "steps": [
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"gpu": 1}}}},
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"gpu": 1, "mac": 1}}}},
+        {"by": "mac", "op": "delete", "path": "a", "base": 1, "answer": {"path": "a", "version": 2}, "records": {"a": {"version": 2, "origin": "gpu", "home": "mac", "goneIn": 2, "deleted": true, "held": {"gpu": 1}}}},
+        {"by": "mac", "op": "delete", "path": "a", "base": 1, "answer": {"path": "a", "version": 2}, "records": {}},
+        {"by": "gpu", "op": "drop", "path": "a", "base": 2, "answer": {"path": "a", "version": 2}, "records": {"a": {"version": 2, "origin": "gpu", "home": "mac", "goneIn": 2, "deleted": true, "held": {}}}}
+      ]
+    },
+    {
+      "name": "a delete that was said of an older version is said again on top",
+      "steps": [
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"gpu": 1}}}},
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"gpu": 1, "mac": 1}}}},
+        {"by": "gpu", "op": "put", "path": "a", "base": 1, "manifest": "m2", "answer": {"path": "a", "version": 2}, "records": {"a": {"version": 2, "manifest": "m2", "origin": "gpu", "home": "gpu", "goneIn": 2, "held": {"gpu": 2, "mac": 1}}}},
+        {"by": "mac", "op": "delete", "path": "a", "base": 1, "answer": {"path": "a", "version": 2}, "records": {"a": {"version": 2, "manifest": "m2", "origin": "gpu", "home": "gpu", "goneIn": 2, "held": {"gpu": 2}}}},
+        {"by": "gpu", "placed": "a", "records": {}},
+        {"by": "mac", "placed": "a", "records": {"a": {"version": 2, "manifest": "m2", "origin": "gpu", "home": "gpu", "goneIn": 2, "held": {"gpu": 2, "mac": 2}}}},
+        {"by": "mac", "op": "delete", "path": "a", "base": 2, "answer": {"path": "a", "version": 3}, "records": {"a": {"version": 3, "origin": "gpu", "home": "mac", "goneIn": 3, "deleted": true, "held": {"gpu": 2}}}}
+      ]
+    },
+    {
+      "name": "a move, and the others follow it",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "gpu", "placed": "a", "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"gpu": 1, "mac": 1}}}},
+        {"by": "mac", "op": "move", "path": "b", "from": "a", "base": 1, "manifest": "m1", "answer": {"path": "b", "version": 2}, "records": {"a": {"version": 2, "origin": "mac", "home": "mac", "goneIn": 2, "deleted": true, "held": {}}, "b": {"version": 2, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 2, "held": {"gpu": 1, "mac": 2}}}},
+        {"by": "gpu", "op": "put", "path": "b", "base": 2, "manifest": "m1", "answer": {"path": "b", "version": 2}, "records": {"b": {"version": 2, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 2, "held": {"gpu": 2, "mac": 2}}}},
+        {"by": "gpu", "op": "put", "path": "b", "base": 2, "manifest": "m2", "answer": {"path": "b", "version": 3}, "records": {"b": {"version": 3, "manifest": "m2", "origin": "mac", "home": "gpu", "goneIn": 2, "held": {"gpu": 3, "mac": 2}}}}
+      ]
+    },
+    {
+      "name": "a training clears its results and runs again: it goes on from the version that the laptop keeps",
+      "steps": [
+        {"by": "gpu", "op": "put", "path": "runs/last.pt", "base": 0, "manifest": "m1", "answer": {"path": "runs/last.pt", "version": 1}, "records": {"runs/last.pt": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"gpu": 1}}}},
+        {"by": "mac", "placed": "runs/last.pt", "records": {"runs/last.pt": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"gpu": 1, "mac": 1}}}},
+        {"by": "gpu", "op": "delete", "path": "runs/last.pt", "base": 1, "answer": {"path": "runs/last.pt", "version": 1}, "records": {"runs/last.pt": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "gpu", "op": "put", "path": "runs/last.pt", "base": 1, "manifest": "m2", "answer": {"path": "runs/last.pt", "version": 2}, "records": {"runs/last.pt": {"version": 2, "manifest": "m2", "origin": "gpu", "home": "gpu", "goneIn": 2, "held": {"gpu": 2, "mac": 1}}}},
+        {"by": "mac", "placed": "runs/last.pt", "records": {"runs/last.pt": {"version": 2, "manifest": "m2", "origin": "gpu", "home": "gpu", "goneIn": 2, "held": {"gpu": 2, "mac": 2}}}}
+      ]
+    },
+    {
+      "name": "goneIn: only a laptop or the origin takes files out of a pack",
+      "steps": [
+        {"by": "gpu", "op": "put", "path": "runs", "kind": "pack", "base": 0, "manifest": "m1", "files": 2000, "answer": {"path": "runs", "version": 1}, "records": {"runs": {"version": 1, "manifest": "m1", "files": 2000, "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"gpu": 1}}}},
+        {"by": "gpu", "op": "put", "path": "runs", "kind": "pack", "base": 1, "manifest": "m2", "files": 1900, "answer": {"path": "runs", "version": 2}, "records": {"runs": {"version": 2, "manifest": "m2", "files": 1900, "origin": "gpu", "home": "gpu", "goneIn": 2, "held": {"gpu": 2}}}},
+        {"by": "box", "placed": "runs", "records": {"runs": {"version": 2, "manifest": "m2", "files": 1900, "origin": "gpu", "home": "gpu", "goneIn": 2, "held": {"box": 2, "gpu": 2}}}},
+        {"by": "box", "op": "put", "path": "runs", "kind": "pack", "base": 2, "manifest": "m3", "files": 1901, "answer": {"path": "runs", "version": 3}, "records": {"runs": {"version": 3, "manifest": "m3", "files": 1901, "origin": "gpu", "home": "box", "goneIn": 2, "held": {"box": 3, "gpu": 2}}}},
+        {"by": "mac", "placed": "runs", "records": {"runs": {"version": 3, "manifest": "m3", "files": 1901, "origin": "gpu", "home": "box", "goneIn": 2, "held": {"box": 3, "gpu": 2, "mac": 3}}}},
+        {"by": "mac", "op": "put", "path": "runs", "kind": "pack", "base": 3, "manifest": "m4", "files": 1500, "answer": {"path": "runs", "version": 4}, "records": {"runs": {"version": 4, "manifest": "m4", "files": 1500, "origin": "gpu", "home": "mac", "goneIn": 4, "held": {"box": 3, "gpu": 2, "mac": 4}}}},
+        {"by": "box", "placed": "runs", "records": {"runs": {"version": 4, "manifest": "m4", "files": 1500, "origin": "gpu", "home": "mac", "goneIn": 4, "held": {"box": 4, "gpu": 2, "mac": 4}}}},
+        {"by": "box", "op": "put", "path": "runs", "kind": "pack", "base": 4, "manifest": "m5", "files": 1501, "answer": {"path": "runs", "version": 5}, "records": {"runs": {"version": 5, "manifest": "m5", "files": 1501, "origin": "gpu", "home": "box", "goneIn": 4, "held": {"box": 5, "gpu": 2, "mac": 4}}}},
+        {"by": "gpu", "placed": "runs", "records": {"runs": {"version": 5, "manifest": "m5", "files": 1501, "origin": "gpu", "home": "box", "goneIn": 4, "held": {"box": 5, "gpu": 5, "mac": 4}}}},
+        {"by": "gpu", "op": "put", "path": "runs", "kind": "pack", "base": 5, "manifest": "m6", "files": 1400, "answer": {"path": "runs", "version": 6}, "records": {"runs": {"version": 6, "manifest": "m6", "files": 1400, "origin": "gpu", "home": "gpu", "goneIn": 6, "held": {"box": 5, "gpu": 6, "mac": 4}}}}
+      ]
+    },
+    {
+      "name": "two laptops change one file at once: the second takes the first one's version and keeps its own beside it",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "air", "placed": "a", "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"air": 1, "mac": 1}}}},
+        {"by": "mac", "op": "put", "path": "a", "base": 1, "manifest": "m2", "answer": {"path": "a", "version": 2}, "records": {"a": {"version": 2, "manifest": "m2", "origin": "mac", "home": "mac", "goneIn": 2, "held": {"air": 1, "mac": 2}}}},
+        {"by": "air", "op": "put", "path": "a", "base": 1, "manifest": "m3", "answer": {"path": "a", "version": 2, "says": "conflict"}, "records": {}},
+        {"by": "air", "placed": "a", "records": {"a": {"version": 2, "manifest": "m2", "origin": "mac", "home": "mac", "goneIn": 2, "held": {"air": 2, "mac": 2}}}},
+        {"by": "air", "op": "put", "path": "a-copy", "base": 0, "manifest": "m3", "conflictOf": "a", "answer": {"path": "a-copy", "version": 1}, "records": {"a-copy": {"version": 1, "manifest": "m3", "origin": "air", "home": "air", "goneIn": 1, "conflictOf": "a", "held": {"air": 1}}}},
+        {"by": "mac", "op": "delete", "path": "a", "base": 2, "answer": {"path": "a", "version": 3}, "records": {"a": {"version": 3, "origin": "mac", "home": "mac", "goneIn": 3, "deleted": true, "held": {"air": 2}}}},
+        {"by": "air", "op": "drop", "path": "a", "base": 3, "answer": {"path": "a", "version": 3}, "records": {"a": {"version": 3, "origin": "mac", "home": "mac", "goneIn": 3, "deleted": true, "held": {}}}}
+      ]
+    },
+    {
+      "name": "a conflict copy that is deleted by the only device that has it",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "gpu", "op": "put", "path": "a-copy", "base": 0, "manifest": "m2", "conflictOf": "a", "answer": {"path": "a-copy", "version": 1}, "records": {"a-copy": {"version": 1, "manifest": "m2", "origin": "gpu", "home": "gpu", "goneIn": 1, "conflictOf": "a", "held": {"gpu": 1}}}},
+        {"by": "gpu", "op": "delete", "path": "a-copy", "base": 1, "answer": {"path": "a-copy", "version": 2}, "records": {"a-copy": {"version": 2, "origin": "gpu", "home": "gpu", "goneIn": 2, "deleted": true, "conflictOf": "a", "held": {}}}}
+      ]
+    },
+    {
+      "name": "two laptops delete the same file",
+      "steps": [
+        {"by": "gpu", "op": "put", "path": "a", "base": 0, "manifest": "m1", "answer": {"path": "a", "version": 1}, "records": {"a": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"gpu": 1}}}},
+        {"by": "mac", "placed": "a", "records": {"a": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"gpu": 1, "mac": 1}}}},
+        {"by": "air", "placed": "a", "records": {"a": {"version": 1, "manifest": "m1", "origin": "gpu", "home": "gpu", "goneIn": 1, "held": {"air": 1, "gpu": 1, "mac": 1}}}},
+        {"by": "mac", "op": "delete", "path": "a", "base": 1, "answer": {"path": "a", "version": 2}, "records": {"a": {"version": 2, "origin": "gpu", "home": "mac", "goneIn": 2, "deleted": true, "held": {"air": 1, "gpu": 1}}}},
+        {"by": "air", "op": "delete", "path": "a", "base": 1, "answer": {"path": "a", "version": 2}, "records": {"a": {"version": 2, "origin": "gpu", "home": "mac", "goneIn": 2, "deleted": true, "held": {"gpu": 1}}}},
+        {"by": "gpu", "op": "drop", "path": "a", "base": 2, "answer": {"path": "a", "version": 2}, "records": {"a": {"version": 2, "origin": "gpu", "home": "mac", "goneIn": 2, "deleted": true, "held": {}}}}
+      ]
+    }
+  ]
+}

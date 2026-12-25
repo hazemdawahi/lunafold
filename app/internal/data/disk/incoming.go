@@ -550,6 +550,9 @@ func (k *sink) land(a *arrival) error {
 	}
 	from, to := k.partial(a.id), k.sp.f.shelf(a.id)
 	a.f.Close()
+	// Another version can have the same bytes and be placed now: Linux finds no file to link while its name goes to a new one.
+	k.s.ledger.Lock()
+	defer k.s.ledger.Unlock()
 	if err := k.s.do("land", to, func() error {
 		// By its time a link is known to be as it was (Store.have).
 		if k.sp.f.by == byLink {

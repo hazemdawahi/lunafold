@@ -1,0 +1,23 @@
+{
+  "answers": [
+    {
+      "set": {
+        "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+        "path": "train/data/train.bin",
+        "kind": "file",
+        "version": 3,
+        "manifestId": "7e9437349427180262300a5b7ca7578cb970b57fd7e9603b92549382b0640683",
+        "size": 4194305,
+        "files": 1,
+        "origin": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+        "home": "dev_01m3f0e8y8fyaaajtar921sh8d",
+        "changedAt": 1797431405000,
+        "goneIn": 1
+      },
+      "error": {
+        "code": "conflict",
+        "message": "the data set has another version by now"
+      }
+    }
+  ]
+}

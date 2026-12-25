@@ -1,0 +1,92 @@
+{
+  "stories": [
+    {
+      "name": "a laptop deletes a big pack: held, said again, and the owner confirms",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "photos", "kind": "pack", "base": 0, "manifest": "m1", "files": 500, "answer": {"path": "photos", "version": 1}, "records": {"photos": {"version": 1, "manifest": "m1", "files": 500, "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "gpu", "placed": "photos", "records": {"photos": {"version": 1, "manifest": "m1", "files": 500, "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1, "gpu": 1}}}},
+        {"by": "mac", "op": "delete", "path": "photos", "kind": "pack", "base": 1, "answer": {"path": "photos", "version": 1, "says": "held"}, "records": {}},
+        {"by": "mac", "op": "delete", "path": "photos", "kind": "pack", "base": 1, "answer": {"path": "photos", "version": 1, "says": "held"}, "records": {}},
+        {"owner": "confirms", "records": {"photos": {"version": 2, "origin": "mac", "home": "mac", "goneIn": 2, "deleted": true, "held": {"gpu": 1}}}},
+        {"by": "mac", "op": "delete", "path": "photos", "kind": "pack", "base": 1, "answer": {"path": "photos", "version": 2}, "records": {}}
+      ]
+    },
+    {
+      "name": "the owner rejects it: the record stays, and the laptop takes its copy back",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "photos", "kind": "pack", "base": 0, "manifest": "m1", "files": 500, "answer": {"path": "photos", "version": 1}, "records": {"photos": {"version": 1, "manifest": "m1", "files": 500, "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "gpu", "placed": "photos", "records": {"photos": {"version": 1, "manifest": "m1", "files": 500, "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1, "gpu": 1}}}},
+        {"by": "mac", "op": "delete", "path": "photos", "kind": "pack", "base": 1, "answer": {"path": "photos", "version": 1, "says": "held"}, "records": {}},
+        {"owner": "rejects", "records": {}},
+        {"by": "mac", "op": "delete", "path": "photos", "kind": "pack", "base": 1, "answer": {"path": "photos", "version": 1, "says": "rejected"}, "records": {"photos": {"version": 1, "manifest": "m1", "files": 500, "origin": "mac", "home": "mac", "goneIn": 1, "held": {"gpu": 1}}}},
+        {"by": "mac", "op": "delete", "path": "photos", "kind": "pack", "base": 1, "answer": {"path": "photos", "version": 1, "says": "rejected"}, "records": {}},
+        {"by": "mac", "placed": "photos", "records": {"photos": {"version": 1, "manifest": "m1", "files": 500, "origin": "mac", "home": "mac", "goneIn": 1, "held": {"gpu": 1, "mac": 1}}}},
+        {"by": "mac", "op": "delete", "path": "photos", "kind": "pack", "base": 1, "answer": {"path": "photos", "version": 1, "says": "held"}, "records": {}}
+      ]
+    },
+    {
+      "name": "a pack loses many files",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "photos", "kind": "pack", "base": 0, "manifest": "m1", "files": 500, "answer": {"path": "photos", "version": 1}, "records": {"photos": {"version": 1, "manifest": "m1", "files": 500, "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "gpu", "placed": "photos", "records": {"photos": {"version": 1, "manifest": "m1", "files": 500, "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1, "gpu": 1}}}},
+        {"by": "mac", "op": "put", "path": "photos", "kind": "pack", "base": 1, "manifest": "m2", "files": 300, "answer": {"path": "photos", "version": 1, "says": "held"}, "records": {}},
+        {"owner": "confirms", "records": {"photos": {"version": 2, "manifest": "m2", "files": 300, "origin": "mac", "home": "mac", "goneIn": 2, "held": {"gpu": 1, "mac": 2}}}},
+        {"by": "mac", "op": "put", "path": "photos", "kind": "pack", "base": 1, "manifest": "m2", "files": 300, "answer": {"path": "photos", "version": 2}, "records": {}}
+      ]
+    },
+    {
+      "name": "a pack loses many files, and the owner rejects it",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "photos", "kind": "pack", "base": 0, "manifest": "m1", "files": 500, "answer": {"path": "photos", "version": 1}, "records": {"photos": {"version": 1, "manifest": "m1", "files": 500, "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "gpu", "placed": "photos", "records": {"photos": {"version": 1, "manifest": "m1", "files": 500, "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1, "gpu": 1}}}},
+        {"by": "mac", "op": "put", "path": "photos", "kind": "pack", "base": 1, "manifest": "m2", "files": 300, "answer": {"path": "photos", "version": 1, "says": "held"}, "records": {}},
+        {"owner": "rejects", "records": {}},
+        {"by": "mac", "op": "put", "path": "photos", "kind": "pack", "base": 1, "manifest": "m2", "files": 300, "answer": {"path": "photos", "version": 1, "says": "rejected"}, "records": {"photos": {"version": 1, "manifest": "m1", "files": 500, "origin": "mac", "home": "mac", "goneIn": 1, "held": {"gpu": 1}}}},
+        {"by": "mac", "op": "put", "path": "photos", "kind": "pack", "base": 1, "manifest": "m1", "files": 500, "answer": {"path": "photos", "version": 1}, "records": {"photos": {"version": 1, "manifest": "m1", "files": 500, "origin": "mac", "home": "mac", "goneIn": 1, "held": {"gpu": 1, "mac": 1}}}}
+      ]
+    },
+    {
+      "name": "a pack loses few files",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "photos", "kind": "pack", "base": 0, "manifest": "m1", "files": 500, "answer": {"path": "photos", "version": 1}, "records": {"photos": {"version": 1, "manifest": "m1", "files": 500, "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "gpu", "placed": "photos", "records": {"photos": {"version": 1, "manifest": "m1", "files": 500, "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1, "gpu": 1}}}},
+        {"by": "mac", "op": "put", "path": "photos", "kind": "pack", "base": 1, "manifest": "m2", "files": 400, "answer": {"path": "photos", "version": 2}, "records": {"photos": {"version": 2, "manifest": "m2", "files": 400, "origin": "mac", "home": "mac", "goneIn": 2, "held": {"gpu": 1, "mac": 2}}}}
+      ]
+    },
+    {
+      "name": "many files of a large workspace are few",
+      "ordinaryFiles": 10000,
+      "steps": [
+        {"by": "mac", "op": "put", "path": "photos", "kind": "pack", "base": 0, "manifest": "m1", "files": 500, "answer": {"path": "photos", "version": 1}, "records": {"photos": {"version": 1, "manifest": "m1", "files": 500, "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "gpu", "placed": "photos", "records": {"photos": {"version": 1, "manifest": "m1", "files": 500, "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1, "gpu": 1}}}},
+        {"by": "mac", "op": "delete", "path": "photos", "kind": "pack", "base": 1, "answer": {"path": "photos", "version": 2}, "records": {"photos": {"version": 2, "origin": "mac", "home": "mac", "goneIn": 2, "deleted": true, "held": {"gpu": 1}}}}
+      ]
+    },
+    {
+      "name": "nobody else has a copy, so nobody else loses anything",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "photos", "kind": "pack", "base": 0, "manifest": "m1", "files": 500, "answer": {"path": "photos", "version": 1}, "records": {"photos": {"version": 1, "manifest": "m1", "files": 500, "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "mac", "op": "delete", "path": "photos", "kind": "pack", "base": 1, "answer": {"path": "photos", "version": 2}, "records": {"photos": {"version": 2, "origin": "mac", "home": "mac", "goneIn": 2, "deleted": true, "held": {}}}}
+      ]
+    },
+    {
+      "name": "a machine deletes its own copy only, and that is never held",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "photos", "kind": "pack", "base": 0, "manifest": "m1", "files": 500, "answer": {"path": "photos", "version": 1}, "records": {"photos": {"version": 1, "manifest": "m1", "files": 500, "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "gpu", "placed": "photos", "records": {"photos": {"version": 1, "manifest": "m1", "files": 500, "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1, "gpu": 1}}}},
+        {"by": "gpu", "op": "delete", "path": "photos", "kind": "pack", "base": 1, "answer": {"path": "photos", "version": 1}, "records": {"photos": {"version": 1, "manifest": "m1", "files": 500, "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}}
+      ]
+    },
+    {
+      "name": "a held change that something overtook ends",
+      "steps": [
+        {"by": "mac", "op": "put", "path": "photos", "kind": "pack", "base": 0, "manifest": "m1", "files": 500, "answer": {"path": "photos", "version": 1}, "records": {"photos": {"version": 1, "manifest": "m1", "files": 500, "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1}}}},
+        {"by": "gpu", "placed": "photos", "records": {"photos": {"version": 1, "manifest": "m1", "files": 500, "origin": "mac", "home": "mac", "goneIn": 1, "held": {"mac": 1, "gpu": 1}}}},
+        {"by": "mac", "op": "delete", "path": "photos", "kind": "pack", "base": 1, "answer": {"path": "photos", "version": 1, "says": "held"}, "records": {}},
+        {"by": "gpu", "op": "put", "path": "photos", "kind": "pack", "base": 1, "manifest": "m2", "files": 501, "answer": {"path": "photos", "version": 2}, "records": {"photos": {"version": 2, "manifest": "m2", "files": 501, "origin": "mac", "home": "gpu", "goneIn": 1, "held": {"mac": 1, "gpu": 2}}}},
+        {"owner": "confirms", "records": {}},
+        {"by": "mac", "op": "delete", "path": "photos", "kind": "pack", "base": 1, "answer": {"path": "photos", "version": 2}, "records": {"photos": {"version": 2, "manifest": "m2", "files": 501, "origin": "mac", "home": "gpu", "goneIn": 1, "held": {"gpu": 2}}}}
+      ]
+    }
+  ]
+}

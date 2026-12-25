@@ -261,6 +261,26 @@ export const DEFAULTS = {
   dataPipeIdleMs: 60000,
   dataPipeFirstFrameMaxBytes: 1024,
   dataPipeUnprovenMax: 4,
+  dataSayMax: 100,
+  dataAnswerMs: 10000,
+  dataProgressMs: 30000,
+  dataStandstillMs: 600000,
+  dataLookAfterEventMs: 120000,
+  dataLookEveryMs: 3600000,
+  dataRetryMs: 60000,
+  dataRetryMaxMs: 3600000,
+  dataResendMinMs: 86400000,
+  dataAutoOutboundMonthlyBytes: 107374182400,
+  dataSpeedWindowMs: 300000,
+  dataViewMax: 1000,
+  dataVersionMax: 1000000000,
+  dataPageMaxChars: 600000,
+  dataLogMaxRows: 100,
+  dataDeletedMax: 10000,
+  dataMovedToMax: 10,
+  dataSaveAfterMs: 5000,
+  dataOutSaveBytes: 4294967296,
+  dataEndedMax: 200,
   doShards: 8,
   doPieceMaxBytes: 1048576,
   doRoomBytes: 3500000000,
@@ -1513,6 +1533,8 @@ export interface DataVectors {
     machineMac: string;
   }[];
 }
+
+export * from "./data-moves.ts";
 
 // ---------------------------------------------------------------------------------------------
 // agents.json

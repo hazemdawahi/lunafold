@@ -1,0 +1,21 @@
+{
+  "changes": [
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "path": "train/data/train.bin",
+      "kind": "file",
+      "op": "put",
+      "base": 0,
+      "manifestId": "7e9437349427180262300a5b7ca7578cb970b57fd7e9603b92549382b0640683",
+      "size": 4194305,
+      "files": 1
+    },
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "path": "train/old.pt",
+      "kind": "file",
+      "op": "delete",
+      "base": 2
+    }
+  ]
+}

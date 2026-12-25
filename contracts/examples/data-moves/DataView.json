@@ -1,0 +1,43 @@
+{
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "lines": [
+    {
+      "path": "train/data",
+      "size": 40000000000,
+      "on": [
+        "dev_01m2h6rpe8nq3q1hhw4qwhkr9d"
+      ],
+      "coming": [
+        {
+          "to": "dev_01m3f0e8y8fyaaajtar921sh8d",
+          "state": "waits",
+          "left": 40000000000,
+          "why": "asleep",
+          "device": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d"
+        }
+      ]
+    },
+    {
+      "path": "train/runs/last.pt",
+      "size": 12000000000,
+      "on": [
+        "dev_01m3f0e8y8fyaaajtar921sh8d"
+      ],
+      "coming": []
+    },
+    {
+      "path": "train/runs/last (conflict from gpu-box).pt",
+      "size": 12000000000,
+      "on": [
+        "dev_01m3f0e8y8fyaaajtar921sh8d"
+      ],
+      "coming": [],
+      "conflictOf": {
+        "path": "train/runs/last.pt",
+        "deviceName": "gpu-box",
+        "at": 1797431405000
+      }
+    }
+  ],
+  "more": true
+}

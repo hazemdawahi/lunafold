@@ -1,0 +1,36 @@
+{
+  "sets": [
+    {
+      "set": {
+        "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+        "path": "train/old.pt",
+        "kind": "file",
+        "version": 3,
+        "manifestId": "7e9437349427180262300a5b7ca7578cb970b57fd7e9603b92549382b0640683",
+        "size": 4194305,
+        "files": 1,
+        "origin": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+        "home": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+        "changedAt": 1797431405000,
+        "goneIn": 3,
+        "deletedAt": 1797431405000
+      }
+    },
+    {
+      "set": {
+        "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+        "path": "train/data/all.bin",
+        "kind": "file",
+        "version": 2,
+        "manifestId": "7e9437349427180262300a5b7ca7578cb970b57fd7e9603b92549382b0640683",
+        "size": 4194305,
+        "files": 1,
+        "origin": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+        "home": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+        "changedAt": 1797431405000,
+        "goneIn": 2
+      },
+      "from": "train/data/train.bin"
+    }
+  ]
+}

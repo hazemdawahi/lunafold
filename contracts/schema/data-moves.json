@@ -1,0 +1,357 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.lunafold.invalid/v1/data-moves.json",
+  "title": "Lunafold big files between devices: what a device and the router tell each other, and what the page gets (data-moves.md). A message has the fields of its shape beside `v`, `type`, `ts` and `id`",
+  "anyOf": [
+    { "$ref": "#/$defs/DataSay" },
+    { "$ref": "#/$defs/DataSaid" },
+    { "$ref": "#/$defs/DataHold" },
+    { "$ref": "#/$defs/DataHoldResult" },
+    { "$ref": "#/$defs/DataReport" },
+    { "$ref": "#/$defs/DataMoved" },
+    { "$ref": "#/$defs/DataChanged" },
+    { "$ref": "#/$defs/DataTransferOrder" },
+    { "$ref": "#/$defs/DataTransferResult" },
+    { "$ref": "#/$defs/DataCancel" },
+    { "$ref": "#/$defs/DataView" },
+    { "$ref": "#/$defs/DataLine" },
+    { "$ref": "#/$defs/DataBringRequest" },
+    { "$ref": "#/$defs/DataViewChanged" },
+    { "$ref": "#/$defs/DataStories" }
+  ],
+  "$defs": {
+    "DataSay": {
+      "description": "data.say (data-moves.md §3.2)",
+      "type": "object",
+      "required": ["changes"],
+      "properties": {
+        "changes": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "data.json#/$defs/DataChange" } }
+      },
+      "unevaluatedProperties": false
+    },
+    "DataAnswer": {
+      "description": "the answer to one change",
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "set": { "$ref": "data.json#/$defs/DataSet", "description": "the record after the change, also with an error; absent when there is none" },
+        "held": { "type": "string", "minLength": 1, "maxLength": 128, "description": "it waits for the owner under this id (data-moves.md §4.3)" },
+        "rejected": { "const": true, "description": "the owner said no" },
+        "error": {
+          "type": "object",
+          "required": ["code", "message"],
+          "properties": { "code": { "$ref": "common.json#/$defs/ErrorCode" }, "message": { "type": "string" } },
+          "unevaluatedProperties": false
+        }
+      },
+      "allOf": [
+        { "if": { "anyOf": [{ "required": ["held"] }, { "required": ["rejected"] }] }, "then": { "required": ["set"], "properties": { "error": false } } },
+        { "if": { "required": ["held"] }, "then": { "properties": { "rejected": false } } }
+      ],
+      "unevaluatedProperties": false
+    },
+    "DataSaid": {
+      "description": "the ack of data.say: one answer for each change, in the same order",
+      "type": "object",
+      "required": ["answers"],
+      "properties": { "answers": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "#/$defs/DataAnswer" } } },
+      "unevaluatedProperties": false
+    },
+    "DataHeldVersion": {
+      "type": "object",
+      "required": ["path", "version", "manifestId"],
+      "properties": {
+        "path": { "$ref": "common.json#/$defs/RelPath" },
+        "version": { "type": "integer", "minimum": 1 },
+        "manifestId": { "$ref": "common.json#/$defs/Sha256", "description": "the router can have given the number twice" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DataHold": {
+      "description": "data.hold (data-moves.md §3.3)",
+      "type": "object",
+      "required": ["spaceId", "count", "digest"],
+      "properties": {
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "count": { "$ref": "common.json#/$defs/Count" },
+        "digest": { "$ref": "common.json#/$defs/Sha256", "description": "of the line `<version> <manifestId> <path>` and a line feed for each, in the byte order of the paths" },
+        "held": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/DataHeldVersion" } },
+        "after": { "$ref": "common.json#/$defs/RelPath", "description": "the page begins behind this path" },
+        "last": { "const": true, "description": "nothing comes after this page" }
+      },
+      "if": { "anyOf": [{ "required": ["after"] }, { "required": ["last"] }] },
+      "then": { "required": ["held"] },
+      "unevaluatedProperties": false
+    },
+    "DataHoldResult": {
+      "description": "the ack of data.hold",
+      "type": "object",
+      "required": ["more"],
+      "properties": {
+        "more": { "type": "boolean", "description": "the router wants the pages, or the next one" },
+        "unknown": { "type": "array", "maxItems": 100, "items": { "$ref": "common.json#/$defs/RelPath" }, "description": "paths of the page that the device says again as a put, with the version that it holds as base" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DataDisk": {
+      "description": "the room of a disk (data.md §5.5)",
+      "type": "object",
+      "required": ["spaceIds", "free", "total", "reserve", "promised", "trash", "yields"],
+      "properties": {
+        "spaceIds": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "common.json#/$defs/SpaceId" } },
+        "free": { "$ref": "common.json#/$defs/Bytes" },
+        "total": { "$ref": "common.json#/$defs/Bytes" },
+        "reserve": { "$ref": "common.json#/$defs/Bytes" },
+        "promised": { "$ref": "common.json#/$defs/Bytes", "description": "to versions on their way" },
+        "trash": { "$ref": "common.json#/$defs/Bytes" },
+        "yields": { "$ref": "common.json#/$defs/Bytes", "description": "the part of trash at most that gives way when a version needs the room (data.md §5.6)" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DataReach": {
+      "description": "a machine that a laptop has a key for",
+      "type": "object",
+      "required": ["deviceId", "ownNetwork"],
+      "properties": {
+        "deviceId": { "$ref": "common.json#/$defs/DeviceId" },
+        "ownNetwork": { "type": "boolean", "description": "it is in the laptop's own network: no provider counts the bytes" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DataProject": {
+      "type": "object",
+      "required": ["spaceId", "root"],
+      "properties": { "spaceId": { "$ref": "common.json#/$defs/SpaceId" }, "root": { "$ref": "common.json#/$defs/RelPathOrRoot" } },
+      "unevaluatedProperties": false
+    },
+    "DataReport": {
+      "description": "data.report (data-moves.md §3.4)",
+      "type": "object",
+      "required": ["disks", "reach", "busy", "costly", "transfers"],
+      "properties": {
+        "disks": { "type": "array", "items": { "$ref": "#/$defs/DataDisk" } },
+        "reach": { "type": "array", "items": { "$ref": "#/$defs/DataReach" }, "description": "empty from a machine" },
+        "busy": { "type": "array", "items": { "$ref": "#/$defs/DataProject" }, "description": "where something works now" },
+        "costly": { "type": "boolean" },
+        "transfers": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/DataTransferId" }, "description": "all that this process knows" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DataTransferId": { "type": "string", "pattern": "^dtr_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+    "DataMoved": {
+      "description": "data.moved (data-moves.md §3.5)",
+      "type": "object",
+      "required": ["transferId", "state", "pieces", "bytes", "left"],
+      "properties": {
+        "transferId": { "$ref": "#/$defs/DataTransferId" },
+        "state": { "enum": ["moving", "whole", "placed", "failed", "later"] },
+        "pieces": { "$ref": "common.json#/$defs/Count", "description": "that came for this transfer" },
+        "bytes": { "$ref": "common.json#/$defs/Bytes", "description": "of those pieces" },
+        "left": { "$ref": "common.json#/$defs/Bytes", "description": "still to come" },
+        "code": { "$ref": "common.json#/$defs/ErrorCode" }
+      },
+      "if": { "properties": { "state": { "enum": ["failed", "later"] } } },
+      "then": { "required": ["code"] },
+      "else": { "properties": { "code": false } },
+      "unevaluatedProperties": false
+    },
+    "DataNews": {
+      "type": "object",
+      "required": ["set"],
+      "properties": {
+        "set": { "$ref": "data.json#/$defs/DataSet" },
+        "from": { "$ref": "common.json#/$defs/RelPath", "description": "where this device's copy of a moved data set is" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DataChanged": {
+      "description": "data.changed (data-moves.md §3.6)",
+      "type": "object",
+      "required": ["sets"],
+      "properties": { "sets": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "#/$defs/DataNews" } } },
+      "unevaluatedProperties": false
+    },
+    "DataTogether": {
+      "description": "the folder that a data set appears with (data-moves.md §6)",
+      "type": "object",
+      "required": ["id", "path", "count"],
+      "properties": {
+        "id": { "$ref": "common.json#/$defs/Sha256", "description": "of the line `<manifestId> <path>` and a line feed for each member, in the byte order of the paths" },
+        "path": { "$ref": "common.json#/$defs/RelPath" },
+        "count": { "type": "integer", "minimum": 2 }
+      },
+      "unevaluatedProperties": false
+    },
+    "DataTransferOrder": {
+      "description": "data.transfer (data-moves.md §3.5)",
+      "type": "object",
+      "required": ["transfer", "background"],
+      "properties": {
+        "transfer": { "$ref": "data.json#/$defs/DataTransfer" },
+        "background": { "type": "boolean", "description": "nobody waits for it" },
+        "asked": { "const": true, "description": "the owner asked for it, so it goes on where the laptop's network costs money" },
+        "together": { "$ref": "#/$defs/DataTogether" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DataTransferResult": {
+      "description": "the ack of data.transfer",
+      "type": "object",
+      "properties": { "whole": { "const": true, "description": "the receiver has all of it already: there is no transfer" } },
+      "unevaluatedProperties": false
+    },
+    "DataCancel": {
+      "description": "data.cancel",
+      "type": "object",
+      "required": ["transferId"],
+      "properties": { "transferId": { "$ref": "#/$defs/DataTransferId" } },
+      "unevaluatedProperties": false
+    },
+    "DataWhy": { "enum": ["asleep", "no_path", "no_room", "in_use", "costly", "paced", "month_limit"] },
+    "DataComing": {
+      "description": "a device that wants a file and does not have its current version (data-moves.md §7)",
+      "type": "object",
+      "required": ["to", "state", "left"],
+      "properties": {
+        "to": { "$ref": "common.json#/$defs/DeviceId" },
+        "state": { "enum": ["moving", "waits"] },
+        "left": { "$ref": "common.json#/$defs/Bytes" },
+        "secondsLeft": { "type": "integer", "minimum": 0, "description": "absent while nobody knows" },
+        "why": { "$ref": "#/$defs/DataWhy", "description": "absent when it waits for its turn" },
+        "device": { "$ref": "common.json#/$defs/DeviceId", "description": "where it comes from, or the device that sleeps" }
+      },
+      "if": { "properties": { "state": { "const": "moving" } } },
+      "then": { "properties": { "why": false } },
+      "else": { "properties": { "secondsLeft": false } },
+      "unevaluatedProperties": false
+    },
+    "DataLine": {
+      "description": "a big file, or an input folder, as the page shows it",
+      "type": "object",
+      "required": ["path", "size", "on", "coming"],
+      "properties": {
+        "path": { "$ref": "common.json#/$defs/RelPath" },
+        "size": { "$ref": "common.json#/$defs/Bytes" },
+        "on": { "type": "array", "uniqueItems": true, "items": { "$ref": "common.json#/$defs/DeviceId" } },
+        "coming": { "type": "array", "items": { "$ref": "#/$defs/DataComing" } },
+        "conflictOf": { "$ref": "state.json#/$defs/ConflictOf" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DataView": {
+      "description": "GET /v1/data (data-moves.md §7)",
+      "type": "object",
+      "required": ["spaceId", "lines"],
+      "properties": {
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "lines": { "type": "array", "items": { "$ref": "#/$defs/DataLine" } },
+        "more": { "const": true, "description": "there are more than dataViewMax" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DataBringRequest": {
+      "description": "POST /v1/data/bring (data-moves.md §8)",
+      "type": "object",
+      "required": ["spaceId", "path", "deviceId"],
+      "properties": {
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "path": { "$ref": "common.json#/$defs/RelPath", "description": "a big file, or a folder above some" },
+        "deviceId": { "$ref": "common.json#/$defs/DeviceId" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DataViewChanged": {
+      "description": "data.view_changed, to a page",
+      "type": "object",
+      "required": ["spaceId"],
+      "properties": { "spaceId": { "$ref": "common.json#/$defs/SpaceId" } },
+      "unevaluatedProperties": false
+    },
+    "StoryDevice": { "enum": ["mac", "air", "gpu", "box"], "description": "mac and air are laptops, gpu and box are machines" },
+    "StoryManifest": { "type": "string", "pattern": "^[a-z][a-z0-9]*$", "description": "stands for the manifest id that is the SHA-256 of this word" },
+    "StoryHolders": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/StoryDevice" },
+      "additionalProperties": { "type": "integer", "minimum": 1 }
+    },
+    "StoryRecord": {
+      "description": "a record after a step, with who holds which version",
+      "type": "object",
+      "required": ["version", "origin", "home", "goneIn", "held"],
+      "properties": {
+        "version": { "type": "integer", "minimum": 1 },
+        "manifest": { "$ref": "#/$defs/StoryManifest" },
+        "files": { "type": "integer", "minimum": 1 },
+        "origin": { "$ref": "#/$defs/StoryDevice" },
+        "home": { "$ref": "#/$defs/StoryDevice" },
+        "goneIn": { "type": "integer", "minimum": 1 },
+        "deleted": { "const": true },
+        "conflictOf": { "$ref": "common.json#/$defs/RelPath" },
+        "held": { "$ref": "#/$defs/StoryHolders" }
+      },
+      "unevaluatedProperties": false
+    },
+    "StoryStep": {
+      "description": "one thing that happens: a device says a change, a device placed the current version of `placed`, or the owner answers what is held",
+      "type": "object",
+      "required": ["records"],
+      "properties": {
+        "by": { "$ref": "#/$defs/StoryDevice" },
+        "op": { "enum": ["put", "move", "delete", "drop"] },
+        "path": { "$ref": "common.json#/$defs/RelPath" },
+        "from": { "$ref": "common.json#/$defs/RelPath" },
+        "kind": { "$ref": "data.json#/$defs/DataKind", "description": "absent: file" },
+        "base": { "type": "integer", "minimum": 0 },
+        "manifest": { "$ref": "#/$defs/StoryManifest" },
+        "files": { "type": "integer", "minimum": 1, "description": "absent: 1" },
+        "conflictOf": { "$ref": "common.json#/$defs/RelPath" },
+        "placed": { "$ref": "common.json#/$defs/RelPath" },
+        "owner": { "enum": ["confirms", "rejects"] },
+        "answer": {
+          "description": "what the device is told: the path and the version of `set`, and one word when it was not simply done",
+          "type": "object",
+          "properties": {
+            "path": { "$ref": "common.json#/$defs/RelPath" },
+            "version": { "type": "integer", "minimum": 1 },
+            "says": { "enum": ["conflict", "not_found", "held", "rejected"] }
+          },
+          "unevaluatedProperties": false
+        },
+        "records": {
+          "description": "every record that the step changed, as it is then; a path that is not named is as before",
+          "type": "object",
+          "propertyNames": { "$ref": "common.json#/$defs/RelPath" },
+          "additionalProperties": { "$ref": "#/$defs/StoryRecord" }
+        }
+      },
+      "oneOf": [
+        { "required": ["by", "op", "path", "base", "answer"] },
+        { "required": ["by", "placed"] },
+        { "required": ["owner"] }
+      ],
+      "unevaluatedProperties": false
+    },
+    "DataStories": {
+      "description": "normative (data-moves.md §4.1): lists of changes with the record, the holders and the answer after each. The router and app/internal/contract/fakes run them",
+      "type": "object",
+      "required": ["stories"],
+      "properties": {
+        "stories": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["name", "steps"],
+            "properties": {
+              "name": { "type": "string" },
+              "ordinaryFiles": { "type": "integer", "minimum": 0, "description": "files of the workspace that are no big files; absent: 0" },
+              "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/StoryStep" } }
+            },
+            "unevaluatedProperties": false
+          }
+        }
+      },
+      "unevaluatedProperties": false
+    }
+  }
+}

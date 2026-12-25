@@ -188,22 +188,9 @@ const (
 
 // look finds out what every kept byte is there for. An error means that nothing may be removed.
 func (s *Store) look(ctx context.Context) (*bin, error) {
-	b := &bin{s: s, names: map[uint64]int32{}, waits: map[string]map[uint64]struct{}{}, manifests: map[string]struct{}{},
-		held: slices.Collect(s.o.Records.Held())}
-	for _, set := range b.held {
-		if err := b.each(ctx, set, func(m uint64, f contract.DataFile) { b.names[m] |= isHere; b.biggest = max(b.biggest, f.Size) }); err != nil {
-			return nil, err
-		}
-	}
-	steps, err := s.o.Records.Steps()
-	if err != nil {
-		return nil, err
-	}
-	for _, st := range steps {
-		if err := b.each(ctx, st.Set, func(m uint64, _ contract.DataFile) { b.names[m] |= inUse }); err != nil {
-			return nil, err
-		}
-	}
+	b := &bin{s: s, names: map[uint64]int32{}, waits: map[string]map[uint64]struct{}{}, manifests: map[string]struct{}{}}
+	// A version goes from being on its way over a step to being here, also while this looks: read in that order, one of the three
+	// has it.
 	ways, err := loadAll[coming](s, onItsWay)
 	if err != nil {
 		return nil, err
@@ -223,6 +210,21 @@ func (s *Store) look(ctx context.Context) (*bin, error) {
 		}
 		if !open {
 			b.givers = append(b.givers, giver{set: w.Set, folder: w.Folder, order: onTheWay, key: key, when: w.At})
+		}
+	}
+	steps, err := s.o.Records.Steps()
+	if err != nil {
+		return nil, err
+	}
+	for _, st := range steps {
+		if err := b.each(ctx, st.Set, func(m uint64, _ contract.DataFile) { b.names[m] |= inUse }); err != nil {
+			return nil, err
+		}
+	}
+	b.held = slices.Collect(s.o.Records.Held())
+	for _, set := range b.held {
+		if err := b.each(ctx, set, func(m uint64, f contract.DataFile) { b.names[m] |= isHere; b.biggest = max(b.biggest, f.Size) }); err != nil {
+			return nil, err
 		}
 	}
 	// What was kept or saved a moment ago is on its way into the records, also when a giver names it now.

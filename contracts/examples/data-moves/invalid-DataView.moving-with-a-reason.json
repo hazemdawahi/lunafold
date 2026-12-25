@@ -1,0 +1,18 @@
+{
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "lines": [
+    {
+      "path": "a",
+      "size": 1,
+      "on": [],
+      "coming": [
+        {
+          "to": "dev_01m3f0e8y8fyaaajtar921sh8d",
+          "state": "moving",
+          "left": 1,
+          "why": "asleep"
+        }
+      ]
+    }
+  ]
+}

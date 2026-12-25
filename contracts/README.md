@@ -23,6 +23,7 @@ Go/TypeScript types. Scope comes from the owner's plan, which is private; decisi
 | machine.md | machine image, `MachineProvider`, Fly provider, local provider, own machine, a server's GPU | C1, A3, B1, C2 |
 | power.md | stopping and starting an own machine: where its host runs, each provider's commands, the helper on the host, Wake-on-LAN, the start key, a stop and a start step by step | A3, B1 |
 | data.md | big files: which files are data, manifests, versions and deletes, the bytes on a disk, room and trash, the data pipe between a laptop and an own machine; not switched on | A1, A3 |
+| data-moves.md | big files between devices: the router's records and who holds what, the messages, who gets what and what waits, the view for the page, a device's loop, the key on a server; not switched on | B1, A3, B2 |
 | values.md | environment files: the seal, a machine's key, names and copies at the router, the owner's yes, writing them on a machine, what it stops | A3, B1, B2 |
 | agents.md | `AgentAdapter`, the Claude adapter, TUI hooks and wrapper, tool setup, fake ACP agent, the Codex adapter | A2, A3 |
 | config.md | laptop config, Keychain, control socket, Worker config, machine env, settings, setup outputs, caps, **all defaults** | all |

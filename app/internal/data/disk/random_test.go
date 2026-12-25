@@ -310,8 +310,13 @@ func (w *world) back(i int, op string, h contract.DataSet) {
 // Transfers, placing, looks, restores and clean-ups at the same time: nothing waits for ever, and nothing that somebody needs is
 // cleaned away.
 func TestAllAtOnce(t *testing.T) {
+	t.Run("as this disk does", func(t *testing.T) { allAtOnce(t, 0) })
+	t.Run("links", func(t *testing.T) { allAtOnce(t, byLink) })
+}
+
+func allAtOnce(t *testing.T, by keeping) {
 	src := newDevice(t, "lap-a", laptop, 0)
-	d := newDevice(t, "mac-b", machine, 0)
+	d := newDevice(t, "mac-b", machine, by)
 	sets := make([]contract.DataSet, 6)
 	for i := range sets {
 		p := fmt.Sprintf("m%d.pt", i)

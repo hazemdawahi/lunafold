@@ -1,0 +1,26 @@
+{
+  "disks": [
+    {
+      "spaceIds": [
+        "spc_01m4ct3ve8hmpcbsmmqz5y9jyz"
+      ],
+      "free": 1500000000000,
+      "total": 2000000000000,
+      "reserve": 300000000000,
+      "promised": 40000000000,
+      "trash": 0,
+      "yields": 0
+    }
+  ],
+  "reach": [],
+  "busy": [
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "root": "train"
+    }
+  ],
+  "costly": false,
+  "transfers": [
+    "dtr_01m9zm4tq2c7x1v0k8s3a6dpwn"
+  ]
+}

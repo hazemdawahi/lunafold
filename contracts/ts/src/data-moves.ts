@@ -1,0 +1,278 @@
+// Big files between devices (contracts/data-moves.md, contracts/schema/data-moves.json): what a device and the router tell
+// each other, and what the page gets. app/internal/contract/datamoves.go holds the same shapes and rules. Not switched on: no
+// part of the router or the page uses them yet.
+import type {
+  Bytes,
+  ConflictOf,
+  Count,
+  DataChange,
+  DataKind,
+  DataSet,
+  DataTransfer,
+  DataTransferId,
+  DeviceId,
+  ErrorCode,
+  RelPath,
+  RelPathOrRoot,
+  Sha256,
+  SpaceId,
+} from "./index.ts";
+
+// -- from a device (data-moves.md §3) -----------------------------------------------------------------------------
+
+/** `data.say`: at most `dataSayMax` changes, in the order in which they happened. */
+export interface DataSay {
+  changes: DataChange[];
+}
+/** The answer to one change. */
+export interface DataAnswer {
+  /** The record after the change, also with an `error`; absent when there is none. */
+  set?: DataSet;
+  /** It waits for the owner under this id: it is not done, and the device says it again after each look. */
+  held?: string;
+  /** The owner said no. The device brings its copy of `set` back. */
+  rejected?: true;
+  error?: { code: ErrorCode; message: string };
+}
+/** The `ack` of `data.say`: one answer for each change, in the same order. */
+export interface DataSaid {
+  answers: DataAnswer[];
+}
+export interface DataHeldVersion {
+  path: RelPath;
+  version: number;
+  /** The router can have given the number twice: once before its storage went back to an older state. */
+  manifestId: Sha256;
+}
+/** `data.hold`: what a device holds in a space, or a page of it. */
+export interface DataHold {
+  spaceId: SpaceId;
+  count: Count;
+  /** SHA-256 of `dataHoldText`. */
+  digest: Sha256;
+  held?: DataHeldVersion[];
+  /** The page begins behind this path. */
+  after?: RelPath;
+  last?: true;
+}
+export interface DataHoldResult {
+  /** The router wants the pages, or the next one. */
+  more: boolean;
+  /** Paths of the page that the device says again as a `put`, with the version that it holds as `base`. */
+  unknown?: RelPath[];
+}
+/** What `DataHold.digest` is about; `held` in the byte order of the paths, as SQLite orders text. */
+export const dataHoldText = (held: Iterable<DataHeldVersion>): string => {
+  let text = "";
+  for (const h of held) text += `${h.version} ${h.manifestId} ${h.path}\n`;
+  return text;
+};
+
+/** The room of a disk with spaces on it (data.md §5.5). */
+export interface DataDisk {
+  spaceIds: SpaceId[];
+  free: Bytes;
+  total: Bytes;
+  reserve: Bytes;
+  promised: Bytes;
+  trash: Bytes;
+  /** The part of `trash` at most that gives way when a version needs the room (data.md §5.6). */
+  yields: Bytes;
+}
+/** A machine that a laptop has a key for. */
+export interface DataReach {
+  deviceId: DeviceId;
+  /** No provider counts the bytes between them. */
+  ownNetwork: boolean;
+}
+export interface DataProject {
+  spaceId: SpaceId;
+  root: RelPathOrRoot;
+}
+/** `data.report` */
+export interface DataReport {
+  disks: DataDisk[];
+  reach: DataReach[];
+  /** The projects where something works now. */
+  busy: DataProject[];
+  costly: boolean;
+  /** All that this process knows: one that it took and that is not here has ended. */
+  transfers: DataTransferId[];
+}
+
+export type DataMoveState = "moving" | "whole" | "placed" | "failed" | "later";
+/** `data.moved`. Only the receiver says `moving`, `whole`, `placed` and `later`. */
+export type DataMoved = {
+  transferId: DataTransferId;
+  /** That came over the line for this transfer. */
+  pieces: Count;
+  bytes: Bytes;
+  /** Still to come. */
+  left: Bytes;
+} & ({ state: "moving" | "whole" | "placed" } | { state: "failed" | "later"; code: ErrorCode });
+
+// -- from the router ----------------------------------------------------------------------------------------------
+
+/** `data.changed`: deletes and moves that this device's copies have not followed, at most `dataSayMax`. */
+export interface DataChanged {
+  sets: DataNews[];
+}
+export interface DataNews {
+  set: DataSet;
+  /** Where this device's copy of a moved data set is. */
+  from?: RelPath;
+}
+/** The folder that a data set appears with (data-moves.md §6). */
+export interface DataTogether {
+  /** SHA-256 of `dataTogetherText`. */
+  id: Sha256;
+  path: RelPath;
+  /** How many data sets belong to it. */
+  count: number;
+}
+/** What `DataTogether.id` is about; `sets` in the byte order of the paths. */
+export const dataTogetherText = (sets: Iterable<Pick<DataSet, "manifestId" | "path">>): string => {
+  let text = "";
+  for (const s of sets) text += `${s.manifestId} ${s.path}\n`;
+  return text;
+};
+/** `data.transfer`. Never log it: `transfer` has the secret. */
+export interface DataTransferOrder {
+  transfer: DataTransfer;
+  /** Nobody waits for it. */
+  background: boolean;
+  /** The owner asked for it, so it goes on where the laptop's network costs money. */
+  asked?: true;
+  together?: DataTogether;
+}
+/** The `ack` of `data.transfer`. */
+export interface DataTransferResult {
+  /** The receiver has all of it already: there is no transfer. */
+  whole?: true;
+}
+/** `data.cancel` */
+export interface DataCancel {
+  transferId: DataTransferId;
+}
+
+/** The names of data.md §2.2 that make a folder a data folder, compared folded; the same as examples/data/DataNames.json. */
+export const DATA_FOLDERS = {
+  inputs: ["data", "dataset", "datasets"],
+  results: ["checkpoints", "ckpt", "ckpts", "runs", "outputs", "output", "results", "wandb", "mlruns", "lightning_logs"],
+  others: ["weights", "models"],
+} as const;
+
+/** The data folder that a data set belongs to, and what it is for: the outermost below the project's folder `root`. */
+export function dataFolderIn(root: RelPathOrRoot, set: { path: RelPath; kind: DataKind }): { path: RelPath; is: keyof typeof DATA_FOLDERS } | null {
+  const below = root !== "" && set.path.startsWith(`${root}/`) ? root.length + 1 : 0;
+  const names = set.path.slice(below).split("/");
+  if (set.kind === "file") names.pop();
+  let end = below;
+  for (const name of names) {
+    end += name.length;
+    for (const is of ["inputs", "results", "others"] as const) {
+      if ((DATA_FOLDERS[is] as readonly string[]).includes(name.toLowerCase())) return { path: set.path.slice(0, end), is };
+    }
+    end += 1;
+  }
+  return null;
+}
+
+// -- for the page (data-moves.md §7, §8) ----------------------------------------------------------------------------
+
+/** What a file that somebody wants waits for (data-moves.md §5.4). */
+export type DataWhy = "asleep" | "no_path" | "no_room" | "in_use" | "costly" | "paced" | "month_limit";
+/** A device that wants a file and does not have its current version. */
+export type DataComing = {
+  to: DeviceId;
+  left: Bytes;
+  /** Where it comes from, or the device that sleeps. */
+  device?: DeviceId;
+} & (
+  | { state: "moving"; /** Absent while nobody knows. */ secondsLeft?: number }
+  | { state: "waits"; /** Absent when it waits for its turn. */ why?: DataWhy }
+);
+/** A big file, or an input folder. */
+export interface DataLine {
+  path: RelPath;
+  size: Bytes;
+  /** The devices that have the current version. */
+  on: DeviceId[];
+  coming: DataComing[];
+  conflictOf?: ConflictOf;
+}
+/** `GET /v1/data?spaceId=` */
+export interface DataView {
+  spaceId: SpaceId;
+  /** What is on its way first, then the largest. */
+  lines: DataLine[];
+  /** There are more than `dataViewMax`. */
+  more?: true;
+}
+/** `POST /v1/data/bring`; the answer is the `DataLine` of the path. */
+export interface DataBringRequest {
+  spaceId: SpaceId;
+  /** A big file, or a folder above some. */
+  path: RelPath;
+  deviceId: DeviceId;
+}
+/** `data.view_changed` */
+export interface DataViewChanged {
+  spaceId: SpaceId;
+}
+
+// -- the stories (examples/data-moves/DataStories*.json) -----------------------------------------------------------------
+
+/** `mac` and `air` are laptops, `gpu` and `box` are machines. */
+export type StoryDevice = "mac" | "air" | "gpu" | "box";
+/** A word that stands for the manifest id that is its SHA-256. */
+export type StoryManifest = string;
+export interface StoryRecord {
+  version: number;
+  manifest?: StoryManifest;
+  /** Absent: 1, or the record is deleted. */
+  files?: number;
+  origin: StoryDevice;
+  home: StoryDevice;
+  goneIn: number;
+  deleted?: true;
+  conflictOf?: RelPath;
+  held: Partial<Record<StoryDevice, number>>;
+}
+export interface StoryAnswer {
+  path?: RelPath;
+  version?: number;
+  /** Absent: it was done. */
+  says?: "conflict" | "not_found" | "held" | "rejected";
+}
+/** A change that a device says, a version that it placed, or the owner's answer to what is held. */
+export type StoryStep = {
+  /** Those that the step changed; a path that is not named is as before. */
+  records: Record<RelPath, StoryRecord>;
+} & (
+  | {
+      by: StoryDevice;
+      op: DataChange["op"];
+      path: RelPath;
+      from?: RelPath;
+      /** Absent: `file`. */
+      kind?: DataKind;
+      base: number;
+      manifest?: StoryManifest;
+      /** Absent: 1. */
+      files?: number;
+      conflictOf?: RelPath;
+      answer: StoryAnswer;
+    }
+  | { by: StoryDevice; placed: RelPath }
+  | { owner: "confirms" | "rejects" }
+);
+/** Normative: the router and the fakes in Go both run them. */
+export interface DataStories {
+  stories: {
+    name: string;
+    /** Files of the space that are no big files. Absent: 0. */
+    ordinaryFiles?: number;
+    steps: StoryStep[];
+  }[];
+}

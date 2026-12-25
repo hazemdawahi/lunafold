@@ -831,6 +831,26 @@ the value is the same on both plans.
 | data | `dataPipeIdleMs` | 60000 | | L | A3 | either side closes a data pipe after this long without a transfer, and a receiver one on which no byte of what it asked for comes (data.md §6.6) |
 | data | `dataPipeFirstFrameMaxBytes` | 1024 | | L | A3 | the longest frame that a side of the data pipe reads before the other side has proven itself (data.md §6.5) |
 | data | `dataPipeUnprovenMax` | 4 | | L | A3 | connections to a machine's data pipe that have proven nothing yet; one more is closed at once (data.md §6.5) |
+| data | `dataSayMax` | 100 | | L | A3, B1 | changes, copies or records in one message about big files (data-moves.md §3) |
+| data | `dataAnswerMs` | 10000 | | L | B1 | a device answers the router's word about a transfer within this long, or there is none (data-moves.md §3.5) |
+| data | `dataProgressMs` | 30000 | | L | A3, B1 | a receiver says how a transfer goes this often, and that it still works; a page hears of changes at most this often; a computer that stays awake looks at its power this often (data-moves.md §3, §3.5, §9) |
+| data | `dataStandstillMs` | 600000 | | L | B1 | a transfer whose receiver is connected and says nothing for this long has ended; it speaks every `dataProgressMs`, also while it only reads its own disk (data-moves.md §3.5) |
+| data | `dataLookAfterEventMs` | 120000 | | L | A3 | a device looks for changes of big files this long after a change in the workspace (data-moves.md §9) |
+| data | `dataLookEveryMs` | 3600000 | | L | A3 | and at least this often (data-moves.md §9) |
+| data | `dataRetryMs` | 60000 | | L | A3, B1 | first wait after a transfer that failed or a version that could not be placed; it doubles (data-moves.md §5.4, §9) |
+| data | `dataRetryMaxMs` | 3600000 | | L | A3, B1 | and is never longer than this |
+| data | `dataResendMinMs` | 86400000 | | L | B1 | while something works in a project on a server, its big results come home at most this often (data-moves.md §5.6) |
+| data | `dataAutoOutboundMonthlyBytes` | 107374182400 | | L | B1 | bytes out of one server in a month (UTC) after which nothing leaves it that nobody asked for, where its provider may bill them (data-moves.md §5.7) |
+| data | `dataSpeedWindowMs` | 300000 | | L | B1 | the time left of a transfer comes from the bytes of this last while (data-moves.md §7) |
+| data | `dataViewMax` | 1000 | | L | B1, B2 | lines of big files in one answer to the page (data-moves.md §7) |
+| data | `dataVersionMax` | 1000000000 | | L | B1 | a version number of the router's that only a device knows counts up to this, so no device can use the numbers up (data-moves.md §4.4) |
+| data | `dataPageMaxChars` | 600000 | | L | B1 | text of one page of records: a row of a Durable Object can have 2 MB, and a character three bytes (data-moves.md §4.1) |
+| data | `dataLogMaxRows` | 100 | | L | B1 | messages that changed records since the pages were written; then they are written anew (data-moves.md §4.1) |
+| data | `dataDeletedMax` | 10000 | | L | B1 | deleted data sets without any copy that the router keeps in a workspace (data-moves.md §4.1) |
+| data | `dataMovedToMax` | 10 | | L | B1 | new paths of data sets that were moved away from one path, the last ones: a training can name each checkpoint `last.pt` first (data-moves.md §4.1) |
+| data | `dataSaveAfterMs` | 5000 | | L | B1 | a transfer that runs this long gets a row, before the router can sleep and forget it (data-moves.md §3.5) |
+| data | `dataOutSaveBytes` | 4294967296 | | L | B1 | bytes out of a server that only the memory of the router counts (data-moves.md §5.7) |
+| data | `dataEndedMax` | 200 | | L | B1 | transfers that ended and whose last word still counts when it comes late (data-moves.md §3.5) |
 | storage | `doShards` | 8 | | L | B1 | objects of the router's own storage (state.md §2.4); fixed for good once a deployment holds files there |
 | storage | `doPieceMaxBytes` | 1048576 | | L | B1 | the most contents in one row of that storage and in one call to one of its objects (D-501); 4194304 would save three of four rows and calls of a large file, once a Free account has shown that an object may use the CPU for it |
 | storage | `doRoomBytes` | 3500000000 | | L | B1 | the room of that storage, for every writer (files-api.md §3.3): what a Free account's 5 GB leave beside `Control` (up to 1 GB) and a margin |
