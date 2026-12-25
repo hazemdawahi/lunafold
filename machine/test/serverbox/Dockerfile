@@ -13,9 +13,14 @@
 #           owner is in the docker group; plain is not, as a user is right after Docker was installed.
 #   host    docker with Ubuntu's real systemd as the first process, for the power tests (power_test.go): a power-off
 #           that the server asks of itself ends the container, and `docker start` is its power button.
+#   gpu     host with a played NVIDIA L4 whose driver works, for the test of a server's GPU (gpu_test.go). It is built with
+#           the folder of the played driver's library:
+#             --build-context gpu-stubs=deploy/test/testdata/gpu
 #   net     the tools of the stand-in internet: a registry for the machine image and TCP forwarders.
 #   source  net with a package source: Ubuntu's own packages of Docker and what they need, for a box that gets Docker
 #           with apt-get and has no way out.
+#   toolkit net with NVIDIA's own package source, signed by NVIDIA: the four packages of the version in the build
+#           argument TOOLKIT.
 ARG UBUNTU=ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
 
 FROM ${UBUNTU} AS bare
@@ -75,6 +80,23 @@ ENV container=docker
 STOPSIGNAL SIGRTMIN+3
 ENTRYPOINT ["/usr/local/sbin/serverbox-host"]
 
+FROM ${UBUNTU} AS card
+ARG DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev
+COPY --from=gpu-stubs cuda_stub.c /
+RUN gcc -shared -fPIC -Wall -Wextra -Werror -o /libcuda.so.1 /cuda_stub.c
+
+FROM host AS gpu
+COPY --from=card /libcuda.so.1 /usr/local/lib/
+COPY --chmod=0755 nvidia-smi.sh /usr/bin/nvidia-smi
+COPY --chmod=0755 card.sh /usr/local/sbin/serverbox-card
+# NVIDIA's toolkit asks the driver's own libraries for the list of what a container gets, and this driver has none: the
+# service that it brings writes the list of the played card instead. All else of it stays as NVIDIA ships it.
+RUN mkdir -p /etc/systemd/system/nvidia-cdi-refresh.service.d \
+ && printf '%s\n' '[Service]' 'ExecCondition=' 'ExecStart=' 'ExecStart=/usr/bin/nvidia-smi -L' 'ExecStart=/usr/local/sbin/serverbox-card list' \
+      > /etc/systemd/system/nvidia-cdi-refresh.service.d/90-serverbox.conf
+ENTRYPOINT ["/usr/local/sbin/serverbox-card"]
+
 FROM ${UBUNTU} AS net
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
@@ -100,3 +122,18 @@ ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends busybox-static dnsmasq-base
 COPY --from=packages /srv/packages /srv/packages
 COPY --chmod=0755 door.sh /usr/local/bin/serverbox-door
+
+FROM net AS toolkit
+ARG DEBIAN_FRONTEND=noninteractive
+ARG TARGETARCH
+ARG TOOLKIT
+RUN apt-get update && apt-get install -y --no-install-recommends busybox-static curl ca-certificates
+RUN folder=libnvidia-container/stable/deb/$TARGETARCH \
+ && mkdir -p "/srv/nvidia/$folder" \
+ && cd "/srv/nvidia/$folder" \
+ && for file in InRelease Packages Packages.xz nvidia-container-toolkit_${TOOLKIT}_$TARGETARCH.deb \
+      nvidia-container-toolkit-base_${TOOLKIT}_$TARGETARCH.deb libnvidia-container-tools_${TOOLKIT}_$TARGETARCH.deb \
+      libnvidia-container1_${TOOLKIT}_$TARGETARCH.deb; do \
+      curl -fsSLO "https://nvidia.github.io/$folder/$file" || exit 1; \
+    done
+COPY --chmod=0755 toolkit.sh /usr/local/bin/serverbox-toolkit

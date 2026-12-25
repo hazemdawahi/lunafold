@@ -47,6 +47,7 @@ describe("the calls of ssh", () => {
       "-G -- sam@build-box",
       `${call} true`,
       `${call} sh -s`, // the look
+      `${call} sh -s -- look`, // for a GPU
       `${call} sh -s`, // the install, which tells its id in the hub
       "-O exit -o ControlPath=SOCKET -- sam@build-box",
     ]);
@@ -195,8 +196,9 @@ describe("what goes through it", () => {
     w.env = env;
     w.answers = [""];
     await w.add({ key: true });
-    const [look, install] = w.calls.flatMap((c) => (c.stdin === undefined ? [] : [c.stdin]));
+    const [look, gpu, install] = w.calls.flatMap((c) => (c.stdin === undefined ? [] : [c.stdin]));
     expect(look).toBe(`LUNAFOLD_INSTALL_DEFER=1\n${SCRIPT}{ lunafold_install --check --router-url '${HUB}' --image '${IMAGE}'; }\n`);
+    expect(gpu).toBe("# gpu.sh of this test\n");
     expect(install).toBe(
       `LUNAFOLD_INSTALL_DEFER=1\n${SCRIPT}{ printf '%s\\n' 'LUNAFOLD_ROUTER_URL=${HUB}' 'ANTHROPIC_API_KEY=${KEY}' 'LUNAFOLD_ENROLL_CODE=${code}' | ` +
         `lunafold_install --image '${IMAGE}' --env-stdin --report --install-docker; }\n`,

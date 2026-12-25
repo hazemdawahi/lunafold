@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -665,6 +666,16 @@ func TestRunnerHealthCommand(t *testing.T) {
 	write(time.Now().Add(-time.Minute).UnixMilli(), true)
 	if code := Run(context.Background(), e); code != exitError {
 		t.Fatalf("stale: %d", code)
+	}
+	e.Args = []string{"runner", "quiet"}
+	out.Reset()
+	write(time.Now().UnixMilli(), true)
+	if code := Run(context.Background(), e); code != exitError || out.Len() != 0 {
+		t.Fatalf("not said to be quiet: %d %q", code, out)
+	}
+	_ = os.WriteFile(filepath.Join(data, "state", "health.json"), []byte(`{"ts":`+strconv.FormatInt(time.Now().UnixMilli(), 10)+`,"state":"ready","quiet":true}`), 0o600)
+	if code := Run(context.Background(), e); code != 0 || out.String() != "quiet\n" {
+		t.Fatalf("quiet: %d %q", code, out)
 	}
 	e.Args = []string{"runner"}
 	e.Environ = []string{"LUNAFOLD_PROVIDER=fly"}

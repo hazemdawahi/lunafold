@@ -16,6 +16,8 @@ import (
 type Options struct {
 	Root   string // stands in for / wherever a file is read or nvidia-smi is looked for
 	Folder string // diskBytes is the size of the disk that holds it; without it there is none
+	// User runs nvidia-smi as somebody else than this process, which has to be root for it; nil: as itself.
+	User *contract.FileOwner
 
 	cpus  func() int    // the CPUs that this process may use
 	limit time.Duration // hardwareReadTimeoutMs: how long nvidia-smi may take
@@ -23,8 +25,7 @@ type Options struct {
 
 // Read takes as long as nvidia-smi does, so it is called in the background, once for each process.
 func Read(ctx context.Context, o Options) contract.Hardware {
-	o.Root = cmp.Or(o.Root, "/")
-	o.limit = cmp.Or(o.limit, contract.HardwareReadTimeoutMs*time.Millisecond)
+	o = o.real()
 	if o.cpus == nil {
 		o.cpus = runtime.NumCPU // on Linux that is the affinity
 	}
@@ -34,6 +35,16 @@ func Read(ctx context.Context, o Options) contract.Hardware {
 		h.DiskBytes = number(askDisk(ctx, o.Folder).size, contract.HardwareBytesMax, nil)
 	}
 	return h
+}
+
+// Nvidia are the cards that nvidia-smi lists now, none when there is no such tool, when it fails or when it takes longer
+// than hardwareReadTimeoutMs.
+func Nvidia(ctx context.Context, o Options) []contract.HardwareGPU { return o.real().nvidia(ctx) }
+
+func (o Options) real() Options {
+	o.Root = cmp.Or(o.Root, "/")
+	o.limit = cmp.Or(o.limit, contract.HardwareReadTimeoutMs*time.Millisecond)
+	return o
 }
 
 // FreeDisk is what a program without root's rights can still write on the disk that holds path. nil: not known. 0: the

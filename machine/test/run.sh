@@ -23,9 +23,12 @@
 #   sh machine/test/run.sh --projects   build the same, then run only TestProjectsAreReady, which the other forms skip: a
 #                                       server makes four real projects ready. It fetches from the public registries, so
 #                                       it must not guard a merge or a release.
+#   sh machine/test/run.sh --gpu        build the same, then run only TestGPUServer: the same add to a server that plays an
+#                                       NVIDIA card, with NVIDIA's own packages (Docker Desktop only). It runs with the rest
+#                                       too when LUNAFOLD_TEST_OWN_SERVER=1 is set.
 set -eu
 case ${1:-} in
-  '' | --all-arch | --own-server | --projects) ;;
+  '' | --all-arch | --own-server | --projects | --gpu) ;;
   *) echo "run.sh: unknown option $1" >&2; exit 1 ;;
 esac
 
@@ -91,6 +94,9 @@ if [ "${1:-}" = "--own-server" ]; then
 elif [ "${1:-}" = "--projects" ]; then
   LUNAFOLD_TEST_READY_PROJECTS=1 LUNAFOLD_TEST_IMAGE=$image LUNAFOLD_TEST_TOOLS="$here/.tools/linux-$arch" \
     go test -race -count=1 -timeout 40m -v -run '^TestProjectsAreReady$' ./imagetest/
+elif [ "${1:-}" = "--gpu" ]; then
+  LUNAFOLD_TEST_OWN_SERVER=gpu LUNAFOLD_TEST_IMAGE=$image LUNAFOLD_TEST_TOOLS="$here/.tools/linux-$arch" \
+    go test -race -count=1 -timeout 30m -v -run '^TestGPUServer$' ./imagetest/
 else
   LUNAFOLD_TEST_IMAGE=$image LUNAFOLD_TEST_TOOLS="$here/.tools/linux-$arch" go test -race -count=1 -timeout 30m -v ./imagetest/
 fi

@@ -40,6 +40,11 @@ func (r *runner) serve(ctx context.Context) error {
 		defer loops.Done()
 		r.healthLoop(runCtx)
 	}()
+	loops.Add(1)
+	go func() {
+		defer loops.Done()
+		r.gpu.watch(runCtx)
+	}()
 	stopNode, nodeDone := r.startNode(runCtx)
 	for welcomed := false; !welcomed; {
 		select {
@@ -280,6 +285,7 @@ func (r *runner) healthLoop(ctx context.Context) {
 				e.RefreshStatus()
 			}
 			r.writeGitAuthor()
+			r.gpu.read()
 			r.health.write()
 		}
 	}

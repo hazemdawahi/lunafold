@@ -110,6 +110,7 @@ func (e *Env) addAnswer(ctx context.Context, name, address, stopped string) (any
 			if p := st.Machine.Power; p != nil {
 				answer.Server.NoPlan = p.NoPlan
 			}
+			answer.Server.GPU = contract.TakeGPU(d.GPU)
 		}
 	}
 	return answer, nil

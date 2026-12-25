@@ -123,6 +123,9 @@ func (o Options) run(ctx context.Context, file string, args ...string) string {
 		cmd := exec.CommandContext(limited, file, args...)
 		cmd.Dir, cmd.Env, cmd.Stdout = "/", []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}, &out
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if o.User != nil {
+			cmd.SysProcAttr.Credential = &syscall.Credential{Uid: uint32(o.User.UID), Gid: uint32(o.User.GID)}
+		}
 		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 		cmd.WaitDelay = killGrace
 		_ = cmd.Run()

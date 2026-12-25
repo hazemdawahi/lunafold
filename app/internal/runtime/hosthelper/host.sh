@@ -1,10 +1,11 @@
 #!/bin/sh
 # Lunafold's helper on this server, for the container @NAME@ (contracts/power.md, section 6, in the repository
-# github.com/hazemdawahi/lunafold). It does three things and nothing else: it says whether something keeps this server
-# busy, it powers the server off, but never when the line "allow_poweroff=" below says no, and it restarts the server, but
-# only when "allow_restart=" says yes. "wakes:" and a network card stand there for a server at home: it goes down only
-# while that card is armed to wake it. systemd starts this script when a request lies in the container's folder, which
-# only root can enter. What it did: journalctl -t lunafold
+# github.com/hazemdawahi/lunafold). It does four things and nothing else: it says whether something keeps this server
+# busy, it powers the server off, but never when the line "allow_poweroff=" below says no, it restarts the server, but
+# only when "allow_restart=" says yes, and it has the unit of the server's graphics card look at that card. "wakes:" and a
+# network card stand there for a server at home: it goes down only while that card is armed to wake it. systemd starts
+# this script when a request lies in the container's folder, which only root can enter. What it did:
+# journalctl -t lunafold
 set -u
 LC_ALL=C
 export LC_ALL
@@ -23,7 +24,7 @@ if [ -f "$home/request" ] && [ ! -L "$home/request" ] && [ -O "$home/request" ];
   line=$(head -c 128 "$home/request" | head -n 1)
 fi
 rm -rf -- "$home/request"
-if ! printf '%s\n' "$line" | grep -Eqx '(check|poweroff|restart) [1-9][0-9]{0,11} [A-Za-z0-9_-]{1,40} (idle|any)'; then
+if ! printf '%s\n' "$line" | grep -Eqx '(check|poweroff|restart|gpu) [1-9][0-9]{0,11} [A-Za-z0-9_-]{1,40} (idle|any)'; then
   echo "ignored something that is not a request of root's"
   exit 0
 fi
@@ -52,7 +53,15 @@ case $verb:$allow_poweroff:$allow_restart in
     answer refused "$id"
     exit 0
     ;;
+  gpu:*) # the card does not answer in the container any more (contracts/machine.md, section 7.11)
+    if systemctl start --no-block "lunafold-gpu-$name.service"; then answer asked "$id"; else answer refused "$id"; fi
+    exit 0
+    ;;
 esac
+
+# What knows most about a restart, on a server with a graphics card: its unit (contracts/machine.md, section 7.10).
+unit=$home/pieces/gpu-unit.sh
+if [ "$verb" != restart ] || [ ! -f "$unit" ]; then unit=''; fi
 
 busy=''
 add() { case "$busy " in *" $1 "*) ;; *) busy="$busy $1" ;; esac; }
@@ -70,7 +79,7 @@ numbers() {
   esac
 }
 
-if [ "$when" = idle ]; then
+if [ "$when" = idle ] && [ -z "$unit" ]; then
   # Logins, and programs they left running. A display manager's own session and the manager of a user's services are no
   # logins. Without logind: who.
   if list=$(loginctl list-sessions --no-legend 2> /dev/null); then
@@ -130,8 +139,18 @@ case $verb:$allow_poweroff in
     ;;
 esac
 
+# The unit looks last. The owner's own restart is held back only by a kernel that is not whole. One that nobody tapped, for
+# a new driver, comes only where the unit says that nobody uses the server, and the unit hears it when it does not come.
+if [ "$when" = any ] && [ -n "$busy" ]; then unit=''; fi
+# shellcheck disable=SC2086 # one word for each reason
+if [ -n "$unit" ] && ! sh "$unit" restarts --name "$name" "$when" $busy; then
+  if [ "$when" = any ]; then add next_kernel; else add check_failed; fi
+  unit=''
+fi
+
 fresh || failed "an answer in time"
 if [ -n "$busy" ]; then
+  if [ -n "$unit" ] && [ "$when" = idle ]; then sh "$unit" restarts --name "$name" idle late; fi
   # shellcheck disable=SC2086 # one word for each reason
   answer busy "$id" $busy
 elif [ "$verb" = check ]; then

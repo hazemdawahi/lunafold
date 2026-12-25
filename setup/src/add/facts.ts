@@ -25,13 +25,15 @@ export interface Install {
   settings: string[];
   /** The owner agreed: install.sh may install or start Docker. */
   docker: boolean;
+  /** `--gpu`: he agreed to NVIDIA's driver, or typed it. `--no-gpu`: the server's GPU is left alone (machine.md §7.9). */
+  gpu?: boolean;
   /** Where sudo asks for a password: the agent whose sign-in opens in the same call, since sudo knows only its terminal. */
   signIn?: string;
   /** This computer is on the server's own network (machine.md §6.9). */
   atHome: boolean;
 }
-const options = ({ image, docker, atHome, signIn }: Install): string =>
-  `--image ${quoted(image)} --env-stdin --report${docker ? " --install-docker" : ""}${atHome ? " --at-home" : ""}${signIn === undefined ? "" : ` --sign-in ${quoted(signIn)}`}`;
+const options = ({ image, docker, gpu, atHome, signIn }: Install): string =>
+  `--image ${quoted(image)} --env-stdin --report${docker ? " --install-docker" : ""}${gpu === undefined ? "" : gpu ? " --gpu" : " --no-gpu"}${atHome ? " --at-home" : ""}${signIn === undefined ? "" : ` --sign-in ${quoted(signIn)}`}`;
 /** `printf` is a part of the shell, so the settings stand in no list of processes. */
 const print = ({ settings }: Install): string => `printf '%s\\n' ${settings.map(quoted).join(" ")}`;
 
@@ -132,6 +134,36 @@ export function lookReader(): { read(text: string): boolean; look(): Look | null
         look[key] = value;
       }
       return Object.hasOwn(OUTCOMES, look.outcome ?? "") ? (look as Look) : null;
+    },
+  };
+}
+
+/** The command that reads gpu.sh from its stdin. gpu.sh runs from its last line, so one that was cut off runs nothing. */
+export const GPU_LOOK = "sh -s -- look";
+/** Of `gpu.sh look` (§7.1): whether there is a GPU, and whether NVIDIA's driver is what is missing. */
+export interface Gpu {
+  there: boolean;
+  driver: boolean;
+}
+
+/** Reads the answer of `gpu.sh look`. `gpu_line` is its last line. */
+export function gpuReader(): { read(text: string): boolean; gpu(): Gpu | null } {
+  const facts = new Map<string, string>();
+  let size = 0;
+  const line = inLines((l) => {
+    const [, key, value] = /^(gpu_state|gpu_needs|gpu_line)=(.*)$/s.exec(l) ?? [];
+    if (key !== undefined && value !== undefined && !facts.has(key)) facts.set(key, value);
+  });
+  return {
+    read(text) {
+      size += Buffer.byteLength(text);
+      line(text);
+      return facts.has("gpu_line") || size > DEFAULTS.addReplyMaxBytes;
+    },
+    gpu() {
+      const [state, needs] = [facts.get("gpu_state") ?? "", facts.get("gpu_needs") ?? ""];
+      if (!facts.has("gpu_line") || !/^[a-z_]{1,40}$/.test(state) || !/^(driver|toolkit|driver toolkit)?$/.test(needs)) return null;
+      return { there: state !== "none", driver: needs.startsWith("driver") };
     },
   };
 }

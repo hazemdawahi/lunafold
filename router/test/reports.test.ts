@@ -2,13 +2,16 @@
 // checked against the contract's schema, and when a page has to hear of it.
 import { describe, expect, it } from "vitest";
 import mac from "../../contracts/examples/files-api/Device.hardware.json";
+import gpuReady from "../../contracts/examples/files-api/Device.gpu.json";
+import gpuOff from "../../contracts/examples/files-api/Device.gpu-off.json";
+import gpuRestart from "../../contracts/examples/stream/DeviceStatusMsg.gpu-restart.json";
 import server from "../../contracts/examples/stream/DeviceStatusMsg.hardware.json";
 import agents from "../../contracts/schema/agents.json";
 import common from "../../contracts/schema/common.json";
 import filesApi from "../../contracts/schema/files-api.json";
 import stream from "../../contracts/schema/stream.json";
-import { DEFAULTS, WARNING_CODES, type AgentAuthStatus } from "../../contracts/ts/src/index.ts";
-import { sameAgents, sameReport, showReport, takeAgents, takeReport, type Report } from "../src/control/reports.ts";
+import { DEFAULTS, WARNING_CODES, type AgentAuthStatus, type GpuReport } from "../../contracts/ts/src/index.ts";
+import { sameAgents, sameReport, showReport, takeAgents, takeGpu, takeReport, type Report } from "../src/control/reports.ts";
 import { utf8Bytes } from "../src/lib/json.ts";
 
 type Json = any;
@@ -18,10 +21,11 @@ const MAX = DEFAULTS.hardwareBytesMax;
 // -- the contract's schema -----------------------------------------------------------------------------------
 
 const FILES: Json = { "agents.json": agents, "common.json": common, "files-api.json": filesApi, "stream.json": stream };
-const KNOWN = new Set(["$ref", "anyOf", "enum", "description", "type", "const", "pattern", "minLength", "maxLength", "minimum", "maximum", "items", "minItems", "maxItems", "required", "properties", "minProperties", "unevaluatedProperties"]);
+const KNOWN = new Set(["$ref", "anyOf", "enum", "description", "type", "const", "pattern", "minLength", "maxLength", "minimum", "maximum", "items", "minItems", "maxItems", "required", "properties", "minProperties", "unevaluatedProperties", "if", "then", "else"]);
 
 /** What of `v` does not fit `s`, a part of the schema `file`; only the words that the parts used here have, and any other word fails. */
 function problems(v: Json, s: Json, at: string, file = "files-api.json"): string[] {
+  if (s === false) return [`${at}: is there`];
   for (const word of Object.keys(s)) if (!KNOWN.has(word)) throw new Error(`the test does not know the schema word ${word}`);
   if (s.$ref !== undefined) {
     const [other, name] = s.$ref.split("#/$defs/");
@@ -31,21 +35,26 @@ function problems(v: Json, s: Json, at: string, file = "files-api.json"): string
   if (s.enum !== undefined) return s.enum.includes(v) ? [] : [`${at}: is ${v}`];
   if ("const" in s) return v === s.const ? [] : [`${at}: is not ${s.const}`];
   const type = v === null ? "null" : Array.isArray(v) ? "array" : Number.isInteger(v) ? "integer" : typeof v;
-  if (![s.type].flat().includes(type)) return [`${at}: is ${type}`];
+  if (s.type !== undefined && ![s.type].flat().includes(type)) return [`${at}: is ${type}`];
   const size = type === "string" ? Array.from(v).length : type === "array" ? v.length : type === "object" ? Object.keys(v).length : v;
   const out: string[] = [];
   if (size < (s.minimum ?? s.minLength ?? s.minItems ?? s.minProperties ?? -Infinity) || size > (s.maximum ?? s.maxLength ?? s.maxItems ?? Infinity)) out.push(`${at}: size ${size}`);
   if (s.pattern !== undefined && !new RegExp(s.pattern, "u").test(v)) out.push(`${at}: does not match`);
   if (type === "array") v.forEach((x: Json, i: number) => out.push(...problems(x, s.items, `${at}[${i}]`, file)));
-  if (type === "object" && s.properties !== undefined) {
+  if (type === "object") {
     for (const k of s.required ?? []) if (!(k in v)) out.push(`${at}: has no ${k}`);
-    for (const [k, x] of Object.entries(v)) out.push(...(Object.hasOwn(s.properties, k) ? problems(x, s.properties[k], `${at}.${k}`, file) : [`${at}: has ${k}`]));
+    // A part of an `if` has no type, and says nothing about the other fields.
+    for (const [k, x] of s.properties === undefined ? [] : Object.entries(v)) {
+      if (Object.hasOwn(s.properties, k)) out.push(...problems(x, s.properties[k], `${at}.${k}`, file));
+      else if (s.type !== undefined) out.push(`${at}: has ${k}`);
+    }
   }
+  if (s.if !== undefined) out.push(...problems(v, (problems(v, s.if, at, file).length === 0 ? s.then : s.else) ?? {}, at, file));
   return out;
 }
 
-const { hardware, diskFreeBytes } = filesApi.$defs.Device.properties;
-const SHOWN = { type: "object", properties: { hardware, diskFreeBytes }, unevaluatedProperties: false };
+const { hardware, diskFreeBytes, gpu } = filesApi.$defs.Device.properties;
+const SHOWN = { type: "object", properties: { hardware, diskFreeBytes, gpu }, unevaluatedProperties: false };
 
 /** Takes a status as the hub gets it, as JSON; what is kept and what is shown fit the contract, whatever came in. */
 function taken(status: unknown, last?: Report): Report {
@@ -280,6 +289,67 @@ describe("showReport", () => {
     for (const none of [null, undefined, {}]) expect(showReport(none)).toEqual({});
     const later = { hardware: FULL, diskFreeBytes: 0, powers: ["x"], host: "h" } as unknown as Report;
     expect(Object.keys(showReport(later))).toEqual(["hardware", "diskFreeBytes"]);
+  });
+});
+
+describe("the graphics card of a server", () => {
+  const ready = gpuReady.gpu as GpuReport;
+  const restart = gpuRestart.status.gpu as GpuReport;
+
+  it("comes through whole, and a page sees it", () => {
+    for (const gpu of [ready, gpuOff.gpu as GpuReport, restart, { ...restart, reason: "lost" }]) {
+      const report = taken({ gpu });
+      expect(report).toEqual({ gpu });
+      expect(showReport(report)).toEqual({ gpu });
+    }
+    const whole = takeReport(gpuRestart.status);
+    expect([whole.gpu, whole.power === undefined]).toEqual([restart, false]);
+  });
+
+  it("a wrong field that can be absent costs only itself", () => {
+    const wrong: Record<string, unknown[]> = {
+      reason: ["Lost", "a b", "x".repeat(41), "lost\n", 5, null],
+      memoryMb: [0, 1.5, 2 ** 30 + 1, "23034"],
+      driver: ["580;rm", "v580", "5".repeat(33), "580\n"],
+      cuda: [0, 1001, "13"],
+      restart: ["now", "owner", "anybody"], // of a card that is ready
+    };
+    for (const [name, values] of Object.entries(wrong)) {
+      for (const v of values) expect(taken({ diskFreeBytes: 5, gpu: { ...ready, [name]: v } }), `${name} ${v}`).toEqual({ diskFreeBytes: 5, gpu: without(ready, name) });
+    }
+  });
+
+  it("a wrong or missing field that has to be there leaves no card, and the rest of the report", () => {
+    const wrong: Record<string, unknown[]> = {
+      state: [5, null],
+      maker: ["intel", "NVIDIA", {}],
+      card: ["", "NVIDIA\nL4", "NVIDIA L4\n", "L4\u001b[31m", "L".repeat(DEFAULTS.gpuTextMaxChars + 1), "\u202eL4", ["NVIDIA L4"]],
+      count: [0, 1025, 1.5, "1"],
+      line: ["", "ready\nrm -rf", "ready\r", "ready\n", "caf\u00e9", "\u2028", "l".repeat(DEFAULTS.gpuLineMaxChars + 1), 5],
+      at: [-1, 1.5, "now"],
+    };
+    for (const [name, values] of Object.entries(wrong)) {
+      expect(taken({ diskFreeBytes: 5, gpu: without(ready, name) }), name).toEqual({ diskFreeBytes: 5 });
+      for (const v of values) expect(taken({ diskFreeBytes: 5, gpu: { ...ready, [name]: v } }), `${name} ${JSON.stringify(v)}`).toEqual({ diskFreeBytes: 5 });
+    }
+    for (const v of [undefined, "anybody", null]) expect(takeGpu({ ...restart, restart: v })).toBeUndefined();
+    for (const v of [null, [], [ready], "ready", 5]) expect(taken({ diskFreeBytes: 5, gpu: v })).toEqual({ diskFreeBytes: 5 });
+  });
+
+  it("a state of a newer server is one that does not work, and no other key gets in", () => {
+    expect(takeGpu({ ...restart, state: "resting" })).toEqual({ ...without(restart, "restart"), state: "unavailable" });
+    expect(takeGpu({ ...ready, path: "/var/lib/lunafold", key: "k" })).toEqual(ready);
+  });
+
+  it("the longest report fits, and a report without a card takes the last one away", () => {
+    const long = { ...ready, card: "L".repeat(DEFAULTS.gpuTextMaxChars), line: "l".repeat(DEFAULTS.gpuLineMaxChars) };
+    const last = taken({ hardware: FULL, gpu: long });
+    expect(last.gpu).toEqual(long);
+    const next = taken({ hardware: FULL }, last);
+    expect(next).toEqual({ hardware: FULL });
+    expect(sameReport(last, next)).toBe(false);
+    expect(sameReport(taken({ gpu: ready }), taken({ gpu: ready }))).toBe(true);
+    expect(sameReport(taken({ gpu: ready }), taken({ gpu: { ...ready, at: ready.at + 1 } }))).toBe(false);
   });
 });
 

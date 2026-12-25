@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -177,5 +178,26 @@ func TestRotatingFile(t *testing.T) {
 	}
 	if _, err := r.Write([]byte("x")); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("write after close: %v", err)
+	}
+}
+
+func TestDoctorSaysTheLineOfACard(t *testing.T) {
+	card := func(state contract.GPUState, line string) *contract.GPUReport {
+		g := &contract.GPUReport{State: state, Maker: "nvidia", Card: "NVIDIA L4", Count: 1, Line: line, At: 1}
+		if state == contract.GPURestart {
+			g.Restart = contract.GPURestartOwner
+		}
+		return g
+	}
+	in := DoctorInput{Secrets: fakes.NewSecrets(), GPUs: []*contract.GPUReport{nil, card(contract.GPUReady, "ready"), card(contract.GPUOff, "off"),
+		card(contract.GPURestart, "restart"), card(contract.GPUUnavailable, "broken"), card(contract.GPUReady, "\x1b[2J")}}
+	var got []string
+	for _, c := range Doctor(t.Context(), in) {
+		if c.ID == "gpu" {
+			got = append(got, c.Severity+" "+c.Message)
+		}
+	}
+	if want := []string{"info ready", "info off", "warn restart", "warn broken"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

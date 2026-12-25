@@ -32,6 +32,7 @@ import { agentWords } from "./agentWords.ts";
 import { FactGrid } from "./FactGrid.tsx";
 import { factsOf, syncWords } from "./facts.ts";
 import { todayFacts } from "./limits.ts";
+import { GpuLine } from "./GpuLine.tsx";
 import { addNow, addOf, countedByMachine, nowOf, powerNow, workByMachine } from "./now.ts";
 import { NowLine } from "./NowLine.tsx";
 import { PowerChange } from "./PowerChange.tsx";
@@ -217,9 +218,8 @@ function PowerNotes({ control }: { control: PowerControl }) {
 }
 
 /** What it does now, since when, and its power. `work` is what a stop would cut. */
-function Head({ m, counted, work, now }: { m: Machine; counted: readonly SessionSummary[]; work: readonly SessionSummary[]; now: number }) {
+function Head({ m, counted, work, control, now }: { m: Machine; counted: readonly SessionSummary[]; work: readonly SessionSummary[]; control: PowerControl | null; now: number }) {
   const add = addOf(m, useAdds());
-  const control = usePower(m, now);
   const does = add ? addNow(add) : powerNow(nowOf(m, counted, now), m, control?.card.line);
   // While it is on, what it works on says more than its power does.
   const says = control && m.power?.state !== "on" ? control.card : null;
@@ -295,6 +295,7 @@ function Whole({ m, status, onRemoving }: { m: Machine; status: DeploymentStatus
   const warnings = usePlacedWarnings(now);
   const [open, setOpen] = useState<"rename" | "remove" | null>(null);
   const values = useServerValues(m);
+  const control = usePower(m, now);
   const keep = useSteady();
   const all = useMemo(() => sortedSessions(sessions), [sessions]);
   const [counted, work] = useMemo(() => [countedByMachine(all, machines), workByMachine(all, machines)], [all, machines]);
@@ -315,7 +316,7 @@ function Whole({ m, status, onRemoving }: { m: Machine; status: DeploymentStatus
   const close = () => setOpen(null);
   return (
     <>
-      <Head m={m} counted={counted.get(m.id) ?? []} work={work.get(m.id) ?? []} now={now} />
+      <Head m={m} counted={counted.get(m.id) ?? []} work={work.get(m.id) ?? []} control={control} now={now} />
       {help ? (
         // A server that setup made and that never got its key: a plain re-run leaves it alone, and only recovery mints a
         // device or an enrollment code for one (setup bootstrap.ts). One that an add brings in is not in this state.
@@ -324,6 +325,7 @@ function Whole({ m, status, onRemoving }: { m: Machine; status: DeploymentStatus
         </p>
       ) : null}
       <Notices warnings={mine("line")} />
+      <GpuLine m={m} control={control} />
       <FactGrid facts={facts} />
       {shown.length > 0 ? (
         <Section title="Sessions here" slot="machine-sessions">

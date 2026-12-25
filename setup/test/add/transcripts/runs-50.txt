@@ -580,6 +580,7 @@ sam@203.0.113.7's password:
     Waiting for Docker on build-box. This goes
     on by itself
   ✓ Docker runs on build-box.
+    Looking at build-box, a few seconds
     Preparing build-box, a few seconds
     Downloading Lunafold to build-box. This
     takes about 1 min
@@ -611,6 +612,7 @@ sam@203.0.113.7's password:
     Waiting for Docker on build-box. This goes
     on by itself
   ✓ Docker runs on build-box.
+    Looking at build-box, a few seconds
     Preparing build-box, a few seconds
     Downloading Lunafold to build-box. This
     takes about 1 min

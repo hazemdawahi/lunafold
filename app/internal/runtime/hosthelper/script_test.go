@@ -403,6 +403,73 @@ func TestOwnersPowerOffChecksNothingElse(t *testing.T) {
 	}
 }
 
+// On a server with a graphics card the card's unit has the last word on a restart (machine.md §7.10): on one that nobody
+// tapped in place of the checks here, and it hears when that one does not come after all; on the owner's own only about the
+// kernel that would start. It is asked for nothing else.
+func TestRestartOfAServerWithAGraphicsCard(t *testing.T) {
+	const idle, late, any = "unit restarts --name box idle", "unit restarts --name box idle late", "unit restarts --name box any"
+	for _, c := range []struct {
+		name, request string
+		old           bool // the pieces are of a version without the unit
+		says          int
+		lock          string
+		clock         int // the time at the end
+		want          string
+		calls         []string
+	}{
+		{name: "nobody tapped, and it may", request: "restart idle", want: "restarting ord_1", calls: []string{idle, "systemctl reboot"}},
+		{name: "nobody tapped, and it may not", request: "restart idle", says: 1, want: "busy ord_1 check_failed", calls: []string{idle}},
+		{name: "nobody tapped, packages being installed", request: "restart idle", lock: "shutdown", says: 1, want: "busy ord_1 shutdown_lock check_failed", calls: []string{idle + " shutdown_lock"}},
+		{name: "nobody tapped, and it took too long", request: "restart idle", clock: at + maxAgeS + 1, want: "busy ord_1 check_failed", calls: []string{idle, late}},
+		{name: "the owner, and a good kernel", request: "restart any", want: "restarting ord_1", calls: []string{any, "systemctl reboot"}},
+		{name: "the owner, and a kernel that is not whole", request: "restart any", says: 1, want: "busy ord_1 next_kernel", calls: []string{any}},
+		{name: "the owner, packages being installed", request: "restart any", lock: "shutdown", want: "busy ord_1 shutdown_lock"},
+		{name: "the owner, and it took too long", request: "restart any", clock: at + maxAgeS + 1, want: "busy ord_1 check_failed", calls: []string{any}},
+		{name: "an older version is here again", request: "restart any", old: true, want: "restarting ord_1", calls: []string{"systemctl reboot"}},
+		{name: "a power-off", request: "poweroff any", says: 1, want: "off ord_1", calls: []string{"systemctl poweroff"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHost(t)
+			verb, when, _ := strings.Cut(c.request, " ")
+			h.write("lunafold/box/control/request", fmt.Sprintf("%s %d ord_1 %s\n", verb, at, when))
+			h.write("say/lock", c.lock)
+			h.sessions("3 1000 ubuntu pts/0\n", "3 user\n") // the unit knows whose login this is
+			if c.clock != 0 {
+				h.write("say/clock", fmt.Sprintf("%d\n%d\n", at, c.clock))
+			}
+			if !c.old {
+				h.write("lunafold/box/pieces/gpu-unit.sh", fmt.Sprintf("echo \"unit $*\" >> calls\nexit %d\n", c.says))
+			}
+			h.install("yes", true)
+			said := h.start()
+			if got := strings.TrimSpace(h.read("lunafold/box/control/result")); got != c.want {
+				t.Errorf("answer %q, want %q; it said:\n%s", got, c.want, said)
+			}
+			if got := h.calls(); !slices.Equal(got, append([]string{"loginctl show-session -p BlockInhibited"}, c.calls...)) {
+				t.Errorf("calls %q, want %q after the lock", got, c.calls)
+			}
+		})
+	}
+}
+
+// The runner has lost sight of the card: the card's unit looks. A server that may neither go off nor restart does that too.
+func TestLookAtTheGraphicsCard(t *testing.T) {
+	for want, body := range map[string]string{"asked ord_1": "", "refused ord_1": "exit 5"} {
+		h := newHost(t)
+		h.program("systemctl", body)
+		h.write("lunafold/box/control/request", fmt.Sprintf("gpu %d ord_1 any\n", at))
+		h.install("no", false)
+		h.start()
+		if got := strings.TrimSpace(h.read("lunafold/box/control/result")); got != want {
+			t.Errorf("answer %q, want %q", got, want)
+		}
+		if got := h.calls(); !slices.Equal(got, []string{"systemctl start --no-block lunafold-gpu-box.service"}) {
+			t.Errorf("calls %q", got)
+		}
+	}
+}
+
 // An answer that cannot be left (here a folder is in its place) powers nothing off and restarts nothing: the runner would
 // think that the host stays on.
 func TestNoPowerOffWithoutAnAnswer(t *testing.T) {

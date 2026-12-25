@@ -44,6 +44,8 @@ integration: docs/integration/decisions-machine.md.
   - the deny rules `Read(~/.claude/.credentials.json)`, `Edit(~/.claude/.credentials.json)` and
     `Read(//proc/**/environ)`: Claude's file tools, and the shell commands and redirects it can analyse, neither open
     nor replace the login, and open no other process's environment. They stop no other program (§1.2).
+- `/opt/lunafold/host/` (root, 0644 files): the pieces that run on a server's host (§6.9), and beside them the files
+  that the piece `20-gpu.sh` needs: `gpu.sh`, `gpu-check.py` (§7) and `gpu-unit.sh` (§7.9).
 - `/etc/gitconfig` and `/etc/lunafold/gitignore`, root, 0644: git's ignore list for the whole machine, so that a project's
   environment files stay out of a commit (values.md §6.8). `/etc/gitconfig` also includes `/run/lunafold/gitconfig`, the
   owner's git author, which the runner writes (agents.md §5); git passes over it while it is not there.
@@ -109,6 +111,10 @@ integration: docs/integration/decisions-machine.md.
   project's tools in front (environment.md §10.5).
 - `/run/lunafold/`, root 0755, made at each start of the runner: `project.md`, `gitconfig` and `path/`, all for `luna` to
   read (environment.md §10.5, §10.6; agents.md §5). It goes with the container.
+- **The graphics card's device files.** At each start, before the first agent, the runner opens the ones that its
+  container has to everyone, as §7.6 does: `/dev/nvidia*`, `/dev/kfd` and `/dev/dri/renderD*`, character devices only,
+  never through a link. The server's own files stay as they are. A file that cannot be opened is a line in the log and
+  holds up nothing. `nvidia-smi` and the driver's libraries come with the mode of §7.5.
 - `/.fly` (Fly's machine API socket `/.fly/api`, created by Fly's init): at start, when it exists, the runner sets it to
   root:root 0700, so `luna` cannot call the machine API (verified against an emulated socket only).
 - Writable for `luna`: `/home/luna`, the space roots and mirror directories the runner creates for it (owned by `luna`,
@@ -247,7 +253,8 @@ the agents' process groups). No `CMD`. Steps:
 
 1. Mark itself not dumpable, recreate the `/data` layout, mount the trees (Fly, §1.3) and lock `/.fly` (§1.2), read
    env, resolve the device token (§1.4; enroll if needed), read or make the seal key (values.md §3.1; its public half
-   goes into every `hello` as `sealKey`), start installing the agent software in the background
+   goes into every `hello` as `sealKey`), open the graphics card's device files (§1.2) and write what agents are told
+   about the card (§7.12), start installing the agent software in the background
    (§1.7: it does not delay `hello`; at a first start step 2 waits for it, so the router grants once it is installed
    or `machineSetupTimeoutMs` after the `hello`, modes.md §8), open `/v1/ws/device`, `hello {role: machine, pathMode,
    paths, capabilities: ["acp"], agents, setup: "running"}`.
@@ -336,13 +343,14 @@ lock and emptied after each install that succeeded) and never a secret. Each ins
 ### 1.8 Health and logs
 
 - `/data/state/health.json` = `{ "ts": int, "state": "starting"|"ready"|"draining"|"error", "routerConnected": bool,
-  "leases": int, "version": string, "agentHome"?: string }` (0600), rewritten every `runnerHealthIntervalMs` and at
-  every state change. `routerConnected` is true while the hub answers this runner, also while it waits for the owner's
-  yes (§6.5), and a start begins with `false`. `agentHome` is the home the agents run in: the next start (§1.3) and the
-  agent's sign-in (agents.md §3.10) read it.
-  `lunafold runner health` reads `<LUNAFOLD_DATA>/state/health.json` and exits 0 when `ts` is within 3 intervals and
-  `routerConnected` is true, else 1 (no health file, unreadable, stale or disconnected). The Dockerfile uses it as
-  `HEALTHCHECK --interval=10s --start-period=90s` (`runnerHealthIntervalMs`, `machineStartTimeoutMs`; own machines).
+  "leases": int, "version": string, "agentHome"?: string, "quiet"?: true }` (0600), rewritten every
+  `runnerHealthIntervalMs` and at every state change. `quiet`: §7.9; `lunafold runner quiet` ends with 0 when it is
+  there and `ts` is within 3 intervals, else with 1. `routerConnected` is true while the hub answers this runner, also
+  while it waits for the owner's yes (§6.5), and a start begins with `false`. `agentHome` is the home the agents run in:
+  the next start (§1.3) and the agent's sign-in (agents.md §3.10) read it. `lunafold runner health` reads
+  `<LUNAFOLD_DATA>/state/health.json` and exits 0 when `ts` is within 3 intervals and `routerConnected` is true, else 1
+  (no health file, unreadable, stale or disconnected). The Dockerfile uses it as `HEALTHCHECK --interval=10s
+  --start-period=90s` (`runnerHealthIntervalMs`, `machineStartTimeoutMs`; own machines).
 - Logs: JSON lines on stdout/stderr (Fly log capture, `docker logs`), agent stderr under `/data/logs/agents/`. Agent
   software (§1.7): `info` "installed from the image's lockfile" and "claude code installed" `{package?, version,
   durationMs}`, "agent software ready" `{durationMs}`, "install stopped" `{package, version}` (the runner stops);
@@ -872,7 +880,7 @@ command, which stands alone on the line under it.
 | `wrong_cpu` | `arch` is `other` | This system is not a 64 bit x86 or ARM one. Put a 64 bit system on the server, or take another server. | | stop |
 | `busy` | `busy` is `yes` | A setup is still at work on this server. This one waits for it. | | wait |
 | `other_hub` | `hub_there` is another hub | This server belongs to another hub, {hub_there}. To move it to yours, run this first. It deletes the Lunafold there, with its files and sign-ins: | `sudo docker stop -t 30 {container}; sudo docker rm {container}; sudo docker volume rm -f {volumes}; rm {dir}/machine.env {dir}/compose.yaml` | stop |
-| `connected` | `container` is `running`, `who` is `connected`, `hub` is not `no`; in an install only without another code or API key than the one that is here, since a new start alone hands them over, and without a new `--at-home`, which its pieces have to hear (§6.9; `not_connected` then) | Lunafold runs here and is connected to your hub. | | sign-in |
+| `connected` | `container` is `running`, `who` is `connected`, `hub` is not `no`; in an install only without another code or API key than the one that is here, since a new start alone hands them over, and without a new `--at-home`, or `--gpu` or `--no-gpu` from an add on a computer, which its pieces have to hear (§6.9; `not_connected` then) | Lunafold runs here and is connected to your hub. | | sign-in |
 | `docker_impossible` | `docker` is `impossible` | This server shares its system with others, so Docker cannot run on it. Take a server with a Linux system of its own. | | stop |
 | `docker_snap` | `docker` is `snap` | Docker is here as a snap, which cannot read Lunafold's settings. Add the server again after this, which removes that Docker and everything in it: | `sudo snap remove docker` | stop |
 | `docker_rootless` | `docker` is `rootless` | This user's Docker runs without root and can end when the user signs out. Add the server with another user, such as root. | | stop |
@@ -1011,13 +1019,14 @@ The router makes it with `pastedLine` (contracts/ts/src/server-add.ts) from its 
 code (auth.md §3.1, `via: "line"`), `LUNAFOLD_MACHINE_IMAGE` and `LUNAFOLD_INSTALL_SHA256` (config.md §4). A router that
 lacks one of them, or that is no release, offers no line. This is its form:
 
-`LUNAFOLD_ENROLL_CODE=lfe_… sh -c 'c=$LUNAFOLD_ENROLL_CODE; unset LUNAFOLD_ENROLL_CODE; f=$(mktemp) && u=https://raw.githubusercontent.com/hazemdawahi/lunafold/v<version>/deploy/install.sh && { curl -fsSL "$u" -o "$f" || wget -qO "$f" "$u"; } 2>/dev/null; if [ "$(sha256sum "$f" | cut -d" " -f1)" = "<sha256>" ]; then trap : 1 2; LUNAFOLD_ENROLL_CODE=$c sh "$f" --router-url https://<host> --image "<reference>" --install-docker; else echo "x   install.sh did not arrive whole. This server needs curl and the internet." >&2; fi; rm -f "$f"'`
+`LUNAFOLD_ENROLL_CODE=lfe_… sh -c 'c=$LUNAFOLD_ENROLL_CODE; unset LUNAFOLD_ENROLL_CODE; f=$(mktemp) && u=https://raw.githubusercontent.com/hazemdawahi/lunafold/v<version>/deploy/install.sh && { curl -fsSL "$u" -o "$f" || wget -qO "$f" "$u"; } 2>/dev/null; if [ "$(sha256sum "$f" | cut -d" " -f1)" = "<sha256>" ]; then trap : 1 2; LUNAFOLD_ENROLL_CODE=$c sh "$f" --router-url https://<host> --image "<reference>" --install-docker --gpu; else echo "x   install.sh did not arrive whole. This server needs curl and the internet." >&2; fi; rm -f "$f"'`
 
 - The code stands in the environment and not in the arguments, so no list of processes shows it, and of what the line
   starts only install.sh gets it.
 - `sh -c` runs it, since the owner's own shell can be fish, which has no `f=…`. With `trap : 1 2` the downloaded file goes
   also after Ctrl-C and when the console closes.
-- The agreement (§6.8) stands above the line on the phone, so the line has `--install-docker` and asks nothing about it.
+- The agreement (§6.8) stands above the line on the phone, so the line has `--install-docker` and `--gpu` (§7.9) and
+  asks nothing about either.
 - **A line that is over changes nothing.** Before the first change install.sh asks the hub whether the line still counts
   (`POST /v1/enroll/check`, auth.md §3.1), with the code in the body alone. On `401` and `409` the line ends with
   `line_over`; on a server that is connected to this hub it only opens the sign-ins. Any other answer, or none, holds
@@ -1033,10 +1042,15 @@ lacks one of them, or that is no release, offers no line. This is its form:
 2. One SSH connection, and the look over it (§6.2), with the install.sh of add's own package.
 3. One line, `<name>: <system>, <cpus> CPUs, <memory> GB memory.` An outcome that goes on stands behind it in the same
    line, any other on lines of its own. Then what §6.3 says is next.
-4. The agreement (§6.8), only where Docker is installed or started.
+4. The GPU's look: `gpu.sh look` (§7.1), from add's own package, over the same connection, before an install and never
+   where nothing else is missing, unless the hub shows the GPU as `off` and `--gpu` was typed. Then the agreement
+   (§6.8), only where Docker is installed or started, or where `gpu_needs` has `driver`. Where `--gpu` was typed and the
+   look gave no answer, the agreement names the driver all the same.
 5. `lunafold add --code`, only while the hub has no server.
 6. The install: `KEY=VALUE` lines and the script go through ssh's stdin as in §6, with `--env-stdin --report`, and
-   `--install-docker` after the agreement.
+   `--install-docker` after the agreement. `--gpu` too when the driver was part of it or he typed it; `--no-gpu` when the
+   owner said no to the driver or typed it. Else neither, also after a look at the GPU that gave no answer: the server
+   looks again by itself, and installs nothing that needs a yes (§7.9).
 7. It waits until the hub shows the server `ready`, as setup does (D-339), and the server says so too. Then this computer
    reads the server's key, for the owner's environment values (values.md §3.3). It does so too for a server that another
    computer added and where nothing else is missing. When that fails, one line says so, with the command.
@@ -1045,7 +1059,13 @@ lacks one of them, or that is no release, offers no line. This is its form:
    it waits until the hub knows of them, for at most `addSignInSeenMs`, so that its last line is true: the server can be
    picked. Only with `--key` the server gets an API key instead, and no sign-in opens. A `claude setup-token` token is
    refused as in §6.
+9. Where the hub shows a GPU of this server that is `setting_up`, `restarting`, or `restart` with `now` (`gpu` in
+   `AddHubAnswer`), it follows that, for at most `addGpuWaitMs`: one line that changes, and at the end the state's own
+   line. After an install that went to its end, for a GPU that the look found, it waits up to `addLookTimeoutMs` for the
+   hub's first word on it. A server that is away for the restart is waited for within the whole time. Ctrl-C and a lost
+   connection end only the words. The GPU never changes the status of an add.
 
+- **No to the driver alone** is no end of the add: where only the driver needs the yes, the server is added without it.
 - **No saved progress.** Every run looks again and does the first thing that is missing. Where nothing is missing it
   says so in one line and asks nothing. Of a server it records what `init` records (`machine`, `own` and
   `done.machineSecrets` in setup's state) and its id in the hub, so that an update, `--recover` and uninstall know it. No
@@ -1163,7 +1183,9 @@ After Ctrl-C the last line says what is so on the server then:
 ### 6.8 The agreement
 
 One sentence of at most `agreementWordsMax` words stands before the first change of the server itself, and only there:
-Docker is installed, or a Docker that stands still is started. Where only Lunafold's own folder, container and volumes
+Docker is installed, a Docker that stands still is started, or NVIDIA's driver is installed (`gpu_driver`), which comes
+under NVIDIA's license and can need one restart. The line of the web app names all three, since nobody has looked at
+that server yet. Where only Lunafold's own folder, container and volumes
 come, nobody is asked. `agreement` (contracts/ts/src/server-add.ts) makes it for setup and for the web app from the
 parts that apply: "Lunafold sets up Docker on build-box. Your provider bills this server." The bill is left out for an
 address in a private network, taken from the host that `ssh -G` names for an alias. `?` shows every change, a line each.
@@ -1216,6 +1238,7 @@ each exactly, with single spaces. Any other line is left out, and one line on st
 | `runtime nvidia` | runs the container with it |
 | `cap SYS_ADMIN` | adds this capability; no other |
 | `security seccomp=unconfined`, `security apparmor=unconfined`, `security label=disable`, `security seccomp=/etc/lunafold/seccomp-<name>.json` | adds this security option |
+| `shm-size BYTES` | gives the container that much `/dev/shm`; 1 to 15 digits, no 0 in front |
 | `say TEXT` | prints TEXT to the owner, printable ASCII, at most 200 characters; also in `after` and `remove` |
 | `again` | in `after` only: runs all `before` once more and makes the container again when a line changed; once per install |
 
@@ -1226,7 +1249,7 @@ All others count in `before` alone. A key has one value, the first one that a pi
 | `LUNAFOLD_HOST_FACTS` | `[A-Za-z0-9_-]{1,8192}` | power |
 | `LUNAFOLD_HOST_POWEROFF` | `no`, `yes`, `wakes:<card>` with the card's pattern (power.md §4.1) | power |
 | `LUNAFOLD_HOST_RESTART` | `yes` | power |
-| `LUNAFOLD_GPU` | `nvidia`, `amd` | graphics card |
+| `LUNAFOLD_GPU` | `nvidia`, `amd`: whose card the container was given; what it can use, only its device files say | graphics card |
 | `NVIDIA_VISIBLE_DEVICES` | `all`, `void` | graphics card |
 | `NVIDIA_DRIVER_CAPABILITIES` | `all`, or words of `[a-z]` with commas between them | graphics card |
 | `LUNAFOLD_ADMIN` | `yes`, `no` | admin rights |
@@ -1249,30 +1272,34 @@ graphics card is better than none.
 Root then runs its own `/var/lib/lunafold/<name>/again` (root 0700), which the hook writes with the image, the lines and
 the way of starting. The environment and the labels come from the container that it replaces, by way of two files of
 root's own that are gone at its end. No file that somebody else than root can write has a say in it, `machine.env`
-included: a changed value there counts from the next install on. It always uses `docker run`, and compose and the next
-install.sh take that container over. It makes nothing when the container is another install's or was taken away.
+included: a changed value there counts from the next install on. The graphics card's unit (§7.9) puts the words of the
+card's mode into this script, or takes them out, before it runs it: right before the image, which is the last word. It
+also writes the container's own image there, which can be newer after an update without root, and has the two files
+synced to the disk before the container goes. The script always uses `docker run`, and compose and the next install.sh
+take that container over. It makes nothing when the container is another install's or was taken away.
 
 ## 7. A server's GPU (`deploy/gpu.sh`, `deploy/gpu-check.py`)
 
 `deploy/gpu.sh` finds the GPU of an own machine's server (§6), sets up what is missing and proves the GPU with a small
-run in a container (D-530 to D-534). **Nothing calls it yet:** install.sh starts the container without a GPU, as §6
-says, and no message carries a GPU's state. gpu.sh is POSIX sh in one file and also runs as a stream (`sh -s -- look <
-deploy/gpu.sh`); `deploy/gpu-check.py` is the small run. Their numbers are the `gpu…` names of config.md §9, each set
-once, on a line of its own, under the same name. Tests only: `LUNAFOLD_TEST_ROOT` names a folder that stands in for `/`
-wherever gpu.sh reads or writes a file.
+run in a container (D-530 to D-534). The piece `20-gpu.sh` runs it at each install and update, and a unit of root's
+finishes what it began (§7.9 to §7.12, D-970 to D-979). gpu.sh is POSIX sh in one file and also runs as a stream (`sh -s
+-- look < deploy/gpu.sh`); `deploy/gpu-check.py` is the small run. Their numbers are the `gpu…` names of config.md §9,
+each set once, on a line of its own, under the same name. Tests only: `LUNAFOLD_TEST_ROOT` names a folder that stands in
+for `/` wherever gpu.sh reads or writes a file.
 
 ### 7.1 Commands and output
 
-- `gpu.sh look [--server NAME] [--container NAME]`: as any user, without Docker, an image or the network. It changes
-  nothing and says what `setup` would do.
-- `gpu.sh setup --image REF [--check FILE] [--server NAME] [--container NAME]`: as root (else `needs_root`, where there
-  is a GPU). It works step by step from what the server shows, so it can always run again: after a restart or a failure
-  it goes on, and where the GPU is ready it changes nothing. One run at a time: a second one waits for the first, for at
-  most `gpuAptLockWaitS`, then looks for itself.
+- `gpu.sh look [--server NAME] [--container NAME] [--login ID]`: as any user, without Docker, an image or the network.
+  It changes nothing and says what `setup` would do.
+- `gpu.sh setup --image REF [--check FILE] [--server NAME] [--container NAME] [--login ID]`: as root (else `needs_root`,
+  where there is a GPU). It works step by step from what the server shows, so it can always run again: after a restart
+  or a failure it goes on, and where the GPU is ready it changes nothing. One run at a time: a second one waits for the
+  first, for at most `gpuAptLockWaitS`, then looks for itself.
 - `--image` is the machine image (§1), on the server already. `--check` is gpu-check.py (default: next to gpu.sh).
   `--server` is the name in the lines (default: the host name). `--container` is Lunafold's own container (default
   `lunafold-machine`), which does not count as other work; with an empty value it does, for a caller whose sessions run
-  in it. Names have letters, digits, `.`, `_` and `-`, an image reference also `:`, `/` and `@`; other characters are
+  in it. `--login` is a session of logind that does not count as a login either: the one that an install came through
+  (§7.10). Names have letters, digits, `.`, `_` and `-`, an image reference also `:`, `/` and `@`; other characters are
   wrong arguments.
 - It asks nothing. Whoever runs `setup` has shown the owner before that NVIDIA's driver comes under NVIDIA's license, as
   the line of `look` says.
@@ -1302,6 +1329,7 @@ Each outcome has one line, word for word as below. `{name}` is `--server`; `{car
 when there are several; `{memory}` is `gpu_memory_mb` / 1024 rounded up, as `23 GB`, or `23 GB each`, and is left out
 with its comma where the size is not known; `{driver}`, `{cuda}`, `{kernel}`, `{seen}` and `{detail}` are the keys. Text
 in square brackets is there only where it applies. A reader takes a state or reason it does not know as `unavailable`.
+`ready` has the reason `in_use` where its line ends with the sentence about other programs.
 
 | State | Line |
 |---|---|
@@ -1346,7 +1374,8 @@ in square brackets is there only where it applies. A reader takes a state or rea
   NVIDIA's counts. AMD's do not where no program computes on them: the small graphics inside a Ryzen 7000 or 9000
   (`0x164e`, `0x13c0`), and a card that the old driver `radeon` holds. The name comes from `nvidia-smi`, else from
   `lspci` where it is there, else it is `NVIDIA GPU` or `AMD GPU`.
-- **NVIDIA's driver** *works* when `nvidia-smi` lists a GPU. It *waits for a restart* when `nvidia-smi` says "version
+- **NVIDIA's driver** *works* when `nvidia-smi` lists a GPU within `gpuQueryTimeoutS`. On a card that is dead no signal
+  ends that program, and it keeps its output open: gpu.sh goes on all the same. The driver *waits for a restart* when `nvidia-smi` says "version
   mismatch" and the next kernel has another version of the module (`modinfo`) than the one that runs
   (`/sys/module/nvidia/version`); where both are the same, a restart changes nothing. It *is there* when one of these
   shows: a package of it, installed or half installed (`nvidia-driver`, `nvidia-headless`, `nvidia-utils`,
@@ -1361,7 +1390,8 @@ in square brackets is there only where it applies. A reader takes a state or rea
   groups of `cloud-final.service`, `cloud-init-main.service` and `google-startup-scripts.service`). Anything else makes
   it `owner`, a look that fails included, and `gpu_seen` names it, each thing once with commas between: `up 12 days`,
   `restarted before`, `container postgres`, `login ubuntu`, `nginx on port 80`, `startup script`, `not known: logins`.
-  It holds for the moment of the look: whoever restarts the server looks again right before.
+  On another system than the three of §7.4 it is always `owner`, `not known: what starts next`. It holds for the moment
+  of the look: whoever restarts the server looks again right before (§7.10).
 
 ### 7.4 NVIDIA's driver
 
@@ -1419,11 +1449,13 @@ each that needs no fresh package lists:
 9. **Else a restart:** without such a module, when they do not let go, or for that reset. The toolkit's packages come
    first (§7.5, step 2). Then the kernel that starts next must have its `vmlinuz` and `initrd.img` in `/boot`, the
    module `nvidia`, and every module that the server needs now (step 6); else `next_kernel_incomplete`. Then `restart`.
+   So it is for a driver that is not Lunafold's too, when that one waits for a restart.
 
 - Every apt call has `DEBIAN_FRONTEND=noninteractive`, `NEEDRESTART_SUSPEND=1`, `--force-confdef`, `--force-confold` and
   `DPkg::Lock::Timeout` at `gpuAptLockWaitS`. That wait covers dpkg's lock only: while another job holds the one of
   apt's lists or downloads, or dpkg's when gpu.sh calls dpkg itself, the job is tried again each second, for as long.
-  Nothing ends a package job half way: no time limit, no lost connection.
+  Nothing ends a package job half way: no time limit, no lost connection. An apt that still waits for the lock when
+  gpu.sh has ended begins nothing any more.
 - One restart per install: when the server has started again since and Lunafold's driver still does not run, the outcome
   is `driver_failed`.
 - Ubuntu writes `/var/run/reboot-required` for a driver's module as it does for a new kernel, and some servers then
@@ -1441,8 +1473,12 @@ each that needs no fresh package lists:
 | `gpu_mode` | `docker run` | Compose, in the service |
 |---|---|---|
 | `nvidia-cdi` | `--device nvidia.com/gpu=all` | `devices: ["nvidia.com/gpu=all"]` |
-| `nvidia-runtime` | `--runtime nvidia -e NVIDIA_VISIBLE_DEVICES=all -e NVIDIA_DRIVER_CAPABILITIES=compute,utility` | `runtime: nvidia` and the two variables under `environment:` |
+| `nvidia-runtime` | `--runtime nvidia -e NVIDIA_VISIBLE_DEVICES=all -e NVIDIA_DRIVER_CAPABILITIES=compute,utility,video,graphics` | `runtime: nvidia` and the two variables under `environment:` |
 | `amd-devices` | `--device /dev/kfd --device /dev/dri` | `devices: ["/dev/kfd", "/dev/dri"]` |
+
+Lunafold's own container also gets `--shm-size` with `gpuSharedMemoryPercent` of the server's memory (D-978): programs
+that load training data in several processes, or train on several cards, share it, and stop with an error at Docker's own
+64 MB. It is a limit, not memory that is taken.
 
 With an NVIDIA driver that works:
 
@@ -1487,6 +1523,8 @@ and Podman get step 1 only, then `docker_unsupported`; a Docker that does not an
 - It prints `check=ok|busy|failed`, `card`, `count`, `memory_mb`, `cuda` and `detail` as `key=value` lines, always all
   six in this order, cleaned as in §7.1. It exits 0 for `ok` and `busy`, 1 for `failed`, 2 for wrong arguments. `busy`
   is `ready` with "Other programs use it now."
+- The unit of §7.9 has the same program look from inside Lunafold's own container too, always with `light`: the card
+  that a new container gets says nothing of one that runs already.
 
 ### 7.7 AMD
 
@@ -1509,3 +1547,154 @@ them.
 - It never restarts or stops the server or Docker: `restart` is a word to the caller. It never makes `nvidia` Docker's
   default runtime, never builds a kernel module, never enrolls a Secure Boot key, and installs no package from outside
   Ubuntu but the toolkit's four.
+
+### 7.9 From the install to a ready card
+
+The container starts first and without the card, so the server is in the hub after a minute, whatever the card does.
+Then a unit of root's sets the card up and makes the container again with it. Nothing here ends or delays an install.
+
+**The piece `20-gpu.sh`** (§6.9). Its files lie in `/var/lib/lunafold/<name>`, root 0700. Without a GPU, without
+systemd, or for a container called `gpu`, whose folder is the one of §7.8, it does nothing.
+
+- `before`: holds the unit back from the container until `after`, or for `hostPieceTimeoutS`. A unit that is just making
+  the container again is waited for. Where an earlier setup ended with `ready` and `look` finds a GPU of the same maker
+  that needs nothing, it prints the lines of that mode: `device`, `runtime` and `env NVIDIA_...` as in §7.5, and
+  `env LUNAFOLD_GPU=<maker>`. So an update keeps the card from its first moment. It always prints the `volume` line of
+  the control folder, which `10-power.sh` prints too. What `look` said is kept for `after`: a slow card is asked once.
+- `after`: writes and enables the unit `lunafold-gpu-<name>.service`, asks it for a setup, starts it with `--no-block`
+  and ends. It does not wait: a piece's lines are shown when it ends, and the install would stand still for minutes. It
+  says the line of `look`, in parts of at most 200 characters that are cut between words, but nothing with `--no-gpu` or
+  where the container has the card already. Where the driver needs a yes that nobody gave, it adds "Nothing is installed
+  for it without your yes: --gpu says it."
+- `remove`: the unit, its timer and its files go. The driver and the toolkit stay, and so does all of
+  `/var/lib/lunafold/gpu`: undoing a change can need what lies there. One line names `changes.txt` (§7.8).
+
+**Who agreed.** Only NVIDIA's driver needs a yes, since it comes under NVIDIA's license. The line of `look` says so.
+
+| | Then |
+|---|---|
+| `--gpu` | the owner has read that line, or the agreement of an add (§6.8). Kept for the next updates |
+| `--no-gpu` | no setup and no card for the container, also at every update, until somebody says `--gpu` |
+| neither, at a terminal of the server (`/dev/tty` opens) | the piece says the line and goes on, as after `--gpu` |
+| neither, and no terminal | nothing is installed where `gpu_needs` has `driver`: state `off`, reason `not_agreed` |
+
+Where the driver works already, no yes is needed: the toolkit is added, or nothing.
+
+**The unit** runs `gpu-unit.sh run --name <name>` out of the pieces, after `docker.service`, and is wanted by
+`multi-user.target` and `docker.service`: it runs at each boot and at each start of Docker. It is `Type=simple`, since the
+server's start would wait for a `oneshot`. A start that comes while it runs is dropped, so its `ExecStopPost=` starts it
+once more when an install asked in its last moment. It asks Docker nothing while the owner has Docker stopped: that would
+start it, and Docker's own start runs the unit again. A stop waits for a package job of the unit's own, never for one of
+somebody else's, which can be waiting for this stop, and never longer than `hostPieceTimeoutS`: a server whose card is
+dead has to go down too. In this order:
+
+1. **The server first.** While Docker can start no container at all, the unit tries it again every `gpuQuietEveryS`, does
+   nothing else, and keeps what `again` (§6.9) works with. A container that Docker could not start (its `State.Error` is
+   not empty) is started once more, where it has an NVIDIA card after `nvidia-cdi-refresh.service` had `gpuQuietEveryS`
+   to write its list anew, and is then made again without the card. One that somebody stopped stays stopped.
+2. `look`. With `found`, nothing in `gpu_needs`, and a container that has the card already, the small run (§7.6) looks
+   from inside that container, with `light`. When it passes, the card is `ready`: nothing else runs. The runtime
+   `nvidia` alone is no card: it can be Docker's default.
+3. Else `setup`, when the owner's yes is there or not needed. Where packages are missing it runs by itself at most once
+   in `gpuUnitMinGapMs`, but always after an install or an update, and once at each start of the server; a timer starts
+   the unit again when that time is over. After `gpuTriesMax` in a row that the server went down with, no other comes
+   until the next install: `unavailable`, `install_failed`, "it was cut off 2 times".
+4. `ready`: the mode is kept, and the container is made again with it once, by way of `again` (§6.9), as soon as the
+   server is **quiet**. Then the small run looks from inside. A container that has the card already is made again only
+   where that look failed (a `daemon-reload` takes the card from a container that runs, with a toolkit before 1.18), or
+   where its `/dev/shm` still has Docker's own size, as after an install.sh that did not know `shm-size`. One that does not start with the card, or cannot
+   use it, is made again without it: `unavailable`, reason `start_failed`. After `gpuUnitMinGapMs` a timer has it tried
+   once more, and after `gpuTriesMax` of these in a row the unit leaves it so until the next install.
+5. **`unavailable` for a card that worked before.** It can be late at a start, as many cards or a slow one are. So at a
+   start of the server or of Docker the container keeps it for `gpuLateMaxS`, nobody hears of it, and the unit looks
+   every `gpuQuietEveryS`. That time is not given after an install, which wants an answer, nor for
+   `next_kernel_incomplete` and `docker_missing`, which no wait repairs. After it:
+   - a card that worked since this start of the server, and now does not answer, is `lost` (§7.11), and the container
+     keeps it: a new start brings it back, or the server's restart;
+   - else the container is made again without it, when quiet.
+
+   Either way the unit looks again once in `gpuUnitMinGapMs`, by a timer, and gives the card back when it works. It does
+   not where `nvidia-smi` gave no answer at all: each look would leave one more program behind that nothing can end, and
+   only a restart of the server ends that.
+6. With `off`, or without a card, the container is made again without it, when quiet. With `restart` it keeps it. A card
+   of the other maker that works stays when it is NVIDIA's driver that is missing.
+
+**Quiet** means both: `docker exec <container> lunafold runner quiet` ends with 0, and nobody has a command open in the
+container (`docker container inspect`, `ExecIDs`), as the sign-in of an agent has. `runner quiet` reads `quiet` in
+`health.json`: no reply runs, no session starts, and no program of an agent is left (power.md §11.5). It ends with 1
+where that is not so, or not known. The unit asks every `gpuQuietEveryS`, for as long as it takes, and starts from the
+top when an install asks for a setup meanwhile. The runner's SIGTERM handling (§1.5) keeps a reply that begins in the
+last moment.
+
+The container that is made again has the image, the ports, the volumes, the environment and the labels of the one
+before. `compose.yaml` and `host.lines` get the card's lines at the next install.
+
+### 7.10 The restart
+
+A new driver can need one restart (§7.4, step 9). It always goes the way of power.md §12.3: replies end, everything is
+saved, and then the helper restarts the server.
+
+- **`now`:** the unit waits until the server is quiet and no package job runs, looks once more, and only then reports
+  `restart` with `now`. The router begins the restart by itself (power.md §12.3), and the helper hears that nobody
+  tapped it (`idle`). Right before it, the helper runs `gpu-unit.sh restarts --name <name> idle [<reason>...]`: `look`,
+  for at most `gpuLookAgainTimeoutS`, still says `now`, no other job holds dpkg's lock, and Docker and the unit start at
+  boot. Else nothing restarts, and the unit's state becomes `restart` with `owner`. So it does when the helper has a
+  reason of its own, and when it is `late`.
+- **One login does not count:** the one that the install came through. The piece hands its session to the unit.
+- **`owner`:** the page shows "Restart now" where the server may restart (`can.restart`), else the line's own command.
+  It is `owner` too where nobody agreed to a driver (§7.9), where the helper may not restart this server (power.md §6.1),
+  and after the one restart that nobody tapped.
+- **Whoever asks,** and however old the offer is, the helper has the unit look first while its state is `restart` or
+  `next_kernel_incomplete` (`... restarts --name <name> any`): the packages may have changed since. The owner's own
+  restart is held back only by `next_kernel_incomplete`.
+- The unit has words of its own for `gpu_seen`: `nobody agreed to it`, `package job`, `not known: what runs there` and
+  `not known: whether it starts again`.
+- **One restart for each install.** gpu.sh asks for no second one (§7.4). After the restart the unit goes on at step 2.
+- **`next_kernel_incomplete`:** nothing offers a restart, and Lunafold's own Stop of that server says the line before
+  its yes, since a start after it boots that kernel.
+
+### 7.11 The state that travels
+
+Root's unit writes the file `gpu` into the control folder (`/run/lunafold-host/gpu` in the container), by a rename,
+0600: `key=value` lines, each of these once and in this order, empty where it has no value: `boot` (the server's boot
+id), `at` (Unix milliseconds: since when it is so), `state`, `reason`, `maker`, `card`, `count`, `memory_mb`, `driver`,
+`cuda`, `restart`, `line`. Without a GPU there is no file. The unit itself reads its own copy, never this one: root in the
+container can write there.
+
+| `state` | When | `reason` |
+|---|---|---|
+| `setting_up` | a setup runs or is about to; or the card waits for a quiet moment | `waits_for_quiet` for the second |
+| `restarting` | the helper restarts the server for the driver now | |
+| `ready` | the small run passed, and the container has the card | `in_use`: other programs computed on it then |
+| `restart` | §7.10, with `restart` | `lost`: see below |
+| `unavailable` | as §7.2 | as §7.2, `start_failed` |
+| `off` | nobody agreed, or `--no-gpu` | `not_agreed`, `turned_off` |
+
+The line is the one of §7.2, and of `look` for `setting_up` and `not_agreed`. These are new:
+
+| Reason | Line |
+|---|---|
+| `waits_for_quiet` | The GPU on {name} works: {card}. Sessions get it as soon as nothing runs there. |
+| `start_failed` | Lunafold did not start on {name} with the GPU, so it runs without it: {detail}. |
+| `turned_off` | Found on {name}: {card}. Lunafold leaves it alone, as you asked. |
+| `lost` | The GPU on {name} does not answer any more: {card}. A restart of {name} can bring it back. |
+
+`{name}` is `LUNAFOLD_HOST_NAME` (§1.4), else the host name.
+
+- **The runner** reads the file at each health tick: a regular file of root's, at most `gpuStateMaxBytes`. One with
+  another boot id than the kernel's is older than the last start and counts as not known, like one that it cannot read.
+  It goes into `device.status` as `gpu` (stream.md §7.6), at once when it changed.
+- **A ready card is looked at** every `gpuStatusIntervalMs`: the container still has its device files (for NVIDIA also
+  `/dev/nvidia-uvm`, without which no program computes; in WSL2 it is `/dev/dxg` alone), and for NVIDIA `nvidia-smi`
+  lists a card (`hardware`, stream.md §7.6). Twice in a row not so, and the runner has the unit look (the helper's `gpu`,
+  power.md §6.3): often a new container is enough. Once more not so, and it is `restart`, `owner`, `lost`, until the card
+  answers or the file changes. The unit says `lost` itself too, for a card that worked since this start of the server.
+
+### 7.12 What a session gets
+
+The device files (§1.2), and one sentence, so that an agent uses the card without being told: "This machine has a
+graphics card that programs can use: {card}, {memory}[, CUDA {cuda} and older]. Use it for training, rendering and other
+heavy computing." The runner writes it at its start when the container has a card, and takes it away otherwise, into the
+file that an agent reads for the whole machine. That is the container's own, belongs to root and never syncs. Which file
+it is stands with each agent: for Claude Code `/etc/claude-code/CLAUDE.md`. An agent without such a file finds the card
+with `nvidia-smi`.

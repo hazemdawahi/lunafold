@@ -273,6 +273,7 @@ runtime nvidia
 cap SYS_ADMIN
 security apparmor=unconfined
 security seccomp=/etc/lunafold/seccomp-lunafold-machine.json
+shm-size 8589934592
 `
 
 func TestPiecesOfAnInstall(t *testing.T) {
@@ -309,7 +310,7 @@ func TestPiecesOfAnInstall(t *testing.T) {
 				yaml := s.read("install/compose.yaml")
 				for _, part := range []string{
 					"      - lunafold-users:/Users\n      - " + control + "\n    stop_grace_period: 30s\n",
-					"      core: 0\n    devices:\n      - nvidia.com/gpu=all\n      - /dev/dri\n    runtime: nvidia\n    cap_add:\n      - SYS_ADMIN\n" +
+					"      core: 0\n    devices:\n      - nvidia.com/gpu=all\n      - /dev/dri\n    runtime: nvidia\n    shm_size: 8589934592\n    cap_add:\n      - SYS_ADMIN\n" +
 						"    security_opt:\n      - apparmor=unconfined\n      - seccomp=/etc/lunafold/seccomp-lunafold-machine.json\n    logging:\n",
 				} {
 					if !strings.Contains(yaml, part) {
@@ -437,6 +438,7 @@ func TestPiecesOnlyKnownLines(t *testing.T) {
 		"env LUNAFOLD_HOST_POWEROFF=wakes:a234567890123456", "env LUNAFOLD_HOST_POWEROFF=wakes:a$(id)", "env LUNAFOLD_HOST_RESTART=no", "env NVIDIA_DRIVER_CAPABILITIES=compute,,utility",
 		"env NVIDIA_DRIVER_CAPABILITIES=Compute", "env NVIDIA_VISIBLE_DEVICES=0", "env LUNAFOLD_ADMIN=maybe",
 		"env NVIDIA_DRIVER_CAPABILITIES=compute\nLUNAFOLD_ADMIN=yes", // a line break in a value
+		"shm-size", "shm-size 0", "shm-size 1g", "shm-size 1 2", "shm-size -1", "shm-size 12345678901234567",
 		"say " + strings.Repeat("a", 201), "say \x1b[2J", "say caf\xc3\xa9", "again", "option --admin", "$(touch x)", "`touch x`",
 	}
 	for _, shell := range pieceShells() {
@@ -850,7 +852,9 @@ func TestPiecesNumbersAndShell(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	unit := readFile(t, filepath.Join(deployDir, "host/gpu-unit.sh"))
 	for text, names := range map[string][]string{
+		unit:          {"hostPieceTimeoutS", "hostPieceDockerTimeoutS"},
 		install:       {"hostPieceTimeoutS", "hostPieceOutputMaxBytes", "hostPieceDockerTimeoutS", "hostPiecesMax"},
 		string(power): {"hostPieceDockerTimeoutS"},
 	} {
@@ -873,9 +877,11 @@ func TestPiecesNumbersAndShell(t *testing.T) {
 	// SC2209 takes the word tty for a command whose output was meant.
 	var cmd *exec.Cmd
 	if img := os.Getenv("DEPLOY_TEST_SHELLCHECK_IMAGE"); img != "" { // one version everywhere: each reports other hints
-		cmd = exec.Command("docker", "run", "--rm", "-v", deployDir+":/deploy:ro", "-v", dir+":/root-part:ro", img, "-e", "SC2209", "-s", "sh", "/deploy/install.sh", "/deploy/host/10-power.sh", "/root-part/root.sh")
+		cmd = exec.Command("docker", "run", "--rm", "-v", deployDir+":/deploy:ro", "-v", dir+":/root-part:ro", img, "-e", "SC2209", "-s", "sh", "/deploy/install.sh", "/deploy/host/10-power.sh",
+			"-x", "-P", "/deploy/..", "/deploy/host/20-gpu.sh", "/deploy/host/gpu-unit.sh", "/deploy/gpu.sh", "/root-part/root.sh")
 	} else if _, err := exec.LookPath("shellcheck"); err == nil {
-		cmd = exec.Command("shellcheck", "-e", "SC2209", "-S", "warning", "-s", "sh", installScript, filepath.Join(deployDir, "host/10-power.sh"), filepath.Join(dir, "root.sh"))
+		cmd = exec.Command("shellcheck", "-e", "SC2209", "-S", "warning", "-s", "sh", installScript, filepath.Join(deployDir, "host/10-power.sh"),
+			"-x", "-P", filepath.Dir(deployDir), filepath.Join(deployDir, "host/20-gpu.sh"), filepath.Join(deployDir, "host/gpu-unit.sh"), gpuScript, filepath.Join(dir, "root.sh"))
 	} else {
 		t.Skip("no shellcheck here, and DEPLOY_TEST_SHELLCHECK_IMAGE is empty")
 	}

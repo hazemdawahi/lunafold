@@ -11,7 +11,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { cn } from "@/lib/utils";
 
 /** What the owner agrees to with the line: nobody has pasted it yet, so it names no server (contracts/machine.md §6.8). */
-const AGREED = agreement(["docker_install", "docker_start"], null)!;
+const AGREED = agreement(["docker_install", "docker_start", "gpu_driver"], null)!;
 
 /** What the agreement says, and every change of the server behind its "?". */
 function Agreed() {

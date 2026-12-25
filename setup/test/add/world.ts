@@ -1,7 +1,9 @@
 // A world for `npx lunafold add` in memory: a clock that jumps, a server with an install.sh of its own, the hub behind the
 // installed lunafold, and a screen that keeps what it was told, to be drawn at any width.
+import type { GpuReport } from "../../../contracts/ts/src/index.ts";
 import type { AddOptions } from "../../src/add/args.ts";
 import type { AddFailure, AddHubAnswer, AddIo, LineKind, ServerRecord, SshCall, SshEnd } from "../../src/add/io.ts";
+import { GPU_LOOK } from "../../src/add/facts.ts";
 import { DEFAULTS } from "../../src/add/io.ts";
 import { screenOf } from "../../src/add/main.ts";
 import { run } from "../../src/add/run.ts";
@@ -92,6 +94,8 @@ export class Server {
   settings: Record<string, string> = {};
   /** The id that its volume has; null: the hub does not take it any more. Not set: it is the hub's server. */
   id: string | null | undefined;
+  /** What `gpu.sh look` says there; null: nothing, as where it cannot run. */
+  gpu: { state: string; needs?: string } | null = { state: "none" };
   /** An image from before: it runs, and never says who it is. */
   mute = false;
   /** The sign-ins that its volume has, and since when. */
@@ -136,15 +140,15 @@ export class Server {
     return KEYS.map((key) => `${key}=${all[key] ?? ""}\n`).join("");
   }
 
-  /** The lines of an install: the one that is at work here, or a new one. */
-  install(settings: Record<string, string>, docker: boolean, password: boolean): JobLine[] {
+  /** The lines of an install: the one that is at work here, or a new one. `gpu`: it says something of the graphics card. */
+  install(settings: Record<string, string>, docker: boolean, password: boolean, gpu = false): JobLine[] {
     this.settle();
     if (this.job !== null) return this.job;
     const outcome = this.outcome();
     const all = { ...this.settings, ...settings };
     const same = JSON.stringify(all) === JSON.stringify(this.settings);
     const device = password && this.facts.device ? `device=${this.facts.device}\n` : "";
-    if (outcome === "connected" && same) return [{ at: 0, text: `step=look\n${device}outcome=connected\n` }];
+    if (outcome === "connected" && same && !gpu) return [{ at: 0, text: `step=look\n${device}outcome=connected\n` }];
     if (outcome.startsWith("docker_") && outcome !== "docker_password" && !docker) return [{ at: 0, text: `outcome=${outcome}\n` }];
     const f = this.facts;
     // The end of an install that started Lunafold, or found it started.
@@ -212,6 +216,9 @@ export class Hub {
   ends = 0;
   /** How long it takes until it hears of a sign-in. */
   hears = 2_000;
+  /** How the server's GPU is, from so long after an install on, one after the other; `away` while the server restarts. */
+  gpu: { after: number; is?: GpuReport; away?: true }[] = [];
+  #installedAt = Infinity;
   /** The adds that a computer ended. */
   stopped: string[] = [];
   #used = new Set<string>();
@@ -225,6 +232,7 @@ export class Hub {
   /** The container has started, with a code that it may not have used yet. */
   started(code: string | undefined): void {
     this.#ready = { at: this.#world.clock.time + this.takes, code };
+    this.#installedAt = this.#world.clock.time;
   }
   settle(): void {
     const there = this.#world.server;
@@ -253,7 +261,13 @@ export class Hub {
     if (failure) return failure;
     const { signedIn, settings } = this.#world.server;
     const agents = signedIn.filter(({ at }) => at + this.hears <= this.#world.clock.time).map(({ agent }) => agent);
-    const server = this.server && { ...this.server, signedIn: settings.ANTHROPIC_API_KEY ? ["claude"] : agents };
+    const step = this.gpu.findLast(({ after }) => this.#installedAt + after <= this.#world.clock.time);
+    const server = this.server && {
+      ...this.server,
+      signedIn: settings.ANTHROPIC_API_KEY ? ["claude"] : agents,
+      ...(step?.away && { state: "offline" as const }),
+      ...(step && { gpu: step.is }),
+    };
     return { hub: HUB, connects: this.connects ?? (this.server === undefined ? ["server", "line"] : []), ...(server && { server }) };
   }
   code(name: string, address: string) {
@@ -334,7 +348,7 @@ export class World {
           await clock.sleep(ms);
         },
       },
-      release: async () => ({ script: SCRIPT, image: IMAGE }),
+      release: async () => ({ script: SCRIPT, gpu: "# gpu.sh of this test\n", image: IMAGE }),
       hub: async () => {
         await this.#next("hub");
         clock.time += 300;
@@ -407,7 +421,7 @@ export class World {
     const since = clock.time;
     /** Ctrl-C, or on a Mac that slept: the limit of the call. */
     const next = async (what: string) => (await this.#next(what)) || (this.limitsRun && clock.time - since > (call.limitMs ?? Infinity));
-    if (await next(command.startsWith("sh") ? (stdin.includes("--check") ? "look" : "install") : command.slice(0, 4))) return ended;
+    if (await next(command === GPU_LOOK ? "gpu" : command.startsWith("sh") ? (stdin.includes("--check") ? "look" : "install") : command.slice(0, 4))) return ended;
     const quiet = args.includes("BatchMode=yes");
     if (!this.shared) {
       clock.time += 800;
@@ -430,6 +444,12 @@ export class World {
     }
     if (stdin.startsWith("umask 077")) {
       server.envFile = /printf '%s\\n' (.*) > /.exec(stdin)?.[1] ?? null;
+      return { status: 0, errors: "" };
+    }
+    if (command === GPU_LOOK) {
+      if (server.gpu === null) return { status: 127, errors: "" };
+      const { state, needs = "" } = server.gpu;
+      onOutput?.(`Welcome to Ubuntu!\ngpu_state=${state}\ngpu_reason=\ngpu_card=NVIDIA L4\ngpu_needs=${needs}\ngpu_line=A line.\n`);
       return { status: 0, errors: "" };
     }
     const look = stdin.includes("--check");
@@ -462,7 +482,8 @@ export class World {
     }
     const pairs = [...settings.matchAll(/'([A-Z_]+)=([^']*)'/g)].map((m) => [m[1] ?? "", m[2] ?? ""]);
     const docker = `${stdin}${command}`.includes("--install-docker");
-    for (const line of server.install(Object.fromEntries(pairs), docker, terminal === true)) {
+    const gpu = / --(no-)?gpu/.test(`${stdin}${command}`);
+    for (const line of server.install(Object.fromEntries(pairs), docker, terminal === true, gpu)) {
       if (await next("line")) {
         cut();
         return ended;

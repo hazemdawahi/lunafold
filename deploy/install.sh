@@ -865,6 +865,10 @@ lf_decide_add() {
   if [ "$here $fact_at_home" = 'connected no' ]; then
     case "$lf_options " in *' --at-home '*) fact_outcome=not_connected ;; esac
   fi
+  # And what the owner says of the graphics card, in an add from his computer.
+  if [ "$here$report" = connected1 ]; then
+    case "$lf_options " in *' --gpu '* | *' --no-gpu '*) fact_outcome=not_connected ;; esac
+  fi
   if [ "$add$report" = 10 ] && [ "$enroll_code" != "$old_enroll" ] && [ "$here" != docker_password ] && lf_goes_on && lf_line_over; then
     if [ "$here" = connected ]; then fact_outcome=connected; else fact_outcome=line_over; fi
   fi
@@ -1974,7 +1978,7 @@ if ! docker "$@"; then
   docker rm -f "$name" > /dev/null 2>&1 || :
   count=$#
   while [ "$count" -gt 0 ]; do
-    case $1 in --device=* | --runtime=* | --cap-add=* | --security-opt=*) ;; *) set -- "$@" "$1" ;; esac
+    case $1 in --device=* | --runtime=* | --cap-add=* | --security-opt=* | --shm-size=*) ;; *) set -- "$@" "$1" ;; esac
     shift
     count=$((count - 1))
   done
@@ -2161,6 +2165,9 @@ lf_piece_line() {
     'device nvidia.com/gpu=all' | 'device /dev/kfd' | 'device /dev/dri' | 'runtime nvidia' | 'cap SYS_ADMIN') ;;
     'security seccomp=unconfined' | 'security apparmor=unconfined' | 'security label=disable') ;;
     "security seccomp=/etc/lunafold/seccomp-$name.json") ;;
+    'shm-size '[1-9]*)
+      case ${1#* } in *[!0-9]* | ????????????????*) return 1 ;; esac
+      ;;
     'env LUNAFOLD_HOST_FACTS='*)
       case ${1#*=} in '' | *[!A-Za-z0-9_-]*) return 1 ;; esac
       [ "${#1}" -le $((24 + 8192)) ] || return 1
@@ -2199,6 +2206,7 @@ lf_piece_options() {
       'runtime '*) printf '%s\n' "--runtime=${line#* }" ;;
       'cap '*) printf '%s\n' "--cap-add=${line#* }" ;;
       'security '*) printf '%s\n' "--security-opt=${line#* }" ;;
+      'shm-size '*) printf '%s\n' "--shm-size=${line#* }" ;;
     esac
   done << EOF
 $lf_lines
@@ -2213,7 +2221,8 @@ lf_piece_yaml() {
     case $line in
       'volume '*) lf_yaml_volumes=$lf_yaml_volumes$piece_item ;;
       'device '*) piece_devices=$piece_devices$piece_item ;;
-      'runtime '*) piece_runtime="$lf_nl    runtime: ${line#* }" ;;
+      'runtime '*) piece_runtime="$lf_nl    runtime: ${line#* }$piece_runtime" ;;
+      'shm-size '*) piece_runtime="$piece_runtime$lf_nl    shm_size: ${line#* }" ;;
       'cap '*) piece_caps=$piece_caps$piece_item ;;
       'security '*) piece_security=$piece_security$piece_item ;;
     esac

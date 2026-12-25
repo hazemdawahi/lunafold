@@ -23,6 +23,38 @@ type HardwareGPU struct {
 	VRAMBytes *int64 `json:"vramBytes,omitempty"`
 }
 
+// GPUReport is how far the setup of a server's graphics card is (stream.md §7.6, machine.md §7.11).
+type GPUReport struct {
+	State    GPUState `json:"state"`
+	Reason   string   `json:"reason,omitempty"`
+	Maker    string   `json:"maker"` // "nvidia" or "amd"
+	Card     string   `json:"card"`
+	Count    int64    `json:"count"`
+	MemoryMb *int64   `json:"memoryMb,omitempty"` // of the first card, in MiB
+	Driver   string   `json:"driver,omitempty"`
+	Cuda     *int64   `json:"cuda,omitempty"` // the newest major version that the driver runs
+	Line     string   `json:"line"`           // for the owner
+	// Restart is GPURestartNow or GPURestartOwner, and only there with GPURestart.
+	Restart string `json:"restart,omitempty"`
+	At      int64  `json:"at"` // since when it is so, in Unix milliseconds
+}
+
+// GPUState is the state in a GPUReport; a reader takes one that it does not know as GPUUnavailable.
+type GPUState string
+
+// The states of a GPUReport, and who may restart the server for its driver.
+const (
+	GPUSettingUp   GPUState = "setting_up"
+	GPURestarting  GPUState = "restarting"
+	GPUReady       GPUState = "ready"
+	GPURestart     GPUState = "restart"
+	GPUUnavailable GPUState = "unavailable"
+	GPUOff         GPUState = "off"
+
+	GPURestartNow   = "now"
+	GPURestartOwner = "owner"
+)
+
 // HardwareText makes a name fit for Hardware, and for a terminal: a character that does not show, a line break too, is a
 // blank, blanks are joined, and it ends after HardwareTextMaxChars.
 func HardwareText(s string) string {

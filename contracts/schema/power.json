@@ -385,11 +385,17 @@
           "anyOf": [ { "const": "any" }, { "$ref": "common.json#/$defs/Sha256" } ]
         },
         "endPrograms": { "description": "save: the owner's yes to the end of what an agent started", "const": true },
-        "notAfter": { "description": "by the router's clock; the helper is asked nothing after it", "$ref": "common.json#/$defs/TimestampMs" }
+        "notAfter": { "description": "by the router's clock; the helper is asked nothing after it", "$ref": "common.json#/$defs/TimestampMs" },
+        "idle": { "description": "restart: nobody tapped it, so it does not come where anybody else uses the server (power.md §12.3)", "const": true }
       },
-      "if": { "properties": { "step": { "enum": ["off", "restart"] } } },
-      "then": { "required": ["notAfter"], "properties": { "leftOK": false, "endPrograms": false } },
-      "else": { "properties": { "notAfter": false } },
+      "allOf": [
+        {
+          "if": { "properties": { "step": { "enum": ["off", "restart"] } } },
+          "then": { "required": ["notAfter"], "properties": { "leftOK": false, "endPrograms": false } },
+          "else": { "properties": { "notAfter": false } }
+        },
+        { "if": { "required": ["idle"] }, "then": { "properties": { "step": { "const": "restart" } } } }
+      ],
       "unevaluatedProperties": false
     },
     "OffState": {

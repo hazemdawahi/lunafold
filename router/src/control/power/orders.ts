@@ -4,6 +4,7 @@ import {
   DEFAULTS,
   POWER_ORDER_PREFIX,
   type DeviceId,
+  type GpuReport,
   type KeyOrder,
   type KeyOrderResult,
   type MachinePower,
@@ -52,6 +53,8 @@ export interface PowerHost {
   ids(): DeviceId[];
   /** The last one, also while the server is off. */
   report(id: DeviceId): PowerReport | null;
+  /** The same of its graphics card. */
+  gpu(id: DeviceId): GpuReport | null;
   connected(id: DeviceId): boolean;
   /** The same, and for wsCloseGraceMs after its connection closed, as presence.changed has it. */
   online(id: DeviceId): boolean;
@@ -101,6 +104,8 @@ export interface PowerRecord {
   orderId: string;
   planHash?: string;
   restarting?: true;
+  /** Nobody tapped this restart: the driver of a new server's graphics card needs it (power.md §12.3). */
+  driver?: true;
   /** Asked with this laptop's own token: only it and the helper may do it. */
   by?: DeviceId;
   /** What the owner agreed to. */
@@ -169,11 +174,14 @@ export interface KeyRecord {
 interface Stored {
   power?: PowerRecord;
   key?: KeyRecord;
+  /** `gpu.at` of the report that a restart was begun for. */
+  gpuAt?: number;
 }
 
 const TIMEOUT: PowerError = { class: "timeout", message: "" };
 const NO_WAY: PowerError = { class: "no_way", message: "" };
 const ALWAYS_ON: Refusal = { code: "machine_always_on" };
+const INCOMPLETE = "next_kernel_incomplete";
 const state = (s: string): Refusal => ({ code: "invalid_state", details: { state: s } });
 /** Without an answer for this long after its `notAfter`, an order is lost (power.md §10.2). */
 const LOST_MS = DEFAULTS.powerCommandTimeoutMs + DEFAULTS.powerReadTimeoutMs;
@@ -375,15 +383,36 @@ export class Orders {
     const r = this.power(id);
     if (r?.restarting) {
       r.yes = { ...r.yes, ...body };
+      r.driver = undefined; // the owner's from now on
       this.put(id, r);
       if (r.step === "reply") this.reply(id, r);
       return null;
     }
     if (r !== undefined && r.state !== "on" && r.state !== "not_stopped") return state(r.state);
+    if (this.badKernel(id)) return state(INCOMPLETE);
     if (!this.there(id, r)) return state("not_connected");
     if (report.programs !== undefined && report.programs.length > 0 && !body.endPrograms) return { code: "machine_busy", details: { programs: report.programs } };
     this.beginStop(id, body, undefined, true);
     return null;
+  }
+
+  /** The kernel that starts next is not whole: the server could stay away (power.md §12.3). */
+  private badKernel(id: DeviceId): boolean {
+    const gpu = this.host.gpu(id);
+    return gpu?.state === "unavailable" && gpu.reason === INCOMPLETE;
+  }
+
+  /** The one restart that nobody taps, once for each time that a new server asks for it (power.md §12.3). */
+  private restartForDriver(id: DeviceId): void {
+    const gpu = this.host.gpu(id);
+    if (gpu?.state !== "restart" || gpu.restart !== "now" || this.load(id).gpuAt === gpu.at) return;
+    this.wake();
+    const report = this.host.report(id);
+    const r = this.power(id);
+    const on = r === undefined || r.state === "on" || r.state === "not_stopped";
+    if (!on || !this.host.connected(id) || !report?.restart || (report.programs?.length ?? 0) > 0) return;
+    this.save(id, { ...this.load(id), gpuAt: gpu.at });
+    this.beginStop(id, {}, undefined, true, true);
   }
 
   start(id: DeviceId, by: DeviceId | null): Refusal | null {
@@ -437,7 +466,7 @@ export class Orders {
 
   // -- a stop ---------------------------------------------------------------------------------------
 
-  private beginStop(id: DeviceId, yes: PowerStopRequest, by?: DeviceId, restarting?: true): void {
+  private beginStop(id: DeviceId, yes: PowerStopRequest, by?: DeviceId, restarting?: true, driver?: true): void {
     const now = this.host.now();
     const r: PowerRecord = {
       state: "stopping",
@@ -449,6 +478,7 @@ export class Orders {
       orderId: newId(POWER_ORDER_PREFIX, now),
       planHash: this.host.report(id)?.planHash,
       restarting,
+      driver,
       by,
       yes,
       boot: this.host.bootId(id) ?? undefined,
@@ -497,6 +527,7 @@ export class Orders {
   }
 
   private notStopped(id: DeviceId, r: PowerRecord, result: PowerError, more: Pick<PowerRecord, "left" | "programs" | "idle" | "wasOff"> = {}): void {
+    if (r.driver && !r.said) return this.toOn(id, r); // nobody waits for it, and the card's line says what is next
     const now = this.host.now();
     const { orderId, planHash, by, yes, boot, way } = r;
     // The order stays: its late `ok` still counts. A server that ran nothing may be asked to go off again.
@@ -597,6 +628,7 @@ export class Orders {
     }
     if (r.step !== "going_off" || r.way?.kind !== "helper" || r.way.done !== undefined) return;
     if (s.state === "not_saved") return this.host.now() < r.offBy! ? this.toSaving(id, r) : this.notStopped(id, r, TIMEOUT);
+    if (s.state === "busy" && s.reasons?.includes("next_kernel")) return this.toOn(id, r); // the card's line says that too
     if (s.state !== "busy" && s.state !== "no_helper" && s.state !== "refused" && s.state !== "late") return;
     r.way.done = "answered";
     r.arrived = undefined;
@@ -625,6 +657,7 @@ export class Orders {
 
   /** Programs run that nobody agreed to end (power.md §11.5). */
   private programs(id: DeviceId, r: PowerRecord, programs: PowerProgram[] | undefined): void {
+    if (r.driver) this.save(id, { ...this.load(id), gpuAt: undefined }); // it comes after them
     this.notStopped(id, r, { class: "busy", message: "" }, { programs });
   }
 
@@ -695,7 +728,7 @@ export class Orders {
   }
 
   private sendOff(id: DeviceId, r: PowerRecord): boolean {
-    const order: OffOrder = { orderId: r.orderId, step: r.restarting ? "restart" : "off", notAfter: r.stepAt + DEFAULTS.powerOffWaitMs };
+    const order: OffOrder = { orderId: r.orderId, step: r.restarting ? "restart" : "off", notAfter: r.stepAt + DEFAULTS.powerOffWaitMs, ...(r.driver && { idle: true }) };
     return this.host.send(id, { type: "device.poweroff", order });
   }
 
@@ -957,6 +990,7 @@ export class Orders {
   reported(id: DeviceId): void {
     const r = this.power(id);
     if (r?.programs !== undefined) this.put(id, { ...r, programs: undefined });
+    this.restartForDriver(id);
   }
 
   /** A laptop's `hello`, or its list of adopted servers changed. */
@@ -1192,6 +1226,7 @@ export class Orders {
       stop: kinds(does ?? this.stopWays(id, { idle: r?.idle }, connected)),
       start: kinds(this.startWays(id)),
       switchable: this.switchable(id),
+      badKernel: this.badKernel(id),
       asleep: adopted.length > 0 && !awake,
       key: keyState,
       keyOffer: this.keyFits(id) && awake && key?.permit === undefined && (keyState === "none" || keyState === "failed"),

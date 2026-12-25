@@ -2,9 +2,9 @@
 # Finds the GPU of a server, sets up what is missing and proves it with a small run in a container. The contract is
 # contracts/machine.md, section 7.
 #
-#   sh gpu.sh look [--server NAME] [--container NAME]
+#   sh gpu.sh look [--server NAME] [--container NAME] [--login ID]
 #       any user; changes nothing and says what setup would do
-#   sh gpu.sh setup --image REF [--check FILE] [--server NAME] [--container NAME]
+#   sh gpu.sh setup --image REF [--check FILE] [--server NAME] [--container NAME] [--login ID]
 #       root; safe to run again at any time, because it goes on from what the server shows
 #
 # It asks nothing. At the end it prints key=value lines, and gpu_line is the one line for the owner. The exit status is
@@ -27,7 +27,7 @@ gpuToolkitVersion=1.20.3-1
 gpuDiskMinMb=2048
 gpuBootDiskMinMb=300
 gpuAptLockWaitS=1800
-gpuQueryTimeoutS=30
+gpuQueryTimeoutS=60
 gpuDockerWaitS=60
 gpuCheckTimeoutS=120
 gpuNewServerMaxS=3600
@@ -118,7 +118,7 @@ forget_restart() {
 line() {
   key=${gpu_reason:-$gpu_state}
   case $key:$gpu_needs in found:driver*) key=found_driver ;; found:toolkit) key=found_toolkit ;; esac
-  [ "$key" != restart ] || key=restart_$gpu_restart
+  case $key in restart) key=restart_$gpu_restart ;; in_use) key=ready ;; esac
   cards=$gpu_card each='' and='' runs=''
   if [ "${gpu_count:-1}" -gt 1 ]; then cards="$gpu_count x $gpu_card" each=' each'; fi
   if [ "$gpu_needs" = 'driver toolkit' ]; then and=" and NVIDIA's Container Toolkit"; fi
@@ -206,12 +206,15 @@ find_gpu() {
   gpu_card=$(clean "$name ${card:-GPU}")
 }
 
+# ARGUMENTS: what nvidia-smi says. On a card that is dead nothing ends it, and it keeps its output open for ever. So that
+# goes to a cat, which ends with the time limit.
+ask_smi() { limit "$gpuQueryTimeoutS" sh -c 'nvidia-smi "$@" 2>&1 | cat' sh "$@"; }
+
 # NVIDIA's driver works when nvidia-smi lists a GPU. said has its answer.
 driver_works() {
   said=''
   have nvidia-smi || return 1
-  said=$(limit "$gpuQueryTimeoutS" nvidia-smi --query-gpu=name,memory.total,driver_version \
-    --format=csv,noheader,nounits 2>&1)
+  said=$(ask_smi --query-gpu=name,memory.total,driver_version --format=csv,noheader,nounits)
   case $? in 124 | 137) said="nvidia-smi did not answer within $gpuQueryTimeoutS seconds" ;; esac
   rows=$(printf '%s\n' "$said" | grep '^[^,][^,]*,[^,]*, *[0-9][0-9.]*$') || return 1
   gpu_count=$(printf '%s\n' "$rows" | grep -c .)
@@ -383,11 +386,11 @@ who_may_restart() {
     see 'restarted before'
   fi
   see_containers
-  # the login that this run came through does not count; sudo keeps its control group
+  # the login that this run came through does not count, nor the one of --login; sudo keeps its control group
   own_login=$(sed -n 's/.*session-\([^/]*\)\.scope.*/\1/p' "$R/proc/self/cgroup" 2> /dev/null | head -n 1)
   if logins=$(loginctl list-sessions --no-legend 2> /dev/null); then
     while read -r login _; do
-      [ -n "$login" ] && [ "$login" != "$own_login" ] || continue
+      [ -n "$login" ] && [ "$login" != "$own_login" ] && [ "$login" != "$install_login" ] || continue
       about=$(loginctl show-session "$login" -p Class -p Name 2> /dev/null) || see 'not known: logins'
       case $about in
         *Class=user*) see "login $(clean "$(printf '%s\n' "$about" | sed -n 's/^Name=//p')")" ;;
@@ -519,7 +522,8 @@ plan() {
 }
 
 # PACKAGES OPTIONS...: installs them in one transaction. There is no time limit, because a job that is cut half way is
-# worse than a slow one, and apt writes to the log itself, so that nothing that ends this script ends it.
+# worse than a slow one, and apt writes to the log itself, so that nothing that ends this script ends it. But one that
+# still waits for dpkg's lock when this script has ended begins nothing any more.
 apt_install() {
   adds=$1 && shift
   log "apt-get install $adds" ''
@@ -529,7 +533,7 @@ apt_install() {
 install_logged() {
   before=$(wc -l < "$own/setup.log")
   # shellcheck disable=SC2086 # one word for each package
-  apt_get -y install --no-install-recommends "$@" $adds >> "$own/setup.log" 2>&1
+  apt_get -y install --no-install-recommends -o "DPkg::Pre-Invoke::=kill -0 $$" "$@" $adds >> "$own/setup.log" 2>&1
   code=$?
   tail -n "+$((before + 1))" "$own/setup.log"
   return "$code"
@@ -726,17 +730,23 @@ start_driver() {
   return 1
 }
 
-# The installed driver starts with a restart. Before that is said for a driver of Lunafold's, the kernel that starts
-# next must have all it needs.
+# The installed driver starts with a restart. Before that is said, whoever installed it, the kernel that starts next must
+# have all it needs. Other systems name a kernel's files otherwise, so there the owner decides.
 restart() {
-  if [ -n "$ours" ]; then
+  who_may_restart
+  if ubuntu; then
     next=$(next_kernel)
     lacks=$(kernel_lacks "$next")
     [ -n "$lacks" ] || has_module "$next" nvidia || lacks='the module nvidia'
-    [ -z "$lacks" ] || finish unavailable next_kernel_incomplete "$lacks"
-    [ "$command" = look ] || note_start
+    if [ -n "$lacks" ]; then
+      gpu_restart='' gpu_seen=''
+      finish unavailable next_kernel_incomplete "$lacks"
+    fi
+  else
+    gpu_restart=owner
+    see 'not known: what starts next'
   fi
-  who_may_restart
+  [ -z "$ours" ] || [ "$command" = look ] || note_start
   finish restart
 }
 
@@ -895,13 +905,14 @@ small_run() {
   case $mode in
     nvidia-cdi) set -- --device nvidia.com/gpu=all ;;
     nvidia-runtime)
-      set -- --runtime nvidia -e NVIDIA_VISIBLE_DEVICES=all -e NVIDIA_DRIVER_CAPABILITIES=compute,utility
+      set -- --runtime nvidia -e NVIDIA_VISIBLE_DEVICES=all \
+        -e NVIDIA_DRIVER_CAPABILITIES=compute,utility,video,graphics
       ;;
     amd-devices) set -- --device /dev/kfd --device /dev/dri ;;
   esac
   light=''
-  if [ "$gpu_maker" = nvidia ] && limit "$gpuQueryTimeoutS" nvidia-smi --query-compute-apps=pid \
-    --format=csv,noheader 2> /dev/null | grep -q '^ *[0-9][0-9]* *$'; then
+  if [ "$gpu_maker" = nvidia ] &&
+    ask_smi --query-compute-apps=pid --format=csv,noheader | grep -q '^ *[0-9][0-9]* *$'; then
     light=light # a program computes on the GPU: the run must not take memory from it
   fi
   say 'Trying the GPU in a container.'
@@ -915,7 +926,7 @@ small_run() {
       if [ "$(run_said check)$light" != ok ]; then busy=1; fi
       gpu_mode=$mode gpu_cuda=$(run_said cuda)
       [ -n "$gpu_memory_mb" ] || gpu_memory_mb=$(number "$(run_said memory_mb)")
-      finish ready
+      finish ready "${busy:+in_use}"
       ;;
     failed) finish unavailable check_failed "$(run_said detail)" ;;
   esac
@@ -1110,21 +1121,22 @@ KEY
 
 wrong() {
   printf 'gpu.sh: %s\n' "$(clean "$1")" >&2
-  printf '%s\n' 'usage: gpu.sh look [--server NAME] [--container NAME]' \
-    '       gpu.sh setup --image REF [--check FILE] [--server NAME] [--container NAME]' >&2
+  printf '%s\n' 'usage: gpu.sh look [--server NAME] [--container NAME] [--login ID]' \
+    '       gpu.sh setup --image REF [--check FILE] [--server NAME] [--container NAME] [--login ID]' >&2
   exit 2
 }
 
 main() {
   command=${1-}
   case $command in look | setup) shift ;; *) wrong 'say look or setup' ;; esac
-  server='' container=lunafold-machine image='' check=$(dirname "$0")/gpu-check.py
+  server='' container=lunafold-machine install_login='' image='' check=$(dirname "$0")/gpu-check.py
   while [ "$#" -gt 0 ]; do
     [ "$#" -ge 2 ] || wrong "$1 needs a value"
     given=${2:--} letters='A-Za-z0-9._-' # an empty value is refused like one that starts with a dash
     case $1:$command in
       --server:*) server=$2 ;;
       --container:*) container=$2 given=$2 ;; # empty: sessions run in Lunafold's container, so it counts as other work
+      --login:*) install_login=$2 ;; # of an install that ended since
       --image:setup) image=$2 letters='A-Za-z0-9._:/@-' ;;
       --check:setup) check=$2 given='' ;;
       *) wrong "$1 is no option of $command" ;;

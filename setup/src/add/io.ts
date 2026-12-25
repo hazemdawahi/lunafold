@@ -51,6 +51,8 @@ export interface ServerRecord {
 export interface Release {
   /** install.sh, as this version of setup carries it. */
   script: string;
+  /** gpu.sh, which looks for a GPU there; empty where this copy has none. */
+  gpu: string;
   /** The server image, pinned by its digest. */
   image: string;
 }
@@ -163,14 +165,15 @@ export function nodeAddIo(setup: AddSetup, screen: AddScreen): AddIo {
       sleep: (ms) => sleep(ms, undefined, { signal: interrupted }).catch(() => undefined),
     },
     async release() {
-      const script = await fs.readText(options.dev === undefined ? join(root, "assets", "deploy", "install.sh") : join(options.dev, "deploy", "install.sh"));
+      const deploy = join(options.dev ?? join(root, "assets"), "deploy");
+      const script = await fs.readText(join(deploy, "install.sh"));
       if (script === null) throw new Error("this copy of setup has no install.sh");
       const digests = options.dev === undefined ? await fs.readText(join(root, "release-digests.json")) : null;
       const image = options.image ?? (JSON.parse(digests ?? "{}") as { image?: { reference?: string } }).image?.reference;
       if (image === undefined || !MACHINE_IMAGE_REF.test(image)) {
         throw new Error("this copy of setup names no server image. From a checkout, add --dev <repo> and --image <reference>");
       }
-      return { script, image };
+      return { script, gpu: (await fs.readText(join(deploy, "gpu.sh"))) ?? "", image };
     },
     async hub() {
       if ((await fs.stat(join(dir, "config.json"))) === null || (await fs.stat(program)) === null) return failure("not_set_up");

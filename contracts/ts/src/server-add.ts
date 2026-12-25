@@ -5,11 +5,11 @@ import { PROJECT_URL, type EnrollmentCode, type Semver, type Sha256 } from "./in
 import { MACHINE_IMAGE_REF } from "./machine-provider.ts";
 
 /**
- * What of the server itself changes: Docker is installed, or a Docker that stands still is started. Lunafold's own folder
- * and container are no part: where only they come, nobody is asked. The line of the web app names both, since nobody has
- * looked at that server yet.
+ * What of the server itself changes: Docker is installed, a Docker that stands still is started, or NVIDIA's driver is
+ * installed. Lunafold's own folder and container are no part: where only they come, nobody is asked. The line of the web
+ * app names all three, since nobody has looked at that server yet.
  */
-export type AgreementPart = "docker_install" | "docker_start";
+export type AgreementPart = "docker_install" | "docker_start" | "gpu_driver";
 
 export interface Agreement {
   /** What stands in front of the owner: at most `agreementWordsMax` words for every list of parts. */
@@ -26,13 +26,22 @@ export interface Agreement {
 export function agreement(parts: readonly AgreementPart[], server: string | null, address?: string): Agreement | null {
   const install = parts.includes("docker_install");
   const start = parts.includes("docker_start");
-  if (!install && !start) return null;
+  const driver = parts.includes("gpu_driver");
+  if (!install && !start && !driver) return null;
+  const missing = driver ? ", and NVIDIA's driver if its GPU has none" : "";
   const does = install
-    ? `Lunafold sets up Docker on ${server ?? `your server if it is missing${start ? " or stopped" : ""}`}.`
-    : `Lunafold starts Docker on ${server ?? "your server"}, now and at every boot.`;
+    ? server === null
+      ? `Lunafold sets up Docker on your server if it is missing${start ? " or stopped" : ""}${missing}.`
+      : `Lunafold sets up Docker${driver ? " and NVIDIA's driver" : ""} on ${server}.`
+    : start
+      ? server !== null && driver
+        ? `Lunafold starts Docker and adds NVIDIA's driver on ${server}.`
+        : `Lunafold starts Docker on ${server ?? "your server"}, now and at every boot${missing}.`
+      : `Lunafold sets up NVIDIA's driver on ${server ?? "your server if its GPU has none"}.`;
+  const license = driver ? " You accept NVIDIA's license, and one restart if needed." : "";
   const bill = address !== undefined && isPrivateAddress(address) ? "" : ` Your provider bills ${server === null ? "that" : "this"} server.`;
   return {
-    sentence: does + bill,
+    sentence: does + license + bill,
     changes: [
       ...(install
         ? [
@@ -41,6 +50,13 @@ export function agreement(parts: readonly AgreementPart[], server: string | null
           ]
         : []),
       ...(start ? [`${install ? "A Docker that is there already" : "Docker is there already. It"} starts now, and at every boot from now on.`] : []),
+      ...(driver
+        ? [
+            "NVIDIA's driver comes signed from Ubuntu, with a newer Ubuntu kernel if it needs one, and NVIDIA's Container Toolkit from NVIDIA.",
+            "Lunafold restarts the server by itself only while it is new and nothing else runs there. Else you pick the moment.",
+            "The driver and the toolkit stay when Lunafold goes. /var/lib/lunafold/gpu/changes.txt on the server says how to undo them.",
+          ]
+        : []),
       "Lunafold runs inside Docker, with its settings in ~/.lunafold and its data in three Docker volumes.",
       "No user of the server gets new rights: nobody joins the docker group.",
       "When Lunafold goes, Docker stays.",
@@ -96,7 +112,7 @@ export function pastedLine(a: PastedLineArgs): string | null {
     `LUNAFOLD_ENROLL_CODE=${a.code} sh -c 'c=$LUNAFOLD_ENROLL_CODE; unset LUNAFOLD_ENROLL_CODE; ` +
     `f=$(mktemp) && u=${url} && { curl -fsSL "$u" -o "$f" || wget -qO "$f" "$u"; } 2>/dev/null; ` +
     `if [ "$(sha256sum "$f" | cut -d" " -f1)" = "${a.sha256}" ]; ` +
-    `then trap : 1 2; LUNAFOLD_ENROLL_CODE=$c sh "$f" --router-url ${a.hub} --image "${a.image}" --install-docker; ` +
+    `then trap : 1 2; LUNAFOLD_ENROLL_CODE=$c sh "$f" --router-url ${a.hub} --image "${a.image}" --install-docker --gpu; ` +
     `else echo "x   install.sh did not arrive whole. This server needs curl and the internet." >&2; fi; rm -f "$f"'`
   );
 }

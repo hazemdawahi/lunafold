@@ -1,0 +1,40 @@
+{
+  "v": 1,
+  "type": "device.status",
+  "ts": 1797431405000,
+  "status": {
+    "sync": {
+      "state": "idle",
+      "namespaces": [],
+      "guards": []
+    },
+    "agents": [],
+    "diskFreeBytes": 120000000000,
+    "uptimeS": 86400,
+    "warnings": [],
+    "power": {
+      "provider": "hetzner",
+      "plan": {
+        "machineId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+        "provider": "hetzner",
+        "id": "42000001",
+        "localDisks": "no"
+      },
+      "planHash": "5c83e4dd3ff49fa6925c8489b44bbdabb55bcb29433640049c8d296e26cef009",
+      "off": true,
+      "restart": true
+    },
+    "gpu": {
+      "state": "ready",
+      "maker": "nvidia",
+      "card": "NVIDIA L4",
+      "count": 1,
+      "memoryMb": 23034,
+      "driver": "580.196.07",
+      "cuda": 13,
+      "line": "The GPU on gpu-box is ready: NVIDIA L4, 23 GB, driver 580.196.07, runs CUDA 13 and older.",
+      "at": 1797431400000,
+      "restart": "owner"
+    }
+  }
+}

@@ -23,8 +23,12 @@ if [ -n "${SERVERBOX_TRUSTED_CA:-}" ]; then
   update-ca-certificates > /dev/null 2>&1
 fi
 
-rm -f /etc/ssh/ssh_host_*
-ssh-keygen -A > /dev/null
+# A server that starts again keeps its key.
+if [ ! -e /etc/serverbox-has-key ]; then
+  rm -f /etc/ssh/ssh_host_*
+  ssh-keygen -A > /dev/null
+  : > /etc/serverbox-has-key
+fi
 mkdir -p /run/sshd
 
 if [ -n "${SERVERBOX_PACKAGES:-}" ]; then

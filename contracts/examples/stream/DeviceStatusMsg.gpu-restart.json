@@ -1,0 +1,37 @@
+{
+  "v": 1,
+  "type": "device.status",
+  "ts": 1797431405000,
+  "status": {
+    "sync": {
+      "state": "idle",
+      "namespaces": [],
+      "guards": []
+    },
+    "agents": [],
+    "diskFreeBytes": 120000000000,
+    "uptimeS": 86400,
+    "warnings": [],
+    "power": {
+      "provider": "hetzner",
+      "plan": {
+        "machineId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+        "provider": "hetzner",
+        "id": "42000001",
+        "localDisks": "no"
+      },
+      "planHash": "5c83e4dd3ff49fa6925c8489b44bbdabb55bcb29433640049c8d296e26cef009",
+      "off": true,
+      "restart": true
+    },
+    "gpu": {
+      "state": "restart",
+      "maker": "nvidia",
+      "card": "NVIDIA L4",
+      "count": 1,
+      "line": "NVIDIA's driver is installed on gpu-box and starts at its next restart. Lunafold does not restart a server in use (up 12 days, container postgres). When it suits you, on gpu-box: sudo reboot",
+      "restart": "owner",
+      "at": 1797431400000
+    }
+  }
+}

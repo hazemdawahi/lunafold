@@ -3,7 +3,7 @@
 // here: Stop, the reply that runs ends, the server saves, goes off, and its connection goes.
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DEFAULTS } from "../../contracts/ts/src/index.ts";
+import { DEFAULTS, type PowerReport } from "../../contracts/ts/src/index.ts";
 import { call, fails, instanceId, ok, storeConversation, type Json } from "./helpers/client.ts";
 import { evict, stub, withApp, World, type Live, type Reply } from "./helpers/power.ts";
 import { setVars } from "./helpers/release-hub.ts";
@@ -698,6 +698,29 @@ describe("a server that cannot be stopped", () => {
     expect((await w.power()).programs.map((p: Json) => p.name)).toEqual(["postgres"]);
     await w.says(s, { power: w.hetzner() });
     expect((await w.power()).programs).toBeUndefined();
+  });
+
+  it("a new server restarts by itself for its graphics driver, and is asked whether anybody uses it", async () => {
+    const power: PowerReport = { provider: "other", noPlan: "provider", restart: true };
+    const s = await w.server("a", power);
+    const card = { maker: "nvidia", card: "NVIDIA L4", count: 1, driver: "580.95.05", at: 1797431500000 };
+    await w.says(s, { power, gpu: { ...card, state: "setting_up", line: "Found on gpu-box: NVIDIA L4." } });
+    expect(await w.power()).toMatchObject({ state: "on", can: { restart: true } });
+    await w.says(s, { power, gpu: { ...card, state: "restart", restart: "now", line: "gpu-box is new, so Lunafold can restart it now." } });
+    const { orderId } = await w.off(s, "save");
+    expect(await w.power()).toMatchObject({ state: "stopping", restarting: true });
+    await w.offState(s, orderId, "save", "saved");
+    expect(await w.off(s, "restart")).toMatchObject({ orderId, idle: true });
+    await w.offState(s, orderId, "restart", "restarting");
+    await w.cut(s);
+    const again = await w.server("b", power);
+    await w.says(again, { power, gpu: { ...card, state: "ready", line: "The GPU on gpu-box is ready: NVIDIA L4.", at: card.at + 1 } });
+    expect(await w.power()).toMatchObject({ state: "on", can: { restart: true } });
+
+    await w.says(again, { power, gpu: { ...card, state: "unavailable", reason: "next_kernel_incomplete", line: "Do not restart gpu-box yet.", at: card.at + 2 } });
+    expect(await w.power()).toMatchObject({ state: "on", can: { restart: false } });
+    expect((await fails(w.tap("restart"), 409, "invalid_state")).details).toEqual({ state: "next_kernel_incomplete" });
+    expect(w.orders(again.peer).map((o) => o.step)).toEqual(["back"]);
   });
 
   it("the older route's `force` is `now` with the programs", async () => {

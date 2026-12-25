@@ -7,7 +7,7 @@ import { Question } from "./questions.ts";
 import { cn } from "@/lib/utils";
 
 /**
- * The one question before a Stop: everything that it ends and that does not come back, by name, and one yes for all of it
+ * The one question before a Stop or a Restart: everything that it ends and that does not come back, by name, and one yes for all of it
  * (state/serverPower.ts has the words). What it says follows the server while it is open, and the yes is for what stands there.
  */
 export function StopSheet({ sheet, onYes, onClose }: { sheet: PowerSheet; onYes: (yes: PowerButton) => void; onClose: () => void }) {

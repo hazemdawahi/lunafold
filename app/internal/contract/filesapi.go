@@ -391,8 +391,9 @@ type Device struct {
 	// SealKey is the public half of the device's seal key; empty for a device that has none (values.md §3).
 	SealKey string `json:"sealKey,omitempty"`
 	// Hardware and DiskFreeBytes are what the device said in its last device.status (files-api.md §12).
-	Hardware      *Hardware `json:"hardware,omitempty"`
-	DiskFreeBytes *int64    `json:"diskFreeBytes,omitempty"`
+	Hardware      *Hardware  `json:"hardware,omitempty"`
+	DiskFreeBytes *int64     `json:"diskFreeBytes,omitempty"`
+	GPU           *GPUReport `json:"gpu,omitempty"`
 	// AddedBy is the computer that let this server in (auth.md §3.1), and AddedVia is how it came in; empty for any other
 	// device.
 	AddedBy  string `json:"addedBy,omitempty"`
@@ -555,6 +556,8 @@ type AddHubServer struct {
 	SignedIn []string `json:"signedIn,omitzero"`
 	// NoPlan is why the server has no Stop (power.md §4); empty for one that has, and before its first report.
 	NoPlan NoPlan `json:"noPlan,omitempty"`
+	// GPU is of a server with one.
+	GPU *GPUReport `json:"gpu,omitempty"`
 }
 
 // The codes of an AddFailure that the program makes itself; any other is the hub's own.

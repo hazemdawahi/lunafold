@@ -833,7 +833,7 @@ Worker answers `303` to `/#/share?error=no_service_worker` without reading the b
 `Device` = `{ "deviceId", "kind": "laptop"|"machine", "name", "primary": bool, "createdAt", "lastSeenAt": int|null,
 "presence": "online"|"sleeping"|"offline", "appVersion": string|null, "os": string|null, "arch": string|null,
 "agents": [AgentAuthStatus], "claudeCodeVersion": string|null, "revokedAt": int|null, "sealKey"?: string, "hardware"?:
-Hardware, "diskFreeBytes"?: int, "addedBy"?: deviceId, "addedVia"?: "ssh"|"line", "capabilities"?: [string], "restore"?:
+Hardware, "diskFreeBytes"?: int, "gpu"?: GpuReport, "addedBy"?: deviceId, "addedVia"?: "ssh"|"line", "capabilities"?: [string], "restore"?:
 RestoreReport }`; `sealKey` is the public half of a
 machine's seal key (values.md §3), absent for a device that has none. `addedVia` is how a new server came in (auth.md
 §3.1), and `addedBy` the computer that let it in over SSH, also after that computer was removed; one that joins again is
@@ -851,6 +851,14 @@ without free disk takes that away. A reader draws the texts as text from outside
 know: other devices ask whether it has `setup_sync` (state.md §13.7). It is `[]` for a device that never connected and
 absent from an older router. `restore` is what is back on a computer that joined (stream.md §7.6). It goes with the
 report that no longer has it, one that says `everything` after `restoredShownMs`, and is absent for a removed computer.
+
+`gpu` is the setup of a server's graphics card (stream.md §7.6). The router checks each field by the pattern of the
+schema. A wrong optional field is left out, and with a wrong or missing required one there is no `gpu`; a state that it
+does not know is `unavailable`. `restart` stays only with the state `restart`. A report without `gpu` takes the last one
+away. A page says "NVIDIA L4, ready", with "Other programs use it now." for the reason `in_use`, and for every other
+state its `line`, as text from outside. "Restart now" stands there with the state `restart` where `can.restart` holds
+(power.md §12.3), and sends `POST /v1/machines/{id}/restart`. With `off` it shows the command that sets the card up,
+`npx lunafold add <address> --gpu`.
 
 The agents and the warnings of a device are checked like that too, since every page and every device reads them. An agent
 needs a right `agent` and has the fields of AgentAuthStatus alone: a `kind` that the router does not know is `other`, a
@@ -876,7 +884,7 @@ when it opens.
 | `DELETE /v1/devices/{id}` | — | `204`; tokens revoked (from then on they answer `401 unauthorized {reason: "revoked"}`), socket closed `4401`, its leases cleared (`lease.lost {device_revoked}` is not deliverable; the next grant fences it, and waits until the lease's time ran out, modes.md §5.6), its start key forgotten (power.md §8.2), a stop or start that runs for it ended without another order (power.md §11.1), its sealed copies and the yeses that name only it deleted (values.md §3.4), the codes for a new server that it made ended, and the add that it came with too (auth.md §3.1) |
 | `POST /v1/devices/{id}/rotate-token` | — | `200 { "token" }`: a pending new token. The old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; a second rotation before that replaces the pending token. Callers: the device itself (the runner rotates its own token, auth.md §11), or an admin token for a machine device (setup's recovery, which then writes the Fly secret `LUNAFOLD_MACHINE_TOKEN`, auth.md §6); never a web session (SEC-3). Router adds status warning `security_event`. |
 | `POST /v1/enrollment-codes` | `{ "kind": "machine", "name" }`. For a new server (auth.md §3.1) `{ "kind": "machine", "for": "new", "via": "ssh", "name", "address" }` from a computer, or `{ "kind": "machine", "for": "new", "via": "line", "name"? }` from the web app | `201 { "code": "lfe_…", "expiresAt" }`. For a new server also `"addId"`, and for a line `"command"`: the whole line to paste (machine.md §6.6), shown this once. `409 already_exists {name}` while the router has a server; `409 invalid_state {state: "other_provider"}` where a provider runs its machine; `409 invalid_state {state: "no_line"}` for a line while §14.1's `connects` has no `line` |
-| `POST /v1/enroll` | `{ "code", "appVersion" (≤ 64 chars), "os": "darwin"\|"linux", "arch": "arm64"\|"amd64", "claim"?, "hostname"? }` (the last two: auth.md §3.1; a router from before ignores them) | `201 { "deploymentId", "device": Device, "token" }`; for a line `202 { "waiting": true, "word", "retryAfterMs", "expiresAt" }` until the owner has answered; a code for a new server while the router has another → `409 already_exists {name}`, and where a provider runs its machine `409 invalid_state {state: "other_provider"}`; a string that is not a valid code → `401 code_invalid`; a `code` that is not a string or another invalid field → `422 invalid_request`. A machine code while an unrevoked machine device exists re-tokens that device, revokes its other tokens, forgets its start key (power.md §8.2) and its last report (`hardware`, `diskFreeBytes`, its warnings) and closes its open connection with `4401` (one machine device per deployment): the computer that enrolls takes its place, and the one that had it stops for good (modes.md §5.5). Only a code of `device.copied` (auth.md §3, D-403) makes another machine device and leaves the first one as it is |
+| `POST /v1/enroll` | `{ "code", "appVersion" (≤ 64 chars), "os": "darwin"\|"linux", "arch": "arm64"\|"amd64", "claim"?, "hostname"? }` (the last two: auth.md §3.1; a router from before ignores them) | `201 { "deploymentId", "device": Device, "token" }`; for a line `202 { "waiting": true, "word", "retryAfterMs", "expiresAt" }` until the owner has answered; a code for a new server while the router has another → `409 already_exists {name}`, and where a provider runs its machine `409 invalid_state {state: "other_provider"}`; a string that is not a valid code → `401 code_invalid`; a `code` that is not a string or another invalid field → `422 invalid_request`. A machine code while an unrevoked machine device exists re-tokens that device, revokes its other tokens, forgets its start key (power.md §8.2) and its last report (`hardware`, `diskFreeBytes`, `gpu`, its warnings) and closes its open connection with `4401` (one machine device per deployment): the computer that enrolls takes its place, and the one that had it stops for good (modes.md §5.5). Only a code of `device.copied` (auth.md §3, D-403) makes another machine device and leaves the first one as it is |
 | `POST /v1/enroll/check` | `{ "code" }`, one for a new server | `204`: a server that came with it now would get in, or its word. Asking changes nothing. Else as at `POST /v1/enroll`: `401 code_invalid`, `409 already_exists {name}`, `422 invalid_request` |
 | `POST /v1/adds/{id}/answer` | `{ "yes": bool }` (web; a yes: step-up) | `204`; `409 invalid_state {state}` while no server asks; `409 already_resolved`; `410 expired` once the code has ended; a yes while the router has a server → `409 already_exists {name}`; `404 not_found` |
 | `POST /v1/adds/{id}/stopped` | — (the computer that adds the server) | `204`: the add is `stopped` until its server asks again; `404 not_found`, also for an add of another computer |
@@ -891,18 +899,18 @@ when it opens.
 | `POST /v1/join-requests/{id}/yes` | `{ "ceremonyId", "response": AuthenticationResponseJSON }` (web) | `200 JoinRequest` (`approved`); errors as `/v1/auth/login/verify`, and those of its options; `409 invalid_state {state: "asks"}`, and not `401`, when the question is over or the computer shows a new number since |
 | `POST /v1/join-requests/{id}/deny` | `{}` (web; no step-up) | `204`; `409 already_resolved` once the device is made; `404 not_found` |
 
-On a computer, `lunafold machines [--json]` (A3, D-613) lists them with the laptop's device token, from
-`GET /v1/status` and `GET /v1/sessions`. One line for each device that is not removed
-(without a server set up, not for a machine that never connected), the main computer first, then the other computers by
-name, then the machines by age: its name, its state in the web app's words (`Online`, `Starting`, `Stopping`, `Off`,
-`Asleep`, `Offline`, `Did not start`), its CPUs, its memory, its graphics card or else `Xcode`, its free disk, how many
-sessions run or ask there, one that moves when its reply ends (`moveAtTurnEnd`) included, and `this computer`. What is
-not known is a gap, and so is no session. Memory has the size it is sold with, as in the web app: 62.7 GB are `64 GB`.
-Of several graphics cards the one with the most memory is named, with the number of its like: `2 × H100`. A terminal
-that is too narrow loses the free disk first, then the CPUs, then `this computer`, and then the ends of long names.
-`--json` prints `{ "machines": [ { "deviceId", "name", "kind", "state":
-"online"|"starting"|"stopping"|"off"|"asleep"|"offline"|"failed", "thisComputer": bool, "sessions": int, "hardware"?:
-Hardware, "diskFreeBytes"?: int } ] }` in the same order.
+On a computer, `lunafold machines [--json]` (A3, D-613) lists them with the laptop's device token, from `GET /v1/status`
+and `GET /v1/sessions`. One line for each device that is not removed (without a server set up, not for a machine that
+never connected), the main computer first, then the other computers by name, then the machines by age: its name, its
+state in the web app's words (`Online`, `Starting`, `Stopping`, `Off`, `Asleep`, `Offline`, `Did not start`), its CPUs,
+its memory, its graphics card or else `Xcode`, with one word where its setup is not `ready` (`setting up`, `restarting`,
+`needs a restart`, `not usable`, `off`), its free disk, how many sessions run or ask there, one that moves when its
+reply ends (`moveAtTurnEnd`) included, and `this computer`. What is not known is a gap, and so is no session. Memory has
+the size it is sold with, as in the web app: 62.7 GB are `64 GB`. Of several graphics cards the one with the most memory
+is named, with the number of its like: `2 × H100`. A terminal that is too narrow loses the free disk first, then the
+CPUs, then `this computer`, and then the ends of long names. `--json` prints `{ "machines": [ { "deviceId", "name",
+"kind", "state": "online"|"starting"|"stopping"|"off"|"asleep"|"offline"|"failed", "thisComputer": bool, "sessions":
+int, "hardware"?: Hardware, "diskFreeBytes"?: int, "gpu"?: GpuReport } ] }` in the same order.
 
 ## 13. Machine
 

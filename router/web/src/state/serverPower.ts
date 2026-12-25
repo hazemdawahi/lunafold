@@ -9,8 +9,8 @@ import { WAKE_ONE } from "./powerState.ts";
 export interface PowerButton {
   words: string;
   /** `start_key` and `drop_key`: the start key's yes, and what takes it back (power.md §8.6). */
-  action: "stop" | "start" | "start_key" | "drop_key";
-  /** Of a stop. */
+  action: "stop" | "start" | "restart" | "start_key" | "drop_key";
+  /** Of a stop or a restart. */
   body?: PowerStopRequest;
 }
 /** What the owner agrees to before a stop: one question for all of it. */
@@ -39,6 +39,8 @@ export interface PowerMachine {
   online?: boolean;
   /** The hub has no room for what the server kept (state/hubRoom.ts `noRoomFor`). */
   noRoom?: boolean;
+  /** What the owner reads before a Stop, whatever it ends: text from outside. */
+  warn?: string;
   /** Absent from an older router. */
   power?: MachinePower;
 }
@@ -159,6 +161,7 @@ function noWay(p: MachinePower, verb: Verb, away: boolean): string {
 /** What the page shows from the tap until the hub has answered. */
 export function afterTap(p: MachinePower, tap: Pick<PowerButton, "action">, now: number): MachinePower {
   const { step, next, waitsFor, result, left, ...same } = p;
+  if (tap.action === "restart") return { ...same, state: "stopping", step: "reply", restarting: true, since: now, can: { start: false, stop: false, restart: false } };
   if (tap.action !== "start" && tap.action !== "stop") return p;
   const start = tap.action === "start";
   // Too late to change what goes on: it comes after that, or a wish of before is taken back.
@@ -170,15 +173,23 @@ export function afterTap(p: MachinePower, tap: Pick<PowerButton, "action">, now:
   return { ...same, state: start ? "starting" : "stopping", since: now, ...(start ? {} : { step: "reply" }), can: { start: false, stop: false, restart: false } };
 }
 
+function programLines(p: Pick<MachinePower, "programs">): string[] {
+  const programs = [...new Set(p.programs?.map((x) => x.name))];
+  return programs.length === 0 ? [] : [programs.length === 1 ? "This program ends:" : "These programs end:", ...programs];
+}
+
+/** The same before a restart, which ends programs and nothing else. */
+export function restartSheet(name: string, p: Pick<MachinePower, "programs">): PowerSheet | undefined {
+  const lines = programLines(p);
+  return lines.length === 0 ? undefined : { title: `Restart ${name}?`, lines, yes: { words: "Restart", action: "restart", body: { endPrograms: true } } };
+}
+
 /** What a stop ends that the owner has to agree to; undefined: nothing. */
 function sheetOf(m: PowerMachine, p: MachinePower): PowerSheet | undefined {
-  const lines: string[] = [];
+  const lines = programLines(p);
   const body: PowerStopRequest = {};
-  const programs = [...new Set(p.programs?.map((x) => x.name))];
-  if (programs.length > 0) {
-    lines.push(programs.length === 1 ? "This program ends:" : "These programs end:", ...programs);
-    body.endPrograms = true;
-  }
+  if (lines.length > 0) body.endPrograms = true;
+  if (m.warn) lines.unshift(m.warn);
   if (p.erases) {
     lines.push(POWER_PROVIDERS.erases[p.erases], "Synced files are saved first. What does not sync is lost.");
     body.eraseOK = true;

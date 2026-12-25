@@ -29,6 +29,8 @@ type Health struct {
 	Version         string `json:"version"`
 	// AgentHome is the home the agents run in: the next start (machine.md §1.3) and the agent's sign-in read it.
 	AgentHome string `json:"agentHome,omitempty"`
+	// Quiet: nothing of an agent is under way, so root may make the container again (machine.md §7.9).
+	Quiet bool `json:"quiet,omitempty"`
 }
 
 // HealthInterval is runnerHealthIntervalMs.
@@ -57,6 +59,7 @@ type healthFile struct {
 	version string
 	clock   contract.Clock
 	probe   func() (connected bool, leases int, agentHome string)
+	quiet   func() bool // as probe; nil: never
 
 	mu    sync.Mutex // state, and the file
 	state string
@@ -79,9 +82,11 @@ func writeStarting(path, version string, now time.Time, connected bool) {
 
 func (h *healthFile) write() {
 	connected, leases, home := h.probe()
+	quiet := h.quiet != nil && h.quiet()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	data, _ := json.Marshal(Health{TS: h.clock.Now().UnixMilli(), State: h.state, RouterConnected: connected, Leases: leases, Version: h.version, AgentHome: home})
+	data, _ := json.Marshal(Health{TS: h.clock.Now().UnixMilli(), State: h.state, RouterConnected: connected, Leases: leases, Version: h.version, AgentHome: home,
+		Quiet: quiet && h.state == StateReady})
 	_ = config.WriteFileAtomic(h.path, data, 0o600)
 }
 
@@ -101,6 +106,21 @@ func CheckHealth(path string, now time.Time) error {
 	}
 	if !h.RouterConnected {
 		return fmt.Errorf("unhealthy: router not connected (state %s)", h.State)
+	}
+	return nil
+}
+
+// CheckQuiet is `lunafold runner quiet`: nil when the runner said within 3 intervals that nothing of an agent is under way.
+// What is not known is not quiet.
+func CheckQuiet(path string, now time.Time) error {
+	h, err := readHealth(path)
+	switch {
+	case err != nil:
+		return errors.New("not known: no health file")
+	case h.age(now) > healthMaxAge:
+		return errors.New("not known: the health file is old")
+	case !h.Quiet:
+		return errors.New("an agent works here")
 	}
 	return nil
 }

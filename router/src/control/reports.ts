@@ -7,6 +7,8 @@ import {
   type AuthKind,
   type Bytes,
   type Device,
+  type GpuReport,
+  type GpuState,
   type Hardware,
   type HardwareGpu,
   type JsonObject,
@@ -35,6 +37,8 @@ export interface Report {
   /** Of a computer that joined: what is back on it, and when it first had everything (state.md §13.8). */
   restore?: RestoreReport;
   restoredAt?: number;
+  /** Of a server with a graphics card: how far its setup is (machine.md §7.11). */
+  gpu?: GpuReport;
 }
 
 /** For each field its check: the value to keep, or undefined for a wrong one. A new field is one line in its table. */
@@ -78,6 +82,38 @@ const HARDWARE: Checks<Hardware> = {
 function hardware(v: unknown): Hardware | undefined {
   const kept = isRecord(v) ? take(v, HARDWARE) : {};
   return Object.keys(kept).length > 0 ? kept : undefined;
+}
+
+/** A text that the schema's pattern takes as a whole. Each pattern has printable ASCII only, so none can start a line. */
+const like = (pattern: RegExp, max: number) => (v: unknown) => (typeof v === "string" && v.length <= max && pattern.test(v) ? v : undefined);
+const GPU_STATES: readonly GpuState[] = ["setting_up", "restarting", "ready", "restart", "unavailable", "off"];
+/** GpuReport in contracts/schema/stream.json. */
+const GPU_REPORT: Checks<GpuReport> = {
+  state: (v) => (typeof v === "string" ? (GPU_STATES.find((state) => state === v) ?? "unavailable") : undefined),
+  reason: like(/^[a-z][a-z_]{0,39}$/, 40),
+  maker: (v) => (v === "nvidia" || v === "amd" ? v : undefined),
+  card: like(/^[A-Za-z0-9 ._()/+:-]+$/, DEFAULTS.gpuTextMaxChars),
+  count: whole(1, 1024),
+  memoryMb: whole(1, 2 ** 30),
+  driver: like(/^[0-9][0-9A-Za-z.-]{0,31}$/, 32),
+  cuda: whole(1, 1000),
+  line: like(/^[ -~]+$/, DEFAULTS.gpuLineMaxChars),
+  restart: (v) => (v === "now" || v === "owner" ? v : undefined),
+  at: whole(0, Number.MAX_SAFE_INTEGER),
+};
+
+/**
+ * How far the setup of a server's graphics card is. A wrong field that can be absent is left out; with another one wrong
+ * or missing there is no report. `TakeGPU` in app/internal/contract has the same rule.
+ */
+export function takeGpu(v: unknown): GpuReport | undefined {
+  if (!isRecord(v)) return undefined;
+  const { restart, ...rest } = take(v, GPU_REPORT);
+  const { state, maker, card, count: cards, line, at } = rest;
+  if (state === undefined || maker === undefined || card === undefined || cards === undefined || line === undefined || at === undefined) return undefined;
+  const report: GpuReport = { ...rest, state, maker, card, count: cards, line, at };
+  if (state !== "restart") return report;
+  return restart === undefined ? undefined : { ...report, restart };
 }
 
 /** A warning's code, also one that a newer version has. No name that every object has (`constructor`) looks like one. */
@@ -151,12 +187,13 @@ const RESTORE: Checks<RestoreReport> = {
 };
 const restore = (v: unknown) => exact(v, RESTORE, ["state"]);
 
-const REPORT: Checks<Omit<Report, "waiting" | "restoredAt">> = { hardware, diskFreeBytes: whole(0, DEFAULTS.hardwareBytesMax), warnings, power: takePower, powers: takePowers, restore };
+const REPORT: Checks<Omit<Report, "waiting" | "restoredAt">> = { hardware, diskFreeBytes: whole(0, DEFAULTS.hardwareBytesMax), warnings, power: takePower, powers: takePowers, gpu: takeGpu, restore };
 
 /**
  * What is right in a `device.status`. A wrong field is left out and costs no other one. The hardware and the power of the
- * `last` report stay while this one names none: a device that has just started has not read them yet. A computer says once
- * that everything is back, and it stays for `restoredShownMs`.
+ * `last` report stay while this one names none: a device that has just started has not read them yet. A graphics card's
+ * setup does not: a report without it says that nobody knows it now. A computer says once that everything is back, and it
+ * stays for `restoredShownMs`.
  */
 export function takeReport(status: Record<string, unknown>, last?: Report | null, at = 0): Report {
   const report: Report = take(status, REPORT);
@@ -172,9 +209,9 @@ export function takeReport(status: Record<string, unknown>, last?: Report | null
 }
 
 /** What pages and other devices see of a report on its device: only what is named here. */
-export function showReport(report: Report | null | undefined): Pick<Device, "hardware" | "diskFreeBytes"> {
-  const { hardware, diskFreeBytes } = report ?? {};
-  return { ...(hardware !== undefined && { hardware }), ...(diskFreeBytes !== undefined && { diskFreeBytes }) };
+export function showReport(report: Report | null | undefined): Pick<Device, "hardware" | "diskFreeBytes" | "gpu"> {
+  const { hardware, diskFreeBytes, gpu } = report ?? {};
+  return { ...(hardware !== undefined && { hardware }), ...(diskFreeBytes !== undefined && { diskFreeBytes }), ...(gpu !== undefined && { gpu }) };
 }
 
 /**

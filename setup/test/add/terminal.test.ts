@@ -36,6 +36,11 @@ if [ "$last" = true ]; then
   echo "$typed" > "$HOME/typed-password"
   exit 0
 fi
+if [ "$last" = 'sh -s -- look' ]; then
+  cat > /dev/null
+  printf 'gpu_state=none\\ngpu_needs=\\ngpu_line=No GPU.\\n'
+  exit
+fi
 case $(tail -n 1) in
   *--check*) cat "$HOME/look-$(cat "$HOME/now")" ;;
   *)

@@ -256,13 +256,17 @@ describe("what this version installs", () => {
     put("package/assets/deploy/install.sh", "packed\n");
     await expect(io().release()).rejects.toThrow(/names no server image.*--dev <repo> and --image/);
     put("package/release-digests.json", JSON.stringify({ image: { reference: IMAGE } }));
-    expect(await io().release()).toEqual({ script: "packed\n", image: IMAGE });
+    // A copy without gpu.sh adds servers without their GPU.
+    expect(await io().release()).toEqual({ script: "packed\n", gpu: "", image: IMAGE });
+    put("package/assets/deploy/gpu.sh", "packed gpu\n");
+    expect(await io().release()).toEqual({ script: "packed\n", gpu: "packed gpu\n", image: IMAGE });
   });
 
   it("comes from a checkout with --dev", async () => {
     await expect(io({ dev: join(home, "repo"), image: IMAGE }).release()).rejects.toThrow("no install.sh");
     put("repo/deploy/install.sh", "checkout\n");
-    expect(await io({ dev: join(home, "repo"), image: IMAGE }).release()).toEqual({ script: "checkout\n", image: IMAGE });
+    put("repo/deploy/gpu.sh", "gpu of the checkout\n");
+    expect(await io({ dev: join(home, "repo"), image: IMAGE }).release()).toEqual({ script: "checkout\n", gpu: "gpu of the checkout\n", image: IMAGE });
     await expect(io({ dev: join(home, "repo") }).release()).rejects.toThrow("names no server image");
   });
 });

@@ -180,6 +180,9 @@ export const WAITS = {
   lost: "Reaching {name} again. The connection was lost",
   online: "Waiting for {name} in your hub. This takes about 1 min",
   sign_in: "Waiting for your hub to see the sign-in, a few seconds",
+  gpu: "Setting up the GPU on {name}. This takes about 5 min",
+  gpu_quiet: "The GPU on {name} works. Sessions get it once nothing runs there",
+  gpu_restart: "Restarting {name} for its GPU. This takes about 2 min",
 };
 
 /** Ctrl-C: what is so on the server at that moment. */
@@ -193,6 +196,10 @@ export const LEFT = {
 export const SAYS = {
   agree: "Press Enter to go on, or type ? to see every change.",
   agree_again: "Press Enter to go on, or type no to stop.",
+  agree_driver: "Press Enter to go on, no to leave the GPU alone, or ? to see every change.",
+  no_driver: "{name} is added without its GPU. To set that up later:",
+  no_gpu: "{name} has no NVIDIA or AMD GPU.",
+  gpu_goes_on: "The GPU on {name} is not ready yet. Its setup goes on there, and your phone shows how far it is.",
   docker_runs: "Docker runs on {name}.",
   connected: "{name} is connected to your hub.",
   no_key: "This computer could not read the key of {name}, which it seals your .env values for. To try again:",

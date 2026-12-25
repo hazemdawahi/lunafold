@@ -194,6 +194,8 @@ type Config struct {
 	Powers func() []contract.PowerAdopted
 	// Restore is engine.Deps.Restore.
 	Restore func() *contract.RestoreReport
+	// GPU is engine.Deps.GPU.
+	GPU func() *contract.GPUReport
 	// Warnings (device.status) and AgentWarnings (agent auth status) of this device; nil: none.
 	Warnings      func() []contract.Warning
 	AgentWarnings func() []contract.WarningCode
@@ -328,7 +330,7 @@ func New(cfg Config) (*Node, error) {
 		RemoteModes: cfg.RemoteModes, Covers: n.covers, YesUnknown: n.yesUnknown,
 		Settings: n.Settings, SetOnline: n.WS.SetOnline, Storage: n.Storage, HolderOf: n.holderOf,
 		Sessions: n.API.ListSessions, Session: n.API.Session, OwnerIdle: cfg.OwnerIdle, Warnings: cfg.Warnings, AgentWarnings: cfg.AgentWarnings, Timing: cfg.Timing,
-		Hints: cfg.Hints, Power: cfg.Power, Powers: cfg.Powers, Restore: cfg.Restore, Hardware: n.hardware.Load, DiskFree: func() *int64 { return hardware.FreeDisk(n.diskFolder()) }})
+		Hints: cfg.Hints, Power: cfg.Power, Powers: cfg.Powers, Restore: cfg.Restore, GPU: cfg.GPU, Hardware: n.hardware.Load, DiskFree: func() *int64 { return hardware.FreeDisk(n.diskFolder()) }})
 	n.WS.Handle(contract.TypeSettingsChanged, n.onSettingsChanged)
 	if changed := cfg.OnValuesChanged; changed != nil {
 		n.WS.Handle(contract.TypeValuesChanged, func(context.Context, contract.Message) (any, error) {

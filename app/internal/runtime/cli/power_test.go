@@ -20,6 +20,7 @@ const name32 = "build-box-in-the-cellar-number-2"
 // fakePowerHub plays a list of states, one for each look; the last one stays.
 type fakePowerHub struct {
 	name   string
+	gpu    *contract.GPUReport
 	looks  []*contract.MachinePower
 	others []powerMachine
 	away   bool
@@ -49,7 +50,7 @@ func (h *fakePowerHub) Machines(ctx context.Context) ([]powerMachine, error) {
 	if len(h.looks) == 0 {
 		return h.others, nil
 	}
-	return append([]powerMachine{{ID: "dev_1", Name: h.name, Power: h.looks[min(n, len(h.looks)-1)], Away: h.away}}, h.others...), nil
+	return append([]powerMachine{{ID: "dev_1", Name: h.name, Power: h.looks[min(n, len(h.looks)-1)], Away: h.away, GPU: h.gpu}}, h.others...), nil
 }
 
 func (h *fakePowerHub) Stop(_ context.Context, id string, r contract.PowerStopRequest) error {
@@ -595,6 +596,35 @@ func TestPowerWordsArePlain(t *testing.T) {
 		_, out, _, _ := powerCase{hub: &fakePowerHub{looks: []*contract.MachinePower{serverPower(on, at(p)), serverPower(off, at(p))}}}.run(t.Context(), runStop)
 		if !strings.HasSuffix(out, fmt.Sprintf("%s bills this server until you delete it, on or off.\n", placeOf(p))) {
 			t.Errorf("%s: %q", p, out)
+		}
+	}
+}
+
+// A server whose next start boots a Linux that is not whole: the line of the card comes before every other question, and
+// --yes does not answer it.
+func TestStopAsksBeforeAStartWouldFail(t *testing.T) {
+	const line = "Do not restart build-box yet: Linux 6.17.0-9, which starts next, lacks its modules. Until that is repaired, the GPU waits."
+	broken := &contract.GPUReport{State: contract.GPUUnavailable, Reason: "next_kernel_incomplete", Maker: "nvidia", Card: "NVIDIA L4", Count: 1, Line: line, At: 1}
+	const question = "Stop build-box all the same? [y/N] "
+	h := &fakePowerHub{gpu: broken, looks: []*contract.MachinePower{serverPower(on), serverPower(off)}}
+	code, _, errs, asked := powerCase{hub: h, args: []string{"--yes"}, answers: []string{"y"}}.run(t.Context(), runStop)
+	if code != exitOK || len(h.stops) != 1 || errs != line+"\n" || !reflect.DeepEqual(asked, []string{question}) {
+		t.Errorf("a yes: exit %d, stops %+v, asked %q\n%s", code, h.stops, asked, errs)
+	}
+	h = &fakePowerHub{gpu: broken, looks: []*contract.MachinePower{serverPower(on, programs("train.py"))}}
+	if code, _, _, asked = (powerCase{hub: h, answers: []string{"n", "y"}}).run(t.Context(), runStop); code != exitError || len(h.stops) != 0 || !reflect.DeepEqual(asked, []string{question}) {
+		t.Errorf("a no: exit %d, stops %+v, asked %q", code, h.stops, asked)
+	}
+	h = &fakePowerHub{gpu: broken, looks: []*contract.MachinePower{serverPower(on)}}
+	if code, _, errs, _ = (powerCase{hub: h, args: []string{"--yes"}}).run(t.Context(), runStop); code != exitError || len(h.stops) != 0 || errs != line+"\nNothing was stopped. Run lunafold stop build-box in a terminal to stop it all the same.\n" {
+		t.Errorf("without a terminal: exit %d, stops %+v\n%s", code, h.stops, errs)
+	}
+	for name, h := range map[string]*fakePowerHub{
+		"another trouble with the card": {gpu: &contract.GPUReport{State: contract.GPUUnavailable, Reason: "driver_broken", Line: "x"}, looks: []*contract.MachinePower{serverPower(on), serverPower(off)}},
+		"a stop that goes on already":   {gpu: broken, looks: []*contract.MachinePower{serverPower(stopping), serverPower(off)}},
+	} {
+		if code, _, _, asked := (powerCase{hub: h, answers: []string{}}).run(t.Context(), runStop); code != exitOK || len(asked) != 0 {
+			t.Errorf("%s: exit %d, asked %q", name, code, asked)
 		}
 	}
 }

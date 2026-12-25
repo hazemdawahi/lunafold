@@ -343,3 +343,47 @@ func TestMachinesCommandLine(t *testing.T) {
 		t.Errorf("no answer: %v, %q", err, out)
 	}
 }
+
+func TestMachinesNameACardThatIsNotReady(t *testing.T) {
+	report := func(state contract.GPUState, change ...func(*contract.GPUReport)) *contract.GPUReport {
+		g := &contract.GPUReport{State: state, Maker: "nvidia", Card: "NVIDIA GeForce RTX 4090", Count: 1, Line: "a line", At: 1}
+		if state == contract.GPURestart {
+			g.Restart = contract.GPURestartOwner
+		}
+		for _, f := range change {
+			f(g)
+		}
+		return g
+	}
+	two := func(g *contract.GPUReport) { g.Card, g.Count = "NVIDIA H100", 2 }
+	reached := &contract.Hardware{GPUs: []contract.HardwareGPU{{Model: "NVIDIA H100 80GB HBM3"}}}
+	for _, c := range []struct {
+		name     string
+		gpu      *contract.GPUReport
+		hardware *contract.Hardware
+		want     string
+	}{
+		{"ready", report(contract.GPUReady), nil, "RTX 4090"},
+		{"ready, as programs see it", report(contract.GPUReady), reached, "H100 80GB HBM3"},
+		{"two", report(contract.GPUReady, two), nil, "2 × H100"},
+		{"setting up", report(contract.GPUSettingUp, two), nil, "2 × H100, setting up"},
+		{"restarting", report(contract.GPURestarting), nil, "RTX 4090, restarting"},
+		{"restart", report(contract.GPURestart), nil, "RTX 4090, needs a restart"},
+		{"lost, and programs saw it at the start", report(contract.GPURestart), reached, "RTX 4090, needs a restart"},
+		{"not usable", report(contract.GPUUnavailable), nil, "RTX 4090, not usable"},
+		{"a state of a newer server", report("resting"), nil, "RTX 4090, not usable"},
+		{"off", report(contract.GPUOff), nil, "RTX 4090, off"},
+		{"text that no server writes", report(contract.GPUOff, func(g *contract.GPUReport) { g.Card = "RTX\x1b[2J" }), nil, ""},
+		{"no card", nil, nil, ""},
+	} {
+		box := testDevice("dev_box", "gpu-box", contract.DeviceMachine, 2)
+		box.GPU, box.Hardware = c.gpu, c.hardware
+		rows := machineRows(statusOf(t, []contract.Device{box}, contract.MachineStatus{Provider: "own"}), nil, testSelf)
+		if got := machineCells(rows[0])[colGPU]; got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+		if (rows[0].GPU != nil) != (c.gpu != nil && c.want != "") {
+			t.Errorf("%s: --json has %+v", c.name, rows[0].GPU)
+		}
+	}
+}

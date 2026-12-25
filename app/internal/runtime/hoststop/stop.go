@@ -222,6 +222,10 @@ func (s *Stopper) ask(ctx context.Context, r *run, verb string) {
 	tell := func(word contract.OffWord, reasons ...string) {
 		s.say(ctx, r, contract.OffState{State: word, Reasons: reasons})
 	}
+	when := "any"
+	if r.order.Idle {
+		when = "idle"
+	}
 	for {
 		if ctx.Err() != nil {
 			return
@@ -244,7 +248,7 @@ func (s *Stopper) ask(ctx context.Context, r *run, verb string) {
 			pause(ctx, 100*time.Millisecond)
 			continue
 		}
-		a, err := hosthelper.Ask(ctx, s.o.ControlDir, verb, "any")
+		a, err := hosthelper.Ask(ctx, s.o.ControlDir, verb, when)
 		switch {
 		case errors.Is(err, hosthelper.ErrNoHelper):
 			s.o.Log.Warn("the helper on the host did not answer", "error", err.Error())

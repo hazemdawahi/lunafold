@@ -21,6 +21,8 @@ Options:
   --name <name>    what the server is called (default: the name in its address)
   --yes            agree to what changes on the server, without a question
   --key            give the agent an API key, and open no sign-in
+  --gpu            set up the server's GPU, also after a no
+  --no-gpu         leave the server's GPU alone
   --verbose        show what the other programs say
   --dev <repo>     take install.sh from a checkout of Lunafold
   --image <ref>    the server image with its digest, together with --dev

@@ -1,0 +1,20 @@
+{
+  "hub": "https://lunafold-k3x9q2.sam.workers.dev",
+  "connects": [],
+  "server": {
+    "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+    "name": "build-box",
+    "state": "offline",
+    "signedIn": [
+      "claude"
+    ],
+    "gpu": {
+      "state": "setting_up",
+      "maker": "nvidia",
+      "card": "NVIDIA L4",
+      "count": 1,
+      "line": "Found on gpu-box: NVIDIA L4. Lunafold installs NVIDIA's driver from Ubuntu and NVIDIA's Container Toolkit, with a newer Ubuntu kernel and one restart if the driver needs them. Using NVIDIA's driver means you accept NVIDIA's license for it.",
+      "at": 1797431400000
+    }
+  }
+}

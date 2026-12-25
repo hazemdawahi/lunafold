@@ -11,6 +11,8 @@ export interface PowerFacts {
   start: PowerWay[];
   /** A way to stop it and one to start it again exist; a laptop that sleeps counts. */
   switchable: boolean;
+  /** The kernel that starts next is not whole. */
+  badKernel: boolean;
   asleep: boolean;
   key: StartKeyState;
   keyOffer: boolean;
@@ -35,7 +37,7 @@ function can(r: PowerRecord | undefined, f: PowerFacts): MachinePower["can"] {
       // Without its `hello` it may run and cost money.
       return { start, stop: stop && r.idle === true && r.mayRun === true, restart: false };
     default:
-      return { start: start && !f.connected, stop: stop && (f.connected || r?.idle === true), restart: f.connected && f.report.restart === true };
+      return { start: start && !f.connected, stop: stop && (f.connected || r?.idle === true), restart: f.connected && f.report.restart === true && !f.badKernel };
   }
 }
 

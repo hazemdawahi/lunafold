@@ -78,7 +78,7 @@ type gpuServer struct {
 	NoDriver     bool   // or none of NVIDIA's
 	BadSource    bool   // a source of the owner's does not work
 	Offline      bool   // no download works
-	Install      string // what happens to the driver's install: download, dpkg, cut, cut unpacked or wait; "" is well
+	Install      string // what happens to the driver's install: download, dpkg, cut, cut unpacked, wait (at work) or lock (it waits for dpkg's); "" is well
 	Toolkit      string // and to the toolkit's: offline, download, dpkg, cut, cut unpacked or cut late
 	ToolkitKnown bool   // apt has read NVIDIA's repository
 	NoInitrd     bool   // a new kernel comes without its initrd
@@ -88,10 +88,11 @@ type gpuServer struct {
 	Library string // the version of the driver's libraries and tools
 	OnDisk  string // the version of the module nvidia in /lib/modules, where it is not the libraries' one
 	Module  string // the version of the module nvidia that runs
-	SMI     string // what nvidia-smi says instead of an answer; "hangs"
+	SMI     string // what nvidia-smi says instead of an answer; "hangs", or "dead": nothing ends it, and its output stays open
 	Apps    []string
 
 	Docker docker
+	Luna   *luna // Lunafold's container and its unit, for the tests of the piece 20-gpu.sh (gpu_piece_test.go)
 
 	Broken   map[string]string // programs that fail, and their words
 	Did      []string          // what was changed, in order
@@ -148,6 +149,7 @@ type docker struct {
 	Late     int  // so many times it answers before it lists a new CDI device
 	Stale    bool // lists the CDI device, and cannot start a container with it
 	Runtimes []string
+	Default  string   // the runtime of a container that names none; "" is runc
 	Running  []string // names of the running containers
 	Flags    []string // the options that dockerd was started with
 	Deaf     bool     // a reload does not make a runtime known
@@ -221,7 +223,7 @@ func standIn(dir, name string, args []string) int {
 	fmt.Fprintln(f, line)
 	must(f.Close())
 
-	if os.Getenv("LC_ALL") != "C" {
+	if os.Getenv("LC_ALL") != "C" && s.Luna == nil { // install.sh leaves the language to its user
 		s.problem("%s runs with LC_ALL=%q, so its words can be in another language", name, os.Getenv("LC_ALL"))
 	}
 	if in, err := os.Stdin.Stat(); err == nil {
@@ -230,6 +232,9 @@ func standIn(dir, name string, args []string) int {
 		}
 	}
 	run := gpuPrograms[name]
+	if run == nil && s.Luna != nil {
+		run = piecePrograms[name]
+	}
 	if run == nil {
 		s.problem("%s ran", line)
 		return 1
@@ -253,6 +258,11 @@ func standIn(dir, name string, args []string) int {
 func (s *gpuServer) cut() {
 	s.CutAt = 0
 	s.save()
+	for _, group := range strings.Fields(os.Getenv("GPU_TEST_GROUPS")) {
+		pid, err := strconv.Atoi(group)
+		must(err)
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+	}
 	must(syscall.Kill(0, syscall.SIGKILL))
 }
 
@@ -318,10 +328,11 @@ func (s *gpuServer) unknown(name string, args []string) int {
 	return 2
 }
 
-// hang is a program that never ends; the stand-in for timeout stops it at once.
+// hang is a program that never ends; the stand-ins for timeout around it stop it at once, those with a longer limit than
+// its own excepted.
 func (s *gpuServer) hang() int {
 	s.save()
-	must(os.WriteFile(s.file("hangs"), nil, 0o644))
+	must(os.WriteFile(s.file("hangs"), []byte(os.Getenv("GPU_TEST_LIMIT")), 0o644))
 	time.Sleep(time.Minute)
 	s.load()
 	s.problem("a program that hangs was not stopped")
@@ -585,6 +596,12 @@ func (s *gpuServer) nvidiaSMI(args []string) int {
 	switch {
 	case s.SMI == "hangs":
 		return s.hang()
+	case s.SMI == "dead":
+		stuck := exec.Command("sleep", "50")
+		stuck.Stdout, stuck.Stderr, stuck.SysProcAttr = os.Stdout, os.Stderr, &syscall.SysProcAttr{Setsid: true}
+		stuck.Path = "/bin/sleep"
+		must(stuck.Start())
+		return s.hang()
 	case s.SMI != "":
 		fmt.Println(s.SMI)
 		return 9
@@ -708,6 +725,9 @@ func (s *gpuServer) ss(args []string) int {
 
 // timeout stops a program that hangs at once. Its limit goes to the program, which knows what it should be.
 func (s *gpuServer) timeout(args []string) int {
+	if s.Luna != nil && args[0] != "-k" {
+		args = append([]string{"-k", "0"}, args...)
+	}
 	if len(args) < 4 || args[0] != "-k" {
 		return s.unknown("timeout", args)
 	}
@@ -716,27 +736,37 @@ func (s *gpuServer) timeout(args []string) int {
 	hangs := s.file("hangs")
 	_ = os.Remove(hangs)
 	cmd := exec.Command(args[3], args[4:]...)
-	cmd.Env = append(os.Environ(), "GPU_TEST_LIMIT="+args[2])
+	// As the real one: the command and what it starts are a group of their own, which it ends.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Env = append(os.Environ(), "GPU_TEST_LIMIT="+args[2], "GPU_TEST_GROUPS="+os.Getenv("GPU_TEST_GROUPS")+" "+strconv.Itoa(syscall.Getpgrp()))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	mine, err := strconv.Atoi(args[2])
+	must(err)
 	if err := cmd.Start(); err != nil {
 		return s.say(127, "timeout: failed to run command '"+args[3]+"': No such file or directory")
 	}
-	done := make(chan struct{})
+	done, killed := make(chan struct{}), make(chan bool, 1)
 	go func() {
+		defer close(killed)
 		for {
 			select {
 			case <-done:
 				return
 			case <-time.After(5 * time.Millisecond):
-				if _, err := os.Stat(hangs); err == nil {
-					_ = cmd.Process.Kill()
+				if b, err := os.ReadFile(hangs); err == nil {
+					if limit, err := strconv.Atoi(string(b)); err == nil && mine <= limit {
+						_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+						killed <- true
+						return
+					}
 				}
 			}
 		}
 	}()
-	err := cmd.Wait()
+	err = cmd.Wait()
 	close(done)
-	if os.Remove(hangs) == nil {
+	if <-killed {
+		time.Sleep(100 * time.Millisecond) // until each one around it has seen it
 		return 124
 	}
 	if err != nil {
@@ -772,7 +802,14 @@ func (s *gpuServer) sleep(args []string) int {
 	if err != nil {
 		return s.unknown("sleep", args)
 	}
-	s.Clock += n
+	if s.Clock += n; s.Clock > 7*24*3600 { // nobody sleeps, so a program that waits for ever would run for ever
+		s.problem("it still waits after a week")
+		s.cut()
+	}
+	if l := s.Luna; l != nil && l.At > 0 && s.Clock >= l.At {
+		l.At = 0
+		s.meanwhile()
+	}
 	return 0
 }
 
@@ -1084,7 +1121,7 @@ func (s *gpuServer) noDownload() int {
 }
 
 // install does what a plan says, once apt's hook has said yes.
-func (s *gpuServer) install(plan, hook string) int {
+func (s *gpuServer) install(plan, hooks string) int {
 	toolkit := strings.Contains(plan, "nvidia-container-toolkit")
 	fate := s.Install
 	if toolkit {
@@ -1101,15 +1138,21 @@ func (s *gpuServer) install(plan, hook string) int {
 	switch fate {
 	case "download":
 		return s.noDownload()
-	case "wait":
+	case "lock":
 		s.Install = ""
 		s.wait()
 	}
 	if s.Other == "dpkg" && !toolkit {
 		s.otherDriver()
 	}
-	if hook != "" && exec.Command("sh", "-c", hook).Run() != nil {
-		return s.say(100, "E: Problem executing scripts DPkg::Pre-Invoke '"+hook+"'\nE: Sub-process returned an error code")
+	for _, hook := range strings.Split(hooks, ";") {
+		if exec.Command("sh", "-c", hook).Run() != nil {
+			return s.say(100, "E: Problem executing scripts DPkg::Pre-Invoke '"+hook+"'\nE: Sub-process returned an error code")
+		}
+	}
+	if fate == "wait" {
+		s.Install = ""
+		s.wait()
 	}
 	for _, name := range removed {
 		fmt.Printf("Removing %s (%s) ...\n", name, s.Packages[name].Version)
@@ -1449,6 +1492,11 @@ func (s *gpuServer) print(format string, data any) int {
 
 func (s *gpuServer) docker(args []string) int {
 	d := &s.Docker
+	if s.Luna != nil && !slices.Contains([]string{"podman", "down", "hangs"}, d.Kind) {
+		if code, known := s.lunaDocker(args); known {
+			return code
+		}
+	}
 	if d.Kind == "podman" {
 		if slices.Equal(args, []string{"--version"}) {
 			fmt.Println("podman version 5.2.2")
@@ -1542,11 +1590,16 @@ func (s *gpuServer) dockerRun(args []string) int {
 	d := &s.Docker
 	s.limited("the small run", "gpuCheckTimeoutS")
 	all := strings.Join(args, " ")
-	const front, middle = "--rm -i --pull never --network none --name lunafold-gpu-check ", " --entrypoint /usr/bin/python3 " + gpuImage + " -I - "
+	image, script := gpuImage, s.file("gpu-check.py")
+	if s.Luna != nil {
+		image, script = s.Luna.Box.Config.Image, s.root(lunaHome+"/pieces/gpu-check.py")
+	}
+	const front = "--rm -i --pull never --network none --name lunafold-gpu-check "
+	middle := " --entrypoint /usr/bin/python3 " + image + " -I - "
 	options, end, ok := strings.Cut(strings.TrimPrefix(all, front), middle)
 	mode := map[string]string{
 		"--device nvidia.com/gpu=all": "nvidia-cdi",
-		"--runtime nvidia -e NVIDIA_VISIBLE_DEVICES=all -e NVIDIA_DRIVER_CAPABILITIES=compute,utility": "nvidia-runtime",
+		"--runtime nvidia -e NVIDIA_VISIBLE_DEVICES=all -e NVIDIA_DRIVER_CAPABILITIES=compute,utility,video,graphics": "nvidia-runtime",
 		"--device /dev/kfd --device /dev/dri": "amd-devices",
 	}[options]
 	maker, light, _ := strings.Cut(end, " ")
@@ -1559,7 +1612,7 @@ func (s *gpuServer) dockerRun(args []string) int {
 		return 125
 	}
 	in, err := os.Stdin.Stat()
-	check, err2 := os.Stat(s.file("gpu-check.py"))
+	check, err2 := os.Stat(script)
 	if err != nil || err2 != nil || !os.SameFile(in, check) {
 		s.problem("the small run does not get gpu-check.py on its stdin")
 	}
@@ -1584,7 +1637,12 @@ func (s *gpuServer) dockerRun(args []string) int {
 	case d.Run == "crashes": // in the driver's library, without a word
 		return 139
 	}
-	if words, failed := strings.CutPrefix(d.Run, "failed:"); failed {
+	return s.check(maker, light)
+}
+
+// check is what gpu-check.py says in a container that has the card.
+func (s *gpuServer) check(maker, light string) int {
+	if words, failed := strings.CutPrefix(s.Docker.Run, "failed:"); failed {
 		fmt.Printf("check=failed\ncard=\ncount=\nmemory_mb=\ncuda=\ndetail=%s\n", words)
 		return 1
 	}
@@ -1596,7 +1654,7 @@ func (s *gpuServer) dockerRun(args []string) int {
 			}
 		}
 	}
-	if light != "" || d.Run == "busy" {
+	if light != "" || s.Docker.Run == "busy" {
 		verdict = "busy"
 	}
 	if maker == "amd" {
@@ -1685,9 +1743,9 @@ func (s *gpuServer) systemctl(args []string) int {
 		return s.say(1, "Job for "+unit+" failed because the control process exited with error code.\nSee \"systemctl status "+unit+"\" and \"journalctl -xeu "+unit+"\" for details.")
 	}
 	switch strings.Join(args, " ") {
-	case "restart nvidia-cdi-refresh.service":
+	case "restart nvidia-cdi-refresh.service", "start nvidia-cdi-refresh.service":
 		if _, err := os.Stat(s.root("usr/lib/systemd/system/nvidia-cdi-refresh.service")); err != nil {
-			return s.say(5, "Failed to restart nvidia-cdi-refresh.service: Unit nvidia-cdi-refresh.service not found.")
+			return s.say(5, "Failed to "+args[0]+" nvidia-cdi-refresh.service: Unit nvidia-cdi-refresh.service not found.")
 		}
 		if !slices.Contains(s.Loaded, "nvidia") {
 			return failed("nvidia-cdi-refresh.service")
@@ -1711,6 +1769,9 @@ func (s *gpuServer) systemctl(args []string) int {
 			d.Runtimes = append(d.Runtimes, "nvidia")
 		}
 		return 0
+	}
+	if s.Luna != nil {
+		return s.lunaUnit(args)
 	}
 	return s.unknown("systemctl", args)
 }
@@ -1854,6 +1915,9 @@ func (s *gpuServer) restart() {
 		s.Kernel = s.nextKernel()
 	}
 	s.Loaded, s.Module = slices.Clone(ubuntuModules), ""
+	if slices.ContainsFunc(s.Cards, func(c card) bool { return c.Driver == "amdgpu" }) {
+		s.Loaded = append(s.Loaded, "amdgpu")
+	}
 	s.hold("")
 	if s.Reset {
 		s.Reset, s.SMI = false, ""
@@ -1870,6 +1934,10 @@ func (s *gpuServer) restart() {
 		}
 	}
 	s.boot(fmt.Sprintf("77f0c1a2-93f4-4c55-8c7e-3f1c55d2be%02d", s.Boots))
+	if s.Luna != nil {
+		s.Luna.Later = 0
+		s.dockerStarts()
+	}
 	s.save()
 }
 

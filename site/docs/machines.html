@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=985ead35a8" defer></script>
+  <script src="/docs/docs.js?v=0d62d5b91e" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -127,9 +127,10 @@ your terminal. Open its link, sign in, and paste the code. Prefer an API key? Ad
 startup script, or when your phone says that the sign-in ends, run <code class="docs-wrap">lunafold agent login claude <span>--on</span> user@server</code>.</li>
 <li><strong>Docker:</strong> on Ubuntu and Debian, Lunafold installs it after one yes. Elsewhere it shows you how, and goes on once
 Docker runs. Connect as root, or as a user who can use <code>sudo</code>.</li>
-<li><strong>A GPU?</strong> A card that already works there is used as it is, AMD too. On Ubuntu 22.04, 24.04 and 26.04, Lunafold sets
-up an NVIDIA card from the RTX 20 series on, driver included. Elsewhere, install NVIDIA&#39;s driver and Container Toolkit
-first. RunPod pods don&#39;t work.</li>
+<li><strong>A GPU?</strong> Use the server right away: its card gets ready meanwhile, in about five minutes, driver included. Its page
+then says &quot;RTX 4090, ready&quot;, or why not. A server in use never restarts by itself: tap <strong>Restart now</strong> when it suits
+you. This works on Ubuntu 22.04, 24.04 and 26.04, with NVIDIA cards from the RTX 20 series on. A card that already
+works is used as it is, AMD too. Elsewhere, install NVIDIA&#39;s driver and Container Toolkit first. RunPod pods don&#39;t work.</li>
 <li><strong>Size:</strong> 2 CPUs and 4 GB of memory for most projects, 8 CPUs and 16 GB for big builds.</li>
 </ul>
 <h2 id="stop-and-start-a-server">Stop and start a server <a class="docs-anchor" href="#stop-and-start-a-server" aria-label="Link to this heading">#</a></h2>
@@ -144,8 +145,7 @@ At AWS, Google Cloud and Azure, Stop needs that computer too.</li>
 bill until you delete it.</li>
 </ul>
 <h2 id="open-an-app-that-runs-on-a-server">Open an app that runs on a server <a class="docs-anchor" href="#open-an-app-that-runs-on-a-server" aria-label="Link to this heading">#</a></h2>
-<p>Run <code>lunafold ports open 3000</code>, and the app opens at <code>localhost:3000</code>, for you only. The server itself opens no port to
-the internet.</p>
+<p>Run <code>lunafold ports open 3000</code>, and the app opens at <code>localhost:3000</code>, for you only. The internet can&#39;t reach it.</p>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul class="docs-cards">
 <li><a href="/docs/sessions"><b>Sessions</b><svg class="docs-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span>Pick the machine for each session.</span></a></li>

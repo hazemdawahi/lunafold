@@ -30,6 +30,8 @@ type powerMachine struct {
 	Away bool
 	// NoRoom: the router has no room for the files that the server kept when it went off.
 	NoRoom bool
+	// GPU is how far the setup of its graphics card is; nil without one.
+	GPU *contract.GPUReport
 }
 
 // powerHub is what the two commands need of the router and of this computer's daemon.
@@ -183,6 +185,9 @@ func (r *powerRun) stop(m powerMachine, req contract.PowerStopRequest) int {
 	if code := r.adopt(p); code != exitOK {
 		return code
 	}
+	if code := r.badKernel(m); code != exitOK {
+		return code
+	}
 	for {
 		if asks(p, req) != nil {
 			if code := r.agree(p, &req); code != exitOK {
@@ -250,6 +255,19 @@ func (r *powerRun) start(m powerMachine) int {
 	}
 	r.say("%s is on.", r.name)
 	return exitOK
+}
+
+// badKernel asks before the stop of a server whose next start boots a Linux that is not whole (power.md §12.3): it can stay
+// away then, so --yes does not answer this.
+func (r *powerRun) badKernel(m powerMachine) int {
+	if m.GPU == nil || m.GPU.Reason != "next_kernel_incomplete" || m.Power.State == contract.MachinePowerStopping {
+		return exitOK
+	}
+	fmt.Fprintln(r.io.Err, m.GPU.Line)
+	if r.io.Ask == nil {
+		return r.fail("Nothing was stopped. Run lunafold stop %s in a terminal to stop it all the same.", r.arg)
+	}
+	return r.yes(fmt.Sprintf("Stop %s all the same? [y/N] ", r.name))
 }
 
 const itMayRun = "It may be running."

@@ -397,6 +397,7 @@ const (
 	AddLineMaxChars        = 1024
 	AddErrorsMaxBytes      = 4096
 	AddSignInSeenMs        = 20000
+	AddGpuWaitMs           = 900000
 	AddCallEndMs           = 2000
 
 	// Added by joining a computer (DECISIONS.md §72).
@@ -543,12 +544,22 @@ const (
 	GpuDiskMinMb      = 2048
 	GpuBootDiskMinMb  = 300
 	GpuAptLockWaitS   = 1800
-	GpuQueryTimeoutS  = 30
+	GpuQueryTimeoutS  = 60
 	GpuDockerWaitS    = 60
 	GpuCheckTimeoutS  = 120
 	GpuCheckBytes     = 16777216
 	GpuNewServerMaxS  = 3600
 	GpuTextMaxChars   = 160
+	// Added by a card that a session uses (DECISIONS.md §77).
+	GpuLineMaxChars        = 700
+	GpuUnitMinGapMs        = 3600000
+	GpuQuietEveryS         = 10
+	GpuLookAgainTimeoutS   = 5
+	GpuLateMaxS            = 600
+	GpuTriesMax            = 2
+	GpuSharedMemoryPercent = 50
+	GpuStatusIntervalMs    = 300000
+	GpuStateMaxBytes       = 4096
 	// Added by environment values (DECISIONS.md §56, D-549).
 	SealPadBytes             = 256
 	ValueFileMaxBytes        = 65536
@@ -1103,6 +1114,7 @@ var Defaults = map[string]any{
 	"addLineMaxChars":        int64(AddLineMaxChars),
 	"addErrorsMaxBytes":      int64(AddErrorsMaxBytes),
 	"addSignInSeenMs":        int64(AddSignInSeenMs),
+	"addGpuWaitMs":           int64(AddGpuWaitMs),
 	"addCallEndMs":           int64(AddCallEndMs),
 
 	"joinDoorTtlMs":       int64(JoinDoorTtlMs),
@@ -1246,6 +1258,15 @@ var Defaults = map[string]any{
 	"gpuCheckBytes":            int64(GpuCheckBytes),
 	"gpuNewServerMaxS":         int64(GpuNewServerMaxS),
 	"gpuTextMaxChars":          int64(GpuTextMaxChars),
+	"gpuLineMaxChars":          int64(GpuLineMaxChars),
+	"gpuUnitMinGapMs":          int64(GpuUnitMinGapMs),
+	"gpuQuietEveryS":           int64(GpuQuietEveryS),
+	"gpuLookAgainTimeoutS":     int64(GpuLookAgainTimeoutS),
+	"gpuLateMaxS":              int64(GpuLateMaxS),
+	"gpuTriesMax":              int64(GpuTriesMax),
+	"gpuSharedMemoryPercent":   int64(GpuSharedMemoryPercent),
+	"gpuStatusIntervalMs":      int64(GpuStatusIntervalMs),
+	"gpuStateMaxBytes":         int64(GpuStateMaxBytes),
 	"sealPadBytes":             int64(SealPadBytes),
 	"valueFileMaxBytes":        int64(ValueFileMaxBytes),
 	"valueNamesMax":            int64(ValueNamesMax),

@@ -57,7 +57,10 @@ type Options struct {
 	HealthEvery time.Duration
 	IdleCheck   time.Duration
 	Timing      engine.Timing
-	TuneWS      func(*wsclient.Config)
+	// GPUEvery defaults to gpuStatusIntervalMs. Device says which files are device files (default: character devices).
+	GPUEvery time.Duration
+	Device   func(os.FileInfo) bool
+	TuneWS   func(*wsclient.Config)
 	// Exit ends the process at once (default os.Exit).
 	Exit func(status int)
 	// Project stands in for a server that makes projects ready (tests only).
@@ -116,6 +119,7 @@ type runner struct {
 	// the current node (power.go).
 	report atomic.Pointer[contract.PowerReport]
 	power  *powerStop
+	gpu    *gpuCard // the server's graphics card (gpu.go)
 	// lastHome is the agents' home of the run before this one ("": unknown, keepHome).
 	lastHome string
 }
@@ -184,10 +188,12 @@ func Run(ctx context.Context, o Options) error {
 	r.makeValues(*api)
 	r.projects = r.makeProjects()
 	defer r.projects.Stop()
-	r.health = &healthFile{path: r.healthPath(), version: o.Version, clock: r.clock, probe: r.probe}
+	r.health = &healthFile{path: r.healthPath(), version: o.Version, clock: r.clock, probe: r.probe, quiet: r.quiet}
+	r.gpu = r.newCard()
 	if err := r.build(ctx, tok); err != nil {
 		return err
 	}
+	r.gpu.start(r.node())
 	defer r.installAtStart(ctx)()
 	for {
 		err := r.serve(ctx)
@@ -505,7 +511,7 @@ func (r *runner) build(ctx context.Context, tok *tokens) error {
 		OnSettings:  func(contract.Settings, contract.Caps) { r.values.OwnerChanged() }, // the owner's passkeys are in by then
 		AgentLogDir: filepath.Join(r.data, "logs", "agents"), Profile: l.Profile, PathMode: &mode, ConfigDir: l.Profile.ClaudeConfigDir,
 		DataDir: r.data, Capabilities: []contract.Capability{contract.CapabilityACP, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityPower},
-		Power: r.report.Load, Setup: r.setupState, Spaces: r.spaces, Spawn: r.spawn,
+		Power: r.report.Load, GPU: r.gpu.said.Load, Setup: r.setupState, Spaces: r.spaces, Spawn: r.spawn,
 		Values:  engine.Values{Ready: r.values.Ready, Missing: r.values.Missing},
 		Prepare: r.versions.Prepare, AcceptWelcome: func(w contract.DeviceWelcomeMsg) bool { return r.acceptWelcome(n, w) },
 		SpaceCheck: func(id string) error { r.waitMove(); return spaceTooLarge(n, id) }, Warnings: r.warnings, AgentWarnings: r.agentWarnings,
@@ -541,6 +547,13 @@ func (r *runner) node() *node.Node {
 func (r *runner) probe() (connected bool, leases int, agentHome string) {
 	n := r.node()
 	return n.WS.State() == contract.ConnReady || r.asks.Load(), n.Leases.Count(), r.layoutNow().Profile.Home
+}
+
+// quiet reports whether nothing of an agent is under way here (machine.md §7.9): no session at work, and no program that an
+// agent left running.
+func (r *runner) quiet() bool {
+	n := r.node()
+	return n.Engine.Quiet() && len(r.programs(n)) == 0
 }
 
 // spaceTooLarge reports a space A1 does not materialize because it exceeds machineSpaceMaxPercent

@@ -52,6 +52,8 @@ type DoctorInput struct {
 	SpaceWarn []SpaceWarning
 	// Power is why Windows gives this PC no notices of sleep (D-429); "" when it does, and elsewhere.
 	Power string
+	// GPUs are the graphics cards of the servers, as they say it (machine.md §7.11).
+	GPUs []*contract.GPUReport
 }
 
 // Doctor runs the checks of agents.md §4.6 plus config, Keychain, daemon and router.
@@ -135,6 +137,13 @@ func Doctor(ctx context.Context, in DoctorInput) []contract.DoctorCheck {
 			add("server_key", true, "info", m.Name+" gets environment values because you allowed it on your phone; this computer has not read its key itself",
 				"if you do not know this server, remove it; else run lunafold values trust --ssh [user@]host")
 		}
+	}
+	for _, g := range in.GPUs {
+		if g = contract.TakeGPU(g); g == nil {
+			continue
+		}
+		wrong := g.State == contract.GPURestart || g.State == contract.GPUUnavailable
+		add("gpu", !wrong, map[bool]string{true: "warn", false: "info"}[wrong], g.Line, "")
 	}
 	return out
 }
@@ -262,6 +271,11 @@ func (d *Daemon) doctor(ctx context.Context) []contract.DoctorCheck {
 	sctx, cancel := context.WithTimeout(ctx, doctorStepTimeout)
 	defer cancel()
 	in.ServerKeys, _ = d.values.Computer.Doubtful(sctx) // without an answer the check of the router says why
+	for _, dev := range d.Node.Devices(sctx) {
+		if dev.RevokedAt == nil {
+			in.GPUs = append(in.GPUs, dev.GPU)
+		}
+	}
 	return append(Doctor(ctx, in), d.servers.checks(ctx)...)
 }
 

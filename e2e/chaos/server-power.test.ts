@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULTS, type MachinePower } from "../../contracts/ts/src/index.ts";
 import { OFF_MS, ownServer } from "../src/own-server.ts";
 import { harnessEnv } from "../src/paths.ts";
-import { step } from "../src/scenario.ts";
+import { messageCopies, renderMap, step } from "../src/scenario.ts";
 import { scenarioGate } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
 import { expectContiguousSeqs, expectNoDuplicateInserts, expectPromptsRanOnce } from "./lib/network-checks.ts";
@@ -148,7 +148,14 @@ describe.skipIf(gate.binaries === null)("chaos: a server is stopped and started"
           return missing.length === 0 ? true : undefined;
         }, { timeoutMs: 90_000 });
         await t.allFilesTheSame();
-        const events = await phone.allEvents(sid);
+        // The lines of a conversation come after the end of its reply, and later when the hub was away in between.
+        const events = await waitFor("both messages in the conversation", async (seen) => {
+          const all = await phone.allEvents(sid);
+          const rendered = renderMap(all);
+          const missing = [prompt.promptId, waiting.prompt.promptId].filter((id) => messageCopies(rendered, id).length === 0);
+          seen.value = { missing, last: all.at(-1)?.type };
+          return missing.length === 0 ? all : undefined;
+        }, { timeoutMs: 20_000 });
         expectContiguousSeqs(events);
         expectNoDuplicateInserts(events);
         expectPromptsRanOnce(events, [prompt.promptId, waiting.prompt.promptId]);

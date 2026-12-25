@@ -452,6 +452,7 @@ sam@203.0.113.7's password:
     `ssh -t sam@build-box 'sudo dnf install -y moby-engine && sudo systemctl enable --now docker'`
     Waiting for Docker on build-box. This goes on by itself
   ✓ Docker runs on build-box.
+    Looking at build-box, a few seconds
     Preparing build-box, a few seconds
     Downloading Lunafold to build-box. This takes about 1 min
     Starting Lunafold on build-box, a few seconds
@@ -475,6 +476,7 @@ sam@203.0.113.7's password:
     `ssh -t sam@build-box 'sudo setup-apkrepos -o; sudo apk add docker && sudo rc-update add docker default && sudo rc-service docker start'`
     Waiting for Docker on build-box. This goes on by itself
   ✓ Docker runs on build-box.
+    Looking at build-box, a few seconds
     Preparing build-box, a few seconds
     Downloading Lunafold to build-box. This takes about 1 min
     Starting Lunafold on build-box, a few seconds

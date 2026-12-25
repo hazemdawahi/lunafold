@@ -80,6 +80,13 @@ func TestAddWithPieces(t *testing.T) {
 		if r := s.report("--at-home"); r.stdout != nothing || s.read("ran") != "" {
 			t.Errorf("a connected one that was told: %+v\n%s", r, s.read("ran"))
 		}
+		// What he says of the graphics card counts each time: the card's page shows this command.
+		for _, says := range []string{"--gpu", "--no-gpu", "--gpu"} {
+			s.without("ran")
+			if r := s.report(says); r.code != 0 || !strings.HasSuffix(r.stdout, "\noutcome=done\n") || strings.Count(s.read("ran"), " --at-home "+says+"\n") != 2 || s.count("server.starts") != 1 {
+				t.Errorf("a connected one and %s: %+v\n%s", says, r, s.read("ran"))
+			}
+		}
 
 		// The owner says no on his phone.
 		s = newServer(t, sh)

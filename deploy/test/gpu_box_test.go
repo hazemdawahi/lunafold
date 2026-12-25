@@ -329,7 +329,7 @@ func gpuRuntime() {
 		must(err)
 		var spec map[string]any
 		must(json.Unmarshal(b, &spec))
-		if strings.Contains(string(b), `"NVIDIA_VISIBLE_DEVICES=all"`) && strings.Contains(string(b), `"NVIDIA_DRIVER_CAPABILITIES=compute,utility"`) {
+		if strings.Contains(string(b), `"NVIDIA_VISIBLE_DEVICES=all"`) && strings.Contains(string(b), `"NVIDIA_DRIVER_CAPABILITIES=compute,utility,video,graphics"`) {
 			spec["mounts"] = append(spec["mounts"].([]any), map[string]any{"destination": cudaInContainer(), "source": "/tests/libcuda.so.1", "type": "bind",
 				"options": []string{"ro", "nosuid", "nodev", "rbind", "rprivate"}})
 			linux := spec["linux"].(map[string]any)
@@ -455,7 +455,7 @@ func TestGPUInTheBox(t *testing.T) {
 			t.Errorf("the copy of daemon.json: %v %s", err, kept)
 		}
 		noneLeft(t)
-		compose(t, "runtime: nvidia\nenvironment: {NVIDIA_VISIBLE_DEVICES: all, NVIDIA_DRIVER_CAPABILITIES: \"compute,utility\"}")
+		compose(t, "runtime: nvidia\nenvironment: {NVIDIA_VISIBLE_DEVICES: all, NVIDIA_DRIVER_CAPABILITIES: \"compute,utility,video,graphics\"}")
 	})
 
 	// Somebody put "hosts" into the settings of a Docker that got -H from its unit, and has not restarted it: its next

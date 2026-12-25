@@ -1,5 +1,5 @@
 // Package hosthelper is the helper on an own machine's host (power.md §6): the three files the installer writes there,
-// and how the runner asks it from its container. Only package hoststop asks it.
+// and how the runner asks it from its container: package hoststop, and the runner itself about its graphics card.
 package hosthelper
 
 import (
@@ -68,7 +68,7 @@ func File(kind, name, poweroff string, restart bool) (string, error) {
 }
 
 // Answer is what the helper said (power.md §6.3). Word is "idle", "busy" for these Reasons, "refused", "off": the
-// host goes down now, or "restarting": it goes down and starts again.
+// host goes down now, "restarting": it goes down and starts again, or "asked": the unit of the graphics card looks.
 type Answer struct {
 	Word    string
 	Reasons []string
@@ -80,8 +80,8 @@ var ErrNoHelper = errors.New("no helper on this host")
 // asking lets one request through at a time: the folder has room for one.
 var asking = make(chan struct{}, 1)
 
-// Ask puts a request into the control folder dir and waits for the answer. verb is "check", "poweroff" or "restart"; when is
-// what may keep the host on: "idle", anything else that runs there, or "any", only what might keep it from starting again.
+// Ask puts a request into the control folder dir and waits for the answer. verb is "check", "poweroff", "restart" or "gpu"; when
+// is what may keep the host on: "idle", anything else that runs there, or "any", only what might keep it from starting again.
 // When ctx ends first, the request is taken back, and nothing happens. One that the helper has already cannot be: its
 // answer is waited for all the same, because the host may be going down.
 func Ask(ctx context.Context, dir, verb, when string) (Answer, error) {

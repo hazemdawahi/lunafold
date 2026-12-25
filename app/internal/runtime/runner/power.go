@@ -108,7 +108,7 @@ func (r *runner) controlDir() string {
 	if r.env.Provider == "local" {
 		return filepath.Join(r.data, "host")
 	}
-	return hosthelper.Dir
+	return filepath.Join(r.pathRoot(), hosthelper.Dir)
 }
 
 // watchPower finds out what this host is, says it with the next device.status, and then looks for what an agent left

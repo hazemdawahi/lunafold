@@ -4,6 +4,7 @@
 //   assets/router/worker.js    the single Worker module (wrangler.json has `no_bundle: true`, `main: "worker.js"`)
 //   assets/router/web/         the web page build (Worker static assets)
 //   assets/deploy/install.sh   deploy/install.sh, streamed over SSH and hashed into the one-liner (machine.md §6)
+//   assets/deploy/gpu.sh       deploy/gpu.sh, with which `add` looks for a GPU over SSH (machine.md §6.7)
 //   assets/acp/                machine/acp/package.json and package-lock.json, which setup installs the adapter from
 //                              on the Mac as the machine does (agents.md §2.1)
 //   assets/wrangler/           setup/wrangler/, which setup installs Cloudflare's tool from (config.md §7)
@@ -29,6 +30,7 @@ const { values } = parseArgs({
     "web-dist": { type: "string", default: resolve(repoRoot, "router", "web", "dist") },
     entry: { type: "string", default: "index.js" },
     "install-sh": { type: "string", default: resolve(repoRoot, "deploy", "install.sh") },
+    "gpu-sh": { type: "string", default: resolve(repoRoot, "deploy", "gpu.sh") },
     acp: { type: "string", default: resolve(repoRoot, "machine", "acp") },
     wrangler: { type: "string", default: resolve(setupRoot, "wrangler") },
     out: { type: "string", default: resolve(setupRoot, "assets") },
@@ -38,6 +40,7 @@ const { values } = parseArgs({
 const routerDist = resolve(values["router-dist"]);
 const webDist = resolve(values["web-dist"]);
 const installSh = resolve(values["install-sh"]);
+const gpuSh = resolve(values["gpu-sh"]);
 const acp = resolve(values.acp);
 const wrangler = resolve(values.wrangler);
 const out = resolve(values.out);
@@ -53,6 +56,7 @@ for (const required of ["index.html", "_headers"]) {
   if (!existsSync(p) || !statSync(p).isFile()) fail(`${p} not found (build router/web first)`);
 }
 if (!existsSync(installSh) || !readFileSync(installSh, "utf8").startsWith("#!/bin/sh")) fail(`${installSh} is not install.sh`);
+if (!existsSync(gpuSh) || !readFileSync(gpuSh, "utf8").startsWith("#!/bin/sh")) fail(`${gpuSh} is not gpu.sh`);
 const json = (path) => {
   try {
     return JSON.parse(readFileSync(path, "utf8"));
@@ -77,6 +81,7 @@ mkdirSync(join(out, "acp"), { recursive: true });
 cpSync(join(routerDist, entry), join(out, "router", "worker.js"));
 cpSync(webDist, join(out, "router", "web"), { recursive: true });
 cpSync(installSh, join(out, "deploy", "install.sh"));
+cpSync(gpuSh, join(out, "deploy", "gpu.sh"));
 for (const f of ["package.json", "package-lock.json"]) cpSync(join(acp, f), join(out, "acp", f));
 for (const f of ["package.json", "package-lock.json", "workerd/package.json", "workerd/index.js", "sharp/package.json"]) {
   cpSync(join(wrangler, f), join(out, "wrangler", f));
@@ -86,5 +91,5 @@ cpSync(join(setupRoot, "node_modules/uqr/LICENSE"), join(out, "licenses/uqr.txt"
 const count = (dir) =>
   readdirSync(dir, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? count(join(dir, e.name)) : 1), 0);
 process.stdout.write(
-  `package-assets: router/worker.js, ${count(join(out, "router", "web"))} web files, deploy/install.sh, acp/ and wrangler/ in ${out}\n`,
+  `package-assets: router/worker.js, ${count(join(out, "router", "web"))} web files, deploy/, acp/ and wrangler/ in ${out}\n`,
 );

@@ -164,6 +164,12 @@ The harness adds `TMPDIR`, `CLAUDE_CODE_TMPDIR`, `LUNAFOLD_LOG_LEVEL=debug`, `LU
 The server with a real systemd, a real Docker and today's install.sh is in the image tests (`TestOwnServerPower` in
 `machine/test/imagetest/power_test.go`, part of `sh machine/test/run.sh --own-server`, Docker Desktop only).
 
+`TestGPUServer` (`gpu_test.go` beside it, `sh machine/test/run.sh --gpu`, Docker Desktop only) is that server with an
+NVIDIA card that only needs the toolkit. Real are systemd, Docker, setup's code, `gpu.sh` and NVIDIA's signed packages,
+which come from a source inside the test network. Played are the PCI card, `nvidia-smi`, the CDI file and
+`libcuda.so.1` (`machine/test/serverbox/card.sh` and `deploy/test/testdata/gpu`). It never installs a driver, and no
+real card is in it.
+
 ## Decisions
 
 1. **HTTPS.** WebDAV refuses plain http (webdav.md §1, SEC-23), and `__Host-` cookies and WebAuthn need a secure origin, so the router runs with `wrangler dev --local-protocol https` and a certificate from a per-run CA (2-day validity; SAN `localhost`, `127.0.0.1`, `::1`).

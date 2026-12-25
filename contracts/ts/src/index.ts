@@ -408,6 +408,7 @@ export const DEFAULTS = {
   addLineMaxChars: 1024,
   addErrorsMaxBytes: 4096,
   addSignInSeenMs: 20000,
+  addGpuWaitMs: 900000,
   addCallEndMs: 2000,
   joinDoorTtlMs: 600000,
   joinDoorMaxTries: 5,
@@ -669,12 +670,21 @@ export const DEFAULTS = {
   gpuDiskMinMb: 2048,
   gpuBootDiskMinMb: 300,
   gpuAptLockWaitS: 1800,
-  gpuQueryTimeoutS: 30,
+  gpuQueryTimeoutS: 60,
   gpuDockerWaitS: 60,
   gpuCheckTimeoutS: 120,
   gpuCheckBytes: 16777216,
   gpuNewServerMaxS: 3600,
   gpuTextMaxChars: 160,
+  gpuLineMaxChars: 700,
+  gpuUnitMinGapMs: 3600000,
+  gpuQuietEveryS: 10,
+  gpuLookAgainTimeoutS: 5,
+  gpuLateMaxS: 600,
+  gpuTriesMax: 2,
+  gpuSharedMemoryPercent: 50,
+  gpuStatusIntervalMs: 300000,
+  gpuStateMaxBytes: 4096,
   windowsSuspendNoticeMs: 2000,
   windowsStandbyNoticeMs: 3500,
   windowsLidSuspendWaitMs: 10000,
@@ -2496,6 +2506,27 @@ export interface Hardware {
   gpus?: HardwareGpu[];
   xcode?: true;
 }
+export type GpuState = "setting_up" | "restarting" | "ready" | "restart" | "unavailable" | "off";
+/** How far the setup of a server's graphics card is (stream.md §7.6, machine.md §7.11). Text from outside. */
+export interface GpuReport {
+  state: GpuState;
+  /** machine.md §7.2 and §7.11; readers accept unknown ones. */
+  reason?: string;
+  maker: "nvidia" | "amd";
+  card: string;
+  count: number;
+  /** Of the first card, in MiB. */
+  memoryMb?: number;
+  driver?: string;
+  /** The newest major version of CUDA that the driver runs. */
+  cuda?: number;
+  /** For the owner. */
+  line: string;
+  /** Only with the state `restart`: who may restart the server. */
+  restart?: "now" | "owner";
+  /** Since when it is so. */
+  at: TimestampMs;
+}
 export interface DeviceRuntimeStatus {
   sync: DeviceSyncStatus;
   agents: AgentAuthStatus[];
@@ -2505,6 +2536,8 @@ export interface DeviceRuntimeStatus {
   jobs?: JobRef[];
   warnings: Warning[];
   hardware?: Hardware;
+  /** Of a server with a GPU; absent while nobody knows. */
+  gpu?: GpuReport;
   /** Of a server (power.md §10.1). */
   power?: PowerReport;
   /** Of a laptop: the servers that it has adopted, all of them. */
@@ -3470,6 +3503,7 @@ export interface Device {
   /** What the device said of itself in its last device.status (files-api.md §12, D-611). */
   hardware?: Hardware;
   diskFreeBytes?: Bytes;
+  gpu?: GpuReport;
   /** The computer that let this server in, also after that computer was removed (auth.md §3.1); absent for any other device. */
   addedBy?: DeviceId;
   /** How this server came in; absent for any other device. */
@@ -3583,6 +3617,8 @@ export interface AddHubAnswer {
     signedIn?: AgentKind[];
     /** Why it has no Stop (power.md §4); absent for one that has, and before its first report. */
     noPlan?: NoPlan;
+    /** Of a server with a GPU. */
+    gpu?: GpuReport;
   };
 }
 /** What `lunafold add --hub` and `--code` answer when they cannot (machine.md §6.7); it never crosses the network. */

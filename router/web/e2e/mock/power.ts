@@ -63,7 +63,7 @@ export function powerRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, tell
     push();
     return noContent();
   }
-  const at = /^\/v1\/machines\/([^/]+)\/(stop|start|start-key)$/.exec(r.path);
+  const at = /^\/v1\/machines\/([^/]+)\/(stop|start|restart|start-key)$/.exec(r.path);
   if (!at || r.method !== "POST") return null;
   const p = m.power;
   if (!p || decodeURIComponent(at[1]!) !== m.deviceId) return fail(404, "not_found");
@@ -78,6 +78,12 @@ export function powerRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, tell
     return set({ keyOffer: undefined, key: "checking" });
   }
   if (at[2] === "start") return startPower(st, ws, set);
+  if (at[2] === "restart") {
+    if (!p.can.restart) fail(409, "invalid_state", { state: p.state });
+    if (p.programs?.length && !(r.body as PowerStopRequest).endPrograms) fail(409, "machine_busy", { programs: p.programs });
+    const waitsFor = replies(st);
+    return set({ state: "stopping", restarting: true, step: waitsFor.length > 0 ? "reply" : "saving", ...(waitsFor.length > 0 && { waitsFor }) });
+  }
   if (p.noPlan) fail(409, "machine_always_on");
   if (p.state === "off") return ok(structuredClone(m), 202);
   if (p.state === "starting") return set({ next: "stop" });

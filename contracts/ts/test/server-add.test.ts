@@ -26,7 +26,8 @@ describe("the agents that are on", () => {
 describe("the agreement", () => {
   // The longest name in letters and the longest one in words that a device name can be.
   const names = ["build-box", "a".repeat(32), "a b c d e f g h i j k l m n o pq", null];
-  const lists: AgreementPart[][] = [["docker_install"], ["docker_start"], ["docker_install", "docker_start"]];
+  const docker: AgreementPart[][] = [["docker_install"], ["docker_start"], ["docker_install", "docker_start"]];
+  const lists: AgreementPart[][] = [...docker, ...docker.map((l): AgreementPart[] => [...l, "gpu_driver"]), ["gpu_driver"]];
 
   it("is one short sentence for every list of parts, and names the bill only where there is one", () => {
     for (const parts of lists) {
@@ -38,6 +39,8 @@ describe("the agreement", () => {
           expect(a.sentence).toContain(name ?? "your server");
           expect(a.sentence.includes("bills")).toBe(address !== "sam@192.168.1.20");
           expect(a.changes).toContain("When Lunafold goes, Docker stays.");
+          // NVIDIA's license and the restart are said before the yes, and only where the driver comes.
+          expect(/accept NVIDIA's license, and one restart/.test(a.sentence)).toBe(parts.includes("gpu_driver"));
           for (const line of [a.sentence, ...a.changes]) expect(line).toMatch(/^[ -~]+\.$/);
         }
       }
@@ -129,7 +132,7 @@ describe("the pasted line", () => {
   };
   const fromCurl = `cp '${dir}/install.sh' "$4"`;
   const fromWget = `cp '${dir}/install.sh' "$2"`;
-  const answer = [`code ${args.code}`, "--router-url", args.hub, "--image", args.image, "--install-docker", ""].join("\n");
+  const answer = [`code ${args.code}`, "--router-url", args.hub, "--image", args.image, "--install-docker", "--gpu", ""].join("\n");
 
   it("is one command of a form that every shell knows, fish too", () => {
     expect(real).toMatch(/^LUNAFOLD_ENROLL_CODE=\S+ sh -c '[^']+'$/);

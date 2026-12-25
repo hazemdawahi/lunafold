@@ -30,11 +30,16 @@ type machineRow struct {
 	Sessions      int                 `json:"sessions"`
 	Hardware      *contract.Hardware  `json:"hardware,omitempty"`
 	DiskFreeBytes *int64              `json:"diskFreeBytes,omitempty"`
+	GPU           *contract.GPUReport `json:"gpu,omitempty"`
 }
 
 // machineWords are the web app's words for a state.
 var machineWords = map[string]string{"online": "Online", "starting": "Starting", "stopping": "Stopping", "off": "Off", "asleep": "Asleep",
 	"offline": "Offline", "failed": "Did not start"}
+
+// gpuWords stand behind a graphics card whose setup is not ready (files-api.md §12).
+var gpuWords = map[contract.GPUState]string{contract.GPUSettingUp: "setting up", contract.GPURestarting: "restarting", contract.GPURestart: "needs a restart",
+	contract.GPUUnavailable: "not usable", contract.GPUOff: "off"}
 
 // presenceStates and powerStates give a state its name in the web app; one that this version does not know is offline.
 var (
@@ -65,6 +70,7 @@ type (
 		RevokedAt     *int64              `json:"revokedAt"`
 		Hardware      *contract.Hardware  `json:"hardware"`
 		DiskFreeBytes *int64              `json:"diskFreeBytes"`
+		GPU           *contract.GPUReport `json:"gpu"`
 	}
 	machineSessions struct {
 		Sessions []struct {
@@ -172,7 +178,7 @@ func machineRows(status machinesStatus, working map[string]int, self string) []m
 			state = "offline"
 		}
 		rows = append(rows, machineRow{DeviceID: d.DeviceID, Name: contract.HardwareText(d.Name), Kind: d.Kind, State: state,
-			ThisComputer: d.DeviceID == self, Sessions: working[d.DeviceID], Hardware: cleanHardware(d.Hardware), DiskFreeBytes: d.DiskFreeBytes})
+			ThisComputer: d.DeviceID == self, Sessions: working[d.DeviceID], Hardware: cleanHardware(d.Hardware), DiskFreeBytes: d.DiskFreeBytes, GPU: contract.TakeGPU(d.GPU)})
 	}
 	return rows
 }
@@ -220,6 +226,12 @@ func machineCells(r machineRow) (c [machineCols]string) {
 		c[colGPU] = gpuText(h.GPUs)
 		if c[colGPU] == "" && h.Xcode {
 			c[colGPU] = "Xcode"
+		}
+	}
+	if g := r.GPU; g != nil && (c[colGPU] == "" || g.State != contract.GPUReady) {
+		c[colGPU] = gpuText(slices.Repeat([]contract.HardwareGPU{{Model: g.Card}}, int(g.Count)))
+		if word := gpuWords[g.State]; word != "" {
+			c[colGPU] += ", " + word
 		}
 	}
 	if r.DiskFreeBytes != nil && *r.DiskFreeBytes >= 0 {

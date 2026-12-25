@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { GpuReport } from "../src/contract.ts";
 import { factOf, hasGpu, type Reported } from "../src/state/machineFacts.ts";
 import { machinesOf } from "../src/state/machines.ts";
 import { factsOf, syncWords, type Fact } from "../src/ui/machines/facts.ts";
@@ -19,6 +20,19 @@ describe("the short fact beside a machine's name", () => {
     expect(factOf(reported({ hardware: { cpus: 32, memoryBytes: 125.6 * GIB, gpus: [] } }))).toBe("32 CPUs");
     // 62.7 of the 64 GB it was sold with: the system keeps the rest to itself.
     expect(factOf(reported({ hardware: { cpus: 12, memoryBytes: 62.7 * GIB } }))).toBe("64 GB RAM");
+  });
+
+  it("names a server's card before it is set up, and says that it is not ready", () => {
+    const gpu: GpuReport = { state: "setting_up", maker: "nvidia", card: "NVIDIA GeForce RTX 4090", count: 1, line: "Found.", at: 1 };
+    const hardware = { cpus: 32, memoryBytes: 125.6 * GIB };
+    expect(factOf(reported({ hardware, gpu }))).toBe("RTX 4090, not ready");
+    expect(factOf(reported({ gpu: { ...gpu, card: "NVIDIA L4", count: 8, state: "off" } }))).toBe("8 × L4, not ready");
+    const there = { ...hardware, gpus: [{ model: "NVIDIA GeForce RTX 4090" }] };
+    expect(factOf(reported({ hardware: there, gpu: { ...gpu, state: "restart", reason: "lost", restart: "owner" } }))).toBe("RTX 4090, not ready");
+    // Ready, also before its hardware came with the next report.
+    for (const h of [hardware, there]) expect(factOf(reported({ hardware: h, gpu: { ...gpu, state: "ready" } }))).toBe("RTX 4090");
+    // The icon of a machine with a card to work with is for one that works.
+    expect(hasGpu({ device: reported({ hardware, gpu }) })).toBe(false);
   });
 
   it("is nothing while the machine has said nothing, whatever the hub says of a server's size", () => {

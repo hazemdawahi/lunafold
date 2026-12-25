@@ -5468,6 +5468,74 @@ part does is in power.md §10 to §14, §6.4 and §8.6, modes.md §8.1, and mach
   line was too slow, or that only its owner lets go, is in the stop's `left` and makes no session `behind`. Extends D-612,
   D-755, D-811. Source: stream.md §3, §7.5, §7.6; modes.md §4.
 
+## 77. A server's graphics card, set up by itself and used by a session (2026-12-24)
+
+Inputs: section 55 (gpu.sh); a setup on a rented Ubuntu 24.04 server with a Tesla T4: ready 64 s after its start,
+without a restart, and there again after one; the hook for the host's pieces (machine.md §6.9) and the order of a
+restart (power.md §12.3); Docker's pages on CDI and on `docker run`; Claude Code's page on its memory files.
+
+- **D-970 The server first, the card after it.** machine.md §7.9. The container starts without the card. A unit of
+  root's then runs the setup and makes the container again with the card, once. The install does not wait for it: what a
+  piece says is shown when it ends, so a wait there would be minutes of silence before the server is known. An add
+  follows the state in the hub instead. Why: a server is of use without its card, and a lost connection must not stop a
+  package job. Cost: a new server's container is made twice, and `compose.yaml` names the card only from the next
+  install on; who runs compose by hand before that gets a container without it, until Docker or the server starts again.
+  Source: machine.md §6.9; https://docs.docker.com/reference/cli/docker/container/run/.
+- **D-971 The card never keeps the server down.** machine.md §7.9. A container that Docker cannot start with the card is
+  made again without it, before anything else is tried. The unit runs at each boot and each start of Docker, repairs
+  what it can with `setup`, by itself at most once in `gpuUnitMinGapMs`, and gives the card back when the setup works
+  again. No call to the card or to Docker is without an end, and a stop of the unit waits for no program that hangs in a
+  dead driver. Why: Docker does not try a container again whose device is unknown, so the server would be away until
+  somebody looks; and a unit that waits for a dead card holds the server's own shutdown up. Cost: after such a start the
+  sessions run without the card until a quiet moment. Source: machine.md §6.9, §7.5;
+  https://docs.docker.com/engine/containers/start-containers-automatically/.
+- **D-972 A container is made again only when it is quiet.** machine.md §7.9. No reply, no start of a session, no
+  program that an agent left, and no command that somebody opened in it, as a sign-in has. Why: the setup ends just when
+  the owner signs his agent in or sends his first message. Cost: a program that runs for days keeps the card away for
+  days; the page says so. Source: power.md §11.5.
+- **D-973 The restart for a driver is the restart that there is.** machine.md §7.10, power.md §12.3. Replies end and
+  everything is saved first, also on a new server. There the router begins it without a tap, once, since the owner
+  agreed to it with the driver; the server looks once more right before. On a server in use the page offers it. Why: a
+  second way to restart would be one that saves nothing. Cost: with a router from before this, the restart waits for the
+  owner, who sees it only in the server's own files. Changes "nothing starts or stops by itself" for this one case.
+  Extended by D-979. Source: machine.md §7.3.
+- **D-974 The state of the card travels as root wrote it.** machine.md §7.11, stream.md §7.6. Root's unit writes one
+  file, the runner sends it, the router checks it. It carries the boot id: a state from before the last start says
+  nothing. Every field is optional for older versions. Why: only the host knows why a card is not there, and `hardware`
+  can only say that none is. Cost: for some seconds after each start the page shows no state. Source: stream.md §7.6.
+- **D-975 One yes for the driver, in the add.** machine.md §6.8, §7.9. The agreement names NVIDIA's license and the one
+  restart, together with Docker, and only where the driver is missing. The add looks for that with gpu.sh over its own
+  connection; the pasted line names it for every server, since nobody has looked. At a terminal of the server the line
+  itself is enough. A no to the driver alone still adds the server, and is kept. Why: NVIDIA's terms say that using the
+  driver accepts its license, so the owner has to have read it; the toolkit and a driver that works need no question.
+  Cost: a server from before this shows "off" with the command until its owner runs it. Extends D-633. Source:
+  https://docs.nvidia.com/datacenter/tesla/driver-installation-guide/.
+- **D-976 An agent is told about the card once, for the whole machine.** machine.md §7.12. One sentence in the file that
+  the agent reads for every project on a machine, written by the runner into the container and nowhere else. Why: an
+  agent that does not know of the card trains on the processor. In a message it would stand in the conversation and
+  travel to other machines. Cost: an agent without such a file has to look for itself. Source:
+  https://code.claude.com/docs/en/memory.
+- **D-977 A card that worked before gets time, and is not given up.** machine.md §7.9, §7.11. At a start the container
+  keeps it for `gpuLateMaxS` while the unit looks on. After that the container goes on without it, the unit looks once
+  in `gpuUnitMinGapMs`, and gives it back when it works. A card that dies while the server runs is `lost`, says so with
+  the restart that can help, and stays in the container. Why: a server with eight cards or a slow one answers minutes
+  after its start, and it is the first look that would take the card away for good. Cost: for up to `gpuLateMaxS` the
+  page shows no word of a card that is really broken, and an agent finds it missing meanwhile. Source: machine.md §7.2;
+  https://docs.nvidia.com/deploy/xid-errors/.
+- **D-978 A container with a card shares more memory.** machine.md §7.9. With the card it gets
+  `gpuSharedMemoryPercent` of the server's memory as `/dev/shm`. Why: Docker gives 64 MB, and programs that train a
+  model hand their data from one process to the next through it, so they stop with an error there. It is a limit and
+  no reservation: what nobody writes takes nothing. Cost: a line form more in the installer (`shm-size`, machine.md
+  §6.9). Source: https://github.com/pytorch/pytorch#using-pre-built-images;
+  https://docs.docker.com/reference/cli/docker/container/run/.
+- **D-979 A restart that nobody tapped says so, and the kernel that starts next is looked at first.** power.md §6.3,
+  §10.3, §12.3; machine.md §7.4, §7.10. The order carries `idle`, and the server's helper then asks the card's unit
+  whether anybody uses the server. For the owner's own restart the unit has one no: a next kernel without its driver or
+  its start files, whoever installed that driver. Where the restart does not come, nobody hears of a failure, and the
+  page offers it. Why: only the host knows of a login, another container or a package job, and a server that starts a
+  kernel without its driver, or not at all, is worse than one that waits. Cost: a server that was used within its first
+  hour needs one tap. Extends D-973. Source: power.md §6.3; machine.md §7.4.
+
 ## 78. Big files between devices (2026-12-24)
 
 Inputs: data.md and its decisions (§51); the code that is there since then (`app/internal/data/`,

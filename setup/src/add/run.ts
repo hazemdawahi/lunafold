@@ -5,6 +5,9 @@ import {
   cleaned,
   type End,
   filesScript,
+  type Gpu,
+  GPU_LOOK,
+  gpuReader,
   type Install,
   installCommand,
   installScript,
@@ -143,6 +146,14 @@ class Add {
   #record: ServerRecord = { done: {} };
   #look: Look | null = null;
   #keys: Key[] = [];
+  /** What `gpu.sh look` found, null where it gave no answer; not set before that. */
+  #gpu: Gpu | null | undefined;
+  /** What install.sh is told of the GPU. */
+  #wantsGpu: boolean | undefined;
+  /** An install of this run went to its end there, with a GPU that it is to set up. */
+  #brought = false;
+  /** Since when the hub's word on the GPU was so, before this run brought something. */
+  #gpuAt: number | undefined;
   /** Calls of ssh in a row that came to nothing. */
   #tries = 0;
   /** What this run has told or asked already. */
@@ -154,6 +165,7 @@ class Add {
     this.#io = io;
     this.#ssh = connection(io, options.address, (errors) => this.#verbose(errors));
     this.#started = io.clock.now();
+    this.#wantsGpu = options.gpu;
     this.#name = options.name ?? nameIn(options.address) ?? host;
     this.#host = { host, user: "", known: host };
     this.#interrupt = new Promise((_, reject) => {
@@ -221,7 +233,8 @@ class Add {
         await this.#readKey();
         await this.#signedIn();
       }
-      return this.#say("full", SAYS.nothing);
+      this.#say("full", SAYS.nothing);
+      return this.#follow();
     }
 
     const told = this.#describe(OUTCOMES.connected.line);
@@ -250,6 +263,7 @@ class Add {
     // More than an hour was a night in between.
     this.#say("full", this.#installed && took < DEFAULTS.enrollmentCodeTtlMs ? SAYS.full : SAYS.full_later, { time: duration(took) });
     this.#say("info", SAYS.next);
+    await this.#follow();
   }
 
   /** Looks at the server and does what is missing, until Lunafold runs there. */
@@ -318,7 +332,12 @@ class Add {
       waits = null;
       // At home its card sends the owner here, since no computer of its network has told the server yet (D-760): this one does.
       const tellsHome = ours && server.noPlan === "not_seen" && (await this.#atHome(look));
-      if (row.next === "sign-in" && this.#keys.length === 0 && !tellsHome) return { device: look.device, replaced: false };
+      // The one thing that --gpu and --no-gpu change where nothing is missing.
+      const off = server?.gpu?.state === "off";
+      const changesGpu = ours && !this.#installed && (this.#options.gpu === true ? off : this.#options.gpu === false && server.gpu !== undefined && !off);
+      if (row.next === "sign-in" && this.#keys.length === 0 && !tellsHome && !changesGpu) return { device: look.device, replaced: false };
+      // A no of before counts until he types --gpu.
+      if (this.#options.gpu !== false && (this.#options.gpu || !ours || !off) && this.#first("gpu")) await this.#lookForGpu();
       this.#describe(row.line);
       for (const note of notesOf(look)) if (this.#first(note)) this.#say("note", note);
       const replaced = server?.state === "ready";
@@ -339,7 +358,13 @@ class Add {
     const part = look.outcome === "docker_missing" ? "docker_install" : look.outcome === "docker_stopped" ? "docker_start" : null;
     const password = look.root === "password" && look.docker !== "ok";
     if (password && !io.terminal) throw this.#stop("no_password");
-    if (part !== null && this.#first(part)) await this.#agree(part);
+    if (server?.gpu !== undefined && whose === "ours") this.#gpuAt = server.gpu.at;
+    if (this.#gpu?.there === false && this.#options.gpu && this.#first("no gpu")) this.#say("info", SAYS.no_gpu);
+    const parts: AgreementPart[] = [];
+    if (part !== null && this.#first(part)) parts.push(part);
+    // He typed --gpu, and nobody could look: the driver may be missing.
+    if ((this.#gpu === null ? this.#options.gpu : this.#gpu?.driver) && this.#first("driver")) parts.push("gpu_driver");
+    await this.#agree(parts);
     const keys = whose === "maybe" ? [] : this.#keys;
     if (whose !== "maybe" && this.#first("keys")) await this.#takeKeys();
 
@@ -359,7 +384,7 @@ class Add {
     }
     const atHome = await this.#atHome(look);
     this.#here = password ? "tied" : "working";
-    const install: Install = { script, image, settings, docker: part !== null, atHome };
+    const install: Install = { script, image, settings, docker: part !== null, gpu: this.#wantsGpu, atHome };
     const { end, who, reason, ...told } = await (password ? this.#atTerminal(install, part, secrets, whose === "new") : this.#overSsh(install, part, secrets));
     // Where it ran already as it should, the look has told its id.
     const device = told.device || (whose === "ours" && end === "connected" ? look.device : "");
@@ -375,6 +400,7 @@ class Add {
 
     this.#here = "installed";
     this.#installed = true;
+    this.#brought = end === "done" && this.#wantsGpu !== false && this.#gpu?.there === true;
     if (whose !== "new") {
       // Where sudo asks for a password, or Lunafold stood still, only this tells which one it is.
       const other = device !== "" && device !== server?.deviceId;
@@ -521,17 +547,27 @@ class Add {
 
   // ---- questions ------------------------------------------------------------------------------------------------------
 
-  /** The one agreement (§6.8). */
-  async #agree(part: AgreementPart): Promise<void> {
-    const says = agreement([part], this.#name, this.#host.host);
+  /** The one agreement (§6.8). A no to NVIDIA's driver alone is no end: the server comes without its GPU. */
+  async #agree(parts: readonly AgreementPart[]): Promise<void> {
+    const says = agreement(parts, this.#name, this.#host.host);
     if (says === null) return;
+    const driver = parts.includes("gpu_driver");
+    const alone = driver && parts.length === 1;
+    // Nobody can say it here, and the server's page then shows the command.
+    if (alone && !this.#options.yes && !this.#io.terminal && this.#options.gpu === undefined) return;
     this.#say("info", says.sentence);
-    if (this.#options.yes) return;
-    if (!this.#io.terminal) throw this.#stop("needs_yes");
-    for (let question = SAYS.agree; ; question = SAYS.agree_again) {
-      const answer = (await this.#ask(question))?.trim().toLowerCase();
-      if (answer === "" || answer === "y" || answer === "yes" || answer === "ok") return;
-      if (answer === undefined || /^(n|no|none|skip|later|stop|quit|exit|q)$/.test(answer)) throw this.#stop("not_agreed");
+    if (!this.#options.yes && !this.#io.terminal) throw this.#stop("needs_yes");
+    for (let question = alone ? SAYS.agree_driver : SAYS.agree; ; question = alone ? question : SAYS.agree_again) {
+      const answer = this.#options.yes ? "" : (await this.#ask(question))?.trim().toLowerCase();
+      if (answer === "" || answer === "y" || answer === "yes" || answer === "ok") {
+        if (driver) this.#wantsGpu = true;
+        return;
+      }
+      if (answer === undefined || /^(n|no|none|skip|later|stop|quit|exit|q)$/.test(answer)) {
+        if (!alone || answer === undefined) throw this.#stop("not_agreed");
+        this.#wantsGpu = false;
+        return this.#show("note", { line: fill(SAYS.no_driver, { name: this.#name }), command: `npx lunafold add ${this.#options.address} --gpu` });
+      }
       if (answer === "?") for (const change of says.changes) this.#say("info", change);
     }
   }
@@ -617,6 +653,72 @@ class Add {
       }
       if (status !== null && status !== 255) throw this.#stop("no_answer");
       await this.#again(status, this.#here === "installed");
+    }
+  }
+
+  /** Looks for a GPU (§6.7). Without an answer the server decides, which looks again by itself. */
+  async #lookForGpu(): Promise<void> {
+    if (this.#wait === null) this.#waiting(WAITS.look);
+    const { read, gpu } = gpuReader();
+    for (;;) {
+      const { status } = await this.#call(GPU_LOOK, { stdin: this.#releaseThere().gpu, limitMs: DEFAULTS.addLookTimeoutMs, onOutput: read });
+      this.#gpu = gpu();
+      if (this.#gpu !== null || status !== 255) break;
+      await this.#again(status);
+    }
+    this.#tries = 0;
+  }
+
+  /**
+   * The server sets its GPU up by itself, and this only tells of it (§6.7): the add is over, and neither Ctrl-C nor a hub
+   * that does not answer changes how it ended.
+   */
+  async #follow(): Promise<void> {
+    try {
+      await this.#tellOfGpu();
+    } catch (e) {
+      this.#quiet();
+      if (!this.#io.interrupted.aborted) this.#verbose(String((e as Error).stack));
+    }
+  }
+
+  async #tellOfGpu(): Promise<void> {
+    const { clock } = this.#io;
+    const card = () => this.#hub?.server?.gpu;
+    /** It goes on by itself. */
+    const goes = () => {
+      const gpu = card();
+      return gpu !== undefined && (gpu.state === "setting_up" || gpu.state === "restarting" || (gpu.state === "restart" && gpu.restart === "now"));
+    };
+    if (!this.#brought && !goes()) return;
+    // Nobody is needed there any more: the lock is free for another setup, and the server has one login less.
+    await this.#ssh.close().catch(() => undefined);
+    await this.#unlock?.();
+    this.#unlock = null;
+
+    const time = awake(clock, DEFAULTS.cliPollIntervalMs + DEFAULTS.setupHttpTimeoutMs);
+    let words = WAITS.gpu;
+    /** Since when the server is there and says nothing new, as in its first seconds after an install or a restart. */
+    let quiet: number | null = null;
+    let went = false;
+    for (;;) {
+      const now = time();
+      const gpu = card();
+      const old = gpu === undefined || (!went && gpu.at === this.#gpuAt && gpu.state !== "ready" && !goes());
+      went ||= goes();
+      if (!old && !goes()) {
+        const command = gpu.state === "off" ? `npx lunafold add ${this.#options.address} --gpu` : undefined;
+        return this.#show(gpu.state === "ready" ? "done" : "note", { line: cleaned(gpu.line).slice(0, DEFAULTS.gpuLineMaxChars), command });
+      }
+      if (!old) words = gpu.state !== "setting_up" ? WAITS.gpu_restart : gpu.reason === "waits_for_quiet" ? WAITS.gpu_quiet : WAITS.gpu;
+      quiet = old && this.#hub?.server?.state === "ready" ? (quiet ?? now) : null;
+      if (now >= DEFAULTS.addGpuWaitMs || (quiet !== null && now - quiet >= DEFAULTS.addLookTimeoutMs)) {
+        return went ? this.#say("info", SAYS.gpu_goes_on) : this.#quiet();
+      }
+      this.#waiting(words);
+      await this.#or(clock.sleep(DEFAULTS.cliPollIntervalMs));
+      const answer = await this.#or(this.#io.hub());
+      if (!isFailure(answer)) this.#heard(answer);
     }
   }
 

@@ -194,16 +194,20 @@ func runRunner(ctx context.Context, e *Env, args []string) error {
 	if len(args) == 1 && args[0] == "data-pipe" {
 		return runDataPipe(ctx, e)
 	}
-	if len(args) == 1 && args[0] == "health" {
+	if len(args) == 1 && (args[0] == "health" || args[0] == "quiet") {
 		data := e.getenv(runner.EnvData)
 		if data == "" {
 			data = "/data"
 		}
-		if err := runner.CheckHealth(filepath.Join(data, "state", "health.json"), e.Now()); err != nil {
+		check, word := runner.CheckHealth, "healthy"
+		if args[0] == "quiet" {
+			check, word = runner.CheckQuiet, "quiet"
+		}
+		if err := check(filepath.Join(data, "state", "health.json"), e.Now()); err != nil {
 			fmt.Fprintln(e.Stderr, err)
 			return errSilent
 		}
-		e.printf("healthy\n")
+		e.printf("%s\n", word)
 		return nil
 	}
 	if len(args) == 1 && args[0] == "who" {

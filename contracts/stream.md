@@ -387,6 +387,16 @@ all there is no `hardware`.
 | `gpus` | each graphics card that programs here can reach, by its maker's own name (`NVIDIA GeForce RTX 4090`), and its memory | at most `hardwareGpusMax`, never an empty list; `vramBytes` as `memoryBytes` |
 | `xcode` | Xcode is installed | only `true` |
 
+`"gpu"?: GpuReport` is the setup of a server's graphics card (machine.md §7.11, D-974): `{ "state":
+"setting_up"|"restarting"|"ready"|"restart"|"unavailable"|"off", "reason"?: string, "maker": "nvidia"|"amd", "card":
+string, "count": int, "memoryMb"?: int, "driver"?: string, "cuda"?: int, "line": string, "restart"?: "now"|"owner",
+"at": int }`. `hardware.gpus` says what programs can reach now, `gpu` how far the setup is. It is absent from a
+computer, from a server without a GPU, and while nobody knows: a state from before the last start of the server counts
+as not known. So a `device.status` without `gpu` takes the last one away. `restart` is there only with the state
+`restart`. `line` is one of the lines of machine.md §7.2 and §7.11, at most `gpuLineMaxChars` printable ASCII
+characters; `card`, `reason` and `driver` have the patterns of the schema. `at` is since when it is so. A reader takes a
+state that it does not know as `unavailable`.
+
 A text has 1 to `hardwareTextMaxChars` characters (Unicode code points), none of them a control or format character or a
 line break (categories Cc, Cf, Cs, Zl, Zp): the device puts a blank for each, joins blanks and cuts the rest. A number
 over its limit is left out, since some network disks report more than there is.

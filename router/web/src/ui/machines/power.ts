@@ -9,7 +9,8 @@ import { app, toast } from "../../state/app.ts";
 import { noRoomFor } from "../../state/hubRoom.ts";
 import type { Machine } from "../../state/machines.ts";
 import { turnsOn } from "../../state/powerState.ts";
-import { afterTap, powerCard, type PowerButton, type PowerCard, type PowerSheet } from "../../state/serverPower.ts";
+import { stopWarning } from "../../state/gpuWords.ts";
+import { afterTap, powerCard, restartSheet, type PowerButton, type PowerCard, type PowerSheet } from "../../state/serverPower.ts";
 import { sessionTitle } from "../../state/sessions.ts";
 import { useStore } from "../../state/store.ts";
 import { confirm } from "../dialogs.tsx";
@@ -113,10 +114,12 @@ export function sendPower(m: Machine, tap: PowerButton, confirm?: () => Promise<
       return withStepUp(() => powerApi.dropKey(m.id), { reason: `Let only your computers start ${escapeRemote(m.name)}`, confirm });
     case "stop":
       return tapped(tap, () => powerApi.stop(m.id, tap.body));
+    case "restart":
+      return tapped(tap, () => powerApi.restart(m.id, tap.body));
   }
 }
 
-const FAILED: Record<PowerButton["action"], string> = { start: "Not started.", stop: "Not stopped.", start_key: "Not allowed.", drop_key: "Still allowed." };
+const FAILED: Record<PowerButton["action"], string> = { start: "Not started.", stop: "Not stopped.", restart: "Not restarted.", start_key: "Not allowed.", drop_key: "Still allowed." };
 
 /** What the hub knows and the page does not yet, from its refusal: programs that would end, disks that would be erased. */
 function told(e: unknown): Partial<MachinePower> | null {
@@ -129,7 +132,7 @@ export interface PowerControl {
   card: PowerCard;
   /** A tap is on its way to the hub. */
   busy: boolean;
-  /** The one question before a stop, while it is open. */
+  /** The one question before a stop or a restart, while it is open. */
   sheet: PowerSheet | null;
   press: (tap: PowerButton) => void;
   close: () => void;
@@ -144,12 +147,16 @@ export function usePower(m: Machine, now: number): PowerControl | null {
   const titles = useMemo(() => Object.values(sessions).map((s) => ({ id: s.sessionId, title: sessionTitle(s), asks: waitsForOwner(s) })), [sessions]);
   const p = m.power;
   const noRoom = useStore(app, (s) => !!p?.left && noRoomFor(p.left, s.status));
-  const card = p && powerCard({ name: m.name, online: m.state !== "offline", noRoom, power: { ...p, ...more } }, titles, now);
+  const warn = stopWarning(m.device?.gpu);
+  const card = p && powerCard({ name: m.name, online: m.state !== "offline", noRoom, warn, power: { ...p, ...more } }, titles, now);
   const { confirm } = useUnlock(`Start ${escapeRemote(m.name)}`, p !== null && turnsOn(p) && (p.can.start || p.keyOffer === true));
   // It says what a stop ends now, and stays when there is less of it. It goes when the server stops already, or is off.
   const stops = card !== null && [card.button, card.second].some((b) => b?.action === "stop" && !b.body);
-  const sheet = asked && stops ? (card.sheet ?? asked) : null;
-  if (asked && !stops) setAsked(null);
+  const restarts = asked?.yes.action === "restart";
+  const holds = restarts ? p?.can.restart === true : stops;
+  const ends = restarts ? restartSheet(m.name, { ...p!, ...more }) : card?.sheet;
+  const sheet = asked && holds ? (ends ?? asked) : null;
+  if (asked && !holds) setAsked(null);
   if (!card) return null;
   const send = async (tap: PowerButton) => {
     setAsked(null);
@@ -158,8 +165,9 @@ export function usePower(m: Machine, now: number): PowerControl | null {
       await sendPower(m, tap, confirm);
       setMore(null);
     } catch (e) {
-      const all = { ...more, ...(tap.action === "stop" ? told(e) : null) };
-      const question = tap.action === "stop" && told(e) ? powerCard({ name: m.name, power: { ...p!, ...all } }, titles, now)?.sheet : undefined;
+      const news = tap.action === "stop" || tap.action === "restart" ? told(e) : null;
+      const all = { ...more, ...news };
+      const question = !news ? undefined : tap.action === "restart" ? restartSheet(m.name, all) : powerCard({ name: m.name, warn, power: { ...p!, ...all } }, titles, now)?.sheet;
       if (question) {
         setMore(all);
         setAsked(question);
@@ -172,7 +180,11 @@ export function usePower(m: Machine, now: number): PowerControl | null {
     card,
     busy,
     sheet,
-    press: (tap) => (tap.action === "stop" && !tap.body && card.sheet ? setAsked(card.sheet) : void send(tap)),
+    press: (tap) => {
+      const question = tap.body ? undefined : tap.action === "stop" ? card.sheet : tap.action === "restart" ? restartSheet(m.name, p!) : undefined;
+      if (question) setAsked(question);
+      else void send(tap);
+    },
     close: () => {
       setAsked(null);
       setMore(null);

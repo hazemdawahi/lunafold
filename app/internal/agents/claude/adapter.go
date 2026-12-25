@@ -224,6 +224,12 @@ func managedSettingsPath() string {
 	return "/etc/claude-code/managed-settings.json"
 }
 
+// machineFile is where Claude Code reads standing instructions for a whole Linux machine, from every project.
+const machineFile = "/etc/claude-code/CLAUDE.md"
+
+// MachineFile is the file in which a server tells its agents what it has (machine.md §7.12). It never syncs.
+func (a *Adapter) MachineFile() string { return machineFile }
+
 // Kind returns "claude".
 func (a *Adapter) Kind() string { return Kind }
 

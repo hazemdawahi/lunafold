@@ -88,7 +88,7 @@ describe("Connect a machine", () => {
     await open(hub());
     button("No SSH? One line for the server itself").click();
     await flush();
-    expect(text()).toContain("Lunafold sets up Docker on your server if it is missing or stopped. Your provider bills that server.");
+    expect(text()).toContain("Lunafold sets up Docker on your server if it is missing or stopped, and NVIDIA's driver if its GPU has none. You accept NVIDIA's license, and one restart if needed. Your provider bills that server.");
     expect(asked).toEqual([]);
     await press("Make the line");
     expect(asked).toEqual(['POST /v1/enrollment-codes {"kind":"machine","for":"new","via":"line"}']);

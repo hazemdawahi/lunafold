@@ -161,6 +161,15 @@ func TestStop(t *testing.T) {
 		s.want(time.Second, "restart restarting")
 		s.helper("restart any")
 	})
+	bubble(t, "a restart that nobody tapped", func(t *testing.T) {
+		s := newServer(t, "busy shutdown_lock check_failed")
+		s.step(order1, contract.OffSave)
+		s.want(time.Second, "save saved")
+		at := time.Now().Add(s.offset + contract.PowerOffWaitMs*time.Millisecond).UnixMilli()
+		s.Order(contract.OffOrder{OrderID: order1, Step: contract.OffRestart, NotAfter: &at, Idle: true})
+		s.want(time.Hour, "restart busy shutdown_lock check_failed")
+		s.helper("restart idle")
+	})
 	bubble(t, "never before it said saved", func(t *testing.T) {
 		s := newServer(t, "off")
 		s.step(order1, contract.OffOff) // a runner that started anew after "saved"

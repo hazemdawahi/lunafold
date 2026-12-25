@@ -113,6 +113,8 @@ type Deps struct {
 	Powers func() []contract.PowerAdopted
 	// Restore is what is back on a computer that joined, nil once everything was (state.md §13.8).
 	Restore func() *contract.RestoreReport
+	// GPU is how far the setup of a server's graphics card is, nil while nobody knows (machine.md §7.11). As Power.
+	GPU func() *contract.GPUReport
 	// Settings returns the deployment settings (welcome, settings.changed).
 	Settings func() contract.Settings
 	// SetOnline closes or reopens the router socket (dark wake); nil when unsupported.

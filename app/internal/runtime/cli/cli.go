@@ -83,7 +83,7 @@ type command struct {
 func commands() map[string]command {
 	return map[string]command{
 		"daemon":     {"daemon [start [--quiet]|stop]", runDaemon},
-		"runner":     {"runner [health|who]", runRunner},
+		"runner":     {"runner [health|quiet|who]", runRunner},
 		"status":     {"status [--watch] [--json]", runStatus},
 		"back":       {backUsage, runBack},
 		"mode":       {"mode [laptop|cloud]", runMode},

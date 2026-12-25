@@ -10,6 +10,8 @@ export interface AddOptions {
   yes: boolean;
   /** The agents get an API key, and no sign-in opens. */
   key: boolean;
+  /** `--gpu` or `--no-gpu`; neither: what the server shows decides, and the owner where NVIDIA's driver is missing. */
+  gpu?: boolean;
   verbose: boolean;
   /** For who runs from a checkout, as for `init`: the repository, and the image. */
   dev?: string;
@@ -30,6 +32,8 @@ Options:
   --name <name>    what the server is called (default: the name in its address)
   --yes            agree to what changes on the server, without a question
   --key            give the agent an API key, and open no sign-in
+  --gpu            set up the server's GPU, also after a no
+  --no-gpu         leave the server's GPU alone
   --verbose        show what the other programs say
   --dev <repo>     take install.sh from a checkout of Lunafold
   --image <ref>    the server image with its digest, together with --dev
@@ -50,6 +54,8 @@ export function parseAdd(argv: readonly string[]): AddOptions | { text: string; 
         name: { type: "string" },
         yes: { type: "boolean", short: "y" },
         key: { type: "boolean" },
+        gpu: { type: "boolean" },
+        "no-gpu": { type: "boolean" },
         verbose: { type: "boolean" },
         dev: { type: "string" },
         image: { type: "string" },
@@ -63,6 +69,8 @@ export function parseAdd(argv: readonly string[]): AddOptions | { text: string; 
     return wrong(`${(e as Error).message.split(". ")[0]}. This shows every option: npx lunafold add --help`);
   }
   const { help, name, yes = false, key = false, verbose = false, dev, image } = parsed.values;
+  const no = parsed.values["no-gpu"] === true;
+  const gpu = no ? false : parsed.values.gpu;
   const [typed, ...more] = parsed.positionals;
   if (help) return { text: USAGE, status: 0 };
   if (typed === undefined) return { text: WAYS, status: 2 };
@@ -77,9 +85,10 @@ export function parseAdd(argv: readonly string[]): AddOptions | { text: string; 
   if (name !== undefined && !NAME.test(name)) {
     return wrong(`--name takes letters, digits, spaces, _ and -, at most ${DEFAULTS.deviceNameMaxChars} of them.`);
   }
+  if (no && parsed.values.gpu) return wrong("Take one of --gpu and --no-gpu.");
   if (image !== undefined && dev === undefined) return wrong("--image goes with --dev.");
   if (image !== undefined && !MACHINE_IMAGE_REF.test(image)) return wrong("--image needs a digest: <repository>:<version>@sha256:<64 hex digits>");
-  return { address, name, yes, key, verbose, dev, image };
+  return { address, name, yes, key, gpu, verbose, dev, image };
 }
 
 /** The host in an address, without its user. */

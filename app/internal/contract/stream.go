@@ -565,6 +565,7 @@ type DeviceRuntimeStatus struct {
 	Jobs          []JobRef          `json:"jobs,omitempty"` // at most JobsReportMax (jobs.md §10); no device sends them yet
 	Warnings      []Warning         `json:"warnings"`
 	Hardware      *Hardware         `json:"hardware,omitempty"`
+	GPU           *GPUReport        `json:"gpu,omitempty"` // of a server with a GPU; nil while nobody knows
 	// Power is a server's (power.md §10.1). Powers are the servers that a laptop has adopted, all of them: nil while it has
 	// not looked, empty for none.
 	Power  *PowerReport   `json:"power,omitempty"`

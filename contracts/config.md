@@ -1014,6 +1014,7 @@ the value is the same on both plans.
 | add | `addLineMaxChars` | 1024 | | L | C2 | a longer line of a server loses its end |
 | add | `addErrorsMaxBytes` | 4096 | | L | C2 | the most that an add keeps of what ssh itself says |
 | add | `addSignInSeenMs` | 20000 | | L | C2 | how long an add waits after a sign-in until the hub knows of it (machine.md §6.7) |
+| add | `addGpuWaitMs` | 900000 | | L | C2 | how long an add follows the setup of a server's GPU, a restart included (machine.md §6.7) |
 | add | `addCallEndMs` | 2000 | | L | C2 | after its last word a call of ssh has this long to end by itself, and after a signal before it gets the next one |
 | join | `joinDoorTtlMs` | 600000 | | L | B1, C2 | 10 minutes: the line for a new computer, and how far the time in an account's proof may be from the router's clock (auth.md §4.7) |
 | join | `joinDoorMaxTries` | 5 | | L | B1 | so many wrong codes close a door |
@@ -1262,12 +1263,21 @@ the value is the same on both plans.
 | gpu | `gpuDiskMinMb` | 2048 | | L | C1 | free room on `/` that installing a driver needs, its downloads and a kernel included (1.7 GB at most, measured in December 2026) |
 | gpu | `gpuBootDiskMinMb` | 300 | | L | C1 | free room on `/boot` that installing a driver needs, for the kernel that can come with it |
 | gpu | `gpuAptLockWaitS` | 1800 | | L | C1 | longest wait for another package job, which a new server runs at its first start, and for another run of gpu.sh |
-| gpu | `gpuQueryTimeoutS` | 30 | | L | C1 | each `nvidia-smi` call |
+| gpu | `gpuQueryTimeoutS` | 60 | | L | C1 | each `nvidia-smi` call: 1 to 3 s for each card that sleeps, on servers with up to 16 |
 | gpu | `gpuDockerWaitS` | 60 | | L | C1 | longest wait for Docker: each call of it, and until it lists the GPU once the toolkit wrote its files or a reload gave it the runtime |
 | gpu | `gpuCheckTimeoutS` | 120 | | L | C1 | the small run in a container (machine.md §7.6) |
 | gpu | `gpuCheckBytes` | 16777216 | | L | C1 | memory that the small run has each NVIDIA GPU fill |
 | gpu | `gpuNewServerMaxS` | 3600 | | L | C1 | a server that has been up for longer is not new (machine.md §7.3, D-533) |
 | gpu | `gpuTextMaxChars` | 160 | | L | C1 | gpu.sh cuts each piece of text that the server or a tool gave it to this length |
+| gpu | `gpuLineMaxChars` | 700 | | L | A3, B1 | the owner's line in a `GpuReport`: the longest of machine.md §7.2 with its texts at `gpuTextMaxChars` |
+| gpu | `gpuUnitMinGapMs` | 3600000 | | L | C1 | the unit runs `setup` by itself at most this often (machine.md §7.9, D-971) |
+| gpu | `gpuQuietEveryS` | 10 | | L | C1 | the unit asks this often whether the server is quiet (machine.md §7.9) |
+| gpu | `gpuLookAgainTimeoutS` | 5 | | L | C1, A3 | the look right before a restart; the helper acts on no request older than `hostAnswerMs` less 2 s (machine.md §7.10) |
+| gpu | `gpuLateMaxS` | 600 | | L | C1 | a card that worked is looked at every `gpuQuietEveryS` for this long before the container goes on without it (machine.md §7.9, D-977) |
+| gpu | `gpuTriesMax` | 2 | | L | C1 | after so many setups in a row that were cut off, or so many failed starts with the card, the unit leaves the card alone until the next install (machine.md §7.9) |
+| gpu | `gpuSharedMemoryPercent` | 50 | | L | C1 | `/dev/shm` of a container with a card, of the server's memory: Linux's own default for it (machine.md §7.5, D-978) |
+| gpu | `gpuStatusIntervalMs` | 300000 | | L | A3 | a server looks this often whether its ready card still answers (machine.md §7.11) |
+| gpu | `gpuStateMaxBytes` | 4096 | | L | A3 | read of the file in which the unit says how far it is (machine.md §7.11) |
 | platform | `workerRequestBodyMaxBytes` | 100000000 | | P | B1, B3 | workers.dev, Free/Pro zones (Business 200 MB, Enterprise ≤ 5 GB) |
 | platform | `workerCpuMs` | 60000 | 10 | P/L | B1 | Free: 10 ms fixed; Paid: set by `limits.cpu_ms` |
 | platform | `workerSubrequests` | 50000 | 1000 | P/L | B1 | Free internal-service limit 1000; Paid set by `limits.subrequests` |

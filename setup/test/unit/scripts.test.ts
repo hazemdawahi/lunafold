@@ -221,6 +221,8 @@ describe("package-assets.mjs (placeholder builds)", () => {
     expect(readFileSync(join(t, "out/deploy/install.sh"), "utf8")).toBe(installSh);
     // dist/main.js holds this package, and its license asks for it.
     expect(readFileSync(join(t, "out/licenses/uqr.txt"), "utf8")).toMatch(/^MIT License\n[^]*Anthony Fu/);
+    // With it `add` looks for a GPU; without it every server would come without one.
+    expect(readFileSync(join(t, "out/deploy/gpu.sh"), "utf8")).toBe(readFileSync(resolve(setupRoot, "../deploy/gpu.sh"), "utf8"));
   });
 
   it("by default takes deploy/install.sh of the repository", () => {

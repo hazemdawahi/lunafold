@@ -147,6 +147,18 @@ func TestAddAnswersWhatTheHubHas(t *testing.T) {
 	machine.State, machine.Power = contract.MachineReady, &contract.MachinePower{State: contract.MachinePowerOn, Provider: contract.HostHome, NoPlan: contract.NoPlanNotSeen}
 	status["machine"] = machine
 	hub("AddHubAnswer.not-seen")
+
+	// The card of the server, as far as the hub's word for it is right.
+	card := addExample(t, "AddHubAnswer.gpu")["server"].(map[string]any)["gpu"]
+	devices := status["devices"].([]contract.Device)
+	raw, _ := json.Marshal(card)
+	if err := json.Unmarshal(raw, &devices[0].GPU); err != nil {
+		t.Fatal(err)
+	}
+	status["machine"] = contract.MachineStatus{State: contract.MachineOffline, DeviceID: ptr(server["deviceId"].(string))}
+	hub("AddHubAnswer.gpu")
+	devices[0].GPU.Line = "\x1b[2Jready"
+	hub("AddHubAnswer.server")
 }
 
 // The computer that adds a server tells the hub that its command ended.

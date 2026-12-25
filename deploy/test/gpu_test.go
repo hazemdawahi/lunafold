@@ -55,8 +55,8 @@ func gpuNumbers(t *testing.T) map[string]string {
 	for _, m := range regexp.MustCompile("(?m)^\\| gpu \\| `(gpu\\w+)` \\| ([^|]+) \\|").FindAllStringSubmatch(contractFile(t, "config.md"), -1) {
 		numbers[m[1]] = strings.NewReplacer("[", "", "]", "", ",", "").Replace(strings.TrimSpace(m[2]))
 	}
-	if len(numbers) != 13 {
-		t.Fatalf("config.md §9 has %d numbers of the scope gpu, want 13", len(numbers))
+	if len(numbers) != 22 {
+		t.Fatalf("config.md §9 has %d numbers of the scope gpu, want 22", len(numbers))
 	}
 	return numbers
 }
@@ -400,6 +400,7 @@ func gpuCases() []gpuCase {
 	works := outcome{state: "found", needs: "toolkit", restart: "now"}
 	both := outcome{state: "found", restart: "now"}
 	mismatch := outcome{state: "restart", restart: "now"}
+	halfKernel := outcome{state: "unavailable", reason: "next_kernel_incomplete", kernel: "6.8.0-155-generic", detail: "its file initrd.img in /boot"}
 	behind := outcome{state: "restart", restart: "now", kernel: "6.8.0-155-generic"}
 	cases := []gpuCase{
 		{"no GPU", "noble-virtual-new", func(s *gpuServer) { s.Cards = otherCards }, none, none, nil},
@@ -596,11 +597,22 @@ func gpuCases() []gpuCase {
 		refused("from NVIDIA's own installer", "driver_broken", "…", func(s *gpuServer) { s.program("nvidia-uninstall") }),
 		refused("loaded, without its tools", "driver_broken", "…", func(s *gpuServer) { s.Library = "550.90.07"; s.loadModule("nvidia") }),
 		refused("nvidia-smi does not answer", "driver_broken", "…", func(s *gpuServer) { withDriver(s); s.SMI = "hangs" }),
+		refused("the card is dead, and nothing ends nvidia-smi", "driver_broken", "nvidia-smi did not answer within 60 seconds", func(s *gpuServer) { withDriver(s); s.SMI = "dead" }),
 		{"it was updated and waits for a restart", "noble-virtual-new", func(s *gpuServer) { withDriver(s); s.Module = "580.173.02" },
 			mismatch, mismatch, nil},
 		refused("it was updated by half, and a restart starts the same module again", "driver_broken", "Failed to initialize NVML: Driver/library version mismatch",
 			func(s *gpuServer) { withDriver(s); s.Module, s.OnDisk = "580.173.02", "580.173.02" }),
 		refused("it was updated, in LXC", "in_container", "", func(s *gpuServer) { withDriver(s); s.Module = "580.173.02"; s.Inside = "lxc" }),
+		{"it was updated, and the kernel that starts next has no initrd", "noble-virtual-new", func(s *gpuServer) {
+			withDriver(s)
+			s.Module = "580.173.02"
+			must(os.Remove(s.root("boot/initrd.img-" + s.Kernel)))
+		}, halfKernel, halfKernel, nil},
+		{"it was updated, on a system whose kernels gpu.sh does not know", "noble-virtual-new", func(s *gpuServer) {
+			withDriver(s)
+			s.Module, s.OS = "580.173.02", osRelease("debian", "13")
+		}, outcome{state: "restart", restart: "owner", seen: "not known: what starts next"},
+			outcome{state: "restart", restart: "owner", seen: "not known: what starts next"}, nil},
 
 		// The toolkit.
 		{"NVIDIA's repository does not answer", "noble-virtual-new", func(s *gpuServer) { withDriver(s); s.Toolkit = "offline" }, works,
@@ -691,14 +703,14 @@ func gpuCases() []gpuCase {
 			s.write("run/cdi/nvidia.yaml", "")
 			s.Apps = []string{"4321"}
 		}, both,
-			outcome{state: "ready", mode: "nvidia-cdi", busy: true}, []string{"run nvidia-cdi light"}},
+			outcome{state: "ready", reason: "in_use", mode: "nvidia-cdi", busy: true}, []string{"run nvidia-cdi light"}},
 		{"the GPU has no room", "noble-virtual-new", func(s *gpuServer) {
 			withDriver(s)
 			withToolkit(s)
 			s.write("run/cdi/nvidia.yaml", "")
 			s.Docker.Run = "busy"
 		}, both,
-			outcome{state: "ready", mode: "nvidia-cdi", busy: true}, []string{"run nvidia-cdi"}},
+			outcome{state: "ready", reason: "in_use", mode: "nvidia-cdi", busy: true}, []string{"run nvidia-cdi"}},
 
 		// AMD.
 		{"AMD", "noble-virtual-new", func(s *gpuServer) { withAMD(s, "amdgpu") }, both, outcome{state: "ready", mode: "amd-devices"}, []string{"run amd-devices"}},
@@ -934,6 +946,8 @@ func TestGPUNewAndUnused(t *testing.T) {
 		{"Lunafold's own container has work in it", "container lunafold-machine", []string{"--container", ""}, nil},
 		{"Docker does not answer", "not known: containers", nil, func(s *gpuServer) { s.Docker.Kind = "down" }},
 		{"another login", "login ada", nil, func(s *gpuServer) { s.Logins = append(s.Logins, login{"7", "user", "ada"}) }},
+		{"the login of an install that ended since", "", []string{"--login", "7"}, func(s *gpuServer) { s.Logins = append(s.Logins, login{"7", "user", "ada"}) }},
+		{"another login beside that one", "login ada", []string{"--login", "9"}, func(s *gpuServer) { s.Logins = append(s.Logins, login{"7", "user", "ada"}) }},
 		{"systemd's own session", "", nil, func(s *gpuServer) { s.Logins = append(s.Logins, login{"8", "manager", "ubuntu"}) }},
 		{"logind does not answer", "not known: logins", nil, func(s *gpuServer) { s.Broken["loginctl"] = "Failed to connect to bus: No such file or directory" }},
 		{"a program on a port", "nginx on port 80", nil, func(s *gpuServer) {
@@ -1707,7 +1721,7 @@ func TestGPUArguments(t *testing.T) {
 		s := newGPUServer(t, "noble-virtual-new", nil)
 		for _, args := range [][]string{{}, {"install"}, {"look", "extra"}, {"look", "--image", gpuImage}, {"look", "--server"}, {"look", "--server", ""}, {"look", "--server", "-x"},
 			{"look", "--server", "a b"}, {"look", "--server", "x;reboot"}, {"look", "--server", "$(reboot)"}, {"look", "--server", "a\nb"},
-			{"look", "--container", "a/b"}, {"look", "--nosuch"}, {"look", check}, {"setup"}, {"setup", "--image"}, {"setup", "--image", ""},
+			{"look", "--container", "a/b"}, {"look", "--login"}, {"look", "--login", ""}, {"look", "--login", "a b"}, {"look", "--nosuch"}, {"look", check}, {"setup"}, {"setup", "--image"}, {"setup", "--image", ""},
 			{"setup", "--image", "a b"}, {"setup", "--image", "a'b"}, {"setup", "--image", gpuImage, "--check", s.file("nosuch.py")}} {
 			t.Run(shell+"/"+strings.Join(args, " "), func(t *testing.T) {
 				cmd := s.command(shell, gpuScript, args...)
@@ -1807,7 +1821,13 @@ func TestGPUStream(t *testing.T) {
 // Each number of config.md §9 stands once, at the start of a line, in gpu.sh or in gpu-check.py (machine.md §7).
 func TestGPUNumbers(t *testing.T) {
 	want := gpuNumbers(t)
-	for file, only := range map[string][]string{gpuScript: nil, gpuCheck: {"gpuCheckBytes", "gpuTextMaxChars"}} {
+	for file, only := range map[string][]string{
+		gpuScript: {"gpuDriverBranches", "gpuPciIdMin", "gpuFabricMinCount", "gpuToolkitVersion", "gpuDiskMinMb", "gpuBootDiskMinMb", "gpuAptLockWaitS",
+			"gpuQueryTimeoutS", "gpuDockerWaitS", "gpuCheckTimeoutS", "gpuNewServerMaxS", "gpuTextMaxChars"},
+		gpuCheck: {"gpuCheckBytes", "gpuTextMaxChars"},
+		filepath.Join(deployDir, "host/gpu-unit.sh"): {"gpuUnitMinGapMs", "gpuQuietEveryS", "gpuLookAgainTimeoutS", "gpuNewServerMaxS", "gpuLateMaxS",
+			"gpuTriesMax", "gpuCheckTimeoutS", "gpuSharedMemoryPercent", "gpuTextMaxChars"},
+	} {
 		b, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -1821,8 +1841,7 @@ func TestGPUNumbers(t *testing.T) {
 			got[m[1]] = strings.Trim(value, `'"`)
 		}
 		for name, value := range want {
-			here := only == nil && name != "gpuCheckBytes" || slices.Contains(only, name)
-			if here && got[name] != value {
+			if slices.Contains(only, name) && got[name] != value {
 				t.Errorf("%s: %s is %q, want %q", filepath.Base(file), name, got[name], value)
 			}
 			delete(got, name)

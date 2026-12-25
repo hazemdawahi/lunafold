@@ -387,7 +387,8 @@ Any other word is `unknown`.
 ## 6. The helper on the host
 
 A container cannot power its host off. Where §6.1 allows it, a small root script on the host does, when the runner
-asks. It can do three things: say whether the host is busy, power the host off, and restart it.
+asks. It can do four things: say whether the host is busy, power the host off, restart it, and have the unit of its
+graphics card look at that card (machine.md §7.9).
 
 ### 6.1 Where a power-off from inside is allowed
 
@@ -426,9 +427,9 @@ script takes only what root wrote, so a folder that stands open by mistake lets 
 ### 6.3 A request and its answer
 
 - The runner writes `<verb> <unix seconds> <id> <when>` to a temporary file in the folder and renames it to `request`,
-  one at a time. `verb` is `check`, `poweroff` or `restart`, and `id` is 1 to 40 characters of `[A-Za-z0-9_-]`. `when`
-  says what may keep the host on: `idle`, anything else that runs there; `any` (the owner asked), only what might keep
-  it from starting again. A `check` says what a `poweroff` with the same `when` would meet.
+  one at a time. `verb` is `check`, `poweroff`, `restart` or `gpu`, and `id` is 1 to 40 characters of `[A-Za-z0-9_-]`.
+  `when` says what may keep the host on: `idle`, anything else that runs there; `any` (the owner asked), only what might
+  keep it from starting again. A `check` says what a `poweroff` with the same `when` would meet.
 - The script moves whatever is at the path out of the folder and then reads it: only a regular file that root owns and
   that is not a link. It ignores a line that breaks the format or comes from the future.
 - It acts on a request only in the first `hostAnswerMs` less 2 s, and looks at the age again right before it powers off.
@@ -436,12 +437,19 @@ script takes only what root wrote, so a folder that stands open by mistake lets 
   that the script has taken by then cannot be taken back: its answer is waited for. So nothing happens any more once
   the runner has given up, and a request left behind by a power cut never powers the host off at its next start.
 - It writes its one line outside the folder and renames it to `result`: `idle <id>`, `busy <id> <reasons>`,
-  `refused <id>` (not allowed on this host), or `off <id>`, and then it powers off with `systemctl poweroff`. An answer
-  that cannot be left there powers nothing off. The runner takes only the answer to its own id.
+  `refused <id>` (not allowed on this host), `asked <id>`, or `off <id>`, and then it powers off with `systemctl
+  poweroff`. An answer that cannot be left there powers nothing off. The runner takes only the answer to its own id.
 - `restart` answers `restarting <id>` in place of `off <id>`, and then runs `systemctl reboot`. Everything else is as
   for `poweroff`, but `wake_off` holds no restart back: no packet has to start the server.
-- `poweroff ... idle` on a busy host answers `busy` and powers nothing off. `poweroff ... any` looks only at the last
-  two reasons below, and at its own age.
+- `poweroff ... idle` on a busy host answers `busy` and powers nothing off. `poweroff ... any` looks only at
+  `shutdown_lock` and `wake_off`, and at its own age.
+- **Before every `restart` of a server with a graphics card its unit looks last** (machine.md §7.10): the script runs
+  `gpu-unit.sh restarts --name <name> <when> [<reason>...]`, with the reasons it found itself. With `any` the unit holds
+  a restart back only where the kernel that starts next is not whole: `busy` with `next_kernel`. With `idle` nobody
+  tapped this restart, and the unit says whether anybody uses the server, in place of the checks below for `idle`: its
+  no is `busy` with `check_failed`. Where the restart does not come after that yes, the unit hears `late`.
+- `gpu` starts the unit of the graphics card (machine.md §7.11) and answers `asked`, or `refused` where there is none.
+  Its `when` says nothing. No host forbids it: it restarts nothing by itself.
 
 | Reason | When |
 |---|---|
@@ -452,6 +460,7 @@ script takes only what root wrote, so a folder that stands open by mistake lets 
 | `gpu_use` | a GPU busier than `hostBusyGpuPercent`: `nvidia-smi`, or an AMD card's `gpu_busy_percent`; an AMD card that sleeps is not busy |
 | `check_failed` | a check failed, printed no number or took too long, so the host counts as busy |
 | `shutdown_lock` | a program holds systemd's shutdown lock, as apt does while it installs: a host cut off there may not start again |
+| `next_kernel` | a `restart ... any` where the graphics driver is not whole for the kernel that starts next |
 | `wake_off` | under `wakes:<card>`, the card is not armed: `ethtool` has no `g` in `Wake-on`, or without `ethtool` the kernel's `device/power/wakeup` is not `enabled`. The setting can go back at a boot, and then no packet would start the server |
 
 ### 6.4 The host piece `10-power.sh`
@@ -769,9 +778,10 @@ Read on 2026-12-21 and 22.
 The router decides what happens to a server and in which order. It knows no address and no command: it names a machine
 and a plan's hash, and whoever gets the order builds the command (§5.2). Everything here is one step of one of the two
 sequences of §11 and §12. **Nothing in Lunafold starts or stops a server by itself:** each sequence begins with the
-owner's Start, Stop or Restart, on a page or in a terminal. When he picks a server that is off for a session, that is his
-Start too (D-759, modes.md §8.1). A message to a session of a stopped server waits; it starts the server only with the
-button that says so.
+owner's Start, Stop or Restart, on a page or in a terminal. One restart begins without a tap: the one that a new
+graphics driver needs on a server that is new, which the owner agreed to when he added it (§12.3). When he picks a
+server that is off for a session, that is his Start too (D-759, modes.md §8.1). A message to a session of a stopped
+server waits; it starts the server only with the button that says so.
 
 ### 10.1 What each side reports
 
@@ -814,14 +824,14 @@ replaces it. So a laptop that adopted the old plan counts no more, a start key f
 ### 10.3 An order for the server
 
 `device.poweroff` carries an OffOrder: `{ "orderId", "step": "save"|"off"|"restart"|"back", "leftOK"?, "endPrograms"?,
-"notAfter"? }`. `device.poweroff_state` answers it with an OffState: `{ "orderId", "step", "state", "left"?,
+"idle"?, "notAfter"? }`. `device.poweroff_state` answers it with an OffState: `{ "orderId", "step", "state", "left"?,
 "programs"?, "reasons"? }`. All steps of one stop carry the same order id.
 
 | Step | What the server does | `state` |
 |---|---|---|
 | `save` | looks for programs (§11.5), then ends its sessions and the installs of projects (environment.md §10.2), for at most `revokeDeadlineMs`, then saves everything (§11.3) | `busy` with `programs`: they run, nobody agreed to end them, and nothing was ended; `saving` with what is left, from the end of its sessions on, which send their files too, at most every `powerProgressMinMs` and at least every `powerSaveStallMs`; then `saved`, with the programs that run by then, or `stalled` |
 | `off` | asks the helper for `poweroff ... any` (§6.3) | `off`, `busy`, `no_helper`, `refused`, `late`, or `not_saved` |
-| `restart` | asks the helper for `restart ... any` | `restarting`, and the others of `off` |
+| `restart` | asks the helper for `restart ... any`, or for `restart ... idle` when the order says `idle`: nobody tapped it (§12.3) | `restarting`, and the others of `off` |
 | `back` | stops saving and takes work again; for an older order than its last one it does nothing | none |
 
 - A step again with the same order id does nothing twice: the server says again how far it is. A `save` with another
@@ -1029,6 +1039,25 @@ Save, then the helper's `restart`. It is for a server with `comesBack`, with or 
 disk, so files that stall wait there (`leftOK: "any"`) and nothing asks about an erase. The record is `stopping` and
 then `starting`, both with `restarting`. Another boot id is `on`. There is no other way than the helper: a stop and a
 start through the provider could end without a server (`no_capacity`).
+
+**For a graphics driver** (D-973, D-979). When a server that is `on` or `not_stopped` and connected reports `gpu` with
+the state `restart` and `restart: "now"` (stream.md §7.6), and its helper may restart it, the router begins this restart
+by itself, without `endPrograms`. It does so once for each `gpu.at`, and keeps that number beside the record. With
+programs that run it begins nothing, and looks again at the next report. With `restart: "owner"` it only offers it.
+
+- **Nobody tapped it, so nobody hears of it when it does not come.** The order says `idle`, and the helper asks the
+  card's unit whether the server is still new and unused (§6.3). Without that yes, and with everything else that would
+  give `not_stopped`, the server is `on` again. The unit changes its line to a restart that waits for the owner.
+- **Programs that began meanwhile come first:** the server is `on` again, and the restart comes with the first report
+  that names none.
+- **A tap makes it the owner's.** A Restart of his while this one is on its way counts from then on, with what he agrees
+  to, and he hears how it ends.
+
+While `gpu` says `unavailable` with the reason `next_kernel_incomplete`, `can.restart` is false and a restart gives
+`409 invalid_state` with `state: "next_kernel_incomplete"`: the kernel that starts next is not whole. Where the helper
+finds that only at the end (`busy` with `next_kernel`), the server is `on` again, and `gpu` says why. A Stop stays
+possible. A page and `lunafold stop` show the line of `gpu` first and ask, since the next start boots that kernel. `--yes`
+does not answer this question.
 
 ## 13. Who adopts a server
 

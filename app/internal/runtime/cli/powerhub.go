@@ -43,7 +43,7 @@ func (h realPowerHub) Machines(ctx context.Context) ([]powerMachine, error) {
 	}
 	for _, d := range status.Devices {
 		if d.DeviceID == *status.Machine.DeviceID && d.RevokedAt == nil {
-			return []powerMachine{{ID: d.DeviceID, Name: d.Name, Power: status.Machine.Power, Away: d.Presence != contract.PresenceOnline, NoRoom: noRoom(&status)}}, nil
+			return []powerMachine{{ID: d.DeviceID, Name: d.Name, Power: status.Machine.Power, Away: d.Presence != contract.PresenceOnline, NoRoom: noRoom(&status), GPU: contract.TakeGPU(d.GPU)}}, nil
 		}
 	}
 	return nil, nil

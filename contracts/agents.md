@@ -820,7 +820,8 @@ Hooks installed, with the matchers of §4.1 and pointing at the current binary; 
 installed at the pin; Node ≥ 22.19; Keychain items present; daemon and router reachable with the Lunafold User-Agent (BIC
 check); `server_key`: a machine with another seal key than the one that this computer read over SSH, or one that the
 router called removed and lists again (warning), and each machine that gets values only because a yes names its key
-(values.md §3.3); on Windows, that the daemon gets the notices of sleep (`power`, D-429).
+(values.md §3.3); `gpu`: the line of each server's graphics card (machine.md §7.11), a warning with the states
+`restart` and `unavailable`; on Windows, that the daemon gets the notices of sleep (`power`, D-429).
 
 ### 4.7 Old conversations stay on a computer (D-809)
 

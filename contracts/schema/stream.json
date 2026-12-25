@@ -426,6 +426,7 @@
         "uptimeS": { "type": "integer", "minimum": 0 },
         "warnings": { "type": "array", "items": { "$ref": "common.json#/$defs/Warning" } },
         "hardware": { "$ref": "#/$defs/Hardware" },
+        "gpu": { "description": "of a server with a GPU; absent while nobody knows", "$ref": "#/$defs/GpuReport" },
         "power": { "description": "of a server (power.md §10.1)", "$ref": "power.json#/$defs/PowerReport" },
         "powers": { "description": "of a laptop: the servers that it has adopted, all of them (power.md §10.1)", "type": "array", "maxItems": 100, "items": { "$ref": "power.json#/$defs/PowerAdopted" } },
         "restore": { "description": "of a computer that joined, until everything was back once (stream.md §7.6, state.md §13.8)", "$ref": "#/$defs/RestoreReport" }
@@ -467,6 +468,28 @@
         },
         "cannot": { "const": true, "description": "something stays away: `lunafold back` names it" }
       },
+      "unevaluatedProperties": false
+    },
+    "GpuReport": {
+      "description": "how far the setup of a server's graphics card is (stream.md §7.6, machine.md §7.11)",
+      "type": "object",
+      "required": ["state", "maker", "card", "count", "line", "at"],
+      "properties": {
+        "state": { "enum": ["setting_up", "restarting", "ready", "restart", "unavailable", "off"], "description": "a reader takes any other one as unavailable" },
+        "reason": { "type": "string", "pattern": "^[a-z][a-z_]{0,39}$", "description": "machine.md §7.2, §7.11; readers accept unknown ones" },
+        "maker": { "enum": ["nvidia", "amd"] },
+        "card": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[A-Za-z0-9 ._()/+:-]+$", "description": "maxLength: gpuTextMaxChars" },
+        "count": { "type": "integer", "minimum": 1, "maximum": 1024 },
+        "memoryMb": { "type": "integer", "minimum": 1, "maximum": 1073741824, "description": "of the first card, in MiB" },
+        "driver": { "type": "string", "pattern": "^[0-9][0-9A-Za-z.-]{0,31}$" },
+        "cuda": { "type": "integer", "minimum": 1, "maximum": 1000, "description": "the newest major version of CUDA that the driver runs" },
+        "line": { "type": "string", "minLength": 1, "maxLength": 700, "pattern": "^[ -~]+$", "description": "for the owner; maxLength: gpuLineMaxChars" },
+        "restart": { "enum": ["now", "owner"], "description": "only with the state restart: who may restart the server" },
+        "at": { "$ref": "common.json#/$defs/TimestampMs", "description": "since when it is so" }
+      },
+      "if": { "properties": { "state": { "const": "restart" } } },
+      "then": { "required": ["restart"] },
+      "else": { "properties": { "restart": false } },
       "unevaluatedProperties": false
     },
     "HardwareText": { "description": "no control or format character, no line break; maxLength: hardwareTextMaxChars", "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[^\\p{Cc}\\p{Cf}\\p{Cs}\\p{Zl}\\p{Zp}]+$" },

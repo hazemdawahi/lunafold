@@ -134,6 +134,10 @@ class Fixture {
         const res = await p.stopServer(str(args, "deviceId"), body, [409]);
         return { status: res.status, body: res.body };
       }
+      case "restartServer": {
+        const res = await p.web("POST", `/v1/machines/${str(args, "deviceId")}/restart`, {}, [409]);
+        return { status: res.status, body: res.body };
+      }
       case "createSession":
         return p.createSession(this.boot.space.spaceId, str(args, "prompt"), args.cwd === undefined ? "" : str(args, "cwd"), undefined,
           args.deviceId === undefined ? undefined : str(args, "deviceId"));

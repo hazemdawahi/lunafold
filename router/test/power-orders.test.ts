@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULTS,
+  type GpuReport,
   type MachinePower,
   type OffState,
   type PowerAction,
@@ -64,6 +65,7 @@ class Hub {
   t = T0;
   records = new Map<string, string>();
   reports = new Map<string, PowerReport>([[S, report("gcp", { off: true })]]);
+  gpu: GpuReport | null = null;
   up = true;
   /** Until then its closed connection still counts as one for the owner. */
   graceUntil = 0;
@@ -91,6 +93,7 @@ class Hub {
       store: (id, r) => void (r === null ? this.records.delete(id) : this.records.set(id, r)),
       ids: () => [...this.records.keys()],
       report: (id) => this.reports.get(id) ?? null,
+      gpu: () => this.gpu,
       connected: () => this.up,
       online: () => this.up || this.t < this.graceUntil,
       bootId: () => this.boot,
@@ -1290,6 +1293,117 @@ describe.each([
     it("needs a helper that may", () => {
       const h = new Hub(anew);
       expect(h.do((o) => o.restart(S, {}))).toEqual({ code: "machine_always_on" });
+    });
+
+    describe("for the driver of a new server's graphics card", () => {
+      const card = (more: Partial<GpuReport> = {}): GpuReport => ({ state: "restart", restart: "now", maker: "nvidia", card: "NVIDIA L4", count: 1, line: "Lunafold can restart it now.", at: T0, ...more });
+      /** The server's report, as the router has stored it. */
+      const says = (h: Hub, gpu: GpuReport | null, more: Partial<PowerReport> = {}) => {
+        h.gpu = gpu;
+        h.reports.set(S, { provider: "other", noPlan: "provider", restart: true, ...more });
+        h.do((o) => o.reported(S));
+      };
+      const server = () => {
+        const h = new Hub(anew);
+        h.hello();
+        return h;
+      };
+      const last = (h: Hub) => (h.sent.at(-1)!.m as { order: object }).order;
+
+      it("comes by itself, and once", () => {
+        const h = server();
+        says(h, card({ state: "setting_up", restart: undefined }));
+        expect(h.now).toBe("on");
+        says(h, card());
+        expect(h.view()).toMatchObject({ state: "stopping", step: "saving", restarting: true });
+        says(h, card());
+        h.say("saved");
+        expect(h.steps()).toEqual(["save", "restart"]);
+        expect(last(h)).toMatchObject({ step: "restart", idle: true, notAfter: h.t + WAIT });
+        h.say("restarting");
+        h.close();
+        h.hello("boot-2");
+        says(h, card()); // it came late
+        expect(h.now).toBe("on");
+        says(h, card({ at: T0 + 1 }));
+        expect(h.now).toBe("saving");
+      });
+      it("not for the owner's restart, without a helper that may, or while it is not on", () => {
+        const h = server();
+        says(h, card({ restart: "owner" }));
+        says(h, card(), { restart: undefined });
+        expect(h.now).toBe("on");
+        h.reports.set(S, report("gcp", { off: true, restart: true }));
+        h.stop();
+        says(h, card(), report("gcp", { off: true, restart: true }));
+        h.say("saved");
+        expect(h.steps()).toEqual(["save", "off"]);
+      });
+      it("waits for a reply, and ends no program", () => {
+        const h = server();
+        const programs = [{ name: "python3 train.py", since: T0 }];
+        says(h, card(), { programs });
+        expect(h.now).toBe("on");
+        h.busy = [SESSION];
+        says(h, card());
+        expect(h.now).toBe("reply");
+        h.busy = [];
+        h.do((o) => o.idle(S));
+        expect(h.now).toBe("saving");
+        h.say("busy", { step: "save", programs }); // it began since the report
+        expect(h.view()).toMatchObject({ state: "on" });
+        says(h, card(), { programs });
+        expect(h.now).toBe("on");
+        says(h, card());
+        expect(h.now).toBe("saving");
+      });
+      it.each([
+        ["the card's unit says no", (h: Hub) => h.say("busy", { reasons: ["check_failed"] })],
+        ["the helper does not answer", (h: Hub) => h.say("no_helper")],
+        ["the server falls silent", (h: Hub) => (h.close(), h.hello("boot-1"), h.say("late"))],
+      ])("nobody hears that it did not come: %s", (_why, no) => {
+        const h = server();
+        says(h, card());
+        h.say("saved");
+        no(h);
+        expect(h.view()).toMatchObject({ state: "on" });
+        expect(h.view().result).toBeUndefined();
+        expect(h.backs().length).toBeGreaterThan(0);
+        says(h, card());
+        expect(h.now).toBe("on");
+      });
+      it("a server that does not come back is one that did not start", () => {
+        const h = server();
+        says(h, card());
+        h.say("saved");
+        h.say("restarting");
+        h.close();
+        h.pass(DEFAULTS.powerStartMaxMs);
+        expect(h.view()).toMatchObject({ state: "not_started", result: { class: "timeout" } });
+      });
+      it("a tap meanwhile makes it the owner's", () => {
+        const h = server();
+        says(h, card());
+        expect(h.do((o) => o.restart(S, {}))).toBeNull();
+        h.say("saved");
+        expect(last(h)).not.toHaveProperty("idle");
+        h.say("busy", { reasons: ["check_failed"] });
+        expect(h.view()).toMatchObject({ state: "not_stopped", result: { class: "busy" } });
+      });
+      it("nobody restarts into a kernel that is not whole", () => {
+        const h = server();
+        says(h, card({ restart: "owner" }));
+        expect(h.view().can.restart).toBe(true);
+        expect(h.do((o) => o.restart(S, {}))).toBeNull();
+        h.say("saved");
+        h.say("busy", { reasons: ["next_kernel"] }); // since its last report
+        expect(h.view()).toMatchObject({ state: "on" });
+        says(h, card({ state: "unavailable", reason: "next_kernel_incomplete", restart: undefined }));
+        expect(h.view().can.restart).toBe(false);
+        expect(h.do((o) => o.restart(S, {}))).toEqual({ code: "invalid_state", details: { state: "next_kernel_incomplete" } });
+        says(h, card({ state: "unavailable", reason: "driver_broken", restart: undefined }));
+        expect(h.view().can.restart).toBe(true);
+      });
     });
   });
 

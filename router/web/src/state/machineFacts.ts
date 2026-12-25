@@ -35,12 +35,15 @@ interface Known {
   disk: { free: number | null; size: number | null };
 }
 
+/** A card's name without its maker's: "RTX 4090", "H100". */
+const cardName = (model: string) => model.replace(/^NVIDIA\s+/i, "").replace(/^GeForce\s+/i, "");
+
 export function knownOf(device: Device | null): Known {
   const d = device as Reported | null;
   const h = d?.hardware ?? null;
   const gpus = [...(Array.isArray(h?.gpus) ? h.gpus : [])]
     .sort((a, b) => (count(b?.vramBytes) ?? 0) - (count(a?.vramBytes) ?? 0))
-    .flatMap((g) => (typeof g?.model === "string" && g.model ? [{ model: g.model.replace(/^NVIDIA\s+/i, "").replace(/^GeForce\s+/i, ""), memory: memoryText(g.vramBytes) }] : []));
+    .flatMap((g) => (typeof g?.model === "string" && g.model ? [{ model: cardName(g.model), memory: memoryText(g.vramBytes) }] : []));
   return {
     cpus: count(h?.cpus),
     memory: memoryText(h?.memoryBytes),
@@ -60,7 +63,10 @@ export function gpuText(gpus: Known["gpus"]): string | null {
 /** What it is good at, a few words long: its graphics card, else Xcode, else many CPUs, else its memory; null when it has said nothing. */
 export function factOf(device: Device | null): string | null {
   const k = knownOf(device);
-  if (k.gpus.length > 0) return gpuText(k.gpus);
+  // A server's card that is not set up yet is no part of its hardware: programs cannot reach it (files-api.md §12).
+  const gpu = device?.gpu;
+  const card = gpuText(k.gpus) ?? (gpu ? `${gpu.count > 1 ? `${gpu.count} × ` : ""}${cardName(gpu.card)}` : null);
+  if (card) return gpu && gpu.state !== "ready" ? `${card}, not ready` : card;
   if (k.xcode) return "Xcode";
   if (k.cpus !== null && k.cpus >= MANY_CPUS) return `${k.cpus} CPUs`;
   return k.memory ? `${k.memory} RAM` : null;

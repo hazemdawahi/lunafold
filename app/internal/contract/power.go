@@ -675,6 +675,8 @@ type OffOrder struct {
 	EndPrograms bool `json:"endPrograms,omitempty"`
 	// NotAfter, with OffOff and OffRestart, is by the router's clock: the helper is asked nothing after it.
 	NotAfter *int64 `json:"notAfter,omitzero"`
+	// Idle, with OffRestart: nobody tapped it, so it does not come where anybody else uses the server (power.md §12.3).
+	Idle bool `json:"idle,omitempty"`
 }
 
 // OffWord is how far the server is with an OffOrder (power.md §10.3).

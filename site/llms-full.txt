@@ -490,9 +490,10 @@ Your phone then asks you to compare one word, so that only your server gets in.
   startup script, or when your phone says that the sign-in ends, run `lunafold agent login claude --on user@server`.
 - **Docker:** on Ubuntu and Debian, Lunafold installs it after one yes. Elsewhere it shows you how, and goes on once
   Docker runs. Connect as root, or as a user who can use `sudo`.
-- **A GPU?** A card that already works there is used as it is, AMD too. On Ubuntu 22.04, 24.04 and 26.04, Lunafold sets
-  up an NVIDIA card from the RTX 20 series on, driver included. Elsewhere, install NVIDIA's driver and Container Toolkit
-  first. RunPod pods don't work.
+- **A GPU?** Use the server right away: its card gets ready meanwhile, in about five minutes, driver included. Its page
+  then says "RTX 4090, ready", or why not. A server in use never restarts by itself: tap **Restart now** when it suits
+  you. This works on Ubuntu 22.04, 24.04 and 26.04, with NVIDIA cards from the RTX 20 series on. A card that already
+  works is used as it is, AMD too. Elsewhere, install NVIDIA's driver and Container Toolkit first. RunPod pods don't work.
 - **Size:** 2 CPUs and 4 GB of memory for most projects, 8 CPUs and 16 GB for big builds.
 
 ## Stop and start a server
@@ -508,8 +509,7 @@ Your phone then asks you to compare one word, so that only your server gets in.
 
 ## Open an app that runs on a server
 
-Run `lunafold ports open 3000`, and the app opens at `localhost:3000`, for you only. The server itself opens no port to
-the internet.
+Run `lunafold ports open 3000`, and the app opens at `localhost:3000`, for you only. The internet can't reach it.
 
 ## Next
 

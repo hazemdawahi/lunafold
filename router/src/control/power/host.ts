@@ -1,5 +1,5 @@
 // The rest of the router as the orders of a stop and a start see it (power.md §10 to §14), and what they tell it.
-import { DEFAULTS, type DeviceId, type MachineStatus, type PowerReport } from "../../../../contracts/ts/src/index.ts";
+import { DEFAULTS, type DeviceId, type GpuReport, type MachineStatus, type PowerReport } from "../../../../contracts/ts/src/index.ts";
 import { now } from "../../lib/clock.ts";
 import { newId } from "../../lib/ids.ts";
 import type { App } from "../app.ts";
@@ -26,6 +26,8 @@ function reportOf(app: App, id: DeviceId): PowerReport | null {
   return power === undefined || (power.plan !== undefined && power.plan.machineId !== id) ? null : power;
 }
 
+const gpuOf = (app: App, id: DeviceId): GpuReport | null => serverOf(app, id)?.report?.gpu ?? null;
+
 const laptops = (app: App): StoredDevice[] => app.devices.active().filter((d) => d.kind === "laptop" && d.capabilities.includes(POWER));
 
 /**
@@ -47,6 +49,7 @@ export function powerHost(app: App): PowerHost {
     },
     ids: () => app.db.all<{ id: DeviceId }>("SELECT id FROM power").map((r) => r.id),
     report: (id) => reportOf(app, id),
+    gpu: (id) => gpuOf(app, id),
     connected: (id) => talks(app, id),
     online: (id) => talks(app, id) || app.hub.online(id, app.devices.get(id)?.closedAt ?? null, now()),
     bootId: (id) => app.devices.get(id)?.bootId ?? null,

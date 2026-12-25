@@ -282,6 +282,8 @@ export interface OffOrder {
   endPrograms?: true;
   /** `off` and `restart`, by the router's clock: the helper is asked nothing after it. */
   notAfter?: TimestampMs;
+  /** `restart`: nobody tapped it, so it does not come where anybody else uses the server (§12.3). */
+  idle?: true;
 }
 export const OFF_STATES = ["saving", "saved", "stalled", "not_saved", "busy", "off", "restarting", "no_helper", "refused", "late"] as const;
 /** `device.poweroff_state`: how far the server is (power.md §10.3). */

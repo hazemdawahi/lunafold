@@ -65,3 +65,23 @@ func (e *Engine) Replies() map[int]time.Time {
 	}
 	return out
 }
+
+// Quiet reports whether nothing of a session is under way here: no reply, also none that goes on by itself or waits for an
+// answer, and no session that comes, goes or starts. An agent that only waits for its next message is quiet: whoever ends
+// it loses nothing (machine.md §7.9).
+func (e *Engine) Quiet() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.draining || e.resting || len(e.starting) > 0 {
+		return false
+	}
+	for _, s := range e.sessions {
+		s.mu.Lock()
+		quiet := s.restsLocked() && s.state == contract.HolderIdle && s.owed == nil && s.modeCalls == 0 && !s.unprompted
+		s.mu.Unlock()
+		if !quiet {
+			return false
+		}
+	}
+	return true
+}

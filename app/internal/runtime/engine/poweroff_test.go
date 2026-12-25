@@ -116,3 +116,31 @@ func TestTellRest(t *testing.T) {
 		}
 	}
 }
+
+// A container is made again only while this says yes: an agent that waits for its next message loses nothing.
+func TestQuietWhileNothingRuns(t *testing.T) {
+	h := newHarness(t, func(d *Deps) { d.Role = contract.DeviceMachine })
+	if !h.e.Quiet() {
+		t.Fatal("not quiet without a session")
+	}
+	h.ready(sidA, 3)
+	h.waitFor("quiet with a session that waits", func([]contract.Message) bool { return h.e.Quiet() })
+	h.mustPrompt(sidA, 3, "prm_1", "fake:permission")
+	h.waitState(sidA, contract.HolderAwaitingPermission)
+	if h.e.Quiet() {
+		t.Fatal("quiet while a reply waits for the owner's answer")
+	}
+	h.e.EndSessions(t.Context(), contract.ContinuationShutdown, 30*time.Second)
+	if h.e.Quiet() {
+		t.Fatal("quiet on a server that is being stopped")
+	}
+	h.e.TakeWork()
+	h.waitFor("quiet again", func([]contract.Message) bool { return h.e.Quiet() })
+
+	h.e.mu.Lock()
+	h.e.starting = map[string]*createStart{"req_1": {}}
+	h.e.mu.Unlock()
+	if h.e.Quiet() {
+		t.Fatal("quiet while a session starts")
+	}
+}
