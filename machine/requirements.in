@@ -14,3 +14,5 @@ defusedxml==0.7.1
 lxml==6.2.1
 xlsxwriter==3.3.6
 python-docx==1.2.0
+# For projects, not for documents: Pythons and packages (contracts/environment.md §4, §5).
+uv==0.14.0

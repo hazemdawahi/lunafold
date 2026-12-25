@@ -88,7 +88,9 @@ func (e *Engine) onCreate(_ context.Context, m *contract.SessionCreateMsg) (any,
 		// A repeat (lost ack, reconnect) while this request is still being created, for example while the
 		// machine installs its agent software: the attempt goes on under the newest lease (D-405), and its
 		// register or create_failed answers the repeat.
-		e.takeNewer(m, "")
+		if e.takeNewer(m, "") {
+			e.newer[m.RequestID] = m
+		}
 		return nil, nil
 	}
 	rec, err := e.loadCreate(m.RequestID)
@@ -129,6 +131,10 @@ func (e *Engine) runCreate(m *contract.SessionCreateMsg, mode string) {
 		e.createMu.Lock()
 		l, left := e.d.Leases.Lease(m.RequestID)
 		again := left && l.Epoch > before.Epoch && !e.d.Leases.Fenced(m.RequestID)
+		if n := e.newer[m.RequestID]; n != nil {
+			m = n // with what the owner allowed since
+		}
+		delete(e.newer, m.RequestID)
 		if !again {
 			e.mu.Lock()
 			delete(e.creating, m.RequestID)
@@ -262,10 +268,11 @@ func (e *Engine) createFailed(m *contract.SessionCreateMsg, err error) {
 func (e *Engine) refuseCreate(m *contract.SessionCreateMsg, err error) {
 	ctx := context.WithoutCancel(e.runCtx())
 	body := asContractError(err).Body()
+	refused, _ := e.d.Leases.Lease(m.RequestID) // the owner's yes can bring a newer one before this is answered
 	if _, cerr := e.d.Router.Call(ctx, &contract.SessionCreateFailedMsg{RequestID: m.RequestID, Error: body}); cerr != nil {
 		e.log.Warn("session.create_failed not sent", "requestId", m.RequestID, "code", string(contract.CodeOf(cerr)))
 	}
-	e.d.Leases.Released(m.RequestID, 0)
+	e.d.Leases.Released(m.RequestID, refused.Epoch)
 }
 
 // forgetCreate drops the record of an attempt that ended before its prompt reached the agent: when the
@@ -346,7 +353,9 @@ func (e *Engine) create(m *contract.SessionCreateMsg, mode string) {
 		e.createFailed(m, err)
 		return
 	}
-	e.catchUp(ctx, m.SpaceID)
+	// In a first copy a project's files come over a long time, the address of its repository last. The owner is asked about all
+	// of them, once: a yes to half of them would not cover the rest (environment.md §10.4).
+	e.catchUp(ctx, m.SpaceID, func() bool { return !e.agentTrusts(ctx, m, mode) })
 	// The space's folder is read once the agent software is there (which can take minutes) and a move of the space
 	// folders is over; until the session is registered a move waits for it (D-337).
 	root, started, err := e.startIn(m.SpaceID, m.RequestID)
@@ -434,7 +443,7 @@ func (e *Engine) create(m *contract.SessionCreateMsg, mode string) {
 		return
 	}
 	bound = e.newSession(sid, 0, m.SpaceID, m.Cwd, cwd)
-	bound.agent, bound.unprompted = ap, true
+	bound.agent, bound.unprompted, bound.grantTrust = ap, true, m.Trust
 	bound.noteModes(created)
 	// The mode of this lease: an agent that restarts under it gets it again (mode.go ensureMode).
 	bound.modeWanted = inEffect

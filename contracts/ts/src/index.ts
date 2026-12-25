@@ -672,6 +672,76 @@ export const DEFAULTS = {
 } as const;
 export type DefaultName = keyof typeof DEFAULTS;
 
+/** The rows `project` of config.md §9. Only a machine uses them, so they stay out of `DEFAULTS`, which the web app loads whole. */
+export const PROJECT_DEFAULTS = {
+  projectReadyWaitMs: 300000,
+  projectReadyShowMs: 1000,
+  projectReadyPollMs: 200,
+  projectLooksMax: 3,
+  projectRetryMaxMs: 86400000,
+  projectJobsMax: 2,
+  projectJobMemoryBytes: 2147483648,
+  projectOomScoreAdj: 500,
+  projectUnitsMax: 8,
+  projectServicesMax: 8,
+  projectFolderDepth: 2,
+  projectFolderEntriesMax: 10000,
+  projectFileReadMaxBytes: 2097152,
+  projectLockReadMaxBytes: 67108864,
+  projectYamlLineMaxBytes: 16384,
+  projectAskedMaxBytes: 256,
+  projectNamesMax: 100,
+  projectNamesShownMax: 10,
+  projectNameLookupsMax: 2000,
+  projectComposeServicesMax: 500,
+  projectRequirementsMax: 32,
+  projectToolLimitMs: 600000,
+  projectPackagesLimitMs: 1800000,
+  projectSetupLimitMs: 1800000,
+  projectSetupTriesMax: 3,
+  projectAskLimitMs: 60000,
+  projectAnswerMaxBytes: 16777216,
+  projectCleanLimitMs: 600000,
+  projectKillGraceMs: 2000,
+  projectWordsMax: 300,
+  projectTailBytes: 65536,
+  projectIdleMs: 180000,
+  projectIdleCpuMs: 50,
+  projectRoomCheckMs: 1000,
+  projectToolRoomBytes: 1073741824,
+  projectPackagesRoomBytes: 1073741824,
+  projectServiceRoomBytes: 268435456,
+  projectArchiveMaxBytes: 536870912,
+  projectArchiveUnpackedBytes: 2147483648,
+  projectVersionsMaxBytes: 33554432,
+  projectFetchIdleMs: 30000,
+  projectFetchTries: 4,
+  projectServiceStartMs: 60000,
+  projectServiceAskMs: 5000,
+  projectServicesStopMs: 5000,
+  postgresSharedBuffers: "32MB",
+  redisDatabaseMax: 9999,
+  projectPython: "3.13",
+  projectPythonOldest: "3.10",
+  projectPnpm: "10.34.10",
+  projectPnpmLock6: "8.15.9",
+  projectPnpmLock5: "7.33.5",
+  projectYarnClassic: "1.22.22",
+  projectYarn: "4.19.0",
+  projectYarnLock4: "3.0.2",
+  projectYarnLock5: "3.1.1",
+  projectYarnLock6: "3.8.7",
+  projectYarnLock8: "4.13.0",
+  projectYarnLock9: "4.14.1",
+  projectBun: "1.5.0",
+  projectPoetry: "2.5.3",
+  projectPoetryLock1: "1.8.5",
+  projectPackaging: "26.3",
+  projectSetuptools: "82.0.0",
+  projectPipenv: "2024.4.1",
+  gitAuthorMaxBytes: 256,
+} as const;
+
 export const FREE_PLAN_DEFAULTS = {
   blobMissingQueryMax: 900,
   downloadMaxChunkReads: 900,
@@ -1362,8 +1432,10 @@ const matchRules = (path: RelPath, patterns: string[], exceptions: string[]): bo
 /** state.md §10.3 (space paths). */
 export const isNeverSynced = (path: RelPath) =>
   matchRules(path, PATH_RULES.neverSynced, PATH_RULES.neverSyncedExceptions);
-/** state.md §10.4 (space paths). */
-export const isProtected = (path: RelPath) => matchRules(path, PATH_RULES.protected, PATH_RULES.protectedExceptions);
+/** What the router protects: the list, and the script that only servers run, which no computer holds for review. */
+export const ROUTER_PROTECTED = [...PATH_RULES.protected, ".lunafold/setup.sh"];
+/** state.md §10.4 (space paths), as the router and the web app see it. */
+export const isProtected = (path: RelPath) => matchRules(path, ROUTER_PROTECTED, PATH_RULES.protectedExceptions);
 export interface Redaction {
   file: "settings.json" | "claude.json";
   /** JSON Pointer into the file. */
@@ -1576,6 +1648,8 @@ export interface ToolingManifest {
   claudeCodeVersion: Semver | null;
   node: { version: Semver };
   npmGlobals: NpmPackage[];
+  /** git's author on this computer (agents.md §5); absent when its name or its address is not set. */
+  git?: { name: string; email: string };
 }
 /** The client capabilities Lunafold announces in ACP `initialize` (agents.md §2). */
 export const ACP_CLIENT_CAPABILITIES = {
@@ -2322,7 +2396,7 @@ export interface SessionRegistration {
   trust?: FolderTrust;
 }
 /** Folder trust (agents.md §3.9, D-344): the kinds of thing a session folder's own files can make the agent run. */
-export const TRUST_GROUPS = ["hooks", "mcp", "helpers", "env", "skills", "agents", "plugins", "approvals", "instructions", "values", "more"] as const;
+export const TRUST_GROUPS = ["hooks", "mcp", "helpers", "env", "skills", "agents", "plugins", "approvals", "instructions", "setup", "values", "more"] as const;
 export type TrustGroup = (typeof TRUST_GROUPS)[number];
 /** One thing in a session folder's files that can run a command or reach a server; the name is a key or an event, never a value. */
 export interface TrustItem {
@@ -2924,6 +2998,11 @@ export interface TurnStartedData {
   prompt: PromptContentBlock[] | null;
   /** A schedule or a loop of the agent started the reply, not the owner (push.md §1). */
   scheduled?: true;
+  /**
+   * The prompt that waits until its project is ready, `promptId` being null: it stays in the queue until this event comes
+   * again with it as `promptId` (environment.md §10.1).
+   */
+  waits?: PromptId;
   truncated?: Truncation;
 }
 export interface TurnEndedData {
@@ -3267,6 +3346,8 @@ export interface CancelResponse {
 }
 export interface SessionActionResponse {
   session: SessionSummary;
+  /** `retry` only: the session never got its first message, and this request starts another one with it (files-api.md §10.7). */
+  request?: SessionRequest;
 }
 /** `POST /v1/sessions/{id}/bring-back` body (handoff.md §6); no body or no `when` means `now`. */
 export interface BringBackRequest {

@@ -105,6 +105,28 @@ describe("trust question", () => {
     });
   });
 
+  describe("with the packages that a server installs (environment.md §10.4)", () => {
+    const setup = (name: string) => ({ group: "setup", count: 1, names: [name] }) as const;
+    const of = (...groups: ReadonlyArray<{ group: string; count: number; names: readonly string[] }>) => groups as unknown as TrustCard["groups"];
+    const HOOK = { group: "hooks", count: 1, names: ["Stop"] };
+
+    it("says it in one sentence, before the commands of the folder's files", () => {
+      expect(trustText(card({ groups: of(setup("npm, uv")) }))).toBe("It installs its packages (npm, uv).");
+      expect(trustText(card({ groups: of(setup("setup.sh")) }))).toBe("It runs its setup.sh.");
+      expect(trustText(card({ groups: of(setup("npm, uv, setup.sh")) }), "claude", "shop")).toBe("shop installs its packages (npm, uv) and runs its setup.sh.");
+      expect(trustText(card({ groups: of(HOOK, setup("npm")) }))).toBe("It installs its packages (npm). It can run commands: 1 hook (Stop).");
+    });
+
+    it("joins the line of the values, and is no change of a folder's files", () => {
+      const VALUES = { group: "values", count: 1, names: ["6 values in 1 file"] };
+      const values: TrustCardValues = { deviceId: "dev_1", root: "shop", files: 1, names: 6, ready: true, signIns: [] };
+      expect(trustText(card({ groups: of(VALUES, setup("npm")), values }), "claude", "shop")).toBe("shop installs its packages (npm).");
+      const changes = [{ group: "setup", name: "npm", change: "added" }, { group: "hooks", name: "Stop", change: "added" }] as unknown as TrustCard["changes"];
+      expect(trustText(card({ groups: of(HOOK, setup("npm")), changes }))).toBe("It installs its packages (npm). New: 1 hook (Stop).");
+      expect(trustText(card({ groups: of(setup("npm")), changes: changes.slice(0, 1) }))).toBe("It installs its packages (npm).");
+    });
+  });
+
   it("names the agent that would run them", () => {
     expect(trustTitle(card(), spaces, "codex")).toBe("Trust projects/app for Codex?");
     expect(trustText(card({ groups: [{ group: "skills", count: 1, names: ["deploy"] }] }), "codex")).toBe("It lets Codex act without asking you: 1 skill (deploy).");

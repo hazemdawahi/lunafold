@@ -105,12 +105,15 @@ describe("ChatBlock for a move", () => {
     expect(show(b as BlockOf<"notice">).textContent).toBe("Interrupted [Request interrupted by user]");
   });
 
-  it("has a tick at the lines of a project that got ready, and at no other note", () => {
-    const note = (key: string, severity = "info"): BlockOf<"notice"> => ({ kind: "notice", key, ts: 0, severity, title: "Ready", description: "" });
-    const tick = (b: BlockOf<"notice">) => show(b).querySelector(".lucide-circle-check") !== null;
-    expect(tick(note("notice:ready:demo:done"))).toBe(true);
-    expect(tick(note("notice:ready:demo:failed", "error"))).toBe(false);
-    expect(tick(note("notice:trust:0a1b"))).toBe(false);
+  it("has a tick at a project that is ready, and at no other note", () => {
+    const note = (title: string, key = "notice:ready:t1", severity = "info"): BlockOf<"notice"> => ({ kind: "notice", key, ts: 0, severity, title, description: "" });
+    const sign = (b: BlockOf<"notice">) => ["circle-check", "circle-dashed", "circle-stop", "triangle-alert"].filter((name) => show(b).querySelector(`.lucide-${name}`) !== null).join();
+    expect(sign(note("Getting shop ready"))).toBe("circle-dashed");
+    expect(sign(note("shop is ready"))).toBe("circle-check");
+    expect(sign(note("shop is ready, but for one thing"))).toBe("circle-dashed");
+    expect(sign(note("shop is still getting ready"))).toBe("circle-dashed");
+    expect(sign(note("shop is ready", "notice:ready:t1", "error"))).toBe("triangle-alert");
+    expect(sign(note("shop is ready", "notice:trust:0a1b"))).toBe("circle-stop");
   });
 });
 

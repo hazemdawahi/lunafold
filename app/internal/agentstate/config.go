@@ -519,7 +519,7 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 		if f.DevicePath == "" {
 			listed[f.LogicalPath] = true
 			if f.LogicalPath != redactionsLP && f.LogicalPath != skippedLP {
-				if p, err := s.generatedPut(f.LogicalPath, lists[f.LogicalPath]); err != nil {
+				if p, err := s.generatedPut(ctx, f.LogicalPath, lists[f.LogicalPath]); err != nil {
 					errs = append(errs, err)
 				} else if p != nil {
 					puts = append(puts, *p)
@@ -788,11 +788,13 @@ func (s *Sync) configPut(f contract.StateFile) (*put, []contract.Redaction, *con
 	return &put{change: ch, content: c, done: record}, red, nil, nil
 }
 
-// generated is one list that the adapter makes (Generator); ok is false when there is none.
+// generated is one list that the adapter makes (Generator); ok is false when there is none, and unsaid are its fields that
+// say nothing of this device (Unsayer).
 type generated struct {
-	data []byte
-	ok   bool
-	err  error
+	data   []byte
+	ok     bool
+	err    error
+	unsaid []string
 }
 
 // generate makes the lists among files. The adapter asks other programs for them, so it runs without the lock.
@@ -803,6 +805,9 @@ func (s *Sync) generate(ctx context.Context, files []contract.StateFile) map[str
 		if lp := f.LogicalPath; ok && f.DevicePath == "" && f.Skip == "" && lp != redactionsLP && lp != skippedLP {
 			var l generated
 			l.data, l.ok, l.err = g.Generate(ctx, lp)
+			if u, ok := s.adapter.(Unsayer); ok {
+				l.unsaid = u.Unsaid(lp)
+			}
 			lists[lp] = l
 		}
 	}
@@ -810,8 +815,8 @@ func (s *Sync) generate(ctx context.Context, files []contract.StateFile) map[str
 }
 
 // generatedPut is the put of a list that the adapter made (nil when there is none, or it says
-// what this laptop last committed, its generatedAt aside).
-func (s *Sync) generatedPut(lp string, l generated) (*put, error) {
+// what this laptop last committed, its generatedAt aside). What it cannot say stays as it is stored.
+func (s *Sync) generatedPut(ctx context.Context, lp string, l generated) (*put, error) {
 	data, err := l.data, l.err
 	if err != nil || !l.ok {
 		return nil, err
@@ -829,9 +834,35 @@ func (s *Sync) generatedPut(lp string, l generated) (*put, error) {
 	if s.st.ManifestHash == sum {
 		return nil, nil
 	}
+	if e, ok := s.remote[lp]; ok && isContent(e) && len(l.unsaid) > 0 {
+		if data, err = s.keepUnsaid(ctx, e, data, l.unsaid); err != nil {
+			return nil, err
+		}
+	}
 	c := memContent(data)
 	return &put{change: putContent(lp, s.listBase(lp), c, s.clock.Now().UnixMilli()), content: c,
 		done: func(*contract.Entry) { s.st.ManifestHash = sum }}, nil
+}
+
+// keepUnsaid is a list with the fields that say nothing of this device as the stored one has them.
+func (s *Sync) keepUnsaid(ctx context.Context, e contract.Entry, data []byte, unsaid []string) ([]byte, error) {
+	old, err := s.download(ctx, e)
+	if err != nil {
+		return nil, err
+	}
+	var list, stored map[string]json.RawMessage
+	if json.Unmarshal(old, &stored) != nil {
+		return data, nil // no list of ours
+	}
+	if err := json.Unmarshal(data, &list); err != nil {
+		return nil, err
+	}
+	for _, field := range unsaid {
+		if v, ok := stored[field]; ok {
+			list[field] = v
+		}
+	}
+	return contract.Marshal(list)
 }
 
 // listBase is the base of a generated list: it replaces whatever list is stored (state.md §13.7).

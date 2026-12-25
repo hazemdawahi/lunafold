@@ -71,6 +71,12 @@ type Generator interface {
 	Generate(ctx context.Context, logicalPath string) (data []byte, ok bool, err error)
 }
 
+// Unsayer names the fields of the last generated list of which this device can say nothing, since the program they come from
+// is not here: they stay as another computer stored them (state.md §13.7, D-795).
+type Unsayer interface {
+	Unsaid(logicalPath string) []string
+}
+
 // SecretRedactor replaces this device's own secrets with their tokens (stream.md §8.7).
 type SecretRedactor interface {
 	RedactOwnSecrets(s string) string

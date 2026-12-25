@@ -84,6 +84,7 @@ class Fixture {
   readonly boot: BootstrapResult;
   readonly caPem: string;
   private adopts = false;
+  private dav: DavClient | null = null;
 
   constructor(router: RouterInstance, phone: Phone, boot: BootstrapResult, caPem: string) {
     this.router = router;
@@ -134,9 +135,18 @@ class Fixture {
         return { status: res.status, body: res.body };
       }
       case "createSession":
-        return p.createSession(this.boot.space.spaceId, str(args, "prompt"), "", undefined, args.deviceId === undefined ? undefined : str(args, "deviceId"));
+        return p.createSession(this.boot.space.spaceId, str(args, "prompt"), args.cwd === undefined ? "" : str(args, "cwd"), undefined,
+          args.deviceId === undefined ? undefined : str(args, "deviceId"));
       case "sessionRequest":
         return p.sessionRequest(str(args, "requestId"));
+      case "trustRequest": {
+        // The owner's yes to the card of a request that waits for it, after Face ID; it returns the card's groups.
+        const id = str(args, "requestId");
+        const { trust } = await p.sessionRequest(id);
+        if (trust === undefined || trust === null) throw new Error("the request has no card");
+        await p.trustRequest(id, trust);
+        return trust.groups;
+      }
       case "session":
         return p.session(str(args, "sessionId"));
       case "events":
@@ -161,8 +171,16 @@ class Fixture {
         return p.prompt(str(args, "sessionId"), str(args, "text"));
       case "putFile": {
         // A file of the space, as an app of the phone saves it (webdav.md).
-        const { password } = await p.createAppPassword("image test files");
-        return new DavClient(this.router.url, this.boot.space.davName, password).put(str(args, "path"), str(args, "text"));
+        if (this.dav === null) {
+          const { password } = await p.createAppPassword("image test files");
+          this.dav = new DavClient(this.router.url, this.boot.space.davName, password);
+        }
+        const path = str(args, "path");
+        const folders = path.split("/").slice(0, -1);
+        for (let i = 1; i <= folders.length; i++) await this.dav.mkcol(folders.slice(0, i).join("/"));
+        const { status } = await this.dav.put(path, str(args, "text"));
+        if (status !== 201 && status !== 204) throw new Error(`PUT ${path}: ${status}`);
+        return { status };
       }
       case "computer":
         // What `init` leaves on the computer that made this router (config.md §1, §2).

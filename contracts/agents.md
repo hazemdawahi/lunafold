@@ -140,7 +140,8 @@ passes `SpawnOptions.LogName`: `agent-<requestId>.log` for a `session.create` be
 - **Machine user** (SEC-8): the runner runs as root and starts the agent as `luna` (uid 1000) with this environment;
   the agent can still read its own credential or login (residual risk, machine.md §1.2). The user is fixed when the
   adapter is built (`SpawnOptions` has no uid). The agent's `PATH` is the image `PATH` plus `:/data/npm-global/bin` (the
-  tool setup prefix, §5); the runner's own `PATH` holds only root-owned directories.
+  tool setup prefix, §5), and in front of it the folders of the project's own tools (environment.md §10.5), which come in
+  `SpawnOptions.ExtraEnv`; the runner's own `PATH` holds only root-owned directories.
 
 ### 2.3 Lifecycle
 
@@ -525,7 +526,9 @@ trusted them. The device decides, before it starts the agent, from its own disk.
 
    **What a machine adds** (D-782): the runner, not the adapter, puts an item of group `values` first when the folder's
    project has values that the owner has not decided for this machine (values.md §5.6). It is there for every agent, and
-   while it is in the list `agentTrusted` is false.
+   while it is in the list `agentTrusted` is false. In the same way it adds an item of group `setup` when it would make the
+   folder's project ready, which runs code of the folder (D-791, environment.md §10.4), but only where the agent itself
+   does not trust the folder. A yes to it counts for every agent too.
 2. **Claude's own trust** (`agentTrusted`): `projects[<key>].hasTrustDialogAccepted === true` in the global config
    (`~/.claude.json`, `<CLAUDE_CONFIG_DIR>/.claude.json`, a machine's `<parent of its config dir>/.claude.json`).
    `<key>` is the repository root (a worktree's main checkout), else the folder or a parent; the home folder never
@@ -549,7 +552,8 @@ trusted them. The device decides, before it starts the agent, from its own disk.
    with it where it was cut. Beside the resume, a holder that lists an item that would have waited emits one canonical
    `notice` (key stream.md §8.4, severity `info`): "New in this folder: 1 hook (PostToolUse)." It records nothing. For an
    item of group `values` the notice says that the values are not there (values.md §6.5), and the holder gives the session
-   back when that reply has ended, so that the next prompt asks. A reply that was cut for another agent (reason `agent_restarted`: the owner's pick at a question above all, modes.md
+   back when that reply has ended, so that the next prompt asks; so it does for one of group `setup`, whose project it
+   leaves as it is until then. A reply that was cut for another agent (reason `agent_restarted`: the owner's pick at a question above all, modes.md
    §6.1) passes the gate of item 3: a file that the reply itself brought, as by an allowed `git checkout`, ran in no
    agent yet, and the owner is there.
 5. **A laptop's lists**: a laptop lists the folders of its sessions that Claude trusts there and sends each list with
@@ -838,9 +842,10 @@ that does not parse is left alone, with a warning, and tried again at the next s
 | Level | What | How |
 |---|---|---|
 | MUST | Claude Code version alignment (§3.8) and the synced user config (`config` class) | runner |
-| SHOULD | `tooling/manifest.json` from the laptop: `{generatedAt, claudeCodeVersion, node: {version}, npmGlobals: [{name, version}]}` (`npm ls -g --depth=0 --json --no-update-notifier`, excluding `npm`, `corepack`, `lunafold`, `@anthropic-ai/claude-code`) | each of the laptop's calls ends after `toolListTimeoutMs`, and when one fails the last list stays (state.md §13.6); the laptop leaves out linked packages (a symlink under `npm root -g`); the origin of other globals cannot be checked (verified: `npm ls -g --json --long` on npm 10.9.4 reports no `resolved` for global packages), so the runner installs missing globals as `luna` with `npm_config_prefix=/data/npm-global npm install -g --ignore-scripts --registry=https://registry.npmjs.org/ --no-update-notifier --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc <name>@<version>` (Go: `contract.MachineNpmConfigArgs()`; npm refuses `/dev/null` for both) into `/data/npm-global` (on the agent's `PATH`, §2.2); the manifest is written through the laptop adapter's optional generator, and with several laptops the list that changed last is stored (state.md §13.7); a package that needs install scripts belongs in the owner's `machine-setup.sh` (SEC-13); failures → warning `tool_install_failed {name}`; `lunafold doctor` lists the left-out names |
+| SHOULD | `tooling/manifest.json` from the laptop: `{generatedAt, claudeCodeVersion, node: {version}, npmGlobals: [{name, version}]}` (`npm ls -g --depth=0 --json --no-update-notifier`, excluding `npm`, `corepack`, `lunafold`, `@anthropic-ai/claude-code`) | each of the laptop's calls ends after `toolListTimeoutMs`, and when one fails the last list stays (state.md §13.6); the laptop leaves out linked packages (a symlink under `npm root -g`); the origin of other globals cannot be checked (verified: `npm ls -g --json --long` on npm 10.9.4 reports no `resolved` for global packages), so the runner installs missing globals as `luna` with `npm_config_prefix=/data/npm-global npm install -g --ignore-scripts --registry=https://registry.npmjs.org/ --no-update-notifier --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc <name>@<version>` (Go: `contract.MachineNpmConfigArgs()`; npm refuses `/dev/null` for both) into `/data/npm-global` (on the agent's `PATH`, §2.2); the manifest is written through the laptop adapter's optional generator, and with several laptops the list that changed last is stored, but for what its laptop cannot say (state.md §13.7); a package that needs install scripts belongs in the owner's `machine-setup.sh` (SEC-13); failures → warning `tool_install_failed {name}`; `lunafold doctor` lists the left-out names |
 | SHOULD | `tooling/machine-setup.sh` (the owner's `~/.lunafold/machine-setup.sh`) | runs once at every runner start (D-118), after the npm globals, as user `luna`, cwd `/data`, in a process group of its own, timeout 15 min (at the timeout or the runner's stop the group gets SIGTERM, then what is left of it SIGKILL after 2 s, or after 4 s when the shell itself ignores SIGTERM; a process that leaves the group, with `setsid` or `set -m`, is not stopped), log `/data/logs/machine-setup.log` (each run starts with a line `=== machine-setup.sh start <UTC time, RFC 3339> sha256:<hex of the script>`; a log over `logMaxBytes` becomes `machine-setup.log.1`, replacing the one before, when the script next starts). What it installs under `/home/luna` stays (the home folder is on a volume, machine.md §1.3); what it installs elsewhere on the root filesystem is gone at every start of a Fly machine and at every image update of an own machine (machine.md §6). So the script must be safe to run again (check before installing), and no marker skips it (older runners' `/data/state/machine-setup.<sha256>.done` files are ignored); failure → warning `machine_setup_failed`, the runner continues |
 | COULD | Python tools (`pipx`/`uv tool` lists) | same pattern |
+| MUST | git's author (D-795): `git: {name, email}` in the same manifest, from `git config --global` `user.name` and `user.email` | the computer leaves `git` out when one of them is not set, is longer than `gitAuthorMaxBytes` or is not one line of printable text. A computer without npm still sends the manifest for it. What a computer cannot say stays as another one stored it (state.md §13.7): `npmGlobals` without npm, `node` without Node, `git` without an author. When nothing is stored, `npmGlobals` is empty and `node` is version `0.0.0`. After each config sync that brought another manifest, not only at its start, the runner writes the author as root to `/run/lunafold/gitconfig` (0644), which the image's `/etc/gitconfig` includes. With several computers the manifest that changed last counts (state.md §13.7). Without `git` the file is left out and git's own message stands. The owner's or a repository's own setting on the machine still wins, by git's order of files |
 
 The runner runs the tool setup once per start, in the background after the first config sync and the start's first
 agent software install attempt (machine.md §1.5, §1.7: `claude` is on `PATH` once installed): it never delays `hello`

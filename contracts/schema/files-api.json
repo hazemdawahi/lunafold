@@ -400,7 +400,10 @@
     "SessionActionResponse": {
       "description": "202 answer of bring-back, run-on, retry and agent-mode",
       "type": "object", "required": ["session"],
-      "properties": { "session": { "$ref": "stream.json#/$defs/SessionSummary" } },
+      "properties": {
+        "session": { "$ref": "stream.json#/$defs/SessionSummary" },
+        "request": { "$ref": "#/$defs/SessionRequest", "description": "retry only: the session never got its first message, and this request starts another one with it (files-api.md §10.7)" }
+      },
       "unevaluatedProperties": false
     },
     "BringBackRequest": {

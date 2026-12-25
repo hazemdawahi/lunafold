@@ -632,7 +632,7 @@ Address: https://lunafold-snowy.vercel.app/docs/environments.md
 Your project's environment comes back by itself on a new machine: its tools, its packages and the values from `.env`. A
 server gets its databases too, and they start empty. You say yes once.
 
-![A session on a new server. Getting demo ready: Node.js 22, npm packages, Postgres, .env. Then: Ready. All 24 tests pass there.](https://lunafold-snowy.vercel.app/docs/img/environments.webp "The project demo, on a server that never had it.")
+![A session on a new server. demo is ready: Node 22, packages (npm), Postgres. All 24 tests pass there.](https://lunafold-snowy.vercel.app/docs/img/environments.webp "The project demo, on a server that never had it.")
 
 ## On another computer
 
@@ -642,21 +642,23 @@ then your tools, each project's packages and its `.env` values. The project you 
 ## On a server
 
 1. Start a session there, or [move one there](https://lunafold-snowy.vercel.app/docs/sessions.md#change-the-machine), and ask for what you want.
-2. The first time, your phone asks once: may this project run its own commands there, and get the values from your
-   `.env` files? Confirm with your face, fingerprint or screen lock.
-3. Your agent installs what's missing, starts the databases and runs the project's checks. Then it does what you asked
-   for.
+2. The first time, your phone asks once: may this project get the values from your `.env` files there? It asks about
+   the packages too, unless Claude Code already trusts that folder on your computer. Confirm with your face,
+   fingerprint or screen lock.
+3. Lunafold installs the tools and packages and starts the databases. The session shows it in one line. Then your
+   message goes to your agent.
 
-It writes the steps into the project's `.lunafold/` folder, and your next server follows them.
+Your agent knows what's there and what's missing, and does the rest, such as the database's tables. What it installs by
+hand goes into the project's `.lunafold/setup.sh`, and your next server runs that by itself.
 
 ## What comes, and how
 
 | What | How it gets there |
 | --- | --- |
-| Tools | Your global npm packages. Between two Macs or two Linux machines, also Homebrew or apt packages and languages. Your agent installs the rest |
+| Tools | Global npm packages. Between two Macs or two Linux computers, also Homebrew or apt packages and languages. On servers, the project's Node, Python or Go |
 | Packages | Installed from the project's lock file, such as `package-lock.json` |
 | `.env` values | Sealed on your computer for that one machine. Your hub can't read them |
-| Databases | On a server, your agent installs and starts them, and they start empty. On a computer, you start them |
+| Databases | On a server, Postgres and Redis start by themselves. Your agent sets up any other. On a computer, you start them |
 | Logins | They stay where they are. You sign in once on each machine |
 
 ## Something is missing?
@@ -664,12 +666,14 @@ It writes the steps into the project's `.lunafold/` folder, and your next server
 - **An `.env` value.** Your phone names it. Add it to the project's `.env` file on your computer: it goes where you
   said yes.
 - **A sign-in,** such as GitHub. Your phone shows the page to open and the code to type.
+- **A step that failed,** such as a package. The session names it with the reason, and your agent goes on from there.
 - **Anything else.** Ask your agent: "Make this project run here." It writes the fix down for the next machine.
 
 ## Details
 
 - An `.env` value can differ per machine. The password of a server's own database stays on that server.
-- Docker Compose files don't run on a server. Your agent installs the same services there without Docker.
+- Docker Compose files don't run on a server. Their Postgres and Redis start there without Docker, and your agent
+  sets up the rest.
 - Commits made on a server carry your name and sync to your computer. Push them from there.
 - For a tool of your own, write `~/.lunafold/machine-setup.sh` on your computer. Each server runs it at every start.
 
@@ -808,14 +812,13 @@ back](https://lunafold-snowy.vercel.app/docs/recovery.md) says how to end its ac
 - Each agent signs in there itself, for example with your Claude plan. Lunafold never sees, stores or copies that login.
   An API key, if you choose one, stays in plain text in `~/.lunafold/machine.env`, and never passes through your hub.
 - The programs an agent runs there can read that login or key, and the `.env` values of the projects you approved for
-  that server. So can the server's first user, and anyone who can run Docker there. Connect only a server you trust.
-  Your claude.ai connectors stay off on it.
+  that server. So can a project's packages and its `.lunafold/setup.sh`, which run first, and the server's first user.
+  So can anyone who can run Docker there: connect only a server you trust. Your claude.ai connectors stay off on it.
 - You can take a project's `.env` values back on the server's page in the web app. What a program there read before is
   out of reach: change that key where you got it.
 - On AWS or Azure you can allow a start key, so your phone starts a server with every computer off. It can only start and
   stop that one server, and your hub keeps it encrypted. **Don't allow**, on the server's page, takes it back.
-- Some files can run code or steer the agent, such as `.mcp.json`. A change an agent makes to one there waits for
-  `lunafold review` on your computer.
+- Some files run code or steer the agent, such as `.mcp.json`. An agent's change there waits for your `lunafold review`.
 
 ## Know the risks
 
@@ -823,8 +826,9 @@ back](https://lunafold-snowy.vercel.app/docs/recovery.md) says how to end its ac
 - In Bypass permissions nothing asks before Claude runs a command. You allow it once, with your face, fingerprint or
   screen lock, and every machine checks that itself.
 - Whoever gets into your hub or your unlocked phone can then use it on all your machines. Turn it off in the settings.
-- Your phone asks you to trust a folder's hooks and MCP servers, unless Claude Code already trusts that folder on your
-  computer. It asks again when one is new or changed. It compares the commands, not the scripts they start.
+- Your phone asks before a folder's hooks, MCP servers or packages run, unless Claude Code trusts that folder on your
+  computer. It asks again when the command of a hook or MCP server is new or changed, but not for its script. For
+  packages and `.lunafold/setup.sh` it asks only once per project.
 - Text in a `CLAUDE.md` file or in Claude's memory can steer later replies, and every machine can change both. In Auto
   mode it can even allow a command, so your phone first asks you to trust the project.
 - A notification shows the project and the machine on your lock screen, but no command, file or reply. Your browser's
@@ -981,7 +985,7 @@ The web app says why, with the names of your machine and your folder. Fix the ca
 | "Today's limit on servers is used up." | Wait until midnight UTC, or raise **API spend** on **Machines**, under **Daily limits** |
 | "The folder is too big for gpu-box's disk." | Free up disk space on the server: your folder may use at most 40% of what's free |
 | "Trust what is new in my-app?", with your folder's name | Read what it lists, then trust it with your face, fingerprint or screen lock |
-| "First time on gpu-box" | Confirm, and your project's `.env` values go there. **Start without them** sends none: the server's page can still give them later |
+| "First time on gpu-box" | Confirm, and your project gets its packages and `.env` values there. The other button starts without the values: the server's page can give them later |
 
 No SSH to your server? Sign Claude in on the server itself: `docker exec -it lunafold-machine lunafold agent login claude`.
 

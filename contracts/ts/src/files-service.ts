@@ -35,7 +35,7 @@ import type {
   TimestampMs,
   WebSessionId,
 } from "./index.ts";
-import { capsFor, DEFAULTS, ERROR_CODES, isNeverSynced, isProtected, PATH_RULES } from "./index.ts";
+import { capsFor, DEFAULTS, ERROR_CODES, isNeverSynced, isProtected, PATH_RULES, ROUTER_PROTECTED } from "./index.ts";
 
 // ---------------------------------------------------------------------------------------------
 // Types (webdav.md §12.1)
@@ -265,7 +265,7 @@ const foldRules = (patterns: string[]): FoldedRule[] =>
 const FOLDED_RULES = {
   neverSynced: foldRules(PATH_RULES.neverSynced),
   neverSyncedExceptions: foldRules(PATH_RULES.neverSyncedExceptions),
-  protected: foldRules(PATH_RULES.protected),
+  protected: foldRules(ROUTER_PROTECTED),
   protectedExceptions: foldRules(PATH_RULES.protectedExceptions),
 };
 const ruleMatchesAt = (rule: FoldedRule, k: number, segs: string[], i: number): boolean => {

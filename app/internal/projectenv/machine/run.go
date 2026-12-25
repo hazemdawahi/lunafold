@@ -57,6 +57,17 @@ func Words(err error) string {
 	return Line(text)
 }
 
+// Why is Words with a program's own line in quotation marks: a script of the project can write it, and both the person and
+// the agent read it.
+func Why(err error) string {
+	var e *ExitError
+	if l := Words(err); errors.As(err, &e) && l == Line(usefulLine(e.Tail)) && l != "" {
+		return `it said "` + strings.ReplaceAll(l, `"`, "'") + `"`
+	} else {
+		return l
+	}
+}
+
 // Line is text as one line: no control characters, no user and password of an address, at most ProjectWordsMax characters.
 func Line(text string) string {
 	text = passwordRe.ReplaceAllString(text, "://")
@@ -167,6 +178,9 @@ func Exec(uid, gid int, env []string, logs string) func(context.Context, Command
 		cmd.Cancel = func() error { stopped = true; return signalGroup(cmd.Process.Pid, syscall.SIGTERM) }
 		cmd.WaitDelay = grace
 		if err = cmd.Start(); err == nil {
+			if !c.Lasts { // Linux only; what the program starts has it too
+				_ = os.WriteFile(fmt.Sprintf("/proc/%d/oom_score_adj", cmd.Process.Pid), []byte(strconv.Itoa(contract.ProjectOomScoreAdj)), 0)
+			}
 			if c.Idle > 0 {
 				go watchIdle(ctx, idle, cmd.Process.Pid, out, c.Idle)
 			}

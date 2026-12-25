@@ -6,7 +6,7 @@ import { agentName } from "../../state/agents.ts";
 import { Attachments, type Attachment } from "../../state/attach.ts";
 import { LinkResolver, Markdown } from "../../render/Markdown.tsx";
 import { RemoteText } from "../../render/remoteText.tsx";
-import type { BlockOf, Part, PlanEntry } from "../../state/chatView.ts";
+import { isReady, type BlockOf, type Part, type PlanEntry } from "../../state/chatView.ts";
 import { moveWords, turnEndWords } from "../../state/chatWords.ts";
 import { editOutgoing, sendAgain, type Outgoing } from "../../state/outbox.ts";
 import type { Passage as PassageData, Shown } from "../../state/passages.ts";
@@ -280,7 +280,7 @@ function Note({ slot, icon: Icon, title, children }: { slot: string; icon: Lucid
 }
 
 const SEVERE = new Set(["warning", "error"]);
-/** The keys of what a server says while it gets a project ready there: each of these lines is a thing done. */
+/** The keys of what a server says when it gets a project ready there: done has a tick, and what is not whole yet an open one. */
 const READY = "notice:ready:";
 
 export function ChatBlock({ b, working = false }: { b: Shown; working?: boolean }) {
@@ -329,9 +329,10 @@ export function ChatBlock({ b, working = false }: { b: Shown; working?: boolean 
       );
     case "notice":
       return (
-        <Line slot="chat-notice" icon={SEVERE.has(b.severity) ? TriangleAlert : b.key.startsWith(READY) ? CircleCheck : CircleStop}>
+        <Line slot="chat-notice" icon={SEVERE.has(b.severity) ? TriangleAlert : !b.key.startsWith(READY) ? CircleStop : isReady(b) ? CircleCheck : CircleDashed}>
           <b>
             <RemoteText text={show(b.title)} />
+            {b.making ? ":" : null}
           </b>{" "}
           <RemoteText text={show(b.description)} />
         </Line>

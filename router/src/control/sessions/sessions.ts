@@ -9,6 +9,7 @@ import {
   type ErrorBody,
   type GrantReason,
   type PausedReason,
+  type QueuedPrompt,
   type ResumeFrom,
   type RevokeReason,
   type RunnerKind,
@@ -22,9 +23,9 @@ import {
   type Where,
 } from "../../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../../contracts/ts/src/files-service.ts";
+import { newId } from "../../lib/ids.ts";
 import { isRecord } from "../../lib/json.ts";
 import { sha256HexSync } from "../../lib/sha256.ts";
-import { newId } from "../../lib/ids.ts";
 import type { Db } from "../db.ts";
 import type { Devices, StoredDevice } from "../devices.ts";
 import { AGENT_NS, type FilesEngine } from "../files/engine.ts";
@@ -39,7 +40,7 @@ import { FolderTrustRecords } from "../trust.ts";
 import { sealsNow, type Values } from "../values.ts";
 import type { Warnings } from "../warnings.ts";
 import { Events } from "./events.ts";
-import { detailOf, leaseView, messageOf, reportMode, SessionStore, stripQueue, summaryOf, type HeldPrompt, type SessionRec } from "./model.ts";
+import { detailOf, leaseView, messageOf, newSessionRec, reportMode, SessionStore, stripQueue, summaryOf, waitingOf, type HeldPrompt, type SessionRec } from "./model.ts";
 
 export interface SessionsHost {
   readonly db: Db;
@@ -218,10 +219,10 @@ export class Sessions {
   /**
    * A reply runs under the lease of now, or begins without another word of the router: a prompt that was delivered, a
    * session that is being created with one, a cut reply that its holder has and did not deal with yet (D-603). A server that
-   * stops waits for it (modes.md §8.1).
+   * stops waits for it (modes.md §8.1). Not for a message that still waits for its project: that one waits for the start.
    */
   works(s: SessionRec): boolean {
-    if (s.lease === null) return false;
+    if (s.lease === null || s.currentTurn?.waits === true) return false;
     const begins = s.request !== null ? !s.holderReported && s.request.prompt !== null : this.cutReplyWaits(s);
     return begins || this.busy(s) || s.currentTurn !== null || s.queue.some((q) => q.state === "delivering");
   }
@@ -509,6 +510,31 @@ export class Sessions {
     };
   }
 
+  /**
+   * D-789: the agent of a new session ended before it got a message, so there is no conversation to go on with. The messages
+   * in the queue, which are all that were not stopped, start the session anew. Null: there is none, or an agent had one.
+   */
+  startAgain(s: SessionRec, at: number): SessionRequest | null {
+    const first = s.queue[0];
+    if (s.wordless !== true || first === undefined) return null;
+    const requestId = newId("req_", at);
+    const agentModeId = s.agentModeId ?? DEFAULT_SESSION_MODE;
+    const { agent, spaceId, cwd, homeLaptopId, staysInCloud } = s;
+    const prompt: QueuedPrompt = { promptId: newId("prm_", at), content: s.queue.flatMap((q) => q.content), from: first.from, queuedAt: at, state: "queued" };
+    const laptopOk = asksFirst(agentModeId) || s.laptopModeId === agentModeId;
+    const again = newSessionRec(requestId, at, {
+      agent,
+      spaceId,
+      cwd,
+      homeLaptopId,
+      staysInCloud,
+      request: { requestId, state: "pending", prompt, agentModeId, laptopOk, error: null, sessionId: null, createdAt: at, updatedAt: at },
+    });
+    this.remove(s.sessionId);
+    this.asked(again, at);
+    return this.requestView(again, at);
+  }
+
   /** A web session request could not become a session: it stays in the list until its owner closes it (files-api.md §10.3). */
   failRequest(s: SessionRec, error: ErrorBody, at: number): void {
     Object.assign(s.request!, { state: "failed", error, updatedAt: at });
@@ -653,12 +679,18 @@ export class Sessions {
         const turnId = String(d["turnId"] ?? "");
         const promptId = typeof d["promptId"] === "string" ? d["promptId"] : null;
         const goesOn = d["source"] === "continuation";
-        s.turnPrompts = this.messageOfStart(s, turnId, promptId, goesOn);
-        s.currentTurn = { turnId, startedAt: e.ts, promptId, ...(goesOn ? { goesOn } : {}) };
+        // D-789: a message that waits for its project keeps its place in the queue until this event names it as `promptId`.
+        const waits = typeof d["waits"] === "string" ? d["waits"] : null;
+        const queued = waits === null ? undefined : s.queue.find((q) => q.promptId === waits);
+        if (queued !== undefined) queued.first ??= turnId;
+        if (waits === null) s.turnPrompts = this.messageOfStart(s, turnId, promptId, goesOn);
+        if (waits === null) delete s.wordless;
+        const stopped = s.currentTurn?.turnId === turnId && s.currentTurn.stopped === true; // while it waited
+        s.currentTurn = { turnId, startedAt: e.ts, promptId: promptId ?? waits, ...(goesOn ? { goesOn } : {}), ...(stopped ? { stopped } : {}), ...(waits !== null ? { waits: true } : {}) };
         // The owner goes on in his terminal after a sign-in that failed there: this reply shows whether it works now.
         if (s.stickyPause === "agent_auth_failed") s.stickyPause = null;
         // D-143: a reply started in the picked mode, so the transcript carries it from here on.
-        if (s.agentModeWish?.state === "applied" && s.agentModeWish.epoch === e.epoch) s.agentModeWish = null;
+        if (waits === null && s.agentModeWish?.state === "applied" && s.agentModeWish.epoch === e.epoch) s.agentModeWish = null;
         this.host.notify.replyStarted(s, e);
         break;
       }
@@ -725,7 +757,10 @@ export class Sessions {
     const before = Object.fromEntries(this.unsaved(s).slice(-1));
     // Without a lease nobody would end or cut this reply here: the message stays in the queue for the next holder's look.
     const i = s.lease === null ? -1 : s.queue.findIndex((q) => q.promptId === promptId);
-    if (i >= 0) return { ...before, [turnId]: { ...stripQueue(s.queue.splice(i, 1)[0]!), first: turnId } };
+    if (i >= 0) {
+      const [q] = s.queue.splice(i, 1);
+      return { ...before, [turnId]: { ...stripQueue(q!), first: q!.first ?? turnId } };
+    }
     const open = this.openMessages(s);
     const waits = open[turnId] ?? open[""];
     const held = waits ?? Object.values(open).find((p) => p.ended !== undefined || p.promptId === promptId);
@@ -839,10 +874,14 @@ export class Sessions {
     if (paths.size > 0) cut.pendingPaths = [...paths].slice(0, DEFAULTS.pendingPathsMax);
   }
 
-  /** The owner stopped the reply that runs, and its end never came: it ends as stopped, and nobody goes on with it. */
+  /**
+   * The owner stopped the reply that runs, and its end never came: it ends as stopped, and nobody goes on with it. One that
+   * still waited for its project takes its message out of the queue.
+   */
   endStopped(s: SessionRec, at: number): boolean {
     const t = s.currentTurn;
     if (t?.stopped !== true) return false;
+    if (t.waits === true) s.queue = waitingOf(s);
     this.emit(s, "turn.ended", `turn:${t.turnId}:end`, { turnId: t.turnId, stopReason: "cancelled", error: null }, at);
     s.currentTurn = null;
     return true;
@@ -1161,8 +1200,11 @@ export class Sessions {
     const how = { reason, cutAt: at, fromDeviceId: holder };
     if (!stopped && (this.busy(s) || (l.kind === "acp" && s.currentTurn !== null) || this.holdsMessage(s))) {
       const turnId = s.currentTurn?.turnId ?? null;
+      const waits = s.currentTurn?.waits === true;
       if (turnId !== null) this.emit(s, "turn.ended", `turn:${turnId}:end`, { turnId, stopReason: "lease_lost", error: null }, at);
-      this.cutReply(s, turnId, { ...how, turnState: s.holderState === "awaiting_permission" ? "awaiting_permission" : "mid_turn" }, at);
+      if (!waits) this.cutReply(s, turnId, { ...how, turnState: s.holderState === "awaiting_permission" ? "awaiting_permission" : "mid_turn" }, at);
+      // D-789: the next holder gets the message itself, which is in the queue, and no reply to go on with but an older one.
+      else if (this.holdsMessage(s) || this.unsaved(s).length > 0) this.cutReply(s, null, { ...how, turnState: "unknown" }, at);
       s.lostEpochs = [...s.lostEpochs, l.epoch].slice(-20);
       s.currentTurn = null;
       if (lost === "expired") this.host.notify.cut(holder, at + DEFAULTS.notifyDelayMs, at);
@@ -1265,8 +1307,10 @@ export class Sessions {
     if (s.errorReason !== null || s.stickyPause !== null || !this.needsRunner(s)) return;
     const d = this.desired(s, at);
     if (l !== null) {
-      const takes = d.kind === "device" && d.device.deviceId === l.holderDeviceId && this.host.orders.pick(l.holderDeviceId) === "runs";
-      if (takes) this.deliver(s, at);
+      const runs = this.host.orders.pick(l.holderDeviceId) === "runs";
+      if (runs && d.kind === "device" && d.device.deviceId === l.holderDeviceId) this.deliver(s, at);
+      // A server that stops begins no reply: a message that waits there for its project comes back into the queue (D-789).
+      else if (!runs && s.currentTurn?.waits === true) this.revoke(s, "stop", "now", at);
       return;
     }
     if (d.kind === "wait") {

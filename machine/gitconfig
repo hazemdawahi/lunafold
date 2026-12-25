@@ -1,3 +1,6 @@
 # git's settings for the whole machine (contracts/values.md, section 6.8).
 [core]
 	excludesFile = /etc/lunafold/gitignore
+# The owner's name and address, which the runner writes there (contracts/agents.md, section 5). Git passes over a file that is not there.
+[include]
+	path = /run/lunafold/gitconfig

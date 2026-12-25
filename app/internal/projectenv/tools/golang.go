@@ -19,7 +19,7 @@ const goList = "https://go.dev/dl/"
 // golang gives a Go: the image's own, else one of <Data>/tools/go, else the newest. When the project asks for a newer one, Go
 // fetches that itself, as go.dev/doc/toolchain says, and checks it.
 func golang(ctx context.Context, m machine.Machine, dir, asked string) (Tool, error) {
-	t := Tool{Name: "go", State: machine.There, Env: []string{"GOMODCACHE=" + cache(m, "go")}}
+	t := Tool{Name: "go", State: machine.There, Env: goEnv(m)}
 	have := func() bool {
 		for _, v := range versions(m, "go", "bin/go") {
 			t.Version, t.Bin = v, toolPath(m, "go", v, "bin")
@@ -63,6 +63,8 @@ func golang(ctx context.Context, m machine.Machine, dir, asked string) (Tool, er
 	t.Version = cmp.Or(v, t.Version)
 	return t, nil
 }
+
+func goEnv(m machine.Machine) []string { return []string{"GOMODCACHE=" + cache(m, "go")} }
 
 func newGo(ctx context.Context, m machine.Machine, t *Tool) error {
 	var list []struct {

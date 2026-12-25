@@ -20,24 +20,38 @@ func (s *session) alreadyRan(p contract.QueuedPrompt) (ran, cut bool, err error)
 	ts, err := s.e.d.Adapter.TurnState(s.ctx, s.id)
 	if err == nil && (ts == contract.TurnMidTurn || ts == contract.TurnAwaitingPermission) {
 		// The queue waits for a cut reply, and its prompts are delivered only between turns: a cut turn in the
-		// transcript is this prompt's.
-		return true, true, nil
+		// transcript is this prompt's, unless it is one from before the last reply that the router knows of. This
+		// prompt waited for its project then (awaitReady), and its agent never had it.
+		waited := false
+		own, stays := s.look()
+		err := s.e.askAgain(s.ctx, s.id, stays, func(error) bool { return true }, func() error {
+			users, old, _, err := s.e.messages(s.ctx, s.id, "", own)
+			waited = old > 0 && old == len(users)
+			return err
+		})
+		return !waited && err == nil, !waited && err == nil, err
 	}
 	return s.findMessage(p, "")
+}
+
+// look is what a search in the conversation goes by: the replies that began under this lease, and whether the session is
+// still here.
+func (s *session) look() (own []string, stays func() bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.began), func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.phase == phaseReady && s.leavesLocked() == nil && (s.turn == nil || !s.turn.cut.Load())
+	}
 }
 
 // findMessage looks for the message p in the conversation that is here, after the start of the reply from, the one that
 // first began with it ("": after the last start before this lease). cut: its reply did not end there. It never guesses
 // (D-604): while it cannot know, it asks again for as long as the session stays here; the error says that it left.
 func (s *session) findMessage(p contract.QueuedPrompt, from string) (found, cut bool, err error) {
-	s.mu.Lock()
-	own := slices.Clone(s.began)
-	s.mu.Unlock()
-	return s.e.findMessage(s.ctx, s.id, p, from, own, func() bool {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return s.phase == phaseReady && s.leavesLocked() == nil && (s.turn == nil || !s.turn.cut.Load())
-	})
+	own, stays := s.look()
+	return s.e.findMessage(s.ctx, s.id, p, from, own, stays)
 }
 
 // findMessage is session.findMessage for the session sid; own are the replies that began under this lease, and stays
@@ -69,19 +83,36 @@ func (e *Engine) askAgain(ctx context.Context, sid string, stays func() bool, ag
 
 // lookFor is one search of findMessage; an error says that this one could not tell.
 func (e *Engine) lookFor(ctx context.Context, sid string, p contract.QueuedPrompt, from string, own []string) (found, cut bool, err error) {
-	users, interrupted, err := e.transcriptUsers(ctx, sid)
+	users, old, interrupted, err := e.messages(ctx, sid, from, own)
+	if err != nil {
+		return false, false, err
+	}
+	for _, u := range slices.Backward(users[old:]) {
+		if u.holds(p.Content) {
+			ts, err := e.d.Adapter.TurnState(ctx, sid)
+			return true, err != nil || ts != contract.TurnIdle || interrupted, nil
+		}
+	}
+	return false, false, nil
+}
+
+// messages are the messages of the conversation that is here, none when there is none or when the router does not say what it
+// knows of the session. The first old of them were there before the start of the reply from ("": before the last start before
+// this lease); own are the replies that began under it. interrupted: transcriptUsers.
+func (e *Engine) messages(ctx context.Context, sid, from string, own []string) (users []userRecord, old int, interrupted bool, err error) {
+	users, interrupted, err = e.transcriptUsers(ctx, sid)
 	if errors.Is(err, fs.ErrNotExist) || contract.IsCode(err, contract.CodeNotFound) || contract.IsCode(err, contract.CodeSessionNotFound) {
-		return false, false, nil // no conversation here
+		return nil, 0, false, nil
 	}
 	if err != nil || len(users) == 0 {
-		return false, false, err
+		return nil, 0, false, err
 	}
 	known, err := e.d.Events.KnownKeys(ctx, sid)
 	if refused := new(contract.Error); errors.As(err, &refused) && !sendAgain(err) {
-		return false, false, nil // the router says no, and would again: the message goes, with a look first
+		return nil, 0, false, nil // the router says no, and would again: the message goes, with a look first
 	}
 	if err != nil {
-		return false, false, err
+		return nil, 0, false, err
 	}
 	start := int64(-1)
 	if first, ok := known[contract.TurnStartEventKey(from)]; ok && from != "" && !first.Retracted {
@@ -95,16 +126,12 @@ func (e *Engine) lookFor(ctx context.Context, sid string, p contract.QueuedPromp
 			}
 		}
 	}
-	for _, u := range slices.Backward(users) {
+	for i, u := range slices.Backward(users) {
 		if !u.follows(known, start) {
-			break // this record and the earlier ones were there before that start
-		}
-		if u.holds(p.Content) {
-			ts, err := e.d.Adapter.TurnState(ctx, sid)
-			return true, err != nil || ts != contract.TurnIdle || interrupted, nil
+			return users, i + 1, interrupted, nil // this record and the earlier ones were there before that start
 		}
 	}
-	return false, false, nil
+	return users, 0, interrupted, nil
 }
 
 // sentAgain is the message content as an agent gets it a second time: with the sentence that asks for a look first, which

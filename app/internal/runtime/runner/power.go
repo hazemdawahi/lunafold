@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/projectenv"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/hosthelper"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/hoststop"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
@@ -36,10 +37,16 @@ func (r *runner) newPowerStop(n *node.Node) *powerStop {
 	p.Stopper = hoststop.New(hoststop.Options{Folders: p.folders, Meter: n.Meter, ControlDir: r.controlDir(), Offset: n.Offset,
 		Tell: p.queue,
 		Drain: func(ctx context.Context) {
+			over := r.projects.rest(ctx)
 			n.Engine.EndSessions(ctx, contract.ContinuationShutdown, contract.RevokeDeadlineMs*time.Millisecond)
+			over()
 		},
-		Resume: n.Engine.TakeWork, Programs: func() []contract.PowerProgram { return r.programs(n) },
-		Log: r.log.With("component", "power")})
+		Resume: func() {
+			r.projects.resume()
+			n.Engine.TakeWork()
+		},
+		Programs: func() []contract.PowerProgram { return r.programs(n) },
+		Log:      r.log.With("component", "power")})
 	if known := r.report.Load(); known != nil {
 		p.Allow(*known)
 	}
@@ -118,7 +125,7 @@ func (r *runner) watchPower(ctx context.Context) {
 	if p := r.powerStop(); p != nil {
 		p.Allow(report)
 	}
-	report.Programs = hoststop.Programs(n.Engine.Replies())
+	report.Programs = r.left(n)
 	r.report.Store(&report)
 	n.Engine.RefreshStatus()
 	t := time.NewTicker(contract.PowerProgramsEveryMs * time.Millisecond)
@@ -133,10 +140,16 @@ func (r *runner) watchPower(ctx context.Context) {
 	}
 }
 
+// left are the programs that an agent left running. The databases that Lunafold started for a project are none of them: they
+// end with the runner, and the next session finds them again (environment.md §7).
+func (r *runner) left(n *node.Node) []contract.PowerProgram {
+	return hoststop.Programs(n.Engine.Replies(), projectenv.Databases(r.data))
+}
+
 // programs looks at what an agent left running. device.status says it from here on, so that no report is older than the
 // word of a stop that these programs held up (power.md §11.5).
 func (r *runner) programs(n *node.Node) []contract.PowerProgram {
-	found := hoststop.Programs(n.Engine.Replies())
+	found := r.left(n)
 	r.mu.Lock()
 	said := r.report.Load()
 	news := said != nil && !slices.Equal(found, said.Programs)

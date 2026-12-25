@@ -1,0 +1,16 @@
+{
+  "seq": 110,
+  "eventKey": "turn:trn_01m9zm4e40jfg3debmm1py2yrx:start",
+  "type": "turn.started",
+  "ts": 1797431345000,
+  "contentHash": "b1bc80c2d87bb51e6b4349050878682102f805735126053490ba4be2220edd9b",
+  "data": {
+    "turnId": "trn_01m9zm4e40jfg3debmm1py2yrx",
+    "promptId": null,
+    "source": "viewer",
+    "prompt": [{ "type": "text", "text": "Fix the sync debounce so bursts still flush" }],
+    "waits": "prm_01m9zm4d4rancj3y4msgagehn7"
+  },
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "epoch": 4
+}

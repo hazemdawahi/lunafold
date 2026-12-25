@@ -284,6 +284,9 @@ func (s *Sink) call(ctx context.Context, sid string, msg contract.Message) (json
 		if err := s.waitReady(ctx); err != nil {
 			return nil, err
 		}
+		if lv := s.cfg.Leases; lv != nil && lv.Fenced(sid) {
+			return nil, contract.NewError(contract.CodeNotLeaseHolder, "lease self-fenced") // while the connection was away
+		}
 		res, err := s.cfg.Router.Call(ctx, msg)
 		if err == nil || !contract.IsCode(err, contract.CodeUnavailable) || ctx.Err() != nil {
 			return res, err

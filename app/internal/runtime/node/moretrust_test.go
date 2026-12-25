@@ -48,6 +48,30 @@ func TestTheMachineAddsToTheFoldersTrust(t *testing.T) {
 	if ft := list(); ft.AgentTrusted || !slices.Equal(ft.Items, []contract.TrustItem{values, hook}) {
 		t.Errorf("with values: %+v", ft)
 	}
+	// Making its project ready runs the folder's own code, and that the agent's trust allows already.
+	setup := contract.TrustItem{Group: contract.TrustSetup, Name: "npm", Digest: "d3", Root: &root}
+	items = []contract.TrustItem{setup}
+	if ft := list(); !ft.AgentTrusted || !slices.Equal(ft.Items, []contract.TrustItem{hook}) {
+		t.Errorf("a folder that the agent trusts: %+v", ft)
+	}
+	items = []contract.TrustItem{setup, values}
+	if ft := list(); ft.AgentTrusted || !slices.Equal(ft.Items, []contract.TrustItem{values, hook}) {
+		t.Errorf("a folder that the agent trusts, with values: %+v", ft)
+	}
+	own := a.(interface {
+		AgentTrusts(ctx context.Context, rootAbs, cwdAbs, picked string) bool
+	}).AgentTrusts
+	if !own(t.Context(), "/work/dev", "/work/dev/shop", "") {
+		t.Error("the values hide that the agent itself trusts the folder")
+	}
+	fake.SetFolderTrust(contract.FolderTrust{Items: []contract.TrustItem{hook}})
+	if own(t.Context(), "/work/dev", "/work/dev/shop", "") {
+		t.Error("the agent does not trust the folder")
+	}
+	items = []contract.TrustItem{setup}
+	if ft := list(); ft.AgentTrusted || !slices.Equal(ft.Items, []contract.TrustItem{setup, hook}) {
+		t.Errorf("a folder that nobody trusts: %+v", ft)
+	}
 	if got := a.(interface {
 		Terminals([]contract.LocalSpace) []int64
 	}).Terminals(nil); !slices.Equal(got, []int64{7}) {

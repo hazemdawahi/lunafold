@@ -140,10 +140,11 @@ store and may run without it; its store then refuses every access), trusts the P
 `LUNAFOLD_TEST_CA_FILE` besides the system roots, serves the test routes above, starts no power source (IOKit, logind,
 the freeze watch) and claims `sleep_events` as a Mac does, and lets `POST /v1/test/network {online: false}` fail every
 router HTTP call; `lunafold version --json` lists `testHooks` only then. Without `LUNAFOLD_TEST_HOOKS=1` the other two
-variables are ignored with a warning. Three more count only with it: `LUNAFOLD_TEST_BOOT_ID` (stream.md §4.1),
+variables are ignored with a warning. Four more count only with it: `LUNAFOLD_TEST_BOOT_ID` (stream.md §4.1),
 `LUNAFOLD_TEST_SLOW_INSTALL_MS`, how long a runner's install of agent software takes where it installs none (a slow
-install, machine.md §1.7), and `LUNAFOLD_TEST_IDLE_PULL_MS`, which replaces both gaps between the pulls of a machine
-without work (stream.md §7.6) by its milliseconds.
+install, machine.md §1.7), `LUNAFOLD_TEST_IDLE_PULL_MS`, which replaces both gaps between the pulls of a machine without
+work (stream.md §7.6) by its milliseconds, and `LUNAFOLD_TEST_PROJECT_URL`, with which a runner that is no server makes
+projects ready (environment.md §10) and gets each `https://<host>/<path>` from `<url>/<host>/<path>`.
 
 `DaemonStatus`: `{ "version": string, "deviceId": string, "router": { "connected": bool, "lastConnectedAt": int\|null,
 "lastError": ErrorBody\|null }, "mode": "auto"\|"laptop"\|"cloud"\|null, "awake": bool, "spaces": [ { "spaceId", "path",
@@ -1109,6 +1110,72 @@ the value is the same on both plans.
 | copies | `copyChangesFilesMax` | 500 | | L | A3 | the files in it; the others are only counted (D-827) |
 | copies | `copyChangesNamesMaxBytes` | 16384 | | L | A3 | the names of files that one git command gets, half of what a command may have on Windows; more files take more commands (D-827) |
 | copies | `copyCloneMaxMs` | 60000 | | L | A3 | the most that cloning one package folder may take; past it the folder is left out. 60,000 small files took 4 to 23 s on a busy Mac on 2026-12-24 (D-829) |
+| project | `projectReadyWaitMs` | 300000 | | L | A3 | the longest that a message waits until its project is ready on a machine (environment.md §10.1) |
+| project | `projectReadyShowMs` | 1000 | | L | A3 | a wait shorter than this shows no line in the chat (environment.md §10.3) |
+| project | `projectReadyPollMs` | 200 | | L | A3 | how often such a wait looks whether the session leaves or the owner pressed Stop (environment.md §10.1) |
+| project | `projectLooksMax` | 3 | | L | A3 | looks at a project's files in one wait: files that change all the time do not hold the message back (environment.md §10.2) |
+| project | `projectRetryMaxMs` | 86400000 | | L | A3 | the longest pause before what failed is tried again: it begins with `projectReadyWaitMs` and doubles with each failure (environment.md §10.2) |
+| project | `projectJobsMax` | 2 | | L | A3 | projects that one machine makes ready at the same time (environment.md §10.2) |
+| project | `projectJobMemoryBytes` | 2147483648 | | L | A3 | a second one only on a machine with this much memory for each (environment.md §10.2) |
+| project | `projectOomScoreAdj` | 500 | | L | A3 | `oom_score_adj` of the programs that make a project ready: without memory they end first, not the runner or an agent (environment.md §10.2) |
+| project | `projectUnitsMax` | 8 | | L | A3 | folders with packages of their own that are made ready in one project (environment.md §2) |
+| project | `projectServicesMax` | 8 | | L | A3 | databases of one project (environment.md §2.3) |
+| project | `projectFolderDepth` | 2 | | L | A3 | how deep below a project's folder its units are looked for (environment.md §2) |
+| project | `projectFolderEntriesMax` | 10000 | | L | A3 | files and folders that are looked at to find them (environment.md §2) |
+| project | `projectFileReadMaxBytes` | 2097152 | | L | A3 | a larger file of a project is not read (environment.md §2) |
+| project | `projectLockReadMaxBytes` | 67108864 | | L | A3 | a lock file, looked through while packages are installed (environment.md §5) |
+| project | `projectYamlLineMaxBytes` | 16384 | | L | A3 | no YAML with a longer line is read (environment.md §2.4) |
+| project | `projectAskedMaxBytes` | 256 | | L | A3 | the longest range of versions that is read (environment.md §2.1) |
+| project | `projectNamesMax` | 100 | | L | A3 | names of values that are reported missing (environment.md §2.4) |
+| project | `projectNamesShownMax` | 10 | | L | A3 | names in one sentence (environment.md §2.4) |
+| project | `projectNameLookupsMax` | 2000 | | L | A3 | names of a project that are looked up (environment.md §2.4) |
+| project | `projectComposeServicesMax` | 500 | | L | A3 | services of a Compose file that are read (environment.md §2.4) |
+| project | `projectRequirementsMax` | 32 | | L | A3 | requirements files that are read (environment.md §2.4) |
+| project | `projectToolLimitMs` | 600000 | | L | A3 | the longest that getting a tool takes (environment.md §4) |
+| project | `projectPackagesLimitMs` | 1800000 | | L | A3 | the longest that an install of packages takes (environment.md §5) |
+| project | `projectSetupLimitMs` | 1800000 | | L | A3 | the longest that `.lunafold/setup.sh` runs (environment.md §6) |
+| project | `projectSetupTriesMax` | 3 | | L | A3 | how often a `.lunafold/setup.sh` that fails is tried, for one content (environment.md §6) |
+| project | `projectAskLimitMs` | 60000 | | L | A3 | a program that is only asked something (environment.md §3) |
+| project | `projectAnswerMaxBytes` | 16777216 | | L | A3 | what is kept of its answer (environment.md §3) |
+| project | `projectCleanLimitMs` | 600000 | | L | A3 | taking away what a failed step left (environment.md §3) |
+| project | `projectKillGraceMs` | 2000 | | L | A3 | between SIGTERM and SIGKILL for a program that is ended (environment.md §3) |
+| project | `projectWordsMax` | 300 | | L | A3 | characters of the line that says why a step failed (environment.md §3) |
+| project | `projectTailBytes` | 65536 | | L | A3 | the end of a program's output, where that reason is looked for (environment.md §3) |
+| project | `projectIdleMs` | 180000 | | L | A3 | an install that does nothing for this long is ended (environment.md §3) |
+| project | `projectIdleCpuMs` | 50 | | L | A3 | processor time in `projectIdleMs` that still counts as nothing (environment.md §3) |
+| project | `projectRoomCheckMs` | 1000 | | L | A3 | how often the free room is looked at while a program runs (environment.md §3) |
+| project | `projectToolRoomBytes` | 1073741824 | | L | A3 | room that a tool may need beside the reserve, `diskReservePercent` (environment.md §3) |
+| project | `projectPackagesRoomBytes` | 1073741824 | | L | A3 | the same for packages (environment.md §3) |
+| project | `projectServiceRoomBytes` | 268435456 | | L | A3 | the same for a new database (environment.md §3) |
+| project | `projectArchiveMaxBytes` | 536870912 | | L | A3 | the largest archive of a tool (environment.md §4) |
+| project | `projectArchiveUnpackedBytes` | 2147483648 | | L | A3 | the same, unpacked (environment.md §4) |
+| project | `projectVersionsMaxBytes` | 33554432 | | L | A3 | the largest list of versions of a tool's maker (environment.md §4) |
+| project | `projectFetchIdleMs` | 30000 | | L | A3 | a download without a byte for this long starts again where it stopped (environment.md §4) |
+| project | `projectFetchTries` | 4 | | L | A3 | tries in a row that bring nothing until it fails (environment.md §4) |
+| project | `projectServiceStartMs` | 60000 | | L | A3 | the longest that a database takes to answer after its start (environment.md §7) |
+| project | `projectServiceAskMs` | 5000 | | L | A3 | one answer of a database (environment.md §7) |
+| project | `projectServicesStopMs` | 5000 | | L | A3 | the end of all databases when the runner stops (environment.md §7) |
+| project | `postgresSharedBuffers` | 32MB | | L | A3 | `shared_buffers` of a Postgres (environment.md §7) |
+| project | `redisDatabaseMax` | 9999 | | L | A3 | the highest number of a database in a Redis address (environment.md §7) |
+| project | `projectPython` | 3.13 | | P | A3 | the Python of a project that names none (environment.md §4) |
+| project | `projectPythonOldest` | 3.10 | | P | A3 | the oldest that is tried when packages do not install (environment.md §4) |
+| project | `projectPnpm` | 10.34.10 | | P | A3 | pnpm for `lockfileVersion` 9.0 and for no lock file (environment.md §4) |
+| project | `projectPnpmLock6` | 8.15.9 | | P | A3 | pnpm for `lockfileVersion` 6 (environment.md §4) |
+| project | `projectPnpmLock5` | 7.33.5 | | P | A3 | pnpm for `lockfileVersion` 5 (environment.md §4) |
+| project | `projectYarnClassic` | 1.22.22 | | P | A3 | yarn for a lock file of yarn 1 (environment.md §4) |
+| project | `projectYarn` | 4.19.0 | | P | A3 | yarn for a `yarn.lock` of version 10 or later (environment.md §4) |
+| project | `projectYarnLock4` | 3.0.2 | | P | A3 | yarn for a `yarn.lock` of version 4 (environment.md §4) |
+| project | `projectYarnLock5` | 3.1.1 | | P | A3 | of version 5 |
+| project | `projectYarnLock6` | 3.8.7 | | P | A3 | of version 6 |
+| project | `projectYarnLock8` | 4.13.0 | | P | A3 | of version 8 |
+| project | `projectYarnLock9` | 4.14.1 | | P | A3 | of version 9 |
+| project | `projectBun` | 1.5.0 | | P | A3 | bun of a project that names no version (environment.md §4) |
+| project | `projectPoetry` | 2.5.3 | | P | A3 | poetry of a project without a `poetry.lock` (environment.md §4) |
+| project | `projectPoetryLock1` | 1.8.5 | | P | A3 | poetry for a `poetry.lock` that does not say who wrote it (environment.md §4) |
+| project | `projectPackaging` | 26.3 | | P | A3 | poetry's own `packaging` is older than this (environment.md §4) |
+| project | `projectSetuptools` | 82.0.0 | | P | A3 | the setuptools in a `.venv` up to Python 3.11 is older than this (environment.md §5) |
+| project | `projectPipenv` | 2024.4.1 | | P | A3 | pipenv (environment.md §4) |
+| project | `gitAuthorMaxBytes` | 256 | | L | A2, A3 | a longer name or address of git's author is left out (agents.md §5) |
 | laptop | `controlBodyMaxBytes` | 16777216 | | L | A3 | control socket request body (§3); larger → `413 too_large` (hooks fail open) |
 | laptop | `wrapperBringBackPollMs` | 1000 | | L | A3 | after a bring-back, `lunafold claude` polls the session's lease at this interval |
 | laptop | `wrapperBringBackWaitMs` | 120000 | | L | A3 | then gives up and reports the session still on the machine; no limit while the switch waits for the cloud machine's reply to end (`switchAtTurnEnd`, D-129): the wait counts from that reply's end |

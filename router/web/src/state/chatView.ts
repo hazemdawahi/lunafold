@@ -27,7 +27,11 @@ export interface Part {
 export type ToolState = Record<string, unknown>;
 
 export type ViewBlock =
-  | { kind: "user"; key: string; ts: number; blocks: AcpContentBlock[]; source: "viewer" | "terminal" | "continuation" | "transcript"; truncated: boolean; promptId?: string | null }
+  /**
+   * `waited`: for its project, and no agent has had it: it waits `here`, or its machine has `left` meanwhile and the hub has it in
+   * its queue again, until the owner takes it out (contracts/environment.md §10.1).
+   */
+  | { kind: "user"; key: string; ts: number; blocks: AcpContentBlock[]; source: "viewer" | "terminal" | "continuation" | "transcript"; truncated: boolean; promptId?: string | null; waited?: "here" | "left" }
   | { kind: "assistant"; key: string; ts: number; messageId: string; parts: Part[]; live: boolean; truncated: boolean }
   /** `stopped`: the reply was cut during the call, so it neither failed nor goes on. */
   | { kind: "tool"; key: string; ts: number; toolCallId: string; call: ToolState | null; result: ToolState | null; live: ToolState | null; truncated: boolean; stopped?: boolean }
@@ -38,7 +42,8 @@ export type ViewBlock =
   | { kind: "turn_end"; key: string; ts: number; data: TurnEndedData }
   | { kind: "handoff"; key: string; ts: number; data: HandoffData }
   | { kind: "error"; key: string; ts: number; data: SessionErrorData }
-  | { kind: "notice"; key: string; ts: number; severity: string; title: string; description: string }
+  /** `making`: a server is getting the project ready, and the session waits for it (contracts/environment.md §10.3). */
+  | { kind: "notice"; key: string; ts: number; severity: string; title: string; description: string; making?: boolean }
   | { kind: "compaction"; key: string; ts: number; summary: string | null }
   | { kind: "info"; key: string; ts: number; text: string };
 
@@ -75,6 +80,12 @@ function isTruncated(t: Truncation | null | undefined): boolean {
 
 type TurnEndBlock = BlockOf<"turn_end">;
 
+/** The keys of what a server says when it gets a project ready there, before and after (contracts/stream.md §8.4). */
+const READY_STEP = /^(notice:ready:.+):(begin|end)$/;
+
+/** "shop is ready", and not "shop is ready, but for one thing". */
+export const isReady = (b: BlockOf<"notice">): boolean => b.title.endsWith(" is ready");
+
 /** The notice the tailer makes of the agent's interrupt marker record (agents.md §3.3). */
 function isInterruptNotice(e: CanonicalEvent): boolean {
   if (e.type !== "acp.update" || !e.eventKey.startsWith("sys:")) return false;
@@ -88,7 +99,8 @@ function isInterruptNotice(e: CanonicalEvent): boolean {
  * router's `handoff` event follows at the next grant, after the release (R6). The cut turn's end shows once, after its
  * last record (before the next `handoff` or `turn.started`), and the interrupt marker of the cut is not shown: the
  * `handoff` event is the move's one marker. A cut reply that goes on on the same device did not move, as when the owner
- * picked a mode (modes.md §6.1) or its computer slept (handoff.md §3): neither its end nor that `handoff` is shown.
+ * picked a mode (modes.md §6.1) or its computer slept (handoff.md §3): neither its end nor that `handoff` is shown. No reply
+ * was there to cut in a turn whose message only waited for its project, also when its lease ran out (stream.md §8.5).
  * Returns the turn ends to show before each item index (`items.length`: at the end), the event keys not shown in place,
  * and the tool calls that were cut.
  */
@@ -101,7 +113,10 @@ function moveCuts(items: readonly RenderItem[]): { endsBefore: Map<number, TurnE
   items.forEach(({ event: e }, i) => {
     if (e.type === "turn.started") starts.set(e.data.turnId, i);
     else if (e.type === "handoff") lastMove = i;
-    if (e.type !== "turn.ended" || e.data.stopReason !== "handoff") return;
+    if (e.type !== "turn.ended") return;
+    const start = items[starts.get(e.data.turnId) ?? -1]?.event;
+    const waited = start?.type === "turn.started" && Boolean(start.data.waits);
+    if (e.data.stopReason !== "handoff" && !(waited && e.data.stopReason === "lease_lost")) return;
     let to = i + 1;
     while (to < items.length && items[to]!.event.type !== "handoff" && items[to]!.event.type !== "turn.started") to++;
     const from = starts.get(e.data.turnId) ?? lastMove + 1;
@@ -125,6 +140,7 @@ function moveCuts(items: readonly RenderItem[]): { endsBefore: Map<number, TurnE
       hidden.add(next.eventKey);
       return;
     }
+    if (waited) return; // its message goes along: nothing was stopped
     endsBefore.set(to, [...(endsBefore.get(to) ?? []), { kind: "turn_end", key: e.eventKey, ts: e.ts, data: e.data }]);
   });
   return { endsBefore, hidden, stopped };
@@ -172,15 +188,31 @@ function fromRecords(records: readonly RenderItem[], names: ReadonlyMap<string, 
   const pieces = new Map<string, number>();
   const tasks = new TaskList();
   const { endsBefore, hidden, stopped } = moveCuts(items);
+  /** The line of a project that is getting ready. Its end takes its place; without one it goes with the turn that waited. */
+  let making = null as BlockOf<"notice"> | null;
+  /** The messages that waited for that. A move can give one to the next machine: its words stand where they stood first. */
+  const waited = new Set<string>();
 
   // Prompts shown from `turn.started` hide the tailer's copy of the same prompt: matched by promptId, or, for a
   // continuation prompt (it has none), by its text, once.
   const viewerPrompts = new Set<string>();
   const continuationTexts: string[] = [];
+  const waits = new Map<string, "here" | "left">();
+  const waitsIn = new Map<string, string>();
   for (const { event: e } of items) {
+    if (e.type === "turn.ended" && waitsIn.has(e.data.turnId)) {
+      const promptId = waitsIn.get(e.data.turnId)!;
+      if (e.data.stopReason === "handoff" || e.data.stopReason === "lease_lost") waits.set(promptId, "left");
+      else waits.delete(promptId);
+    }
     if (e.type !== "turn.started" || e.data.source === "terminal" || !e.data.prompt) continue;
-    if (e.data.promptId) viewerPrompts.add(e.data.promptId);
-    else if (e.data.source === "continuation") {
+    const promptId = e.data.promptId ?? e.data.waits;
+    if (promptId) {
+      viewerPrompts.add(promptId);
+      if (e.data.waits) waitsIn.set(e.data.turnId, promptId);
+      if (e.data.waits) waits.set(promptId, "here");
+      else waits.delete(promptId);
+    } else if (e.data.source === "continuation") {
       for (const b of e.data.prompt as AcpContentBlock[]) if (b.type === "text" && typeof b.text === "string") continuationTexts.push(b.text);
     }
   }
@@ -196,6 +228,10 @@ function fromRecords(records: readonly RenderItem[], names: ReadonlyMap<string, 
   };
 
   for (const [i, { event: e }] of items.entries()) {
+    if (making && (e.type === "turn.started" || e.type === "turn.ended" || e.type === "handoff")) {
+      out.splice(out.indexOf(making), 1);
+      making = null;
+    }
     out.push(...(endsBefore.get(i) ?? []));
     if (hidden.has(e.eventKey)) continue;
     switch (e.type) {
@@ -257,16 +293,18 @@ function fromRecords(records: readonly RenderItem[], names: ReadonlyMap<string, 
           case "plan":
             out.push({ kind: "plan", key: e.eventKey, ts: e.ts, entries: planEntries(u), live: false });
             break;
-          case "notice":
-            out.push({
-              kind: "notice",
-              key: e.eventKey,
-              ts: e.ts,
-              severity: String(u.severity ?? "info"),
-              title: String(u.title ?? ""),
-              description: String(u.description ?? ""),
-            });
+          case "notice": {
+            const key = e.eventKey.replace(READY_STEP, "$1");
+            const step = e.eventKey.slice(key.length);
+            const b: BlockOf<"notice"> = { kind: "notice", key, ts: e.ts, severity: String(u.severity ?? "info"), title: String(u.title ?? ""), description: String(u.description ?? "") };
+            const at = making?.key === key ? out.indexOf(making) : out.length;
+            // What it made ready stays in the line, unless that has to say what went wrong.
+            if (at < out.length && isReady(b)) b.description = [making?.description, b.description].filter(Boolean).join(". ");
+            out[at] = b;
+            if (step === ":begin") b.making = true;
+            if (step) making = b.making ? b : null;
             break;
+          }
           case "compaction_update": {
             const id = String(u.compactionId ?? e.eventKey);
             const b: BlockOf<"compaction"> = compactions.get(id) ?? { kind: "compaction", key: e.eventKey, ts: e.ts, summary: null };
@@ -296,7 +334,10 @@ function fromRecords(records: readonly RenderItem[], names: ReadonlyMap<string, 
         }
         break;
       }
-      case "turn.started":
+      case "turn.started": {
+        const promptId = e.data.promptId ?? e.data.waits ?? null;
+        if (promptId && waited.has(promptId)) break;
+        if (e.data.waits) waited.add(e.data.waits);
         if (e.data.source !== "terminal" && e.data.prompt && e.data.prompt.length > 0) {
           out.push({
             kind: "user",
@@ -305,12 +346,14 @@ function fromRecords(records: readonly RenderItem[], names: ReadonlyMap<string, 
             blocks: e.data.prompt as AcpContentBlock[],
             source: e.data.source,
             truncated: isTruncated(e.data.truncated),
-            promptId: e.data.promptId ?? null,
+            promptId,
+            ...(e.data.waits && waits.has(e.data.waits) && { waited: waits.get(e.data.waits) }),
           });
         } else if (e.data.source === "continuation") {
           out.push({ kind: "turn_start", key: e.eventKey, ts: e.ts, data: e.data });
         }
         break;
+      }
       case "turn.ended":
         out.push({ kind: "turn_end", key: e.eventKey, ts: e.ts, data: e.data });
         break;

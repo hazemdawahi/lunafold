@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -168,7 +169,7 @@ func (p place) bring(ctx context.Context, ask func() (answer, string, error), st
 func (p place) run(ctx context.Context, script string, c machine.Command, args ...string) (new bool, err error) {
 	var out strings.Builder
 	c.Name, c.Dir, c.Limit, c.Stdout = p.name, p.all, machine.ProjectServiceStartMs*time.Millisecond, &out
-	c.Args = append([]string{"sh", "-c", script, "sh", p.dir}, args...)
+	c.Args, c.Lasts = append([]string{"sh", "-c", script, "sh", p.dir}, args...), true
 	start := p.m.Run
 	if _, err := os.Lstat(filepath.Join(p.dir, "data")); err != nil {
 		c.Room, start = machine.ProjectServiceRoomBytes, p.m.Do
@@ -295,6 +296,28 @@ func Stop(ctx context.Context, m machine.Machine) error {
 		return errors.New("a database did not end in time, since the disk is slow: its own recovery brings it back at the next start")
 	}
 	return err
+}
+
+// Running are the servers that Start started on this volume, by the process ids that they wrote down: the name of each one's
+// process. After a hard stop a number there can belong to somebody else, who has another name.
+func Running(data string) map[int]string {
+	out := map[int]string{}
+	all, err := os.OpenRoot(filepath.Join(data, "services"))
+	if err != nil {
+		return out
+	}
+	defer all.Close()
+	for files, name := range map[string]string{"postgres-*/data/postmaster.pid": "postgres", "redis-*/data/redis.pid": "redis-server"} {
+		found, _ := fs.Glob(all.FS(), files)
+		for _, f := range found {
+			text, _ := needs.ReadFile(all, f) // the agents may write there
+			pid, _, _ := strings.Cut(string(text), "\n")
+			if n, err := strconv.Atoi(strings.TrimSpace(pid)); err == nil {
+				out[n] = name
+			}
+		}
+	}
+	return out
 }
 
 // lines are the values of the lines "<key>=<value>" of a program's output.

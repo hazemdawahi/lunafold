@@ -306,16 +306,18 @@ type agentSpawns struct {
 type agentSpawn struct {
 	dir      string
 	hadFiles bool
+	acp      *fakes.ACPAgent
 }
 
 func (a *agentSpawns) spawn(_ context.Context, opts contract.SpawnOptions) (contract.AgentProcess, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	_, err := os.Stat(filepath.Join(opts.Cwd, "before.md"))
-	a.spawns = append(a.spawns, agentSpawn{dir: opts.Cwd, hadFiles: err == nil})
 	a.pid++
 	p := fakes.NewProcess(5000 + a.pid)
-	fakes.NewACPAgent(p).AddSession(moveSID, opts.Cwd)
+	acp := fakes.NewACPAgent(p)
+	acp.AddSession(moveSID, opts.Cwd)
+	a.spawns = append(a.spawns, agentSpawn{dir: opts.Cwd, hadFiles: err == nil, acp: acp})
 	return p, nil
 }
 

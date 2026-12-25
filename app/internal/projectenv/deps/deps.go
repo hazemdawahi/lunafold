@@ -196,7 +196,7 @@ func Setup(ctx context.Context, m machine.Machine, root string, path, env []stri
 		return Done{}, fmt.Errorf("%s failed %d times and runs again when it changes", setupFile, rec.Tries)
 	}
 	err = m.Do(ctx, machine.Command{Name: "setup", Dir: root, Args: []string{"bash", setupFile}, Path: path, Env: env,
-		Limit: machine.ProjectSetupLimitMs * time.Millisecond, Room: machine.ProjectPackagesRoomBytes})
+		Limit: machine.ProjectSetupLimitMs * time.Millisecond, Idle: machine.ProjectIdleMs * time.Millisecond, Room: machine.ProjectPackagesRoomBytes})
 	var full *machine.NoRoom
 	if err == nil {
 		rec.Done = true

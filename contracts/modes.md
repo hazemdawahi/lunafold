@@ -170,6 +170,7 @@ neither, when it ends a pick: the session is whole on the device that sent it, a
 | `paused` | reason cleared (table above) | `handoff` | §4 |
 | `running`, `awaiting_permission` | owner cancel (`POST /v1/sessions/{id}/cancel`) | `idle` after the holder reports it | `session.cancel {reason: owner}`; the queue is kept |
 | `paused`, `handoff` with no lease | owner cancel while a cut reply waits to go on | `idle`, or as before while a prompt waits too | the reply does not go on: the pending continuation is dropped; the queue is kept |
+| `handoff` with an `acp` lease whose holder reported nothing yet | the same, while the reply waits there for its project | `idle` after the holder reports it | the pending continuation is dropped; `session.cancel {reason: owner}` ends the wait (environment.md §10.1); the queue is kept |
 
 ## 4. Needs-runner and the desired-runner function
 
@@ -418,11 +419,13 @@ lists it, and the grant is not sent again.
   stopReason: lease_lost}`, resolve open permissions/elicitations as cancelled (`by: router`), set `pendingContinuation =
   {needed: true, reason: lease_expired, turnState: mid_turn | awaiting_permission, turnId, cutAt: now, fromDeviceId}`,
   with the reply's message (§7); a cut reply that nobody dealt with (§5.2 item 5) stays as it is instead, and a reply
-  that the holder had only announced still gets its end;
+  that the holder had only announced still gets its end. A reply whose prompt still waited for its project (§7) leaves
+  none: the next holder gets the prompt itself;
   `resumeFrom` = current heads; send `lease.lost {reason: expired}` if the device is connected; evaluate §4.
 - **A reply that the owner stopped is no cut one.** When the holder never reports the end of a reply after the owner's
   `cancel`, because it went away, the expiry or the release ends it: `turn.ended {stopReason: cancelled}`, no
-  continuation, no notification, and nobody goes on with it.
+  continuation, no notification, and nobody goes on with it. A prompt that still waited for its project (§7) leaves the
+  queue with it.
 - **Announced sleep** (D-185): `presence.sleeping` from a laptop lowers `expiresAt` of each of its leases to
   `receivedAt + max(min(flushBudgetMs, sleepFlushBudgetMs), acpCancelWaitMs + agentExitWaitMs + 2000) +
   sleepReleaseGraceMs`, the laptop's sleep deadline. Until `presence.awake` or a `hello` from it, a renew is answered
@@ -669,7 +672,9 @@ mode never carries over from one agent to another.
   for its answer (files-api.md §10.9: the prompt runs in the picked mode), and the holder is the desired runner. The
   entry becomes `delivering`; the holder's ack sets `deliveredEpoch` and `deliveredAt`. The entry leaves the queue
   only when the router accepts a canonical `turn.started` carrying its `promptId` (CR-3); the router then keeps it with
-  that reply (next bullet). While a cut reply waits (§5.2 item 5) nothing is delivered. No ack within
+  that reply (next bullet). One that names it as `waits` (environment.md §10.1) leaves it there: it is the running reply's
+  prompt, so no viewer sees it as queued and `queueLength` leaves it out. While a cut reply waits (§5.2 item 5) nothing is
+  delivered. No ack within
   `promptDeliveryAckTimeoutMs` (or the socket closes) → back to `queued`, delivered again (at-least-once; holders dedupe
   by `promptId` against the `turn.started` events of the session). When the epoch ends (release, expiry, revoke)
   every `delivering` entry returns to the head of the queue in its original order; if the lease expired after a
@@ -688,7 +693,8 @@ mode never carries over from one agent to another.
     reply was not cut, so no notification goes out. A reply that was cut after it has the second message, which goes to
     the head of the queue as one that was delivered before (handoff.md §11 rule 7).
   - When the reply is cut, by a release or an expiry, the message goes into `pendingContinuation.prompt`, and `turnId`
-    there is the reply that first began with it. The router takes no `prompt` from a release.
+    there is the reply that first began with it, or that first waited with it (`waits`): the conversation can have it
+    since then (D-966). The router takes no `prompt` from a release.
   - When the next holder says `running` or `awaiting_permission`, the message belongs to the reply that runs now, also
     when that one's `turn.started` does not name it (a terminal, a device from before D-604). So machines can die one
     after the other, and it is still there.
@@ -779,6 +785,9 @@ session that runs a reply there is not asked again: it keeps its lease until the
 - **A cut reply that the machine has** and did not deal with yet (§5.2 item 5) is a reply that runs there: the stop waits
   until it went on and ended. One that no device has, or that `now` cuts once more, stays with the router and its message
   until the next start.
+- **A message that only waits for its project** (`waits`, §7) is none. The stop does not wait for it: the router revokes
+  that lease at once (`stop`, `now`), also when the wait shows only after the Stop. The message is back in the queue, and the
+  session waits like any other there.
 - **A pick is his Start.** The router checks the unlock and the start first and changes nothing when one is refused, so a
   session never moves to a machine that stays off. An admin's token needs no unlock (auth.md §4.4). A new session without
   a `deviceId` waits and starts nothing.

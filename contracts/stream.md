@@ -167,7 +167,7 @@ D→R = device to router, R→D = router to device. "Id" = the message carries `
 | `session.create` | R→D | yes | `requestId`: `req_<ulid>`; `agent`; `spaceId`; `cwd` (relative); `agentModeId`: string\|null (from `POST /v1/sessions`; the router always names one, `default` when the request named none; `null`, from an older router, means `default`, D-341); `lease`: Lease (granted with this message; its `sessionId` is the `requestId` until the register below); `prompt`: QueuedPrompt\|null; `trust`?: TrustGrant (§7.5, D-344) | Device acks, starts the agent with ACP `session/new`, then ACP `session/set_mode` with that mode, then sends `session.register` with `requestId` and delivers `prompt`. That register re-keys the lease from `requestId` to the agent's `sessionId`, keeping `epoch` and `expiresAt`. Until the router acked it, the device names the lease by both ids in `hello.held` and `lease.renew`, since a dropped connection can take the register with it: the router answers `ok: false` for the id it does not know, and an `ok`, or a listed lease, for either id counts. A `session.register` with this `requestId` that arrives before the ack also activates the lease. Before it starts the agent, and before it delivers the prompt, the device has the request's lease confirmed (modes.md §5.2 item 10); without one, or with one that goes back while the agent starts (a sleep, a move, a stop), it starts nothing and answers nothing, since the request goes to another device (D-405). A message whose lease this device has ended already is answered with `error stale_epoch`, as a grant is (modes.md §5.4). A repeat with the same `requestId` carries the newest lease: the device goes on under that one, for the attempt that still runs or the session it already made, and the prompt runs once. On failure: `session.create_failed`. Refused before any agent starts: a mode the device does not take from the web (modes.md §6), with `mode_not_allowed`; a folder whose own files list something nobody trusted (agents.md §3.9 item 3), with `trust_required` (next row). |
 | `session.create_failed` | D→R | yes | `requestId`; `error`: ErrorBody | ack. Router marks the request failed (files-api.md §10.3). `trust_required` with `details`: FolderTrust `{items: [TrustItem {group, name, digest}], agentTrusted}` (agents.md §3.9) is no failure: the request stays `pending`, derived as `paused(trust_needed)`, until the owner trusts the folder (files-api.md §10.3). |
 | `session.trust_needed` | D→R | yes | `sessionId`; `epoch`; `trust`: FolderTrust (agents.md §3.9) | ack `result: {paused: true}`. Only the lease holder; else `error stale_epoch`. The holder started no agent for a granted session, or ended it before its first message, since its folder lists something nobody trusted (D-348, D-889): the session waits as `paused(trust_needed)` for the owner (files-api.md §10.3), and the holder sends `lease.release` with the continuation it was granted. A router older than this message acks it with no `result`; the holder then emits `session.error` (`internal`, `details.cause: trust_required`), so that the session stops with the reason instead of being granted again. |
-| `session.prompt` | R→D | yes | `sessionId`; `epoch`; `prompt`: QueuedPrompt | Device acks after it wrote ACP `session/prompt` (or terminal input) for it; dedupe by `promptId`. Sent only for an `acp` lease, or a `tui` lease whose wrapper has `prompt_injection` (modes.md §7). |
+| `session.prompt` | R→D | yes | `sessionId`; `epoch`; `prompt`: QueuedPrompt | Device acks after it wrote ACP `session/prompt` (or terminal input) for it, or, for a message that waits until its project is ready, once its first `turn.started` (`waits`) is accepted (environment.md §10.1); dedupe by `promptId`. Sent only for an `acp` lease, or a `tui` lease whose wrapper has `prompt_injection` (modes.md §7). |
 | `session.cancel` | R→D | yes | `sessionId`; `epoch`; `reason`: `owner`\|`bring_back`\|`mode_change` | Ack; runner sends ACP `session/cancel` (or interrupts the TUI). |
 | `session.set_mode` | R→D | yes | `sessionId`; `epoch`; `agentModeId`: string (1–64 chars) | The owner's mode change (files-api.md §10.9, D-143). Sent only for an `active` `acp` lease with no revoke pending whose holder announced capability `agent_mode`, after the holder's first `session.state` of the epoch; while it is unanswered the router delivers no `session.prompt`. The device applies the messages of a session one at a time, in the order they arrive, and acks after the agent's own ACP `session/set_mode` returned. Ahead of the ack it records the mode itself, since an adapter reports only a mode other than the one it was asked for: a canonical `current_mode_update` (key §8.4), then `agentModes.currentModeId` in its next `session.state`. `error invalid_state`: the session does not run there under that epoch, or is leaving, also because its agent was not opened for the picked mode or has a question open (modes.md §6.1); the router keeps the wish for the next holder. Any other `error` refuses the mode and ends the wish: `mode_not_allowed` (a mode the device does not take from the web: outside a laptop's `remoteSessionModes` or a machine's `DEFAULT_REMOTE_SESSION_MODES`, or one of `NEVER_REMOTE_SESSION_MODES` that the owner's yes does not cover there, modes.md §6, §6.1), `invalid_request` (the agent does not offer the mode, or went to another mode instead, which its own `current_mode_update` names), `unavailable` (the agent did not answer within `setModeWaitMs`), `open_in_terminal` (a `tui` lease). Ahead of such an answer, `open_in_terminal` apart, the device emits a canonical `notice` with title `Mode not changed` and the reason as `description` (key §8.4). |
 | `session.permission_response` | R→D | yes | `sessionId`; `epoch`; `requestId`; `outcome`: RequestPermissionOutcome (ACP) | Ack after answering the agent (or the hook). Idempotent on `requestId`. `error mode_not_allowed`: the outcome names an option the device left out of the question (agents.md §2.4, D-342); the question stays open, and the router opens it again for every viewer (§10). Any other `error`: the question is over there, and the router writes its end again as cancelled (§10, D-607). |
@@ -299,7 +299,7 @@ SessionSummary plus:
 | | `spaceComplete` | boolean | no | `false` when the releasing holder's space flush did not finish (handoff.md §2.1); absent = complete |
 | | `pendingPaths` | [string] | no | first 100 of: the cut turn's touched space paths when the release flush did not finish, plus the paths the flush left as conflict copies, lock-blocked, without room or unsent (handoff.md §2.1 R4) |
 | | `cutText` | string | no | only with `needed: true`: what the agent was writing when its reply was cut and keeps in no file (agents.md §1 `CutReply`), without secrets, its paths as tokens (state.md §15). At most `cutTextMaxBytes`: of a longer text the end, after `[...]`. The next holder gives it to the agent (handoff.md §11 rule 12). Routers pass it on and never read it |
-| | `prompt` | QueuedPrompt | no | only with `needed`: the message whose reply was cut (D-604). The router fills it in for `lease.granted` and ignores one in a `lease.release`; `turnId` is then the reply that first began with it (handoff.md §11 rule 2) |
+| | `prompt` | QueuedPrompt | no | only with `needed`: the message whose reply was cut (D-604). The router fills it in for `lease.granted` and ignores one in a `lease.release`; `turnId` is then the reply that first began or waited with it (handoff.md §11 rule 2) |
 | QueuedPrompt | `promptId` | string | yes | `prm_<ulid>` |
 | | `deliveredEpoch`, `deliveredAt` | int | no (together) | set when a holder acked the delivery; the entry stays in the queue until a `turn.started` with its `promptId` is accepted; then the message stays with that reply (modes.md §7) |
 | | `content` | [ACP ContentBlock] | yes | v1 viewers send `text` blocks; images as `image` with `uri: "lunafold-blob:<sha256>"` and `data: ""` (COULD) |
@@ -396,8 +396,10 @@ the first one of each namespace after a reconnect. The newest hint that waits al
 **A session never starts on what waits:** before its agent starts, after a grant and after a `session.create`, the
 machine lets the hints of its space and of the agent state go, and waits until the newest one it knows is applied. A
 grant alone does not do that: it names the seqs of the last release, which can be older, and a `session.create` names
-none. That wait ends after `handoffSyncStallMs`, and then the session starts with what is there. What programs on the
-machine write goes up at once, as always. Computers let no hint wait.
+none. That wait ends after `handoffSyncStallMs`, and then the session starts with what is there. A new session in a
+folder that its agent does not trust by itself waits on while files come, and only that time without any progress ends
+its wait: the owner is asked about all of them, once (environment.md §10.4, D-968). What programs on the machine write
+goes up at once, as always. Computers let no hint wait.
 
 Jobs (jobs.md §10; not switched on) add two optional fields, which no device and no router sends yet: `jobs`: [JobRef]
 here, the commands of its sessions that run on the device or ended there lately, and `jobs`: [JobElsewhere] in
@@ -448,7 +450,7 @@ the message.
 | `type` | `data` fields | Emitted by |
 |---|---|---|
 | `acp.update` | `update`: ACP SessionUpdate (stable variants); `source`: `transcript`\|`runner`; `promptId`: string\|null (the Lunafold prompt this user message carries; the tailer always leaves it null and the `EventSink` fills it in from a prompt it delivered whose transcript copy it has not sent yet, oldest first (the tailer often reads the record after the turn ended; the device keeps these prompts in its state directory, so a process restarted on it still fills them in, and so does its next lease of the session when no other device had it since: a lost lease leaves copies behind, D-450), recomputing `contentHash`, IM-20); `recordUuid`: string\|null; `truncated`: Truncation\|null | tailer (most); runner promotes the turn-end `usage_update`, `current_mode_update` and the message that the agent keeps in no file (`cut:`, §8.4) |
-| `turn.started` | `turnId`: `trn_<ulid>`; `promptId`: string\|null; `source`: `viewer`\|`terminal`\|`continuation`; `prompt`: [ACP ContentBlock]\|null (null for `terminal`). A reply that goes on with the message of a cut reply has the source `continuation` and names it in `promptId`; for a message that is sent again `prompt` is null, since viewers have it (handoff.md §11 rules 2 and 7); `scheduled`?: `true` when a schedule or a loop of the agent started the reply, not the owner (push.md §1); `truncated`?: Truncation | runner / daemon (UserPromptSubmit hook) |
+| `turn.started` | `turnId`: `trn_<ulid>`; `promptId`: string\|null; `source`: `viewer`\|`terminal`\|`continuation`; `prompt`: [ACP ContentBlock]\|null (null for `terminal`). A reply that goes on with the message of a cut reply has the source `continuation` and names it in `promptId`; for a message that is sent again `prompt` is null, since viewers have it (handoff.md §11 rules 2 and 7); `scheduled`?: `true` when a schedule or a loop of the agent started the reply, not the owner (push.md §1); `waits`?: the prompt that waits until its project is ready (environment.md §10.1): `promptId` is null then, the prompt stays in the queue (modes.md §7), and the same event comes again with it as `promptId` and without `waits` once the agent gets it; `truncated`?: Truncation | runner / daemon (UserPromptSubmit hook) |
 | `turn.ended` | `turnId`; `stopReason`: TurnEndReason; `error`: ErrorBody\|null | runner / daemon (Stop, StopFailure, Interrupt hooks) / router (`handoff`, `lease_lost`) |
 | `permission.requested` | `requestId`: `per_<ulid>`; `toolCall`: ACP ToolCallUpdate; `options`: [ACP PermissionOption]; `source`: `acp`\|`tui_hook`; `truncated`?: Truncation | runner / daemon |
 | `permission.resolved` | `requestId`; `outcome`: ACP RequestPermissionOutcome; `by`: `viewer`\|`terminal`\|`runner`\|`router`; `principal`: {`kind`, `id`}\|null | router (viewer answers, cancellations at handoff), daemon (`terminal`: the hook does not see the chosen option, so `outcome` is `{outcome: cancelled}`) |
@@ -501,6 +503,7 @@ computes the same key.
 | refused `session.set_mode` (runner, §5) | `notice:<message id>` | `notice` {severity `warning`, title `Mode not changed`, description} |
 | a cut reply goes on in a folder that lists something nobody trusted there (runner, agents.md §3.9, D-345) | `notice:trust:<sha256(the new digests, sorted, one per line)[0:16]>`: a session says the same news once | `notice` {severity `info`, title `New in this folder`, description names it: "1 hook (PostToolUse)."} |
 | an agent starts without the project's values (runner, values.md §6.5, D-784) | `notice:values:<sha256(the description)[0:16]>`: a session says the same news once | `notice` {severity `info`, title `This session is missing .env values`, description says why and what helps} |
+| a machine makes the session's project ready before a message or a cut reply (runner, environment.md §10.3, D-790) | `notice:ready:<id>:begin`, `notice:ready:<id>:end`, `<id>` the turn's id, or `e<epoch>` for a cut reply | `notice` {severity `info`, title such as `Getting shop ready`, `shop is ready`, description} |
 | error | `err:<ulid>` | — |
 | retract | `retract:<ulid>` | — |
 
@@ -526,21 +529,27 @@ For each CanonicalEventInput with key K and hash H, under the fencing check (mod
 
 Viewers keep a render map keyed by `eventKey`: a later event with the same key replaces the earlier one; `retract`
 removes keys; ordering on screen follows the seq of the **first** insert of a key, but for records that come late. The
-tailer reads them after the reply has ended, and after the next message when that one waited in the queue. So a record of
-the transcript (`source: transcript`) goes before the first `turn.started` or `turn.ended` that its device sent before it
-and whose `ts` is later than its own (D-916). A prompt shows once: viewers show a
-`turn.started` prompt and hide the transcript copy of a viewer prompt (the `acp.update` user message carrying its
-`promptId`) and, for a `turn.started {source: continuation}` without a `promptId`, one `promptId`-less user message with
-the same text. A message that is sent again shows no second time: its copy in the conversation, with the sentence of
-handoff.md §11 rule 7, carries the `promptId` too, and so does the copy of a continuation prompt whose `turn.started`
-names a message. A move shows as one marker, the `handoff` event, which says where the session went. A turn that a move, a
-sleep or a drain cut (`turn.ended {stopReason: handoff}`, sent right after the cancel, handoff.md §2.1 R2) shows its end
-once, after its last record: viewers place it just before the next `handoff` or `turn.started` (the turn's remaining records come in
-the holder's final flush, R4, before the release, so before the grant's `handoff`). The cut's interrupt marker, the
-newest interrupt notice (agents.md §3.3) since the cut turn's `turn.started`, is not shown; an interrupt by the owner
-still is. A `turn.started {source: continuation}` prompt is Lunafold's, not the owner's: viewers show it as a note
-that opens to its text. A `cut:` message comes after the records of its turn. When the interrupt notice of the same turn
-stands right before it, viewers show the message first: the agent wrote it before the owner stopped it.
+tailer reads them after the reply has ended, and after the next message when that one waited in the queue. So a record
+of the transcript (`source: transcript`) goes before the first `turn.started` or `turn.ended` that its device sent
+before it and whose `ts` is later than its own (D-916). A prompt shows once: viewers show a `turn.started` prompt and
+hide the transcript copy of a viewer prompt (the `acp.update` user message carrying its `promptId`) and, for a
+`turn.started {source: continuation}` without a `promptId`, one `promptId`-less user message with the same text. A
+message that is sent again shows no second time: its copy in the conversation, with the sentence of handoff.md §11 rule
+7, carries the `promptId` too, and so does the copy of a continuation prompt whose `turn.started` names a message. A
+`turn.started` with `waits` shows that prompt's words, and they stay where they stood first: a later turn with it as
+`waits` or `promptId`, after a move above all, shows none (D-789). While the prompt waits for a machine in
+`SessionDetail.queue` again, viewers show it there alone, with the other messages that wait. When neither the queue nor
+`currentTurn` has it any more and its last turn only waited and ended with `handoff` or `lease_lost`, the owner took it
+out: viewers show its words no more (D-967). Neither such an end nor the interrupt marker after it shows a line, as
+there was no reply to stop. A move shows as one marker, the `handoff` event, which says where the session went. A turn
+that a move, a sleep or a drain cut (`turn.ended {stopReason: handoff}`, sent right after the cancel, handoff.md §2.1
+R2) shows its end once, after its last record: viewers place it just before the next `handoff` or `turn.started` (the
+turn's remaining records come in the holder's final flush, R4, before the release, so before the grant's `handoff`). The
+cut's interrupt marker, the newest interrupt notice (agents.md §3.3) since the cut turn's `turn.started`, is not shown;
+an interrupt by the owner still is. A `turn.started {source: continuation}` prompt is Lunafold's, not the owner's:
+viewers show it as a note that opens to its text. A `cut:` message comes after the records of its turn. When the
+interrupt notice of the same turn stands right before it, viewers show the message first: the agent wrote it before the
+owner stopped it.
 
 ### 8.6 EphemeralEvent and supersede rules
 

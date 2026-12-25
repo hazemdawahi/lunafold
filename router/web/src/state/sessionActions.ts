@@ -47,7 +47,9 @@ export async function cancelTurn(id: string, turn: string | null): Promise<void>
 }
 
 export async function retrySession(id: string): Promise<void> {
-  await sessionsApi.retry(id);
+  const { request } = await sessionsApi.retry(id);
+  // Its agent never had a message, so another session starts with them (files-api.md §10.7): that one opens once it is there.
+  if (request) app.set({ openRequest: request });
   toast("Trying again…", "success");
 }
 

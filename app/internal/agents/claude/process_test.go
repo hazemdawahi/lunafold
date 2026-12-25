@@ -116,6 +116,19 @@ func TestAgentEnvMachine(t *testing.T) {
 	}
 }
 
+// A project's tools stand first on the agent's PATH (environment.md §10.5), and the adapter runs with the machine's own Node.
+func TestAgentEnvProjectPath(t *testing.T) {
+	e := newEnv(t, contract.DeviceMachine, []string{"PATH=/usr/bin", "HOME=/home/luna"})
+	const path = "/data/spaces/dev/shop/.venv/bin:/run/lunafold/path/0123456789abcdef/node/bin:/usr/bin:/data/npm-global/bin"
+	env, err := e.a.AgentEnv(contract.SpawnOptions{ExtraEnv: []string{"PATH=" + path, "UV_CACHE_DIR=/data/cache/uv"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := envMap(env); m["PATH"] != path || m["PATH#dup"] != "" || m["UV_CACHE_DIR"] != "/data/cache/uv" {
+		t.Fatalf("%q", env)
+	}
+}
+
 // agents.md §2.1, machine.md §1.7: the image carries no adapter; the runner installs it on the data volume at
 // <LUNAFOLD_DATA>/acp/<claudeAgentAcpVersion>, where the machine adapter looks for it. The laptop keeps its own.
 func TestAdapterPrefix(t *testing.T) {

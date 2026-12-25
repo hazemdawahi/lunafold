@@ -241,7 +241,11 @@ func runRunner(ctx context.Context, e *Env, args []string) error {
 	// The process keeps no copy of the enrollment secrets it no longer needs.
 	_ = os.Unsetenv(runner.EnvMachineToken)
 	_ = os.Unsetenv(runner.EnvEnrollCode)
-	return runner.Run(ctx, runner.Options{Env: env, Version: e.Version, Components: e.Components, HTTPClient: e.HTTPClient})
+	project, err := testProject(e, env.Data)
+	if err != nil {
+		return err
+	}
+	return runner.Run(ctx, runner.Options{Env: env, Version: e.Version, Components: e.Components, HTTPClient: e.HTTPClient, Project: project})
 }
 
 func hostArch() contract.Arch {

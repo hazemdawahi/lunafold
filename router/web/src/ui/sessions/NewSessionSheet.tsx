@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { SessionRequest } from "../../contract.ts";
-import { type NewSessionAt, openNewSession } from "../../state/app.ts";
+import { type NewSessionAt, openNewSession, toast } from "../../state/app.ts";
 import { draftAgain } from "../../state/startDraft.ts";
 import { browserStarter } from "../../state/starting.ts";
 import { useStore } from "../../state/store.ts";
@@ -16,7 +16,7 @@ import { TrustAsk } from "./ValuesLine.tsx";
 
 // What the shell shows over any screen (shell/AppShell.tsx): New session, which fills the page (NewSession.tsx), or with
 // `asked` the question of a start that was left and waits for its folder's trust (files-api.md §10.3, D-344), as a sheet
-// over the page the owner is on.
+// over the page the owner is on. A start that asks nothing, as after Retry, shows nothing and opens its session.
 
 const NOWHERE: NewSessionAt = { spaceId: null, cwd: null };
 
@@ -38,8 +38,10 @@ function Asked({ request, onClose }: { request: SessionRequest; onClose: () => v
   useEffect(() => () => starter.leave(), [starter]);
   useEffect(() => {
     if (now.step === "created") navigate(href(["s", now.sessionId]));
-    // Answered on another screen, or taken back: there is nothing to ask any more.
-    if (now.step === "form") onClose();
+    // Answered on another screen, taken back or failed: there is nothing to ask any more.
+    if (now.step !== "form") return;
+    if (now.problem) toast(now.problem, "error");
+    onClose();
   }, [now, onClose]);
   if (!card) return null;
   const waits = now.step !== "trust";

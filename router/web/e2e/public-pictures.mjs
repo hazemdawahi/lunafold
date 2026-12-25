@@ -51,7 +51,7 @@ const SCREENS = {
     says: ["The first result is missing. Fix it.", "It skips the first one.", "All 24 tests pass."],
   },
   /** The demo gets ready on a machine that never had it. */
-  ready: { moment: "ready", go: (p) => p.open(`#/s/${PICTURE.ready}`), says: ["Getting demo ready:", /^Ready$/] },
+  ready: { moment: "ready", go: (p) => p.open(`#/s/${PICTURE.ready}`), says: ["demo is ready", "Node 22, packages (npm), Postgres"] },
   pickMachine: {
     moment: "work",
     go: async (p) => {

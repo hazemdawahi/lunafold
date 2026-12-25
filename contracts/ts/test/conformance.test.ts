@@ -26,6 +26,7 @@ import {
   ERROR_CODES,
   EVENT_TYPES,
   FREE_PLAN_DEFAULTS,
+  PROJECT_DEFAULTS,
   MESSAGE_TYPES,
   OWNER_YES_MODES,
   ownerYesStatement,
@@ -223,7 +224,8 @@ describe("names", () => {
       if (cols[4] !== "") free[name] = Number(cols[4]);
     }
     expect(Object.keys(want).length).toBeGreaterThan(100);
-    expect(DEFAULTS).toEqual(want);
+    expect({ ...DEFAULTS, ...PROJECT_DEFAULTS }).toEqual(want);
+    expect(Object.keys(PROJECT_DEFAULTS).filter((name) => name in DEFAULTS)).toEqual([]);
     expect(FREE_PLAN_DEFAULTS).toEqual(free);
   });
 
@@ -424,6 +426,8 @@ describe("path rules", () => {
     [".claude/agent-memory/reviewer/MEMORY.md", false, false],
     [".mcp.json", false, true],
     ["src/.vscode/tasks.json", false, true],
+    ["shop/.lunafold/setup.sh", false, true], // the router's own; Go's list, which decides what a laptop reviews, has it not
+    ["shop/.lunafold/notes.md", false, false],
     ["CLAUDE.md", false, false],
     ["sam/.claude/.credentials.json", true, true],
     ["box/.credentials.json", true, false],

@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import elicRequested from "../../../contracts/examples/stream/CanonicalEvent.elicitation-requested.json";
 import permRequested from "../../../contracts/examples/stream/CanonicalEvent.permission-requested.json";
+import startedAgain from "../../../contracts/examples/files-api/SessionActionResponse.started-again.json";
 import detailExample from "../../../contracts/examples/stream/SessionDetail.json";
 import type { CanonicalEvent, Device, EventsPage, MachinePower, RouterToViewerMsg, SessionDetail } from "../src/contract.ts";
 import { setFetch } from "../src/api/http.ts";
@@ -14,7 +15,7 @@ import { DiffView } from "../src/ui/sessions/Diff.tsx";
 import { SessionScreen } from "../src/ui/sessions/SessionScreen.tsx";
 import { MachineList, preloadPicks } from "../src/ui/shared/Pick.tsx";
 import { ScreenBoundary } from "../src/ui/shell/ScreenBoundary.tsx";
-import { acp, agentChunk, turnEnded, turnStarted } from "./helpers/events.ts";
+import { acp, agentChunk, ev, turnEnded, turnStarted } from "./helpers/events.ts";
 import { apiError, json } from "./helpers/fakeRouter.ts";
 import { device, LAPTOP, power, SERVER, serverDevice, status } from "./helpers/hub.ts";
 import { render } from "./helpers/render.ts";
@@ -525,6 +526,58 @@ describe("SessionScreen prompts", () => {
     expect(mine()).toEqual(["Run the tests", "Now commit"]);
   });
 
+  describe("a message that waits for its project (contracts/environment.md §10.1)", () => {
+    const starts = (seq: number, id: string) => ev(seq, `turn:${id}:start`, "turn.started", { turnId: id, promptId: null, waits: "prm_2", source: "viewer", prompt: [{ type: "text", text: "Now commit" }] });
+    const waits = { ...running, currentTurn: { turnId: "trn_2", startedAt: 1, promptId: "prm_2", source: "viewer" } } as unknown as SessionDetail;
+    const started = [...history, turnEnded(113, "trn_1"), starts(114, "trn_2")];
+    const off = (queue: unknown[], after: number) => ({ ...idle, updatedAt: running.updatedAt + after, state: "paused", pausedReason: "machine_offline", lease: null, queue, queueLength: queue.length }) as unknown as SessionDetail;
+
+    it.each([
+      ["Remove from queue: Now commit", "handoff"],
+      ["Edit: Now commit", "lease_lost"],
+    ])("is in the conversation no more when it is taken out after its server went off: %s", async (name, end) => {
+      const calls: string[] = [];
+      await show(waits, started, (path, init) => {
+        if (init.method === "GET") return null;
+        calls.push(`${init.method} ${path.replace(`/v1/sessions/${SID}`, "")}`);
+        return new Response(null, { status: 204 });
+      });
+      expect(mine()).toEqual(["Run the tests", "Now commit"]);
+      // The agent of a new session gets the words and is stopped at once (D-966).
+      const note = { sessionUpdate: "notice", severity: "info", title: "Interrupted", description: "[Request interrupted by user]" };
+      await events(turnEnded(115, "trn_2", end), ev(116, "sys:u2:0", "acp.update", { update: note, source: "transcript" }));
+      await changed(off([queued("prm_2", "Now commit")], 1));
+      expect([mine(), queue()]).toEqual([["Run the tests"], ["Now commit"]]);
+      await press(name, all('[data-slot="queue-item"]')[0]!);
+      await changed(off([], 2));
+      expect([calls, mine(), queue()]).toEqual([["DELETE /queue/prm_2"], ["Run the tests"], []]);
+      expect(root!.textContent).not.toMatch(/the reply was stopped|Interrupted/); // there was none
+    });
+
+    it("stays there when the owner stopped it, and when the next machine has it", async () => {
+      await show(waits, started);
+      await events(turnEnded(115, "trn_2", "handoff"));
+      await changed(off([queued("prm_2", "Now commit")], 1));
+      // The hub's word that it runs again can come before the start of that reply.
+      await changed({ ...waits, updatedAt: running.updatedAt + 2, currentTurn: { ...waits.currentTurn!, turnId: "trn_3" } });
+      expect([mine(), queue()]).toEqual([["Run the tests", "Now commit"], []]);
+      await events(starts(116, "trn_3"));
+      await events(turnEnded(117, "trn_3", "cancelled"));
+      await changed(off([], 3));
+      expect([mine(), queue()]).toEqual([["Run the tests", "Now commit"], []]);
+    });
+
+    it("has no Send now beside the next one: no reply runs that could end, and it would throw this one away", async () => {
+      const line = ev(115, "notice:ready:trn_2:begin", "acp.update", { update: { sessionUpdate: "notice", severity: "info", title: "Getting shop ready", description: "Node, packages (npm)" }, source: "runner" });
+      const next = { queue: [queued("prm_3", "And make it blue")], queueLength: 1 };
+      await show({ ...waits, ...next } as SessionDetail, [...started, line]);
+      expect(queue()).toEqual(["And make it blue"]);
+      // Its agent has it: now a reply runs, and the next one can go in its place.
+      await events(turnStarted(116, "trn_2", "viewer", [{ type: "text", text: "Now commit" }], "prm_2"));
+      expect(queue()).toEqual(["And make it blueSend now"]);
+    });
+  });
+
   it("while a reply runs a prompt waits over the box; Send now ends the reply, Edit takes it back", async () => {
     const calls: string[] = [];
     await show(running, history, (path, init) => {
@@ -625,6 +678,24 @@ describe("SessionScreen prompts", () => {
     await settle();
     expect(line()).toBeNull();
   });
+
+  it("a message whose server goes off while it gets the project ready waits over the box, and stands in the chat again after that", async () => {
+    const starts = (seq: number, id: string) => ev(seq, `turn:${id}:start`, "turn.started", { turnId: id, promptId: null, waits: "prm_2", source: "viewer", prompt: [{ type: "text", text: "Now commit" }] });
+    const waits = { ...running, currentTurn: { turnId: "trn_2", startedAt: 1, promptId: "prm_2", source: "viewer" } } as unknown as SessionDetail;
+    await show(waits, [...history, turnEnded(113, "trn_1"), starts(114, "trn_2")]);
+    expect([mine(), queue()]).toEqual([["Run the tests", "Now commit"], []]);
+    await events(turnEnded(115, "trn_2", "handoff"));
+    await changed({ ...idle, updatedAt: running.updatedAt + 1, state: "paused", pausedReason: "machine_offline", lease: null, queue: [queued("prm_2", "Now commit")], queueLength: 1 });
+    expect([mine(), queue()]).toEqual([["Run the tests"], [expect.stringContaining("Now commit")]]);
+    await events(starts(116, "trn_3"));
+    await changed({ ...waits, updatedAt: running.updatedAt + 2, currentTurn: { ...waits.currentTurn!, turnId: "trn_3" } });
+    expect([mine(), queue()]).toEqual([["Run the tests", "Now commit"], []]);
+    // Its agent gets it: the same words, on the same place.
+    const element = all('[data-slot="msg-user"]')[1];
+    await events(turnStarted(117, "trn_3", "viewer", [{ type: "text", text: "Now commit" }], "prm_2"));
+    expect(mine()).toEqual(["Run the tests", "Now commit"]);
+    expect(all('[data-slot="msg-user"]')[1]).toBe(element);
+  });
 });
 
 // What an agent asks is answered in the conversation as on Home: under the finger, before the hub has it.
@@ -702,6 +773,32 @@ describe("SessionScreen answers and Stop", () => {
     expect(line()).toBe("Claude is thinking");
     expect(toasts()).toEqual([expect.stringMatching(/^Not stopped\. /)]);
     expect(hub.calls).toEqual(["/cancel {}", "/cancel {}"]);
+  });
+
+  it("Stop is there too while a reply that moved to a server waits for its project; the line of that wait goes with it", async () => {
+    const line = () => words(root!.querySelector('[data-slot="working-line"]'));
+    const making = acp(113, "notice:ready:e5:begin", { sessionUpdate: "notice", severity: "info", title: "Getting shop ready", description: "Node 22, packages (npm)" }, { source: "runner" });
+    const goesOn = { ...detail, state: "handoff", currentTurn: null, permissions: [], elicitations: [], pendingInputs: 0 } as unknown as SessionDetail;
+    const hub = await holding(goesOn, [...history, making], "/cancel");
+    expect(line()).toBe("Getting shop ready");
+    button("Stop the reply")!.click();
+    await settle();
+    expect(line()).toBe("Stopping…");
+    await hub.answer(json(202, { sent: true }));
+    await changed({ ...goesOn, state: "idle", lease: null, updatedAt: detail.updatedAt + 1 });
+    expect(button("Stop the reply")).toBeUndefined();
+    expect(root!.querySelector('[data-slot="chat-notice"]')).toBeNull();
+  });
+
+  it("Retry of a session whose agent never had a message opens the one that starts with it", async () => {
+    const dead = { ...detail, state: "error", errorReason: "session_not_found", currentTurn: null, lease: null, permissions: [], elicitations: [], pendingInputs: 0 } as unknown as SessionDetail;
+    const hub = await holding(dead, history, "/retry");
+    button("Retry")!.click();
+    await settle();
+    await hub.answer(json(202, startedAgain));
+    expect(app.get().openRequest).toEqual(startedAgain.request);
+    expect(toasts()).toEqual(["Trying again…"]);
+    app.set({ openRequest: null });
   });
 });
 

@@ -134,6 +134,27 @@ func TestCanonicalWaitsWhileSuspendedAndResendsAfterReconnect(t *testing.T) {
 	}
 }
 
+// The lease ends while the event waits for the connection: it does not go out once the connection is back.
+func TestNothingGoesOutAfterAFence(t *testing.T) {
+	r := testrouter.New()
+	r.SetRespond(seqResponder())
+	r.SetState(contract.ConnDisconnected)
+	lm := leases.New(leases.Config{Router: r})
+	lm.Grant(contract.Lease{SessionID: "s1", Epoch: 1})
+	s := New(Config{Router: r, Leases: lm})
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Canonical(context.Background(), "s1", 1, []contract.CanonicalEventInput{msgEvent(t, "a", "x")})
+		done <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	lm.Fence("s1")
+	r.SetState(contract.ConnReady)
+	if err := <-done; !contract.IsCode(err, contract.CodeNotLeaseHolder) || len(testrouter.OfType[*contract.SessionEventsMsg](r)) != 0 {
+		t.Fatalf("%v, sent %d", err, len(r.Sent()))
+	}
+}
+
 func TestStaleEpochReturned(t *testing.T) {
 	r := testrouter.New()
 	r.SetRespond(func(msg contract.Message) (any, error) {

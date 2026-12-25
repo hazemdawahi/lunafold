@@ -3,6 +3,7 @@ package services
 import (
 	"bufio"
 	"context"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -130,6 +131,31 @@ func TestTheRedisConfigurationTakesAnyPassword(t *testing.T) {
 	}
 	if strings.Contains(got, "\nport 1") {
 		t.Error("the password is a line of its own")
+	}
+}
+
+// The processes that a stop of the server must not name as an agent's: those that Start's servers wrote down.
+func TestRunning(t *testing.T) {
+	data := t.TempDir()
+	if got := Running(data); len(got) != 0 {
+		t.Errorf("without a service: %v", got)
+	}
+	for name, text := range map[string]string{
+		"postgres-5432/data/postmaster.pid": "41\n/data/services/postgres-5432/data\n1700000000\n5432\n",
+		"postgres-5433/data/postmaster.pid": "", // it comes up now
+		"redis-6379/data/redis.pid":         "42\n",
+		"redis-6380/log":                    "43\n",
+	} {
+		file := filepath.Join(data, "services", name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := Running(data); !maps.Equal(got, map[int]string{41: "postgres", 42: "redis-server"}) {
+		t.Errorf("%v", got)
 	}
 }
 

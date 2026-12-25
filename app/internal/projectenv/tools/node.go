@@ -58,7 +58,7 @@ func (w nodeWish) fits(version, lts string) bool {
 // node gives the image's own Node when it fits, else one of <Data>/tools/node, else the newest release that fits.
 func node(ctx context.Context, m machine.Machine, asked string) (Tool, error) {
 	want, note := wishNode(asked)
-	t := Tool{Name: "node", State: machine.There, Note: note, Env: []string{"npm_config_cache=" + cache(m, "npm")}}
+	t := Tool{Name: "node", State: machine.There, Note: note, Env: nodeEnv(m)}
 	if version, lts := askNode(ctx, m, "node"); version != "" && want.fits(version, lts) {
 		t.Version = version
 		return t, nil
@@ -110,6 +110,8 @@ func node(ctx context.Context, m machine.Machine, asked string) (Tool, error) {
 	t.State, t.Bin = machine.Made, toolPath(m, "node", t.Version, "bin")
 	return t, place(ctx, m, f, "node", t.Version)
 }
+
+func nodeEnv(m machine.Machine) []string { return []string{"npm_config_cache=" + cache(m, "npm")} }
 
 // askNode asks a Node for its version and the name of its long term support; "" when there is none.
 func askNode(ctx context.Context, m machine.Machine, node string) (version, lts string) {

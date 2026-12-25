@@ -5646,10 +5646,106 @@ ignored files (git-scm.com/docs/git-config, /gitignore).
 
 ## 80. A project's environment (2026-12-23)
 
-What a project needs to run on a server, read from its own files and made there (environment.md). Not switched on: nothing
-calls it yet. Inputs: the code as it is; the files of public projects; the pages of the tools; and trials in a container
-with npm 6 to 11, pnpm 7 to 12, yarn 1.22 and 3.0 to 4.19, bun 1.5, uv 0.14, poetry 1.5 to 2.5 and pipenv 2024.4.
+What a project needs to run on a server, read from its own files and made there (environment.md). Inputs: the code as it
+is; the files of public projects; the pages of the tools; and trials in a container with npm 6 to 11, pnpm 7 to 12, yarn
+1.22 and 3.0 to 4.19, bun 1.5, uv 0.14, poetry 1.5 to 2.5 and pipenv 2024.4. D-798 to D-801 say what is done, D-788 to
+D-797 (2026-12-24) when, and who is asked and told. One constant switches the second part on.
 
+- **D-788 A message waits until its project is ready, and the chat shows it by then.** On a machine the holder first looks
+  at the project for up to `projectReadyShowMs` and sends nothing. When there is work it sends `turn.started`, makes the
+  project ready and then gives the message to the agent; a cut reply waits before its agent starts. The wait ends at the
+  latest `projectReadyWaitMs` after the work began, for whoever waits for it. When the owner stops the reply, or the
+  session moves, the wait ends and not the work. A stop of the server ends both, without waiting for either: no reply runs
+  yet, and the next start goes on from what the work left. Why: an agent that starts in a project without packages spends
+  its first minutes and tokens on them, each time in another way; without a `turn.started` the page would have no reply
+  that the owner could stop. Cost: the first message in a project reaches the agent up to five minutes later, and every
+  message reaches it later by the look, a few files; an install that a stop of the server cuts begins again after the
+  start. Source: environment.md §10.1, §10.2; handoff.md §11; modes.md §7, §8.1; power.md §10.3, §11.1;
+  app/internal/runtime/engine/ready.go; app/internal/runtime/runner/project.go.
+- **D-789 The router's queue is the one home of a message until its agent gets it.** The first `turn.started` of a long
+  wait names the prompt as `waits` and has no `promptId`, so the router keeps it, an older one too; the same event with
+  `promptId` takes it out. A move, a lost lease, a crash or a power cut in the wait leaves it there, and the next holder
+  runs it once. When the owner stops the reply in the wait, its message leaves the queue and no agent hears of it, as
+  with any message that he stops before an agent had it. A new session has no file before its first message, and nobody
+  goes on with a session without one: when it leaves in the wait, or the owner stops it there, its agent gets the
+  message and is stopped once the file has it (D-966); where nobody could do that, "Try again" starts another session
+  with the same words. Why: the first design took the message out of the queue at once and kept a copy on the machine's
+  disk. In a review a server that went away and came back then gave one message to two agents, and another was lost: two
+  homes need an order that a crash can break anywhere. Cost: two events for a long wait; with an older router the next
+  holder also asks the agent to go on with a reply that never began, after an expiry; a new session whose server went
+  away in the wait needs a tap; and one whose agent ended in the wait, after the owner stopped its only message, can
+  only be closed. Source: environment.md §10.1; handoff.md §11; modes.md §5.5, §7; files-api.md §10.7; stream.md §8.4,
+  §8.5.
+- **D-790 One job for each project, and at most two lines in the chat.** A second session waits for the same job. What
+  the runner found of a project that became ready it keeps in its memory, and compares sizes and times of a few files. A
+  wait under `projectReadyShowMs` shows nothing. The lines are the runner's `notice`, which every page shows already.
+  What failed is tried again after a pause that doubles, never beside a reply. Files that another machine keeps, since
+  the hub has no room, are said like a failure: the hub's status tells that it is full, not which files wait, so the
+  line says that some can be missing. Each message asks for that status, since a hub gets full at any time. A folder of
+  packages is replaced only when nobody works in the project: no other agent that had a message, and no program that has
+  its working folder there. Why: two installs in one folder break each other, and so do an install and a dev server that
+  reads it; a check of versions at each message would start several programs; a server without the internet would hold
+  each message back; a new kind of event would show nothing on an older page. Cost: a change that keeps a file's size
+  and time is seen only after a start of the runner; a project whose dev server never ends keeps its old packages until
+  it does, which the agent is told, and so it is for `leaseIdleReleaseMs` after a reply in another session of the
+  project; one more request to the hub for each message; a failure that is over can stand for up to a day, unless a file
+  changes; on a full hub each session on a server says once that files can be missing, also where none is. Source:
+  environment.md §3, §10.2, §10.3; stream.md §8.4; https://man7.org/linux/man-pages/man5/proc_pid_cwd.5.html.
+- **D-791 The owner's yes to a folder is the yes to its packages and its `.lunafold/setup.sh`, asked once for a
+  project.** A machine lists one item of group `setup` where the agent itself does not trust the folder. It names the
+  managers and the script. Its digest names the space, the folder and the address of the repository's `origin`, not the
+  packages, the script or the machine. The trust is asked again when files came in the wait, before anything of them
+  runs. Weighed against it: a package can turn bad after the yes, by a new lock file from a pull or from an agent; the
+  script can change; and the agent's own trust came along from another computer, where nobody was asked about installs.
+  Why it stands: the agent's trust of a folder means that its files may run, there as here; an agent in that folder runs
+  `npm install` itself, as the same user, with the same files in reach, so the item protects nothing that the session
+  does not open anyway; a question at each new lock file would come several times a week, and nobody reads those; and
+  packages that a lock file names are checked against its sums. The script runs without anybody starting it, so the
+  router keeps it from app passwords, and from a web session without a fresh step-up, as it keeps
+  `.claude/settings.json`. The same cannot be done for a lock file, which every install changes: who may write a
+  project's files can have a package run on a server. No program of it gets a credential, and nothing of a folder runs
+  while something in it is not trusted. A database can start there: it is the image's own program, on loopback, at the
+  port that the project's files name. Cost: a bad package runs on a server without a second question, and can read what
+  the agents' user can read there, the agent's login too. An older router shows the item as "1 more". Source:
+  environment.md §10.4, §10.7; agents.md §3.9; state.md §10.4; https://code.claude.com/docs/en/security;
+  https://docs.npmjs.com/cli/v11/commands/npm-ci.
+- **D-792 The agent's `PATH` names places, and the tools come to them.** In front stand the project's `.venv/bin` and one
+  link for each tool, in a folder that only root changes. Why: a new session's agent runs before its first message, since it
+  gives the session its id, so before the tools are there, and without a message it cannot be started again. A link to
+  the whole tool, not to its `bin`, because Python looks for its library from there; a `.venv` is not linked, because it is
+  found by the path that it is called by. Tried with a Python of uv. Cost: names on the `PATH` that lead nowhere until the
+  tool is there; two sessions of one project always have the same versions. Source: environment.md §10.5;
+  https://docs.python.org/3/library/sys_path_init.html; app/internal/runtime/engine/create.go.
+- **D-793 The agent is told by a file, and by one short text of the image that names it.** `/run/lunafold/project.md` says
+  what is there, what is missing and what is left to do, without a value or a password. `/etc/claude-code/CLAUDE.md`, the
+  place that Claude Code reads on Linux for every user, says that this is a server and what holds there. Why: a file is
+  read when it is needed and is as new as the work; a note in the message would stand in the conversation and be wrong
+  on the next machine; and nothing of it lands in a project. Cost: the agent has to open the file; other agents read
+  nothing of it yet. Source: environment.md §10.6; https://code.claude.com/docs/en/memory (managed policy).
+- **D-794 The databases start with a project's next message, not with the machine.** The runner ends them with itself, after
+  its agents, and the wait of D-788 starts them again with their data. A stop of the server does not name them among the
+  programs that it would end: they are Lunafold's own, known by the process ids that they wrote down together with their
+  names. Why: a machine with ten projects would else run ten databases for the one that is used, and one with 1 GB of
+  memory has no room for that; and a question about a database at every stop would be one that nobody reads. Cost: after a
+  restart nothing answers at a project's address until somebody writes in one of its sessions; a database that an agent
+  started itself is named. Source: environment.md §7, §10.2; power.md §11.5.
+- **D-795 Commits on a machine carry the author of the computer that was used last.** The tool manifest gets `git`, and
+  the runner writes it into a file that `/etc/gitconfig` includes. Why: without it git refuses or makes a name up from
+  the user and the host, and such a commit lands on the owner's computer; system settings leave the last word to a
+  repository's own. Cost: name and address stand in the owner's hub; a computer that sets them only for some folders
+  (`includeIf`) sends the global ones; two computers with different names take turns. A computer that finds no npm, no
+  Node or no name leaves what the hub has of them: an empty list would take every global package from the servers that
+  are added later. So a name that the owner takes out of git stays on his servers until a computer has another one.
+  Source: agents.md §5; state.md §13.7; https://git-scm.com/docs/git-config (`include.path`, order of files).
+- **D-796 Nothing of this happens on the owner's own computers.** No look, no install, no database, and
+  `.lunafold/setup.sh` never runs there. Why: that is where his keys are, and his own tools; and the file comes back from
+  servers, where an agent can change it. Cost: a new laptop gets its packages by hand or by the agent. Source:
+  environment.md §10, §10.7; state.md §10.4.
+- **D-797 A small server does one thing after the other.** The steps of a project never overlap, a second project is made
+  ready beside it only with `projectJobMemoryBytes` for each, and the kernel ends an install before an agent when memory
+  runs out. Why: an install of a big web project alone can fill a server with 1 GB, and a runner that ends takes every
+  session with it. Cost: on a small server a second project can wait its whole `projectReadyWaitMs` and then start
+  without its packages. Source: environment.md §10.2; https://man7.org/linux/man-pages/man5/proc_pid_oom_score_adj.5.html.
 - **D-798 Lunafold makes a project ready itself, from the project's own files.** Version files, lock files, Dockerfiles,
   Compose files and environment files say which tools, packages and databases it needs. No agent, no question, no admin
   rights, and no file of Lunafold's that lists it all again. What Lunafold does not do it says in one sentence that an
@@ -6579,3 +6675,34 @@ Inputs: a rented server with 2 GB of memory, added over the internet, with a res
   had not reached the disk yet. Seconds after 40 new files and a commit there were 41 of them, and the empty copies
   went to every machine, with a warning that names them as changes of two machines. Cost: a file that somebody emptied
   while the device forgot its records is full again; its text and its versions are all there. Source: state.md §9.
+
+## 99. A project's setup, where it meets a move, a stop and the owner's yes (2026-12-24)
+
+Inputs: two reviews of a project that is made ready by itself, on the whole tree, with the real hub, daemon and runner.
+
+- **D-966 A message that left in the wait stays the owner's.** A new session needs a file before it can leave (D-789).
+  So its agent gets the message and `session/cancel` as soon as the file holds it: the file ends with the agent's own
+  note that the reply was stopped. The router keeps the message in its queue. At the next holder it waits for the
+  project like any message, and then its agent goes on with what the file has. `continuation.turnId` is the reply that
+  first waited with it. Why: the first design ended the agent and left a file in the middle of a turn, and an agent goes
+  on with such a file by itself. So a message that the owner had deleted, changed or stopped meanwhile was done all the
+  same, in a session that said `idle`, and before the project had its packages; without the id of the first wait the
+  message was sent once more after a second move. Cost: a few seconds of a reply that nobody sees; the words of a
+  deleted message stand in the agent's file as a stopped one; those of a message that leaves in the wait a second time
+  can stand there twice, and are done once; when the runner is killed between the two steps, the file still ends in the
+  middle of the turn. Source: environment.md §10.1; handoff.md §11 rules 2 and 7; modes.md §7;
+  app/internal/runtime/engine/ready.go `leaveWords`, turns.go `deliver`; router/src/control/sessions/sessions.ts.
+- **D-967 What the owner takes out of the queue is gone from the conversation.** A message that waited, left, and is in
+  neither the queue nor `currentTurn` is not shown, and the end of a reply that only waited has no line. "Send now" is
+  not offered while the message that runs waits for its project. Why: the page showed the deleted message as if it had
+  been sent, with nothing after it; and "Send now" stops the running reply, which was the message that waited, so it
+  threw that one away and sent nothing earlier. Cost: the events keep the words, and an older page shows them. Source:
+  stream.md §8.5; router/web/src/state/chatView.ts, outbox.ts; router/web/src/ui/sessions/SessionScreen.tsx.
+- **D-968 In a first copy the owner is asked about the whole project.** A new session in a folder that the agent does
+  not trust by itself waits for the newest files as long as they come, not for `handoffSyncStallMs` in all (D-612),
+  before the device makes its list. Why: a new server gets a project's files one after the other, and the address of its
+  repository late. The yes to half of them did not cover the rest: the first message then ran without its packages, and
+  the same question came a second time. Where the agent trusts the folder nothing of that is asked, so the session
+  starts early as before and says what it waits for. Cost: on a slow line the owner waits for the question as long as
+  for the copy, and the page only says that the session starts there. Source: stream.md §7.6; environment.md §10.4;
+  app/internal/runtime/engine/create.go, handoff.go `catchUp`, trust.go `agentTrusts`.

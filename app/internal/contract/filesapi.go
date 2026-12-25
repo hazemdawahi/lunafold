@@ -291,9 +291,11 @@ type CancelResponse struct {
 	Sent bool `json:"sent"`
 }
 
-// SessionActionResponse is the answer of bring-back and retry.
+// SessionActionResponse is the answer of bring-back and retry. Request is there after a retry of a session that never got its
+// first message: it starts another one with it (files-api.md §10.7).
 type SessionActionResponse struct {
-	Session SessionSummary `json:"session"`
+	Session SessionSummary  `json:"session"`
+	Request *SessionRequest `json:"request,omitempty"`
 }
 
 // SetAgentModeRequest is the body of POST /v1/sessions/{id}/agent-mode (D-143): the agent's

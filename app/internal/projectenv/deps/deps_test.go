@@ -450,6 +450,64 @@ func TestAChangedLockFile(t *testing.T) {
 	}
 }
 
+// A line of a file that no install reads makes nothing new, also when nothing runs.
+func TestALineThatNoInstallReads(t *testing.T) {
+	for what, tc := range map[string]struct {
+		u            needs.Unit
+		file         string
+		first        string
+		other, wants string
+	}{
+		"package.json": {node(needs.Npm, ""), "package.json", `{"scripts":{"dev":"vite"},"dependencies":{"a":"1","b":"2"}}`,
+			`{ "scripts": {"dev": "vite --host"}, "jest": {}, "dependencies": {"b":"2", "a":"1"} }`,
+			`{"scripts":{"dev":"vite","postinstall":"x"},"dependencies":{"a":"1","b":"2"}}`},
+		"pyproject.toml": {python(needs.Uv, "", "pyproject.toml"), "pyproject.toml", "[project]\nname = \"a\"\ndependencies = [\"idna\"]\n",
+			"[tool.ruff]\nline-length = 120\n[project]\nname = 'a' # the same\ndependencies = [\n  \"idna\",\n]\n",
+			"[project]\nname = \"a\"\ndependencies = [\"idna\"]\n[dependency-groups]\ndev = [\"pytest\"]\n"},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			p := start(t, tc.u, map[string]string{tc.file: tc.first})
+			p.Machine.Busy = func() bool { return false }
+			if done, _, err := p.install(); err != nil || done.State != machine.Made {
+				t.Fatalf("%+v %v", done, err)
+			}
+			time.Sleep(2100 * time.Millisecond) // a manager can write its files up to 2 seconds later than the packages
+			for _, one := range []struct {
+				text string
+				want machine.State
+			}{{tc.other, machine.There}, {tc.wants, machine.Made}, {tc.wants[:len(tc.wants)-3], machine.Made}} { // the last one is no file that can be read
+				p.Project(map[string]string{tc.file: one.text})
+				if done, _, err := p.install(); err != nil || done.State != one.want {
+					t.Errorf("%s: %+v %v", one.text, done, err)
+				}
+			}
+		})
+	}
+}
+
+// The agent stopped waiting and installed the packages itself. Then Lunafold's own install fails: what the agent works with
+// stays, and is made again once nothing runs.
+func TestAnInstallThatFailsUnderAnAgent(t *testing.T) {
+	p := start(t, node(needs.Npm, "package-lock.json"), map[string]string{"package.json": "{}", "package-lock.json": "{}"})
+	hook := filepath.Join(p.Dir, "hook")
+	p.File(hook, 0o644, `mkdir -p "$W/project/node_modules/mine"; echo 'npm error no'; exit 1`)
+	works := true
+	p.Machine.Busy = func() bool { return works }
+	for range 2 {
+		if _, _, err := p.install(); !p.Has("project/node_modules/mine") {
+			t.Fatalf("the agent's packages are gone after %v", err)
+		}
+	}
+	works = false
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	if done, _, err := p.install(); err != nil || done.State != machine.Made || p.Has("project/node_modules/mine") {
+		t.Errorf("%+v %v", done, err)
+	}
+}
+
 // An agent that adds a package brings the folder up to date itself. The next change of the files is not from it.
 func TestAPackageThatTheAgentAdded(t *testing.T) {
 	for what, tc := range map[string]struct {
@@ -469,7 +527,7 @@ func TestAPackageThatTheAgentAdded(t *testing.T) {
 			}
 			time.Sleep(20 * time.Millisecond)
 			p.File(filepath.Join(p.Root, tc.end), 0o644, "of the agent")
-			p.Project(map[string]string{tc.file: `{"added":1}`})
+			p.Project(map[string]string{tc.file: `{"dependencies":{"added":"1"}}`})
 			p.Machine.Busy = func() bool { return true }
 			for range 2 {
 				if done, calls, err := p.install(); err != nil || done.State != machine.There || len(calls)+len(done.Notes) > 0 {
@@ -477,7 +535,7 @@ func TestAPackageThatTheAgentAdded(t *testing.T) {
 				}
 			}
 			time.Sleep(2100 * time.Millisecond)
-			p.Project(map[string]string{tc.file: `{"from another computer":1}`})
+			p.Project(map[string]string{tc.file: `{"dependencies":{"from-another-computer":"1"}}`})
 			if done, calls, err := p.install(); err != nil || done.State != machine.There || len(calls) > 0 || len(done.Notes) != 1 {
 				t.Errorf("%+v %v %v", done, calls, err)
 			}
@@ -501,8 +559,8 @@ func TestTwoProjectsAroundOneFolder(t *testing.T) {
 	if done, calls, err := p.install(); err != nil || done.State != machine.There || len(calls) > 0 {
 		t.Errorf("%+v %v %v", done, calls, err)
 	}
-	p.Project(map[string]string{"web/package.json": `{"another":1}`})
-	p.File(filepath.Join(p.Root, "package.json"), 0o644, `{"another":1}`)
+	p.Project(map[string]string{"web/package.json": `{"dependencies":{"another":"1"}}`})
+	p.File(filepath.Join(p.Root, "package.json"), 0o644, `{"dependencies":{"another":"1"}}`)
 	p.File(filepath.Join(p.Dir, "hook"), 0o644, `echo x >> "$W/ran"; sleep 0.5`)
 	var wg sync.WaitGroup
 	for _, one := range []project{{p.World, p.u}, {&machinetest.World{T: t, Dir: p.Dir, Data: p.Data, Root: outer, Bin: p.Bin, Machine: p.Machine}, u}} {

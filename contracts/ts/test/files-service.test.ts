@@ -266,6 +266,8 @@ describe("InMemoryFilesService", () => {
     expect(await code(putText(fs, filesApp, ".claude/settings.json", "{}"))).toBe("protected_path");
     expect(await code(putText(fs, filesApp, ".claude/memory/notes.md", "x"))).toBe("protected_path");
     expect(await code(putText(fs, owner, ".vscode/tasks.json", "{}"))).toBe("protected_path");
+    for (const who of [filesApp, owner]) expect(await code(putText(fs, who, "shop/.lunafold/setup.sh", "x"))).toBe("protected_path");
+    expect(await code(putText(fs, laptop, "shop/.lunafold/setup.sh", "x"))).toBe("ok");
     const stepped: FilesPrincipal = { kind: "web_session", id: "wss_01m840t5e8v7egcs3fjs3mmhp5", name: "Safari on iPhone", stepUpAt: T0 };
     const allow = { options: { autoParents: true, allowProtected: true as const } };
     expect(await code(putText(fs, stepped, ".vscode/tasks.json", "{}", { absent: true }, allow))).toBe("ok");
@@ -298,6 +300,7 @@ describe("InMemoryFilesService", () => {
       ["proj/.Claude/settings.json", false, false, false, true],
       [".claude/AGENT-MEMORY/x/m.md", false, true, false, false],
       [".claude/agents/x/MEMORY/m.md", false, true, false, true],
+      ["shop/.Lunafold/Setup.sh", false, false, false, true],
       [".git/head", false, true, false, false],
       [".git/Objects/ab/cdef", false, true, false, false],
       ["Keys/Server.PEM", false, false, true, false],

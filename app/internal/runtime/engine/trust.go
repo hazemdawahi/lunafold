@@ -28,11 +28,32 @@ func (s *session) folderTrust(ctx context.Context) (contract.FolderTrust, error)
 	return s.e.d.Adapter.FolderTrust(ctx, root, s.cwdAbs, picked)
 }
 
+// trusted reports whether an agent of the session may start on the folder's files as they are now.
+func (s *session) trusted(ctx context.Context) bool {
+	ft, err := s.folderTrust(ctx)
+	s.mu.Lock()
+	grant := s.grantTrust
+	s.mu.Unlock()
+	return err == nil && s.e.trustStarts(ft, grant)
+}
+
 // trustStarts decides whether an agent may start in a folder that lists ft: where the agent's own trust counts, or when
 // every item is trusted (none listed included). The device decides on its own disk, so a router can widen nothing a
 // laptop runs beyond the digests of its records, which come from a laptop's own lists.
 func (e *Engine) trustStarts(ft contract.FolderTrust, grant *contract.TrustGrant) bool {
 	return e.agentTrustCounts(ft, grant) || len(e.untrusted(ft, grant)) == 0
+}
+
+// agentTrusts reports whether the agent itself trusts the folder of a new session, whatever else this device asks its owner.
+func (e *Engine) agentTrusts(ctx context.Context, m *contract.SessionCreateMsg, mode string) bool {
+	root, ok := e.spaceRoot(m.SpaceID)
+	if a, adds := e.d.Adapter.(interface {
+		AgentTrusts(ctx context.Context, rootAbs, cwdAbs, picked string) bool
+	}); adds {
+		return ok && a.AgentTrusts(ctx, root, cwdAbs(root, m.Cwd), mode)
+	}
+	ft, err := e.d.Adapter.FolderTrust(ctx, root, cwdAbs(root, m.Cwd), mode)
+	return ok && err == nil && ft.AgentTrusted
 }
 
 // agentTrustCounts reports whether the agent's own trust of the folder decides: always on a laptop, where the owner's
@@ -73,7 +94,8 @@ const trustRequiredText = "The folder's own files can run commands that you have
 // noteTrust shows one canonical notice when a cut reply that this device continues runs commands of its folder that
 // nobody trusted here (D-345): a reply that moves never waits for trust, its files ran with it where it was cut. The key
 // is the news itself, so a session says the same thing once. Values that nobody allowed here are no such command: they are
-// just not there, which the session says too, and its next prompt asks (values.md §6.5).
+// just not there, which the session says too, and its next prompt asks (values.md §6.5). So it asks about a project that this
+// machine does not make ready yet (environment.md §10.4).
 func (s *session) noteTrust(ctx context.Context) {
 	e := s.e
 	ft, err := s.folderTrust(ctx)
@@ -88,13 +110,16 @@ func (s *session) noteTrust(ctx context.Context) {
 		return
 	}
 	all := e.untrusted(ft, grant)
-	news := slices.DeleteFunc(slices.Clone(all), func(it contract.TrustItem) bool { return it.Group == contract.TrustValues })
+	values := func(it contract.TrustItem) bool { return it.Group == contract.TrustValues }
+	news := slices.DeleteFunc(slices.Clone(all), func(it contract.TrustItem) bool { return values(it) || it.Group == contract.TrustSetup })
 	if len(news) > 0 {
 		notice, _ := contract.Marshal(map[string]string{"sessionUpdate": "notice", "severity": "info", "title": contract.TrustNoticeTitle, "description": contract.TrustSummary(news) + "."})
 		_ = e.emit(ctx, s.id, epoch, e.event("notice:trust:"+digestKey(news), &contract.AcpUpdateData{Update: notice, Source: "runner"}))
 	}
-	if len(news) < len(all) {
+	if slices.ContainsFunc(all, values) {
 		s.noteValues(ctx, "Nobody asked you about them for this machine yet. Your next message does.")
+	}
+	if len(news) < len(all) {
 		s.asksNext()
 	}
 }

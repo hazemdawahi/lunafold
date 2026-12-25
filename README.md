@@ -52,7 +52,7 @@ Claude reached its limit? Go on with Codex. It has the conversation and your fil
 Tests, builds and training on a server go on when you close the laptop or switch the agent. The result waits for you.
 </td>
 <td width="50%" valign="top">
-<picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/ready-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/ready.webp" width="100%" alt="A session on gpu-box. The project demo got Node.js 22, its npm packages, Postgres and .env, and is ready."></picture><br><br>
+<picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/ready-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/ready.webp" width="100%" alt="A session on gpu-box. The project demo is ready there, with Node 22, its npm packages and Postgres."></picture><br><br>
 <a href="https://lunafold-snowy.vercel.app/docs/environments"><b>The environment comes back by itself</b></a><br>
 A new server gets your project's tools, packages and <code>.env</code> values, and empty databases. You say yes once.
 </td>

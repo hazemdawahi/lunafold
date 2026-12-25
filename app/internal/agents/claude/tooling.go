@@ -2,14 +2,17 @@ package claude
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -41,7 +44,12 @@ type ToolManifest struct {
 	ClaudeCodeVersion string      `json:"claudeCodeVersion"`
 	Node              NodeVersion `json:"node"`
 	NpmGlobals        []NpmGlobal `json:"npmGlobals"`
+	// Git is the author of commits on this computer, nil when its name or its address is not set.
+	Git *contract.GitAuthor `json:"git,omitempty"`
 }
+
+// noNode is the version of a computer without Node.
+const noNode = "0.0.0"
 
 // NodeVersion is the manifest's node entry.
 type NodeVersion struct {
@@ -55,9 +63,10 @@ type NpmGlobal struct {
 }
 
 // BuildManifest lists this laptop's tools (`npm ls -g --depth=0 --json`). Linked packages (a
-// symlink under `npm root -g`) are left out and returned by name for `lunafold doctor`.
+// symlink under `npm root -g`) are left out and returned by name for `lunafold doctor`. git's author does not depend on npm: a
+// computer without it still tells whose commits these are, and its NpmGlobals is nil: it does not know (Unsaid).
 func (a *Adapter) BuildManifest(ctx context.Context) (ToolManifest, []string, error) {
-	m := ToolManifest{GeneratedAt: a.now(), NpmGlobals: []NpmGlobal{}}
+	m := ToolManifest{GeneratedAt: a.now()}
 	vctx, cancel := context.WithTimeout(ctx, toolListTimeout)
 	if v, err := a.CLIVersion(vctx, ""); err == nil {
 		m.ClaudeCodeVersion = v
@@ -66,7 +75,12 @@ func (a *Adapter) BuildManifest(ctx context.Context) (ToolManifest, []string, er
 	if out, err := a.toolOutput(ctx, "node", "--version"); err == nil {
 		m.Node.Version = strings.TrimPrefix(strings.TrimSpace(out), "v")
 	}
+	m.Node.Version = cmp.Or(m.Node.Version, noNode)
+	m.Git = a.gitAuthor(ctx)
 	rootOut, err := a.toolOutput(ctx, "npm", "root", "-g", "--no-update-notifier")
+	if errors.Is(err, exec.ErrNotFound) && m.Git != nil {
+		return m, nil, nil
+	}
 	if err != nil {
 		return m, nil, contract.Errorf(contract.CodeUnavailable, "npm root -g: %v", err)
 	}
@@ -80,6 +94,7 @@ func (a *Adapter) BuildManifest(ctx context.Context) (ToolManifest, []string, er
 	if err := json.Unmarshal([]byte(out), &ls); err != nil { // npm ls exits non-zero on warnings but still prints JSON
 		return m, nil, contract.Errorf(contract.CodeUnavailable, "npm ls -g: %v %v", lsErr, err)
 	}
+	m.NpmGlobals = []NpmGlobal{}
 	var linked []string
 	for name, d := range ls.Dependencies {
 		if excludedGlobals[name] || d.Version == "" {
@@ -94,6 +109,26 @@ func (a *Adapter) BuildManifest(ctx context.Context) (ToolManifest, []string, er
 	sort.Slice(m.NpmGlobals, func(i, j int) bool { return m.NpmGlobals[i].Name < m.NpmGlobals[j].Name })
 	sort.Strings(linked)
 	return m, linked, nil
+}
+
+// gitAuthor is who commits on this computer, nil when git does not say it whole.
+func (a *Adapter) gitAuthor(ctx context.Context) *contract.GitAuthor {
+	// Without the command line tools, a Mac's own git opens a window that offers to install them.
+	if at, err := exec.LookPath("git"); err != nil || runtime.GOOS == "darwin" && at == "/usr/bin/git" && exec.CommandContext(ctx, "/usr/bin/xcode-select", "-p").Run() != nil {
+		return nil
+	}
+	get := func(key string) string {
+		out, err := a.toolOutput(ctx, "git", "config", "--global", "--includes", "--get", key)
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSuffix(out, "\n")
+	}
+	author := contract.GitAuthor{Name: get("user.name"), Email: get("user.email")}
+	if !author.Valid() {
+		return nil
+	}
+	return &author
 }
 
 // Generate is the content of a generated config-class file (agentstate.Generator): the laptop's
@@ -122,6 +157,19 @@ func (a *Adapter) Generate(ctx context.Context, logicalPath string) ([]byte, boo
 	if err != nil {
 		return nil, false, err
 	}
+	var unsaid []string
+	if m.NpmGlobals == nil {
+		m.NpmGlobals, unsaid = []NpmGlobal{}, append(unsaid, "npmGlobals")
+	}
+	if m.Node.Version == noNode {
+		unsaid = append(unsaid, "node")
+	}
+	if m.Git == nil {
+		unsaid = append(unsaid, "git")
+	}
+	a.mu.Lock()
+	a.unsaid = unsaid
+	a.mu.Unlock()
 	var old ToolManifest
 	if cached != nil && json.Unmarshal(cached, &old) == nil {
 		if old.GeneratedAt = m.GeneratedAt; sameManifest(old, m) {
@@ -136,6 +184,14 @@ func (a *Adapter) Generate(ctx context.Context, logicalPath string) ([]byte, boo
 	a.manifest = data
 	a.mu.Unlock()
 	return data, true, nil
+}
+
+// Unsaid names the fields of the last manifest that say nothing of this computer, which has no npm, no Node or no name in git:
+// what another one said of them stays stored (agents.md §5).
+func (a *Adapter) Unsaid(string) []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.unsaid
 }
 
 func sameManifest(a, b ToolManifest) bool {

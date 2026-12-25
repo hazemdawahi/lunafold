@@ -437,6 +437,15 @@ func TestRealStartsAndStops(t *testing.T) {
 		if err := busy.Start(); err != nil {
 			t.Fatal(err)
 		}
+		runs := Running(m.Data)
+		for pid, name := range runs {
+			if comm, _ := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid)); strings.TrimSpace(string(comm)) != name {
+				t.Errorf("%d is %q, not %s", pid, comm, name)
+			}
+		}
+		if len(runs) != 2 {
+			t.Errorf("%v run", runs)
+		}
 		time.Sleep(100 * time.Millisecond)
 		began = time.Now()
 		if stop(t, m) {

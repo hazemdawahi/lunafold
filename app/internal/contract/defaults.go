@@ -548,6 +548,74 @@ const (
 	ValueSecretPlainMinBytes = 16
 	ValueSecretLineMinBytes  = 24
 
+	// Added by a project's environment (DECISIONS.md §80, D-788 to D-801; environment.md).
+	ProjectReadyWaitMs          = 300000
+	ProjectReadyShowMs          = 1000
+	ProjectReadyPollMs          = 200
+	ProjectLooksMax             = 3
+	ProjectRetryMaxMs           = 86400000
+	ProjectJobsMax              = 2
+	ProjectJobMemoryBytes       = 2147483648
+	ProjectOomScoreAdj          = 500
+	ProjectUnitsMax             = 8
+	ProjectServicesMax          = 8
+	ProjectFolderDepth          = 2
+	ProjectFolderEntriesMax     = 10000
+	ProjectFileReadMaxBytes     = 2097152
+	ProjectLockReadMaxBytes     = 67108864
+	ProjectYamlLineMaxBytes     = 16384
+	ProjectAskedMaxBytes        = 256
+	ProjectNamesMax             = 100
+	ProjectNamesShownMax        = 10
+	ProjectNameLookupsMax       = 2000
+	ProjectComposeServicesMax   = 500
+	ProjectRequirementsMax      = 32
+	ProjectToolLimitMs          = 600000
+	ProjectPackagesLimitMs      = 1800000
+	ProjectSetupLimitMs         = 1800000
+	ProjectSetupTriesMax        = 3
+	ProjectAskLimitMs           = 60000
+	ProjectAnswerMaxBytes       = 16777216
+	ProjectCleanLimitMs         = 600000
+	ProjectKillGraceMs          = 2000
+	ProjectWordsMax             = 300
+	ProjectTailBytes            = 65536
+	ProjectIdleMs               = 180000
+	ProjectIdleCPUMs            = 50
+	ProjectRoomCheckMs          = 1000
+	ProjectToolRoomBytes        = 1073741824
+	ProjectPackagesRoomBytes    = 1073741824
+	ProjectServiceRoomBytes     = 268435456
+	ProjectArchiveMaxBytes      = 536870912
+	ProjectArchiveUnpackedBytes = 2147483648
+	ProjectVersionsMaxBytes     = 33554432
+	ProjectFetchIdleMs          = 30000
+	ProjectFetchTries           = 4
+	ProjectServiceStartMs       = 60000
+	ProjectServiceAskMs         = 5000
+	ProjectServicesStopMs       = 5000
+	PostgresSharedBuffers       = "32MB"
+	RedisDatabaseMax            = 9999
+	ProjectPython               = "3.13"
+	ProjectPythonOldest         = "3.10"
+	ProjectPnpm                 = "10.34.10"
+	ProjectPnpmLock6            = "8.15.9"
+	ProjectPnpmLock5            = "7.33.5"
+	ProjectYarnClassic          = "1.22.22"
+	ProjectYarn                 = "4.19.0"
+	ProjectYarnLock4            = "3.0.2"
+	ProjectYarnLock5            = "3.1.1"
+	ProjectYarnLock6            = "3.8.7"
+	ProjectYarnLock8            = "4.13.0"
+	ProjectYarnLock9            = "4.14.1"
+	ProjectBun                  = "1.5.0"
+	ProjectPoetry               = "2.5.3"
+	ProjectPoetryLock1          = "1.8.5"
+	ProjectPackaging            = "26.3"
+	ProjectSetuptools           = "82.0.0"
+	ProjectPipenv               = "2024.4.1"
+	GitAuthorMaxBytes           = 256
+
 	// Added by what a machine says about itself (DECISIONS.md §62, D-610 to D-612).
 	DeviceStatusIdleIntervalMs     = 300000
 	DeviceAgentsMax                = 16
@@ -1156,6 +1224,73 @@ var Defaults = map[string]any{
 	"valueSecretMinBytes":      int64(ValueSecretMinBytes),
 	"valueSecretPlainMinBytes": int64(ValueSecretPlainMinBytes),
 	"valueSecretLineMinBytes":  int64(ValueSecretLineMinBytes),
+
+	"projectReadyWaitMs":          int64(ProjectReadyWaitMs),
+	"projectReadyShowMs":          int64(ProjectReadyShowMs),
+	"projectReadyPollMs":          int64(ProjectReadyPollMs),
+	"projectLooksMax":             int64(ProjectLooksMax),
+	"projectRetryMaxMs":           int64(ProjectRetryMaxMs),
+	"projectJobsMax":              int64(ProjectJobsMax),
+	"projectJobMemoryBytes":       int64(ProjectJobMemoryBytes),
+	"projectOomScoreAdj":          int64(ProjectOomScoreAdj),
+	"projectUnitsMax":             int64(ProjectUnitsMax),
+	"projectServicesMax":          int64(ProjectServicesMax),
+	"projectFolderDepth":          int64(ProjectFolderDepth),
+	"projectFolderEntriesMax":     int64(ProjectFolderEntriesMax),
+	"projectFileReadMaxBytes":     int64(ProjectFileReadMaxBytes),
+	"projectLockReadMaxBytes":     int64(ProjectLockReadMaxBytes),
+	"projectYamlLineMaxBytes":     int64(ProjectYamlLineMaxBytes),
+	"projectAskedMaxBytes":        int64(ProjectAskedMaxBytes),
+	"projectNamesMax":             int64(ProjectNamesMax),
+	"projectNamesShownMax":        int64(ProjectNamesShownMax),
+	"projectNameLookupsMax":       int64(ProjectNameLookupsMax),
+	"projectComposeServicesMax":   int64(ProjectComposeServicesMax),
+	"projectRequirementsMax":      int64(ProjectRequirementsMax),
+	"projectToolLimitMs":          int64(ProjectToolLimitMs),
+	"projectPackagesLimitMs":      int64(ProjectPackagesLimitMs),
+	"projectSetupLimitMs":         int64(ProjectSetupLimitMs),
+	"projectSetupTriesMax":        int64(ProjectSetupTriesMax),
+	"projectAskLimitMs":           int64(ProjectAskLimitMs),
+	"projectAnswerMaxBytes":       int64(ProjectAnswerMaxBytes),
+	"projectCleanLimitMs":         int64(ProjectCleanLimitMs),
+	"projectKillGraceMs":          int64(ProjectKillGraceMs),
+	"projectWordsMax":             int64(ProjectWordsMax),
+	"projectTailBytes":            int64(ProjectTailBytes),
+	"projectIdleMs":               int64(ProjectIdleMs),
+	"projectIdleCpuMs":            int64(ProjectIdleCPUMs),
+	"projectRoomCheckMs":          int64(ProjectRoomCheckMs),
+	"projectToolRoomBytes":        int64(ProjectToolRoomBytes),
+	"projectPackagesRoomBytes":    int64(ProjectPackagesRoomBytes),
+	"projectServiceRoomBytes":     int64(ProjectServiceRoomBytes),
+	"projectArchiveMaxBytes":      int64(ProjectArchiveMaxBytes),
+	"projectArchiveUnpackedBytes": int64(ProjectArchiveUnpackedBytes),
+	"projectVersionsMaxBytes":     int64(ProjectVersionsMaxBytes),
+	"projectFetchIdleMs":          int64(ProjectFetchIdleMs),
+	"projectFetchTries":           int64(ProjectFetchTries),
+	"projectServiceStartMs":       int64(ProjectServiceStartMs),
+	"projectServiceAskMs":         int64(ProjectServiceAskMs),
+	"projectServicesStopMs":       int64(ProjectServicesStopMs),
+	"postgresSharedBuffers":       PostgresSharedBuffers,
+	"redisDatabaseMax":            int64(RedisDatabaseMax),
+	"projectPython":               ProjectPython,
+	"projectPythonOldest":         ProjectPythonOldest,
+	"projectPnpm":                 ProjectPnpm,
+	"projectPnpmLock6":            ProjectPnpmLock6,
+	"projectPnpmLock5":            ProjectPnpmLock5,
+	"projectYarnClassic":          ProjectYarnClassic,
+	"projectYarn":                 ProjectYarn,
+	"projectYarnLock4":            ProjectYarnLock4,
+	"projectYarnLock5":            ProjectYarnLock5,
+	"projectYarnLock6":            ProjectYarnLock6,
+	"projectYarnLock8":            ProjectYarnLock8,
+	"projectYarnLock9":            ProjectYarnLock9,
+	"projectBun":                  ProjectBun,
+	"projectPoetry":               ProjectPoetry,
+	"projectPoetryLock1":          ProjectPoetryLock1,
+	"projectPackaging":            ProjectPackaging,
+	"projectSetuptools":           ProjectSetuptools,
+	"projectPipenv":               ProjectPipenv,
+	"gitAuthorMaxBytes":           int64(GitAuthorMaxBytes),
 
 	"deviceStatusIdleIntervalMs":     int64(DeviceStatusIdleIntervalMs),
 	"deviceAgentsMax":                int64(DeviceAgentsMax),

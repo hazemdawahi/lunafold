@@ -1,9 +1,12 @@
 # A project's environment: what it needs, and how a machine gets it
 
-Implemented by: A3 (`app/internal/projectenv/`). Decisions: DECISIONS.md §80. No message, route or stored shape of the
-protocol is part of it, so there is no schema.
+Implemented by: A3 (`app/internal/projectenv/`, `app/internal/runtime/engine/ready.go`,
+`app/internal/runtime/runner/project.go`), C1 (the image). Decisions: DECISIONS.md §80 and §99. What of it is on the wire
+stands elsewhere: the group `setup` of a `TrustItem` and the key of its lines (stream.md §7.5, §8.4), and `git` of the
+tool manifest (agents.md §5).
 
-**Not switched on.** Nothing calls this code yet. Tool setup (agents.md §5) stays as it is.
+§2 to §7 are what a machine can do for a project, §10 is when it does it. The Go constant `contract.ProjectReady` switches
+all of §10 on or off, and it is on. Tool setup (agents.md §5) stays as it is.
 
 ## 1. Goal and promises
 
@@ -141,8 +144,8 @@ Steps run one after the other: the tools and the packages of each unit, the serv
 that fails stops no other one; only what needs it is left out. For a project without any of this, Make does nothing and
 makes no folder.
 
-**The caller** gives the volume, the user, the environment, and says whether a session of this project runs
-(`Machine.Busy`). It calls Make only for a folder that the owner trusts, since packages run code, and only when the
+**The caller** gives the volume, the user, the environment, and says whether something of this project runs
+(`Machine.Busy`, §10.2). It calls Make only for a folder that the owner trusts, since packages run code, and only when the
 project's files have arrived.
 
 - **Every program runs as the agents' user,** never as root. This process itself writes only to
@@ -152,8 +155,9 @@ project's files have arrived.
   project, with the tools of §4 on its `PATH`. What the user can read on the disk it can read too, like the agent.
 - **Its end:** each has a time limit and a process group of its own, which ends with it. Output goes to a log of at most
   `logMaxBytes`. A failure is shown as one line of at most `projectWordsMax` characters, without the user and the password of
-  an address.
-- **An install that only waits** is ended: on Linux, when its group writes nothing and uses less than `projectIdleCpuMs`
+  an address. A line that the program wrote stands in quotation marks (`it said "404 Not Found"`), since a script of the
+  project can write any line, and the owner and the agent read it.
+- **An install or a `setup.sh` that only waits** is ended: on Linux, when its group writes nothing and uses less than `projectIdleCpuMs`
   of a processor for `projectIdleMs`. The server that it asks took its connection and says nothing, so no other unit of
   the same manager begins in this call.
 - **Room:** a step is refused when what it may need would leave less than `diskReservePercent` of a disk free, and it is
@@ -261,7 +265,9 @@ yarn 1 give up at the first one; what came until then is in the manager's store.
 `node_modules` and `.venv` each have a **record** on the volume, by the unit's own folder on the disk, whichever folder
 around it is the project, and a **mark**: the file `.lunafold` in the folder, with the random id of the record. The record holds a
 digest of the unit's `Reads`, the manager and the tool with their versions (the major one; of Python and Go the minor one
-too), the system and the chip, and whether the folder is `made` or still `making`.
+too), the system and the chip, and whether the folder is `made` or still `making`. Of a `package.json` and a
+`pyproject.toml` only what an install reads is in the digest: the packages, how they resolve, and the scripts that an
+install runs. So a new `dev` script or a linter's setting makes nothing again.
 
 | The folder | The record | Lunafold |
 |---|---|---|
@@ -281,7 +287,9 @@ too), the system and the chip, and whether the folder is `made` or still `making
 - **When it is made again** the old folder lies beside it as `.lunafold-tmp-<name>`, a name that never syncs (state.md
   §10.2), until the new one is good. A failure brings it back, in words. A stop in the middle leaves both, and the next
   call goes on from there.
-- **An install that fails** with nothing from before is taken away again, by the agents' user, with its record.
+- **An install that fails** with nothing from before is taken away again, by the agents' user, with its record. While
+  `Busy` says yes nothing is taken away or brought back, and the record stays `making`: an agent that waits no longer can
+  have installed the packages itself, and work with them.
 - A `node_modules` below the unit's folder (of a workspace's package) that is not from this record counts as somebody
   else's for the whole unit.
 - A folder that git would show gets a `.gitignore` with `*` in it, beside the mark.
@@ -328,32 +336,173 @@ it stands**: port, user, password and database are the project's.
 
 ## 9. Numbers
 
-They stand in `app/internal/projectenv/machine/numbers.go` until something calls this code; then they move to config.md §9.
+They stand in config.md §9, in the rows of `project`. The code reads them in `app/internal/projectenv/machine/numbers.go`.
 
-| Name | Value |
-|---|---|
-| `projectUnitsMax`, `projectServicesMax` | 8, 8 |
-| `projectFolderDepth`, `projectFolderEntriesMax` | 2, 10000 |
-| `projectFileReadMaxBytes`, `projectLockReadMaxBytes` (a lock file, looked through while packages are installed) | 2097152, 67108864 |
-| `projectYamlLineMaxBytes`, `projectAskedMaxBytes` | 16384, 256 |
-| `projectNamesMax`, `projectNamesShownMax` (in one sentence) | 100, 10 |
-| `projectNameLookupsMax`, `projectComposeServicesMax`, `projectRequirementsMax` | 2000, 500, 32 |
-| `projectToolLimitMs`, `projectPackagesLimitMs`, `projectSetupLimitMs` | 600000, 1800000, 1800000 |
-| `projectAskLimitMs`, `projectCleanLimitMs` (taking away what failed) | 60000, 600000 |
-| `projectSetupTriesMax` | 3 |
-| `projectKillGraceMs` | 2000 |
-| `projectIdleMs`, `projectIdleCpuMs` | 180000, 50 |
-| `projectAnswerMaxBytes` (of a program that is asked), `projectTailBytes` (where the reason of a failure is looked for) | 16777216, 65536 |
-| `projectWordsMax` | 300 |
-| `projectRoomCheckMs` | 1000 |
-| `projectToolRoomBytes`, `projectPackagesRoomBytes`, `projectServiceRoomBytes` | 1073741824, 1073741824, 268435456 |
-| `projectArchiveMaxBytes`, `projectArchiveUnpackedBytes`, `projectListMaxBytes` (a maker's list of versions) | 536870912, 2147483648, 33554432 |
-| `projectFetchIdleMs`, `projectFetchTries` | 30000, 4 |
-| `projectServiceStartMs`, `projectServiceAskMs`, `projectServicesStopMs` | 60000, 5000, 5000 |
-| `postgresSharedBuffers`, `redisDatabaseMax` | 32MB, 9999 |
-| `projectPython`, `projectPythonOldest` | 3.13, 3.10 |
-| `projectPnpm`, `projectPnpmLock6`, `projectPnpmLock5` | 10.34.10, 8.15.9, 7.33.5 |
-| `projectYarnClassic`, `projectYarn` | 1.22.22, 4.19.0 |
-| `projectYarnLock4`, `projectYarnLock5`, `projectYarnLock6`, `projectYarnLock8`, `projectYarnLock9` | 3.0.2, 3.1.1, 3.8.7, 4.13.0, 4.14.1 |
-| `projectBun`, `projectPoetry`, `projectPoetryLock1`, `projectPipenv` | 1.5.0, 2.5.3, 1.8.5, 2024.4.1 |
-| `projectPackaging`, `projectSetuptools` | 26.3, 82 |
+## 10. When a machine does it (`contract.ProjectReady`)
+
+Only a machine does any of this, and only one whose runner is root and whose provider is not `local`. On a computer
+nothing is looked at, installed or started, and the agent's `PATH` stays the owner's.
+
+**The project of a session** is the git repository that holds its folder (values.md §1), else the folder itself. The
+space's own folder is a project only when it is a repository. A project for which `Look` finds no unit, no service and no
+`.lunafold/setup.sh` changes nothing at all: no wait, no line, no item, the `PATH` as before.
+
+### 10.1 The wait
+
+- **A message stays in the router's queue until its agent gets it** (D-789). The holder looks at the project first. When
+  that takes less than `projectReadyShowMs`, nothing else is different: one `turn.started`, then the message. When it
+  takes longer, `turn.started` goes out with `waits` in place of `promptId`, so that the owner's words and the button that
+  stops stand in the chat, and `session.prompt` is acked. At the end of the wait the same event (its key and its `ts`)
+  goes out once more with `promptId`: now the router takes the message out of its queue, and the agent gets it. The
+  limit of a turn (`turnMaxDurationS`) counts from there.
+- **A cut reply that goes on** (handoff.md §11): the same before the agent is started, since that agent can go on by
+  itself. The turn that follows does not wait again, and neither does one after a crash of the agent on the same machine.
+- **Only in a trusted folder.** The holder looks at the folder's trust (agents.md §3.9) once more. In a folder with
+  something that nobody trusted nothing is made. A reply that moved there goes on without a wait, as before. Files can
+  come in the wait: the work looks again (§10.4), and after a wait that the chat showed the holder does too. What is new
+  gets the line that a moved reply gives it (agents.md §3.9 item 4), and the next message asks.
+- **It ends** when the project is ready, when `projectReadyWaitMs` is over, when the owner stops the reply, or when the
+  session leaves. The holder looks for the last two every `projectReadyPollMs`. The work itself goes on in every case: it
+  belongs to the project, not to the session. It ends with the runner, and with a stop of the server (§10.2).
+- **When the owner stops the reply in the wait,** it ends as `cancelled` and its message leaves the queue. The agent hears
+  nothing of it. The router does the same when the holder goes away before it said so (modes.md §5.5). The first message
+  of a session that was made here is the one exception: without a file nobody could go on with that session. So its agent
+  gets the message, and `session/cancel` once its file holds it, at most `acpCancelWaitMs` later. A cut reply that waits
+  ends too: nobody goes on with it.
+- **A session that leaves in the wait** (a move, a stop of the server, a lost lease, a crash of the runner, no power) takes
+  nothing along. Its agent gets nothing, the release says `needed: false`, and the next holder gets the message from the
+  queue, once.
+- **A new session has no file before its first message,** and no agent goes on with a session without one. When it
+  leaves in the wait, the holder gives its agent the message, and `session/cancel` as soon as the file holds it. The
+  file then ends with the agent's note that its reply was stopped, and no agent goes on with the message by itself: the
+  owner can still take it out of the queue, change it or stop it (D-966). The next holder finds it in the file, waits
+  for the project as with any message, and then asks its agent to go on (handoff.md §11 rule 7). Where nobody could do
+  that (the agent or the machine ended), the session ends with `session_not_found`, and "Try again" starts another one
+  with the same words (files-api.md §10.7).
+- **A stop of the server** (power.md §11) does not wait for a message that only waits for its project. The router takes the
+  lease back at once (`lease.revoke`, `stop`, `now`), and the message goes to an agent after the next start. A cut reply
+  that waits is one that runs there: the stop waits until it went on and ended (modes.md §8.1).
+- **An agent that ends in the wait** is replaced by the next one, which gets the message.
+- A failure of this part never fails a message or a start.
+
+### 10.2 Once for a project
+
+- One job for each project, whoever asks: a second session waits for the same one. At most `projectJobsMax` jobs run
+  at the same time, and a second one only on a machine with `projectJobMemoryBytes` of memory for each. The others wait.
+- **A long job holds nobody back twice.** A message waits until `projectReadyWaitMs` after the begin of the job. One that
+  comes later goes to the agent at once, and the note (§10.6) says what still runs.
+- **The files first.** A job begins with the newest files of the space. On a server that never had all of them it begins
+  also when nothing is there yet to make ready, and the line names the files ("Its files, Node 22").
+- **`Busy`** (§3) says yes while an agent of a session that does not wait works in the project, or a program has its
+  working folder there, such as a dev server or a training that an agent left running. What a waiting agent had started
+  before its first message is a part of that agent and does not count. Nor does an agent that got no message since it
+  started: the sessions that come back together after a start would keep each other from the new packages. One that
+  rests after a reply does count until its session gives the lease back (`leaseIdleReleaseMs`), since what it started
+  can use the packages. The message of another session then goes to its agent with the old ones and without a line in
+  the chat, and the note (§10.6) says that they are older than the project's files.
+- **The second time costs nothing.** The runner keeps, for as long as it runs, what it found of a project that became
+  ready: its needs, and size and time of the files that `Unit.Reads` names, of `.lunafold/setup.sh` and of the marks (§6).
+  While all are the same and no step failed, only the services are asked whether they answer, and the hub whether it has
+  everything (below). Files that change all the time are looked at `projectLooksMax` times for one message.
+- **What failed** is tried again with the first message that comes `projectReadyWaitMs` later. That pause doubles with each
+  further failure on the same files, up to `projectRetryMaxMs`: a registry that a server cannot reach does not hold every
+  message back. It is not tried beside a reply, where the agent may install the same packages itself.
+- After a start of the runner the first message of each project looks at everything again (§6: "leaves it"), and starts its
+  databases. The runner ends them at its own stop, after its agents (`projectenv.Stop`), inside the stop's budget.
+- **A stop of the server ends the jobs.** From the order `save` (power.md §10.3) no job begins, and those that run end: each
+  program gets SIGTERM, and SIGKILL after `projectKillGraceMs`. The next job goes on from what they left (§6). A session
+  that is still here waits on until it leaves, so no agent gets a message in a stop. With `back` the jobs begin again. The
+  databases run until the runner ends. No stop asks about jobs or databases: they are Lunafold's own, and no programs that
+  an agent left running (power.md §11.5).
+- **Files that only another machine has** are said like a step that failed (§10.3), to the person and to the agent. A first
+  copy goes whole or waits whole, and a session does not move without a part of its project (state.md §2.5, D-811), so a
+  server has all of a project or nothing of it, but for three cases. The hub is full (`storage.full`): the newest changes
+  stay on the machine where they were made. The project is the linked folder's own repository and something waits on
+  another machine (`storage.waiting`): that can be one of its submodules. Or a cut reply came with `pendingPaths` in the
+  project: its own session says so, and its agent hears the names with the reply (handoff.md §11 rule 8). A job asks the hub
+  for the first two (`GET /v1/status`) while it works. A message that needs no job asks for them too, for
+  `projectReadyShowMs` at most: a hub gets full long after the project was ready. No job brings such files, so none is
+  tried again for them. Without an answer nothing is said.
+- The programs get `oom_score_adj` `projectOomScoreAdj`, all but the databases: when memory runs out, an install ends, not
+  the runner, an agent or a database.
+- A machine does not stop for being idle while a job runs.
+
+### 10.3 What the chat says
+
+Two canonical `notice` events of the runner at most, for each wait (key in stream.md §8.4), and none when the wait took
+less than `projectReadyShowMs`. `shop` is the name of the project's folder.
+
+| When | `title` | `description` |
+|---|---|---|
+| the wait has lasted `projectReadyShowMs` | `Getting shop ready` | what the project needs: "Node 22, packages (npm), Postgres" |
+| all is ready | `shop is ready` | "It took 41 s." |
+| something failed | `shop is ready, but for one thing` ("but for 2 things") | the steps with their reason, at most `projectWordsMax` characters: "Postgres: not enough room ... The agent knows." Files that do not come are a step too: "Files: its files are still on the way to this server". So are those that only another machine has (§10.2): "Files: the hub is full, so the newest changes made on another machine can be missing here" |
+| the message waits no longer, and the work goes on | `shop is still getting ready` | "It goes on beside the reply." |
+| Stop, or the session leaves | nothing more | |
+
+A failure is said once in a session for the same words, also when the wait was short. No push, no question, no warning.
+
+### 10.4 The owner's yes
+
+Making a project ready runs code from its folder: the install scripts of its packages, and `.lunafold/setup.sh`. So the
+runner adds one item to what the machine lists for the folder (agents.md §3.9): group `setup`, named by the managers in the
+order of the units, and `setup.sh` at the end when the project has one ("npm, uv, setup.sh"). Its digest is
+`TrustDigest("setup", <the project's folder in the space>, "setup", <spaceId> + " " + <origin>)`. `<origin>` is the address of
+the remote `origin` in `.git/config`, without a user and a password, "" without one.
+
+- **It is listed only where the agent itself does not trust the folder.** With the agent's own trust, which came along
+  from a computer, nothing is asked, also when the router holds a record of the folder without this item.
+- **A new session asks for the whole of it.** Where the agent itself does not trust the folder, the runner makes the
+  list when the newest files of the space are there, in a first copy too (stream.md §7.6, D-968). The files come one
+  after the other there, and `.git/config`, which the digest reads, late: a yes to a part would not cover the rest.
+- **It asks once for a project:** the digest has no list of packages, no script and no machine in it. A new lock file or
+  another server asks nothing. Another repository in a folder of the same name asks again.
+- It stands in the card that already asks for the folder and its values: one tap for all. The card names the script: "It
+  installs its packages (npm) and runs its setup.sh."
+- **What comes in the wait.** The job looks at the folder's trust once more when the files are there, before it runs
+  anything of the project. When something is not trusted then, only the databases are made. The rest is said as not
+  allowed yet, and the next message asks.
+- A cut reply never waits for it. When the item was new there, the session goes back after that reply, as with values
+  (agents.md §3.9 item 4), so that the next message asks.
+
+### 10.5 The agent's `PATH`
+
+An agent of a new session is started before its first message, so before the tools are there. Its `PATH` therefore names
+places, not versions. In front of the `PATH` that it has today stand, in this order and only for what `Look` finds:
+
+1. `<unit>/.venv/bin` of the project's folder, else of the only Python unit, whether it is there yet or not, but not when
+   its path has a `:` in it;
+2. for each tool of the units, managers first: `/run/lunafold/path/<project>/<tool>/bin` (`.bin` for pnpm, yarn and bun).
+   `<project>` is the first 16 hex digits of SHA-256 of the project's path. `<tool>` is a link that the runner sets, when
+   the tool is there, to the folder that holds the tool's own `bin`. It points to the whole tool, since a Python looks for
+   its library beside its `bin`. Without a link the machine's own tool is found, later on the `PATH`.
+
+`Result.Env` cannot be known before either. What depends on the version alone (pnpm's store) is set for both forms that
+pnpm reads, and the rest is the same for every version. Both go through `SpawnOptions.ExtraEnv`, which every adapter reads.
+The look reads files of the project only, fetches nothing and starts nothing. When it fails the `PATH` stays as it is. So it
+does for an agent that starts in a folder with something that nobody trusted, as a moved reply can (§10.1): a `.venv` can
+come with the repository, and its programs would be the first that the agent finds.
+The agent's own program starts by its absolute path with the image's Node.
+
+### 10.6 What the agent is told
+
+- **`/run/lunafold/project.md`**, written by the runner as root (0644, in a folder that only root changes), replaced as a
+  whole when a job begins, takes a step or ends. For each project since the runner's start: its folder; the tools with
+  their versions; the packages and their folder; each database by its kind, its port and the name and file that its
+  address stands in, never by a user or a database, and for a new one that it began empty and needs the project's own
+  migrations; what still runs; what Lunafold could not do, and what to do about it (`NotDone`, `Other`); the names of
+  missing values (`Missing`). Never a value. A name of the project stands in it
+  only when it matches `[A-Za-z0-9._/-]{1,64}`, else the text goes without it.
+- **`/etc/claude-code/CLAUDE.md`** in the image, at most 25 lines, which Claude Code reads in every session on that
+  machine. It says that this is a server and names the file above, to be read before anything is installed or started. No
+  admin rights and no Docker. The agent runs commands itself, and asks only for what only the person can do, in one line;
+  a tool's sign-in goes by link and code, and never a password or key in the conversation. Servers bind to `127.0.0.1`.
+  Commit here, the person pushes. What had to be installed by hand goes into `.lunafold/setup.sh`.
+- Another agent gets the same text through its own way of reading instructions. No adapter does that yet.
+
+### 10.7 `.lunafold/setup.sh`
+
+It syncs like any file of the project, so a server can change it. **Only a machine ever runs it** (§6). The router lets a
+device change it, a web session only after a fresh step-up, and an app password never (state.md §10.4). No program of
+Lunafold's runs it on a computer, and none may before a computer holds a server's change to it for the owner's review: a
+file that an agent wrote on a server must not run where the owner's keys are.

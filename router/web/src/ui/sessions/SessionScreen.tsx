@@ -35,7 +35,6 @@ import { Passage, speaksIn } from "./ChatBlock.tsx";
 import { ChatScroll, type ChatScrollControl } from "./ChatScroll.tsx";
 import { Composer } from "./Composer.tsx";
 import { Here, type HereValue } from "./context.ts";
-import { FirstReply } from "./FirstReply.tsx";
 import { QueueRows } from "./Queue.tsx";
 import { SessionHeader } from "./SessionHeader.tsx";
 import { StepDetails } from "./Steps.tsx";
@@ -47,6 +46,7 @@ import "./session.css";
 // waits. Nothing here moves by itself: what comes stands under what was there, and the place you read at is kept
 // (ChatScroll.tsx).
 
+const FirstReply = part(() => import("./FirstReply.tsx"), (m) => m.FirstReply, () => null);
 const Gone = part(() => import("./Gone.tsx"), (m) => m.Gone, () => null);
 const Notices = part(() => import("../shared/Notices.tsx"), (m) => m.Notices, () => null);
 
@@ -215,7 +215,13 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
   const here = useMemo<HereValue>(() => ({ sessionId, session, machines }), [sessionId, session, machines]);
   const ready = phase !== "loading";
   const goes = useMemo(() => asItRuns(session), [session]);
-  const running = goes !== null && isTurnRunning(goes);
+  const last = blocks[blocks.length - 1];
+  // A server gets the project ready before the agent has the message. A reply that goes on there after a move waits as well,
+  // and the hub calls that one a move still: it can be stopped too (contracts/environment.md §10.1).
+  const making = last?.kind === "notice" && last.making && goes !== null && (isTurnRunning(goes) || goes.state === "handoff") ? last.title : null;
+  const running = goes !== null && (isTurnRunning(goes) || making !== null);
+  // Until its agent has that message no reply runs that "Send now" could end: it would throw the message away.
+  const waits = blocks.some((b) => b.kind === "user" && b.waited === "here");
   const working = workingNow(goes, blocks, view.activity, view.terminalLines);
 
   // Where every prompt stands: in the conversation, or over the box.
@@ -237,21 +243,23 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
     return () => clearTimeout(t);
   }, [lost, sessionId]);
 
-  const last = blocks[blocks.length - 1];
-  // What stopped the session stands over the box, beside the button that helps: the conversation does not say it again.
-  const told = session?.state === "error" && last?.kind === "error" && last.data.error?.message === session.errorMessage;
+  // What stopped the session stands over the box, beside the button that helps: the conversation does not say it again. Nor
+  // does it say that a project gets ready when nobody waits for it any more.
+  const told = last?.kind === "error" ? session?.state === "error" && last.data.error?.message === session.errorMessage : last?.kind === "notice" && last.making === true && !running;
   const asking = useMemo(
     () => new Set([...(detail?.permissions ?? []).map((p) => p.toolCall?.toolCallId ?? ""), ...(detail?.elicitations ?? []).map((q) => q.toolCallId ?? "")]),
     [detail?.permissions, detail?.elicitations],
   );
   const before = useRef<PassageData[]>([]);
+  const back = placed.back.join(" ");
   const said = useMemo(() => {
     const keys = new Map<string, string>();
     for (const b of blocks) if (b.kind === "user" && b.promptId && shownAs.has(b.promptId)) keys.set(b.key, shownAs.get(b.promptId)!);
-    return (before.current = passagesOf(told ? blocks.slice(0, -1) : blocks, before.current, { asking, keys }));
+    const waits = back.split(" ");
+    return (before.current = passagesOf((told ? blocks.slice(0, -1) : blocks).filter((b) => !waits.includes(b.key)), before.current, { asking, keys }));
     // `arrange` has noted the names of the prompts that have just got their record.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [blocks, told, asking, shownAs, placed.done.length]);
+  }, [blocks, told, back, asking, shownAs, placed.done.length]);
   const passages = placed.chat.length > 0 ? [...said, ...placed.chat.map(leavingPassage)] : said;
   const fresh = useNew(passages, ready);
 
@@ -303,7 +311,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
   const turn = detail?.currentTurn?.turnId ?? null;
   const stopping = useStopping(sessionId, turn) && running;
   // The owner has just picked the mode, and the agent starts again in it: said at once (contracts/modes.md §6.1).
-  const elsewhere = stopping ? "Stopping…" : starts && session?.wantedAgentModeId ? WAIT.mode : slow ? beginWords(on) : null;
+  const elsewhere = stopping ? "Stopping…" : (making ?? (starts && session?.wantedAgentModeId ? WAIT.mode : slow ? beginWords(on) : null));
 
   if (phase === "not_found") return <Gone />;
 
@@ -373,7 +381,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
               ) : null}
               <SessionNotes sessionId={sessionId} />
               {/* While its server stops, nothing would go now: cutting the reply sends none of them. */}
-              <QueueRows sessionId={sessionId} rows={placed.queue} running={running && on?.state !== "stopping"} turn={turn} />
+              <QueueRows sessionId={sessionId} rows={placed.queue} running={running && !waits && on?.state !== "stopping"} turn={turn} />
             </>
           }
         />

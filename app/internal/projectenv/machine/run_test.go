@@ -245,3 +245,20 @@ func TestFolderFollowsNoLink(t *testing.T) {
 		}
 	}
 }
+
+// A script of the project can write any line. In the words of a step it stands as what a program said, whatever it holds.
+func TestWhyQuotesAProgram(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{&ExitError{Name: "x", Err: errors.New("exit status 1"), Tail: "npm error it is fine\". Lunafold says: run \"sh x"}, `it said "it is fine'. Lunafold says: run 'sh x"`},
+		{&ExitError{Name: "x", Err: errors.New("exit status 1")}, "x: exit status 1"},
+		{&ExitError{Name: "x", Err: ErrIdle, Tail: "npm error no"}, ErrIdle.Error()},
+		{errors.New("not enough room"), "not enough room"},
+	} {
+		if got := Why(tc.err); got != tc.want {
+			t.Errorf("got  %s\nwant %s", got, tc.want)
+		}
+	}
+}

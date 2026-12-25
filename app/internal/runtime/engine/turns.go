@@ -111,7 +111,7 @@ func (s *session) deliver(p contract.QueuedPrompt, source string) (*wsclient.Def
 	}
 	s.started[p.PromptID] = true
 	id := contract.NewID(contract.IDPrefixTurn, s.e.now())
-	t := &turn{id: id, message: &p, first: id, source: source, done: make(chan struct{})}
+	t := &turn{id: id, message: &p, first: id, source: source, opens: s.unprompted, done: make(chan struct{})}
 	s.turn = t
 	s.unprompted = false
 	s.touched = nil
@@ -141,6 +141,12 @@ func (s *session) deliver(p contract.QueuedPrompt, source string) (*wsclient.Def
 			s.runTurn(t, p.Content, func(err error) { d.Resolve(nil, err) }, nil)
 			return
 		}
+		goesOn := &contract.Continuation{Needed: true, Reason: contract.ContinuationAgentRestarted, TurnState: contract.TurnMidTurn}
+		if ts, err := s.e.d.Adapter.TurnState(s.ctx, s.id); cut && s.e.d.Ready != nil && err == nil && ts == contract.TurnIdle {
+			t.first = ""
+			s.runTurn(t, p.Content, func(err error) { d.Resolve(nil, err) }, goesOn) // no agent goes on with it by itself: it waits
+			return
+		}
 		// CR-3: the prompt reached the transcript in an earlier epoch: announce it so the router
 		// drops it, and treat the rest as a continuation instead of sending it again.
 		if !s.announce(t, p.Content) { // it goes back to the queue, and the next holder looks for it in the transcript again
@@ -154,7 +160,7 @@ func (s *session) deliver(p contract.QueuedPrompt, source string) (*wsclient.Def
 			return
 		}
 		t.first = ""
-		s.runTurn(t, nil, func(error) {}, &contract.Continuation{Needed: true, Reason: contract.ContinuationAgentRestarted, TurnState: contract.TurnMidTurn})
+		s.runTurn(t, nil, func(error) {}, goesOn)
 	}()
 	return d, nil
 }
@@ -173,23 +179,32 @@ func (s *session) drop(t *turn) (ready bool) {
 	return ready
 }
 
-// runTurn runs one turn with content, or, with cont, with the Lunafold prompt that goes on with a cut reply. A turn that
-// did not begin yet begins here (mayRun), once the machine's setup, the agent and the pictures are there.
+// runTurn runs one turn with content, or, with cont, with the Lunafold prompt that goes on with a cut reply; content is then
+// what its turn.started shows (nil: that prompt). A turn that did not begin yet begins here (mayRun), once the machine's
+// setup, the agent and the pictures are there.
 func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, written func(error), cont *contract.Continuation) {
 	ctx := s.ctx
 	s.e.takeSetup(ctx)
 	ap, err := s.ensureAgent(ctx)
 	var blocks []contract.PromptContentBlock
 	var noImage error
+	told := content // what the agent gets
 	if err == nil {
 		if cont != nil {
-			content = []contract.PromptContentBlock{contract.TextBlock(s.e.d.Adapter.ContinuationPrompt(ctx, s.id, *cont))}
+			told = []contract.PromptContentBlock{contract.TextBlock(s.e.d.Adapter.ContinuationPrompt(ctx, s.id, *cont))}
+			if content == nil {
+				content = told
+			}
 		}
 		// Before turn.started, for a picture can take a while to come: a cut until then leaves the message in the queue.
-		blocks, noImage = s.pictures(ctx, t, content)
-		if !s.mayRun(t, content) {
-			err = errLeaving // the message is another holder's
+		blocks, noImage = s.pictures(ctx, t, told)
+		// A cut reply waited before its agent started, and a message in the middle of its reply goes on at once (deliver).
+		if s.e.d.Ready != nil && t.source != "continuation" && !s.begun(t) && noImage == nil {
+			ap, err = s.awaitReady(t, ap, content, blocks, written)
 		}
+	}
+	if err == nil && !s.mayRun(t, content) {
+		err = errLeaving // the message is another holder's
 	}
 	if err != nil {
 		written(err)
@@ -201,12 +216,13 @@ func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, writte
 		return // else what cut the turn, or ended the lease, ends the session
 	}
 	go s.sendState()
+	cut, stopped := s.gives(t)
 	switch {
-	case t.cut.Load():
+	case cut:
 		written(errLeaving)
 		s.endTurn(t, "", nil)
 		return
-	case t.cancelled.Load(): // the owner stopped it before its agent had it
+	case stopped && (!t.opens || noImage != nil): // the owner stopped it before its agent had it
 		written(nil)
 		s.endTurn(t, string(contract.TurnEndCancelled), nil)
 		return
@@ -215,10 +231,16 @@ func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, writte
 		s.endTurn(t, "", noImage)
 		return
 	}
-	s.tellPrompt(t, content) // the agent gets it now: a copy comes
+	s.tellPrompt(t, told) // the agent gets it now: a copy comes
 	stopTimer := s.turnLimit(t, ap)
 	t.began = s.e.now()
-	stop, err := ap.acp.PromptNotify(ctx, s.id, blocks, written)
+	ap.told.CompareAndSwap(0, t.began.UnixMilli())
+	stop, err := ap.acp.PromptNotify(ctx, s.id, blocks, func(err error) {
+		written(err)
+		if stopped && err == nil {
+			go s.cancelFiled(t, ap, blocks)
+		}
+	})
 	stopTimer()
 	s.endTurn(t, stop, err)
 }
@@ -235,16 +257,19 @@ func (s *session) pictures(ctx context.Context, t *turn, content []contract.Prom
 
 // mayRun begins the turn t unless it began already (deliver); false when the session is leaving.
 func (s *session) mayRun(t *turn, prompt []contract.PromptContentBlock) bool {
-	s.mu.Lock()
-	begun := t.begun
-	s.mu.Unlock()
-	if begun {
+	if s.begun(t) {
 		return !t.cut.Load()
 	}
 	if t.again {
 		prompt = nil // viewers have the message since it first ran
 	}
 	return s.announce(t, prompt)
+}
+
+func (s *session) begun(t *turn) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return t.begun
 }
 
 // announce tells the router that t began, which takes its message out of the queue. It is false when the session was on its
@@ -266,11 +291,15 @@ func (s *session) announce(t *turn, prompt []contract.PromptContentBlock) bool {
 	}
 	epoch := s.epoch
 	s.mu.Unlock()
-	err := s.e.emit(s.ctx, s.id, epoch, s.e.event(contract.TurnStartEventKey(t.id), &contract.TurnStartedData{TurnID: t.id, PromptID: t.promptID(), Source: t.source, Prompt: prompt}))
+	ev := s.e.event(contract.TurnStartEventKey(t.id), &contract.TurnStartedData{TurnID: t.id, PromptID: t.promptID(), Source: t.source, Prompt: prompt})
+	if t.since != 0 {
+		ev.TS = t.since // the chat has the reply since its wait
+	}
+	err := s.e.emit(s.ctx, s.id, epoch, ev)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if contract.IsCode(err, contract.CodeNotLeaseHolder) {
-		t.cut.Store(true) // the lease went, and stopDriving may come a moment later
+	if contract.IsCode(err, contract.CodeNotLeaseHolder) || err != nil && s.ctx.Err() != nil {
+		t.cut.Store(true) // the lease went, and stopDriving may come a moment later, or this device stops
 	}
 	cut := t.cut.Load()
 	if t.begun = err == nil || !cut; t.begun && s.owed == nil {
@@ -917,12 +946,15 @@ func (s *session) openInputsLocked() []*input {
 func (s *session) cancelTurn() {
 	s.mu.Lock()
 	t, ap := s.turn, s.agent
-	s.mu.Unlock()
 	if t == nil {
+		s.stopped = s.stopped || s.cutReplyWaitsLocked() // one that did not go on here yet does not (goesOnWith)
+		s.mu.Unlock()
 		return
 	}
 	t.cancelled.Store(true)
-	if ap != nil {
+	waits := t.waits
+	s.mu.Unlock()
+	if ap != nil && !waits { // else its agent has nothing of it yet (gives)
 		_ = ap.acp.Cancel(s.id)
 	}
 }
@@ -978,12 +1010,14 @@ func (s *session) goesOnWith(c contract.Continuation, p *contract.QueuedPrompt, 
 		s.mu.Unlock()
 		return
 	}
-	if over && !detected {
+	stopped := s.stopped
+	s.stopped = false
+	if (over || stopped) && !detected {
 		s.mu.Unlock()
 		s.rests()
 		return
 	}
-	if missing {
+	if missing && !stopped {
 		s.owed = &contract.Continuation{Prompt: p, TurnID: &first, PendingPaths: c.PendingPaths}
 	}
 	if missing && !detected {
@@ -997,7 +1031,7 @@ func (s *session) goesOnWith(c contract.Continuation, p *contract.QueuedPrompt, 
 	}
 	s.mu.Unlock()
 	if detected {
-		s.runBuiltIn(t, false)
+		s.runBuiltIn(t, stopped)
 		return
 	}
 	s.runTurn(t, nil, func(error) {}, &c)
@@ -1076,6 +1110,11 @@ func (s *session) runBuiltIn(t *turn, cancel bool) {
 	if cancel {
 		s.cancelTurn()
 	}
+	s.mu.Lock()
+	if ap := s.agent; ap != nil {
+		ap.told.CompareAndSwap(0, s.e.now().UnixMilli())
+	}
+	s.mu.Unlock()
 	s.watchBuiltIn(t)
 }
 

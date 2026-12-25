@@ -97,6 +97,7 @@ describe("folded path rules in case-insensitive spaces (R6, sec-router F2, state
   it("applies the rules to case variants in a case-insensitive space", async () => {
     expect(await appPut(ci, ".VSCODE/tasks.json", "{}")).toBe("protected_path .VSCODE/tasks.json");
     expect(await appPut(ci, "app/.ENV", "SECRET=1")).toBe("never_synced_path app/.ENV");
+    expect(await appPut(ci, "app/.Lunafold/setup.sh", "true")).toBe("protected_path app/.Lunafold/setup.sh"); // a server runs it by itself
     // A case variant of an exception (.git/objects/**) is not protected; the repository's .git itself is, so it
     // exists already (an app password may not create it, even through autoParents).
     expect(await appPut(ci, ".git/Objects/aa", "blob")).toBe("protected_path .git");

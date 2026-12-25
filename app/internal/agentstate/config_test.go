@@ -3,6 +3,7 @@ package agentstate_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -283,6 +284,50 @@ func TestGeneratedConfigFilesAreUploaded(t *testing.T) {
 	if err := s.SyncConfig(ctx); err != nil || w.storage.Head(ns) != head {
 		t.Fatalf("unchanged manifest committed again: %v", err)
 	}
+}
+
+// saysAdapter is the Claude adapter of a computer that says this list, and nothing of the fields in unsaid.
+type saysAdapter struct {
+	*claude.Adapter
+	list   string
+	unsaid []string
+}
+
+func (a saysAdapter) Generate(_ context.Context, lp string) ([]byte, bool, error) {
+	return []byte(a.list), lp == claude.ManifestPath, nil
+}
+
+func (a saysAdapter) Unsaid(string) []string { return a.unsaid }
+
+// What a computer cannot say stays as another one stored it: one without npm takes no tool away from a server that is added
+// later, and one without a name in git not the author of its commits.
+func TestAComputerKeepsWhatItCannotSay(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	var all []*device
+	for i, c := range []struct {
+		list   string
+		unsaid []string
+		stored string
+	}{
+		{list: `{"generatedAt":1,"node":{"version":"0.0.0"},"npmGlobals":[]}`, unsaid: []string{"npmGlobals", "node", "git"},
+			stored: `{"generatedAt":1,"node":{"version":"0.0.0"},"npmGlobals":[]}`},
+		{list: `{"generatedAt":2,"node":{"version":"22.19.0"},"npmGlobals":[{"name":"typescript"}]}`, unsaid: []string{"git"},
+			stored: `{"generatedAt":2,"node":{"version":"22.19.0"},"npmGlobals":[{"name":"typescript"}]}`},
+		{list: `{"generatedAt":3,"git":{"name":"Ada & Co"},"node":{"version":"0.0.0"},"npmGlobals":[]}`, unsaid: []string{"npmGlobals", "node"},
+			stored: `{"generatedAt":3,"git":{"name":"Ada & Co"},"node":{"version":"22.19.0"},"npmGlobals":[{"name":"typescript"}]}`},
+		{list: `{"generatedAt":4,"node":{"version":"24.1.0"},"npmGlobals":[]}`, unsaid: []string{"git"},
+			stored: `{"generatedAt":4,"git":{"name":"Ada & Co"},"node":{"version":"24.1.0"},"npmGlobals":[]}`},
+	} {
+		d := w.device(t, contract.DeviceLaptop, fmt.Sprintf("dev_%026d", i+1), fmt.Sprintf("Computer %d", i+1), "dev/app",
+			func(d *contract.AgentDeps) { d.Adapter = saysAdapter{d.Adapter.(*claude.Adapter), c.list, c.unsaid} })
+		all = append(all, d)
+		w.round(t, all...)
+		if got, _ := w.stored(t, claude.ManifestPath); got != c.stored {
+			t.Fatalf("after computer %d: %s, want %s", i+1, got, c.stored)
+		}
+	}
+	w.quiet(t, all...)
 }
 
 func TestConfigFailsClosedOnUnparsableSettings(t *testing.T) {

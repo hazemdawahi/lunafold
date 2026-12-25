@@ -53,6 +53,8 @@ const hashOf = (items: TrustItem[]): string => sha256HexSync(items.map((i) => i.
 
 /** Whether `dir` is `cwd` or one of its parents, "" being the space's own folder. */
 const holds = (dir: string, cwd: string): boolean => dir === "" || dir === cwd || cwd.startsWith(`${dir}/`);
+/** A server's own items, of values and of packages, count whatever agent they were listed for (D-782, D-791). */
+const forEveryAgent = (i: TrustItem): boolean => i.group === "values" || i.group === "setup";
 const named = (i: { group: string; name: string }): string => `${i.group}\u0000${i.name}`;
 
 export class FolderTrustRecords {
@@ -65,7 +67,7 @@ export class FolderTrustRecords {
 
   /**
    * The records that count for a device: those of `cwd` and its parents (near) and the others of the space, newest first.
-   * An item of group `values` counts whatever agent it was listed for (D-782).
+   * Of another agent's records only the server's own items count.
    */
   private records(space: string, cwd: string, kind: string, by: ListedBy): { near: TrustItem[][]; far: TrustItem[][] } {
     const near: TrustItem[][] = [];
@@ -74,7 +76,7 @@ export class FolderTrustRecords {
     for (const r of rows) {
       const items = JSON.parse(r.items) as TrustItem[];
       if (r.kind === kind) (holds(r.cwd, cwd) ? near : far).push(items);
-      else if (items.some((i) => i.group === "values")) far.push(items.filter((i) => i.group === "values"));
+      else if (items.some(forEveryAgent)) far.push(items.filter(forEveryAgent));
     }
     return { near, far };
   }
@@ -86,9 +88,9 @@ export class FolderTrustRecords {
   grant(space: string, cwd: string, kind: string, to: ListedBy): TrustGrant | undefined {
     const { near, far } = this.records(space, cwd, kind, to);
     if (near.length + far.length === 0) return undefined;
-    // Those of values first: one that the limit cut off would be asked again at every start.
+    // The server's own first: one that the limit cut off would be asked again at every start.
     const all = [...near, ...far].flat();
-    const items = new Set([...all.filter((i) => i.group === "values"), ...all].map((i) => i.digest));
+    const items = new Set([...all.filter(forEveryAgent), ...all].map((i) => i.digest));
     return { items: [...items].slice(0, DEFAULTS.trustGrantItemsMax), known: near.length > 0 };
   }
 

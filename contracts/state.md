@@ -1220,7 +1220,10 @@ recursive change; case-insensitively in a space with `caseInsensitive: true`):
 | web session | commits only with `options.allowProtected: true` and a step-up within `stepUpMaxAgeMs` (auth.md §4.4), restores only with such a step-up; without the field → `403 protected_path`; with a stale step-up → `403 step_up_required` |
 | app password (WebDAV) | `403 protected_path` (WebDAV `403` with a text body) |
 
-(Admin tokens cannot commit at all, auth.md §12.) **Review on laptops**: a laptop does not materialize a remote change to
+(Admin tokens cannot commit at all, auth.md §12.) **`.lunafold/setup.sh` is protected at the router only** (`isProtected` in
+contracts/ts): servers run it by themselves (environment.md §10.7). Go's list is without it, so no laptop holds a server's
+change to it for review: nothing runs it on a laptop, and it must be on that list before anything does. **Review on
+laptops**: a laptop does not materialize a remote change to
 a protected path that a machine device committed; it becomes a pending review item (warning `protected_change_pending
 {paths}`), and `lunafold review` shows the diff and applies or rejects it (reject = re-commit the laptop's version with
 the current version as base). The laptop's own file stays at its path meanwhile, also when its commit is what meets the
@@ -1761,7 +1764,9 @@ receives the class: what another laptop stored is not written to this one's disk
   them, as one of the others holds back only the others.
 - **Generated lists** (`tooling/manifest.json`, `config/redactions.json`, `config/skipped.json`) describe one laptop. A
   laptop commits its list when it differs, `generatedAt` aside, from the one it last committed, over whatever is
-  stored. With several laptops the list that changed last is stored.
+  stored. With several laptops the list that changed last is stored. A field of which the laptop can say nothing, since
+  the program it comes from is not there or names nobody (agents.md §5), keeps its stored value: a laptop without npm
+  takes no tool away from the servers that are added later.
 - **Before it sends anything** the laptop has read the stored index and knows its own `deviceId` (its first welcome).
   Until a device, laptop or machine, has read the index, it takes nothing of the shared and config classes for deleted.
 - **A computer that joined again (D-723)** is another device, here or at another hub, and its state is the one before's.

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -62,7 +63,7 @@ func (s *session) acquire(from contract.ResumeFrom, cont *contract.Continuation)
 		fail(err)
 		return
 	}
-	e.catchUp(ctx, s.spaceID)
+	e.catchUp(ctx, s.spaceID, nil)
 	// One local writer (CR-5): a wrapped terminal with the session open ends its child first, and an agent
 	// that an earlier epoch left stopping here is gone before the session's files are touched (D-402).
 	e.wrappers.stopChildren(s.id, "kind_switch", nil)
@@ -107,6 +108,22 @@ func (s *session) acquire(from contract.ResumeFrom, cont *contract.Continuation)
 		return false
 	}
 	if !trusted() {
+		return
+	}
+	if granted.Needed && s.ready(ctx, fmt.Sprintf("e%d", epoch), granted.PendingPaths, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.phase != phaseAcquiring || s.stopped || s.leavesLocked() != nil
+	}, nil) {
+		s.mu.Lock()
+		leaves := s.phase == phaseAcquiring
+		if s.stopped {
+			granted = contract.Continuation{Reason: contract.ContinuationNone, TurnState: contract.TurnIdle, FromDeviceID: &me}
+		}
+		s.mu.Unlock()
+		if leaves { // else what ended the lease ends the session
+			s.releaseWithFrom(granted, &from)
+		}
 		return
 	}
 	if _, err := s.resumeAgent(ctx); err != nil {
@@ -175,14 +192,19 @@ func (e *Engine) syncTo(ctx context.Context, from contract.ResumeFrom) error {
 
 // catchUp lets go what the gate holds back of the space ns and of the agent state, and waits until both are as new as the
 // router said last: a session never starts on what waits (stream.md §7.6). It fails nothing: after handoffSyncStallMs the
-// session starts with what is there.
-func (e *Engine) catchUp(ctx context.Context, ns string) {
+// session starts with what is there. Where whole says so by then, only a wait without any progress ends at that time.
+func (e *Engine) catchUp(ctx context.Context, ns string, whole func() bool) {
 	if e.d.Hints == nil {
 		return
 	}
 	newest := contract.ResumeFrom{AgentSeq: e.d.Hints.Release(e.stateNS()), SpaceSeqs: map[string]int64{ns: e.d.Hints.Release(ns)}}
-	wait, cancel := e.withTimeout(ctx, e.d.Timing.HandoffSyncStall)
+	wait, cancel := context.WithCancel(ctx)
 	defer cancel()
+	go func() {
+		if e.sleep(wait, e.d.Timing.HandoffSyncStall) == nil && (whole == nil || !whole()) {
+			cancel()
+		}
+	}()
 	if err := e.syncTo(wait, newest); err != nil && ctx.Err() == nil {
 		e.log.Warn("a session starts before the newest files are here", "spaceId", ns, "code", string(contract.CodeOf(err)))
 	}
@@ -333,7 +355,7 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 	inputs := s.openInputsLocked()
 	epoch, spaceID, folder := s.epoch, s.spaceID, s.cwdRel
 	touched := append([]string(nil), s.touched...)
-	granted, stateSent, grantedFrom, crashed := s.grantCont, s.stateSent, s.resumeFrom, s.crashCont
+	granted, grantedFrom, crashed := s.handsOnLocked(), s.resumeFrom, s.crashCont
 	cutTurn, cutAt := t != nil && cut, start.UnixMilli()
 	if cutTurn {
 		t.cut.Store(true)
@@ -351,7 +373,7 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 	s.takesWork()                                                            // a question waiting for the start ends
 	me := e.deviceID()
 	cont := base
-	waits := !stateSent && granted != nil && granted.Needed
+	waits := granted != nil
 	if waits {
 		// The continuation was never consumed (modes.md §5.2 item 8): hand it on unchanged.
 		cont = *granted
@@ -378,10 +400,13 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 	go func() {
 		defer close(stopDone)
 		if cutTurn {
-			if ap != nil {
+			if ap != nil && !s.waits(t) {
 				_ = ap.acp.Cancel(s.id)
 			}
 			s.waitTurn(t, inputs, ap, e.d.Timing.AcpCancelWait)
+			if ap != nil {
+				s.leaveWords(t, ap)
+			}
 		}
 		if begun() {
 			end := contract.TurnEndHandoff
@@ -740,6 +765,7 @@ func (s *session) stopDriving(fenced bool) {
 	if t != nil {
 		t.cut.Store(true)
 	}
+	waits := t != nil && t.waits
 	s.stopIdleLocked()
 	if fenced {
 		s.phase, s.fenceCut = phaseFenced, s.fenceCutLocked()
@@ -753,7 +779,11 @@ func (s *session) stopDriving(fenced bool) {
 	}
 	go func() {
 		if ap != nil {
-			_ = ap.acp.Cancel(s.id) // before finish ends the turn's context, which would cancel it once more
+			if waits {
+				s.leaveWords(t, ap)
+			} else {
+				_ = ap.acp.Cancel(s.id) // before finish ends the turn's context, which would cancel it once more
+			}
 			ap.cancelling.Unlock()
 		}
 		if !fenced {
@@ -776,7 +806,7 @@ func (s *session) fenceCutLocked() *contract.Continuation {
 		}
 		me, cutAt, tid := s.e.deviceID(), s.e.now().UnixMilli(), t.id
 		return &contract.Continuation{Needed: true, Reason: contract.ContinuationSelfFence, TurnState: ts, TurnID: &tid, CutAt: &cutAt, FromDeviceID: &me}
-	case s.cutReplyWaitsLocked():
+	case s.handsOnLocked() != nil:
 		return s.grantCont
 	case s.crashCont != nil:
 		c := *s.crashCont

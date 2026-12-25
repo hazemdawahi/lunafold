@@ -3,6 +3,7 @@ package imagetest
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -232,10 +233,11 @@ echo "id: $(id -u)"
 echo "luna: $(getent passwd luna)"
 echo "group: $(getent group luna)"
 getent passwd node >/dev/null && echo "node: present" || echo "node: absent"
+echo "keys of Debian: $(find /etc/ssl -name '*snakeoil*' | wc -l)"
 stat -c 'stat: %n %U %G %a' /home/luna /work /Users /private/tmp /data /data/state /data/logs /data/cache /data/claude \
-  /data/acp /data/npm-global /opt/lunafold /opt/lunafold/venv /opt/lunafold/empty.npmrc /opt/lunafold/claude-code \
+  /data/acp /data/npm-global /data/tools /data/services /opt/lunafold /opt/lunafold/venv /opt/lunafold/empty.npmrc /opt/lunafold/claude-code \
   /opt/lunafold/claude-code/package-lock.json /opt/lunafold/acp /opt/lunafold/acp/package-lock.json /etc/claude-code \
-  /etc/claude-code/managed-settings.json /etc/gitconfig /etc/lunafold /etc/lunafold/gitignore /usr/local/bin/lunafold /opt/lunafold/host /opt/lunafold/host/*
+  /etc/claude-code/managed-settings.json /etc/claude-code/CLAUDE.md /etc/gitconfig /etc/lunafold /etc/lunafold/gitignore /usr/local/bin/lunafold /opt/lunafold/host /opt/lunafold/host/*
 `)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -245,6 +247,7 @@ stat -c 'stat: %n %U %G %a' /home/luna /work /Users /private/tmp /data /data/sta
 		"luna: luna:x:1000:1000::/home/luna:/bin/bash",
 		"group: luna:x:1000:",
 		"node: absent",
+		"keys of Debian: 0",
 		"stat: /home/luna luna luna 700",
 		"stat: /work root root 755",
 		"stat: /Users root root 755",
@@ -256,6 +259,8 @@ stat -c 'stat: %n %U %G %a' /home/luna /work /Users /private/tmp /data /data/sta
 		"stat: /data/claude root root 755",
 		"stat: /data/acp root root 755",
 		"stat: /data/npm-global luna luna 755",
+		"stat: /data/tools luna luna 755",
+		"stat: /data/services luna luna 700",
 		"stat: /opt/lunafold root root 755",
 		"stat: /opt/lunafold/venv root root 755",
 		"stat: /opt/lunafold/empty.npmrc root root 444",
@@ -265,6 +270,7 @@ stat -c 'stat: %n %U %G %a' /home/luna /work /Users /private/tmp /data /data/sta
 		"stat: /opt/lunafold/acp/package-lock.json root root 644",
 		"stat: /etc/claude-code root root 755",
 		"stat: /etc/claude-code/managed-settings.json root root 644",
+		"stat: /etc/claude-code/CLAUDE.md root root 644",
 		"stat: /etc/gitconfig root root 644",
 		"stat: /etc/lunafold root root 755",
 		"stat: /etc/lunafold/gitignore root root 644",
@@ -348,6 +354,63 @@ func TestGitLeavesTheEnvironmentFiles(t *testing.T) {
 		out, err := sh(t, "luna", "cd /home/luna\n"+gitScript)
 		check(t, out, err)
 	})
+}
+
+// agents.md §5: git on a server commits as the owner, whose name the runner writes into /run/lunafold/gitconfig, and a
+// repository's own author wins. Without that file git works as before.
+func TestGitAuthor(t *testing.T) {
+	out, err := sh(t, "root", `
+as_luna() { setpriv --reuid=luna --regid=luna --clear-groups env HOME=/home/luna "$@"; }
+cd /home/luna
+as_luna git init -q shop
+as_luna git -C shop commit -q --allow-empty -m none 2>/dev/null && echo "without the file: a commit" || echo "without the file: no commit"
+install -d -m 0755 /run/lunafold
+printf '[user]\n\tname = "Ada \\"Countess\\" Lovelace"\n\temail = ada@example.com\n' > /run/lunafold/gitconfig
+as_luna git -C shop commit -q --allow-empty -m first
+as_luna git -C shop config user.name Somebody
+as_luna git -C shop commit -q --allow-empty -m second
+as_luna git -C shop log --format='%an <%ae>'
+`)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if want := "without the file: no commit\nSomebody <ada@example.com>\nAda \"Countess\" Lovelace <ada@example.com>\n"; out != want {
+		t.Errorf("got\n%s\nwant\n%s", out, want)
+	}
+}
+
+// What a project gets from the image (machine.md §1.1, environment.md §4 to §7): a compiler with the headers of Postgres'
+// client, uv, and the programs of Postgres and Redis. No database is there or starts, and the note for Claude is short.
+func TestToolsForProjects(t *testing.T) {
+	out, err := sh(t, "luna", `
+cd "$(mktemp -d)"
+printf '#include <libpq-fe.h>\nint main(void) { return PQlibVersion() < 170000; }\n' > a.c
+cc $(pkg-config --cflags libpq) a.c $(pkg-config --libs libpq) -o a && ./a && echo "compiler: ok"
+printf '#include <string>\nint main() { return std::string("a").size() != 1; }\n' > b.cc
+c++ b.cc -o b && ./b && make --version > /dev/null && echo "c++: ok"
+echo "uv: $(uv --version | cut -d' ' -f2)"
+bin=/usr/lib/postgresql/17/bin
+$bin/initdb -D db -A trust > /dev/null
+$bin/pg_ctl -D db -w -o "-c listen_addresses= -k $PWD" start > /dev/null
+psql -h "$PWD" -Atc "create extension vector; select '[1,2]'::vector <-> '[1,3]'" postgres | tail -1 | sed 's/^/vector: /'
+$bin/pg_ctl -D db -m fast stop > /dev/null
+echo "redis: $(redis-server --version | grep -o 'v=[0-9]*')"
+echo "databases of Debian: $(ls -A /etc/postgresql /var/lib/postgresql /var/lib/redis 2>/dev/null | grep -v '^/\|^$' | wc -l)"
+echo "note: $(wc -l < /etc/claude-code/CLAUDE.md)"
+`)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	want := []string{"compiler: ok", "c++: ok", "uv: " + pins(t, filepath.Join(machineDir, "requirements.in"))["uv"], "vector: 1", "redis: v=8", "databases of Debian: 0"}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	n := len(lines) - 1
+	if !reflect.DeepEqual(lines[:n], want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(lines[:n], "\n"), strings.Join(want, "\n"))
+	}
+	var note int
+	if _, err := fmt.Sscanf(lines[n], "note: %d", &note); err != nil || note == 0 || note > 25 {
+		t.Errorf("the note for Claude: %q, want 1 to 25 lines (environment.md §10.6)", lines[n])
+	}
 }
 
 // The runner makes space roots (rewrite: /work/<davName>; mirror: under /Users) for luna in root-owned parents, so an

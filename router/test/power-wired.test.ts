@@ -140,6 +140,50 @@ describe("a stop and its sessions", () => {
     await w.off(s, "save");
   });
 
+  for (const [late, how] of [[false, "waits there for its project"], [true, "begins to wait there for its project after the Stop"]] as const) {
+    it(`does not wait for a message that ${how}: it goes on after the start`, async () => {
+      const s = await w.server();
+      const l = await w.laptop();
+      const runs = await w.reply(s);
+      const r = await w.reply(s);
+      await w.ends(s, r);
+      const { promptId } = (await w.prompt(r.sid)).prompt;
+      const m = await s.peer.next("session.prompt");
+      s.peer.send({ type: "ack", replyTo: m.id });
+      if (!late) await w.waits(s, r, promptId);
+      const { waitsFor } = (await ok(w.tap("stop"), 202)).power;
+      expect(waitsFor.toSorted()).toEqual((late ? [runs.sid, r.sid] : [runs.sid]).toSorted());
+      if (late) await w.waits(s, r, promptId);
+      expect(await s.peer.next("lease.revoke")).toMatchObject({ sessionId: r.sid, reason: "stop", when: "now" });
+      expect(await w.session(r.sid)).toMatchObject({ state: "paused", pausedReason: "machine_offline" });
+      await w.releases(s, r);
+      expect(await w.session(r.sid)).toMatchObject({ state: "paused", lease: null, currentTurn: null, queue: [{ promptId, state: "queued" }] });
+      // The reply that runs there is still waited for, and nobody cuts it.
+      expect((await w.power()).waitsFor).toEqual([runs.sid]);
+      expect([w.orders(s.peer), s.peer.messages.filter((x) => x.type === "lease.revoke")]).toEqual([[], []]);
+      await w.ends(s, runs);
+      await w.releases(s, runs);
+      await w.goesOff(s);
+
+      await w.unlock();
+      await ok(w.tap("start"), 202);
+      const again = await starts(l);
+      expect((await w.granted(again, r.sid)).continuation).toBeNull();
+      expect((await again.peer.next("session.prompt")).prompt).toMatchObject({ promptId, deliveredEpoch: r.epoch });
+    });
+  }
+
+  it("saves at once when messages only wait there for their projects, and the server ends the waits itself", async () => {
+    const s = await w.server();
+    await w.laptop();
+    const r = await w.takes(s, await w.create(), true);
+    const { promptId } = (await w.session(r.sid)).currentTurn;
+    expect((await ok(w.tap("stop"), 202)).power).toMatchObject({ state: "stopping", step: "saving" });
+    await w.off(s, "save");
+    await w.releases(s, r);
+    expect(await w.session(r.sid)).toMatchObject({ state: "paused", pausedReason: "machine_offline", queue: [{ promptId, state: "queued" }] });
+  });
+
   for (const when of ["now", "turn_end"] as const) {
     it(`a session that is on its way there (${when}) does not arrive`, async () => {
       const s = await w.server();

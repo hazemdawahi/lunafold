@@ -60,6 +60,8 @@ type Options struct {
 	TuneWS      func(*wsclient.Config)
 	// Exit ends the process at once (default os.Exit).
 	Exit func(status int)
+	// Project stands in for a server that makes projects ready (tests only).
+	Project *ProjectOptions
 }
 
 // ErrStopped wraps a terminal stop by the router (revoked token, another instance): the process
@@ -76,6 +78,8 @@ type runner struct {
 	tok      *tokens
 	versions *claudeVersions
 	values   *values.Machine
+	projects *projects
+	author   gitAuthor
 	health   *healthFile
 	rebuild  chan struct{}
 	bg       sync.WaitGroup // tool setup, environment values
@@ -178,6 +182,8 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	r.makeValues(*api)
+	r.projects = r.makeProjects()
+	defer r.projects.Stop()
 	r.health = &healthFile{path: r.healthPath(), version: o.Version, clock: r.clock, probe: r.probe}
 	if err := r.build(ctx, tok); err != nil {
 		return err
@@ -495,7 +501,7 @@ func (r *runner) build(ctx context.Context, tok *tokens) error {
 		Owner: r.fileOwner(), Executable: r.versions.pinnedExecutable(context.Background()),
 		Token: tok.get, OnUnauthorized: r.onUnauthorized, Secrets: secretValues, StateDir: r.stateDir(),
 		OwnerModes: func() []string { return contract.OwnerYesModes }, OwnerCredential: ownerCredential(r.env),
-		SealKey: r.values.PublicKey, OnValuesChanged: r.values.Changed, MoreTrust: r.values.MoreTrust,
+		SealKey: r.values.PublicKey, OnValuesChanged: r.values.Changed, MoreTrust: r.moreTrust, Ready: r.projects.ready(),
 		OnSettings:  func(contract.Settings, contract.Caps) { r.values.OwnerChanged() }, // the owner's passkeys are in by then
 		AgentLogDir: filepath.Join(r.data, "logs", "agents"), Profile: l.Profile, PathMode: &mode, ConfigDir: l.Profile.ClaudeConfigDir,
 		DataDir: r.data, Capabilities: []contract.Capability{contract.CapabilityACP, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityPower},
@@ -511,6 +517,7 @@ func (r *runner) build(ctx context.Context, tok *tokens) error {
 	r.mu.Lock()
 	r.n, r.cur, r.built, r.power = n, n, agentPathsOf(l.Profile), power
 	r.mu.Unlock()
+	r.projects.resume()            // a stop that the last node was told of ended with it
 	r.keepSecret(r.values.Given()) // before it uploads anything
 	return nil
 }
@@ -599,6 +606,7 @@ func (r *runner) spawn(o contract.SpawnOptions) (contract.SpawnOptions, error) {
 		o.TmpDir = mirrorTmpDir
 	}
 	o.Executable = r.versions.executable()
+	o.ExtraEnv = append(o.ExtraEnv, r.projects.agentEnv(o.Cwd, !o.Untrusted)...)
 	return o, nil
 }
 

@@ -10,7 +10,7 @@ import { arrange, boxOf, dropOutgoing, editOutgoing, send, setDraft, type Outgoi
 import { mention, promptContent, shownPrompt } from "../src/state/prompt.ts";
 import { Timeline } from "../src/state/timeline.ts";
 import { prepareFile } from "../src/files/upload.ts";
-import { agentChunk, turnStarted } from "./helpers/events.ts";
+import { agentChunk, ev, turnStarted } from "./helpers/events.ts";
 import { apiError, FakeFilesRouter, json } from "./helpers/fakeRouter.ts";
 import { NS, session, status } from "./helpers/hub.ts";
 import { flush } from "./helpers/timers.ts";
@@ -60,6 +60,19 @@ describe("arrange", () => {
     expect(arrange(again, [], moves, new Map())).toMatchObject({ chat: [], queue: [{ key: "k1", item: { promptId: "p1" } }] });
     // One that did not leave is said where it was typed for: as a message that was not sent.
     expect(place([outgoing({ state: "failed", promptId: null, waits: true })], [], [], "running")).toMatchObject({ chat: ["k1"], queue: [] });
+  });
+
+  it("has one place for a message whose machine went while it got the project ready: over the box while it waits for a machine", () => {
+    const waits = ev(3, "turn:t3:start", "turn.started", { turnId: "t3", promptId: null, waits: "p1", source: "viewer", prompt: [{ type: "text", text: "Go on" }] });
+    const waited = blocksOf(asked(1, "p0", "Hello"), agentChunk(2, "m1", 0, "Done."), waits);
+    const at = (blocks: ViewBlock[], state: Parameters<typeof place>[3] | "handoff") => {
+      const { queue, back } = arrange([], blocks, { queue: [queued("p1", "Go on")], state }, new Map());
+      return [queue.map((r) => r.key), back];
+    };
+    for (const state of ["paused", "handoff", "running"] as const) expect(at(waited, state), state).toEqual([["p1"], ["turn:t3:start"]]);
+    expect(at(waited, "idle"), "its agent gets it now").toEqual([[], []]);
+    // One that its agent had is said in both places, as after a sign-in that failed.
+    expect(at(blocksOf(asked(1, "p1", "Go on")), "paused")).toEqual([["p1"], []]);
   });
 
   it("lets go of it once its record is there, by its id or by its words, and never takes an older one with the same words", () => {

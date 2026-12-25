@@ -67,7 +67,7 @@ describe("PUT basics", () => {
 
   it("refuses protected and never-synced paths with a text body (state.md §10.3, §10.4)", async () => {
     const bed = new Bed();
-    for (const path of [".claude/settings.json", "proj/.git/config", ".mcp.json", "proj/.vscode/tasks.json", ".envrc"]) {
+    for (const path of [".claude/settings.json", "proj/.git/config", ".mcp.json", "proj/.vscode/tasks.json", ".envrc", "proj/.lunafold/setup.sh"]) {
       const res = await bed.put(`/dav/docs/${path}`, "x");
       expect(res.status, path).toBe(403);
       expect(await res.text()).toContain("protected");

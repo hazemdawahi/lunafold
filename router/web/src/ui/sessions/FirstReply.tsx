@@ -5,7 +5,7 @@ import { CONNECT_HREF, useConnects } from "../machines/connects.ts";
 
 /**
  * Under the first finished reply of a workspace: the one link on, to a server (contracts/DECISIONS.md D-649). Only while
- * this hub takes one, has none, and this session is the only one.
+ * this hub takes one, has none, and this session is the only one. A download of its own, as a workspace has it once.
  */
 export function FirstReply() {
   const only = useStore(app, (s) => Object.keys(s.sessions).length === 1);

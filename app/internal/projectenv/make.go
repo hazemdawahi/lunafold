@@ -1,5 +1,5 @@
 // Package projectenv makes a project ready to run on a machine: its tools, its packages and its databases, from its own
-// files (contracts/environment.md). Nothing calls it yet.
+// files (contracts/environment.md).
 package projectenv
 
 import (
@@ -22,6 +22,7 @@ type (
 	Machine = machine.Machine
 	Command = machine.Command
 	Step    = machine.Step
+	Tool    = tools.Tool
 	Needs   = needs.Needs
 )
 
@@ -30,6 +31,7 @@ type Result struct {
 	// Path are the folders to put first on the agent's PATH, in this order, and Env the variables it needs. The agent's own
 	// program starts by its absolute path, so that it keeps the Node of the image.
 	Path, Env []string
+	Tools     []Tool // those of Path, one version of each
 	Steps     []Step // the last state of each, in order
 	NotDone   []string
 }
@@ -108,7 +110,7 @@ func (k *making) step(what, folder string, do func() (better string, state machi
 	}
 	s.State, s.Took = state, k.m.Now().Sub(begin)
 	if err != nil {
-		s.State, s.Why = machine.Failed, machine.Words(err)
+		s.State, s.Why = machine.Failed, machine.Why(err)
 		k.r.NotDone = append(k.r.NotDone, fmt.Sprintf("%s%s: this could not be made ready (%s).", s.What, in(folder), s.Why))
 	}
 	k.r.Steps = append(k.r.Steps, s)
@@ -218,6 +220,7 @@ func (k *making) paths(units []unit) {
 				continue
 			}
 			has[t.Name] = t
+			k.r.Tools = append(k.r.Tools, t)
 			if t.Bin != "" && !slices.Contains(k.r.Path, t.Bin) {
 				k.r.Path = append(k.r.Path, t.Bin)
 			}
@@ -248,3 +251,7 @@ func toolName(l needs.Language, version string) string {
 
 // Stop ends the databases that Make started, before the machine's own end.
 func Stop(ctx context.Context, m Machine) error { return services.Stop(ctx, m) }
+
+// Databases are those that Make started on the volume at data, by their process: the name of it. They are Lunafold's own, not
+// programs that an agent left running.
+func Databases(data string) map[int]string { return services.Running(data) }

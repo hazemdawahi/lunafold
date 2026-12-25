@@ -21,7 +21,7 @@ The web app says why, with the names of your machine and your folder. Fix the ca
 | "Today's limit on servers is used up." | Wait until midnight UTC, or raise **API spend** on **Machines**, under **Daily limits** |
 | "The folder is too big for gpu-box's disk." | Free up disk space on the server: your folder may use at most 40% of what's free |
 | "Trust what is new in my-app?", with your folder's name | Read what it lists, then trust it with your face, fingerprint or screen lock |
-| "First time on gpu-box" | Confirm, and your project's `.env` values go there. **Start without them** sends none: the server's page can still give them later |
+| "First time on gpu-box" | Confirm, and your project gets its packages and `.env` values there. The other button starts without the values: the server's page can give them later |
 
 No SSH to your server? Sign Claude in on the server itself: `docker exec -it lunafold-machine lunafold agent login claude`.
 

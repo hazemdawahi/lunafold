@@ -361,6 +361,22 @@ func TestVariablesOfAStart(t *testing.T) {
 	}
 }
 
+// A project's tools stand first on the PATH of an agent on a machine (environment.md §10.5).
+func TestProjectPathOfAStart(t *testing.T) {
+	p, _ := contract.AgentProfileOf("opencode")
+	a := newAdapter(t, p)
+	a.o.Role = contract.DeviceMachine
+	a.o.Environ = func() []string { return []string{"PATH=/usr/bin", "HOME=/home/luna"} }
+	const path = "PATH=/run/lunafold/path/0123456789abcdef/node/bin:/usr/bin"
+	env, err := a.env(t.Context(), contract.SpawnOptions{ExtraEnv: []string{path}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := slices.DeleteFunc(env, func(kv string) bool { return !strings.HasPrefix(kv, "PATH=") }); !slices.Equal(got, []string{path}) {
+		t.Fatalf("%q", got)
+	}
+}
+
 // A machine's runner is root, and its agent never is.
 func TestNeverRoot(t *testing.T) {
 	if os.Geteuid() != 0 {

@@ -144,6 +144,7 @@ func (r *runner) setUp(ctx, stop context.Context) {
 	r.mu.Unlock()
 	r.startValues(ctx, stop)
 	if err := r.n.Agent.SyncConfig(stop); err == nil {
+		r.writeGitAuthor()
 		r.setUpTools(ctx, stop)
 	} else if stop.Err() == nil {
 		r.log.Warn("agent config sync failed", "code", string(contract.CodeOf(err)))
@@ -249,8 +250,11 @@ func (r *runner) stop(cancel context.CancelFunc, nodeDone chan error, reason str
 	r.log.Info("runner stopping", "reason", reason)
 	r.health.set(StateDraining)
 	began := time.Now()
-	r.n.Engine.Sleep(contract.ContinuationShutdown, "shutdown", r.stopBudget())
-	r.saveRest(r.stopBudget() - time.Since(began))
+	r.projects.rest(context.Background())      // no install takes time from the sessions
+	budget := r.projects.leave(r.stopBudget()) // the databases end last, once no agent is left
+	r.n.Engine.Sleep(contract.ContinuationShutdown, "shutdown", budget)
+	r.saveRest(budget - time.Since(began))
+	r.projects.Stop()
 	cancel()
 	<-nodeDone
 	return nil
@@ -275,6 +279,7 @@ func (r *runner) healthLoop(ctx context.Context) {
 				e.ClearAuthFailure()
 				e.RefreshStatus()
 			}
+			r.writeGitAuthor()
 			r.health.write()
 		}
 	}
@@ -297,7 +302,7 @@ func (r *runner) idleLoop(ctx context.Context, exit chan<- struct{}) {
 		case <-t.C():
 		}
 		now := r.clock.Now()
-		if r.n.Engine.Busy() || r.n.WS.State() != contract.ConnReady {
+		if r.n.Engine.Busy() || r.projects.busy() || r.n.WS.State() != contract.ConnReady {
 			since = now
 			continue
 		}
@@ -305,7 +310,7 @@ func (r *runner) idleLoop(ctx context.Context, exit chan<- struct{}) {
 			continue
 		}
 		cctx, cancel := context.WithTimeout(ctx, time.Duration(contract.AckTimeoutMs)*time.Millisecond)
-		_, err := r.n.WS.Call(cctx, &contract.PresenceSleepingMsg{Reason: "shutdown", FlushBudgetMs: r.stopBudget().Milliseconds()})
+		_, err := r.n.WS.Call(cctx, &contract.PresenceSleepingMsg{Reason: "shutdown", FlushBudgetMs: r.projects.leave(r.stopBudget()).Milliseconds()})
 		cancel()
 		if err == nil {
 			close(exit)

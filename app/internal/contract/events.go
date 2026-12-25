@@ -115,7 +115,10 @@ type TurnStartedData struct {
 	Source    string               `json:"source"` // viewer, terminal, continuation
 	Prompt    []PromptContentBlock `json:"prompt"`
 	Scheduled bool                 `json:"scheduled,omitempty"` // started by a schedule or a loop of the agent (push.md §1)
-	Truncated *Truncation          `json:"truncated,omitzero"`
+	// Waits is the prompt of a reply whose project is made ready first (environment.md §10.1): the router keeps it in its
+	// queue until this event comes again with it as PromptID.
+	Waits     *string     `json:"waits,omitempty"`
+	Truncated *Truncation `json:"truncated,omitzero"`
 }
 
 // TurnEndedData is turn.ended data.

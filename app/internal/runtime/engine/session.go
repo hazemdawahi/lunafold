@@ -74,6 +74,8 @@ type session struct {
 	owed  *contract.Continuation
 	began []string
 	asks  bool // the next prompt asks about the project's values (asksNext)
+	// stopped: the owner's Stop came before the cut reply went on here (cancelTurn).
+	stopped bool
 	// taking is closed once the session takes work or ends: a question its agent asks before waits for it.
 	taking     chan struct{}
 	takingOnce sync.Once
@@ -117,8 +119,9 @@ type agentProc struct {
 	acp      *acp.Client
 	exited   chan struct{}
 	stopping atomic.Bool
-	started  time.Time // before its credential was read
-	opened   string    // the pick it was opened for (D-375); "": closed to every mode of OwnerYesModes, or to be replaced (pick)
+	started  time.Time    // before its credential was read
+	opened   string       // the pick it was opened for (D-375); "": closed to every mode of OwnerYesModes, or to be replaced (pick)
+	told     atomic.Int64 // when it got its first message, in Unix milliseconds (0: it has none)
 	// cancelling is held from a cut until its session/cancel was written: whoever stops the agent meanwhile
 	// closes its input only then.
 	cancelling sync.Mutex
@@ -152,6 +155,14 @@ type turn struct {
 	timedOut atomic.Bool
 	// cancelled: session/cancel went to the agent for this turn (session.cancel or the turn limit).
 	cancelled atomic.Bool
+	// waits: its message has not gone to its agent yet, which gets blocks once the project is ready (ready.go). Guarded by
+	// session.mu. since is when the chat got the reply, once that wait is a long one.
+	waits  bool
+	blocks []contract.PromptContentBlock
+	since  int64
+	// opens: its message is the first one of a session that was made here. An agent writes the session's file with it, and no
+	// agent goes on with a session that has none (ready.go).
+	opens bool
 }
 
 // stopped reports whether the owner stopped t: nobody goes on with it.
@@ -207,6 +218,15 @@ func (s *session) cutReplyWaitsLocked() bool {
 	return s.grantCont != nil && s.grantCont.Needed && !s.stateSent
 }
 
+// handsOnLocked is the cut reply that this lease came with, for the next holder when this one did not deal with it: nil when
+// it did, or when the owner stopped it here. s.mu is held.
+func (s *session) handsOnLocked() *contract.Continuation {
+	if !s.cutReplyWaitsLocked() || s.stopped {
+		return nil
+	}
+	return s.grantCont
+}
+
 // settleCutLocked notes that nothing is left to go on with, of the granted cut reply or of one whose agent crashed; s.mu
 // is held.
 func (s *session) settleCutLocked() {
@@ -252,10 +272,10 @@ func (s *session) flushed() { s.e.d.Events.SetTurnPrompt(s.id, "", "") }
 
 // ---- agent process ----
 
-func (e *Engine) spawnOptions(logID, cwd string) (contract.SpawnOptions, error) {
+func (e *Engine) spawnOptions(logID, cwd string, trusted bool) (contract.SpawnOptions, error) {
 	var opts contract.SpawnOptions
 	if f := e.d.SpawnOptions; f != nil {
-		o, err := f(logID, cwd)
+		o, err := f(logID, cwd, trusted)
 		if err != nil {
 			return opts, err
 		}
@@ -273,8 +293,11 @@ func (e *Engine) spawnOptions(logID, cwd string) (contract.SpawnOptions, error) 
 // sends initialize (agents.md §2.3, §2.4). h receives the agent's updates and requests, for h's session; onExit runs when
 // the process ends.
 func (e *Engine) spawnAgent(ctx context.Context, id, cwd, picked string, h *acpHandler, onExit func(*agentProc)) (*agentProc, error) {
-	started := e.now()
-	opts, err := e.spawnOptions(id, cwd)
+	started, trusted := e.now(), true
+	if s := h.s.Load(); s != nil && e.d.Ready != nil { // a cut reply goes on in a folder that nobody trusted here (noteTrust)
+		trusted = s.trusted(ctx)
+	}
+	opts, err := e.spawnOptions(id, cwd, trusted)
 	if err != nil {
 		return nil, contract.Errorf(contract.CodeAgentStartFailed, "agent environment: %v", err)
 	}

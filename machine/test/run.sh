@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds the machine image with the real lunafold binary (app/cmd/lunafold, static linux builds for both
 # architectures) for this host's architecture, the test tools (machine/test/probe and app/cmd/fake-acp-agent, linux,
-# this architecture; mounted into the test containers, never in the image; and lunafold-next, the same lunafold stamped
+# this architecture; mounted into the test containers, never in the image; project.sh, which does what the README of a
+# project of machine/test/projects says; and lunafold-next, the same lunafold stamped
 # with the next version, for the own-server test's update, and lunafold-computer, the same lunafold for this computer,
 # with which that test's setup signs in to Claude on the server), and runs the image tests
 # (machine/test/imagetest). The runner tests start the real router under wrangler dev (machine/test/router), so this
@@ -19,9 +20,12 @@
 #                                       they skip themselves and say why. LUNAFOLD_TEST_OWN_SERVER=late-paths runs
 #                                       TestOwnServerLatePaths alone, and =add TestAddServer: `npx lunafold add` and
 #                                       the line from the phone, on a hub of its own at LUNAFOLD_TEST_ROUTER_PORT + 2.
+#   sh machine/test/run.sh --projects   build the same, then run only TestProjectsAreReady, which the other forms skip: a
+#                                       server makes four real projects ready. It fetches from the public registries, so
+#                                       it must not guard a merge or a release.
 set -eu
 case ${1:-} in
-  '' | --all-arch | --own-server) ;;
+  '' | --all-arch | --own-server | --projects) ;;
   *) echo "run.sh: unknown option $1" >&2; exit 1 ;;
 esac
 
@@ -63,6 +67,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -tags="$tags" -ldflags=
 go build -trimpath -tags="$tags" -ldflags="-s -w -X main.version=$version" -o "$here/.tools/linux-$arch/lunafold-computer" ./cmd/lunafold
 cd "$here"
 CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o "$here/.tools/linux-$arch/probe" ./probe
+cp projects/agent.sh "$here/.tools/linux-$arch/project.sh"
 
 cd "$root"
 docker buildx build -f machine/Dockerfile --platform "linux/$arch" \
@@ -83,6 +88,9 @@ if [ "${1:-}" = "--own-server" ]; then
   esac
   LUNAFOLD_TEST_OWN_SERVER=$own LUNAFOLD_TEST_IMAGE=$image LUNAFOLD_TEST_TOOLS="$here/.tools/linux-$arch" \
     go test -race -count=1 -timeout 30m -v -run "$tests" ./imagetest/
+elif [ "${1:-}" = "--projects" ]; then
+  LUNAFOLD_TEST_READY_PROJECTS=1 LUNAFOLD_TEST_IMAGE=$image LUNAFOLD_TEST_TOOLS="$here/.tools/linux-$arch" \
+    go test -race -count=1 -timeout 40m -v -run '^TestProjectsAreReady$' ./imagetest/
 else
   LUNAFOLD_TEST_IMAGE=$image LUNAFOLD_TEST_TOOLS="$here/.tools/linux-$arch" go test -race -count=1 -timeout 30m -v ./imagetest/
 fi

@@ -22,7 +22,7 @@ let laptop: Peer;
 let machine: Peer;
 let k = 7000;
 const nextKey = () => key(++k);
-const FOLDERS = ["t1", "t2/sub", "t3", "t4", "t5", "t6", "t7", "t8", "t9", "t10/other/api", "t11", "t12"];
+const FOLDERS = ["t1", "t2/sub", "t3", "t4", "t5", "t6", "t7", "t8", "t9", "t10/other/api", "t11", "t12", "t13"];
 
 const item = (group: string, name: string, n: number) => ({ group, name, digest: n.toString(16).padStart(64, "0") });
 const HOOK_PRE = item("hooks", "PreToolUse", 1);
@@ -372,6 +372,21 @@ describe("a project's values (values.md §5.6, D-782, D-783)", () => {
     expect(grant, "the folder itself is new to this one").toMatchObject({ items: expect.arrayContaining([asked.digest]), known: false });
     expect(grant!.items).not.toContain(hook.digest);
     expect(await withApp((app) => app.sessions.trust.grant(spaceId, "t11", "opencode", "laptop")), "a laptop never asks").toBeUndefined();
+  });
+
+  it("the packages that a server installs are named on the card, once for the project and for every agent", async () => {
+    const setup = item("setup", "npm, uv", 96);
+    const [one, other] = [await on("t13"), await on("t13")];
+    await refuse(one, [setup, HOOK_PRE], machine);
+    await refuse(other, [setup], machine);
+    await forAgent(other.requestId, "codex");
+    expect((await request(one.requestId)).trust.groups).toContainEqual({ group: "setup", count: 1, names: ["npm, uv"] });
+    await stepUp(web);
+    await ok(tap(one.requestId));
+    await received(one.requestId, machine);
+    const { items } = (await received(other.requestId, machine)).trust;
+    expect([items.includes(setup.digest), items.includes(HOOK_PRE.digest)], "another agent there waits no longer, and has none of the hooks").toEqual([true, false]);
+    expect((await withApp((app) => app.sessions.trust.grant(spaceId, "", "claude", "machine")))!.items, "a digest names its folder, so it counts everywhere").toContain(setup.digest);
   });
 
   it("is asked again after the passkey of the yes is gone, or another project came to the place; not after the owner took it back", async () => {

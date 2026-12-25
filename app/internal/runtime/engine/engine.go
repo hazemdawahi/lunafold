@@ -79,11 +79,15 @@ type Deps struct {
 	Spaces func() []contract.LocalSpace
 	// SpawnOptions returns the spawn options of a session's agent in cwd (env, credential,
 	// executable, HOME/CLAUDE_CONFIG_DIR/CLAUDE_CODE_TMPDIR).
-	SpawnOptions func(sessionID, cwd string) (contract.SpawnOptions, error)
+	SpawnOptions func(sessionID, cwd string, trusted bool) (contract.SpawnOptions, error)
 	// Prepare runs step A4 on the machine (Claude Code version, credential); nil on laptops.
 	Prepare func(ctx context.Context) error
 	// Values are the steps of a session for its project's environment values.
 	Values Values
+	// Ready makes the project of a session's folder ready for its agent and says how that goes (ready.go). Sessions of one
+	// project call it at the same time. ctx ends with the wait of the session; the work goes on. nil: nothing waits
+	// (computers).
+	Ready func(ctx context.Context, r ReadyRequest, say func(ReadyStep)) error
 	// SpaceCheck refuses a grant whose space this device cannot hold before anything is
 	// materialized (machine: SpaceTooLarge); nil accepts every space.
 	SpaceCheck func(spaceID string) error
@@ -152,7 +156,8 @@ type Engine struct {
 
 	mu       sync.Mutex
 	sessions map[string]*session
-	creating map[string]string // the space of each session.create that is being created, by request id
+	newer    map[string]*contract.SessionCreateMsg // the last repeat for one of creating; under createMu
+	creating map[string]string                     // the space of each session.create that is being created, by request id
 	// agents are the agent processes that run: one counts until it has ended, also while it is being
 	// stopped (D-402).
 	agents map[*agentProc]struct{}
@@ -194,6 +199,8 @@ type Engine struct {
 	// lists are the lists of the folders this laptop's agent trusts, read again from listsDue on (attachLists).
 	lists    map[folder]*contract.FolderTrust
 	listsDue time.Time
+	// readySaid is what each session said last of its project's wait (ready.go).
+	readySaid map[string]ReadyStep
 }
 
 // New wires the router handlers; call Run to start the loops.
@@ -208,7 +215,7 @@ func New(d Deps) *Engine {
 	if d.Settings == nil {
 		d.Settings = func() contract.Settings { return contract.Settings{} }
 	}
-	e := &Engine{d: d, log: d.Logger, sessions: map[string]*session{}, creating: map[string]string{}, ctx: context.Background(), awake: true,
+	e := &Engine{d: d, log: d.Logger, sessions: map[string]*session{}, creating: map[string]string{}, newer: map[string]*contract.SessionCreateMsg{}, ctx: context.Background(), awake: true,
 		agents: map[*agentProc]struct{}{}, terminals: map[string]*terminal{}, lossTold: map[string]int64{},
 		answered: map[string]bool{}, startedAt: d.Clock.Now(), kickReg: make(chan struct{}, 1), kickStat: make(chan struct{}, 1),
 		kickOwn: make(chan struct{}, 1), regSent: map[string]string{}, tuiClosed: map[string]int64{}, hookIns: map[string]*hookInput{}}

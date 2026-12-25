@@ -13,6 +13,7 @@ package imagetest
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -144,6 +145,7 @@ type runOpts struct {
 	env        map[string]string // added to the runner environment; "" removes a variable
 	dockerArgs []string
 	script     string // when set, /bin/sh -c script runs instead of the image entrypoint
+	image      string // another image than the test's
 }
 
 // claudeStandIn writes a stand-in for the claude CLI, which the image does not carry (DECISIONS.md D-110): with the
@@ -178,7 +180,7 @@ exit 3
 // /usr/local/bin/claude.
 func startRunner(t *testing.T, o runOpts) string {
 	t.Helper()
-	img := testImage(t)
+	img := cmp.Or(o.image, testImage(t))
 	tools := testTools(t)
 	name := containerName(t)
 	env := map[string]string{

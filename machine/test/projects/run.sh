@@ -1,6 +1,6 @@
 #!/bin/sh
-# The bench of a project's environment: eight small real projects, each in a container of its own on empty volumes. It
-# makes the project ready, runs the project's own migration and server as its README says, and does it again: a second
+# The bench of a project's environment: eight small real projects, each in a container of its own on empty volumes, from
+# the server image (machine/Dockerfile) without its runner. It makes the project ready, runs the project's own migration and server as its README says, and does it again: a second
 # time, after a hard stop, and without a network. It prints every step, the seconds and the megabytes.
 #
 #   sh machine/test/projects/run.sh              all of them, and the size of what the image gets
@@ -15,7 +15,8 @@
 # containers and the volumes are gone at the end; LUNAFOLD_TEST_KEEP_IMAGE=1 keeps the image for the next run.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-app=$(cd "$here/../../../app" && pwd)
+root=$(cd "$here/../../.." && pwd)
+app=$root/app
 prefix=${LUNAFOLD_TEST_PREFIX:-lunafold-c1-}
 image=${LUNAFOLD_TEST_IMAGE:-lunafold-c1-machine:test}
 image=${image%:*}-projects:test
@@ -46,7 +47,9 @@ CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -overlay "$tools/overla
 cp "$here/agent.sh" "$tools/agent.sh"
 chmod 0755 "$tools"
 
-docker buildx build --platform "linux/$arch" --load -t "$image" "$here"
+CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags="-s -w" -o "$here/../.out/linux-$arch/lunafold" ./cmd/lunafold
+docker buildx build -f "$root/machine/Dockerfile" --platform "linux/$arch" --build-arg LUNAFOLD_BINARY_DIR=machine/test/.out \
+  --load -t "$image" "$root"
 cd "$here"
 tests=.
 [ $# -eq 0 ] || tests='^TestProjects$'

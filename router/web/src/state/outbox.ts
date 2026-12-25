@@ -149,6 +149,8 @@ export interface Arranged {
   queue: Array<{ key: string; item: QueuedPrompt | null; own: Outgoing | null }>;
   /** Prompts whose record is in the chat: nothing holds them any more. */
   done: Outgoing[];
+  /** Blocks of the chat that wait over the box again, or were taken out there: their machine went while it got their project ready. */
+  back: string[];
 }
 
 /**
@@ -156,11 +158,11 @@ export interface Arranged {
  * has said it, and before that by its text, in what came after it was sent. `starts`: its machine starts the agent for it
  * right now (state/moves.ts `startingOn`), so that it is in the hub's queue for a moment and yet waits for nothing.
  */
-export function arrange(out: readonly Outgoing[], blocks: readonly ViewBlock[], detail: Pick<SessionDetail, "queue" | "state"> | null, shownAs: Map<string, string>, starts = false): Arranged {
+export function arrange(out: readonly Outgoing[], blocks: readonly ViewBlock[], detail: (Pick<SessionDetail, "queue" | "state"> & Partial<Pick<SessionDetail, "currentTurn">>) | null, shownAs: Map<string, string>, starts = false): Arranged {
   const queue = detail?.queue ?? [];
   const busy = detail !== null && isTurnRunning(detail);
   const held = detail !== null && !starts && (detail.state === "paused" || detail.state === "handoff" || detail.state === "error");
-  const res: Arranged = { chat: [], queue: [], done: [] };
+  const res: Arranged = { chat: [], queue: [], done: [], back: [] };
   const taken = new Set<string>();
   const rows = new Map<string, Outgoing>();
   for (const o of out) {
@@ -183,10 +185,16 @@ export function arrange(out: readonly Outgoing[], blocks: readonly ViewBlock[], 
   res.queue = [];
   for (const q of queue) {
     const own = rows.get(q.promptId) ?? null;
+    const said = blocks.find((b) => b.kind === "user" && b.waited && b.promptId === q.promptId);
     if (own) res.queue.push({ key: own.key, item: q, own });
-    else if (!taken.has(q.promptId)) res.queue.push({ key: shownAs.get(q.promptId) ?? q.promptId, item: q, own: null });
+    else if (!taken.has(q.promptId) && (!said || busy || held)) res.queue.push({ key: shownAs.get(q.promptId) ?? q.promptId, item: q, own: null });
+    else continue;
+    if (said) res.back.push(said.key);
   }
   res.queue.push(...mine);
+  // The page can hear of a reply before the start of it is in the conversation.
+  const runs = detail?.currentTurn?.promptId;
+  if (detail) for (const b of blocks) if (b.kind === "user" && b.waited === "left" && b.promptId !== runs && !queue.some((q) => q.promptId === b.promptId)) res.back.push(b.key);
   return res;
 }
 

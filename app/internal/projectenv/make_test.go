@@ -361,7 +361,7 @@ func TestAnOlderPythonForOldPackages(t *testing.T) {
 	}
 	fails("*", "error: Failed to build `multidict==6.0.4`")
 	r, got := made()
-	if got != "Python 3.13 : made\nPackages (pip) : failed error: Failed to build `multidict==6.0.4`" || w.Has("project/.venv") ||
+	if got != "Python 3.13 : made\nPackages (pip) : failed it said \"error: Failed to build `multidict==6.0.4`\"" || w.Has("project/.venv") ||
 		len(r.NotDone) != 2 || r.NotDone[0] != "They did not install with Python 3.12 and Python 3.10 either." {
 		t.Errorf("%s\n%q", got, r.NotDone)
 	}

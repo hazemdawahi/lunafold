@@ -81,7 +81,8 @@ func bench(t *testing.T, table io.Writer, img, name string, words []string) {
 	clean()
 	t.Cleanup(clean)
 	docker(t, "run", "-d", "--name", prefix, "-v", prefix+"-data:/data", "-v", prefix+"-users:/Users",
-		"-v", os.Getenv("LUNAFOLD_TEST_TOOLS")+":/opt/lunafold-test:ro", img)
+		"-v", os.Getenv("LUNAFOLD_TEST_TOOLS")+":/opt/lunafold-test:ro", "--no-healthcheck",
+		"--entrypoint", "/usr/bin/tini", img, "-s", "-g", "--", "sleep", "infinity")
 	docker(t, "exec", prefix, "install", "-d", "-o", "luna", "-g", "luna", "/Users/dev")
 	docker(t, "cp", project(t, name), prefix+":"+b.where)
 	docker(t, "exec", prefix, "chown", "-R", "luna:luna", b.where)
@@ -297,25 +298,34 @@ func TestSizes(t *testing.T) {
 	if err := json.Unmarshal(texts[manifest[0].Config], &config); err != nil {
 		t.Fatal(err)
 	}
-	var sum size
-	layers := manifest[0].Layers
+	// uv lies in the venv's layer, so it is packed for itself.
+	packed := exec.Command("docker", "run", "--rm", "--name", os.Getenv("LUNAFOLD_TEST_PREFIX")+"projects-uv", "--entrypoint", "bash", image(t), "-c",
+		"cd /opt/lunafold/venv && tar -cz bin/uv bin/uvx lib/python3*/site-packages/uv*")
+	uv, err := packed.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := size(measure(t, bytes.NewReader(uv), int64(len(uv)), true))
+	t.Logf("%-16s %6.1f MB packed %6.1f MB unpacked", "uv", float64(sum.packed)/1e6, float64(sum.unpacked)/1e6)
+	layers, parts := manifest[0].Layers, 0
 	for _, h := range config.History {
 		if h.EmptyLayer {
 			continue
 		}
 		layer := sizes[layers[0]]
 		layers = layers[1:]
-		for _, part := range []string{"requirements.txt", "build-essential", "postgresql-17", "redis-server"} {
+		for _, part := range []string{"build-essential", "postgresql-17"} {
 			if strings.HasPrefix(h.CreatedBy, "RUN") && strings.Contains(h.CreatedBy, part) {
 				t.Logf("%-16s %6.1f MB packed %6.1f MB unpacked", part, float64(layer.packed)/1e6, float64(layer.unpacked)/1e6)
+				parts++
 				sum.packed += layer.packed
 				sum.unpacked += layer.unpacked
 			}
 		}
 	}
 	t.Logf("%-16s %6.1f MB packed %6.1f MB unpacked", "in all", float64(sum.packed)/1e6, float64(sum.unpacked)/1e6)
-	if sum.packed == 0 || sum.packed > newMax {
-		t.Errorf("the image grows by %.1f MB packed, more than %.0f", float64(sum.packed)/1e6, newMax/1e6)
+	if parts != 2 || sum.packed > newMax {
+		t.Errorf("the image grows by %.1f MB packed in %d layers, want at most %.0f in 2", float64(sum.packed)/1e6, parts, newMax/1e6)
 	}
 }
 

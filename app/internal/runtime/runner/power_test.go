@@ -17,6 +17,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 	"github.com/hazemdawahi/lunafold/app/internal/pace"
+	"github.com/hazemdawahi/lunafold/app/internal/projectenv"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/fakews"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
@@ -395,6 +396,63 @@ func last[T contract.Message](ms []contract.Message) (m T) {
 		}
 	}
 	return m
+}
+
+// A stop while a message waits for its project: the install ends, and the session leaves before its agent had the message, so
+// nothing of it goes on elsewhere. When the stop is taken back the project is made ready anew.
+func TestAStopWhileAProjectIsMadeReady(t *testing.T) {
+	p := newPowerRig(t)
+	adapter := p.opts.Components.Adapter
+	p.opts.Components.Adapter = func(k contract.DeviceKind, home, dir string) (contract.AgentAdapter, error) {
+		a, err := adapter(k, home, dir)
+		a.(*fakes.Adapter).SetFolderTrust(contract.FolderTrust{AgentTrusted: true})
+		return a, err
+	}
+	var began, ended atomic.Int64
+	p.opts.Project = &ProjectOptions{Memory: 8 << 30, Run: t.TempDir(),
+		Make: func(ctx context.Context, _ projectenv.Machine, _ projectenv.Needs, _ func(projectenv.Step)) (projectenv.Result, error) {
+			began.Add(1)
+			<-ctx.Done()
+			time.Sleep(100 * time.Millisecond) // its programs end
+			ended.Add(1)
+			return projectenv.Result{}, context.Cause(ctx)
+		}}
+	stop := p.start()
+	writeTestFile(t, filepath.Join(p.dir, ".git", "HEAD"), "ref: refs/heads/main\n")
+	writeTestFile(t, filepath.Join(p.dir, "package.json"), `{"name":"demo"}`)
+	writeTestFile(t, filepath.Join(p.dir, "package-lock.json"), "{}")
+	waits := func(epoch int64) {
+		t.Helper()
+		p.works(epoch)
+		if err := p.router.Push(&contract.SessionPromptMsg{SessionID: moveSID, Epoch: epoch, Prompt: contract.QueuedPrompt{PromptID: "prm_1",
+			Content: []contract.PromptContentBlock{contract.TextBlock("go on")}, From: contract.PromptSource{Kind: "web_session", ID: "ws_1"}, State: "delivering"}}); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the install", func() bool { return began.Load() == epoch })
+	}
+	waits(1)
+	p.order(contract.OffOrder{Step: contract.OffSave, LeftOK: contract.LeftAny})
+	p.want(0, contract.OffSave, contract.OffSaved)
+	if ended.Load() != 1 {
+		t.Error("saved while an install runs")
+	}
+	p.released(1)
+	p.order(contract.OffOrder{Step: contract.OffBack})
+	waits(2)
+	stop()
+	if ended.Load() != 2 {
+		t.Error("the runner ended while an install runs")
+	}
+	for _, m := range fakews.OfType[*contract.LeaseReleaseMsg](p.router) {
+		if m.Continuation.Needed {
+			t.Errorf("the message went back as a cut reply: %+v", m.Continuation)
+		}
+	}
+	for _, a := range p.agents.list() {
+		if slices.Contains(a.acp.Received(), "session/prompt") {
+			t.Error("the agent got the message in a stop")
+		}
+	}
 }
 
 // What held a stop up is in the server's next report, which the router shows from then on.

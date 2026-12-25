@@ -77,6 +77,9 @@ func save(path string, what any) error {
 	return os.Rename(path+".new", path)
 }
 
+// busy says that something of the project runs here: then nothing that is there is made again or taken away.
+func (j *job) busy() bool { return j.m.Busy == nil || j.m.Busy() }
+
 // digest is of all that decides what an install makes.
 func (j *job) digest() (string, error) {
 	r, err := os.OpenRoot(j.root)
@@ -109,7 +112,13 @@ func (j *job) digest() (string, error) {
 			return "", err
 		}
 		one := sha256.New()
-		_, err = io.Copy(one, f)
+		if part := filepath.Base(name); part == "package.json" || part == "pyproject.toml" {
+			var b []byte
+			b, err = io.ReadAll(io.LimitReader(f, machine.ProjectLockReadMaxBytes))
+			one.Write(needs.Installs(part, b))
+		} else {
+			_, err = io.Copy(one, f)
+		}
 		_ = f.Close()
 		if err != nil {
 			return "", err
@@ -237,12 +246,12 @@ func (j *job) folder(ctx context.Context, name string, whole func() bool, below 
 		if same && r.Digest == digest {
 			return there, nil
 		}
-		if j.m.Busy == nil || j.m.Busy() {
+		if j.busy() {
 			why := "is older than the project's files"
 			if !r.Made {
 				why = "is not complete"
 			}
-			there.Notes = []string{fmt.Sprintf("%s %s. It is made again when no session of the project runs.", j.shown(name), why)}
+			there.Notes = []string{fmt.Sprintf("%s %s. It is made again when nothing runs in the project.", j.shown(name), why)}
 			return there, nil
 		}
 	}
@@ -297,7 +306,8 @@ func (j *job) folder(ctx context.Context, name string, whole func() bool, below 
 	if err != nil {
 		dirs, berr := below()
 		r.Below = union(r.Below, dirs)
-		if berr != nil || j.move(ctx, r, name, "back") != nil {
+		// An agent that waited no longer can have installed them itself meanwhile, and work with them now.
+		if berr != nil || j.busy() || j.move(ctx, r, name, "back") != nil {
 			return Done{}, err // the record says that it is not finished
 		}
 		if r.Old == "" {

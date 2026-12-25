@@ -103,6 +103,42 @@ func TestSessionStartsWithoutAPullThatIsStuck(t *testing.T) {
 	h.advanceWithin("the session", h.clk.Now(), time.Second, stall-time.Second, stall+time.Second, func() bool { return len(h.registrations()) == 1 })
 }
 
+// The first copy of a new server takes longer than a start waits. Where the agent does not trust the folder itself, the owner is
+// asked about its files, so the list waits for all of them, as long as some come. Where it does, the session starts meanwhile.
+func TestANewSessionInTheFirstCopy(t *testing.T) {
+	for name, trusted := range map[string]bool{"the agent trusts the folder": true, "the owner is asked": false} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := idleServer(t)
+			h.adapter.SetFolderTrust(contract.NewFolderTrust(nil, trusted))
+			h.mustAck(h.createMsg("req_1", "", "go"))
+			h.waitFor("the hint", func([]contract.Message) bool { return h.syncer.Heads()[spaceID] == 7 })
+			settle()
+			start, stall := h.clk.Now(), contract.HandoffSyncStallMs*time.Millisecond
+			comes := func() bool { // a part of it, and says whether the session is there
+				h.syncer.SetDownloaded(spaceID, int64(h.clk.Now().Sub(start)))
+				return len(h.registrations()) == 1
+			}
+			if trusted {
+				h.advanceWithin("the session", start, time.Second, stall-time.Second, stall+time.Second, comes)
+				return
+			}
+			for h.clk.Now().Sub(start) < 3*stall {
+				comes()
+				h.advance(time.Second, time.Second)
+			}
+			for i := 0; i < 10; i++ {
+				comes()
+				settle()
+			}
+			if h.spawns() != 0 {
+				t.Fatal("the folder was listed before its files were there")
+			}
+			h.syncer.SetApplied(spaceID, 7)
+			h.waitFor("the session", func([]contract.Message) bool { return len(h.registrations()) == 1 })
+		})
+	}
+}
+
 // He picks the server in the middle of a reply and takes the pick back while the server still pulls. No agent starts there,
 // also not once the files came, and the reply goes on where it was as it was cut: the server gives back what it got, at the
 // latest when the time of a revoke is up.

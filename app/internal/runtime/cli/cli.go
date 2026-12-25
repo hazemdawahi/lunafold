@@ -114,7 +114,7 @@ func commands() map[string]command {
 
 // testHookSwitches are the harness switches this binary honours under LUNAFOLD_TEST_HOOKS=1
 // (docs/integration/harness.md N1-N5).
-var testHookSwitches = []string{"power", "network", "secrets_dir", "ca_file", "no_power_source", "local_runner", "boot_id", "idle_pull"}
+var testHookSwitches = []string{"power", "network", "secrets_dir", "ca_file", "no_power_source", "local_runner", "boot_id", "idle_pull", "project_url"}
 
 // runVersion is `lunafold version [--json]`; it reads no config, secret or network.
 func runVersion(_ context.Context, e *Env, args []string) error {

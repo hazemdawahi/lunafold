@@ -100,7 +100,16 @@
           "properties": { "version": { "$ref": "common.json#/$defs/Semver" } },
           "unevaluatedProperties": false
         },
-        "npmGlobals": { "type": "array", "items": { "$ref": "#/$defs/NpmPackage" } }
+        "npmGlobals": { "type": "array", "items": { "$ref": "#/$defs/NpmPackage" } },
+        "git": {
+          "description": "git's author on this computer, user.name and user.email of its global settings; absent when one of them is not set",
+          "type": "object", "required": ["name", "email"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1, "maxLength": 256, "description": "at most gitAuthorMaxBytes, on one line" },
+            "email": { "type": "string", "minLength": 1, "maxLength": 256, "description": "the same" }
+          },
+          "unevaluatedProperties": false
+        }
       },
       "unevaluatedProperties": false
     },

@@ -26,14 +26,13 @@ back](https://lunafold-snowy.vercel.app/docs/recovery.md) says how to end its ac
 - Each agent signs in there itself, for example with your Claude plan. Lunafold never sees, stores or copies that login.
   An API key, if you choose one, stays in plain text in `~/.lunafold/machine.env`, and never passes through your hub.
 - The programs an agent runs there can read that login or key, and the `.env` values of the projects you approved for
-  that server. So can the server's first user, and anyone who can run Docker there. Connect only a server you trust.
-  Your claude.ai connectors stay off on it.
+  that server. So can a project's packages and its `.lunafold/setup.sh`, which run first, and the server's first user.
+  So can anyone who can run Docker there: connect only a server you trust. Your claude.ai connectors stay off on it.
 - You can take a project's `.env` values back on the server's page in the web app. What a program there read before is
   out of reach: change that key where you got it.
 - On AWS or Azure you can allow a start key, so your phone starts a server with every computer off. It can only start and
   stop that one server, and your hub keeps it encrypted. **Don't allow**, on the server's page, takes it back.
-- Some files can run code or steer the agent, such as `.mcp.json`. A change an agent makes to one there waits for
-  `lunafold review` on your computer.
+- Some files run code or steer the agent, such as `.mcp.json`. An agent's change there waits for your `lunafold review`.
 
 ## Know the risks
 
@@ -41,8 +40,9 @@ back](https://lunafold-snowy.vercel.app/docs/recovery.md) says how to end its ac
 - In Bypass permissions nothing asks before Claude runs a command. You allow it once, with your face, fingerprint or
   screen lock, and every machine checks that itself.
 - Whoever gets into your hub or your unlocked phone can then use it on all your machines. Turn it off in the settings.
-- Your phone asks you to trust a folder's hooks and MCP servers, unless Claude Code already trusts that folder on your
-  computer. It asks again when one is new or changed. It compares the commands, not the scripts they start.
+- Your phone asks before a folder's hooks, MCP servers or packages run, unless Claude Code trusts that folder on your
+  computer. It asks again when the command of a hook or MCP server is new or changed, but not for its script. For
+  packages and `.lunafold/setup.sh` it asks only once per project.
 - Text in a `CLAUDE.md` file or in Claude's memory can steer later replies, and every machine can change both. In Auto
   mode it can even allow a command, so your phone first asks you to trust the project.
 - A notification shows the project and the machine on your lock screen, but no command, file or reply. Your browser's

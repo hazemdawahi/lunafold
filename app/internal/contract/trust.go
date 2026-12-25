@@ -40,12 +40,16 @@ const (
 	// TrustValues is the values of the project's environment files that this machine could have and the owner has not
 	// decided (values.md §5.6); its name says how many, such as "6 values in 2 files". Only a machine lists it.
 	TrustValues TrustGroup = "values"
+	// TrustSetup is that a machine makes the folder's project ready, which runs code from it: the install scripts of its
+	// packages and .lunafold/setup.sh (environment.md §10.4). Its name says with what, such as "npm, uv". Only a machine
+	// lists it, one item for each project.
+	TrustSetup TrustGroup = "setup"
 	// TrustMore is the items past TrustItemsMax, folded into one; its name is their count.
 	TrustMore TrustGroup = "more"
 )
 
 // TrustGroups are the groups in the order a card names them (stream.json TrustGroup).
-var TrustGroups = []TrustGroup{TrustHooks, TrustMCP, TrustHelpers, TrustEnv, TrustSkills, TrustAgents, TrustPlugins, TrustApprovals, TrustInstructions, TrustValues, TrustMore}
+var TrustGroups = []TrustGroup{TrustHooks, TrustMCP, TrustHelpers, TrustEnv, TrustSkills, TrustAgents, TrustPlugins, TrustApprovals, TrustInstructions, TrustSetup, TrustValues, TrustMore}
 
 // TrustNoticeTitle is the title of the canonical notice a holder sends when a reply it continues after a move runs
 // commands of its folder that the router's records do not hold (stream.md §8.4, D-345).
@@ -227,6 +231,7 @@ var trustWords = map[TrustGroup][2]string{
 	TrustPlugins:      {"plugin", "plugins"},
 	TrustApprovals:    {"tool approval", "tool approvals"},
 	TrustInstructions: {"instruction file", "instruction files"},
+	TrustSetup:        {"package install", "package installs"},
 }
 
 // TrustSummary names items for the owner, per group in the order of TrustGroups, at most TrustNamesShown names each as

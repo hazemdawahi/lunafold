@@ -45,13 +45,21 @@ integration: docs/integration/decisions-machine.md.
     `Read(//proc/**/environ)`: Claude's file tools, and the shell commands and redirects it can analyse, neither open
     nor replace the login, and open no other process's environment. They stop no other program (§1.2).
 - `/etc/gitconfig` and `/etc/lunafold/gitignore`, root, 0644: git's ignore list for the whole machine, so that a project's
-  environment files stay out of a commit (values.md §6.8).
+  environment files stay out of a commit (values.md §6.8). `/etc/gitconfig` also includes `/run/lunafold/gitconfig`, the
+  owner's git author, which the runner writes (agents.md §5); git passes over it while it is not there.
+- For a project's environment (environment.md): the packages `build-essential pkg-config libpq-dev postgresql-17
+  postgresql-17-pgvector redis-server`, without a first Postgres cluster (`create_main_cluster = false`), without LLVM,
+  `lto-dump` and the sanitizers' libraries, and without the key pair that Debian makes at the install; and `uv` in the venv.
+  No database starts by itself. They add 108 MB packed and 312 MB unpacked (measured for linux/arm64); more than 120 MB
+  packed is too much.
+- `/etc/claude-code/CLAUDE.md` (root, 0644), at most 25 lines: what the agent should know of a server (environment.md §10.6).
+  Claude Code reads it as its managed instructions in every session.
 - Labels: `org.opencontainers.image.source=https://github.com/hazemdawahi/lunafold`, `org.opencontainers.image.version`
   (build arg `LUNAFOLD_VERSION`), `org.opencontainers.image.revision` (`LUNAFOLD_REVISION`),
   `dev.lunafold.claude-code-version`, `dev.lunafold.acp-adapter-version` (the versions the runner installs, §1.7).
-- Platforms `linux/amd64` (required by Fly) and `linux/arm64` (own machines, local E2E). Expected size about 1.5 GB
-  uncompressed (measured 1.51 GB for linux/arm64 with the real runner, 0.48 GB compressed; 1.94 GB and 0.66 GB with
-  Claude Code and the adapter inside; Fly rootfs limit 8 GB). Tags: `:<lunafold version>` (semver, same as the npm
+- Platforms `linux/amd64` (required by Fly) and `linux/arm64` (own machines, local E2E). Expected size about 1.9 GB
+  uncompressed (measured 1.79 GB for linux/arm64 with the real runner, 0.59 GB compressed; before the packages for projects
+  1.48 GB and 0.49 GB; Fly rootfs limit 8 GB). Tags: `:<lunafold version>` (semver, same as the npm
   package and the Go binary) on the multi-arch index, plus the digest. Setup always deploys an exact version **and its
   index digest**: Fly config and compose reference `ghcr.io/hazemdawahi/lunafold-machine:<version>@sha256:<digest>`
   (`MACHINE_IMAGE_REF`, `contracts/ts/src/machine-provider.ts`), with the digest taken from the npm package's
@@ -97,7 +105,10 @@ integration: docs/integration/decisions-machine.md.
   `luna`, agents included, can read them from that process's `/proc/<pid>/environ`, as from npm's calls as `luna`.
 - `PATH`: the image `PATH` holds only root-owned directories (`/opt/lunafold/venv/bin:/usr/local/sbin:/usr/local/bin:
   /usr/sbin:/usr/bin:/sbin:/bin`), and the runner never adds a `luna`-writable one to its own. Agents (and the tool
-  setup as `luna`) get that `PATH` plus `:<LUNAFOLD_DATA>/npm-global/bin` at the end.
+  setup as `luna`) get that `PATH` plus `:<LUNAFOLD_DATA>/npm-global/bin` at the end, and an agent the folders of its
+  project's tools in front (environment.md §10.5).
+- `/run/lunafold/`, root 0755, made at each start of the runner: `project.md`, `gitconfig` and `path/`, all for `luna` to
+  read (environment.md §10.5, §10.6; agents.md §5). It goes with the container.
 - `/.fly` (Fly's machine API socket `/.fly/api`, created by Fly's init): at start, when it exists, the runner sets it to
   root:root 0700, so `luna` cannot call the machine API (verified against an emulated socket only).
 - Writable for `luna`: `/home/luna`, the space roots and mirror directories the runner creates for it (owned by `luna`,
@@ -120,6 +131,8 @@ integration: docs/integration/decisions-machine.md.
 | `/data/claude/` | root 0755 | `<version>/`: Claude Code, the pinned version and laptop versions (§1.7; the newest `claudeVersionsKept`, the laptop's and the pinned one kept); `.lock`; readable and executable by `luna` |
 | `/data/acp/` | root 0755 | `<claudeAgentAcpVersion>/`: the ACP adapter (§1.7); `.lock`; readable by `luna` |
 | `/data/npm-global/` | luna 0755 | npm globals from the tool manifest (agents.md §5) |
+| `/data/tools/` | luna 0755 | tools of projects and the stores of their managers (environment.md §3.1) |
+| `/data/services/` | luna 0700 | the data of projects' databases (environment.md §3.1, §7). It is not in the hub: losing `/data` loses it |
 | `/data/trees/` | root 0700 | Fly only (§1.3, D-132): `Users/` and `work/` (root 0755), `home/` (root 0755) with `home/luna/` (luna 0700, as the image's `/home/luna`), bind-mounted at `/Users`, `/work` and `/home/luna`: the agent's HOME, Claude config dir and space files; `luna` cannot enter it through `/data` |
 | `/data/logs/` | root 0700 | runner and agent logs (JSON lines, rotated at `logMaxBytes`, `logFilesKept` files kept); `agents/` (root 0700) agent stderr; `machine-setup.log` and the one before it, `machine-setup.log.1` (agents.md §5) |
 

@@ -292,7 +292,7 @@ Test: runner tests with an `InstallClaude` fake that fails when called while the
 
 **N5 (app-runtime): `lunafold version --json`.**
 - It prints one line `{"version": "<semver>", "testHooks": [...]}`.
-- With `LUNAFOLD_TEST_HOOKS=1` in its environment, `testHooks` lists the switches this binary honours, out of `power`, `network`, `secrets_dir`, `ca_file`, `no_power_source`, `local_runner`, `boot_id`, `idle_pull`. Without the hooks it lists none.
+- With `LUNAFOLD_TEST_HOOKS=1` in its environment, `testHooks` lists the switches this binary honours, out of `power`, `network`, `secrets_dir`, `ca_file`, `no_power_source`, `local_runner`, `boot_id`, `idle_pull`, `project_url`. Without the hooks it lists none.
 - It reads no config, Keychain or network.
 - `lunafold version` without the flag is unchanged.
 
@@ -301,6 +301,8 @@ Test: CLI test for both cases. The harness side is `test/unit/binaries.test.ts`.
 **Boot id (app-runtime): two test runners on one computer.** With `LUNAFOLD_TEST_HOOKS=1`, `LUNAFOLD_TEST_BOOT_ID=<any text>` replaces the kernel's boot id in `hello.bootId` (stream.md §4.1), so that a second runner counts as another computer. A machine still adds its host name. `testHooks` reports `boot_id`.
 
 **Idle pull (app-runtime): a test server without work.** With `LUNAFOLD_TEST_HOOKS=1`, `LUNAFOLD_TEST_IDLE_PULL_MS=<n>` replaces the minute and the 5 minutes between two pulls of a machine without a lease (stream.md §7.6, D-612). The scenarios set 1000, since they look many times whether an idle server has the newest files; the real gaps are tested in `app/internal/runtime/runner/quiet_test.go`. `testHooks` reports `idle_pull`.
+
+**A project that gets ready (app-runtime).** With `LUNAFOLD_TEST_HOOKS=1`, `LUNAFOLD_TEST_PROJECT_URL=<url>` makes a runner get projects ready (environment.md §10) though it is no server and not root. Every download `https://<host>/<path>` comes from `<url>/<host>/<path>`, and the runner never looks at this computer's disk. `e2e/src/downloads.ts` is that stand-in, `e2e/test/project-ready.test.ts` uses it. `testHooks` reports `project_url`.
 
 **N6 (app-runtime, not blocking E2E): release wiring.** Release binaries need A1/A2 wired. Remove `cmd/lunafold/wire_stub.go` and the `lunafold_wire` tag once they build, or build releases with the tag. The harness passes the tag by default (`LUNAFOLD_E2E_GO_TAGS`).
 

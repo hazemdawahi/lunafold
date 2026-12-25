@@ -161,6 +161,8 @@ type Config struct {
 	Prepare func(ctx context.Context) error
 	// Values is engine.Deps.Values.
 	Values engine.Values
+	// Ready is engine.Deps.Ready: only a machine that makes projects ready has it (contract.ProjectReady).
+	Ready func(ctx context.Context, r engine.ReadyRequest, say func(engine.ReadyStep)) error
 	// RemoteModes is engine.Deps.RemoteModes. OwnerModes returns the modes of contract.OwnerYesModes that this device takes
 	// once the owner's yes covers them (modes.md §6.1); nil: none. Both are read each time, so a laptop's own list counts
 	// as soon as it is written. OwnerCredential is what a machine's environment gave it to sign in with, "" elsewhere
@@ -315,7 +317,7 @@ func New(cfg Config) (*Node, error) {
 	}
 	n.Engine = engine.New(engine.Deps{Role: cfg.Role, Version: cfg.Version, DeviceID: n.DeviceID, Router: n.WS, Leases: n.Leases,
 		Events: n.Events, Syncer: n.Syncer, Agent: n.Agent, Adapter: withMoreTrust(n.Adapter, cfg.MoreTrust), Clock: cfg.Clock, Logger: cfg.Logger.With("component", "engine"),
-		StateDir: cfg.StateDir, Spaces: cfg.Spaces, SpawnOptions: n.spawnOptions, Prepare: cfg.Prepare, Values: cfg.Values, SpaceCheck: cfg.SpaceCheck,
+		StateDir: cfg.StateDir, Spaces: cfg.Spaces, SpawnOptions: n.spawnOptions, Prepare: cfg.Prepare, Values: cfg.Values, Ready: cfg.Ready, SpaceCheck: cfg.SpaceCheck,
 		RemoteModes: cfg.RemoteModes, Covers: n.covers, YesUnknown: n.yesUnknown,
 		Settings: n.Settings, SetOnline: n.WS.SetOnline, Storage: n.Storage, HolderOf: n.holderOf,
 		Sessions: n.API.ListSessions, Session: n.API.Session, OwnerIdle: cfg.OwnerIdle, Warnings: cfg.Warnings, AgentWarnings: cfg.AgentWarnings, Timing: cfg.Timing,
@@ -428,8 +430,8 @@ func (n *Node) laptopSpaces() []contract.LocalSpace {
 }
 
 // spawnOptions are the engine's agent spawn options (agents.md §2.2).
-func (n *Node) spawnOptions(sessionID, cwd string) (contract.SpawnOptions, error) {
-	opts := contract.SpawnOptions{Cwd: cwd, LogDir: n.cfg.AgentLogDir, Executable: n.cfg.Executable, ConfigDir: n.cfg.ConfigDir,
+func (n *Node) spawnOptions(sessionID, cwd string, trusted bool) (contract.SpawnOptions, error) {
+	opts := contract.SpawnOptions{Cwd: cwd, Untrusted: !trusted, LogDir: n.cfg.AgentLogDir, Executable: n.cfg.Executable, ConfigDir: n.cfg.ConfigDir,
 		LogName: "agent-" + filepath.Base(sessionID) + ".log"}
 	if n.cfg.Spawn != nil {
 		return n.cfg.Spawn(opts)

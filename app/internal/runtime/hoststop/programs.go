@@ -30,15 +30,17 @@ type process struct {
 
 // Programs are what an agent on this server started to go on by itself. It takes some milliseconds, and finds nothing on
 // a computer without /proc. replies has the begin of each reply that runs, by the process of its agent: what the agent
-// began in it belongs to the reply.
-func Programs(replies map[int]time.Time) []contract.PowerProgram {
-	return programs(procRoot(), os.Getpid(), replies)
+// began in it belongs to the reply. own are Lunafold's own programs, the name of each by its process: the databases of the
+// projects, which end with it and start again when they are needed.
+func Programs(replies map[int]time.Time, own map[int]string) []contract.PowerProgram {
+	return programs(procRoot(), os.Getpid(), replies, own)
 }
 
 // programs lists what runs as the agents' user and goes on by itself (power.md §11.5), the one that runs longest first, at
 // most powerProgramsMax. proc is /proc. The agents of the sessions are children of this process, self. replies has the
-// begin of each reply that runs, by the process of its agent. No file with arguments is read: they can hold a key.
-func programs(proc string, self int, replies map[int]time.Time) []contract.PowerProgram {
+// begin of each reply that runs, by the process of its agent, and own the names of Lunafold's own programs. No file with
+// arguments is read: they can hold a key.
+func programs(proc string, self int, replies map[int]time.Time, own map[int]string) []contract.PowerProgram {
 	entries, _ := os.ReadDir(proc)
 	all, oldest := map[int]process{}, map[int]int{} // oldest: the first child that is left, by its parent
 	for _, e := range entries {
@@ -58,7 +60,7 @@ func programs(proc string, self int, replies map[int]time.Time) []contract.Power
 	for pid, p := range all {
 		since := boot*1000 + p.ticks*10
 		agent, apart := above(all, self, pid)
-		if !apart || slices.Contains(helpers, p.name) {
+		if !apart || slices.Contains(helpers, p.name) || own[pid] == p.name {
 			continue
 		}
 		if began, runs := replies[agent]; runs && since >= began.UnixMilli() {

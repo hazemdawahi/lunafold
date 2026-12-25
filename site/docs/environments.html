@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=19396dbae3" defer></script>
+  <script src="/docs/docs.js?v=ef80f0e67b" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -102,19 +102,21 @@
         <article class="docs-article">
 <p>Your project&#39;s environment comes back by itself on a new machine: its tools, its packages and the values from <code>.env</code>. A
 server gets its databases too, and they start empty. You say yes once.</p>
-<figure class="docs-picture"><picture><source media="(max-width: 663px)" srcset="/docs/img/environments-narrow.webp" width="780" height="800"><img src="/docs/img/environments.webp" alt="A session on a new server. Getting demo ready: Node.js 22, npm packages, Postgres, .env. Then: Ready. All 24 tests pass there." width="1468" height="959" decoding="async"></picture><figcaption>The project demo, on a server that never had it.</figcaption></figure>
+<figure class="docs-picture"><picture><source media="(max-width: 663px)" srcset="/docs/img/environments-narrow.webp" width="780" height="800"><img src="/docs/img/environments.webp" alt="A session on a new server. demo is ready: Node 22, packages (npm), Postgres. All 24 tests pass there." width="1468" height="959" decoding="async"></picture><figcaption>The project demo, on a server that never had it.</figcaption></figure>
 <h2 id="on-another-computer">On another computer <a class="docs-anchor" href="#on-another-computer" aria-label="Link to this heading">#</a></h2>
 <p><a href="/docs/machines">Add the computer</a>, and approve it on your phone. That one yes covers the rest: your projects come first,
 then your tools, each project&#39;s packages and its <code>.env</code> values. The project you used last is ready first.</p>
 <h2 id="on-a-server">On a server <a class="docs-anchor" href="#on-a-server" aria-label="Link to this heading">#</a></h2>
 <ol>
 <li>Start a session there, or <a href="/docs/sessions#change-the-machine">move one there</a>, and ask for what you want.</li>
-<li>The first time, your phone asks once: may this project run its own commands there, and get the values from your
-<code>.env</code> files? Confirm with your face, fingerprint or screen lock.</li>
-<li>Your agent installs what&#39;s missing, starts the databases and runs the project&#39;s checks. Then it does what you asked
-for.</li>
+<li>The first time, your phone asks once: may this project get the values from your <code>.env</code> files there? It asks about
+the packages too, unless Claude Code already trusts that folder on your computer. Confirm with your face,
+fingerprint or screen lock.</li>
+<li>Lunafold installs the tools and packages and starts the databases. The session shows it in one line. Then your
+message goes to your agent.</li>
 </ol>
-<p>It writes the steps into the project&#39;s <code>.lunafold/</code> folder, and your next server follows them.</p>
+<p>Your agent knows what&#39;s there and what&#39;s missing, and does the rest, such as the database&#39;s tables. What it installs by
+hand goes into the project&#39;s <code>.lunafold/setup.sh</code>, and your next server runs that by itself.</p>
 <h2 id="what-comes-and-how">What comes, and how <a class="docs-anchor" href="#what-comes-and-how" aria-label="Link to this heading">#</a></h2>
 <div class="docs-table">
 <table>
@@ -122,10 +124,10 @@ for.</li>
 <tr><th>What</th><th>How it gets there</th></tr>
 </thead>
 <tbody>
-<tr><td>Tools</td><td>Your global npm packages. Between two Macs or two Linux machines, also Homebrew or apt packages and languages. Your agent installs the rest</td></tr>
+<tr><td>Tools</td><td>Global npm packages. Between two Macs or two Linux computers, also Homebrew or apt packages and languages. On servers, the project&#39;s Node, Python or Go</td></tr>
 <tr><td>Packages</td><td>Installed from the project&#39;s lock file, such as <code>package-lock.json</code></td></tr>
 <tr><td><code>.env</code> values</td><td>Sealed on your computer for that one machine. Your hub can&#39;t read them</td></tr>
-<tr><td>Databases</td><td>On a server, your agent installs and starts them, and they start empty. On a computer, you start them</td></tr>
+<tr><td>Databases</td><td>On a server, Postgres and Redis start by themselves. Your agent sets up any other. On a computer, you start them</td></tr>
 <tr><td>Logins</td><td>They stay where they are. You sign in once on each machine</td></tr>
 </tbody>
 </table>
@@ -135,12 +137,14 @@ for.</li>
 <li><strong>An <code>.env</code> value.</strong> Your phone names it. Add it to the project&#39;s <code>.env</code> file on your computer: it goes where you
 said yes.</li>
 <li><strong>A sign-in,</strong> such as GitHub. Your phone shows the page to open and the code to type.</li>
+<li><strong>A step that failed,</strong> such as a package. The session names it with the reason, and your agent goes on from there.</li>
 <li><strong>Anything else.</strong> Ask your agent: &quot;Make this project run here.&quot; It writes the fix down for the next machine.</li>
 </ul>
 <h2 id="details">Details <a class="docs-anchor" href="#details" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li>An <code>.env</code> value can differ per machine. The password of a server&#39;s own database stays on that server.</li>
-<li>Docker Compose files don&#39;t run on a server. Your agent installs the same services there without Docker.</li>
+<li>Docker Compose files don&#39;t run on a server. Their Postgres and Redis start there without Docker, and your agent
+sets up the rest.</li>
 <li>Commits made on a server carry your name and sync to your computer. Push them from there.</li>
 <li>For a tool of your own, write <code>~/.lunafold/machine-setup.sh</code> on your computer. Each server runs it at every start.</li>
 </ul>

@@ -169,8 +169,8 @@ export class World {
     const body = { idempotencyKey: key(++n), agent: "claude", spaceId: this.dep.space.spaceId, cwd: "", deviceId, prompt: prompt === null ? null : [{ type: "text", text: prompt }] };
     return (await ok(this.post("/v1/sessions", body), 202)).requestId;
   }
-  /** The device takes the `session.create`, and its reply runs. */
-  async takes(d: Live, requestId: string): Promise<Reply> {
+  /** The device takes the `session.create`, and its reply runs, or `waits` for its project. */
+  async takes(d: Live, requestId: string, waits = false): Promise<Reply> {
     const create = await d.peer.wait((m) => m.type === "session.create" && m.requestId === requestId, "session.create");
     d.peer.send({ type: "ack", replyTo: create.id });
     const sid = `0f500000-0000-4000-8000-${String(++n).padStart(12, "0")}`;
@@ -179,7 +179,7 @@ export class World {
     expect(await d.peer.request({ type: "session.register", session })).toMatchObject({ type: "ack" });
     const r = { sid, epoch: create.lease.epoch };
     this.held.set(d.peer, [...this.leases(d.peer), r]);
-    if (create.prompt !== null) await this.begins(d, r, create.prompt.promptId);
+    if (create.prompt !== null) await this[waits ? "waits" : "begins"](d, r, create.prompt.promptId);
     return r;
   }
   reply = async (d: Live): Promise<Reply> => this.takes(d, await this.create(d.deviceId));
@@ -190,6 +190,13 @@ export class World {
     const turnId = this.turnOf(sid);
     await this.event(d, sid, epoch, `turn:${turnId}`, "turn.started", { turnId, promptId, source: promptId === null ? "terminal" : "web", prompt: null });
     await this.stores(d, sid);
+    expect(await d.peer.request({ type: "session.state", sessionId: sid, epoch, state: "running" })).toMatchObject({ type: "ack" });
+  }
+  /** The device has the message, and its project is not ready there yet (environment.md §10.1). */
+  async waits(d: Live, { sid, epoch }: Reply, promptId: string): Promise<void> {
+    this.turns.set(sid, (this.turns.get(sid) ?? 0) + 1);
+    const turnId = this.turnOf(sid);
+    await this.event(d, sid, epoch, `turn:${turnId}`, "turn.started", { turnId, promptId: null, source: "viewer", prompt: null, waits: promptId });
     expect(await d.peer.request({ type: "session.state", sessionId: sid, epoch, state: "running" })).toMatchObject({ type: "ack" });
   }
   async ends(d: Live, { sid, epoch }: Reply): Promise<void> {

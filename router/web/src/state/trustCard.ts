@@ -5,8 +5,8 @@ import { agentName, FIRST_AGENT } from "./agents.ts";
 // trusted yet, by group with counts and names, and only the news where the folder was trusted before. A server also asks
 // for the project's values there, once (values.md §5.6). The card never holds a digest or a value.
 
-/** The values have words of their own, below. */
-const WORDS: Record<Exclude<TrustGroup, "more" | "values">, [one: string, many: string]> = {
+/** The values and the packages of a project have words of their own, below. */
+const WORDS: Record<Exclude<TrustGroup, "more" | "values" | "setup">, [one: string, many: string]> = {
   hooks: ["hook", "hooks"],
   mcp: ["MCP server", "MCP servers"],
   helpers: ["helper command", "helper commands"],
@@ -26,7 +26,7 @@ const APPROVES: readonly TrustGroup[] = ["skills", "agents", "approvals", "instr
 
 /** A group that this page has no word for yet comes from a newer hub: it is counted, and the question is still asked. */
 function counted(group: TrustGroup, count: number, names: string[]): string {
-  const words = group === "more" || group === "values" ? undefined : WORDS[group];
+  const words = group === "more" || group === "values" || group === "setup" ? undefined : WORDS[group];
   if (!words) return `${count} more`;
   const shown = names.length > D.trustNamesShown ? [...names.slice(0, D.trustNamesShown), "..."] : names;
   return `${count} ${words[count === 1 ? 0 : 1]}${shown.length > 0 ? ` (${shown.join(", ")})` : ""}`;
@@ -82,20 +82,34 @@ export function valuesText(values: TrustCardValues, project: string, machine: st
   return { before: `${project} gets the`, count: countOfValues(values.names), after: [files, canRead(values.names, machine), ...more].filter(Boolean).join(" ") };
 }
 
+/** The script of the project's own that a server runs: the last of the names (environment.md §10.4). */
+const SETUP_SCRIPT = "setup.sh";
+
+/** "installs its packages (npm, uv) and runs its setup.sh", or one of the two. */
+function setupWords(names: string): string {
+  const packages = names.split(", ").filter((n) => n !== SETUP_SCRIPT).join(", ");
+  return [packages && `installs its packages (${packages})`, names.endsWith(SETUP_SCRIPT) && `runs its ${SETUP_SCRIPT}`].filter(Boolean).join(" and ");
+}
+
 /**
- * "It can run commands: 2 hooks (PreToolUse, PostToolUse), 1 skill (deploy).", or "New: 1 hook (SessionStart)." Empty when
- * the folder's files run nothing and only its values are asked for. `folder` is its name, where "It" could be another thing.
+ * "It installs its packages (npm, uv). It can run commands: 2 hooks (PreToolUse, PostToolUse), 1 skill (deploy).", or
+ * "New: 1 hook (SessionStart)." Empty when the folder's files run nothing and only its values are asked for. `folder` is its
+ * name, where "It" could be another thing.
  */
 export function trustText(all: Pick<TrustCard, "groups" | "changes" | "values">, agent: AgentKind = FIRST_AGENT, folder = "It"): string {
-  const card = { groups: all.groups.filter((g) => g.group !== "values"), changes: all.changes.filter((c) => c.group !== "values") };
-  if (card.groups.length + card.changes.length === 0 && all.groups.length + all.changes.length > 0) {
-    // The hub cannot say any more what the values are: the tap then sends none.
-    return valuesOf(all) ? "" : "The values of its environment files stay on your computer.";
-  }
+  const own = (g: { group: TrustGroup }) => g.group !== "values" && g.group !== "setup";
+  const card = { groups: all.groups.filter(own), changes: all.changes.filter(own) };
+  const setup = all.groups.find((g) => g.group === "setup")?.names.join(", ");
+  const said = setup ? [`${folder} ${setupWords(setup)}.`] : [];
   if (card.changes.length > 0) {
     const [added, other] = [changed(card, "added"), changed(card, "changed")];
-    return [added && `New: ${added}.`, other && `Changed: ${other}.`].filter(Boolean).join(" ");
+    said.push(...[added && `New: ${added}.`, other && `Changed: ${other}.`].filter(Boolean));
+  } else if (card.groups.length > 0) {
+    const lead = card.groups.every((g) => APPROVES.includes(g.group)) ? `lets ${agentName(agent)} act without asking you` : "can run commands";
+    said.push(`${folder} ${lead}: ${card.groups.map((g) => counted(g.group, g.count, g.names)).join(", ")}.`);
+  } else if (!setup && all.groups.length + all.changes.length > 0 && !valuesOf(all)) {
+    // The hub cannot say any more what the values are: the tap then sends none.
+    return "The values of its environment files stay on your computer.";
   }
-  const lead = `${folder} ${card.groups.every((g) => APPROVES.includes(g.group)) ? `lets ${agentName(agent)} act without asking you` : "can run commands"}`;
-  return `${lead}: ${card.groups.map((g) => counted(g.group, g.count, g.names)).join(", ")}.`;
+  return said.join(" ");
 }

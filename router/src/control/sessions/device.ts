@@ -183,6 +183,7 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
     if (prompt !== null && !s.queue.some((q) => q.promptId === prompt.promptId)) {
       // The device delivers the create prompt itself; it leaves the queue with its turn.started.
       s.queue.unshift({ ...prompt, state: "delivering", deliveredEpoch: s.epoch, deliveredAt: at });
+      s.wordless = true;
     }
     req.request.state = "created";
     req.request.sessionId = sessionId;

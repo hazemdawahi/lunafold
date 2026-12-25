@@ -157,6 +157,17 @@ func TestSpawnOnAMachine(t *testing.T) {
 	testProcSame(t, env, want)
 }
 
+// A project's tools stand first on the agent's PATH (environment.md §10.5), and codex-acp runs with the machine's own Node.
+func TestSpawnWithAProjectsPath(t *testing.T) {
+	d := testProcScripts(t, Options{Role: contract.DeviceMachine, Owner: &contract.FileOwner{UID: os.Getuid(), GID: os.Getgid()}})
+	tools := filepath.Join(d.dir, "run", "node", "bin")
+	testProcWrite(t, filepath.Join(tools, "node"), "#!/bin/sh\nexit 1\n", 0o755)
+	_, env, _ := d.run(t, "PATH="+tools+":"+d.dir+"/bin:/usr/bin:/bin")
+	if want := tools + ":" + d.dir + "/bin:/usr/bin:/bin:"; !strings.HasPrefix(env["PATH"], want) {
+		t.Fatalf("PATH %q", env["PATH"])
+	}
+}
+
 // agents.md §8.2: the folders up to the repository's root are trusted, as the gate looked through all of them. The names of
 // the nearest project settings count before the owner's.
 func TestSpawnSettings(t *testing.T) {

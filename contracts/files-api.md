@@ -655,7 +655,8 @@ agent's title.
   other list. `session.create` and `lease.granted` carry what counts for their device (`trust`, stream.md §7.5): the
   digests of the whole space, since a digest names its file's folder, those of the session's folder and its parents
   first, at most `trustGrantItemsMax`. A laptop gets only what laptops listed; a machine gets both. The digest of an
-  item of group `values` counts for every agent kind (D-782): it is about a project and a server, not about an agent.
+  item of group `values` or `setup` counts for every agent kind (D-782, D-791): it is about a project and a server, not
+  about an agent.
 - `POST /v1/session-requests/{requestId}/trust` → `200 SessionRequest` and `POST /v1/sessions/{id}/trust` → `202
   SessionActionResponse` (web only), body `{ "listedAt": int }`: the owner trusts the list whose card he read. Needs a
   step-up within `stepUpMaxAgeMs` (`403 step_up_required`, auth.md §4.4). `409 invalid_state` when it does not wait for
@@ -707,10 +708,10 @@ state_unavailable` when it is offline). No agent starts until a prompt arrives (
 
 | Route | Effect | Response |
 |---|---|---|
-| `POST /v1/sessions/{id}/cancel` | `session.cancel {reason: owner}` to the holder (wrapped TUI: interrupt). A cut reply that waits to go on is dropped instead (modes.md §3.3) | `202 { "sent": bool }` (false when no reply runs or waits to go on); unwrapped terminal → `409 open_in_terminal` |
+| `POST /v1/sessions/{id}/cancel` | `session.cancel {reason: owner}` to the holder (wrapped TUI: interrupt). A cut reply that waits to go on is dropped instead, and its holder, if it has one already, gets the message too (modes.md §3.3) | `202 { "sent": bool }` (false when no reply runs or waits to go on); unwrapped terminal → `409 open_in_terminal` |
 | `POST /v1/sessions/{id}/bring-back` | "Switch to laptop", handoff.md §6. Optional body `{ "when": "now" \| "turn_end" }` (no body or no `when`: `now`; `turn_end` lets a running reply finish on the cloud machine first and acts as `now` when none runs): the session's place becomes its home laptop (modes.md §4.1) | `202 { "session" }`; `200 { "changed": false }` if it is there already; `409 laptop_not_present`; `409 state_unavailable` (only another laptop has the conversation, or a device that is away has the rest of it, modes.md §4.1); `409 folder_moved` (state.md §17.4); `507 insufficient_storage` or `503 platform_quota_exceeded` (what still has to go up would be refused, modes.md §4.1); `422 invalid_request` (`field: when`) for another `when` |
 | `POST /v1/sessions/{id}/run-on` | The owner picks the device, handoff.md §6: "Continue on build-box", "Move here". Body `{ "deviceId": string, "when"?: "now" \| "turn_end" }` (no `when`: `turn_end`): the session's place becomes that device, the machine or a laptop (modes.md §4.1). An error or a pause of the session ends, as with a retry. An own machine that is off starts with the pick (modes.md §8.1) | `202 { "session" }`; `200 { "changed": false }` if it is there already; `403 step_up_required` for a machine that has to start; `409 laptop_not_present`; `409 state_unavailable`; `409 machine_unavailable`; `409 folder_moved` (state.md §17.4); `507 insufficient_storage` or `503 platform_quota_exceeded` as for `bring-back`; `422 invalid_request` (`field: deviceId`, `reason: unknown`, or `field: when`) |
-| `POST /v1/sessions/{id}/retry` | clears `error`, or `paused` with `machine_start_failed`, `input_timeout`, `agent_auth_failed`, `space_too_large` or `state_unavailable` (modes.md §3.3), resets machine retries, re-evaluates (a cause that still holds pauses it again) | `202 { "session" }`; `409 invalid_state` otherwise |
+| `POST /v1/sessions/{id}/retry` | clears `error`, or `paused` with `machine_start_failed`, `input_timeout`, `agent_auth_failed`, `space_too_large` or `state_unavailable` (modes.md §3.3), resets machine retries, re-evaluates (a cause that still holds pauses it again). A session with `session_not_found` whose first message never reached an agent, since that ended while the message waited (environment.md §10.1), is taken away: a new request starts another one with all messages of its queue as the first prompt, and the page goes to it | `202 { "session", "request"? }`, `request` (`SessionRequest`) only for the new one; `409 invalid_state` otherwise |
 
 ### 10.8 Permission and elicitation answers
 

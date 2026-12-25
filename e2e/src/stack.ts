@@ -44,6 +44,8 @@ export interface StackOptions {
   slowInstallMs?: number;
   /** The server is the owner's own, a stand-in with its provider (provider-tools.ts), and not one that the hub starts. */
   ownServer?: OwnServerOptions;
+  /** More of the runner's environment, such as a test switch. */
+  runnerEnv?: Record<string, string>;
   /** Provider stop wait (machineStopTimeoutS by default). */
   providerStopTimeoutMs?: number;
   /**
@@ -255,6 +257,7 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
         ...(o.ownServer === undefined ? {} : { idleExitS: 0 }),
         ...(o.machineCredential === undefined ? {} : { credential: o.machineCredential }),
         ...(o.slowInstallMs === undefined ? {} : { slowInstallMs: o.slowInstallMs }),
+        ...(o.runnerEnv === undefined ? {} : { env: o.runnerEnv }),
       });
       if (o.ownServer !== undefined) {
         // Before the laptop's daemon, which looks for the provider's tool.

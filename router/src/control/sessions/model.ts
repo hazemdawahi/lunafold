@@ -97,7 +97,7 @@ export interface SessionRec {
    * wrappers register with the new process, or are gone); absent in records written before it existed.
    */
   staleWrapper?: { deviceId: string; pid: number | null; instanceId?: string | null } | null;
-  /** `first`: a message that a failed sign-in put back, with the reply that first began with it (D-604). */
+  /** `first`: of a message that a failed sign-in put back, or that waited for its project, the reply that first had it (D-604, D-966). */
   queue: (QueuedPrompt & { sentAt?: number; msgId?: string; first?: string })[];
   permissions: PendingPermission[];
   elicitations: PendingElicitation[];
@@ -105,13 +105,18 @@ export interface SessionRec {
   closedInputs: string[];
   /** Questions that opened again since the holder refused the answer (D-607): they rang once. Absent: none. */
   reopened?: string[];
-  /** `goesOn`: the reply has the source `continuation`. `stopped`: the owner stopped it. Absent for any other. */
-  currentTurn: { turnId: string; startedAt: number; promptId: string | null; goesOn?: true; stopped?: true } | null;
+  /**
+   * `goesOn`: the reply has the source `continuation`. `stopped`: the owner stopped it. `waits`: its agent has nothing of its
+   * message yet, which stays in the queue and waits for its project (D-789). Absent for any other.
+   */
+  currentTurn: { turnId: string; startedAt: number; promptId: string | null; goesOn?: true; stopped?: true; waits?: true } | null;
   /**
    * The message of the reply that runs, by its turn; `""` when the holder said `running` before the reply's start came. And
    * that of the reply before it, while what is stored may lack it.
    */
   turnPrompts: Record<string, HeldPrompt>;
+  /** A new session whose agent had no message yet, so that there may be no conversation (D-789). Absent for any other. */
+  wordless?: true;
   lastSeq: number;
   oldestSeq: number;
   eventBytes: number;
@@ -318,7 +323,7 @@ export function summaryOf(s: SessionRec, toHolder = false): SessionSummary {
     epoch: s.epoch,
     lastHolderDeviceId: s.lastHolderDeviceId,
     attached: s.attached === null ? null : { deviceId: s.attached.deviceId, kind: "tui", wrapped: s.attached.wrapped, since: s.attached.since },
-    queueLength: s.queue.length,
+    queueLength: waitingOf(s).length,
     pendingInputs: s.permissions.length + s.elicitations.length,
     lastSeq: s.lastSeq,
     stateSync: s.stateSync,
@@ -368,11 +373,14 @@ const stripQueue = (q: SessionRec["queue"][number]): QueuedPrompt => {
 /** A message without what the router notes about its reply, as it goes into the queue or a cut reply. */
 export const messageOf = ({ first: _f, ended: _e, version: _v, saved: _s, ...prompt }: HeldPrompt): QueuedPrompt => ({ ...prompt, state: "queued" });
 
+/** The queue without the prompt of the running reply, which stays there while it waits for its project (D-789). */
+export const waitingOf = (s: SessionRec): SessionRec["queue"] => s.queue.filter((q) => q.promptId !== s.currentTurn?.promptId);
+
 export function detailOf(s: SessionRec): SessionDetail {
   const t = s.currentTurn;
   return {
     ...summaryOf(s),
-    queue: s.queue.map(stripQueue),
+    queue: waitingOf(s).map(stripQueue),
     permissions: s.permissions,
     elicitations: s.elicitations,
     currentTurn: t === null ? null : { turnId: t.turnId, startedAt: t.startedAt, promptId: t.promptId },

@@ -44,7 +44,27 @@ RUN apt-get update \
       fonts-liberation2 fonts-dejavu-core \
  && rm -rf /var/lib/apt/lists/*
 
-# Python tools in a root-owned venv, first on PATH, from a hashed lock (SEC-13).
+# For the projects of a session (contracts/environment.md): a compiler for packages without a ready build, with the headers
+# of Postgres' client, which psycopg2 needs. Left out are lto-dump, a tool for work on gcc itself, and the libraries of
+# -fsanitize, which only tests of a C program use.
+RUN printf 'path-exclude=%s\n' '/usr/bin/*lto-dump*' '/usr/lib/gcc/*/lib*san.*' '/usr/lib/*/lib*san.so*' \
+      > /etc/dpkg/dpkg.cfg.d/small-gcc \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends build-essential pkg-config libpq-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+# Their databases: only the programs. Without create_main_cluster Debian would make a database of its own. LLVM, 60 MB
+# that only long queries use, is left out: Postgres goes on without it by itself. Debian also makes a key and a
+# certificate, which would be the same on every server.
+RUN mkdir -p /etc/postgresql-common \
+ && echo "create_main_cluster = false" > /etc/postgresql-common/createcluster.conf \
+ && printf 'path-exclude=%s\n' '/usr/lib/*/libLLVM*' '/usr/lib/llvm-*' '/usr/lib/*/libz3.so*' \
+      '/usr/lib/postgresql/*/lib/bitcode/*' '/usr/lib/postgresql/*/lib/llvmjit*' > /etc/dpkg/dpkg.cfg.d/no-llvm \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends postgresql-17 postgresql-17-pgvector redis-server \
+ && rm -rf /var/lib/apt/lists/* /etc/ssl/private/ssl-cert-snakeoil.key /etc/ssl/certs/ssl-cert-snakeoil.pem
+
+# Python tools and uv in a root-owned venv, first on PATH, from a hashed lock (SEC-13).
 COPY machine/requirements.txt /opt/lunafold/requirements.txt
 RUN python3 -m venv /opt/lunafold/venv \
  && /opt/lunafold/venv/bin/pip install --no-cache-dir --disable-pip-version-check --require-hashes --only-binary=:all: \
@@ -62,8 +82,7 @@ ARG NPM_CI="npm ci --omit=dev --no-audit --no-fund --no-update-notifier --userco
 # start, with the same npm ci (machine.md §1.7).
 COPY machine/claude-code/package.json machine/claude-code/package-lock.json /opt/lunafold/claude-code/
 COPY machine/acp/package.json machine/acp/package-lock.json /opt/lunafold/acp/
-RUN chmod 0755 /opt/lunafold/claude-code /opt/lunafold/acp \
- && chmod 0644 /opt/lunafold/claude-code/* /opt/lunafold/acp/*
+RUN chmod -R u=rwX,go=rX /opt/lunafold/claude-code /opt/lunafold/acp
 
 # docx and pptxgenjs for the document skills; /usr/local/lib/node is one of Node's global folders, so require()
 # finds them from any directory without NODE_PATH (which the agent environment allowlist drops).
@@ -74,7 +93,9 @@ RUN $NPM_CI --prefix /opt/lunafold/npm-globals \
 
 # Explicit modes: COPY --chmod would also give the new /etc/claude-code directory 0644, which luna cannot traverse.
 COPY machine/managed-settings.json /etc/claude-code/managed-settings.json
-RUN chmod 0755 /etc/claude-code && chmod 0644 /etc/claude-code/managed-settings.json
+# What Claude should know of a server; it reads this file in every session (environment.md §10.6).
+COPY machine/claude-note.md /etc/claude-code/CLAUDE.md
+RUN chmod 0755 /etc/claude-code && chmod 0644 /etc/claude-code/managed-settings.json /etc/claude-code/CLAUDE.md
 
 # git's ignore list for the whole machine: a project's environment files stay out of a commit (values.md §6.8).
 COPY machine/gitconfig /etc/gitconfig
@@ -91,7 +112,8 @@ RUN userdel --remove node \
  && install -d -m 0755 /data /data/claude /data/acp /private /work /Users \
  && install -d -m 0700 /data/state /data/logs /data/cache \
  && install -d -m 1777 /private/tmp \
- && install -d -o luna -g luna -m 0755 /data/npm-global
+ && install -d -o luna -g luna -m 0755 /data/npm-global /data/tools \
+ && install -d -o luna -g luna -m 0700 /data/services
 
 # PATH holds only root-owned directories: the runner runs as root (it adds /data/npm-global/bin for agents only).
 ENV PATH=/opt/lunafold/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \

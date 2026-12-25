@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"slices"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -21,18 +22,29 @@ func withMoreTrust(a contract.AgentAdapter, more func(context.Context, string, s
 	return trustAdapter{a, more}
 }
 
-// FolderTrust is the agent's list with the machine's items first. With one, the agent's own trust of the folder decides
+// FolderTrust is the agent's list with the machine's items first, but for that of group setup where the agent trusts the
+// folder itself (environment.md §10.4). With one, the agent's own trust of the folder decides
 // nothing: it came along from a computer, and nobody there was asked for this.
 func (a trustAdapter) FolderTrust(ctx context.Context, rootAbs, cwdAbs, picked string) (contract.FolderTrust, error) {
 	ft, err := a.AgentAdapter.FolderTrust(ctx, rootAbs, cwdAbs, picked)
 	if err != nil {
 		return ft, err
 	}
-	if items := a.more(ctx, rootAbs, cwdAbs); len(items) > 0 {
+	items := a.more(ctx, rootAbs, cwdAbs)
+	if ft.AgentTrusted { // the folder's own files may run then, and that is all that making its project ready does
+		items = slices.DeleteFunc(items, func(it contract.TrustItem) bool { return it.Group == contract.TrustSetup })
+	}
+	if len(items) > 0 {
 		ft = ft.With(items...)
 		ft.AgentTrusted = false
 	}
 	return ft, nil
+}
+
+// AgentTrusts says whether the agent itself trusts the folder: then none of its files is asked about.
+func (a trustAdapter) AgentTrusts(ctx context.Context, rootAbs, cwdAbs, picked string) bool {
+	ft, err := a.AgentAdapter.FolderTrust(ctx, rootAbs, cwdAbs, picked)
+	return err == nil && ft.AgentTrusted
 }
 
 // Terminals are those of the agent's adapter, which the engine asks for beside contract.AgentAdapter; none without it.

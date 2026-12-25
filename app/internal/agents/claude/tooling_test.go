@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -70,6 +71,9 @@ func TestBuildManifestAndGenerate(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("Generate = %v, %v", ok, err)
 	}
+	if m.Git == nil && !slices.Equal(e.a.Unsaid(ManifestPath), []string{"git"}) {
+		t.Errorf("it says nothing of %v, want only git's author", e.a.Unsaid(ManifestPath))
+	}
 	e.clock.Advance(contract.FullRescanIntervalS * time.Second)
 	again, _, _ := e.a.Generate(context.Background(), ManifestPath)
 	if string(again) != string(first) {
@@ -77,6 +81,52 @@ func TestBuildManifestAndGenerate(t *testing.T) {
 	}
 	if _, ok, _ := e.a.Generate(context.Background(), "config/other.json"); ok {
 		t.Fatal("generated an unknown path")
+	}
+}
+
+// git's own words for the name and the address come through as they are, also on a computer without npm; half an author is none.
+func TestTheManifestNamesGitsAuthor(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("no git here")
+	}
+	bin := t.TempDir()
+	if err := os.Symlink(git, filepath.Join(bin, "git")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	home := t.TempDir()
+	e := newEnv(t, contract.DeviceLaptop, []string{"PATH=" + bin, "HOME=" + home, "GIT_CONFIG_NOSYSTEM=1"})
+	set := func(args ...string) {
+		t.Helper()
+		c := exec.Command(git, append([]string{"config", "--file"}, args...)...)
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	config, more := filepath.Join(home, ".gitconfig"), filepath.Join(home, "more")
+	if _, _, err := e.a.BuildManifest(context.Background()); err == nil {
+		t.Fatal("a computer without npm and without an author has nothing to say, and says it")
+	}
+	set(config, "user.name", `Ada "the \ first" Löve; # one`)
+	if _, _, err := e.a.BuildManifest(context.Background()); err == nil {
+		t.Fatal("a name without an address went out")
+	}
+	set(config, "include.path", more)
+	set(more, "user.email", "ada@example.com")
+	m, _, err := e.a.BuildManifest(context.Background())
+	if err != nil || m.Git == nil || *m.Git != (contract.GitAuthor{Name: `Ada "the \ first" Löve; # one`, Email: "ada@example.com"}) {
+		t.Fatalf("author %+v, %v", m.Git, err)
+	}
+	e.a.opts.GenerateManifest = true
+	data, _, err := e.a.Generate(context.Background(), ManifestPath)
+	if want := `"node":{"version":"0.0.0"},"npmGlobals":[]`; err != nil || !strings.Contains(string(data), want) ||
+		!slices.Equal(e.a.Unsaid(ManifestPath), []string{"npmGlobals", "node"}) {
+		t.Errorf("list %s without %q, %v; it says nothing of %v", data, want, err, e.a.Unsaid(ManifestPath))
+	}
+	set(more, "user.email", "two\nlines")
+	if m, _, _ := e.a.BuildManifest(context.Background()); m.Git != nil {
+		t.Errorf("author %+v", m.Git)
 	}
 }
 

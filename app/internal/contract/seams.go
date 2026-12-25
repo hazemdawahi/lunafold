@@ -298,7 +298,10 @@ type AgentCredential struct {
 // user's login). The user the agent runs as (luna on the machine, agents.md §2.2) is fixed when
 // the adapter is constructed, not per spawn.
 type SpawnOptions struct {
-	Cwd        string
+	Cwd string
+	// Untrusted: nobody trusted the folder's own files here, so a machine puts nothing of the project on the agent's PATH
+	// (environment.md §10.5).
+	Untrusted  bool
 	Credential *AgentCredential
 	LogDir     string
 	// Executable is the absolute path of the agent CLI (CLAUDE_CODE_EXECUTABLE, agents.md §2.1).

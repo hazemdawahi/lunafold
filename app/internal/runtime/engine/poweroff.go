@@ -50,14 +50,15 @@ func (e *Engine) Resting() bool {
 // takesSessions reports whether a grant or a session.create may start something here now.
 func (e *Engine) takesSessions() bool { return e.Awake() && !e.Resting() }
 
-// Replies has the begin of each reply that runs here, by the process of its agent; the zero time where nobody knows it.
+// Replies has the begin of each reply that runs here, by the process of its agent; the zero time where nobody knows it. One
+// whose message waits for its project does not run: its agent has nothing of it.
 func (e *Engine) Replies() map[int]time.Time {
 	out := map[int]time.Time{}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, s := range e.sessions {
 		s.mu.Lock()
-		if s.turn != nil && s.agent != nil {
+		if s.turn != nil && !s.turn.waits && s.agent != nil {
 			out[s.agent.proc.Pid()] = s.turn.began
 		}
 		s.mu.Unlock()

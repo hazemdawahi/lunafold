@@ -114,8 +114,8 @@ export function setPicture(st: State, write: Write, moment: Moment): void {
     .doing(running("python prepare.py", "Prepare the data"));
   const ready = new Story(PICTURE.ready, server, ns, now - 2 * MINUTE)
     .ask("Connect the demo to the model.")
-    .note("notice:ready:demo:start", "Getting demo ready:", "Node.js 22, npm packages, Postgres, .env")
-    .note("notice:ready:demo:done", "Ready", "")
+    .note("notice:ready:demo:begin", "Getting demo ready", "Node 22, packages (npm), Postgres")
+    .note("notice:ready:demo:end", "demo is ready", "") // no time: nobody measured this one
     .say("The demo runs here now, and all 24 tests pass. I'll connect the search field next.");
 
   const stories: Array<[story: Story, title: string, project: string, agent: string]> = [

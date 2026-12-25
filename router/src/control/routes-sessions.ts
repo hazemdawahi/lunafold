@@ -383,12 +383,13 @@ function cancel(req: Req) {
   const ss = sessionsOf(req);
   const s = load(req);
   const l = s.lease;
-  if (l === null && s.pendingContinuation?.needed === true) {
-    s.pendingContinuation = null; // a cut reply that waits for its device does not go on (modes.md §3.3)
+  // A cut reply that waits for its device, or there for its project, does not go on (modes.md §3.3, environment.md §10.1).
+  const waits = s.pendingContinuation?.needed === true && (l === null || (l.kind === "acp" && !s.holderReported));
+  if (waits) {
+    s.pendingContinuation = null;
     ss.touch(s, req.at);
-    return reply(202, { sent: true });
   }
-  if (l === null || !ss.busy(s)) return reply(202, { sent: false });
+  if (l === null || !(waits || ss.busy(s))) return reply(202, { sent: waits });
   if (l.kind === "tui" && s.attached !== null && !s.attached.wrapped) throw new FilesError("open_in_terminal", "the turn runs in an unwrapped terminal");
   ss.push(l.holderDeviceId, { type: "session.cancel", sessionId: s.sessionId, epoch: l.epoch, reason: "owner" });
   if (s.currentTurn !== null) s.currentTurn.stopped = true; // also when its holder never hears it (modes.md §5.5)
@@ -440,6 +441,8 @@ function retry(req: Req) {
   const { state, pausedReason } = ss.derive(s, req.at);
   const eligible = state === "error" || (state === "paused" && pausedReason !== null && RETRYABLE.has(pausedReason));
   if (!eligible) throw new FilesError("invalid_state", "only an errored session or one paused for a retryable reason can be retried", { state });
+  const request = s.errorReason === "session_not_found" ? ss.startAgain(s, req.at) : null;
+  if (request !== null) return reply(202, { session: summaryOf(s), request });
   s.errorReason = null;
   s.errorMessage = null;
   s.stickyPause = null;

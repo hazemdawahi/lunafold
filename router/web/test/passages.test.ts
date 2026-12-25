@@ -4,7 +4,7 @@ import { buildChat, type BlockOf, type ViewBlock } from "../src/state/chatView.t
 import { passagesOf, type Passage, type Shown } from "../src/state/passages.ts";
 import { stepOf, stepWords } from "../src/state/steps.ts";
 import { Timeline } from "../src/state/timeline.ts";
-import { acp, agentChunk, chunkEph, eph, ev, interruptNotice, turnEnded, turnStarted } from "./helpers/events.ts";
+import { acp, agentChunk, chunkEph, eph, ev, handoff, interruptNotice, turnEnded, turnStarted } from "./helpers/events.ts";
 
 // A conversation as passages (src/state/passages.ts): what stands together, what is left out because another line says
 // it, and that only what changed is a new object, so that the page draws only that.
@@ -289,5 +289,67 @@ describe("stepOf", () => {
 
   it("reads output as a terminal shows it: no colours, and only the last state of a line that wrote over itself", () => {
     expect(step("execute", "x", {}, [], "\u001b[1;32mok\u001b[0m 1\r\n10%\r50%\r100%\n\u001b]0;title\u0007done\n\n").output).toBe("ok 1\n100%\ndone");
+  });
+
+  describe("a server that gets the project ready (contracts/environment.md §10.3)", () => {
+    const says = (seq: number, id: string, step: "begin" | "end", title: string, description: string) => acp(seq, `notice:ready:${id}:${step}`, { sessionUpdate: "notice", severity: "info", title, description }, { source: "runner" });
+    const begins = (seq: number, id: string) => says(seq, id, "begin", "Getting shop ready", "Node 22, packages (npm), Postgres");
+    const lines = (list: Passage[]) => list.flatMap((p) => p.items.flatMap((x: Shown) => (x.kind === "notice" ? [`${x.title}${x.making ? ":" : "."} ${x.description}`] : [])));
+
+    it("has one line, under the message that waits: its end takes the place of its beginning", () => {
+      const t = timeline(user(1, "t1"), begins(2, "t1"));
+      const first = passages(t);
+      expect(shape(first.passages)).toEqual([["user", "notice"]]);
+      expect(lines(first.passages)).toEqual(["Getting shop ready: Node 22, packages (npm), Postgres"]);
+      t.add([says(3, "t1", "end", "shop is ready", "It took 41 s."), agentChunk(4, "m1", 0, "Hello.")]);
+      const then = passages(t, first);
+      expect(lines(then.passages)).toEqual(["shop is ready. Node 22, packages (npm), Postgres. It took 41 s."]);
+      expect(then.passages[0]!.items[1]!.key, "the same line on the page").toBe(first.passages[0]!.items[1]!.key);
+    });
+
+    it("says only what went wrong, or that it goes on, and each wait has a line of its own", () => {
+      const t = timeline(user(1, "t1"), begins(2, "t1"), says(3, "t1", "end", "shop is ready, but for one thing", "Postgres: not enough room. The agent knows."), turnEnded(4, "t1"));
+      t.add([user(5, "t2"), begins(6, "t2"), says(7, "t2", "end", "shop is still getting ready", "It goes on beside the reply."), turnEnded(8, "t2")]);
+      // A short wait that failed has no beginning.
+      t.add([user(9, "t3"), says(10, "t3", "end", "shop is ready, but for one thing", "Postgres: port 5432 is taken. The agent knows.")]);
+      expect(lines(passages(t).passages)).toEqual([
+        "shop is ready, but for one thing. Postgres: not enough room. The agent knows.",
+        "shop is still getting ready. It goes on beside the reply.",
+        "shop is ready, but for one thing. Postgres: port 5432 is taken. The agent knows.",
+      ]);
+    });
+
+    it("goes with the turn when a Stop ended the wait, and with the machine when the session moved", () => {
+      const stopped = timeline(user(1, "t1"), begins(2, "t1"), turnEnded(3, "t1", "cancelled"));
+      expect(lines(passages(stopped).passages)).toEqual([]);
+      const moved = timeline(user(1, "t1"), begins(2, "t1"), handoff(3, 7, "cloud", "laptop", true), begins(4, "e7"));
+      expect(lines(passages(moved).passages)).toEqual(["Getting shop ready: Node 22, packages (npm), Postgres"]);
+    });
+
+    // The message is in the hub's queue until the agent gets it: until then its turn only names it (contracts/stream.md §8.5).
+    const waits = (seq: number, id: string, promptId: string) =>
+      ev(seq, `turn:${id}:start`, "turn.started", { turnId: id, promptId: null, source: "viewer", prompt: [{ type: "text", text: "Go on" }], waits: promptId });
+    const gets = (seq: number, id: string, promptId: string, since: number) => ({ ...turnStarted(seq, id, "viewer", [{ type: "text", text: "Go on" }], promptId), ts: waits(since, id, promptId).ts });
+    const copy = (seq: number, promptId: string) => acp(seq, "msg:u1:0", { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Go on" } }, { promptId });
+
+    it("shows the words of a message that waits, and the same ones once its agent has it", () => {
+      const t = timeline(waits(1, "t1", "prm_t1"), begins(2, "t1"));
+      const first = passages(t);
+      expect(first.blocks[0]).toMatchObject({ kind: "user", promptId: "prm_t1" });
+      t.add([says(3, "t1", "end", "shop is ready", "It took 41 s."), gets(4, "t1", "prm_t1", 1), copy(5, "prm_t1"), agentChunk(6, "m1", 0, "Hello.")]);
+      const then = passages(t, first);
+      expect(shape(then.passages)).toEqual([["user", "notice"], ["assistant"]]);
+      expect(then.blocks[0], "nothing of it is drawn anew").toEqual({ ...first.blocks[0], waited: undefined });
+    });
+
+    it("shows them once when the message goes to another machine, and that nothing was stopped", () => {
+      const t = timeline(waits(1, "t1", "prm_t1"), begins(2, "t1"), turnEnded(3, "t1", "handoff"), handoff(4, 7, "cloud", "laptop", false), waits(5, "t2", "prm_t1"), begins(6, "t2"));
+      expect(shape(passages(t).passages)).toEqual([["user", "handoff", "notice"]]);
+      t.add([says(7, "t2", "end", "shop is ready", "It took 9 s."), gets(8, "t2", "prm_t1", 5), copy(9, "prm_t1"), agentChunk(10, "m1", 0, "Hello.")]);
+      expect(shape(passages(t).passages)).toEqual([["user", "handoff", "notice"], ["assistant"]]);
+      // A message that its agent had, and gets again after a sign-in, stands twice as before.
+      const again = timeline(user(1, "t1"), turnEnded(2, "t1", "error"), turnStarted(3, "t2", "viewer", [{ type: "text", text: "Go on" }], "prm_t1"));
+      expect(passages(again).blocks.filter((b) => b.kind === "user")).toHaveLength(2);
+    });
   });
 });

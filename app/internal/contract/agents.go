@@ -93,6 +93,7 @@ type ToolingManifest struct {
 	ClaudeCodeVersion *string      `json:"claudeCodeVersion"`
 	Node              ToolingNode  `json:"node"`
 	NpmGlobals        []NpmPackage `json:"npmGlobals"`
+	Git               *GitAuthor   `json:"git,omitempty"`
 }
 
 // AcpClientInfo is ACP clientInfo.

@@ -30,7 +30,8 @@ type Machine struct {
 	// Free is the free and the whole space of the disk that dir is on.
 	Free func(dir string) (free, total int64, err error)
 	Now  func() time.Time
-	// Busy says whether a session of this project runs here: then nothing that is there is made again. nil means yes.
+	// Busy says whether something of this project runs here, an agent or a program that one left: then nothing that is there
+	// is made again. nil means yes.
 	Busy func() bool
 }
 
@@ -50,10 +51,12 @@ type Command struct {
 	// Idle ends it with ErrIdle when it does nothing for so long: it writes nothing and hardly uses a processor. 0 is never.
 	Idle time.Duration
 	Room int64 // what it may need on the disk, beside the reserve
+	// Lasts is a database: it is not among the programs that end first when the memory runs out.
+	Lasts bool
 }
 
 // ErrIdle is the end of a program that did nothing any more (Command.Idle).
-var ErrIdle = errors.New("nothing happened for a while: the server that it asks may not answer")
+var ErrIdle = errors.New("nothing happened for a while, so it was stopped: it waits for a server that does not answer, or never ends")
 
 // State is how a step stands.
 type State string

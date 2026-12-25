@@ -819,7 +819,7 @@ replaces it. So a laptop that adopted the old plan counts no more, a start key f
 
 | Step | What the server does | `state` |
 |---|---|---|
-| `save` | looks for programs (§11.5), then ends its sessions, for at most `revokeDeadlineMs`, then saves everything (§11.3) | `busy` with `programs`: they run, nobody agreed to end them, and nothing was ended; `saving` with what is left, from the end of its sessions on, which send their files too, at most every `powerProgressMinMs` and at least every `powerSaveStallMs`; then `saved`, with the programs that run by then, or `stalled` |
+| `save` | looks for programs (§11.5), then ends its sessions and the installs of projects (environment.md §10.2), for at most `revokeDeadlineMs`, then saves everything (§11.3) | `busy` with `programs`: they run, nobody agreed to end them, and nothing was ended; `saving` with what is left, from the end of its sessions on, which send their files too, at most every `powerProgressMinMs` and at least every `powerSaveStallMs`; then `saved`, with the programs that run by then, or `stalled` |
 | `off` | asks the helper for `poweroff ... any` (§6.3) | `off`, `busy`, `no_helper`, `refused`, `late`, or `not_saved` |
 | `restart` | asks the helper for `restart ... any` | `restarting`, and the others of `off` |
 | `back` | stops saving and takes work again; for an older order than its last one it does nothing | none |
@@ -869,8 +869,9 @@ server saves is no step of the record: a page sees every word of it, and it is s
 | any | the owner removes the server, enrolls it again, or recovers the account (auth.md §6) | the record is deleted, and nothing more is sent for it. An order that already left can still happen |
 
 - **A running reply is waited for as long as it takes.** One that waits for the owner's answer runs too, and the card
-  names its session. Now (`now`) cuts the replies: `save` goes out at once, the server ends its sessions within
-  `revokeDeadlineMs`, and everything is saved all the same.
+  names its session. A message that only waits for its project does not run (modes.md §8.1). Now (`now`) cuts the
+  replies: `save` goes out at once, the server ends its sessions within `revokeDeadlineMs`, and everything is saved all
+  the same.
 - Stop again while it stops changes nothing but what the owner agrees to: `now`, `eraseOK`, `endPrograms` and `loseLeft`
   add up. A Start that takes a Stop back takes back what he agreed to with it.
 - Every way to `on` or `not_stopped` sends `back`, and so does each `hello` of a server in one of these two: the one
@@ -974,6 +975,10 @@ start, never their arguments: those can hold a secret.
   before it says `busy`, so a report that comes after that word is newer than the word, and the page shows its programs.
 - A session that the owner continued in a terminal on the server is a program too, by the agent's own name: Lunafold
   did not start it and cannot tell when its reply ends. The Stop asks once.
+- **Lunafold's own programs are none of them.** The databases that it started for the projects (environment.md §7) are known
+  by the process ids in their files together with their names. No step ends them: they end with the runner, after the last
+  agent, and the next message of their project starts them with their data. A database that an agent started counts. An
+  install is a child of the runner, and `save` ends it.
 
 ## 12. A start and a restart
 

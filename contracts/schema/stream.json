@@ -360,8 +360,8 @@
       "unevaluatedProperties": false
     },
     "TrustGroup": {
-      "description": "agents.md §3.9: hooks (a hook handler, named by its event), mcp (a .mcp.json server), helpers (a helper command such as apiKeyHelper), env (an env key, never its value), skills (a skill or command with hooks or allowed-tools), agents (a subagent with hooks, mcpServers or a permissionMode that does not ask), plugins, approvals (an allow rule named by its tool, an additional folder, a sandbox that skips questions, or autoMemoryDirectory), instructions (a file such as CLAUDE.md, which the second model of Auto mode reads as the owner's word; only for a session picked for that mode), values (the values of the project's environment files that a machine could have and the owner has not decided, named by their count, values.md §5.6), more (the items past trustItemsMax, named by their count)",
-      "enum": ["hooks", "mcp", "helpers", "env", "skills", "agents", "plugins", "approvals", "instructions", "values", "more"]
+      "description": "agents.md §3.9: hooks (a hook handler, named by its event), mcp (a .mcp.json server), helpers (a helper command such as apiKeyHelper), env (an env key, never its value), skills (a skill or command with hooks or allowed-tools), agents (a subagent with hooks, mcpServers or a permissionMode that does not ask), plugins, approvals (an allow rule named by its tool, an additional folder, a sandbox that skips questions, or autoMemoryDirectory), instructions (a file such as CLAUDE.md, which the second model of Auto mode reads as the owner's word; only for a session picked for that mode), setup (a machine makes the project ready, which runs its packages' install scripts and .lunafold/setup.sh; named by its managers, environment.md §10.4), values (the values of the project's environment files that a machine could have and the owner has not decided, named by their count, values.md §5.6), more (the items past trustItemsMax, named by their count)",
+      "enum": ["hooks", "mcp", "helpers", "env", "skills", "agents", "plugins", "approvals", "instructions", "setup", "values", "more"]
     },
     "TrustItem": {
       "type": "object",
@@ -1053,10 +1053,12 @@
         "source": { "enum": ["viewer", "terminal", "continuation"] },
         "prompt": { "anyOf": [ { "type": "array", "items": { "$ref": "#/$defs/PromptContentBlock" } }, { "type": "null" } ] },
         "scheduled": { "const": true, "description": "a schedule or a loop of the agent started the reply, not the owner (push.md §1)" },
+        "waits": { "$ref": "common.json#/$defs/PromptId", "description": "the prompt that waits until its project is ready: it stays in the queue until this event comes again with it as promptId (environment.md §10.1)" },
         "truncated": { "$ref": "#/$defs/Truncation" }
       },
       "if": { "properties": { "source": { "const": "terminal" } }, "required": ["source"] },
       "then": { "properties": { "prompt": { "type": "null" } } },
+      "dependentSchemas": { "waits": { "properties": { "promptId": { "type": "null" }, "prompt": { "type": "array" }, "source": { "const": "viewer" } } } },
       "unevaluatedProperties": false
     },
     "TurnEndedData": {

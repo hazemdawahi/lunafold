@@ -296,6 +296,35 @@ func storeEnv(m machine.Machine, manager needs.Manager, version string) []string
 	return []string{"BUN_INSTALL_CACHE_DIR=" + at}
 }
 
+// Env are the variables that the agent needs for a unit's tools before they are there: those that For gives with them. Which
+// pnpm it will be is not known then, so both spellings of its store are among them.
+func Env(m machine.Machine, root string, u needs.Unit) []string {
+	var env []string
+	switch u.Language {
+	case needs.Node:
+		env = nodeEnv(m)
+	case needs.Python:
+		env = pythonEnv(m)
+	case needs.Go:
+		env = goEnv(m)
+	}
+	switch u.Manager {
+	case needs.Pnpm:
+		return slices.Concat(storeEnv(m, u.Manager, "10.0.0"), storeEnv(m, u.Manager, "11.0.0"), env)
+	case needs.Yarn:
+		return append(storeEnv(m, u.Manager, cmp.Or(u.ManagerVersion, pin(root, u))), env...)
+	case needs.Bun:
+		return append(storeEnv(m, u.Manager, ""), env...)
+	case needs.Poetry, needs.Pipenv:
+		return append(pypiEnv(m, u.Manager), env...)
+	}
+	return env
+}
+
+func pypiEnv(m machine.Machine, manager needs.Manager) []string {
+	return []string{strings.ToUpper(string(manager)) + "_CACHE_DIR=" + cache(m, string(manager))}
+}
+
 // The folder has no mark while uv works in it: poetry and pipenv cannot be moved once they are there. poetry reads its own
 // `packaging` with the project's Python, which may be older than the one that a new `packaging` needs. A version that wants a
 // new one gets it.
@@ -315,7 +344,7 @@ func fromPyPI(ctx context.Context, m machine.Machine, root string, u needs.Unit)
 	}
 	at := toolPath(m, name, v)
 	t := Tool{Name: name, Version: v, Bin: filepath.Join(at, "bin"), State: machine.There,
-		Env: []string{strings.ToUpper(name) + "_CACHE_DIR=" + cache(m, name)}}
+		Env: pypiEnv(m, u.Manager)}
 	have := func() bool {
 		_, err := os.Lstat(filepath.Join(at, ".made"))
 		return err == nil && ready(filepath.Join(t.Bin, name))

@@ -290,10 +290,12 @@ switches internally (stops its ACP agent for S before the TUI starts).
    while the last reported state was `running` or `awaiting_permission`, and the owner had not stopped that turn (§2.1,
    modes.md §5.5). A prompt whose `turn.started` is not out yet, since it waits for a server's setup, the agent, a
    picture, the connection or the look of rule 7, is no turn to go on with: the router still has it in its queue. A
-   release then says `needed: false` and no `turn.ended` goes out, and the next holder runs the prompt. `turnState:
-   unknown` (no hooks, no report) → the new holder decides from the transcript tail (agents.md §3.4): ended turn → not
-   needed. A reader takes a `reason` it does not know as `none` and a `turnState` it does not know as `unknown`; the rest
-   of the continuation counts (D-607).
+   release then says `needed: false` and no `turn.ended` goes out, and the next holder runs the prompt. The same holds
+   for one whose `turn.started` only says that it waits for its project (`waits`, environment.md §10.1), but that turn
+   is in the chat: the holder, or the router at an expiry, ends it with `turn.ended`. `turnState: unknown` (no hooks, no
+   report) → the new holder decides from the transcript tail (agents.md §3.4): ended turn → not needed. A reader takes a
+   `reason` it does not know as `none` and a `turnState` it does not know as `unknown`; the rest of the continuation
+   counts (D-607).
 2. ACP holders start every agent with `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1` (and `CLAUDE_CODE_RESUME_SHOWS_CUT_OFF_CALLS=1`).
    After `session/resume` returns, if the agent starts producing a turn without a prompt within `continuationDetectMs`
    (a `session/update` with `agent_message_chunk`, `agent_thought_chunk` or `tool_call`), that is the continuation: the
@@ -301,7 +303,7 @@ switches internally (stops its ACP agent for S before the TUI starts).
    with `session/prompt` and emits `turn.started {source: continuation, prompt}`. A question that the agent asks while
    its reply goes on stays open. **The cut reply's message** (D-604): when the grant carries `continuation.prompt`, the
    holder first looks for it in the conversation it has, after the start of `continuation.turnId`, the reply that first
-   began with that message, however often it was cut since:
+   began with that message or waited with it (`waits`), however often it was cut since:
 
    | The message | The holder |
    |---|---|
@@ -338,6 +340,10 @@ switches internally (stops its ACP agent for S before the TUI starts).
    emits `turn.started {promptId}` for it (so the router drops it) and treats the rest as a continuation instead of
    sending the prompt again. While the keys cannot be read, the holder asks again, with the `reconnect*` backoff, for as
    long as the lease holds: it never sends a message on a guess. An answer that refuses (`4xx`) counts as "not there".
+   A turn that the conversation shows as cut is this prompt's, unless its last `user` record is older than that
+   `turn.started`: then the prompt only waited for its project (`waits`), and no agent had it. When the conversation has
+   the prompt and ends with the agent's note that its reply was stopped, no agent goes on with it by itself. A machine
+   that makes projects ready then waits for the project first, as with any message (environment.md §10.1, D-966).
    **A message that is sent again** (rule 2, D-604) goes as `session/prompt` with its own blocks, pictures as from the
    queue, and one more text block (exact text, Go: `contract.SentAgainText`):
    `Lunafold sent this message again: the machine it ran on stopped before the conversation was saved. Part of the work may be done already, so look at the files first.`
