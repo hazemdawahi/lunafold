@@ -639,7 +639,8 @@ export async function awayMachines(page: Page, mock: MockClient): Promise<void> 
   const color = (l: Locator) => css(l, "color");
   await expect(line("Studio MacBook")).toHaveText("Rename a column of the orders needs you");
   await expect(line("build-box")).toHaveText("5 sessions, 4 need you");
-  await expect(line("MacBook Air")).toHaveText(/^Asleep since \d/);
+  // A time of day, or a day when that was before midnight.
+  await expect(line("MacBook Air")).toHaveText(/^Asleep since \w/);
   await expect(line("render-box")).toHaveText(/^Offline since \w/);
   const quiet = await color(line("Studio MacBook"));
   for (const name of ["MacBook Air", "render-box"]) {

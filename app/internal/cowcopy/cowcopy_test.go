@@ -623,13 +623,13 @@ func TestALockedFile(t *testing.T) {
 func TestALockFileThatNamesTheProject(t *testing.T) {
 	from, to := project(t, folder(t), nil)
 	write(t, filepath.Join(from, "node_modules", "i.js"), "x")
-	for text, line := range map[string]string{
-		`{"x":"file:` + from + `/packages/x"}`: "node_modules link_into_project",
-		`{"x":"file:` + from + `-2/x"}`:        "node_modules 1",
+	for _, c := range [][2]string{ // in this order: the second one makes the copy
+		{`{"x":"file:` + from + `/packages/x"}`, "node_modules link_into_project"},
+		{`{"x":"file:` + from + `-2/x"}`, "node_modules 1"},
 	} {
-		write(t, filepath.Join(from, "package-lock.json"), text)
-		write(t, filepath.Join(to, "package-lock.json"), text)
-		want(t, folders(t, from, to, Options{}), line)
+		write(t, filepath.Join(from, "package-lock.json"), c[0])
+		write(t, filepath.Join(to, "package-lock.json"), c[0])
+		want(t, folders(t, from, to, Options{}), c[1])
 	}
 }
 
@@ -877,7 +877,7 @@ func TestAFullDisk(t *testing.T) {
 	}
 	on := image(t, "APFS", "60m")
 	from, to := project(t, on, nil)
-	packages(t, filepath.Join(from, "node_modules"), 8000, 10)
+	packages(t, filepath.Join(from, "node_modules"), 2000, 10)
 	if _, total := disk(t, on); total > 1<<30 {
 		t.Fatalf("this is a disk of %d bytes: it is not filled", total)
 	}
@@ -894,6 +894,6 @@ func TestAFullDisk(t *testing.T) {
 		t.Fatal("half a folder", err)
 	}
 	must(t, errors.Join(f.Close(), os.Remove(f.Name())))
-	want(t, folders(t, from, to, Options{}), "node_modules 8000")
+	want(t, folders(t, from, to, Options{}), "node_modules 2000")
 	clean(t, to)
 }

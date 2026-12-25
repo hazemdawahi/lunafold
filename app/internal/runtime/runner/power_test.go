@@ -181,15 +181,20 @@ func (p *powerRig) grant(epoch int64) {
 // released waits until the session's lease went back.
 func (p *powerRig) released(epoch int64) {
 	p.t.Helper()
-	eventually(p.t, fmt.Sprintf("the lease %d back", epoch), func() bool {
+	if !p.router.WaitFor(slowMachine, func([]contract.Message) bool {
 		return slices.ContainsFunc(fakews.OfType[*contract.LeaseReleaseMsg](p.router), func(m *contract.LeaseReleaseMsg) bool { return m.Epoch == epoch })
-	})
+	}) {
+		p.t.Fatalf("the lease %d did not come back", epoch)
+	}
 }
+
+// slowMachine is what the end or the start of a session may take on a machine of GitHub's that has no time.
+const slowMachine = 40 * time.Second
 
 func (p *powerRig) works(epoch int64) {
 	p.t.Helper()
 	p.grant(epoch)
-	if !p.router.WaitFor(10*time.Second, func(ms []contract.Message) bool { return sessionState(ms, moveSID, epoch) }) {
+	if !p.router.WaitFor(slowMachine, func(ms []contract.Message) bool { return sessionState(ms, moveSID, epoch) }) {
 		p.t.Fatalf("no session runs under epoch %d", epoch)
 	}
 }
@@ -420,11 +425,11 @@ func TestAStopIsTakenBack(t *testing.T) {
 			} else {
 				p.order(contract.OffOrder{Step: contract.OffBack})
 			}
+			p.hub.perPut.Store(0)
 			if during == "the end of its session" {
 				p.released(1) // the router gives nobody a session that somebody has
 			}
 			p.works(2)
-			p.hub.perPut.Store(0)
 			p.order(contract.OffOrder{Step: contract.OffOff})
 			p.want(0, contract.OffOff, contract.OffNotSaved)
 			if asked := p.helper(); len(asked) > 0 {

@@ -47,8 +47,10 @@ const ALLOWS = ["plan", "default", "acceptEdits", "auto", "bypassPermissions"];
 const GRANTS_IN_20_S = 8;
 /** Two beats of one reply are at most 500 ms apart: after more than this it was frozen in between. */
 const BEAT_GAP_MS = 2_000;
-/** A machine that wakes up without its lease needs a moment to stop its agent. */
-const TOGETHER_MS = 1_000;
+/** An agent whose turn is cut writes on for at most this long, like a program that needs a moment to end (`asks` below). */
+const WRITES_ON_MS = 1_500;
+/** A machine that wakes up without its lease needs a moment to cut its agent's turn, and then the agent still writes on. */
+const TOGETHER_MS = WRITES_ON_MS + 1_000;
 /** With less than this in a minute there was no storm, and nothing was shown. Only the fixed round always cuts a reply. */
 const LEAST = { "messages that ran": 12, beats: 120, moves: 1, "replies cut": SEED === 1 ? 1 : 0 };
 
@@ -243,7 +245,7 @@ it.skipIf(stack === null)(`the storm, seed ${SEED}`, { timeout: 120_000 + ROUNDS
       for (let i = 0; on(); i++) {
         await sleep(between(r, 1_000, 9_000));
         const label = `r${round}s${k}n${i}`;
-        const work = `${Math.floor(between(r, 4, 20))} ${Math.floor(between(r, 150, 500))} ${Math.floor(between(r, 0, 1_500))}`;
+        const work = `${Math.floor(between(r, 4, 20))} ${Math.floor(between(r, 150, 500))} ${Math.floor(between(r, 0, WRITES_ON_MS))}`;
         if (on()) await attempt("a message", async () => messages.set((await w.phone.prompt(sid, `fake:echo start ${label}\nfake:work ${beacon} ${label} ${work}\nfake:echo end ${label}`)).prompt.promptId, { sid, label }));
       }
     };
@@ -442,7 +444,7 @@ it.skipIf(stack === null)(`the storm, seed ${SEED}`, { timeout: 120_000 + ROUNDS
         const together = Math.min(x.to, y.to) - Math.max(x.from, y.from);
         if (x.b.sid !== y.b.sid || x.b.run === y.b.run || together <= 0) continue;
         if (together > TOGETHER_MS) find(`two agents worked on ${name(x.b.sid)} for ${(together / 1000).toFixed(1)} s: ${x.b.label} on the ${side(x.b)} and ${y.b.label} on the ${side(y.b)}`);
-        else noted("two agents for less than a second", `${x.b.label} on the ${side(x.b)} and ${y.b.label} on the ${side(y.b)}, ${together} ms`);
+        else noted("two agents for a moment", `${x.b.label} on the ${side(x.b)} and ${y.b.label} on the ${side(y.b)}, ${together} ms`);
       }
     }
     for (const [b] of runs.values()) {

@@ -727,10 +727,9 @@ func TestTheSecondFlushReadsOnlyWhatChanged(t *testing.T) {
 	start := time.Now()
 	a.flush()
 	first := time.Since(start)
-	copies := a.s.PendingPaths(testNS)
-	if len(copies) != 1 {
-		t.Fatalf("pending %v", copies)
-	}
+	// The system can tell late that the flush itself took the file away: until then its name is on the list too.
+	var copies []string
+	eventually(t, 20*time.Second, "the conflict copy alone", func() bool { copies = a.s.PendingPaths(testNS); return len(copies) == 1 })
 	scans := a.scans()
 	before := len(a.st.requests())
 	a.write("d3/late.txt", "written while the agent stopped")

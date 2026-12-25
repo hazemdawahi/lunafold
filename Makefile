@@ -106,9 +106,10 @@ app-vet-windows:
 # APP_PART=rest all others: three slow machines share the work.
 RACE ?= -race
 APP_PART ?=
+APP_TIMEOUT ?= 25m
 # Go 1.27.5 can stand still for up to a minute at a garbage collection (app/internal/proc/awake.go). With this setting its
 # watcher never sleeps, so a test program does not. It would print a line every 24 days. It goes with Go 1.27.6.
-APP_TEST := env GODEBUG=schedtrace=2147483647 $(GO) test $(RACE) -count=1 -timeout 25m
+APP_TEST := env GODEBUG=schedtrace=2147483647 $(GO) test $(RACE) -count=1 -timeout $(APP_TIMEOUT)
 APP_DISK := /internal/data$$|/internal/data/|/internal/runtime/datapipe$$
 APP_PROJECTS := /internal/(gitwork|cowcopy|projectenv)($$|/)
 
