@@ -692,8 +692,9 @@ func TestSaveWhileTheHubIsAway(t *testing.T) {
 		gone.Store(false)
 		before := h.puts.Load()
 		s.save(t).want(t, contract.OffSaved, 0, 0, 5*time.Second)
-		if n := h.puts.Load() - before; n > 1501 {
-			t.Errorf("%d uploads for the 1,500 that were left", n)
+		// The batches that were on their way when the hub went are sent again.
+		if n, most := h.puts.Load()-before, int64(1501+contract.UploadConcurrency*contract.BlobBatchMaxCount); n > most {
+			t.Errorf("%d uploads for the 1,500 that were left, at most %d", n, most)
 		}
 		h.stored(t, "data/39/2999.txt")
 	})
