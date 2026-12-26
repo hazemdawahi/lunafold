@@ -1,10 +1,12 @@
 # Try the early version
 
-Run Lunafold today from source, on your Mac and Linux computers and, if you want, one server. The other pages describe it
-as it launches. Not here yet: Windows computers, more servers, Codex, other agents on a server, and jobs that outlast
-the agent. Also ports, Stop and Start, own copies for parallel sessions, and projects that get ready by themselves.
+Run Lunafold today from source, on your Mac, Linux and Windows computers and, if you want, one server. The other pages
+describe it as it launches. Not here yet: WSL2, more servers, Codex, other agents on a server, and jobs that outlast the
+agent. Also ports, Stop and Start, own copies for parallel sessions, and projects that get ready by themselves.
 
-- **Your computer:** macOS 13 or later, or Linux, with Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later.
+- **Your computer:** macOS 13 or later, Linux, or Windows 11, with Go 1.27.5, Node.js 22.19 or later, and Claude Code
+  2.1.327 or later. A Windows PC also needs Git for Windows, and runs no agent but Claude yet. Use PowerShell there. We
+  only tried Windows on GitHub's machines, without the real Claude.
 - **Cloudflare:** a free account, without a card.
 - **A server, if you want one:** Linux, an SSH user who can use `sudo`, and an Anthropic API key. No Claude plan, GPU,
   Auto mode or Bypass permissions there yet. On a real one we only tried a newer image, without the real Claude.
@@ -12,17 +14,14 @@ the agent. Also ports, Stop and Start, own copies for parallel sessions, and pro
 ## Build and set up
 
 ```sh
-git clone https://github.com/hazemdawahi/lunafold.git && cd lunafold
-make web-build
-# build the hub; --dry-run uploads nothing
-cd router && npm ci && ./node_modules/.bin/wrangler deploy --dry-run \
-  --outdir dist --define 'LUNAFOLD_ROUTER_VERSION:"0.1.0"'
-cd ../setup && npm ci --ignore-scripts
-npm run build && npm run package-assets && cd ..
+git clone https://github.com/hazemdawahi/lunafold.git
+cd lunafold
+# builds the web app, the hub and setup, and uploads nothing
+node setup/scripts/from-source.mjs
 ```
 
-Keep this folder: repair and removal run from it. Sync a folder such as `~/dev/my-app`, not your home folder or iCloud
-Drive. You can't change it later, but a server can come at any time:
+Keep this folder: repair and removal run from it. Sync a folder such as `~/dev/my-app`, not your home folder, iCloud
+Drive or OneDrive. You can't change it later, but a server can come at any time:
 
 ```sh
 node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app
@@ -38,7 +37,7 @@ node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app
 ## How it works today
 
 - Start Claude with `lunafold claude` in your folder, so it can move. On a server, its Auto mode becomes Accept edits.
-- Your Mac's sessions wait while it sleeps. To move one, tap its machine. `lunafold bring-back <sessionId>` brings one back.
+- Sessions wait while their computer sleeps. To move one, tap its machine. `lunafold bring-back <sessionId>` brings one back.
 - A new session starts where the project's last one ran. For a new project, the web app's settings name the machine.
 - Your phone can't send prompts to a session that's open in a terminal. A question waits 1 hour for your answer.
 - What Claude runs in the background ends soon after its reply. A command with a log file and `&` at its end goes on.

@@ -341,6 +341,7 @@ const (
 	SetupSameSignalMs         = 500
 	SetupUserManagerMs        = 5000
 	SetupWindowsAskMs         = 10000
+	SetupProgramsEndMs        = 15000
 	SetupLinkOpenerMs         = 3000
 	SetupInotifyWatches       = 524288
 
@@ -696,6 +697,8 @@ const (
 	WindowsReplaceRetryMs   = 10
 	WindowsReplaceWaitMs    = 2000
 	WindowsSettingNoticeMs  = 1000
+	WindowsTaskWaitMs       = 5000
+	WindowsTaskbarWaitMs    = 10000
 	WrapperResizePollMs     = 250
 	DaemonLockRetryMs       = 2000
 	SupervisorRestartMinMs  = 1000
@@ -1125,6 +1128,7 @@ var Defaults = map[string]any{
 	"setupSameSignalMs":         int64(SetupSameSignalMs),
 	"setupUserManagerMs":        int64(SetupUserManagerMs),
 	"setupWindowsAskMs":         int64(SetupWindowsAskMs),
+	"setupProgramsEndMs":        int64(SetupProgramsEndMs),
 	"setupLinkOpenerMs":         int64(SetupLinkOpenerMs),
 	"setupInotifyWatches":       int64(SetupInotifyWatches),
 	"setModeWaitMs":             int64(SetModeWaitMs),
@@ -1460,6 +1464,8 @@ var Defaults = map[string]any{
 	"windowsReplaceRetryMs":   int64(WindowsReplaceRetryMs),
 	"windowsReplaceWaitMs":    int64(WindowsReplaceWaitMs),
 	"windowsSettingNoticeMs":  int64(WindowsSettingNoticeMs),
+	"windowsTaskWaitMs":       int64(WindowsTaskWaitMs),
+	"windowsTaskbarWaitMs":    int64(WindowsTaskbarWaitMs),
 	"wrapperResizePollMs":     int64(WrapperResizePollMs),
 	"daemonLockRetryMs":       int64(DaemonLockRetryMs),
 	"supervisorRestartMinMs":  int64(SupervisorRestartMinMs),

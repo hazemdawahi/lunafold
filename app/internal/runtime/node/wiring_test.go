@@ -128,17 +128,17 @@ func TestAgentAdapterGetsTheAgentPaths(t *testing.T) {
 	var got AdapterOptions
 	_, _ = newNode(t, func(c *Config) {
 		c.Role = contract.DeviceMachine
-		c.Profile = contract.PathProfile{Home: "/home/luna", Spaces: map[string]string{}, TmpRoot: "/tmp/claude-1000",
-			ClaudeConfigDir: "/home/luna/.claude", UID: 1000}
-		c.ConfigDir, c.Executable, c.DataDir = "/home/luna/.claude", "/usr/local/bin/claude", "/data"
+		c.Profile = contract.PathProfile{Home: here("/home/luna"), Spaces: map[string]string{}, TmpRoot: here("/tmp/claude-1000"),
+			ClaudeConfigDir: here("/home/luna/.claude"), UID: 1000}
+		c.ConfigDir, c.Executable, c.DataDir = here("/home/luna/.claude"), here("/usr/local/bin/claude"), here("/data")
 		c.Components.Adapter = nil
 		c.Components.AgentAdapter = func(o AdapterOptions) (contract.AgentAdapter, error) {
 			got = o
 			return fakes.NewAdapter(), nil
 		}
 	})
-	want := AdapterOptions{Role: contract.DeviceMachine, Executable: "/usr/local/bin/claude", ConfigDir: "/home/luna/.claude",
-		Home: "/home/luna", TmpRoot: "/tmp/claude-1000", DataDir: "/data"}
+	want := AdapterOptions{Role: contract.DeviceMachine, Executable: here("/usr/local/bin/claude"), ConfigDir: here("/home/luna/.claude"),
+		Home: here("/home/luna"), TmpRoot: here("/tmp/claude-1000"), DataDir: here("/data")}
 	if got != want {
 		t.Fatalf("adapter options %+v", got)
 	}

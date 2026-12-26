@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/power"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/secrets"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/winstart"
 )
 
 // Env is everything a command touches; main fills it from the process and tests from fakes.
@@ -64,6 +66,8 @@ type Env struct {
 	// and a command looked for it (back.go).
 	columns func() int
 	program string
+	// startTask, when set, starts the scheduled task that is the service manager of a Windows PC (D-427); Run sets it there.
+	startTask func(ctx context.Context) error
 	// machineRoot, when set, is the root of the file system that `agent login` looks at in a container (tests).
 	machineRoot string
 	// master, when set, is the socket through which the ssh runs of one command share a connection ("": each has its own).
@@ -116,6 +120,7 @@ func commands() map[string]command {
 		"devices":    {"devices [revoke <deviceId>]", runDevices},
 		"values":     {"values send [folder] | values trust --ssh [user@]host [--name <container>] | values forget [folder] | values make NAME... [--file <path>]", runValues},
 		"setup":      {"setup [setup options]", runSetup},
+		"startup":    {"startup add [--no-modify-path] | startup remove", runStartup},
 		"add":        {"add <[user@]host> [add options]", runAdd},
 		"version":    {"version [--json]", runVersion},
 	}
@@ -153,6 +158,9 @@ func (u usageError) Error() string { return u.msg }
 func Run(ctx context.Context, e Env) int {
 	if e.Now == nil {
 		e.Now = time.Now
+	}
+	if e.startTask == nil && runtime.GOOS == "windows" {
+		e.startTask = winstart.Start
 	}
 	cmds := commands()
 	if len(e.Args) == 0 || e.Args[0] == "help" || e.Args[0] == "--help" || e.Args[0] == "-h" {
@@ -231,7 +239,7 @@ func (e *Env) client() *control.Client { return control.NewClient(e.paths().Sock
 
 func (e *Env) getenv(key string) string {
 	for _, kv := range e.Environ {
-		if k, v, ok := strings.Cut(kv, "="); ok && k == key {
+		if k, v, ok := strings.Cut(kv, "="); ok && (k == key || runtime.GOOS == "windows" && strings.EqualFold(k, key)) {
 			return v
 		}
 	}
@@ -242,7 +250,7 @@ func (e *Env) getenv(key string) string {
 func (e *Env) loadConfig() (contract.LaptopConfig, error) {
 	p := e.paths().ConfigFile
 	if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
-		return contract.LaptopConfig{}, errors.New("lunafold is not set up on this laptop: run npx lunafold init")
+		return contract.LaptopConfig{}, errors.New("lunafold is not set up on this laptop: run " + contract.SetupCommand("init"))
 	}
 	cfg, _, err := config.Load(p)
 	return cfg, err
@@ -265,16 +273,6 @@ func (e *Env) api(ctx context.Context) (*routerapi.Client, contract.LaptopConfig
 	return &routerapi.Client{BaseURL: cfg.RouterURL, UserAgent: ua, HTTP: e.HTTPClient, Token: func(ctx context.Context) (string, error) {
 		return e.Secrets.Get(ctx, contract.KeychainDeviceToken)
 	}}, cfg, nil
-}
-
-// adapter builds the agent adapter from config.json (hooks, doctor without a daemon).
-func (e *Env) adapter(cfg contract.LaptopConfig) (contract.AgentAdapter, error) {
-	if e.Components.Adapter == nil {
-		return nil, errors.New("this build has no agent adapter")
-	}
-	exe, _ := cfg.Agents.Claude.Executable.Get()
-	dir, _ := cfg.Agents.Claude.ConfigDir.Get()
-	return e.Components.Adapter(contract.DeviceLaptop, exe, dir)
 }
 
 // flags splits --name and --name=value flags from positional arguments.

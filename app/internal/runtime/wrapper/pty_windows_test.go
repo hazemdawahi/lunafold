@@ -35,6 +35,7 @@ func TestMain(m *testing.M) {
 	case "stubborn":
 		stubbornClaude()
 	case "sleep":
+		fmt.Printf("PID:%d;\n", os.Getpid()) // on the console by now: one that is just coming to it may miss its end
 		time.Sleep(time.Hour)
 	case "wrapper":
 		consoleWrapper()
@@ -88,7 +89,6 @@ func stubbornClaude() {
 	if err := cmd.Start(); err != nil {
 		panic(err)
 	}
-	fmt.Printf("PID:%d;\n", cmd.Process.Pid)
 	time.Sleep(time.Hour)
 }
 
@@ -160,9 +160,30 @@ type window struct {
 	code   chan int
 }
 
+// folder is a folder of the test in which programs run. Windows removes it only once they are gone: those that a console
+// left get a moment, and one that stays fails the test.
+func folder(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "lunafold-console-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for end := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+			if err := os.RemoveAll(dir); err == nil {
+				return
+			} else if time.Now().After(end) {
+				t.Errorf("a program still runs in the test's folder: %v", err)
+				return
+			}
+		}
+	})
+	return dir
+}
+
 func openWindow(t *testing.T, env ...string) *window {
 	t.Helper()
-	w := &window{dir: t.TempDir(), out: &syncBuffer{}, code: make(chan int, 1)}
+	w := &window{dir: folder(t), out: &syncBuffer{}, code: make(chan int, 1)}
 	con, err := proc.StartConsole([]string{os.Args[0], "--model", "opus"}, w.dir,
 		append(append(asProgram("wrapper"), folderEnv+"="+w.dir), env...), 100, 30)
 	if err != nil {
@@ -319,7 +340,7 @@ func TestPanicPutsTheConsoleBack(t *testing.T) {
 func TestTerminateEndsAStubbornClaude(t *testing.T) {
 	out := &syncBuffer{}
 	exited := make(chan int, 1)
-	o := &Options{Claude: os.Args[0], Cwd: t.TempDir(), Env: asProgram("stubborn")}
+	o := &Options{Claude: os.Args[0], Cwd: folder(t), Env: asProgram("stubborn")}
 	c, err := startChild(o, nil, nil, func(p []byte) { _, _ = out.Write(p) }, func(c *child) { exited <- c.code })
 	if err != nil {
 		t.Fatal(err)

@@ -440,8 +440,8 @@ lists it, and the grant is not sent again.
   sleepReleaseGraceMs`, the laptop's sleep deadline. Until `presence.awake` or a `hello` from it, a renew is answered
   `ok` but sets `expiresAt` to no later than that deadline. A machine's `presence.sleeping` changes no lease. Expiry
   then follows the bullet above. The laptop sends no release while its agent runs, and under a sleep budget shorter
-  than the agent's stop it kills the agent at the flush deadline rather than let the sleep freeze it mid-stop
-  (handoff.md §2.1), so no agent the daemon runs is left to run on after the wake.
+  than the agent's stop it kills the agent at the flush deadline, on Windows sooner, rather than let the sleep freeze it
+  mid-stop (handoff.md §2.1), so no agent the daemon runs is left to run on after the wake.
 - **Self-fence** (device): `fenceAt = sentAt + leaseTtlMs − selfFenceMarginMs`, where `sentAt` is when the device sent the
   latest renew (or grant ack) that the router answered `ok`. Deadlines use a clock that keeps running during system sleep
   (wall clock, with the monotonic clock as a sanity check: fence if either says the deadline passed). At `fenceAt` the

@@ -13,7 +13,7 @@ import { writeStubs } from "../../src/stubs.ts";
 const run = newRunDir(harnessEnv().stateDir);
 afterAll(() => rmSync(run.dir, { recursive: true, force: true }));
 
-const binaries: Binaries = { lunafold: "/opt/e2e/lunafold", fakeAgent: "/opt/e2e/fake-acp-agent", version: "0.0.0", versionJson: true, testHooks: [] };
+const binaries: Binaries = { lunafold: "/opt/e2e/lunafold", fakeAgent: "/opt/e2e/fake-acp-agent", unixProxy: null, version: "0.0.0", versionJson: true, testHooks: [] };
 const stubs = writeStubs(join(run.dir, "stubs"));
 const routerUrl = "https://localhost:18900";
 const caFile = join(run.dir, "tls", "ca.pem");

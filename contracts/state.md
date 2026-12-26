@@ -900,7 +900,8 @@ On Windows, besides:
 - **The executable bit** is never read from the disk. An upload keeps the record's `exec`. A file in a git work tree
   that is new, or that this device changed or wrote last, also gets the bit and the type (file or symlink) that the
   repository's index lists, once the index lists it; any other new file has `exec: false` (D-425). While that index
-  cannot be read, a new or changed file of the work tree waits.
+  cannot be read, a new or changed file of the work tree waits. A file that was moved or renamed here, with the ID, size
+  and time that it had at its last place, keeps the bit and the type that the record of that place has (D-996).
 - **A symlink** where the user may not make one is written as git does it, a small file that holds the target, with rule
   `symlink_unsupported`. The record stays a symlink and the small file is never uploaded: with other content it becomes
   a conflict copy, unless the repository's index lists a file there now. A link's target is read with `/` for `\`; one
@@ -1422,7 +1423,10 @@ them.
    materializes a `.git` file only when its `gitdir:` resolves inside a synced space on that device; otherwise it skips
    it with warning `gitdir_outside_space {path}` (SEC-9). On a PC the values of `core.filemode`, `core.symlinks` and
    `core.ignorecase` in a git `config` are the PC's own and are not sent, and a `config` that sets neither
-   `core.autocrlf` nor a `core.eol` other than `lf` gets `core.autocrlf=input` there (D-859, not in use yet).
+   `core.autocrlf` nor a `core.eol` other than `lf` gets `core.autocrlf=input` there (D-859). The PC keeps the stored
+   file's three values in its record of that file and puts them back into what it sends; before its file takes the place
+   of a stored version that it has not seen, as at the first link of a folder that is in the hub already, it reads them
+   from that version (D-868). When the folder of the repository is moved, they go along (D-996).
 2. Remote `.git` changes are applied only while no `index.lock` exists in that `.git` (re-check every `gitLockRetryMs`,
    report `git_locked` after `gitLockMaxWaitMs`; during a handoff flush A2 waits at most `handoffSyncStallMs`, then
    releases without the git state and reports `git_locked`), in this order: `objects/**`, then `packed-refs`, `refs/**`,
@@ -1436,7 +1440,9 @@ them.
    moves past it: a git that was killed leaves its lock behind.
    Objects travel before the branch that names them, and git deletes an object that nothing names (`git gc
    --prune=now`, or an old one). So an object gets the time of its arrival on a device. A loose one that git deletes
-   there, while another device wrote it and no pack there has it, is no delete: the device fetches it again.
+   there, while another device wrote it and no pack there has it, is no delete: the device fetches it again. On a PC, git
+   does not know a branch or a tag whose name Windows refuses (§8.1). While the repository has one, the same holds there for
+   a loose object that the PC itself wrote and for a pack of another device (D-996).
 3. **Conflicts inside `.git` make no conflict copies: one side wins as a whole, and no branch is lost** (D-400). The
    router names one **git authority** per repository (CR-13, replacing IM-3's device-side rule): the device whose
    lease of a session with a cwd inside that worktree was granted last; with no such lease ever granted, the primary
@@ -1656,7 +1662,8 @@ without files beside its transcript:
   the time of the download every old session would come first on the page.
 - **Links.** On a laptop a link among the files of a session is made only when it leads to a place inside the same
   folder of that session. A machine can write a session, and through another link the agent here would write to any
-  file.
+  file. On a PC a link that its user may not make, or whose target names a drive (D-425), is left out, among the files
+  of a session and among those of the agent's setup: nothing waits for it, and that it is missing is no delete.
 - Materializing on a device: these sessions are materialized when no
   other device holds their lease and before this device takes a lease (up to `resumeFrom`). Files are written via a temp
   file + rename, mode 0600 (dirs 0700), only while no local Claude process has the session open (`<cfg>/sessions/*.json`
@@ -2051,7 +2058,7 @@ merged version leaves them in the file. What stays is a whole unit: a hook group
 | a key without a form of its own | what stands beside it says so: a name or an option that ends in a word such as token, secret, password or API key (after a looser one, such as `auth`, the value has to look like a key), an option of one program (`curl -u`), an address that is a key itself (a webhook). So does a word that nobody chose, in an address, an argument, or a value of `env` or `headers` |
 | a `false` where a person says yes | `hasTrustDialogAccepted` and the two `hasClaudeMdExternalIncludes` flags of a project. Claude writes a `false` there by itself, so only a `true` travels, and nobody hears of it |
 | a path of this laptop | after tokenizing, an absolute path outside `/bin`, `/sbin`, `/usr/bin`, `/usr/sbin`, `/etc`, `/tmp` and `/dev`; one in `~/Library/` or `~/Applications/`; `/mnt/<letter>/`; a path with a drive letter. In a permission rule of a file tool `Read(/src)` is a path in the project and travels, `Read(//opt/x)` is an absolute one |
-| a program of one system | in any command of a chain, by its base name. macOS: `osascript`, `afplay`, `say`, `pbcopy`, `pbpaste`, `open`, `terminal-notifier`, `launchctl`, `defaults`, `caffeinate`. Windows: `*.exe`, `wslview`. A Linux desktop: `notify-send`, `xdg-open`, `xclip`, `wl-copy`, `paplay` |
+| a program of one system | in any command of a chain, by its base name. macOS: `osascript`, `afplay`, `say`, `pbcopy`, `pbpaste`, `open`, `terminal-notifier`, `launchctl`, `defaults`, `caffeinate`. Windows: `*.exe`, `*.cmd`, `*.bat`, `*.ps1`, `cmd` and `powershell`, in any case, `wslview`, and a hook whose `shell` is `powershell`. A Linux desktop: `notify-send`, `xdg-open`, `xclip`, `wl-copy`, `paplay` |
 | a project outside this laptop's spaces | its key does not start with the token of one. The entry of a link's own path, which Claude does not read, is one too |
 | a linked file or folder | `settings.json`, `CLAUDE.md`, `~/.claude.json` or one of the trees is a symlink: never sent, never written over |
 
@@ -2135,7 +2142,8 @@ laptop's version, or where nothing is stored, it sends nothing: that copy is cle
    also drop `CLAUDE_CODE_TRANSCRIPT_LOCAL_GC` and `CLAUDE_CODE_SKIP_PROMPT_HISTORY` (they would trim or stop the
    transcripts Lunafold syncs, CR-32), and `ANTHROPIC_BASE_URL` and `ANTHROPIC_CUSTOM_HEADERS` (they belong to an LLM
    gateway, whose credential stays on the laptop: with the address alone a machine's Claude would send its own login
-   there, D-358). The machine's materializer sets `cleanupPeriodDays` to at least `historyRetentionDays`.
+   there, D-358). All these names are compared without case: Windows looks a variable up in any case, and a PC's settings
+   go to every device. The machine's materializer sets `cleanupPeriodDays` to at least `historyRetentionDays`.
 3. `hooks`: drop matcher groups whose handler command is the `lunafold` binary (Lunafold's own hooks never run on the
    machine); tokenize the rest.
 4. Tokenize every string (hook commands, `statusLine.command`, paths).
@@ -2237,7 +2245,7 @@ What a laptop's settings no longer allow, no machine allows. What was allowed on
 | `@@LF_CLAUDE_CONFIG@@` | the Claude config dir (`~/.claude` or `CLAUDE_CONFIG_DIR`) |
 | `@@LF_HOME@@` | the home directory |
 | `@@LF_AGENT_HOME:<kind>@@` | the own folder of another agent on this device (`codex`: `CODEX_HOME`, default `~/.codex`) |
-| `@@LF_TMP@@` | the Claude temp root `<tmp>/claude-<uid>` (`/private/tmp/claude-501` on the Mac; on the machine `/private/tmp/claude-1000` in mirror mode, `/tmp/claude-1000` in rewrite mode, machine.md §1.3) |
+| `@@LF_TMP@@` | the Claude temp root `<tmp>/claude-<uid>` (`/private/tmp/claude-501` on the Mac; on the machine `/private/tmp/claude-1000` in mirror mode, `/tmp/claude-1000` in rewrite mode, machine.md §1.3; on a PC `%TEMP%\claude`, without a user id, or `claude` in the folder that `CLAUDE_CODE_TMPDIR` names) |
 | `@@LF_ESC@@` | a literal `@@LF_` in the data |
 | `@@LF_SECRET:<8 hex>@@` | an exact occurrence of one of the uploading device's own secrets (its device token, the agent credential in its agent environment, values of the credential variables of §14.1 and of `signIn.secretEnv` of every agent's profile, the keys that the owner gave its added agents (agents.md §3.12), values of its environment files by values.md §6.7, the key and the tokens in Codex's `auth.json`, read again when that file changes), or text with the form of a token of Claude Code's own login, whose value no device knows: `sk-ant-oat` or `sk-ant-ort`, two digits, `-` and at least 40 of `[A-Za-z0-9_-]` (D-358). `<8 hex>` = the first 8 hex digits of `sha256(value)`; in the files of a session that are tokenized, in tool results (whatever bytes they have), and in the shared files `memory/**`, `agent-memory/**`, `plans/**` and `tasks/**`; restored on download only by a device holding a value with that digest, else left as is (SEC-2). In a session that a laptop sends as an older one (§13.3, D-878) also every other value with the form of a maker's key, or beside a secret name |
 
@@ -2260,7 +2268,7 @@ folder.
 - **After `file://`** (D-575) a path prefix is matched, and written back, as it stands in an address: each space, control
   byte, byte above 0x7E and each of ``"#%<>?\`{}`` as `%XX` in capitals. A path there that is written in another way is not
   replaced, so the guarantee below holds. Codex writes the folder of each command as such an address.
-- **On a PC** (D-858, not in use yet) the same steps hold, with these differences:
+- **On a PC** (D-858) the same steps hold, with these differences:
   - A prefix matches with `\` or `/`, letters A to Z in any case, also behind `\\?\`, as Git Bash writes it (`/c/…`),
     after `file://` (`/C:/…`, where any byte can be `%XX`), and by its short or real name. `C:` starts no path right
     behind a letter, a digit, `/` or `\`, and neither does `/c/` behind a PathChar or a drive (`D:/c/…`). A path with
@@ -2346,6 +2354,8 @@ macOS NFC-normalized). Computed per device; never synced.
 4. Linux only, when `len(result) > 143` and creating a 144-character name under `<cfg>/projects` fails with
    `ENAMETOOLONG`: `name[0:126] + "-" + sha256hex(input)[0:16]` (143 characters).
 5. `CLAUDE_CODE_PROJECT_DIR_NAME` (only with `CLAUDE_CONFIG_DIR`) overrides; Lunafold never sets it.
+6. Windows only: the input has the disk's own letters (§15.2). A folder under `<cfg>/projects` that differs from the
+   result in letter case alone is used as it is, since Claude Code keeps the letters that the folder was typed with.
 
 Lookup of an existing session never relies on `enc`: scan `<cfg>/projects/*/<sid>.jsonl`. For names longer than 200
 characters, the Claude CLI (Bun) and SDK (Node) hash differently, so an existing directory with the same first 200

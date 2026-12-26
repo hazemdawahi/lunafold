@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -226,7 +225,7 @@ func TestTheNextMachineStartsBeforeHalfACompaction(t *testing.T) {
 	if err := mac.s.PrepareSession(context.Background(), sid, 2, contract.ResumeFrom{}, false); err != nil {
 		t.Fatal(err)
 	}
-	if got := mac.readTranscript(t); got != strings.ReplaceAll(lap.before, lap.space, mac.space) {
+	if got := mac.readTranscript(t); got != onDevice(lap.before, lap.device, mac) {
 		t.Fatalf("the machine's agent starts from %q", got)
 	}
 }
@@ -247,7 +246,7 @@ func TestTheSameComputerGoesOnBeforeHalfACompaction(t *testing.T) {
 	from := contract.ResumeFrom{AgentSeq: res.AgentSeq, Transcript: res.Transcript}
 
 	live := filepath.Join(lap.cfg, "sessions", strconv.Itoa(os.Getpid())+".json")
-	writeFile(t, live, `{"pid":`+strconv.Itoa(os.Getpid())+`,"sessionId":"`+sid+`","cwd":"`+lap.space+`"}`)
+	writeFile(t, live, `{"pid":`+strconv.Itoa(os.Getpid())+`,"sessionId":"`+sid+`","cwd":"`+inJSON(lap.space)+`"}`)
 	if err := lap.s.PrepareSession(ctx, sid, 2, from, true); !contract.IsCode(err, contract.CodeOpenInTerminal) {
 		t.Fatalf("with a process that has the session open: %v", err)
 	}

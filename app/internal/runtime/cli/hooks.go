@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 )
 
 // maxHookInput bounds what `lunafold hook` reads from Claude Code (the control socket's limit).
@@ -100,6 +102,9 @@ func runHookCommand(ctx context.Context, e *Env, args []string) int {
 	hctx, cancel := context.WithTimeout(ctx, hookBudget(event))
 	defer cancel()
 	rep, err := e.client().Hook(hctx, event, input)
+	if errors.Is(err, control.ErrDaemonDown) && event == "SessionStart" && e.wakeDaemon(hctx) {
+		rep, err = e.client().Hook(hctx, event, input)
+	}
 	if err != nil || event == "SessionEnd" {
 		return exitOK
 	}
@@ -113,6 +118,19 @@ func runHookCommand(ctx context.Context, e *Env, args []string) int {
 		return 2
 	}
 	return exitOK
+}
+
+// wakeDaemon starts the daemon of a Windows PC when a Claude session begins and none runs (D-427): launchd and systemd
+// keep it elsewhere. It waits for its answer as long as ctx lets a hook wait; the daemon starts on without it.
+func (e *Env) wakeDaemon(ctx context.Context) bool {
+	if e.startTask == nil {
+		return false
+	}
+	if _, err := os.Stat(e.paths().ConfigFile); err != nil {
+		return false // not set up any more
+	}
+	_, err := e.starter().start(ctx)
+	return err == nil
 }
 
 func runHook(context.Context, *Env, []string) error { return nil } // dispatched by runHookCommand

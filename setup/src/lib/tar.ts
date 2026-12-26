@@ -1,5 +1,5 @@
-// Reads the one file out of a release archive (`.tar.gz` holding `lunafold`, architecture.md §4.2). Only what the
-// release job produces is accepted: ustar entries, one regular file, optional `./` directory entries.
+// Reads the programs out of a release archive (`.tar.gz` holding `lunafold`, or the two of Windows, architecture.md §4.2).
+// Only what the release job produces is accepted: ustar entries, these regular files, optional `./` directory entries.
 import { gunzipSync } from "node:zlib";
 import { SetupError } from "../errors.ts";
 
@@ -23,14 +23,15 @@ function checksumOk(h: Uint8Array): boolean {
   return sum === octal(h, 148, 8);
 }
 
-export function extractSingleFile(gz: Uint8Array, wanted: string, maxBytes: number): Uint8Array {
+/** Each of `wanted`, by its name. `maxBytes`: for all of them together. */
+export function extractFiles(gz: Uint8Array, wanted: readonly string[], maxBytes: number): Record<string, Uint8Array> {
   let tar: Uint8Array;
   try {
     tar = new Uint8Array(gunzipSync(gz, { maxOutputLength: maxBytes + 64 * BLOCK }));
   } catch {
     throw new SetupError("archive_invalid", "The release archive is not a valid gzip file.");
   }
-  let found: Uint8Array | null = null;
+  const found = new Map<string, Uint8Array>();
   for (let off = 0; off + BLOCK <= tar.length; ) {
     const h = tar.subarray(off, off + BLOCK);
     if (h.every((b) => b === 0)) break;
@@ -44,14 +45,15 @@ export function extractSingleFile(gz: Uint8Array, wanted: string, maxBytes: numb
     if (type === "5") {
       if (clean !== "" && clean !== ".") throw new SetupError("archive_invalid", `Unexpected directory ${name} in archive.`);
     } else if (type === "0" || type === "\0") {
-      if (clean !== wanted || found !== null) throw new SetupError("archive_invalid", `Unexpected file ${name} in archive.`);
+      if (!wanted.includes(clean) || found.has(clean)) throw new SetupError("archive_invalid", `Unexpected file ${name} in archive.`);
       if (size > maxBytes || dataStart + size > tar.length) throw new SetupError("archive_invalid", "Archive entry too large.");
-      found = tar.slice(dataStart, dataStart + size);
+      found.set(clean, tar.slice(dataStart, dataStart + size));
     } else {
       throw new SetupError("archive_invalid", `Unexpected entry type "${type}" in archive.`);
     }
     off = dataStart + Math.ceil(size / BLOCK) * BLOCK;
   }
-  if (found === null) throw new SetupError("archive_invalid", `The archive does not contain ${wanted}.`);
-  return found;
+  const missing = wanted.find((name) => !found.has(name));
+  if (missing !== undefined) throw new SetupError("archive_invalid", `The archive does not contain ${missing}.`);
+  return Object.fromEntries(wanted.map((name) => [name, found.get(name) as Uint8Array]));
 }

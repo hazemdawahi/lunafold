@@ -228,9 +228,13 @@ export const linux: Platform = {
   },
 
   // Its browser and its projects can lie on the Windows side, which nobody has tried.
-  setsUp: (sys) => (inWindows(sys) ? { what: "Lunafold does not set up Linux inside Windows. Use a Mac or a Linux computer." } : null),
+  setsUp: (sys) =>
+    inWindows(sys)
+      ? { what: "Lunafold does not set up Linux inside Windows.", fix: "run the same command in PowerShell on this PC, with `npx.cmd` in place of `npx`." }
+      : null,
 
   archive: (version, arch) => archiveName(version, "linux", arch),
+  programs: ["lunafold"],
 
   display: (env) => [env.DISPLAY, env.WAYLAND_DISPLAY].some((d) => (d ?? "") !== ""),
   open: async (exec, link) => (await exec.run("xdg-open", [link], { letGoAfterMs: DEFAULTS.setupLinkOpenerMs })).code === 0,

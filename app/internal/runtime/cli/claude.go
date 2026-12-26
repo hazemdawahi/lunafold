@@ -2,9 +2,11 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"sync"
 
+	"github.com/hazemdawahi/lunafold/app/internal/agents/claude"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/wrapper"
@@ -15,6 +17,16 @@ type exitStatus int
 
 func (s exitStatus) Error() string { return "exit status" }
 
+// adapter builds the agent adapter from config.json (hooks, doctor without a daemon).
+func (e *Env) adapter(cfg contract.LaptopConfig) (contract.AgentAdapter, error) {
+	if e.Components.Adapter == nil {
+		return nil, errors.New("this build has no agent adapter")
+	}
+	exe, _ := claude.Program(cfg, e.Environ) // the hooks go away without it too, and doctor says that it is missing
+	dir, _ := cfg.Agents.Claude.ConfigDir.Get()
+	return e.Components.Adapter(contract.DeviceLaptop, exe, dir)
+}
+
 // runClaude is `lunafold claude [args]` (agents.md §4.5): claude in a PTY attached to the daemon.
 // Without a config it still runs claude (the daemon is unreachable then anyway).
 func runClaude(ctx context.Context, e *Env, args []string) error {
@@ -23,11 +35,13 @@ func runClaude(ctx context.Context, e *Env, args []string) error {
 		return err
 	}
 	o := wrapper.Options{Args: args, Daemon: e.client(), In: e.Stdin, Out: e.Stdout, Err: e.Stderr, Cwd: cwd, PID: os.Getpid(), Env: e.Environ}
-	if cfg, err := e.loadConfig(); err == nil {
+	cfg, cfgErr := e.loadConfig()
+	if o.Claude, err = claude.Program(cfg, e.Environ); err != nil {
+		return err
+	}
+	if cfgErr == nil {
 		o.DeviceID, o.DeviceName = cfg.DeviceID, cfg.DeviceName
-		if v, ok := cfg.Agents.Claude.Executable.Get(); ok {
-			o.Claude = v
-		} else {
+		if o.Claude == "" {
 			o.Claude = e.program
 		}
 		router := e.terminalAPI()

@@ -612,6 +612,11 @@ func (e *engine) gitConflict(ctx context.Context, c change, ci conflictItem) ([]
 			ci.Authority = by
 		}
 	}
+	if c.op == contract.OpPut && e.ownGitConfig(c.path) && (own || ci.Authority == "" || ci.Authority == self) {
+		if news, err := e.learnGitOwn(ctx, c.path); news || err != nil {
+			return nil, err
+		}
+	}
 	switch {
 	case c.keeps != "":
 		_, orig, _ := gitDirOf(c.conflictOf.Path)

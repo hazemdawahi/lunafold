@@ -26,7 +26,7 @@ function ask(req: Req) {
   if ((door === undefined) === (accountProof === undefined)) throw invalid("door", "one_of_door_and_accountProof");
   const wanted: CreateJoinRequest = {
     name: str(b, "name", NAME),
-    os: str(b, "os", { pattern: /^(darwin|linux)$/ }) as CreateJoinRequest["os"],
+    os: str(b, "os", { pattern: /^(darwin|linux|windows)$/ }) as CreateJoinRequest["os"],
     arch: str(b, "arch", { pattern: /^(arm64|amd64)$/ }) as CreateJoinRequest["arch"],
     appVersion: str(b, "appVersion", SEMVER),
     ...hashes(b),

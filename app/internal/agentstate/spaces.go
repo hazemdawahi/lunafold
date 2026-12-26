@@ -2,6 +2,7 @@ package agentstate
 
 import (
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -12,6 +13,9 @@ import (
 // to the space root ("" for the root, slash-separated, NFC). Space roots are compared as configured
 // and as realpaths; the longest root wins.
 func SpaceOf(spaces map[string]string, cwdAbs string) (spaceID, rel string, ok bool) {
+	if runtime.GOOS == "windows" {
+		return windowsSpaceOf(spaces, cwdAbs, canonicalPath)
+	}
 	if !filepath.IsAbs(cwdAbs) {
 		return "", "", false
 	}

@@ -63,10 +63,14 @@ func EncLinuxFallback(input string) string {
 	return string(encName(utf16.Encode([]rune(input)))[:encLinuxPrefixBytes]) + "-" + hex.EncodeToString(sum[:])[:16]
 }
 
-// EncInput normalizes a realpath the way the agent sees it: NFC on macOS, unchanged elsewhere.
+// EncInput normalizes a realpath the way the agent sees it: NFC on macOS, the disk's own letters on Windows, unchanged
+// elsewhere.
 func EncInput(realPath string) string {
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		return norm.NFC.String(realPath)
+	case "windows":
+		return canonicalPath(realPath)
 	}
 	return realPath
 }

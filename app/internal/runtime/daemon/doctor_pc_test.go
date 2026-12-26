@@ -56,3 +56,28 @@ func TestDoctorOverSSH(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 }
+
+// One line and one fix for each thing that only a PC can have wrong, and nothing for what is right.
+func TestDoctorOnAPC(t *testing.T) {
+	unsafe := func(path, rule string) contract.Warning {
+		return contract.Warning{Code: contract.WarnUnsafePath, Details: map[string]any{"path": path, "rule": rule}}
+	}
+	names := refusedNames([]contract.Warning{unsafe("src/aux.c", "windows_reserved"), unsafe("a.txt", "disk_full"), unsafe("a:b.txt", "windows_char"),
+		{Code: contract.WarnGitLocked, Details: map[string]any{"path": "web/.git"}}})
+	in := DoctorInput{Secrets: fakes.NewSecrets(), PC: &PCFacts{NoGit: true, NoTask: true, Names: names, Scripts: []string{"web/run.sh"}}}
+	got := checksByID(Doctor(context.Background(), in))
+	for id, want := range map[string]string{"git": "Git for Windows", "startup": "scheduled task is missing", "names": "src/aux.c (and 1 more) cannot be on this PC", "line_ends": "web/run.sh has Windows line ends"} {
+		if c := got[id]; c.OK || c.Severity != "warn" || c.Fix == nil || *c.Fix == "" || !strings.Contains(c.Message, want) || strings.Contains(c.Message+*c.Fix, "\n") {
+			t.Errorf("%s: %+v", id, c)
+		}
+	}
+	for _, pc := range []*PCFacts{nil, {}} {
+		in.PC = pc
+		got := checksByID(Doctor(context.Background(), in))
+		for _, id := range []string{"git", "startup", "names", "line_ends"} {
+			if c, there := got[id]; there {
+				t.Errorf("%+v: %+v", pc, c)
+			}
+		}
+	}
+}

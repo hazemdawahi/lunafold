@@ -1,0 +1,3 @@
+# A clone has every file as it is here. Git for Windows writes CRLF into text files by default, and Lunafold sends some of
+# them, such as deploy/install.sh, to a Linux server.
+* -text

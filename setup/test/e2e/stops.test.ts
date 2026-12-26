@@ -101,9 +101,9 @@ describe("a stop", () => {
       toldAndTrue(t);
     }));
 
-  it("Windows, and root through sudo: before anything is made", async () => {
-    await saved("windows", async (t) => {
-      t.sys.platform = "win32";
+  it("a system that nobody tried: before anything is made", async () => {
+    await saved("another-system", async (t) => {
+      t.sys.platform = "freebsd";
       expect(await t.run()).toBe(1);
       expect([...t.fs.dirs.keys()]).not.toContain(`${HOME}/.lunafold`);
     });

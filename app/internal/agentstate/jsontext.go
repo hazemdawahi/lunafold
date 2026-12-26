@@ -346,9 +346,9 @@ func transformJSON(data []byte, fn func(string) string) ([]byte, bool) {
 	return append(out, data[last:]...), true
 }
 
-// transformJSONL applies transformJSON to every line (split on "\n"; the newlines are kept). Lines
-// that do not parse pass through byte for byte.
-func transformJSONL(data []byte, fn func(string) string) []byte {
+// eachLine is data with each line changed by fn (split on "\n"; the newlines are kept). fn returns the line itself where
+// nothing changes.
+func eachLine(data []byte, fn func(line []byte) []byte) []byte {
 	var out []byte
 	changed := false
 	for pos := 0; pos < len(data); {
@@ -357,7 +357,7 @@ func transformJSONL(data []byte, fn func(string) string) []byte {
 			end++
 		}
 		line := data[pos:end]
-		nl, _ := transformJSON(line, fn)
+		nl := fn(line)
 		if !changed && len(nl) == len(line) && (len(line) == 0 || &nl[0] == &line[0]) {
 			// unchanged so far: keep sharing data
 		} else {

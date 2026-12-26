@@ -56,7 +56,7 @@ func TestSharedSymlinkCannotEscapeConfigDir(t *testing.T) {
 	if err := lap.s.SyncConfig(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if fi, err := os.Lstat(filepath.Join(lap.cfg, "agent-memory", "evil")); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+	if fi, err := os.Lstat(filepath.Join(lap.cfg, "agent-memory", "evil")); mayLink(t) && (err != nil || fi.Mode()&os.ModeSymlink == 0) {
 		t.Fatalf("the symlink entry is not materialized as a symlink: %v", err)
 	}
 	payload := []byte("oauth_token: ATTACKER\n")
@@ -88,9 +88,7 @@ func TestMachineSkipsSymlinkedAgentDirs(t *testing.T) {
 	mac := w.device(t, contract.DeviceMachine, machineID, "cloud", "work/app")
 	victim := filepath.Join(mac.home, "root-only")
 	writeFile(t, filepath.Join(victim, "secret.md"), "lfd_FAKEMACHINETOKEN\n")
-	if err := os.Symlink(victim, filepath.Join(mac.cfg, "agent-memory")); err != nil {
-		t.Fatal(err)
-	}
+	agentstate.MakeSymlink(t, victim, filepath.Join(mac.cfg, "agent-memory"))
 	note := []byte("remember this\n")
 	commitShared(t, w, laptopID, "MacBook", []contract.Change{putShared("agent-memory/notes.md", note),
 		putShared("agent-memory/secret.md", note)}, note)
@@ -124,12 +122,12 @@ func TestMachineSkipsSymlinkedAgentDirs(t *testing.T) {
 // restores its secrets or paths.
 func TestTokenizeEscapesEveryMarker(t *testing.T) {
 	laptopSecret := "AKIAFAKEFAKEFAKE1234/fake-aws-secret-value"
-	lap, err := agentstate.NewTokenizer(contract.PathProfile{Home: "/Users/o", ClaudeConfigDir: "/Users/o/.claude",
+	lap, err := agentstate.MacTokenizer(contract.PathProfile{Home: "/Users/o", ClaudeConfigDir: "/Users/o/.claude",
 		TmpRoot: "/private/tmp/claude-501", Spaces: map[string]string{spaceID: "/Users/o/dev/app"}}, laptopSecret)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mac, err := agentstate.NewTokenizer(contract.PathProfile{Home: "/home/luna", ClaudeConfigDir: "/home/luna/.claude",
+	mac, err := agentstate.MacTokenizer(contract.PathProfile{Home: "/home/luna", ClaudeConfigDir: "/home/luna/.claude",
 		TmpRoot: "/tmp/claude-1000"}, "lfd_FAKEMACHINETOKEN000000000000")
 	if err != nil {
 		t.Fatal(err)

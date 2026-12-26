@@ -2,6 +2,7 @@
 import type { Ctx } from "../context.ts";
 import { report } from "../errors.ts";
 import { closeRun, type MainDeps, openRun, stopRun } from "../open-run.ts";
+import { forHere } from "../ui/look.ts";
 import { parseJoinArgs } from "./args.ts";
 import { joinRun, SAME_AGAIN } from "./run.ts";
 
@@ -9,8 +10,8 @@ import { joinRun, SAME_AGAIN } from "./run.ts";
 export async function runJoin(argv: readonly string[], deps: MainDeps): Promise<number> {
   const args = parseJoinArgs(argv);
   if ("text" in args) {
-    if (args.status === 0) process.stdout.write(args.text);
-    else deps.write(args.text);
+    if (args.status === 0) process.stdout.write(forHere(args.text));
+    else deps.write(forHere(args.text));
     return args.status;
   }
   let ctx: Ctx | null = null;

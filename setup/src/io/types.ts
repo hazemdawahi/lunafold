@@ -415,8 +415,8 @@ export interface Service {
   restart(): Promise<void>;
   /** No error when it does not run. */
   stop(): Promise<void>;
-  /** Stops it and takes away what `install` wrote, nothing else. */
-  remove(): Promise<void>;
+  /** Stops it and takes away what `install` wrote, nothing else. On Windows the commands for what stays, which can need an administrator. */
+  remove(): Promise<string[] | void>;
   running(): Promise<boolean>;
   /** false: it starts only when a terminal opens, and stops with the last session (Linux without a user manager). */
   startsAtLogin(): Promise<boolean>;

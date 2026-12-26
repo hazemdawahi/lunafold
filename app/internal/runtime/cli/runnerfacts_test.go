@@ -41,6 +41,7 @@ func fakeHome(t *testing.T) hostfacts.Options {
 // The two forms of `runner facts` (power.md §1) on a host that no provider's name is on, without a token or a
 // configuration.
 func TestRunnerFacts(t *testing.T) {
+	notOnAPC(t, runsOnAServer)
 	r := newRig(t, false)
 	empty := t.TempDir()
 	hostPlaces = hostfacts.Options{SysRoot: filepath.Join(empty, "sys"), ProcRoot: filepath.Join(empty, "proc"), MetadataURL: "http://127.0.0.1:1"}

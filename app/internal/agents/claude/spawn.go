@@ -34,6 +34,7 @@ var neverSet = map[string]bool{"CLAUDE_CODE_SKIP_PROMPT_HISTORY": true, "CLAUDE_
 
 // neverPassed are the machine's forbidden variables (also refused in ExtraEnv everywhere).
 func neverPassed(k string) bool {
+	k = varName(k)
 	switch k {
 	case "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
 		"CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID":
@@ -69,31 +70,33 @@ func (a *Adapter) AgentEnv(opts contract.SpawnOptions) ([]string, error) {
 		return nil, contract.Errorf(contract.CodeAgentStartFailed, "claude executable is not an absolute path: %q", exe)
 	}
 	base := a.opts.Environ()
-	vars := map[string]string{}
+	vars := map[string]string{} // by varName; each name as it was given, and its value
 	var order []string
 	set := func(k, v string) {
-		if _, ok := vars[k]; !ok {
-			order = append(order, k)
+		name := varName(k)
+		if _, ok := vars[name]; !ok {
+			order = append(order, name)
 		}
-		vars[k] = v
+		vars[name] = k + "=" + v
 	}
 	for _, kv := range base {
 		k, v, ok := strings.Cut(kv, "=")
-		if !ok || neverSet[k] {
+		name := varName(k)
+		if !ok || neverSet[name] {
 			continue
 		}
 		if a.opts.Role == contract.DeviceMachine {
-			if machineAllow[k] || strings.HasPrefix(k, "LC_") {
+			if machineAllow[name] || strings.HasPrefix(name, "LC_") {
 				set(k, v)
 			}
 			continue
 		}
-		if !strings.HasPrefix(k, "LUNAFOLD_") && k != "CLAUDE_CONFIG_DIR" {
+		if !strings.HasPrefix(name, "LUNAFOLD_") && name != "CLAUDE_CONFIG_DIR" {
 			set(k, v)
 		}
 	}
 	if a.opts.Role == contract.DeviceMachine {
-		set("PATH", a.npmPath(vars["PATH"])) // the tools of tool setup (agents.md §5)
+		set("PATH", a.npmPath(strings.TrimPrefix(vars["PATH"], "PATH="))) // the tools of tool setup (agents.md §5)
 	}
 	set("CLAUDE_AGENT_ACP_PROTOCOL", "v"+strconv.Itoa(contract.AcpProtocolVersion))
 	set("CLAUDE_CODE_EXECUTABLE", exe)
@@ -106,6 +109,9 @@ func (a *Adapter) AgentEnv(opts contract.SpawnOptions) ([]string, error) {
 	}
 	if opts.Home != "" {
 		set("HOME", opts.Home)
+		if foldsVars { // the home of Windows' own programs
+			set("USERPROFILE", opts.Home)
+		}
 	}
 	if opts.TmpDir != "" {
 		set("CLAUDE_CODE_TMPDIR", opts.TmpDir)
@@ -138,16 +144,18 @@ func (a *Adapter) AgentEnv(opts contract.SpawnOptions) ([]string, error) {
 	}
 	for _, kv := range opts.ExtraEnv {
 		k, v, ok := strings.Cut(kv, "=")
-		if !ok || k == "" || neverPassed(k) || neverSet[k] || k == envOAuthToken || k == envAPIKey ||
-			k == "CLAUDE_CONFIG_DIR" || agentstate.IsCredentialVar(k) {
+		name := varName(k)
+		if !ok || k == "" || neverPassed(k) || neverSet[name] || name == envOAuthToken || name == envAPIKey ||
+			name == "CLAUDE_CONFIG_DIR" || agentstate.IsCredentialVar(k) {
 			continue
 		}
 		set(k, v)
 	}
 	out := make([]string, 0, len(order))
-	for _, k := range order {
-		if v, ok := vars[k]; ok {
-			out = append(out, k+"="+v)
+	for _, name := range order {
+		if kv, ok := vars[name]; ok {
+			out = append(out, kv)
+			delete(vars, name) // a credential that was replaced is in order twice
 		}
 	}
 	return out, nil

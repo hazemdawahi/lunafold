@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join } from "node:path/posix";
 import { afterAll, expect, vi } from "vitest";
 import type { CreateJoinRequest, JoinDeviceRequest, JoinWaitResponse, JoinYes } from "../../../contracts/ts/src/index.ts";
 import { joinText } from "../../../contracts/ts/src/index.ts";

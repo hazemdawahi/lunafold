@@ -27,7 +27,7 @@ const Kind = "claude"
 // Options configure an Adapter beyond NewAdapter's arguments. Empty fields get defaults.
 type Options struct {
 	Role contract.DeviceKind
-	// Executable is the absolute path of `claude` (default: first `claude` on PATH, realpath'd).
+	// Executable is the absolute path of `claude` (default: first `claude` on PATH, realpath'd; none on Windows, D-866).
 	Executable string
 	// ConfigDir is the Claude config dir; set only when the user set CLAUDE_CONFIG_DIR (laptop) or
 	// for the agent user's dir (machine). Default: <Home>/.claude.
@@ -170,7 +170,7 @@ func New(opts Options) (*Adapter, error) {
 			opts.AdapterPrefix = filepath.Join(opts.LunafoldDir, "agents", "claude-agent-acp", contract.ClaudeAgentAcpVersion)
 		}
 	}
-	if opts.Executable == "" {
+	if opts.Executable == "" && runtime.GOOS != "windows" { // there it is the caller's (profiles.Program): npm's claude.cmd is no program
 		if p, err := exec.LookPath("claude"); err == nil {
 			if real, err := filepath.EvalSymlinks(p); err == nil {
 				p = real
@@ -188,13 +188,16 @@ func New(opts Options) (*Adapter, error) {
 	a := &Adapter{opts: opts, userSetCfg: userSet, globalConfig: global, built: time.Now(), meta: map[string]*transcriptMeta{},
 		attachments: map[string]attachment{}, versionMemo: map[string]string{},
 		cwdScan: map[string]cwdScan{}, repoScan: map[string]repoScan{}}
-	a.hooks = NewHookInstaller(filepath.Join(opts.ConfigDir, "settings.json"), managedSettingsPath(), opts.Clock, nil)
+	a.hooks = NewHookInstaller(filepath.Join(opts.ConfigDir, "settings.json"), managedSettingsPath(opts.Environ()), opts.Clock, nil)
 	return a, nil
 }
 
 // defaultTmpRoot is <tmp>/claude-<uid>: CLAUDE_CODE_TMPDIR, else /private/tmp on macOS, else $TMPDIR
-// or /tmp (claude-state.md §1).
+// or /tmp (claude-state.md §1). On Windows it is WindowsTmpRoot.
 func defaultTmpRoot(env []string, uid int) string {
+	if runtime.GOOS == "windows" {
+		return WindowsTmpRoot(env)
+	}
 	base := ""
 	if v := lookupEnv(env, "CLAUDE_CODE_TMPDIR"); v != "" {
 		base = v
@@ -209,6 +212,9 @@ func defaultTmpRoot(env []string, uid int) string {
 }
 
 func lookupEnv(env []string, key string) string {
+	if foldsVars {
+		return lookupEnvFold(env, key)
+	}
 	for i := len(env) - 1; i >= 0; i-- {
 		if k, v, ok := strings.Cut(env[i], "="); ok && k == key {
 			return v
@@ -217,9 +223,12 @@ func lookupEnv(env []string, key string) string {
 	return ""
 }
 
-func managedSettingsPath() string {
-	if runtime.GOOS == "darwin" {
+func managedSettingsPath(env []string) string {
+	switch runtime.GOOS {
+	case "darwin":
 		return "/Library/Application Support/ClaudeCode/managed-settings.json"
+	case "windows":
+		return windowsManagedSettings(env)
 	}
 	return "/etc/claude-code/managed-settings.json"
 }
@@ -261,9 +270,18 @@ func (a *Adapter) AgentHome() string { return a.opts.AgentHome }
 func (a *Adapter) Executable() string { return a.opts.Executable }
 
 // ProjectDirName is enc(realpath(cwd)) of state.md §16 for this device (the path as given when it
-// does not exist).
+// does not exist). On Windows a folder that Claude Code made already, for the same path in other letters, is the one.
 func (a *Adapter) ProjectDirName(cwdAbs string) string {
-	return agentstate.Enc(agentstate.EncInput(realpathOr(cwdAbs)))
+	name := agentstate.Enc(agentstate.EncInput(realpathOr(cwdAbs)))
+	if runtime.GOOS != "windows" {
+		return name
+	}
+	entries, _ := os.ReadDir(filepath.Join(a.opts.ConfigDir, "projects"))
+	names := make([]string, len(entries))
+	for i, e := range entries {
+		names[i] = e.Name()
+	}
+	return sameProjectDir(names, name)
 }
 
 // ContinuationEnv are the agents.md §3.7 variables.

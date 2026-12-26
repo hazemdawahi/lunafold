@@ -29,6 +29,7 @@
     "turnId": "trn_01m9zm4e40jfg3debmm1py2yrx",
     "cutAt": 1797431340000,
     "fromDeviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+    "fromOs": "darwin",
     "cutText": "The test in @@LF_SPACE:spc_01m4ct3ve8hmpcbsmmqz5y9jyz@@/lunafold fails because"
   },
   "session": {

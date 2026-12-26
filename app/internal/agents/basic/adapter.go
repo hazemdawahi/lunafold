@@ -260,7 +260,7 @@ func (a *Adapter) ContinuationPrompt(_ context.Context, sessionID string, c cont
 	if c.TurnState == contract.TurnAwaitingPermission {
 		text += " A permission request you made was cancelled; ask again if you still need it."
 	}
-	text += contract.OldFilesText(c.PendingPaths) + " Check the current state of the files, then continue the task from where you left off. If it was already finished, say so briefly."
+	text += contract.OtherSystemText(c.FromOS, contract.HostOS()) + contract.OldFilesText(c.PendingPaths) + " Check the current state of the files, then continue the task from where you left off. If it was already finished, say so briefly."
 	a.mu.Lock()
 	a.continued[sessionID] = text
 	a.mu.Unlock()

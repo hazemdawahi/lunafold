@@ -131,7 +131,7 @@ func pickServer(ctx context.Context, h powerHub, io powerIO, verb contract.Power
 		return none(exitError, "lunafold: %s", message(err))
 	}
 	if len(list) == 0 {
-		return none(exitError, "No server is connected yet. Connect one: npx lunafold add user@server")
+		return none(exitError, "No server is connected yet. Connect one: %s", contract.SetupCommand("add user@server"))
 	}
 	var names []string
 	for _, m := range list {
@@ -164,7 +164,7 @@ func pickServer(ctx context.Context, h powerHub, io powerIO, verb contract.Power
 	m := found[0]
 	name := shownText(m.Name)
 	if m.Power == nil {
-		return none(exitError, "Your hub or the Lunafold on %s is older than this command, so it cannot %s it. Update them: npx lunafold init", name, verb)
+		return none(exitError, "Your hub or the Lunafold on %s is older than this command, so it cannot %s it. Update them: %s", name, verb, contract.SetupCommand("init"))
 	}
 	return &powerRun{ctx: ctx, h: h, io: io, verb: verb, id: m.ID, name: name, arg: asArg(name), noRoom: m.NoRoom}, m, exitOK
 }
@@ -630,7 +630,7 @@ func (r *powerRun) why(p *contract.MachinePower, e *contract.PowerError) string 
 	case contract.PowerNotFound:
 		return fmt.Sprintf("There is no such server at %s any more. Remove it in the app.", at)
 	case contract.PowerNotTagged:
-		return "Its tag is gone. Remove this server in the app, then connect it again: npx lunafold add user@server"
+		return "Its tag is gone. Remove this server in the app, then connect it again: " + contract.SetupCommand("add user@server")
 	case contract.PowerNoCapacity:
 		return fmt.Sprintf("There is no room for it at %s now. Try again later.", at)
 	case contract.PowerProtected:

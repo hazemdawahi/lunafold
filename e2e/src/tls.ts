@@ -2,9 +2,10 @@
 // `localhost` server certificate with `openssl`. Node clients trust the CA per thread (tls.setDefaultCACertificates);
 // the Go binaries trust it through LUNAFOLD_TEST_CA_FILE (needs app-runtime, see docs/integration/harness.md).
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
+import { WINDOWS } from "./paths.ts";
 
 export interface Certificates {
   dir: string;
@@ -16,6 +17,10 @@ export interface Certificates {
 
 /** npm's public registry, whose stand-in on this machine shows this name (npm-stand-in.ts). */
 export const NPM_REGISTRY = "registry.npmjs.org";
+
+/** Git for Windows brings one, which stands on no PATH. */
+const GITS_OPENSSL = "C:\\Program Files\\Git\\usr\\bin\\openssl.exe";
+const OPENSSL = WINDOWS && existsSync(GITS_OPENSSL) ? GITS_OPENSSL : "openssl";
 
 /** Creates `dir` with a CA (valid 2 days) and a server certificate for localhost, 127.0.0.1, ::1 and that stand-in. */
 export function makeCertificates(dir: string): Certificates {
@@ -56,7 +61,7 @@ export function makeCertificates(dir: string): Certificates {
     ].join("\n"),
   );
   const openssl = (args: string[]): void => {
-    execFileSync("openssl", args, { cwd: dir, stdio: ["ignore", "ignore", "pipe"] });
+    execFileSync(OPENSSL, args, { cwd: dir, stdio: ["ignore", "ignore", "pipe"] });
   };
   openssl(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", caKey, "-out", caCertPath, "-days", "2", "-config", caExt]);
   openssl(["req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", keyPath, "-out", csr, "-subj", "/CN=localhost"]);

@@ -72,15 +72,9 @@ func (e *engine) ensureRoot() error {
 		if e.rootIssue == "missing" {
 			e.rootIssue = ""
 		}
-		if !e.s.opts.NoWatcher {
-			w, err := startWatcher(fs.root, skipWatch, e.notify)
-			if err != nil {
-				e.log.Warn("file watcher unavailable; relying on rescans", "err", err)
-			} else {
-				e.watch = w
-			}
-		}
+		e.startWatch()
 	}
+	e.watchAgain()
 	e.newDevice()
 	if e.rootIssue == "empty" {
 		names, err := readDirNames(e.fs.fd)
@@ -182,7 +176,7 @@ func (e *engine) closeRoot() {
 	}
 	if e.fs != nil {
 		e.fs.Close()
-		e.fs = nil
+		e.fs, e.links = nil, nil
 	}
 }
 
@@ -207,6 +201,33 @@ func (e *engine) resetTree() {
 	if err := e.s.store.resetRecords(e.ns); err != nil {
 		e.log.Error("resetting records", "err", err)
 	}
+}
+
+func (e *engine) startWatch() {
+	if e.s.opts.NoWatcher {
+		return
+	}
+	w, err := startWatcher(e.fs.root, func(rel string) bool { return !e.takesIn.Load() && skipWatch(rel) }, e.notify)
+	if err != nil {
+		e.log.Warn("file watcher unavailable; relying on rescans", "err", err)
+		return
+	}
+	e.watch = w
+}
+
+// watchAgain starts the watch anew when it ended by itself while the folder is still there (D-868), at once and then after
+// longer and longer pauses. What changed in between is found by the full scan.
+func (e *engine) watchAgain() {
+	w, ok := e.watch.(interface{ ended() bool })
+	if !ok || !w.ended() || e.clock().Now().Before(e.watchAt) {
+		return
+	}
+	e.watch.Close() // it stays here, ended, when no new one starts
+	e.watchTries++
+	e.watchAt = e.clock().Now().Add(e.retryWait(e.watchTries))
+	e.log.Warn("the file watcher ended; it starts again", "root", e.root)
+	e.startWatch()
+	e.fullDue = true
 }
 
 // skipWatch leaves built-in excluded directories (node_modules, …) out of inotify watches.
@@ -391,6 +412,9 @@ func (v *ruleView) childFrame(parent *frame, dir string, names map[string]bool) 
 			return nil
 		}
 		changing = changing || !bytes.Equal(now[i], was[i])
+		if name == lunafoldignoreName && v.e.fs != nil && v.e.fs.windows && (bytes.HasPrefix(now[i], []byte("!")) || bytes.Contains(now[i], []byte("\n!"))) {
+			v.e.takesIn.Store(true)
+		}
 	}
 	if v.own && v.e.unreadRules[dir] != "" {
 		delete(v.e.unreadRules, dir)

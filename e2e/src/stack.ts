@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { Binaries } from "./binaries.ts";
 import { Laptop, Runner, type LaptopOptions } from "./instances.ts";
 import { roomFor } from "./disk-image.ts";
-import { harnessEnv, newRunDir, port, type HarnessEnv } from "./paths.ts";
+import { harnessEnv, newRunDir, port, WINDOWS, type HarnessEnv } from "./paths.ts";
 import { newBootstrapToken, Phone, type BootstrapResult, type Device, type Space } from "./phone.ts";
 import { liveProcesses, type SpawnSpec } from "./proc.ts";
 import { NewComputer } from "./new-computer.ts";
@@ -244,8 +244,8 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
     // Owner setup through the real flows (auth.md §6, §3, §2, §4.4, §7).
     s.phone = new Phone(s.router.url, s.router.origin);
     s.boot = await s.phone.bootstrap(bootstrap.token, {
-      laptop: { name: LAPTOP_NAME, appVersion: b?.version.match(/^\d+\.\d+\.\d+/) ? b.version : "0.0.0", os: process.platform === "darwin" ? "darwin" : "linux", arch: process.arch === "arm64" ? "arm64" : "amd64" },
-      space: { name: SPACE_NAME, caseInsensitive: process.platform === "darwin" },
+      laptop: { name: LAPTOP_NAME, appVersion: b?.version.match(/^\d+\.\d+\.\d+/) ? b.version : "0.0.0", os: process.platform === "darwin" ? "darwin" : WINDOWS ? "windows" : "linux", arch: process.arch === "arm64" ? "arm64" : "amd64" },
+      space: { name: SPACE_NAME, caseInsensitive: process.platform === "darwin" || WINDOWS },
       // machine.md §5: "fly" returns a machine device token; LUNAFOLD_MACHINE_PROVIDER=local decides the lifecycle.
       machine: { provider: "fly", name: MACHINE_NAME },
     });

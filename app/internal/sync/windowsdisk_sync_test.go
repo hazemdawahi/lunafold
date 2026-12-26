@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -567,6 +568,107 @@ func TestWindowsDiskKeepsTheBitOfAFileThatIsReadAgain(t *testing.T) {
 	}
 	if got := d.unsentNames(); len(got) != 0 {
 		t.Fatalf("unsent %q", got)
+	}
+}
+
+// Somebody gives a script, a link and a folder with both another name on the PC, and does not tell git. What its disk
+// cannot say of them comes along, also when Lunafold did not run then (D-996).
+func TestWindowsDiskKeepsTheBitOfAFileThatMoved(t *testing.T) {
+	noLinks(t)
+	for _, off := range []bool{false, true} {
+		t.Run(fmt.Sprintf("off: %v", off), func(t *testing.T) {
+			c := newCluster(t)
+			c.commitAs("dev_mac", "Mac", execChange(c, "tools/run.sh", "#!/bin/sh\necho hi\n", contract.BaseAbsent()), c.fileChange("tools/a.txt", "a", contract.BaseAbsent()),
+				contract.PutSymlink("tools/CLAUDE.md", contract.BaseAbsent(), "AGENTS.md", 1000), execChange(c, "one.sh", "#!/bin/sh\necho one\n", contract.BaseAbsent()))
+			d := c.device("PC", contract.DeviceLaptop, onWindowsDisk())
+			move := func(from, to string) {
+				if off {
+					d.stop()
+					defer d.start()
+				}
+				if err := renameDir(d.abs(from), d.abs(to)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			move("tools", "scripts")
+			move("one.sh", "two.sh")
+			d.write("new.sh", "#!/bin/sh\necho new\n")
+			d.rescan()
+			d.flush()
+			for p, want := range map[string]bool{"scripts/run.sh": true, "two.sh": true, "scripts/a.txt": false, "new.sh": false} {
+				if got := c.mustEntry(p).Exec; got != want {
+					t.Errorf("%s is executable: %v", p, got)
+				}
+			}
+			if got := c.remoteLink("scripts/CLAUDE.md"); got != "AGENTS.md" {
+				t.Errorf("the link goes to %q", got)
+			}
+
+			// The Mac takes the bit away. The file's last place says so, and not the one before.
+			c.commitAs("dev_mac", "Mac", c.fileChange("two.sh", "#!/bin/sh\necho one\n", contract.BaseVersion(c.mustEntry("two.sh").Version)))
+			d.apply()
+			move("two.sh", "three.sh")
+			d.rescan()
+			d.flush()
+			if c.mustEntry("three.sh").Exec {
+				t.Error("three.sh got a bit that was taken away")
+			}
+		})
+	}
+}
+
+// A branch or a tag of the Mac has a name that this disk cannot hold, so git here does not know that something names its
+// commits. What git cleans up here stays for the others, in a pack or not, also when the commit was made here (D-996).
+func TestWindowsDiskKeepsTheCommitsOfABranchItCannotHold(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil || runtime.GOOS == "windows" {
+		t.Skip("no git, or no disk for the Mac's branch")
+	}
+	t.Setenv("GIT_OPTIONAL_LOCKS", "0")
+	for _, how := range []string{"loose", "packed", "made on the PC"} {
+		t.Run(how, func(t *testing.T) {
+			c := newCluster(t)
+			c.gitAuth = "dev_mac"
+			mac := c.device("Mac", contract.DeviceLaptop, withBefore(func(d *device) {
+				d.mkdir("web")
+				d.gitIn("web", "init", "-q", "-b", "main", "--template=")
+				d.write("web/a.txt", "a\n")
+				d.gitIn("web", "add", "-A")
+				d.gitIn("web", "commit", "-q", "-m", "first")
+			}))
+			mac.flush()
+			pc := c.device("PC", contract.DeviceLaptop, onWindowsDisk())
+			from := mac
+			if how == "made on the PC" {
+				from = pc
+			}
+			from.write("web/b.txt", "only on this branch\n")
+			from.gitIn("web", "add", "-A")
+			from.gitIn("web", "commit", "-q", "-m", "work")
+			from.flush()
+			mac.apply()
+			mac.gitIn("web", "branch", "aux")
+			mac.gitIn("web", "reset", "-q", "--hard", "HEAD~1")
+			mac.gitIn("web", "reflog", "expire", "--expire=now", "--all")
+			if how == "packed" {
+				mac.gitIn("web", "repack", "-a", "-d", "-q")
+			}
+			mac.rescan()
+			mac.flush()
+			pc.apply()
+			if got := pc.gitIn("web", "branch", "--format=%(refname:short)"); got != "main" {
+				t.Fatalf("git on the PC has the branches %q", got)
+			}
+			pc.gitIn("web", "reflog", "expire", "--expire=now", "--all")
+			pc.gitIn("web", "gc", "-q", "--prune=now")
+			pc.rescan()
+			pc.flush()
+			pc.flush()
+			mac.apply()
+			if out := mac.gitIn("web", "log", "--format=%s", "aux"); out != "work\nfirst" {
+				t.Errorf("the branch on the Mac: %q", out)
+			}
+			mac.gitIn("web", "fsck", "--full")
+		})
 	}
 }
 

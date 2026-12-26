@@ -2,6 +2,7 @@ package profiles
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -115,6 +116,56 @@ func TestWhere(t *testing.T) {
 				t.Errorf("%q, want %q", got, want)
 			}
 		})
+	}
+}
+
+// What Lunafold starts by itself on a PC (D-866). TestWhere has the rules that hold for the first look too.
+func TestProgram(t *testing.T) {
+	const program, text = "MZ\x90\x00", "echo Error: the program is not installed"
+	const behind = "node_modules/@anthropic-ai/claude-code/bin/claude.exe"
+	for _, c := range []struct {
+		name, path string
+		files      map[string]string
+		want, says string
+	}{
+		{"the first folder's, its own", "home/.local/bin;npm", map[string]string{"home/.local/bin/claude.exe": program, "npm/" + behind: program}, "home/.local/bin/claude.exe", ""},
+		{"the first folder's, npm's", "npm;home/.local/bin", map[string]string{"npm/claude.cmd": text, "npm/" + behind: program, "home/.local/bin/claude.exe": program}, "npm/" + behind, ""},
+		{"behind a .cmd that has no program", "npm;b", map[string]string{"npm/claude.cmd": text, "npm/" + behind: text, "b/claude.exe": program}, "b/claude.exe", ""},
+		{"the installer's, with its folder not on PATH", "windows", map[string]string{"windows/x": "", "home/.local/bin/claude.exe": program}, "home/.local/bin/claude.exe", ""},
+		{"a .cmd alone", "npm", map[string]string{"npm/claude.cmd": text}, "", "npm/claude.cmd"},
+		{"a text file with the program's name", "a", map[string]string{"a/claude.exe": text}, "", "claude.exe not found on PATH"},
+		{"a folder with the program's name", "a", map[string]string{"a/claude.exe/x": program}, "", "claude.exe not found on PATH"},
+		{"a synced folder", "space/bin", map[string]string{"space/bin/claude.exe": program}, "", "claude.exe not found on PATH"},
+		{"a project's dependency", "p/node_modules/.bin", map[string]string{"p/node_modules/.bin/claude.exe": program}, "", "claude.exe not found on PATH"},
+		{"a relative folder", "./bin;.;", map[string]string{"bin/claude.exe": program, "claude.exe": program}, "", "claude.exe not found on PATH"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			t.Chdir(root)
+			for file, content := range c.files {
+				write(t, filepath.Join(root, file), content)
+			}
+			folders := strings.Split(c.path, ";")
+			for i, dir := range folders {
+				if dir != "" && dir[0] != '.' {
+					folders[i] = filepath.Join(root, dir)
+				}
+			}
+			s := &Scanner{goos: "windows", path: strings.Join(folders, ";"), home: filepath.Join(root, "home"), spaces: func() []string { return []string{filepath.Join(root, "space")} }}
+			got, err := s.program("claude")
+			if c.want != "" {
+				if got != filepath.Join(root, c.want) || err != nil {
+					t.Errorf("%q, %v, want %q", got, err, c.want)
+				}
+				return
+			}
+			if e, ok := errors.AsType[*contract.Error](err); got != "" || !ok || e.Code != contract.CodeAgentStartFailed || !strings.Contains(e.Message, filepath.FromSlash(c.says)) {
+				t.Errorf("%q, %v, want an error with %q", got, err, c.says)
+			}
+		})
+	}
+	if got, err := Program("nobody", "", nil); got != "" || err == nil {
+		t.Errorf("an agent that is not in the list: %q, %v", got, err)
 	}
 }
 

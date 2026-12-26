@@ -3,6 +3,7 @@ package node
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,10 +16,42 @@ func realTokenizer(p contract.PathProfile, secrets ...string) (contract.Tokenize
 	return agentstate.NewTokenizer(p, secrets...)
 }
 
+// folderTokenizer is a PC's tokenizer: it knows the folders of the sessions.
+type folderTokenizer struct {
+	contract.Tokenizer
+	folders []string
+}
+
+func (t *folderTokenizer) AddFolder(cwd string) { t.folders = append(t.folders, cwd) }
+
+// A session's folder is given on once, and a new table has every folder before the first text meets it.
+func TestTheFoldersOfSessionsStayKnown(t *testing.T) {
+	var built []*folderTokenizer
+	tok, err := newTokenizer(func(p contract.PathProfile, secrets ...string) (contract.Tokenizer, error) {
+		real, err := realTokenizer(p, secrets...)
+		built = append(built, &folderTokenizer{Tokenizer: real})
+		return built[len(built)-1], err
+	}, contract.PathProfile{Home: here("/home/luna")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"/a", "/b", "/a"} {
+		tok.AddFolder(f)
+	}
+	if err := tok.SetSecrets([]string{"s3cret-value-1"}); err != nil {
+		t.Fatal(err)
+	}
+	tok.AddFolder("/b")
+	tok.AddFolder("/c")
+	if len(built) != 2 || !slices.Equal(built[0].folders, []string{"/a", "/b"}) || !slices.Equal(built[1].folders, []string{"/a", "/b", "/c"}) {
+		t.Errorf("%d tables, with %+v", len(built), built)
+	}
+}
+
 // values.md §6.7: the list grows while transcripts go up. Each upload has one list from its first line to its last, no line
 // is torn, and a value that was in the list once stays there, also with another path profile.
 func TestTheSecretsChangeDuringAnUpload(t *testing.T) {
-	tok, err := newTokenizer(realTokenizer, contract.PathProfile{Home: "/home/luna"}, []string{"device-token-1"})
+	tok, err := newTokenizer(realTokenizer, contract.PathProfile{Home: here("/home/luna")}, []string{"device-token-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +81,7 @@ func TestTheSecretsChangeDuringAnUpload(t *testing.T) {
 		if err := tok.SetSecrets([]string{value, fmt.Sprintf("another-value-%d", i)}); err != nil {
 			t.Fatal(err)
 		}
-		if err := tok.SetProfile(contract.PathProfile{Home: "/home/luna", TmpRoot: "/tmp/luna"}); err != nil {
+		if err := tok.SetProfile(contract.PathProfile{Home: here("/home/luna"), TmpRoot: here("/tmp/luna")}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -27,7 +27,7 @@ func (e *Engine) AttachPower(p contract.PowerEvents) (cancel func()) {
 				ev.Allow()
 			}
 		case contract.PowerWillShutdown:
-			e.Sleep(contract.ContinuationShutdown, "shutdown", e.d.Timing.SleepBudget)
+			e.Sleep(contract.ContinuationShutdown, "shutdown", e.d.Timing.ShutdownBudget)
 			if ev.Allow != nil {
 				ev.Allow()
 			}
@@ -40,8 +40,53 @@ func (e *Engine) AttachPower(p contract.PowerEvents) (cancel func()) {
 			e.Wake(true)
 		case contract.PowerDarkWake:
 			e.Wake(false)
+		case contract.PowerDisplayOff:
+			e.uploadNow()
 		}
 	})
+}
+
+// uploadNow starts to send what waits to go up: the changes of the folders and the conversations whose lease this device
+// holds. It gives nothing back, and it does not wait: the notice of a sleep comes only once this one is handled (D-867).
+// The next call and a sleep end what still runs, since a release sends the same in its own order.
+func (e *Engine) uploadNow() {
+	ctx, cancel := context.WithCancel(e.runCtx())
+	e.endUploads(cancel)
+	up := func(what, id string, send func() error) {
+		go func() {
+			if err := send(); err != nil && ctx.Err() == nil {
+				e.log.Info("an upload before a possible sleep failed", what, id, "code", string(contract.CodeOf(err)))
+			}
+		}()
+	}
+	if e.d.Syncer != nil {
+		for _, sp := range e.spaces() {
+			up("spaceId", sp.SpaceID, func() error {
+				_, err := e.d.Syncer.Flush(contract.WithFlushChanges(ctx), sp.SpaceID)
+				return err
+			})
+		}
+	}
+	for _, l := range e.d.Leases.Status() {
+		up("sessionId", l.SessionID, func() error {
+			ag := e.agentOf(l.SessionID)
+			if ag.State == nil {
+				return nil
+			}
+			return ag.State.Upload(ctx, l.SessionID, contract.UploadResume)
+		})
+	}
+}
+
+// endUploads ends what uploadNow started; next ends what starts now.
+func (e *Engine) endUploads(next context.CancelFunc) {
+	e.mu.Lock()
+	last := e.stopUploads
+	e.stopUploads = next
+	e.mu.Unlock()
+	if last != nil {
+		last()
+	}
 }
 
 func (e *Engine) setOnline(on bool) {
@@ -56,6 +101,7 @@ func (e *Engine) Sleep(cont contract.ContinuationReason, reason string, budget t
 	e.mu.Lock()
 	e.awake, e.ownerHere = false, false // the router forgets the owner with presence.sleeping (owner.go)
 	e.mu.Unlock()
+	e.endUploads(nil)
 	// presence.sleeping is written before any frame of the releases and takes no in-flight slot: the
 	// network can be gone a moment after the signal, and the router's sleep deadline needs only this
 	// frame (D-185). Both must finish before the caller allows the sleep or closes the socket.

@@ -28,7 +28,7 @@ limit used anywhere in Lunafold is defined in **§9 Defaults** and nowhere else;
 | `spaces[].neverSyncOverrides` | array of string | no | ≤ 100 gitignore patterns | Paths on the never-synced list (state.md §10.3) this laptop uploads anyway, as puts with `neverSyncOverride: true`. Changed only by `lunafold spaces allow-secret <space> <pattern>`, which lists the matching files and asks to confirm (SEC-7). Never a router setting. |
 | `agents` | object | yes | keys: agent kinds (`claude`) | |
 | `agents.claude.enabled` | boolean | yes | | |
-| `agents.claude.executable` | string \| null | no | absolute path | Override for the `claude` CLI; default: first `claude` on `PATH`. Exported to the ACP adapter as `CLAUDE_CODE_EXECUTABLE`. |
+| `agents.claude.executable` | string \| null | no | absolute path | Override for the `claude` CLI; default: first `claude` on `PATH`; on Windows the program that agent-profiles.md §2.2 finds, never a `.cmd` (D-866). Exported to the ACP adapter as `CLAUDE_CODE_EXECUTABLE`. |
 | `agents.claude.configDir` | string \| null | no | absolute path | Mirrors `CLAUDE_CONFIG_DIR` if the user sets it; default `~/.claude`. |
 | `agents.claude.acpAdapter` | string | yes | `@agentclientprotocol/claude-agent-acp@0.118.1` | Exact pinned npm spec (see agents.md §2). |
 | `plan` | string | yes | `free` \| `paid` | Cloudflare Workers plan; selects plan caps (§9). |
@@ -45,6 +45,7 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `run/daemon.sock` (dir `run/` 0700) | A3 | Control socket (§3). |
 | `run/daemon.lock` | A3 | Empty. `lunafold daemon` holds an exclusive `flock` on it for its whole life, taken before it touches the socket or the state; a second daemon that finds it taken exits with status 3 (§7, D-187). On Windows the lock is `LockFileEx`, waited for at most `daemonLockRetryMs` (D-427). |
 | `run/supervisor.lock` | A3 | Windows: the same lock, held by the one supervisor that runs (`lunafold daemon --supervise`, D-427); a second one exits with status 3. |
+| `run/supervisor.stop` | A3, C2 | Windows: empty, and there only while the supervisor is told to end: by `lunafold daemon stop`, or by an uninstall whose program is gone. A supervisor that waits to start its daemon again looks for it every `supervisorRestartMinMs` and ends. The next one deletes a mark that was left (D-869). |
 | `secrets/device-token` (dir `secrets/` 0700) | A3 | Linux: the device token (§2, D-189). |
 | `secrets/data/<machine's deviceId>/` (0700) | A3 | The data pipe to that machine: its key, host key and ssh config (data.md §6.2). Not switched on: nothing makes it yet. |
 | `data/` (0700) | A1 | Big files that are not in place: kept copies, versions on their way, the trash (data.md §5.1). Not switched on. |
@@ -423,7 +424,7 @@ until the owner has seen what goes:
 | Shell line (Linux without a systemd user manager) | `~/.bashrc` for bash, `${ZDOTDIR:-~}/.zshrc` for zsh; printed for other shells and under `--no-modify-path` | D-187: `case $- in *i*) [ -x "$HOME/.lunafold/bin/lunafold" ] && "$HOME/.lunafold/bin/lunafold" daemon start --quiet >/dev/null 2>&1;; esac # lunafold daemon start (added by lunafold setup)`. Only an interactive shell runs it (bash reads `~/.bashrc` for `ssh host command`, scp and rsync too), both outputs go to `/dev/null`, and its marker is its own, not D-126's PATH marker; uninstall removes it by that marker. Nothing restarts a daemon that crashed until the next terminal opens. D-126's PATH line goes into the same file on every Linux computer: a terminal there opens no login shell. |
 | `Run` value `Lunafold` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` | Windows PC | D-427: `"<absolute path>\.lunafold\bin\lunafoldw.exe" daemon --supervise`, at most 260 characters (Windows' limit). It starts the supervisor when the user signs in. |
 | Scheduled task `Lunafold-<the user's SID>` | Windows PC | D-427: the same command with no trigger, run as the user while signed in, on battery too and with no time limit. Setup runs it once for the first start. When Windows refuses it, there is none and the daemon starts directly (D-860). |
-| `Path` in `HKCU\Environment` | Windows PC | D-861: `<absolute path>\.lunafold\bin` first, unless an entry names it already or `--no-modify-path` is given; everything else in it stays. `lunafold startup add` writes this row and the two above, `lunafold startup remove` takes them away. |
+| `Path` in `HKCU\Environment` | Windows PC | D-861: `<absolute path>\.lunafold\bin` first, unless an entry names it already or `--no-modify-path` is given; everything else in it stays. `lunafold startup add` writes this row and the two above, `lunafold startup remove` takes them away, and with the `Run` value what Windows noted when the user switched it off or on (the value `Lunafold` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`). |
 | Claude Code hooks | `~/.claude/settings.json` | agents.md §4.2. |
 | Passkey registration link + QR | terminal | `https://<host>/setup#code=<setupCode>` (auth.md §3). |
 
@@ -454,7 +455,8 @@ WantedBy=default.target
 `lunafold daemon` exits with status 3 when another daemon holds `run/daemon.lock`: the unit does not restart it then.
 `lunafold daemon start [--quiet]` returns at once when the control socket answers; else it asks the service manager
 (macOS: `launchctl kickstart gui/<uid>/com.github.hazemdawahi.lunafold` when the agent's plist is installed; Linux:
-`systemctl --user start lunafold.service` when the unit is; Windows: the scheduled task when it is registered, D-427),
+`systemctl --user start lunafold.service` when the unit is; Windows: the scheduled task when it is registered, D-427;
+when no daemon answers `windowsTaskWaitMs` after that, as if there were no task, D-869),
 else it starts `lunafold daemon` itself, in a session of its own, input from `/dev/null`, output appended to
 `logs/daemon.out.log`. It waits up to 10 s for the socket; a daemon
 that exits with status 3 means one already runs. `--quiet` prints nothing unless the start fails. The user manager
@@ -466,6 +468,16 @@ without one. Setup prints that line once, when it writes the unit in a session o
 **Linux watches only so many folders.** When the linked folder holds more than `fs.inotify.max_user_watches`, setup
 prints the one line that raises it, `echo fs.inotify.max_user_watches=<n> | sudo tee /etc/sysctl.d/60-lunafold.conf &&
 sudo sysctl --system`, with `setupInotifyWatches` or the next power of two that is enough. It never asks for root itself.
+
+**On Windows** setup puts both programs into `~\.lunafold\bin` (§1), starts the new one once (`lunafold version`), and
+later runs `lunafold startup add` and `lunafold daemon start`; the rows above say what they write. An update names a
+running program `<name>.old-<n>` and puts the new one in its place; the next supervisor deletes the old one. Uninstall
+stops the supervisor and the daemon (`lunafold daemon stop`), has the program take away the hooks and the start
+(`lunafold startup remove`), deletes the credential with `cmdkey.exe`, with `--purge` also the keys of agents, and deletes
+both programs last, once nothing runs them any more: it waits up to `setupProgramsEndMs`. When one still runs, it names
+that, exits with an error, and the same command finishes the rest later. When the program is gone, or Windows does not let
+it start, setup takes the start and the `Path` entry away with `reg.exe`, `schtasks.exe` and PowerShell, and names what
+stays all the same (D-869).
 
 ### The PATH that stays
 
@@ -685,7 +697,7 @@ the value is the same on both plans.
 | handoff | `windowsShutdownBudgetMs` | 5000 | | L | A3 | the budget of a sign-out or shutdown on Windows, which after five seconds names the programs that hold it up (D-429) |
 | presence | `freezeDetectMs` | 5000 | | L | A3 | Linux and Windows: a computer that did not run this long by the tick, the boot clock or the wall clock had a wake nobody announced (modes.md §2, D-186) |
 | handoff | `acpCancelWaitMs` | 5000 | | L | A3 | wait for `stopReason: cancelled`; a basic agent whose reply still runs then is ended with its process group (agents.md §3.12) |
-| handoff | `agentExitWaitMs` | 5000 | | L | A3 | then SIGKILL the process group (acp.md #1011); also the longest one piece (at most 64 KiB) of a write to the adapter's stdin may take, so a reader slower than about 13 KB/s counts as stuck (agents.md §2.3); on Windows also how long the output of a program that ran out of time is still waited for (D-428) |
+| handoff | `agentExitWaitMs` | 5000 | | L | A3 | then SIGKILL the process group (acp.md #1011); also the longest one piece (at most 64 KiB) of a write to the adapter's stdin may take, so a reader slower than about 13 KB/s counts as stuck (agents.md §2.3); on Windows also how long the output of a program that ran out of time is still waited for, and twice this for a console that was closed (D-428) |
 | handoff | `continuationDetectMs` | 5000 | | L | A3 | wait for a built-in continuation before sending Lunafold's prompt |
 | handoff | `cutTextMaxBytes` | 32768 | | L | A2, A3 | the most a continuation carries of a message that was cut and is in no file: its end (stream.md §7.3, handoff.md §11 rule 12) |
 | handoff | `resumeRetryCount` | 3 | | L | A3 | ACP `-32002` → sync, retry |
@@ -804,14 +816,16 @@ the value is the same on both plans.
 | sync | `restoreAskWaitMs` | 2000 | | L | A3 | a view waits this long for that answer, then it shows what is known |
 | sync | `restoreSpeedMs` | 30000 | | L | A3 | a time left is shown once bytes came in each half of this time |
 | sync | `restoreScreenMs` | 1000 | | L | A3 | how often `lunafold back --watch` asks the daemon |
-| sync | `daemonStartingMs` | 5000 | | L | A3 | how long it waits for a daemon that was just started, as at the end of `npx lunafold join` |
+| sync | `daemonStartingMs` | 5000 | | L | A3 | how long it waits for a daemon that was just started, as at the end of `npx lunafold join`; the tray says "Starting..." for this long before it says that no daemon runs |
 | sync | `daemonGoneMs` | 30000 | | L | A3 | how long it waits for one that stopped, as during an update |
 | sync | `restoredShownMs` | 86400000 | | L | B1 | the router shows this long that everything is back on a laptop, which says it once (stream.md §7.6) |
 | sync | `windowsWatchBufferBytes` | 65536 | | L | A1 | Windows: the buffer of the space's one watch; when it overflows, the whole space is scanned (D-426) |
 | sync | `windowsPathWarnChars` | 260 | | P | A3 | Windows' `MAX_PATH`: doctor warns of a synced path this long on a PC that has long paths off (D-426) |
-| laptop | `windowsReplaceRetryMs` | 10 | | L | A2, A3 | Windows: the first wait before a file of Lunafold's own, or an agent's settings file, that another program holds is replaced again; doubled each time (D-433) |
+| laptop | `windowsReplaceRetryMs` | 10 | | L | A2, A3, C2 | Windows: the first wait before a file of Lunafold's own, or an agent's settings file, that another program holds is replaced again; doubled each time (D-433). Setup deletes a held file again up to 10 times, each time after this much longer |
 | laptop | `windowsReplaceWaitMs` | 2000 | | L | A2, A3 | no such try starts later than this; then the save fails as on every other error (D-433) |
 | laptop | `windowsSettingNoticeMs` | 1000 | | L | A3 | Windows: how long one open window may take to hear that the user's `Path` changed (D-861) |
+| laptop | `windowsTaskWaitMs` | 5000 | | L | A3 | Windows: `lunafold daemon start` waits this long for a daemon from the scheduled task, then starts one itself (§7, D-869) |
+| laptop | `windowsTaskbarWaitMs` | 10000 | | L | A3 | Windows: a tray that found no taskbar within this ends, and the supervisor starts it again: at sign-in the taskbar comes later (D-427) |
 | storage | `maxFileBytes` | 5368709120 | | L | A1, B1, B2 | DESIGN §15 |
 | storage | `chunkMaxBytes` | 4194304 | | L | all writers, B1 | also the blob size cap |
 | storage | `singleChunkMaxBytes` | 1048576 | | L | all writers | files ≤ this are one chunk; larger files use fixed `workerChunkBytes` chunks (state.md §2.3, D-76) |
@@ -1298,7 +1312,8 @@ the value is the same on both plans.
 | setup | `setupProgramStopMs` | 2000 | | L | C2 | a program that setup ends gets this long after SIGTERM, then SIGKILL |
 | setup | `setupSameSignalMs` | 500 | | L | C2 | a second stop this soon after the first is npm's copy of it; a later one does not wait until everything is cleaned up |
 | setup | `setupUserManagerMs` | 5000 | | L | C2 | on Linux the systemd user manager has this long to answer, else there is none (§7) |
-| setup | `setupWindowsAskMs` | 10000 | | L | C2 | on Windows setup waits this long for what `reg.exe` or PowerShell says about the PC; no answer counts as "no" (D-862) |
+| setup | `setupWindowsAskMs` | 10000 | | L | C2 | on Windows setup waits this long for each of Windows' own programs that it asks (`reg.exe`, PowerShell, `cmdkey.exe`, `schtasks.exe`, `whoami.exe`), and for the first start of a new `lunafold.exe`; no answer counts as "no" (D-862, D-869) |
+| setup | `setupProgramsEndMs` | 15000 | | L | C2 | on Windows an uninstall waits this long for Lunafold's programs to end before it deletes them (§7, D-869) |
 | setup | `setupLinkOpenerMs` | 3000 | | L | C2 | on Linux and Windows setup waits this long for the program that opens a link: `xdg-open` can be the browser itself |
 | setup | `setupInotifyWatches` | 524288 | | L | C2 | on Linux, the watch limit that setup's fix sets at least (§7) |
 | push | `notifyDelayMs` | 6000 | | L | B1 | a push goes out this long after its cause came; an answer before that, given anywhere, keeps it silent (push.md §2) |

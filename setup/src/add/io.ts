@@ -6,9 +6,10 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type AddFailure, type AddHubAnswer, DEFAULTS, type EnrollmentCodeResponse } from "../../../contracts/ts/src/index.ts";
 import { MACHINE_IMAGE_REF } from "../../../contracts/ts/src/machine-provider.ts";
-import { childEnv, nodeExec } from "../io/exec.ts";
+import { childEnv, endOnWindows, nodeExec, programOnWindows } from "../io/exec.ts";
 import { nodeFs } from "../io/fs.ts";
 import { atHome } from "../lib/at-home.ts";
+import { onWindows, WINDOWS_PROGRAMS } from "../lib/windows.ts";
 import type { AddOptions } from "./args.ts";
 
 export { type AddFailure, type AddHubAnswer, DEFAULTS, type EnrollmentCodeResponse, MACHINE_IMAGE_REF };
@@ -119,7 +120,7 @@ export interface AddSetup extends Pick<AddIo, "interrupted" | "env" | "platform"
 export function nodeAddIo(setup: AddSetup, screen: AddScreen): AddIo {
   const { interrupted, env, platform, home, pid, root, options } = setup;
   const dir = join(home, ".lunafold");
-  const program = join(dir, "bin", "lunafold");
+  const program = join(dir, "bin", onWindows() ? WINDOWS_PROGRAMS[0] : "lunafold");
   const state = join(dir, "setup-state.json");
   const lock = join(dir, "setup.lock");
   const fs = nodeFs();
@@ -231,11 +232,14 @@ function lives(pid: number): boolean {
 
 function runSsh({ args, stdin, terminal = false, limitMs, onOutput }: SshCall, env: Record<string, string>, interrupted: AbortSignal): Promise<SshEnd> {
   return new Promise((resolve) => {
-    const child = spawn("ssh", args, {
+    const ssh = onWindows() ? programOnWindows("ssh", env) : "ssh";
+    if (ssh === null) return resolve({ status: null, errors: "ssh was not found" });
+    const child = spawn(ssh, args, {
       env,
       stdio: [terminal ? "inherit" : stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
       // In a session of its own: no terminal to ask on, and Ctrl-C reaches it through `end` alone.
-      detached: !terminal,
+      detached: !terminal && !onWindows(),
+      windowsHide: !terminal,
     });
     let errors = "";
     let ended = false;
@@ -252,6 +256,7 @@ function runSsh({ args, stdin, terminal = false, limitMs, onOutput }: SshCall, e
     const end = () => {
       if (ended) return;
       ended = true;
+      if (onWindows()) return void (child.pid !== undefined && endOnWindows(child, child.pid));
       signal("SIGTERM");
       later(DEFAULTS.addCallEndMs, () => signal("SIGKILL"));
     };

@@ -342,6 +342,7 @@ func TestAddAnswersNoPersonAndNoOtherArguments(t *testing.T) {
 		}
 	}
 
+	notOnAPC(t, standInTerminal)
 	screen, tty, err := pty.Open()
 	if err != nil {
 		t.Fatal(err)

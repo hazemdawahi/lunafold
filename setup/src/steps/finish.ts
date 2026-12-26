@@ -2,7 +2,9 @@
 import { DASHBOARD } from "../constants.ts";
 import { type Ctx, persist, routerUrl } from "../context.ts";
 import { DEFAULTS, type FirstLook, type LookAgent } from "../contract.ts";
+import { pathOf } from "../lib/clean-path.ts";
 import {
+  asCommand,
   PATH_EXPORT,
   PATH_LINE,
   hasPathLine,
@@ -16,8 +18,9 @@ import {
   writeProfile,
 } from "../lib/shell-path.ts";
 import { platformOf } from "../platform/index.ts";
-import { FIRST_AGENT, signInOf } from "../run/agents.ts";
+import { agentStart, FIRST_AGENT, FIRST_COMMAND, signInOf } from "../run/agents.ts";
 import { listed } from "../run/background.ts";
+import { within } from "../run/folder.ts";
 import { need } from "./common.ts";
 
 // ---- the `lunafold` command -------------------------------------------------------------------------------------------
@@ -35,7 +38,12 @@ export async function commandOnPath(ctx: Ctx): Promise<void> {
     state.noModifyPath = true;
     await persist(ctx);
   }
-  if (onPath(io.sys.env.PATH, paths.binDir)) return;
+  if (onPath(pathOf(io.sys.env), paths.binDir)) return;
+  // `lunafold startup add` has done it (D-861).
+  if (platformOf(io).os === "windows") {
+    if (state.noModifyPath) io.out.info(`To use the \`lunafold\` command, add this folder to your \`Path\` in Windows' settings:\n  ${paths.binDir}`);
+    return;
+  }
   const byHand = (where: string) => io.out.info(`To use the \`lunafold\` command, add this line to ${where}:\n  ${PATH_EXPORT}`);
   const why = (e: unknown) => io.out.program("setup", (e as Error).message);
   let profile: string | null = null;
@@ -98,17 +106,24 @@ function agentThere({ look, signedIn }: Pick<LastFacts, "look" | "signedIn">): L
   );
 }
 
-/** With its folder: whether a new window finds it without depends on the shell and on `--no-modify-path`. */
-const COMMAND = "~/.lunafold/bin/lunafold";
+/**
+ * Lunafold's own command with `args`, as it is typed. With its folder: whether a new window finds it without depends on the
+ * shell and on `--no-modify-path`. On a PC a new window does (D-861).
+ */
+function ours({ io, paths, state }: Ctx, args: string): string {
+  if (platformOf(io).os !== "windows") return `\`~/.lunafold/bin/lunafold ${args}\``;
+  return state.noModifyPath === true ? `\`${asCommand(io.sys.home, paths.bin)} ${args}\`` : `\`lunafold ${args}\` in a new window`;
+}
 
 /** The first thing that is not as it has to be; null: all is. */
-export function missingOf({ io, state }: Ctx, facts: Omit<LastFacts, "here">): Missing | null {
+export function missingOf(ctx: Ctx, facts: Omit<LastFacts, "here">): Missing | null {
+  const { io, state } = ctx;
   const { look, adapter, hooks, online } = facts;
   const agents = look?.agents ?? [];
   if (!facts.folder) return { what: `your folder ${tilde(io.sys.home, state.folder?.path ?? "")} is gone.`, next: "put it back. Until then nothing syncs." };
   if (agentThere(facts) === undefined) {
     const signedOut = agents.find((a) => a.state === "signed_out");
-    if (signedOut !== undefined) return { what: `${signedOut.name} is not signed in yet.`, next: `run ${signInOf(signedOut)}.`, reply: true };
+    if (signedOut !== undefined) return { what: `${signedOut.name} is not signed in yet.`, next: `run ${signInOf(signedOut, io.sys)}.`, reply: true };
     const [old] = agents;
     if (old !== undefined) return { what: `${old.name} is too old.`, next: `update ${old.name}${old.minVersion ? ` to ${old.minVersion} or later` : ""}.`, reply: true };
     // A look that was cut short says nothing about what it did not see.
@@ -122,10 +137,10 @@ export function missingOf({ io, state }: Ctx, facts: Omit<LastFacts, "here">): M
     };
   }
   if (!hooks) {
-    return { what: `the hooks for ${FIRST_AGENT.name} are missing.`, next: `run \`${COMMAND} hooks install\`. It says what is in the way.` };
+    return { what: `the hooks for ${FIRST_AGENT.name} are missing.`, next: `run ${ours(ctx, "hooks install")}. It says what is in the way.` };
   }
   if (!online) {
-    return { what: `your hub does not see ${platformOf(io).thisComputer} yet.`, next: `run \`${COMMAND} doctor\`. It says what is wrong.` };
+    return { what: `your hub does not see ${platformOf(io).thisComputer} yet.`, next: `run ${ours(ctx, "doctor")}. It says what is wrong.` };
   }
   return null;
 }
@@ -138,11 +153,12 @@ function addedHere({ io, state }: Ctx): string[] {
     ...(state.done.launchd === undefined ? [] : ["a program in the background"]),
     ...(state.done.hooks === undefined ? [] : [`hooks for ${FIRST_AGENT.name}`]),
     ...files,
+    ...(platformOf(io).os === "windows" && state.done.launchd !== undefined && !state.noModifyPath ? ["one folder in your `Path`"] : []),
   ];
 }
 
 /** "Full moon" when nothing is missing, else the first thing that is; what was added here, and the first message. */
-export function lastLines(ctx: Ctx, facts: LastFacts): void {
+async function lastLines(ctx: Ctx, facts: LastFacts): Promise<void> {
   const { io, state } = ctx;
   const { cwd, home } = io.sys;
   const missing = missingOf(ctx, facts);
@@ -152,9 +168,10 @@ export function lastLines(ctx: Ctx, facts: LastFacts): void {
   const one = added.length === 1 && /^(?:a|one) /.test(added[0] ?? "");
   if (added.length > 0) io.out.info(`Added here: ${listed(added)}. \`npx lunafold uninstall\` removes ${one ? "it" : "them"}.`);
 
-  const command = `\`${agentThere(facts)?.command ?? facts.look?.agents[0]?.command ?? FIRST_AGENT.find.commands[0]}\``;
-  const inside = `${cwd}/`.startsWith(`${state.folder?.path ?? facts.here}/`);
-  const start = inside ? `type ${command} here and ask something` : `run \`cd ${typed(home, facts.here)}\`, type ${command} and ask something`;
+  const { type, newWindow } = await agentStart(ctx, agentThere(facts)?.command ?? facts.look?.agents[0]?.command ?? FIRST_COMMAND);
+  const inside = within(state.folder?.path ?? facts.here, cwd);
+  const there = `run \`cd ${typed(home, inside ? cwd : facts.here)}\`, type \`${type}\` and ask something`;
+  const start = newWindow ? `open a new window, ${there}` : inside ? `type \`${type}\` here and ask something` : there;
   const reply = facts.onThisComputer ? "The page in your browser shows the reply." : "Your phone shows the reply.";
   if (missing === null) io.out.info(`Next: ${start}. ${reply}`);
   else io.out.info(`Next: ${missing.next}${missing.reply ? ` Then ${start}. ${reply}` : ""}`);
@@ -166,7 +183,7 @@ export async function endOfSetup(ctx: Ctx, facts: Omit<LastFacts, "folder" | "he
   const { io, state } = ctx;
   const { path } = need(state.folder, "folder");
   const here = facts.look?.folders.find((f) => f.path === path)?.lastProject ?? path;
-  lastLines(ctx, { ...facts, folder: await folderThere(ctx), here, ...(state.lastLines?.here ? { onThisComputer: true } : {}) });
+  await lastLines(ctx, { ...facts, folder: await folderThere(ctx), here, ...(state.lastLines?.here ? { onThisComputer: true } : {}) });
   delete state.lastLines;
   await persist(ctx);
   await platformOf(io).lastWords(ctx);

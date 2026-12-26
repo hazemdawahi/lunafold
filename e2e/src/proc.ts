@@ -1,9 +1,11 @@
 // Child processes of a run: each runs in its own process group (so wrangler's workerd and the daemon's helpers go
 // with it), logs to a file, and is stopped with SIGTERM, then SIGKILL after a grace period. Every live group is
-// also killed when the test process exits, so a crashed test leaves nothing behind.
-import { spawn, type ChildProcess } from "node:child_process";
+// also killed when the test process exits, so a crashed test leaves nothing behind. Windows has neither: there the process
+// and all that it started are ended at once.
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createWriteStream, mkdirSync, type WriteStream } from "node:fs";
 import { dirname } from "node:path";
+import { WINDOWS } from "./paths.ts";
 
 export interface SpawnSpec {
   command: string;
@@ -58,7 +60,8 @@ export class ManagedProcess {
     this.child = spawn(spec.command, spec.args, {
       cwd: spec.cwd,
       env: spec.env,
-      detached: true,
+      detached: !WINDOWS, // there it would open a window of its own
+      windowsHide: true,
       stdio: spec.answer === undefined ? ["pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe", "ipc"],
     });
     const { answer } = spec;
@@ -135,6 +138,11 @@ export class ManagedProcess {
   /** Sends `signal` to the whole process group. */
   killGroup(signal: NodeJS.Signals): void {
     if (this.child.pid === undefined) return;
+    if (WINDOWS) {
+      // The number of a process that has ended can be another one's by now.
+      if (this.exitInfo === null) spawnSync("taskkill", ["/PID", String(this.child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+      return;
+    }
     try {
       process.kill(-this.child.pid, signal);
     } catch {
@@ -148,7 +156,7 @@ export class ManagedProcess {
    */
   async stop(opts: { graceMs: number; group?: boolean } = { graceMs: 10_000 }): Promise<ExitInfo> {
     if (this.exitInfo === null) {
-      if (opts.group === true) this.killGroup("SIGTERM");
+      if (opts.group === true || WINDOWS) this.killGroup("SIGTERM");
       else this.signal("SIGTERM");
       if ((await this.waitFor(opts.graceMs)) === null) {
         this.note(`${this.name} ignored SIGTERM for ${opts.graceMs} ms: SIGKILL`);

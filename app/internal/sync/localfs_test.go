@@ -275,7 +275,6 @@ func TestLocalFSRenameRemoveAndIdentity(t *testing.T) {
 }
 
 func TestWatcherReportsChanges(t *testing.T) {
-	needWatcher(t)
 	fs, _ := openTestRoot(t)
 	if err := os.MkdirAll(filepath.Join(fs.root, "skip"), 0o755); err != nil {
 		t.Fatal(err)

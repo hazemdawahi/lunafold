@@ -280,7 +280,7 @@ func serverCheck(p contract.PowerServer, err error) contract.DoctorCheck {
 	says, fix := "", ""
 	switch {
 	case err == nil && home && p.Plan.Card.Wake != contract.WakeOn:
-		says, fix = "its network card is not set to wake it, so a start may do nothing", "connect it again: npx lunafold add user@server"
+		says, fix = "its network card is not set to wake it, so a start may do nothing", "connect it again: "+contract.SetupCommand("add user@server")
 	case err == nil && home:
 		says = "this computer can start it"
 	case err == nil:
@@ -290,7 +290,7 @@ func serverCheck(p contract.PowerServer, err error) contract.DoctorCheck {
 	case class == contract.PowerNotSignedIn:
 		says, fix = "this computer is not signed in to "+row.Name, "sign in with "+row.Tool
 	case class == contract.PowerNotTagged:
-		says, fix = "its tag at "+row.Name+" is gone or names another machine, so it is not stopped or started", "connect it again: npx lunafold add user@server"
+		says, fix = "its tag at "+row.Name+" is gone or names another machine, so it is not stopped or started", "connect it again: "+contract.SetupCommand("add user@server")
 	case class == contract.PowerNotAdopted:
 		says, fix = "this computer does not know yet that it is yours", "the next lunafold stop or lunafold start asks you"
 	case class == contract.PowerNotFound:

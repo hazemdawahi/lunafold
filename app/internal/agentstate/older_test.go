@@ -255,7 +255,7 @@ func TestAnOldSessionGoesUpOnceWithoutItsKeys(t *testing.T) {
 
 	mini, _ := w.watched(t, otherID, "mini")
 	mini.sync(t)
-	want := strings.NewReplacer(split, agentstate.SecretToken(k), k, agentstate.SecretToken(k), lap.home, mini.home)
+	want := strings.NewReplacer(split, agentstate.SecretToken(k), k, agentstate.SecretToken(k), inJSON(lap.home), inJSON(mini.home))
 	if got := read(t, mini.pathOf(oldSid)); got != want.Replace(have) {
 		t.Errorf("the other computer has\n%s\nwant\n%s", got, want.Replace(have))
 	}
@@ -766,7 +766,7 @@ func TestAKillAtAnyPlace(t *testing.T) {
 
 			mini, st2 := w.watched(t, otherID, "mini")
 			kill(t, mini, st2, place)
-			want := strings.NewReplacer(plantedKey, agentstate.SecretToken(plantedKey), lap.home, mini.home)
+			want := strings.NewReplacer(plantedKey, agentstate.SecretToken(plantedKey), inJSON(lap.home), inJSON(mini.home))
 			if got := mini.readTranscript(t); got != want.Replace(have) {
 				t.Errorf("the other computer has %s", got)
 			}
@@ -854,7 +854,7 @@ func TestTheOlderSessionsGoByThemselves(t *testing.T) {
 			t.Fatal("the syncer does not end")
 		}
 	}
-	if got := read(t, mini.pathOf(oldSid)); got != strings.ReplaceAll(have, lap.home, mini.home) {
+	if got := read(t, mini.pathOf(oldSid)); got != strings.ReplaceAll(have, inJSON(lap.home), inJSON(mini.home)) {
 		t.Errorf("it came as %s", got)
 	}
 }

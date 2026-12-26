@@ -8,7 +8,44 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/daemon"
 )
+
+// On a PC a supervisor starts the daemon again and again, also one that cannot start, since a virus protection took the
+// program away. `lunafold daemon stop`, which uninstall runs, ends the supervisor too (D-869).
+func TestDaemonStopEndsTheSupervisor(t *testing.T) {
+	r := newRig(t, true)
+	p := config.PathsIn(filepath.Join(r.home, ".lunafold"))
+	ended := make(chan error, 1)
+	go func() {
+		ended <- daemon.Supervise(context.Background(), daemon.SuperviseOptions{Paths: p, Program: filepath.Join(r.home, "gone", "lunafold.exe"), Tray: true})
+	}()
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if b, _ := os.ReadFile(p.OutLog); strings.Contains(string(b), "lunafold daemon did not start") {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the supervisor started nothing")
+		}
+	}
+	if code, out, errOut := r.run(t, "", "daemon", "stop"); code != 0 || out != "daemon stopped\n" {
+		t.Fatalf("stop: %d %q %q", code, out, errOut)
+	}
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the supervisor runs on")
+	}
+	if code, out, errOut := r.run(t, "", "daemon", "stop"); code != 0 || out != "the daemon is not running\n" {
+		t.Fatalf("stop again: %d %q %q", code, out, errOut)
+	}
+}
 
 // `lunafold daemon start` (D-187): with the service installed it asks the service manager and
 // waits for the socket; with a daemon running it does nothing, silently under --quiet (the shell
@@ -27,6 +64,12 @@ func TestDaemonStart(t *testing.T) {
 			return "", nil
 		}
 		return "v22.22.0\n", nil
+	}
+	if runtime.GOOS == "windows" {
+		r.task = func(ctx context.Context) error {
+			_, err := r.command(ctx, "launchctl")
+			return err
+		}
 	}
 	service := filepath.Join(r.home, ".config", "systemd", "user", "lunafold.service")
 	if runtime.GOOS == "darwin" {

@@ -223,7 +223,7 @@ func projectSecretScanner(p string) func([]byte) []string {
 	switch {
 	case b == ".mcp.json":
 		return jsonSecretKeys
-	case inner != "" && (b == "config" || b == "config.worktree") && !strings.Contains(inner, "refs/"):
+	case inner != "" && (b == "config" || b == "config.worktree") && !strings.Contains("/"+inner, "/refs/"):
 		return gitConfigSecretKeys
 	}
 	return nil

@@ -1,6 +1,7 @@
 package fakes
 
 import (
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -26,6 +27,13 @@ func (c *Clock) Now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.now
+}
+
+// Due reports whether a timer waits for the moment at: from then on Advance can go there and nothing misses it.
+func (c *Clock) Due(at time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.ContainsFunc(c.timers, func(t *fakeTimer) bool { return t.active && t.at.Equal(at) })
 }
 
 // Advance moves time forward by d, firing due timers and tickers.

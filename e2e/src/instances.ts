@@ -5,10 +5,10 @@
 //   provider with the environment of machine.md §1.4 (LUNAFOLD_PROVIDER=local).
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import type { Binaries } from "./binaries.ts";
 import { ControlClient, type DaemonStatus } from "./control.ts";
-import { MAX_SOCKET_PATH } from "./paths.ts";
+import { homeEnv, MAX_SOCKET_PATH } from "./paths.ts";
 import type { BootstrapResult } from "./phone.ts";
 import type { Npm } from "./npm-stand-in.ts";
 import { ManagedProcess, type SpawnSpec } from "./proc.ts";
@@ -37,6 +37,8 @@ export interface LaptopOptions {
   caFile: string;
   boot: BootstrapResult;
   deviceName: string;
+  /** Its home folder, when that is not a new one in `dir` (windows/pc.ts). */
+  home?: string;
   /** Its linked folder, below its home folder; by default one beside it. null: setup makes one (NewComputer). */
   folder?: string | null;
   /** An npm of its own, before the stand-ins on its PATH. Its downloads go through the proxy of that npm's registry. */
@@ -56,7 +58,7 @@ export class Laptop {
 
   constructor(o: LaptopOptions) {
     this.o = o;
-    this.home = join(o.dir, "h");
+    this.home = o.home ?? join(o.dir, "h");
     this.spacePath = typeof o.folder === "string" ? join(this.home, o.folder) : join(o.dir, "space");
     this.claudeConfigDir = join(this.home, ".claude");
     this.tmpDir = join(o.dir, "t");
@@ -70,7 +72,8 @@ export class Laptop {
     mkdirSync(this.secretsDir, { recursive: true, mode: 0o700 });
     // The owner uses Claude on his own computer: the stand-in is signed in there (fake-claude-auth.sh).
     writeFileSync(join(this.claudeConfigDir, ".credentials.json"), `{"fake":"${LAPTOP_LOGIN}","loginExpiresAt":"2099-12-31T00:00:00.000Z"}\n`, { mode: 0o600 });
-    this.control = new ControlClient(this.socketPath);
+    const { unixProxy } = o.binaries;
+    this.control = new ControlClient(this.socketPath, unixProxy === null ? null : { program: unixProxy, logFile: `${o.logFile}.socket` });
   }
 
   /** The program that runs in the background. */
@@ -84,9 +87,8 @@ export class Laptop {
     return {
       ...NO_DOWNLOADS,
       ...(npm && { HTTPS_PROXY: npm.proxy, HTTP_PROXY: npm.proxy }),
-      HOME: this.home,
-      PATH: [...(npm ? [npm.binDir] : []), instancePath(this.o.stubs)].join(":"),
-      TMPDIR: this.tmpDir,
+      ...homeEnv(this.home, this.tmpDir),
+      PATH: [...(npm ? [npm.binDir] : []), instancePath(this.o.stubs)].join(delimiter),
       CLAUDE_CONFIG_DIR: this.claudeConfigDir,
       CLAUDE_CODE_TMPDIR: this.tmpDir,
       LUNAFOLD_TEST_HOOKS: "1",
@@ -193,6 +195,11 @@ export class Laptop {
 
   /** Graceful stop (POST /v1/shutdown: flush and release), then SIGTERM/SIGKILL if it hangs. */
   async stop(): Promise<void> {
+    await this.stopDaemon();
+    await this.control.close();
+  }
+
+  private async stopDaemon(): Promise<void> {
     const d = this.daemon;
     if (d === null) return;
     if (d.running) {
@@ -254,9 +261,8 @@ export class Runner {
   spec(start: number): SpawnSpec {
     const env: Record<string, string> = {
       ...NO_DOWNLOADS,
-      HOME: this.home,
+      ...homeEnv(this.home, this.tmpDir),
       PATH: instancePath(this.o.stubs),
-      TMPDIR: this.tmpDir,
       CLAUDE_CODE_TMPDIR: this.tmpDir,
       LUNAFOLD_ROUTER_URL: this.o.routerUrl,
       LUNAFOLD_MACHINE_TOKEN: this.o.machineToken,

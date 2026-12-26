@@ -9,6 +9,7 @@ import { ending, meantForAnother } from "../../src/io/over.ts";
 import { realIo } from "../../src/io/real.ts";
 import { browser, downloader, flyctl, gh, goBuilder, icloud, launchd, look, lunafoldCli, ssh, UBIQUITOUS_JXA, validateSshHost } from "../../src/io/tools.ts";
 import type { Exec, ExecResult } from "../../src/io/types.ts";
+import { WINDOWS_PROGRAMS } from "../../src/lib/windows.ts";
 import { darwin } from "../../src/platform/darwin.ts";
 import { linux } from "../../src/platform/linux.ts";
 import { fakeExec } from "../helpers/fake-exec.ts";
@@ -508,5 +509,13 @@ describe("a program built from a checkout", () => {
     const { exec, ran } = fakeExec();
     await goBuilder(exec, { PATH: "/usr/bin" }, os).buildLaptopBinary("/src/lunafold", "/tmp/out");
     expect(ran[0]).toEqual({ cmd: "go", args: ["build", "-o", "/tmp/out", "./cmd/lunafold"], opts: { cwd: "/src/lunafold/app", env: { PATH: "/usr/bin", CGO_ENABLED: cgo } } });
+  });
+  it("on a PC both have the icon beside the clock, and the one that starts at sign-in has no window", async () => {
+    const { exec, ran } = fakeExec();
+    for (const name of WINDOWS_PROGRAMS) await goBuilder(exec, { PATH: "/usr/bin" }, "windows").buildLaptopBinary("/src/lunafold", `/tmp/${name}`);
+    expect(ran.map((r) => [r.args, r.opts?.env])).toEqual([
+      [["build", "-tags", "lunafold_tray", "-o", "/tmp/lunafold.exe", "./cmd/lunafold"], { PATH: "/usr/bin", CGO_ENABLED: "0" }],
+      [["build", "-tags", "lunafold_tray", "-ldflags", "-H=windowsgui", "-o", "/tmp/lunafoldw.exe", "./cmd/lunafold"], { PATH: "/usr/bin", CGO_ENABLED: "0" }],
+    ]);
   });
 });

@@ -16,7 +16,7 @@ import (
 )
 
 // The paths of a PC in what an agent writes (contracts/DECISIONS.md D-858, state.md §15.2). Everything here is plain
-// text work and runs on every system. Nothing calls it yet.
+// text work and runs on every system.
 
 // pathStyle is how a PC writes a path back.
 type pathStyle int

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -28,6 +30,14 @@ type parts struct {
 	hooks   *HookDeps
 	tokens  []contract.PathProfile
 	mu      sync.Mutex
+}
+
+// here is the path p of a test as this system has it: on a PC it is on a drive.
+func here(p string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + filepath.FromSlash(p)
+	}
+	return p
 }
 
 func components(p *parts) Components {
@@ -54,8 +64,8 @@ func components(p *parts) Components {
 }
 
 func laptopProfile() contract.PathProfile {
-	return contract.PathProfile{Home: "/Users/sam", Spaces: map[string]string{"spc_1": "/Users/sam/proj"},
-		TmpRoot: "/private/tmp/claude-501", ClaudeConfigDir: "/Users/sam/.claude", UID: 501}
+	return contract.PathProfile{Home: here("/Users/sam"), Spaces: map[string]string{"spc_1": here("/Users/sam/proj")},
+		TmpRoot: here("/private/tmp/claude-501"), ClaudeConfigDir: here("/Users/sam/.claude"), UID: 501}
 }
 
 func newNode(t *testing.T, edit func(*Config)) (*Node, *parts) {
@@ -67,7 +77,7 @@ func newNode(t *testing.T, edit func(*Config)) (*Node, *parts) {
 		StateDir: t.TempDir(), AgentLogDir: t.TempDir(), Profile: laptopProfile(),
 		Capabilities: []contract.Capability{contract.CapabilityACP, contract.CapabilityTUIHooks},
 		Spaces: func() []contract.LocalSpace {
-			return []contract.LocalSpace{{SpaceID: "spc_1", Path: "/Users/sam/proj", Name: "proj"}}
+			return []contract.LocalSpace{{SpaceID: "spc_1", Path: here("/Users/sam/proj"), Name: "proj"}}
 		},
 		Components: components(p),
 		TuneWS: func(c *wsclient.Config) {
@@ -133,7 +143,7 @@ func TestHelloCarriesProfileHeadsAgentsAndCapabilities(t *testing.T) {
 	if h.Role != contract.DeviceLaptop || h.AppVersion != "0.1.0" || h.PathMode != nil || len(h.InstanceID) != 26 {
 		t.Fatalf("hello %+v", h)
 	}
-	if h.Paths.Home != "/Users/sam" || h.Paths.Spaces["spc_1"] != "/Users/sam/proj" || h.Paths.UID != 501 {
+	if h.Paths.Home != here("/Users/sam") || h.Paths.Spaces["spc_1"] != here("/Users/sam/proj") || h.Paths.UID != 501 {
 		t.Fatalf("paths %+v", h.Paths)
 	}
 	if h.Heads["spc_1"] != 7 || h.Held == nil || len(h.Held) != 0 {
@@ -278,14 +288,14 @@ func TestTheLeasesOfANewConnection(t *testing.T) {
 func TestRejectedWelcomeReconnectsWithNewProfile(t *testing.T) {
 	var calls atomic.Int32
 	var n *Node
-	mirror := contract.PathProfile{Home: "/Users/sam", Spaces: map[string]string{"spc_1": "/Users/sam/proj"}, TmpRoot: "/private/tmp/claude-1000", UID: 1000}
+	mirror := contract.PathProfile{Home: here("/Users/sam"), Spaces: map[string]string{"spc_1": here("/Users/sam/proj")}, TmpRoot: here("/private/tmp/claude-1000"), UID: 1000}
 	n, p := newNode(t, func(c *Config) {
 		c.Role = contract.DeviceMachine
 		mode := contract.PathModeMirror
 		c.PathMode = &mode
 		c.Components.Hooks = nil
 		c.Capabilities = []contract.Capability{contract.CapabilityACP}
-		c.Profile = contract.PathProfile{Home: "/home/luna", Spaces: map[string]string{}, TmpRoot: "/tmp/claude-1000", UID: 1000}
+		c.Profile = contract.PathProfile{Home: here("/home/luna"), Spaces: map[string]string{}, TmpRoot: here("/tmp/claude-1000"), UID: 1000}
 		c.AcceptWelcome = func(w contract.DeviceWelcomeMsg) bool {
 			if calls.Add(1) > 1 {
 				return true
@@ -304,13 +314,13 @@ func TestRejectedWelcomeReconnectsWithNewProfile(t *testing.T) {
 	run(t, n)
 	waitWelcomed(t, n)
 	hellos := p.router.Hellos()
-	if len(hellos) != 2 || hellos[0].Paths.Home != "/home/luna" || hellos[1].Paths.Home != "/Users/sam" {
+	if len(hellos) != 2 || hellos[0].Paths.Home != here("/home/luna") || hellos[1].Paths.Home != here("/Users/sam") {
 		t.Fatalf("hellos %+v", hellos)
 	}
 	if *hellos[1].PathMode != contract.PathModeMirror || len(hellos[1].Capabilities) != 2 {
 		t.Fatalf("machine hello %+v", hellos[1])
 	}
-	if n.Tokenizer.Profile().Home != "/Users/sam" || n.Profile().TmpRoot != "/private/tmp/claude-1000" {
+	if n.Tokenizer.Profile().Home != here("/Users/sam") || n.Profile().TmpRoot != here("/private/tmp/claude-1000") {
 		t.Fatalf("tokenizer profile %+v", n.Tokenizer.Profile())
 	}
 }
@@ -325,7 +335,7 @@ func TestStartSyncAndStopOnShutdown(t *testing.T) {
 	if err := n.StartSync(ctx); err != nil {
 		t.Fatalf("second StartSync: %v", err)
 	}
-	if len(p.syncer.Spaces) != 1 || p.syncer.Profile.Home != "/Users/sam" {
+	if len(p.syncer.Spaces) != 1 || p.syncer.Profile.Home != here("/Users/sam") {
 		t.Fatalf("syncer start %+v %+v", p.syncer.Spaces, p.syncer.Profile)
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -361,7 +371,7 @@ func TestHookDepsWiring(t *testing.T) {
 	if d.Leases != n.Engine || d.Permissions != n.Engine || d.Oracle != n.Leases || d.Events != n.Events || d.Router != n.WS {
 		t.Fatal("hook deps not wired to the runtime")
 	}
-	if d.Profile().Home != "/Users/sam" || d.Wrapped(12345) {
+	if d.Profile().Home != here("/Users/sam") || d.Wrapped(12345) {
 		t.Fatal("hook profile or wrapped check")
 	}
 	reg, err := d.Registration(context.Background(), "ses_x")
@@ -406,7 +416,7 @@ func TestHookDepsWiring(t *testing.T) {
 	}
 	// A terminal with the session open (a wrapper registering again, no lease asked) ends the return.
 	sid := "ses_1"
-	if _, err := n.Engine.Wrappers().Register(context.Background(), contract.WrapperHello{PID: int64(os.Getpid()), Cwd: "/Users/sam/proj",
+	if _, err := n.Engine.Wrappers().Register(context.Background(), contract.WrapperHello{PID: int64(os.Getpid()), Cwd: here("/Users/sam/proj"),
 		Argv: []string{"claude"}, SessionID: &sid, Stopped: "stale"}); err != nil {
 		t.Fatal(err)
 	}

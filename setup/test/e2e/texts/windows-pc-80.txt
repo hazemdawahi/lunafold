@@ -1,0 +1,27 @@
+
+  ☾ Lunafold 0.4.0
+
+  ✓ This computer: Windows 11, x64
+  ✓ Claude Code, signed in
+  ✓ Your folder: C:\Users\owner\dev, 12 projects.
+    Another folder? Press f
+
+  ◔ 1 of 2  Cloudflare
+    Your hub runs in your own account there. Your browser opens
+    now: sign in or sign up, then choose Allow.
+  ✓ Signed in: Sam's Account.
+  ✓ Your hub: https://lunafold-5cjqx4.you.workers.dev
+
+  ◑ 2 of 2  Your phone
+    Scan this with your camera, then use your face, fingerprint or
+    screen lock.
+  [the code to scan]
+  ✓ Your phone is connected: iPhone, just now.
+    Not you? Run `npx.cmd lunafold --recover`
+
+  ○ ◔ ◑ ●  Full moon: setup is done.
+  Added here: a program in the background, hooks for Claude Code
+  and one folder in your `Path`. `npx.cmd lunafold uninstall`
+  removes them.
+  Next: type `claude` here and ask something. Your phone shows the
+  reply.

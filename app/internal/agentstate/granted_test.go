@@ -2,7 +2,6 @@ package agentstate_test
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -103,7 +102,7 @@ func TestAGrantedSessionWaitsForItsPreparation(t *testing.T) {
 	mac.writeTranscript(t, m1, m2)
 	mac.run(t)
 	lap.run(t) // the laptop, not holding the session, materializes the stored transcript
-	if got := lap.readTranscript(t); got != strings.ReplaceAll(m1+m2, mac.space, lap.space) {
+	if got := lap.readTranscript(t); got != onDevice(m1+m2, mac, lap) {
 		t.Fatalf("laptop copy = %q", got)
 	}
 
@@ -132,7 +131,7 @@ func TestAGrantedSessionWaitsForItsPreparation(t *testing.T) {
 	if err := lap.s.PrepareSession(ctx, sid, 3, contract.ResumeFrom{AgentSeq: res.AgentSeq, Transcript: res.Transcript}, false); err != nil {
 		t.Fatal(err)
 	}
-	if got := lap.readTranscript(t); got != strings.ReplaceAll(m1+m2+m3+m4, mac.space, lap.space) {
+	if got := lap.readTranscript(t); got != onDevice(m1+m2+m3+m4, mac, lap) {
 		t.Fatalf("laptop transcript after the preparation = %q", got)
 	}
 	if r := retracts(t, w.events.Stored(sid)); len(r) != 0 {

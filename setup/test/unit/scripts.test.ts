@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULTS } from "../../src/contract.ts";
 import { parseReleaseDigests } from "../../src/lib/release.ts";
+import { extractFiles } from "../../src/lib/tar.ts";
 
 const setupRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const temps: string[] = [];
@@ -26,6 +27,7 @@ function put(path: string, data: string): void {
 /** What setup installs Cloudflare's tool from. */
 const TOOL_FILES = ["package.json", "package-lock.json", "workerd/package.json", "workerd/index.js", "sharp/package.json"];
 const read = (path: string): string => readFileSync(join(setupRoot, path), "utf8");
+const digestOf = (c: string): string => `sha256:${c.repeat(64)}`;
 const script = (name: string, args: string[]) =>
   spawnSync(process.execPath, [join(setupRoot, "scripts", name), ...args], { encoding: "utf8" });
 
@@ -49,6 +51,8 @@ describe("release.yml", () => {
       ["darwin", "lunafold_tray"],
       ["linux", '""'],
       ["linux", '""'],
+      ["windows", "lunafold_tray"],
+      ["windows", "lunafold_tray"],
     ]);
     expect(yml).toContain("TAGS: ${{ matrix.tags }}");
     expect(yml).toContain('go build -trimpath -tags "$TAGS" -ldflags "-s -w -X main.version=$VERSION"');
@@ -71,6 +75,87 @@ describe("release.yml", () => {
   // from the tarball the release carries (docs/RELEASING.md).
   const job = (name: string) => new RegExp(`^  ${name}:\\n((?: {4}.*\\n|\\n)*)`, "m").exec(yml)?.[1] ?? "";
 
+  const bash = (script: string, cwd: string, env: Record<string, string>) =>
+    spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], { cwd, encoding: "utf8", env: { PATH: process.env.PATH, ...env } });
+  /** The script of a step, as GitHub gives it to bash. */
+  const step = (of: string, name: string): string => {
+    const text = job(of);
+    const at = text.indexOf(`- name: ${name}`);
+    expect(at, name).toBeGreaterThan(0);
+    return (/^ {8}run: \|\n((?: {10}.*\n|\n)+)/m.exec(text.slice(at))?.[1] ?? "").replace(/^ {10}/gm, "");
+  };
+
+  describe("the programs for Windows (D-864)", () => {
+    it("are signed in a job of their own that waits for the owner's OK and holds no key, and no other job sees them before", () => {
+      const sign = job("sign-windows");
+      expect(sign).toMatch(/^ {4}if: vars\.WINDOWS_SIGNING == 'true'\n/m);
+      expect(sign).toMatch(/^ {4}environment: windows-signing\n/m);
+      expect(sign).not.toMatch(/secrets\.|client-secret|password/);
+      expect(sign.indexOf("Get-AuthenticodeSignature")).toBeGreaterThan(sign.indexOf("artifact-signing-action"));
+      expect(sign.indexOf("name: signed-windows")).toBeGreaterThan(sign.indexOf("Get-AuthenticodeSignature"));
+      // Whoever takes an artifact by a pattern takes none of these.
+      const jobs = [...yml.matchAll(/^ {2}([\w-]+):\n/gm)].map((m) => m[1] as string).filter((name) => job(name).includes("steps:"));
+      expect(jobs.filter((name) => job(name).includes("unsigned-windows"))).toEqual(["binaries", "sign-windows"]);
+      expect([...yml.matchAll(/^\s+pattern: (\S+)$/gm)].map((m) => m[1])).toEqual(["unsigned-windows-*", "archive-*"]);
+      expect(step("binaries", "Archive")).not.toContain("windows");
+      expect(job("binaries")).toMatch(/- name: Archive[^\n]*\n {8}if: matrix\.goos != 'windows'\n/);
+    });
+
+    it("the release goes on without them, and nothing of a dry run is published", () => {
+      expect(job("digests")).toMatch(/needs: \[version, binaries, sign-windows, image\]/);
+      for (const name of ["digests", "package", "release", "publish"]) expect(job(name), name).toMatch(/^ {4}if: (?:>-\n {6})?\$\{\{ !cancelled\(\) && needs\.[\w-]+\.result == 'success'/m);
+      expect(job("image")).toMatch(/^ {4}if: github\.event_name == 'push'\n/m);
+      expect(job("release")).toMatch(/^ {4}if: .*&& github\.event_name == 'push' \}\}\n/m);
+      expect(job("digests")).toMatch(/attest-build-provenance@\S+ # \S+\n {8}if: github\.event_name == 'push'\n/);
+    });
+
+    /** The steps of the digests job and the last one of the release, over archives that are only names. */
+    function release(signed: boolean, { archives = ["darwin-arm64", "darwin-amd64", "linux-amd64", "linux-arm64"], stray = false } = {}) {
+      const cwd = tempDir();
+      const env = { VERSION: "1.2.3", SIGNED: String(signed), GITHUB_STEP_SUMMARY: join(cwd, "summary.md"), DIGEST: `sha256:${"0".repeat(64)}`, TAG: "v1.2.3", REPOSITORY: "hazemdawahi/lunafold" };
+      for (const target of archives) put(join(cwd, "dist", `lunafold-1.2.3-${target}.tar.gz`), target);
+      if (stray) put(join(cwd, "dist", "lunafold-1.2.3-windows-amd64.tar.gz"), "from nowhere");
+      if (signed) for (const arch of ["amd64", "arm64"]) for (const name of ["lunafold.exe", "lunafoldw.exe"]) put(join(cwd, "signed", arch, name), `${name} ${arch}`);
+      // GNU tar's flags, on a Mac too, and a gh that only says what it got.
+      put(join(cwd, "bin", "tar"), `#!/bin/sh\nfor a; do case $a in --format=*|--owner=*|--group=*|--numeric-owner|--mode=*) ;; *) set -- "$@" "$a" ;; esac; shift; done\nCOPYFILE_DISABLE=1 exec /usr/bin/tar --format ustar "$@"\n`);
+      put(join(cwd, "bin", "sha256sum"), '#!/bin/sh\nexec shasum -a 256 "$@"\n');
+      put(join(cwd, "bin", "gh"), '#!/bin/sh\nprintf "%s\\n" "$@" > gh.txt\n');
+      for (const name of ["tar", "sha256sum", "gh"]) chmodSync(join(cwd, "bin", name), 0o755);
+      const run = (of: string, name: string, at = cwd) => bash(step(of, name), at, { ...env, PATH: `${join(cwd, "bin")}:${process.env.PATH}` });
+      const windows = run("digests", "Windows (ustar");
+      const sums = run("digests", "SHA256SUMS", join(cwd, "dist"));
+      const text = (name: string) => (existsSync(join(cwd, name)) ? readFileSync(join(cwd, name), "utf8") : "");
+      return { cwd, windows, sums, last: () => run("release", "Create the release"), text };
+    }
+
+    it("without a signature: four archives, a word that Windows is left out, and a release that says so", () => {
+      const r = release(false);
+      expect([r.windows.status, r.sums.status, r.last().status]).toEqual([0, 0, 0]);
+      expect(r.text("summary.md")).toBe("Windows is left out of 1.2.3: its programs were not signed.\n");
+      expect(r.text("dist/SHA256SUMS").trim().split("\n")).toHaveLength(4);
+      expect(r.text("gh.txt")).toContain("This version is not there for Windows.");
+      expect(r.text("gh.txt")).not.toMatch(/windows-(?:amd64|arm64)/);
+    });
+
+    it("an archive for Windows that nobody signed stops the release, twice", () => {
+      const r = release(false, { stray: true });
+      expect([r.sums.status, r.sums.stdout]).toEqual([1, expect.stringContaining("expected 4 archives, found")]);
+      expect([r.last().status, r.text("gh.txt")]).toEqual([1, ""]);
+    });
+
+    it("signed: six archives, each of Windows with its two programs, as setup reads them", () => {
+      const r = release(true);
+      expect([r.windows.status, r.sums.status, r.last().status], r.windows.stderr + r.sums.stdout).toEqual([0, 0, 0]);
+      expect(r.text("dist/SHA256SUMS").trim().split("\n")).toHaveLength(6);
+      expect(r.text("gh.txt")).not.toContain("not there for Windows");
+      const files = extractFiles(new Uint8Array(readFileSync(join(r.cwd, "dist", "lunafold-1.2.3-windows-arm64.tar.gz"))), ["lunafold.exe", "lunafoldw.exe"], 1_000);
+      expect(Object.values(files).map((bytes) => new TextDecoder().decode(bytes))).toEqual(["lunafold.exe arm64", "lunafoldw.exe arm64"]);
+      const out = join(r.cwd, "digests.json");
+      expect(script("write-release-digests.mjs", ["--version", "1.2.3", "--dist", join(r.cwd, "dist"), "--image-digest", digestOf("0"), "--out", out]).status).toBe(0);
+      expect(Object.keys(parseReleaseDigests(readFileSync(out, "utf8"), "1.2.3").archives)).toHaveLength(6);
+    });
+  });
+
   it("attaches the packed npm package to the GitHub Release", () => {
     const release = job("release");
     expect(release).toMatch(/- uses: actions\/download-artifact@[0-9a-f]{40} # \S+\n {8}with:\n {10}name: npm-package\n {10}path: dist\n/);
@@ -79,14 +164,12 @@ describe("release.yml", () => {
   });
 
   it("publishes to npm only when NPM_TRUSTED_PUBLISHING is true, else the run's summary says how to by hand", () => {
-    expect(job("publish")).toMatch(/^ {4}if: vars\.NPM_TRUSTED_PUBLISHING == 'true'\n/m);
+    expect(job("publish")).toMatch(/^ {4}if: \$\{\{ !cancelled\(\) && needs\.release\.result == 'success' && vars\.NPM_TRUSTED_PUBLISHING == 'true' \}\}\n/m);
     // Only once the GitHub Release exists (it carries the archives setup downloads).
     expect(job("publish")).toMatch(/^ {4}needs: \[version, release\]\n/m);
-    const step = /- name: How to publish to npm by hand\n {8}if: vars\.NPM_TRUSTED_PUBLISHING != 'true'\n {8}run: \|\n((?: {10}.*\n)+)/.exec(job("release"));
-    expect(step).not.toBeNull();
-    const run = (step?.[1] ?? "").replace(/^ {10}/gm, "");
-    const bash = (script: string, cwd: string, env: Record<string, string>) =>
-      spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], { cwd, encoding: "utf8", env: { PATH: process.env.PATH, ...env } });
+    const byHand = /- name: How to publish to npm by hand\n {8}if: vars\.NPM_TRUSTED_PUBLISHING != 'true'\n {8}run: \|\n((?: {10}.*\n)+)/.exec(job("release"));
+    expect(byHand).not.toBeNull();
+    const run = (byHand?.[1] ?? "").replace(/^ {10}/gm, "");
     for (const [version, tag] of [["0.1.0", "latest"], ["0.2.0-rc.1", "next"]] as const) {
       const cwd = tempDir();
       const tgz = `lunafold-${version}.tgz`;
@@ -301,6 +384,20 @@ describe("write-release-digests.mjs", () => {
     const parsed = parseReleaseDigests(readFileSync(out, "utf8"), "1.2.3");
     expect(parsed.archives["lunafold-1.2.3-linux-arm64.tar.gz"]).toBe(createHash("sha256").update("archive linux-arm64").digest("hex"));
     expect(parsed.image.reference).toBe(`ghcr.io/hazemdawahi/lunafold-machine:1.2.3@${digest}`);
+  });
+
+  it("names both archives of Windows or neither", () => {
+    const d = dist("1.2.3");
+    const run = () => script("write-release-digests.mjs", ["--version", "1.2.3", "--dist", d, "--image-digest", digest, "--out", join(d, "o.json")]);
+    const windows = () => Object.keys(parseReleaseDigests(readFileSync(join(d, "o.json"), "utf8"), "1.2.3").archives).filter((name) => name.includes("windows"));
+    expect(run().status).toBe(0);
+    expect(windows()).toEqual([]);
+    writeFileSync(join(d, "lunafold-1.2.3-windows-arm64.tar.gz"), "archive windows-arm64");
+    const half = run();
+    expect([half.status, half.stderr]).toEqual([1, expect.stringMatching(/windows-amd64\.tar\.gz not found/)]);
+    writeFileSync(join(d, "lunafold-1.2.3-windows-amd64.tar.gz"), "archive windows-amd64");
+    expect(run().status).toBe(0);
+    expect(windows()).toEqual(["lunafold-1.2.3-windows-amd64.tar.gz", "lunafold-1.2.3-windows-arm64.tar.gz"]);
   });
 
   it.each([

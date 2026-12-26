@@ -32,7 +32,7 @@ func (a *Adapter) continuationPrompt(c contract.Continuation, subagents []string
 	if c.TurnState == contract.TurnAwaitingPermission {
 		b.WriteString(" A permission request you made was cancelled; ask again if you still need it.")
 	}
-	b.WriteString(contract.OldFilesText(c.PendingPaths))
+	b.WriteString(contract.OtherSystemText(c.FromOS, contract.HostOS()) + contract.OldFilesText(c.PendingPaths))
 	if len(subagents) > 0 {
 		b.WriteString(" Subagents that were stopped: " + strings.Join(subagents, ", ") + ".")
 	}

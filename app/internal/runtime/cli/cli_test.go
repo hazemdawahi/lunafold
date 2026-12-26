@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,20 @@ import (
 
 const cliToken = "lfd_FAKE-cli-token"
 
+// notOnAPC skips a test of what a PC does not do itself, or what it cannot stand in for.
+func notOnAPC(t *testing.T, why string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip(why)
+	}
+}
+
+const (
+	runsOnAServer   = "a server runs Linux, and this command runs only there"
+	standInServer   = "the server's part runs in a shell on this computer, with a server's paths and file modes"
+	standInTerminal = "a PTY stands for the terminal"
+)
+
 type rig struct {
 	home     string
 	router   *fakews.Router
@@ -36,7 +51,8 @@ type rig struct {
 	command  func(ctx context.Context, name string, args ...string) (string, error)
 	runInput func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, name string, args ...string) error
 	flyAPI   string
-	stdin    string // of the commands in the container, "" for a code
+	task     func(ctx context.Context) error // starts the scheduled task of a PC
+	stdin    string                          // of the commands in the container, "" for a code
 }
 
 func newRig(t *testing.T, withConfig bool) *rig {
@@ -49,6 +65,9 @@ func newRig(t *testing.T, withConfig bool) *rig {
 	r := &rig{home: home, router: fakews.New(t), secrets: fakes.NewSecrets(), adapter: fakes.NewAdapter(), syncer: fakes.NewSyncer(),
 		spaceID: contract.NewID(contract.IDPrefixSpace, time.Unix(1_800_000_000, 0))}
 	r.command = func(_ context.Context, name string, _ ...string) (string, error) { return "v22.22.0\n", nil }
+	if runtime.GOOS == "windows" { // never this PC's own task
+		r.task = func(context.Context) error { return errors.New("no task") }
+	}
 	if withConfig {
 		now := time.Unix(1_800_000_000, 0)
 		cfg := contract.LaptopConfig{Version: 1, RouterURL: r.router.URL, DeploymentID: contract.NewID(contract.IDPrefixDeployment, now),
@@ -74,7 +93,7 @@ func (r *rig) env(stdin string, args ...string) (Env, *bytes.Buffer, *bytes.Buff
 	out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
 	return Env{Args: args, Stdin: strings.NewReader(stdin), Stdout: out, Stderr: errOut, Home: r.home, Version: "0.1.0",
 		Executable: "/usr/local/bin/lunafold", Environ: []string{"LUNAFOLD_TEST_HOOKS=1"}, Secrets: r.secrets, Command: r.command,
-		RunInput: r.runInput, FlyAPI: r.flyAPI, adminPoll: 5 * time.Millisecond, Components: node.Components{
+		RunInput: r.runInput, FlyAPI: r.flyAPI, adminPoll: 5 * time.Millisecond, startTask: r.task, Components: node.Components{
 			Storage: func(node.StorageOptions) (contract.Storage, error) {
 				return fakes.NewStorage("dev_01test", "Mac", nil), nil
 			},
@@ -651,6 +670,7 @@ func TestBringBackWaitsForTheReplyUnlessNow(t *testing.T) {
 }
 
 func TestRunnerHealthCommand(t *testing.T) {
+	notOnAPC(t, runsOnAServer)
 	r := newRig(t, false)
 	data := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(data, "state"), 0o700)

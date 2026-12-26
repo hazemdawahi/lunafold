@@ -290,6 +290,7 @@ func TestMachinesNarrow(t *testing.T) {
 
 // A real terminal's own width counts.
 func TestMachinesInATerminal(t *testing.T) {
+	notOnAPC(t, standInTerminal)
 	devices, machine, sessions := fleet()
 	r := hubWith(t, devices, machine, sessions)
 	ours, theirs, err := pty.Open()

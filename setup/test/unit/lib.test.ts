@@ -12,7 +12,7 @@ import { deviceNameFromHostname, rand6, validateDeviceName, validateDisplayName,
 import { archiveName, archiveUrl, parseReleaseDigests } from "../../src/lib/release.ts";
 import { apiKeyProblem, devInstallInstructions, machineEnvLines, oneLiner, sshInstallStream } from "../../src/lib/remote-script.ts";
 import { backoffMs, withRetry } from "../../src/lib/retry.ts";
-import { extractSingleFile } from "../../src/lib/tar.ts";
+import { extractFiles } from "../../src/lib/tar.ts";
 import { liveTempDirs, removeStaleTempDirs, withSecretsFile } from "../../src/lib/temp.ts";
 import { newBootstrapToken } from "../../src/lib/tokens.ts";
 import { DEFAULTS, ProviderError } from "../../src/contract.ts";
@@ -73,6 +73,14 @@ describe("release digests", () => {
     expect(archiveName("1.2.3", "darwin", "arm64")).toBe("lunafold-1.2.3-darwin-arm64.tar.gz");
     expect(archiveUrl("1.2.3", "x.tar.gz")).toBe("https://github.com/hazemdawahi/lunafold/releases/download/v1.2.3/x.tar.gz");
   });
+  it("knows the archives of Windows, and is whole without them", () => {
+    const [name, sum] = [archiveName("1.2.3", "windows", "arm64"), "a".repeat(64)];
+    const read = (more: object) => parseReleaseDigests(JSON.stringify({ ...w.digests, archives: { ...w.digests.archives, ...more } }), "1.2.3");
+    expect(name).toBe("lunafold-1.2.3-windows-arm64.tar.gz");
+    expect(read({}).archives[name]).toBeUndefined();
+    expect(read({ [name]: sum }).archives[name]).toBe(sum);
+    for (const wrong of ["", "a", null, 1]) expect(() => read({ [name]: wrong })).toThrow(/release-digests.json is invalid/);
+  });
   it.each([
     ["not JSON", "{"],
     ["another version", JSON.stringify({ ...w.digests, version: "1.2.4" })],
@@ -86,6 +94,8 @@ describe("release digests", () => {
 });
 
 describe("tar", () => {
+  const one = (gz: Uint8Array): Uint8Array => extractFiles(gz, ["lunafold"], 100).lunafold as Uint8Array;
+
   it("rejects symlinks, hard links and every other non-regular entry type", () => {
     const withType = (type: string) => {
       const tar = Buffer.from(gunzipSync(tarGz({ lunafold: "bin" })));
@@ -97,22 +107,29 @@ describe("tar", () => {
       return new Uint8Array(gzipSync(tar));
     };
     // The re-checksummed type "0" archive is accepted: below only the entry type differs.
-    expect(new TextDecoder().decode(extractSingleFile(withType("0"), "lunafold", 100))).toBe("bin");
+    expect(new TextDecoder().decode(one(withType("0")))).toBe("bin");
     for (const t of ["1", "2", "3", "4", "6", "7", "g", "x", "L", "K"]) {
-      expect(() => extractSingleFile(withType(t), "lunafold", 100)).toThrow(`Unexpected entry type "${t}"`);
+      expect(() => one(withType(t))).toThrow(`Unexpected entry type "${t}"`);
     }
   });
 
   it("extracts the single lunafold file", () => {
-    expect(new TextDecoder().decode(extractSingleFile(tarGz({ lunafold: "bin" }), "lunafold", 100))).toBe("bin");
-    expect(new TextDecoder().decode(extractSingleFile(tarGz({ "./lunafold": "bin" }), "lunafold", 100))).toBe("bin");
+    expect(new TextDecoder().decode(one(tarGz({ lunafold: "bin" })))).toBe("bin");
+    expect(new TextDecoder().decode(one(tarGz({ "./lunafold": "bin" })))).toBe("bin");
+  });
+  it("extracts both programs of Windows, and takes no archive with one of them or with one twice", () => {
+    const [bin, quiet] = ["lunafold.exe", "lunafoldw.exe"];
+    const both = extractFiles(tarGz({ [quiet]: "w", [bin]: "c" }), [bin, quiet], 100);
+    expect(Object.entries(both).map(([name, bytes]) => [name, new TextDecoder().decode(bytes)])).toEqual([[bin, "c"], [quiet, "w"]]);
+    expect(() => extractFiles(tarGz({ [bin]: "c" }), [bin, quiet], 100)).toThrow(/does not contain lunafoldw\.exe/);
+    expect(() => extractFiles(tarGz({ [bin]: "a", [`./${bin}`]: "b", [quiet]: "w" }), [bin, quiet], 100)).toThrow(/Unexpected file/);
   });
   it("rejects extra files, missing file, oversize entries, bad checksums and non-gzip input", () => {
-    expect(() => extractSingleFile(tarGz({ lunafold: "a", "../evil": "b" }), "lunafold", 100)).toThrow(/Unexpected file/);
-    expect(() => extractSingleFile(tarGz({ other: "a" }), "lunafold", 100)).toThrow(/Unexpected file/);
-    expect(() => extractSingleFile(tarGz({}), "lunafold", 100)).toThrow(/does not contain/);
-    expect(() => extractSingleFile(tarGz({ lunafold: "x".repeat(200) }), "lunafold", 100)).toThrow();
-    expect(() => extractSingleFile(new Uint8Array([1, 2, 3]), "lunafold", 100)).toThrow(/not a valid gzip/);
+    expect(() => one(tarGz({ lunafold: "a", "../evil": "b" }))).toThrow(/Unexpected file/);
+    expect(() => one(tarGz({ other: "a" }))).toThrow(/Unexpected file/);
+    expect(() => one(tarGz({}))).toThrow(/does not contain/);
+    expect(() => one(tarGz({ lunafold: "x".repeat(200) }))).toThrow();
+    expect(() => one(new Uint8Array([1, 2, 3]))).toThrow(/not a valid gzip/);
     const real = tempDir();
     writeFileSync(join(real, "lunafold"), "real tar");
     const archive = join(real, "a.tar.gz");
@@ -123,7 +140,7 @@ describe("tar", () => {
       : ["--format=ustar", "--owner=0", "--group=0", "--numeric-owner"];
     execFileSync("tar", ["-czf", archive, ...flags, "-C", real, "lunafold"], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
     const bytes = new Uint8Array(execFileSync("cat", [archive]));
-    expect(new TextDecoder().decode(extractSingleFile(bytes, "lunafold", 100))).toBe("real tar");
+    expect(new TextDecoder().decode(one(bytes))).toBe("real tar");
   });
 });
 

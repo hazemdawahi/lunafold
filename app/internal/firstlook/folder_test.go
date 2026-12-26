@@ -556,7 +556,7 @@ func TestFoundFoldersAreYours(t *testing.T) {
 	}
 	w.o.Folder = ""
 	f = newFinder(w.o)
-	if info, err := os.Stat("/dev"); err != nil || disk(info) == disk(f.above[0].info) {
+	if info, err := os.Stat("/dev"); err != nil || disk("/dev", info) == disk(f.above[0].path, f.above[0].info) {
 		t.Skip("/dev is no disk of its own here")
 	} else {
 		f.above[0].info = info

@@ -119,7 +119,9 @@ func TestStateMapAndPlacement(t *testing.T) {
 		"messageId": "u1", "timestamp": ts(1), "trackedFileBackups": map[string]any{
 			env:       map[string]any{"backupFileName": BackupHash(env) + "@v1", "version": 1},
 			"main.go": map[string]any{"backupFileName": BackupHash(filepath.Join(e.space, "main.go")) + "@v1", "version": 1},
-			".pypirc": map[string]any{"backupFileName": nil, "version": 1}}}})
+			".pypirc": map[string]any{"backupFileName": nil, "version": 1},
+			// a tool typed the path in other letters, as Windows lets it
+			"keys/id_rsa": map[string]any{"backupFileName": BackupHash("typed another way") + "@v1", "version": 1}}}})
 	p := e.writeTranscript(t, testSID, e.space, userPrompt(t, "u1", e.space, "edit", 0), snapshot)
 	sdir := filepath.Join(filepath.Dir(p), testSID)
 	for _, rel := range []string{"tool-results/r1.txt", "subagents/agent-1.jsonl", "subagents/agent-1.meta.json",
@@ -130,7 +132,7 @@ func TestStateMapAndPlacement(t *testing.T) {
 	fh := filepath.Join(e.cfg, "file-history", testSID)
 	for _, n := range []string{BackupHash(env) + "@v1", BackupHash(env) + "@v2", BackupHash(filepath.Join(e.space, "main.go")) + "@v1",
 		BackupHash(filepath.Join(e.space, "config", "secrets.json")) + "@v1", BackupHash(filepath.Join(e.space, ".pypirc")) + "@v1",
-		"starter.json"} {
+		BackupHash("typed another way") + "@v1", "starter.json"} {
 		writeFile(t, filepath.Join(fh, n), "x")
 	}
 	writeFile(t, filepath.Join(e.cfg, "uploads", testSID, "img.png"), "x")
@@ -168,6 +170,7 @@ func TestStateMapAndPlacement(t *testing.T) {
 		"file-history/" + BackupHash(filepath.Join(e.space, "config", "secrets.json")) + "@v1": {contract.ClassLocal, false,
 			contract.StateSetResume},
 		"file-history/" + BackupHash(filepath.Join(e.space, ".pypirc")) + "@v1": {contract.ClassLocal, false, contract.StateSetResume},
+		"file-history/" + BackupHash("typed another way") + "@v1":               {contract.ClassLocal, false, contract.StateSetResume},
 	}
 	for rel, w := range want {
 		f, ok := got[pre+rel]
@@ -327,6 +330,18 @@ func TestContinuationPrompt(t *testing.T) {
 	got = seamLaptop.ContinuationPrompt(ctx, noTranscript, contract.Continuation{TurnState: contract.TurnMidTurn, PendingPaths: []string{"app/login.ts"}})
 	if !strings.Contains(got, " These files may not have their latest changes: app/login.ts. Check") {
 		t.Fatalf("a path of a complete flush %q", got)
+	}
+	// from Windows, or to it: the new system stands before the files (handoff.md §11 rule 13)
+	other, here := contract.OSWindows, "This session now runs on "
+	if contract.HostOS() == contract.OSWindows {
+		other = contract.OSLinux
+	}
+	got = seamLaptop.ContinuationPrompt(ctx, noTranscript, contract.Continuation{TurnState: contract.TurnMidTurn, FromOS: other, PendingPaths: []string{"a.go"}})
+	if strings.Count(got, here) != 1 || !strings.Contains(got, "on your laptop."+contract.OtherSystemText(other, contract.HostOS())+" These files may not") {
+		t.Fatalf("from another system %q", got)
+	}
+	if got = seamLaptop.ContinuationPrompt(ctx, noTranscript, contract.Continuation{TurnState: contract.TurnMidTurn, FromOS: contract.HostOS()}); got != base {
+		t.Fatalf("from the same system %q", got)
 	}
 	// stopped subagents from the cut turn
 	laptop.writeTranscript(t, testSID, laptop.space, userPrompt(t, "u0", laptop.space, "old", 0),

@@ -10,7 +10,7 @@ import { SoftAuthenticator, type CreationOptionsJSON, type RequestOptionsJSON } 
 export const SESSION_COOKIE = "__Host-lf_session";
 
 export interface BootstrapRequest {
-  laptop: { name: string; appVersion: string; os: "darwin" | "linux"; arch: "arm64" | "amd64" };
+  laptop: { name: string; appVersion: string; os: "darwin" | "linux" | "windows"; arch: "arm64" | "amd64" };
   space: { name: string; caseInsensitive: boolean };
   machine: { provider: "fly" | "own" | "none"; name: string };
 }

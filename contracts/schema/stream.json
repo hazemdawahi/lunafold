@@ -165,10 +165,11 @@
         "spaceComplete": { "type": "boolean", "description": "false: the releasing holder ran out of budget before its space changes were committed (handoff.md §2.1 R4)" },
         "pendingPaths": { "type": "array", "maxItems": 100, "items": { "$ref": "common.json#/$defs/RelPath" }, "description": "first 100 of: the space paths touched by the cut turn when the release flush did not finish, plus the paths the flush left as conflict copies or lock-blocked, or never sent (Syncer.PendingPaths); handoff.md §2.1 R4" },
         "cutText": { "type": "string", "minLength": 1, "description": "only with needed true: the message the agent was writing when its reply was cut and keeps in no file, redacted and with path tokens; at most cutTextMaxBytes, the end of a longer one after [...] (stream.md §7.3, handoff.md §11 rule 12)" },
-        "prompt": { "$ref": "#/$defs/QueuedPrompt", "description": "the message whose reply was cut (D-604); the router fills it in and ignores one in a release; turnId is then the reply that first began with it (handoff.md §11 rule 2)" }
+        "prompt": { "$ref": "#/$defs/QueuedPrompt", "description": "the message whose reply was cut (D-604); the router fills it in and ignores one in a release; turnId is then the reply that first began with it (handoff.md §11 rule 2)" },
+        "fromOs": { "$ref": "common.json#/$defs/Os", "description": "only with needed true: the system of fromDeviceId (D-865); the router fills it in and ignores one in a release (handoff.md §11 rule 13)" }
       },
       "if": { "properties": { "needed": { "const": false } }, "required": ["needed"] },
-      "then": { "properties": { "turnState": { "const": "idle" }, "turnId": { "type": "null" }, "cutAt": { "type": "null" }, "cutText": false, "prompt": false } },
+      "then": { "properties": { "turnState": { "const": "idle" }, "turnId": { "type": "null" }, "cutAt": { "type": "null" }, "cutText": false, "prompt": false, "fromOs": false } },
       "unevaluatedProperties": false
     },
     "PromptSource": {

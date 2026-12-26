@@ -10,6 +10,11 @@ export const RELEASE_TARGETS = [
   { os: "linux", arch: "amd64" },
   { os: "linux", arch: "arm64" },
 ] as const;
+/** In a release only when they were signed (D-864). */
+export const SIGNED_TARGETS = [
+  { os: "windows", arch: "amd64" },
+  { os: "windows", arch: "arm64" },
+] as const;
 
 export interface ReleaseDigests {
   schemaVersion: 1;
@@ -60,9 +65,10 @@ export function parseReleaseDigests(text: string, packageVersion: string): Relea
   if (d.version !== packageVersion) throw bad(`version ${d.version} does not match the package version ${packageVersion}`);
   if (d.repository !== REPO) throw bad("repository");
   if (typeof d.archives !== "object" || d.archives === null) throw bad("archives");
-  for (const t of RELEASE_TARGETS) {
+  for (const t of [...RELEASE_TARGETS, ...SIGNED_TARGETS]) {
     const name = archiveName(d.version, t.os, t.arch);
     const sum = (d.archives as Record<string, unknown>)[name];
+    if (sum === undefined && t.os === "windows") continue;
     if (typeof sum !== "string" || !HEX64.test(sum)) throw bad(`no SHA-256 for ${name}`);
   }
   const img = d.image;

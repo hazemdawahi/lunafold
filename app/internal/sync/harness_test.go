@@ -419,13 +419,6 @@ func withCaseSensitiveSpace() deviceOption { return func(c *deviceConfig) { c.ca
 
 type deviceOption func(*deviceConfig)
 
-// needWatcher skips a test where the file watcher is not written yet (watch_other.go).
-func needWatcher(t testing.TB) {
-	if runtime.GOOS == "windows" {
-		t.Skip("there is no file watcher for Windows yet")
-	}
-}
-
 // onlyOnAServer skips a test of what protects a server's root user: a server is never a Windows PC.
 func onlyOnAServer(t testing.TB) {
 	if runtime.GOOS == "windows" {
@@ -496,9 +489,6 @@ func (c *cluster) device(name string, kind contract.DeviceKind, opts ...deviceOp
 	for _, o := range opts {
 		o(&cfg)
 	}
-	if cfg.watcher {
-		needWatcher(c.t)
-	}
 	id := "dev_" + strings.ToLower(name)
 	c.mu.Lock()
 	c.kinds[id] = kind
@@ -562,7 +552,8 @@ func (d *device) begin() {
 			}
 			return []contract.LocalSpace{d.localSpace()}
 		}}
-	opts := Options{FileSyncDebounce: d.cfg.debounce, FullRescanInterval: d.cfg.rescan, NoWatcher: !d.cfg.watcher, windows: d.cfg.windows}
+	opts := Options{FileSyncDebounce: d.cfg.debounce, FullRescanInterval: d.cfg.rescan, NoWatcher: !d.cfg.watcher,
+		windows: d.cfg.windows, gitAsStored: !d.cfg.windows}
 	if os.Getenv("LUNAFOLD_SYNC_TEST_LOG") != "" {
 		opts.Logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug})).With("device", d.name)
 	}

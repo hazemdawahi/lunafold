@@ -67,7 +67,7 @@ func TestFlushThenPrepareOnTheNewHolder(t *testing.T) {
 	if err := mac.s.PrepareSession(ctx, sid, 2, contract.ResumeFrom{AgentSeq: res.AgentSeq, Transcript: res.Transcript}, false); err != nil {
 		t.Fatal(err)
 	}
-	if got := mac.readTranscript(t); got != strings.ReplaceAll(l1+l2, lap.space, mac.space) {
+	if got := mac.readTranscript(t); got != onDevice(l1+l2, lap, mac) {
 		t.Fatalf("machine transcript = %q", got)
 	}
 	evs := w.events.Stored(sid)

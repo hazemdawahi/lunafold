@@ -69,6 +69,16 @@ type engine struct {
 	gitWait     map[string]time.Time
 	refetch     map[string]bool // path → force (overwrite local .git file)
 	urgent      map[string]bool // space paths to scan without debounce
+	// links: this user may make symlinks here (linksHere). nil: not tried yet.
+	links *bool
+	// gitOwn are git's three keys of the stored configs that have no record with them yet: of one whose folder moved
+	// (comesAlong), and of one that this device meets (learnGitOwn). The next record takes them (setRec).
+	gitOwn map[string]*gitOwn
+	// takesIn: a .lunafoldignore on a PC brings something back, so the watcher tells of ignored folders too (skipWatch).
+	takesIn atomic.Bool
+	// watchTries counts the watches that ended by themselves (watchAgain), and watchAt is when the next one may start.
+	watchTries int
+	watchAt    time.Time
 	// urgentLater are scanned on the next retry tick (changes waiting for index.lock, …).
 	urgentLater map[string]bool
 	// inUse are the changed files that another program keeps from being read (D-424, holdBack), and heldUp the
@@ -191,7 +201,7 @@ func newEngine(s *Syncer, ns, root string) *engine {
 		noSpace: map[string]bool{}, inUse: map[string]heldFile{}, heldUp: map[string]bool{}, unreadRules: map[string]string{}, former: map[string]formerRecord{}, dirtyFormer: map[string]bool{}, packed: map[string]packedFile{},
 		wakeCh: make(chan struct{}, 1), done: make(chan struct{}), dirty: map[string]bool{}, wentAt: map[string]time.Time{}, settledLosses: map[lossKey]bool{},
 		appliedCh: make(chan struct{}), unsent: map[string]contract.UnsentFile{}, volumes: mountsBelow}
-	e.st.warnings = map[string]contract.Warning{}
+	e.st.warnings, e.gitOwn = map[string]contract.Warning{}, map[string]*gitOwn{}
 	e.firsts, e.told, e.there = map[waitKey]waitChange{}, map[string]bool{}, map[string]bool{}
 	e.upRules = &ruleView{e: e, own: true}
 	e.downRules = &ruleView{e: e}
@@ -852,6 +862,12 @@ func (e *engine) setRec(p string, r *record) {
 	}
 	if r.Refs == nil && r.observed() && isPackedRefs(p) {
 		r.Refs = e.syncedRefs(p, r.ContentID)
+	}
+	if own := e.gitOwn[p]; own != nil {
+		r.GitOwn = own
+		delete(e.gitOwn, p)
+	} else if old := e.recs[p]; r.GitOwn == nil && old != nil {
+		r.GitOwn = old.GitOwn
 	}
 	e.recs[p] = r
 	e.dirtyRecs[p] = true

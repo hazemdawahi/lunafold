@@ -1,5 +1,6 @@
 # The tests of the packages that touch the system, on GitHub's two Windows machines: as the machine's own administrator, and
-# again as an ordinary user (contracts/DECISIONS.md D-430; tools/windows/tests.ps1). No secrets: it only reads the repository.
+# again as an ordinary user (contracts/DECISIONS.md D-430; tools/windows/tests.ps1). Beside them setup's own tests, and one whole
+# day of a PC (e2e/windows) with the program as a release has it. No secrets: it only reads the repository.
 name: windows
 
 on:
@@ -26,18 +27,21 @@ env:
 
 jobs:
   tests:
-    name: tests (${{ matrix.os }})
+    name: tests (${{ matrix.os }}, ${{ matrix.part }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
+        os: [windows-latest, windows-11-arm]
+        # The tests of sync take as long as all others together.
+        part: [sync, rest]
         include:
+          # Go has no race detector for Windows on Arm64.
           - os: windows-latest
             race: race
-          # Go has no race detector for Windows on Arm64.
-          - os: windows-11-arm
-            race: ""
+    env:
+      LUNAFOLD_TEST_PART: ${{ matrix.part }}
     steps:
       - name: What this machine is
         run: |
@@ -51,14 +55,10 @@ jobs:
           "Developer Mode: $($dev.AllowDevelopmentWithoutDevLicense ?? 'not set')"
           powercfg /a
           exit 0
-      # Git for Windows would write CRLF into the test data.
+      # Git for Windows writes no CRLF into the test data: .gitattributes.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-        env:
-          GIT_CONFIG_COUNT: 1
-          GIT_CONFIG_KEY_0: core.autocrlf
-          GIT_CONFIG_VALUE_0: "false"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: app/go.mod
@@ -81,12 +81,121 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: windows-tests-${{ matrix.os }}
+          name: windows-tests-${{ matrix.os }}-${{ matrix.part }}
           path: C:\lunafold-tests\out\
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && matrix.part == 'rest'
         with:
           path: ${{ env.GO_CACHES }}
           key: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/go.sum', 'app/**/*.go') }}
+
+  setup:
+    name: setup (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.22.1
+          package-manager-cache: false
+      - name: Build it from source, as docs/guide/early-version.md says
+        run: node setup/scripts/from-source.mjs
+      - name: Setup takes this PC, and its dry run changes nothing
+        run: |
+          New-Item -ItemType Directory -Force ~/dev/my-app | Out-Null
+          node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app --dry-run; if ($LASTEXITCODE) { exit 1 }
+          if (Test-Path ~/.lunafold) { Write-Output '::error::it made a folder of its own'; exit 1 }
+      - name: Its tests, with the real registry, PowerShell and CMD of the machine
+        if: ${{ !cancelled() }}
+        run: npm test --prefix setup
+
+  day:
+    name: one day of a PC (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # The hub's runtime (workerd) exists on Windows for x64 alone: on Arm64 it, and the Node.js that starts it, run in
+        # Windows' emulation. Lunafold itself is built for the machine.
+        os: [windows-latest, windows-11-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.22.1
+          architecture: x64
+          package-manager-cache: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GO_CACHES }}
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/go.sum', 'app/**/*.go') }}
+          restore-keys: go-${{ runner.os }}-${{ runner.arch }}-
+      - name: Install what the hub, setup and the harness need
+        run: |
+          foreach ($d in 'router', 'e2e') { npm ci --prefix $d; if ($LASTEXITCODE) { exit 1 } }
+          npm ci --prefix setup --ignore-scripts; exit $LASTEXITCODE
+      - name: Build Lunafold as a release has it
+        id: build
+        run: ./tools/windows/tests.ps1 day-build
+      - name: The day of the user who is signed in
+        id: signed-in
+        run: ./tools/windows/tests.ps1 day
+      - name: The day of an ordinary user
+        if: ${{ !cancelled() && steps.signed-in.conclusion != 'skipped' }}
+        run: ./tools/windows/tests.ps1 day-user
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-day-${{ matrix.os }}
+          path: |
+            C:\lunafold-tests\out\*\day.txt
+            C:\lunafold-tests\out\*\error.txt
+            C:\lunafold-tests\out\*\hub-copy.json
+            C:\lunafold-tests\out\*\runs\*\logs\
+          if-no-files-found: ignore
+          retention-days: 7
+
+  on-linux:
+    name: the PC's repository on Linux (${{ matrix.os }})
+    needs: day
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.22.1
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-day-${{ matrix.os }}
+          path: day
+      - name: git finds it clean, with its executable bit and its link
+        run: |
+          for who in signed-in user; do node e2e/windows/checkout.ts "day/day-$who/hub-copy.json"; done

@@ -1,7 +1,7 @@
 // Setup's screen: every line of it goes through here. Results that need a look go to stderr, all others to stdout.
 import type { FitCode } from "../lib/qr.ts";
 import { codeLines } from "../ui/code.ts";
-import { bold, cleaned, lay, lookOf, marked, paint, plain, problemLines, type Sign } from "../ui/look.ts";
+import { bold, cleaned, forHere, lay, lookOf, marked, paint, plain, problemLines, type Sign } from "../ui/look.ts";
 import { moons, phase } from "../ui/moon.ts";
 import { bottomOf, lineEnd, linesTo, type Live } from "../ui/wait.ts";
 import type { CodeWait, Output, Problem, Wait } from "./types.ts";
@@ -74,7 +74,7 @@ export function consoleOutput(stdout: NodeJS.WriteStream, stderr: NodeJS.WriteSt
     warn,
     success,
     fail,
-    block: (text) => print(plain(text).split("\n")),
+    block: (text) => print(plain(forHere(text)).split("\n")),
     raw(text, screen = false) {
       last = undefined;
       bottom.raw(screen ? text : plain(text).replaceAll("\n", lineEnd(stdout)));

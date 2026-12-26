@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -8,23 +9,30 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
 // Console is a program on a pseudoconsole (ConPTY) of its own (D-428). As in a person's own window, what
 // it leaves on the console ends with the console, and what it opened elsewhere, such as a browser, lives
-// on: it is in no job. Somebody has to call Read until it fails: until then Wait may not return, since
-// Windows before 11 24H2 closes a pseudoconsole only once its output was read.
+// on. The program itself never outlives this process: a closed console does not end one that is just
+// starting, the job does. Somebody has to call Read until it fails, since Windows closes a pseudoconsole
+// only once its output was read.
 type Console struct {
 	Pid     int
 	in, out *os.File
+	job     windows.Handle // holds the program alone
+	read    chan struct{}  // closed once Read failed
 
-	mu      sync.Mutex
-	process windows.Handle // 0 once the program ended
-	console windows.Handle // 0 once the console is closed
-	closing sync.Once
+	mu       sync.Mutex
+	process  windows.Handle // 0 once the program ended
+	console  windows.Handle // 0 once the console is closed
+	closing  sync.Once
+	readFail sync.Once
 }
 
 // StartConsole starts argv in dir with env on a console of this size. argv[0] is an .exe or finds one:
@@ -55,8 +63,12 @@ func StartConsole(argv []string, dir string, env []string, cols, rows int) (*Con
 	if err != nil {
 		return nil, err
 	}
-	c := &Console{}
+	c := &Console{read: make(chan struct{})}
+	if c.job, err = newJob(alone); err != nil {
+		return nil, err
+	}
 	if err := c.open(cols, rows); err != nil {
+		_ = windows.CloseHandle(c.job)
 		return nil, err
 	}
 	var pi windows.ProcessInformation
@@ -65,6 +77,7 @@ func StartConsole(argv []string, dir string, env []string, cols, rows int) (*Con
 		_ = c.in.Close()
 		_ = c.out.Close()
 		_ = c.Close()
+		_ = windows.CloseHandle(c.job)
 		return nil, err
 	}
 	_ = windows.CloseHandle(pi.Thread)
@@ -95,16 +108,20 @@ func (c *Console) open(cols, rows int) error {
 	return nil
 }
 
-// create creates the process on the console. It inherits no handle. The empty standard handles make it
-// take those of its console: without them it would get this process's, which may be a file or a pipe.
+// create creates the process on the console and in the job. It inherits no handle. The empty standard
+// handles make it take those of its console: without them it would get this process's, which may be a
+// file or a pipe.
 func (c *Console) create(app, line, cwd *uint16, block []uint16, pi *windows.ProcessInformation) error {
-	attrs, err := windows.NewProcThreadAttributeList(1)
+	attrs, err := windows.NewProcThreadAttributeList(2)
 	if err != nil {
 		return err
 	}
 	defer attrs.Delete()
 	// This attribute's value is the console's handle itself, not a pointer to it.
 	if err := attrs.Update(windows.PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, *(*unsafe.Pointer)(unsafe.Pointer(&c.console)), unsafe.Sizeof(c.console)); err != nil {
+		return err
+	}
+	if err := attrs.Update(procThreadAttributeJobList, unsafe.Pointer(&c.job), unsafe.Sizeof(c.job)); err != nil {
 		return err
 	}
 	si := windows.StartupInfoEx{ProcThreadAttributeList: attrs.List()}
@@ -124,6 +141,7 @@ func (c *Console) Read(p []byte) (int, error) {
 	n, err := c.out.Read(p)
 	if err != nil {
 		_ = c.out.Close()
+		c.readFail.Do(func() { close(c.read) })
 	}
 	return n, err
 }
@@ -141,8 +159,15 @@ func (c *Console) Resize(cols, rows int) error {
 	return windows.ResizePseudoConsole(c.console, coord(cols, rows))
 }
 
-// Wait waits for the program to end and closes the console. It is called once. Windows gives what the
-// program left on the console a few seconds to end.
+// ErrStillOpen is Wait's error for a console that did not close: Read may never end then. The exit code is the program's.
+var ErrStillOpen = errors.New("the console did not close")
+
+// closeWait is how long Wait waits for the console. Windows ends what ignores a closed console after some five seconds,
+// but a program that came to the console in the moment of its end can hear of nothing and hold it for good.
+const closeWait = 2 * contract.AgentExitWaitMs * time.Millisecond
+
+// Wait waits for the program to end, closes the console and waits until its output was read. It is called
+// once. Windows gives what the program left on the console a few seconds to end.
 func (c *Console) Wait() (code int, err error) {
 	_, err = windows.WaitForSingleObject(c.process, windows.INFINITE)
 	var status uint32
@@ -153,7 +178,18 @@ func (c *Console) Wait() (code int, err error) {
 	_ = windows.CloseHandle(c.process)
 	c.process = 0
 	c.mu.Unlock()
-	_ = c.Close()
+	_ = windows.CloseHandle(c.job)
+	closed := make(chan struct{})
+	go func() {
+		_ = c.Close()
+		<-c.read // since Windows 11 24H2 Close returns before the console has ended
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(closeWait):
+		err = errors.Join(err, ErrStillOpen)
+	}
 	_ = c.in.Close()
 	return int(status), err
 }

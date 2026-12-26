@@ -63,45 +63,86 @@ func (e *Env) daemonStatus(err error) error {
 }
 
 // startDaemon is `lunafold daemon start [--quiet]` (D-187): a daemon that answers is enough; else
-// the service manager starts it (the launchd agent, the systemd user unit); else this command
+// the service manager starts it (the launchd agent, the systemd user unit, the scheduled task of a PC); else this command
 // starts `lunafold daemon` in a session of its own, input from /dev/null, output appended to
 // logs/daemon.out.log. It waits up to daemonStartWait for the control socket. --quiet prints
 // nothing unless the start fails.
 func startDaemon(ctx context.Context, e *Env, quiet bool) error {
-	say := func(format string, a ...any) {
-		if !quiet {
-			e.printf(format, a...)
-		}
+	already, err := e.starter().start(ctx)
+	switch {
+	case err != nil:
+		return err
+	case quiet:
+	case already:
+		e.printf("the daemon is already running\n")
+	default:
+		e.printf("daemon started\n")
 	}
-	if e.daemonUp(ctx) {
-		say("the daemon is already running\n")
-		return nil
+	return nil
+}
+
+// starter brings a daemon up; a test has steps of its own.
+type starter struct {
+	up      func(ctx context.Context) bool // a daemon answers
+	managed func(ctx context.Context) bool // the service manager took the order
+	spawn   func(exited chan<- int) error  // starts one directly; exited gets its exit status
+	doubt   time.Duration                  // a manager's daemon that does not answer after this is started directly; 0: never
+	log     string                         // where a daemon says why it does not run
+	out     string                         // where one that stopped at once does
+}
+
+func (e *Env) starter() starter {
+	s := starter{up: e.daemonUp, managed: e.startManaged, spawn: e.spawnDaemon, log: e.paths().LogFile, out: e.paths().OutLog}
+	if e.startTask != nil { // Windows says yes to a task and may start nothing (D-869)
+		s.doubt = contract.WindowsTaskWaitMs * time.Millisecond
+	}
+	return s
+}
+
+// start returns once a daemon answers. already: this call started none.
+func (s starter) start(ctx context.Context) (already bool, err error) {
+	if s.up(ctx) {
+		return true, nil
 	}
 	exited := make(chan int, 1)
-	if !e.startManaged(ctx) {
-		if err := e.spawnDaemon(exited); err != nil {
+	spawned := false
+	spawn := func() error {
+		spawned = true
+		if err := s.spawn(exited); err != nil {
 			return fmt.Errorf("the daemon did not start: %w", err)
 		}
+		return nil
 	}
-	deadline := time.Now().Add(daemonStartWait)
-	for !e.daemonUp(ctx) {
+	managed := s.managed(ctx)
+	if !managed {
+		if err := spawn(); err != nil {
+			return false, err
+		}
+	}
+	for begun := time.Now(); !s.up(ctx); {
 		select {
 		case code := <-exited:
-			if code == exitDaemonRunning {
-				say("the daemon is already running\n")
-				return nil
+			if code != exitDaemonRunning {
+				return false, fmt.Errorf("the daemon stopped at once (exit status %d): see %s", code, s.out)
 			}
-			return fmt.Errorf("the daemon stopped at once (exit status %d): see %s", code, e.paths().OutLog)
+			if !managed {
+				return true, nil
+			}
+			// The manager's daemon has the lock and was only slow: it answers soon.
 		case <-ctx.Done():
-			return ctx.Err()
+			return false, ctx.Err()
 		case <-time.After(100 * time.Millisecond):
 		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("the daemon did not answer within %s: see %s", daemonStartWait, e.paths().LogFile)
+		if !spawned && s.doubt > 0 && time.Since(begun) >= s.doubt {
+			if err := spawn(); err != nil {
+				return false, err
+			}
+		}
+		if time.Since(begun) > daemonStartWait {
+			return false, fmt.Errorf("the daemon did not answer within %s: see %s", daemonStartWait, s.log)
 		}
 	}
-	say("daemon started\n")
-	return nil
+	return false, nil
 }
 
 func (e *Env) daemonUp(ctx context.Context) bool {
@@ -112,8 +153,14 @@ func (e *Env) daemonUp(ctx context.Context) bool {
 }
 
 // startManaged asks the service manager to start the daemon: launchd when its agent is installed
-// (macOS), the systemd user manager when the unit is (Linux). false: no such manager, or it failed.
+// (macOS), the systemd user manager when the unit is (Linux), the scheduled task (Windows). false: no such manager, or it
+// failed.
 func (e *Env) startManaged(ctx context.Context) bool {
+	if e.startTask != nil {
+		tctx, cancel := context.WithTimeout(ctx, contract.WindowsTaskWaitMs*time.Millisecond)
+		defer cancel()
+		return e.startTask(tctx) == nil
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		if _, err := os.Stat(filepath.Join(e.Home, "Library", "LaunchAgents", launchdLabel+".plist")); err != nil {
@@ -160,14 +207,23 @@ func (e *Env) spawnDaemon(exited chan<- int) error {
 	return nil
 }
 
-// stopDaemon is POST /v1/shutdown, then waits until the socket is gone.
+// stopDaemon is POST /v1/shutdown, then waits until the socket is gone, and on a PC the supervisor, which would start the
+// daemon again.
 func stopDaemon(ctx context.Context, e *Env) error {
 	c := e.client()
 	sctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	err := c.Shutdown(sctx)
 	cancel()
 	if errors.Is(err, control.ErrDaemonDown) {
-		e.printf("the daemon is not running\n")
+		was, err := e.stopSupervisor(ctx)
+		switch {
+		case err != nil:
+			return err
+		case was:
+			e.printf("daemon stopped\n")
+		default:
+			e.printf("the daemon is not running\n")
+		}
 		return nil
 	}
 	if err != nil {
@@ -179,6 +235,9 @@ func stopDaemon(ctx context.Context, e *Env) error {
 		_, err := c.Status(pctx)
 		cancel()
 		if errors.Is(err, control.ErrDaemonDown) {
+			if _, err := e.stopSupervisor(ctx); err != nil {
+				return err
+			}
 			e.printf("daemon stopped\n")
 			return nil
 		}
@@ -189,6 +248,12 @@ func stopDaemon(ctx context.Context, e *Env) error {
 		}
 	}
 	return errors.New("the daemon did not stop in time")
+}
+
+func (e *Env) stopSupervisor(ctx context.Context) (was bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, stopWait)
+	defer cancel()
+	return daemon.StopSupervisor(ctx, e.paths())
 }
 
 func runRunner(ctx context.Context, e *Env, args []string) error {

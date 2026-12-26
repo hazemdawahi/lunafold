@@ -1,6 +1,10 @@
 // The laptop daemon's control API: HTTP/1.1 over the Unix socket ~/.lunafold/run/daemon.sock (config.md §3), plus
 // the test-only routes of LUNAFOLD_TEST_HOOKS=1 (A3 report: POST /v1/test/power, POST /v1/test/network).
 import { request } from "node:http";
+import { createServer, type AddressInfo } from "node:net";
+import { dirname } from "node:path";
+import { ManagedProcess } from "./proc.ts";
+import { waitFor } from "./wait.ts";
 
 /** SyncWaiting (stream.md §7.6): the first copies that wait for the hub. */
 export interface SyncWaiting {
@@ -43,17 +47,46 @@ export class ControlError extends Error {
 
 export class ControlClient {
   readonly socketPath: string;
+  /** What carries the socket to a port of this computer, on Windows (Binaries.unixProxy). */
+  private readonly proxy: { program: string; logFile: string } | null;
+  private carrier: Promise<{ process: ManagedProcess; port: number }> | null = null;
 
-  constructor(socketPath: string) {
+  constructor(socketPath: string, proxy: { program: string; logFile: string } | null = null) {
     this.socketPath = socketPath;
+    this.proxy = proxy;
   }
 
-  call<T>(method: string, path: string, body?: unknown, timeoutMs = 30_000): Promise<T> {
+  private async carry(proxy: { program: string; logFile: string }): Promise<{ process: ManagedProcess; port: number }> {
+    const free = createServer();
+    await new Promise<void>((resolve) => free.listen(0, "127.0.0.1", resolve));
+    const { port } = free.address() as AddressInfo;
+    await new Promise((resolve) => free.close(resolve));
+    const env = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined));
+    const process_ = new ManagedProcess("lf-unix-proxy", { command: proxy.program, args: ["socket", String(port), this.socketPath], env, cwd: dirname(proxy.program), logFile: proxy.logFile });
+    let said = "";
+    process_.child.stdout?.on("data", (d: Buffer) => (said += d.toString("utf8")));
+    await waitFor("lf-unix-proxy listens", () => {
+      if (!process_.running) throw new Error(`lf-unix-proxy ended; see ${proxy.logFile}`);
+      return said.includes("ready") ? true : undefined;
+    }, { timeoutMs: 30_000, intervalMs: 20 });
+    return { process: process_, port };
+  }
+
+  /** Ends what carries the socket. The next call starts it again. */
+  async close(): Promise<void> {
+    const carrier = await this.carrier;
+    this.carrier = null;
+    await carrier?.process.stop();
+  }
+
+  async call<T>(method: string, path: string, body?: unknown, timeoutMs = 30_000): Promise<T> {
+    if (this.proxy !== null) this.carrier ??= this.carry(this.proxy);
+    const carrier = await this.carrier;
     const payload = body === undefined ? undefined : JSON.stringify(body);
     return new Promise<T>((resolve, reject) => {
       const req = request(
         {
-          socketPath: this.socketPath,
+          ...(carrier === null ? { socketPath: this.socketPath } : { host: "127.0.0.1", port: carrier.port, agent: false }),
           method,
           path,
           headers: payload === undefined ? {} : { "content-type": "application/json", "content-length": Buffer.byteLength(payload) },

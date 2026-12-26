@@ -8,7 +8,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symli
 import { join } from "node:path";
 import { storageParts } from "../../setup/src/lib/storage-config.ts";
 import { ManagedProcess, type SpawnSpec } from "./proc.ts";
-import { REPO_ROOT } from "./paths.ts";
+import { homeEnv, REPO_ROOT, WINDOWS } from "./paths.ts";
 import { waitFor } from "./wait.ts";
 
 export interface RouterOptions {
@@ -121,7 +121,7 @@ export function snapshotRouter(dir: string, source?: string): { routerRoot: stri
     if (existsSync(join(from, "contracts", data))) cpSync(join(from, "contracts", data), join(snap, "contracts", data), { recursive: true });
   }
   const routerRoot = join(snap, "router");
-  symlinkSync(join(ROUTER_DIR, "node_modules"), join(routerRoot, "node_modules"), "dir");
+  symlinkSync(join(ROUTER_DIR, "node_modules"), join(routerRoot, "node_modules"), WINDOWS ? "junction" : "dir"); // not everybody may make a link there
   const assetsDir = join(dir, "assets");
   const built = join(ROUTER_DIR, "web", "dist");
   if (existsSync(built)) cpSync(built, assetsDir, { recursive: true });
@@ -174,9 +174,8 @@ export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const env: Record<string, string> = {
     PATH: process.env.PATH ?? "/usr/bin:/bin",
-    HOME: home,
+    ...homeEnv(home, (WINDOWS ? process.env.TEMP : process.env.TMPDIR) ?? "/tmp"),
     XDG_CONFIG_HOME: join(home, ".config"),
-    TMPDIR: process.env.TMPDIR ?? "/tmp",
     WRANGLER_SEND_METRICS: "false",
     WRANGLER_LOG_PATH: wranglerLogs,
     // On by default, wrangler writes every span and log line to a database of its own. On a busy disk that falls behind
@@ -191,8 +190,10 @@ export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
     FORCE_COLOR: "0",
   };
   const spec: SpawnSpec = {
-    command: join(ROUTER_DIR, "node_modules", ".bin", "wrangler"),
+    // Without the .cmd that npm puts there on Windows, which only a shell starts.
+    command: process.execPath,
     args: [
+      join(ROUTER_DIR, "node_modules", "wrangler", "bin", "wrangler.js"),
       "dev",
       "--config", configPath,
       "--ip", "127.0.0.1",

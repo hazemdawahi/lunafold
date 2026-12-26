@@ -59,7 +59,9 @@ func TestTheFilesBesideAnOldSession(t *testing.T) {
 		writeFile(t, places[lp], content)
 	}
 	writeFile(t, filepath.Join(lap.cfg, "tasks", id, "1.json"), `{"subject":"use `+plantedKey+`"}`)
-	must(t, os.Symlink(filepath.Join(lap.home, plantedKey), filepath.Join(lap.cfg, "uploads", id, "link")))
+	if mayLink(t) {
+		must(t, os.Symlink(filepath.Join(lap.home, plantedKey), filepath.Join(lap.cfg, "uploads", id, "link")))
+	}
 	lap.sync(t)
 	lap.sync(t)
 	stored := func() (out []string) {
@@ -174,7 +176,7 @@ func TestALinkOutOfASession(t *testing.T) {
 	if _, err := os.Stat(lap.transcriptPath()); err != nil {
 		t.Fatal("the session itself did not come")
 	}
-	if to, err := os.Readlink(filepath.Join(lap.cfg, "uploads", sid, "in")); err != nil || to != "sub/file.txt" {
+	if to, err := os.Readlink(filepath.Join(lap.cfg, "uploads", sid, "in")); mayLink(t) != (filepath.ToSlash(to) == "sub/file.txt") {
 		t.Errorf("a link inside is %q %v", to, err)
 	}
 	dir := strings.TrimSuffix(lap.transcriptPath(), ".jsonl")
@@ -364,7 +366,7 @@ func TestAnIdleDayAsksForNoSessions(t *testing.T) {
 
 // A path of the workspace keeps the names in it, whatever counts as a value. Anything else does not.
 func TestValuesInPaths(t *testing.T) {
-	tok, err := agentstate.NewTokenizer(contract.PathProfile{Home: "/Users/me", Spaces: map[string]string{"spc_1": "/Users/me/dev"}}, "my-company", "s3cret-value")
+	tok, err := agentstate.MacTokenizer(contract.PathProfile{Home: "/Users/me", Spaces: map[string]string{"spc_1": "/Users/me/dev"}}, "my-company", "s3cret-value")
 	must(t, err)
 	hidden := agentstate.SecretToken("my-company")
 	for in, want := range map[string]string{

@@ -12,6 +12,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -37,11 +39,18 @@ type prefixEntry struct {
 	rank  int // tie-break among equal lengths: spaces, config dir, tmp, home
 }
 
+// pcPaths is the table of a PC, which the folders of its sessions add to while others read it.
+type pcPaths struct {
+	now   atomic.Pointer[windowsPaths]
+	grows sync.Mutex
+}
+
 // Tokenizer implements contract.Tokenizer for one device's PathProfile and secrets.
 type Tokenizer struct {
 	profile  contract.PathProfile
 	prefixes []prefixEntry     // longest first
 	paths    map[string]string // token → configured path
+	win      *pcPaths          // a PC's table, in place of prefixes (D-858); nil elsewhere
 	secrets  map[string]string // token → secret value
 	search   *strings.Replacer // every secret value to its token, a longer one first
 	sorted   []string          // the secret values, for OpenSecret
@@ -57,7 +66,7 @@ var _ contract.Tokenizer = (*Tokenizer)(nil)
 func NewTokenizer(profile contract.PathProfile, secrets ...string) (*Tokenizer, error) {
 	t := &Tokenizer{profile: profile, paths: map[string]string{}, secrets: map[string]string{}}
 	add := func(p, token string, rank int, variants bool) error {
-		if p == "" {
+		if p == "" || runtime.GOOS == "windows" { // newWindowsPaths has the table of a PC
 			return nil
 		}
 		if !filepath.IsAbs(p) {
@@ -129,6 +138,14 @@ func NewTokenizer(profile contract.PathProfile, secrets ...string) (*Tokenizer, 
 		}
 	}
 	t.prefixes = uniq
+	if runtime.GOOS == "windows" {
+		win, paths, err := newWindowsPaths(profile, otherSpellings)
+		if err != nil {
+			return nil, err
+		}
+		t.paths, t.win = paths, &pcPaths{}
+		t.win.now.Store(win)
+	}
 	secrets = slices.DeleteFunc(slices.Clone(secrets), func(s string) bool { return len(s) < minSecretLen })
 	slices.SortStableFunc(secrets, func(a, b string) int { return len(b) - len(a) })
 	pairs := make([]string, 0, 2*len(secrets))
@@ -162,6 +179,7 @@ var credentialVars = map[string]bool{
 
 // IsCredentialVar reports whether name is a credential variable of state.md §14.1.
 func IsCredentialVar(name string) bool {
+	name = strings.ToUpper(name) // Windows looks a variable up in any case, and the settings of a PC go to every device
 	return credentialVars[name] || strings.HasPrefix(name, "AWS_")
 }
 
@@ -173,7 +191,7 @@ func CredentialEnvSecrets(env []string) []string {
 	var out []string
 	for _, kv := range env {
 		k, v, ok := strings.Cut(kv, "=")
-		if !ok || !IsCredentialVar(k) && !contract.HoldsAgentCredential(k) {
+		if !ok || !IsCredentialVar(k) && !contract.HoldsAgentCredential(k) && !contract.HoldsAgentCredential(strings.ToUpper(k)) {
 			continue
 		}
 		if DetectSecret(v) != "" || len(v) >= minEnvSecretLen {
@@ -225,6 +243,9 @@ func isPathChar(c byte) bool {
 
 // replacePaths is step 2 of tokenize: left to right, longest prefix at a path boundary.
 func (t *Tokenizer) replacePaths(s string) string {
+	if t.win != nil {
+		return t.win.now.Load().tokenize(s)
+	}
 	if len(t.prefixes) == 0 {
 		return s
 	}
@@ -284,29 +305,47 @@ func (t *Tokenizer) TokenizeString(s string) string { return t.replacePaths(t.es
 // the names of those are in the store as they are, and by its folder an agent finds a session.
 func (t *Tokenizer) tokenizeSecretString(s string) string {
 	s = t.escape(s)
-	if len(s) < maxPathLen && !strings.ContainsAny(s, " \t\r\n\"'`=?&;|<>$") {
-		if p := t.replacePaths(s); strings.HasPrefix(p, spaceTokenPre) {
+	if len(s) > 2 && len(s) < maxPathLen && (s[0] == '/' || s[1] == ':') {
+		// The token takes the space out of a folder such as C:\Users\John Smith.
+		if p := t.replacePaths(s); strings.HasPrefix(p, spaceTokenPre) && !strings.ContainsAny(p, " \t\r\n\"'`=?&;|<>$") {
 			return p
 		}
 	}
 	return t.replacePaths(t.replaceSecrets(s))
 }
 
-// DetokenizeString maps known tokens back to this device's configured paths and secrets; unknown
-// tokens stay as they are.
-func (t *Tokenizer) DetokenizeString(s string) string { return t.detokenize(s, true) }
+// AddFolder makes the folder of a session known as the person typed it (D-858), on a PC only. It comes before the first
+// line of the session is read, and at the start for every session that is known: a table that grows reads older text anew.
+func (t *Tokenizer) AddFolder(cwd string) {
+	if t.win == nil {
+		return
+	}
+	t.win.grows.Lock()
+	defer t.win.grows.Unlock()
+	t.win.now.Store(t.win.now.Load().withFolder(cwd, canonicalPath))
+}
 
-func (t *Tokenizer) detokenize(s string, paths bool) string {
+// DetokenizeString maps known tokens back to this device's configured paths and secrets; unknown
+// tokens stay as they are. On a PC a path gets \, as in a session: it is an event's, a folder's or a link's.
+func (t *Tokenizer) DetokenizeString(s string) string { return t.detokenize(s, "sessions/", true) }
+
+func (t *Tokenizer) detokenize(s, logicalPath string, paths bool) string {
 	i := strings.Index(s, tokenPrefix)
 	if i < 0 {
 		return s
 	}
+	style := windowsPathStyle(logicalPath, s)
 	var b strings.Builder
 	b.Grow(len(s) + 32)
 	for i >= 0 {
 		b.WriteString(s[:i])
 		s = s[i:]
 		if n, repl := t.knownToken(s); n > 0 && (paths || t.paths[s[:n]] == "") {
+			if t.win != nil && t.paths[s[:n]] != "" {
+				var used int
+				repl, used = t.win.now.Load().write(s[:n], b.String(), s[n:], style)
+				n += used
+			}
 			b.WriteString(repl)
 			s = s[n:]
 		} else {
@@ -370,21 +409,40 @@ func (t *Tokenizer) TokenizeFile(logicalPath string, data []byte) ([]byte, error
 	if strings.HasPrefix(logicalPath, "sessions/") {
 		fn = t.tokenizeSecretString
 	}
-	return t.rewrite(logicalPath, data, fn, func(s string) string { return t.replaceSecrets(t.escape(s)) })
+	return t.rewrite(logicalPath, data, fn, t.writer(logicalPath), func(s string) string { return t.replaceSecrets(t.escape(s)) })
 }
 
 // DetokenizeFile is the inverse of TokenizeFile on the same device.
 func (t *Tokenizer) DetokenizeFile(logicalPath string, data []byte) ([]byte, error) {
-	return t.rewrite(logicalPath, data, t.DetokenizeString, func(s string) string { return t.detokenize(s, false) })
+	return t.rewrite(logicalPath, data, t.writer(logicalPath), nil, func(s string) string { return t.detokenize(s, logicalPath, false) })
 }
 
-func (t *Tokenizer) rewrite(logicalPath string, data []byte, fn, secretText func(string) string) ([]byte, error) {
+// writer is how this device writes a text of the file.
+func (t *Tokenizer) writer(logicalPath string) func(string) string {
+	return func(s string) string { return t.detokenize(s, logicalPath, true) }
+}
+
+// jsonValue rewrites one JSON value. back is the way back of what is stored, nil for what is written here: a PC needs it for
+// two keys that would become the same.
+func (t *Tokenizer) jsonValue(data []byte, fn, back func(string) string) []byte {
+	var out []byte
+	switch {
+	case t.win == nil:
+		out, _ = transformJSON(data, fn)
+	case back == nil:
+		out, _ = transformJSON(rewindPaths(data, `\`), fn)
+	default:
+		out, _ = transformJSONKeys(rewindPaths(data, "/"), fn, back)
+	}
+	return out
+}
+
+func (t *Tokenizer) rewrite(logicalPath string, data []byte, fn, back, secretText func(string) string) ([]byte, error) {
 	switch modeOf(logicalPath, data) {
 	case modeJSONL:
-		return transformJSONL(data, fn), nil
+		return eachLine(data, func(line []byte) []byte { return t.jsonValue(line, fn, back) }), nil
 	case modeJSON:
-		out, _ := transformJSON(data, fn)
-		return out, nil
+		return t.jsonValue(data, fn, back), nil
 	case modeText:
 		if s := string(data); fn(s) != s {
 			return []byte(fn(s)), nil
@@ -405,8 +463,7 @@ func (t *Tokenizer) rewrite(logicalPath string, data []byte, fn, secretText func
 // TokenizeLine rewrites one transcript line (without its newline) like TokenizeFile does for
 // sessions/<sid>/transcript.jsonl.
 func (t *Tokenizer) TokenizeLine(line []byte) []byte {
-	out, _ := transformJSON(line, t.tokenizeSecretString)
-	return out
+	return t.jsonValue(line, t.tokenizeSecretString, t.DetokenizeString)
 }
 
 // RedactOwnSecrets replaces exact occurrences of the device's secrets in event text (stream.md §8.7).

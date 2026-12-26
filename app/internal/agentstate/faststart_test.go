@@ -341,7 +341,7 @@ func TestHandoffDoesNotWaitBehindConfigSync(t *testing.T) {
 	if perr != nil {
 		t.Fatal(perr)
 	}
-	if got := mac.readTranscript(t); got != strings.ReplaceAll(l1, lap.space, mac.space) {
+	if got := mac.readTranscript(t); got != onDevice(l1, lap, mac) {
 		t.Fatalf("machine transcript = %q", got)
 	}
 	select {

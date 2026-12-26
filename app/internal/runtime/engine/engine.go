@@ -26,6 +26,7 @@ type Timing struct {
 	ResumeRetries      int
 	HandoffSyncStall   time.Duration
 	SleepBudget        time.Duration
+	ShutdownBudget     time.Duration // of a sign-out or shutdown; 0: SleepBudget (D-867)
 	RevokeDeadline     time.Duration
 	ReleaseRetry       time.Duration
 	RegistrationEvery  time.Duration
@@ -33,6 +34,17 @@ type Timing struct {
 	OwnerCheck         time.Duration
 	R6Margin           time.Duration
 	AgentStart         time.Duration
+	// HalfMargin: a release keeps half its budget for its own message where that is less than R6Margin (Windows, D-429).
+	HalfMargin bool
+}
+
+// margin is how long before the end of a release's budget an agent that still runs is killed, and its flushes end, but
+// where it is half of the budget: there they have half of what is left after the kill (handoff.md §2.1).
+func (t Timing) margin(budget time.Duration) time.Duration {
+	if t.HalfMargin {
+		return min(t.R6Margin, budget/2)
+	}
+	return t.R6Margin
 }
 
 func (t *Timing) defaults() {
@@ -49,6 +61,9 @@ func (t *Timing) defaults() {
 	set(&t.ResumeRetryDelay, contract.ResumeRetryDelayMs)
 	set(&t.HandoffSyncStall, contract.HandoffSyncStallMs)
 	set(&t.SleepBudget, contract.SleepFlushBudgetMs)
+	if t.ShutdownBudget <= 0 {
+		t.ShutdownBudget = t.SleepBudget
+	}
 	set(&t.RevokeDeadline, contract.RevokeDeadlineMs)
 	set(&t.ReleaseRetry, 1000)
 	set(&t.RegistrationEvery, 30_000)
@@ -232,6 +247,8 @@ type Engine struct {
 	listsDue time.Time
 	// readySaid is what each session said last of its project's wait (ready.go).
 	readySaid map[string]ReadyStep
+	// stopUploads ends the uploads that a display which went off started (uploadNow); nil: none runs.
+	stopUploads context.CancelFunc
 }
 
 // creation is a session.create that is being created: the space and the kind of agent of its session.

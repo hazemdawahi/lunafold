@@ -94,7 +94,8 @@ An adapter also has these three, when its agent needs them (Go: `contract.CutRep
     machine gets the same proxy and CA variables from the runner's environment, those set (Go:
     `contract.NpmPassthrough`, setup's `NPM_PASSTHROUGH`).
 - The Claude CLI is never the SDK's bundled one: `CLAUDE_CODE_EXECUTABLE` always points at the installed `claude`
-  (laptop: `agents.claude.executable` or the first `claude` on `PATH`, resolved with `realpath`; machine: machine.md §1.7).
+  (laptop: `agents.claude.executable` or the first `claude` on `PATH`, resolved with `realpath`; on Windows
+  `agents.claude.executable` or the `claude.exe` that agent-profiles.md §2.2 finds, D-866; machine: machine.md §1.7).
   Its version must be ≥ `claudeCodeMinVersion` (adapter requirement) or the runner refuses to start it
   (`agent_start_failed`, details `{cliVersion}`).
 
@@ -790,7 +791,9 @@ the hook waits must be tested before "approve from phone" is promised for termin
   `MessageDisplay` 1; all others 10. No `onFailure` (fail-open). An older install can lack the `MessageDisplay` group or
   have another `Notification` matcher: `lunafold doctor` says so, and `lunafold hooks install` puts it right.
 - Lunafold's groups are recognised by `args[0] == "hook"` and a `command` whose basename is `lunafold`. Re-install
-  replaces them (also after the binary moved); uninstall removes only them (an event array left empty is removed).
+  replaces them (also after the binary moved); uninstall removes only them (an event array left empty is removed). On every
+  system `lunafold.exe` in any case, behind `/` or `\`, counts as that name too: such a file can come from a PC. Claude Code
+  starts a hook with `args` itself, without a shell, so it needs no Git Bash there.
 - Write a temp file in the same directory, fsync, rename; keep `settings.json.lunafold-backup-<UTC YYYYMMDDTHHMMSSZ>`
   (newest 3). Running terminals pick the change up (hooks are hot-reloaded).
 - Never written into project settings; stripped from the synced config (state.md §14.1).
@@ -923,10 +926,12 @@ installed at the pin; Node ≥ 22.19; Keychain items present; daemon and router 
 check); `server_key`: a machine with another seal key than the one that this computer read over SSH, or one that the
 router called removed and lists again (warning), and each machine that gets values only because a yes names its key
 (values.md §3.3); `gpu`: the line of each server's graphics card (machine.md §7.11), a warning with the states
-`restart` and `unavailable`; on Windows, that the daemon gets the notices of sleep (`power`, D-429). For each added agent
-`agent.<kind>` says where it stands (§3.12): fine when it is ready or being set up, else a warning, with the command
-when it needs a sign-in. `agent_file` is a file in `~/.lunafold/agents` that Lunafold cannot take, with the reason
-(warning, agent-profiles.md §8).
+`restart` and `unavailable`; on Windows, that the daemon gets the notices of sleep (`power`, D-429), that Git for Windows
+is there (`git`), that Lunafold's scheduled task is (`startup`, D-860), and, by name, the files that this PC cannot hold
+(`names`, D-423) and the scripts with CRLF that fail on Linux (`line_ends`, D-859): warnings, each with one step that
+helps. For each added agent `agent.<kind>` says where it stands (§3.12): fine when it is ready or being set up, else a
+warning, with the command when it needs a sign-in. `agent_file` is a file in `~/.lunafold/agents` that Lunafold cannot
+take, with the reason (warning, agent-profiles.md §8).
 
 ### 4.7 Old conversations stay on a computer (D-809)
 

@@ -52,7 +52,7 @@ func StartJob(argv []string, dir string, env []string, stdin, stdout, stderr *os
 	if err != nil {
 		return nil, err
 	}
-	job, err := newJob()
+	job, err := newJob(0)
 	if err != nil {
 		return nil, err
 	}
@@ -65,23 +65,45 @@ func StartJob(argv []string, dir string, env []string, stdin, stdout, stderr *os
 	return &Job{Pid: int(pi.ProcessId), process: pi.Process, job: job}, nil
 }
 
-// newJob is a job whose processes end when its last handle closes. It allows no breakaway: node puts
-// each child into a job of its own that lets go of the child's children, and those then leave every
-// job above it that allows that too.
+// alone is newJob's flag for a job that holds one program and nothing that it starts.
+const alone = windows.JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK
+
+// newJob is a job whose processes end when its last handle closes. Without a flag it allows no breakaway:
+// node puts each child into a job of its own that lets go of the child's children, and those then leave
+// every job above it that allows that too.
 // https://learn.microsoft.com/en-us/windows/win32/procthread/nested-jobs#creating-a-nested-job-hierarchy
-func newJob() (windows.Handle, error) {
+func newJob(flags uint32) (windows.Handle, error) {
 	job, err := windows.CreateJobObject(nil, nil) // no child inherits the handle, so it is the last one
 	if err != nil {
 		return 0, err
 	}
 	limits := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{
-		BasicLimitInformation: windows.JOBOBJECT_BASIC_LIMIT_INFORMATION{LimitFlags: windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE}}
+		BasicLimitInformation: windows.JOBOBJECT_BASIC_LIMIT_INFORMATION{LimitFlags: windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | flags}}
 	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
 		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
 		_ = windows.CloseHandle(job)
 		return 0, err
 	}
 	return job, nil
+}
+
+// EndWithThis has pid, a program that this one just started and still waits for, end when this one ends, however it ends
+// (D-869). A browser that pid opened lives on. done is for afterwards.
+func EndWithThis(pid int) (done func(), err error) {
+	h, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(pid))
+	if err != nil {
+		return nil, err
+	}
+	defer windows.CloseHandle(h)
+	job, err := newJob(alone)
+	if err != nil {
+		return nil, err
+	}
+	if err := windows.AssignProcessToJobObject(job, h); err != nil {
+		_ = windows.CloseHandle(job)
+		return nil, err
+	}
+	return func() { _ = windows.CloseHandle(job) }, nil
 }
 
 // createInJob creates the process inside job, so that nothing it starts can come before the job. Of

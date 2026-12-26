@@ -5,7 +5,7 @@ export const RELEASE_DOWNLOAD_BASE = `${PROJECT_URL}/releases/download`;
 export const PROJECT_URL_ISSUES = `${PROJECT_URL}/issues`;
 
 /** The systems that setup sets up, by `process.platform`. */
-export const SETS_UP: string[] = ["darwin", "linux"];
+export const SETS_UP: readonly string[] = ["darwin", "linux", "win32"];
 
 export const LAUNCHD_LABEL = "com.github.hazemdawahi.lunafold";
 /** The systemd user unit (config.md §7). */

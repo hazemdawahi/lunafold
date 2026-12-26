@@ -1,9 +1,10 @@
 // `npx lunafold uninstall`: removes Lunafold from this computer. Cloud resources hold the owner's files and history, so
 // setup only prints how to delete them.
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { OWN_CONTAINER_NAME, OWN_VOLUME_NAMES } from "../constants.ts";
 import { type Ctx, persist } from "../context.ts";
 import { SetupError } from "../errors.ts";
+import { takeKeys, takePrograms } from "../io/windows.ts";
 import { PATH_MARKER, profiles, takeLineOut, terminalProfiles, tilde } from "../lib/shell-path.ts";
 import { platformOf } from "../platform/index.ts";
 import { FIRST_AGENT } from "../run/agents.ts";
@@ -43,9 +44,14 @@ async function takeAgents(ctx: Ctx): Promise<boolean> {
   return took;
 }
 
-async function purge(ctx: Ctx): Promise<boolean> {
+/** `runs`: a program of Lunafold still runs, so its folder stays too. */
+async function purge(ctx: Ctx, runs: boolean): Promise<boolean> {
   const { io, paths } = ctx;
   const all = await io.fs.readdir(paths.dir);
+  if (runs) {
+    for (const name of all) if (name !== basename(paths.binDir)) await takeAway(ctx, join(paths.dir, name));
+    return true;
+  }
   const kept = OF_THE_SERVER.filter((name) => all.includes(name));
   if (kept.length === 0) {
     if (!(await takeAway(ctx, paths.dir))) return false;
@@ -86,7 +92,7 @@ async function atProviders({ io, paths }: Ctx): Promise<string[]> {
 /** Works after a setup that was cut too: it takes away what is there, says only that, and says what it could not. */
 export async function runUninstall(ctx: Ctx): Promise<void> {
   const { io, paths, opts, state } = ctx;
-  checkPlatform(ctx, { anyRelease: true });
+  await checkPlatform(ctx, { anyRelease: true });
   const here = platformOf(io);
   io.out.step(`Remove Lunafold from ${here.thisComputer}`);
   const what = `Lunafold's program, what starts it and the hooks for ${FIRST_AGENT.name}${opts.purge ? ", and all of ~/.lunafold" : ""}`;
@@ -105,23 +111,34 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   const service = await here.service(ctx);
   const started = state.done.launchd !== undefined || state.adapterVersionsInUse !== undefined || (await service.running());
   const keyStored = damaged || started || state.done.keychain !== undefined;
-  await service.remove();
+  const stays = (await service.remove()) ?? [];
   delete state.done.launchd;
   if (started) io.out.success("Stopped Lunafold in the background, and removed what starts it.");
   let took = started;
 
+  const byHand = 'Remove the lunafold entries from the "hooks" section of ~/.claude/settings.json by hand.';
   if ((await io.fs.stat(paths.bin))?.isFile === true) {
     try {
       await io.lunafold.hooksUninstall(paths.bin);
       if (state.done.hooks !== undefined || damaged) io.out.success(`Removed the hooks for ${FIRST_AGENT.name}.`);
       delete state.done.hooks;
     } catch (e) {
-      io.out.warn(`${(e as Error).message}\nRemove the lunafold entries from the "hooks" section of ~/.claude/settings.json by hand.`);
+      io.out.warn(`${(e as Error).message}\n${byHand}`);
     }
-  }
+  } else if (state.done.hooks !== undefined) io.out.warn(`Lunafold's program is gone, so the hooks for ${FIRST_AGENT.name} stay.\n${byHand}`);
   // Only the program can ask the hub. A computer that joined names none of it.
   const keys = damaged || state.joined !== undefined ? [] : await atProviders(ctx);
-  const program = await takeAway(ctx, paths.binDir);
+  const windows = here.os === "windows";
+  // Windows deletes it without a question, so it goes with the rest (D-869).
+  const stored = windows ? await takeKeys({ exec: io.exec, env: io.sys.env }, opts.purge) : { ours: false, stay: false };
+  const keyGone = stored.ours;
+  if (keyGone) {
+    io.out.success("Removed this computer's key.");
+    delete state.done.keychain;
+    took = true;
+  }
+  const runs = windows ? await takePrograms(io.fs, io.clock, paths.binDir) : null;
+  const program = runs === null && (await takeAway(ctx, paths.binDir));
   const part = await takeAgents(ctx);
   const tool = await takeAway(ctx, paths.toolsDir);
   took ||= program || part || tool;
@@ -129,7 +146,7 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   if (!programStays) delete state.binary;
   delete state.adapterVersionsInUse;
   delete state.tool;
-  if (opts.purge) took = (await purge(ctx)) || took;
+  if (opts.purge) took = (await purge(ctx, runs !== null)) || took;
   else if ((program || part || tool) && !programStays) {
     io.out.success(
       "Removed Lunafold's program. The rest of ~/.lunafold stays, for a setup that comes later: `npx lunafold uninstall --purge` removes it too.",
@@ -142,13 +159,18 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   if (!opts.purge && state.setupVersion !== undefined) await persist(ctx);
   if (!took) io.out.info(`There was nothing of Lunafold to remove on ${here.thisComputer}.`);
 
-  const lines = keyStored ? here.keyStays(opts.purge) : [];
+  const lines = keyStored && !keyGone ? here.keyStays(opts.purge) : [];
+  if (stored.stay) lines.push("A key that you gave an agent stays in Windows Credential Manager. `npx lunafold uninstall --purge` removes it too.");
+  if (stays.length > 0) lines.push("Windows did not let setup take this away. It does nothing without the program:", ...stays.map((what) => `  ${what}`));
   if (damaged) lines.push("Setup could not read what it had noted about your hub. If you have one, it is still in your Cloudflare account.");
   else if (state.joined !== undefined) {
     lines.push("Your hub stays, with everything in it: this computer only joined it.");
     if (state.machine?.provider === "own") lines.push("The server that you added here stays too. To take Lunafold off it:", ...serverSide(ctx));
   } else lines.push(...cloudSide(ctx), ...keys);
   if (lines.length > 0) io.out.info(lines.join("\n"));
+  if (runs !== null) {
+    throw new SetupError("program_runs", `${runs} still runs, so it is still here.`, "end Lunafold in every open window, or sign out of Windows and in again. Then run the same command again.");
+  }
 }
 
 /** How the owner deletes what lies in the cloud and on the server: only what the record says that setup made. */
@@ -164,7 +186,9 @@ function cloudSide(ctx: Ctx): string[] {
   if (hub !== undefined || files !== undefined) {
     lines.push(`To delete the cloud side too, in your Cloudflare account ${cloudflare?.accountName} (this deletes your synced files and history there):`);
   }
-  if (hub !== undefined) lines.push(`  CLOUDFLARE_ACCOUNT_ID=${cloudflare?.accountId} npx wrangler delete --name ${hub.workerName}`);
+  // No shell of Windows sets a variable in front of a command. wrangler asks there which account it is.
+  const account = platformOf(ctx.io).os === "windows" ? "" : `CLOUDFLARE_ACCOUNT_ID=${cloudflare?.accountId} `;
+  if (hub !== undefined) lines.push(`  ${account}npx wrangler delete --name ${hub.workerName}`);
   if (hub !== undefined && cloudflare?.ownStorage) lines.push("  That deletes the files, conversations and history in it too, at once.");
   if (files !== undefined) lines.push(`  Cloudflare dashboard → R2 → ${files.name} → empty it, then delete it`);
   if (state.fly?.app !== undefined) lines.push(`  fly apps destroy ${state.fly.app}`);

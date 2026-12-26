@@ -13,12 +13,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
+	"github.com/hazemdawahi/lunafold/app/internal/agents/claude"
 	"github.com/hazemdawahi/lunafold/app/internal/agents/manager"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
@@ -106,7 +105,7 @@ type Daemon struct {
 }
 
 // ErrNotSetUp means config.json is missing.
-var ErrNotSetUp = errors.New("lunafold is not set up on this laptop (no ~/.lunafold/config.json): run npx lunafold init")
+var ErrNotSetUp = errors.New("lunafold is not set up on this laptop (no ~/.lunafold/config.json): run " + contract.SetupCommand("init"))
 
 // Run starts the daemon and blocks until ctx ends (SIGTERM: presence.sleeping shutdown) or
 // POST /v1/shutdown (reason user); both flush and release every lease first.
@@ -167,7 +166,10 @@ func (d *Daemon) build() error {
 	if clock == nil {
 		clock = contract.SystemClock
 	}
-	exe, _ := c.Agents.Claude.Executable.Get()
+	exe, err := claude.Program(c, d.env())
+	if err != nil { // the daemon syncs without it, and doctor says that it is missing
+		d.log.Warn("an agent's program was not found", "error", err.Error())
+	}
 	cfgDir, _ := c.Agents.Claude.ConfigDir.Get()
 	httpClient := o.HTTPClient
 	if o.TestHooks {
@@ -191,6 +193,9 @@ func (d *Daemon) build() error {
 		if src.Announces && src.Budget > 0 && timing.SleepBudget <= 0 {
 			timing.SleepBudget = src.Budget // a stop keeps sleepFlushBudgetMs (serve)
 		}
+	}
+	if contract.HostOS() == contract.OSWindows {
+		timing = windowsTiming(timing)
 	}
 	caps := []contract.Capability{contract.CapabilityACP, contract.CapabilityTUIHooks, contract.CapabilityWrapper}
 	if announces {
@@ -269,6 +274,20 @@ func overrides(c contract.LaptopConfig) contract.Overrides {
 		return contract.Overrides{}
 	}
 	return *c.Overrides
+}
+
+// windowsTiming is t with the short budgets of Windows (D-867): a sign-out has its own, and a release keeps no more than
+// half of a budget for its own message. Without a power source, as under test hooks, a sleep has what the shorter notice
+// of Windows leaves.
+func windowsTiming(t engine.Timing) engine.Timing {
+	t.HalfMargin = true
+	if t.SleepBudget <= 0 {
+		t.SleepBudget = power.SleepBudget(contract.SleepFlushBudgetMs*time.Millisecond, contract.WindowsSuspendNoticeMs*time.Millisecond)
+	}
+	if t.ShutdownBudget <= 0 {
+		t.ShutdownBudget = contract.WindowsShutdownBudgetMs * time.Millisecond
+	}
+	return t
 }
 
 func (d *Daemon) sleepBudget() time.Duration {
@@ -437,7 +456,7 @@ func (d *Daemon) reloadSpaces() {
 // profile is this laptop's PathProfile (stream.md §5).
 func (d *Daemon) profile() contract.PathProfile {
 	p := contract.PathProfile{Home: d.opts.Home, Spaces: map[string]string{}, ClaudeConfigDir: config.ClaudeConfigDir(d.cfg, d.opts.Home),
-		UID: int64(max(d.opts.UID, 0)), TmpRoot: tmpRoot(d.env(), d.opts.UID)} // Windows has no uid: os.Getuid gives -1 (D-420)
+		UID: int64(max(d.opts.UID, 0)), TmpRoot: claude.TmpRoot(d.env(), d.opts.UID)} // Windows has no uid: os.Getuid gives -1 (D-420)
 	for _, s := range d.cfg.Spaces {
 		p.Spaces[s.SpaceID] = s.Path
 	}
@@ -449,26 +468,4 @@ func (d *Daemon) env() []string {
 		return d.opts.Env
 	}
 	return os.Environ()
-}
-
-// tmpRoot is Claude Code's temp root: $CLAUDE_CODE_TMPDIR/claude-<uid>, else /tmp/claude-<uid>
-// (/private/tmp on macOS, where /tmp is a symlink).
-func tmpRoot(env []string, uid int) string {
-	base := "/tmp"
-	if runtime.GOOS == "darwin" {
-		base = "/private/tmp"
-	}
-	for _, kv := range env {
-		if v, ok := cutPrefix(kv, "CLAUDE_CODE_TMPDIR="); ok && filepath.IsAbs(v) {
-			base = filepath.Clean(v)
-		}
-	}
-	return filepath.Join(base, "claude-"+strconv.Itoa(uid))
-}
-
-func cutPrefix(s, prefix string) (string, bool) {
-	if len(s) >= len(prefix) && s[:len(prefix)] == prefix {
-		return s[len(prefix):], true
-	}
-	return "", false
 }

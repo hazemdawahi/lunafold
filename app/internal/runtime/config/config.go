@@ -35,7 +35,7 @@ func Load(path string) (contract.LaptopConfig, []string, error) {
 	data, err := ownfile.Read(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return cfg, nil, fmt.Errorf("config: %s not found; run npx lunafold init", path)
+			return cfg, nil, fmt.Errorf("config: %s not found; run %s", path, contract.SetupCommand("init"))
 		}
 		return cfg, nil, fmt.Errorf("config: %w", err)
 	}

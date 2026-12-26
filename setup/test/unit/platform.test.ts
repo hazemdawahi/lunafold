@@ -24,20 +24,24 @@ describe("which computers may be set up", () => {
     pc.sys = sys;
     const ctx = await pc.ctx();
     try {
-      checkPlatform(ctx, { anyRelease });
+      await checkPlatform(ctx, { anyRelease });
       return null;
     } catch (e) {
       return e as SetupError;
     }
   };
 
-  it("a Linux computer on both processors, but no Windows and nothing in it: one line each", async () => {
+  it("a Linux computer on both processors, but no system that nobody tried and no Linux inside Windows: one line each", async () => {
     expect(await refuse({ platform: "linux", arch: "amd64" })).toBeNull();
     expect(await refuse({ platform: "linux", arch: "arm64" })).toBeNull();
-    const no = (what: string) => ({ code: "unsupported_platform", message: `Lunafold does not set up ${what}. Use a Mac or a Linux computer.`, why: undefined, hint: undefined });
-    expect(await refuse({ platform: "win32", arch: "amd64" })).toMatchObject(no("Windows"));
-    expect(await refuse({ platform: "freebsd", arch: "amd64" })).toMatchObject(no("this system"));
-    expect(await refuse({ platform: "linux", arch: "amd64", osRelease: "6.6.87.2-microsoft-standard-WSL2" })).toMatchObject(no("Linux inside Windows"));
+    const code = "unsupported_platform";
+    expect(await refuse({ platform: "freebsd", arch: "amd64" })).toMatchObject({
+      code, message: "Lunafold does not set up this system. Use a Mac, a Linux computer or a Windows PC.", why: undefined, hint: undefined,
+    });
+    expect(await refuse({ platform: "linux", arch: "amd64", osRelease: "6.6.87.2-microsoft-standard-WSL2" })).toMatchObject({
+      code, message: "Lunafold does not set up Linux inside Windows.", why: undefined,
+      hint: "run the same command in PowerShell on this PC, with `npx.cmd` in place of `npx`.",
+    });
     // Uninstall takes away what is there all the same.
     expect(await refuse({ platform: "linux", arch: "amd64", osRelease: "6.6.87.2-microsoft-standard-WSL2" }, true)).toBeNull();
   });

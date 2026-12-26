@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -92,7 +93,9 @@ func TestTwoLiveWatchersGoQuiet(t *testing.T) {
 	if err := os.Chmod(b.abs("alpha/03.txt"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	want["alpha/03.txt"] = "(program) changed by beta"
+	if runtime.GOOS != "windows" { // a PC's disk has no executable bit (D-425)
+		want["alpha/03.txt"] = "(program) changed by beta"
+	}
 	c.agree(want, a, b)
 
 	// A checkout or a build touches files without a change. The watchers see it; nothing may go out.

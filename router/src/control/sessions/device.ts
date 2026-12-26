@@ -466,10 +466,10 @@ export function onRenew(ss: Sessions, c: Conn, m: Record<string, unknown>, at: n
   return { leases: out };
 }
 
-/** A word of a later version is no reason to refuse a release (D-607). The router alone fills in the message (D-604). */
+/** A word of a later version is no reason to refuse a release (D-607). The router alone fills in the message (D-604) and the system (D-865). */
 function parseContinuation(v: unknown): Continuation {
   if (!isRecord(v) || typeof v["needed"] !== "boolean" || typeof v["reason"] !== "string" || typeof v["turnState"] !== "string") throw badMessage("continuation");
-  const { prompt: _p, ...rest } = v;
+  const { prompt: _p, fromOs: _o, ...rest } = v;
   const reason = CONTINUATION_REASONS.has(v["reason"]) ? v["reason"] : "none";
   const turnState = TURN_STATES.has(v["turnState"]) ? v["turnState"] : "unknown";
   return { ...rest, reason, turnState } as unknown as Continuation;

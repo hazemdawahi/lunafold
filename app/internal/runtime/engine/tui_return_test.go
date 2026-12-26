@@ -547,9 +547,8 @@ func TestTerminalClosedWhileTheLeaseWasSuspended(t *testing.T) {
 	if rel.Epoch != 3 || rel.Continuation.Needed || rel.Continuation.Reason != contract.ContinuationNone || rel.Continuation.TurnState != contract.TurnIdle {
 		t.Fatalf("release %+v", rel)
 	}
-	if _, held := h.leases.Held(sidA); held {
-		t.Fatal("the terminal lease is still held")
-	}
+	// The lease goes a moment after the message.
+	h.waitFor("the terminal lease dropped", func([]contract.Message) bool { _, held := h.leases.Held(sidA); return !held })
 	registeredUnattachedFirst(t, h, sidA)
 }
 

@@ -3120,13 +3120,13 @@ Windows code has to do, not what it was seen to do, and the README, the website 
   (D-602) run in a job too and end with all that they started: npm is a batch file there, and the try of each hour would
   leave its node behind. A pid counts as alive only when its process still runs and started before the pid was written
   down, since Windows gives pids out again soon. `lunafold claude` runs `claude.exe` on a pseudoconsole (ConPTY) and in
-  no job: when it ends, its console closes and what it left there ends too, while a browser or an editor that it opened
-  lives on, as on a Mac. The wrapper reads the size of its own console every `wrapperResizePollMs`, interrupts with Esc
-  typed into it (config.md §3), ends `claude` by closing that console and by force after half of `agentExitWaitMs`, and
-  takes SIGTERM, which Go makes of a closed window, as SIGHUP elsewhere. Why: libuv, with which node starts the
-  adapter's children, puts each into a job they may leave, and a process that leaves one job leaves every job above it
-  that allows it, so a job of ours that allowed it would lose Claude's shells and tools; creack/pty has no Windows side.
-  Cost: our own `CreateProcess`, since `os/exec` takes neither a job nor a pseudoconsole; an agent that gets no signal
+  a job that holds it alone (D-869): when it ends, its console closes and what it left there ends too, while a browser or
+  an editor that it opened lives on, as on a Mac. The wrapper reads the size of its own console every
+  `wrapperResizePollMs`, interrupts with Esc typed into it (config.md §3), ends `claude` by closing that console and by
+  force after half of `agentExitWaitMs`, and takes SIGTERM, which Go makes of a closed window, as SIGHUP elsewhere. Why:
+  libuv, with which node starts the adapter's children, puts each into a job they may leave, and a process that leaves
+  one job leaves every job above it that allows it, so a job of ours around the adapter that allowed it would lose
+  Claude's shells and tools; creack/pty has no Windows side. Cost: our own `CreateProcess`, since `os/exec` takes neither a job nor a pseudoconsole; an agent that gets no signal
   before its end; and what an agent has a service start for it (a scheduled task, the Linux side of `wsl.exe`) is in no
   job and runs on. Source: agents.md §2.3, §4.5; MS windows/win32/procthread/job-objects, nested-jobs,
   windows/console/createpseudoconsole; libuv's src/win/process.c; Go's src/os/exec_windows.go, src/os/signal/doc.go.
@@ -3162,26 +3162,25 @@ Windows code has to do, not what it was seen to do, and the README, the website 
   windows/win32/shutdown/wm-queryendsession, windows/win32/rstmgr/guidelines-for-applications,
   windows/win32/procthread/quality-of-service.
 - **D-430 The Windows part is tested on GitHub's Windows machines, on every push, as an administrator and as an ordinary
-  user.** `.github/workflows/windows.yml` runs the tests of the packages that touch the system (`sync`, `proc`,
-  `ownfile`, `agents/{claude,basic}` and `runtime/{power,daemon,control,config,secrets}`) on `windows-latest`, Windows
-  Server 2025 on x64, with Go's race detector, and on `windows-11-arm`, Windows 11 on Arm64, for which Go has none. A
-  program is built once per package and runs twice: as GitHub's own user, an administrator without UAC, and as a user of
-  the group Users that the run makes, whose password is random, never shown and gone with the machine. For that second
-  round Developer Mode, which these machines have, is switched off: such a user may make no links, as on most PCs. A
-  test that a machine cannot run is skipped with its reason, and the run lists the skipped tests of each round. A round
-  is red when a test fails, when it runs as the wrong user, when a package has no test that passed, and when a test is
-  skipped that only this round can run. A test that needs a Unix call is built for macOS and Linux only, and no list
-  names it. Tests that change the settings of a machine do so only where that script says that it is thrown away. Why:
-  Wine passed a file layer that Windows itself refuses, so only Windows counts; an administrator may make links, open
-  every process and read every file, which hides the faults that a person meets; the machines are free for a public
-  repository. Cost: one more workflow on two machines, at most an hour each.
+  user.** `.github/workflows/windows.yml` runs the tests of the packages that touch the system (`tools/windows/tests.ps1`
+  names them) on `windows-latest`, Windows Server 2025 on x64, with Go's race detector, and on `windows-11-arm`, Windows
+  11 on Arm64, for which Go has none. Those of `sync` take as long as all others together and have a machine of their
+  own. Beside them runs one whole day of a PC (D-863). A program is built once per package and runs twice: as GitHub's
+  own user, an administrator without UAC, and as a user of the group Users that the run makes, whose password is random,
+  never shown and gone with the machine. For that second round Developer Mode, which these machines have, is switched off:
+  such a user may make no links, as on most PCs. A test that a machine cannot run is skipped with its reason, and the run
+  lists the skipped tests of each round. A round is red when a test fails, when it runs as the wrong user, when a package
+  has no test that passed, and when a test is skipped that only this round can run. A test that needs a Unix call is built
+  for macOS and Linux only, and no list names it. Tests that change the settings of a machine do so only where that script
+  says that it is thrown away. Why: Wine passed a file layer that Windows itself refuses, so only Windows counts; an
+  administrator may make links, open every process and read every file, which hides the faults that a person meets; the
+  machines are free for a public repository. Cost: one more workflow on machines of two kinds, at most an hour each.
   **Not shown by it:** a lid, a real sleep, Modern Standby, a sign-out, a power cut, OneDrive, Windows 10, Windows 11 on
   x64, a real stick or Dev Drive (a virtual disk stands in for both), and a window that must not appear: nobody looks at
   the screen. The real Claude Code, node and npm, which stand-ins play, and a hook that a real terminal starts. A virus
   scanner or the search index at work: the tests hold the files themselves, and the machines leave drive C: out of the
-  scan. A work account, a name of a user in other letters, the token over SSH. The sign-in to Claude, big files and the
-  other agents, whose tests are for macOS and Linux only. What is not written yet: the watcher, `lunafold claude`, the
-  start at sign-in and the setup. Source: https://docs.github.com/en/actions/reference/runners/github-hosted-runners;
+  scan. A work account, the token over SSH. The sign-in to Claude, big files and the other agents, whose tests are for
+  macOS and Linux only. Source: https://docs.github.com/en/actions/reference/runners/github-hosted-runners;
   https://github.com/actions/runner-images; https://go.dev/doc/articles/race_detector#Requirements.
 - **D-431 A Windows file ID of 128 bits is kept as 64.** NTFS uses the lower 64 bits, and those are the ID. When the
   upper half is not 0 (ReFS), the ID is the first 64 bits of the SHA-256 of all 128. Why: the records, and the search for
@@ -6729,9 +6728,9 @@ linux/amd64 only the sizes, from Debian's package lists and the downloaded file.
 
 ## 85. Windows: paths, git's own settings, the start, PATH, the command (2026-12-24)
 
-Not switched on. The parts below are functions, packages and a hidden command that nothing calls yet, and setup still
-refuses a PC. They carry out what D-420 to D-435 leave open. Inputs: the code of section 46; the pages of Microsoft, git,
-Node.js and Claude Code named with each rule, as they are today.
+D-858 to D-862 are the parts, D-863 to D-869 connect them. They carry out what D-420 to D-435 leave open. Setup takes a PC
+since the whole chain is proved on Windows at each change (D-863). Inputs: the code of section 46; the pages of Microsoft,
+git, Node.js and Claude Code named with each rule, as they are today.
 
 - **D-858 A path on a PC is stored with `/` behind its token, and written back the way its reader takes it.** In what a
   session or a setup file says, a PC finds its folders in every form that programs there write: with `\` or `/`, letters
@@ -6820,6 +6819,119 @@ Node.js and Claude Code named with each rule, as they are today.
   https://code.claude.com/docs/en/setup ("Installing Git for Windows is optional");
   https://code.claude.com/docs/en/troubleshoot-install (the installer and `Path`, an old Claude Desktop); MS
   windows/console/createpseudoconsole; https://nodejs.org/api/child_process.html (batch files on Windows).
+- **D-863 A PC is switched on as a whole, and older parts work beside it.** Setup takes Windows (`SETS_UP`) because one
+  run on Windows does everything at each change (`e2e/windows`, D-430): join, the start, a file both ways, a hook, a
+  session that goes to another computer and comes back, uninstall. Linux inside Windows it still refuses, and names
+  PowerShell. On a PC there is no Codex and no agent but Claude (D-434), no forwarded port (D-529), no own copies, no npm
+  tools from other computers and no server on the PC itself: whoever asks for one gets one sentence. **An older hub** takes
+  a PC's `hello` and bootstrap as they are, and refuses a join from one (`422 invalid_request`, field `os`): setup then
+  says to update Lunafold on the computer that made the hub. It sends no `fromOs` (D-865). **An older server or computer**
+  needs nothing new: what a PC stores reads as if a Mac had written it (D-858), a PC's values of git's three keys never
+  arrive (D-859), and a server puts its folders where it does for paths it cannot mirror (machine.md §1.3).
+  **When Windows gives no notice of a sleep** (D-429), the app shows no warning and asks nothing: after the usual silence
+  the PC counts as not connected, its sessions wait with what had reached the hub, a tap goes on with them elsewhere, and
+  the wake sends the rest. Only `lunafold doctor` (`power`) says that the notices are missing. Why: half of a computer in the workspace is worse than none, since a person trusts it with his work; and a
+  warning he can do nothing about only worries him. Cost: no run has a PC and a Linux server together, since GitHub's
+  Windows machines run none: what a server does with a PC's session is in the tests of the paths alone (D-858). A sleep
+  without notice can leave the last seconds of work on the PC until it wakes. And git on the PC sees a tracked file that
+  Windows cannot hold (D-423) as deleted, so a commit of everything made there (`git add -A`, `git commit -a`) takes that
+  file out of the repository, as it does without Lunafold. Doctor names those files (`names`); an agent is not told yet.
+  Source: D-420, D-434; modes.md §5.5; handoff.md §4; files-api.md §12.
+- **D-864 A release has six archives, and the two for Windows are signed or absent.** Each Windows archive holds
+  `lunafold.exe` and `lunafoldw.exe`, the same program for a console and without one, built without cgo. The release builds
+  them always. It publishes them, and names them in `release-digests.json`, only after a job of their own has signed both
+  programs and checked the signature; that job runs once the owner has set up his signing account. The four other archives
+  are required, these two are not: a file without them is valid, and setup on a PC then stops before it changes anything.
+  Why: Smart App Control on Windows 11 blocks unknown programs without a signature, so an unsigned archive is a setup that
+  fails at its last step. An older setup never sees the two new names,
+  since each npm package holds the digests of its own version only. Cost: a release can come out without Windows. Source:
+  architecture.md §4.2; SEC-13; https://learn.microsoft.com/en-us/windows/apps/develop/smart-app-control/overview;
+  https://learn.microsoft.com/en-us/azure/artifact-signing/overview.
+- **D-865 An agent that goes on after a cut reply hears it when the system changed between Windows and another.** The hub
+  knows the system of each device and adds `fromOs` to the continuation of a grant, for the device that the reply was cut
+  on. A holder ignores its absence, and the hub ignores one in a release, as with `prompt`. The continuation prompt of any
+  agent gets one sentence (handoff.md §11 rule 13) when exactly one of the two systems is Windows. Between macOS and Linux
+  nothing is said, as before. A session that was idle gets nothing added to the person's next message: an agent that starts
+  learns its system by itself. Why: in the middle of a reply an agent goes on with the shell, the commands and the paths it
+  used a moment ago, and from PowerShell to Bash all three change at once. The hub fills it in, since the device that was
+  cut is often the one that can say nothing any more, and an older one would not say it. Cost: one sentence; under an older
+  hub, or when that device was removed, the agent finds out at its first command. Source: stream.md §7.3; handoff.md §11.
+- **D-866 One finder for programs on a PC, by the agent's profile.** The rules of agent-profiles.md §2.2 find Claude's
+  program on a PC too: the daemon, `lunafold claude` and the first look use them, with one difference for whoever starts
+  the program itself: a `.cmd` is no answer. This replaces the finder of its own that D-862 gave Claude, and setup has none:
+  it asks `lunafold first-look`. The rest of D-862 stays. macOS and Linux find `claude` as before. One rule does not hold
+  on a PC: who may write a folder or a program is not looked at. Why: two finders can answer differently, so that setup is
+  content and the daemon then finds nothing; and the profile's rules also refuse a folder that a synced project can fill.
+  By default everyone who has signed in on a PC may write a folder right below `C:\`, also one that an administrator made,
+  and version managers of Node.js put theirs there: the rule would hide Claude on an ordinary PC. Cost: a Claude Code that
+  stands only in a project's `node_modules` is not found on a PC until `agents.claude.executable` names it; and on a PC
+  that several people share, another one can put a program into such a folder of the `Path`, which this person's own
+  terminals run as well. Source: agent-profiles.md §2.2; D-862;
+  https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-r2-and-2008/cc731677(v=ws.10)
+  ("the Authenticated Users group has Modify permission even on subfolders that are created by administrators");
+  https://github.com/coreybutler/nvm-windows/wiki/Common-Issues (a folder such as `C:\nvm4w`).
+- **D-867 The short budgets of Windows reach the engine.** A sign-out or shutdown gets `windowsShutdownBudgetMs` and not the
+  budget of a sleep. An agent that still runs is killed 2 s before the end of a budget, on Windows after half of the budget
+  where that is less. There the release waits for its end until five eighths, and its flushes have until three quarters: so
+  1.5 s leave time for what the agent said last, for the release, and for the word about what did not go up. A flush that
+  got no time or no answer says `behind` (stream.md §7.5), and the next device waits for this one, as for any part that is
+  only here. A display that goes off starts the uploads that wait and gives nothing back: it is no sleep. Wherever a stored
+  process number says that something still runs, on a PC the time that the note was written counts too, since Windows gives
+  a number to another program soon. Why: D-429 set the budgets, and the engine still counted with those of a Mac; with the
+  kill and the end of the flushes at the same moment, the last words of a reply stayed on the PC, and nobody was told. Cost:
+  an agent has 0.75 s to stop by itself before a classic sleep; on a slow line its last words wait for the wake, and a tap
+  on another machine then waits too. Source: handoff.md §2.1, §3; D-427; D-429; MS
+  windows/win32/procthread/process-handles-and-identifiers (an identifier is valid "until the process has been terminated").
+- **D-868 What a PC keeps of git's settings, and when it reads them.** The three values that the stored `config` had
+  (D-859) stand in the device's own record of that file. Every way up (the look for changes, the hash, the upload) takes the
+  file through the same step, so hash, size and bytes belong together. When a folder is linked that is in the hub already,
+  the PC reads the three from the stored file before its own `config` goes up; so it does whenever its own takes the place
+  of a stored version that it has not seen (D-996). The line `core.autocrlf=input` is written
+  under git's own `config.lock`, and not while another holds it. When the watch of the folder ends by itself while the
+  folder is there, it starts again, with one full scan. Why: without the record, the first edit of a `config` on the PC
+  would take the server's values away from everybody. Cost: a second value to keep per repository; a PC that loses its
+  records reads the three from the hub again. Source: state.md §12; D-426; D-859; https://git-scm.com/docs/git-config
+  (CONFIGURATION FILE).
+- **D-869 The start, an update and an uninstall on a PC wait for what still runs.** `lunafold daemon start` runs the task;
+  when no daemon answers within `windowsTaskWaitMs`, it starts the daemon directly (D-860), and the lock lets one live. An
+  update puts the new program in the place of the running one, which keeps running under another name until the restart; the
+  next start deletes it. Setup starts a new program once (`lunafold version`) as soon as it is in its place, before it
+  touches the Cloudflare account: where Windows or a virus scanner does not let it start, setup ends there and says so.
+  `lunafold daemon stop` ends the supervisor too, which would start another daemon: it reads the mark `run/supervisor.stop`
+  (config.md §1), and the tray ends with it. **Uninstall** stops both, has the program take the hooks, the start and the
+  `Path` entry away, deletes the credential with Windows' own `cmdkey.exe`, and deletes the programs last. A key that the
+  person gave an agent goes only with `--purge`; without it, uninstall says that it stays. When the program is gone or does
+  not start, setup takes the start and the `Path` entry away with Windows' own programs. What only an administrator may
+  delete, such as a task that one made, is named at the end and stops nothing. Uninstall waits up to `setupProgramsEndMs`
+  for the programs to end. When one still runs, as `lunafold claude` in an open terminal does, it says so, ends with an
+  error and leaves only that program and its folder: the same command again finishes it. **`claude` ends with
+  `lunafold claude`, and the tray with the supervisor**, whatever ends those two: each is in a job that holds it alone, so
+  a browser that it opened lives on. A closed console is not enough: a program that is just starting does not hear of it
+  and keeps the console. `lunafold claude` waits for the end of that console at most twice `agentExitWaitMs`. Why: Windows
+  does not delete a program that runs, and an uninstall that reports success with files left is not one. A virus scanner
+  can take the program away and leave the task and the `Run` value, which then fail at every sign-in. Cost: a second run
+  when a program still runs. Source: D-433; D-860; MS windows/win32/api/fileapi/nf-fileapi-deletefilew,
+  windows-server/administration/windows-commands/cmdkey, windows/console/closepseudoconsole (since Windows 11 24H2 it
+  returns at once).
+- **D-996 What a PC's disk cannot say goes along with a file, and a branch that Windows cannot hold keeps its commits.**
+  **A file that is moved or renamed on a PC** keeps what the record of its last place says and the disk does not: the
+  executable bit, that it stands for a symlink (D-425), and git's three values of a `config` (D-868). The PC knows it again
+  by its file ID, its size and its time. **A branch or a tag whose name Windows refuses** (D-423) is not on the PC's disk, so
+  git there cleans up the commits that only it names. While a repository has one, the PC takes no such cleaning for a
+  delete: not of an object that it wrote itself, and not of another device's pack; what is gone comes back from the hub
+  (state.md §12). **The three values are read from the stored `config`** each time before a PC's own takes the place of a
+  version that it has not seen. **A link among the agent's own files** that the PC does not make (D-425) is left out there,
+  and that it is missing is no delete (state.md §13.3). Why: each of the first three lost something on all other devices,
+  without a word: a script that was renamed on the PC did not start on the Mac, `git gc` on the PC left the Mac with a
+  branch that git calls broken, and a PC that had lost its records took `ignorecase` away from a Mac, whose next commit then
+  held a file under two names. One link that could not be made stopped the whole setup on that PC, and every session that
+  had it. Cost: a file that is moved and edited before the PC looks has the bit only once the repository's index lists it
+  there, and so has a copy; objects that nobody names any more stay longer in such a repository; the agent does without
+  such a link until the PC's user may make links and Lunafold starts again, which only the log says. The PC still takes no
+  bit away: after a change of branch there, a file that has none in the new branch keeps it on a Mac, where git shows that
+  until the branch changes back. Source: state.md §8.1, §12; D-400; D-423; D-425; D-868; https://git-scm.com/docs/git-gc (`--prune`);
+  https://git-scm.com/docs/git-config (`core.fileMode`, `core.ignoreCase`); MS
+  windows/win32/api/fileapi/ns-fileapi-by_handle_file_information.
 
 
 ## 86. A new laptop: merging the setup, npm tools, what is back (2026-12-23)

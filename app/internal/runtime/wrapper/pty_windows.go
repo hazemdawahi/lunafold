@@ -1,6 +1,8 @@
 package wrapper
 
 import (
+	"bytes"
+	"errors"
 	"io"
 	"os"
 	"sync/atomic"
@@ -23,7 +25,17 @@ type child struct {
 	done       chan struct{} // closed after the process ended, the output drained and onExit ran
 	code       int
 	ending     atomic.Bool // ended by the wrapper (stop, restart, exit), not by the user
+	win32Keys  atomic.Bool // the console asked for keys as win32 sequences
 }
+
+const (
+	// askWin32Keys is how a newer console asks for each key as a sequence of its own, before anything else that it writes.
+	askWin32Keys = "\x1b[?9001h"
+	// escKey is Esc pressed and released as such sequences (virtual key; scan code; character; down; modifiers; count). Once
+	// a console got one of them it takes a single ESC byte for the begin of a sequence and waits for the rest.
+	// https://github.com/microsoft/terminal/blob/main/doc/specs/%234999%20-%20Improved%20keyboard%20handling%20in%20Conpty.md
+	escKey = "\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_"
+)
 
 // inputModesOff ends what a console asks of its terminal and an ended claude cannot take back: keys as
 // win32 sequences, focus events, the mouse, bracketed paste, a hidden cursor. A console that is closed
@@ -50,9 +62,14 @@ func startChild(o *Options, args []string, size *pty.Winsize, out func([]byte), 
 		// would be lost before the session knows this child.
 		<-c.reported
 		buf := make([]byte, 32*1024)
+		var begin []byte // of the output, until the console asked for win32 keys or shows something long
 		for {
 			n, err := con.Read(buf)
 			if n > 0 {
+				if !c.win32Keys.Load() && len(begin) < 256 {
+					begin = append(begin, buf[:n]...)
+					c.win32Keys.Store(bytes.Contains(begin, []byte(askWin32Keys)))
+				}
 				out(buf[:n])
 			}
 			if err != nil {
@@ -62,11 +79,14 @@ func startChild(o *Options, args []string, size *pty.Winsize, out func([]byte), 
 	}()
 	go func() {
 		code, err := con.Wait()
-		if err != nil {
+		open := errors.Is(err, proc.ErrStillOpen)
+		if err != nil && !open {
 			code = 1
 		}
 		c.code = code
-		<-drained
+		if !open {
+			<-drained
+		}
 		if isConsole(o.Out) {
 			out([]byte(inputModesOff))
 		}
@@ -96,7 +116,12 @@ func (c *child) terminate(wait time.Duration) {
 	<-c.done
 }
 
-func (c *child) write(p []byte) { _, _ = c.con.Write(p) }
+func (c *child) write(p []byte) {
+	if string(p) == "\x1b" && c.win32Keys.Load() {
+		p = []byte(escKey)
+	}
+	_, _ = c.con.Write(p)
+}
 
 // resize gives claude's console the size of t.
 func (c *child) resize(t *terminal) {

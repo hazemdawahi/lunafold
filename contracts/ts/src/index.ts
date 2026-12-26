@@ -665,6 +665,7 @@ export const DEFAULTS = {
   setupSameSignalMs: 500,
   setupUserManagerMs: 5000,
   setupWindowsAskMs: 10_000,
+  setupProgramsEndMs: 15_000,
   setupLinkOpenerMs: 3000,
   setupInotifyWatches: 524288,
   notifyDelayMs: 6000,
@@ -716,6 +717,8 @@ export const DEFAULTS = {
   windowsReplaceRetryMs: 10,
   windowsReplaceWaitMs: 2000,
   windowsSettingNoticeMs: 1000,
+  windowsTaskWaitMs: 5000,
+  windowsTaskbarWaitMs: 10000,
   wrapperResizePollMs: 250,
   daemonLockRetryMs: 2000,
   supervisorRestartMinMs: 1000,
@@ -2437,6 +2440,8 @@ export interface Continuation {
   cutText?: string;
   /** The message whose reply was cut (D-604): the router fills it in, and `turnId` is then the reply that first began with it (handoff.md §11 rule 2). */
   prompt?: QueuedPrompt;
+  /** Only with `needed: true`: the system of `fromDeviceId` (D-865), which the router fills in (handoff.md §11 rule 13). */
+  fromOs?: Os;
 }
 export interface PromptSource {
   kind: "web_session" | "device" | "admin";

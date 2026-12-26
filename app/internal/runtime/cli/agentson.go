@@ -57,7 +57,7 @@ func (e *Env) agentOn(ctx context.Context, f map[string]string, verb, kind strin
 	if err != nil {
 		return err
 	}
-	older := fmt.Errorf("Lunafold on %s does not know this yet, or not %s. Run npx lunafold init on this computer to update it, then run this again", host, p.Name)
+	older := fmt.Errorf("Lunafold on %s does not know this yet, or not %s. Run %s on this computer to update it, then run this again", host, p.Name, contract.SetupCommand("init"))
 	if !s.homes && verb == "login" {
 		return older // a login there would end with the container
 	}

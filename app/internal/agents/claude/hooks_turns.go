@@ -584,6 +584,7 @@ func (h *HookHandler) watchAnswer(ctx context.Context, in *hookInput, pid int64,
 	if st, err := os.Stat(transcript); err == nil {
 		from = st.Size()
 	}
+	noted := time.Now()
 	h.watchers.Add(1)
 	go func() {
 		defer h.watchers.Done()
@@ -605,7 +606,7 @@ func (h *HookHandler) watchAnswer(ctx context.Context, in *hookInput, pid int64,
 			case "idle":
 				over, next = waited, contract.HolderIdle
 			}
-			if pid > 0 && !proc.Alive(int(pid)) { // closed or killed: nobody can answer there any more
+			if pid > 0 && !proc.AliveSince(int(pid), noted) { // closed or killed: nobody can answer there any more
 				over, next = true, contract.HolderIdle
 			}
 			if over || result != "" && addedSince(transcript, from, result) {

@@ -119,7 +119,7 @@ func TestTheLastRemovedPermissionGoesOnTheServer(t *testing.T) {
 func TestARemovedProjectTakesItsPermissionsAlong(t *testing.T) {
 	p := newPermPair(t)
 	project := func(d *device, rel, body string) string {
-		return `"` + filepath.Join(d.space, rel) + `":` + body
+		return `"` + inJSON(filepath.ToSlash(filepath.Join(d.space, rel))) + `":` + body
 	}
 	shop, blog := `{"allowedTools":["Bash(rm:*)"],"enabledMcpjsonServers":["db"],"hasTrustDialogAccepted":true}`, `{"allowedTools":["Bash(ls)"]}`
 	writeFile(t, p.lap.claudeJSONPath(), `{"projects":{`+project(p.lap, "shop", shop)+`,`+project(p.lap, "blog", blog)+`}}`)
@@ -137,11 +137,11 @@ func TestARemovedProjectTakesItsPermissionsAlong(t *testing.T) {
 		t.Fatalf("%s, %v", data, err)
 	}
 	for _, key := range []string{"allowedTools", "enabledMcpjsonServers", "hasTrustDialogAccepted"} {
-		if v, there := f.Projects[filepath.Join(p.mac.space, "shop")][key]; there {
+		if v, there := f.Projects[filepath.ToSlash(filepath.Join(p.mac.space, "shop"))][key]; there {
 			t.Errorf("%s of the project that is gone = %v", key, v)
 		}
 	}
-	if f.Projects[filepath.Join(p.mac.space, "blog")]["allowedTools"] == nil {
+	if f.Projects[filepath.ToSlash(filepath.Join(p.mac.space, "blog"))]["allowedTools"] == nil {
 		t.Errorf("the other project lost its rules: %s", data)
 	}
 }
@@ -179,7 +179,7 @@ func TestTheServersOwnRuleStays(t *testing.T) {
 			t.Fatalf("after change %d: %v", i, got)
 		}
 	}
-	if info, err := os.Stat(p.mac.basePath()); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(p.mac.basePath()); err != nil || !private(info) {
 		t.Errorf("the base: %v, %v", info, err)
 	}
 	if _, err := os.Stat(filepath.Join(p.lap.state, "agentstate", "base")); !os.IsNotExist(err) {
@@ -230,6 +230,7 @@ type stopped struct{}
 // A machine that stops at any step of a join never allows a rule that was taken back: neither one that the cut version
 // took back, nor one that was new in it and is taken back by the next (state.md §14.6, D-907).
 func TestAStopInTheMiddleOfAJoinAllowsNothingRemoved(t *testing.T) {
+	serverRunsHere(t)
 	stopAt, step := 0, 0
 	var ops []string
 	agentstate.TraceDisk(t, func(op, _ string) {
@@ -495,7 +496,7 @@ func TestTheLastRuleOfAProjectGoesOnTheServer(t *testing.T) {
 	for name, rest := range map[string]string{"an empty list": `{"projects":{"DIR":{"allowedTools":[]}}}`, "no project": `{"projects":{}}`, "no projects": `{"numStartups":3}`} {
 		t.Run(name, func(t *testing.T) {
 			p := newPermPair(t)
-			writeFile(t, p.lap.claudeJSONPath(), strings.ReplaceAll(`{"mcpServers":{"github":{"command":"npx"}},"projects":{"DIR":{"allowedTools":["Bash(rm:*)"]}}}`, "DIR", p.lap.space))
+			writeFile(t, p.lap.claudeJSONPath(), strings.ReplaceAll(`{"mcpServers":{"github":{"command":"npx"}},"projects":{"DIR":{"allowedTools":["Bash(rm:*)"]}}}`, "DIR", inJSON(p.lap.space)))
 			p.pass(t)
 			tools := func() string {
 				data, err := os.ReadFile(p.mac.claudeJSONPath())
@@ -507,7 +508,7 @@ func TestTheLastRuleOfAProjectGoesOnTheServer(t *testing.T) {
 			if !strings.Contains(tools(), "Bash(rm:*)") {
 				t.Fatalf("the server never had the rule: %s", tools())
 			}
-			writeFile(t, p.lap.claudeJSONPath(), strings.ReplaceAll(rest, "DIR", p.lap.space))
+			writeFile(t, p.lap.claudeJSONPath(), strings.ReplaceAll(rest, "DIR", inJSON(p.lap.space)))
 			p.passes(t, 2)
 			if got := tools(); strings.Contains(got, "Bash(rm:*)") || !strings.Contains(got, "github") {
 				t.Errorf("claude.json of the server: %s", got)
@@ -552,6 +553,7 @@ func TestAFileThatCannotBeWrittenGoes(t *testing.T) {
 
 // A base that cannot be removed, nor written, keeps no rule either.
 func TestABaseThatCannotBeRemoved(t *testing.T) {
+	serverRunsHere(t)
 	if os.Getuid() == 0 {
 		t.Skip("root writes into every folder")
 	}
@@ -576,6 +578,7 @@ func TestABaseThatCannotBeRemoved(t *testing.T) {
 // A settings.json that is a link on the server is no copy of its own: the file takes the link's place, and what the link
 // names stays as it is, unread.
 func TestALinkOnTheServerIsReplaced(t *testing.T) {
+	serverRunsHere(t)
 	p := ownRule(t, "Bash(ls)", "Bash(rm:*)")
 	real := filepath.Join(p.mac.home, "dotfiles", "settings.json")
 	writeFile(t, real, allowText("Bash(rm:*)", "Bash(there)"))
@@ -601,6 +604,7 @@ func TestALinkOnTheServerIsReplaced(t *testing.T) {
 // A computer whose settings.json is a link into the synced folder: the server writes the link once, and the file that
 // takes its place later has only the rules that are in it.
 func TestAStoredLinkThatBecomesAFile(t *testing.T) {
+	serverRunsHere(t)
 	p := newPermPair(t)
 	for _, d := range []*device{p.lap, p.mac} { // a file of the synced folder, which both have
 		writeFile(t, filepath.Join(d.space, "dotfiles", "settings.json"), allowText("Bash(ls)", "Bash(rm:*)"))

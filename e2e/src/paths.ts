@@ -7,6 +7,22 @@ import { fileURLToPath } from "node:url";
 export const E2E_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const REPO_ROOT = resolve(E2E_ROOT, "..");
 
+/** The harness runs on a Windows PC: only windows/day.test.ts does. */
+export const WINDOWS = process.platform === "win32";
+/** The file of a program: `.exe` behind its name on Windows. */
+export const program = (name: string): string => (WINDOWS ? `${name}.exe` : name);
+
+/** What a program finds a home folder and its temporary files by. On Windows it needs a few more variables to start at all. */
+export function homeEnv(home: string, tmp: string): Record<string, string> {
+  if (!WINDOWS) return { HOME: home, TMPDIR: tmp };
+  const kept = ["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "ProgramFiles", "ProgramData"].flatMap((name) => {
+    const value = process.env[name];
+    return value === undefined ? [] : [[name, value] as const];
+  });
+  const data = join(home, "AppData");
+  return { ...Object.fromEntries(kept), HOME: home, USERPROFILE: home, APPDATA: join(data, "Roaming"), LOCALAPPDATA: join(data, "Local"), TEMP: tmp, TMP: tmp };
+}
+
 /**
  * Options other agents set to run the harness on their own port range and directories:
  * - LUNAFOLD_E2E_PORT_BASE (default 18900): a run uses base+0 … base+29 (PORTS below).

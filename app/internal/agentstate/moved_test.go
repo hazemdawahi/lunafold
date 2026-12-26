@@ -85,7 +85,7 @@ func TestPrepareAfterTheMachinesSpaceFolderMoved(t *testing.T) {
 	if err := mac.s.PrepareSession(ctx, sid, 2, contract.ResumeFrom{AgentSeq: res.AgentSeq, Transcript: res.Transcript}, true); err != nil {
 		t.Fatal(err)
 	}
-	want := strings.ReplaceAll(l1+l2, before, moved)
+	want := strings.ReplaceAll(l1+l2, inJSON(before), inJSON(moved))
 	if got, err := os.ReadFile(mac.transcriptPath()); err != nil || string(got) != want {
 		t.Fatalf("the transcript where the agent looks from the new folder (%s): %q, %v; want %q", mac.transcriptPath(), got, err, want)
 	}

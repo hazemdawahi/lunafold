@@ -277,7 +277,7 @@ func TestPowerClasses(t *testing.T) {
 		contract.PowerNotSignedIn:   same("This computer is not signed in to AWS. Sign in there, then try again."),
 		contract.PowerNotAllowed:    same("Your sign-in at AWS may not do this. Use one that may, then try again."),
 		contract.PowerNotFound:      same("There is no such server at AWS any more. Remove it in the app."),
-		contract.PowerNotTagged:     same("Its tag is gone. Remove this server in the app, then connect it again: npx lunafold add user@server"),
+		contract.PowerNotTagged:     same("Its tag is gone. Remove this server in the app, then connect it again: " + contract.SetupCommand("add user@server")),
 		contract.PowerNoCapacity:    same("There is no room for it at AWS now. Try again later."),
 		contract.PowerProtected:     same("It is protected at AWS. Take that off there, then try again."),
 		contract.PowerWouldErase:    same("A stop erases its local disks. To agree, run: lunafold stop build-box"),
@@ -468,7 +468,7 @@ func TestPowerFindsTheServer(t *testing.T) {
 		errs   string
 		isStop bool
 	}{
-		{"none", &fakePowerHub{}, nil, 1, "", "No server is connected yet. Connect one: npx lunafold add user@server\n", true},
+		{"none", &fakePowerHub{}, nil, 1, "", "No server is connected yet. Connect one: " + contract.SetupCommand("add user@server") + "\n", true},
 		{"several, no name", &fakePowerHub{looks: []*contract.MachinePower{serverPower(on)}, others: two}, nil, 2, "", "Which server? Say its name: lunafold stop build-box\nYours: build-box, gpu box\n", true},
 		{"by name", &fakePowerHub{looks: []*contract.MachinePower{serverPower(on)}, others: two}, []string{"gpu box"}, 0, "gpu box is already off.\n", "", true},
 		{"by id", &fakePowerHub{looks: []*contract.MachinePower{serverPower(on)}, others: two}, []string{"dev_2"}, 0, "gpu box is already off.\n", "", true},
@@ -476,7 +476,7 @@ func TestPowerFindsTheServer(t *testing.T) {
 		{"two of one name", &fakePowerHub{looks: []*contract.MachinePower{serverPower(on)}, others: twins}, []string{"build-box"}, 2, "", "More than one server is called build-box. Use its id: dev_1, dev_2\n", true},
 		{"two names", &fakePowerHub{}, []string{"gpu", "box"}, 2, "", "lunafold: expected one name; put a name with spaces in quotes\nusage: lunafold stop [name] [--now] [--yes]\n", true},
 		{"a flag it does not have", &fakePowerHub{}, []string{"--yes"}, 2, "", "lunafold: unknown flag --yes\nusage: lunafold start [name]\n", false},
-		{"an older hub", &fakePowerHub{looks: []*contract.MachinePower{nil}}, nil, 1, "", "Your hub or the Lunafold on build-box is older than this command, so it cannot stop it. Update them: npx lunafold init\n", true},
+		{"an older hub", &fakePowerHub{looks: []*contract.MachinePower{nil}}, nil, 1, "", "Your hub or the Lunafold on build-box is older than this command, so it cannot stop it. Update them: " + contract.SetupCommand("init") + "\n", true},
 		{"no answer", &fakePowerHub{listErrs: map[int]error{0: errors.New("no route")}}, nil, 1, "", "lunafold: no route\n", true},
 	} {
 		cmd := runStart

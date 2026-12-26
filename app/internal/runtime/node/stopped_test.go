@@ -166,6 +166,12 @@ func TestBootID(t *testing.T) {
 		return
 	}
 	laptop, machine := BootID(contract.DeviceLaptop), BootID(contract.DeviceMachine)
+	if contract.HostOS() == contract.OSWindows {
+		if laptop != "" { // stream.md §4.1: the hub then takes the newest process
+			t.Fatalf("a PC has a boot id now, %q: the checks below are for it too", laptop)
+		}
+		return
+	}
 	for _, id := range []string{laptop, machine} {
 		if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(id) {
 			t.Fatalf("boot id %q", id)

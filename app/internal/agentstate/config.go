@@ -327,7 +327,11 @@ func (s *Sync) applyShared(ctx context.Context, byLP map[string]contract.StateFi
 		if dp == "" {
 			continue
 		}
-		if info, err := s.devLstat(dp); held && err == nil && !copied[lp] && !sameStat(info, rec, dp) {
+		info, err := s.devLstat(dp)
+		if unsafePath(err) {
+			continue // refused, such as a name that Windows cannot hold: nothing is fetched for it
+		}
+		if held && err == nil && !copied[lp] && !sameStat(info, rec, dp) {
 			continue // its conflict copy finds no room now: the stored version is not fetched before that
 		}
 		changed, dps = append(changed, e), append(dps, dp)

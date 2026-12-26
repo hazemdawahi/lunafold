@@ -191,6 +191,13 @@ func TestComputeLayout(t *testing.T) {
 		m.Profile.Spaces["spc_c"] != "/work/c" || m.Profile.TmpRoot != "/private/tmp/claude-1000" || len(m.Warnings) != 2 {
 		t.Fatalf("mirror %+v %+v", m.Profile, m.Warnings)
 	}
+	// A PC's paths are no server's: it gets its own layout, and nobody is warned.
+	pc := computeLayout(contract.PathModeMirror, &contract.PathProfile{Home: `C:\Users\alice`,
+		Spaces: map[string]string{"spc_a": `D:\Users\dev`, "spc_c": "c:/Users/alice/dev"}}, spaces, machineBase())
+	if pc.Profile.Home != "/home/luna" || pc.Profile.ClaudeConfigDir != "/home/luna/.claude" || pc.Profile.Spaces["spc_a"] != "/work/Docs" ||
+		pc.Profile.Spaces["spc_c"] != "/work/c" || len(pc.Warnings) != 0 {
+		t.Fatalf("a PC's %+v %+v", pc.Profile, pc.Warnings)
+	}
 	// A space whose folder would not be directly below /work is left out: both names come from the router, and the runner
 	// writes there as root.
 	for _, s := range []contract.Space{{SpaceID: "../data/state"}, {SpaceID: "..", DavName: "."}, {SpaceID: "a/b", DavName: `x\y`},

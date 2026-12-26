@@ -14,6 +14,7 @@ import (
 )
 
 func TestRunnerWho(t *testing.T) {
+	notOnAPC(t, runsOnAServer)
 	r, data := newRig(t, false), t.TempDir()
 	who := func(env ...string) (int, string, string) {
 		e, out, errOut := r.env("", "runner", "who")
@@ -67,6 +68,7 @@ func TestAddIsACommand(t *testing.T) {
 // machine.md §6.7: within an add the sign-in goes through the add's connection, all three calls of it. A socket that ssh
 // would take for something else, or that could end its quotes, is not used.
 func TestAgentLoginUsesTheConnectionOfAnAdd(t *testing.T) {
+	notOnAPC(t, "the ssh of Windows shares no connection")
 	for socket, want := range map[string]string{"": "", "/home/sam/.lunafold/ssh/m1": "/home/sam/.lunafold/ssh/m1", "/home/s%m/x": "/home/s%%m/x",
 		"ssh/m1": "", `/home/a"b`: "", "none": ""} {
 		r := newRig(t, false)

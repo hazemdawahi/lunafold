@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -45,6 +46,9 @@ func TestPortsCommand(t *testing.T) {
 	go func() { _ = (&control.Server{Backend: b}).Serve(ctx, l) }()
 	want := func(wantCode int, wantOut string, args ...string) {
 		t.Helper()
+		if contract.HostOS() == contract.OSWindows { // a PC opens none (D-529), and the list names no command for it
+			wantOut = regexp.MustCompile(`lunafold ports open \d+`).ReplaceAllString(wantOut, "-")
+		}
 		if code, out, errOut := r.run(t, "", append([]string{"ports"}, args...)...); code != wantCode || out+errOut != wantOut {
 			t.Errorf("ports %s: exit %d\n%s%s\nwant exit %d\n%s", strings.Join(args, " "), code, out, errOut, wantCode, wantOut)
 		}
@@ -149,8 +153,12 @@ new-box
 	if code, _, errOut := r.run(t, "", "runner", "port-labels"); code != exitError || strings.Contains(errOut, "LUNAFOLD_") {
 		t.Errorf("the helper without input: %d %s", code, errOut)
 	}
+	served := exitOK
+	if contract.HostOS() == contract.OSWindows { // a server runs Linux: no part of the runner starts on a PC
+		served = exitError
+	}
 	e, out, _ := r.env("[1]", "runner", "port-labels")
-	if code := Run(context.Background(), e); code != 0 || out.Len() != 0 {
+	if code := Run(context.Background(), e); code != served || out.Len() != 0 {
 		t.Errorf("the helper for a socket that nobody has: %d %s", code, out)
 	}
 }

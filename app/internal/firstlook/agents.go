@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/hazemdawahi/lunafold/app/internal/agents/profiles"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -19,7 +20,8 @@ func askAgents(look, answer context.Context, o Options, spaces []string) (out []
 	}
 	var on []int
 	for i, p := range o.Profiles {
-		if p.On() {
+		// On a PC no agent of the level basic runs yet (D-434), so setup promises none.
+		if p.On() && (o.Goos != "windows" || p.Level == contract.AgentLevelFull) {
 			on = append(on, i)
 		}
 	}
@@ -47,10 +49,17 @@ func askAgent(look context.Context, o Options, p contract.AgentProfile, spaces [
 	where := p
 	where.Find.VersionArgs = nil // so nothing is started
 	program := scan(look, where).Path
+	if program != "" && o.Goos == "windows" {
+		program, _ = profiles.Program(p.Kind, o.env("PATH"), spaces) // what the daemon starts, so never a .cmd (D-866)
+	}
 	if program == "" {
 		return nil
 	}
-	a := &contract.LookAgent{Kind: p.Kind, Name: p.Name, Command: filepath.Base(program), State: contract.LookUnknown}
+	command := filepath.Base(program)
+	if o.Goos == "windows" {
+		command = strings.TrimSuffix(command, filepath.Ext(command))
+	}
+	a := &contract.LookAgent{Kind: p.Kind, Name: p.Name, Command: command, State: contract.LookUnknown}
 
 	// A program that hangs is stopped with its children before the look ends.
 	end, _ := look.Deadline()

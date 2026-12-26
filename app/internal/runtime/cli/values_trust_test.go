@@ -175,6 +175,7 @@ func TestValuesTrustUsage(t *testing.T) {
 // values.md §7: on a machine, the public half of its key, and exit 1 while there is none. It never makes one: only the
 // runner does, and it tells the hub.
 func TestRunnerSealKey(t *testing.T) {
+	notOnAPC(t, runsOnAServer)
 	r := newRig(t, false)
 	data := t.TempDir()
 	ask := func() (int, string, string) {

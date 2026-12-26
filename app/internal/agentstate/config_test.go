@@ -22,7 +22,7 @@ func TestConfigAndSharedClasses(t *testing.T) {
 	w := newWorld()
 	lap := w.device(t, contract.DeviceLaptop, laptopID, "MacBook", "dev/app")
 	mac := w.device(t, contract.DeviceMachine, machineID, "cloud", "work/app")
-	writeFile(t, filepath.Join(lap.cfg, "settings.json"), `{"apiKeyHelper":"/bin/get-key","env":{"ANTHROPIC_API_KEY":"sk-ant-api03-FAKEFAKEFAKE","FOO":"bar"},"permissions":{"allow":["Bash(ls)"]},"statusLine":{"command":"`+lap.home+`/bin/status"}}`)
+	writeFile(t, filepath.Join(lap.cfg, "settings.json"), `{"apiKeyHelper":"/bin/get-key","env":{"ANTHROPIC_API_KEY":"sk-ant-api03-FAKEFAKEFAKE","FOO":"bar"},"permissions":{"allow":["Bash(ls)"]},"statusLine":{"command":"`+inJSON(lap.home)+`/bin/status"}}`)
 	writeFile(t, filepath.Join(lap.cfg, "CLAUDE.md"), "be brief\n")
 	writeFile(t, filepath.Join(lap.cfg, "agent-memory", "notes.md"), "remember this\n")
 	writeFile(t, filepath.Join(lap.cfg, "projects", lap.a.ProjectDirName(lap.space), "memory", "MEMORY.md"), "project memory\n")
@@ -63,7 +63,7 @@ func TestConfigAndSharedClasses(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(mac.cfg, "settings.json"), `{"permissions":{"allow":["Bash(make)"]}}`)
-	writeFile(t, filepath.Join(lap.cfg, "settings.json"), `{"model":"opus","permissions":{"allow":["Bash(ls)"]},"statusLine":{"command":"`+lap.home+`/bin/status"}}`)
+	writeFile(t, filepath.Join(lap.cfg, "settings.json"), `{"model":"opus","permissions":{"allow":["Bash(ls)"]},"statusLine":{"command":"`+inJSON(lap.home)+`/bin/status"}}`)
 	if err := lap.s.SyncConfig(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestConfigAndSharedClasses(t *testing.T) {
 		t.Fatalf("machine settings: %s, %v", b, err)
 	}
 	if !slices.Contains(ms.Permissions.Allow, "Bash(ls)") || !slices.Contains(ms.Permissions.Allow, "Bash(make)") ||
-		ms.StatusLine.Command != mac.home+"/bin/status" || ms.CleanupPeriodDays < contract.HistoryRetentionDays {
+		ms.StatusLine.Command != filepath.ToSlash(mac.home)+"/bin/status" || ms.CleanupPeriodDays < contract.HistoryRetentionDays {
 		t.Fatalf("machine settings = %+v", ms)
 	}
 	read := func(p string) string {

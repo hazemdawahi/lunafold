@@ -22,8 +22,11 @@ const programEnv = "LUNAFOLD_DAEMON_TEST_PROGRAM"
 
 func TestMain(m *testing.M) {
 	if dir := os.Getenv(programEnv); dir != "" {
-		if os.Args[1] == "lock" {
+		switch os.Args[1] {
+		case "lock":
 			holdLock(dir)
+		case "supervise":
+			superviseIn(dir)
 		}
 		supervised(dir, os.Args[1])
 	}
@@ -31,7 +34,8 @@ func TestMain(m *testing.M) {
 }
 
 // supervised is `lunafold daemon` and `lunafold tray` under TestSupervise. Each crashes at its first
-// run. In their second the tray runs on, and the daemon until the test stops it.
+// run. In their second the tray runs on, and the daemon until the test stops it. With a file broken
+// in dir the daemon crashes at every run.
 func supervised(dir, command string) {
 	runs := filepath.Join(dir, command)
 	f, err := os.OpenFile(runs, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
@@ -41,7 +45,7 @@ func supervised(dir, command string) {
 	fmt.Println("the output of", command)
 	fmt.Fprintln(f, os.Getpid())
 	_ = f.Close()
-	if len(pidsIn(runs)) == 1 {
+	if _, err := os.Stat(filepath.Join(dir, "broken")); len(pidsIn(runs)) == 1 || err == nil && command == "daemon" {
 		os.Exit(1)
 	}
 	for {
@@ -99,6 +103,50 @@ func TestSupervise(t *testing.T) {
 		if strings.Count(string(b), line) != n {
 			t.Fatalf("daemon.out.log has not %d times %q:\n%s", n, line, b)
 		}
+	}
+}
+
+// D-869: a daemon that crashes at every start is never there to be asked. The supervisor ends all the same when it is told
+// to, and its tray with it, and the next one starts again.
+func TestStopSupervisorWhoseDaemonCrashes(t *testing.T) {
+	dir := t.TempDir()
+	paths := config.PathsIn(filepath.Join(dir, ".lunafold"))
+	if err := os.WriteFile(filepath.Join(dir, "broken"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if was, err := StopSupervisor(ctx, paths); was || err != nil {
+		t.Fatalf("before the first one: %v, %v", was, err)
+	}
+	daemons := func() int { return len(pidsIn(filepath.Join(dir, "daemon"))) }
+	trays := func() []int { return pidsIn(filepath.Join(dir, "tray")) }
+	for round := range 2 {
+		before := daemons()
+		done := make(chan error, 1)
+		go func() {
+			done <- Supervise(context.Background(), SuperviseOptions{Paths: paths, Program: os.Args[0], Tray: true, Env: append(os.Environ(), programEnv+"="+dir)})
+		}()
+		waitFor(t, func() bool { return daemons() >= before+2 && len(trays()) == 2+round })
+		n := daemons()
+		if was, err := StopSupervisor(ctx, paths); !was || err != nil {
+			t.Fatalf("round %d: %v, %v", round, was, err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if got := daemons(); got > n+1 || proc.Alive(trays()[1+round]) {
+			t.Fatalf("round %d: %d more runs of the daemon, the tray runs: %v", round, got-n, proc.Alive(trays()[1+round]))
+		}
+		if err := os.WriteFile(paths.StopMark, nil, 0o600); err != nil { // one that came too late is not for the next supervisor
+			t.Fatal(err)
+		}
+	}
+	if was, err := StopSupervisor(ctx, paths); was || err != nil {
+		t.Fatalf("after the last one: %v, %v", was, err)
+	}
+	if _, err := os.Stat(paths.StopMark); err == nil {
+		t.Fatal("the order stays")
 	}
 }
 

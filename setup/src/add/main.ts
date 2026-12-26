@@ -2,9 +2,10 @@
 import { pathsFor } from "../context.ts";
 import { aborted, SetupError } from "../errors.ts";
 import type { Io } from "../io/types.ts";
-import { cleanPath } from "../lib/clean-path.ts";
+import { cleanPath, pathOf, withPath } from "../lib/clean-path.ts";
 import { type MainDeps, packageVersion } from "../open-run.ts";
 import { loadState } from "../state.ts";
+import { forHere } from "../ui/look.ts";
 import { parseAdd } from "./args.ts";
 import { type AddIo, type AddScreen, nodeAddIo } from "./io.ts";
 import { run } from "./run.ts";
@@ -13,8 +14,8 @@ import { run } from "./run.ts";
 export async function runAdd(argv: readonly string[], deps: MainDeps): Promise<number> {
   const options = parseAdd(argv);
   if ("text" in options) {
-    if (options.status === 0) process.stdout.write(options.text);
-    else deps.write(options.text);
+    if (options.status === 0) process.stdout.write(forHere(options.text));
+    else deps.write(forHere(options.text));
     return options.status;
   }
   const io = deps.makeIo(packageVersion(deps.root), { verbose: options.verbose });
@@ -33,7 +34,7 @@ export async function runAdd(argv: readonly string[], deps: MainDeps): Promise<n
   }
   // ssh is started by its name: never one of a project. A record that cannot be read ends the add in its own words.
   const linked = await loadState(io.fs, pathsFor(home).state).then((state) => state.folder?.path, () => undefined);
-  const setup = { interrupted: stop.signal, env: { ...env, PATH: cleanPath(env.PATH, linked) }, platform, home, pid, root: deps.root, options };
+  const setup = { interrupted: stop.signal, env: withPath(env, cleanPath(pathOf(env), linked)), platform, home, pid, root: deps.root, options };
   const all = nodeAddIo(setup, screenOf(io, stop));
   const alone: AddIo = {
     ...all,
