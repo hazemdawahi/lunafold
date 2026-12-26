@@ -883,11 +883,21 @@ func TestAFullDisk(t *testing.T) {
 	}
 	f, err := os.Create(filepath.Join(on, "full"))
 	must(t, err)
-	for err == nil {
-		_, err = f.Write(make([]byte, 1<<16))
-	}
-	if !errors.Is(err, unix.ENOSPC) {
-		t.Fatal(err)
+	// APFS gives room back a moment later than it says that there is none: full is what stays full.
+	for full := 0; full < 3; full++ {
+		for size := 1 << 16; size >= 1<<12; size >>= 2 {
+			for err = nil; err == nil; {
+				var n int
+				if n, err = f.Write(make([]byte, size)); n > 0 && size > 1<<12 {
+					full = 0
+				}
+			}
+			if !errors.Is(err, unix.ENOSPC) {
+				t.Fatal(err)
+			}
+		}
+		unix.Sync()
+		time.Sleep(200 * time.Millisecond)
 	}
 	want(t, folders(t, from, to, Options{}), "node_modules no_room")
 	if _, err := os.Lstat(filepath.Join(to, "node_modules")); !errors.Is(err, fs.ErrNotExist) {

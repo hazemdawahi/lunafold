@@ -107,7 +107,7 @@ func dockerDash(img string) func(*testing.T, string, string, bool, ...string) re
 		t.Helper()
 		root := filepath.Dir(home)
 		name := fmt.Sprintf("%sdash-%d-%d", namePrefix(), os.Getpid(), dashRuns.Add(1))
-		argv := []string{"run", "--rm", "-i", "--name", name, "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
+		argv := []string{"run", "--quiet", "--rm", "-i", "--name", name, "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 			"-v", deployDir + ":/deploy:ro", "-v", root + ":" + root, "-e", "HOME=" + home, "--entrypoint", "dash", img}
 		if scriptOnStdin {
 			argv = append(argv, "-s")

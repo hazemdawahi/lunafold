@@ -154,7 +154,7 @@ func (s *pieceServer) command(script string, args ...string) *exec.Cmd {
 	}
 	var cmd *exec.Cmd
 	if strings.Contains(s.shell, ":") {
-		argv := []string{"run", "--rm", "-i", "--name", fmt.Sprintf("%spiece-%d-%d", namePrefix(), os.Getpid(), dashRuns.Add(1)),
+		argv := []string{"run", "--quiet", "--rm", "-i", "--name", fmt.Sprintf("%spiece-%d-%d", namePrefix(), os.Getpid(), dashRuns.Add(1)),
 			"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--network", "none", "-v", s.root + ":" + s.root,
 			"-e", "HOME=" + s.at("home"), "-e", "PATH=" + s.at("bin") + ":/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
 		for _, e := range s.env {
