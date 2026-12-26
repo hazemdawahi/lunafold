@@ -7325,3 +7325,39 @@ Inputs: two reviews of sessions with any agent, on the whole tree, with the real
   after the move was done and a new version, with the same bytes, had come to the old path. The device then took that one
   away, and the router went on believing that it was there. Cost: none known. Source: data-moves.md §3.6;
   app/internal/data/disk/place.go `take`.
+
+## 103. One place for each part (2026-12-25)
+
+Nothing changes for a person, and no message changes: protocol v1 stays as it is.
+
+- **D-989 The number of a host piece is its place in the order.** 10 is power, 20 the graphics card, 30 admin rights, 40
+  what Codex's own sandbox needs. A number is given once and never again. 30 and 40 are files that do nothing yet. Why:
+  the pieces run one after the other, and for a line that two of them say the first one counts. So the order is a rule
+  and no accident of names, and a new piece changes no list of files. Cost: root starts two scripts more at each
+  install, which end at once. Source: machine.md §6.9; deploy/host/.
+- **D-990 A container has one security option of each kind.** The first piece that names `seccomp`, `apparmor` or
+  `label` decides, as with a key of `machine.env`; what a later one says of that kind is left out without a word. Why:
+  Docker takes several `seccomp` or `apparmor` options and uses the last of each, so the piece with the higher number
+  would take away what an earlier one needs. Two pieces that both say what they need are no mistake, so nobody reads
+  about it. Cost: a piece cannot make stricter what an earlier one opened. Source: machine.md §6.9; deploy/install.sh
+  `lf_piece_line`; https://github.com/moby/moby/blob/master/daemon/daemon_unix.go `parseSecurityOpt`.
+- **D-991 What every `docker run` of the container has in common stands once in install.sh.** Its volumes, limits and log
+  settings come from one function, for the first start and for root's `again`. Why: the two lists had to be the same
+  and were written twice; a volume that is missing in one of them would lose what an agent keeps there the next time
+  that root makes the container again. Cost: compose.yaml still says the same in its own form, and tests compare them.
+  Source: machine.md §6, §6.9; deploy/install.sh `lf_run_options`.
+- **D-992 On a device, one table says what else happens at a moment of a session.** The engine calls the parts of
+  `parts.go` at the moments of handoff.md §2.4, in the order of that table, never under the lock of a session or of the
+  engine. All ways to cancel an agent's reply go through one function. Why: a release, a prompt and the end of a reply
+  are long functions whose order keeps two agents apart; each further part in the middle of them makes that order harder
+  to see. So a moment inside a release, and the cancel, have their one place for a single part too. A part can take a
+  while, so what a person does meanwhile still counts: a Stop before the agent has the message, a move before the session
+  has arrived. Cost: who reads such a function has to look into the table for the rest. Source: handoff.md §2.1, §2.2,
+  §2.4; app/internal/runtime/engine/.
+- **D-993 On the router, the same for a session's record.** The parts of `parts.ts` say whether a device may have the
+  session, add optional fields to its summary and its grant, and name when they need the alarm. They run inside the
+  router's one step: none of them awaits, and none throws, since a route takes nothing back of what it changed before.
+  The added fields are kept with the state that was worked out last, so an answer that did not change writes no row and
+  tells no viewer. Why: as D-992; whether a session may go to a device was asked in three places. Cost: the order
+  decides which reason a page shows when two parts say no. Source: handoff.md §2.4; modes.md §4;
+  router/src/control/sessions/.

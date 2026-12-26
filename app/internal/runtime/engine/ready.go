@@ -277,7 +277,7 @@ func (s *session) leaveWords(t *turn, ap *agentProc) {
 		_, _ = ap.acp.PromptNotify(ctx, s.id, blocks, func(error) {})
 	}()
 	s.filed(ctx, blocks)
-	_ = ap.acp.Cancel(s.id)
+	s.cancelAgent(ap, t)
 	<-over
 	if ctx.Err() != nil { // no answer: it can work on the message still
 		ap.stopping.Store(true)

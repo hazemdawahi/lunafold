@@ -1379,6 +1379,14 @@ $lf_lines
 EOF
 }
 
+# What every docker run of the container has in common, one word a line, and no word has a space. compose.yaml says the
+# same in its own form.
+lf_run_options() {
+  printf '%s\n' -v "$volume:/data" -v "${volume%-data}-home:/home/luna" -v "${volume%-data}-users:/Users"
+  printf '%s\n' --stop-timeout 30 --ulimit core=0
+  printf '%s\n' --log-driver json-file --log-opt max-size=10m --log-opt max-file=5
+}
+
 lf_step_start() {
   if [ "$add" = 1 ]; then
     if lf_runs_so; then return 0; fi
@@ -1392,9 +1400,7 @@ lf_step_start() {
     lf_prog docker compose --project-directory "$dir" -f "$dir/compose.yaml" up -d
   else
     # shellcheck disable=SC2046 # words without spaces
-    lf_prog docker run -d --name "$name" --restart unless-stopped --env-file "$dir/machine.env" -v "$volume:/data" \
-      -v "${volume%-data}-home:/home/luna" -v "${volume%-data}-users:/Users" \
-      --stop-timeout 30 --ulimit core=0 --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 $(lf_piece_options) "$image"
+    lf_prog docker run -d --name "$name" --restart unless-stopped --env-file "$dir/machine.env" $(lf_run_options) $(lf_piece_options) "$image"
   fi || {
     ended=$?
     lf_pieces_bare || lf_fail start_failed "$ended"
@@ -1828,18 +1834,18 @@ lf_root() {
   esac
 }
 
-# The part that runs as root, a script for sh -s: VERB NAME IMAGE DOCKER VOLUME, and then the options of the owner for
-# `before`, or the options of docker run for `after` and `again`. It says "| LINE" for a line of a piece, "- FILE" for a
-# piece that failed, "+" when there are pieces, "!" when root's Docker is not the one that install.sh uses, and "." at
-# its end.
+# The part that runs as root, a script for sh -s: VERB NAME IMAGE DOCKER, and then the options of the owner for `before`,
+# or the options of docker run for `after` and `again`. It says "| LINE" for a line of a piece, "- FILE"
+# for a piece that failed, "+" when there are pieces, "!" when root's Docker is not the one that install.sh uses, and
+# "." at its end.
 lf_piece_root() {
   cat << 'EOF'
 {
   set -u
   umask 077
   hostPieceTimeoutS=900 hostPieceOutputMaxBytes=65536 hostPieceDockerTimeoutS=120 hostPiecesMax=100
-  verb=$1 name=$2 image=$3 daemon=$4 volume=$5
-  shift 5
+  verb=$1 name=$2 image=$3 daemon=$4
+  shift 4
   case $name in '' | [!a-z0-9]* | *[!a-z0-9_-]*) exit 2 ;; esac
   home=/var/lib/lunafold/$name
 
@@ -1953,9 +1959,7 @@ AGAIN
 set --
 while IFS= read -r word; do set -- "$@" "$word"; done << 'WORDS'
 AGAIN
-      printf '%s\n' run -d --name "$name" --restart unless-stopped --env-file "$home/env" --label-file "$home/labels" -v "$volume:/data" \
-        -v "${volume%-data}-home:/home/luna" -v "${volume%-data}-users:/Users" --stop-timeout 30 --ulimit core=0 \
-        --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 "$@" "$image"
+      printf '%s\n' run -d --name "$name" --restart unless-stopped --env-file "$home/env" --label-file "$home/labels" "$@" "$image"
       cat << 'AGAIN'
 WORDS
 now=$(docker container inspect --format '{{.Config.Image}}' "$name" 2> /dev/null) || now=''
@@ -2126,8 +2130,8 @@ lf_pieces_run() {
   if [ "$1" = before ]; then piece_docker=$(lf_docker info --format '{{.ID}}' 2> /dev/null) || piece_docker=''; fi
   # shellcheck disable=SC2046 # words without spaces
   piece_said=$(lf_piece_root | lf_root env -i HOME=/root LC_ALL=C PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-    sh -s -- "$1" "$name" "${image:-none}" "$piece_docker" "${volume:-none}" \
-    $(if [ "$1" = before ]; then echo "$lf_options"; else lf_piece_options; fi)) || :
+    sh -s -- "$1" "$name" "${image:-none}" "$piece_docker" \
+    $(if [ "$1" = before ]; then echo "$lf_options"; elif [ "$1" != remove ]; then lf_run_options && lf_piece_options; fi)) || :
   piece_end=0 piece_left=0
   while IFS= read -r line; do
     case $line in
@@ -2189,6 +2193,11 @@ lf_piece_line() {
       piece_key=${1#env }
       case $lf_nl$lf_env in *"$lf_nl${piece_key%%=*}="*) return 1 ;; esac
       lf_env=$lf_env${lf_env:+$lf_nl}$piece_key
+      ;;
+    'security '*)
+      # Docker would take the last of a kind, and the piece that comes first decides.
+      case $lf_nl$lf_lines in *"$lf_nl${1%%=*}="*) return 0 ;; esac
+      lf_lines=$lf_lines${lf_lines:+$lf_nl}$1
       ;;
     *)
       case $lf_nl$lf_lines$lf_nl in *"$lf_nl$1$lf_nl"*) return 0 ;; esac

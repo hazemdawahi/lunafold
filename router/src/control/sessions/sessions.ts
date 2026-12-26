@@ -45,6 +45,7 @@ import type { Warnings } from "../warnings.ts";
 import { changeDone, changeLacks, changeRests, clockOfChange, currentOf, failChange, handoverFrom, isWord, newOne, newOneRuns, stepChange, waitsForServer } from "./conversation.ts";
 import { Events } from "./events.ts";
 import { detailOf, leaseView, messageOf, newSessionRec, reportMode, SessionStore, stripQueue, summaryOf, waitingOf, type HeldPrompt, type SessionRec } from "./model.ts";
+import { PARTS, type Part, type Why } from "./parts.ts";
 
 export interface SessionsHost {
   readonly db: Db;
@@ -112,6 +113,8 @@ export class Sessions {
   /** Folder trust records (agents.md §3.9, D-344): their digests go with `session.create` and `lease.granted`. */
   readonly trust: FolderTrustRecords;
   readonly projects: Projects;
+  /** What the parts add at the moments of a session (handoff.md §2.4), in this order. */
+  parts: readonly Part[] = PARTS;
   private dirty = new Set<string>();
   private removed = new Set<string>();
   private allDirty = false;
@@ -342,6 +345,20 @@ export class Sessions {
 
   /** The session runs at its place, or waits for it (modes.md §4). */
   desired(s: SessionRec, at: number): Desired {
+    const d = this.atPlace(s, at);
+    return d.kind === "device" ? (this.barred(s, d.device, at, "run") ?? d) : d;
+  }
+
+  /** The first part that says no to a device that could have the session. */
+  private barred(s: SessionRec, d: StoredDevice, at: number, why: Why): Lacks | null {
+    for (const p of this.parts) {
+      const no = p.bars?.(this, s, d, at, why) ?? null;
+      if (no !== null) return no;
+    }
+    return null;
+  }
+
+  private atPlace(s: SessionRec, at: number): Desired {
     if (s.staysInCloud === true) return this.machineTarget(s, at);
     const home = this.homeLaptop(s);
     if (home === null || !this.present(home, at)) return paused("laptop_away");
@@ -369,8 +386,18 @@ export class Sessions {
     return lack === null ? null : lack === "signed_out" ? "agent_auth_missing" : "agent_not_available";
   }
 
-  /** Why `d` cannot take the session if the owner picks it now (modes.md §4.1); null when it can. */
-  refuses(s: SessionRec, d: StoredDevice, at: number): PausedReason | null {
+  /**
+   * Why `d` cannot take the session if the owner picks it now (modes.md §4.1); null when it can. `offer`: whether a page
+   * offers it by itself.
+   */
+  refuses(s: SessionRec, d: StoredDevice, at: number, why: "pick" | "offer" = "pick"): PausedReason | null {
+    const cannot = this.cannotTake(s, d, at);
+    if (cannot !== null) return cannot;
+    const no = this.barred(s, d, at, why);
+    return no?.kind === "paused" ? no.reason : null; // a wait ends by itself
+  }
+
+  private cannotTake(s: SessionRec, d: StoredDevice, at: number): PausedReason | null {
     if (d.kind === "laptop") {
       if (!this.present(d, at)) return "laptop_away";
       const cannot = s.agent === FIRST_AGENT ? null : this.agentPause(s, d, at);
@@ -463,6 +490,7 @@ export class Sessions {
   asked(s: SessionRec, at: number): void {
     s.giveBacks = null;
     delete s.waitsForPerson;
+    for (const p of this.parts) p.asked?.(this, s, at);
     if (s.staysInCloud === true) this.host.machine.askedFor(at);
     this.touch(s, at);
     this.evaluate(s, at);
@@ -498,6 +526,14 @@ export class Sessions {
   }
 
   derive(s: SessionRec, at: number): Derived {
+    const d = this.stateOf(s, at);
+    const more: Partial<SessionSummary> = {};
+    for (const p of this.parts) Object.assign(more, p.adds?.(this, s, at, d.state));
+    // As it is stored: a field without a value is none, so it makes no change.
+    return JSON.stringify(more) === "{}" ? d : { ...d, more };
+  }
+
+  private stateOf(s: SessionRec, at: number): Derived {
     const l = s.lease;
     // modes.md §3.1: where it runs, else its place. `next`: where its next reply runs.
     const place: Where = s.staysInCloud === true ? "cloud" : "laptop";
@@ -507,13 +543,13 @@ export class Sessions {
     // stream.md §7.1 (D-143): only a session that is not moving, paused or in error can take a mode change.
     const settled = new Set<SessionState>(["idle", "running", "awaiting_permission"]);
     const other = s.staysInCloud === true ? this.homeLaptop(s) : this.host.devices.machine();
-    const takes = () => other !== null && this.refuses(s, other, at) === null;
+    const takes = (why: "pick" | "offer") => other !== null && this.refuses(s, other, at, why) === null;
     const out = (state: SessionState, pausedReason: PausedReason | null = null): Derived => ({
       state,
       pausedReason,
       where,
-      canSwitchToLaptop: s.staysInCloud === true && takes(),
-      continueOn: state === "paused" && takes() ? other!.deviceId : null,
+      canSwitchToLaptop: s.staysInCloud === true && takes("pick"),
+      continueOn: state === "paused" && takes("offer") ? other!.deviceId : null,
       canSetAgentMode: settled.has(state) && this.agentModeRunner(s) !== null,
       next,
       ...project,
@@ -1182,6 +1218,7 @@ export class Sessions {
         s.request.updatedAt = at;
         if (s.changeOf !== undefined) clockOfChange(this, s, "runs", at);
       }
+      for (const p of this.parts) Object.assign(msg, p.gives?.(this, s, device));
       s.lease.grantMsgId = this.host.hub.push(device.deviceId, msg);
     }
     // A device that gives it back again and again goes on with nothing: one mark for the first time is enough (D-606).
@@ -1556,6 +1593,7 @@ export class Sessions {
         this.requeueDelivering(s, s.lease?.holderDeviceId ?? null, true);
         this.touch(s, at);
       }
+      for (const p of this.parts) p.tick?.(this, s, at);
       if (this.events.retain(s, at, currentOf(this, s).lastActivityAt)) this.touch(s, at);
     }
     this.evaluateAll(at);
@@ -1587,6 +1625,7 @@ export class Sessions {
         next = Math.min(next, l.expiresAt, revokeEnds(l));
       }
       if (s.mayStillRun != null) next = Math.min(next, s.mayStillRun.until);
+      for (const p of this.parts) next = Math.min(next, p.next?.(this, s, at) ?? Infinity);
       if (s.changing) {
         next = Math.min(next, s.changing.until ?? Infinity);
         if (!changeRests(this, s)) needsPolling = true;
@@ -1623,7 +1662,8 @@ export class Sessions {
         (s.derived.continueOn ?? null) !== d.continueOn ||
         (s.derived.canSetAgentMode ?? false) !== d.canSetAgentMode ||
         (s.derived.next ?? "none") !== d.next ||
-        s.derived.projectId !== d.projectId;
+        s.derived.projectId !== d.projectId ||
+        JSON.stringify(s.derived.more) !== JSON.stringify(d.more);
       if (changed) {
         s.derived = d;
         this.store.save(s);

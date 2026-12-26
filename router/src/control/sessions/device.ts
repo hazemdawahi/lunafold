@@ -260,6 +260,7 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
   }
   // The device reports what has the session open now: its remembered wrapper is either attached again or gone.
   if (s.staleWrapper?.deviceId === d.deviceId) s.staleWrapper = null;
+  for (const p of ss.parts) p.registers?.(ss, s, d, r, at);
   ss.touch(s, at);
   if (newFolder) ss.projects.adopt(s, at);
   ss.evaluate(s, at);
@@ -530,6 +531,7 @@ export function onRelease(ss: Sessions, c: Conn, m: Record<string, unknown>, at:
     s.resumeFrom = maxResume(s.resumeFrom ?? ss.heads(s), ss.heads(s));
     if (l.revoke === null) ss.gaveBack(s, c.device, at);
   }
+  for (const p of ss.parts) p.releases?.(ss, s, c.device, m, at);
   if (l.kind === "acp" && s.currentTurn !== null) {
     // The holder cut this reply and could not say so (handoff.md §2.1 R2).
     const { turnId } = s.currentTurn;

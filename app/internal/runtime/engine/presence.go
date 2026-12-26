@@ -162,6 +162,7 @@ func (e *Engine) OnReplaced() {
 // sessions that stay on the cloud machine whether to switch them here (OfferSwitches: a wake or a
 // reconnect moves them no more, D-129). It does not wait for replies.
 func (e *Engine) OnWelcome(_ context.Context, w contract.DeviceWelcomeMsg) {
+	e.partsWelcomed(&w)
 	// Commits that landed while this device was away sent it no sync.head; the welcome's heads are
 	// that hint, so the namespaces pull them now (state.md §6).
 	if e.d.Hints != nil {
@@ -314,6 +315,7 @@ func (e *Engine) forgetTerminalReports() {
 // an open terminal goes out all the same.
 func (e *Engine) sendRegistration(ctx context.Context, r contract.SessionRegistration, again bool) {
 	r.Attached = e.wrappers.attachment(r.SessionID, r.Attached)
+	e.partsRegister(&r)
 	raw, _ := json.Marshal(r)
 	key := contract.SHA256Hex(raw)
 	if r.Attached != nil {
@@ -633,6 +635,7 @@ func (e *Engine) sendDeviceStatus(ctx context.Context) {
 		st.Ports = e.d.Ports()
 	}
 	sent := warningsKey(st.Warnings)
+	e.partsStatus(&st)
 	st.Warnings = append(st.Warnings, loginWarnings(st.Agents, e.now())...)
 	if err := e.d.Router.Send(&contract.DeviceStatusMsg{Status: st}); err == nil {
 		e.mu.Lock()

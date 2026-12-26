@@ -164,6 +164,8 @@ type Hints interface {
 type Engine struct {
 	d   Deps
 	log *slog.Logger
+	// parts are allParts, never changed: read without mu.
+	parts []part
 
 	// createMu orders the lease a repeated session.create brings with what the attempt that still runs
 	// does to it (create.go), and what a create or a grant (onGranted) records with the list of what a
@@ -253,6 +255,7 @@ func New(d Deps) *Engine {
 		answered: map[string]bool{}, startedAt: d.Clock.Now(), kickReg: make(chan struct{}, 1), kickStat: make(chan struct{}, 1),
 		kickOwn: make(chan struct{}, 1), regSent: map[string]string{}, tuiClosed: map[string]int64{}, hookIns: map[string]*hookInput{}}
 	e.wrappers = newWrappers(e)
+	e.parts = allParts()
 	e.register()
 	d.Leases.Watch(e.onLeaseChange)
 	d.Leases.OnLoss(e.onLeaseLoss)

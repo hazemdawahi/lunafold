@@ -106,6 +106,7 @@ type session struct {
 	// startMu lets one caller at a time start the agent: a turn, a restart and a mode change can
 	// each find none running (ensureAgent).
 	startMu  sync.Mutex
+	arriving func() // ends the arrives of a part that runs, and waits for its end (partArrives); guarded by mu
 	relOnce  sync.Once
 	doneOnce sync.Once // closes done
 	// sendMu orders session.state sends: each one reads the state current when its turn comes,
@@ -294,10 +295,11 @@ func (s *session) flushed() { s.e.d.Events.SetTurnPrompt(s.id, "", "") }
 
 // ---- agent process ----
 
-func (e *Engine) spawnOptions(ad contract.AgentAdapter, logID, cwd string, trusted bool) (contract.SpawnOptions, error) {
+// spawnOptions are the options of the agent that starts for id: the session s, or with a nil s a session.create request.
+func (e *Engine) spawnOptions(ad contract.AgentAdapter, s *session, id, cwd string, trusted bool) (contract.SpawnOptions, error) {
 	var opts contract.SpawnOptions
 	if f := e.d.SpawnOptions; f != nil {
-		o, err := f(ad.Kind(), logID, cwd, trusted)
+		o, err := f(ad.Kind(), id, cwd, trusted)
 		if err != nil {
 			return opts, err
 		}
@@ -306,8 +308,9 @@ func (e *Engine) spawnOptions(ad contract.AgentAdapter, logID, cwd string, trust
 	opts.Cwd = cwd
 	opts.ExtraEnv = append(opts.ExtraEnv, ad.ContinuationEnv()...)
 	if opts.LogName == "" {
-		opts.LogName = "agent-" + filepath.Base(logID) + ".log"
+		opts.LogName = "agent-" + filepath.Base(id) + ".log"
 	}
+	e.partsOptions(s, id, &opts)
 	return opts, nil
 }
 
@@ -334,7 +337,7 @@ func (e *Engine) spawnOnce(ctx context.Context, ag Agent, id, cwd, picked string
 	if s := h.s.Load(); s != nil && e.d.Ready != nil { // a cut reply goes on in a folder that nobody trusted here (noteTrust)
 		trusted = s.trusted(ctx)
 	}
-	opts, err := e.spawnOptions(ad, id, cwd, trusted)
+	opts, err := e.spawnOptions(ad, h.s.Load(), id, cwd, trusted)
 	if err != nil {
 		return nil, false, contract.Errorf(contract.CodeAgentStartFailed, "agent environment: %v", err)
 	}
@@ -751,6 +754,7 @@ func (s *session) update(u contract.AcpSessionUpdate, modeKey string) {
 	if snapChanged && idle {
 		go s.sendState()
 	}
+	s.partsUpdate(u)
 }
 
 func withCurrentMode(cur contract.Optional[contract.AcpSessionModeState], id string) contract.AcpSessionModeState {

@@ -216,6 +216,11 @@ func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, writte
 		return // else what cut the turn, or ended the lease, ends the session
 	}
 	go s.sendState()
+	given := blocks
+	if cont == nil {
+		given = s.withHanding(blocks)
+	}
+	given, had := s.partsFirst(ctx, t, cont, given) // before the last look at a cut and a Stop: it can take a moment
 	cut, stopped := s.gives(t)
 	switch {
 	case cut:
@@ -235,12 +240,11 @@ func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, writte
 	stopTimer := s.turnLimit(t, ap)
 	t.began = s.e.now()
 	ap.told.CompareAndSwap(0, t.began.UnixMilli())
-	given := blocks
-	if cont == nil {
-		given = s.withHanding(blocks)
-	}
 	stop, err := ap.acp.PromptNotify(ctx, s.id, given, func(err error) {
 		written(err)
+		if err == nil {
+			had()
+		}
 		if stopped && err == nil {
 			go s.cancelFiled(t, ap, blocks)
 		}
@@ -429,6 +433,7 @@ func (s *session) endTurn(t *turn, stop string, err error) {
 	evs = append(evs, s.e.event(contract.TurnEndEventKey(t.id), ended))
 	_ = s.e.emit(ctx, s.id, epoch, evs...)
 	s.e.deliverHead(s.ag.namespace(), 0) // a pass of the agent state now: until the conversation is stored, the message is only here
+	s.partsEnded(ctx, t, ended.StopReason)
 	s.e.d.Events.DropEphemeral(s.id)
 	if ended.StopReason == contract.TurnEndEndTurn {
 		s.e.authWorked(s.ag.Kind(), t.began)
@@ -909,7 +914,7 @@ func (s *session) inputTimeout(t *turn) {
 	inputs := s.openInputsLocked()
 	s.mu.Unlock()
 	if ap != nil {
-		_ = ap.acp.Cancel(s.id)
+		s.cancelAgent(ap, t)
 	}
 	s.waitTurn(t, inputs, ap, s.e.d.Timing.AcpCancelWait)
 	s.mu.Lock()
@@ -980,11 +985,18 @@ func (s *session) cancelTurn() {
 	}
 }
 
+// cancelAgent tells the agent ap to end the reply t, nil when none is known here. Every session/cancel of the engine is this
+// one, but for that of acp.Client when a prompt's context ends. t.stopped says whether the owner wanted it. ap.cancelling can
+// be held here (stopDriving), so nothing here stops ap.
+func (s *session) cancelAgent(ap *agentProc, t *turn) {
+	_ = ap.acp.Cancel(s.id)
+}
+
 // tellStop tells the agent to end the reply t. A simple one that does not end it within acpCancelWaitMs loses its process:
 // the reply ends cancelled, and a new one serves the session (endTurn). Another one gets the time that it needs, since the
 // commands that it keeps for later replies would end with it.
 func (s *session) tellStop(t *turn, ap *agentProc) {
-	_ = ap.acp.Cancel(s.id)
+	s.cancelAgent(ap, t)
 	if !s.ag.simple() {
 		return
 	}

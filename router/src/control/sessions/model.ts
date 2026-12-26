@@ -202,6 +202,8 @@ export interface SessionRec {
     canSetAgentMode?: boolean;
     next?: "laptop" | "cloud" | "none";
     projectId?: string;
+    /** What the parts add to the summary (parts.ts); absent when they add nothing. */
+    more?: Partial<SessionSummary>;
   } | null;
   /** Reason for the next grant when the owner asked for it: `bring_back` (a pick of a laptop) or `retry`. */
   nextGrantReason: GrantReason | null;
@@ -405,7 +407,7 @@ export function summaryOf(s: SessionRec, toHolder = false): SessionSummary {
   if (wish !== null && (toHolder || wish.agentModeId !== agentModeId)) summary.wantedAgentModeId = wish.agentModeId;
   const ask = terminalAsks(s, d.state);
   if (ask !== null) summary.terminalAsk = ask;
-  return summary;
+  return Object.assign(summary, d.more);
 }
 
 /**

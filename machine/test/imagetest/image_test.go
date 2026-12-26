@@ -283,6 +283,8 @@ stat -c 'stat: %n %U %G %a' /home/luna /work /Users /private/tmp /data /data/sta
 		"stat: /opt/lunafold/host root root 755",
 		"stat: /opt/lunafold/host/10-power.sh root root 644",
 		"stat: /opt/lunafold/host/20-gpu.sh root root 644",
+		"stat: /opt/lunafold/host/30-admin.sh root root 644",
+		"stat: /opt/lunafold/host/40-codex.sh root root 644",
 		"stat: /opt/lunafold/host/gpu-check.py root root 644",
 		"stat: /opt/lunafold/host/gpu-unit.sh root root 644",
 		"stat: /opt/lunafold/host/gpu.sh root root 644",

@@ -1249,6 +1249,17 @@ sh FILE after  --name N --image REF [options]    once the container runs
 sh FILE remove --name N                          at an uninstall, in the opposite order
 ```
 
+The names give the order, and each number is given once (D-989):
+
+| Piece | What it is for |
+|---|---|
+| `10-power.sh` | stop and start (power.md §6.4) |
+| `20-gpu.sh` | the graphics card (§7.9) |
+| `30-admin.sh` | admin rights |
+| `40-codex.sh` | what Codex's own sandbox needs of the host |
+
+A piece that does nothing prints nothing and ends with 0.
+
 - **A piece never ends an install.** One that fails, runs longer than `hostPieceTimeoutS`, or writes more than
   `hostPieceOutputMaxBytes` is ended, its lines of this run are left out, one line on standard error names it, and the
   install goes on. Each piece must stand being run again after it was cut off at any place. What ran longer is ended
@@ -1276,7 +1287,8 @@ each exactly, with single spaces. Any other line is left out, and one line on st
 | `say TEXT` | prints TEXT to the owner, printable ASCII, at most 200 characters; also in `after` and `remove` |
 | `again` | in `after` only: runs all `before` once more and makes the container again when a line changed; once per install |
 
-All others count in `before` alone. A key has one value, the first one that a piece says.
+All others count in `before` alone. A key has one value, the first one that a piece says. So has each kind of `security`
+(`seccomp`, `apparmor`, `label`): what a later piece says of the same kind is left out without a word (D-990).
 
 | Key | Value | Piece |
 |---|---|---|

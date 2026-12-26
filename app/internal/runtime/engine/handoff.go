@@ -80,6 +80,10 @@ func (s *session) acquire(from contract.ResumeFrom, cont *contract.Continuation)
 			return
 		}
 	}
+	if err := s.partsArrive(ctx, &granted); err != nil {
+		fail(err)
+		return
+	}
 	if err := e.prepare(ctx, s.ag, s.spaceID, s.cwdRel); err != nil {
 		fail(err)
 		return
@@ -406,7 +410,7 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 		defer close(stopDone)
 		if cutTurn {
 			if ap != nil && !s.waits(t) {
-				_ = ap.acp.Cancel(s.id)
+				s.cancelAgent(ap, t)
 			}
 			s.waitTurn(t, inputs, ap, e.d.Timing.AcpCancelWait)
 			if ap != nil {
@@ -428,6 +432,7 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 			s.agent = nil
 		}
 		s.mu.Unlock()
+		s.partsGone(flushDeadline)
 	}()
 	flushes := e.flushSpace(flushFor(bg, base.Reason, folder), flushDeadline, s.id, epoch, spaceID, touched, stopDone)
 	valuesSent := e.sendValues(flushDeadline)
@@ -442,9 +447,11 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 	} else {
 		<-stopDone
 	}
+	goesOn := false // cont is the reply that this release cut
 	switch {
 	case !begun():
 	case !stopped:
+		goesOn = true
 		ts := contract.TurnMidTurn
 		if len(inputs) > 0 {
 			ts = contract.TurnAwaitingPermission
@@ -473,6 +480,7 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 			e.log.Warn("session flush failed", "sessionId", s.id, "code", string(contract.CodeOf(flushErr)))
 		}
 	}
+	s.partsLeave(flushDeadline, goesOn, &cont)
 	space := e.flushedSpace(flushes, flushDeadline)
 	<-valuesSent
 	// R5.
@@ -786,7 +794,7 @@ func (s *session) stopDriving(fenced bool) {
 			if waits {
 				s.leaveWords(t, ap)
 			} else {
-				_ = ap.acp.Cancel(s.id) // before finish ends the turn's context, which would cancel it once more
+				s.cancelAgent(ap, t) // before finish ends the turn's context, which would cancel it once more
 			}
 			ap.cancelling.Unlock()
 		}

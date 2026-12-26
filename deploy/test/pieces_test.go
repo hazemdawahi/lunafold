@@ -877,10 +877,11 @@ func TestPiecesNumbersAndShell(t *testing.T) {
 	// SC2209 takes the word tty for a command whose output was meant.
 	var cmd *exec.Cmd
 	if img := os.Getenv("DEPLOY_TEST_SHELLCHECK_IMAGE"); img != "" { // one version everywhere: each reports other hints
-		cmd = exec.Command("docker", "run", "--rm", "-v", deployDir+":/deploy:ro", "-v", dir+":/root-part:ro", img, "-e", "SC2209", "-s", "sh", "/deploy/install.sh", "/deploy/host/10-power.sh",
+		cmd = exec.Command("docker", "run", "--rm", "-v", deployDir+":/deploy:ro", "-v", dir+":/root-part:ro", img, "-e", "SC2209", "-s", "sh", "/deploy/install.sh", "/deploy/host/10-power.sh", "/deploy/host/30-admin.sh", "/deploy/host/40-codex.sh",
 			"-x", "-P", "/deploy/..", "/deploy/host/20-gpu.sh", "/deploy/host/gpu-unit.sh", "/deploy/gpu.sh", "/root-part/root.sh")
 	} else if _, err := exec.LookPath("shellcheck"); err == nil {
 		cmd = exec.Command("shellcheck", "-e", "SC2209", "-S", "warning", "-s", "sh", installScript, filepath.Join(deployDir, "host/10-power.sh"),
+			filepath.Join(deployDir, "host/30-admin.sh"), filepath.Join(deployDir, "host/40-codex.sh"),
 			"-x", "-P", filepath.Dir(deployDir), filepath.Join(deployDir, "host/20-gpu.sh"), filepath.Join(deployDir, "host/gpu-unit.sh"), gpuScript, filepath.Join(dir, "root.sh"))
 	} else {
 		t.Skip("no shellcheck here, and DEPLOY_TEST_SHELLCHECK_IMAGE is empty")

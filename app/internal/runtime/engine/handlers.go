@@ -242,7 +242,11 @@ func (e *Engine) onRevoke(_ context.Context, m *contract.LeaseRevokeMsg) (any, e
 	s.mu.Lock()
 	s.revokeEnd = &reason
 	idle := s.restsLocked()
+	here := s.phase == phaseReady || s.phase == phaseAcquiring // else it is on its way off already
 	s.mu.Unlock()
+	if here {
+		s.partsAsked(true)
+	}
 	if idle {
 		go s.release(reason, 0, false)
 	}
@@ -286,9 +290,13 @@ func (e *Engine) onRevokeCancel(_ context.Context, m *contract.LeaseRevokeCancel
 	}
 	s.mu.Lock()
 	had := s.revokeEnd != nil && s.phase == phaseReady
+	stays := had || s.revokeEnd != nil && s.phase == phaseAcquiring // it starts here all the same
 	s.revokeEnd = nil
 	idle := s.turn == nil
 	s.mu.Unlock()
+	if stays {
+		s.partsAsked(false)
+	}
 	if had && idle {
 		s.armIdle()
 	}

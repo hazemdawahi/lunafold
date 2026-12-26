@@ -104,6 +104,51 @@ does not carry.
 - What a release could not commit is named, never left out in silence: `pendingPaths`.
 - Before A5 the acquiring side has applied R in full. Lazy files that arrive later are materialized when they arrive.
 
+### 2.4 What else happens at these steps
+
+Some parts of Lunafold have something to do at the same moment of a session. Each part has a file of its own, and one
+table on each side holds the order in which they are called: `parts.go` in app/internal/runtime/engine/ (D-992) and
+`parts.ts` in router/src/control/sessions/ (D-993). A part that does nothing at a moment is not called there.
+
+On a device, in the order `cut`, `refusal`, `jobs`, `copies`, `late`:
+
+| Moment | When |
+|---|---|
+| `welcomed` | a `welcome` came, before its leases and its heads count (§9) |
+| `arrives` | after A3, before A4; the first error ends the acquire like one of A3, and a release that comes meanwhile ends it |
+| `options` | the options of an agent's process are complete, before it starts |
+| `first` | a message or a continuation is about to go to the agent, and a cut or a Stop still keeps it back: blocks in front of it, and a word back once it was written |
+| `update` | the agent said something, after viewers got it |
+| `ended` | `turn.ended` of a reply that ended by itself is out, before the session reports `idle` |
+| `asked` | the router wants the session back at the reply's end, or no longer |
+| `gone` | R3 is over, and an `arrives` that ran; before the last flush of the folder in R4 and before R6 |
+| `leaves` | the session part of R4 is over, before R5: it may add to the continuation |
+| `registers` | before each `session.register`, but the one that answers a `session.create` and that of a terminal's hook |
+| `status` | before each `device.status` |
+
+- A session in a terminal has only `registers` of these; `welcomed` and `status` are the device's.
+- A release and the next message do not wait for `ended`: it can come after `gone`. So what the next holder needs goes
+  out in `gone` or `leaves`. The agent's last words can reach `update` after `gone`, too.
+- With a budget, `leaves` can come before `gone`, and the time that `gone` takes is missing for the last flush of the
+  folder. A lease that the device lost, or fenced itself, has neither of the two.
+
+On the router, in the order `stays`, `limits`, `silent`, `copies`, `jobs`:
+
+| Moment | When |
+|---|---|
+| `bars` | a device could have the session: may it run it now, be picked, be offered? The first no stands |
+| `adds` | the session's state is worked out: optional fields of its summary |
+| `asked` | a person asked for the session to run |
+| `gives` | a `session.create` or `lease.granted` goes out: optional fields of it |
+| `registers` | a `session.register` was taken, before the session is looked at again |
+| `releases` | a `lease.release` was taken, before the lease goes |
+| `tick`, `next` | the alarm, and when this part needs the next one |
+
+Only `bars` can refuse what a person asks: when `asked` comes, a reply can be cut already.
+
+A part keeps no lock and waits for nothing without an end: R6 comes after `gone` and `leaves`, inside the same budget
+(§2.1).
+
 ## 3. The laptop sleeps: graceful
 
 The session is saved and waits; the wake, or a pick of the machine, goes on with it.
