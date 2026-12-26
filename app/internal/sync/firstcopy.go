@@ -673,11 +673,17 @@ func (e *engine) newFirst(reason pace.Reason) bool {
 		}
 		e.told[c.unit] = true
 		if e.why == nil {
-			until := e.s.hold.Next().Add(e.routerOffset()).UnixMilli()
-			e.why = &contract.SyncWaiting{For: contract.WaitForDay, Until: &until}
+			e.why = &contract.SyncWaiting{For: contract.WaitForDay, Until: dayEnd(e.s.hold.Next().Add(e.routerOffset()))}
 		}
 	}
 	return false
+}
+
+// dayEnd is the end of the used-up day as a person reads it, a time of the clock. The day ends on a full minute, and the
+// way of the answer and two clocks put `at` a moment beside it: 10 ms too early reads as "after 15:59".
+func dayEnd(at time.Time) *int64 {
+	until := at.Round(time.Minute).UnixMilli()
+	return &until
 }
 
 // tellWaits notes which projects wait, and why: for the day only when each of them has room.
@@ -691,8 +697,7 @@ func (e *engine) tellWaits(later []*firstUnit, day *contract.Error) {
 	e.noteBudget()
 	e.why = &contract.SyncWaiting{For: contract.WaitForRoom}
 	if day != nil && !slices.ContainsFunc(later, func(u *firstUnit) bool { return !e.fits(u) }) {
-		until := e.s.id.now().Add(time.Duration(day.RetryAfterMs) * time.Millisecond).UnixMilli()
-		e.why = &contract.SyncWaiting{For: contract.WaitForDay, Until: &until}
+		e.why = &contract.SyncWaiting{For: contract.WaitForDay, Until: dayEnd(e.s.id.now().Add(time.Duration(day.RetryAfterMs) * time.Millisecond))}
 	}
 	for _, u := range later {
 		e.told[u.key] = true

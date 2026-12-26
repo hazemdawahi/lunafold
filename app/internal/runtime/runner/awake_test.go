@@ -58,6 +58,7 @@ func TestHelloSaysSetupRunningThenAwake(t *testing.T) {
 	}
 	close(a.release)
 	eventually(t, "presence.awake and health ready", func() bool { return awakes(g) == 1 && g.health(t).State == StateReady })
+	time.Sleep(2 * time.Second) // the answer has to reach the runner: without it, it rightly says it again
 	g.router.Drop(websocket.StatusGoingAway)
 	eventually(t, "reconnect", func() bool { return len(g.router.Hellos()) == 2 })
 	if got := g.router.Hellos()[1].Setup; got != contract.SetupDone {

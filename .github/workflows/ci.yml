@@ -104,8 +104,9 @@ jobs:
           path: ${{ env.GO_CACHES }}
           key: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/go.sum', 'app/**/*.go') }}
           restore-keys: go-${{ runner.os }}-${{ runner.arch }}-
-      # They can be five times slower from one hour to the next.
-      - run: make app-test RACE= APP_PART=${{ matrix.part }} APP_TIMEOUT=45m
+      # They can be five times slower from one hour to the next. The rest has no package that needs long, and up to an hour of
+      # them: a shorter limit there, or a test that hangs is cut off with the job and nobody knows which one it was.
+      - run: make app-test RACE= APP_PART=${{ matrix.part }} APP_TIMEOUT=${{ matrix.part == 'rest' && '20m' || '45m' }}
       - if: matrix.part == 'rest'
         run: make app-fmt app-vet app-build binaries-darwin
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

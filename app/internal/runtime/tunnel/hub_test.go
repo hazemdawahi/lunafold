@@ -200,6 +200,16 @@ func list(ports ...int) contract.ForwardsChangedMsg {
 	return m
 }
 
+// programs are four of them, for a burst of tunnelStreamsMax connections: macOS refuses what comes to one port while 128 of
+// its connections wait to be accepted (kern.ipc.somaxconn).
+func programs(t testing.TB, serve func(*net.TCPConn)) (ports []int) {
+	t.Helper()
+	for range 4 {
+		ports = append(ports, program(t, serve))
+	}
+	return ports
+}
+
 // program listens on the machine for the length of the test and runs serve for each connection.
 func program(t testing.TB, serve func(*net.TCPConn)) (port int) {
 	t.Helper()

@@ -384,7 +384,7 @@ func (l *lines) Handle(_ context.Context, r slog.Record) error {
 // The machine takes tunnelStreamsMax connections of a laptop at a time, whether they carry something or not; more wait for
 // their turn, and the log says so once.
 func TestMoreConnectionsThanStreamsWait(t *testing.T) {
-	endless := program(t, func(c *net.TCPConn) { // not endless: this many stalled ones would take the system's socket memory
+	endless := programs(t, func(c *net.TCPConn) { // not endless: this many stalled ones would take the system's socket memory
 		_, _ = c.Write(make([]byte, contract.TunnelPieceBytes))
 		_, _ = io.Copy(io.Discard, c)
 	})
@@ -396,14 +396,14 @@ func TestMoreConnectionsThanStreamsWait(t *testing.T) {
 	defer cancel()
 	var stalled []*net.TCPConn
 	ended := make(chan error, contract.TunnelStreamsMax+6)
-	for range cap(ended) {
-		c, done := r.browser(t, ctx, endless)
+	for i := range cap(ended) {
+		c, done := r.browser(t, ctx, endless[i%len(endless)])
 		stalled = append(stalled, c)
 		go func() { ended <- <-done }()
 	}
 	// All of them wait for the tunnel now, and come in one burst, before the machine could say what it takes.
-	r.laptop.Set(list(endless, small))
-	r.machine.Set(list(endless, small))
+	r.laptop.Set(list(append(endless, small)...))
+	r.machine.Set(list(append(endless, small)...))
 	eventually(t, "all streams taken", func() bool { return r.dials.Load() == contract.TunnelStreamsMax })
 	time.Sleep(50 * time.Millisecond)
 	if len(ended) > 0 {
@@ -521,10 +521,10 @@ func TestTunnelComesBack(t *testing.T) {
 // for its turn.
 func TestTheEndOfATunnelFreesEverybody(t *testing.T) {
 	endless := program(t, func(c *net.TCPConn) { _, _ = io.Copy(c, zeros{}) })
-	quiet := program(t, func(c *net.TCPConn) { _, _ = io.Copy(io.Discard, c) })
-	r := newRig(t, endless, quiet)
+	quiet := programs(t, func(c *net.TCPConn) { _, _ = io.Copy(io.Discard, c) })
+	r := newRig(t, append([]int{endless}, quiet...)...)
 	var ends []chan error
-	for _, port := range append([]int{endless}, slices.Repeat([]int{quiet}, contract.TunnelStreamsMax)...) {
+	for _, port := range append([]int{endless}, slices.Repeat(quiet, contract.TunnelStreamsMax/len(quiet)+1)[:contract.TunnelStreamsMax]...) {
 		_, done := r.browser(t, context.Background(), port)
 		ends = append(ends, done)
 	}

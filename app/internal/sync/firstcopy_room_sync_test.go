@@ -332,7 +332,7 @@ func TestAProjectIsEditedWhileItWaits(t *testing.T) {
 // On a used-up day first copies are not asked for before it ends, and everything else goes on.
 func TestFirstCopiesOnAUsedUpDay(t *testing.T) {
 	r, h := newFullRig(t, 100*gb, func(d *device) { d.project("p1", gb, 1) })
-	h.change(func() { h.resetAt = r.clk.Now().Add(5 * time.Hour) })
+	h.change(func() { h.resetAt = r.clk.Now().Add(5 * time.Hour).Truncate(time.Minute) })
 	r.d.project("p2", gb, 2)
 	r.d.project("p3", gb, 3)
 	r.e.notify([]string{"p2", "p3"}, false)
@@ -343,7 +343,7 @@ func TestFirstCopiesOnAUsedUpDay(t *testing.T) {
 	if w.For != contract.WaitForDay || w.Until == nil || w.Files != 8 {
 		t.Fatalf("what waits: %+v", w)
 	}
-	if off := *w.Until - h.resetAt.UnixMilli(); off < -10000 || off > 10000 {
+	if off := *w.Until - h.resetAt.UnixMilli(); off != 0 {
 		t.Fatalf("the day ends %d ms beside its end", off)
 	}
 	h.sent()
@@ -359,6 +359,16 @@ func TestFirstCopiesOnAUsedUpDay(t *testing.T) {
 	r.d.quiet()
 	r.until("the next day", 10*time.Second, 15*time.Minute, r.allUp)
 	r.d.there(append(names, "p4"), append(names, "p4")...)
+}
+
+// A person reads when the rest goes up as a time of the clock, so a moment beside midnight is midnight.
+func TestTheDayEndsOnAFullMinute(t *testing.T) {
+	midnight := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	for _, beside := range []time.Duration{-3 * time.Second, -10 * time.Millisecond, 0, 80 * time.Millisecond, 3 * time.Second} {
+		if got := time.UnixMilli(*dayEnd(midnight.Add(beside))).UTC(); !got.Equal(midnight) {
+			t.Errorf("%v beside midnight is %v", beside, got)
+		}
+	}
 }
 
 // The flush of a session's move takes the session's project along, also one that waits, in the last part of the room and
