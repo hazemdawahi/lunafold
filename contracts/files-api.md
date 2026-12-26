@@ -901,7 +901,7 @@ nor the message; a text is cleaned and cut as there; of a list that is too long 
 `device.status` without hardware keeps the last one, since a device that has just started has not read it yet; one
 without free disk takes that away. A reader draws the texts as text from outside.
 
-`capabilities` are those of the device's last `hello` (stream.md §5), at most 16, also ones that the router does not
+`capabilities` are those of the device's last `hello` (stream.md §5), at most `deviceCapabilitiesMax`, also ones that the router does not
 know: other devices ask whether it has `setup_sync` (state.md §13.7). It is `[]` for a device that never connected and
 absent from an older router. `restore` is what is back on a computer that joined (stream.md §7.6). It goes with the
 report that no longer has it, one that says `everything` after `restoredShownMs`, and is absent for a removed computer.

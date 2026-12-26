@@ -97,3 +97,10 @@ it("a computer that takes the server's place does not show what the one before w
   await peer.request({ type: "from.a.newer.version" });
   expect(await card()).toBeUndefined();
 });
+
+it("many capabilities are kept, not only the first 16 (D-995)", async () => {
+  const names = Array.from({ length: DEFAULTS.deviceCapabilitiesMax + 5 }, (_, i) => `part_${i}`);
+  await device(dep.laptop.token, "laptop", { capabilities: [...names, "part_0"] });
+  const { devices } = await ok(call("GET", "/v1/devices", { token: dep.admin.token }));
+  expect(devices.find((x: Json) => x.capabilities.includes("part_1")).capabilities).toEqual(names.slice(0, DEFAULTS.deviceCapabilitiesMax));
+});

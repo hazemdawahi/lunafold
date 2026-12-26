@@ -267,6 +267,7 @@ export const DEFAULTS = {
   pathMaxBytes: 1024,
   segmentMaxBytes: 255,
   deviceNameMaxChars: 32,
+  deviceCapabilitiesMax: 64,
   displayNameMaxChars: 64,
   storageBudgetBytes: 9000000000,
   storageBudgetOldBytes: 107374182400,

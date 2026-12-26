@@ -846,6 +846,7 @@ the value is the same on both plans.
 | storage | `pathMaxBytes` | 1024 | | L | all | UTF-8 bytes of a relative path |
 | storage | `segmentMaxBytes` | 255 | | L | all | UTF-8 bytes of one name |
 | storage | `deviceNameMaxChars` | 32 | | L | all | conflict-copy names |
+| storage | `deviceCapabilitiesMax` | 64 | | L | B1 | capabilities of a `hello` that the router keeps, the first ones; it was 16 before D-995, so a device names `setup_sync` first |
 | storage | `displayNameMaxChars` | 64 | | L | A3, B1, C2 | the name of a workspace, a passkey or an app password; also an agent's, and those of its modes and its ways to sign in (agents.md §3.12) |
 | storage | `storageBudgetBytes` | 9000000000 | | S | B1 | the most that stored files may take, by the estimate of files-api.md §3.3; above → `507 insufficient_storage`. R2 is free up to 10 GB, so this leaves a margin (D-807) |
 | storage | `storageBudgetOldBytes` | 107374182400 | | L | B1 | that default until D-807: a stored one that no owner is known to have set counts as not chosen |

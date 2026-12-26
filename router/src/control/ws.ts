@@ -346,7 +346,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
     d.os = typeof m["os"] === "string" ? m["os"].slice(0, 16) : d.os;
     d.arch = typeof m["arch"] === "string" ? m["arch"].slice(0, 16) : d.arch;
     d.paths = isRecord(m["paths"]) ? (m["paths"] as never) : d.paths;
-    d.capabilities = Array.isArray(m["capabilities"]) ? [...new Set(m["capabilities"].filter((x): x is string => typeof x === "string" && x.length > 0 && x.length <= 64))].slice(0, 16) : [];
+    d.capabilities = Array.isArray(m["capabilities"]) ? [...new Set(m["capabilities"].filter((x): x is string => typeof x === "string" && x.length > 0 && x.length <= 64))].slice(0, DEFAULTS.deviceCapabilitiesMax) : [];
     setAgents(app, d, m["agents"], at);
     if (d.kind === "machine") {
       // stream.md §5 (D-133): `setup: "running"` until the runner's set-up has ended in that process. A reconnect of

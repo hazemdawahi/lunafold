@@ -124,7 +124,7 @@ func TestRunnerServesAndStopsOnSIGTERM(t *testing.T) {
 	}
 	h := g.router.Hellos()[0]
 	if h.Role != contract.DeviceMachine || h.PathMode == nil || *h.PathMode != contract.PathModeRewrite ||
-		!slices.Equal(h.Capabilities, []contract.Capability{contract.CapabilityACP, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityPower, contract.CapabilityAgents, contract.CapabilityPorts, contract.CapabilitySetupSync}) ||
+		!slices.Equal(h.Capabilities, []contract.Capability{contract.CapabilitySetupSync, contract.CapabilityACP, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityPower, contract.CapabilityAgents, contract.CapabilityPorts}) ||
 		h.Paths.Home != g.opts.Env.Home {
 		t.Fatalf("hello %+v", h)
 	}

@@ -7361,3 +7361,8 @@ Nothing changes for a person, and no message changes: protocol v1 stays as it is
   tells no viewer. Why: as D-992; whether a session may go to a device was asked in three places. Cost: the order
   decides which reason a page shows when two parts say no. Source: handoff.md §2.4; modes.md §4;
   router/src/control/sessions/.
+- **D-995 The router keeps 64 capabilities of a device, not 16.** `deviceCapabilitiesMax`. A device names `setup_sync`
+  first, and a new one last. Why: the router kept the first 16 of a `hello` and dropped the rest without a word. A Mac
+  says 10 today and the parts that are on their way bring it to 17, so the last one would have stopped to work with no
+  error anywhere. A router from before this keeps the first 16 as ever, so what is new there does not start, and what
+  works today goes on. Cost: none. Source: stream.md §5; router/src/control/ws.ts.

@@ -132,6 +132,7 @@ const (
 	PathMaxBytes                 = 1024
 	SegmentMaxBytes              = 255
 	DeviceNameMaxChars           = 32
+	DeviceCapabilitiesMax        = 64
 	DisplayNameMaxChars          = 64
 	FileLockDefaultTtlS          = 600
 	FileLockMaxTtlS              = 3600
@@ -916,6 +917,7 @@ var Defaults = map[string]any{
 	"pathMaxBytes":                 int64(PathMaxBytes),
 	"segmentMaxBytes":              int64(SegmentMaxBytes),
 	"deviceNameMaxChars":           int64(DeviceNameMaxChars),
+	"deviceCapabilitiesMax":        int64(DeviceCapabilitiesMax),
 	"displayNameMaxChars":          int64(DisplayNameMaxChars),
 	"fileLockDefaultTtlS":          int64(FileLockDefaultTtlS),
 	"fileLockMaxTtlS":              int64(FileLockMaxTtlS),

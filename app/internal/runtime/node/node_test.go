@@ -142,7 +142,7 @@ func TestHelloCarriesProfileHeadsAgentsAndCapabilities(t *testing.T) {
 	if len(h.Agents) != 1 || h.Agents[0].Agent != "claude" {
 		t.Fatalf("agents %+v", h.Agents)
 	}
-	if strings.Join(capStrings(h.Capabilities), ",") != "acp,tui_hooks,setup_sync" {
+	if strings.Join(capStrings(h.Capabilities), ",") != "setup_sync,acp,tui_hooks" {
 		t.Fatalf("capabilities %v", h.Capabilities)
 	}
 	if got := p.router.Tokens(); len(got) != 1 || got[0] != testToken {
