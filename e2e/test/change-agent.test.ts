@@ -174,6 +174,8 @@ describe.skipIf(gate.binaries === null)("another agent goes on", () => {
         `claude: fake:echo begin ${at}`, `claude: fake:echo claude ${at}`, `${OTHER}: fake:echo opencode ${at}`, `${OTHER}: fake:echo queued ${at}`,
       ]);
       expect((await conversation(s, next)).map((x) => x.agent), "one session goes on").toEqual(["claude", OTHER]);
+      // Its message is there as its work begins.
+      await waitFor("the end of the last work", async () => other.workedAlone().find((r) => r.label === `queued-${at}`)?.what === "done" || undefined, { timeoutMs: CHANGE_MS });
       expect(other.workedAlone().slice(before).map((r) => `${r.label} ${r.what}`), "one agent at a time").toEqual([`claude-${at} done`, `opencode-${at} done`, `queued-${at} done`]);
     } finally {
       other.does("works");

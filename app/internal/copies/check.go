@@ -410,12 +410,13 @@ func removeAll(dir string) error {
 // ---------------------------------------------------------------------------------------------
 
 // watched runs a program with its arguments. A second process ends the whole group once Lunafold is gone and no longer
-// holds the other end of the pipe at 3: else a check would run on when its terminal is closed, and keep its ports.
-const watched = `{ read -r x <&3; kill -KILL 0; } >/dev/null 2>&1 &
+// holds the other end of the pipe at 3: else a check would run on when its terminal is closed, and keep its ports. What the
+// shell itself says stays out of the log: bash tells of each of its programs that a signal ended.
+const watched = `exec 4>&2 2>/dev/null
+{ read -r x <&3; kill -KILL 0; } >/dev/null 4>&- &
 exec 3<&-
-"$@"
+"$@" 2>&4 4>&-
 code=$?
-exec 2>/dev/null
 kill $!
 wait $!
 exit $code`
