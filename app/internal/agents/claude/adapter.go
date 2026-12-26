@@ -24,7 +24,7 @@ import (
 // Kind is the agent id; its namespace is agt_claude.
 const Kind = "claude"
 
-// Options configure an Adapter beyond NewAdapter's arguments. Empty fields get defaults.
+// Options configure an Adapter. Empty fields get defaults.
 type Options struct {
 	Role contract.DeviceKind
 	// Executable is the absolute path of `claude` (default: first `claude` on PATH, realpath'd).
@@ -49,8 +49,7 @@ type Options struct {
 	Environ func() []string
 	// Clock is used for timestamps (default contract.SystemClock).
 	Clock contract.Clock
-	// GenerateManifest makes the laptop generate tooling/manifest.json (agents.md §5); NewAdapter
-	// sets it on laptops.
+	// GenerateManifest makes the laptop generate tooling/manifest.json (agents.md §5); the program sets it on laptops.
 	GenerateManifest bool
 	// ToolSource says whether npm's public registry has this version of a global package as it is here (agents.md §5.1), ""
 	// while that is not known. nil: the list names no source.
@@ -59,6 +58,8 @@ type Options struct {
 	ToolDataDir string
 	// AgentHome is the agent user's home on the machine, HOME of tool setup (default /home/luna).
 	AgentHome string
+	// BackgroundOnly: no sessions of our own (config.md §3); the zero value is with them.
+	BackgroundOnly bool
 }
 
 // Adapter implements contract.AgentAdapter for Claude Code.
@@ -91,10 +92,9 @@ type Adapter struct {
 }
 
 var (
-	_ contract.AgentAdapter    = (*Adapter)(nil)
-	_ contract.ToolSetup       = (*Adapter)(nil)
-	_ contract.AgentSignIn     = (*Adapter)(nil)
-	_ contract.NewAgentAdapter = NewAdapter
+	_ contract.AgentAdapter = (*Adapter)(nil)
+	_ contract.ToolSetup    = (*Adapter)(nil)
+	_ contract.AgentSignIn  = (*Adapter)(nil)
 	// the optional capabilities AgentStateSync uses
 	_ agentstate.Placer           = (*Adapter)(nil)
 	_ agentstate.OpenChecker      = (*Adapter)(nil)
@@ -107,13 +107,6 @@ var (
 	_ agentstate.Generator        = (*Adapter)(nil)
 	_ agentstate.Unsayer          = (*Adapter)(nil)
 )
-
-// NewAdapter is A2's adapter constructor (contract.NewAgentAdapter). configDir is the Claude config
-// dir when the user set one (CLAUDE_CONFIG_DIR), else "".
-func NewAdapter(role contract.DeviceKind, executable, configDir string) (contract.AgentAdapter, error) {
-	return New(Options{Role: role, Executable: executable, ConfigDir: configDir,
-		GenerateManifest: role == contract.DeviceLaptop})
-}
 
 // New returns an Adapter with explicit options.
 func New(opts Options) (*Adapter, error) {

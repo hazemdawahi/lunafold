@@ -910,7 +910,8 @@
         "connects": { "type": "array", "items": { "type": "string" }, "description": "what can be connected now: `computer`, `server`, `line`; a reader skips a word it does not know (files-api.md §14.1)" },
         "adds": { "type": "array", "items": { "$ref": "#/$defs/ServerAdd" }, "description": "new servers that are not there yet, the newest first; absent when there is none" },
         "joins": { "type": "array", "items": { "$ref": "#/$defs/JoinRequest" }, "description": "computers that ask to join, the newest first; absent when there is none" },
-        "ports": { "$ref": "#/$defs/PortsStatus", "description": "absent from an older router (files-api.md §13.1)" }
+        "ports": { "$ref": "#/$defs/PortsStatus", "description": "absent from an older router (files-api.md §13.1)" },
+        "agentSessions": { "const": true, "description": "the router runs sessions of our own; absent = off (config.md §3)" }
       },
       "unevaluatedProperties": false
     },

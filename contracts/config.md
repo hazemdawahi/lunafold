@@ -159,6 +159,14 @@ install, machine.md §1.7), `LUNAFOLD_TEST_IDLE_PULL_MS`, which replaces both ga
 work (stream.md §7.6) by its milliseconds, and `LUNAFOLD_TEST_PROJECT_URL`, with which a runner that is no server makes
 projects ready (environment.md §10) and gets each `https://<host>/<path>` from `<url>/<host>/<path>`.
 
+**Sessions of our own.** A session of our own is one that Lunafold starts and shows itself: its agent runs under the
+daemon or the runner, and a page writes to it. One variable says whether there are any: `LUNAFOLD_SESSIONS`. Exactly
+`on` turns them on; any other value, or none, means off. It is for tests and no setting: no screen, command or route
+changes it, and setup never writes it into the service of the background program. It needs no `LUNAFOLD_TEST_HOOKS=1`.
+The router (§4), the program on a computer or a machine (the daemon, the runner and every command) and setup each read it
+once, from their own environment. None of them follows another one's word (D-1080). So far it decides nothing but the
+field `agentSessions` of the status: with it off, all else works as with it on.
+
 `DaemonStatus`: `{ "version": string, "deviceId": string, "router": { "connected": bool, "lastConnectedAt": int\|null,
 "lastError": ErrorBody\|null }, "mode": "auto"\|"laptop"\|"cloud"\|null, "awake": bool, "spaces": [ { "spaceId", "path",
 "state": SyncState, "pendingUploads": int, "pendingDownloads": int, "lastSyncAt": int\|null, "waiting"?: SyncWaiting
@@ -216,6 +224,7 @@ Names are exact. B1 reads them; C2 writes them; B3 and B2 never read env directl
 | `LUNAFOLD_WORKSPACE` | var | the workspace's name, 1 to 64 characters | no | The router does not read this one and the next: they and `LUNAFOLD_INSTALL_SHA256` are for the setup program of another computer, which reads them in the Cloudflare account (§7, "The hub in the account"; D-637). The workspace's name at the last deploy. |
 | `LUNAFOLD_MADE_ON` | var | a device name | no | The computer that made this deployment. A deploy replaces every plain variable, so setup reads this one before each and writes it again. One that was made before this variable gets the name of the computer that deploys it next. |
 | `LUNAFOLD_INSTALL_SHA256` | var | 64 lowercase hex | no | SHA-256 of the `deploy/install.sh` in the npm package that was deployed: the installer of a server added later has to be this one. The router puts it into the line to paste (machine.md §6.6), and offers none without it. |
+| `LUNAFOLD_SESSIONS` | var | `on` | no | For tests, no setting: whether Lunafold runs sessions of its own (§3, "Sessions of our own"; D-1080). Setup writes it only when `LUNAFOLD_SESSIONS=on` is in its own environment, so the next deploy without it takes it away. The router reads it once at its start and says it as `agentSessions` (files-api.md §14.1). |
 | `LUNAFOLD_ZONE_BODY_LIMIT_BYTES` | var | integer string | no | Zone request-body limit when on a Business/Enterprise custom domain; default `100000000`. |
 | `LUNAFOLD_WEBDAV_PUT_MAX_BYTES` | var | integer string | no | Overrides `webdavPutMaxBytes`; must be ≤ the zone body limit. |
 | `FLY_APP_NAME` | var | Fly app name | if provider `fly` | |
@@ -346,7 +355,7 @@ Defined in machine.md §1.4 (names, types, required, secret or not). Summary of 
 Code signs in by itself, agents.md §3.10; `CLAUDE_CODE_OAUTH_TOKEN` only on a machine from before D-355),
 `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`, `LUNAFOLD_PROVIDER`, `LUNAFOLD_IDLE_EXIT`, `LUNAFOLD_DATA`,
 `LUNAFOLD_PATH_MODE`, `LUNAFOLD_LOG_LEVEL`, `LUNAFOLD_HOST_NAME` (the server's own name), and for tests only
-`LUNAFOLD_ACP_AGENT_COMMAND` (IM-16).
+`LUNAFOLD_ACP_AGENT_COMMAND` (IM-16) and `LUNAFOLD_SESSIONS` (§3).
 
 ## 6. Deployment settings (router, owner-editable)
 

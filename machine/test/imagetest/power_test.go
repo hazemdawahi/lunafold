@@ -17,7 +17,7 @@ FROM ${BASE}
 RUN mv /usr/local/bin/lunafold /usr/local/bin/lunafold-real \
  && mkdir -p /opt/lunafold-test/host/sys/class/dmi/id && echo Hetzner > /opt/lunafold-test/host/sys/class/dmi/id/sys_vendor
 COPY --chmod=0755 lunafold /usr/local/bin/lunafold
-ENV LUNAFOLD_TEST_HOOKS=1 LUNAFOLD_TEST_HOST=/opt/lunafold-test/host
+ENV LUNAFOLD_TEST_HOOKS=1 LUNAFOLD_TEST_HOST=/opt/lunafold-test/host LUNAFOLD_SESSIONS=on
 `
 
 // comesBack is what the piece found out: whether Docker starts at a boot (contracts/power.md §1.2).

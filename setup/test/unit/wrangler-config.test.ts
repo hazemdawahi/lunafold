@@ -98,6 +98,14 @@ describe("wrangler.json (config.md §4)", () => {
     expect(vars({ ...base, machine: { provider: "none" } })).not.toHaveProperty("LUNAFOLD_MACHINE_IMAGE");
   });
 
+  it("the switch for sessions of our own is there only with them, and without them the config is the same to the byte", () => {
+    const { vars, ...rest } = buildWranglerConfig(base);
+    expect(buildWranglerConfig({ ...base, sessions: true })).toEqual({ ...rest, vars: { ...(vars as object), LUNAFOLD_SESSIONS: "on" } });
+    expect(validate(buildWranglerConfig({ ...base, sessions: true }))).toBe(true);
+    expect(JSON.stringify(buildWranglerConfig({ ...base, sessions: false }))).toBe(JSON.stringify(buildWranglerConfig(base)));
+    expect(vars).not.toHaveProperty("LUNAFOLD_SESSIONS");
+  });
+
   it("free plan: no limits block; custom domain: a custom_domain route; s3: endpoint vars and no binding", () => {
     expect(buildWranglerConfig({ ...base, plan: "free" })).not.toHaveProperty("limits");
     expect(buildWranglerConfig({ ...base, host: "files.example.com", customDomain: true }).routes).toEqual([

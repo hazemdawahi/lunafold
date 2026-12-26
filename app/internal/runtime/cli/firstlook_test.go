@@ -204,7 +204,7 @@ func computer(t *testing.T, status string) (home string, p contract.AgentProfile
 	return home, p, func(args ...string) (*exec.Cmd, *bytes.Buffer) {
 		out := &bytes.Buffer{}
 		cmd := exec.Command(exe, append([]string{"first-look"}, args...)...)
-		cmd.Env = []string{asCLI + "=1", "HOME=" + home, "PATH=" + home + "/bin", "TMPDIR=" + os.TempDir()}
+		cmd.Env = []string{asCLI + "=1", "HOME=" + home, "PATH=" + home + "/bin", "TMPDIR=" + os.TempDir(), "LUNAFOLD_SESSIONS=on"}
 		cmd.Stdout, cmd.Stderr = out, os.Stderr
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		return cmd, out
@@ -308,5 +308,32 @@ func TestFirstLookLeavesTheSignInAlone(t *testing.T) {
 			t.Errorf("stopped %v: the process that asks (%q) is gone", stopped, text)
 		}
 		wait(renewed)
+	}
+}
+
+// `first-look` answers for its own environment, and the process of its own that asks an agent has the same.
+func TestTheSwitchReachesFirstLook(t *testing.T) {
+	for value, want := range map[string]bool{"on": false, "ON": true, "": true} {
+		e := Env{Environ: []string{"LUNAFOLD_SESSIONS=" + value}}
+		if got := e.backgroundOnly(); got != want {
+			t.Errorf("%q: %v", value, got)
+		}
+		home, _, lunafold := computer(t, `printf '%s' "$LUNAFOLD_SESSIONS" > "$HOME/new"; /bin/mv "$HOME/new" "$HOME/told"; exit 0`)
+		var b []byte
+		err := os.ErrNotExist
+		for try := 1; err != nil && try <= 5; try++ { // a machine that has too much to do may not come to the check
+			cmd, out := lunafold("--cwd", home)
+			cmd.Env = append(cmd.Env, "LUNAFOLD_SESSIONS="+value)
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("%q: %v %s", value, err, out)
+			}
+			// A slow check goes on when the look has ended without it.
+			for end := time.Now().Add(5 * time.Second); err != nil && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+				b, err = os.ReadFile(filepath.Join(home, "told"))
+			}
+		}
+		if err != nil || string(b) != value {
+			t.Errorf("%q: the agent's check has %q, %v", value, b, err)
+		}
 	}
 }

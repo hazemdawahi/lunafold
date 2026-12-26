@@ -49,7 +49,7 @@ func runDaemon(ctx context.Context, e *Env, args []string) error {
 		return usageError{"unexpected arguments"}
 	}
 	return e.daemonStatus(daemon.Run(ctx, daemon.Options{Paths: e.paths(), Home: e.Home, UID: os.Getuid(), Version: e.Version, Executable: e.Executable, Components: e.Components,
-		Secrets: e.Secrets, HTTPClient: e.HTTPClient, StartPower: e.StartPower, TestHooks: e.getenv(control.TestHooksEnv) == "1",
+		BackgroundOnly: e.backgroundOnly(), Secrets: e.Secrets, HTTPClient: e.HTTPClient, StartPower: e.StartPower, TestHooks: e.getenv(control.TestHooksEnv) == "1",
 		Review: e.Review, Env: e.Environ, Doctor: daemon.DoctorProbes{Command: e.Command}}))
 }
 
@@ -256,7 +256,8 @@ func runRunner(ctx context.Context, e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	return runner.Run(ctx, runner.Options{Env: env, Version: e.Version, Components: e.Components, HTTPClient: e.HTTPClient, Executable: e.Executable, Project: project})
+	return runner.Run(ctx, runner.Options{Env: env, Version: e.Version, Components: e.Components, HTTPClient: e.HTTPClient, Executable: e.Executable, Project: project,
+		BackgroundOnly: e.backgroundOnly()})
 }
 
 func hostArch() contract.Arch {

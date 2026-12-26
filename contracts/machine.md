@@ -223,6 +223,7 @@ integration: docs/integration/decisions-machine.md.
 | `HOME` | no | `local` only | absolute; the rewrite HOME of a local-provider runner (§1.3) |
 | `FLY_APP_NAME`, `FLY_MACHINE_ID`, `FLY_REGION` | no | — | injected by Fly; logged only |
 | `LUNAFOLD_ACP_AGENT_COMMAND` | no | no | **tests only** (IM-16): JSON argv replacing the adapter command (agents.md §2.2); the local provider sets it to the fake ACP agent. While it is set the runner skips the Claude Code alignment (§1.7) and the tool setup (agents.md §5) |
+| `LUNAFOLD_SESSIONS` | no | no | **tests only**: `on` = sessions of our own; anything else, or none = off (config.md §3, D-1080). Neither setup nor install.sh writes it |
 
 - Device token sources, in order: `/data/state/device-token` (enrolled or rotated earlier), then
   `LUNAFOLD_MACHINE_TOKEN`, then `LUNAFOLD_ENROLL_CODE` (exchanged once with `POST /v1/enroll`, the token kept in
@@ -609,7 +610,7 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
   bootstraps with `machine.provider: "fly"`, which returns a machine device token; the lifecycle kind comes from the
   Worker's `LUNAFOLD_MACHINE_PROVIDER=local`), `LUNAFOLD_PROVIDER=local`, `LUNAFOLD_IDLE_EXIT` (seconds, `0` = never),
   `LUNAFOLD_DATA` and `HOME` (absolute directories of the run), `LUNAFOLD_PATH_MODE=rewrite`,
-  `LUNAFOLD_ACP_AGENT_COMMAND` (the fake ACP agent's argv), one fake agent credential (`ANTHROPIC_API_KEY`; none where a
+  `LUNAFOLD_ACP_AGENT_COMMAND` (the fake ACP agent's argv), `LUNAFOLD_SESSIONS=on`, one fake agent credential (`ANTHROPIC_API_KEY`; none where a
   test signs the agent in, agents.md §3.10), and `PATH`.
 
 ## 6. Own Linux machine (Docker)

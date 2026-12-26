@@ -1561,7 +1561,23 @@ describe("what the hub is told", () => {
       LUNAFOLD_MADE_ON: "Owners-MacBook-Pro",
       LUNAFOLD_MACHINE_IMAGE: w.digests.image.reference,
       LUNAFOLD_INSTALL_SHA256: createHash("sha256").update(INSTALL_SH).digest("hex"),
+      LUNAFOLD_SESSIONS: "on",
     });
+  });
+
+  it.each([undefined, "", "ON", "true"])("LUNAFOLD_SESSIONS=%s gives it no sessions of our own, and the screen is the same", async (value) => {
+    const [on, off] = [computer(), computer((x) => (x.env.LUNAFOLD_SESSIONS = value))];
+    await on.init();
+    await off.init();
+    const { LUNAFOLD_SESSIONS: _, ...rest } = vars(on);
+    expect(vars(off)).toEqual(rest);
+    expect(off.output()).toBe(on.output());
+    // The next upload without it takes it away.
+    on.env.LUNAFOLD_SESSIONS = value;
+    on.publish("1.2.4");
+    await on.init();
+    expect(on.worker().deploys).toBe(2);
+    expect(vars(on)).not.toHaveProperty("LUNAFOLD_SESSIONS");
   });
 
   it("a package without the installer makes no hub that names none", async () => {

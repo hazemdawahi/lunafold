@@ -3,6 +3,7 @@ package contract
 import (
 	"regexp"
 	"strconv"
+	"strings"
 )
 
 // Types of contracts/schema/config.json (config.md).
@@ -295,6 +296,20 @@ type HookReply struct {
 // machine's agent gets no LUNAFOLD_* variable). Claude Code passes it on to its hooks, so `lunafold hook` knows that
 // Lunafold's own agent fired it and does nothing (agents.md §4.3).
 const ACPAgentEnv = "LUNAFOLD_ACP"
+
+// EnvSessions turns sessions of our own on (config.md §3): exactly "on"; anything else, or none, is off.
+const EnvSessions = "LUNAFOLD_SESSIONS"
+
+// SessionsOn reads EnvSessions from a process's environment; the first entry of that name counts. Only the command line
+// (runtime/cli) and its wiring (cmd/lunafold) ask it.
+func SessionsOn(environ []string) bool {
+	for _, kv := range environ {
+		if v, ok := strings.CutPrefix(kv, EnvSessions+"="); ok {
+			return v == "on"
+		}
+	}
+	return false
+}
 
 // WrapperHello is POST /v1/wrapper (config.md §3).
 type WrapperHello struct {

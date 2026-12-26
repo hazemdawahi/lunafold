@@ -19,6 +19,9 @@ func TestMain(m *testing.M) {
 	if filepath.Base(os.Args[0]) == contract.JobShellName {
 		main()
 	}
+	if err := os.Setenv(contract.EnvSessions, "on"); err != nil { // as in the other harnesses (config.md §3)
+		panic(err)
+	}
 	os.Exit(m.Run())
 }
 

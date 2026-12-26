@@ -63,7 +63,7 @@ func runAgentLogout(ctx context.Context, e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := runner.AgentLogout(ctx, runner.Options{Env: env, Components: e.Components}, e.Stdin, e.Stdout, e.Stderr); err != nil {
+	if err := runner.AgentLogout(ctx, runner.Options{Env: env, Components: e.Components, BackgroundOnly: e.backgroundOnly()}, e.Stdin, e.Stdout, e.Stderr); err != nil {
 		return err
 	}
 	e.printf("Signed out of Claude on this server.\n")
@@ -80,7 +80,7 @@ func (e *Env) loginHere(ctx context.Context, as string, ifNeeded bool) error {
 	if name == "" {
 		name = "this server"
 	}
-	st, err := runner.AgentLogin(ctx, runner.Options{Env: env, Components: e.Components, PathRoot: e.machineRoot}, ifNeeded, e.Stdin, e.Stdout, e.Stderr,
+	st, err := runner.AgentLogin(ctx, runner.Options{Env: env, Components: e.Components, PathRoot: e.machineRoot, BackgroundOnly: e.backgroundOnly()}, ifNeeded, e.Stdin, e.Stdout, e.Stderr,
 		func() { e.printf("Getting Claude Code ready on %s (about a minute).\n", name) })
 	if errors.Is(err, runner.ErrKeyInUse) {
 		e.printf("Claude uses your API key on %s, so it needs no sign-in there.\n", name)

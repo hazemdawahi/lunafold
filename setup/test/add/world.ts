@@ -295,6 +295,8 @@ export class World {
   terminal = true;
   /** On a Mac the limit of a call goes on while the computer sleeps. Elsewhere it waits. */
   limitsRun = false;
+  /** Sessions of our own, as in every test from before the switch (config.md §3). */
+  sessions = true;
   env: Record<string, string> = {};
   platform = "darwin";
   sockets = "/Users/sam/.lunafold/ssh";
@@ -339,7 +341,7 @@ export class World {
         return world.terminal;
       },
       interrupted: this.stop.signal,
-      env: this.env,
+      env: { ...this.env, ...(this.sessions && { LUNAFOLD_SESSIONS: "on" }) },
       platform: this.platform,
       clock: {
         now: clock.now,

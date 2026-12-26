@@ -80,6 +80,8 @@ type AgentDeps struct {
 	KeepOut func(ctx context.Context, folder string)
 	// Logger as in SyncDeps, for the agent state sync's log lines (codes and logical paths).
 	Logger *slog.Logger
+	// BackgroundOnly: no sessions of our own (config.md §3); the zero value is with them.
+	BackgroundOnly bool
 }
 
 // NewAgentStateSync is A2's constructor.

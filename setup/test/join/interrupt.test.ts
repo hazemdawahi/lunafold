@@ -46,7 +46,7 @@ it.each([
   writeFileSync(join(dir, "package.json"), JSON.stringify({ version: "1.2.3" }));
   const home = join(dir, "home");
   const child = spawn(process.execPath, ["--experimental-transform-types", "--disable-warning=ExperimentalWarning", join(here, "program.ts")], {
-    env: { PATH: "/usr/bin:/bin", HOME: home, ROOT: dir, HUB: url, LINE: "hub.example.com/K7QM-4XWP", TMPDIR: dir },
+    env: { PATH: "/usr/bin:/bin", HOME: home, ROOT: dir, HUB: url, LINE: "hub.example.com/K7QM-4XWP", TMPDIR: dir, LUNAFOLD_SESSIONS: "on" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   ends.push(() => child.kill("SIGKILL"));

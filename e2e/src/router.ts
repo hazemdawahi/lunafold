@@ -69,6 +69,7 @@ function baseVars(origin: string, host: string): Record<string, string> {
     LUNAFOLD_RP_ID: host,
     LUNAFOLD_STORAGE: "r2",
     LUNAFOLD_MACHINE_PROVIDER: "none",
+    LUNAFOLD_SESSIONS: "on",
   };
 }
 

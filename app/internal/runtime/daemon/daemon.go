@@ -42,6 +42,8 @@ type Options struct {
 	Version string
 	// Executable is this program, which holds the forwarded ports in a process of its own; "" keeps them inside (tests).
 	Executable string
+	// BackgroundOnly: no sessions of our own (config.md §3); the zero value is with them.
+	BackgroundOnly bool
 	// Components are A1/A2's constructors (cmd/lunafold wire.go).
 	Components node.Components
 	// Secrets is the login Keychain (tests: fakes.Secrets).
@@ -205,7 +207,7 @@ func (d *Daemon) build() error {
 	n, err := node.New(node.Config{Role: contract.DeviceLaptop, Version: o.Version, RouterURL: c.RouterURL, Components: o.Components,
 		DeviceID: c.DeviceID, Token: d.currentToken, OnUnauthorized: d.reloadToken, Secrets: []string{d.token},
 		StateDir: o.Paths.StateDir, AgentLogDir: filepath.Join(o.Paths.LogDir, "agents"), Executable: exe, ConfigDir: cfgDir,
-		Profile: d.profile(), Capabilities: caps,
+		Profile: d.profile(), Capabilities: caps, BackgroundOnly: o.BackgroundOnly,
 		Spaces:      d.spaces,
 		RemoteModes: func() []string { return config.RemoteModes(d.modes()) },
 		OwnerModes:  func() []string { return config.OwnerModes(d.modes()) },

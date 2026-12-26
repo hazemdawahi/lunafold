@@ -93,6 +93,8 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   readonly origin: string;
   readonly rpId: string;
   readonly plan: Plan;
+  /** Sessions of our own (config.md §3): read once here, and no route changes it. */
+  readonly sessionsOn: boolean;
   readonly version = ROUTER_VERSION;
   readonly settingsStore: SettingsStore;
   readonly warnings: Warnings;
@@ -145,6 +147,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.origin = env.LUNAFOLD_ORIGIN;
     this.rpId = env.LUNAFOLD_RP_ID;
     this.plan = env.LUNAFOLD_PLAN === "free" ? "free" : "paid";
+    this.sessionsOn = env.LUNAFOLD_SESSIONS === "on";
     this.settingsStore = new SettingsStore(this.db, env.FLY_REGION ?? null, () => (this.home === "own" ? DEFAULTS.doRoomBytes : Infinity));
     this.warnings = new Warnings(this.db, () => this.statusChanged());
     this.rate = new RateLimiter(this.db, this.warnings);
@@ -858,6 +861,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       connects: [...this.joins.connects(), ...this.adds.connects(at)],
       ...(adds.length === 0 ? {} : { adds }),
       ports: this.forwards.status(at),
+      ...(this.sessionsOn ? { agentSessions: true as const } : {}),
     };
   }
 

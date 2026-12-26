@@ -238,6 +238,9 @@ func (e *Env) getenv(key string) string {
 	return ""
 }
 
+// backgroundOnly is the word of this process's environment on sessions of our own (config.md §3).
+func (e *Env) backgroundOnly() bool { return !contract.SessionsOn(e.Environ) }
+
 // loadConfig reads ~/.lunafold/config.json.
 func (e *Env) loadConfig() (contract.LaptopConfig, error) {
 	p := e.paths().ConfigFile

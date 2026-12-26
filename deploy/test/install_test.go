@@ -380,9 +380,9 @@ func TestDockerIsCheckedBeforeTheQuestion(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			home, dir := workspace(t)
 			bin, _ := standIns(t, home, nil)
-			var env []string
+			env := []string{"LUNAFOLD_SESSIONS=on"} // as in the other harnesses (config.md §3)
 			if name == "sh" {
-				env = []string{"PATH=" + bin}
+				env = append(env, "PATH="+bin)
 			}
 			screen, code := onTerminal(t, start(home, bin, env, "--router-url", router, "--enroll-code", enrollCode, "--image", image, "--dir", dir), "", "")
 			if code != 1 || !strings.Contains(screen, "Docker is not installed") || strings.Contains(screen, "Sign in to Claude") {

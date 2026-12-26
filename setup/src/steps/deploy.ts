@@ -4,7 +4,7 @@
 import { join } from "node:path";
 import { DASHBOARD } from "../constants.ts";
 import { DEFAULTS } from "../contract.ts";
-import { type Ctx, persist, routerUrl } from "../context.ts";
+import { type Ctx, persist, routerUrl, sessionsOn } from "../context.ts";
 import { ApiError, SetupError } from "../errors.ts";
 import { bucketOf } from "../io/cloudflare-api.ts";
 import type { WranglerDeployResult } from "../io/types.ts";
@@ -71,6 +71,7 @@ export async function workerConfig(ctx: Ctx, workspace?: string): Promise<Record
     workspace: state.bootstrap?.spaceName ?? workspace ?? need(state.folder, "folder").name,
     madeOn: router.madeOn ?? need(state.deviceName, "device name"),
     installSha256: await installSha256(ctx),
+    sessions: sessionsOn(ctx),
   });
 }
 

@@ -97,5 +97,6 @@
     "machines": [{ "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d", "name": "cloud", "online": false, "ports": null }],
     "forwards": [],
     "pausedUntil": null
-  }
+  },
+  "agentSessions": true
 }

@@ -7496,3 +7496,27 @@ Nothing changes for a person, and no message changes: protocol v1 stays as it is
   says 10 today and the parts that are on their way bring it to 17, so the last one would have stopped to work with no
   error anywhere. A router from before this keeps the first 16 as ever, so what is new there does not start, and what
   works today goes on. Cost: none. Source: stream.md §5; router/src/control/ws.ts.
+
+## 110. One switch for sessions of our own (2026-12-25)
+
+A session of our own is one that Lunafold starts and shows itself, as against an agent that a person runs in his own
+window. So far the switch decides nothing but the field of D-1081.
+
+- **D-1080 One variable says whether there are sessions of our own, and each program reads its own.**
+  `LUNAFOLD_SESSIONS=on` turns them on; any other value, or none, means off. The router, the program (daemon, runner and
+  commands) and setup each read it once, from their own environment. It is for tests: no setting, screen, command or
+  route. With `on`, setup also writes it into the hub that it deploys, and a deploy without it takes it away again; it
+  writes it nowhere else. In the Go packages the field is `BackgroundOnly`, and its zero value means that sessions are
+  on: only the command line and its wiring turn a missing variable into off. Why not one word of the hub for all: the
+  capabilities in `hello`, the adapter, the install of an agent and its sign-in all come before the first `welcome`; a
+  start without a net has no `welcome` at all; and a hub in the wrong hands could switch agents on. Why setup writes it:
+  a test that sets a hub up as a person does runs the hub that setup uploaded, and nothing else could tell that hub.
+  Cost: a hub and a program can disagree. A daemon that the system starts has no variable of a person's shell, so it is
+  off also after a setup with `on`; a test that needs it on puts it into that daemon's environment itself. Source:
+  config.md §3 and §4; stream.md §5; machine.md §1.4, §1.7; setup/test/clean/inside.ts `upload`.
+- **D-1081 The status says it in one field, and absent means off.** `DeploymentStatus.agentSessions` is `true` or not
+  there, in `GET /v1/status` and in `status.changed`. Why: a page needs one word to know which screens it has, and
+  `sessions` is taken by the counts. Off by absence means that a router from before the field, which says nothing, is
+  read as off, and a reader needs no third case. The name says nothing of one agent, since it is about all of them.
+  Cost: a page beside such a router shows no sessions although that router runs them. Source: files-api.md §14.1;
+  README.md §2.

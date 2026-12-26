@@ -14,6 +14,8 @@ export interface Env {
   LUNAFOLD_RP_ID: string;
   LUNAFOLD_STORAGE: StorageKind;
   LUNAFOLD_MACHINE_PROVIDER: ProviderKind | "none";
+  /** Exactly `on`: sessions of our own (config.md §3); any other value, or none, means off. */
+  LUNAFOLD_SESSIONS?: string;
   LUNAFOLD_ZONE_BODY_LIMIT_BYTES?: string;
   LUNAFOLD_WEBDAV_PUT_MAX_BYTES?: string;
   FLY_APP_NAME?: string;

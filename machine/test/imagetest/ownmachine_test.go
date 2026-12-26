@@ -28,7 +28,7 @@ net.createServer((c) => {
 const installWrapper = `docker() {
   case " $* " in
     *" compose "*" up "*)
-      printf '%s\n' 'LUNAFOLD_TEST_HOOKS=1' 'LUNAFOLD_TEST_CA_FILE=/data/test/ca.pem' \
+      printf '%s\n' 'LUNAFOLD_TEST_HOOKS=1' 'LUNAFOLD_SESSIONS=on' 'LUNAFOLD_TEST_CA_FILE=/data/test/ca.pem' \
         'LUNAFOLD_ACP_AGENT_COMMAND='"'"'["/data/test/fake-acp-agent"]'"'" "PATH=$lunafold_test_path" >> "$dir/machine.env" ;;
   esac
   command docker "$@"

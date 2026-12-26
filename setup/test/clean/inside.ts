@@ -222,7 +222,7 @@ function signedIn(): string | null {
 const ENV = { HOME: SAM, USER: "sam", LOGNAME: "sam", SHELL: "/bin/bash", PATH: "/usr/local/bin:/usr/bin:/bin", TERM: "xterm-256color", LANG: "C.UTF-8" };
 /** A line that sam types: at the computer's own screen, or over SSH. */
 function typed(line: string): ChildProcess {
-  const words = `cd; export NODE_EXTRA_CA_CERTS=${WORLD}/ca.pem npm_config_update_notifier=false; exec ${line}`;
+  const words = `cd; export NODE_EXTRA_CA_CERTS=${WORLD}/ca.pem npm_config_update_notifier=false LUNAFOLD_SESSIONS=on; exec ${line}`;
   const [command = "", ...args] =
     computer === "server"
       ? ["ssh", "-tt", "-i", `${WORLD}/sam.key`, "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "sam@127.0.0.1", words]

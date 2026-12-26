@@ -30,6 +30,8 @@ export interface WorkerConfigParams {
   workspace: string;
   madeOn: string;
   installSha256: string;
+  /** For tests: sessions of our own (config.md §3). The hub gets the variable only then. */
+  sessions?: boolean;
 }
 
 export const WORKER_MAIN = "worker.js";
@@ -55,6 +57,7 @@ export function buildWranglerConfig(p: WorkerConfigParams): Record<string, unkno
   }
   if (p.machine.image !== undefined) vars.LUNAFOLD_MACHINE_IMAGE = p.machine.image;
   Object.assign(vars, stored.vars);
+  if (p.sessions === true) vars.LUNAFOLD_SESSIONS = "on";
   // The secrets that the Worker cannot start without.
   const required = ["LUNAFOLD_BOOTSTRAP_SHA256"];
   if (p.machine.provider === "fly") required.push("FLY_API_TOKEN");

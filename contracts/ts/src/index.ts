@@ -4003,6 +4003,8 @@ export interface DeploymentStatus {
   joins?: JoinRequest[];
   /** Absent from an older router (files-api.md §13.1). */
   ports?: PortsStatus;
+  /** The router runs sessions of our own (`LUNAFOLD_SESSIONS=on`, config.md §3). Absent: off, also from an older router. */
+  agentSessions?: true;
 }
 /** The newest passkey, or null while there is none (auth.md §3). */
 export interface PasskeysStatus {

@@ -233,7 +233,7 @@ func (a *aServersAgent) ssh(ctx context.Context, stdin io.Reader, stdout, stderr
 	}
 	e, _, _ := a.r.env("", "agent", "port", strconv.Itoa(a.inside))
 	e.Stdin, e.Stdout, e.Stderr = stdin, stdout, stderr
-	e.Environ = []string{"LUNAFOLD_PROVIDER=own"}
+	e.Environ = []string{"LUNAFOLD_PROVIDER=own", "LUNAFOLD_SESSIONS=on"}
 	if code := Run(ctx, e); code != 0 {
 		return exitStatus(code)
 	}

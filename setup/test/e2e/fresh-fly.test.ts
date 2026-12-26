@@ -55,6 +55,7 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
         FLY_REGION: "iad",
         FLY_PLAN: "paid",
         LUNAFOLD_MACHINE_IMAGE: w.digests.image.reference,
+        LUNAFOLD_SESSIONS: "on",
       },
       secrets: { required: ["LUNAFOLD_BOOTSTRAP_SHA256", "FLY_API_TOKEN"] },
       limits: { cpu_ms: 60000, subrequests: 50000 },

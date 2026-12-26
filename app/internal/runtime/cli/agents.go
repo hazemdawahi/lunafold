@@ -35,7 +35,7 @@ func (e *Env) agentsHere(ctx context.Context) (manager.Options, contract.SecretS
 		if err != nil {
 			return manager.Options{}, nil, err
 		}
-		o, err := runner.AgentsHere(ctx, runner.Options{Env: env, Version: e.Version, PathRoot: e.machineRoot}, func() { e.printf("Getting this server ready (about a minute).\n") })
+		o, err := runner.AgentsHere(ctx, runner.Options{Env: env, Version: e.Version, PathRoot: e.machineRoot, BackgroundOnly: e.backgroundOnly()}, func() { e.printf("Getting this server ready (about a minute).\n") })
 		return o, runner.KeyStore(env), err
 	}
 	p := e.paths()

@@ -194,6 +194,7 @@ func startRunner(t *testing.T, o runOpts) string {
 		"ANTHROPIC_API_KEY":          fakeAPIKey,
 		"FLY_APP_NAME":               "lunafold-test00",
 		"FLY_MACHINE_ID":             "148e00000test0",
+		"LUNAFOLD_SESSIONS":          "on",
 		"LUNAFOLD_ACP_AGENT_COMMAND": `["` + probeTool + `","--exec","` + toolsMount + `/fake-acp-agent"]`,
 	}
 	args := []string{"run", "-d", "--name", name, "--platform", platform(t), "-v", tools + ":" + toolsMount + ":ro"}

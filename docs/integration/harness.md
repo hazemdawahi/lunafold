@@ -78,6 +78,7 @@ The package is Node and TypeScript in strict mode, tested with vitest 5.1.2. Dep
   - `LUNAFOLD_RP_ID=localhost`;
   - `LUNAFOLD_MACHINE_PROVIDER=local`;
   - `LOCAL_PROVIDER_URL=http://127.0.0.1:<port+2>` (with no provider: `none`);
+  - `LUNAFOLD_SESSIONS=on`, sessions of our own (config.md §3), as on every device below;
 - `.dev.vars` (mode 0600) holds `LUNAFOLD_BOOTSTRAP_SHA256` of a fresh `lfb_` token;
 - flags: `--ip 127.0.0.1 --port --inspector-ip 127.0.0.1 --inspector-port --local-protocol https --https-key-path --https-cert-path --persist-to <run>/router/state`;
 - environment: HOME, XDG_CONFIG_HOME, the miniflare cache and the wrangler logs all point into the run directory; `CLOUDFLARE_CF_FETCH_ENABLED=false` and `WRANGLER_SEND_METRICS=false`. Nothing remote is called. `X_LOCAL_OBSERVABILITY=false` stops wrangler's own database of every span: on a busy disk each request waited for it.
@@ -107,7 +108,7 @@ Reason: wrangler dev has no option to stop watching, and every change in a watch
 - `TMPDIR` and `CLAUDE_CODE_TMPDIR` = `<run>/l/t`;
 - `CLAUDE_CONFIG_DIR=<run>/l/h/.claude`;
 - `LUNAFOLD_TEST_HOOKS=1`, `LUNAFOLD_TEST_SECRETS_DIR=<run>/l/k`, `LUNAFOLD_TEST_CA_FILE`;
-- `LUNAFOLD_ACP_AGENT_COMMAND=["<fake-acp-agent>"]`.
+- `LUNAFOLD_ACP_AGENT_COMMAND=["<fake-acp-agent>"]` and `LUNAFOLD_SESSIONS=on`.
 
 The harness writes `config.json` as setup would (config.md §1, executable = the stand-in `claude`), with a short `configDeleteWaitMs`, and signs that `claude` in with a made-up login in `CLAUDE_CONFIG_DIR`. It stores the device token with `lunafold keychain set device-token`, giving the token on stdin, and then checks that the token landed in the test store. That check fails, naming N1, if the binary went elsewhere.
 
@@ -129,7 +130,7 @@ Setup writes the hub's address without a port into `config.json`; the harness ad
 - `LUNAFOLD_IDLE_EXIT=600`;
 - `LUNAFOLD_DATA=<run>/m/d` and `HOME=<run>/m/h`;
 - `LUNAFOLD_PATH_MODE=rewrite`;
-- `LUNAFOLD_ACP_AGENT_COMMAND`;
+- `LUNAFOLD_ACP_AGENT_COMMAND` and `LUNAFOLD_SESSIONS=on`;
 - one fake agent credential (`ANTHROPIC_API_KEY=lunafold-e2e-fake-api-key`), or another or none (`machineCredential` of `startStack`), as where a test signs Claude in;
 - `PATH`.
 

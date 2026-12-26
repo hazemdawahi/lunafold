@@ -927,7 +927,7 @@ type typed struct{ question, answer string }
 func (w *serverWorld) paste(t *testing.T, login, line, last string, answers ...typed) string {
 	t.Helper()
 	term := w.login(t, login)
-	term.typeText(line + "\n")
+	term.typeText("export LUNAFOLD_SESSIONS=on; " + line + "\n") // as in the other harnesses; ssh takes no environment along
 	for _, a := range answers {
 		term.expect(a.question, 2*time.Minute)
 		term.typeText(a.answer)

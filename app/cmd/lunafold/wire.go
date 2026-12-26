@@ -18,15 +18,25 @@ import (
 
 // components wires A1 (sync) and A2 (agentstate, agents/claude) into the runtime (architecture.md §5.1).
 func components() node.Components {
+	backgroundOnly := !contract.SessionsOn(os.Environ())
 	return node.Components{
 		Storage: func(o node.StorageOptions) (contract.Storage, error) {
 			return lfsync.NewStorage(lfsync.StorageOptions{BaseURL: o.BaseURL, Token: o.Token, UserAgent: o.UserAgent,
 				HTTPClient: o.HTTPClient, Clock: o.Clock, Caps: o.Caps, UploadConcurrency: o.UploadConcurrency})
 		},
-		Syncer:       lfsync.New,
-		AgentSync:    agentstate.New,
-		Adapter:      claude.NewAdapter,
-		AgentAdapter: agentAdapter,
+		Syncer:    lfsync.New,
+		AgentSync: agentstate.New,
+		Adapter: func(role contract.DeviceKind, executable, configDir string) (contract.AgentAdapter, error) {
+			return newClaude(claude.Options{Role: role, Executable: executable, ConfigDir: configDir,
+				GenerateManifest: role == contract.DeviceLaptop, BackgroundOnly: backgroundOnly})
+		},
+		// The agent's HOME, config dir and temp root (on the machine the agent user's, which the runner decides) and the
+		// machine's data volume.
+		AgentAdapter: func(o node.AdapterOptions) (contract.AgentAdapter, error) {
+			return newClaude(claude.Options{Role: o.Role, Executable: o.Executable, ConfigDir: o.ConfigDir, Home: o.Home, TmpRoot: o.TmpRoot,
+				ToolDataDir: o.DataDir, AgentHome: o.AgentHome, GenerateManifest: o.Role == contract.DeviceLaptop, ToolSource: toolSource(o.Role),
+				BackgroundOnly: backgroundOnly})
+		},
 		Tokenizer: func(p contract.PathProfile, secrets ...string) (contract.Tokenizer, error) {
 			all := append(append([]string{}, secrets...), agentstate.CredentialEnvSecrets(os.Environ())...)
 			return agentstate.NewTokenizer(p, all...)
@@ -88,17 +98,6 @@ func toolSource(role contract.DeviceKind) func(ctx context.Context, name, versio
 		return nil
 	}
 	return toolSources.Of
-}
-
-// agentAdapter builds A2's adapter for the agent's HOME, config dir and temp root (on the machine
-// the agent user's, which the runner decides) and the machine's data volume.
-func agentAdapter(o node.AdapterOptions) (contract.AgentAdapter, error) {
-	a, err := claude.New(claude.Options{Role: o.Role, Executable: o.Executable, ConfigDir: o.ConfigDir, Home: o.Home, TmpRoot: o.TmpRoot,
-		ToolDataDir: o.DataDir, AgentHome: o.AgentHome, GenerateManifest: o.Role == contract.DeviceLaptop, ToolSource: toolSource(o.Role)})
-	if err != nil {
-		return nil, err
-	}
-	return a, nil
 }
 
 func newHookHandler(d node.HookDeps) (node.HookHandler, error) {

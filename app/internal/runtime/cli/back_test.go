@@ -330,7 +330,7 @@ func TestAgentForClaude(t *testing.T) {
 	s := *backFacts(r, true).Session
 	try := func(path string, s restore.Session) ([]string, string) {
 		e, _, _ := r.env("")
-		e.Environ = []string{"PATH=" + path + ":/usr/bin:/bin", "HOME=" + r.home}
+		e.Environ = []string{"PATH=" + path + ":/usr/bin:/bin", "HOME=" + r.home, "LUNAFOLD_SESSIONS=on"}
 		return e.agentFor(context.Background(), s)
 	}
 	dir := program(t, "claude", `case "$1" in --version) echo "2.1.300 (Claude Code)" ;; auth) echo "{}"; exit 0 ;; esac`)

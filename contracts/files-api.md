@@ -1088,7 +1088,7 @@ yet, only the words that `lunafold ports` shows it then. `lunafold ports close <
 "sessions": { "total", "running", "awaitingPermission", "paused", "error" }, "warnings": [Warning], "ownerYes"?: { "at":
 int, "modes": { <agent kind>: [mode id] }, "refusedBy"?: [deviceId] }, "passkeys"?: { "newest": { "name", "createdAt" } |
 null }, "connects"?: [string], "adds"?: [ServerAdd], "joins"?: [JoinRequest], "ports"?: PortsStatus (§13.1; absent from
-an older router) }`. Pushed to viewers as `status.changed`.
+an older router), "agentSessions"?: true }`. Pushed to viewers as `status.changed`.
 `ownerYes` is there while the owner's yes stands (auth.md §4.5); `refusedBy` names the devices that answered
 `mode_not_allowed` to one of its modes since it was given and took none after: there the two modes are not on.
 
@@ -1096,6 +1096,10 @@ an older router) }`. Pushed to viewers as `status.changed`.
 time of the one made last (auth.md §3, D-643). Absent: a router from before, which says nothing about it. The name is
 text from the page that made the passkey. A passkey that is made, renamed or deleted pushes no `status.changed` of its
 own: the web app lists its passkeys with `GET /v1/passkeys`.
+
+`agentSessions` is `true` while the router runs sessions of our own (`LUNAFOLD_SESSIONS=on`, config.md §3) and absent
+otherwise, never `false`. Absent means off, also from a router older than D-1081. It says nothing about the counts in
+`sessions`, which are there in both cases. A page reads this field alone, and no route changes it.
 
 `"storage": StorageStatus` (optional; absent from a router older than D-505, which has a bucket) says where the contents
 of files are: `{ "kind": "do"|"r2"|"s3", "usedBytes", "own"?: true, "move"?: { "copiedBytes", "totalBytes" },

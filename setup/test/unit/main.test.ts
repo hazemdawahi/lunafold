@@ -249,7 +249,7 @@ describe("a run that is stopped", () => {
     writeFileSync(join(root, "package.json"), JSON.stringify({ name: "lunafold", version: "1.2.3" }));
     mkdirSync(join(root, "tmp"));
     const child = spawn(process.execPath, [join(built, "run.mjs"), root, String(signOutMs), how], {
-      env: { PATH: "/usr/bin:/bin", HOME: root, TMPDIR: join(root, "tmp") },
+      env: { PATH: "/usr/bin:/bin", HOME: root, TMPDIR: join(root, "tmp"), LUNAFOLD_SESSIONS: "on" },
       stdio: ["ignore", "pipe", "pipe"],
     });
     started.push(child);

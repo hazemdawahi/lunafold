@@ -569,7 +569,7 @@ func TestPermissionByARule(t *testing.T) {
 // opens them, and a tool then runs unasked.
 func TestMetaOpensTheModesThatDoNotAsk(t *testing.T) {
 	e := newEnv(t)
-	a, err := claude.NewAdapter(contract.DeviceLaptop, "", e.cfg)
+	a, err := claude.New(claude.Options{Role: contract.DeviceLaptop, ConfigDir: e.cfg})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -611,7 +611,7 @@ func TestMetaOpensTheModesThatDoNotAsk(t *testing.T) {
 // `_meta` leaves that mode closed.
 func TestResumesInTheModeOfTheLastPrompt(t *testing.T) {
 	e := newEnv(t)
-	a, err := claude.NewAdapter(contract.DeviceLaptop, "", e.cfg)
+	a, err := claude.New(claude.Options{Role: contract.DeviceLaptop, ConfigDir: e.cfg})
 	if err != nil {
 		t.Fatal(err)
 	}

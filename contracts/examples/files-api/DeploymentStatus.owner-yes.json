@@ -49,5 +49,6 @@
   "guards": [],
   "sessions": { "total": 0, "running": 0, "awaitingPermission": 0, "paused": 0, "error": 0 },
   "warnings": [],
-  "ownerYes": { "at": 1797431405000, "modes": { "claude": ["auto", "bypassPermissions"] }, "refusedBy": ["dev_01m3f0e8y8fyaaajtar921sh8d"] }
+  "ownerYes": { "at": 1797431405000, "modes": { "claude": ["auto", "bypassPermissions"] }, "refusedBy": ["dev_01m3f0e8y8fyaaajtar921sh8d"] },
+  "agentSessions": true
 }

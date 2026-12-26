@@ -619,7 +619,7 @@ func (w *addWorld) startAdd(t *testing.T, mac computer, argv ...string) *termina
 		filepath.Join(w.repo, "machine", "test", "serverbox", "add.ts"), w.rel.pkg, "add"}, argv...)...)
 	cmd.Dir = mac.home
 	cmd.Env = []string{"PATH=" + w.binDir + ":/usr/bin:/bin:/usr/sbin:/sbin", "HOME=" + mac.home, "TMPDIR=" + os.TempDir(), "TERM=xterm", "LANG=en_US.UTF-8", "HTTPS_PROXY=" + w.proxy,
-		"LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_TEST_SECRETS_DIR=" + filepath.Join(mac.home, "secrets"), "LUNAFOLD_TEST_CA_FILE=" + w.r.CAFile}
+		"LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_SESSIONS=on", "LUNAFOLD_TEST_SECRETS_DIR=" + filepath.Join(mac.home, "secrets"), "LUNAFOLD_TEST_CA_FILE=" + w.r.CAFile}
 	return startAtTerminal(t, "lunafold add "+strings.Join(argv, " "), cmd)
 }
 
@@ -884,7 +884,7 @@ func (w *addWorld) enroll(t *testing.T, code string) enrollAnswer {
 // pasteLine pastes a line on the server's own console.
 func (w *addWorld) pasteLine(t *testing.T, box, line string) *terminal {
 	t.Helper()
-	cmd := exec.Command("docker", "exec", "-it", "-u", "root", "-w", "/root", "-e", "HOME=/root", "-e", "HISTFILE=", box, "bash", "-l")
+	cmd := exec.Command("docker", "exec", "-it", "-u", "root", "-w", "/root", "-e", "HOME=/root", "-e", "HISTFILE=", "-e", "LUNAFOLD_SESSIONS=on", box, "bash", "-l")
 	cmd.Env = append(os.Environ(), "DOCKER_CLI_HINTS=false")
 	x := startAtTerminal(t, "the server's console", cmd)
 	x.expect("# ", 30*time.Second)

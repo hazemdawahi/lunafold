@@ -2,7 +2,7 @@ import { join } from "node:path";
 import type { Options } from "./args.ts";
 import { LAUNCHD_LABEL } from "./constants.ts";
 import { DEFAULTS } from "./contract.ts";
-import type { CloudflareAccount, Io, Wait } from "./io/types.ts";
+import type { CloudflareAccount, Io, SystemInfo, Wait } from "./io/types.ts";
 import type { ReleaseDigests } from "./lib/release.ts";
 import type { StoragePick } from "./lib/storage-choice.ts";
 import { saveState, type SetupState } from "./state.ts";
@@ -169,6 +169,9 @@ export function pathsFor(home: string): Paths {
     plist: join(home, "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`),
   };
 }
+
+/** For tests: sessions of our own (config.md §3). Exactly `on`; anything else, or none, is off. */
+export const sessionsOn = ({ io }: { io: { sys: Pick<SystemInfo, "env"> } }): boolean => io.sys.env.LUNAFOLD_SESSIONS === "on";
 
 /** What node starts, in the one place of this version's tool, or in the tree `at`: never the one of a project or of the PATH. */
 export const wranglerJs = ({ toolsDir }: Pick<Paths, "toolsDir">, at = join(toolsDir, "wrangler", DEFAULTS.wranglerVersion)): string =>

@@ -265,7 +265,7 @@ export class World {
   flyctlRuns: string[] = [];
   flyLoginLimits: number[] = [];
   alivePids = new Set<number>();
-  env: Record<string, string | undefined> = { PATH: "/opt/homebrew/bin:/usr/bin:/bin" };
+  env: Record<string, string | undefined> = { PATH: "/opt/homebrew/bin:/usr/bin:/bin", LUNAFOLD_SESSIONS: "on" };
   /** os.release(): Darwin 25 is macOS 26. */
   osRelease = "25.2.0";
   /** What is another computer about this one. */

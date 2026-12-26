@@ -78,7 +78,7 @@ ARG RELEASE
 LABEL dev.lunafold.test.release="${RELEASE}" org.opencontainers.image.version="${RELEASE}"
 COPY --chmod=0755 fake-acp-agent /opt/lunafold-test/fake-acp-agent
 COPY --chmod=0755 claude /usr/local/bin/claude
-ENV LUNAFOLD_ACP_AGENT_COMMAND='["/opt/lunafold-test/fake-acp-agent"]'
+ENV LUNAFOLD_ACP_AGENT_COMMAND='["/opt/lunafold-test/fake-acp-agent"]' LUNAFOLD_SESSIONS=on
 ` + runner + `COPY --chmod=0644 ca.pem /etc/ssl/certs/lunafold-test-router.pem
 `
 }
@@ -625,7 +625,7 @@ func (c computer) pastedToken(t *testing.T) {
 // a Keychain, and this one's home is the test's.
 func (w *serverWorld) lunafold(mac computer, stdin string, args ...string) (string, error) {
 	cmd := exec.Command(w.lunafoldBin, args...)
-	cmd.Env = []string{"PATH=" + w.binDir + ":/usr/bin:/bin", "HOME=" + mac.home, "LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_TEST_SECRETS_DIR=" + filepath.Join(mac.home, "secrets")}
+	cmd.Env = []string{"PATH=" + w.binDir + ":/usr/bin:/bin", "HOME=" + mac.home, "LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_SESSIONS=on", "LUNAFOLD_TEST_SECRETS_DIR=" + filepath.Join(mac.home, "secrets")}
 	cmd.Stdin = strings.NewReader(stdin)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
@@ -690,7 +690,7 @@ func (w *serverWorld) startSetup(t *testing.T, mac computer, rel release, code *
 		w.adminToken = tok.Token
 	}
 	request := map[string]any{"home": mac.home, "pkgRoot": rel.pkg, "argv": argv, "routerHost": w.routerHost(t), "routerUrl": w.r.URL,
-		"adminToken": w.adminToken, "env": map[string]string{"PATH": w.binDir + ":/usr/bin:/bin", "HOME": mac.home}, "lunafold": w.lunafoldBin, "result": result}
+		"adminToken": w.adminToken, "env": map[string]string{"PATH": w.binDir + ":/usr/bin:/bin", "HOME": mac.home, "LUNAFOLD_SESSIONS": "on"}, "lunafold": w.lunafoldBin, "result": result}
 	if code != nil {
 		request["enrollment"] = code
 	}

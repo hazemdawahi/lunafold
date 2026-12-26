@@ -149,6 +149,8 @@ type Config struct {
 	// SealKey is the public half of the machine's seal key for hello (values.md §3.1), "" while it has none; nil on laptops.
 	SealKey      func() string
 	Capabilities []contract.Capability
+	// BackgroundOnly: no sessions of our own (config.md §3); the zero value is with them.
+	BackgroundOnly bool
 	// Spaces returns the local spaces (laptop: config.json; machine: welcome spaces by path mode).
 	Spaces func() []contract.LocalSpace
 	// SyncSpaces are the spaces A1 materializes (machine: without the ones too large for its

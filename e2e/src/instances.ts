@@ -93,6 +93,7 @@ export class Laptop {
       LUNAFOLD_TEST_SECRETS_DIR: this.secretsDir,
       LUNAFOLD_TEST_CA_FILE: this.o.caFile,
       LUNAFOLD_ACP_AGENT_COMMAND: JSON.stringify([this.o.binaries.fakeAgent]),
+      LUNAFOLD_SESSIONS: "on",
     };
   }
 
@@ -268,6 +269,7 @@ export class Runner {
       LUNAFOLD_PATH_MODE: "rewrite",
       LUNAFOLD_LOG_LEVEL: "debug",
       LUNAFOLD_ACP_AGENT_COMMAND: JSON.stringify([this.o.binaries.fakeAgent]),
+      LUNAFOLD_SESSIONS: "on",
       LUNAFOLD_TEST_HOOKS: "1",
       LUNAFOLD_TEST_CA_FILE: this.o.caFile,
       LUNAFOLD_TEST_IDLE_PULL_MS: "1000", // not a minute: the scenarios wait for an idle server's files many times

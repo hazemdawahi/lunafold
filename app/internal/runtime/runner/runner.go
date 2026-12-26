@@ -32,6 +32,8 @@ type Options struct {
 	Version    string
 	Components node.Components
 	Clock      contract.Clock
+	// BackgroundOnly: no sessions of our own (config.md §3); the zero value is with them.
+	BackgroundOnly bool
 	// Logger defaults to JSON lines on stderr at LUNAFOLD_LOG_LEVEL (machine.md §1.8).
 	Logger     *slog.Logger
 	HTTPClient *http.Client
@@ -533,7 +535,7 @@ func (r *runner) build(ctx context.Context, tok *tokens) error {
 		OnSettings:  func(contract.Settings, contract.Caps) { r.values.OwnerChanged() }, // the owner's passkeys are in by then
 		AgentLogDir: filepath.Join(r.data, "logs", "agents"), Profile: l.Profile, PathMode: &mode, ConfigDir: l.Profile.ClaudeConfigDir,
 		DataDir: r.data, Capabilities: []contract.Capability{contract.CapabilityACP, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityPower, contract.CapabilityAgents, contract.CapabilityPorts},
-		Power: r.report.Load, GPU: r.gpu.said.Load, Setup: r.setupState, Ports: r.watcher.List, Spaces: r.spaces, Spawn: r.spawn,
+		BackgroundOnly: o.BackgroundOnly, Power: r.report.Load, GPU: r.gpu.said.Load, Setup: r.setupState, Ports: r.watcher.List, Spaces: r.spaces, Spawn: r.spawn,
 		Values:  engine.Values{Ready: r.values.Ready, Missing: r.values.Missing},
 		Prepare: r.versions.Prepare, AcceptWelcome: func(w contract.DeviceWelcomeMsg) bool { return r.acceptWelcome(n, w) },
 		SpaceCheck: func(id string) error { r.waitMove(); return spaceTooLarge(n, id) }, Warnings: r.warnings, AgentWarnings: r.agentWarnings,

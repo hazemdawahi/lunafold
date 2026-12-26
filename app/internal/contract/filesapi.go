@@ -788,6 +788,8 @@ type DeploymentStatus struct {
 	Joins []JoinRequest `json:"joins,omitempty"`
 	// Ports is nil from an older router.
 	Ports *PortsStatus `json:"ports,omitzero"`
+	// AgentSessions says that the router runs sessions of our own (config.md §3). False: off, or an older router.
+	AgentSessions bool `json:"agentSessions,omitempty"`
 }
 
 // PasskeysStatus is DeploymentStatus.Passkeys; Newest is nil while there is no passkey (auth.md §3).

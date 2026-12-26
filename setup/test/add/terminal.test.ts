@@ -92,6 +92,8 @@ const environment = (more: Record<string, string> = {}) => ({
   HOME: home,
   TERM: "xterm-256color",
   LANG: "en_US.UTF-8",
+  // As in every test from before the switch (config.md §3).
+  LUNAFOLD_SESSIONS: "on",
   NODE_OPTIONS: "--experimental-transform-types --disable-warning=ExperimentalWarning",
   ...more,
 });
