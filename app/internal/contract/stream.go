@@ -113,6 +113,17 @@ func OldFilesText(paths []string) string {
 	return " These files may not have their latest changes: " + strings.Join(paths, ", ") + "."
 }
 
+// OtherSystemText is the sentence, after a space, that tells the agent that goes on with a cut reply that the system
+// changed (handoff.md §11 rule 13): "" unless exactly one of from, the Continuation's FromOS, and here is Windows.
+func OtherSystemText(from, here OS) string {
+	names := map[OS]string{OSDarwin: "macOS", OSLinux: "Linux", OSWindows: "Windows"}
+	if (from == OSWindows) == (here == OSWindows) || names[from] == "" || names[here] == "" {
+		return ""
+	}
+	return " This session now runs on " + names[here] + ". Before, it ran on " + names[from] +
+		": its commands, paths and programs may not work here."
+}
+
 // PausedReason (stream.json PausedReason, modes.md §3.2).
 type PausedReason string
 
@@ -353,6 +364,8 @@ type Continuation struct {
 	// ignores one in a release. TurnID is then the reply that first began with it: the message is looked
 	// for after that reply's start (handoff.md §11 rule 2).
 	Prompt *QueuedPrompt `json:"prompt,omitempty"`
+	// FromOS is the system of FromDeviceID, only when Needed (D-865). The router fills it in; "" when it did not.
+	FromOS OS `json:"fromOs,omitempty"`
 }
 
 // PromptSource is who queued a prompt.

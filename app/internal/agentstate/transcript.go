@@ -91,6 +91,7 @@ func (s *Sync) updateMirror(sessionID, localPath string) (open bool, err error) 
 			if len(fresh) == 0 {
 				return open, nil
 			}
+			s.addFolder(s.cwdOf(fresh)) // a session can move to another folder
 			logical, err := s.logical(transcriptLP(sessionID), fresh, &r.Cut)
 			if err != nil {
 				return false, err
@@ -111,6 +112,7 @@ func (s *Sync) updateMirror(sessionID, localPath string) (open bool, err error) 
 	}
 	data, open = takeable(data)
 	cut := false
+	s.addFolder(s.cwdOf(data)) // no pass may have seen the session yet
 	logical, err := s.logical(transcriptLP(sessionID), data, &cut)
 	if err != nil {
 		return false, err
@@ -124,6 +126,14 @@ func (s *Sync) updateMirror(sessionID, localPath string) (open bool, err error) 
 	r.Cut = cut
 	t.LocalPath, t.LocalSize, t.LocalTailHash = localPath, int64(len(data)), bytesTailHash(data)
 	return open, nil
+}
+
+// cwdOf is the folder that lines of a transcript name last, "" for none.
+func (s *Sync) cwdOf(lines []byte) string {
+	if p, ok := s.adapter.(Placer); ok {
+		return p.TranscriptCwd(lines)
+	}
+	return ""
 }
 
 func transcriptLP(sessionID string) string { return "sessions/" + sessionID + "/transcript.jsonl" }

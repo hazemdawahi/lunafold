@@ -8,12 +8,13 @@ import { DEFAULTS, type FirstLook, type FolderRefusal } from "../contract.ts";
 import { SetupError } from "../errors.ts";
 import type { Fs } from "../io/types.ts";
 import { tilde } from "../lib/shell-path.ts";
+import { onWindows } from "../lib/windows.ts";
 import { absolute, cloudMoves, inICloud, isCaseInsensitive, neverLinked, refusal } from "../run/folder.ts";
 import type { SetupState } from "../state.ts";
 import { need } from "../steps/common.ts";
 
-/** The Finder leaves this file in a folder that a person only looked at. */
-const holdsNothing = (names: string[]): boolean => names.every((name) => name === ".DS_Store");
+/** The Finder and Windows leave these files in a folder that a person only looked at. */
+const holdsNothing = (names: string[]): boolean => names.every((name) => name === ".DS_Store" || (onWindows() && name.toLowerCase() === "desktop.ini"));
 
 /** What is in the way at `path`; null: nothing is there, or an empty folder. */
 async function inTheWay(fs: Fs, path: string): Promise<"has files already" | "is not a folder" | "cannot be read" | null> {
@@ -27,16 +28,19 @@ async function inTheWay(fs: Fs, path: string): Promise<"has files already" | "is
   }
 }
 
+/** Windows makes no folder of that name, or one of another name. */
+const wrongHere = (name: string): boolean => onWindows() && (/[<>:"|?*]|[. ]$/.test(name) || /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name));
+
 /** The hub says it, so it is read as a stranger's: a way down from the home folder, or nothing. */
 export function safePlace(place: string | null): string | null {
   if (place === null || /[\p{Cc}\\]/u.test(place)) return null;
   const parts = place.split("/");
-  return parts.every((part) => part !== "" && part !== "." && part !== "..") ? place : null;
+  return parts.every((part) => part !== "" && part !== "." && part !== ".." && !wrongHere(part)) ? place : null;
 }
 
 /** The workspace's name as a folder; one that is no name of a folder becomes setup's usual one. */
 const folderName = (name: string): string =>
-  /^[.\s]|[/\\\p{Cc}]|\s$/u.test(name) || name === "" || Buffer.byteLength(name) > DEFAULTS.segmentMaxBytes ? NEW_FOLDER : name;
+  /^[.\s]|[/\\\p{Cc}]|\s$/u.test(name) || name === "" || wrongHere(name) || Buffer.byteLength(name) > DEFAULTS.segmentMaxBytes ? NEW_FOLDER : name;
 
 /** The folder that this computer had is still that one: another can stand at its path by now, with another's work in it. */
 async function isStill(fs: Fs, had: SetupState["hadFolder"] | SetupState["folder"], path = had?.path): Promise<boolean> {

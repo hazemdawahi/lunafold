@@ -47,7 +47,8 @@ type transcriptMeta struct {
 	mode string
 	// neverSynced are sha256(path)[0:16] of never-synced files named by file-history records.
 	neverSynced map[string]bool
-	// historyPaths are the absolute or cwd-relative paths of file-history records, deduplicated.
+	// historyPaths are the absolute or cwd-relative paths of file-history records, each with a NUL and the hash in its
+	// backup's name, deduplicated.
 	historyPaths map[string]bool
 }
 
@@ -196,25 +197,40 @@ func (m *transcriptMeta) observe(line []byte, off int64) {
 			}
 		}
 	case "file-history-snapshot":
-		for p := range rec.Snapshot.TrackedFileBackups {
-			m.historyPaths[p] = true
+		for p, b := range rec.Snapshot.TrackedFileBackups {
+			m.history(p, b)
 		}
 	case "file-history-delta":
 		if rec.TrackingPath != "" {
-			m.historyPaths[rec.TrackingPath] = true
+			m.history(rec.TrackingPath, rec.Backup)
 		}
 	}
 }
 
+// history keeps a path of a file-history record. The hash in its backup's name is of the letters that a tool typed the
+// path with, which on Windows need not be those of the record.
+func (m *transcriptMeta) history(path string, backup json.RawMessage) {
+	var b struct {
+		Name string `json:"backupFileName"`
+	}
+	_ = json.Unmarshal(backup, &b)
+	hash, _, _ := strings.Cut(b.Name, "@")
+	m.historyPaths[path+"\x00"+hash] = true
+}
+
 // collectNeverSynced hashes the never-synced paths named by file-history records (state.md §13.2).
 func (m *transcriptMeta) collectNeverSynced() {
-	for p := range m.historyPaths {
+	for known := range m.historyPaths {
+		p, hash, _ := strings.Cut(known, "\x00")
 		abs := p
 		if !filepath.IsAbs(abs) && m.cwd != "" {
 			abs = filepath.Join(m.cwd, p)
 		}
 		if contract.IsNeverSyncedHere(strings.TrimPrefix(filepath.ToSlash(abs), "/")) {
 			m.neverSynced[BackupHash(abs)] = true
+			if hash != "" {
+				m.neverSynced[hash] = true
+			}
 		}
 	}
 }

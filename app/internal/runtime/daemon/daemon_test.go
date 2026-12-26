@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/fakews"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/ownertest"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
@@ -62,7 +62,7 @@ func newEnv(t *testing.T) *env {
 	_ = e.secrets.Set(context.Background(), contract.KeychainDeviceToken, testToken)
 	e.syncer.FlushSeqs[e.spaceID] = 42
 	e.opts = Options{Paths: e.paths, Home: root, UID: os.Getuid(), Version: "0.1.0", Secrets: e.secrets, TestHooks: true,
-		Logger: slog.New(slog.DiscardHandler), Env: []string{},
+		Logger: slog.New(slog.DiscardHandler), Env: []string{"TEMP=" + root}, // every PC has it
 		Components: node.Components{
 			Storage: func(node.StorageOptions) (contract.Storage, error) {
 				return fakes.NewStorage("dev_01test", "t", nil), nil
@@ -151,11 +151,11 @@ func TestControlSocketRoutes(t *testing.T) {
 	if err != nil || st.Version != "0.1.0" || st.DeviceID != "dev_01test" || len(st.Spaces) != 1 || !st.Awake {
 		t.Fatalf("status %+v %v", st, err)
 	}
-	h, caps := e.router.Hellos()[0], 10
+	h, caps, tmp := e.router.Hellos()[0], 10, "claude-"+strconv.Itoa(os.Getuid())
 	if contract.HostOS() == contract.OSWindows {
-		caps = 8 // without `power` and `forwards` (D-762, D-529)
+		caps, tmp = 8, "claude" // without `power` and `forwards` (D-762, D-529), and there is no uid
 	}
-	if h.Paths.Spaces[e.spaceID] == "" || filepath.Base(h.Paths.TmpRoot) != "claude-"+strconv.Itoa(os.Getuid()) || len(h.Capabilities) != caps || slices.Contains(h.Capabilities, contract.CapabilityPower) != (caps == 10) || slices.Contains(h.Capabilities, contract.CapabilityForwards) != (caps == 10) || !slices.Contains(h.Capabilities, contract.CapabilitySetupSync) ||
+	if h.Paths.Spaces[e.spaceID] == "" || filepath.Base(h.Paths.TmpRoot) != tmp || len(h.Capabilities) != caps || slices.Contains(h.Capabilities, contract.CapabilityPower) != (caps == 10) || slices.Contains(h.Capabilities, contract.CapabilityForwards) != (caps == 10) || !slices.Contains(h.Capabilities, contract.CapabilitySetupSync) ||
 		!slices.Contains(h.Capabilities, contract.CapabilityAgents) || !slices.Contains(h.Capabilities, contract.CapabilityAgentMode) || !slices.Contains(h.Capabilities, contract.CapabilityOwnerYes) {
 		t.Fatalf("hello %+v", h)
 	}
@@ -202,9 +202,13 @@ func TestSleepWakeNetworkAndShutdown(t *testing.T) {
 	if err := c.TestPower(ctx, contract.PowerWillSleep); err != nil {
 		t.Fatal(err)
 	}
+	budget := int64(contract.SleepFlushBudgetMs)
+	if contract.HostOS() == contract.OSWindows {
+		budget = windowsTiming(engine.Timing{}).SleepBudget.Milliseconds()
+	}
 	sl := fakews.OfType[*contract.PresenceSleepingMsg](e.router)
-	if len(sl) != 1 || sl[0].Reason != "system_sleep" || sl[0].FlushBudgetMs != contract.SleepFlushBudgetMs {
-		t.Fatalf("presence.sleeping %+v", sl)
+	if len(sl) != 1 || sl[0].Reason != "system_sleep" || sl[0].FlushBudgetMs != budget {
+		t.Fatalf("presence.sleeping %+v, want a budget of %d ms", sl, budget)
 	}
 	waitFor(t, func() bool { st, _ := c.Status(ctx); return !st.Router.Connected && !st.Awake })
 	if err := c.TestPower(ctx, contract.PowerDidWake); err != nil {
@@ -321,19 +325,6 @@ func TestTokenReloadOnUnauthorized(t *testing.T) {
 	}
 	if tok, _ := d.currentToken(context.Background()); tok != "lfd_FAKE-rotated" {
 		t.Fatal("token not replaced")
-	}
-}
-
-func TestTmpRoot(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("where Claude Code keeps its temporary files on Windows is not asked yet")
-	}
-	got := tmpRoot([]string{"CLAUDE_CODE_TMPDIR=/var/tmp/x/"}, 501)
-	if got != "/var/tmp/x/claude-501" {
-		t.Fatalf("custom: %s", got)
-	}
-	if got := tmpRoot([]string{"CLAUDE_CODE_TMPDIR=relative"}, 7); !strings.HasSuffix(got, "/tmp/claude-7") {
-		t.Fatalf("default: %s", got)
 	}
 }
 

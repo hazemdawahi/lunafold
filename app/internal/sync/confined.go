@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -76,6 +77,12 @@ func makeConfinedDir(dir string, strict bool, owner *contract.FileOwner) error {
 func IsUnsafePath(err error) bool {
 	var u *unsafePathError
 	return errors.As(err, &u)
+}
+
+// NoLink reports whether err says that this PC makes no such symlink: its user may make none, or the target names a drive
+// (D-425).
+func NoLink(err error) bool {
+	return errors.Is(err, errLocalTarget) || runtime.GOOS == "windows" && errors.Is(err, syscall.EPERM)
 }
 
 // Close releases the directory handle.

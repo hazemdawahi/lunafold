@@ -97,8 +97,11 @@ in.
   only under its own name.
 - **No folder counts that another can fill:** one with a relative path, one that everyone may write, a project's
   `node_modules/.bin`, which `npx` puts in front of the `PATH`, any folder that Lunafold syncs, and Windows' drives
-  inside WSL. A program that everyone may change does not count either. The daemon runs what it finds by itself.
-- On Windows it is a real `.exe`, else the program behind npm's `.cmd`, else that `.cmd`.
+  inside WSL. A program that everyone may change does not count either. The daemon runs what it finds by itself. On
+  Windows itself nobody looks at who may write a folder or a program: by default everyone who has signed in there may
+  write a folder right below `C:\`, and version managers of Node.js put theirs there (D-866).
+- On Windows it is a real `.exe`, else the program behind npm's `.cmd`, else that `.cmd`. Whoever starts the program itself,
+  as the daemon and `lunafold claude` do with Claude's, takes no `.cmd`: `cmd.exe` would read the arguments again (D-866).
 - A program is asked for its version with `PATH`, home and language only. One that does not say it is not started.
 - Its version, its status and the check of §4 run for at most `agentProbeTimeoutMs`, **in a folder without a project
   above it**, and on a machine as the agent's own user, never as root. OpenCode's status runs the plugins of the folder

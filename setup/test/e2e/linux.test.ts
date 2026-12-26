@@ -72,16 +72,10 @@ describe("a Linux computer", () => {
     });
   });
 
-  it.each([
-    ["Windows", { platform: "win32", osRelease: "10.0.26100" }],
-    ["Linux inside Windows", { platform: "linux", osRelease: "6.6.87.2-microsoft-standard-WSL2" }],
-  ])("%s: one line, before anything is made or asked", async (what, sys) => {
-    pc.sys = { ...pc.sys, ...sys };
+  it("Linux inside Windows: one line, before anything is made or asked", async () => {
+    pc.sys = { ...pc.sys, osRelease: "6.6.87.2-microsoft-standard-WSL2" };
     pc.w.fs.writes = [];
-    await expect(pc.w.init()).rejects.toMatchObject({
-      code: "unsupported_platform",
-      message: `Lunafold does not set up ${what}. Use a Mac or a Linux computer.`,
-    });
+    await expect(pc.w.init()).rejects.toMatchObject({ code: "unsupported_platform", message: "Lunafold does not set up Linux inside Windows." });
     expect([pc.w.out, pc.w.fs.writes, pc.w.calls, pc.w.exec.ran]).toEqual([[], [], [], []]);
   });
 

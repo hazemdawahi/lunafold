@@ -38,7 +38,7 @@ describe("what is said of the agents here", () => {
     ["no answer", null, [], null],
   ])("%s", (_, seen, lines, opens) => {
     const w = new World();
-    expect(agentLines(seen, w.screen.output())).toEqual(opens);
+    expect(agentLines(seen, { out: w.screen.output(), sys: w.io().sys })).toEqual(opens);
     expect(w.out).toEqual(lines);
     w.screen.check();
   });

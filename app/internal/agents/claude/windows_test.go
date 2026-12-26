@@ -1,10 +1,10 @@
 package claude
 
 import (
-	"os"
-	"path/filepath"
-	"slices"
+	"strings"
 	"testing"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
 func TestWindowsTmpRoot(t *testing.T) {
@@ -25,54 +25,39 @@ func TestWindowsTmpRoot(t *testing.T) {
 	}
 }
 
-func TestFindOnWindows(t *testing.T) {
-	const home = `C:\Users\John Smith`
-	const local, npm = home + `\.local\bin`, home + `\AppData\Roaming\npm`
-	const native, packaged = local + `\claude.exe`, npm + `\node_modules\@anthropic-ai\claude-code\bin\claude.exe`
-	const project = `D:\p\node_modules\.bin\..\@anthropic-ai\claude-code\bin\claude.exe`
-	for _, c := range []struct {
-		name, path string
-		programs   []string
-		want       string
-	}{
-		{"the first folder's, its own", local + ";" + npm, []string{packaged, native}, native},
-		{"the first folder's, npm's", npm + ";" + local, []string{native, packaged}, packaged},
-		{"a project's", `D:\p\node_modules\.bin;` + local, []string{native, project}, project},
-		{"behind a name that nothing can open", home + `\AppData\Local\Microsoft\WindowsApps;"` + local + `\"`, []string{native}, native},
-		{"the installer's, with its folder not on PATH", `C:\Windows\System32;` + npm, []string{native}, native},
-		{"none, or npm's text file in its place", npm + ";" + local, nil, ""},
-		{"none in a folder that depends on where a program stands", `;.;bin;\;\bin`, []string{`\claude.exe`, `.\claude.exe`, `bin\claude.exe`, `\bin\claude.exe`}, ""},
-	} {
-		got, err := FindOnWindows([]string{"Path=" + c.path, "UserProfile=" + home}, func(p string) bool { return slices.Contains(c.programs, p) })
-		if got != c.want || (err != nil) != (c.want == "") {
-			t.Errorf("%s: got %q, %v, want %q", c.name, got, err, c.want)
+// Windows looks a variable up without regard to case, so what Lunafold keeps from an agent is kept from it in every spelling.
+func TestVariablesInAnyCase(t *testing.T) {
+	was := foldsVars
+	foldsVars = true
+	defer func() { foldsVars = was }()
+	e := newEnv(t, contract.DeviceLaptop, []string{`Path=C:\Windows`, "claude_code_oauth_token=old", "Lunafold_Device_Token=lfd_fake",
+		"Claude_Code_Skip_Prompt_History=1", "claude_config_dir=x", "anthropic_api_key=old", "Editor=vim", `UserProfile=C:\Users\old`})
+	env, err := e.a.AgentEnv(contract.SpawnOptions{Home: `C:\Users\alice`, Credential: &contract.AgentCredential{Kind: contract.AuthAPIKey, Value: "new"},
+		ExtraEnv: []string{`PATH=D:\tools`, "aws_region=x", "fly_app=x", "claude_code_transcript_local_gc=1", "Anthropic_Auth_Token=x", "lunafold_x=1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		if _, twice := got[strings.ToUpper(k)]; twice {
+			t.Errorf("%s is there twice", k)
+		}
+		got[strings.ToUpper(k)] = v
+	}
+	for k, want := range map[string]string{"PATH": `D:\tools`, "ANTHROPIC_API_KEY": "new", "EDITOR": "vim", "HOME": `C:\Users\alice`, "USERPROFILE": `C:\Users\alice`} {
+		if got[k] != want {
+			t.Errorf("%s = %q, want %q", k, got[k], want)
 		}
 	}
-	if got, err := FindOnWindows(nil, func(string) bool { return true }); err == nil {
-		t.Errorf("without any variable: %q", got)
-	}
-}
-
-func TestIsWindowsProgram(t *testing.T) {
-	dir := t.TempDir()
-	for name, c := range map[string]struct {
-		data string
-		want bool
-	}{
-		"real.exe": {"MZ\x90\x00", true},
-		"text.exe": {"The install script of this package did not run.\n", false},
-		"one.exe":  {"M", false},
-	} {
-		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, []byte(c.data), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if got := IsWindowsProgram(p); got != c.want {
-			t.Errorf("%s: %v", name, got)
+	for _, k := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "LUNAFOLD_DEVICE_TOKEN", "CLAUDE_CODE_SKIP_PROMPT_HISTORY", "CLAUDE_CONFIG_DIR",
+		"AWS_REGION", "FLY_APP", "CLAUDE_CODE_TRANSCRIPT_LOCAL_GC", "ANTHROPIC_AUTH_TOKEN", "LUNAFOLD_X"} {
+		if v, ok := got[k]; ok {
+			t.Errorf("%s=%s passed", k, v)
 		}
 	}
-	if IsWindowsProgram(filepath.Join(dir, "missing.exe")) || IsWindowsProgram(dir) {
-		t.Error("a missing file or a folder is a program")
+	if cred, _ := SelectCredential([]string{"anthropic_api_key=k"}); cred == nil || cred.Value != "k" {
+		t.Errorf("the credential: %+v", cred)
 	}
 }
 

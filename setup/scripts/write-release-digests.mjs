@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Writes release-digests.json (format: docs/build/C2.md) from the four release archives and the machine image
+// Writes release-digests.json (format: docs/build/C2.md) from the release's archives, four or six, and the machine image
 // digest. Run by the release job; the file ships inside the npm package (architecture.md §4.2, SEC-13).
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -13,6 +13,11 @@ const TARGETS = [
   ["darwin", "amd64"],
   ["linux", "amd64"],
   ["linux", "arm64"],
+];
+// Signed, or not in the release at all (contracts/DECISIONS.md D-864).
+const SIGNED_TARGETS = [
+  ["windows", "amd64"],
+  ["windows", "arm64"],
 ];
 
 function fail(message) {
@@ -35,8 +40,10 @@ if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version)) fail(`bad version ${vers
 if (!/^sha256:[0-9a-f]{64}$/.test(digest)) fail(`bad image digest ${digest}`);
 
 const archives = {};
-for (const [os, arch] of TARGETS) {
-  const name = `lunafold-${version}-${os}-${arch}.tar.gz`;
+const nameOf = ([os, arch]) => `lunafold-${version}-${os}-${arch}.tar.gz`;
+const signed = SIGNED_TARGETS.some((target) => existsSync(join(dist, nameOf(target)))) ? SIGNED_TARGETS : [];
+for (const target of [...TARGETS, ...signed]) {
+  const name = nameOf(target);
   let bytes;
   try {
     bytes = readFileSync(join(dist, name));

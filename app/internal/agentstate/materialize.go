@@ -110,6 +110,7 @@ func (s *Sync) placeTranscript(ctx context.Context, sid string) error {
 			logical = lines
 		}
 	}
+	s.addFolder(s.tok.DetokenizeString(placer.TranscriptCwd(logical))) // the text is written as it is read again here
 	device, err := s.deviceText(sid, logical)
 	if err != nil {
 		return err
@@ -330,14 +331,21 @@ func (s *Sync) materializeFile(ctx context.Context, e contract.Entry, dp string)
 		return err
 	}
 	if e.Kind == contract.EntrySymlink {
-		target := s.tok.DetokenizeString(string(data))
-		if s.deps.Role == contract.DeviceLaptop && strings.HasPrefix(e.Path, "sessions/") && !staysInside(e.Path, dp, target) {
+		target, session := s.tok.DetokenizeString(string(data)), strings.HasPrefix(e.Path, "sessions/")
+		if s.deps.Role == contract.DeviceLaptop && session && !staysInside(e.Path, dp, target) {
 			// A server can write a session: through a link the agent here would write to any file of the owner.
 			s.logf().Warn("a link of a session leads out of its folder and is left out", "path", e.Path)
 			s.st.Files[e.Path] = &fileRec{DevicePath: dp, Version: e.Version, ContentID: e.ContentID}
 			return nil
 		}
-		if err := s.devSymlink(dp, target); err != nil {
+		switch err := s.devSymlink(dp, target); {
+		case lfsync.NoLink(err) && session:
+			s.logf().Warn("this PC cannot make a link of a session, and it is left out", "path", e.Path)
+			s.st.Files[e.Path] = &fileRec{DevicePath: dp, Version: e.Version, ContentID: e.ContentID}
+			return nil
+		case lfsync.NoLink(err):
+			return nil // the others keep it: without a record its absence is no delete
+		case err != nil:
 			return materializeErr(dp, err)
 		}
 	} else {
@@ -376,6 +384,7 @@ func staysInside(lp, dp, target string) bool {
 	_, rest, _ := strings.Cut(strings.TrimPrefix(lp, "sessions/"), "/")
 	_, rel, _ := strings.Cut(rest, "/")
 	root, ok := strings.CutSuffix(dp, filepath.FromSlash(rel))
+	target = filepath.FromSlash(target)
 	if !ok || target != filepath.Clean(target) { // a ".." behind a name can go up from where a link leads
 		return false
 	}

@@ -252,7 +252,7 @@ func TestAReplacedConfigFolderKeepsTheMemory(t *testing.T) {
 		"missing": {change: func(t *testing.T, lap *device) { must(t, os.Rename(lap.cfg, bak(lap))) }},
 		"a link whose target is away": {change: func(t *testing.T, lap *device) {
 			must(t, os.Rename(lap.cfg, bak(lap)))
-			must(t, os.Symlink(filepath.Join(lap.home, "disk", "claude"), lap.cfg))
+			agentstate.MakeSymlink(t, filepath.Join(lap.home, "disk", "claude"), lap.cfg)
 		}},
 		"not readable": {change: func(t *testing.T, lap *device) {
 			must(t, os.Chmod(filepath.Join(lap.cfg, "projects"), 0))

@@ -1,24 +1,51 @@
 // The laptop binary (architecture.md §4.2): this computer's archive from the GitHub Release, checked against the SHA-256
 // in release-digests.json (shipped in this package, SEC-13) and with `gh attestation verify` when gh is installed;
-// installed as ~/.lunafold/bin/lunafold (0755). Dev mode builds it from a checkout.
+// installed as ~/.lunafold/bin/lunafold (0755), on Windows as two programs (D-864). Dev mode builds it from a checkout.
 import { join } from "node:path";
 import { PROJECT_URL_ISSUES, REPO } from "../constants.ts";
 import { DEFAULTS } from "../contract.ts";
 import { type Ctx, persist } from "../context.ts";
 import { SetupError } from "../errors.ts";
+import { appControlOn, placeProgram } from "../io/windows.ts";
 import { archiveUrl } from "../lib/release.ts";
 import { withRetry } from "../lib/retry.ts";
-import { extractSingleFile } from "../lib/tar.ts";
+import { extractFiles } from "../lib/tar.ts";
 import { TEMP_PREFIXES, withTempDir } from "../lib/temp.ts";
 import { sha256Hex } from "../lib/tokens.ts";
+import { APP_CONTROL, carriesSignature, noRelease, started } from "../lib/windows.ts";
 import { platformOf } from "../platform/index.ts";
 import type { Background, Job } from "../run/background.ts";
 import { laptopArch } from "./common.ts";
 import { making } from "./laptop.ts";
 
+/** Puts the programs in their places, the command last: a run that is cut in between does not take the new version for installed. */
+async function place(ctx: Ctx, files: Readonly<Record<string, Uint8Array>>): Promise<void> {
+  const { io, paths } = ctx;
+  const windows = platformOf(io).os === "windows";
+  if (windows && !Object.values(files).every(carriesSignature) && (await appControlOn({ exec: io.exec, env: io.sys.env }))) {
+    throw new SetupError("app_control", APP_CONTROL.what, APP_CONTROL.fix);
+  }
+  await making(ctx, "program", async () => {
+    for (const [name, bytes] of Object.entries(files).reverse()) {
+      const path = join(paths.binDir, name);
+      if (windows) await placeProgram(io.fs, io.clock, path, bytes);
+      else await io.fs.writeFileAtomic(path, bytes, 0o755);
+    }
+  });
+}
+
 /** `silent`: called when the place that the program comes from did not answer, before it is asked again. */
 export async function installBinary(ctx: Ctx, silent?: () => void): Promise<void> {
+  await inItsPlace(ctx, silent);
+  if (ctx.dryRun || platformOf(ctx.io).os !== "windows") return;
+  // Better known now than after a hub was made for it.
+  started(await ctx.io.exec.run(ctx.paths.bin, ["version"], { timeoutMs: DEFAULTS.setupWindowsAskMs }));
+}
+
+async function inItsPlace(ctx: Ctx, silent?: () => void): Promise<void> {
   const { io, pkg, paths, state, opts } = ctx;
+  const { programs } = platformOf(io);
+  const [command] = programs;
   await io.fs.mkdir(paths.binDir, 0o755);
 
   if (opts.dev !== undefined) {
@@ -28,13 +55,17 @@ export async function installBinary(ctx: Ctx, silent?: () => void): Promise<void
       return;
     }
     await withTempDir(io.fs, io.sys.tmpdir, TEMP_PREFIXES.download, async (dir) => {
-      const out = join(dir, "lunafold");
       io.out.info(`Building the laptop binary from ${repo} (dev mode).`);
-      await io.go.buildLaptopBinary(repo, out);
-      const bytes = await io.fs.readBytes(out);
-      if (bytes === null) throw new SetupError("dev_build_failed", "go build produced no binary.");
-      await making(ctx, "program", () => io.fs.writeFileAtomic(paths.bin, bytes, 0o755));
-      state.binary = { version: pkg.version, sha256: sha256Hex(bytes), source: "dev", installedAt: io.clock.now() };
+      const files: Record<string, Uint8Array> = {};
+      for (const name of programs) {
+        const out = join(dir, name);
+        await io.go.buildLaptopBinary(repo, out);
+        const bytes = await io.fs.readBytes(out);
+        if (bytes === null) throw new SetupError("dev_build_failed", "go build produced no binary.");
+        files[name] = bytes;
+      }
+      await place(ctx, files);
+      state.binary = { version: pkg.version, sha256: sha256Hex(files[command] as Uint8Array), source: "dev", installedAt: io.clock.now() };
     });
     await persist(ctx);
     io.out.success(`Installed ${paths.bin} (dev build).`);
@@ -50,14 +81,19 @@ export async function installBinary(ctx: Ctx, silent?: () => void): Promise<void
     );
   }
   const current = await io.fs.readBytes(paths.bin);
+  const all = (await Promise.all(programs.map((name) => io.fs.stat(join(paths.binDir, name))))).every((file) => file !== null);
   const b = state.binary;
-  if (current !== null && b !== undefined && b.source === "release" && b.version === pkg.version && sha256Hex(current) === b.sha256) {
+  if (current !== null && all && b !== undefined && b.source === "release" && b.version === pkg.version && sha256Hex(current) === b.sha256) {
     io.out.info(`Laptop binary ${pkg.version} is installed.`);
     return;
   }
 
   const name = platformOf(io).archive(pkg.version, laptopArch(ctx));
   const expected = digests.archives[name];
+  if (expected === undefined && platformOf(io).os === "windows") {
+    const { what, fix } = noRelease(current !== null);
+    throw new SetupError("unsupported_platform", what, fix);
+  }
   if (expected === undefined) throw new SetupError("release_digests_invalid", `release-digests.json has no entry for ${name}.`);
   const url = archiveUrl(pkg.version, name);
   if (ctx.dryRun) {
@@ -95,9 +131,9 @@ export async function installBinary(ctx: Ctx, silent?: () => void): Promise<void
       io.out.success("GitHub artifact attestation verified.");
     }
   });
-  const binary = extractSingleFile(archive, "lunafold", DEFAULTS.setupArchiveMaxBytes);
-  await making(ctx, "program", () => io.fs.writeFileAtomic(paths.bin, binary, 0o755));
-  state.binary = { version: pkg.version, sha256: sha256Hex(binary), source: "release", installedAt: io.clock.now() };
+  const files = extractFiles(archive, programs, DEFAULTS.setupArchiveMaxBytes);
+  await place(ctx, files);
+  state.binary = { version: pkg.version, sha256: sha256Hex(files[command] as Uint8Array), source: "release", installedAt: io.clock.now() };
   await persist(ctx);
   io.out.success(`Installed ${paths.bin} (${pkg.version}).`);
 }

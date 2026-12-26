@@ -321,7 +321,7 @@ func TestOnStaleEpochBranchesAndWaitsForOpenSession(t *testing.T) {
 	local := base + reply(t, "a2", "msg_2", lap.space, 3, text("local"))
 	lap.writeTranscript(t, local)
 	live := filepath.Join(lap.cfg, "sessions", strconv.Itoa(os.Getpid())+".json")
-	writeFile(t, live, `{"pid":`+strconv.Itoa(os.Getpid())+`,"sessionId":"`+sid+`","cwd":"`+lap.space+`"}`)
+	writeFile(t, live, `{"pid":`+strconv.Itoa(os.Getpid())+`,"sessionId":"`+sid+`","cwd":"`+inJSON(lap.space)+`"}`)
 
 	if err := lap.s.OnStaleEpoch(context.Background(), sid, 2); err != nil {
 		t.Fatal(err)
@@ -351,18 +351,18 @@ func TestMaterializeOnAnotherDevice(t *testing.T) {
 	mac := w.device(t, contract.DeviceMachine, machineID, "cloud", "work/app")
 	w.storage.SetSessionLease(sid, 1, laptopID, "", "")
 	lap.leases.Grant(sid, 1)
-	l1 := prompt(t, "u1", lap.space, 1, "edit "+lap.space+"/main.go")
+	l1 := prompt(t, "u1", lap.space, 1, "edit "+filepath.Join(lap.space, "main.go"))
 	lap.writeTranscript(t, l1)
 	writeFile(t, filepath.Join(lap.cfg, "projects", lap.a.ProjectDirName(lap.space), sid, "tool-results", "r1.txt"), "result")
 	lap.run(t)
 
 	mac.run(t)
-	onMac := func(s string) string { return strings.ReplaceAll(s, lap.space, mac.space) }
+	onMac := func(s string) string { return onDevice(s, lap, mac) }
 	if got := mac.readTranscript(t); got != onMac(l1) {
 		t.Fatalf("materialized transcript = %q", got)
 	}
 	info, err := os.Stat(mac.transcriptPath())
-	if err != nil || info.Mode().Perm() != 0o600 {
+	if err != nil || !private(info) {
 		t.Fatalf("mode = %v, %v", info.Mode(), err)
 	}
 	tr := filepath.Join(mac.cfg, "projects", mac.a.ProjectDirName(mac.space), sid, "tool-results", "r1.txt")
@@ -397,7 +397,7 @@ func TestMaterializeOnAnotherDevice(t *testing.T) {
 
 	// never while a local process has the session open
 	live := filepath.Join(mac.cfg, "sessions", strconv.Itoa(os.Getpid())+".json")
-	writeFile(t, live, `{"pid":`+strconv.Itoa(os.Getpid())+`,"sessionId":"`+sid+`","cwd":"`+mac.space+`"}`)
+	writeFile(t, live, `{"pid":`+strconv.Itoa(os.Getpid())+`,"sessionId":"`+sid+`","cwd":"`+inJSON(mac.space)+`"}`)
 	l4 := reply(t, "a3", "msg_3", lap.space, 4, text("even more"))
 	lap.appendTranscript(t, l4)
 	lap.run(t)

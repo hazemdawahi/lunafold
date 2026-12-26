@@ -150,14 +150,13 @@ jobs:
           said="$(npx --package "$package" -- lunafold --version)"
           echo "The first line came after $(($(date +%s) - start)) s: $said" | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$said" = "$VERSION" ] || { echo "::error::it says '$said', not $VERSION"; exit 1; }
-          npx --package "$package" -- lunafold --help | grep -q 'npx lunafold' || { echo "::error::no help"; exit 1; }
+          npx --package "$package" -- lunafold --help | grep -Eq 'npx(\.cmd)? lunafold' || { echo "::error::no help"; exit 1; }
           if [ -e "$HOME/.lunafold" ]; then echo "::error::it made ~/.lunafold without being asked"; exit 1; fi
           # What setup needs of npm comes behind the first line (contracts/architecture.md §4.2).
           loaded="$(ls cache/_npx/*/node_modules)"
           [ "$loaded" = lunafold ] || { echo "::error::npx loads more than the package before the first line: $loaded"; exit 1; }
       # As setup installs it, without its flow: that runs in the job "whole-setup", with a stand-in for what starts.
       - name: Cloudflare's tool installs from the package, starts, and gets a hub ready
-        if: runner.os != 'Windows'
         run: |
           tar -xzf "release/lunafold-$VERSION.tgz" package/assets/wrangler
           cd package/assets/wrangler
@@ -177,16 +176,18 @@ jobs:
           command -v gzip > /dev/null || { echo "::error::no gzip here"; exit 1; }
           tar -xzf "release/lunafold-$VERSION-$system-$arch.tar.gz"
           [ "$(./lunafold version)" = "lunafold $VERSION" ] || { ./lunafold version; exit 1; }
-      # Setup does not work on Windows yet: it says so in one line and makes nothing. When it does, turn this step round.
-      - name: Windows gets a clear no
+      # This package has no programs for Windows, like a release whose programs nobody signed (D-864): setup says so in one
+      # line and makes nothing. With `--dry-run` it does not stop before that, where it asks for a terminal.
+      - name: Without its programs, Windows gets a clear no
         if: runner.os == 'Windows'
         run: |
           export npm_config_cache="$PWD/cache" npm_config_yes=true
-          if npx --package "./release/lunafold-$VERSION.tgz" -- lunafold init < /dev/null > said.txt 2>&1; then
-            echo "::error::init ended well on Windows: does setup work there now? Then this step has to go"; exit 1
+          if npx --package "./release/lunafold-$VERSION.tgz" -- lunafold init --dry-run < /dev/null > said.txt 2>&1; then
+            echo "::error::init ended well on Windows without a program for it"; exit 1
           fi
           cat said.txt
           if grep -Eq '^ +at |TypeError|ENOENT' said.txt; then echo "::error::a crash, not an answer"; exit 1; fi
+          grep -q 'not there for Windows yet' said.txt || { echo "::error::it does not say why"; exit 1; }
           if [ -e "$HOME/.lunafold" ]; then echo "::error::it left ~/.lunafold behind"; exit 1; fi
 
 

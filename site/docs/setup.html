@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=4963979b8e" defer></script>
+  <script src="/docs/docs.js?v=bfef7a876c" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -107,7 +107,7 @@
 <li><span>Add another computer</span><code><b aria-hidden="true">$</b> npx lunafold join my-workspace</code><button class="docs-copy" type="button" data-copy="npx lunafold join my-workspace"><svg class="docs-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.4"/><path d="M15 9V6.4A2.4 2.4 0 0 0 12.6 4H6.4A2.4 2.4 0 0 0 4 6.4v6.2A2.4 2.4 0 0 0 6.4 15H9"/></svg><span>Copy npx lunafold join my-workspace</span></button></li>
 <li><span>Connect any server</span><code><b aria-hidden="true">$</b> npx lunafold add user@server</code><button class="docs-copy" type="button" data-copy="npx lunafold add user@server"><svg class="docs-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.4"/><path d="M15 9V6.4A2.4 2.4 0 0 0 12.6 4H6.4A2.4 2.4 0 0 0 4 6.4v6.2A2.4 2.4 0 0 0 6.4 15H9"/></svg><span>Copy npx lunafold add user@server</span></button></li>
 </ul>
-<p class="docs-launch">Launching early 2027. <a href="/docs/early-version">Build it from source</a> today, for your Mac and Linux computers and one server.</p>
+<p class="docs-launch">Launching early 2027. <a href="/docs/early-version">Build it from source</a> today, for your Mac, Linux and Windows computers and one server.</p>
 <p><code>my-workspace</code> is your workspace&#39;s name. Your phone and your first computer show the whole line, ready to copy.</p>
 <h2 id="you-need">You need <a class="docs-anchor" href="#you-need" aria-label="Link to this heading">#</a></h2>
 <ul>
@@ -116,6 +116,9 @@
 <li>A free Cloudflare account. Your work syncs through it, and setup never asks for a card.</li>
 <li>Your phone.</li>
 </ul>
+<p><strong>On a Windows PC,</strong> type <code>npx.cmd</code> instead of <code>npx</code>, in PowerShell or CMD: PowerShell may refuse the short one. Keep
+your projects in a folder of the PC&#39;s own drive, not in OneDrive. Do your agent and your projects live in WSL2? Then run
+the command there.</p>
 <h2 id="set-up-this-computer">Set up this computer <a class="docs-anchor" href="#set-up-this-computer" aria-label="Link to this heading">#</a></h2>
 <ol>
 <li>Open a terminal in your projects folder, such as <code>~/dev</code>, and run <code>npx lunafold init</code>. In your home folder, it finds
@@ -138,10 +141,8 @@ computer too.</li>
 settings, and open that link on the phone.</p>
 <h2 id="update-or-remove">Update or remove <a class="docs-anchor" href="#update-or-remove" aria-label="Link to this heading">#</a></h2>
 <p>To update Lunafold, or to pick up where setup stopped, run <code>npx lunafold init</code> again.</p>
-<p>To remove Lunafold, your hub and the container on your server:</p>
-<div class="docs-code docs-one"><pre tabindex="0"><code class="language-sh">npx lunafold uninstall
-</code></pre><button class="docs-copy" type="button">Copy</button></div>
-<p>The folder on your computers stays. Your hub&#39;s copy goes, with the history of your files.</p>
+<p>To remove Lunafold, your hub and the container on your server, run <code>npx lunafold uninstall</code>. The folder on your
+computers stays. Your hub&#39;s copy goes, with the history of your files.</p>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul class="docs-cards">
 <li><a href="/docs/machines"><b>Add your machines</b><svg class="docs-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span>Another computer or a server.</span></a></li>

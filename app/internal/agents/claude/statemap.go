@@ -429,9 +429,9 @@ func unhex(h, l byte) (byte, bool) {
 	return hv<<4 | lv, ok1 && ok2
 }
 
-// validRel: a relative slash path without empty, "." or ".." segments.
+// validRel: a relative slash path without empty, "." or ".." segments. A name with a backslash would be a path on Windows.
 func validRel(rel string) bool {
-	if rel == "" || strings.HasPrefix(rel, "/") {
+	if rel == "" || strings.HasPrefix(rel, "/") || filepath.Separator == '\\' && strings.Contains(rel, `\`) {
 		return false
 	}
 	for _, s := range strings.Split(rel, "/") {

@@ -8,6 +8,7 @@ import { failedRequests, INSTALL_MARKER, InstallError, npmCiArgs, npmEnv, npmFai
 import { realPath } from "../lib/clean-path.ts";
 import type { NpmSettings } from "../lib/npm-settings.ts";
 import { TEMP_PREFIXES, withTempDir } from "../lib/temp.ts";
+import { platformOf } from "../platform/index.ts";
 
 export interface NpmTree {
   /** It lies in `<root>/<version>`. */
@@ -51,7 +52,8 @@ export async function installTree({ io }: Ctx, tree: NpmTree): Promise<Error | n
   const r = await withTempDir(io.fs, io.sys.tmpdir, TEMP_PREFIXES.npm, async (tmp) => {
     const empty = join(tmp, "empty.npmrc");
     await io.fs.writeFileAtomic(empty, "", 0o444);
-    let userconfig: string | undefined;
+    // On Windows npm would take the usual `/dev/null` for a file on the disk, which anybody can put there.
+    let userconfig = platformOf(io).os === "windows" ? empty : undefined;
     if (settings !== undefined) await io.fs.writeFileAtomic((userconfig = join(tmp, "npmrc")), settings.npmrc, 0o600);
     // As on the machine: npm's cache goes once the install is done.
     const cache = join(tmp, "cache");

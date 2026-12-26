@@ -13,6 +13,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/testrouter"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/power"
 )
 
@@ -309,5 +310,224 @@ func TestWakeAnnouncesAwakeBeforeTheRenew(t *testing.T) {
 	renew := slices.IndexFunc(sent, func(m contract.Message) bool { _, ok := m.(*contract.LeaseRenewMsg); return ok })
 	if awake < 0 || renew >= 0 && renew < awake {
 		t.Fatalf("presence.awake at %d, first renew at %d", awake, renew)
+	}
+}
+
+// flushTimes says of each flush of a conversation whether it began with time left.
+type flushTimes struct {
+	contract.AgentStateSync
+	inTime chan bool
+}
+
+func (f *flushTimes) FlushSession(ctx context.Context, sid string, epoch int64) (contract.FlushResult, error) {
+	f.inTime <- ctx.Err() == nil
+	return f.AgentStateSync.FlushSession(ctx, sid, epoch)
+}
+
+// Windows gives 1.5 s before classic sleep and 3 s before Modern Standby (D-429, D-867). An agent that needs more than half
+// of that to end is killed there. What it said and its folder go up once it is gone, and then the release, in the budget.
+func TestWindowsShortSleepStillSavesAndReleases(t *testing.T) {
+	for _, c := range []struct{ budget, stops time.Duration }{ // stops: when the agent ends by itself, 0: never
+		{1500 * time.Millisecond, 300 * time.Millisecond},
+		{1500 * time.Millisecond, time.Second},
+		{1500 * time.Millisecond, 0},
+		{3 * time.Second, 1600 * time.Millisecond},
+		{3 * time.Second, 0},
+	} {
+		t.Run(c.budget.String()+" "+c.stops.String(), func(t *testing.T) {
+			budget, ends := c.budget, c.budget/2
+			var state *flushTimes
+			h := newHarness(t, func(d *Deps) {
+				d.Timing.HalfMargin, d.Timing.SleepBudget = true, budget
+				state = &flushTimes{AgentStateSync: d.Agent, inTime: make(chan bool, 4)}
+				d.Agent = state
+			})
+			if c.stops == 0 {
+				slowStopper(h, -1, false)
+			} else {
+				slowStopper(h, c.stops, true)
+				ends = min(ends, c.stops)
+			}
+			running := atomic.Int32{}
+			h.on(contract.TypeLeaseRelease, func(contract.Message) (any, error) {
+				if !h.agentExited() {
+					running.Add(1)
+				}
+				return nil, nil
+			})
+			hub := power.NewHub(h.clk)
+			defer h.e.AttachPower(hub)()
+			h.ready(sidA, 2)
+			h.mustPrompt(sidA, 2, "prm_1", "work")
+			h.waitFor("turn", func([]contract.Message) bool { return h.running(sidA) })
+			start := h.clk.Now()
+			allowed := hub.Dispatch(contract.PowerWillSleep, budget)
+			h.waitFor("its timers", func([]contract.Message) bool {
+				return h.clk.Due(start.Add(budget/2)) && (c.stops == 0 || h.clk.Due(start.Add(c.stops)))
+			})
+			if h.agentExited() {
+				t.Fatal("the agent got no time to end")
+			}
+			h.clk.Advance(ends)
+			h.waitFor("the end of the agent", func([]contract.Message) bool { return h.agentExited() })
+			if !receive(t, state.inTime, "the flush of the conversation") {
+				t.Error("the last words had no time left to go up")
+			}
+			if cont := h.waitRelease(sidA).Continuation; !cont.Needed || cont.SpaceComplete != nil {
+				t.Errorf("released with %+v", cont)
+			}
+			if n := running.Load(); n != 0 {
+				t.Fatalf("%d releases while the agent ran", n)
+			}
+			h.advanceUntil("sleep allowed", 50*time.Millisecond, budget, func() bool {
+				select {
+				case <-allowed:
+					return true
+				default:
+					return false
+				}
+			})
+		})
+	}
+}
+
+// The margin of a release: 2 s on macOS and Linux whatever the budget is, on Windows half of a short budget.
+func TestReleaseMargin(t *testing.T) {
+	for _, c := range []struct {
+		budget, elsewhere, windows time.Duration
+	}{
+		{1500 * time.Millisecond, 2 * time.Second, 750 * time.Millisecond},
+		{3 * time.Second, 2 * time.Second, 1500 * time.Millisecond},
+		{linuxBudget, 2 * time.Second, 2 * time.Second},
+		{contract.WindowsShutdownBudgetMs * time.Millisecond, 2 * time.Second, 2 * time.Second},
+		{contract.SleepFlushBudgetMs * time.Millisecond, 2 * time.Second, 2 * time.Second},
+	} {
+		var timing Timing
+		timing.defaults()
+		if got := timing.margin(c.budget); got != c.elsewhere {
+			t.Errorf("%s: %s, want %s", c.budget, got, c.elsewhere)
+		}
+		timing.HalfMargin = true
+		if got := timing.margin(c.budget); got != c.windows {
+			t.Errorf("%s on Windows: %s, want %s", c.budget, got, c.windows)
+		}
+	}
+}
+
+// A sign-out has a budget of its own, and without one that of a sleep (D-867).
+func TestShutdownBudget(t *testing.T) {
+	for _, c := range []struct{ shutdown, want time.Duration }{{0, linuxBudget}, {5 * time.Second, 5 * time.Second}} {
+		h := newHarness(t, func(d *Deps) { d.Timing.SleepBudget, d.Timing.ShutdownBudget = linuxBudget, c.shutdown })
+		hub := power.NewHub(h.clk)
+		defer h.e.AttachPower(hub)()
+		<-hub.Dispatch(contract.PowerWillShutdown, 5*time.Second)
+		said := testrouter.OfType[*contract.PresenceSleepingMsg](h.r)
+		if len(said) != 1 || said[0].Reason != "shutdown" || said[0].FlushBudgetMs != c.want.Milliseconds() {
+			t.Errorf("%+v, want %s", said, c.want)
+		}
+	}
+}
+
+// A display that goes off is no sleep: what waits goes up, and the session stays here and awake (D-867).
+func TestADisplayThatGoesOffOnlyUploads(t *testing.T) {
+	h := newHarness(t)
+	hub := power.NewHub(h.clk)
+	defer h.e.AttachPower(hub)()
+	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", "fake:sleep 600000")
+	flushed, _, _ := h.syncer.Recorded()
+	<-hub.Dispatch(contract.PowerDisplayOff, 0)
+	h.waitFor("both uploads", func([]contract.Message) bool {
+		now, _, _ := h.syncer.Recorded()
+		return len(now) == len(flushed)+1 && now[len(now)-1] == spaceID && len(h.agentCalls("Upload")) == 1
+	})
+	if c := h.agentCalls("Upload")[0]; c.SessionID != sidA {
+		t.Fatalf("uploaded %+v", c)
+	}
+	settle()
+	if _, held := h.leases.Held(sidA); !held || !h.running(sidA) || !h.e.Awake() || len(h.releases(sidA)) != 0 ||
+		countType[*contract.PresenceSleepingMsg](h) != 0 {
+		t.Fatalf("something was given back; sent: %s", h.summary())
+	}
+}
+
+// waitingSyncer's flushes last until their context ends.
+type waitingSyncer struct {
+	contract.Syncer
+	begun, ended chan struct{}
+}
+
+func (s *waitingSyncer) Flush(ctx context.Context, _ string, _ ...string) (int64, error) {
+	s.begun <- struct{}{}
+	<-ctx.Done()
+	s.ended <- struct{}{}
+	return 0, ctx.Err()
+}
+
+// The notice of a sleep waits for nothing that the display's one started, and ends it: the release sends the same itself.
+func TestASleepEndsTheUploadsOfTheDisplay(t *testing.T) {
+	var s *waitingSyncer
+	h := newHarness(t, func(d *Deps) {
+		s = &waitingSyncer{Syncer: d.Syncer, begun: make(chan struct{}, 4), ended: make(chan struct{}, 4)}
+		d.Syncer = s
+	})
+	hub := power.NewHub(h.clk)
+	defer h.e.AttachPower(hub)()
+	hub.Dispatch(contract.PowerDisplayOff, 0)
+	receive(t, s.begun, "the upload of the display")
+	receive(t, hub.Dispatch(contract.PowerWillSleep, linuxBudget), "the sleep")
+	receive(t, s.ended, "the end of that upload")
+}
+
+func receive[T any](t *testing.T, ch <-chan T, what string) (v T) {
+	t.Helper()
+	select {
+	case v = <-ch:
+	case <-time.After(waitMax):
+		t.Fatalf("no %s", what)
+	}
+	return v
+}
+
+// A PC that was paused without a notice: its lease ran out and the session went on elsewhere. After the wake it writes
+// nothing as the holder before the hub has told it, and then its agent ends without a release (D-863, handoff.md §4).
+func TestAPauseWithoutANoticeWritesNothingBeforeTheWelcome(t *testing.T) {
+	h := newHarness(t, func(d *Deps) {
+		d.Timing.HalfMargin = true
+		r := d.Router.(*testrouter.Router)
+		d.SetOnline = func(on bool) {
+			if !on {
+				r.SetState(contract.ConnDisconnected)
+			}
+		}
+	})
+	hub := power.NewHub(h.clk)
+	defer h.e.AttachPower(hub)()
+	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", "fake:sleep 600000")
+	h.waitFor("turn", func([]contract.Message) bool { return h.running(sidA) })
+	flushed, _, _ := h.syncer.Recorded()
+	before := len(h.r.Sent())
+	h.clk.Advance(90 * time.Second)
+	hub.DispatchUnannouncedWake()
+	h.waitFor("the closed socket", func([]contract.Message) bool { return h.r.State() == contract.ConnDisconnected })
+	h.waitFor("the end of the agent", func([]contract.Message) bool { h.leases.CheckDeadlines(); return h.agentExited() })
+	settle()
+	for _, m := range h.r.Sent()[before:] {
+		switch m.(type) {
+		case *contract.LeaseReleaseMsg, *contract.SessionEventsMsg:
+			t.Fatalf("%s before the welcome", m.MsgType())
+		}
+	}
+	if now, _, _ := h.syncer.Recorded(); len(now) != len(flushed) {
+		t.Fatalf("the folder was flushed %d times before the welcome", len(now)-len(flushed))
+	}
+	h.welcomeWith()
+	h.waitGone(sidA)
+	if n := len(h.releases(sidA)); n != 0 {
+		t.Fatalf("%d releases of a session that another device has", n)
+	}
+	if _, held := h.leases.Held(sidA); held {
+		t.Fatal("the lease is still held here")
 	}
 }

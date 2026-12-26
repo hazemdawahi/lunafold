@@ -13,8 +13,12 @@ import (
 // nothing about each other: it then counts as the same, since a session that a terminal may have open
 // stays that terminal's.
 func sameProcess(start, written, now time.Time) bool {
-	return !start.After(written) || start.After(now)
+	return !start.After(written.Add(clockStep)) || start.After(now)
 }
+
+// clockStep: Windows knows exactly when a process started, but a program reads a clock there that moves in steps of up to
+// 15.6 ms. So a pid that was written down right after its start can carry a time before it.
+const clockStep = 20 * time.Millisecond
 
 // sortedEnv is env in the order that Windows wants, by name in any case, as os/exec sorts it. The
 // folders that cmd.exe keeps for each drive ("=C:=C:\x") come first.

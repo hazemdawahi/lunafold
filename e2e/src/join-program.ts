@@ -9,10 +9,11 @@ import { DEFAULTS, MACHINE_IMAGE } from "../../setup/src/contract.ts";
 import type { CloudflareApi, Io, IoOptions, SignInOptions, Wrangler } from "../../setup/src/io/types.ts";
 import { ACP_PACKAGE_DIR, ACP_VERSION } from "../../setup/src/lib/adapter.ts";
 import { realIo } from "../../setup/src/io/real.ts";
-import { archiveName, imageReference, RELEASE_TARGETS } from "../../setup/src/lib/release.ts";
+import { archiveName, imageReference, RELEASE_TARGETS, SIGNED_TARGETS } from "../../setup/src/lib/release.ts";
 import { sha256Hex } from "../../setup/src/lib/tokens.ts";
 import { main } from "../../setup/src/main.ts";
 import { packageRoot, packageVersion } from "../../setup/src/open-run.ts";
+import { program, WINDOWS } from "./paths.ts";
 
 const { npm, lunafold, routerUrl, origin, hostname } = JSON.parse(process.env.LUNAFOLD_E2E_JOIN ?? "") as {
   npm: string;
@@ -31,16 +32,19 @@ function pack(): void {
   mkdirSync(join(root, "assets"), { recursive: true });
   cpSync(join(packageRoot(), "..", "machine", "acp"), join(root, "assets", "acp"), { recursive: true });
   cpSync(join(packageRoot(), "wrangler"), join(root, "assets", "wrangler"), { recursive: true });
-  cpSync(lunafold, join(npm, "bin", "lunafold"));
+  // On Windows a second one lies beside it: the same program without a console, for the start at sign-in.
+  const programs = WINDOWS ? ["lunafold.exe", "lunafoldw.exe"] : ["lunafold"];
+  for (const name of programs) cpSync(join(dirname(lunafold), name), join(npm, "bin", name));
   // Setup reads plain entries only: without that format and that variable the tar of macOS adds some of its own.
-  execFileSync("tar", ["--format=ustar", "-czf", archive, "-C", join(npm, "bin"), "lunafold"], { env: { PATH: "/usr/bin:/bin", COPYFILE_DISABLE: "1" } });
+  const tar = WINDOWS ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
+  execFileSync(tar, ["--format=ustar", "-czf", archive, "-C", join(npm, "bin"), ...programs], { env: { ...(WINDOWS ? process.env : { PATH: "/usr/bin:/bin" }), COPYFILE_DISABLE: "1" } });
   const sum = sha256Hex(readFileSync(archive));
   const digest = `sha256:${"0".repeat(64)}`; // no server is set up from it
   const digests = {
     schemaVersion: 1,
     version,
     repository: REPO,
-    archives: Object.fromEntries(RELEASE_TARGETS.map((t) => [archiveName(version, t.os, t.arch), sum])),
+    archives: Object.fromEntries([...RELEASE_TARGETS, ...SIGNED_TARGETS].map((t) => [archiveName(version, t.os, t.arch), sum])),
     image: { repository: MACHINE_IMAGE, tag: version, digest, reference: imageReference(version, digest) },
   };
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "lunafold", version }));
@@ -66,12 +70,14 @@ const outside = <T>(what: string, ...args: unknown[]): Promise<T> =>
 const outsideAll = <T extends object>(part: string): T =>
   new Proxy({} as T, { get: (_, name) => (...args: unknown[]) => outside(`${part}.${String(name)}`, ...args) });
 
+/** Only `uninstall` asks something, whether to remove Lunafold, and the test means it. */
+const leaves = process.argv[2] === "uninstall";
 const question = (): Promise<never> => Promise.reject(new Error("join asked a question"));
 
 function makeIo(version: string, options: IoOptions): Io {
   const io = realIo(version, options);
   const { exec, fs, sys } = io;
-  const program = join(sys.home, ".lunafold", "bin", "lunafold");
+  const installed = join(sys.home, ".lunafold", "bin", program("lunafold"));
   return {
     ...io,
     sys: { ...sys, hostname },
@@ -80,9 +86,11 @@ function makeIo(version: string, options: IoOptions): Io {
     exec: {
       ...exec,
       async run(cmd, args, opts) {
+        // On a PC the program writes its start itself and Windows starts it: all of it is real there (D-860).
+        if (WINDOWS) return exec.run(cmd, args, opts);
         // Linux without a user manager: `lunafold daemon start` starts it.
         if (/(^|\/)(systemctl|loginctl|launchctl)$/.test(cmd)) return { code: 1, stdout: "", stderr: "" };
-        if (cmd !== program || args[0] !== "daemon") return exec.run(cmd, args, opts);
+        if (cmd !== installed || args[0] !== "daemon") return exec.run(cmd, args, opts);
         await outside(`daemon.${args[1]}`);
         return { code: 0, stdout: "", stderr: "" };
       },
@@ -118,7 +126,7 @@ function makeIo(version: string, options: IoOptions): Io {
     },
     browser: { here: true, open: async () => false, openSecret: async () => false },
     // Somebody sits there, and `join` asks him nothing.
-    prompt: { interactive: true, text: question, secret: question, confirm: question, select: question, pause: question },
+    prompt: { interactive: true, text: question, secret: question, confirm: leaves ? async () => true : question, select: question, pause: question },
   };
 }
 const outsideWrangler = Object.fromEntries(

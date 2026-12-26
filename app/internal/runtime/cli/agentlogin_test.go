@@ -28,6 +28,7 @@ func loginCmd(docker, as string) string {
 // owner's terminal, and takes the old credential out of machine.env only once that worked. It never recreates or stops
 // the container, since that would end what runs in it, and shows no value of machine.env.
 func TestAgentLoginOnAServer(t *testing.T) {
+	notOnAPC(t, standInServer)
 	token := "CLAUDE_CODE_OAUTH_TOKEN=" + serverToken + "\nLUNAFOLD_AGENT_CREDENTIAL_SET_AT=1\n"
 	key := "ANTHROPIC_API_KEY=" + serverKey + "\nLUNAFOLD_AGENT_CREDENTIAL_SET_AT=1\n"
 	// The way on names what also works where no update is to be had yet: an API key.
@@ -105,6 +106,7 @@ func TestAgentLoginOnAServer(t *testing.T) {
 
 // The words the server's shell gets are the same in every login shell, whatever address the owner gave.
 func TestAgentLoginInEveryLoginShell(t *testing.T) {
+	notOnAPC(t, standInServer)
 	for dest, as := range map[string]string{"box": "box", "gpu_box": "gpu_box", "ec2-user@203.0.113.7": "203.0.113.7", "sam@[fe80::1%eth0]": "fe80::1%eth0"} {
 		for _, shell := range []string{"sh", "bash", "dash", "zsh", "fish", "tcsh"} {
 			path, err := exec.LookPath(shell)

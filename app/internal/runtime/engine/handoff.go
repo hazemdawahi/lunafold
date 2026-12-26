@@ -307,10 +307,11 @@ func cannotMove(reason contract.ContinuationReason, flushes ...error) error {
 
 // tellOnlyHere says before the release of a session what its flushes did not bring up: why it cannot move now
 // (cannotMove), and in a new registration that a part of it is only here, or the next device would go on without it
-// (stream.md §7.5). The flushes can have used all of their time, until end, so it has half of what is kept for the release.
-func (e *Engine) tellOnlyHere(ctx context.Context, end time.Time, sid string, epoch int64, reason contract.ContinuationReason, flushes ...error) {
+// (stream.md §7.5). The flushes can have used all of their time, until end, so it has half of what is left for the release,
+// until over.
+func (e *Engine) tellOnlyHere(ctx context.Context, end, over time.Time, sid string, epoch int64, reason contract.ContinuationReason, flushes ...error) {
 	if !end.IsZero() {
-		end = end.Add(e.d.Timing.R6Margin / 2)
+		end = end.Add(over.Sub(end) / 2)
 	}
 	ctx, cancel := e.withDeadline(ctx, end)
 	defer cancel()
@@ -400,8 +401,19 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 	}
 	bg := context.WithoutCancel(s.ctx)
 	var flushDeadline time.Time
+	margin := e.d.Timing.margin(budget)
+	short := budget > 0 && margin < e.d.Timing.R6Margin // half of the budget: Windows gives no more
+	if short {
+		margin /= 2 // the agent is killed at half, and what it said until then needs time after that
+	}
 	if budget > 0 {
-		flushDeadline = start.Add(budget - e.d.Timing.R6Margin)
+		flushDeadline = start.Add(budget - margin)
+	}
+	kill := func() {
+		for _, ap := range e.agentsOf(s.id, s) {
+			ap.stopping.Store(true)
+			_ = ap.proc.Kill()
+		}
 	}
 	withDeadline := func(at time.Time) (context.Context, context.CancelFunc) { return e.withDeadline(bg, at) }
 	// R2 + R3, in parallel with the space part of R4.
@@ -442,6 +454,10 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 		case <-stopDone:
 		case <-half.C():
 			e.log.Warn("agent stop exceeded half the release budget", "sessionId", s.id)
+			if short {
+				kill()
+				e.waitUntil(stopDone, start.Add(budget*5/8)) // the conversation goes up as the agent left it
+			}
 		}
 		half.Stop()
 	} else {
@@ -493,7 +509,7 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 	if fixedFrom != nil {
 		rf, refused = *fixedFrom, nil // it never got ready here, so nothing of it is only here
 	}
-	e.tellOnlyHere(bg, flushDeadline, s.id, epoch, base.Reason, refused...)
+	e.tellOnlyHere(bg, flushDeadline, start.Add(budget), s.id, epoch, base.Reason, refused...)
 	// R6: send until acked or the budget ends, whatever the release is for only once R2 and R3 ended: a
 	// release sent while the agent still runs lets the next holder start beside it (D-185, D-402). A budget
 	// shorter than the agent's whole stop (logind's 4.5 s) ends that stop at the flush deadline with
@@ -502,10 +518,7 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 	// out at the router (handoff.md §2.1).
 	if budget > 0 && budget < e.agentStopMax() && !e.waitUntil(stopDone, flushDeadline) {
 		e.log.Warn("the release budget ends before the agent's stop can; killing it now", "sessionId", s.id)
-		for _, ap := range e.agentsOf(s.id, s) {
-			ap.stopping.Store(true)
-			_ = ap.proc.Kill()
-		}
+		kill()
 	}
 	if budget > 0 && !e.waitUntil(stopDone, start.Add(budget)) {
 		e.log.Warn("the agent was still stopping when the release budget ended; no lease.release sent", "sessionId", s.id)
@@ -888,7 +901,7 @@ func (e *Engine) releaseBare(l contract.Lease, cont contract.Continuation, reaso
 	e.stopAgents(e.agentsOf(l.SessionID, nil))
 	var flushEnd time.Time
 	if budget > 0 {
-		flushEnd = start.Add(budget - e.d.Timing.R6Margin)
+		flushEnd = start.Add(budget - e.d.Timing.margin(budget))
 	}
 	if at.spaceID == "" && movesOn(reason) {
 		at = e.placeOf(l.SessionID)
@@ -920,7 +933,7 @@ func (e *Engine) releaseBare(l contract.Lease, cont contract.Continuation, reaso
 		e.d.Leases.ClearRevoking(l.SessionID, l.Epoch)
 		return false
 	}
-	e.tellOnlyHere(bg, flushEnd, l.SessionID, l.Epoch, reason, flushErr, space.err)
+	e.tellOnlyHere(bg, flushEnd, start.Add(budget), l.SessionID, l.Epoch, reason, flushErr, space.err)
 	e.sendRelease(l.SessionID, l.Epoch, cont, rf, start, budget)
 	e.d.Leases.Released(l.SessionID, l.Epoch)
 	return true

@@ -3,9 +3,8 @@ package cli
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
-	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -35,7 +34,7 @@ func runProjects(ctx context.Context, e *Env, args []string) error {
 	defer cancel()
 	list, err := api.Projects(rctx)
 	if contract.IsCode(err, contract.CodeNotFound) {
-		return errors.New("your hub does not know projects yet: update it with `npx lunafold init`")
+		return fmt.Errorf("your hub does not know projects yet: update it with `%s`", contract.SetupCommand("init"))
 	}
 	if err != nil {
 		return err
@@ -61,8 +60,8 @@ func printProjects(e *Env, spaces []contract.LocalSpace, list []contract.Project
 	}
 	for _, s := range spaces {
 		home[s.SpaceID] = s.Path
-		if rest, ok := strings.CutPrefix(s.Path, e.Home+"/"); ok {
-			home[s.SpaceID] = "~/" + rest
+		if rest, ok := strings.CutPrefix(s.Path, e.Home+string(filepath.Separator)); ok {
+			home[s.SpaceID] = filepath.Join("~", rest)
 		}
 	}
 	for _, p := range list {
@@ -101,7 +100,7 @@ func printProjects(e *Env, spaces []contract.LocalSpace, list []contract.Project
 				hidden++
 			default:
 				rows++
-				fmt.Fprintf(w, "%s%s\t%s\t%s\n", indent, p.Name, path.Join(home[p.SpaceID], p.Root), projectNote(p, now))
+				fmt.Fprintf(w, "%s%s\t%s\t%s\n", indent, p.Name, filepath.Join(home[p.SpaceID], filepath.FromSlash(p.Root)), projectNote(p, now))
 			}
 			show(under[p.ProjectID], indent+"  ")
 		}

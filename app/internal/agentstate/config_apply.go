@@ -34,9 +34,10 @@ type cfgItem struct {
 	// On a laptop: only an equal file is taken, and what was there when the plan was made (nil: nothing).
 	only bool
 	was  fs.FileInfo
-	// What writeItem did: it wrote the file, which is now as now says.
-	wrote bool
-	now   fs.FileInfo
+	// What writeItem did: it wrote the file, which is now as now says, or it found a link that this PC cannot make.
+	wrote  bool
+	now    fs.FileInfo
+	noLink bool
 	// What the step without the lock found: the local copy equals the entry (adopted, with the
 	// modification time it had then), the blobs by chunk hash, a Mach-O file, or an error.
 	adopted bool
@@ -338,7 +339,7 @@ func sameLocal(s *Sync, roots []string, it *cfgItem) (bool, int64) {
 		})
 		return err == nil && target == it.target, 0
 	}
-	var mode fs.FileMode
+	var runs bool
 	var mtime int64
 	c, err := fileContent(func() (*os.File, error) {
 		var f *os.File
@@ -350,11 +351,11 @@ func sameLocal(s *Sync, roots []string, it *cfgItem) (bool, int64) {
 			return nil, err
 		}
 		if info, serr := f.Stat(); serr == nil {
-			mode, mtime = info.Mode(), info.ModTime().UnixNano()
+			runs, mtime = mayRun(info, it.e.Exec), info.ModTime().UnixNano()
 		}
 		return f, nil
 	})
-	return err == nil && c.contentID() == it.e.ContentID && (mode&0o111 != 0) == it.e.Exec, mtime
+	return err == nil && c.contentID() == it.e.ContentID && runs == it.e.Exec, mtime
 }
 
 // recordAdopted records an adopted local copy, unless the stored entry changed or the file was

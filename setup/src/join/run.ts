@@ -9,7 +9,7 @@ import { archiveUrl } from "../lib/release.ts";
 import { withRetry } from "../lib/retry.ts";
 import { tilde, typed } from "../lib/shell-path.ts";
 import { platformOf } from "../platform/index.ts";
-import { agentLines, agentSignIn, withKeys } from "../run/agents.ts";
+import { agentLines, agentSignIn, agentStart, withKeys } from "../run/agents.ts";
 import { type Background, background } from "../run/background.ts";
 import { sayICloud } from "../run/folder.ts";
 import { hasHub } from "../state.ts";
@@ -36,7 +36,7 @@ export const SAME_AGAIN = "Run the same command again";
 export async function joinRun(given: Ctx, args: JoinArgs): Promise<boolean> {
   const ctx = aheadOf(given);
   const { io, paths } = ctx;
-  checkPlatform(ctx);
+  await checkPlatform(ctx);
   await io.fs.mkdir(paths.dir, 0o700);
   const unlock = await acquireLock(ctx);
   try {
@@ -241,7 +241,7 @@ async function ownPart(ctx: Ctx, work: Background, size: number | undefined): Pr
   });
   await quietly(work, "Your agent's hooks", "Your agent's hooks were not installed.", hooks);
   if (state.done.hooks === undefined) io.out.warn("Your agent's hooks were not installed. Install them: `npx lunafold init`");
-  const opens = agentLines(look, io.out);
+  const opens = agentLines(look, io);
   await quietly(work, "Lunafold in the background", "Lunafold did not start in the background.", (own) => launchAgent(own, { binaryChanged: true }));
   const byItself = await (await platformOf(io).service(ctx)).startsAtLogin();
   io.out.success(`Lunafold runs on this computer now${byItself ? ", and starts by itself" : ""}.`);
@@ -254,5 +254,6 @@ async function ownPart(ctx: Ctx, work: Background, size: number | undefined): Pr
   io.out.finish(all, `this computer is in ${name}.`);
   if (empty && size !== undefined && size > 0) io.out.info(`${shown} is still downloading (${inWords(size)}). It goes on by itself.`);
   const agent = signedIn ? opens : look?.agents.find((a: LookAgent) => a.state === "signed_in" || a.state === "unknown");
-  io.out.info(`Next: \`cd ${typed(io.sys.home, path)}\`${agent ? `, then type \`${agent.command}\`` : ""}.`);
+  const start = agent && (await agentStart(ctx, agent.command));
+  io.out.info(`Next: ${start?.newWindow ? "in a new window, " : ""}\`cd ${typed(io.sys.home, path)}\`${start ? `, then type \`${start.type}\`` : ""}.`);
 }

@@ -62,7 +62,7 @@ func TestRegistrationsReportUnwrappedTerminal(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeFile(t, filepath.Join(registry, strconv.Itoa(pid)+".json"), `{"pid":`+strconv.Itoa(pid)+`,"sessionId":"`+sid+
-			`","cwd":"`+lap.space+`","kind":"interactive","entrypoint":"`+entrypoint+`","status":"idle"}`)
+			`","cwd":"`+inJSON(lap.space)+`","kind":"interactive","entrypoint":"`+entrypoint+`","status":"idle"}`)
 	}
 	attached := func() *contract.RegistrationAttached {
 		t.Helper()
@@ -95,7 +95,7 @@ func TestRegistrationsReportUnwrappedTerminal(t *testing.T) {
 		t.Fatalf("SDK process registered as a terminal: %+v", att)
 	}
 
-	dead := exec.Command("/bin/sh", "-c", "exit 0")
+	dead := exec.Command(os.Args[0], "-test.run=^$")
 	if err := dead.Run(); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestAProgramThatKeepsASessionAwayIsNamed(t *testing.T) {
 	live := filepath.Join(lap.cfg, "sessions", pid+".json")
 	opens := func() {
 		t.Helper()
-		writeFile(t, live, `{"pid":`+pid+`,"sessionId":"`+sid+`","cwd":"`+lap.space+`","entrypoint":"sdk-ts"}`)
+		writeFile(t, live, `{"pid":`+pid+`,"sessionId":"`+sid+`","cwd":"`+inJSON(lap.space)+`","entrypoint":"sdk-ts"}`)
 	}
 	named := func() bool {
 		t.Helper()

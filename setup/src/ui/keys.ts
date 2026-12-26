@@ -2,6 +2,7 @@
 // the terminal is raw: nothing that is typed or pasted shows up, or is left over for the next question.
 import { overFor } from "../io/over.ts";
 import type { Key, Keys } from "../io/types.ts";
+import { onWindows } from "../lib/windows.ts";
 import { bottomOf } from "./wait.ts";
 
 export interface Terminal {
@@ -60,7 +61,7 @@ export function terminalKeys({ input, output }: Terminal): Keys {
         return raise("SIGINT", process.pid);
       }
       // All of the job, npx too, or the shell would not come back.
-      if (rest.includes(CTRL_Z)) return raise("SIGTSTP", 0);
+      if (rest.includes(CTRL_Z)) return onWindows() ? undefined : raise("SIGTSTP", 0); // no shell of Windows stops a program
       // One key, or one that is held down. Anything else was pasted.
       const key = KEYS[rest[0] ?? ""];
       if (fresh && key !== undefined && rest === text && [...rest].every((c) => KEYS[c] === key)) tell(key);
@@ -111,11 +112,13 @@ export function terminalKeys({ input, output }: Terminal): Keys {
   const raise = (signal: NodeJS.Signals, pid: number) => {
     const over = overFor();
     const back = leave(bottom.leave());
-    process.kill(pid, signal);
+    // On Windows `kill` ends the process at once and tells it nothing.
+    if (onWindows()) process.emit("SIGINT", "SIGINT");
+    else process.kill(pid, signal);
     setTimeout(() => {
       if (over()) return;
       // The window may have another size by now.
-      process.kill(process.pid, "SIGWINCH");
+      if (!onWindows()) process.kill(process.pid, "SIGWINCH");
       back();
     }, SIGNAL_MS);
   };

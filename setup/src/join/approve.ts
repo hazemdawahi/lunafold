@@ -17,6 +17,7 @@ import type { RouterClient, Wait } from "../io/types.ts";
 import { validateDeviceName } from "../lib/names.ts";
 import { isRetryable, withRetry } from "../lib/retry.ts";
 import { sha256Hex } from "../lib/tokens.ts";
+import { onWindows } from "../lib/windows.ts";
 import { laptopArch } from "../steps/common.ts";
 import { platformOf } from "../platform/index.ts";
 
@@ -313,11 +314,15 @@ async function ask(ctx: Ctx, at: Approval, now: Drawn): Promise<JoinOpenResponse
       }
       throw new SetupError("proof_refused", "Your hub did not take the proof from Cloudflare.", "run the same command again in a minute.");
     }
-    if (e.status === 404) {
+    // One from before D-863 knows no computer with Windows.
+    const noPc = e.status === 422 && e.details.field === "os";
+    if (e.status === 404 || noPc) {
+      // That computer has no Windows: a hub that a PC made is new enough. This space keeps the word `npx` (ui/look.ts).
+      const update = `npx${onWindows() ? "\u00a0" : " "}lunafold init`;
       throw new SetupError(
         "hub_too_old",
-        "Your hub is an older version and cannot take a computer yet.",
-        `update it on ${at.madeOn || "the computer that made it"}: \`npx lunafold init\`\nThen run this again.`,
+        `Your hub is an older version and cannot take a computer${noPc ? " with Windows" : ""} yet.`,
+        `update it on ${at.madeOn || "the computer that made it"}: \`${update}\`\nThen run this again.`,
       );
     }
     if (e.status === 429) throw new SetupError("too_many_ask", "Three computers ask already.", `answer them in Lunafold, or wait ${minutes(DEFAULTS.joinRequestTtlMs)}.`);

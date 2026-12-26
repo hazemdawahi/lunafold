@@ -3,22 +3,37 @@
 #   admin           makes a second account for the tests that need a stranger, and runs them as this user
 #   user            makes an ordinary user and runs the same programs as that user
 #   round <name>    what the two call: runs every program and writes its output below out\<name>
-# It adds two users and switches Developer Mode and the virus scan: only for a machine that is thrown away afterwards.
-param([Parameter(Mandatory)][ValidateSet('build', 'admin', 'user', 'round')][string]$What, [string]$Arg = '')
+#   day-build       builds Lunafold as a release has it and what one day of a PC needs (e2e/windows), and copies the rest beside it
+#   day             that day as this user, who is signed in: Windows starts the background program from its task
+#   day-user        the same day as an ordinary user, who is not: the program starts itself (D-869)
+#   day-round <name>    what the two call
+# It adds users and switches Developer Mode and the virus scan, and the day changes the registry and the home folder of its
+# user: only for a machine that is thrown away afterwards.
+param([Parameter(Mandatory)][ValidateSet('build', 'admin', 'user', 'round', 'day-build', 'day', 'day-user', 'day-round')][string]$What, [string]$Arg = '')
 $ErrorActionPreference = 'Stop'
-if ($What -ne 'round' -and -not $env:GITHUB_ACTIONS) { throw 'this changes the machine: it runs on GitHub only' }
+if ($What -notin 'round', 'day-round' -and -not $env:GITHUB_ACTIONS) { throw 'this changes the machine: it runs on GitHub only' }
 
 $work = 'C:\lunafold-tests'
-$packages = 'sync', 'proc', 'ownfile', 'envfile', 'agents/claude', 'agents/basic', 'runtime/power', 'runtime/daemon', 'runtime/control', 'runtime/config', 'runtime/secrets', 'runtime/values'
+$packages = 'sync', 'proc', 'ownfile', 'envfile', 'agents/claude', 'agents/basic', 'runtime/power', 'runtime/daemon', 'runtime/control', 'runtime/config', 'runtime/secrets', 'runtime/values',
+    'agentstate', 'runtime/engine', 'runtime/cli', 'runtime/wrapper', 'runtime/node', 'runtime/tray', 'runtime/winstart', 'firstlook'
+# The tests of sync take as long as all others together, so windows.yml gives them a machine of their own.
+$part = $env:LUNAFOLD_TEST_PART
+if ($part) { $packages = @($packages | Where-Object { ($_ -eq 'sync') -eq ($part -eq 'sync') }) }
+# The other tests of these are about Unix paths, and Windows runs only those with a name like this.
+$only = @{ 'firstlook' = 'TestWindows' }
 $testMinutes = 20   # one test program
 $roundMinutes = 22  # all of them, side by side
 # What the other round skips has to pass in this one.
 $must = @{
     admin = 'sync TestWindowsDiskIsPulledDuringARescan', 'sync TestWindowsLinksInDeveloperMode', 'sync TestWindowsGitChecksOutDuringScans',
         'runtime/control TestAnotherAccountIsKeptOut', 'runtime/control TestAnotherAccountIsRefusedByItsProcess',
-        'runtime/control TestHookOfAnElevatedProgram'
+        'runtime/control TestHookOfAnElevatedProgram', 'runtime/winstart TestWindowsStart'
     user = 'sync TestWindowsTakesALinkOfAnotherDevice', 'sync TestWindowsGitChecksOutDuringScans'
 }
+# In both.
+$always = 'sync TestWindowsWatchHearsWhatARuleBringsBack', 'sync TestWindowsDiskSendsACleanRepository', 'runtime/cli TestTheDaemonOutlivesItsTerminal',
+    'runtime/daemon TestSupervisorThatWasEndedStartsAgain', 'runtime/wrapper TestWrapperInAConsole', 'runtime/wrapper TestPanicPutsTheConsoleBack',
+    'runtime/wrapper TestTerminateEndsAStubbornClaude', 'runtime/engine TestAWrapperWhosePidAnotherProgramGotIsGone'
 
 function Build {
     New-Item -ItemType Directory -Force "$work\bin", "$work\out" | Out-Null
@@ -60,7 +75,9 @@ function Round([string]$name) {
         $file = $_ -replace '/', '-'
         $exe = "$using:work\bin\$file.exe"
         Set-Location "$using:work\app\internal\$_"
-        cmd /c "$exe -test.v=test2json -test.timeout=$($using:testMinutes)m > $using:out\$file.txt 2>&1"
+        $run = ($using:only)[$_]
+        $which = if ($run) { "-test.run=$run" }
+        cmd /c "$exe -test.v=test2json $which -test.timeout=$($using:testMinutes)m > $using:out\$file.txt 2>&1"
         Set-Content "$using:out\$file.exit" $LASTEXITCODE
     }
     Set-Content "$out\done" done
@@ -105,7 +122,7 @@ function Report([string]$name) {
         # Its last line: a program can also end with 0 between two tests.
         if ($exit -eq '0' -and -not (Select-String "$out\$file.txt" -Pattern '^\x16?PASS\s*$' -Quiet)) { $bad += "$p ended before its last test" }
     }
-    $must[$name] | Where-Object { -not $good.Contains($_) } | ForEach-Object { $bad += "$_ has to pass here" }
+    $must[$name] + $always | Where-Object { $_.Split(' ')[0] -in $packages -and -not $good.Contains($_) } | ForEach-Object { $bad += "$_ has to pass here" }
     $text = @("$name`: $passed passed, $($bad.Count) failed, $($skipped.Count) skipped") + ($bad | ForEach-Object { "FAIL $_" }) +
         ($skipped | ForEach-Object { "SKIP $_" }) + ($measured | ForEach-Object { "MEASURED $_" }) +
         @(Get-WinEvent -ErrorAction SilentlyContinue -FilterHashtable @{
@@ -127,26 +144,72 @@ function NewUser([string]$user) {
     $password
 }
 
+# DayBuild puts the program under test, built as release.yml builds it, and the test's own ones into day\bin, and copies what
+# the day runs into day\src: the folder of the job is not open to every user.
+function DayBuild {
+    New-Item -ItemType Directory -Force "$work\day\bin", "$work\out" | Out-Null
+    Copy-Item $PSCommandPath "$work\tests.ps1"
+    $version = (Get-Content setup\package.json | ConvertFrom-Json).version
+    $ld = "-s -w -X main.version=$version"
+    $env:CGO_ENABLED = '0'
+    Push-Location app
+    foreach ($b in @('lunafold', $ld), @('lunafoldw', "$ld -H=windowsgui")) {
+        go build -trimpath -tags lunafold_tray -ldflags $b[1] -o "$work\day\bin\$($b[0]).exe" ./cmd/lunafold
+        if ($LASTEXITCODE) { throw "$($b[0]) does not build" }
+    }
+    foreach ($p in 'fake-acp-agent', 'lf-unix-proxy') {
+        go build -o "$work\day\bin\$p.exe" "./cmd/$p"
+        if ($LASTEXITCODE) { throw "$p does not build" }
+    }
+    Pop-Location
+    foreach ($d in 'contracts', 'e2e', 'machine', 'providers', 'router', 'setup') {
+        robocopy $d "$work\day\src\$d" /E /NFL /NDL /NJH /NJS | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "robocopy: $LASTEXITCODE" }
+    }
+}
+
+# DayRound is the day itself. Its last line in day.txt is the exit status of the tests.
+function DayRound([string]$name) {
+    $out = "$work\out\day-$name"
+    New-Item -ItemType Directory -Force $out | Out-Null
+    $env:LUNAFOLD_TEST_THROWAWAY = '1'
+    $env:LUNAFOLD_E2E_BIN_DIR = "$work\day\bin"
+    $env:LUNAFOLD_E2E_STATE_DIR = "$out\runs"
+    $env:LUNAFOLD_E2E_REQUIRE_SCENARIOS = '1'
+    $env:LUNAFOLD_PC_HUB_COPY = "$out\hub-copy.json"
+    $env:CI = 'true'
+    Set-Location "$work\day\src\e2e"
+    cmd /c "node node_modules\vitest\vitest.mjs run --config windows\vitest.config.ts > $out\day.txt 2>&1"
+    Set-Content "$out\exit" $LASTEXITCODE
+}
+
+function DayReport([string]$name) {
+    $out = "$work\out\day-$name"
+    if (Test-Path "$out\day.txt") { Get-Content "$out\day.txt" -Tail 200 }
+    $exit = if (Test-Path "$out\exit") { (Get-Content "$out\exit").Trim() } else { 'none' }
+    if ($exit -ne '0') { Write-Output "::error::the day of a PC ($name) ended with $exit"; exit 1 }
+}
+
 # AsUser starts the round as a new user of the group Users, on a PC where such a user may make no links: Developer Mode, which
 # these machines have, is off. A scheduled task would need the right to sign in as a batch job, which that group does not have.
-function AsUser {
+# Its name, and with it its home folder, has a space, as many real ones have.
+function AsUser([string]$round = 'round', [string]$name = 'user', [string]$user = 'Test Person') {
     reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock /v AllowDevelopmentWithoutDevLicense /t REG_DWORD /d 0 /f | Out-Null
     if ($LASTEXITCODE) { throw 'cannot switch Developer Mode off' }
-    $user = 'Test Person'  # a space, as in many real names
     $password = NewUser $user
-    New-Item -ItemType Directory -Force "$work\out\user" | Out-Null
-    icacls "$work\out\user" /grant "${user}:(OI)(CI)M" /Q | Out-Null
+    New-Item -ItemType Directory -Force "$work\out\$name" | Out-Null
+    icacls "$work\out\$name" /grant "${user}:(OI)(CI)M" /Q | Out-Null
     $who = [pscredential]::new("$env:COMPUTERNAME\$user", (ConvertTo-SecureString $password -AsPlainText -Force))
     try {
         $child = Start-Process (Get-Process -Id $PID).Path -Credential $who -LoadUserProfile -WorkingDirectory $work -PassThru `
-            -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File $work\tests.ps1 round user"
+            -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File $work\tests.ps1 $round user"
     } catch {
         Write-Output "::error::nothing ran as an ordinary user: $_"; exit 1
     }
     $end = (Get-Date).AddMinutes($roundMinutes)
     while (-not $child.HasExited -and (Get-Date) -lt $end) { Start-Sleep 2 }
     if (-not $child.HasExited) { taskkill /T /F /PID $child.Id | Out-Null; Write-Output '::error::the round of the ordinary user did not end' }
-    if (Test-Path "$work\out\user\error.txt") { Get-Content "$work\out\user\error.txt" }
+    if (Test-Path "$work\out\$name\error.txt") { Get-Content "$work\out\$name\error.txt" }
 }
 
 # OwnFolders gives this process the folders of the user it runs as: it was started with the variables of the administrator,
@@ -168,6 +231,10 @@ switch ($What) {
     'build' { Build }
     'admin' { 'Other Person', (NewUser 'Other Person') | Set-Content "$work\other.txt"; Round 'admin'; Report 'admin' }
     'user' { AsUser; Report 'user' }
+    'day-build' { DayBuild }
+    'day' { DayRound 'signed-in'; DayReport 'signed-in' }
+    'day-user' { AsUser 'day-round' 'day-user' "Zo$([char]0xEB) Person"; DayReport 'user' }  # and a letter outside ASCII
+    'day-round' { try { OwnFolders; DayRound $Arg } catch { "$_ $($_.ScriptStackTrace)" | Set-Content "$work\out\day-$Arg\error.txt"; exit 1 } }
     'round' { try { OwnFolders; Round $Arg } catch { "$_ $($_.ScriptStackTrace)" | Set-Content "$work\out\$Arg\error.txt"; exit 1 } }
 }
 exit 0  # not the exit code of the last program above

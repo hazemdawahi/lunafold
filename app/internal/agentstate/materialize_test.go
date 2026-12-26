@@ -38,7 +38,7 @@ func TestMaterializeReusesUnchangedChunks(t *testing.T) {
 		t.Fatalf("first materialization read %v", got)
 	}
 	onMac := func(lines ...string) string {
-		return strings.ReplaceAll(strings.Join(lines, ""), lap.space, mac.space)
+		return onDevice(strings.Join(lines, ""), lap, mac)
 	}
 
 	// an append: only the changed last chunk is read

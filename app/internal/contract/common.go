@@ -103,6 +103,14 @@ func HostOS() OS {
 	return OSLinux
 }
 
+// SetupCommand is what a person types on this computer for a command of the setup package, such as "init" (D-862).
+func SetupCommand(command string) string {
+	if HostOS() == OSWindows {
+		return "npx.cmd lunafold " + command
+	}
+	return "npx lunafold " + command
+}
+
 // Arch (common.json Arch).
 type Arch string
 

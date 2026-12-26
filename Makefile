@@ -62,7 +62,7 @@ NODE_PACKAGES := contracts/ts router router/web providers setup e2e tools/docs
 .PHONY: test contracts contracts-go contracts-ts app app-fmt app-vet app-vet-windows app-test app-build router web \
 	web-build demo demo-check providers machine machine-image-test machine-server-test deploy-test setup e2e chaos \
 	lane-clock lane-full lane-last-release lane-real \
-	binaries binaries-darwin binaries-linux fake-acp-agent image docs docs-check agents agents-check agents-test
+	binaries binaries-darwin binaries-linux binaries-windows fake-acp-agent image docs docs-check agents agents-check agents-test
 
 test: contracts app router web providers machine setup e2e
 
@@ -95,8 +95,7 @@ app-vet:
 	cd app && GOOS=darwin $(GO) vet ./... && GOOS=darwin $(GO) vet -tags '$(DARWIN_VET_TAGS)' ./...
 	cd app && GOOS=linux $(GO) vet ./... && GOOS=linux $(GO) vet -tags '$(TRAY_TAGS)' ./...
 
-# The code and the tests type-checked for a Windows PC (DECISIONS D-420). Nothing here runs on Windows, and the binary
-# is not built or released.
+# The code and the tests type-checked for a Windows PC (DECISIONS D-420). Nothing here runs on Windows.
 app-vet-windows:
 	cd app && for arch in amd64 arm64; do \
 		GOOS=windows GOARCH=$$arch $(GO) vet ./... && \
@@ -272,6 +271,16 @@ binaries-linux:
 	cd app && for arch in arm64 amd64; do \
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch $(GO) build -trimpath $(GO_TAGS) \
 			-ldflags '$(GO_LDFLAGS)' -o ../machine/dist/linux-$$arch/lunafold ./cmd/lunafold || exit 1; \
+	done
+
+# Both programs of a PC, as release.yml builds them, but not signed: to try on a PC of one's own.
+binaries-windows:
+	cd app && for arch in arm64 amd64; do \
+		for name in lunafold lunafoldw; do \
+			quiet=; if [ $$name = lunafoldw ]; then quiet=-H=windowsgui; fi; \
+			CGO_ENABLED=0 GOOS=windows GOARCH=$$arch $(GO) build -trimpath -tags '$(TRAY_TAGS)' \
+				-ldflags "$(GO_LDFLAGS) $$quiet" -o ../dist/windows-$$arch/$$name.exe ./cmd/lunafold || exit 1; \
+		done; \
 	done
 
 # A2's fake ACP agent for this host: LUNAFOLD_ACP_AGENT_COMMAND='["<repo>/bin/fake-acp-agent"]'.

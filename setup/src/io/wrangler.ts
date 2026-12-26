@@ -6,6 +6,7 @@ import { DEFAULTS } from "../contract.ts";
 import { SetupError } from "../errors.ts";
 import { INSTALL_MARKER, networkEnv } from "../lib/adapter.ts";
 import { TEMP_PREFIXES, withTempDir } from "../lib/temp.ts";
+import { onWindows, windowsEnv } from "../lib/windows.ts";
 import { cleaned, oneLine } from "../ui/look.ts";
 import { asObject, asString } from "./http.ts";
 import type { Exec, ExecOptions, ExecResult, Fs, SignInEnd, Wrangler, WranglerDeployArgs, WranglerWhoami } from "./types.ts";
@@ -51,6 +52,7 @@ export function wranglerEnv(cfg: Pick<WranglerRunnerConfig, "baseEnv" | "apiToke
   if (cfg.apiToken !== null) env.CLOUDFLARE_API_TOKEN = cfg.apiToken;
   else if (cfg.home === null) throw new Error("internal: wrangler has no sign-in");
   const home = cfg.home ?? dir;
+  if (onWindows()) Object.assign(env, windowsEnv(cfg.baseEnv, home));
   // wrangler 4.175.0 accepts only "true" and "false" for its keyring.
   Object.assign(env, { HOME: home, XDG_CONFIG_HOME: home, CLOUDFLARE_AUTH_USE_KEYRING: "false" });
   if (cfg.accountId !== null) env.CLOUDFLARE_ACCOUNT_ID = cfg.accountId;

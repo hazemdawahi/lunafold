@@ -114,6 +114,9 @@ func newKindsDevice(t *testing.T, store *fakes.Storage, id string, flavors []str
 	d.root = root
 	t.Cleanup(func() { // some of these programs outlive the test that starts them: they stay when their input closes
 		d.stop()
+		for _, ag := range d.e.Agents() { // a look for the sign-in goes on without the engine, and writes the agent's home
+			_, _ = ag.Adapter.AuthStatus(context.Background())
+		}
 		for _, ap := range d.running() {
 			ap.stopping.Store(true)
 			_ = ap.proc.Kill()
@@ -210,6 +213,9 @@ func (d *kindsDevice) trusted(kind string) *contract.TrustGrant {
 // begin sends a session.create of kind and returns its request.
 func (d *kindsDevice) begin(kind, prompt string, from *contract.HandoverFrom) string {
 	d.t.Helper()
+	if contract.HostOS() == contract.OSWindows && kind != claude.Kind {
+		d.t.Skip("no agent but Claude starts on a PC yet (D-434)")
+	}
 	req := d.next("req_")
 	m := d.createMsg(req, "", prompt)
 	m.Agent, m.Cwd, m.HandoverFrom, m.Trust = kind, "proj", from, d.trusted(kind)

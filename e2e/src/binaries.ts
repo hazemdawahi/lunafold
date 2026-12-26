@@ -6,13 +6,15 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { REPO_ROOT, type HarnessEnv } from "./paths.ts";
+import { homeEnv, program, REPO_ROOT, WINDOWS, type HarnessEnv } from "./paths.ts";
 
 const run = promisify(execFile);
 
 export interface Binaries {
   lunafold: string;
   fakeAgent: string;
+  /** Carries the control socket to a port on Windows, where Node.js opens no Unix socket (app/cmd/lf-unix-proxy); null elsewhere. */
+  unixProxy: string | null;
   version: string;
   /** Whether `lunafold version --json` answered JSON (need N5). */
   versionJson: boolean;
@@ -78,17 +80,26 @@ export async function releaseSource(env: HarnessEnv, tag: string): Promise<strin
 async function build(env: HarnessEnv, app: string, dir: string): Promise<Binaries> {
   mkdirSync(dir, { recursive: true });
   const tags = env.goTags.trim() === "" ? [] : ["-tags", env.goTags];
-  await run("go", ["build", ...tags, "-o", join(dir, "lunafold"), "./cmd/lunafold"], { cwd: app, timeout: 600_000 });
-  await run("go", ["build", "-o", join(dir, "fake-acp-agent"), "./cmd/fake-acp-agent"], { cwd: app, timeout: 600_000 });
+  await run("go", ["build", ...tags, "-o", join(dir, program("lunafold")), "./cmd/lunafold"], { cwd: app, timeout: 600_000 });
+  await run("go", ["build", "-o", join(dir, program("fake-acp-agent")), "./cmd/fake-acp-agent"], { cwd: app, timeout: 600_000 });
+  if (WINDOWS) await buildUnixProxy(dir);
   return binariesIn(dir);
 }
 
+/** `lf-unix-proxy` in `dir`; it also gives a program a terminal, on every system. */
+export async function buildUnixProxy(dir: string): Promise<string> {
+  const path = join(dir, program("lf-unix-proxy"));
+  await run("go", ["build", "-o", path, "./cmd/lf-unix-proxy"], { cwd: join(REPO_ROOT, "app"), timeout: 600_000 });
+  return path;
+}
+
 async function binariesIn(dir: string): Promise<Binaries> {
-  const lunafold = join(dir, "lunafold");
-  const fakeAgent = join(dir, "fake-acp-agent");
-  for (const p of [lunafold, fakeAgent]) if (!existsSync(p)) throw new Error(`missing binary ${p}`);
+  const lunafold = join(dir, program("lunafold"));
+  const fakeAgent = join(dir, program("fake-acp-agent"));
+  const unixProxy = WINDOWS ? join(dir, program("lf-unix-proxy")) : null;
+  for (const p of [lunafold, fakeAgent, ...(unixProxy === null ? [] : [unixProxy])]) if (!existsSync(p)) throw new Error(`missing binary ${p}`);
   const probe = await probeTestHooks(lunafold);
-  return { lunafold, fakeAgent, ...probe };
+  return { lunafold, fakeAgent, unixProxy, ...probe };
 }
 
 /**
@@ -99,7 +110,7 @@ export async function probeTestHooks(lunafold: string): Promise<{ version: strin
   const home = mkdtempSync(join(tmpdir(), "lunafold-e2e-probe-"));
   try {
     const { stdout } = await run(lunafold, ["version", "--json"], {
-      env: { PATH: "/usr/bin:/bin", HOME: home, LUNAFOLD_TEST_HOOKS: "1" },
+      env: { PATH: "/usr/bin:/bin", ...homeEnv(home, home), LUNAFOLD_TEST_HOOKS: "1" },
       timeout: 15_000,
     });
     try {

@@ -417,6 +417,9 @@ func (s *Sync) planReceive(all bool) (items []*cfgItem) {
 		it := &cfgItem{e: e, dp: dp}
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
+		case unsafePath(err): // such as a name that Windows cannot hold: it stays on the others, and nothing waits for it
+			note(&t.left, lp, "")
+			continue
 		case err != nil || info.IsDir():
 			continue // it cannot be looked at, or a folder is in its place
 		case here && list && sameStat(info, rec, dp):
@@ -525,6 +528,9 @@ func (s *Sync) receiveGroup(ctx context.Context, group []*cfgItem) (errs []error
 			if it.err == nil && it.wrote {
 				s.recordReceived(it)
 			}
+			if it.noLink {
+				note(&s.merge.left, it.e.Path, it.e.ContentID) // the others keep it, and nothing here waits for it
+			}
 			if s.noteFailed(ctx, it.e.Path, it.err); it.err != nil && !unsafePath(it.err) {
 				errs = append(errs, it.err)
 			}
@@ -562,7 +568,10 @@ func (s *Sync) writeItem(roots []string, it *cfgItem) error {
 		}
 		ok := true
 		if it.e.Kind == contract.EntrySymlink {
-			err = d.WriteSymlink(rel, s.tok.DetokenizeString(it.e.Target))
+			if err = d.WriteSymlink(rel, s.tok.DetokenizeString(it.e.Target)); lfsync.NoLink(err) {
+				it.noLink = true
+				return nil
+			}
 		} else {
 			var data []byte
 			for _, c := range it.e.Chunks {

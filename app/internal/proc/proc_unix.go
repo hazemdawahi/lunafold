@@ -27,6 +27,9 @@ func Command(ctx context.Context, name string, args ...string) *exec.Cmd {
 	return exec.CommandContext(ctx, name, args...)
 }
 
+// EndWithThis does nothing here: only a PC has the supervisor that asks for it (D-869).
+func EndWithThis(int) (done func(), err error) { return func() {}, nil }
+
 // Output runs a program without input and returns what it wrote to its standard output. The end of ctx ends it with all
 // that it started; one of those that left its process group and keeps the output open is waited for grace at most.
 func Output(ctx context.Context, grace time.Duration, env []string, name string, args ...string) ([]byte, error) {

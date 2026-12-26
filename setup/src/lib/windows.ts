@@ -1,21 +1,18 @@
 // What setup knows about a Windows PC without asking it: every fact is an argument, and paths are Windows' own on every
-// system, so all of it runs in a test on a Mac. io/windows.ts asks the PC. No step uses either file yet (D-862).
+// system, so all of it runs in a test on a Mac. io/windows.ts asks the PC.
 import { win32 } from "node:path";
 import { SetupError } from "../errors.ts";
 import type { Problem } from "../io/types.ts";
-import { realPath } from "./clean-path.ts";
 
-const { dirname, isAbsolute, join, resolve } = win32;
+const { dirname, isAbsolute, join } = win32;
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
 /** The two files of a release's archive: the same program with a console, and without one for the start at sign-in. */
 export const WINDOWS_PROGRAMS = ["lunafold.exe", "lunafoldw.exe"] as const;
-/** `background`: what the start at sign-in runs, without a window (D-427). */
-export const windowsPrograms = (binDir: string): { bin: string; background: string } => ({
-  bin: join(binDir, WINDOWS_PROGRAMS[0]),
-  background: join(binDir, WINDOWS_PROGRAMS[1]),
-});
+
+/** What a program has to ask as it runs: a signal, a console, a file that is held. */
+export const onWindows = (): boolean => process.platform === "win32";
 
 /** A variable by its name in any case: Windows tells `Path` and `PATH` not apart, but a copy of `process.env` does. */
 export function windowsVar(env: Env, name: string): string | undefined {
@@ -23,7 +20,7 @@ export function windowsVar(env: Env, name: string): string | undefined {
   return same === undefined ? undefined : env[same];
 }
 
-const windir = (env: Env): string => windowsVar(env, "SystemRoot") ?? "C:\\Windows";
+export const windir = (env: Env): string => windowsVar(env, "SystemRoot") ?? "C:\\Windows";
 /** A program of Windows itself by its full path: one of the same name on `Path` is not asked. */
 export const systemProgram = (env: Env, name: string): string => join(windir(env), "System32", name);
 
@@ -104,28 +101,6 @@ export function npmByNode(node: string, exists: (p: string) => boolean): string 
 /** A program for Windows starts with these two letters; npm 12 can leave a text in the place of one. */
 export const isWindowsProgram = (head: Uint8Array): boolean => head[0] === 0x4d && head[1] === 0x5a;
 
-// ---- the Path that stays --------------------------------------------------------------------------------------------
-
-/** As in lib/clean-path.ts: a project's or a package's own programs, npx's cache, and the helper folder that npm adds. */
-const NPMS = /\\(?:node_modules\\\.bin|_npx|node-gyp-bin)(?:\\|$)/i;
-
-const inside = (folder: string, path: string): boolean => {
-  const [outer, inner] = [folder, path].map((p) => p.toLowerCase().replace(/\\+$/, "")) as [string, string];
-  return inner === outer || inner.startsWith(`${outer}\\`);
-};
-
-/** `cleanPath` (lib/clean-path.ts) for Windows: `;` between the entries, and no letter's case tells two folders apart. */
-export function cleanWindowsPath(path: string | undefined, windowsDir: string, linked?: string, real: (p: string) => string = realPath): string {
-  const roots = linked === undefined ? [] : [resolve(linked), real(linked)];
-  const kept = pathEntries(path).filter((entry) => {
-    // `\tools` and `C:tools` depend on where a program stands.
-    if (!/^(?:[a-z]:[\\/]|[\\/]{2})/i.test(entry)) return false;
-    const dir = resolve(entry);
-    return !NPMS.test(dir) && !roots.some((root) => inside(root, dir) || inside(root, real(dir)));
-  });
-  return (kept.length > 0 ? kept : [join(windowsDir, "System32"), windowsDir]).join(";");
-}
-
 // ---- the PC ----------------------------------------------------------------------------------------------------------
 
 /** Windows 10 version 1809: the first with a pseudoconsole (D-428). */
@@ -167,7 +142,7 @@ export const ROAMING: Problem = {
 /** Only when it is on and the program carries no signature. */
 export const APP_CONTROL: Problem = {
   what: "Smart App Control is on and can block this Lunafold, since it is not signed.",
-  fix: "install the newest release: `npx.cmd lunafold@latest`",
+  fix: "install the newest release: `npx lunafold@latest`",
 };
 
 export const NOT_64_BIT: Problem = {
@@ -175,9 +150,26 @@ export const NOT_64_BIT: Problem = {
   fix: "set it up on another computer.",
 };
 
+/** This version was released without its signed programs for Windows (D-864). `here`: Lunafold is on this PC already. */
+export const noRelease = (here: boolean): Problem => ({
+  what: `This version of Lunafold is not there for Windows yet.${here ? " The one that you have goes on working." : ""}`,
+  fix: "wait for the next release, then run `npx lunafold@latest`",
+});
+
+/** `r` as it is. Status 127 says that Lunafold's program is there no more, or that Windows did not let it start (D-869). */
+export function started<R extends { code: number }>(r: R): R {
+  if (r.code !== 127) return r;
+  throw new SetupError(
+    "program_blocked",
+    "Windows did not let Lunafold's program start.",
+    "in Windows Security, open Protection history and allow Lunafold there. Then run the same command again.",
+    { why: "a virus scanner or a rule of your company can block a new program." },
+  );
+}
+
 /** `folder` as the person knows it. */
 export const wrongDisk = (folder: string): Problem => ({
   what: `${folder} is not in an ordinary folder on a disk of this PC.`,
   why: "a workspace cannot be in OneDrive or another cloud folder, on a network drive, in WSL, on a FAT disk or a whole drive.",
-  fix: "name a folder such as C:\\Users\\you\\dev: `npx.cmd lunafold init --folder <path>`",
+  fix: "name a folder such as C:\\Users\\you\\dev: `npx lunafold init --folder <path>`",
 });

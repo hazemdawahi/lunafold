@@ -26,6 +26,7 @@ export const darwin: Platform = {
   },
 
   archive: (version, arch) => archiveName(version, "darwin", arch),
+  programs: ["lunafold"],
 
   display: () => true,
   open: async (exec, link) => (await exec.run("/usr/bin/open", [link])).code === 0,

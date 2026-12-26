@@ -24,6 +24,33 @@ func TestCutTextKeepsTheEnd(t *testing.T) {
 	}
 }
 
+// Only a change between Windows and another system is worth a word, and an unknown system never is (handoff.md §11 rule 13).
+func TestOtherSystemText(t *testing.T) {
+	const want = " This session now runs on Linux. Before, it ran on Windows: its commands, paths and programs may not work here."
+	if got := OtherSystemText(OSWindows, OSLinux); got != want {
+		t.Fatalf("got %q", got)
+	}
+	doc, err := os.ReadFile(filepath.Join(contractsDir, "handoff.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rule := strings.NewReplacer("on Linux", "on <now>", "on Windows", "on <before>").Replace(want[1:]); !strings.Contains(string(doc), "`"+rule+"`") {
+		t.Fatalf("handoff.md does not hold %q", rule)
+	}
+	for _, c := range []struct {
+		from, here OS
+		says       bool
+	}{
+		{OSDarwin, OSWindows, true}, {OSLinux, OSWindows, true}, {OSWindows, OSDarwin, true},
+		{OSWindows, OSWindows, false}, {OSDarwin, OSLinux, false}, {OSLinux, OSDarwin, false},
+		{"", OSWindows, false}, {"", OSLinux, false}, {"plan9", OSWindows, false},
+	} {
+		if got := OtherSystemText(c.from, c.here); (got != "") != c.says {
+			t.Errorf("from %q to %q: %q", c.from, c.here, got)
+		}
+	}
+}
+
 // The words are those the prompt was tried with (handoff.md §11 rule 12).
 func TestCutReplyNote(t *testing.T) {
 	const want = "The reply you were writing is not in your history. You had written this much of it, and the user has seen it:\n" +

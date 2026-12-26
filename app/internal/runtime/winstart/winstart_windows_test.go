@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -131,9 +132,9 @@ func testPlaces(t *testing.T) places {
 		t.Fatal(err)
 	}
 	base := fmt.Sprintf(`Software\LunafoldTest-%d-%d`, os.Getpid(), time.Now().UnixNano())
-	p.run, p.env, p.task = base+`\Run`, base+`\Environment`, "LunafoldTest-"+filepath.Base(base)
+	p.run, p.chosen, p.env, p.task = base+`\Run`, base+`\Chosen`, base+`\Environment`, "LunafoldTest-"+filepath.Base(base)
 	t.Cleanup(func() {
-		for _, k := range []string{p.run, p.env, base} {
+		for _, k := range []string{p.run, p.chosen, p.env, base} {
 			_ = registry.DeleteKey(registry.CURRENT_USER, k)
 		}
 		_ = schtasks(context.Background(), "/delete", "/tn", p.task, "/f")
@@ -233,6 +234,14 @@ func TestWindowsStart(t *testing.T) {
 	if task {
 		outlives(t, p, program)
 	}
+	chosen, _, err := registry.CreateKey(registry.CURRENT_USER, p.chosen, registry.SET_VALUE|registry.QUERY_VALUE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer chosen.Close()
+	if err := errors.Join(chosen.SetBinaryValue(runName, []byte{3, 0}), chosen.SetBinaryValue("OneDrive", []byte{3, 0})); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		if err := p.remove(ctx, program); err != nil {
 			t.Fatal(err)
@@ -242,6 +251,9 @@ func TestWindowsStart(t *testing.T) {
 		there, terr := p.hasTask(ctx)
 		if err := errors.Join(err, perr, terr); err != nil || run != "" || path != "" || there {
 			t.Fatalf("left the value %q, Path %q, the task: %t, %v", run, path, there, err)
+		}
+		if names, err := chosen.ReadValueNames(-1); err != nil || !slices.Equal(names, []string{"OneDrive"}) {
+			t.Fatalf("under Startup apps are now %q, %v", names, err)
 		}
 	}
 	if err := p.start(ctx); err == nil {

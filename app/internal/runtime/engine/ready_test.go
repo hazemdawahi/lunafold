@@ -857,8 +857,9 @@ func TestNoOrderLosesOrDoublesTheMessage(t *testing.T) {
 	failed := 0
 	for i := range 200 {
 		if !t.Run(strconv.Itoa(i), func(t *testing.T) { anyOrder(t, rand.New(rand.NewPCG(seed, uint64(i)))) }) {
+			t.Logf("the seed is %d", seed)
 			if failed++; failed == 3 { // each can wait for half a minute
-				t.Fatalf("the seed is %d", seed)
+				t.FailNow()
 			}
 		}
 	}
@@ -1012,6 +1013,17 @@ func anyOrder(t *testing.T, rnd *rand.Rand) {
 	}
 	// The owner stopped its reply before an agent had it.
 	never := func() bool { return gone || first() != "" && slices.Contains(ends(), contract.TurnEndCancelled) }
+	defer func() { // it was red once at GitHub (December 26, 2026: ready, crash, move, stop, runner) and in none of 6,400 tries here
+		if t.Failed() {
+			t.Logf("what the router's part of this test thinks: replies %q, ended %q, with the message %q, open %v, stopped %v, gone %v, ended here %d, waits %v from %d on, given %v, epoch %d, %d leases given on",
+				starts(), ends(), first(), open(), stopped, gone, cutHere, waits, begun, prompted, epoch, regranted)
+			for i, r := range runners {
+				for _, rel := range r.releases(sidA) {
+					t.Logf("runner %d gave the lease of epoch %d back: %+v", i, rel.Epoch, rel.Continuation)
+				}
+			}
+		}
+	}()
 	h.advanceUntil("the message, after "+strings.Join(log, ", "), 200*time.Millisecond, 2*soon, func() bool {
 		if rel := h.releases(sidA); len(rel) > regranted && h.e.session(sidA) == nil {
 			regranted = len(rel)

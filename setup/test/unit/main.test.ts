@@ -102,8 +102,8 @@ describe("main", () => {
   it("a failing step exits 1 with its message", async () => {
     const w = new World();
     const root = packageRoot(w, JSON.stringify(w.digests));
-    w.sys = { platform: "win32" };
-    expect(await run([], w, root)).toEqual({ code: 1, errors: "  × Lunafold does not set up Windows. Use a Mac or a Linux computer.\n" });
+    w.sys = { platform: "freebsd" };
+    expect(await run([], w, root)).toEqual({ code: 1, errors: "  × Lunafold does not set up this system. Use a Mac, a Linux computer or a Windows PC.\n" });
   });
 
   it("a stop on the way says what went wrong, then what is there", async () => {

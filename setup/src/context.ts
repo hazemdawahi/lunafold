@@ -154,7 +154,7 @@ export interface Ctx {
   made?: Set<Made>;
 }
 
-export function pathsFor(home: string): Paths {
+export function pathsFor(home: string, platform: string = process.platform): Paths {
   const dir = join(home, ".lunafold");
   return {
     dir,
@@ -162,7 +162,7 @@ export function pathsFor(home: string): Paths {
     state: join(dir, "setup-state.json"),
     lock: join(dir, "setup.lock"),
     binDir: join(dir, "bin"),
-    bin: join(dir, "bin", "lunafold"),
+    bin: join(dir, "bin", platform === "win32" ? "lunafold.exe" : "lunafold"),
     agentsDir: join(dir, "agents"),
     toolsDir: join(dir, "tools"),
     logsDir: join(dir, "logs"),

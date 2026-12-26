@@ -9,6 +9,7 @@ import type { Fs, Problem } from "../io/types.ts";
 import { deviceNameFromHostname, validateDeviceName, validateDisplayName } from "../lib/names.ts";
 import { withRetry } from "../lib/retry.ts";
 import { tilde, typed } from "../lib/shell-path.ts";
+import { onWindows, wrongDisk } from "../lib/windows.ts";
 import { platformOf } from "../platform/index.ts";
 import { routerFor } from "../steps/common.ts";
 import { oneLine } from "../ui/look.ts";
@@ -20,11 +21,13 @@ export interface Chosen {
   why: FolderWhy;
 }
 
+/** Windows tells no letter's case apart. */
+const folded = (path: string): string => (onWindows() ? path.toLowerCase() : path);
 /** `dir` itself or in it. */
-export const within = (dir: string, path: string): boolean => path === dir || path.startsWith(dir.endsWith(sep) ? dir : `${dir}${sep}`);
+export const within = (dir: string, path: string): boolean => folded(path) === folded(dir) || folded(path).startsWith(folded(dir.endsWith(sep) ? dir : `${dir}${sep}`));
 
 /** A path as a person writes it: `~` is home, and one that is not absolute starts where he is. */
-export const absolute = ({ io: { sys } }: Ctx, path: string): string => resolve(sys.cwd, /^~(?=\/|$)/.test(path) ? join(sys.home, path.slice(1)) : path);
+export const absolute = ({ io: { sys } }: Ctx, path: string): string => resolve(sys.cwd, (onWindows() ? /^~(?=[\\/]|$)/ : /^~(?=\/|$)/).test(path) ? join(sys.home, path.slice(1)) : path);
 
 const ask = (ctx: Ctx, folder?: string): Promise<FirstLook | null> =>
   ctx.io.look.first(ctx.paths.bin, { cwd: ctx.io.sys.cwd, ...(folder === undefined ? {} : { folder }) });
@@ -56,6 +59,7 @@ export function neverLinked({ io }: Ctx, path: string): FolderRefusal | null {
   const [first = "", ...rest] = relative(home, path).split(sep);
   if (first.startsWith(".")) return "hidden";
   if (first === "Library" && platform === "darwin") return "library";
+  if (first.toLowerCase() === "appdata" && platform === "win32") return "library";
   return rest.length === 0 && PERSONAL.test(first) ? "whole" : null;
 }
 
@@ -98,12 +102,13 @@ export function refusal({ io: { sys } }: Ctx, look: { refused?: FirstLook["refus
         why: "such folders hold keys and the settings of programs.",
       };
     case "library":
-      return { what: `${it} belongs to macOS and your apps, so it cannot be a workspace.` };
+      return { what: `${it} belongs to ${sys.platform === "win32" ? "Windows" : "macOS"} and your apps, so it cannot be a workspace.` };
     case "whole":
       return { what: `${it} as a whole cannot be a workspace. A folder in it can.` };
     case "temporary":
       return { what: `${it} is a temporary folder: this computer deletes it by itself.` };
     case "disk":
+      if (sys.platform === "win32") return wrongDisk(it);
       return {
         what: `${it} is on a disk that cannot hold a workspace.`,
         why: "it does not report changes, or does not keep permissions.",
@@ -239,7 +244,7 @@ export async function chooseFolder(ctx: Ctx, look: FirstLook | null, stays = was
  */
 export async function countFolders(ctx: Ctx, { path }: Chosen): Promise<number> {
   const { fs, look } = ctx.io;
-  if (platformOf(ctx.io).os === "darwin" || (await fs.stat(path)) === null) return 0;
+  if (platformOf(ctx.io).os !== "linux" || (await fs.stat(path)) === null) return 0;
   // A dry run has not installed what counts.
   if (ctx.dryRun && (await fs.stat(ctx.paths.bin)) === null) return 0;
   return (await look.size(ctx.paths.bin, path, Number.MAX_SAFE_INTEGER))?.folders ?? 0;
@@ -256,7 +261,8 @@ export async function otherFolder(ctx: Ctx, now: Chosen): Promise<Chosen> {
     const typed = (await io.prompt.text(`Folder (Enter keeps ${kept})`, { validate: () => null })).trim();
     if (typed === "") break;
     // A folder that is pulled into a terminal comes with quotes, or with a \ before each space.
-    const path = absolute(ctx, typed.replace(/^(['"])(.*)\1$/, "$2").replace(/\\(.)/g, "$1"));
+    const bare = typed.replace(/^(['"])(.*)\1$/, "$2");
+    const path = absolute(ctx, onWindows() ? bare : bare.replace(/\\(.)/g, "$1"));
     const look = (await ask(ctx, path)) ?? (await ownLook(ctx, path));
     const [folder] = look.folders;
     if (folder !== undefined) return linkNamed(ctx, look, folder);

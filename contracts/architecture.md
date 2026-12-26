@@ -283,10 +283,11 @@ step.
   and publishes npm when the repository variable `NPM_TRUSTED_PUBLISHING` is `true` (npm trusts the workflow only for
   a package that exists, so the first version is published by hand from the release's `lunafold-<version>.tgz`;
   docs/RELEASING.md). `release-digests.json`: `{"schemaVersion": 1, "version": "<version>", "repository":
-  "hazemdawahi/lunafold", "archives": {"lunafold-<version>-<os>-<arch>.tar.gz": "<sha256 hex>", …the four archives},
+  "hazemdawahi/lunafold", "archives": {"lunafold-<version>-<os>-<arch>.tar.gz": "<sha256 hex>", …the archives},
   "image": {"repository": "ghcr.io/hazemdawahi/lunafold-machine", "tag": "<version>", "digest": "sha256:<hex>",
   "reference": "ghcr.io/hazemdawahi/lunafold-machine:<version>@sha256:<hex>"}}`; setup refuses a file whose
-  `schemaVersion` or `version` differs from its own.
+  `schemaVersion` or `version` differs from its own. The archives for macOS and Linux are all in it; the two for Windows
+  only when they were signed (D-864).
 - npm package `lunafold@<version>`: `dist/cli.js` (what `npx` starts: it says when Node is too old, so it is ES2018 and
   imports nothing but `./main.js`), `dist/main.js` (setup, with `providers/` and `uqr` bundled; uqr's license is
   `assets/licenses/uqr.txt`), `assets/router/worker.js` and
@@ -304,9 +305,11 @@ step.
   `lunafold agent login claude --on <host> [--if-needed]` (on the owner's terminal; exit 0 when Claude can work
   on the server, machine.md §6), `lunafold doctor` (exit 1 when a check with severity error fails, 2 on usage errors) and
   the launchd agent's `lunafold daemon`; on Linux `lunafold daemon start` (exit 0 once it answers), `lunafold daemon stop`
-  (exit 0 also when none runs) and `lunafold status --json` (exit 0 when it runs). `lunafold setup [args]` runs
-  `npx --yes lunafold@<its own version> init [args]`, and `lunafold add <[user@]host> [options]` the same with `add` (a
-  dev build refuses both, exit 2).
+  (exit 0 also when none runs) and `lunafold status --json` (exit 0 when it runs); on Windows the same three, `lunafold
+  version` once for each new program (does Windows let it start? D-869), and `lunafold startup add [--no-modify-path]` and
+  `lunafold startup remove` (exit 0 when what they write is there, or gone; config.md §7, D-860, D-861), which the help
+  does not list. `lunafold setup [args]` runs `npx --yes lunafold@<its own version> init [args]`, and `lunafold add
+  <[user@]host> [options]` the same with `add` (a dev build refuses both, exit 2).
 - `lunafold first-look` (C2 ↔ A3, D-640) tells setup what this computer knows before there is a hub. It is internal, so
   the help does not list it. It prints one JSON document and exits 0; a wrong command line is exit 2, anything else
   exit 1 with nothing on stdout. It writes nothing and needs no config, no token and no hub, but for `--hub`:
@@ -334,13 +337,19 @@ step.
   device token from before: the hash alone, for `JoinDeviceRequest`.
 - GitHub Release `v<version>` on `github.com/hazemdawahi/lunafold`: `lunafold-<version>-darwin-arm64.tar.gz`,
   `lunafold-<version>-darwin-amd64.tar.gz`, `lunafold-<version>-linux-amd64.tar.gz`,
-  `lunafold-<version>-linux-arm64.tar.gz` (each holds one file, `lunafold`), `SHA256SUMS` (`sha256sum` format),
-  `release-digests.json` and `lunafold-<version>.tgz` (the npm package as the release job packed it).
-  Darwin builds use cgo (IOKit power events, tray) and are built on macOS runners.
-- Setup downloads the darwin archive for the Mac's architecture, checks its SHA-256 against `release-digests.json`
+  `lunafold-<version>-linux-arm64.tar.gz` (each holds one file, `lunafold`), signed `lunafold-<version>-windows-amd64.tar.gz`
+  and `lunafold-<version>-windows-arm64.tar.gz` (each holds `lunafold.exe` and `lunafoldw.exe`), `SHA256SUMS` (`sha256sum`
+  format), `release-digests.json` and `lunafold-<version>.tgz` (the npm package as the release job packed it).
+  Darwin builds use cgo (IOKit power events, tray) and are built on macOS runners. The Windows programs are built without
+  cgo in every release. A job of its own signs them and checks the signatures; without it, neither archive is published,
+  signed or not (D-864).
+- Setup downloads the archive for the computer's system and architecture (the PC's own, also when Node.js is a build for
+  another one), checks its SHA-256 against `release-digests.json`
   (written by the release job and shipped inside the npm package, so a replaced release asset cannot match; SEC-13),
   runs `gh attestation verify <archive> --repo hazemdawahi/lunafold` when `gh` is installed, and installs
-  `~/.lunafold/bin/lunafold` (0755). `SHA256SUMS` stays for manual checks. Dev mode builds from the repo.
+  `~/.lunafold/bin/lunafold` (0755), on Windows both programs. When the file names no archive for this PC, setup says that
+  this version is not there for Windows yet and changes nothing. `SHA256SUMS` stays for manual checks. Dev mode builds
+  from the repo.
 - Image `ghcr.io/hazemdawahi/lunafold-machine:<version>` (machine.md §1.1), always deployed as
   `:<version>@sha256:<digest>` from `release-digests.json`; setup records it in the Worker var `LUNAFOLD_MACHINE_IMAGE`
   (config.md §4) for the router's image check (machine.md §1.1). Docs pin the exact version (`npx lunafold@<version> init`).

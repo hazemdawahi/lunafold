@@ -4,10 +4,15 @@ package tray
 
 import (
 	"context"
+	"errors"
+	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"fyne.io/systray"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
 // Run shows the tray until Quit is clicked or ctx ends. systray needs the main thread on macOS,
@@ -15,13 +20,26 @@ import (
 func Run(ctx context.Context, d Daemon) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	systray.Run(func() { ready(ctx, cancel, d) }, func() {})
+	var shown, late atomic.Bool
+	if runtime.GOOS == "windows" { // at sign-in the taskbar can be missing for a moment, and systray does not try again
+		defer time.AfterFunc(contract.WindowsTaskbarWaitMs*time.Millisecond, func() {
+			if !shown.Load() {
+				late.Store(true)
+				systray.Quit()
+			}
+		}).Stop()
+	}
+	systray.Run(func() { shown.Store(true); ready(ctx, cancel, d) }, func() {})
+	if late.Load() {
+		return errors.New("Windows has no taskbar yet") // the supervisor starts the tray again
+	}
 	return nil
 }
 
 func ready(ctx context.Context, cancel context.CancelFunc, d Daemon) {
 	systray.SetTitle("Lunafold")
 	systray.SetTooltip("Lunafold")
+	look(Menu{Status: "Starting..."})
 	status := systray.AddMenuItem("Starting...", "")
 	status.Disable()
 	notes := make([]*systray.MenuItem, MaxNotes)
@@ -36,11 +54,16 @@ func ready(ctx context.Context, cancel context.CancelFunc, d Daemon) {
 
 	var mu sync.Mutex
 	var cur Menu
+	begun, answered := time.Now(), false
 	show := func(m Menu) {
+		if answered = answered || m.CanAct; !answered && time.Since(begun) < contract.DaemonStartingMs*time.Millisecond {
+			return // at sign-in the daemon starts with the tray
+		}
 		mu.Lock()
 		cur = m
 		mu.Unlock()
 		systray.SetTitle(m.Title)
+		look(m)
 		status.SetTitle(m.Status)
 		for i, it := range notes {
 			if i < len(m.Notes) {

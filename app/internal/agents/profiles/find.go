@@ -138,9 +138,33 @@ func (s *Scanner) env() []string {
 	return out
 }
 
+// Program is the file to start for the agent kind on a PC: what a Scanner finds on path, the owner's PATH, but never a .cmd,
+// since cmd.exe would read the arguments again (D-866). spaces are the folders that Lunafold syncs.
+func Program(kind, path string, spaces []string) (string, error) {
+	return NewScanner(path, func() []string { return spaces }, contract.SystemClock).program(kind)
+}
+
+func (s *Scanner) program(kind string) (string, error) {
+	p, ok := contract.AgentProfileOf(kind)
+	if !ok {
+		return "", contract.Errorf(contract.CodeAgentStartFailed, "no agent has the name %q", kind)
+	}
+	started := func(file string) bool { return !strings.EqualFold(filepath.Ext(file), ".cmd") && s.runs(file) }
+	if file := s.first(p, started); file != "" {
+		return file, nil
+	}
+	if file := s.where(p); file != "" {
+		return "", contract.Errorf(contract.CodeAgentStartFailed, "%s is not whole: there is only %s. Install it again", p.Name, file)
+	}
+	return "", contract.Errorf(contract.CodeAgentStartFailed, "%s.exe not found on PATH", p.Find.Commands[0])
+}
+
 // where returns the first program with one of the profile's names, on the PATH and then where the maker's installer puts it,
 // "" for none.
-func (s *Scanner) where(p contract.AgentProfile) string {
+func (s *Scanner) where(p contract.AgentProfile) string { return s.first(p, s.runs) }
+
+// first is where for the programs that good takes.
+func (s *Scanner) first(p contract.AgentProfile, good func(file string) bool) string {
 	dirs := s.folders()
 	for _, dir := range p.Find.Folders {
 		if dir = filepath.Join(s.home, strings.TrimPrefix(dir, "~")); s.safe(dir) {
@@ -149,14 +173,14 @@ func (s *Scanner) where(p contract.AgentProfile) string {
 	}
 	for _, name := range p.Find.Commands {
 		if filepath.IsAbs(name) { // only an agent of the person's names the file itself
-			if s.runs(name) {
+			if good(name) {
 				return name
 			}
 			continue
 		}
 		for _, dir := range dirs {
 			for _, file := range s.names(p, name) {
-				if file = filepath.Join(dir, file); s.runs(file) {
+				if file = filepath.Join(dir, file); good(file) {
 					return file
 				}
 			}

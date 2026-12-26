@@ -104,6 +104,8 @@ func TestSameProcess(t *testing.T) {
 	}{
 		{"it started, then its pid was written down", at(9, 0), at(9, 1), at(12, 0), true},
 		{"written down in the moment it started", at(9, 0), at(9, 0), at(12, 0), true},
+		{"written down right after it started, by a clock that moves in steps", at(9, 0).Add(15 * time.Millisecond), at(9, 0), at(12, 0), true},
+		{"another process has the pid a moment later", at(9, 0).Add(50 * time.Millisecond), at(9, 0), at(12, 0), false},
 		{"another process has the pid now", at(11, 0), at(9, 1), at(12, 0), false},
 		{"the clock was two hours fast at the start and was set right since", at(14, 0), at(12, 5), at(12, 10), true},
 	} {

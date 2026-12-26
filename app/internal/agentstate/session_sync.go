@@ -109,6 +109,9 @@ func (s *Sync) goesOn(sid string, epoch int64) bool {
 func (s *Sync) uploadSession(ctx context.Context, sid string, epoch int64, scope string, lazyBudget int64,
 	flush bool) (aside bool, err error) {
 	defer func() {
+		if !isOlder(ctx) && (scope != "" || aside) {
+			s.setUnsent(sid, false) // Behind says it now
+		}
 		switch r := s.session(sid); {
 		case isOlder(ctx): // nobody waits for it
 		case aside: // the session is what is stored, and this copy is none of it

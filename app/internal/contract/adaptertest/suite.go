@@ -589,7 +589,7 @@ func stateFiles(t *testing.T, open Open) {
 		}
 	}
 	raw := d.Logical(sid)
-	device, _ := d.Tokens.DetokenizeFile("x.jsonl", raw)
+	device, _ := d.Tokens.DetokenizeFile(files[i].LogicalPath, raw)
 	if cwd := placer.TranscriptCwd(device); cwd != d.Cwd {
 		t.Errorf("the transcript's folder %q", cwd)
 	}

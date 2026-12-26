@@ -821,6 +821,22 @@ func TestIDs(t *testing.T) {
 	}
 }
 
+// handoff.md §11 rule 13: exactly when one of the two systems is Windows, the prompt names the new one, before the files.
+func TestThePromptNamesTheNewSystem(t *testing.T) {
+	a := device(t, "opencode").Adapter
+	other := contract.OSWindows
+	if contract.HostOS() == contract.OSWindows {
+		other = contract.OSLinux
+	}
+	got := a.ContinuationPrompt(t.Context(), "", contract.Continuation{FromOS: other, PendingPaths: []string{"a.go"}})
+	if !strings.Contains(got, "on your laptop."+contract.OtherSystemText(other, contract.HostOS())+" These files may not") || strings.Count(got, "This session now runs on") != 1 {
+		t.Errorf("from another system: %q", got)
+	}
+	if got := a.ContinuationPrompt(t.Context(), "", contract.Continuation{FromOS: contract.HostOS()}); strings.Contains(got, "This session now runs on") {
+		t.Errorf("from the same system: %q", got)
+	}
+}
+
 // §6.2, §6.4: whose words a prompt has, a title that an agent makes of a handover, and what comes after the reply.
 func TestRecordOfOddMoments(t *testing.T) {
 	a, b := device(t, "opencode"), device(t, "opencode")

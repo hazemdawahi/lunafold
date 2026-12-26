@@ -1,5 +1,5 @@
 // In-memory file system: setup never touches real paths in the end-to-end tests.
-import { dirname, join } from "node:path";
+import { dirname, join } from "node:path/posix";
 import type { FileStat, Fs, LinkStat } from "../../src/io/types.ts";
 
 export interface FakeFile {

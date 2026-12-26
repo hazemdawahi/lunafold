@@ -97,7 +97,8 @@ func (l layout) equal(o layout) bool {
 
 // computeLayout maps the laptop's profile and the deployment's spaces to this machine
 // (machine.md §1.3). Mirror recreates only paths under /Users/; any other path gets its rewrite
-// location and warning mirror_unavailable. A space with no safe location is left out.
+// location, and warning mirror_unavailable unless it is a PC's, which no server can have. A space with no safe location is
+// left out.
 func computeLayout(mode contract.PathMode, laptop *contract.PathProfile, spaces []contract.Space, b base) layout {
 	uid := strconv.FormatInt(b.UID, 10)
 	tmp := b.Tmp
@@ -107,12 +108,17 @@ func computeLayout(mode contract.PathMode, laptop *contract.PathProfile, spaces 
 	l := layout{Profile: contract.PathProfile{Home: b.Home, Spaces: map[string]string{}, TmpRoot: tmp + "/claude-" + uid,
 		ClaudeConfigDir: filepath.Join(b.Home, ".claude"), UID: b.UID}, Spaces: []contract.LocalSpace{}, Warnings: []contract.Warning{}}
 	mirror := mode == contract.PathModeMirror && laptop != nil
+	elsewhere := func(p string) {
+		if !onDrive(p) {
+			l.Warnings = append(l.Warnings, mirrorUnavailable(p))
+		}
+	}
 	if mirror {
 		l.Profile.TmpRoot = mirrorTmpDir + "/claude-" + uid
 		if underUsers(laptop.Home) {
 			l.Profile.Home = filepath.Clean(laptop.Home)
 		} else {
-			l.Warnings = append(l.Warnings, mirrorUnavailable(laptop.Home))
+			elsewhere(laptop.Home)
 		}
 		l.Profile.ClaudeConfigDir = l.Profile.Home + "/.claude"
 	}
@@ -125,7 +131,7 @@ func computeLayout(mode contract.PathMode, laptop *contract.PathProfile, spaces 
 			if p, ok := laptop.Spaces[s.SpaceID]; ok && underUsers(p) {
 				root = filepath.Clean(p)
 			} else if ok {
-				l.Warnings = append(l.Warnings, mirrorUnavailable(p))
+				elsewhere(p)
 			}
 		}
 		if root == "" {
@@ -165,6 +171,11 @@ func underUsers(p string) bool {
 	}
 	c := filepath.Clean(p)
 	return strings.HasPrefix(c, "/Users/") && !strings.Contains(c, "/../")
+}
+
+// onDrive reports whether p is a path of a Windows PC, C:\Users\alice.
+func onDrive(p string) bool {
+	return len(p) > 2 && p[1] == ':' && (p[2] == '\\' || p[2] == '/')
 }
 
 // workDir is the space's directory under /work: its davName, else its id, whichever is one safe path element, and ""

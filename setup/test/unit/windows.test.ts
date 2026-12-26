@@ -2,27 +2,29 @@ import { describe, expect, it } from "vitest";
 import type { Ctx } from "../../src/context.ts";
 import { DEFAULTS } from "../../src/contract.ts";
 import { SetupError } from "../../src/errors.ts";
-import type { Io, Look } from "../../src/io/types.ts";
+import type { Io } from "../../src/io/types.ts";
 import {
   appControlOn,
   endTree,
-  folderRefused,
+  hasWsl,
   nativeArch,
   openLink,
   placeProgram,
   profileRoams,
   regValue,
   replaceHeld,
+  takeKeys,
   takeOldPrograms,
+  takePrograms,
   win32,
 } from "../../src/io/windows.ts";
-import { CLAUDE_MISSING, claudeOnWindows } from "../../src/lib/claude-windows.ts";
+import { cleanWindowsPath } from "../../src/lib/clean-path.ts";
 import * as windows from "../../src/lib/windows.ts";
+import { platformOf } from "../../src/platform/index.ts";
 import { argvOf, fakeClock, fakeDisk, fakePc, fakeProgram, PC_ENV } from "../helpers/fake-windows.ts";
 
 const {
   carriesSignature,
-  cleanWindowsPath,
   isWindowsProgram,
   npmByNode,
   startOf,
@@ -30,7 +32,6 @@ const {
   whichOnWindows,
   windowsEnv,
   windowsName,
-  windowsPrograms,
   windowsVar,
 } = windows;
 
@@ -118,24 +119,7 @@ describe("starting a program", () => {
   });
 });
 
-describe("Claude's program", () => {
-  const local = `${HOME}\\.local\\bin`;
-  const [own, behind] = [`${local}\\claude.exe`, `${NPM}\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe`];
-
-  it.each([
-    ["claude.exe in the first folder", `${local};${NPM}`, [behind, own], own],
-    ["the one behind npm's claude.cmd in the first folder", `${NPM};${local}`, [own, behind], behind],
-    ["behind a name that nothing can open", `${HOME}\\AppData\\Local\\Microsoft\\WindowsApps;"${local}"`, [own], own],
-    ["its installer's, with that folder not on Path", `C:\\Windows\\System32;${NPM}`, [own], own],
-    ["none", `${NPM};${local}`, [], null],
-  ])("is %s", (_name, path, programs, found) => {
-    expect(claudeOnWindows({ Path: path, UserProfile: HOME }, files(...programs))).toBe(found);
-  });
-
-  it("is none without a variable to look in", () => {
-    expect(claudeOnWindows({}, () => true)).toBeNull();
-  });
-
+describe("a program's file", () => {
   it("is a program, not the text that npm can leave in its place", () => {
     expect(isWindowsProgram(fakeProgram())).toBe(true);
     expect(isWindowsProgram(new TextEncoder().encode("echo Error: claude native binary not installed."))).toBe(false);
@@ -246,6 +230,15 @@ describe("the PC", () => {
   });
 });
 
+describe("WSL", () => {
+  it.each([
+    [{}, false],
+    [{ "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss": { DefaultDistribution: "{0c1d}" } }, true],
+  ])("%j", async (registry, there) => {
+    expect(await hasWsl(fakePc({ registry }))).toBe(there);
+  });
+});
+
 describe("opening a link", () => {
   it("gives it to Windows without a shell, `&` and all", async () => {
     const pc = fakePc();
@@ -287,12 +280,8 @@ describe("files that another program holds", () => {
 });
 
 describe("putting the program in its place", () => {
-  const { bin, background } = windowsPrograms(BIN);
+  const [bin, background] = [`${BIN}\\lunafold.exe`, `${BIN}\\lunafoldw.exe`];
   const bytes = (text: string) => new TextEncoder().encode(text);
-
-  it("names both files of the archive", () => {
-    expect([bin, background]).toEqual([`${BIN}\\lunafold.exe`, `${BIN}\\lunafoldw.exe`]);
-  });
 
   it("puts a first one there", async () => {
     const disk = fakeDisk({});
@@ -333,25 +322,68 @@ describe("putting the program in its place", () => {
   });
 });
 
-describe("the folder", () => {
-  const answers = (answer: Awaited<ReturnType<Look["first"]>>): Pick<Look, "first"> => ({ first: async () => answer });
-  const path = `${HOME}\\OneDrive\\dev`;
+describe("taking the programs away", () => {
+  const [bin, background] = [`${BIN}\\lunafold.exe`, `${BIN}\\lunafoldw.exe`];
 
-  it("is judged by the installed program", async () => {
-    const seen = { complete: true, agents: [], folders: [] };
-    const found = { path, why: "named" as const, projects: 1, lastProject: null };
-    expect(await folderRefused(answers({ ...seen, refused: { path, why: "disk" } }), BIN, path)).toBe("disk");
-    expect(await folderRefused(answers({ ...seen, folders: [found] }), BIN, path)).toBeNull();
+  it("waits for one that is ending", async () => {
+    const disk = fakeDisk({ [bin]: "a", [background]: "w", [`${bin}.old-7`]: "b" });
+    disk.held.set(bin, { code: "EPERM", times: 0 });
+    const clock = fakeClock();
+    const { sleep } = clock;
+    clock.sleep = async (ms) => {
+      await sleep(ms);
+      if (clock.slept.length === 3) disk.held.clear();
+    };
+    expect(await takePrograms(disk, clock, BIN)).toBeNull();
+    expect([...disk.files.keys()]).toEqual([]);
+    expect(clock.slept).toHaveLength(3);
   });
 
-  it("is not taken for good without an answer", async () => {
-    expect(await folderRefused(answers(null), BIN, path)).toBe("no_answer");
-    expect(await folderRefused(answers({ complete: false, agents: [], folders: [] }), BIN, path)).toBe("no_answer");
+  it("names the one that still runs when its time is over, and only that one is left", async () => {
+    const disk = fakeDisk({ [bin]: "a", [background]: "w" });
+    disk.held.set(bin, { code: "EPERM", times: 0 });
+    const clock = fakeClock();
+    expect(await takePrograms(disk, clock, BIN)).toBe("lunafold.exe");
+    expect([...disk.files.keys()]).toEqual([bin]);
+    const waited = clock.slept.reduce((sum, ms) => sum + ms, 0);
+    expect(waited).toBeLessThanOrEqual(DEFAULTS.setupProgramsEndMs);
+    expect(waited).toBeGreaterThan(DEFAULTS.setupProgramsEndMs - 2 * DEFAULTS.cliPollIntervalMs);
+  });
+
+  it("does not call another error a program that runs", async () => {
+    const disk = fakeDisk({ [bin]: "a" });
+    disk.remove = async () => {
+      throw Object.assign(new Error("EIO"), { code: "EIO" });
+    };
+    await expect(takePrograms(disk, fakeClock(), BIN)).rejects.toMatchObject({ code: "EIO" });
+  });
+});
+
+describe("the keys", () => {
+  const cmdkey = "C:\\Windows\\System32\\cmdkey.exe";
+  it.each([
+    [0, true],
+    [1, false],
+    [127, false],
+  ])("this computer's goes by Windows' own program: status %i", async (code, ours) => {
+    const pc = fakePc({ runs: () => ({ code }) });
+    expect(await takeKeys(pc, false)).toEqual({ ours, stay: false });
+    expect(pc.ran.map((r) => [r.cmd, r.args])).toEqual([[cmdkey, ["/list"]], [cmdkey, ["/delete:lunafold:device-token"]]]);
+  });
+
+  it("those of agents go only with all, and nobody else's ever", async () => {
+    const list = ["lunafold:device-token", "lunafold:agent-key-opencode-OPENAI_API_KEY", "git:https://github.com", "my-lunafold-notes"].map((name) => `    Target: LegacyGeneric:target=${name}\r\n    Type: Generic\r\n`);
+    const pc = fakePc({ runs: (r) => (r.args[0] === "/list" ? { stdout: list.join("\r\n") } : {}) });
+    const deleted = () => pc.ran.splice(0).map((r) => r.args[0]).filter((arg) => arg !== "/list");
+    expect(await takeKeys(pc, false)).toEqual({ ours: true, stay: true });
+    expect(deleted()).toEqual(["/delete:lunafold:device-token"]);
+    expect(await takeKeys(pc, true)).toEqual({ ours: true, stay: false });
+    expect(deleted()).toEqual(["/delete:lunafold:agent-key-opencode-OPENAI_API_KEY", "/delete:lunafold:device-token"]);
   });
 });
 
 describe("the platform", () => {
-  const { bin } = windowsPrograms(BIN);
+  const bin = `${BIN}\\lunafold.exe`;
   const RUN = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
   /** `runs` answers for lunafold.exe. */
@@ -364,10 +396,12 @@ describe("the platform", () => {
         return { code, stderr: code === 0 ? "" : "Error: access is denied\r\n" };
       },
     });
-    const io = { exec: pc.exec, sys: { env: PC_ENV } } as unknown as Io;
-    const ctx = { io, opts: { modifyPath }, state: {}, paths: { binDir: BIN, logsDir: `${HOME}\\.lunafold\\logs` } } as unknown as Ctx;
+    const disk = fakeDisk({});
+    const io = { exec: pc.exec, fs: disk, sys: { env: PC_ENV } } as unknown as Io;
+    const dir = `${HOME}\\.lunafold`;
+    const ctx = { io, opts: { modifyPath }, state: {}, paths: { dir, bin, binDir: BIN, logsDir: `${dir}\\logs` } } as unknown as Ctx;
     const own = () => pc.ran.filter((r) => r.cmd === bin).map((r) => r.args.join(" "));
-    return { service: win32.service(ctx), own };
+    return { service: win32.service(ctx), own, disk, run: `${dir}\\run` };
   }
 
   it("lets the program write its own start, and says whether that was new", async () => {
@@ -393,7 +427,7 @@ describe("the platform", () => {
     ["it is off in Settings", Uint8Array.of(3, 0, 0, 0, 0x6d, 0x2c, 0xb1, 9, 0x5e, 0x31, 0xdc, 1), false],
   ])("starts at sign-in: %s", async (_name, chosen, starts) => {
     const { exec } = fakePc({ registry: { "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run": chosen ? { Lunafold: chosen } : {} } });
-    const ctx = { io: { exec, sys: { env: PC_ENV } }, opts: {}, state: {}, paths: { binDir: BIN } } as unknown as Ctx;
+    const ctx = { io: { exec, sys: { env: PC_ENV } }, opts: {}, state: {}, paths: { bin, binDir: BIN } } as unknown as Ctx;
     expect(await (await win32.service(ctx)).startsAtLogin()).toBe(starts);
   });
 
@@ -403,20 +437,33 @@ describe("the platform", () => {
       message: "Lunafold does not run in the background.",
       why: "`lunafold daemon start --quiet` ended with status 1. access is denied",
     });
-    await expect((await world({ code: 127 }).service).remove()).resolves.toBeUndefined();
+    const { service, disk } = world({ code: 127 });
+    await expect((await service).remove()).resolves.toEqual([]);
+    expect([...disk.files]).toEqual([]);
+    await expect((await service).start()).rejects.toMatchObject({ code: "program_blocked", message: "Windows did not let Lunafold's program start." });
+  });
+
+  it("without its program, leaves the mark for the one that starts it again and again", async () => {
+    const { service, disk, run } = world({ code: 127 });
+    disk.files.set(run, "");
+    await (await service).remove();
+    expect(disk.files.has(`${run}\\supervisor.stop`)).toBe(true);
   });
 
   it("names the PC and its archive", async () => {
     const io = { sys: { osRelease: "10.0.26100", arch: "arm64" } } as unknown as Io;
     expect(await win32.line(io)).toBe("This computer: Windows 11, Arm64");
     expect(win32.archive("0.2.0", "arm64")).toBe("lunafold-0.2.0-windows-arm64.tar.gz");
+    expect(win32.programs).toEqual(["lunafold.exe", "lunafoldw.exe"]);
+    expect(platformOf({ sys: { platform: "win32" } })).toBe(win32);
   });
 });
 
 describe("the words for a PC", () => {
   const said = [
-    CLAUDE_MISSING,
     windows.ROAMING,
+    windows.noRelease(false),
+    windows.noRelease(true),
     windows.APP_CONTROL,
     windows.NOT_64_BIT,
     windows.wrongDisk(`${HOME}\\OneDrive`),
@@ -430,7 +477,5 @@ describe("the words for a PC", () => {
     }
     const all = JSON.stringify([said, win32.keyStays(true), win32.tokenPlace, win32.thisComputer]);
     expect(all).not.toMatch(/\bMac\b|Keychain|launchd|\u2014/);
-    // PowerShell runs `npx.ps1` in its place, and a fresh PC lets no script run (D-862).
-    expect(all).not.toMatch(/`npx /);
   });
 });

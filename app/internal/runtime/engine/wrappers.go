@@ -23,6 +23,7 @@ const maxWrapperQueue = 64
 type wrapper struct {
 	id      string
 	hello   contract.WrapperHello
+	since   time.Time // when it registered, by the system's clock: its pid can be another program's later (D-867)
 	sid     string
 	child   int64
 	running bool
@@ -61,7 +62,7 @@ func (w *Wrappers) prune() {
 	w.mu.Lock()
 	var dead []string
 	for id, wr := range w.byID {
-		if !proc.Alive(int(wr.hello.PID)) {
+		if !proc.AliveSince(int(wr.hello.PID), wr.since) {
 			dead = append(dead, id)
 		}
 	}
@@ -126,7 +127,7 @@ func (w *Wrappers) Register(ctx context.Context, h contract.WrapperHello) (contr
 			return contract.WrapperRegistered{}, err
 		}
 	}
-	wr := &wrapper{id: contract.NewID(contract.IDPrefixWrapper, w.e.now()), hello: h, notify: make(chan struct{}, 1),
+	wr := &wrapper{id: contract.NewID(contract.IDPrefixWrapper, w.e.now()), hello: h, since: time.Now(), notify: make(chan struct{}, 1),
 		exited: make(chan struct{}), gone: make(chan struct{})}
 	close(wr.exited) // no child yet
 	if h.SessionID != nil {

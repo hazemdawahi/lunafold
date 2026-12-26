@@ -3,9 +3,10 @@
 // never runs. `npm` always fails: E2E never installs agent tools or Claude Code versions (machine.md §1.7, agents.md
 // §5). `ssh` and `docker` reach no other machine: they stand for the server of a runner on this one (values.md §3.3).
 // Every call is logged, so tests can prove it.
+import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { E2E_ROOT } from "./paths.ts";
+import { delimiter, join } from "node:path";
+import { E2E_ROOT, program, WINDOWS } from "./paths.ts";
 
 /** Reported by the stand-in claude on both instances, so the runner's version alignment has nothing to install. */
 export const STUB_CLAUDE_VERSION = "2.1.347";
@@ -57,6 +58,10 @@ export function writeStubs(dir: string): Stubs {
   mkdirSync(binDir, { recursive: true });
   const logFile = join(dir, "stub-calls.log");
   writeFileSync(logFile, "");
+  if (WINDOWS) {
+    // No program there starts a shell script by its name: claude and npm are two small programs, and nothing is logged.
+    return writeStubPrograms(binDir);
+  }
   if (logFile.includes("'")) throw new Error("stub log path must not contain a single quote");
   const log = (tool: string): string => `printf '%s\\t${tool}\\t%s\\n' "$(date +%s)" "$*" >> '${logFile}'`;
   const claude = join(binDir, "claude");
@@ -132,7 +137,21 @@ export function writeStubs(dir: string): Stubs {
   };
 }
 
-/** PATH for an instance: the stand-ins first, then only system directories (no user tools, no real claude or npm). */
+/** The claude and the npm of a PC's day (windows/stand-ins), as programs of this system in `binDir`. */
+export function writeStubPrograms(binDir: string): Stubs {
+  mkdirSync(binDir, { recursive: true });
+  const at = (name: string): string => join(binDir, program(name));
+  for (const name of ["claude", "npm"]) {
+    execFileSync("go", ["build", "-o", at(name), `./${name}`], { cwd: join(E2E_ROOT, "windows", "stand-ins"), stdio: ["ignore", "ignore", "pipe"] });
+  }
+  return { binDir, logFile: "", claude: at("claude"), npm: at("npm"), calls: () => [] };
+}
+
+/** PATH for an instance: the stand-ins first, then only system directories (no user tools, no real claude or npm), and git's. */
 export function instancePath(stubs: Stubs): string {
+  if (WINDOWS) {
+    const windir = process.env.SystemRoot ?? "C:\\Windows";
+    return [stubs.binDir, join(windir, "System32"), windir, join(windir, "System32", "WindowsPowerShell", "v1.0"), "C:\\Program Files\\Git\\cmd"].join(delimiter);
+  }
   return [stubs.binDir, "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(":");
 }

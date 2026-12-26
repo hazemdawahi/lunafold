@@ -28,6 +28,8 @@ type Options struct {
 	// windows takes the disks for a Windows PC's (localFS.windows), so that tests show its rules on
 	// every system.
 	windows bool
+	// gitAsStored leaves git's configs as the hub has them, so that a test on a Windows PC can have a Mac too.
+	gitAsStored bool
 }
 
 func (o Options) withDefaults() Options {

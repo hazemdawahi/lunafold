@@ -2,13 +2,35 @@
 // agent's own program in this terminal, unchanged, and reads nothing of it.
 import type { Ctx } from "../context.ts";
 import { AGENT_PROFILES, type FirstLook, type LookAgent } from "../contract.ts";
-import type { Output, SystemInfo } from "../io/types.ts";
+import type { Io, SystemInfo } from "../io/types.ts";
+import { hasWsl } from "../io/windows.ts";
+import { pathOf } from "../lib/clean-path.ts";
+import { asCommand } from "../lib/shell-path.ts";
+import { onWindows, pathEntries } from "../lib/windows.ts";
+import { platformOf } from "../platform/index.ts";
+import { within } from "./folder.ts";
 
 /** The first that Lunafold shows: setup names it where there is none, and it is the one that gets hooks. */
 export const FIRST_AGENT = AGENT_PROFILES.find((p) => p.shown) as (typeof AGENT_PROFILES)[number];
+export const FIRST_COMMAND = FIRST_AGENT.find.commands[0] as string;
 
-/** Its own sign-in, as it is typed. */
-export const signInOf = (agent: LookAgent): string => `\`${[agent.command, ...(agent.signIn?.args ?? [])].join(" ")}\``;
+/** Its own sign-in, as it is typed. On a PC its installer can leave its folder out of `Path` (D-862): then with that folder. */
+export function signInOf({ command, signIn }: LookAgent, { env, home }: Pick<SystemInfo, "env" | "home">): string {
+  const { program = "", args = [] } = signIn ?? {};
+  // npm keeps the program itself below the folder that is on `Path`.
+  const known = !onWindows() || program === "" || pathEntries(pathOf(env)).some((dir) => dir !== "" && within(dir, program));
+  return `\`${[known ? command : asCommand(home, program), ...args].join(" ")}\``;
+}
+
+/**
+ * What the person types to start an agent whose command is `command`. On a PC where this window does not know it, Lunafold
+ * starts Claude Code all the same, in a window that opens after setup.
+ */
+export async function agentStart({ io, paths, state }: Pick<Ctx, "io" | "paths" | "state">, command: string): Promise<{ type: string; newWindow: boolean }> {
+  if (platformOf(io).os !== "windows" || (await io.exec.which(command)) !== null) return { type: command, newWindow: false };
+  const ours = state.noModifyPath === true ? asCommand(io.sys.home, paths.bin) : "lunafold";
+  return { type: command === FIRST_COMMAND ? `${ours} ${command}` : command, newWindow: true };
+}
 
 /** Setup asks without the person's keys (io/exec.ts), so an agent that would use one of them cannot say that it is signed out. */
 export const withKeys = (look: FirstLook | null, env: SystemInfo["env"]): FirstLook | null =>
@@ -30,7 +52,7 @@ export const signedOutOf = (look: FirstLook | null): LookAgent | null => {
  * One line for each agent, but for the one whose own sign-in opens now, which is the answer (`agentSignIn` says it). Without
  * an answer of the first look nothing is known, and nothing is said.
  */
-export function agentLines(look: FirstLook | null, out: Output): LookAgent | null {
+export function agentLines(look: FirstLook | null, { out, sys }: Pick<Io, "out" | "sys">): LookAgent | null {
   const agents = look?.agents ?? [];
   if (look?.complete === true && agents.length === 0) {
     const { name, install } = FIRST_AGENT;
@@ -42,13 +64,19 @@ export function agentLines(look: FirstLook | null, out: Output): LookAgent | nul
     if (a === opens) continue;
     if (a.state === "signed_in") out.success(`${a.name}, signed in`);
     else if (a.state === "unknown") out.success(a.name);
-    else if (a.state === "signed_out") out.info(`${a.name} is not signed in. When you want it: ${signInOf(a)}`);
+    else if (a.state === "signed_out") out.info(`${a.name} is not signed in. When you want it: ${signInOf(a, sys)}`);
     else {
       const which = a.version === null ? a.name : `${a.name} ${a.version}`;
       out.warn(`${which} is too old: Lunafold needs ${a.minVersion ?? "a newer one"}. Update it, and your sessions show up.`);
     }
   }
   return opens;
+}
+
+/** On a PC without an agent: the person may work in WSL, which is a Linux computer of its own to Lunafold. */
+export async function sayWsl({ io }: Pick<Ctx, "io">, look: FirstLook | null): Promise<void> {
+  if (platformOf(io).os !== "windows" || look?.complete !== true || look.agents.length > 0) return;
+  if (await hasWsl({ exec: io.exec, env: io.sys.env })) io.out.info("If your agent and your projects are in WSL, set up Lunafold in its terminal instead.");
 }
 
 /**
@@ -65,6 +93,6 @@ export async function agentSignIn(ctx: Ctx, agent: LookAgent): Promise<boolean> 
       return true;
     }
   }
-  io.out.warn(`${agent.name} is not signed in yet. Sign in later: ${signInOf(agent)}`);
+  io.out.warn(`${agent.name} is not signed in yet. Sign in later: ${signInOf(agent, io.sys)}`);
   return false;
 }

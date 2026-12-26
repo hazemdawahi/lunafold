@@ -167,7 +167,8 @@ integration: docs/integration/decisions-machine.md.
   path element, else its `spaceId`. A space for which neither is one (empty, `.`, `..`, or with `/`, `\` or NUL in it) is
   left out, with a log line: both names come from the router, and the runner writes there as root.
 - Mirror works per path: only laptop paths under `/Users/` are recreated. Any other path (a space on `/Volumes/…`, a
-  HOME elsewhere) gets its rewrite location instead, and the runner reports warning `mirror_unavailable` naming it.
+  HOME elsewhere) gets its rewrite location instead, and the runner reports warning `mirror_unavailable` naming it. A
+  path with a drive letter is a Windows PC's: no server can have it, so it gets the rewrite location without a warning.
 - **A home that holds a login stays the home** (D-356). A login is a file in the agents' home, and the home can move
   between two starts: a server that enrolled before the laptop said hello has its agents in `/home/luna` first, and
   another primary laptop has another home. So a start on a cloud or own machine keeps the home of the run before it

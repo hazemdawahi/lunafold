@@ -73,6 +73,7 @@ type dataRow struct {
 	took     map[string]bool // the devices that answered
 	line     string
 	receiver string
+	gone     bool // the receiver deleted, dropped or moved this version since
 }
 
 // DataDevice is a device as the router tells it things.
@@ -224,6 +225,13 @@ func (d *DataMember) say(c contract.DataChange) contract.DataAnswer {
 			m.Hub.hold(d.id, k.dataKey, 0)
 		}
 	}
+	if c.Op != contract.DataPut {
+		for _, r := range m.rows {
+			if t := r.order.Transfer; t.To == d.id && t.Set.SpaceID == c.SpaceID && t.Set.Path == at && t.Set.Version <= c.Base {
+				r.gone = true // its last word can come after this one
+			}
+		}
+	}
 	switch c.Op {
 	case contract.DataDelete:
 		if d.kind == contract.DeviceMachine && !m.all {
@@ -307,6 +315,9 @@ func (d *DataMember) Hold(_ context.Context, h contract.DataHold) (r contract.Da
 					d.m.made[dataMade{k, d.m.Hub.renumber(k)}] = set.ManifestID // this device takes it over its own
 				}
 			default:
+				if v.Version < set.Version {
+					d.m.stays(dataAt{d.id, k}) // a file of its own is here, beside its copy of what was moved here
+				}
 				d.m.Hub.hold(d.id, k, v.Version)
 			}
 		}
@@ -444,7 +455,7 @@ func (d *DataMember) Moved(_ context.Context, w contract.DataMoved) error {
 		}
 		switch w.State {
 		case contract.DataPlaced:
-			if d.m.Hub.Holders(t.Set.SpaceID, t.Set.Path)[d.id] < t.Set.Version { // else it has changed it since, and this word comes late
+			if !row.gone && d.m.Hub.Holders(t.Set.SpaceID, t.Set.Path)[d.id] < t.Set.Version { // else it has changed it since, and this word comes late
 				d.m.Hub.Holds(d.id, t.Set)
 			}
 			delete(d.m.rows, w.TransferID)

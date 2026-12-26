@@ -1,8 +1,10 @@
 package sync
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -601,6 +603,47 @@ func (s *Syncer) LongestPath(ctx context.Context, ns string) string {
 	default:
 		return ""
 	}
+}
+
+// ScriptsWithCRLF lists the synced scripts of ns whose first line ends with CRLF: Linux looks for an interpreter with a \r in
+// its name and finds none (lunafold doctor, D-859). Only a file that is executable or named like a shell script is looked at.
+func (s *Syncer) ScriptsWithCRLF(ctx context.Context, ns string) []string {
+	e := s.engine(ns)
+	if e == nil {
+		return nil
+	}
+	var scripts []string
+	root := ""
+	if e.call(ctx, func(context.Context) error {
+		if e.fs == nil {
+			return nil
+		}
+		root = e.fs.root
+		for p, r := range e.recs {
+			if r.observed() && r.Kind == contract.EntryFile && !inGit(p) && (r.Exec || strings.HasSuffix(p, ".sh")) {
+				scripts = append(scripts, e.localPath(p))
+			}
+		}
+		return nil
+	}) != nil {
+		return nil
+	}
+	slices.Sort(scripts)
+	return slices.DeleteFunc(scripts, func(p string) bool {
+		return ctx.Err() != nil || !crlfScript(filepath.Join(root, filepath.FromSlash(p)))
+	})
+}
+
+func crlfScript(name string) bool {
+	f, err := os.Open(name)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, 256) // Linux reads no more of the line
+	n, _ := io.ReadFull(f, head)
+	line, _, ended := bytes.Cut(head[:n], []byte("\n"))
+	return ended && bytes.HasPrefix(line, []byte("#!")) && bytes.HasSuffix(line, []byte("\r"))
 }
 
 // DownloadedBytes is the number of bytes ns has downloaded so far; with AppliedSeq it is the

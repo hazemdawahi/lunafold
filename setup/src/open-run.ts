@@ -51,7 +51,7 @@ export async function openRun(opts: Options, deps: MainDeps): Promise<Ctx> {
   let state: SetupState | undefined;
   const base = deps.makeIo(version, { verbose: opts.verbose, linked: () => state?.folder?.path });
   const io = opts.dryRun ? dryRunIo(base) : base;
-  const paths = pathsFor(io.sys.home);
+  const paths = pathsFor(io.sys.home, io.sys.platform);
   const exit = exitWork();
   exit.add(() => io.keys.close());
   exit.add(() => io.exec.stopAll());

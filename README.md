@@ -28,7 +28,7 @@ Connect any server:
 npx lunafold add user@server
 ```
 
-<sub>Launching early 2027. [Build it from source](https://lunafold-snowy.vercel.app/docs/early-version) today, for your Mac and Linux computers and one server.</sub>
+<sub>Launching early 2027. [Build it from source](https://lunafold-snowy.vercel.app/docs/early-version) today, for your Mac, Linux and Windows computers and one server.</sub>
 
 ## What you can do with it
 

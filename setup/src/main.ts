@@ -6,6 +6,7 @@ import { runJoin } from "./join/main.ts";
 import { closeRun, type MainDeps, mainDeps, openRun, packageVersion, stopRun } from "./open-run.ts";
 import { runAdapter, runInit } from "./steps/init.ts";
 import { runUninstall } from "./steps/uninstall.ts";
+import { forHere } from "./ui/look.ts";
 
 // The failure report lives in errors.ts, so a test can print setup's own words without loading the whole of setup.
 export { report };
@@ -24,7 +25,7 @@ export async function main(argv: readonly string[], given: Partial<MainDeps> = {
     return 2;
   }
   if (opts.command === "help") {
-    process.stdout.write(USAGE);
+    process.stdout.write(forHere(USAGE));
     return 0;
   }
   if (opts.command === "version") {

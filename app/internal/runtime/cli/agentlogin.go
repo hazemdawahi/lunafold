@@ -147,8 +147,8 @@ func (e *Env) loginOn(ctx context.Context, dest, dir string, ifNeeded bool) erro
 		again, key = again+" --dir "+dir, key+" --dir "+dir
 	}
 	// An API key works with every server, also where updating is not possible yet.
-	older := fmt.Errorf("Lunafold on %s is older than this command. Run npx lunafold init on this computer to update it, then run this again. "+
-		"Or give the server an API key: %s --now", host, key)
+	older := fmt.Errorf("Lunafold on %s is older than this command. Run %s on this computer to update it, then run this again. "+
+		"Or give the server an API key: %s --now", host, contract.SetupCommand("init"), key)
 	s, err := e.lookAt(ctx, dest, dir)
 	if err != nil {
 		return err

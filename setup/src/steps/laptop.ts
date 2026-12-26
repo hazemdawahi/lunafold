@@ -155,8 +155,10 @@ async function installAdapter(ctx: Ctx, root: string, staging: string, without: 
     return false;
   }
   if (ctx.dryRun) {
+    const empty = "<empty file>";
+    const args = npmCiArgs(staging, empty, { userconfig: platformOf(io).os === "windows" ? empty : undefined });
     io.out.info(
-      `[dry run] would run \`npm ${npmCiArgs(staging, "<empty file>").join(" ")}\` with the lockfile in ${src}, check the adapter, write ${INSTALL_MARKER}, fsync the tree and rename ${staging} to ${dir}`,
+      `[dry run] would run \`npm ${args.join(" ")}\` with the lockfile in ${src}, check the adapter, write ${INSTALL_MARKER}, fsync the tree and rename ${staging} to ${dir}`,
     );
     return true;
   }

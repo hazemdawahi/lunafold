@@ -25,6 +25,7 @@ type treeWatcher struct {
 	h       windows.Handle
 	ov      windows.Overlapped
 	closing atomic.Bool
+	over    atomic.Bool // the watch ended by itself
 	done    chan struct{}
 }
 
@@ -108,6 +109,7 @@ func (w *treeWatcher) loop(started chan<- error) {
 			err = w.read()
 		}
 		failed = broken
+		w.over.Store(err != nil) // before notify: the engine asks right after it
 		if err != nil || len(events) == 0 {
 			w.notify(nil, true)
 		} else if told := toldPaths(events, w.long, w.isDir, w.skip); len(told) > 0 {
@@ -115,6 +117,8 @@ func (w *treeWatcher) loop(started chan<- error) {
 		}
 	}
 }
+
+func (w *treeWatcher) ended() bool { return w.over.Load() }
 
 // long asks the disk for the long form of p, a path below the root.
 func (w *treeWatcher) long(p string) (string, bool) {

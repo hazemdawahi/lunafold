@@ -1,8 +1,11 @@
 import { randomBytes } from "node:crypto";
 import type { Dirent, Stats } from "node:fs";
 import { type FileHandle, chmod, cp, link, lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, rmdir, stat, statfs, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
+import { DEFAULTS } from "../contract.ts";
+import { onWindows } from "../lib/windows.ts";
 import type { FileStat, Fs, LinkStat } from "./types.ts";
+import { replaceHeld } from "./windows.ts";
 
 const missing = (e: unknown) => (e as NodeJS.ErrnoException).code === "ENOENT";
 /** The file beside `path` that becomes it once it is whole. A run that was killed can leave one (lib/temp.ts). */
@@ -11,9 +14,21 @@ const beside = (path: string) => join(dirname(path), `.${basename(path)}.${rando
 /** The number of a deleted one is given again soon, so the time it was made goes with it; 0 on a disk that keeps none. */
 const idOf = ({ ino, birthtimeMs }: Pick<Stats, "ino" | "birthtimeMs">): string => `${ino}-${Math.trunc(birthtimeMs)}`;
 
+const CLOCK = { now: () => Date.now(), sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)) };
+const renamed = (from: string, to: string): Promise<void> => (onWindows() ? replaceHeld(rename, CLOCK, from, to) : rename(from, to));
+/** Windows keeps no mode, and would make a file that nobody may write one that nobody may delete either. */
+const modeHere = (mode: number): number => (onWindows() ? mode | 0o200 : mode);
+/** A virus scanner holds a file for a moment longer than its folder has it. */
+const AGAIN = () => (onWindows() ? { maxRetries: 10, retryDelay: DEFAULTS.windowsReplaceRetryMs } : {});
+
 /** fsync(2) of a file or a folder. libuv's fsync is F_FULLFSYNC on macOS: through the drive's cache. */
 async function syncPath(path: string): Promise<void> {
-  const fh = await open(path, "r");
+  // Windows writes down only what may be written, and no folder: NTFS keeps a log of its names.
+  const fh = await open(path, onWindows() ? "r+" : "r").catch((e: unknown) => {
+    if (onWindows() && ["EPERM", "EACCES", "EISDIR"].includes((e as NodeJS.ErrnoException).code ?? "")) return null;
+    throw e;
+  });
+  if (fh === null) return;
   try {
     await fh.sync();
   } finally {
@@ -40,7 +55,7 @@ export function syncBatches(root: string, entries: readonly Pick<Dirent, "parent
     const path = join(e.parentPath, e.name);
     if (e.isFile()) files.push(path);
     else if (e.isDirectory()) {
-      const depth = path.split("/").length;
+      const depth = path.split(sep).length;
       const level = byDepth.get(depth);
       if (level === undefined) byDepth.set(depth, [path]);
       else level.push(path);
@@ -71,17 +86,17 @@ export function nodeFs(): Fs {
     async writeFileAtomic(path, data, mode) {
       const tmp = beside(path);
       try {
-        const fh = await open(tmp, "wx", mode);
+        const fh = await open(tmp, "wx", modeHere(mode));
         try {
           await fh.writeFile(data);
-          await fh.chmod(mode);
+          await fh.chmod(modeHere(mode));
           await fh.sync();
         } finally {
           await fh.close();
         }
-        await rename(tmp, path);
+        await renamed(tmp, path);
       } catch (e) {
-        await rm(tmp, { force: true });
+        await rm(tmp, { force: true, ...AGAIN() });
         throw e;
       }
     },
@@ -95,7 +110,7 @@ export function nodeFs(): Fs {
         if ((e as NodeJS.ErrnoException).code === "EEXIST") return false;
         throw e;
       } finally {
-        await rm(tmp, { force: true });
+        await rm(tmp, { force: true, ...AGAIN() });
       }
     },
     async mkdir(path, mode) {
@@ -103,7 +118,7 @@ export function nodeFs(): Fs {
       if (mode !== undefined) await chmod(path, mode);
     },
     async remove(path) {
-      await rm(path, { recursive: true, force: true });
+      await rm(path, { recursive: true, force: true, ...AGAIN() });
     },
     async removeEmpty(path) {
       await rmdir(path).catch(() => undefined);
@@ -171,7 +186,7 @@ export function nodeFs(): Fs {
       }
     },
     async rename(from, to) {
-      await rename(from, to);
+      await renamed(from, to);
     },
     async syncDir(path) {
       await syncPath(path);

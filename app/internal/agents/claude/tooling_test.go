@@ -86,20 +86,20 @@ func TestBuildManifestAndGenerate(t *testing.T) {
 
 // git's own words for the name and the address come through as they are, also on a computer without npm; half an author is none.
 func TestTheManifestNamesGitsAuthor(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("a folder with git and without npm is made with a link here, and git for Windows starts from its own folder only")
-	}
 	git, err := exec.LookPath("git")
 	if err != nil {
 		t.Skip("no git here")
 	}
-	bin := t.TempDir()
-	if err := os.Symlink(git, filepath.Join(bin, "git")); err != nil {
-		t.Fatal(err)
+	bin := filepath.Dir(git) // git for Windows starts from its own folder only, which has no npm
+	if runtime.GOOS != "windows" {
+		bin = t.TempDir()
+		if err := os.Symlink(git, filepath.Join(bin, "git")); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Setenv("PATH", bin)
 	home := t.TempDir()
-	e := newEnv(t, contract.DeviceLaptop, []string{"PATH=" + bin, "HOME=" + home, "GIT_CONFIG_NOSYSTEM=1"})
+	e := newEnv(t, contract.DeviceLaptop, []string{"PATH=" + bin, "HOME=" + home, "USERPROFILE=" + home, "GIT_CONFIG_NOSYSTEM=1"})
 	set := func(args ...string) {
 		t.Helper()
 		c := exec.Command(git, append([]string{"config", "--file"}, args...)...)

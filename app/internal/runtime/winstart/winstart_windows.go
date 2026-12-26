@@ -19,9 +19,9 @@ import (
 
 // places are where everything goes. A test has places of its own.
 type places struct {
-	run, env string // keys below HKEY_CURRENT_USER
-	sid      string
-	task     string
+	run, chosen, env string // keys below HKEY_CURRENT_USER; chosen: what the user switched under Startup apps in Settings
+	sid              string
+	task             string
 }
 
 const runName = "Lunafold"
@@ -32,7 +32,8 @@ func own() (places, error) {
 		return places{}, fmt.Errorf("who is signed in: %w", err)
 	}
 	sid := me.User.Sid.String()
-	return places{run: `Software\Microsoft\Windows\CurrentVersion\Run`, env: "Environment", sid: sid, task: TaskName(sid)}, nil
+	const current = `Software\Microsoft\Windows\CurrentVersion`
+	return places{run: current + `\Run`, chosen: current + `\Explorer\StartupApproved\Run`, env: "Environment", sid: sid, task: TaskName(sid)}, nil
 }
 
 // Install writes the Run value for program, the full path of lunafoldw.exe, and registers the task. false: Windows
@@ -53,6 +54,15 @@ func Start(ctx context.Context) error {
 		return err
 	}
 	return p.start(ctx)
+}
+
+// HasTask reports whether this user's task is registered.
+func HasTask(ctx context.Context) (bool, error) {
+	p, err := own()
+	if err != nil {
+		return false, err
+	}
+	return p.hasTask(ctx)
 }
 
 // Remove takes away the Run value, the task and the Path entry of program's folder. What is not there is no error. It
@@ -124,18 +134,27 @@ func (p places) remove(ctx context.Context, program string) error {
 	return errors.Join(left...)
 }
 
-// removeRun leaves a value of the same name that starts another program: it is not ours.
+// removeRun leaves a value of the same name that starts another program: it is not ours. With ours goes what the user chose
+// for it: one that he had switched off would stay off after another setup.
 func (p places) removeRun(program string) error {
 	have, err := p.runValue()
-	if err != nil || !strings.HasPrefix(strings.ToLower(have), strings.ToLower(`"`+program+`"`)) {
+	if err != nil || have != "" && !strings.HasPrefix(strings.ToLower(have), strings.ToLower(`"`+program+`"`)) {
 		return err
 	}
-	k, err := registry.OpenKey(registry.CURRENT_USER, p.run, registry.SET_VALUE)
-	if err != nil {
-		return err
+	return errors.Join(deleteRunName(p.run), deleteRunName(p.chosen))
+}
+
+// deleteRunName deletes the value Lunafold of key; one that is not there is no error.
+func deleteRunName(key string) error {
+	k, err := registry.OpenKey(registry.CURRENT_USER, key, registry.SET_VALUE)
+	if err == nil {
+		defer k.Close()
+		err = k.DeleteValue(runName)
 	}
-	defer k.Close()
-	return k.DeleteValue(runName)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // runValue is "" when there is none, or one that is no text.

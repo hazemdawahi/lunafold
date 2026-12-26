@@ -21,8 +21,13 @@ export function fakePc({ registry = {}, runs = () => ({}) }: FakePc = {}) {
   const { exec, ran } = fakeExec((r) => {
     if (!r.cmd.endsWith("\\reg.exe")) return runs(r);
     const [verb, key = "", , name = ""] = r.args;
-    const value = verb === "query" ? registry[key]?.[name] : undefined;
+    const value = registry[key]?.[name];
     if (value === undefined) return { code: 1, stderr: "ERROR: The system was unable to find the specified registry key or value.\r\n" };
+    if (verb === "delete" && r.args.at(-1) === "/f") {
+      delete registry[key]?.[name];
+      return { stdout: "The operation completed successfully.\r\n" };
+    }
+    if (verb !== "query") throw new Error(`reg.exe ${verb}: it would ask, or nobody uses it`);
     return { stdout: `\r\n${key}\r\n    ${name}    ${printed(value)}\r\n\r\n` };
   });
   return { exec, ran, env: PC_ENV, registry };

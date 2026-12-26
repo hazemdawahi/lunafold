@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -166,6 +167,9 @@ type rig struct {
 
 func newRig(t *testing.T, args ...string) *rig {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("claude is a shell script on a PTY here; a PC has a console: pty_windows_test.go")
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

@@ -53,6 +53,8 @@ type DoctorInput struct {
 	SpaceWarn []SpaceWarning
 	// Power is why Windows gives this PC no notices of sleep (D-429); "" when it does, and elsewhere.
 	Power string
+	// PC is what only a Windows PC is asked; nil elsewhere, and while the daemon is down.
+	PC *PCFacts
 	// GPUs are the graphics cards of the servers, as they say it (machine.md §7.11).
 	GPUs []*contract.GPUReport
 	// Agents are the folders of the agents that the owner added.
@@ -139,6 +141,7 @@ func Doctor(ctx context.Context, in DoctorInput) []contract.DoctorCheck {
 	if in.Power != "" {
 		add("power", false, "error", in.Power, "run lunafold daemon stop, then lunafold daemon start")
 	}
+	out = append(out, in.PC.checks()...)
 	if in.RouterErr != nil {
 		add("router", false, "error", "router unreachable: "+in.RouterErr.Error(), "check the network and routerUrl in ~/.lunafold/config.json")
 	} else {
@@ -280,7 +283,7 @@ func versionAtLeast(have, min string) bool {
 // doctor runs the checks with the daemon's own state.
 func (d *Daemon) doctor(ctx context.Context) []contract.DoctorCheck {
 	in := DoctorInput{ConfigWarn: d.warn, Secrets: d.opts.Secrets, Adapter: d.Node.Adapter, Probes: d.opts.Doctor, DaemonUp: true,
-		SpaceFS: d.refusals(), SpaceWarn: SpaceWarnings(d.spaces(), d.longestPath(ctx)), Power: d.powerFault,
+		SpaceFS: d.refusals(), SpaceWarn: SpaceWarnings(d.spaces(), d.longestPath(ctx)), Power: d.powerFault, PC: d.pcFacts(ctx),
 		Agents: manager.OnComputer(d.opts.Paths.Root, d.opts.Paths.StateDir)}
 	if d.Node.WS.State() != contract.ConnReady {
 		pctx, cancel := context.WithTimeout(ctx, doctorStepTimeout)

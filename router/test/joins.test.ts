@@ -293,13 +293,21 @@ describe("who may call what", () => {
     const bad: Json[] = [
       ...["", "Mac\u0000", "Mac\nBook", "Mac\u202eriA", "\u200fMac", "\u2066Mac\u2069", "Mac\u200bBook", "Männer", "<b>Mac</b>", "x".repeat(33), 7].map((name) => ({ name })),
       ...["Your Mac. Type 482", " Mac", "Mac ", "Mac\u00a0Book", "Mac."].map((name) => ({ name })), // none that reads like a sentence of the page
-      { os: "windows" }, { arch: "riscv" }, { appVersion: "new" }, { claimSha256: "A".repeat(64) }, { numberSha256: "482" }, { roomBytes: -1 }, { roomBytes: "1" }, { door: 5 },
+      { os: "freebsd" }, { os: "Windows" }, { arch: "riscv" }, { appVersion: "new" }, { claimSha256: "A".repeat(64) }, { numberSha256: "482" }, { roomBytes: -1 }, { roomBytes: "1" }, { door: 5 },
       { accountProof: "lfj_x" }, { door: undefined },
     ];
     for (const change of bad) await fails(call("POST", JOINS, {}, { ...good, ...change }), 422, "invalid_request");
     expect(await joins()).toEqual([]);
     const { requestId } = await ok(call("POST", JOINS, {}, good), 201);
     for (const number of ["12", "1234", "12a", 123, " 12", undefined, "١٢٣"]) await fails(call("POST", `${JOINS}/${requestId}/yes/options`, { cookie: web.cookie }, { number }), 422, "invalid_request");
+  });
+
+  it("takes a Windows PC like any other computer", async () => {
+    const pc = await new NewComputer("Desk-PC", undefined, { os: "windows", arch: "amd64" }).asks({ door: await openDoor(web) });
+    expect(await joins()).toMatchObject([{ name: "Desk-PC", os: "windows", arch: "amd64" }]);
+    await sayYes(web, pc.id, pc.number);
+    const { device: d } = await pc.comesIn();
+    expect((await status()).devices.find((x: Json) => x.deviceId === d.deviceId)).toMatchObject({ kind: "laptop", os: "windows", arch: "amd64" });
   });
 
   it("keeps and shows no code, proof, claim or token, and no hash in the status", async () => {
@@ -772,6 +780,12 @@ describe("where the folder goes", () => {
     for (const [home, folder] of [["/Users/ann", "/Users/ann"], ["/Users/ann", "/Users/anna/dev"], ["/Users/ann", "/Volumes/Work/dev"], ["/Users/ann", "/Users/ann/../bob"], ["/Users/ann", "dev"], [undefined, "/dev"], ["/Users/ann", undefined], [7, {}], ["/Users/ann", "/Users/ann/a\nb"]]) {
       expect(placeOf(paths(home, folder), S), `${String(home)} ${String(folder)}`).toBeNull();
     }
+    // From a PC too: its names are the same in any case of letters, and nobody's place lies on another disk.
+    expect(placeOf(paths("C:\\Users\\Ann", "c:\\users\\ann\\work\\Dev"), S)).toBe("work/Dev");
+    for (const folder of ["C:\\Users\\Ann", "C:\\Users\\Anna\\dev", "D:\\dev", "C:\\Users\\Ann\\..\\bob", "dev", "/Users/Ann/dev"]) {
+      expect(placeOf(paths("C:\\Users\\Ann", folder), S), folder).toBeNull();
+    }
+    expect(placeOf(paths("/Users/ann", "C:\\Users\\ann\\dev"), S)).toBeNull();
     expect(placeOf(null, S)).toBeNull();
     expect(placeOf(paths("/Users/ann", "/Users/ann/dev"), "spc_2")).toBeNull();
     expect(placeOf({} as Json, S)).toBeNull();

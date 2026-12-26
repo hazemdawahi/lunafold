@@ -41,6 +41,9 @@ type record struct {
 	// Refs are the refs this version of a packed-refs file names, remote-tracking branches left out
 	// (gitkeep.go). nil: a record from before it, or not known.
 	Refs map[string]string `json:"r,omitzero"`
+	// GitOwn is what the stored version of a repository's config says of git's three keys of one disk (D-868), kept by a
+	// Windows PC. nil: that version is not known, or not understood.
+	GitOwn *gitOwn `json:"g,omitempty"`
 }
 
 // folderMark is one file of a folder: its name, and what was seen there.

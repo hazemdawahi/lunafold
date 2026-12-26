@@ -4,6 +4,7 @@ import { basename, join } from "node:path";
 import { LAUNCHD_LABEL, SYSTEMD_UNIT } from "../constants.ts";
 import { freeFs } from "../io/over.ts";
 import type { Fs } from "../io/types.ts";
+import { onWindows, WINDOWS_PROGRAMS } from "./windows.ts";
 
 export const TEMP_PREFIXES = {
   secrets: "lunafold-secrets-",
@@ -63,7 +64,7 @@ export function withSecretsFile<T>(
 
 /**
  * The folders in `tmpdir` that earlier runs left there. Everyone can write to /tmp, so only a real folder of this user
- * with mode 0700 is ours: anything else with such a name is left alone.
+ * with mode 0700 is ours: anything else with such a name is left alone. On Windows it is in the user's own profile.
  */
 export async function staleTempDirs(fs: Fs, tmpdir: string, uid: number, prefixes: readonly string[]): Promise<string[]> {
   const stale: string[] = [];
@@ -71,12 +72,12 @@ export async function staleTempDirs(fs: Fs, tmpdir: string, uid: number, prefixe
     const path = join(tmpdir, name);
     if (live.has(path) || !prefixes.some((p) => name.startsWith(p))) continue;
     const it = await fs.lstat(path).catch(() => null);
-    if (it !== null && it.isDirectory && it.uid === uid && it.mode === 0o700) stale.push(path);
+    if (it !== null && it.isDirectory && it.uid === uid && (it.mode === 0o700 || onWindows())) stale.push(path);
   }
   return stale;
 }
 
-const WRITES = ["setup.lock", "setup-state.json", "config.json", "lunafold", SYSTEMD_UNIT, `${LAUNCHD_LABEL}.plist`];
+const WRITES = ["setup.lock", "setup-state.json", "config.json", "lunafold", ...WINDOWS_PROGRAMS, SYSTEMD_UNIT, `${LAUNCHD_LABEL}.plist`];
 /** Removes what a run that was killed had not finished writing (`beside` in io/fs.ts). */
 export async function removeHalfFiles(fs: Fs, dirs: string[]): Promise<void> {
   const half = (name: string) => /\.[0-9a-f]{12}\.tmp$/.test(name) && WRITES.some((file) => name.startsWith(`.${file}.`));

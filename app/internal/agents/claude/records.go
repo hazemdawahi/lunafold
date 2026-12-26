@@ -30,6 +30,7 @@ type record struct {
 	Mode                json.RawMessage `json:"mode"`
 	LeafUUID            string          `json:"leafUuid"`
 	TrackingPath        string          `json:"trackingPath"`
+	Backup              json.RawMessage `json:"backup"`
 	Snapshot            struct {
 		TrackedFileBackups map[string]json.RawMessage `json:"trackedFileBackups"`
 	} `json:"snapshot"`

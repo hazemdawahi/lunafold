@@ -15,6 +15,7 @@ type Paths struct {
 	Socket     string // run/daemon.sock
 	Lock       string // run/daemon.lock: held by the running daemon (D-187)
 	Supervisor string // run/supervisor.lock: held by the running supervisor (Windows, D-427)
+	StopMark   string // run/supervisor.stop: tells that supervisor to end (D-869)
 	StateDir   string // state/ (0700)
 	LogDir     string // logs/
 	LogFile    string // logs/daemon.log
@@ -31,6 +32,7 @@ func PathsIn(root string) Paths {
 		Socket:     filepath.Join(root, "run", "daemon.sock"),
 		Lock:       filepath.Join(root, "run", "daemon.lock"),
 		Supervisor: filepath.Join(root, "run", "supervisor.lock"),
+		StopMark:   filepath.Join(root, "run", "supervisor.stop"),
 		StateDir:   filepath.Join(root, "state"),
 		LogDir:     filepath.Join(root, "logs"),
 		LogFile:    filepath.Join(root, "logs", "daemon.log"),

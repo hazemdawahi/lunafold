@@ -99,8 +99,10 @@ type Sync struct {
 	wake     chan struct{}
 	stopped  chan struct{} // closed when the loop of Start has ended
 
-	// syncs are what the router has of the sessions as of the last save, for Registrations.
-	syncs map[string]synced
+	// syncs are what the router has of the sessions as of the last save, for Registrations; unsent are those whose last flush
+	// did not get work in time (setUnsent).
+	syncs  map[string]synced
+	unsent map[string]bool
 	// inUse are the sessions that PrepareSession refused last, since a program has them open: Registrations name it, also
 	// one that no terminal runs, or the router would give the session to this device again and again.
 	inUse map[string]bool
@@ -165,7 +167,7 @@ func NewSync(deps contract.AgentDeps) (*Sync, error) {
 	s := &Sync{deps: deps, ns: contract.AgentNamespace(kind), dir: filepath.Join(deps.StateDir, "agentstate"), log: deps.Logger,
 		clock: deps.Clock, adapter: deps.Adapter, tok: deps.Tokenizer, leases: deps.Leases, events: deps.Events,
 		remote: map[string]contract.Entry{}, seen: map[string]bool{}, cfgGone: map[string]time.Time{}, rewritten: map[string]bool{}, inUse: map[string]bool{},
-		noRules: map[string]time.Time{}, wake: make(chan struct{}, 1),
+		noRules: map[string]time.Time{}, unsent: map[string]bool{}, wake: make(chan struct{}, 1),
 		debounce: contract.TranscriptSyncDebounceMs * time.Millisecond, conc: contract.UploadConcurrency,
 		deleteWait: contract.ConfigDeleteWaitMs * time.Millisecond, spread: daySpread(), setup: newSetupWait(deps.Storage)}
 	if v := deps.Overrides.TranscriptSyncDebounceMs; v != nil && *v > 0 {
@@ -329,7 +331,9 @@ func (s *Sync) pass(ctx context.Context, all bool) error {
 	unsaved := map[string]bool{} // by session listed: what this device wrote there may be stored nowhere yet
 	var older []contract.LocalSession
 	s.forgetWiped()
-	for _, ls := range locals { // the setup can hold a value of any of them
+	for _, ls := range locals { // the setup can hold a value of any of them, and any text can name the folder of any
+		s.addFolder(ls.StartAbs)
+		s.addFolder(ls.CwdAbs)
 		if _, _, ok := SpaceOf(s.tok.Profile().Spaces, ls.CwdAbs); ok {
 			s.keepOut(ctx, ls.CwdAbs)
 		}
@@ -379,6 +383,13 @@ func (s *Sync) pass(ctx context.Context, all bool) error {
 		return nil // no failure: the next pass does the rest
 	}
 	return s.fail(errors.Join(errs...))
+}
+
+// addFolder tells the tokenizer of a session's folder, as it was typed on this device (D-858).
+func (s *Sync) addFolder(cwd string) {
+	if t, ok := s.tok.(interface{ AddFolder(string) }); ok && cwd != "" {
+		t.AddFolder(cwd)
+	}
 }
 
 // errFlush ends a pass because a flush waits for the lock.
@@ -550,7 +561,7 @@ func (s *Sync) warn(w contract.Warning) {
 // hears of the sessions while a pass is stuck with it.
 func (s *Sync) Registrations(ctx context.Context) ([]contract.SessionRegistration, error) {
 	s.mu.Lock()
-	err, adapter, tok, syncs, inUse := s.ready(), s.adapter, s.tok, s.syncs, maps.Clone(s.inUse)
+	err, adapter, tok, syncs, inUse, unsent := s.ready(), s.adapter, s.tok, s.syncs, maps.Clone(s.inUse), maps.Clone(s.unsent)
 	s.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -594,7 +605,7 @@ func (s *Sync) Registrations(ctx context.Context) ([]contract.SessionRegistratio
 			}
 		}
 		if st := syncs[ls.SessionID]; st.state != "" {
-			reg.StateSync, reg.Behind = st.state, st.behind
+			reg.StateSync, reg.Behind = st.state, st.behind || unsent[ls.SessionID]
 		}
 		out = append(out, reg)
 	}

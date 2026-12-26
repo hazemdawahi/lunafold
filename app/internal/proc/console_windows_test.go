@@ -70,22 +70,29 @@ func init() {
 			}
 		}
 	}
-	// leaver ends and leaves a child on its console, or away from it.
+	// guest says that it is on the console: one that is just coming to it may miss its end.
+	programs["guest"] = func() {
+		fmt.Printf("PID:%d;\n", os.Getpid())
+		time.Sleep(time.Hour)
+	}
+	// leaver ends at a line and leaves a child on its console, or away from it.
 	programs["leaver"] = func() {
 		cmd := exec.Command(os.Args[0])
-		cmd.Env = asProgram("sleep")
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-		if slices.Contains(os.Args, "away") { // as a browser is
-			cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
+		away := slices.Contains(os.Args, "away")
+		if away { // as a browser is
+			cmd.Env = asProgram("sleep")
 			cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS}
+		} else {
+			cmd.Env = asProgram("guest")
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		}
 		if err := cmd.Start(); err != nil {
 			panic(err)
 		}
-		fmt.Printf("PID:%d;\n", cmd.Process.Pid)
-		if slices.Contains(os.Args, "stays") {
-			time.Sleep(time.Hour)
+		if away {
+			fmt.Printf("PID:%d;\n", cmd.Process.Pid)
 		}
+		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 	}
 	// closed ends by itself when its console is closed.
 	programs["closed"] = func() {
@@ -268,31 +275,36 @@ func left(t *testing.T, s *screen) int {
 // What a program left on its console ends with the console and holds up nobody.
 func TestConsoleEndsWhatTheProgramLeft(t *testing.T) {
 	c, s := startConsole(t, "leaver")
+	pid := left(t, s)
+	if _, err := io.WriteString(c, "\r"); err != nil {
+		t.Fatal(err)
+	}
 	if code := ended(t, c, s); code != 0 {
 		t.Fatalf("exit %d", code)
 	}
-	waitGone(t, []int{left(t, s), c.Pid})
+	waitGone(t, []int{pid, c.Pid})
 }
 
 // The browser or the editor that a program opened is the person's: it lives on when the program ends, and when it is
 // ended.
 func TestConsoleLeavesTheRestAlone(t *testing.T) {
 	for name, tc := range map[string]struct {
-		args []string
+		end  func(c *Console) error
 		code int
-	}{"the program ended on its own": {[]string{"away"}, 0}, "killed": {[]string{"away", "stays"}, 1}} {
+	}{
+		"the program ended on its own": {func(c *Console) error { _, err := io.WriteString(c, "\r"); return err }, 0},
+		"killed":                       {(*Console).Kill, 1},
+	} {
 		t.Run(name, func(t *testing.T) {
-			c, s := startConsole(t, "leaver", tc.args...)
+			c, s := startConsole(t, "leaver", "away")
 			pid := left(t, s)
 			t.Cleanup(func() {
 				if p, err := os.FindProcess(pid); err == nil {
 					_ = p.Kill()
 				}
 			})
-			if tc.code != 0 {
-				if err := c.Kill(); err != nil {
-					t.Fatal(err)
-				}
+			if err := tc.end(c); err != nil {
+				t.Fatal(err)
 			}
 			if code := ended(t, c, s); code != tc.code {
 				t.Fatalf("exit %d", code)

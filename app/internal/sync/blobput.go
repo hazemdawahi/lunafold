@@ -276,7 +276,7 @@ func (e *engine) readWhole(name string) ([]byte, localStat, error) {
 	case int64(len(data)) != st.Size || !after.sameFile(st):
 		return nil, st, errFileChanged
 	}
-	return data, st, nil
+	return e.asStored(name, data), st, nil
 }
 
 // askMissing asks which of hashes the router lacks. Its answer tells the room too.

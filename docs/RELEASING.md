@@ -110,6 +110,32 @@ still be published by hand this way.
 9. Wait for npm's malware scan (about 5 minutes, sometimes 15 or more). Until it ends, the version cannot be installed.
 10. Check: `npx lunafold@0.1.3 --version` prints `0.1.3`.
 
+## Windows
+
+A release has programs for Windows only when they are signed: Windows 11 can block an unknown program without a
+signature. The job `sign-windows` signs them with Azure Artifact Signing and checks each signature. It is skipped until
+you have set it up, and then a release comes out for Macs and Linux only. Its notes and the run's summary say so, and
+setup on a PC stops before it changes anything.
+
+To set it up, once:
+
+1. In Azure, create an Artifact Signing account, verify your identity there, and create a certificate profile of the
+   type Public Trust.
+2. Create an app registration without a secret. Give it the role "Artifact Signing Certificate Profile Signer" on the
+   profile. Add a federated credential: GitHub Actions, Organization `hazemdawahi`, Repository `lunafold`, Entity type
+   Environment, name `windows-signing`. So nothing but that environment can sign, and no key is stored anywhere.
+3. On GitHub, Settings → Environments → New environment `windows-signing`. Tick Required reviewers and add yourself.
+   Under Deployment branches and tags allow `main` and the tags `v*`. Add its variables: `AZURE_CLIENT_ID`,
+   `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `WINDOWS_SIGNING_ENDPOINT` (the account's address, such as
+   `https://eus.codesigning.azure.net/`), `WINDOWS_SIGNING_ACCOUNT` and `WINDOWS_SIGNING_PROFILE`.
+4. Set the repository variable: `gh variable set WINDOWS_SIGNING --body true -R hazemdawahi/lunafold`.
+
+From then on each release run waits at that job for your OK: Review deployments → windows-signing → Approve. When you
+reject it, or a signature is not good, the release goes on without Windows.
+
+**A dry run** shows all of it without a tag: Actions → release → Run workflow. It builds, signs once step 4 is done, and
+packs. It makes no image, attestation, release or npm version. The files are under the run's Artifacts for 7 days.
+
 ## Before the next release
 
 A new wrangler in `router/package.json` goes to setup too: run `npm run lock-wrangler` in `setup/`, change

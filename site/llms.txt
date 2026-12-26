@@ -16,7 +16,7 @@
 - [How it works](https://lunafold-snowy.vercel.app/docs/how-it-works.md): You have one workspace with all your projects, and you pick the agent and the machine that work in it.
 - [Set up](https://lunafold-snowy.vercel.app/docs/setup.md): Every machine takes one command.
 - [Examples](https://lunafold-snowy.vercel.app/docs/examples.md): Five ways to use more than one machine, each in a few steps.
-- [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md): Run Lunafold today from source, on your Mac and Linux computers and, if you want, one server.
+- [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md): Run Lunafold today from source, on your Mac, Linux and Windows computers and, if you want, one server.
 
 ## Use it
 

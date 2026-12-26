@@ -24,7 +24,7 @@ desired-runner function are in modes.md; messages in stream.md. "Laptop" = the s
 | R2 | If the release cuts a running turn: ACP → `session/cancel`, answer every open permission/elicitation `cancelled`, wait for the `session/prompt` result (`stopReason: cancelled`); TUI → §10. A turn whose `turn.started` the router did not take (its prompt waited, §11 rule 1) counts as no cut: no `turn.ended`, and the router still has its message in the queue. When that `turn.started` is on its way, only the router's answer tells. Record Continuation `{needed: true, reason, turnState: mid_turn \| awaiting_permission, turnId, cutAt: now, fromDeviceId: H}`; emit `turn.ended {stopReason: handoff}`. An ACP turn whose end never reached the router (no network) gets it from the router at R6 | `acpCancelWaitMs` |
 | R3 | ACP: close the adapter's stdin, wait for the adapter and its `claude` child to exit, then kill the process group (SIGTERM, SIGKILL after 2 s) | `agentExitWaitMs` |
 | R4 | Final flush, no debounce, in this order (CR-7). Before (1), a holder whose latest `ok` renew is older than `leaseRenewIntervalMs`, or whose lease is suspended, renews once; unless the router confirms the same epoch it flushes no space change as the holder (it skips (1): `spaceComplete: false`), and a renew answered `ok: false` loses the lease, so the space edits made after the last acknowledged renew go through `Syncer.OnLeaseLost` (state.md §8.2; a device stalled past `revokeDeadlineMs` reads the revoke after the router has ended the lease). (1) the session's space: first the paths the cut turn touched (tool calls of the turn; Go: `Syncer.Flush(ctx, space, touched...)`), then every other pending change of the space; beside it a computer sends its environment files (values.md §4.5), for at most `valuesReadyWaitMs`; (2) S's resume set (state.md §13.3) with `epochs[S] = E`, plus changed lazy files of S up to `sessionLazyWarnBytes` in total (CR-9); (3) tail the transcript to its last complete line and send the remaining canonical events (wait for acks). The transcript cut never splits a compaction: the flush waits up to 5 s for the end of an open one, else it commits only what is before it, as every other upload does (state.md §15.4; CR-8, D-409). A space change blocked by another principal's lock becomes a conflict copy listed in `continuation.pendingPaths` (CR-16); inside `.git` it stays pending instead (state.md §12.3) and is listed the same way (`Syncer.PendingPaths`). (4) When a turn was cut and the agent keeps the text it was writing in no file (`CutReply`, agents.md §1), send that text as the event `cut:<messageId>` (stream.md §8.4) and put it into `continuation.cutText`. Part (1) runs while the agent stops, so once the agent is gone H flushes the space once more, only what changed since (`Syncer.FlushRest`), inside the same deadline (D-608). A file of up to `blobBatchItemMaxBytes` that changes while it is sent goes up as one whole reading, a larger one leaves the round, and neither fails it (state.md §4.1). What is then still nowhere but on H is named in `pendingPaths` too, with `spaceComplete: false` (`Syncer.UnsentPaths`). On a computer a project that waits for its first copy (state.md §2.5) is part of (1), in both of its flushes, only when S goes to another device (reason `owner`, `bring_back`, `return_to_laptop` or `mode_change`), and only the project of S's folder. The space is complete without the others, and of their files `pendingPaths` names only those that the cut turn touched. On a server each such project is part of (1), since no other machine has it. The flush fails when the router refuses one, for an S that goes to another device only when that one is S's own, and `pendingPaths` names them. When the router refuses the flush of such a release for its room or its day, H says so with `session.error` (modes.md §4.1) before R6 | rest of the budget |
-| R5 | Build ResumeFrom: `agentSeq` = the `seq` of H's last commit in the agent namespace (else H's applied seq); `spaceSeqs[space]` = the seq of the last flush of that space that worked; `transcript` = the committed entry of `sessions/S/transcript.jsonl` (`version`, `size`, `contentId`) or null. When H's copy of the conversation was put aside (state.md §13.4), it is the stored entry. After a successful resume-set flush H sends `session.register` with the `stateSync` it now has, before R6: a router still holding `metadata` would otherwise wait for an upload request a sleeping laptop may never answer (modes.md §4). A registration that names an open terminal goes out also when H sent the same one before, and H waits for its answer (D-606). When a part of S did not go up, H says so with `behind: true` in a registration before R6, whatever the release is for (stream.md §7.5): else the next device would go on without it | — |
+| R5 | Build ResumeFrom: `agentSeq` = the `seq` of H's last commit in the agent namespace (else H's applied seq); `spaceSeqs[space]` = the seq of the last flush of that space that worked; `transcript` = the committed entry of `sessions/S/transcript.jsonl` (`version`, `size`, `contentId`) or null. When H's copy of the conversation was put aside (state.md §13.4), it is the stored entry. After a successful resume-set flush H sends `session.register` with the `stateSync` it now has, before R6: a router still holding `metadata` would otherwise wait for an upload request a sleeping laptop may never answer (modes.md §4). A registration that names an open terminal goes out also when H sent the same one before, and H waits for its answer (D-606). When a part of S did not go up, or H had no time or got no answer to know that it did, H says so with `behind: true` in a registration before R6, whatever the release is for (stream.md §7.5): else the next device would go on without it. This registration may take half of the time between the flush deadline and the end of the budget (D-867) | — |
 | R6 | Send `lease.release {sessionId: S, epoch: E, continuation, resumeFrom}`; resend until acked. Only once R2 and R3 have ended, whatever the release is for: it says that the agent is gone (D-402). Under a budget shorter than R2 and R3 together (`acpCancelWaitMs` + `agentExitWaitMs` + 2 s; logind's 4.5 s), R3 ends at the flush deadline with SIGKILL to the process group (D-185). For a terminal it says that the reply has ended, or that the guard denies every further tool call of an unwrapped one (§10) | — |
 
 **A terminal's release** (§10) flushes the same way: H has the lease confirmed, flushes the folder that the terminal's
@@ -52,11 +52,12 @@ and idle releases. When the budget ends before R6, H stops; the lease then expir
 announced sleep, §3) and the next holder starts from what H had committed. R6 never goes out while the agent runs: a
 release sent then would let the next holder start beside it (D-185, D-402). A budget shorter than R2 and R3 together
 cannot wait for them, and a computer that sleeps when it ends would freeze the agent mid-stop, to run on after the wake
-beside the next holder. So an agent still running at the flush deadline (2 s before the budget ends; on Windows half the
-budget before its end where that is less, D-429) is killed then
-(SIGKILL to its process group), and R6 follows once it is gone. When the budget still ends before R2 and R3 did, H
-sends no release and the lease runs out at the router, for a sleep at its deadline (§3); H forgets the lease as after a
-release, so edits its agent makes until it is gone are committed as ordinary edits, not conflict copies.
+beside the next holder. So an agent still running at the flush deadline (2 s before the budget ends) is killed then
+(SIGKILL to its process group), and R6 follows once it is gone. On Windows half the budget can be less than these 2 s
+(D-429). There the agent is killed after half of the budget and waited for until five eighths of it, and the flush
+deadline is at three quarters, so what the agent had said goes up too (D-867). When the budget still ends before R2 and
+R3 did, H sends no release and the lease runs out at the router, for a sleep at its deadline (§3); H forgets the lease
+as after a release, so edits its agent makes until it is gone are committed as ordinary edits, not conflict copies.
 
 Budget split (CR-40): R2 and R3 run in parallel with the space part of R4; the session part of R4 waits for them at
 most half the budget; H sends R6 no later than at the flush deadline, but not before R2 and R3 ended, with
@@ -200,8 +201,9 @@ sequenceDiagram
 ## 4. The laptop vanishes: ungraceful (lease expiry)
 
 Trigger: the laptop stops talking (lid closed without a will-sleep, a system that gives no warning before sleep: WSL 2,
-Linux without logind or with the lock refused (D-186), a PC that Windows paused before its announcement left (D-429),
-crash, network loss, flush budget exceeded).
+Linux without logind or with the lock refused (D-186), a PC that Windows paused before its announcement left or that gets
+no notices (D-429), crash, network loss, flush budget exceeded). The owner is not warned that a computer gets no notices:
+it shows as not connected after the silence, its sessions wait, and only `lunafold doctor` names the reason (D-863).
 
 ```mermaid
 sequenceDiagram
@@ -435,6 +437,12 @@ switches internally (stops its ACP agent for S before the TUI starts).
     the tokens, as its copy in the transcript has them, so viewers match the two (stream.md §8.5). A continuation that is
     handed on unchanged keeps its `cutText`. When a lease expires or a device fences itself (modes.md §5.5), no holder is
     there to send the text, so the prompt says only that the turn was interrupted.
+13. **Another kind of system** (D-865): when exactly one of `fromOs` and the system of the device that sends the prompt is
+    `windows`, the Lunafold continuation prompt of any agent gets one more sentence, in front of the one of rule 8. Exact
+    text (Go: `contract.OtherSystemText`), with `macOS`, `Linux` or `Windows` as `<now>` and `<before>`:
+    `This session now runs on <now>. Before, it ran on <before>: its commands, paths and programs may not work here.`
+    Without `fromOs`, from an older router, there is no sentence. Nothing is added to a message that a person sends or
+    that is sent again.
 
 ## 12. Idempotency and retry of every step
 

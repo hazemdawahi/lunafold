@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -59,6 +60,7 @@ func TestProjects(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(contract.ErrorResponse{Error: contract.ErrorBody{Code: contract.CodeNotFound, Message: "no such route"}})
 	})
+	native := filepath.FromSlash // a PC writes its folders with backslashes
 	run := func(args ...string) (int, string, string) {
 		e, out, errOut := r.env("", append([]string{"projects"}, args...)...)
 		e.Now = func() time.Time { return now }
@@ -74,7 +76,7 @@ todo       Notes/todo       5 days ago
 wt         ~/work/wt        worktree, 1 day ago
   repo     ~/work/wt/repo   just now
 `
-	if code, out, errOut := run(); code != 0 || out != want+"3 projects not used in the last 30 days: `lunafold projects --all` lists them\n" {
+	if code, out, errOut := run(); code != 0 || out != native(want)+"3 projects not used in the last 30 days: `lunafold projects --all` lists them\n" {
 		t.Errorf("projects: %d %s\n%s\nwant\n%s", code, errOut, out, want)
 	}
 	code, out, _ := run("--all")
@@ -84,7 +86,7 @@ wt         ~/work/wt        worktree, 1 day ago
 	}
 	for _, l := range []string{"  x        ~/work/app/.claude/worktrees/x  worktree, 2026-09-22", "old        ~/work/old                      2026-06-04",
 		"shop       ~/work/shop                     not used yet"} {
-		if !slices.Contains(lines, l) {
+		if !slices.Contains(lines, native(l)) {
 			t.Errorf("--all without %q:\n%s", l, out)
 		}
 	}
@@ -96,7 +98,7 @@ wt         ~/work/wt        worktree, 1 day ago
 	// None was used lately, as in a folder that was just linked.
 	top := list[:1]
 	list = []contract.Project{list[0], list[6], list[7]}
-	if code, out, _ := run(); code != 0 || out != "old   ~/work/old   2026-06-04\nshop  ~/work/shop  not used yet\n" {
+	if code, out, _ := run(); code != 0 || out != native("old   ~/work/old   2026-06-04\nshop  ~/work/shop  not used yet\n") {
 		t.Errorf("none used: %d %q", code, out)
 	}
 	list = top

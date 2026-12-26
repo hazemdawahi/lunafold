@@ -78,7 +78,7 @@ func (h *HookInstaller) Install(ctx context.Context, executable string) error {
 	if err := ctxErr(ctx); err != nil {
 		return err
 	}
-	if !filepath.IsAbs(executable) || filepath.Base(executable) != "lunafold" {
+	if !filepath.IsAbs(executable) || !isLunafoldProgram(executable) {
 		return contract.Errorf(contract.CodeInvalidRequest,
 			"hooks install: %q is not the absolute path of a binary named lunafold", executable)
 	}
@@ -149,10 +149,10 @@ func lunafoldGroup(executable, event string) *jvalue {
 	return g
 }
 
-// isLunafoldHandler: args[0] == "hook" and the command's basename is lunafold.
+// isLunafoldHandler: args[0] == "hook" and the command is the lunafold program.
 func isLunafoldHandler(h *jvalue) bool {
 	cmd, args := h.get("command"), h.get("args")
-	if cmd == nil || cmd.kind != 's' || filepath.Base(cmd.str) != "lunafold" || !args.isArr() || len(args.arr) == 0 {
+	if cmd == nil || cmd.kind != 's' || !isLunafoldProgram(cmd.str) || !args.isArr() || len(args.arr) == 0 {
 		return false
 	}
 	first := args.arr[0]

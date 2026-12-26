@@ -168,11 +168,12 @@ func onlyOnAServer(t *testing.T) {
 	}
 }
 
-// noPathsOfWindows skips a test of the paths in Claude's own files: those of a Windows PC are not translated yet.
+// noPathsOfWindows skips a test whose texts have the paths of a Mac: a PC's Tokenizer takes none of them. Those of a PC are
+// in the tests of agentstate.
 func noPathsOfWindows(t *testing.T) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
-		t.Skip("the paths in Claude's files of a Windows PC are not translated yet")
+		t.Skip("the paths in these texts are those of a Mac")
 	}
 }
 

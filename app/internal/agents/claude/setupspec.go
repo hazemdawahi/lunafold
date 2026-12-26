@@ -477,7 +477,7 @@ func (f *setupFile) stays(p []string, v any) *cause {
 		switch {
 		case agentstate.IsCredentialVar(last), agentstate.IsSecretName(last), hasKey(last), keyByName(last, s, 1), isRandom(s):
 			return itsAKey
-		case f.lp == setupSettings && slices.Contains(droppedSettingsEnv, last):
+		case f.lp == setupSettings && slices.Contains(droppedSettingsEnv, strings.ToUpper(last)):
 			return forOne
 		}
 		var c causes
@@ -592,6 +592,9 @@ func (cs *causes) scan(f *setupFile, key string, v any) {
 	switch v := v.(type) {
 	case map[string]any:
 		if cmd, ok := v["command"].(string); ok {
+			if v["shell"] == "powershell" { // the shell of a hook
+				*cs = append(*cs, cause{why: "it runs in PowerShell", system: "windows"})
+			}
 			if args := stringsOf(v["args"]); len(args) > 0 {
 				words := append([]string{cmd}, args...)
 				cs.run(f, words)
@@ -667,7 +670,7 @@ func (cs *causes) rule(f *setupFile, s string) {
 		cs.text(f, s)
 		return
 	}
-	if m[1] == "Bash" {
+	if m[1] == "Bash" || m[1] == "PowerShell" {
 		cs.programs(f, strings.TrimRight(m[2], ":* "))
 		cs.text(f, s)
 		return
@@ -833,6 +836,7 @@ func below(p, dir string) bool { return p == dir || strings.HasPrefix(p, dir+"/"
 var (
 	macPrograms     = []string{"osascript", "afplay", "say", "pbcopy", "pbpaste", "open", "terminal-notifier", "launchctl", "defaults", "caffeinate"}
 	desktopPrograms = []string{"notify-send", "xdg-open", "xclip", "wl-copy", "paplay"}
+	windowsProgram  = regexp.MustCompile(`(?i)^(?:cmd|powershell|.*\.(?:exe|cmd|bat|ps1))$`)
 )
 
 var (
@@ -867,7 +871,7 @@ func (cs *causes) run(f *setupFile, words []string) {
 		*cs = append(*cs, cause{why: "it runs " + name + ", a Mac program", system: "darwin"})
 	case slices.Contains(desktopPrograms, name):
 		*cs = append(*cs, cause{why: "it runs " + name + ", a program of a Linux desktop", system: "linux"})
-	case name == "wslview", strings.HasSuffix(strings.ToLower(name), ".exe"):
+	case name == "wslview", windowsProgram.MatchString(name):
 		*cs = append(*cs, cause{why: "it runs a Windows program", system: "windows"})
 	case name == "eval":
 		cs.programs(f, strings.Join(words[1:], " "))

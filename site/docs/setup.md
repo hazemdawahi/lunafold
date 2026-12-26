@@ -8,7 +8,7 @@ Every machine takes one command. Start on the computer that has your projects.
 | Add another computer | `npx lunafold join my-workspace` |
 | Connect any server | `npx lunafold add user@server` |
 
-Launching early 2027. [Build it from source](https://lunafold-snowy.vercel.app/docs/early-version.md) today, for your Mac and Linux computers and one server.
+Launching early 2027. [Build it from source](https://lunafold-snowy.vercel.app/docs/early-version.md) today, for your Mac, Linux and Windows computers and one server.
 
 `my-workspace` is your workspace's name. Your phone and your first computer show the whole line, ready to copy.
 
@@ -18,6 +18,10 @@ Launching early 2027. [Build it from source](https://lunafold-snowy.vercel.app/d
 - An agent you use already, such as Claude Code or Codex.
 - A free Cloudflare account. Your work syncs through it, and setup never asks for a card.
 - Your phone.
+
+**On a Windows PC,** type `npx.cmd` instead of `npx`, in PowerShell or CMD: PowerShell may refuse the short one. Keep
+your projects in a folder of the PC's own drive, not in OneDrive. Do your agent and your projects live in WSL2? Then run
+the command there.
 
 ## Set up this computer
 
@@ -45,13 +49,8 @@ settings, and open that link on the phone.
 
 To update Lunafold, or to pick up where setup stopped, run `npx lunafold init` again.
 
-To remove Lunafold, your hub and the container on your server:
-
-```sh
-npx lunafold uninstall
-```
-
-The folder on your computers stays. Your hub's copy goes, with the history of your files.
+To remove Lunafold, your hub and the container on your server, run `npx lunafold uninstall`. The folder on your
+computers stays. Your hub's copy goes, with the history of your files.
 
 ## Next
 

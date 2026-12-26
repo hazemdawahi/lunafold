@@ -1165,6 +1165,7 @@ type dlJob struct {
 	rules  *ownRules // what this machine puts back into a rules file (putBack)
 	st     localStat
 	small  bool // git's small file stands for the symlink (D-425)
+	config *storedConfig
 	err    error
 }
 
@@ -1188,6 +1189,16 @@ func (e *engine) prepare(ctx context.Context, it applyItem) (*dlJob, error) {
 	job := &dlJob{it: it, name: name, expect: cur}
 	if job.rules = e.ownRulesFor(ctx, it, name, cur); job.rules != nil {
 		return job, nil // no conflict copy: what is this machine's own comes back into the new version
+	}
+	if e.ownGitConfig(p) && en.Kind == contract.EntryFile && en.Size <= maxGitConfigBytes {
+		if job.config, err = e.storedConfig(ctx, en); err != nil {
+			if ctx.Err() != nil || endsRound(err) {
+				return nil, err
+			}
+			e.tryAgain(it, err)
+			return nil, nil
+		}
+		job.data = job.config.write
 	}
 	if e.asSynced(p, cur, r) {
 		if it.refetch && r.Version == en.Version && r.ContentID == en.ContentID {
@@ -1216,6 +1227,13 @@ func (e *engine) prepare(ctx context.Context, it applyItem) (*dlJob, error) {
 	}
 	if e.heldByAnother(it, cur) {
 		return nil, nil
+	}
+	if holds, ready := e.holdsConfig(name, en, job.config); ready {
+		e.recordConfig(p, en, job.config, cur, name)
+		e.afterApply(ctx, it)
+		return nil, nil
+	} else if holds {
+		return job, nil // its own keys aside it is the stored one
 	}
 	same, localID := e.localMatches(name, cur, en)
 	if same {
@@ -1530,6 +1548,13 @@ func (e *engine) download(ctx context.Context, j *dlJob) (localStat, error) {
 	if gitObject(j.it.path) {
 		mtime = 0 // the present time: git deletes an old object that no branch here names yet (pruned)
 	}
+	if j.config != nil {
+		unlock, err := e.lockGitConfig(j.name)
+		if err != nil {
+			return localStat{}, err
+		}
+		defer unlock()
+	}
 	return e.fs.writeFile(j.name, en.Exec, mtime, func(w io.Writer) error {
 		w = downloadWriter(w)
 		if j.data != nil {
@@ -1713,7 +1738,11 @@ func (e *engine) finishJobs(ctx context.Context, jobs []*dlJob) error {
 		p := j.it.path
 		switch {
 		case j.err == nil:
-			e.recordEntry(p, j.it.entry, j.st, j.name)
+			if j.config != nil {
+				e.recordConfig(p, j.it.entry, j.config, j.st, j.name)
+			} else {
+				e.recordEntry(p, j.it.entry, j.st, j.name)
+			}
 			e.afterApply(ctx, j.it)
 			if j.small {
 				e.warnName(p, "symlink_unsupported")

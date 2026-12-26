@@ -15,6 +15,8 @@ type Tokenizer struct {
 
 	change  sync.Mutex // one rebuild at a time
 	secrets []string   // only ever longer: a conversation still holds a value that was taken back
+	folders []string   // of the sessions (AddFolder), for the next table too
+	known   map[string]bool
 
 	mu  sync.RWMutex
 	cur contract.Tokenizer
@@ -58,11 +60,36 @@ func (t *Tokenizer) SetSecrets(values []string) error {
 	return t.rebuild(t.Profile())
 }
 
+// AddFolder makes the folder of a session known to the built tokenizer (agentstate's, on a PC), and to each one after it. A
+// folder is looked up on the disk once.
+func (t *Tokenizer) AddFolder(cwd string) {
+	t.change.Lock()
+	defer t.change.Unlock()
+	if t.known[cwd] {
+		return
+	}
+	if t.known == nil {
+		t.known = map[string]bool{}
+	}
+	t.known[cwd] = true
+	t.folders = append(t.folders, cwd)
+	addFolder(t.get(), cwd)
+}
+
+func addFolder(t contract.Tokenizer, cwd string) {
+	if a, ok := t.(interface{ AddFolder(string) }); ok {
+		a.AddFolder(cwd)
+	}
+}
+
 // rebuild makes the table that the next call works with. t.change is held.
 func (t *Tokenizer) rebuild(p contract.PathProfile) error {
 	next, err := t.build(p, t.secrets...)
 	if err != nil {
 		return err
+	}
+	for _, f := range t.folders {
+		addFolder(next, f)
 	}
 	t.mu.Lock()
 	t.cur = next

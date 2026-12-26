@@ -77,7 +77,7 @@ export class FakeCloudflare {
   putSecretsCalls: Record<string, string | null>[] = [];
   wranglerInits: WranglerMode[] = [];
   /** Where Cloudflare's tool has to be before anything is asked of it. */
-  toolJs = wranglerJs(pathsFor("/Users/owner"));
+  toolJs = wranglerJs(pathsFor("/Users/owner")).replaceAll("\\", "/");
   /** Every call to the account, in order: its name, then what followed the account's id. */
   calls: string[] = [];
   /** What the next calls of a name get in place of their answer. */

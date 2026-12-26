@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/agents/claude"
+	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 )
@@ -505,9 +507,8 @@ func TestAComputerWithoutTheSetupDeletesNothing(t *testing.T) {
 		},
 		"a folder in it moves behind a link": func(t *testing.T, _ *world, mac *computer) *computer {
 			skills, moved := filepath.Join(mac.cfg, "skills"), filepath.Join(mac.home, "dotfiles")
-			if err := errors.Join(os.Rename(skills, moved), os.Symlink(moved, skills)); err != nil {
-				t.Fatal(err)
-			}
+			must(t, os.Rename(skills, moved))
+			agentstate.MakeSymlink(t, moved, skills)
 			return mac
 		},
 	} {
@@ -632,28 +633,30 @@ func TestARefusedChangeIsNotSentAgain(t *testing.T) {
 	t.Parallel()
 	w := newWorld()
 	mac := w.computer(t, laptopID, "MacBook", map[string]string{"CLAUDE.md": "be brief\n"})
-	target := filepath.Join(mac.home, "skills", "pdf")
-	writeFile(t, filepath.Join(target, "SKILL.md"), "# linked\n")
+	writeFile(t, filepath.Join(mac.home, "skills", "pdf", "SKILL.md"), "# linked\n")
 	if err := os.MkdirAll(filepath.Join(mac.cfg, "skills"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(target, filepath.Join(mac.cfg, "skills", "pdf")); err != nil {
-		t.Fatal(err)
-	}
+	agentstate.MakeSymlink(t, "../../skills/pdf", filepath.Join(mac.cfg, "skills", "pdf"))
 	mac.run(t)
 	// the PC has the skill as a folder, where the Mac's link is stored, and one name that no path may have
 	files := skillFiles(20)
 	delete(files, "CLAUDE.md")
 	pc := w.computer(t, laptop2ID, "PC", files)
-	pc.writeConfig(t, map[string]string{"skills/pdf/SKILL.md": "# a folder\n", `skills/s001/a\b.md`: "no\n"})
+	refused := map[string]string{"skills/pdf/SKILL.md": "# a folder\n"}
+	if runtime.GOOS != "windows" { // there it is a file in a folder
+		refused[`skills/s001/a\b.md`] = "no\n"
+	}
+	pc.writeConfig(t, refused)
 	w.round(t, mac.device, pc.device)
 	w.checkStored(t, files)
 	if _, ok := w.stored(t, "config/skills/pdf/SKILL.md"); ok {
 		t.Error("a file is stored below a link")
 	}
 	pc.hub.take()
-	pc.touch(t, `skills/s001/a\b.md`)
-	pc.touch(t, "skills/pdf/SKILL.md")
+	for name := range refused {
+		pc.touch(t, name)
+	}
 	w.quiet(t, mac.device, pc.device)
 	if n := len(pc.hub.commits); n != 0 {
 		t.Errorf("%d commits after the refusal", n)

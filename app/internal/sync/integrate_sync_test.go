@@ -243,7 +243,6 @@ func TestNewUsesOverrides(t *testing.T) {
 	if err != nil || s2.opts.FileSyncDebounce != time.Second || s2.opts.UploadConcurrency != contract.UploadConcurrency {
 		t.Fatalf("explicit options %+v %v", s2.opts, err)
 	}
-	needWatcher(t)
 	time.Sleep(300 * time.Millisecond) // let the watcher start
 	written := time.Now()
 	if err := os.WriteFile(filepath.Join(root, "change.txt"), []byte("x"), 0o644); err != nil {

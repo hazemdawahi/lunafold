@@ -243,7 +243,8 @@ func (a *Adapter) authCmd(ctx context.Context, own bool, args ...string) (*exec.
 	}
 	if own {
 		env = slices.DeleteFunc(env, func(kv string) bool {
-			return strings.HasPrefix(kv, envOAuthToken+"=") || strings.HasPrefix(kv, envAPIKey+"=")
+			k, _, _ := strings.Cut(kv, "=")
+			return varName(k) == envOAuthToken || varName(k) == envAPIKey
 		})
 	}
 	cmd := exec.CommandContext(ctx, a.opts.Executable, append([]string{"auth"}, args...)...)

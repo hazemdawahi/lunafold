@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -104,6 +105,150 @@ func (e *engine) gitLoser(ctx context.Context, c change) bool {
 	}
 	e.refetch[c.path] = true
 	return true
+}
+
+// maxGitConfigBytes is far more than a config has. It goes up as one small file, in the form of the disk and in that of the hub.
+const maxGitConfigBytes = contract.BlobBatchItemMaxBytes / 2
+
+// storedConfig is a repository's config as the router has it, for the disk of a Windows PC (D-859).
+type storedConfig struct {
+	write []byte  // what this disk gets
+	own   *gitOwn // the stored three; nil: a config that is not understood, and stays as it is
+	added bool    // write has a line that the router does not have yet
+}
+
+// ownGitConfig reports whether name is a config in which this device has three keys of its own.
+func (e *engine) ownGitConfig(name string) bool {
+	return e.fs.windows && !e.s.opts.gitAsStored && isGitConfig(nfc(name))
+}
+
+// asStored is data, what the file name holds here, as the router gets it: a config with the stored three in place of a PC's.
+func (e *engine) asStored(name string, data []byte) []byte {
+	if !e.ownGitConfig(name) || len(data) > maxGitConfigBytes {
+		return data
+	}
+	return withGitOwn(data, e.storedOwn(nfc(name)))
+}
+
+// storedOwn is what the stored version of the config p says of the three; a repository that began here is stored without them.
+func (e *engine) storedOwn(p string) gitOwn {
+	if own := e.gitOwn[p]; own != nil {
+		return *own
+	}
+	if r := e.recs[p]; r != nil && r.GitOwn != nil {
+		return *r.GitOwn
+	}
+	return gitOwn{}
+}
+
+// learnGitOwn reads the three from the config that the router has at p now, before this device's version takes its place.
+// news: they are others than those the version was read with here, so it is looked at again before it goes up.
+func (e *engine) learnGitOwn(ctx context.Context, p string) (news bool, err error) {
+	en, err := e.indexEntry(ctx, p)
+	if err != nil || en == nil || en.Kind != contract.EntryFile || en.Size > maxGitConfigBytes {
+		return false, err
+	}
+	c, err := e.storedConfig(ctx, en)
+	if err != nil || c.own == nil || *c.own == e.storedOwn(p) {
+		return false, err
+	}
+	e.gitOwn[p] = c.own
+	e.markDirty(p)
+	return true, nil
+}
+
+// storedConfig reads the config en from the router.
+func (e *engine) storedConfig(ctx context.Context, en *contract.Entry) (*storedConfig, error) {
+	var buf bytes.Buffer
+	if err := e.writeChunks(ctx, &buf, en.Chunks); err != nil {
+		return nil, err
+	}
+	own, ok := gitOwnOf(buf.Bytes())
+	if !ok {
+		return &storedConfig{write: buf.Bytes()}, nil
+	}
+	with := withAutocrlf(buf.Bytes())
+	return &storedConfig{write: withGitOwn(with, gitOwnOnWindows(e.linksHere())), own: &own, added: len(with) > buf.Len()}, nil
+}
+
+// holdsConfig reports whether the file name is the config en but for the keys of this disk and the line that a PC adds, and
+// whether it is already what c would write. c is nil for every other file.
+func (e *engine) holdsConfig(name string, en *contract.Entry, c *storedConfig) (holds, ready bool) {
+	if c == nil {
+		return false, false
+	}
+	data, err := e.fs.readFile(name, maxGitConfigBytes)
+	if err != nil {
+		return false, false
+	}
+	ready = bytes.Equal(data, c.write)
+	return ready || c.own != nil && digestBytes(withGitOwn(data, *c.own)).ContentID == en.ContentID, ready
+}
+
+// recordConfig is recordEntry for the config en that is on the disk as c has it.
+func (e *engine) recordConfig(p string, en *contract.Entry, c *storedConfig, st localStat, name string) {
+	if c.added {
+		st = localStat{Kind: kindFile} // not what is here: the next scan sends the line
+		e.markDirty(p)
+	}
+	e.recordEntry(p, en, st, name)
+	e.recs[p].GitOwn = c.own
+}
+
+// giveAutocrlf writes the line of D-859 into the config of a repository here that has none, before it goes up. While git
+// changes the file it is left alone: git's own write brings the next scan.
+func (e *engine) giveAutocrlf(it *localItem) {
+	if !e.ownGitConfig(it.path) {
+		return
+	}
+	data, err := e.fs.readFile(it.name, maxGitConfigBytes)
+	if err != nil {
+		return
+	}
+	with := withAutocrlf(data)
+	if len(with) == len(data) {
+		return
+	}
+	unlock, err := e.lockGitConfig(it.name)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	st, err := e.fs.writeFile(it.name, false, 0, func(w ioWriter) error { _, err := w.Write(with); return err }, func(cur localStat) error {
+		if !unchanged(cur, it.st) {
+			return errLocalChanged
+		}
+		return nil
+	})
+	if err == nil {
+		st.Mode, st.Mounted = it.st.Mode, it.st.Mounted
+		it.st = st
+	}
+}
+
+// lockGitConfig takes git's own lock on a config. git waits for no lock on it: it is held for one write.
+func (e *engine) lockGitConfig(name string) (unlock func(), err error) {
+	dir, err := e.fs.openDir(parentOf(name), true)
+	if err != nil {
+		return nil, err
+	}
+	free, err := makeLock(dir, "config.lock")
+	if err != nil {
+		closeDir(dir)
+		return nil, &os.PathError{Op: "lock", Path: name, Err: err}
+	}
+	return func() { free(); closeDir(dir) }, nil
+}
+
+// linksHere reports whether this user may make symlinks on a PC's disk. It tries, once for each opened folder.
+func (e *engine) linksHere() bool {
+	if e.links == nil {
+		name := tempName()
+		_, err := makeLink(e.fs, name, "x", func(localStat) error { return nil })
+		_ = e.fs.remove(name, false)
+		e.links = new(err == nil)
+	}
+	return *e.links
 }
 
 // parsePackedRefs maps ref names to object ids (peeled lines skipped).
@@ -341,26 +486,32 @@ func (e *engine) gitHasObjects(g string, ids []string) bool {
 // pruned are the loose objects a scan misses although another device wrote them and no pack here has
 // them, with the folders above them. git deleted them here because nothing here names them: the
 // branch that does may still be on its way, since objects travel first (state.md §12.2). They are
-// fetched again; deleted everywhere, they would leave that branch broken on every device.
+// fetched again; deleted everywhere, they would leave that branch broken on every device. The branch
+// never comes where this disk cannot hold its name (nameless): there the packs of other devices are
+// kept too, and the loose objects that this one wrote (D-996).
 func (e *engine) pruned(out *scanOut) map[string]bool {
 	kept := map[string]bool{}
 	if !e.s.id.known() {
 		return kept // nothing is sent yet, and who this device is not known
 	}
-	packs := map[string][][]byte{}
+	packs, nameless := map[string][][]byte{}, map[string]bool{}
 	for p, r := range e.recs {
-		if !r.observed() || out.items[p] != nil || r.Writer == e.deviceID() || !gitObject(p) || !out.covers(p) {
+		if !r.observed() || out.items[p] != nil || !gitObject(p) || !out.covers(p) {
 			continue
 		}
 		g, inner, _ := gitDirOf(p)
 		id, err := hex.DecodeString(strings.ReplaceAll(strings.TrimPrefix(inner, "objects/"), "/", ""))
-		if err != nil {
-			continue // a pack
+		pack, own := err != nil, r.Writer == e.deviceID()
+		if _, ok := nameless[g]; !ok && (pack || own) {
+			nameless[g] = e.nameless(g)
+		}
+		if pack && own || (pack || own) && !nameless[g] {
+			continue
 		}
 		if _, ok := packs[g]; !ok {
 			packs[g] = e.packIndexes(g)
 		}
-		if slices.ContainsFunc(packs[g], func(idx []byte) bool { return packHas(idx, id) }) {
+		if !pack && slices.ContainsFunc(packs[g], func(idx []byte) bool { return packHas(idx, id) }) {
 			continue
 		}
 		if st, err := e.lstatPath(joinPath(g, "HEAD")); err != nil || st.Kind != kindFile {
@@ -371,6 +522,23 @@ func (e *engine) pruned(out *scanOut) map[string]bool {
 		}
 	}
 	return kept
+}
+
+// nameless reports whether the repository g has a branch or a tag whose name this disk cannot hold (D-423): git here does
+// not know that something names its commits, and cleans them up.
+func (e *engine) nameless(g string) bool {
+	if !e.fs.windows {
+		return false
+	}
+	refs := joinPath(g, "refs")
+	for p, r := range e.recs {
+		if isUnder(p, refs) && r.remote() && !r.observed() {
+			if _, rule := e.fs.refuses(p); rule != "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // dirNames are the names in folder p of this disk; none when it cannot be read.

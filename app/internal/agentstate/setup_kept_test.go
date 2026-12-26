@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -477,6 +478,37 @@ func TestAServerAddedDuringTheWrite(t *testing.T) { // not parallel: it watches 
 	f.idle(t, book, desk)
 }
 
+// A Mac has a skill whose name a PC cannot hold, one that is a link, which not every user of a PC may make, and a script that
+// may be started. What a computer cannot put on its disk is no delete, and nothing waits for it. What it changes in the
+// script leaves the script startable.
+func TestWhatAPCCannotHoldStays(t *testing.T) {
+	t.Parallel()
+	const odd, link, script = "config/skills/what?/SKILL.md", "config/skills/mine", "config/hooks/done.sh"
+	f := newFleet()
+	f.row(bookID).Capabilities = []contract.Capability{contract.CapabilitySetupSync}
+	pc := f.laptop(t, deskID, "PC", map[string]string{"CLAUDE.md": "be brief\n"})
+	commitShared(t, f.world, bookID, "MacBook", []contract.Change{f.storeFile(odd, []byte("# what\n"), false),
+		contract.PutSymlink(link, contract.BaseAbsent(), "../../dotfiles/mine", 1), f.storeFile(script, []byte("#!/bin/sh\n"), true)})
+	f.meet(t, pc)
+	want(t, "from the Mac", "hooks/done.sh", "#!/bin/sh\n", pc)
+	if to, _ := os.Readlink(filepath.Join(pc.cfg, "skills", "mine")); mayLink(t) != (filepath.ToSlash(to) == "../../dotfiles/mine") {
+		t.Errorf("the link is %q", to)
+	}
+	pc.write(t, "hooks/done.sh", "#!/bin/sh\ndate\n")
+	f.meet(t, pc)
+	f.checkStored(t, map[string]string{"skills/what?/SKILL.md": "# what\n", "hooks/done.sh": "#!/bin/sh\ndate\n"})
+	if e, _ := f.storage.Entry(ns, script); !e.Exec {
+		t.Error("the script may not be started any more")
+	}
+	if e, ok := f.storage.Entry(ns, link); !ok || e.Target != "../../dotfiles/mine" {
+		t.Errorf("the link is gone for the others: %+v", e)
+	}
+	if st := pc.s.Status(); len(st) != 1 || st[0].PendingDownloads != 0 || st[0].Waiting != nil {
+		t.Errorf("the PC waits: %+v", st)
+	}
+	f.idle(t, pc)
+}
+
 // A script of the setup gets its right to run some seconds after it was written. What a power cut left of a write is no
 // file of the setup.
 func TestAScriptAndWhatAPowerCutLeft(t *testing.T) {
@@ -488,7 +520,7 @@ func TestAScriptAndWhatAPowerCutLeft(t *testing.T) {
 	f.passes(t, 2, debounce, book.device, desk.device)
 	must(t, os.Chmod(filepath.Join(book.cfg, "hooks/check.sh"), 0o755))
 	f.meet(t, book, desk)
-	if info, err := os.Stat(filepath.Join(desk.cfg, "hooks/check.sh")); err != nil || info.Mode()&0o100 == 0 {
+	if info, err := os.Stat(filepath.Join(desk.cfg, "hooks/check.sh")); err != nil || info.Mode()&0o100 == 0 && runtime.GOOS != "windows" {
 		t.Errorf("hooks/check.sh on the desktop: %v %v, want a program", info, err)
 	}
 	if got := f.storedUnder(t, "config/commands/"); !slices.Equal(got, []string{"config/commands/c.md"}) {

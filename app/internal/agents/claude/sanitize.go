@@ -116,7 +116,7 @@ func (r *redactor) filterEnv(fields []jfield, ptr string, settings bool) []jfiel
 		switch {
 		case agentstate.IsCredentialVar(f.key):
 			reason = contract.RedactionCredentialVar
-		case settings && slices.Contains(droppedSettingsEnv, f.key):
+		case settings && slices.Contains(droppedSettingsEnv, strings.ToUpper(f.key)):
 			reason = contract.RedactionDroppedKey
 		case agentstate.IsSecretName(f.key):
 			reason = contract.RedactionSecretName
@@ -137,16 +137,16 @@ func (r *redactor) filterEnv(fields []jfield, ptr string, settings bool) []jfiel
 // word, or the first word.
 func commandIsLunafold(command string) bool {
 	command = strings.TrimSpace(command)
-	if filepath.Base(command) == "lunafold" {
+	if isLunafoldProgram(command) {
 		return true
 	}
 	if len(command) > 1 && (command[0] == '"' || command[0] == '\'') {
 		if end := strings.IndexByte(command[1:], command[0]); end >= 0 {
-			return filepath.Base(command[1:1+end]) == "lunafold"
+			return isLunafoldProgram(command[1 : 1+end])
 		}
 	}
 	fields := strings.Fields(command)
-	return len(fields) > 0 && filepath.Base(strings.Trim(fields[0], `"'`)) == "lunafold"
+	return len(fields) > 0 && isLunafoldProgram(strings.Trim(fields[0], `"'`))
 }
 
 // groupRunsLunafold: a matcher group with a handler whose command is the lunafold binary.
@@ -290,10 +290,10 @@ func (r *redactor) sanitizeServers(m *jvalue, ptr string) *jvalue {
 	return out
 }
 
+// insideAny: p is one of roots or in one; on Windows a path is the same in any case.
 func insideAny(p string, roots []string) bool {
-	p = filepath.Clean(p)
 	for _, root := range roots {
-		if root = filepath.Clean(root); p == root || strings.HasPrefix(p, root+string(filepath.Separator)) {
+		if rel, err := filepath.Rel(root, p); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return true
 		}
 	}

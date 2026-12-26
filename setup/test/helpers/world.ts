@@ -640,14 +640,14 @@ export class World {
   async ctx(args: string[] = []): Promise<Ctx> {
     const opts = parseOptions(["init", ...args]);
     const io = opts.dryRun ? dryRunIo(this.io()) : this.io();
-    const paths = pathsFor(HOME);
+    const paths = pathsFor(io.sys.home, io.sys.platform);
     return {
       io,
       opts,
       pkg: { root: PKG, version: this.version, digests: opts.dev !== undefined ? null : this.digests },
       paths,
       session: {},
-      state: await loadState(this.fs, paths.state),
+      state: await loadState(io.fs, paths.state),
       dryRun: opts.dryRun,
       exit: exitWork(),
       made: new Set(),

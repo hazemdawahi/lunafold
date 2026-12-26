@@ -214,6 +214,28 @@ func TestARegistrationSaysWhatIsOnlyHere(t *testing.T) {
 	behind(true)
 	flush("")
 	behind(false)
+	// A flush whose time is over before it can ask the hub, as at a short sleep in the second after an upload.
+	late, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	tooLate := func() {
+		t.Helper()
+		if _, err := lap.s.FlushSession(late, sid, 1); err == nil {
+			t.Fatal("a flush without time says that it worked")
+		}
+	}
+	tooLate()
+	behind(false) // nothing new
+	lap.appendTranscript(t, prompt(t, "u2", lap.space, 3, "and then"))
+	tooLate()
+	behind(true)
+	flush("")
+	behind(false)
+	release := lap.s.HoldWork() // a pass that does not end in time
+	tooLate()
+	release()
+	behind(true)
+	flush("")
+	behind(false)
 }
 
 // On a used-up day the setup is asked for once, and again when the next one begins. A device that starts asks once more.

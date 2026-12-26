@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,7 +44,8 @@ type Options struct {
 
 func (o Options) env(name string) (value string) {
 	for _, kv := range o.Environ {
-		if v, ok := strings.CutPrefix(kv, name+"="); ok {
+		// Windows tells `Path` and `PATH` not apart.
+		if n, v, _ := strings.Cut(kv, "="); n == name || o.Goos == "windows" && strings.EqualFold(n, name) {
 			value = v
 		}
 	}
@@ -143,8 +145,8 @@ type finder struct {
 	// The folders that say which others are never linked.
 	above      []step // the home folder and all above it
 	temporary  []fs.FileInfo
-	settings   [][]step // of the agents, each with all above it
-	library    fs.FileInfo
+	settings   [][]step    // of the agents, each with all above it
+	library    fs.FileInfo // where the system keeps what belongs to the apps
 	whole      []fs.FileInfo
 	projectsAt string // the folder that a Linux desktop made for projects, or ""
 
@@ -160,7 +162,11 @@ func newFinder(o Options) *finder {
 	f := &finder{o: o, home: filepath.Clean(o.Home), uid: uint32(os.Getuid()), open: os.Open, places: map[string]project{}}
 	f.realHome = real(f.home)
 	f.above = append(up(f.home), up(f.realHome)...)
-	for _, dir := range []string{o.env("TMPDIR"), "/tmp", "/var/tmp", "/var/folders"} {
+	temporary := []string{o.env("TMPDIR"), "/tmp", "/var/tmp", "/var/folders"}
+	if o.Goos == "windows" {
+		temporary = []string{o.env("TEMP"), o.env("TMP"), filepath.Join(o.env("SystemRoot"), "Temp")}
+	}
+	for _, dir := range temporary {
 		if info := stat(dir); at(f.above, info) < 0 { // in one that holds the home folder is all that the person has
 			f.temporary = append(f.temporary, info)
 		}
@@ -170,8 +176,11 @@ func newFinder(o Options) *finder {
 			f.settings = append(f.settings, up(dir), up(real(dir)))
 		}
 	}
-	if o.Goos == "darwin" {
+	switch o.Goos {
+	case "darwin":
 		f.library = stat(filepath.Join(f.home, "Library"))
+	case "windows":
+		f.library = stat(filepath.Join(f.home, "AppData"))
 	}
 	for _, dir := range f.personal() {
 		f.whole = append(f.whole, stat(dir))
@@ -422,7 +431,7 @@ func (f *finder) walk(ctx context.Context, dirs []string) {
 		var next []folder
 		all := each(ctx, todo, func(d folder) (s seen) {
 			info, entries := f.list(d.path)
-			if info == nil || d.disk != 0 && d.disk != disk(info) {
+			if info == nil || d.disk != 0 && d.disk != disk(d.path, info) {
 				return s
 			}
 			if slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == ".git" }) {
@@ -431,9 +440,10 @@ func (f *finder) walk(ctx context.Context, dirs []string) {
 					return s
 				}
 			}
+			here := disk(d.path, info)
 			for _, e := range entries {
 				if e.IsDir() && !strings.HasPrefix(e.Name(), ".") && e.Name() != "node_modules" {
-					s.in = append(s.in, folder{filepath.Join(d.path, e.Name()), disk(info)})
+					s.in = append(s.in, folder{filepath.Join(d.path, e.Name()), here})
 				}
 			}
 			return s
@@ -504,13 +514,13 @@ func (f *finder) gitFile(dir string) (root string, submodule bool) {
 	}
 	common := from(git, "commondir", "")
 	if common == "" {
-		return dir, strings.Contains(git, "/modules/")
+		return dir, strings.Contains(filepath.ToSlash(git), "/modules/")
 	}
 	common = f.shown(real(common))
 	// The repository of a worktree is the folder with the .git that they share, also when that is only a file which leads to
 	// a bare one beside it.
-	if before, _, ok := strings.Cut(common+"/", "/.git/"); ok {
-		return cmp.Or(before, "/"), false
+	if before, _, ok := strings.Cut(common+separator, separator+".git"+separator); ok {
+		return cmp.Or(before, separator), false
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(common), ".git")); err == nil {
 		return filepath.Dir(common), false
@@ -577,7 +587,7 @@ func (f *finder) refusal(p string, found bool) contract.FolderRefusal {
 		return contract.RefusedWhole
 	case f.o.Disk(p):
 		return contract.RefusedDisk
-	case !usable(p), found && !ownedBy(info, f.uid):
+	case !usable(p), found && !ownedBy(p, info, f.uid):
 		return contract.RefusedNotYours
 	}
 	return ""
@@ -621,7 +631,8 @@ func at(way []step, folder fs.FileInfo) int {
 func (f *finder) spelled(p string) string {
 	dir, name := filepath.Dir(p), filepath.Base(p)
 	if dir == p || p == f.home {
-		return p
+		drive := filepath.VolumeName(p) // "c:" for a person, "C:" for Windows and the agents
+		return strings.ToUpper(drive) + p[len(drive):]
 	}
 	dir = f.spelled(dir)
 	p = filepath.Join(dir, name)
@@ -660,7 +671,12 @@ func (f *finder) shown(p string) string {
 // below reports whether p is strictly below the home folder.
 func (f *finder) below(p string) bool { return p != f.home && within(p, f.home) }
 
-// within reports whether p is dir or below it.
+const separator = string(filepath.Separator)
+
+// within reports whether p is dir or below it. Windows folds names.
 func within(p, dir string) bool {
-	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
+	if runtime.GOOS == "windows" {
+		p, dir = strings.ToLower(p), strings.ToLower(dir)
+	}
+	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, separator)+separator)
 }

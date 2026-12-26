@@ -114,7 +114,7 @@ func (f *finder) usedAt(dir string) (project, bool) {
 	}
 	p := f.shown(real(dir))
 	info, err := os.Stat(p)
-	if err != nil || disk(info) != disk(f.above[0].info) || !f.below(p) || f.refusal(p, true) != "" {
+	if err != nil || disk(p, info) != disk(f.above[0].path, f.above[0].info) || !f.below(p) || f.refusal(p, true) != "" {
 		return project{}, false
 	}
 	p = f.spelled(p) // ~/Dev may be ~/dev since then, and a disk that folds names opens both

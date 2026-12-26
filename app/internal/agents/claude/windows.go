@@ -1,14 +1,22 @@
 package claude
 
 import (
-	"io"
-	"os"
+	"runtime"
 	"strings"
-
-	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
-// What Claude Code does differently on a PC, as plain functions that run on every system. Nothing calls them yet.
+// What Claude Code does differently on a PC, as plain functions that run on every system.
+
+// foldsVars: this system tells the names of two variables apart by more than the case of their letters. A test changes it.
+var foldsVars = runtime.GOOS == "windows"
+
+// varName is the name of a variable as it is compared here. Every name that Lunafold asks for is in capitals.
+func varName(name string) string {
+	if foldsVars {
+		return strings.ToUpper(name)
+	}
+	return name
+}
 
 // WindowsTmpRoot is Claude Code's temp root there: <CLAUDE_CODE_TMPDIR>\claude, else \claude in the folder that Node.js
 // takes (os.tmpdir). There is no user id in it. "" when env names no folder.
@@ -35,42 +43,6 @@ func WindowsTmpRoot(env []string) string {
 
 func onDrive(p string) bool {
 	return len(p) > 2 && p[1] == ':' && (p[2] == '\\' || p[2] == '/')
-}
-
-// FindOnWindows finds the claude.exe to run, folder by folder of env's PATH: the one in it, else the one in the npm package
-// behind a claude.cmd there. The .cmd itself is never run: cmd.exe would read the arguments again. Last comes the folder
-// of Claude Code's own installer, which does not add it to PATH. What isProgram (IsWindowsProgram) refuses is passed over:
-// an old Claude Desktop puts a Claude.exe first on PATH that no program can open.
-func FindOnWindows(env []string, isProgram func(path string) bool) (string, error) {
-	const inPackage = `@anthropic-ai\claude-code\bin\claude.exe`
-	for _, dir := range strings.Split(lookupEnvFold(env, "PATH"), ";") {
-		dir = strings.TrimRight(strings.Trim(strings.TrimSpace(dir), `"`), `\/`) + `\`
-		if !onDrive(dir) && !strings.HasPrefix(dir, `\\`) {
-			continue // it depends on the folder that a program stands in
-		}
-		for _, in := range []string{`claude.exe`, `node_modules\` + inPackage, `..\` + inPackage} { // a project's node_modules\.bin
-			if isProgram(dir + in) {
-				return dir + in, nil
-			}
-		}
-	}
-	if home := lookupEnvFold(env, "USERPROFILE"); home != "" && isProgram(home+`\.local\bin\claude.exe`) {
-		return home + `\.local\bin\claude.exe`, nil
-	}
-	return "", contract.Errorf(contract.CodeAgentStartFailed, "claude.exe not found on PATH")
-}
-
-// IsWindowsProgram: the file begins as every .exe does. npm 12 leaves a text file of that name where the package's
-// install script did not run.
-func IsWindowsProgram(path string) bool {
-	f, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	var b [2]byte
-	_, err = io.ReadFull(f, b[:])
-	return err == nil && string(b[:]) == "MZ"
 }
 
 // windowsManagedSettings is the settings file of a PC's administrator.

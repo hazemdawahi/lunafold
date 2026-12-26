@@ -9,7 +9,7 @@ import type { FirstLook, PasskeyNote } from "../contract.ts";
 import { SetupError } from "../errors.ts";
 import type { Wait } from "../io/types.ts";
 import { platformOf } from "../platform/index.ts";
-import { agentLines, agentSignIn, FIRST_AGENT, withKeys } from "../run/agents.ts";
+import { agentLines, agentSignIn, agentStart, FIRST_AGENT, sayWsl, withKeys } from "../run/agents.ts";
 import { background } from "../run/background.ts";
 import { firstLook, makeFolder, nameWorkspace, type Pick, pickFolder, wasSent } from "../run/folder.ts";
 import { connectPhone, nobodyScanned } from "../run/phone.ts";
@@ -53,7 +53,7 @@ export async function runInit(ctx: Ctx): Promise<number> {
     io.out.block(NO_TERMINAL);
     return 2;
   }
-  checkPlatform(ctx);
+  await checkPlatform(ctx);
   serverComesByAdd(ctx);
   io.out.title(ctx.pkg.version);
   if (ctx.dryRun) io.out.warn("Dry run: every step is printed, nothing is changed or contacted.");
@@ -117,7 +117,8 @@ async function firstSetup(ctx: Ctx): Promise<number> {
     .catch(() => false as const);
   await program;
   const look = withKeys(await during(ctx, "Looking for your projects", firstLook(ctx)), io.sys.env);
-  const signedOut = agentLines(look, out);
+  const signedOut = agentLines(look, io);
+  await sayWsl(ctx, look);
   const signedIn = signedOut !== null && (await agentSignIn(ctx, signedOut));
 
   // A recovery asks nothing of a hub that may not know this computer any more.
@@ -135,7 +136,9 @@ async function firstSetup(ctx: Ctx): Promise<number> {
   const rest = async (wait: Wait): Promise<boolean> => {
     if (atCloudflare) {
       const command = commandOf(look, signedIn);
-      passkey = await makeHub(ctx, pick, command === undefined ? "" : ` You can use \`${command}\` in another window.`);
+      // Where `Path` does not have it, Lunafold starts it, and no window knows that yet.
+      const typed = command !== undefined && !(await agentStart(ctx, command)).newWindow;
+      passkey = await makeHub(ctx, pick, typed ? ` You can use \`${command}\` in another window.` : "");
     }
     // One that still runs here, of a setup whose record is gone, would send its folder with the new key at once.
     if (!wasSent(state)) await (await platformOf(io).service(ctx)).remove();

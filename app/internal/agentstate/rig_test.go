@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"hash/crc32"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -250,6 +252,33 @@ func (d *device) logical(t *testing.T, device string) string {
 		t.Fatal(err)
 	}
 	return string(out)
+}
+
+// inJSON is path as it stands inside a JSON text: on Windows each backslash is there twice.
+func inJSON(path string) string {
+	b, _ := json.Marshal(path)
+	return string(b[1 : len(b)-1])
+}
+
+// onDevice is lines, which were written on from, as the agent on to has them.
+func onDevice(lines string, from, to *device) string {
+	return strings.ReplaceAll(lines, inJSON(from.space), inJSON(to.space))
+}
+
+// private: nobody but the owner reads the file. The mode says nothing of that on Windows.
+func private(info fs.FileInfo) bool { return runtime.GOOS == "windows" || info.Mode().Perm() == 0o600 }
+
+// mayLink: this user may make symlinks, which not every one on a PC may.
+func mayLink(t *testing.T) bool {
+	return os.Symlink("x", filepath.Join(t.TempDir(), "link")) == nil
+}
+
+// serverRunsHere skips a test of what only a server does with links and modes: no server runs Windows.
+func serverRunsHere(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("a server runs Linux")
+	}
 }
 
 func writeFile(t *testing.T, p, content string) {

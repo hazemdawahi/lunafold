@@ -92,7 +92,7 @@ func TestAgentKeyInTheContainer(t *testing.T) {
 	}
 	file, _ := os.Stat(files[0])
 	dir, _ := os.Stat(filepath.Dir(files[0]))
-	if file.Mode().Perm() != 0o600 || dir.Mode().Perm() != 0o700 {
+	if contract.HostOS() != contract.OSWindows && (file.Mode().Perm() != 0o600 || dir.Mode().Perm() != 0o700) { // no PC is a server
 		t.Fatalf("modes %v %v", file.Mode(), dir.Mode())
 	}
 	if code, _, _ := r.inContainer(t, nil, "agent", "logout", "gemini"); code != 0 {
@@ -123,7 +123,7 @@ func TestAgentKeyOnAServer(t *testing.T) {
 		t.Fatal("this computer kept the server's key")
 	}
 	s.put("login-status", "2")
-	if code, _, errOut := r.run(t, "x\n", "agent", "key", "gemini", "--on", "box"); code != exitError || !strings.Contains(errOut, "npx lunafold init") {
+	if code, _, errOut := r.run(t, "x\n", "agent", "key", "gemini", "--on", "box"); code != exitError || !strings.Contains(errOut, contract.SetupCommand("init")) {
 		t.Fatalf("an older server: %d %q", code, errOut)
 	}
 }
@@ -306,8 +306,9 @@ func TestASignInComesBackToTheServer(t *testing.T) {
 			}
 			a.mu.Lock()
 			defer a.mu.Unlock()
-			for _, argv := range a.argv { // one connection for all, and none of the person's forwardings
-				if !slices.ContainsFunc(argv, func(s string) bool { return strings.HasPrefix(s, "ControlPath=/tmp/lunafold-") }) || !slices.Contains(argv, "ClearAllForwardings=yes") || !slices.Contains(argv, "sam@box") {
+			for _, argv := range a.argv { // one connection for all, which ssh on Windows does not have, and none of the person's forwardings
+				shared := slices.ContainsFunc(argv, func(s string) bool { return strings.HasPrefix(s, "ControlPath=/tmp/lunafold-") })
+				if shared == (contract.HostOS() == contract.OSWindows) || !slices.Contains(argv, "ClearAllForwardings=yes") || !slices.Contains(argv, "sam@box") {
 					t.Fatalf("ssh %q", argv)
 				}
 			}
@@ -351,6 +352,9 @@ func TestNoWayBack(t *testing.T) {
 
 // An agent of the person's own file, with the daemon: it is found, asked, listed, and signed in to with its own command.
 func TestAnAgentOfAFile(t *testing.T) {
+	if contract.HostOS() == contract.OSWindows {
+		t.Skip("a person's own agent does not run on a PC yet (D-434)")
+	}
 	r := newRig(t, true)
 	fake, err := adaptertest.BuildFakeAgent(t.TempDir())
 	if err != nil {

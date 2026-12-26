@@ -1057,6 +1057,13 @@ export class Sessions {
     return true;
   }
 
+  /** `c` for a grant, with the system of the device that the reply was cut on, as that said itself (D-865). */
+  private withSystem(c: Continuation | null): Continuation | null {
+    const d = c?.needed === true ? this.host.devices.get(c.fromDeviceId ?? "") : null;
+    if (d === null || d.revokedAt !== null || (d.os !== "darwin" && d.os !== "linux" && d.os !== "windows")) return c;
+    return { ...c!, fromOs: d.os };
+  }
+
   /** The holder dealt with the cut reply (D-603): its message belongs to the reply that `runs` now, or nothing is left of it. */
   cutReplyDone(s: SessionRec, runs: boolean): void {
     const c = s.pendingContinuation;
@@ -1212,7 +1219,7 @@ export class Sessions {
       const msg: OutMsg =
         s.request !== null
           ? { type: "session.create", requestId: s.sessionId, agent: s.agent, spaceId: s.spaceId, cwd: s.cwd, agentModeId: s.request.agentModeId ?? DEFAULT_SESSION_MODE, lease, prompt: s.request.prompt, ...withTrust, ...(s.changeOf === undefined ? {} : { handoverFrom: handoverFrom(this, s) }) }
-          : { type: "lease.granted", lease, reason, resumeFrom: s.resumeFrom, continuation: s.pendingContinuation, session: summaryOf(s, true), ...withTrust, ...picked };
+          : { type: "lease.granted", lease, reason, resumeFrom: s.resumeFrom, continuation: this.withSystem(s.pendingContinuation), session: summaryOf(s, true), ...withTrust, ...picked };
       if (s.request !== null) {
         s.request.state = "starting";
         s.request.updatedAt = at;

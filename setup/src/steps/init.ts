@@ -16,7 +16,7 @@ export { runInit } from "./start.ts";
 export async function runAdapter(ctx: Ctx): Promise<void> {
   const { io } = ctx;
   if (ctx.dryRun) io.out.warn("Dry run: every step is printed, nothing is changed or contacted.");
-  checkPlatform(ctx);
+  await checkPlatform(ctx);
   await io.fs.mkdir(ctx.paths.dir, 0o700);
   const unlock = ctx.dryRun ? null : await acquireLock(ctx);
   try {

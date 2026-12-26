@@ -136,6 +136,7 @@ func sshArgv(tty, dest, cmd string) []string {
 }
 
 func TestAgentAuthSetOnOwnMachine(t *testing.T) {
+	notOnAPC(t, standInServer)
 	r := newRig(t, false)
 	s := newFakeServer(t)
 	r.runInput = s.ssh
@@ -224,6 +225,7 @@ func TestAgentAuthSetTakesAnAPIKeyOnly(t *testing.T) {
 // machine.md §3.1, D-338: --now signs Claude out in the container, so that the server has a key or a login, and
 // recreates it, with docker as this user may run it. When that needs a password nothing changes.
 func TestOwnScriptRestartsWithCompose(t *testing.T) {
+	notOnAPC(t, standInServer)
 	const up = "docker compose --project-directory %s -f %s/compose.yaml up -d --force-recreate"
 	for _, c := range []struct {
 		name, files, docker, says string

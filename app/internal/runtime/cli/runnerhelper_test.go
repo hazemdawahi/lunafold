@@ -10,6 +10,7 @@ import (
 // `lunafold runner helper` prints one file for the installer, needs no token and no setting, and says yes to a power-off
 // or a restart only when it is told so in full (power.md §6.2). `lunafold runner` alone is still the runner (TestRunnerHealthCommand).
 func TestRunnerHelperCommand(t *testing.T) {
+	notOnAPC(t, runsOnAServer)
 	r := newRig(t, false)
 	for _, c := range []struct {
 		args     string

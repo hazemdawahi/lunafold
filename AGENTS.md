@@ -4,10 +4,10 @@ Lunafold gives a developer one workspace for all their projects, with any agent 
 conversations stay in sync on their computers and servers, and a session moves to the machine they pick. The
 repository holds one Go program (`lunafold`: the daemon on a computer, the runner on a server, and the command line),
 the hub (a Cloudflare Worker in the user's own account, which serves the web app), the setup program (the npm package
-`lunafold`) and the server image. The code on `main` is an early version for Macs and Linux computers (0.1.3, built
-from source). The owner's plan for the launch in early 2027 is private: it lives only on the owner's computer, never in
-this repository. Until then the package on npm (0.0.1) only holds the name: its command prints a notice and changes
-nothing. This file is for an agent that changes the repository. To help a person use Lunafold, read
+`lunafold`) and the server image. The code on `main` is an early version for Macs, Linux computers and Windows PCs
+(0.1.3, built from source). The owner's plan for the launch in early 2027 is private: it lives only on the owner's
+computer, never in this repository. Until then the package on npm (0.0.1) only holds the name: its command prints a
+notice and changes nothing. This file is for an agent that changes the repository. To help a person use Lunafold, read
 `docs/guide/for-coding-agents.md` instead.
 
 ## Layout
@@ -20,7 +20,7 @@ nothing. This file is for an agent that changes the repository. To help a person
 | `machine/`, `deploy/` | The server image, `compose.yaml` and the installer `install.sh` |
 | `setup/` | The npm package `lunafold`: `init` and `uninstall` |
 | `contracts/` | The specification: one Markdown file per topic, `schema/`, `examples/`, `ts/` and `DECISIONS.md` |
-| `e2e/` | The end to end harness (`src/`, `test/`), the chaos suite (`chaos/`, and the storm in `stress/`), the lanes of the nightly run (`lanes/`), the scripts for real machines (`real/`), and `codex/`: the published Codex with a scripted model, every night at GitHub (`.github/workflows/codex.yml`) |
+| `e2e/` | The end to end harness (`src/`, `test/`), the chaos suite (`chaos/`, and the storm in `stress/`), the lanes of the nightly run (`lanes/`), one day of a PC on GitHub's Windows machines (`windows/`), the scripts for real machines (`real/`), and `codex/`: the published Codex with a scripted model, every night at GitHub (`.github/workflows/codex.yml`) |
 | `docs/` | `guide/` (the user docs), `DESIGN.md`, and reports in `build/`, `integration/`, `chaos/` |
 | `site/` | The website: plain static files, deployed as they are. `index.html` and `page.css` are its page, and `site/docs/` is generated |
 | `tools/docs/` | The script that builds the website's docs from `docs/guide/` |

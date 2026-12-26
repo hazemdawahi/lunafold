@@ -5,9 +5,11 @@ import { join } from "node:path";
 import { type Ctx, persist, wranglerJs } from "../context.ts";
 import { DEFAULTS } from "../contract.ts";
 import { SetupError } from "../errors.ts";
+import { appControlOn } from "../io/windows.ts";
 import { INSTALL_MARKER, InstallError, installCause, isVersionName, removeLeftovers, treeKey } from "../lib/adapter.ts";
 import { npmSettings } from "../lib/npm-settings.ts";
 import { tilde } from "../lib/shell-path.ts";
+import { platformOf } from "../platform/index.ts";
 import type { Background, Job } from "../run/background.ts";
 import { cleaned } from "../ui/look.ts";
 import { making } from "./laptop.ts";
@@ -83,7 +85,14 @@ export async function cloudflareTool(ctx: Ctx): Promise<void> {
         },
       };
       await making(ctx, "tool", () => installTree(ctx, tree));
-      if (!(await starts())) throw new Error("it does not start on this computer.");
+      if (!(await starts())) {
+        if (platformOf(io).os === "windows" && (await appControlOn({ exec: io.exec, env: io.sys.env }))) {
+          // One of its programs carries no signature. The line that a phone shows needs none of them.
+          const line = "set up Lunafold on another computer first. Then open it on your phone and choose Add a computer: it shows a line to type here.";
+          throw new InstallError("Smart App Control of Windows is on and blocks a part of it.", "other", line);
+        }
+        throw new Error("it does not start on this computer.");
+      }
     }
   } catch (e) {
     await io.fs.remove(partOf(root, VERSION).staging).catch(() => undefined);

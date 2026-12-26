@@ -645,6 +645,27 @@ describe("a message stays with its reply (modes.md §7, D-604)", () => {
     expect(pendingPaths).toEqual(["a.txt", "b.txt", "c.txt", ...many].slice(0, DEFAULTS.pendingPathsMax));
   });
 
+  it("a grant names the system that the reply was cut on: that computer's own word, never one of a release (D-865)", async () => {
+    const known = (os: string | null, revokedAt: number | null = null) => inApp((app) => void Object.assign(app.devices.get(laptopId())!, { os, revokedAt }));
+    const p = await server();
+    const { h, t } = await runs();
+    await known("windows");
+    await h.release({ needed: true, reason: "shutdown", turnState: "mid_turn", turnId: t, cutAt: 1, fromDeviceId: laptopId(), fromOs: "linux" });
+    expect((await rec(h.id)).pendingContinuation).not.toHaveProperty("fromOs");
+    await pick(h.id, serverId());
+    const seen: unknown[] = [];
+    for (const next of [() => known("linux"), () => known("a later one"), () => known("windows", 1), () => known("darwin")]) {
+      const { held, grant } = await take(p, h.id);
+      expect(grant.continuation).toMatchObject({ needed: true, turnId: t, fromDeviceId: laptopId() });
+      seen.push("fromOs" in grant.continuation ? grant.continuation.fromOs : "none");
+      await held.state("idle");
+      await next();
+      await held.release({ ...grant.continuation, prompt: undefined });
+    }
+    expect(seen).toEqual(["windows", "linux", "none", "none"]);
+    expect((await take(p, h.id)).grant.continuation.fromOs).toBe("darwin");
+  });
+
   it("a computer of 0.1.3 says `idle` after a cut, and its lease runs out: the message is still there", async () => {
     const { h, m, t } = await runs();
     await ends(h, t, "handoff");

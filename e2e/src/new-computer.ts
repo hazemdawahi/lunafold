@@ -5,7 +5,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Laptop, runOnce, type LaptopOptions } from "./instances.ts";
-import { E2E_ROOT } from "./paths.ts";
+import { E2E_ROOT, program } from "./paths.ts";
 import { ManagedProcess } from "./proc.ts";
 import type { RouterInstance } from "./router.ts";
 import { waitFor } from "./wait.ts";
@@ -73,7 +73,7 @@ export class NewComputer extends Laptop {
 
   /** What setup installed. */
   get lunafold(): string {
-    return join(this.home, ".lunafold", "bin", "lunafold");
+    return join(this.home, ".lunafold", "bin", program("lunafold"));
   }
 
   protected override get program(): string {
@@ -90,10 +90,15 @@ export class NewComputer extends Laptop {
 
   /** `npx lunafold join <args>` in a terminal of this computer. */
   join(...args: string[]): JoinRun {
+    return this.setup("join", ...args);
+  }
+
+  /** `npx lunafold <args>` there: `join`, or `uninstall`, to whose question it says yes. */
+  protected setup(...args: string[]): JoinRun {
     const { router, logFile } = this.around;
     const process_ = new ManagedProcess("join", {
       command: process.execPath,
-      args: ["--experimental-transform-types", "--disable-warning=ExperimentalWarning", join(E2E_ROOT, "src", "join-program.ts"), "join", ...args],
+      args: ["--experimental-transform-types", "--disable-warning=ExperimentalWarning", join(E2E_ROOT, "src", "join-program.ts"), ...args],
       env: {
         ...this.env(),
         SHELL: "/bin/zsh",

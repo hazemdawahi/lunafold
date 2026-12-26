@@ -13,6 +13,7 @@ import (
 // data.md §6.3: `lunafold runner data-pipe` is a line to the running runner's socket and nothing else: what is not the
 // runner's never gets into its output, and it is no command a person finds in the usage text.
 func TestRunnerDataPipe(t *testing.T) {
+	notOnAPC(t, runsOnAServer)
 	r := newRig(t, false)
 	e, out, errOut := r.env("", "runner", "data-pipe")
 	e.Environ = append(e.Environ, "LUNAFOLD_DATA="+r.home)

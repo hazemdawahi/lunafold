@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/agents/claude"
+	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/kept"
 )
@@ -866,9 +867,7 @@ func TestALinkedFileStays(t *testing.T) {
 	writeFile(t, filepath.Join(real, "rules", "r.md"), "my rule\n")
 	desk.remove(t, "CLAUDE.md")
 	for name, to := range map[string]string{"CLAUDE.md": filepath.Join(real, "CLAUDE.md"), "rules": filepath.Join(real, "rules")} {
-		if err := os.Symlink(to, filepath.Join(desk.cfg, name)); err != nil {
-			t.Fatal(err)
-		}
+		agentstate.MakeSymlink(t, to, filepath.Join(desk.cfg, name))
 	}
 	book.write(t, "CLAUDE.md", "x\ny\n")
 	book.write(t, "rules/b.md", "b\n")
@@ -889,7 +888,7 @@ func TestPluginFiles(t *testing.T) {
 	t.Parallel()
 	const v1, v2 = "plugins/cache/m/p/1.0.0/a.js", "plugins/cache/m/p/2.0.0/a.js"
 	list := func(dir, version, at string) string {
-		return `{"version":2,"plugins":{"p@m":[{"scope":"user","installPath":"` + dir + `/plugins/cache/m/p/` + version + `","version":"` + version + `","lastUpdated":"` + at + `"}]}}`
+		return `{"version":2,"plugins":{"p@m":[{"scope":"user","installPath":"` + inJSON(dir) + `/plugins/cache/m/p/` + version + `","version":"` + version + `","lastUpdated":"` + at + `"}]}}`
 	}
 	f := newFleet()
 	book := f.laptop(t, bookID, "MacBook", nil)
@@ -898,7 +897,7 @@ func TestPluginFiles(t *testing.T) {
 	book.write(t, "plugins/installed_plugins.json", list(book.cfg, "1.0.0", "2026-01-01T00:00:00.000Z"))
 	f.meet(t, book, desk)
 	want(t, "a plugin", v1, "one\n", desk)
-	if text := desk.read(t, "plugins/installed_plugins.json"); !strings.Contains(text, desk.cfg+"/plugins/cache/m/p/1.0.0") {
+	if text := desk.read(t, "plugins/installed_plugins.json"); !strings.Contains(text, filepath.ToSlash(desk.cfg)+"/plugins/cache/m/p/1.0.0") {
 		t.Fatalf("the list of the desktop: %s", text)
 	}
 	later(t)

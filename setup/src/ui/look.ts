@@ -1,6 +1,7 @@
 // What setup's lines look like: the marks, the colors of the logo, and where a text breaks. Nothing here prints.
 import { stripVTControlCharacters } from "node:util";
 import type { Problem } from "../io/types.ts";
+import { onWindows } from "../lib/windows.ts";
 
 /** What a stream can show. */
 export interface Look {
@@ -107,6 +108,9 @@ export function styled(look: Look, line: string, rest: (text: string) => string 
     .join("");
 }
 
+/** Windows' own PowerShell runs no script until its user allows it, and `npx` is one there: every text says `npx.cmd` (D-862). */
+export const forHere = (text: string): string => (onWindows() ? text.replace(/\bnpx(?= (?:--yes )?(?:lunafold|wrangler)\b)/g, "npx.cmd") : text);
+
 /** What stands before the first line of a text. */
 export interface Sign {
   text: string;
@@ -122,7 +126,7 @@ export interface Layout {
 export function lay(look: Look, text: string, { sign, indent = 4, paint: rest }: Layout = {}): string[] {
   const pad = sign === undefined ? indent : widthOf(sign.text) + 3;
   const width = look.columns() === Infinity ? Infinity : Math.min(Math.max(look.columns(), 40) - 4, 64);
-  return wrap(look, text, width - (pad - 2)).map((line, i) => {
+  return wrap(look, forHere(text), width - (pad - 2)).map((line, i) => {
     if (i === 0 && sign !== undefined) return `  ${sign.painted} ${styled(look, line, rest)}`;
     return line === "" ? "" : `${" ".repeat(pad)}${styled(look, line, rest)}`;
   });

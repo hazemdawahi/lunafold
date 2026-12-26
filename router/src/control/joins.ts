@@ -457,10 +457,14 @@ const codeHash = (code: string): string => sha256HexSync(code.toUpperCase().repl
 
 /** Where the space lies on a computer, below its home folder; null when it is not in there, or no `hello` said it. */
 export function placeOf(paths: PathProfile | null, spaceId: string): string | null {
-  const parts = (path: unknown) => (typeof path === "string" && path.startsWith("/") ? path.normalize("NFC").split("/").filter((s) => s !== "" && s !== ".") : null);
+  // A PC's path starts with the letter of its disk, and a name in it is the same in any case of letters.
+  const onPc = /^[a-z]:\\/i.test(String(paths?.home));
+  const parts = (path: unknown) =>
+    typeof path === "string" && (onPc || path.startsWith("/")) ? path.normalize("NFC").split(onPc ? /[\\/]/ : "/").filter((s) => s !== "" && s !== ".") : null;
+  const same = (a: string, b = "") => a === b || (onPc && a.toLowerCase() === b.toLowerCase());
   const home = parts(paths?.home);
   const folder = parts(paths?.spaces?.[spaceId]);
-  if (home === null || folder === null || !home.every((s, i) => s === folder[i])) return null;
+  if (home === null || folder === null || !home.every((s, i) => same(s, folder[i]))) return null;
   const place = folder.slice(home.length).join("/");
   try {
     validatePath(place);

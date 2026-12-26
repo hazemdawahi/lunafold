@@ -4,7 +4,9 @@
 import { join } from "node:path";
 import { DEFAULTS } from "../contract.ts";
 import type { Fs } from "../io/types.ts";
+import { pathOf } from "./clean-path.ts";
 import { sha256Hex } from "./tokens.ts";
+import { onWindows, windowsEnv } from "./windows.ts";
 
 export const ACP_VERSION = DEFAULTS.claudeAgentAcpVersion;
 /** The adapter's package in a tree; the daemon runs its `dist/index.js` (agents.md §2.2). */
@@ -65,7 +67,8 @@ export function networkEnv(owner: Readonly<Record<string, string | undefined>>):
 
 /** npm's whole environment: `PATH`, `HOME`, its temporary cache and the owner's way to the network. */
 export const npmEnv = (owner: Readonly<Record<string, string | undefined>>, home: string, cache: string): Record<string, string> => ({
-  PATH: owner.PATH ?? "/usr/bin:/bin",
+  ...(onWindows() ? windowsEnv(owner, home) : {}),
+  PATH: pathOf(owner) ?? "/usr/bin:/bin",
   HOME: home,
   npm_config_cache: cache,
   ...networkEnv(owner),

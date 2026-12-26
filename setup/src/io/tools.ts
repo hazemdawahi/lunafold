@@ -1,10 +1,12 @@
 // Thin wrappers over local commands. Secrets go to children only on stdin.
-import { dirname, isAbsolute, join } from "node:path";
+import { existsSync } from "node:fs";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { DEFAULTS, type Os } from "../contract.ts";
 import { ApiError, SetupError } from "../errors.ts";
 import { atHome } from "../lib/at-home.ts";
 import { fromRegistry } from "../lib/adapter.ts";
 import { backoffMs } from "../lib/retry.ts";
+import { npmByNode, onWindows, started, WINDOWS_PROGRAMS } from "../lib/windows.ts";
 import type { Platform } from "../platform/index.ts";
 import { lastUsefulLine } from "../ui/look.ts";
 import { asObject, type FetchFn } from "./http.ts";
@@ -36,6 +38,7 @@ export function lunafoldCli(exec: Exec): LunafoldCli {
   return {
     async keychainSetDeviceToken(bin, token) {
       const r = await exec.run(bin, ["keychain", "set", "device-token"], { stdin: token });
+      if (onWindows()) started(r);
       if (r.code !== 0) throw new SetupError("keychain_failed", "This computer's key could not be stored.", AT_IT, { why: saidBy("lunafold keychain set", r) });
     },
     async joinCheck(bin, yes) {
@@ -277,11 +280,17 @@ const SECOND = 1000;
 
 /** `started`: what `npm_execpath` says, the npm whose `npx` runs setup. It need not be on the PATH. */
 export function npmCli(exec: Exec, fs: Fs, started = ""): Npm {
-  const which = async () => (await exec.which("npm")) ?? (/[\\/]npm-cli\.js$/.test(started) && (await fs.stat(started)) !== null ? started : null);
+  const script = async () => (/[\\/]npm-cli\.js$/.test(started) && (await fs.stat(started)) !== null ? started : null);
+  const which = async () => {
+    // As its own script it needs no cmd.exe, which would read signs in a folder's name as commands (D-862).
+    if (onWindows()) return npmByNode(process.execPath, existsSync) ?? (await script()) ?? exec.which("npm");
+    return (await exec.which("npm")) ?? script();
+  };
   return {
     which,
-    async run(args, { silent, ...opts }) {
-      const npm = (await which()) ?? "npm";
+    async run(own, { silent, ...opts }) {
+      const found = (await which()) ?? "npm";
+      const [npm, args] = onWindows() && found.endsWith(".js") ? [process.execPath, [found, ...own]] : [found, own];
       if (silent === undefined) return exec.run(npm, args, opts);
       const dead = new AbortController();
       let had = 0;
@@ -300,11 +309,14 @@ export function npmCli(exec: Exec, fs: Fs, started = ""): Npm {
   };
 }
 
-/** cgo as in a release: only macOS needs it. */
+/** cgo as in a release: only macOS needs it. The icon of a PC needs none, so it is always there; the one of a Mac is not. */
 export function goBuilder(exec: Exec, env: Record<string, string>, os: Os): GoBuilder {
   return {
     async buildLaptopBinary(repoRoot, out) {
-      const r = await exec.run("go", ["build", "-o", out, "./cmd/lunafold"], {
+      const tray = os === "windows" ? ["-tags", "lunafold_tray"] : [];
+      // Without a console: what starts at sign-in shows no window (D-427).
+      const quiet = basename(out) === WINDOWS_PROGRAMS[1] ? ["-ldflags", "-H=windowsgui"] : [];
+      const r = await exec.run("go", ["build", ...tray, ...quiet, "-o", out, "./cmd/lunafold"], {
         cwd: join(repoRoot, "app"),
         env: { ...env, CGO_ENABLED: os === "darwin" ? "1" : "0" },
       });

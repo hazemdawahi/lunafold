@@ -1,23 +1,26 @@
 // This computer: what differs between macOS and Linux, behind one interface. A step asks it and never the system's
-// name. Windows gets a file of its own beside these two.
+// name. The one of Windows is in io/windows.ts, with what else setup asks there.
 import type { Ctx, Paths } from "../context.ts";
 import type { Arch, Os } from "../contract.ts";
 import type { Exec, Fs, Io, Problem, Service, SystemInfo } from "../io/types.ts";
 import { darwin } from "./darwin.ts";
 import { linux } from "./linux.ts";
+import { win32 } from "../io/windows.ts";
 
 export interface Platform {
   /** Its name in a release archive, and in what this computer says of itself to the hub. */
   readonly os: Os;
   readonly thisComputer: "this Mac" | "this computer";
   /** Where this computer's key lies, as in "this computer's key in the Keychain". */
-  readonly tokenPlace: "the Keychain" | "~/.lunafold";
+  readonly tokenPlace: "the Keychain" | "~/.lunafold" | "Windows Credential Manager";
   /** "This Mac: macOS 26.1, Apple silicon" */
   line(io: Io): Promise<string>;
   /** Why this computer cannot be set up; null: it can. */
   setsUp(sys: SystemInfo): Problem | null;
   /** The release archive that holds its program. */
   archive(version: string, arch: Arch): string;
+  /** The files in that archive, and in ~/.lunafold/bin: the first is the command. */
+  readonly programs: readonly [string, ...string[]];
   /** Whether it shows pages to the person at it. */
   display(env: SystemInfo["env"]): boolean;
   /** Opens a link in the person's browser; false: nothing took it. */
@@ -37,4 +40,5 @@ export interface Platform {
 }
 
 /** Any other system is refused before something is asked of it (`checkPlatform`). */
-export const platformOf = (io: { sys: Pick<SystemInfo, "platform"> }): Platform => (io.sys.platform === "darwin" ? darwin : linux);
+export const platformOf = (io: { sys: Pick<SystemInfo, "platform"> }): Platform =>
+  io.sys.platform === "darwin" ? darwin : io.sys.platform === "win32" ? win32 : linux;

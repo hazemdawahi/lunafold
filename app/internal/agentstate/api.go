@@ -157,6 +157,7 @@ func (s *Sync) Apply(ctx context.Context) (int64, error) {
 // is no error: the result names the stored conversation. It ends a pass that has the lock.
 func (s *Sync) FlushSession(ctx context.Context, sessionID string, epoch int64) (contract.FlushResult, error) {
 	if err := s.lockNow(ctx); err != nil {
+		s.setUnsent(sessionID, true) // nobody could look
 		return contract.FlushResult{}, err
 	}
 	defer s.work.Unlock()
@@ -171,6 +172,8 @@ func (s *Sync) FlushSession(ctx context.Context, sessionID string, epoch int64) 
 	aside := false
 	if err == nil {
 		aside, err = s.uploadSession(ctx, sessionID, epoch, scopeFull, contract.SessionLazyWarnBytes, true)
+	} else if s.hasMore(sessionID) {
+		s.session(sessionID).Behind = true
 	}
 	switch {
 	case aside && err != nil:
@@ -200,6 +203,27 @@ func (s *Sync) FlushSession(ctx context.Context, sessionID string, epoch int64) 
 		res.Transcript = &contract.TranscriptRef{Version: e.Version, Size: e.Size, ContentID: e.ContentID}
 	}
 	return res, nil
+}
+
+// hasMore reports whether this device's copy of sid has words that are not stored, for a flush that could not ask the router.
+func (s *Sync) hasMore(sid string) bool {
+	t := &s.session(sid).Transcript
+	if t.LocalPath == "" {
+		return false // nothing of it ever went up, which its registration says
+	}
+	_, err := s.updateMirror(sid, t.LocalPath)
+	return err == nil && contract.ContentID(t.Chunks) != t.RemoteCID
+}
+
+// setUnsent notes that a flush of sid got no turn to look, until an upload did.
+func (s *Sync) setUnsent(sid string, on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if on {
+		s.unsent[sid] = true
+	} else {
+		delete(s.unsent, sid)
+	}
 }
 
 // flushMirror is updateMirror for a flush: it waits up to compactionWait for the end of an open

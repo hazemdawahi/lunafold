@@ -124,16 +124,21 @@ app/go.mod) is ignored.
 
 - Triggers, permissions and concurrency as in ci.yml; 60 minutes at most; no secrets. It stays a workflow of its own, so
   that a red Windows test does not hide in a long run, and it needs no branch rule.
-- Two machines: `windows-latest` (Windows Server 2025 on x64, with `-race`) and `windows-11-arm` (Windows 11 on Arm64,
-  for which Go has no race detector). The first step writes down the build number, the disks, Defender, Developer Mode,
-  the sleep states and `%TEMP%`.
-- `tools/windows/tests.ps1` builds one test program for each package, runs them as the machine's administrator, then
-  switches Developer Mode off, makes an ordinary user and runs the same programs as that user (DECISIONS.md D-430). A
-  second account is there for the tests that need a stranger at the daemon's socket. Each round ends with a list of the
-  failed and of the skipped tests, with the reason of each skip, of what the tests measured, and of each time that
-  Windows set its clock meanwhile. It is red too when it runs as the wrong user, when a package has no test that
-  passed, and when a test is skipped that only this round can run. The artifact `windows-tests-<machine>` keeps the
-  output, plain and as `go test -json` gives it, for 7 days, also when a test fails.
+- Two kinds of machines: `windows-latest` (Windows Server 2025 on x64, with `-race`) and `windows-11-arm` (Windows 11 on
+  Arm64, for which Go has no race detector). The first step writes down the build number, the disks, Defender, Developer
+  Mode, the sleep states and `%TEMP%`.
+- `tests`: the Go packages. Those of `sync` take as long as all others together and have a machine of their own
+  (`LUNAFOLD_TEST_PART`). `tools/windows/tests.ps1` builds one test program for each package, runs them as the machine's
+  administrator, then switches Developer Mode off, makes an ordinary user and runs the same programs as that user
+  (DECISIONS.md D-430). A second account is there for the tests that need a stranger at the daemon's socket. Each round
+  ends with a list of the failed and of the skipped tests, with the reason of each skip, of what the tests measured, and
+  of each time that Windows set its clock meanwhile. It is red too when it runs as the wrong user, when a package has no
+  test that passed, and when a test is skipped that only this round can run. The artifact
+  `windows-tests-<machine>-<part>` keeps the output, plain and as `go test -json` gives it, for 7 days, also when a test
+  fails.
+- `setup`: the build from source of `docs/guide/early-version.md`, a dry run of `init`, and setup's own tests.
+- `day`: one whole day of a PC (`e2e/windows`) for the user who is signed in and for an ordinary one, with the program as
+  a release has it, the hub beside it and a stand-in for `claude`. `on-linux` then opens the PC's repository on Linux.
 - What it does not show is in D-430. The tests with the build tag `!windows` are not in the lists.
 - The checkout turns `core.autocrlf` off for itself. The tests run with Git for Windows as it comes.
 

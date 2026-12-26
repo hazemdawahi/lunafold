@@ -1,9 +1,10 @@
 // Setup's lines in the owner's shell profile, each with a mark of its own at its end: the `lunafold` command on PATH,
 // as common installers do it, and on Linux without a systemd user manager the start of the background program.
 // Uninstall takes them out again.
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve, sep } from "node:path";
 import type { Os } from "../contract.ts";
 import type { Fs, Io } from "../io/types.ts";
+import { onWindows, pathEntries } from "./windows.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -20,7 +21,9 @@ const BASH_PROFILES = [".bash_profile", ".bash_login", ".profile"];
 
 /** Whether `dir` is an entry of PATH. */
 export const onPath = (pathVar: string | undefined, dir: string): boolean =>
-  (pathVar ?? "").split(":").some((p) => p.replace(/\/+$/, "") === dir);
+  onWindows()
+    ? pathEntries(pathVar).some((p) => p.replace(/[\\/]+$/, "").toLowerCase() === dir.toLowerCase())
+    : (pathVar ?? "").split(delimiter).some((p) => p.replace(/\/+$/, "") === dir);
 
 /** zsh reads its startup files from `$ZDOTDIR` when set (a relative one from HOME, where a login shell starts). */
 const zsh = (home: string, env: Env, file: ".zprofile" | ".zshrc"): string => join(env.ZDOTDIR ? resolve(home, env.ZDOTDIR) : home, file);
@@ -59,17 +62,25 @@ export const terminalProfiles = (home: string, env: Env): string[] => [
   ...new Set([zsh(home, env, ".zshrc"), join(home, ".zshrc"), join(home, ".bashrc")]),
 ];
 
-/** A path as the owner knows it: `~/…` under HOME, on one line. To be shown, not to be opened. */
+/** A path as the owner knows it: `~/…` under HOME, on Windows whole, since CMD has no `~`; on one line. To be shown, not to be opened. */
 export const tilde = (home: string, path: string): string =>
-  (path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path).replace(/[\r\n\u2028\u2029]+/g, " ");
+  (!onWindows() && path.startsWith(`${home}${sep}`) ? `~${path.slice(home.length)}` : path).replace(/[\r\n\u2028\u2029]+/g, " ");
 
 /** The same path as a word that can be typed after `cd`: with quotes where the shell would read more than a name in it. */
 export function typed(home: string, path: string): string {
   const shown = tilde(home, path);
+  // CMD and PowerShell both read these quotes. In CMD, `%` could still name a variable.
+  if (onWindows()) return /^[\w@+:,.\\-]+$/.test(shown) ? shown : `"${shown}"`;
   if (/^[\w~@%+=:,./-]+$/.test(shown)) return shown;
   const [, start = "", rest = ""] = /^(~\/)?(.*)$/.exec(shown) ?? [];
   return `${start}'${rest.replaceAll("'", "'\\''")}'`;
 }
+
+/** A program of a PC by its whole path, at the start of a line: PowerShell takes one in quotes for a text without the `&`. */
+export const asCommand = (home: string, program: string): string => {
+  const word = typed(home, program);
+  return word.startsWith('"') ? `& ${word}` : word;
+};
 
 /**
  * A line, not a comment, that sets PATH (`PATH=…`, `export PATH=…`, zsh's `path+=(…)`) with ~/.lunafold/bin in it:

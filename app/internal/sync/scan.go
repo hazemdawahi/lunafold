@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"maps"
 	"slices"
@@ -212,6 +213,9 @@ func (e *engine) look(full bool, dirs []string) (*scanOut, error) {
 	}
 	e.findMoved(out)
 	e.takeRules(out.moved)
+	if e.fs.windows {
+		e.comesAlong(out)
+	}
 	return out, nil
 }
 
@@ -469,6 +473,47 @@ func (e *engine) windowsFile(it *localItem, x *gitIndexes) {
 	it.edited = link && r.Local.Kind == kindFile && mode&gitTypeMask != gitFile
 }
 
+// comesAlong gives a file that was moved or renamed here what the disk of a PC cannot say and the record of its last place
+// does: the executable bit, that it stands for a symlink, and git's keys of a stored config (D-996). git's index knows a
+// file at its new place only once it was told.
+func (e *engine) comesAlong(out *scanOut) {
+	stays := func(p string, it *localItem) bool { r := e.recs[p]; return r.observed() && r.Local.Ino == it.st.Ino }
+	last := map[uint64]*record{} // of each file that is new at its place, by its inode
+	for p, it := range out.items {
+		if it.st.Kind == kindFile && !stays(p, it) {
+			last[it.st.Ino] = nil
+		}
+	}
+	if len(last) == 0 {
+		return
+	}
+	note := func(r *record) {
+		if best, ok := last[r.Local.Ino]; ok && r.Local.Kind == kindFile && (best == nil || later(r, best) > 0) {
+			last[r.Local.Ino] = r
+		}
+	}
+	for _, r := range e.recs {
+		note(r)
+	}
+	for _, f := range e.former {
+		note(f.record)
+	}
+	for p, it := range out.items {
+		r := last[it.st.Ino]
+		if r == nil || it.st.Kind != kindFile || stays(p, it) || !it.st.sameFile(r.Local) {
+			continue
+		}
+		if r.Kind == contract.EntrySymlink {
+			it.link, it.target = true, r.Target
+		} else if r.Exec {
+			it.st.Mode = 0o755
+		}
+		if r.GitOwn != nil && isGitConfig(p) {
+			e.gitOwn[p] = r.GitOwn
+		}
+	}
+}
+
 // lookAgain has the files of a git work tree looked at again when it is its index that changed: those
 // this device uploaded before the index said that they are executable, or symlinks (D-425). A full
 // scan looks at every file anyway.
@@ -722,6 +767,9 @@ func (e *engine) hashItems(ctx context.Context, out *scanOut) (same bool, err er
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
+			if !out.peek {
+				e.giveAutocrlf(it)
+			}
 			d, st, err := e.hashFile(it.name)
 			if err != nil {
 				st, _ = e.fs.lstat(it.name)
@@ -754,7 +802,15 @@ func (e *engine) hashFile(name string) (Digest, localStat, error) {
 		return Digest{}, localStat{}, err
 	}
 	defer f.Close()
-	d, err := digestReader(f, st.Size)
+	var d Digest
+	if e.ownGitConfig(name) && st.Size <= maxGitConfigBytes {
+		data := make([]byte, st.Size)
+		if _, err = io.ReadFull(f, data); err == nil {
+			d = digestBytes(e.asStored(name, data))
+		}
+	} else {
+		d, err = digestReader(f, st.Size)
+	}
 	if err != nil {
 		return Digest{}, localStat{}, err
 	}

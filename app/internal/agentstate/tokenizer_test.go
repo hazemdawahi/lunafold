@@ -74,7 +74,7 @@ func testProfile(t *testing.T) contract.PathProfile {
 
 func newTestTokenizer(t *testing.T, secrets ...string) *Tokenizer {
 	t.Helper()
-	tok, err := NewTokenizer(testProfile(t), secrets...)
+	tok, err := MacTokenizer(testProfile(t), secrets...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,9 +137,7 @@ func TestTokenizerRealpath(t *testing.T) {
 		t.Fatal(err)
 	}
 	link := filepath.Join(dir, "link")
-	if err := os.Symlink(real, link); err != nil {
-		t.Fatal(err)
-	}
+	MakeSymlink(t, real, link)
 	tok, err := NewTokenizer(contract.PathProfile{Home: link})
 	if err != nil {
 		t.Fatal(err)
@@ -148,8 +146,27 @@ func TestTokenizerRealpath(t *testing.T) {
 	if got := tok.TokenizeString(realResolved + "/f"); got != "@@LF_HOME@@/f" {
 		t.Fatalf("realpath not tokenized: %q", got)
 	}
-	if got := tok.DetokenizeString("@@LF_HOME@@/f"); got != link+"/f" {
+	if got := tok.DetokenizeString("@@LF_HOME@@/f"); got != filepath.Join(link, "f") {
 		t.Fatalf("detokenize = %q, want configured path", got)
+	}
+}
+
+// A value that is the name of a folder stays in the path of a file there, whatever the folder of the person is called.
+func TestAValueInThePathOfASpace(t *testing.T) {
+	const own = "other-project"
+	for _, home := range []string{"/Users/sam", "/Users/John Smith"} {
+		tok, err := MacTokenizer(contract.PathProfile{Home: home, Spaces: map[string]string{"spc_a": home + "/dev"}}, own)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := tok.tokenizeSecretString(home + "/dev/" + own + "/main.go"); got != "@@LF_SPACE:spc_a@@/"+own+"/main.go" {
+			t.Errorf("a path in a space: %q", got)
+		}
+		for _, s := range []string{"see " + home + "/dev/" + own, home + "/dev/app --realm=" + own, home + "/" + own, own} {
+			if got := tok.tokenizeSecretString(s); strings.Contains(got, own) {
+				t.Errorf("%q goes out as %q", s, got)
+			}
+		}
 	}
 }
 
