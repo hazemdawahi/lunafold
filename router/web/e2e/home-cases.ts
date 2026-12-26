@@ -741,6 +741,8 @@ export async function justSetUp(page: Page, mock: MockClient): Promise<void> {
   await mock.home("setup");
   await page.goto(`/setup#code=${SETUP_CODE}`);
   await page.getByRole("button", { name: /^Use ./ }).click();
+  // The page of the setup link shows Home already, for the moment until the one at "/" is in its place.
+  await page.waitForURL("/#/");
   await expect(page.locator('[data-slot="home-first"]')).toBeVisible();
 }
 

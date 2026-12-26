@@ -746,8 +746,15 @@ func TestTheSecondFlushReadsOnlyWhatChanged(t *testing.T) {
 	if got := c.remoteContent("d4/f4000"); got != "changed" {
 		t.Fatalf("d4/f4000 is %q", got)
 	}
-	if got := len(a.st.requests()) - before; got != 1 {
-		t.Fatalf("%d commits", got)
+	// Each of the two goes up once, and nothing else does. That can be two commits: the system tells of each file when it likes.
+	var sent []string
+	for _, r := range a.st.requests()[before:] {
+		for _, ch := range r.Changes {
+			sent = append(sent, string(ch.Op)+" "+ch.Path)
+		}
+	}
+	if slices.Sort(sent); !slices.Equal(sent, []string{"put d3/late.txt", "put d4/f4000"}) {
+		t.Fatalf("sent %v", sent)
 	}
 	if got := a.s.PendingPaths(testNS); !slices.Equal(got, copies) {
 		t.Fatalf("pending %v, before %v", got, copies)

@@ -32,7 +32,8 @@ type hub struct {
 	srv      *httptest.Server
 	upgrades atomic.Int64
 	pings    atomic.Int64
-	silent   atomic.Bool // it answers no ping and passes nothing on
+	silent   atomic.Bool  // it answers no ping and passes nothing on
+	late     atomic.Int64 // how long after the end of a socket it hears of that; 0: at once
 
 	mu     sync.Mutex
 	sides  map[[2]string]*side             // by the device and its peer
@@ -41,6 +42,7 @@ type hub struct {
 
 type side struct {
 	ws       *websocket.Conn
+	to       *side // the one socket that it was joined to, never a later one; nil while it waits
 	messages atomic.Int64
 	bytes    atomic.Int64
 }
@@ -77,8 +79,17 @@ func (h *hub) tunnel(w http.ResponseWriter, r *http.Request) {
 	me, peer := &side{ws: ws}, r.URL.Query().Get("peer")
 	here, there := [2]string{id, peer}, [2]string{peer, id}
 	h.mu.Lock()
+	if old := h.sides[here]; old != nil {
+		go old.ws.Close(contract.CloseReplaced, "replaced")
+	}
+	// A side that was joined before never meets a new one: its end is in the middle of the old connection.
+	if other := h.sides[there]; other != nil && other.to != nil {
+		delete(h.sides, there)
+		go other.ws.Close(contract.CloseGoingAway, "peer_gone")
+	}
 	h.sides[here] = me
 	if other := h.sides[there]; other != nil {
+		me.to, other.to = other, me
 		for _, s := range []*side{me, other} {
 			_ = s.ws.Write(context.Background(), websocket.MessageText, []byte(contract.TunnelReady))
 		}
@@ -90,7 +101,7 @@ func (h *hub) tunnel(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		h.mu.Lock()
-		other := h.sides[there]
+		other := me.to
 		h.mu.Unlock()
 		if typ != websocket.MessageBinary || other == nil {
 			_ = ws.Close(contract.CloseInvalidMessage, "invalid_message")
@@ -102,14 +113,17 @@ func (h *hub) tunnel(w http.ResponseWriter, r *http.Request) {
 			_ = other.ws.Write(context.Background(), websocket.MessageBinary, data)
 		}
 	}
+	time.Sleep(time.Duration(h.late.Load()))
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.sides[here] == me { // one side gone closes the other
+	if h.sides[here] == me {
 		delete(h.sides, here)
-		if other := h.sides[there]; other != nil {
+	}
+	if me.to != nil { // one side gone closes the other
+		if h.sides[there] == me.to {
 			delete(h.sides, there)
-			go other.ws.Close(contract.CloseGoingAway, "peer_gone")
 		}
+		go me.to.ws.Close(contract.CloseGoingAway, "peer_gone")
 	}
 }
 

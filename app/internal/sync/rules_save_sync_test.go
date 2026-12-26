@@ -111,35 +111,36 @@ func TestRuleFileCountsAloneOnceItStandsStill(t *testing.T) {
 func TestRuleSavedWhileARoundUploads(t *testing.T) {
 	c := newCluster(t)
 	a := c.device("Alpha", contract.DeviceLaptop)
-	a.write("a/x.txt", "x")
-	a.write("private/notes.txt", privateNotes)
+	// Each hook is there before the files are: a round of its own can find them at once.
 	var once gosync.Once
 	a.st.onPutBlobs = func(context.Context, []contract.BlobSource) error {
 		once.Do(func() { a.write(".lunafoldignore", "private/\n") })
 		return nil
 	}
+	a.write("a/x.txt", "x")
+	a.write("private/notes.txt", privateNotes)
 	if _, err := a.s.Flush(testCtx(t), testNS, "a"); err != nil { // "a" goes in a commit of its own, first
 		t.Fatal(err)
 	}
 	neverUploaded(c, privateNotes)
 	// A project that the router does not have yet sends all of its contents before its first commit. It has the same rule.
 	const privateRef = "a branch of my own"
-	a.write("repo/readme.md", "read me")
-	a.write("repo/.git/refs/heads/mine", privateRef)
-	once = gosync.Once{}
+	var again gosync.Once
 	a.st.onPutBlobs = func(context.Context, []contract.BlobSource) error {
-		once.Do(func() { a.write("repo/.lunafoldignore", ".git/refs/heads/mine\n") })
+		again.Do(func() { a.write("repo/.lunafoldignore", ".git/refs/heads/mine\n") })
 		return nil
 	}
+	a.write("repo/readme.md", "read me")
+	a.write("repo/.git/refs/heads/mine", privateRef)
 	a.flush()
 	c.mustEntry("repo/readme.md")
 	neverUploaded(c, privateRef)
 	// Saved between the upload of a file and its commit: the file gets no entry.
-	a.write("late.txt", "late")
 	a.st.onPutBlobs = func(context.Context, []contract.BlobSource) error {
 		a.write(".lunafoldignore", "private/\nlate.txt\n")
 		return nil
 	}
+	a.write("late.txt", "late")
 	a.flush()
 	c.noEntry("late.txt")
 }

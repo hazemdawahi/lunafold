@@ -34,9 +34,9 @@ func TestSupervisorThatWasEndedStartsAgain(t *testing.T) {
 	dir := t.TempDir()
 	runs := func(name string) []int { return pidsIn(filepath.Join(dir, name)) }
 	alive := func(name string) (pids []int) {
-		for _, pid := range runs(name) {
-			if proc.Alive(pid) {
-				pids = append(pids, pid)
+		for _, r := range runsIn(filepath.Join(dir, name)) {
+			if r.alive() {
+				pids = append(pids, r.pid)
 			}
 		}
 		return pids

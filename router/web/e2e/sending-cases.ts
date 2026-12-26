@@ -280,9 +280,12 @@ export async function answeredInTheConversation(page: Page, mock: MockClient): P
   await mock.home("busy");
   await openSignedIn(page, mock, chat(SCENE.search));
   const card = permission(page);
+  const allow = card.getByRole("button", { name: "Yes", exact: true });
   await expect(workingLine(page)).toHaveText("Claude is waiting for you");
+  // The line can stand before the conversation is there: without its card there is nothing to answer in the tunnel.
+  await expect(allow).toBeVisible();
   await intoTheTunnel(page, mock);
-  await card.getByRole("button", { name: "Yes", exact: true }).click();
+  await allow.click();
   await expect(card.getByRole("button", { name: "Yes, sending", exact: true })).toBeVisible();
   await expect(workingLine(page)).toHaveText("Your answer is on its way");
   await mock.offline(false);

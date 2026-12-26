@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -43,7 +42,7 @@ func supervised(dir, command string) {
 		panic(err)
 	}
 	fmt.Println("the output of", command)
-	fmt.Fprintln(f, os.Getpid())
+	fmt.Fprintln(f, os.Getpid(), time.Now().UnixNano())
 	_ = f.Close()
 	if _, err := os.Stat(filepath.Join(dir, "broken")); len(pidsIn(runs)) == 1 || err == nil && command == "daemon" {
 		os.Exit(1)
@@ -56,11 +55,30 @@ func supervised(dir, command string) {
 	}
 }
 
-func pidsIn(file string) (pids []int) {
+// programRun is one run of such a program: its process, and when that wrote itself down.
+type programRun struct {
+	pid int
+	at  time.Time
+}
+
+// alive reports whether this run goes on. Windows gives its number to another program soon after its end (D-428).
+func (r programRun) alive() bool { return proc.AliveSince(r.pid, r.at) }
+
+func runsIn(file string) (runs []programRun) {
 	b, _ := os.ReadFile(file)
-	for _, s := range strings.Fields(string(b)) {
-		pid, _ := strconv.Atoi(s)
-		pids = append(pids, pid)
+	for line := range strings.Lines(string(b)) {
+		var pid int
+		var at int64
+		if _, err := fmt.Sscan(line, &pid, &at); err == nil {
+			runs = append(runs, programRun{pid, time.Unix(0, at)})
+		}
+	}
+	return runs
+}
+
+func pidsIn(file string) (pids []int) {
+	for _, r := range runsIn(file) {
+		pids = append(pids, r.pid)
 	}
 	return pids
 }
@@ -89,9 +107,9 @@ func TestSupervise(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("the supervisor outlives the daemon")
 	}
-	d, tray := pidsIn(daemonRuns), pidsIn(trayRuns)
-	if len(d) != 2 || len(tray) != 2 || proc.Alive(tray[1]) {
-		t.Fatalf("daemons %v, trays %v (the last one runs: %v)", d, tray, proc.Alive(tray[1]))
+	d, tray := runsIn(daemonRuns), runsIn(trayRuns)
+	if len(d) != 2 || len(tray) != 2 || tray[1].alive() {
+		t.Fatalf("daemons %v, trays %v (the last one runs: %v)", d, tray, tray[1].alive())
 	}
 	b, err := os.ReadFile(paths.OutLog)
 	if err != nil {
@@ -120,7 +138,7 @@ func TestStopSupervisorWhoseDaemonCrashes(t *testing.T) {
 		t.Fatalf("before the first one: %v, %v", was, err)
 	}
 	daemons := func() int { return len(pidsIn(filepath.Join(dir, "daemon"))) }
-	trays := func() []int { return pidsIn(filepath.Join(dir, "tray")) }
+	trays := func() []programRun { return runsIn(filepath.Join(dir, "tray")) }
 	for round := range 2 {
 		before := daemons()
 		done := make(chan error, 1)
@@ -135,8 +153,8 @@ func TestStopSupervisorWhoseDaemonCrashes(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
-		if got := daemons(); got > n+1 || proc.Alive(trays()[1+round]) {
-			t.Fatalf("round %d: %d more runs of the daemon, the tray runs: %v", round, got-n, proc.Alive(trays()[1+round]))
+		if got := daemons(); got > n+1 || trays()[1+round].alive() {
+			t.Fatalf("round %d: %d more runs of the daemon, the tray runs: %v", round, got-n, trays()[1+round].alive())
 		}
 		if err := os.WriteFile(paths.StopMark, nil, 0o600); err != nil { // one that came too late is not for the next supervisor
 			t.Fatal(err)

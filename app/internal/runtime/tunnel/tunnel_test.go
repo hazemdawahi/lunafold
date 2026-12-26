@@ -488,32 +488,38 @@ func TestOtherRequestsAreRefused(t *testing.T) {
 	}
 }
 
-// A tunnel that ends cuts its connections on both sides, and the next connection finds a new one.
+// A tunnel that ends cuts its connections on both sides, and the next connection finds a new one, also when a device is back
+// before the router has heard of the end of its old socket.
 func TestTunnelComesBack(t *testing.T) {
-	quiet, heard := quietProgram(t)
-	small := program(t, pong)
-	r := newRig(t, quiet, small)
-	for _, cut := range []func(){
-		func() { _ = r.hub.side(laptopID).ws.CloseNow() },
-		func() { _ = r.hub.side(machineID).ws.CloseNow() },
-		func() { r.laptop.Drop(); r.laptop.Set(list(quiet, small)) }, // the device's connection was replaced
-		func() { r.machine.Drop(); r.machine.Set(list(quiet, small)) },
-	} {
-		c, done := r.browser(t, context.Background(), quiet)
-		join(t, c)
-		cut()
-		if _, err := io.ReadAll(c); !errors.Is(err, syscall.ECONNRESET) {
-			t.Errorf("the browser read %v", err)
-		}
-		if err := <-heard; !errors.Is(err, syscall.ECONNRESET) {
-			t.Errorf("the program read %v", err)
-		}
-		if result(t, done) == nil {
-			t.Error("Connect returned no error")
-		}
-		if err := r.ask(t, small, patience); err != nil {
-			t.Errorf("the next connection: %v", err)
-		}
+	for name, late := range map[string]time.Duration{"the end is heard at once": 0, "the device is back first": 200 * time.Millisecond} {
+		t.Run(name, func(t *testing.T) {
+			quiet, heard := quietProgram(t)
+			small := program(t, pong)
+			r := newRig(t, quiet, small)
+			r.hub.late.Store(int64(late))
+			for _, cut := range []func(){
+				func() { _ = r.hub.side(laptopID).ws.CloseNow() },
+				func() { _ = r.hub.side(machineID).ws.CloseNow() },
+				func() { r.laptop.Drop(); r.laptop.Set(list(quiet, small)) }, // the device's connection was replaced
+				func() { r.machine.Drop(); r.machine.Set(list(quiet, small)) },
+			} {
+				c, done := r.browser(t, context.Background(), quiet)
+				join(t, c)
+				cut()
+				if _, err := io.ReadAll(c); !errors.Is(err, syscall.ECONNRESET) {
+					t.Errorf("the browser read %v", err)
+				}
+				if err := <-heard; !errors.Is(err, syscall.ECONNRESET) {
+					t.Errorf("the program read %v", err)
+				}
+				if result(t, done) == nil {
+					t.Error("Connect returned no error")
+				}
+				if err := r.ask(t, small, patience); err != nil {
+					t.Errorf("the next connection: %v", err)
+				}
+			}
+		})
 	}
 }
 

@@ -540,6 +540,7 @@ func TestANewProjectOnAServerGoesWhole(t *testing.T) {
 				r.d.mustRead("p1/a.txt", edit)
 			}
 			s := &retryRig{t: t, ctx: r.ctx, c: r.c, clk: r.clk, d: m, e: m.s.engine(testNS)}
+			s.pause()
 			s.edit("p1/a.txt", "live")
 			s.until("the edit", 100*time.Millisecond, 3*time.Second, func() bool { return r.c.remoteContent("p1/a.txt") == "live" })
 			if w := m.waiting(); w == nil || w.For != contract.WaitForRoom || w.Files != 5 || s.failed() {

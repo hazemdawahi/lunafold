@@ -69,9 +69,10 @@ func (r *hub) Call(ctx context.Context, msg contract.Message) (json.RawMessage, 
 // handler wired as in the daemon, on a clock that the test moves. Only the router and Claude are played.
 type cutRig struct {
 	*hookRig
-	hub *hub
-	lm  *leases.Manager
-	eng *engine.Engine
+	hub    *hub
+	lm     *leases.Manager
+	eng    *engine.Engine
+	goesOn bool // the connection is back, and the clock goes on while the test waits: what came too early is tried again
 }
 
 func newCutRig(t *testing.T) *cutRig {
@@ -107,6 +108,7 @@ func newCutRig(t *testing.T) *cutRig {
 }
 
 func (r *cutRig) cut() {
+	r.goesOn = false
 	r.hub.SetState(contract.ConnDisconnected)
 	r.eng.OnDisconnect()
 }
@@ -119,8 +121,8 @@ func (r *cutRig) pass(d time.Duration) {
 	}
 }
 
-// back is the welcome after a cut, which names the lease while the router still has it, and then the ready connection, as
-// the node tells it.
+// back is the welcome after a cut, which names the lease while the router still has it, and a moment later the ready
+// connection, as the node tells it. What the welcome wakes finds no connection yet.
 func (r *cutRig) back(t *testing.T) {
 	t.Helper()
 	r.hub.mu.Lock()
@@ -130,9 +132,11 @@ func (r *cutRig) back(t *testing.T) {
 	}
 	r.hub.mu.Unlock()
 	r.eng.OnWelcome(context.Background(), w)
+	time.Sleep(5 * time.Millisecond)
 	r.hub.SetState(contract.ConnReady)
 	r.eng.OnReady()
 	r.h.Ready()
+	r.goesOn = true
 }
 
 // told is what the router heard of the session, in order: its states, and its questions with their ends.
@@ -163,6 +167,9 @@ func (r *cutRig) until(t *testing.T, what string, ok func() bool) {
 	for deadline := time.Now().Add(10 * time.Second); !ok(); time.Sleep(2 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("%s: never; the router heard %v", what, r.told())
+		}
+		if r.goesOn {
+			r.hub.clk.Advance(10 * time.Millisecond)
 		}
 	}
 }

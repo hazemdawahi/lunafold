@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -105,9 +104,10 @@ func TestSignOutInTheMiddleOfAReply(t *testing.T) {
 			st, err := r.c.Status(context.Background())
 			return err == nil && st.Awake && st.Router.Connected
 		})
-		if again := len(fakews.OfType[*contract.PresenceAwakeMsg](r.e.router)) + len(r.e.router.Hellos()); again < 2 {
-			t.Fatal("the hub was not told that the computer stays on")
-		}
+		// The hub is told right after the daemon counts itself as awake.
+		waitFor(t, func() bool {
+			return len(fakews.OfType[*contract.PresenceAwakeMsg](r.e.router))+len(r.e.router.Hellos()) >= 2
+		})
 	})
 	t.Run("an installer asks", func(t *testing.T) {
 		r, send := begin(t)
@@ -277,15 +277,16 @@ func daemonWithAgent(dir string) {
 	if _, err := proc.StartJob([]string{os.Args[0], "agent"}, dir, os.Environ(), null, childOut, null); err != nil {
 		panic(err)
 	}
-	line, err := bufio.NewReader(out).ReadString('\n')
-	if err != nil {
+	var agent, tool int
+	if _, err := fmt.Fscan(out, &agent, &tool); err != nil {
 		panic(err)
 	}
 	f, err := os.OpenFile(filepath.Join(dir, "runs"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		panic(err)
 	}
-	fmt.Fprint(f, strconv.Itoa(os.Getpid())+" "+line)
+	now := time.Now().UnixNano()
+	fmt.Fprintf(f, "%d %d\n%d %d\n%d %d\n", os.Getpid(), now, agent, now, tool, now)
 	_ = f.Close()
 	for {
 		if _, err := os.Stat(filepath.Join(dir, "stop")); err == nil {
@@ -304,13 +305,13 @@ func TestDaemonEndedInTheTaskManager(t *testing.T) {
 	go func() { done <- Supervise(context.Background(), o) }()
 	runs := filepath.Join(dir, "runs")
 	waitFor(t, func() bool { return len(pidsIn(runs)) == 3 })
-	first := pidsIn(runs)
-	for _, pid := range first {
-		if !proc.Alive(pid) {
-			t.Fatalf("pid %d of %v does not run", pid, first)
+	first := runsIn(runs)
+	for _, r := range first {
+		if !r.alive() {
+			t.Fatalf("pid %d of %v does not run", r.pid, first)
 		}
 	}
-	h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(first[0]))
+	h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(first[0].pid))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +319,7 @@ func TestDaemonEndedInTheTaskManager(t *testing.T) {
 	if err := windows.TerminateProcess(h, 1); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return !slices.ContainsFunc(first, proc.Alive) })
+	waitFor(t, func() bool { return !slices.ContainsFunc(first, programRun.alive) })
 	waitFor(t, func() bool { return len(pidsIn(runs)) == 6 })
 	if err := Supervise(context.Background(), o); !contract.IsCode(err, contract.CodeAlreadyExists) {
 		t.Fatalf("a second supervisor: %v", err)
@@ -334,5 +335,5 @@ func TestDaemonEndedInTheTaskManager(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("the supervisor outlives the daemon")
 	}
-	waitFor(t, func() bool { return !slices.ContainsFunc(pidsIn(runs), proc.Alive) })
+	waitFor(t, func() bool { return !slices.ContainsFunc(runsIn(runs), programRun.alive) })
 }

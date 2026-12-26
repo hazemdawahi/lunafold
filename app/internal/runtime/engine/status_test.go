@@ -59,10 +59,18 @@ func (s *lateWarnSyncer) copiesMade(t *testing.T) {
 }
 
 // statusQuiet lets every device.status already kicked go out: a burst of kicks sends one at once
-// and one more after deviceStatusMinIntervalMs.
+// and one more after deviceStatusMinIntervalMs. Behind it the next kick sends at once: a slow computer sends the first one
+// late, and the clock goes on until its interval is over.
 func statusQuiet(h *harness) {
-	h.advance(2*time.Duration(contract.DeviceStatusMinIntervalMs)*time.Millisecond+time.Second, 100*time.Millisecond)
+	h.t.Helper()
+	const gap = contract.DeviceStatusMinIntervalMs*time.Millisecond + statusGapMargin
+	h.advance(2*gap-time.Second, 100*time.Millisecond)
 	settle()
+	h.advanceUntil("the end of the last device.status's interval", 100*time.Millisecond, 2*gap, func() bool {
+		h.e.mu.Lock()
+		defer h.e.mu.Unlock()
+		return h.e.now().Sub(h.e.lastStat) >= gap
+	})
 }
 
 // routerHasWarning reports whether the last device.status the router got lists code.

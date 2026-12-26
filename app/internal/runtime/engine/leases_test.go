@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -534,6 +535,17 @@ func TestWelcomeWithoutLeaseLosesIt(t *testing.T) {
 
 // Suspended leases take no prompts and send no events until welcome (or an ok renew) confirms them.
 func TestSuspendedLeaseBuffersUntilConfirmed(t *testing.T) {
+	for _, reply := range []time.Duration{100 * time.Millisecond, time.Second, 10 * time.Second} {
+		if suspendedInAReply(t, reply) {
+			return
+		}
+	}
+	t.Fatal("no reply was still running at the disconnect")
+}
+
+// suspendedInAReply disconnects while a reply runs that takes that long. It reports false when the reply was over before that,
+// on a machine that stood still in between: then what it sent says nothing.
+func suspendedInAReply(t *testing.T, reply time.Duration) bool {
 	h := newHarness(t)
 	h.ready(sidA, 2)
 	// The grant's renew goes out before the disconnect. In production none can go out after it
@@ -542,12 +554,16 @@ func TestSuspendedLeaseBuffersUntilConfirmed(t *testing.T) {
 	h.waitFor("the grant's renew", func(ms []contract.Message) bool {
 		return slices.ContainsFunc(ms, func(m contract.Message) bool { return m.MsgType() == contract.TypeLeaseRenew })
 	})
-	h.mustPrompt(sidA, 2, "prm_1", "fake:sleep 100\nfake:echo done")
+	h.mustPrompt(sidA, 2, "prm_1", fmt.Sprintf("fake:sleep %d\nfake:echo done", reply.Milliseconds()))
 	h.e.OnDisconnect()
+	settle()
+	if len(h.eventsOf(sidA, contract.EventTurnEnded)) != 0 {
+		return false
+	}
 	if _, err := h.prompt(sidA, 2, "prm_2", "x"); !contract.IsCode(err, contract.CodeInvalidState) {
 		t.Fatalf("prompt while suspended: %v", err)
 	}
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(reply + 200*time.Millisecond)
 	if len(h.eventsOf(sidA, contract.EventTurnEnded)) != 0 {
 		t.Fatal("events sent while suspended")
 	}
@@ -557,4 +573,5 @@ func TestSuspendedLeaseBuffersUntilConfirmed(t *testing.T) {
 	h.waitEvent(sidA, contract.EventTurnEnded, nil)
 	h.waitState(sidA, contract.HolderIdle)
 	h.mustPrompt(sidA, 2, "prm_2", "fake:echo next")
+	return true
 }

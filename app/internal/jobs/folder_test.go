@@ -159,9 +159,15 @@ func open(t *testing.T, jobs, id string) *Folder {
 	return f
 }
 
+// look closes the folder again at once: a test that looks as long as something goes on would else open files without an end.
 func look(t *testing.T, jobs, id string) contract.Job {
 	t.Helper()
-	l, err := open(t, jobs, id).Look()
+	f, err := Open(jobs, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	l, err := f.Look()
 	if err != nil {
 		t.Fatal(err)
 	}
