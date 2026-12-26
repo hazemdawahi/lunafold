@@ -88,9 +88,11 @@ func TestOwnServerBigFiles(t *testing.T) {
 		path := filepath.Join(project, "data", "replaced.bin")
 		want := writeNoise(t, path, 1<<30)
 		old := w.container(t, "{{.Id}}")
-		// The box itself waits for the first 64 MiB, and removes the container at once.
-		cut := exec.Command("docker", "exec", "-u", "owner", w.server, "sh", "-c", `until [ "$(docker exec lunafold-machine sh -c `+
-			`"find /Users /work -path '*/.lunafold-data/*/partial/*' -type f -size +0 -exec du -k {} + 2> /dev/null | sort -n | tail -1 | cut -f1")" -gt 65536 ] 2> /dev/null; do :; done
+		// The box itself removes the container as soon as 64 MiB are there. It looks from inside the container, many times a second:
+		// between two computers in one machine 1 GiB takes a few seconds. The whole file ends the look too, and the test says so.
+		cut := exec.Command("docker", "exec", "-u", "owner", w.server, "sh", "-c", `docker exec lunafold-machine sh -c '
+until [ "$(find /Users /work -path "*/.lunafold-data/*/partial/*" -type f -size +0 -exec du -k {} + 2> /dev/null | sort -n | tail -1 | cut -f1)" -gt 65536 ] 2> /dev/null ||
+  [ -n "$(find /Users /work -name replaced.bin -not -path "*/partial/*" 2> /dev/null)" ]; do :; done'
 docker rm -f lunafold-machine > /dev/null && docker compose --project-directory ~/.lunafold -f ~/.lunafold/compose.yaml up -d`)
 		out := startTerminal(t, "the replacement of the container", cut)
 		w.look(t, mac)
@@ -163,13 +165,14 @@ func (w *serverWorld) startDaemon(t *testing.T, mac computer) {
 		_ = cmd.Wait()
 		log.Close()
 		if t.Failed() {
-			out, _ := os.ReadFile(log.Name())
-			t.Logf("the daemon's log ends with:\n%s", lastLines(string(out), 60))
+			said, _ := os.ReadFile(log.Name())
+			wrote, _ := os.ReadFile(filepath.Join(mac.home, ".lunafold", "logs", "daemon.log"))
+			t.Logf("the daemon said:\n%s\nand its log ends with:\n%s", lastLines(string(said), 20), lastLines(string(wrote), 60))
 		}
 	})
 	poll(t, "the daemon to be connected", time.Minute, func() (bool, error) {
 		out, _ := w.lunafold(mac, "", "status")
-		return strings.Contains(out, "connected"), nil
+		return strings.HasPrefix(out, "Connected."), nil
 	})
 }
 

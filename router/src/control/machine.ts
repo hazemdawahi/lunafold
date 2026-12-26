@@ -475,6 +475,7 @@ export class Machine {
   /** `POST /v1/machine/start` and session retry: from failed or stopped, with retries reset. */
   start(at: number): MachineStatus {
     this.requireManaged();
+    this.tick(at); // the alarm may not have noticed yet that the runner is gone, and this start would be lost
     const r = this.load(at);
     if (r.state === "failed" || r.state === "stopped") this.beginStart(at, true);
     else if (r.state === "draining" || r.state === "stopping") {

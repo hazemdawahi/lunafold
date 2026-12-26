@@ -117,7 +117,7 @@ func (w *dataWalk) toward(d dataDir, to *way) error {
 }
 
 // Stays reports which of these files, data that is there with its size, the rules leave on this device now: a line of
-// .lunafoldignore, or a private name (data.md §2.1, rows 1 and 8). A file that git tracks is none of them.
+// .lunafoldignore, or a private name (data.md §2.1, rows 1 and 8). A file that is an ordinary one by now is none of them.
 func (t *DataTree) Stays(ctx context.Context, files map[string]int64) (map[string]bool, error) {
 	r := &OwnRules{w: t.walk(ctx, nil, nil)}
 	root := ownDir{dataDir: dataDir{opens: true, frame: &frame{fold: t.fold}}, in: true}

@@ -6312,20 +6312,23 @@ Inputs: data.md and its decisions (§51); the code that is there since then (`ap
   Source: data.md §2.1, §2.3, §2.4, §3, §5.4; data-moves.md §3.4, §4.4, §9, §10, §11; https://sqlite.org/tempfiles.html;
   https://sqlite.org/howtocorrupt.html (a database copied without its journal);
   https://www.postgresql.org/docs/current/backup-file.html (a copy of files needs the server stopped, and all of them).
-- **D-1164 What the router can carry, it carries, and one file never holds another.** A file up to `maxFileBytes` that git tracks or
-  does not ignore goes through the router as an ordinary one, also a big one, while it fits into `roomBig`:
-  `bigFilesPercent` of the storage budget, less all that is stored. The straight way of data-moves.md is for what is larger,
-  for what does not fit, and for data folders that git ignores. The file sync alone decides about the room, with one check of the
-  file's contents, and the data layer asks it. A file that did not fit goes through the router later, when there is room.
-  Four rules came with it. A put on top of a deleted record is the next version. A link or a folder at a big file's path
-  goes up with `fromData`. Only the data layer's own note of a file says that nobody changed it. And a change that the
-  router refuses again and again is left out of its commit. Why: a computer without a key to the server has no straight way,
-  and neither has one that comes while the first is off. So a file of 80 MB that every computer got before would have
-  reached one of them. A link in place of a big file was refused, and the whole commit with it, so small files beside it did
-  not sync at all. An edit that a server made just before it heard of a delete was taken for the deleted version, and went
-  with it. Cost: such a file is read and hashed before its way is known, and it has a history that takes room, which gives way as
-  any other (`historyGivePercent`). Two files that come at once to two devices can both be told that they fit. The second one is
-  refused then, and goes the straight way. Source: data.md §2.1; data-moves.md §1, §4.5; files-api.md §3.3, §5; state.md §2.5.
+- **D-1164 What the router can carry, it carries, and one file never holds another.** A file up to `maxFileBytes` that
+  git does not ignore goes through the router as an ordinary one, also a big one, while it fits into `roomBig`:
+  `bigFilesPercent` of the storage budget, less all that is stored. The straight way of data-moves.md is for what is
+  larger, for what does not fit, and for data folders that git ignores. The file sync alone decides about the room, with
+  one check of the file's contents, and the data layer asks it. A file that did not fit goes through the router later,
+  when there is room. Five rules came with it. A put on top of a deleted record is the next version. A link or a folder
+  at a big file's path goes up with `fromData`. Only the data layer's own note of a file says that nobody changed it. A
+  change that the router refuses again and again is left out of its commit. And a file that git ignores is judged by its
+  folder and its name, also when git tracks it. Why: a computer without a key to the server has no straight way, and
+  neither has one that comes while the first is off. So a file of 80 MB that every computer got before would have
+  reached one of them. A link in place of a big file was refused, and the whole commit with it, so small files beside it
+  did not sync at all. An edit that a server made just before it heard of a delete was taken for the deleted version,
+  and went with it. One file of a data folder that was added to git by force belonged to nobody: each device refused the
+  folder's versions for it, and nothing of the folder moved any more. Cost: such a file is read and hashed before its
+  way is known, and it has a history that takes room, which gives way as any other (`historyGivePercent`). Two files
+  that come at once to two devices can both be told that they fit. The second one is refused then, and goes the straight
+  way. Source: data.md §2.1; data-moves.md §1, §4.5; files-api.md §3.3, §5; state.md §2.5.
 
 ## 79. Environment values, switched on (2026-12-23)
 
@@ -7517,13 +7520,14 @@ passkey was tried: that is why D-895 stays switched off.
   has none. Source: values.md §11.6.
 - **D-897 A computer's page counts projects and names what waits.** Each computer says which names its own files have, and
   the router works out from that what each one lacks. So a name that only one of three computers has comes to the others,
-  and one that the owner took out does not come back. Each project that lacks something has one reason: the computer that
-  has it is off, older or gone, or a name came there later, or a file stays there. The words are in values.md §10.6, and
-  they show only where the owner has more than one computer. Why: "some values are missing" helps nobody; "3 wait for
-  MacBook-Pro to be on" says what to do; and with only the names of the latest edit a name was lost without a word when
-  three computers had made their files apart. Cost: the router keeps the names for each computer, as it kept those of the
-  latest edit before (D-540), never a value; one row for each file and computer, some 240 rows for a computer that joins
-  40 projects with two files each, of 100,000 a day on a free account. Source: values.md §10.5, §10.7,
+  and one that the owner took out does not come back. A file that a computer left as it was lacks nothing until it has
+  another text there. Each project that lacks something has one reason: the computer that has it is off, older or gone, or
+  a name came there later, or a file stays there. The words are in values.md §10.6, and they show only where the owner has
+  more than one computer. Why: "some values are missing" helps nobody; "3 wait for MacBook-Pro to be on" says what to do;
+  and with only the names of the latest edit a name was lost without a word when three computers had made their files
+  apart. Cost: the router keeps the names for each computer, as it kept those of the latest edit before (D-540), never a
+  value; one row for each file and computer, some 240 rows for a computer that joins 40 projects with two files each, of
+  100,000 a day on a free account. Source: values.md §10.5, §10.7,
   <https://developers.cloudflare.com/durable-objects/platform/pricing/>.
 
 ## 90. Projects that a new computer gets ready (2026-12-25)

@@ -86,6 +86,7 @@ func hereWithoutTerminal(t *testing.T, gently bool) {
 	m, logs := testMachine(t, 90_000)
 	m.Run = ExecHere([]string{"PATH=/usr/bin:/bin"}, logs, gently)
 	c := sh(m.Data, `echo $$ > pid.new; mv pid.new pid; (echo ask > /dev/tty) 2>/dev/null && echo a terminal; sleep 60 & wait`)
+	c.Limit = 5 * time.Minute // behind all else (taskpolicy -b): on a busy Mac with three processors it did not begin for a minute
 	ctx, end := context.WithCancel(context.Background())
 	defer end()
 	var out bytes.Buffer
@@ -93,7 +94,7 @@ func hereWithoutTerminal(t *testing.T, gently bool) {
 	done := make(chan error, 1)
 	go func() { done <- m.Do(ctx, c) }()
 	pid := 0
-	for until := time.Now().Add(time.Minute); pid == 0; time.Sleep(10 * time.Millisecond) { // behind all else, so a busy computer takes its time
+	for until := time.Now().Add(c.Limit); pid == 0; time.Sleep(10 * time.Millisecond) {
 		b, _ := os.ReadFile(filepath.Join(m.Data, "pid"))
 		if pid, _ = strconv.Atoi(strings.TrimSpace(string(b))); time.Now().After(until) {
 			t.Fatal("it did not begin")

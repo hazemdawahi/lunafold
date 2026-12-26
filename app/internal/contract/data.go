@@ -116,10 +116,11 @@ func DataRule(f DataFacts) (row int, class DataClass) {
 		return 3, DataOrdinary
 	case f.Git == DataGitLFS && (over || f.Known || f.NoRoom):
 		return 4, DataYes
-	case f.Git == DataGitLFS:
-		return 4, DataOrdinary
 	case over && f.Git == DataGitTracked:
 		return 5, DataNeeded
+	case f.Ignored && f.Git != DataGitUnsure: // the file sync leaves it, also when git tracks it
+	case f.Git == DataGitLFS:
+		return 4, DataOrdinary
 	case f.Git != DataGitUntracked:
 		return 6, DataOrdinary
 	}

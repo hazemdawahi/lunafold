@@ -101,7 +101,7 @@ describe.skipIf(!on)("stop, pause and remove with big files", () => {
   it("a pause on the computer stops big files too, and says so; resume brings them", async () => {
     const { phone, laptop } = t.parts();
     await t.ready();
-    expect(await laptop.cliOk("sync", "pause")).toContain("done");
+    expect(await laptop.cliOk("sync", "pause")).toContain("Sync is paused until");
     await trains(3);
     await step("nothing comes, and everybody says why", "data-moves.md §5.4", async () => {
       await waitForLine(phone, spaceId(), file(3), "it waits for the owner", (l) => l?.coming.some((c) => c.state === "waits" && c.why === "paused") === true, MOVE_MS);

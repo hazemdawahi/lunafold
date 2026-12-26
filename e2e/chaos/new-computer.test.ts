@@ -156,18 +156,24 @@ describe.skipIf(gate.binaries === null)("the values of forty projects under faul
     makeValueProjects(old, files);
     await namesAtHub(s, files);
     const mine = written(old, files);
+    // It is off until the first round. So the first kill comes right behind the first file, however fast this machine is.
+    await old.stop();
     const next = s.newComputer("MacBook-Air.local");
     const { run } = await joinPlain(s, next);
     await waitFor("the join made the folder", () => (next.spacePath === "" || next.daemon === null ? undefined : true), { timeoutMs: SYNC_MS });
 
+    const there = () => Object.keys(files).filter((p) => textOf(join(next.spacePath, p)) !== null);
     const broken: string[] = [];
     let early = 0;
     await step(`${ROUNDS} rounds of kills`, "values.md §10.2, §10.5", async () => {
       for (let n = 1; n <= ROUNDS; n++) {
-        await sleep(100 + random() * 1_900);
+        if (n === 1) {
+          old.launch();
+          await waitFor("the first file", () => (there().length > 0 ? true : undefined), { timeoutMs: SYNC_MS, intervalMs: 1 });
+        } else await sleep(100 + random() * 1_900);
         next.daemon?.signal("SIGKILL");
         await next.daemon?.wait();
-        const here = Object.keys(files).filter((p) => textOf(join(next.spacePath, p)) !== null);
+        const here = there();
         broken.push(...here.filter((p) => textOf(join(next.spacePath, p)) !== files[p]));
         if (here.length < Object.keys(files).length) early++;
         next.launch();

@@ -830,7 +830,8 @@ over the file that it came from, and an edit of the owner does.
 **What it says when a file is done** (`POST /v1/values/mine/have`), also of one that it left as it was: the version, the names
 in the file now with those of the copy that were to come (one that stands there empty is there), and when it got that text
 (`edited`). A text with the `edited` of the copy is exactly that copy's. Without names the file stays as it is there, or is
-gone, and nothing more comes for it. The router notes it and deletes the copy.
+gone, and nothing more comes for it. That holds until the file gets another text there, also when the computer sends the
+names and the text that it has to the others (§4.2). The router notes it and deletes the copy.
 The computer also names there, without a version, each environment file of its own of which another one sent the names. When
 the router sees by such a word that another computer still has something for this one, it tells the others (§4.3).
 

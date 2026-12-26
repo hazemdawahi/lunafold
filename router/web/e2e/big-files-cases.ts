@@ -343,10 +343,30 @@ export async function aLongListStaysPut(page: Page, mock: MockClient, browserNam
   const changes = (async () => {
     for (let i = 0; !over && i < 40; i++) await mock.bigFiles({ lines: many(5000, (n) => ({ size: (1 + ((n + i) % 9)) * GB, on: (n + i) % 2 ? [BOX] : [BOX, MAC, SECOND_COMPUTER] })) });
   })();
-  if (browserName === "chromium") {
+  const box = (await scroller.boundingBox())!;
+  const x = box.x + box.width / 2;
+  if (browserName === "chromium" && box.width < 600) {
+    // A finger, step by step: Chromium on Linux takes Input.synthesizeScrollGesture and scrolls nothing.
     const cdp = await page.context().newCDPSession(page);
-    const box = (await scroller.boundingBox())!;
-    await cdp.send("Input.synthesizeScrollGesture", { x: box.x + box.width / 2, y: box.y + box.height / 2, yDistance: -600, speed: 400, gestureSourceType: "touch", preventFling: true });
+    const finger = (type: "touchStart" | "touchMove" | "touchEnd", up = 0) =>
+      cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: box.y + box.height - 100 - up }] });
+    for (let i = 0; i < 2; i++) {
+      await finger("touchStart");
+      for (let up = 10; up <= 300; up += 10) {
+        await finger("touchMove", up);
+        await page.waitForTimeout(20);
+      }
+      await page.waitForTimeout(100); // it stands still before it goes: no fling
+      await finger("touchMove", 300);
+      await finger("touchEnd");
+    }
+  } else if (browserName === "chromium") {
+    await page.mouse.move(x, box.y + box.height / 2);
+    for (let i = 0; i < 60; i++) {
+      await page.mouse.wheel(0, 10);
+      await page.waitForTimeout(20);
+    }
+    await page.waitForTimeout(300); // the wheel's last step glides
   } else {
     await scroller.evaluate(async (el) => {
       // Whole pixels: WebKit keeps no part of one.

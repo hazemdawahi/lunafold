@@ -224,6 +224,9 @@ func TestFilesThatStayAsTheyAre(t *testing.T) {
 		".env.open": WhyOpen, ".env.link": envfile.WhyLink, ".env.hard": envfile.WhyLink, ".env.big": envfile.WhyTooLarge, ".env.folder": WhyInTheWay,
 		".env.bytes": envfile.WhyNotText, "in/.env": envfile.WhyLink,
 	}
+	if runtime.GOOS == "windows" {
+		names[".env.link"] = WhyInTheWay // a link to a place of this PC alone is no link for the file sync (D-425)
+	}
 	for name := range names {
 		old.settled(t, "shop/"+name, "NEW=s3cret-new\n")
 	}

@@ -200,7 +200,7 @@ func (w *readyWorld) hook(script string) { w.m.File(filepath.Join(w.m.Dir, "hook
 // soon waits for something of an install. When the first look came before the connection, the next one is 10 s later.
 func (w *readyWorld) soon(ok func() bool) {
 	w.t.Helper()
-	for end := time.Now().Add(time.Minute); !ok(); time.Sleep(10 * time.Millisecond) {
+	for end := time.Now().Add(installWait); !ok(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(end) {
 			w.t.Fatalf("not reached: %s", w.memory())
 		}

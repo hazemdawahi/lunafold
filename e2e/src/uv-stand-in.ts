@@ -56,8 +56,9 @@ export class Uv {
   constructor(private readonly home: string) {
     this.dir = join(home, ".lunafold", "tools", "uv", PROJECT_DEFAULTS.projectUv, ".bin");
     mkdirSync(this.dir, { recursive: true });
-    writeFileSync(join(this.dir, "uv.js"), PROGRAM);
-    writeFileSync(join(this.dir, "uv"), `#!/bin/sh\nexec '${process.execPath}' '${join(this.dir, "uv.js")}' "$@"\n`, { mode: 0o755 });
+    // .cjs: at GitHub this folder lies below e2e/, whose package.json says "module".
+    writeFileSync(join(this.dir, "uv.cjs"), PROGRAM);
+    writeFileSync(join(this.dir, "uv"), `#!/bin/sh\nexec '${process.execPath}' '${join(this.dir, "uv.cjs")}' "$@"\n`, { mode: 0o755 });
   }
 
   /** A project that needs one package and Python 3.12. */

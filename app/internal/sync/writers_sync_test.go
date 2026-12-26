@@ -3,6 +3,7 @@ package sync
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -107,8 +108,12 @@ func TestSyncKeepsWhoseBytesAFileHas(t *testing.T) {
 		t.Fatal(err)
 	}
 	old.flush()
-	for p, want := range map[string]string{"shop/copy.js": "dev_mach", "shop/good.js": "dev_mach", "shop/kept.js": "dev_mach", "shop/still-other.js": "dev_other",
-		"shop/also-mine.js": "", "shop/new-empty.js": "", "shop/written.js": "", "shop/mine.js": ""} {
+	from := map[string]string{"shop/copy.js": "dev_mach", "shop/good.js": "dev_mach", "shop/kept.js": "dev_mach", "shop/still-other.js": "dev_other",
+		"shop/also-mine.js": "", "shop/new-empty.js": "", "shop/written.js": "", "shop/mine.js": ""}
+	if runtime.GOOS == "windows" { // no disk there has a mode, so the server's own version of kept.js stays the newest
+		delete(from, "shop/kept.js")
+	}
+	for p, want := range from {
 		if e := c.mustEntry(p); e.BytesFrom != want || e.DeviceID != old.id {
 			t.Errorf("%s: %s wrote it with the bytes of %q, want %q", p, e.DeviceID, e.BytesFrom, want)
 		}
@@ -157,7 +162,7 @@ func TestSyncCopiesFilesExactly(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(into, "src", "a.js")); err != nil || string(b) != "a" {
 		t.Errorf("%q, %v", b, err)
 	}
-	if to, err := os.Readlink(filepath.Join(into, "link")); err != nil || to != "src/a.js" {
+	if to, err := os.Readlink(filepath.Join(into, "link")); err != nil || filepath.ToSlash(to) != "src/a.js" {
 		t.Errorf("%q, %v", to, err)
 	}
 	if left, _ := os.ReadDir(into); len(left) != 3 {

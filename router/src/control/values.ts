@@ -74,6 +74,8 @@ export interface Has {
   past: string[];
   /** When it got its present text there. */
   own: number;
+  /** When it said that its file stays as it is, whatever comes: true of each text that it had by then. Null: it did not. */
+  asIs: number | null;
   /** False: `value_file` says all of this about the computer whose names stand there, which needs no row of its own then. */
   row: boolean;
 }
@@ -84,8 +86,8 @@ export function namesOf(on: readonly Has[], latest: string): string[] {
   return [...new Set(on.flatMap((o) => o.names ?? []))].filter((n) => !out.includes(n)).sort();
 }
 /** Those of `names` that a computer's file never had. Of a list that is full nobody knows what it lacks. */
-export const missing = ({ names: has, past }: Has, names: readonly string[]): string[] =>
-  has === null || has.length >= DEFAULTS.valueNamesMax ? [] : names.filter((n) => !has.includes(n) && !past.includes(n));
+export const missing = ({ names: has, past, asIs }: Has, names: readonly string[]): string[] =>
+  has === null || asIs !== null || has.length >= DEFAULTS.valueNamesMax ? [] : names.filter((n) => !has.includes(n) && !past.includes(n));
 /**
  * Whether a text of the time `when` brings something to a computer that has the file (§10.2). It compares its own one once.
  * Then only what is from before it had the file comes: a later text, or names that it never had (`more`).
@@ -102,15 +104,15 @@ interface HasRow extends Omit<Has, "names" | "past" | "row"> {
 }
 /** What every computer that was not removed said, of all files or of those `where` names. Nobody has a file by the word of another one's id (`valuesSince`). */
 const hasRows = (where: string): string => `
-  SELECT space, root, name, device, at, edited, names, past, own, 1 AS kept FROM value_on WHERE ended = 0 ${where}
+  SELECT space, root, name, device, at, edited, names, past, own, as_is AS asIs, 1 AS kept FROM value_on WHERE ended = 0 ${where}
   UNION ALL
-  SELECT space, root, name, writer, at, coalesce(edited, at), iif(stays IS NULL, names, NULL), '[]', coalesce(edited, at), 0
+  SELECT space, root, name, writer, at, coalesce(edited, at), iif(stays IS NULL, names, NULL), '[]', coalesce(edited, at), NULL, 0
   FROM value_file f JOIN device d ON d.id = f.writer
   WHERE (names <> '[]' OR stays IS NOT NULL) AND json_extract(d.data, '$.revokedAt') IS NULL AND at >= coalesce(json_extract(d.data, '$.valuesSince'), 0) ${where}
     AND NOT EXISTS (SELECT 1 FROM value_on o WHERE o.space = f.space AND o.root = f.root AND o.name = f.name AND o.device = f.writer AND o.ended = 0)`;
-const hasOf = ({ device, at, edited, names, past, own, kept }: HasRow): Has => ({
+const hasOf = ({ device, at, edited, names, past, own, asIs, kept }: HasRow): Has => ({
   ...{ device, at, edited, names: names === null ? null : (JSON.parse(names) as string[]) },
-  ...{ past: JSON.parse(past) as string[], own, row: kept === 1 },
+  ...{ past: JSON.parse(past) as string[], own, asIs, row: kept === 1 },
 });
 
 interface CopyRow {
@@ -260,11 +262,11 @@ export class Values {
   }
 
   /**
-   * What a computer says of its file (values.md §10.5). `names`: null for one that is gone there, or stays there as it is.
+   * What a computer says of its file (values.md §10.5). `names`: null for one that is gone there, or `left` there as it is.
    * `compared`: the `edited` of the copy that it took, or compared its own file with; null for none. `file`: `value_file` says
    * the same from now on.
    */
-  says(place: string[], device: string, at: number, { names, own, compared }: { names: string[] | null; own: number; compared: number | null }, file = false): void {
+  says(place: string[], device: string, at: number, { names, own, compared, left }: { names: string[] | null; own: number; compared: number | null; left?: boolean }, file = false): void {
     const on = this.onFile(place);
     const before = on.find((o) => o.device === device);
     // What it said before the folder went was of another file.
@@ -277,13 +279,16 @@ export class Values {
     const had = own === compared ? [] : (was?.names ?? []);
     const past = [...new Set([...had, ...(was?.past ?? [])])].filter((n) => names === null || !names.includes(n)).slice(0, DEFAULTS.valueNamesMax);
     if (file && !others && past.length === 0 && before?.row !== true) return;
-    const is: Has = { device, at: was === undefined || (was.edited === null && edited !== null) ? at : was.at, edited, names, past, own, row: was?.row ?? true };
+    // That it sends the same text for the others, or its names, takes nothing back.
+    const same = compared === null && was !== undefined && was.asIs !== null && own <= was.asIs;
+    const asIs = left === true ? at : same ? was.asIs : null;
+    const is: Has = { device, at: was === undefined || (was.edited === null && edited !== null) ? at : was.at, edited, names, past, own, asIs, row: was?.row ?? true };
     if (JSON.stringify(is) !== JSON.stringify(was)) this.keep(place, is);
   }
 
-  private keep(place: string[], { device, at, edited, names, past, own }: Has): void {
+  private keep(place: string[], { device, at, edited, names, past, own, asIs }: Has): void {
     this.db.run(
-      "INSERT INTO value_on (space, root, name, device, at, edited, names, past, own) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (space, root, name, device) DO UPDATE SET at = excluded.at, edited = excluded.edited, names = excluded.names, past = excluded.past, own = excluded.own WHERE ended = 0",
+      "INSERT INTO value_on (space, root, name, device, at, edited, names, past, own, as_is) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (space, root, name, device) DO UPDATE SET at = excluded.at, edited = excluded.edited, names = excluded.names, past = excluded.past, own = excluded.own, as_is = excluded.as_is WHERE ended = 0",
       ...place,
       device,
       at,
@@ -291,6 +296,7 @@ export class Values {
       names === null ? null : JSON.stringify(names),
       JSON.stringify(past),
       own,
+      asIs,
     );
   }
 
@@ -488,7 +494,7 @@ export class Values {
   /** What a computer has there it compares once more with the file that comes there next, all of its names (§10.5). */
   folderGone(space: string, root: string, at: number): void {
     this.db.run("INSERT INTO value_left (space, root, at) VALUES (?, ?, ?) ON CONFLICT (space, root) DO UPDATE SET at = excluded.at", space, root, at);
-    this.db.run("UPDATE value_on SET edited = NULL, past = '[]' WHERE space = ? AND root = ? AND ended = 0", space, root);
+    this.db.run("UPDATE value_on SET edited = NULL, past = '[]', as_is = NULL WHERE space = ? AND root = ? AND ended = 0", space, root);
   }
 
   /**

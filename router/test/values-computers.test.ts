@@ -683,6 +683,39 @@ describe("two computers that seal, and a computer that has a file (§10.2, §10.
     expect(await says(d, all), "nobody has it any more").toEqual([0, "gone first 1"]);
   });
 
+  it("a file that a computer left as it is lacks nothing, also when that computer sends it, until its owner changes it there", async () => {
+    await hello(first);
+    await bring(first);
+    const b = await join("B");
+    const f = file("shop");
+    const all = { first, b };
+    clock.t += 60_000;
+    const t = clock.t;
+    for (const who of [first, b]) await hello(who);
+    await put(first, f, ["A", "B"], [copy(b)], t - 5000);
+    await ok(have(b, { ...f, version: 1, names: undefined, edited: undefined }), 204); // a quote in its own one never ends
+    expect(await says(b, all)).toEqual([1]);
+
+    // For the first one, B sends what is in it, and says once more what is in it.
+    clock.t += 15_000;
+    for (const send of [() => put(b, f, ["A", "MINE"], [copy(first)], t - 8000), () => ok(have(b, { ...f, names: ["A", "MINE"], edited: t - 8000 }), 204)]) {
+      await send();
+      expect([await says(first, all), await says(b, all)]).toEqual([[0, "coming b 1"], [1]]);
+      expect(await lacks(f)).toEqual({ [first.id]: "MINE", [b.id]: "" });
+      expect((await put(first, f, ["A", "B"], [copy(b, "again", 2)], t - 5000)).copies[0].status).toBe("stale");
+    }
+
+    // The owner ends the quote, and what came for the file before comes again.
+    clock.t += 15_000;
+    for (const who of [first, b]) await hello(who);
+    await put(b, f, ["A", "MINE"], [], clock.t);
+    expect(await lacks(f)).toEqual({ [first.id]: "MINE", [b.id]: "B" });
+    expect(await says(b, all)).toEqual([0, "coming first 1"]);
+    expect((await put(first, f, ["A", "B"], [copy(b, "again", 2)], t - 5000)).copies[0].status).toBe("stored");
+    await took(b, f, 2, ["A", "B", "MINE"]);
+    expect(await says(b, all)).toEqual([1]);
+  });
+
   it("a name that only an older file has goes to every computer; one that a later edit adds stays where it was written", async () => {
     await hello(first);
     await bring(first);

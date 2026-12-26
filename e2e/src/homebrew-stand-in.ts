@@ -63,7 +63,7 @@ export class Homebrew {
   /** `home` is the home folder that the apps go to: nothing is written to /Applications. */
   constructor(prefix: string, home: string, catalog: Record<string, Brewed>) {
     this.prefix = prefix;
-    this.program = join(prefix, "brew.js");
+    this.program = join(prefix, "brew.cjs");
     mkdirSync(join(home, "Applications"), { recursive: true });
     mkdirSync(prefix, { recursive: true });
     writeFileSync(this.program, `const W = ${JSON.stringify({ prefix, apps: join(home, "Applications"), catalog })};\n${PROGRAM}`);

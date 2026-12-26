@@ -243,6 +243,24 @@ describe("a runner lost during its set-up (modes.md §8, D-134)", () => {
   });
 });
 
+describe("the owner's start right after the runner is lost (modes.md §8)", () => {
+  it.each(["done", "running"] as const)("starts the machine again before any alarm has noticed the loss (setup %s)", async (setup) => {
+    await stopped();
+    const before = starts();
+    await start();
+    await until(async () => starts() === before + 1, "provider start");
+    const r = await runner(setup);
+    expect((await machine()).state).toBe(setup === "done" ? "ready" : "starting");
+    await drop(r.peer);
+    clock.t += DEFAULTS.wsCloseGraceMs + 1;
+    await start();
+    await until(async () => starts() === before + 2, "the provider starts it again");
+    expect((await machine()).state).toBe("starting");
+    await runner("done");
+    expect((await machine()).state).toBe("ready");
+  });
+});
+
 describe("own machine (modes.md §8, machine.md §6)", () => {
   it("is starting while its runner sets up, ready after presence.awake, and offline without the runner", async () => {
     await stopped();

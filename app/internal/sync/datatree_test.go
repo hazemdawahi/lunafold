@@ -180,13 +180,15 @@ func TestDataTreeRows(t *testing.T) {
 			d.write("app/.lunafoldignore", "private/\ndata/scratch/\n")
 			d.write("app/.git/info/exclude", "weights/\n")
 
-			// 4, 5 and 6: tracked. A file grows after git has it, so that git need not read 5 GiB.
+			// 4, 5 and 6: tracked. A file grows after git has it, so that git need not read 5 GiB. What git ignores all the same is
+			// judged by its folder and its name (7 and 8).
 			d.write("app/art/a b.psd", "a picture")
 			d.write("app/disk.img", "small")
 			d.write("app/tracked.pt", "small")
 			d.write("app/data/forced.csv", "a,b\n")
+			d.write("app/forced.log", "a line")
 			d.write("app/src/models/user.py", "class User: pass\n")
-			d.git("app", "add", "-f", "art", "disk.img", "tracked.pt", "data/forced.csv", "src", ".gitignore", ".gitattributes")
+			d.git("app", "add", "-f", "art", "disk.img", "tracked.pt", "data/forced.csv", "forced.log", "src", ".gitignore", ".gitattributes")
 			for _, args := range c.after {
 				d.git("app", args...)
 			}
@@ -232,6 +234,8 @@ func TestDataTreeRows(t *testing.T) {
 				pack + ".pack":               "needed",
 				"app/art/a b.psd":            "data",
 				"app/disk.img":               "needed",
+				"app/tracked.pt":             "data",
+				"app/data/forced.csv":        "data in app/data",
 				"app/data/labels.txt":        "data in app/data",
 				"app/data/deep/er/train.bin": "data in app/data",
 				"app/weights/config.json":    "data in app/weights",

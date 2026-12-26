@@ -214,6 +214,8 @@ describe.skipIf(gate.binaries === null)("another computer joins", () => {
       await phone.letIn(asks.requestId, number);
       const all = await run.ok();
       await cut;
+      // A join that was not over yet has started it once more, as it does for one that did not come up: that one goes too.
+      second.daemon?.signal("SIGKILL");
       return all;
     });
     expect(screen).toContain(`This computer is MacBook-Air in ${SPACE_NAME}, made on ${LAPTOP_NAME}`);

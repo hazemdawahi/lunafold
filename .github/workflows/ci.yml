@@ -131,13 +131,13 @@ jobs:
       - run: make router
 
   web:
-    name: web (${{ matrix.part }} of 4)
+    name: web (${{ matrix.part }} of 5)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -170,7 +170,7 @@ jobs:
         run: cd router/web && npm run check:xlsx && npm run typecheck && npm test
       - run: make web-build
       - name: Browser tests
-        run: cd router/web && npm run e2e -- --shard=${{ matrix.part }}/4
+        run: cd router/web && npm run e2e -- --shard=${{ matrix.part }}/5
       - name: The demo
         if: matrix.part == 1
         run: make demo-check
@@ -315,10 +315,14 @@ jobs:
             tests: test/power.test.ts test/project-ready.test.ts test/values-first-start.test.ts test/values.test.ts
           - part: big files
             tests: test/big-files.test.ts test/big-files-room.test.ts test/big-files-stop.test.ts
+          - part: new computer
+            tests: test/join.test.ts test/new-computer.test.ts test/new-computer-ready.test.ts test/new-computer-values.test.ts
           - part: rest
             tests: >-
               --exclude test/tui-return.test.ts --exclude test/two-computers.test.ts
               --exclude test/big-files.test.ts --exclude test/big-files-room.test.ts --exclude test/big-files-stop.test.ts
+              --exclude test/join.test.ts --exclude test/new-computer.test.ts
+              --exclude test/new-computer-ready.test.ts --exclude test/new-computer-values.test.ts
               --exclude test/power.test.ts --exclude test/project-ready.test.ts --exclude test/values-first-start.test.ts --exclude test/values.test.ts
     env:
       # The demo loop scenarios fail instead of skipping when the binaries miss a need (e2e/src/paths.ts).

@@ -34,9 +34,9 @@ any path that works. No size limit but the disk, and no disk is filled for it.
 | 1 | on the never-synced list (state.md §10.3), also under a laptop's override; or left out by a built-in default, a `.lunafoldignore` or the list of git's own files (state.md §10.1, §10.2, §12) | never data: state.md decides |
 | 2 | in Git LFS's store, under the name Git LFS gives it: `.git/lfs/objects/<2>/<2>/<64 hex digits>` | data |
 | 3 | any other in `.git/`; in `.lunafold/`; protected (state.md §10.4); one of an agent's files in a project, such as `CLAUDE.md` or `AGENTS.md` (`projectFiles` of any profile, agent-profiles.md §2); or one that steers git or the sync by its name: `.gitignore`, `.gitattributes`, `.lunafoldignore` | ordinary; a pack of git's, `.git/objects/pack/pack-<hash>.<ext>`, over `maxFileBytes`: data a session needs |
-| 4 | tracked by git, and `.gitattributes` gives it `filter=lfs` | data when it is over `maxFileBytes`, or the router has no room for it, or it is data already; else ordinary |
+| 4 | tracked by git, and `.gitattributes` gives it `filter=lfs` | data when it is over `maxFileBytes`, or the router has no room for it, or it is data already; else ordinary, or by rows 7 and 8 when git ignores it |
 | 5 | tracked by git, over `maxFileBytes` | data a session needs |
-| 6 | tracked by git, any other; and any file of a repository whose index the device cannot read for certain | ordinary |
+| 6 | tracked by git and not ignored; and any file of a repository whose index the device cannot read for certain | ordinary |
 | 7 | ignored by git, in a data folder or a weights file over `singleChunkMaxBytes`, and its name is no private one | data |
 | 8 | ignored by git, any other | stays on its device |
 | 9 | over `maxFileBytes`; or already data; or of `dataMinBytes` or more, or a weights file over `singleChunkMaxBytes`, when the router has no room for it | data |
@@ -54,12 +54,12 @@ any path that works. No size limit but the disk, and no disk is filled for it.
   of it, and nothing of it counts as deleted.
 - **Ignored by git** means excluded by step 2 of state.md §10.1 and not brought back by steps 3 and 4. A laptop reads
   its own copy of the rule files, as for uploads (state.md §10.1): a rule another writer changed sends nothing new out.
-- **A file that git tracks while a rule file ignores it** (`git add -f`) is ordinary by row 6. The file sync goes by the
-  rule file alone (state.md §10.1), so such a file stays on its device. Only one over `maxFileBytes` in a data folder, or a
-  weights file, is data (row 5).
+- **A file that git tracks while a rule file ignores it** (`git add -f`) is judged by its folder and its name, as if git did
+  not track it. The file sync goes by the rule file alone (state.md §10.1) and leaves it. So one file of a data folder that
+  is added to git stays with its folder, and any other stays on its device.
 - **Git's index alone sends nothing out.** Rows 4 and 5 make data of a file that git ignores only when row 7 fits it too.
   Every writer can change `.git/index` and `.gitattributes`.
-- **A Git LFS pointer is not the file.** A file of row 4 with less than 1,024 bytes that starts as a pointer does
+- **A Git LFS pointer is not the file.** A file with that filter and less than 1,024 bytes that starts as a pointer does
   (`version https://git-lfs.github.com/spec/`) stands in for content that is not on this device. No version is made of it,
   and it is no delete.
 - **A folder git ignores is entered when its own name is a data name, or when git ignores it for the data folder it is
@@ -71,9 +71,9 @@ any path that works. No size limit but the disk, and no disk is filled for it.
   such as `*.env`, `token.json`, `credentials` or `cookies.sqlite`, for the file or a folder above it, compared as state.md §10.3
   compares the never-synced list. So is a backup of such a file (`token.json.bak`). Git's line may be there to keep it
   private, so row 7 does not fit it, and it stays on its device by row 8. Where git ignores nothing, the name says nothing.
-- **Data that is not data any more was not deleted:** git tracks it now, a rule leaves it out, or a symlink or an ordinary folder has
-  its place. The device names it and says nothing of it. When git tracks it, its line stays in a pack until the file sync has
-  the file (data-moves.md §4.5).
+- **Data that is not data any more was not deleted:** it is an ordinary file by row 6, a rule leaves it out, or a symlink or an
+  ordinary folder has its place. The device names it and says nothing of it. The line of an ordinary file stays in a pack until
+  the file sync has the file (data-moves.md §4.5).
 - **What the owner leaves out of a pack goes at once.** A file that row 1 fits now, such as by a new line in
   `.lunafoldignore`, is not in the pack's next version, which the device says without waiting for anything else. The file
   here stays where it is, and so does the one on a computer that has the rule too. A server moves its copy to the trash. When all
@@ -106,8 +106,7 @@ A **weights file** ends in `.pt`, `.pth`, `.ckpt`, `.safetensors`, `.bin`, `.ggu
   their own yet are one pack, whose path is the folder's. Big files stay data sets of their own, so the newest
   checkpoint of a long run moves without the others.
 - Nothing flips at a limit. A folder that is a pack stays one while it has a small file of the pack, a small file keeps
-  a data set of its own once it has one, and a file that is data stays data when it shrinks, until git tracks it or row
-  1 fits.
+  a data set of its own once it has one, and a file that is data stays data when it shrinks, until row 1, 6 or 8 fits.
 - A small file that grows big leaves the pack and becomes a data set of its own. A device compares a file with its own
   record of that path, whichever data set the record is from.
 - **One path can be in a pack and alone:** two devices had the folder before they met, or a file grew on a server, which

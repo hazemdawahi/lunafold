@@ -320,6 +320,7 @@ export async function runOnce(
       clearTimeout(timer);
       resolve({ code, stdout, stderr });
     });
+    child.stdin.on("error", () => {}); // it may end before it reads
     child.stdin.end(input);
   });
 }

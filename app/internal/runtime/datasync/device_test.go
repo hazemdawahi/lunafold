@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -553,6 +554,48 @@ func TestLeftOutOfAPackLater(t *testing.T) {
 	})
 	if h.mac.read("data/plan.txt") != "private" {
 		t.Error("the computer lost it")
+	}
+}
+
+// The owner adds one file of an ignored data folder to git by force (git add -f): it stays with its folder, which goes on, to a
+// server that has it before and to one that does not.
+func TestOneFileOfAPackInGit(t *testing.T) {
+	for _, before := range []bool{true, false} {
+		t.Run(fmt.Sprintf("the server has the folder %v", before), func(t *testing.T) {
+			h := newHouse(t)
+			git := func(d *desk, args ...string) {
+				t.Helper()
+				c := exec.Command("git", append([]string{"-C", d.root}, args...)...)
+				c.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+				if out, err := c.CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %v: %s", args, err, out)
+				}
+				d.dev.Changed(spaceID, []string{".git/index"})
+			}
+			git(h.mac, "init", "-q")
+			for i := range contract.DataPackMinFiles + 1 {
+				h.mac.write(fmt.Sprintf("data/%03d.txt", i), "text")
+			}
+			git(h.mac, "add", ".gitignore")
+			start := func(d *desk) { d.dev.Start(d.host()); d.online(true) }
+			start(h.mac)
+			if before {
+				start(h.gpu)
+				h.until("the server has it", func() bool { return h.gpu.read("data/003.txt") == "text" })
+			} else {
+				h.until("the router knows it", func() bool { return h.hub.Hub.Holders(spaceID, "data")[macID] == 1 })
+			}
+			git(h.mac, "add", "-f", "data/003.txt")
+			if !before {
+				start(h.gpu)
+			}
+			h.mac.write("data/001.txt", "changed")
+			h.mac.write("data/003.txt", "changed too")
+			h.mac.dev.Changed(spaceID, []string{"data/001.txt", "data/003.txt"})
+			h.until("the server has both changes", func() bool {
+				return h.gpu.read("data/001.txt") == "changed" && h.gpu.read("data/003.txt") == "changed too" && h.gpu.read("data/004.txt") == "text"
+			})
+		})
 	}
 }
 

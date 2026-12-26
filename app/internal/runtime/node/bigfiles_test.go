@@ -211,7 +211,7 @@ func TestBigFilesBesideTheFileSync(t *testing.T) {
 	if got := b.noted(); !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
-	if s := b.host.Spaces(); len(s) != 1 || s[0].Path != "/Users/sam/proj" || b.host.Self() != n.DeviceID() || b.host.Kind(n.DeviceID()) != contract.DeviceLaptop {
+	if s := b.host.Spaces(); len(s) != 1 || s[0].Path != here("/Users/sam/proj") || b.host.Self() != n.DeviceID() || b.host.Kind(n.DeviceID()) != contract.DeviceLaptop {
 		t.Errorf("the host has %+v and is %s", s, b.host.Self())
 	}
 

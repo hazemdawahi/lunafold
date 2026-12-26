@@ -7,7 +7,6 @@ import (
 	"maps"
 	"math/rand/v2"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -287,14 +286,10 @@ func merged(a, b map[string]string) map[string]string {
 	return out
 }
 
-// ignored are the files that stay on their computer: git ignores them, and they are no data or git tracks them all the same.
+// ignored are the files that stay on their computer: git ignores them, and they are no data.
 func (s *story) ignored() func(p string) bool {
 	lap := s.devs[0]
 	rules, _ := os.ReadFile(lap.abs("p/.gitignore"))
-	cmd := exec.Command("git", "ls-files")
-	cmd.Dir = lap.abs("p")
-	tracked, err := cmd.Output()
-	ok(s.t, err)
 	return func(p string) bool {
 		rel, big := strings.TrimPrefix(p, "p/"), true
 		inData := strings.HasPrefix(rel, "data/") && strings.Contains(string(rules), "data/") && !strings.Contains(string(rules), "!"+rel+"\n")
@@ -306,7 +301,7 @@ func (s *story) ignored() func(p string) bool {
 				big = false
 			}
 		}
-		return !inData && !big || slices.Contains(strings.Fields(string(tracked)), rel)
+		return !inData && !big
 	}
 }
 

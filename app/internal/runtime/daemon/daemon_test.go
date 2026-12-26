@@ -108,7 +108,7 @@ func (e *env) start(t *testing.T) (*control.Client, chan error) {
 
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(time.Minute) // a busy Mac with three processors takes its time
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatal("condition not reached")

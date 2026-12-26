@@ -271,7 +271,7 @@ export class ValuesComputers {
       // Nobody else is known to have it: from now on it is this one's, which then seals it for that one too.
       const nobodys = writer !== undefined && this.ownsNo(writer, known.at);
       if (nobodys) this.db.run(`UPDATE value_file SET writer = ? WHERE ${FILE}`, d.deviceId, ...place);
-      values.says(place, d.deviceId, at, { names: names ?? null, own: Math.min(edited ?? at, at), compared: took ? (copy.edited ?? copy.at) : null });
+      values.says(place, d.deviceId, at, { names: names ?? null, own: Math.min(edited ?? at, at), compared: took ? (copy.edited ?? copy.at) : null, left: version !== undefined && names === undefined });
       const on = values.onFile(place);
       const lack = this.lack(d, { by: nobodys ? d.deviceId : known.writer, ...(known.stays === null ? {} : { left: known.stays }) }, on);
       wants ||= (lack !== null && lack.why === undefined) || on.find((o) => o.device === d.deviceId)?.edited === null;

@@ -364,9 +364,9 @@ deletes nothing: the file comes back. So does one that was renamed then, at its 
 - A commit that makes an entry at a path without one, while the record there is deleted, makes the path an ordinary one,
   whoever sent it: the record gets the next version and `entry`. So does a write of the page or a drive on top of a marked entry
   whose big file is deleted. A device that the router does not know any more counts as one that knows no big files.
-- A line leaves a pack for the file sync only when git tracks the file by now. It has no entry and no `fromData`: git ignored
-  the file, so the index never had it. The file sync puts the file, and the pack's next version has no such line. The order of
-  the two does not matter.
+- A line leaves a pack for the file sync only when git tracks the file by now and no rule file ignores it any more. It has no
+  entry and no `fromData`: git ignored the file, so the index never had it. The file sync puts the file, and the pack's next
+  version has no such line. The order of the two does not matter.
 
 **On a device.** The file sync and the data layer use the same rule for what is data (data.md §2.1), and:
 

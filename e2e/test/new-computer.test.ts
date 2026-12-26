@@ -303,7 +303,9 @@ describe.skipIf(gate.binaries === null)("another laptop, and the old one stays",
       expect(readFileSync(join(next.spacePath, "site/on the train.md"), "utf8")).toBe("written offline\n");
       expect(readFileSync(join(old.spacePath, "lab/src/part-0/file-0.ts"), "utf8")).toBe("export const fresh = true;\n");
       expect(JSON.stringify(setupOf(old)), "its key is still its own").toContain(SECRETS.server);
-      expect(holding(dir, Object.values(SECRETS)), "and nobody else's: only the project's own value came, sealed (values.md §10)").toEqual([join(next.spacePath, "shop", ".env")]);
+      // The old one may have gone before it sealed the project's value for the new one (values.md §10): then it does that now.
+      await waitFor("the project's value came, sealed", () => existsSync(join(next.spacePath, "shop", ".env")) ? true : undefined, { timeoutMs: SYNC_MS });
+      expect(holding(dir, Object.values(SECRETS)), "and nobody else's keys: only the project's own value came").toEqual([join(next.spacePath, "shop", ".env")]);
       const kept = readdirSync(join(old.home, ".lunafold", "kept"), { recursive: true }).map(String);
       expect(kept.some((p) => p.endsWith("commands/tidy.md")), `what went is kept: ${kept.join(", ")}`).toBe(true);
     });

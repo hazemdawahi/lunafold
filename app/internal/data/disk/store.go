@@ -318,8 +318,8 @@ func (s *Store) lookSpace(id string) (*space, error) {
 }
 
 // takes refuses a path where this device's own rules let no data set have a file of size bytes: one that they leave out, that
-// git ignores and no name says is data, or that git tracks (data.md §3). It holds for what comes, for what is given away, and
-// for a file that would get the name of a conflict copy, which no line of a rule file names.
+// git ignores and no name says is data, or that git tracks as an ordinary file (data.md §3). It holds for what comes, for what is
+// given away, and for a file that would get the name of a conflict copy, which no line of a rule file names.
 func (s *Store) takes(ctx context.Context, sp *space, p string, size int64) error {
 	if sp.rules == nil {
 		o := lfsync.DataTreeOptions{Root: sp.dir.Root(), Strict: s.o.Role == contract.DeviceMachine}

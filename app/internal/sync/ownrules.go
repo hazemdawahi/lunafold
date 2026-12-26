@@ -43,9 +43,9 @@ func OpenOwnRules(ctx context.Context, o DataTreeOptions) (*OwnRules, error) {
 func (r *OwnRules) Close() error { return r.w.t.Close() }
 
 // Takes reports whether a data set may have a file of size bytes at a space path: a walk that found one there that is data
-// already would call it data. A path that a rule leaves out, that git ignores and no name says is data, or that git tracks, is
-// not the data layer's. What is there stays there, and a new name for it would take it out of its rule (state.md §8.1). An
-// index that cannot be read for certain keeps nothing away: it is often one that is still on its way here.
+// already would call it data. A path that a rule leaves out, that git ignores and no name says is data, or that git tracks as an
+// ordinary file, is not the data layer's. What is there stays there, and a new name for it would take it out of its rule
+// (state.md §8.1). An index that cannot be read for certain keeps nothing away: it is often one that is still on its way here.
 func (r *OwnRules) Takes(p string, size int64) (bool, error) {
 	f, ok, err := r.facts(p, size, true)
 	if f.Git == contract.DataGitUnsure {

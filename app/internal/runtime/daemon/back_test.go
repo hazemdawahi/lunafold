@@ -163,11 +163,15 @@ func (w *backWorld) run(set func(*Daemon)) (d *Daemon, c *control.Client, stop f
 	return d, c, stop
 }
 
+// installWait is how long a test waits for what an install does. An install comes behind everything else on the computer
+// (taskpolicy -b): on a busy Mac with three processors a script of five lines stood still for 46 s.
+const installWait = 5 * time.Minute
+
 // until asks until ok, and returns the last answer.
 func (w *backWorld) until(c *control.Client, ok func(control.Back) bool) control.Back {
 	w.t.Helper()
 	var b control.Back
-	for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(installWait); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		var err error
 		if b, err = c.Back(context.Background()); err == nil && ok(b) {
 			return b
